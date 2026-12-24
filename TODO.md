@@ -50,10 +50,11 @@ December 2026. Items that only fixed or compared Python were removed.
   Windows: locked, Bitcoin app closed, declined, pairing refused, in use by the
   vendor app, unplugged during a read, and plugged in between two searches.
   A COLDCARD was read on macOS with the same driver code.
-- [ ] Decide on Trezor (needs libusb, LGPL-2.1, linked statically on macOS and
-  Windows), Specter DIY (serial ports through an MPL-2.0 crate) and Jade (its
-  driver adds an HTTP client, and unlocking needs a PIN server with explicit
-  consent). They work with exports until then.
+- [ ] Read a Trezor (Model One, a touch model and a Safe 7, whose newer protocol
+  is not implemented), a Jade and a Specter DIY on physical devices on all three
+  systems. Only synthetic devices have answered this code so far.
+- [ ] Decide whether Kassiber should unlock a Jade itself. That needs a PIN
+  server on the network with explicit consent.
 
 ## Test purge follow-ups
 
@@ -2001,6 +2002,8 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
 
 ## Accounting correctness and custody
 
+- [ ] Correct the currency or evidence of a manual price without sending its
+  displayed rate and total again.
 - [x] Add [local Verus checks](docs/reference/testing.md#local-verus-proofs)
   for Austrian fee rounding and cutoff, elapsed days, month lengths,
   withdrawal fee caps and shared payment ranges. Extend coverage to lot
@@ -2349,6 +2352,9 @@ See [tax countries](docs/reference/tax-countries.md) and
 
 ## AI tool failure follow-ups
 
+- [ ] Let the assistant and MCP ask for current holdings in the Austrian PDF, as
+  the CLI and the desktop can. It changes the export tool's schema and with it
+  a recorded chat transcript.
 - [ ] Carry MCP tool-failure records from operator-broker child processes
   (paired desktop calls, `mcp serve --desktop`) to the desktop's log ring and
   to later calls on the same connection. Records are per-process RAM today
@@ -2560,6 +2566,11 @@ See [tax countries](docs/reference/tax-countries.md) and
   hint, not proof: a hop through an untracked wallet also has two, so
   unpairing stays the owner's choice per pair. Done when such a pair is listed
   on its own with that hint, not only as evidence on a suspense.
+- [ ] Keep sales grouped under their one unpriced receipt while its price is entered but the journals are not rebuilt yet; the badge counts them one by one until then.
+- [ ] Group those sales also when the wallet holds priced coins and some of them are held as `basis_provenance_incomplete`.
+- [ ] Give the rule for one missing price (`review_cases/missing_price.rs`) its own mutation catalog entries.
+- [ ] Let the preview of a batch of exact matches open the single pairs, not only the routes and totals.
+- [ ] Link the exact matches of the automatic run in one step, as a reviewed batch does; it still activates pair by pair.
 - [ ] Decide whether receipts behind a custody basis barrier stay held: their
   own basis is their market value, but the pool timeline is cut at the
   barrier. Done when the policy is written down in the tax reference and the
@@ -3363,6 +3374,12 @@ on the CLI, daemon and desktop.
   settings page (tip, fees, mempool, Core sync progress).
 - [ ] Teach the `wallets-backends` skill reference about `ui_backends_query`,
   `ui_wallets_checkpoints_check` and `ui_wallets_spend_cost`.
+- [x] Live updates: one switch per wallet that syncs it as soon as the user's
+  own Electrum server reports a change
+  ([external requests](docs/reference/privacy-and-security.md#external-requests-complete-list)).
+- [ ] Live updates for wallets with a second source (BTCPay), address lists and
+  Liquid: their scripts or requests go beyond the one descriptor source the
+  switch covers today.
 - [ ] Opt-in network watches ("tell me when this transaction confirms", "when
   fees drop below N") need an owner decision first: they are background
   requests, so each needs its own narrowly scoped switch under the egress

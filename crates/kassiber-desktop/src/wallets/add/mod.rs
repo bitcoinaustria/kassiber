@@ -2412,7 +2412,11 @@ mod tests {
         );
         assert!(!scanner::is_open(&rt.state));
         assert!(
-            st(&rt.state).form.wallet_material.text.starts_with("wpkh("),
+            rt.state
+                .sent
+                .iter()
+                .any(|(kind, args)| kind == "ui.wallets.read_public_export"
+                    && args["wallet_material"] == descriptor),
             "clicking pinned scanner-use must apply scanned material"
         );
     }

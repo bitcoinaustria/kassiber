@@ -158,6 +158,15 @@ pub(super) fn wallet_args(kind: &str, args: &Value) -> Result<Value> {
         Value::Null
     })
 }
+/// Current holdings enter a PDF only when a request asks for them.
+fn snapshot_flag(kind: &str, raw: &Value) -> Result<()> {
+    match get(raw, "include_snapshot") {
+        None | Some(Value::Bool(_)) => Ok(()),
+        _ => Err(validation(format!(
+            "{kind} include_snapshot must be a boolean"
+        ))),
+    }
+}
 /// `ui.reports.export_summary_pdf` admits only its own arguments: an
 /// explicit `start`/`end` range or the book's tax `year`, the wallets and
 /// the cover snapshot.
@@ -212,11 +221,7 @@ fn summary_args(raw: &Value) -> Result<()> {
             )))
         }
     }
-    if !matches!(get(raw, "include_snapshot"), None | Some(Value::Bool(_))) {
-        return Err(validation(format!(
-            "{KIND} include_snapshot must be a boolean"
-        )));
-    }
+    snapshot_flag(KIND, raw)?;
     match value(raw, "year") {
         Value::Null => (),
         Value::Int(year) if (2009..=2100).contains(&i64::try_from(year.clone()).unwrap_or(0)) => {
@@ -647,12 +652,15 @@ fn resolve(
                 "source_funds",
             )
         }
-        "ui.reports.export_austrian_e1kv_pdf" => (
-            "reports.export-austrian-e1kv-pdf",
-            format!("kassiber-austrian-e1kv-{}", py_str(value(raw, "year"))),
-            ".pdf",
-            "austrian_e1kv",
-        ),
+        "ui.reports.export_austrian_e1kv_pdf" => {
+            snapshot_flag(command, raw)?;
+            (
+                "reports.export-austrian-e1kv-pdf",
+                format!("kassiber-austrian-e1kv-{}", py_str(value(raw, "year"))),
+                ".pdf",
+                "austrian_e1kv",
+            )
+        }
         "ui.reports.export_austrian_e1kv_xlsx" => (
             "reports.export-austrian-e1kv-xlsx",
             format!("kassiber-austrian-e1kv-{}", py_str(value(raw, "year"))),
@@ -894,7 +902,10 @@ pub(super) fn preview_layout(
     }
     let (kind, allowed): (&str, &[&str]) = match text(request, "report").as_str() {
         "full" => ("ui.reports.export_pdf", &[]),
-        "austrian_e1kv" => ("ui.reports.export_austrian_e1kv_pdf", &["year"]),
+        "austrian_e1kv" => (
+            "ui.reports.export_austrian_e1kv_pdf",
+            &["year", "include_snapshot"],
+        ),
         "summary" => (
             "ui.reports.export_summary_pdf",
             &["year", "start", "end", "wallets", "include_snapshot"],
@@ -1027,6 +1038,60 @@ mod tests {
             }
         }
     }
+    /// The return covers its tax year; what the owner holds today is in the PDF on request only.
+    #[test]
+    fn the_austrian_pdf_shows_current_holdings_on_request_only() {
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
+        let conn = book.connection();
+        conn.execute_batch(include_str!("../tests/data/book.sql"))
+            .unwrap();
+        conn.execute_batch("UPDATE profiles SET tax_country='at' WHERE id='p'")
+            .unwrap();
+        let base = dict([("year", Value::Int(2025.into()))]);
+        let (workspace, profile) = kassiber_setup::references::scope(conn, &base).unwrap();
+        for (choice, shown) in [
+            (None, false),
+            (Some(Value::Null), false),
+            (Some(Value::Bool(false)), false),
+            (Some(Value::Bool(true)), true),
+        ] {
+            let mut args = base.clone();
+            if let Some(choice) = choice {
+                replace(&mut args, "include_snapshot", choice);
+            }
+            let (_, document) =
+                austrian_pdf::pdf_document(conn, &workspace, &profile, &args, &Fixed).unwrap();
+            let tables: Vec<_> = document
+                .sections
+                .iter()
+                .flat_map(|section| &section.blocks)
+                .filter_map(|block| match block {
+                    report_design::Block::Table(table) => Some(table.id),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(tables.contains(&"holdings_by_wallet"), shown, "{args:?}");
+            assert!(tables.contains(&"movements") && tables.contains(&"e1kv_kennzahlen"));
+            let command = "reports.export-austrian-e1kv-pdf";
+            let written = artifact_csv::prepare(conn, command, &args, &Fixed).unwrap();
+            let sections = value(&written.metadata, "sections");
+            assert_eq!(
+                artifact_csv::list(sections).contains(&s("bestandsuebersicht")),
+                shown
+            );
+            // The workbook and the CSV bundle keep their holdings table.
+            let command = "reports.export-austrian-e1kv-csv";
+            let bundle = artifact_csv::prepare(conn, command, &args, &Fixed).unwrap();
+            assert!(bundle.files.iter().any(|f| f.name.contains("holdings")));
+        }
+        let mut args = base.clone();
+        replace(&mut args, "include_snapshot", s("yes"));
+        let kind = "ui.reports.export_austrian_e1kv_pdf";
+        let error = resolve(conn, kind, &args, &Fixed).err().unwrap();
+        assert_eq!(error.code, "validation");
+    }
+
     #[test]
     fn portfolio_preview_and_direct_pdf_stay_scoped_even_with_names_hidden() {
         let root = tempfile::tempdir().unwrap();

@@ -58,6 +58,10 @@ callers can re-render the same narrative outside the PDF. The export is
 portfolio-shaped and deliberately omits tax tables; Austrian tax PDFs remain
 the authoritative tax handoff.
 
+`ui.reports.export_austrian_e1kv_pdf` and its print preview take
+`include_snapshot` too. It adds today's holdings to the PDF, which otherwise
+covers the tax year alone; `sections` then lists `bestandsuebersicht`.
+
 In `ui.reports.balance_history` and `reports balance-history`, a holding of an
 asset other than Bitcoin has `market_value: null` until the book has a price
 for it in its own currency. The summary report then leaves that period's total
@@ -422,7 +426,9 @@ shows the newest and lists the others, with full ids, in
 `sharedExternalIdMatches`; a query that matches no row exactly may be a
 qualified `<txid>:<wallet id or label>`, `<txid>:in|out`, or both, which
 selects one row or fails with `ambiguous_reference`. It does not create a
-browser-side search index.
+browser-side search index. With `include_priced_amount: true` the row also
+carries `pricedAmountSat`, the quantity a typed price applies to
+([tax](tax.md#quarantines)).
 
 `ui.transactions.graph` is the read-only transaction-detail graph model. It
 returns one transaction's safe metadata, public input/output references, fee
@@ -1097,7 +1103,8 @@ supported watch-only Electrum files, existing native P2WSH policies
 in Caravan or Coldcard format, and the BBQR or BC-UR frames of such an
 export, one per line. A refused QR capture sets `details.reason`:
 `not_a_wallet`, `private_key`, `cosigner_key`, `mixed_frames`, `too_large`,
-`missing_frames` or `unreadable`. Plaintext BSMS records must match their
+`missing_frames` or `unreadable`. Any other export with a private key or
+recovery words sets `private_key` too. Plaintext BSMS records must match their
 first address and any explicit change branch. The result contains the
 network and one or more accounts with canonical public material, script,
 optional threshold, key origins and first addresses. The user selects
@@ -1955,7 +1962,8 @@ grant cannot authorize graph work. See the
 
 Within the daemon, refresh execution is serialized across recovery, queueing,
 batch fetch and apply. A background tick skips an occupied execution slot; an
-explicit competing refresh returns retryable `project_operation_in_progress`.
+explicit competing refresh returns retryable `project_operation_in_progress`,
+unless the running one is a [live update](#freshness-jobs), which ends for it.
 While [offline mode](privacy-and-security.md#offline-mode) is on, the
 background tick returns before reading the book and resumes once it is off.
 The local-evidence watch worker likewise skips authorized acquisition while it
@@ -2050,6 +2058,36 @@ and best-effort marks the queued job row cancelled.
 Their entire response, including `result`, uses the shared freshness UI
 projection. Private source checkpoints stay in SQLite and are omitted from
 cancel, pause, and resume results as well as status snapshots.
+
+`ui.wallets.live_updates` (admin, desktop only, requires `expected_scope`)
+serves the desktop's **Live updates** switches. Without arguments it lists
+locally which wallets of the book can have them, as rows of `wallet`,
+`binding`, `backend` and `state` (`off`, `connecting` or `live`): Bitcoin
+descriptor wallets that synced before, are not paused, have no second source
+and use an Electrum server marked as operated by the user. The opaque
+`binding` covers the wallet's keys, its server and its route. With `on`, an
+object of wallet and binding, the daemon's connections cover exactly the rows
+that still match, so `"on": {}` ends them all. It holds one connection per
+server. Lock, a book switch, a restore and offline mode end it. After every
+other request that is not a read the daemon compares its connections with the
+rows again and ends those whose binding is gone, for example because the
+default server changed. The desktop then names its wallets again.
+
+A `ui.wallets.live_updates.changed` event carries `wallets` and `state`.
+`live` means a sync is due, because the server reports a change or the
+connection just opened. `connecting` means the connection is gone. The desktop
+then sends `ui.wallets.sync_checked` with the wallet's `live_binding` and
+`process_journals: false`. The daemon refuses a binding that no longer matches
+with `stale_context`, uses a narrowly scoped grant for that one source and
+follows up with no graph lookup. A notice is never wallet data: the sync
+verifies everything.
+
+Nobody waits for such a sync, so it stays out of the way. Reads are answered
+beside it. Any other request ends it first, and the desktop asks again later.
+Until it succeeds it does not touch the source's freshness state: cancelled,
+failed or left behind by a daemon that stopped, it leaves the book as it was,
+and reports stay as ready as before. Its job row records the outcome. A sync
+the user starts takes its place and reports failures as always.
 
 Every user-triggered `ui.wallets.sync` or `ui.wallets.sync_checked`
 (unless `process_journals: false`),
@@ -2457,6 +2495,31 @@ the names of its time; a key named only later shows its current name with
 stored transaction, not who held them, when they signed or in what order, and
 anyone who can write to the book can alter it. The kinds change no balance,
 journal, tax or ownership data.
+
+## Signed messages
+
+`ui.wallets.verify_message` (admin, desktop only) takes exactly `address`,
+`message` and `signature` and returns the `address` and a `result`. It opens no
+book, contacts nothing and stores nothing, so it neither needs `expected_scope`
+nor changes ownership evidence. The message counts byte for byte; spaces and
+line breaks in the address and the signature are ignored. The desktop's message
+field turns CR LF into LF, and some signers normalize Unicode first; such a
+message ends as `invalid`.
+
+| `result` | Meaning |
+| --- | --- |
+| `valid` | the signature was made for this message with the key of this address |
+| `invalid` | it was not, or it is damaged |
+| `unsupported` | an address or kind of signature this check does not cover; it may be good |
+
+Covered are [BIP322](https://github.com/bitcoin/bips/blob/master/bip-0322.mediawiki)
+"simple" signatures for P2WPKH and key-path P2TR addresses, with or without the
+`smp` prefix, and the older Bitcoin signed message format for P2PKH, P2WPKH and
+P2SH-P2WPKH addresses with the header conventions of both BIP137 and Electrum.
+Multisig, script paths, timelocks and BIP322's "full" and "proof of funds"
+formats are `unsupported`: they need a script interpreter. An address that
+cannot be read is refused with `invalid_address`. Kassiber creates no request
+to sign and never signs.
 
 ## Raw transaction bytes
 

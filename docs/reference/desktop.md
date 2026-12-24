@@ -592,6 +592,17 @@ usual local journal step. These single-wallet actions require a daemon
 that checks the wallet ID. Book-wide refreshes and exchange API syncs
 use separate commands without this single-wallet ID check.
 
+**Live updates** in a wallet's connection details syncs that wallet as soon
+as its server reports a change. The switch is off by default and shows only
+for a Bitcoin descriptor wallet that synced before, uses an Electrum server
+marked as yours in Settings, and has no second source such as BTCPay. It
+stays on for this computer: after an app start Kassiber connects again once
+the book is unlocked and online. A sync it starts never gets in the way: other
+actions end it, it comes back later, and one that fails changes nothing about
+the wallet or its reports. A finished one recalculates journals like a book
+refresh does, without pairing transfers. See
+[what the server learns](privacy-and-security.md#external-requests-complete-list).
+
 If the daemon stops, use **Refresh** on the wallet page to reconnect.
 Kassiber rechecks the book, wallet and offline setting before continuing.
 If you selected an older daemon, restart with the bundled daemon.
@@ -1189,11 +1200,12 @@ none starts a sync.
 
 To import an existing Bitcoin wallet, open **Add wallet** and select
 **Hardware wallet** or the wallet export option. Kassiber reads a Ledger,
-BitBox02 or COLDCARD over USB. Every device in the catalog also works with an
+Trezor, BitBox02, COLDCARD, Jade or Specter DIY over USB. Every device in the catalog also works with an
 export.
 
 **Find USB devices** searches once and lists what is connected. A Ledger also
-says whether its Bitcoin app is ready. Choose the device, its address type and
+says whether its Bitcoin app is ready. No other device is opened by the search. A
+Jade's USB chip is also used by other hardware, so the list only calls it possible. Choose the device, its address type and
 account number, then **Read from device** and confirm on the device if it asks.
 A BitBox02 shows a pairing code to compare first. Close other wallet apps, since
 only one can use a device. **Stop reading**, Back or Escape keep the form. The
@@ -1204,8 +1216,22 @@ the review. With two devices of one model connected, only an export works. The
 key then goes through the same review as an export, and nothing is saved before
 **Save wallet**. The path is the standard one for the address type
 (`m/84'`, `m/49'`, `m/44'` or `m/86'`) in the book's network. Use an export for
-other paths, for multisig and for Trezor, Jade, Passport and Specter DIY.
-Kassiber cannot sign, collect a PIN or a passphrase, or change the device.
+other paths, for multisig and for Passport.
+Kassiber cannot sign, collect a PIN or a passphrase, or change the device. That
+has these effects:
+
+- **Jade** has to be unlocked over USB in another app first. Unlocking one needs
+  Blockstream's PIN server on the network, and Kassiber has no code for that
+  request. A locked Jade is refused without a further message to it.
+- **Trezor** takes its PIN and passphrase on its own screen. A Model One, which
+  wants them typed on the computer, has to be unlocked first and needs an export
+  when its passphrase is on. Its firmware has to be 1.7.0 or newer; before
+  that it used another USB interface. A Safe 7 speaks a newer protocol and needs an
+  export too.
+- **Specter DIY** answers only while it is unlocked with USB turned on in its
+  settings.
+
+On Linux the vendor's udev rules, or access to serial ports, may be missing.
 
 For an export, paste a public descriptor, a supported plaintext BSMS coordinator record or an
 account key, scan a QR code, or choose or drop a public file. Animated QR
@@ -1227,6 +1253,12 @@ keys. Checking an export is local. Sync after saving is opt-in.
 
 A new Bitcoin or Liquid wallet starts on the server that most of the book's
 active wallets use, or on the default server. Choosing a server contacts none.
+
+**More → Wallet icon** gives a wallet a picture and a color. It replaces the
+logo in the wallet list, in the sidebar and on the wallet's page. The choice
+stays on this device, in the desktop preferences: two numbers under a hash of
+the book and the wallet, without a name. Hiding amounts shows the usual logo
+again, and **Use default** removes the choice.
 
 For a Bitcoin descriptor wallet, **Details → Output descriptor** lets you
 show the checksummed public descriptor as text or QR, copy it for 30 seconds,
@@ -1274,6 +1306,15 @@ was ever used. Labels are names only and stay out of the CSV.
 **Not observed** means the local snapshot has no output for that address.
 An address beyond the scan horizon may already have been used. Browsing
 neither reserves addresses nor changes the sync range.
+
+**Check signature** in the same tab, or **Check a signed message** in the
+search from any page, checks a message someone signed elsewhere. Enter any
+Bitcoin address, the message and the signature. Kassiber answers on
+this computer whether they fit, and saves nothing
+([what it covers](daemon.md#signed-messages)). A valid signature means that
+whoever made it could use the address's key for this message. It does not show
+who that was, when, or who owns coins, and it never changes ownership evidence
+or source-of-funds facts.
 
 Turn on **Key exposure** to check both branches against the wallet's
 [local report](key-exposure.md). The switch starts off and the desktop
@@ -1660,12 +1701,13 @@ An exact match without competitors has Link, which links it with its default
 kind and policy, or a matching rule's; a likely match or one with competitors
 has Review…, which opens Link manually on its send with the alternatives as the
 choice. A menu holds Not my transfer, which sets it aside, and Choose another
-receipt. Exact candidates with carrying-value policy, no competing
-match and no ownership proof can be linked in groups of up to 50.
-`ui.review.plan` binds their exact transaction IDs, policies, input version and
-book to the confirmation; `ui.review.apply` refuses stale confirmations and
-applies the preview atomically. Taxable and ownership-graph candidates stay
-one at a time. A decision can be undone for 20 seconds
+receipt. **Link N exact matches** previews up to 250 of them in one step: the
+routes with their amounts, the transactions on hold and the tax by year, before
+and after. The core names the matches (`batch_kind` of `ui.transfers.suggest`
+with `batch: true`); Review and Transfers share the button's step and its
+preview. A match the owner unlinked before is never among them, nor is a
+taxable or competing one or an ownership proof; those are linked one at a time.
+The confirmation applies [exactly the preview](custody-resolution.md#a-batch-of-exact-matches). A decision can be undone for 20 seconds
 (`ui.transfers.unpair`, or `ui.transfers.dismissals.delete` for a dismissal).
 Once the owner stops deciding, the journals recalculate. That is local and
 makes no network request. The queued refresh survives navigation, including a
@@ -1779,8 +1821,9 @@ the preview. The ledger's own exports stay on Transactions.
 For portfolio and wealth exports, search wallets by name or chain. **Select
 matches** adds the visible wallets to the checklist. **Apply** confirms the
 selection and updates the preview. If a refresh removes all selected wallets,
-choose at least one again before previewing or saving. The summary also lets
-you choose whether to include current balances.
+choose at least one again before previewing or saving. The summary and the
+Austrian tax report PDF also let you choose whether to include current
+balances; the tax report leaves them out unless you turn them on.
 
 The wealth statement defaults to December 31 of the selected year or
 today's UTC date, whichever comes
@@ -1870,7 +1913,7 @@ bring the saved file and its actions into view, including when you leave a new
 version unsaved. If you saved nothing, they restore the previous scroll position.
 The form shows the same selection and disclosure status for the last PDF,
 including any copies made from the form itself. The saved file's details
-record whether the summary includes current balances or how the wealth
+record whether the summary or Austrian tax report includes current balances or how the wealth
 statement shows values and holdings. For these reports the row above the
 receipt labels the settings for the next export.
 Use **Collapse file details** to hide file actions while keeping the report
@@ -1887,7 +1930,7 @@ cannot turn them back on or change the tables. Hiding names and IDs
 is always available while editing. Editing an option requests a fresh preview.
 The history icon opens the list of earlier PDFs saved during this preview,
 most recent first. Each entry shows the book filename and whether the file
-contains names and IDs. For summaries it also shows whether current balances
+contains names and IDs. For summaries and Austrian tax reports it also shows whether current balances
 are included. For wealth statements it shows the valuation and breakdown
 chosen for that version. Each entry also lists its copies by number and path.
 You can open the book file or a copy in the system viewer or show it in its

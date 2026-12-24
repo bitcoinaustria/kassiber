@@ -227,6 +227,30 @@ pub fn open_pairing_review(app: &mut App) {
     links::open_pairing_review(app)
 }
 
+// ---- Seams with Transfers (custody/suggestions) ------------------------------------------------
+
+/// How many of these suggestions one press links.
+pub fn batch_size(candidates: &[serde_json::Value]) -> usize {
+    state::batch(candidates).len()
+}
+
+/// Previews linking the exact matches of the page's list.
+pub fn link_exact(app: &mut App) {
+    state::link_exact(app)
+}
+
+/// The preview, over the page that opened it.
+pub fn mount_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
+    if dialogs::over_transfers(app) {
+        dialogs::mount(app, tk, layer);
+    }
+}
+
+/// Closes the preview unless it is being applied; true when one was open.
+pub fn close_dialog(app: &mut App) -> bool {
+    dialogs::over_transfers(app) && dialogs::escape(app)
+}
+
 /// Toggles a popover of this area.
 pub fn toggle(app: &mut App, p: Popup) {
     app.review.popup = if app.review.popup.as_ref() == Some(&p) {

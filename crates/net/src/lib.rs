@@ -603,9 +603,10 @@ impl Route {
                 .record(&self.request, endpoint, Operation::Dns, 0);
             // This is the sole system resolver boundary. SOCKS target names
             // never reach it. std's blocking resolver cannot enforce a deadline.
-            (endpoint.host.as_str(), endpoint.port)
-                .to_socket_addrs()?
-                .collect()
+            let (host, port) = (endpoint.host.clone(), endpoint.port);
+            self.interruptible(move || {
+                Ok((host.as_str(), port).to_socket_addrs()?.collect::<Vec<_>>())
+            })??
         };
         let mut last = None;
         for address in addresses {
@@ -617,7 +618,8 @@ impl Route {
             self.gate
                 .ledger
                 .record(&self.request, endpoint, Operation::Connect, 0);
-            match TcpStream::connect_timeout(&address, remaining(deadline)?) {
+            let left = remaining(deadline)?;
+            match self.interruptible(move || TcpStream::connect_timeout(&address, left))? {
                 Ok(stream) => {
                     let _ = stream.set_nodelay(true);
                     let mut connection = Transport {
@@ -648,6 +650,26 @@ impl Route {
         Err(Error::Io(last.unwrap_or_else(|| {
             io::Error::new(io::ErrorKind::NotFound, "no route addresses")
         })))
+    }
+
+    /// Waits for a system call that std cannot interrupt, but no longer than the
+    /// consent holds. What such a call still brings afterwards is dropped.
+    fn interruptible<T: Send + 'static>(
+        &self,
+        call: impl FnOnce() -> io::Result<T> + Send + 'static,
+    ) -> Result<io::Result<T>, Error> {
+        let (done, result) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("kassiber-connect".into())
+            .spawn(move || done.send(call()))
+            .map_err(Error::Io)?;
+        loop {
+            match result.recv_timeout(NOTICE) {
+                Ok(result) => return Ok(result),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => self.check()?,
+                Err(_) => return Err(Error::Io(io::ErrorKind::Interrupted.into())),
+            }
+        }
     }
 
     /// Fetch the certificate chain a TLS server presents, for an explicit user
@@ -758,6 +780,9 @@ fn remaining(deadline: Instant) -> Result<Duration, Error> {
         .ok_or(Error::InvalidTimeout)
 }
 
+/// How soon a wait notices that its consent is gone.
+const NOTICE: Duration = Duration::from_millis(250);
+
 /// Guarded stream. All writes (including SOCKS negotiation) recheck policy.
 /// There is deliberately no AsRawFd, IntoRawSocket, try_clone or TcpStream getter.
 struct Transport {
@@ -799,7 +824,7 @@ impl Transport {
         } else if !self.route.consent.active.load(Ordering::SeqCst) {
             return Err(io::Error::other(Error::ConsentRevoked));
         }
-        let timeout = self.timeout()?;
+        let timeout = self.timeout()?.min(NOTICE);
         if self.read_timeout != Some(timeout) {
             self.stream.set_read_timeout(Some(timeout))?;
             self.read_timeout = Some(timeout);
@@ -821,14 +846,23 @@ impl Transport {
 
 impl Read for Transport {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        self.prepare_read()?;
-        let count = self.pending.read(bytes)?;
-        if count != 0 {
-            return Ok(count);
+        let started = Instant::now();
+        loop {
+            self.prepare_read()?;
+            let count = self.pending.read(bytes)?;
+            if count != 0 {
+                return Ok(count);
+            }
+            match self.stream.read(bytes) {
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) && started.elapsed() < self.timeout
+                        && self.deadline.is_none_or(|at| Instant::now() < at) => {}
+                result => return result.map_err(|error| self.deadline_error(error)),
+            }
         }
-        self.stream
-            .read(bytes)
-            .map_err(|error| self.deadline_error(error))
     }
 }
 

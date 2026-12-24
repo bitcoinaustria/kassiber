@@ -39,9 +39,13 @@ zeroize = "1.8"
 # Animated QR codes of public wallet exports (src/wallets/add/scanner.rs).
 kassiber-qr-frames = { path = "../qr-frames" }
 # Public account keys from a USB hardware wallet (src/wallets/add/usb). Never enable the discovery
-# service (automatic polling), `jade` (its PIN server support adds an HTTP client) or `specter`
-# (serial ports through an MPL crate).
+# service (automatic polling) or `jade` (its PIN server support adds an HTTP client). Jade, Specter
+# DIY and Trezor need three requests each, which the app speaks itself: over a serial port, in Jade's
+# case as CBOR, and over a USB interface HIDAPI cannot open.
 async-hwi = { version = "=0.0.35", default-features = false, features = ["bitbox", "coldcard", "ledger"] }
+minicbor = { version = "2", features = ["alloc"] }
+nusb = "=0.2.10"
+serialport = { version = "=4.10.1", default-features = false }
 bitcoin = "0.32"
 tokio = { version = "1", features = ["rt", "time"] }
 # Offline output descriptor QR encoding. Rune and the scanner only display or read images.

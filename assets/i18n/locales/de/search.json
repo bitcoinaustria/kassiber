@@ -88,6 +88,10 @@
     "change-passphrase": {
       "title": "Passphrase ändern",
       "subtitle": "Einstellungen für Sperre & Verschlüsselung öffnen"
+    },
+    "check-message": {
+      "title": "Signierte Nachricht prüfen",
+      "subtitle": "Passt eine Signatur zu einer Adresse? BIP322 und das ältere Format"
     }
   },
   "settings": {

@@ -149,6 +149,29 @@
     "removed": "Saving removes unavailable accounts from this group.",
     "noMatches": "No matching accounts."
   },
+  "message": {
+    "open": "Check signature",
+    "title": "Check a signed message",
+    "about": "Checked on this computer. Nothing is sent or saved.",
+    "address": "Bitcoin address",
+    "text": "Message",
+    "signature": "Signature",
+    "check": "Check",
+    "valid": {
+      "title": "The signature is valid",
+      "detail": "Whoever made it could use this address's key for this message. It does not show who that was, when, or who owns any coins."
+    },
+    "invalid": {
+      "title": "The signature does not fit",
+      "detail": "It was not made for exactly this address and message. Every character of the message counts, spaces and line breaks too."
+    },
+    "unsupported": {
+      "title": "Kassiber cannot check this signature",
+      "detail": "It checks addresses with a single key: BIP322 (simple) for SegWit and Taproot, and the older Bitcoin message format. The signature may still be good."
+    },
+    "wrongAddress": "This is not a Bitcoin address.",
+    "failed": "The signature could not be checked."
+  },
   "explorer": {
     "deposit": "Receive",
     "change": "Change",
@@ -620,6 +643,14 @@
       "created": "Created",
       "kassiberId": "Kassiber ID"
     },
+    "live": {
+      "title": "Live updates",
+      "about": "Syncs this wallet as soon as {{server}} reports a change. While Kassiber is unlocked, the server sees that it is connected and which addresses it watches.",
+      "connected": "Connected. Changes sync by themselves.",
+      "again": "The last update did not finish. Kassiber tries again.",
+      "connecting": "Connecting…",
+      "offline": "Paused while offline"
+    },
     "reveal": {
       "public": "Output descriptor",
       "copyPublic": "Copy output descriptor",
@@ -1026,7 +1057,7 @@
     },
     "frames": "Frames scanned",
     "cameraFallback": "Camera {{index}}",
-    "scannedNote": "Wallet material scanned. Review the pasted field after applying it.",
+    "scannedNote": "Wallet code scanned. Compare its addresses before you save.",
     "couldNotStart": "Could not start the camera.",
     "couldNotSwitch": "Could not switch camera.",
     "useScannedText": "Use scanned text",
@@ -1063,7 +1094,7 @@
     "frames": "QR code content",
     "refused": {
       "not_a_wallet": "This QR code does not hold a public Bitcoin wallet Kassiber can read.",
-      "private_key": "This QR code holds a private key. Kassiber did not keep it. Export the public account instead.",
+      "private_key": "This holds a private key or recovery words. Kassiber did not keep it. Export the public account instead.",
       "cosigner_key": "This QR code holds one key of a multisig wallet. Export the whole wallet from the app that created it.",
       "mixed_frames": "These frames belong to different QR codes. Start again with one export.",
       "too_large": "This export is too large.",
@@ -3005,25 +3036,55 @@
     "prepare": {
       "ledger": "Unlock your Ledger and open the Bitcoin app, or Bitcoin Test for a test network. Close Ledger Live.",
       "coldcard": "Unlock your COLDCARD and turn on USB in its settings.",
-      "bitbox": "Connect and unlock your BitBox02. Close the BitBoxApp."
+      "bitbox": "Connect and unlock your BitBox02. Close the BitBoxApp.",
+      "jade": "Unlock your Jade over USB with the Blockstream app, then close the app. Kassiber does not unlock it.",
+      "specter-diy": "Unlock your Specter DIY and turn on USB in its settings.",
+      "trezor": "Connect and unlock your Trezor. Close Trezor Suite."
     },
     "problem": {
       "notFound": "{{device}} not found. Connect it, unlock it and try again.",
       "multiple": "More than one {{device}} is connected. Leave only one connected.",
+      "multipleJade": "More than one connected USB device could be your {{device}}. Disconnect the others.",
       "busy": "Could not open {{device}}. Close other wallet apps and check the USB permissions.",
       "pending": "Your {{device}} still has an earlier request open. Answer it there or reconnect the device, then try again.",
       "app": "Unlock your {{device}} and open the Bitcoin app. Use Bitcoin Test for a test network.",
+      "locked": "{{device}} is locked. Unlock it and try again.",
+      "lockedJade": "{{device}} is locked. Unlock it over USB with the Blockstream app and close the app, or use an export.",
+      "lockedSpecter": "{{device}} does not answer. Unlock it and turn on USB in its settings.",
+      "passphrase": "This {{device}} asks for its passphrase on the computer. Kassiber never takes one. Use an export.",
+      "notSetUp": "{{device}} has no wallet yet. Set it up first.",
       "refused": "The request was declined on your {{device}}.",
       "network": "{{device}} or this book uses another Bitcoin network. Check both and try again.",
       "timeout": "No answer from {{device}}. Reconnect it and try again.",
+      "unsupported": "Kassiber cannot read this {{device}} model over USB. Use an export.",
       "other": "Could not read this account from {{device}}. Check the address type or use an export."
     },
     "state": {
       "connected": "Connected",
+      "possible": "Possibly this device, by its USB chip",
       "ready": "Ready",
       "app": "Unlock it and open the Bitcoin app",
       "busy": "In use by another app",
       "multiple": "Disconnect all but one device of this type and search again."
     }
+  },
+  "icon": {
+    "title": "Wallet icon",
+    "reset": "Use default",
+    "picture": "Picture",
+    "color": "Color",
+    "vault": "Vault",
+    "everyday": "Everyday",
+    "savings": "Savings",
+    "company": "Company",
+    "donations": "Donations",
+    "multisig": "Multisig",
+    "hardware": "Hardware",
+    "amber": "Amber",
+    "mint": "Mint",
+    "blue": "Blue",
+    "violet": "Violet",
+    "rose": "Rose",
+    "slate": "Slate"
   }
 }

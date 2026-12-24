@@ -1,5 +1,5 @@
 #![cfg(feature = "test-harness")]
-use kassiber_envelope::{dict, get, py_str, s};
+use kassiber_envelope::{dict, get, py_str, s, set};
 use kassiber_pyjson::{Options, Value};
 use kassiber_transfers::review_operations::{canonical, digest, normalize};
 
@@ -125,4 +125,34 @@ fn shared_answers_bind_an_explicit_bounded_set_and_exact_amounts() {
     let undo = serde_json::json!({"type":"undo_shared_residual","txids":[a],"reason":"Undo"});
     assert!(normalize_json(&serde_json::json!([undo])).is_ok());
     assert!(normalize_json(&serde_json::json!([op, undo])).is_err());
+}
+
+#[test]
+fn only_a_batch_of_whole_exact_matches_may_exceed_the_usual_limit() {
+    let pair = |i: usize, mark: bool| {
+        let mut op = dict([
+            ("type", s("pair")),
+            ("out_transaction_id", s(format!("out-{i}"))),
+            ("in_transaction_id", s(format!("in-{i}"))),
+            ("policy", s("carrying-value")),
+            ("pair_kind", s("manual")),
+            ("reason", s("Exact")),
+        ]);
+        if mark {
+            set(&mut op, "exact_match", Value::Bool(true));
+        }
+        op
+    };
+    let batch = |n, mark| (0..n).map(|i| pair(i, mark)).collect::<Vec<_>>();
+    let fits = |operations: Vec<Value>| normalize(&Value::List(operations)).is_ok();
+    assert!(fits(batch(250, true)));
+    assert!(!fits(batch(251, true)));
+    assert!(!fits(batch(51, false)));
+    // Nothing rides along with a batch, and no part of a transaction either.
+    let mut mixed = batch(2, true);
+    mixed.push(pair(2, false));
+    assert!(!fits(mixed));
+    let mut partial = batch(2, true);
+    set(&mut partial[0], "out_amount_msat", 5.into());
+    assert!(!fits(partial));
 }

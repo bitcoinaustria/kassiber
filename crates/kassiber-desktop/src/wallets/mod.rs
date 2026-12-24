@@ -5,6 +5,7 @@
 //! functions below. Submodules:
 //! - `conn`: the connection record and lib/connectionDisplay.ts helpers.
 //! - `common`: status pill, asset badge, logos, headless pump helpers.
+//! - `live`: live updates over the wallet's own Electrum server (Rust only).
 //! - `list`: routes/Connections.tsx (+ components/kb/wallets/Wallets*).
 //! - `imports`: routes/Imports.tsx (+ shadcnblocks/settings-integrations4).
 //! - `detail`: routes/ConnectionDetail.tsx (wallet detail and its panels).
@@ -32,8 +33,10 @@ pub mod conn;
 pub mod coverage;
 pub mod detail;
 pub mod groups;
+pub mod icon;
 pub mod imports;
 pub mod list;
+pub mod live;
 pub mod node;
 pub mod reimport;
 pub mod sources;
@@ -57,6 +60,7 @@ pub struct Ui {
     pub imports: imports::State,
     pub detail: detail::State,
     pub node: node::State,
+    pub live: live::State,
     pub add: add::State,
     pub assets: assets::State,
     /// The Coverage card on a wallet's page.
@@ -130,6 +134,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     tree::poll(app);
     let mut changed = add::poll(app, tx);
+    changed |= live::poll(app, tx);
     if !owns(app.route.path()) {
         return changed;
     }
@@ -205,6 +210,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     behind::on_reply(app, tag, r);
     checks::on_reply(app, tag, r);
     add::on_reply(app, tag, r);
+    live::on_reply(app, tag, r);
     assets::on_reply(app, tag, r);
 }
 

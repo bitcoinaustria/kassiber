@@ -33,6 +33,8 @@ pub struct Consent {
     grants: Mutex<Vec<Arc<FetchConsent>>>,
     graph_grants: Mutex<Vec<super::graph::Grant>>,
     pub(super) report_read: bool,
+    /// A live update asked for it, not the user ([`crate::live`]).
+    pub(super) unattended: bool,
 }
 
 impl Consent {
@@ -44,7 +46,27 @@ impl Consent {
             grants: Mutex::new(vec![]),
             graph_grants: Mutex::new(vec![]),
             report_read: false,
+            unattended: false,
         }
+    }
+    /// A sync that a live update asks for: one wallet from the one server its
+    /// switch was turned on for, and nothing beside it.
+    pub fn live_update(plan: &Plan) -> Result<Self> {
+        if !plan.only_onchain_wallet() {
+            return Err(AppError::new(
+                "validation",
+                "A live update syncs one wallet's on-chain history",
+            ));
+        }
+        Ok(Self {
+            unattended: true,
+            ..Self::explicit_trigger(plan)
+        })
+    }
+    /// Started by a feature the user turned on, not by this very action: its
+    /// grants stay narrow and it leads to no further request.
+    fn automatic(&self) -> bool {
+        self.report_read || self.unattended
     }
     /// A report read under a book whose freshness policy enables report-read
     /// refresh. Each fetch re-checks that policy and its source class, and no
@@ -109,7 +131,7 @@ impl Consent {
     }
 
     fn collect_graph(&self, grant: super::graph::Grant) {
-        if self.report_read || self.check().is_err() {
+        if self.automatic() || self.check().is_err() {
             return;
         }
         if let Ok(mut grants) = self.graph_grants.lock() {
@@ -139,7 +161,7 @@ impl Consent {
     }
     fn grant(&self, action: &Fetch) -> Result<Arc<FetchConsent>> {
         self.check()?;
-        let grant = Arc::new(if self.report_read {
+        let grant = Arc::new(if self.automatic() {
             FetchConsent::narrowly_scoped(action)
         } else {
             FetchConsent::explicit_trigger(action)
@@ -768,7 +790,7 @@ impl<B: FnMut(&Connection, &str) -> Result<Json>> Handler for Native<'_, B> {
         action: &crate::sync::Sync,
         sources: &mut dyn wallet::Sources,
     ) -> Result<Option<Vec<Value>>> {
-        if self.proof.report_read {
+        if self.proof.automatic() {
             return Ok(None);
         }
         self.proof.check()?;

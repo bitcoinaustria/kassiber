@@ -32,6 +32,7 @@ pub enum Action {
     AddWallet,
     ProcessJournals,
     Lock,
+    CheckMessage,
     Settings,
     FullRescan,
     /// The planned sale the query describes, on Reports.
@@ -709,7 +710,7 @@ impl TransactionIndex {
 fn fixed_entries(app: &App) -> Entries {
     let mut out = Entries::new();
     // Actions (`search:action.*`): title and subtitle both match.
-    let actions: [(&str, Option<String>, &'static Icon, Action); 6] = [
+    let actions: [(&str, Option<String>, &'static Icon, Action); 7] = [
         (
             "sync-wallets",
             Some(shortcut("R", false)),
@@ -746,6 +747,7 @@ fn fixed_entries(app: &App) -> Entries {
             &I::LOCK_KEYHOLE,
             Action::Nav("/settings/security".into()),
         ),
+        ("check-message", None, &I::FILE_CHECK, Action::CheckMessage),
     ];
     for (id, sc, icon, action) in actions {
         let title = t(&format!("search:action.{id}.title"));
@@ -1287,6 +1289,7 @@ fn run(app: &mut App, action: Action) {
         Action::AddWallet => crate::native::intent::add_wallet(app),
         Action::ProcessJournals => app.process_journals(),
         Action::Lock => super::overlays::lock(app),
+        Action::CheckMessage => super::message_check::open(app),
         Action::Settings => crate::settings::open(app),
         Action::PlanSale => crate::reports::plan::open_found(app),
     }
@@ -1914,6 +1917,24 @@ mod tests {
         crate::app::tests::answer(a, &id, kind, json!({"transaction":row}));
         a.pump();
         assert!(a.read(kind).is_none());
+    }
+
+    #[test]
+    fn the_message_check_opens_from_any_page_without_a_wallet() {
+        let mut a = crate::app::tests::quiet_app();
+        a.locked = false;
+        a.route = crate::app::Route("/reports".into());
+        a.shell.popup = Some(Popup::Search);
+        a.shell.search = rune::TextEdit::new("bip322");
+        let index = (results(&a).items.iter())
+            .position(|it| it.action == Action::CheckMessage)
+            .expect("listed");
+        let version = results(&a).version;
+        select(&mut a, index, version);
+        assert!(a.shell.message_check.is_some());
+        assert_eq!(a.route.path(), "/reports");
+        a.reset_book_state();
+        assert!(a.shell.message_check.is_none(), "not behind a lock");
     }
 
     #[test]

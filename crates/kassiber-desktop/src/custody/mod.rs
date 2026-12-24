@@ -124,7 +124,7 @@ pub fn on_leave(app: &mut App) {
         components::close_form(app);
     }
     app.custody.comps.action_error = None;
-    suggestions::close_bulk(app);
+    crate::review::close_dialog(app);
     suggestions::close_popup(app);
     let s = &mut app.custody.sugg;
     s.undo = None;
@@ -266,6 +266,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return economics::payments::back(app)
             || page::escape_menu(app)
             || suggestions::escape(app)
+            || crate::review::close_dialog(app)
             || rules::escape(app)
             || gaps::escape(app)
             || components::escape(app)

@@ -6,6 +6,8 @@ use kassiber_pyjson::{dumps, Key, Options, PyStr, Value};
 use std::collections::BTreeSet;
 
 pub const MAX_OPERATIONS: usize = 50;
+/// Pairs in one batch of exact matches, each checked against the matcher.
+pub const MAX_EXACT_PAIRS: usize = 250;
 pub const MAX_ARTIFACT_BYTES: usize = 1_000_000;
 /// Transactions one `accept_coarse_prices` operation may name.
 pub const MAX_ACCEPTED_PRICES: usize = 5000;
@@ -118,7 +120,7 @@ fn supported(message: &str, choices: &[&str]) -> AppError {
 /// shortfall as network fees the owner attests instead of a suspense.
 fn extension_fields(kind: &str) -> &'static [&'static str] {
     match kind {
-        "pair" => &["residual"],
+        "pair" => &["residual", "exact_match"],
         _ => &[],
     }
 }
@@ -387,12 +389,40 @@ fn shared(operation: &mut Value, undo: bool, seen: &mut BTreeSet<String>) -> Res
     Ok(())
 }
 
+/// Whether the operations are one batch of exact matches: whole transfers
+/// that keep their basis, and nothing else beside them.
+pub fn exact_batch(operations: &[Value]) -> Result<bool> {
+    let marked = |op: &Value| get(op, "exact_match").is_some();
+    if !operations.iter().any(marked) {
+        return Ok(false);
+    }
+    let whole = |op: &Value| {
+        get(op, "type") == Some(&s("pair"))
+            && get(op, "exact_match") == Some(&Value::Bool(true))
+            && get(op, "policy") == Some(&s("carrying-value"))
+            && get(op, "residual").is_none()
+            && get(op, "out_amount_msat").is_none()
+    };
+    if operations.iter().all(whole) {
+        return Ok(true);
+    }
+    Err(error(
+        "A batch of exact matches holds only whole carrying-value pairs with exact_match true",
+    ))
+}
+
 pub fn normalize(operations: &Value) -> Result<Value> {
-    if !matches!(operations, Value::List(operations) if (1..=MAX_OPERATIONS).contains(&operations.len()))
-    {
-        return Err(error(format!(
-            "Review requires 1 to {MAX_OPERATIONS} operations"
-        )));
+    let batch = match operations {
+        Value::List(operations) => operations.as_slice(),
+        _ => &[],
+    };
+    let limit = if exact_batch(batch)? {
+        MAX_EXACT_PAIRS
+    } else {
+        MAX_OPERATIONS
+    };
+    if !(1..=limit).contains(&batch.len()) {
+        return Err(error(format!("Review requires 1 to {limit} operations")));
     }
     let encoded = canonical(operations)?;
     if encoded.len() > MAX_ARTIFACT_BYTES {

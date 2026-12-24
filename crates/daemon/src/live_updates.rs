@@ -1,0 +1,113 @@
+//! `ui.wallets.live_updates`: which wallets can have live updates, and which of
+//! them the desktop's switches say are on. Without `on` it only lists. With
+//! `on`, each such wallet and the binding it was switched on for, the standing
+//! connections cover exactly those wallets, so an empty list
+//! switches everything off. Changes and lost connections arrive as events; on a
+//! change the desktop runs its normal checked sync.
+use super::*;
+use kassiber_envelope::py_str;
+use kassiber_wallets::live::{Event, Sink};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) const KIND: &str = "ui.wallets.live_updates";
+/// `{"wallets": [ids], "state": "live" | "connecting"}`: `live` asks for a
+/// sync of these wallets now.
+const EVENT: &str = "ui.wallets.live_updates.changed";
+
+fn report(output: &Output, event: Event) -> bool {
+    let (state, wallets) = match event {
+        Event::Changed(wallets) => ("live", wallets),
+        Event::Lost(wallets) => ("connecting", wallets),
+    };
+    let wallets = wallets.iter().map(|id| s(id.as_str())).collect();
+    let data = dict([("wallets", Value::List(wallets)), ("state", s(state))]);
+    output.event(EVENT, data).is_ok()
+}
+
+impl Daemon {
+    /// Ends every connection, before the book closes or changes and in offline
+    /// mode. The desktop names its wallets again afterwards.
+    pub(crate) fn end_live_updates(&mut self) {
+        let lost = self.live_updates.recheck(None);
+        self.report_lost(lost);
+    }
+
+    /// After a request that can change a wallet, its server or the book: ends
+    /// the connections whose consent no longer covers them.
+    pub(crate) fn recheck_live_updates(&mut self) {
+        if self.live_updates.is_empty() {
+            return;
+        }
+        let offer = self.book.as_mut().and_then(|book| book.live_updates().ok());
+        let lost = self.live_updates.recheck(offer.as_ref());
+        self.report_lost(lost);
+    }
+
+    fn report_lost(&self, lost: BTreeSet<String>) {
+        if !lost.is_empty() {
+            report(&self.output, Event::Lost(lost));
+        }
+    }
+}
+
+/// Refuses a sync that a live update asks for once the switch does not cover
+/// its wallet and server any more.
+pub(crate) fn granted(
+    book: &mut dyn Book,
+    wallet: Option<&Value>,
+    binding: &Value,
+) -> Result<(), AppError> {
+    let wallet = wallet.map(py_str).unwrap_or_default();
+    if book.live_updates()?.covers(&wallet, &py_str(binding)) {
+        return Ok(());
+    }
+    Err(AppError::new(
+        "stale_context",
+        "The wallet or its server changed since live updates were switched on",
+    ))
+}
+
+pub(crate) fn handle(daemon: &mut Daemon, args: Option<&Value>, id: &RequestId) -> Handled {
+    let on = match crate::wallets::json_args(args.unwrap_or(&dict::<&str>([])))?.get("on") {
+        None => None,
+        Some(on) => Some(
+            serde_json::from_value::<BTreeMap<String, String>>(on.clone())
+                .map_err(|_| AppError::new("validation", "Invalid live updates request"))?,
+        ),
+    };
+    if let Some(locked) = daemon.open_lazily(id)? {
+        return Ok((Some(locked), false));
+    }
+    if on.is_some() {
+        // It may be for a wallet that is switched off now.
+        daemon.end_unattended_sync()?;
+    }
+    let output = daemon.output.clone();
+    let sink: Sink = Arc::new(move |event| report(&output, event));
+    let Daemon {
+        book, live_updates, ..
+    } = daemon;
+    let offer = book.as_mut().expect("opened above").live_updates()?;
+    if let Some(on) = on {
+        live_updates.apply(&offer, &on, &sink);
+    }
+    let wallets = offer
+        .targets
+        .iter()
+        .map(|target| {
+            dict([
+                ("wallet", s(target.wallet.as_str())),
+                ("binding", s(target.binding.as_str())),
+                ("backend", s(target.backend_name.as_str())),
+                ("state", s(live_updates.state(target))),
+            ])
+        })
+        .collect();
+    Ok((
+        Some(with_request_id(
+            success(KIND, dict([("wallets", Value::List(wallets))])),
+            id,
+        )),
+        false,
+    ))
+}

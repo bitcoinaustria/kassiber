@@ -12,6 +12,7 @@ pub(crate) mod crash;
 mod exposure;
 mod keys;
 pub(crate) mod maint;
+pub(crate) mod message_check;
 mod network;
 mod notifications;
 pub(crate) mod overlays;
@@ -107,6 +108,7 @@ pub struct ShellUi {
     pub support_open: bool,
     /// Support's "Donate sats" asks before it hands the donation page to the browser.
     pub donate_confirm: bool,
+    pub message_check: Option<Box<message_check::State>>,
     pub extras_open: bool,
     /// The narrow-window rail opened by the toggle (never rewrites `prefs.nav_collapsed`).
     pub nav_peek: bool,
@@ -152,6 +154,7 @@ impl Default for ShellUi {
             skip_focused: false,
             support_open: false,
             donate_confirm: false,
+            message_check: None,
             extras_open: false,
             nav_peek: false,
             search: TextEdit::new(""),
@@ -251,6 +254,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         "shell.resolve" => search::on_resolve(app, r),
         "shell.switch_profile" => books::on_switched(app, r),
         "shell.select_project" => books::on_project_selected(app, r),
+        message_check::TAG => message_check::reply(app, r),
         "shell.offline_set" => network::on_offline_set(app, r),
         t if t.starts_with("shell.probe") => network::on_probe(app, r),
         _ => {}
@@ -1244,6 +1248,7 @@ fn frame(
             search::mount(app, tk, cx.window_size(), layer);
         }
         sidebar::donate_dialog(app, tk, layer);
+        message_check::mount(app, tk, layer);
     }
     overlays::toasts(app, tk, layer);
     root
