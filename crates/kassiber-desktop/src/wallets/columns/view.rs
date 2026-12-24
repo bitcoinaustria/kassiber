@@ -230,10 +230,11 @@ fn wallet(app: &App, tk: &Tk, layer: &mut Vec<El>, s: &State) -> El {
     }
     let anchor = "columns-wallet";
     let list = super::wallets(app);
-    let new = matches!(s.target, Target::New(_));
+    let target = super::target(app);
+    let new = matches!(target, Target::New(_));
     let name = super::new_name(app);
     let named = tr("connections:columns.newNamed", &[("name", &name)]);
-    let label = match &s.target {
+    let label = match &target {
         Target::New(_) => named.clone(),
         Target::Wallet(id) => list
             .iter()
@@ -249,11 +250,11 @@ fn wallet(app: &App, tk: &Tk, layer: &mut Vec<El>, s: &State) -> El {
                 t("connections:columns.newWallet")
             })
             .checked(new)
-            .on_select(|a: &mut App| {
+            .on_select(move |a: &mut App| {
                 let s = stm(a);
                 s.menu = None;
-                if !matches!(s.target, Target::New(_)) {
-                    s.target = Target::New(None);
+                if !new {
+                    s.target = Some(Target::New(None));
                 }
             }),
         )];
@@ -279,11 +280,11 @@ fn wallet(app: &App, tk: &Tk, layer: &mut Vec<El>, s: &State) -> El {
                     Entry::Item(
                         Item::new(label.clone())
                             .revealed(Cut::Middle)
-                            .checked(s.target == Target::Wallet(id.clone()))
+                            .checked(target == Target::Wallet(id.clone()))
                             .on_select(move |a: &mut App| {
                                 let s = stm(a);
                                 s.menu = None;
-                                s.target = Target::Wallet(to.clone());
+                                s.target = Some(Target::Wallet(to.clone()));
                             }),
                     )
                 })
@@ -374,7 +375,10 @@ fn result(tk: &Tk, receipt: &Receipt) -> El {
         .child(
             text(tr(
                 "connections:columns.done",
-                &[("counts", &receipt.counts.text())],
+                &[
+                    ("wallet", &receipt.label),
+                    ("counts", &receipt.counts.text()),
+                ],
             ))
             .font(tk.tsm(500.).features("'tnum' 1"))
             .color(tk.fg)

@@ -164,6 +164,38 @@ impl Counts {
     }
 }
 
+/// An earlier import of a table (`ui.imports.list`).
+#[derive(Clone, Debug, Default, Deserialize)]
+pub(super) struct Run {
+    pub wallet_id: Option<String>,
+    #[serde(default)]
+    pub source_format: String,
+    pub source_filename: Option<String>,
+    #[serde(default)]
+    pub column_map: Value,
+    #[serde(default)]
+    pub rolled_back: bool,
+}
+
+/// The wallet this table went into last time: the same file, else the same columns. A second
+/// wallet for it would count its coins twice.
+pub(super) fn known_wallet(runs: &[Run], file: &str, plan: &Value) -> Option<String> {
+    let used = |plan: &Value| -> Vec<(Option<u64>, String)> {
+        let columns = plan["columns"].as_array().into_iter().flatten();
+        let columns = columns.map(|c| {
+            let field = c["field"].as_str().unwrap_or("ignore");
+            (c["index"].as_u64(), field.to_owned())
+        });
+        columns.filter(|(_, field)| field != "ignore").collect()
+    };
+    let now = used(plan);
+    let ours = |r: &&Run| r.source_format == "generic_ledger" && !r.rolled_back;
+    let runs = || runs.iter().filter(ours);
+    let same = runs().find(|r| r.source_filename.as_deref() == Some(file));
+    let alike = || runs().find(|r| !now.is_empty() && used(&r.column_map["table_match"]) == now);
+    same.or_else(alike)?.wallet_id.clone()
+}
+
 /// Why rows stayed out of an import.
 #[derive(Clone, Debug, Deserialize)]
 pub(super) struct LeftOut {
@@ -178,22 +210,23 @@ pub(super) struct Choice {
     pub unit: Option<String>,
 }
 
-/// What `column` is read as under `plan`: a change shows before its answer is in.
+fn planned<'a>(plan: &'a Value, column: &Column) -> Option<&'a Value> {
+    let list = plan["columns"].as_array()?;
+    let at = |c: &&Value| c["index"].as_u64() == Some(column.index as u64);
+    list.iter().find(at)
+}
+
+/// What `column` is read as under `plan`: a change shows before its answer is in. A unit the
+/// daemon only took from the rows is not in the plan, but shows.
 pub(super) fn shown(plan: &Value, column: &Column) -> Choice {
-    let planned = plan["columns"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|c| c["index"].as_u64() == Some(column.index as u64));
-    match planned.and_then(|c| Some((c["field"].as_str()?, c["unit"].as_str()))) {
-        Some((field, unit)) => Choice {
-            field: field.to_owned(),
-            unit: unit.map(str::to_owned),
-        },
-        None => Choice {
-            field: column.field.clone(),
-            unit: column.unit.clone(),
-        },
+    let choice = planned(plan, column);
+    let field = choice.and_then(|c| c["field"].as_str());
+    let field = field.unwrap_or(&column.field);
+    let unit = choice.and_then(|c| c["unit"].as_str());
+    let read = column.unit.as_deref().filter(|_| field == column.field);
+    Choice {
+        field: field.to_owned(),
+        unit: unit.or(read).map(str::to_owned),
     }
 }
 
@@ -237,26 +270,28 @@ pub(super) fn choices(plan: &Value, column: &Column) -> (Vec<Choice>, Vec<Choice
     (near, far)
 }
 
-/// The plan with one column read as `choice`. The list is sent whole, and the column that had
-/// the field before lets it go.
+/// The plan with one column read as `to`. The list is sent whole, and the column that had the
+/// field before lets it go. What the daemon has not settled stays out, so it still asks.
 pub(super) fn set_column(plan: &Value, columns: &[Column], index: usize, to: &Choice) -> Value {
+    let entry = |index: usize, field: &str, unit: Option<&str>| {
+        let mut entry = json!({"index": index, "field": field});
+        if let Some(unit) = unit {
+            entry["unit"] = json!(unit);
+        }
+        entry
+    };
     let list: Vec<Value> = columns
         .iter()
         .map(|column| {
-            let mut choice = shown(plan, column);
             if column.index == index {
-                choice = to.clone();
-            } else if choice.field == to.field && to.field != "ignore" {
-                choice = Choice {
-                    field: "ignore".into(),
-                    unit: None,
-                };
+                return entry(index, &to.field, to.unit.as_deref());
             }
-            let mut entry = json!({"index": column.index, "field": choice.field});
-            if let Some(unit) = choice.unit {
-                entry["unit"] = json!(unit);
+            let field = shown(plan, column).field;
+            if field == to.field && field != "ignore" {
+                return entry(column.index, "ignore", None);
             }
-            entry
+            let kept = planned(plan, column).cloned();
+            kept.unwrap_or_else(|| entry(column.index, &field, None))
         })
         .collect();
     with(plan, "columns", json!(list))

@@ -175,27 +175,30 @@ fn hovered(cell: El, index: usize) -> El {
     })
 }
 
-/// A cell's box; the pinned column's is opaque and brings its own rule, so the others pass under
-/// it.
+/// A cell's box. The pinned column's lies on an opaque one with its own rule, so the others pass
+/// under it.
 fn boxed(tk: &Tk, s: &State, c: &Col, cell: El, rule: Option<rune::Color>) -> El {
-    let lit = s.hover == Some(c.index);
     let mut cell = hovered(cell.w(c.w).min_w(0.), c.index);
-    if c.pinned {
-        cell = cell
-            .fill(tk.card.mix(tk.fg, if lit { 0.04 } else { 0. }))
-            .sticky_left(0.)
-            .stuck_shadow(rune::Shadow {
-                x: 1.,
-                color: tk.border,
-                ..Default::default()
-            });
-        if let Some(rule) = rule {
-            cell = cell.border_sides([0., 0., 1., 0.], rule).border_layout();
-        }
-    } else if lit {
+    if s.hover == Some(c.index) {
         cell = cell.fill(tk.fg.alpha(0.04));
     }
-    cell
+    if !c.pinned {
+        return cell;
+    }
+    let mut under = row()
+        .w(c.w)
+        .fill(tk.card)
+        .sticky_left(0.)
+        .stuck_shadow(rune::Shadow {
+            x: 1.,
+            color: tk.border,
+            ..Default::default()
+        })
+        .child(cell);
+    if let Some(rule) = rule {
+        under = under.border_sides([0., 0., 1., 0.], rule);
+    }
+    under
 }
 
 fn head(tk: &Tk, layer: &mut Vec<El>, s: &State, a: &Answer, cols: &[Col]) -> El {
@@ -311,7 +314,7 @@ fn raw(app: &App, tk: &Tk, cols: &[Col], i: usize) -> El {
         .items_start()
         .role("row");
     if let Some(rule) = rule {
-        line = line.border_sides([0., 0., 1., 0.], rule).border_layout();
+        line = line.border_sides([0., 0., 1., 0.], rule);
     }
     for c in cols {
         let value = raw.cells.get(c.index).map_or("", String::as_str);

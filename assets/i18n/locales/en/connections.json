@@ -2735,9 +2735,9 @@
       },
       "generic-ledger": {
         "title": "Generic ledger",
-        "description": "Fill-in spreadsheet import for manual transactions.",
+        "description": "Any Excel or CSV table, or the blank template filled in.",
         "details": [
-          "Download the template, fill in your transactions, import the file",
+          "Kassiber matches the columns and asks only what is unclear",
           "One Bitcoin leg per row; Buy/Sell/Income/Mining/Gift and more",
           "Amounts in BTC (or SATS); fiat columns in your book's currency"
         ]
@@ -3102,7 +3102,7 @@
     "sample": "{{shown}} of {{all}} rows shown",
     "fee": "{{fee}} fee",
     "at": "Row {{row}}: {{reason}}",
-    "done": "Imported: {{counts}}",
+    "done": "Imported into {{wallet}}: {{counts}}",
     "finished": "Table imported",
     "failed": "The table was not imported",
     "transactions": "Show transactions",
@@ -3158,7 +3158,8 @@
       "currency": "Currency unknown",
       "fee": "Fee not readable",
       "skip": "Left out by you",
-      "other": "Not readable"
+      "void": "Cancelled, failed or a total",
+      "other": "Cannot be booked"
     },
     "field": {
       "date": "Date",

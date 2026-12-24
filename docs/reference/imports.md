@@ -789,7 +789,7 @@ Rows without an explicit type become `Buy`/`Sell` when a cash counterleg is
 present, or `Deposit`/`Withdrawal` by direction when only a valuation price/value
 is present. When the columns can't
 be recognized the import returns a `ledger_unrecognized` error (the desktop
-preview shows it and points you back at the template); the dry-run/preview
+opens the file's [columns](desktop.md) to match them); the dry-run/preview
 returns `confident: false` with the detected columns instead of raising. Template
 files are unaffected — they still take the native path.
 

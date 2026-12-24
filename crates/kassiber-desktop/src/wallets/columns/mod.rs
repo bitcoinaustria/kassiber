@@ -33,6 +33,7 @@ pub use view::view;
 pub const ROUTE: &str = "/imports/columns";
 const KIND: &str = "ui.wallets.table_match";
 const TAG: &str = "wallets.columns.match";
+const RUNS_TAG: &str = "wallets.columns.runs";
 const APPLY_TAG: &str = "wallets.columns.import";
 /// Answers are local and quick: only one that takes longer than this shows it is working.
 const PATIENCE: f64 = 0.35;
@@ -64,12 +65,6 @@ enum Target {
     /// A new wallet by this name; `None` takes the file's.
     New(Option<String>),
     Wallet(String),
-}
-
-impl Default for Target {
-    fn default() -> Self {
-        Target::New(None)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,7 +105,11 @@ pub struct State {
     asked: Option<(Ticket, f64)>,
     repeated: bool,
     error: Option<String>,
-    target: Target,
+    /// Where the user wants the rows; `None` while Kassiber proposes it.
+    target: Option<Target>,
+    /// The book's earlier imports, newest first, once read.
+    runs: Option<Vec<model::Run>>,
+    runs_ticket: Option<Ticket>,
     rename: Option<TextEdit>,
     menu: Option<Menu>,
     /// The column menu's "More" is open beside it.
@@ -158,11 +157,13 @@ pub fn open(app: &mut App, source: Source, wallet: Option<String>) {
         file,
         scope,
         error,
-        target: wallet.map_or_else(Target::default, Target::Wallet),
+        target: wallet.map(Target::Wallet),
         ..State::default()
     };
     app.navigate(ROUTE);
     app.send("ui.wallets.list", Value::Null, "wallets.columns.wallets");
+    let runs = app.send_ticket("ui.imports.list", json!({"limit": 200}), RUNS_TAG);
+    stm(app).runs_ticket = Some(runs);
     if st(app).error.is_none() {
         ask(app, Value::Null);
     }
@@ -265,11 +266,22 @@ fn wallets(app: &App) -> Vec<(String, String, bool)> {
         .collect()
 }
 
+/// Where the rows go: the user's choice, else the wallet this table is known from, else a new one.
+fn target(app: &App) -> Target {
+    let s = st(app);
+    if let Some(target) = &s.target {
+        return target.clone();
+    }
+    let known = model::known_wallet(s.runs.as_deref().unwrap_or_default(), &s.name, &s.plan);
+    let here = known.filter(|id| wallets(app).iter().any(|w| w.0 == *id));
+    here.map_or(Target::New(None), Target::Wallet)
+}
+
 /// The new wallet's name as it stands.
 fn new_name(app: &App) -> String {
     let taken: Vec<String> = wallets(app).into_iter().map(|w| w.1).collect();
-    match &st(app).target {
-        Target::New(Some(name)) => name.clone(),
+    match target(app) {
+        Target::New(Some(name)) => name,
         _ => model::wallet_name(&st(app).name, &taken),
     }
 }
@@ -279,12 +291,14 @@ fn commit_rename(app: &mut App) {
         return;
     };
     let name = edit.text.trim().to_owned();
-    stm(app).target = Target::New((!name.is_empty()).then_some(name));
+    stm(app).target = Some(Target::New((!name.is_empty()).then_some(name)));
 }
 
 /// Rows can be imported: what is on screen is the daemon's answer, not a change on its way.
 fn can_import(s: &State) -> bool {
     s.asked.is_none()
+        // Without the earlier imports the wallet on screen may still change.
+        && s.runs.is_some()
         && s.applying.is_none()
         && s.receipt.is_none()
         && s.answer
@@ -308,11 +322,11 @@ fn import(app: &mut App) {
         Some(Source::Inbox { selection, .. }) => args["inbox"] = selection.clone(),
         None => return,
     }
-    let label = match &s.target {
+    let label = match target(app) {
         Target::New(_) => new_name(app),
         Target::Wallet(id) => {
             args["wallet"] = json!(id);
-            let known = wallets(app).into_iter().find(|w| w.0 == *id);
+            let known = wallets(app).into_iter().find(|w| w.0 == id);
             known.map(|w| w.1).unwrap_or_default()
         }
     };
@@ -354,6 +368,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     let s = st(app);
     match tag {
         TAG if s.asked.as_ref().is_some_and(|(t, _)| t.answers(app)) => matched(app, r),
+        RUNS_TAG if s.runs_ticket.as_ref().is_some_and(|t| t.answers(app)) => {
+            let runs = Vec::deserialize(&r.data["batches"]);
+            stm(app).runs = Some(runs.unwrap_or_default());
+        }
         APPLY_TAG if s.applying.as_ref().is_some_and(|a| a.ticket.answers(app)) => imported(app, r),
         _ => {}
     }
@@ -409,7 +427,7 @@ fn imported(app: &mut App, r: &Reply) {
         };
         job.args["wallet"] = json!(id);
         // A second try goes into the wallet that is there now.
-        stm(app).target = Target::Wallet(id.to_owned());
+        stm(app).target = Some(Target::Wallet(id.to_owned()));
         app.send("ui.wallets.list", Value::Null, "wallets.columns.wallets");
         job.ticket = app.send_ticket("ui.wallets.import_file", job.args.clone(), APPLY_TAG);
         job.creating = false;

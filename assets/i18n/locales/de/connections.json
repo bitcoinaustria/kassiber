@@ -2735,9 +2735,9 @@
       },
       "generic-ledger": {
         "title": "Allgemeines Journal",
-        "description": "Tabellenvorlage zum Ausfüllen für manuelle Transaktionen.",
+        "description": "Jede Excel- oder CSV-Tabelle, oder die ausgefüllte Vorlage.",
         "details": [
-          "Lade die Vorlage herunter, trag deine Transaktionen ein und importier die Datei",
+          "Kassiber ordnet die Spalten zu und fragt nur, was unklar ist",
           "Eine Bitcoin-Buchung pro Zeile; Buy/Sell/Income/Mining/Gift und mehr",
           "Beträge in BTC (oder SATS); Fiat-Spalten in der Währung deines Buchs"
         ]
@@ -3102,7 +3102,7 @@
     "sample": "{{shown}} von {{all}} Zeilen angezeigt",
     "fee": "{{fee}} Geb.",
     "at": "Zeile {{row}}: {{reason}}",
-    "done": "Importiert: {{counts}}",
+    "done": "In {{wallet}} importiert: {{counts}}",
     "finished": "Tabelle importiert",
     "failed": "Die Tabelle wurde nicht importiert",
     "transactions": "Transaktionen anzeigen",
@@ -3158,7 +3158,8 @@
       "currency": "Währung unbekannt",
       "fee": "Gebühr nicht lesbar",
       "skip": "Von dir weggelassen",
-      "other": "Nicht lesbar"
+      "void": "Storniert, fehlgeschlagen oder eine Summe",
+      "other": "Nicht buchbar"
     },
     "field": {
       "date": "Datum",

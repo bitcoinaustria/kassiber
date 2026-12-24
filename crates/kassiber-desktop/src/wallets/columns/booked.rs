@@ -37,7 +37,8 @@ fn money(value: Option<&str>, currency: Option<&str>) -> String {
 }
 
 impl Line {
-    fn of(b: &Booked) -> Line {
+    /// `written` is the row's date cell.
+    fn of(b: &Booked, written: &str) -> Line {
         let asset = b.asset.as_deref().unwrap_or("BTC");
         let coins = |raw: &str| {
             let units = crate::custody::components::model::decimal_btc_to_msat(
@@ -74,7 +75,12 @@ impl Line {
             },
             (raw, currency) => money(raw, currency.or(b.currency.as_deref())),
         };
-        let why = (!b.ready()).then(|| reason(b.reason.as_deref().unwrap_or("other")));
+        let why = match (b.status.as_str(), b.reason.as_deref().unwrap_or("other")) {
+            ("ready", _) => None,
+            ("skipped", "label") => Some("skip"),
+            ("skipped", "other") => Some("void"),
+            (_, code) => Some(code),
+        };
         let kind = match b.status.as_str() {
             "ready" => super::questions::kind_label(b.kind.as_deref().unwrap_or("")),
             "skipped" => t("connections:columns.status.skipped"),
@@ -82,10 +88,14 @@ impl Line {
             _ => t("connections:columns.status.open"),
         };
         Line {
-            date: b.date.as_deref().map_or_else(String::new, |d| {
-                crate::format::Day::parse(d)
-                    .map_or_else(|| d.to_owned(), crate::format::Day::numeric_ui)
-            }),
+            // A row without a date shows what stands in its place, to be found in the file.
+            date: b.date.as_deref().map_or_else(
+                || written.to_owned(),
+                |d| {
+                    crate::format::Day::parse(d)
+                        .map_or_else(|| d.to_owned(), crate::format::Day::numeric_ui)
+                },
+            ),
             kind,
             flow,
             amount,
@@ -95,7 +105,7 @@ impl Line {
             } else {
                 tr("connections:columns.fee", &[("fee", &fee)])
             },
-            why,
+            why: why.map(reason),
         }
     }
 }
@@ -156,7 +166,22 @@ pub(super) fn view(app: &App, tk: &Tk, a: &model::Answer) -> El {
         );
     }
     let hidden = app.prefs.hide_sensitive();
-    let lines: Vec<Line> = a.booked.iter().map(Line::of).collect();
+    let date = a
+        .columns
+        .iter()
+        .find(|c| c.field == "date")
+        .map(|c| c.index);
+    let cells = a
+        .rows
+        .iter()
+        .map(|r| r.cells.get(date?).map(String::as_str));
+    let cells = cells.map(Option::unwrap_or_default);
+    let lines = a
+        .booked
+        .iter()
+        .zip(cells)
+        .map(|(b, date)| Line::of(b, date));
+    let lines: Vec<Line> = lines.collect();
     let room = tb::viewport_w("columns-rows").unwrap_or(tk.r(60.));
     let narrow = room < tk.r(42.);
     let lit = s.hover.and_then(|i| {
@@ -173,7 +198,9 @@ pub(super) fn view(app: &App, tk: &Tk, a: &model::Answer) -> El {
             };
             tb::text_width(v, style)
         });
-        widths.fold(0., f32::max) + tk.r(1.)
+        // Nothing to show takes no room.
+        let w = widths.fold(0., f32::max);
+        if w > 1. { w + tk.r(1.) } else { 0. }
     };
     let (w_date, w_kind) = (
         lines
@@ -188,6 +215,12 @@ pub(super) fn view(app: &App, tk: &Tk, a: &model::Answer) -> El {
         widest(|l| &l.total, figures(400.)),
         widest(|l| &l.fee, tk.txs(400.).features("'tnum' 1")),
     );
+    // The second line of a narrow row is the smaller one.
+    let small = if narrow {
+        tk.txs(400.).features("'tnum' 1")
+    } else {
+        figures(400.)
+    };
     let mut list = col()
         .key("columns-rows")
         .w_full()
@@ -210,9 +243,7 @@ pub(super) fn view(app: &App, tk: &Tk, a: &model::Answer) -> El {
         let ink = if b.ready() { tk.fg } else { tk.muted_fg };
         let date = part(
             "date",
-            text(line.date.clone())
-                .font(figures(400.))
-                .color(tk.muted_fg),
+            text(line.date.clone()).font(small).color(tk.muted_fg),
         );
         let kind = part(
             "type",
@@ -247,7 +278,7 @@ pub(super) fn view(app: &App, tk: &Tk, a: &model::Answer) -> El {
             tk.muted_fg
         };
         let amount = value("amount", &line.amount, figures(500.), amount_color);
-        let total = value("total", &line.total, figures(400.), ink);
+        let total = value("total", &line.total, small, ink);
         let fee = value(
             "fee",
             &line.fee,

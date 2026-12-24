@@ -178,7 +178,12 @@ fn an_answer_lands_in_the_part_of_the_plan_its_question_is_about() {
     assert_eq!(to("no_type", json!("sign"))["no_type"], "sign");
     let unit = to("unit", json!("SATS"));
     assert_eq!(unit["columns"][2]["unit"], "SATS");
-    assert_eq!(unit["columns"][3]["unit"], "EUR");
+    // A unit the daemon only read off the rows shows, but the user has not confirmed it.
+    assert_eq!(
+        model::shown(&unit, &columns[3]),
+        choice("total", Some("EUR"))
+    );
+    assert!(unit["columns"][3].get("unit").is_none());
 }
 
 #[test]
@@ -241,7 +246,7 @@ fn a_new_wallet_is_created_once_even_when_the_import_fails_after_it() {
 #[test]
 fn rows_the_book_has_differently_are_asked_about_before_anything_is_written() {
     let mut app = page();
-    stm(&mut app).target = Target::Wallet("w1".into());
+    stm(&mut app).target = Some(Target::Wallet("w1".into()));
     import(&mut app);
     let id = newest(&app, APPLY_TAG);
     let digest = "d".repeat(43);
@@ -259,7 +264,7 @@ fn rows_the_book_has_differently_are_asked_about_before_anything_is_written() {
 #[test]
 fn leaving_drops_the_file_but_a_running_import_still_reports() {
     let mut app = page();
-    stm(&mut app).target = Target::Wallet("w1".into());
+    stm(&mut app).target = Some(Target::Wallet("w1".into()));
     import(&mut app);
     let id = newest(&app, APPLY_TAG);
     app.navigate("/connections");
@@ -307,6 +312,53 @@ fn a_new_wallet_takes_the_files_name_and_never_one_in_use() {
     assert_eq!(model::wallet_name("trades.csv", &taken), "trades 3");
     assert_eq!(model::wallet_name("trades.csv", &[]), "trades");
     assert_eq!(model::wallet_name(".csv", &[]), ".csv");
+}
+
+#[test]
+fn a_table_seen_before_goes_into_the_wallet_it_went_into() {
+    let mut app = page();
+    let wallets = json!({"wallets": [{"id": "w1", "label": "OTC"}, {"id": "w2", "label": "B"}]});
+    let reply = Reply {
+        kind: "ui.wallets.list".into(),
+        data: wallets,
+        error: None,
+        error_detail: Value::Null,
+        elapsed: Duration::ZERO,
+    };
+    app.reads.insert("ui.wallets.list".into(), reply);
+    let run = |wallet: &str, file: &str, field: &str, undone: bool| {
+        json!({"wallet_id": wallet, "source_format": "generic_ledger", "source_filename": file,
+            "rolled_back": undone, "column_map": {"table_match": {"columns": [
+                {"index": 0, "field": "date"}, {"index": 1, "field": "type"},
+                {"index": 2, "field": "amount"}, {"index": 3, "field": "total"},
+                {"index": 4, "field": field}]}}})
+    };
+    let runs = |app: &mut App, list: Value| {
+        stm(app).runs = Some(Vec::deserialize(&list).unwrap());
+    };
+    // Another file with the same columns, whatever it is called; not one that was undone.
+    let undone = run("w2", "otc-trades.csv", "fee", true);
+    runs(
+        &mut app,
+        json!([undone, run("w1", "january.csv", "fee", false)]),
+    );
+    assert_eq!(target(&app), Target::Wallet("w1".into()));
+    import(&mut app);
+    assert!(sent(&app, "ui.wallets.create").is_empty());
+    assert_eq!(sent(&app, IMPORT)[0]["wallet"], "w1");
+
+    let mut app = page();
+    runs(&mut app, json!([run("w1", "january.csv", "price", false)]));
+    assert_eq!(target(&app), Target::New(None));
+    // A wallet that is gone is not proposed, and nothing goes out before the runs are known.
+    runs(
+        &mut app,
+        json!([run("gone", "otc-trades.csv", "fee", false)]),
+    );
+    assert_eq!(target(&app), Target::New(None));
+    stm(&mut app).runs = None;
+    import(&mut app);
+    assert!(sent(&app, "ui.wallets.create").is_empty());
 }
 
 /// Everything the page draws or says, on a real render.

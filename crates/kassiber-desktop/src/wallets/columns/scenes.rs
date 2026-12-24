@@ -143,9 +143,18 @@ pub(super) fn trades() -> Value {
         column(5, "Beleg", "ignore", None, &["note", "txid"]),
     ];
     let rows = TRADES.iter().enumerate();
+    let settled = columns.iter().map(|c| {
+        let mut entry = json!({"index": c["index"], "field": c["field"]});
+        if !c["unit"].is_null() {
+            entry["unit"] = c["unit"].clone();
+        }
+        entry
+    });
+    let settled: Vec<Value> = settled.collect();
     json!({
         "file": {"name": "otc-trades.csv"}, "header_row": 1, "digest": "synthetic",
-        "plan": {"header_row": 1, "kinds": {"Ankauf": "Buy", "Abverkauf": "Sell"}},
+        "plan": {"header_row": 1, "columns": settled,
+            "kinds": {"Ankauf": "Buy", "Abverkauf": "Sell"}},
         "remembered": false,
         "columns": columns,
         "rows": rows.clone().map(|(i, (c, _))| json!({"row": i + 2, "cells": c}))
@@ -218,6 +227,7 @@ fn export() -> Value {
             booked(n + 2, cells, kind)
         })
         .collect();
+    a["plan"] = json!({"header_row": 1});
     a["columns"] = json!(columns);
     a["rows"] = json!(rows);
     a["booked"] = json!(books);
@@ -233,6 +243,7 @@ pub(super) fn show(app: &mut App, name: &str, answer: Value) {
         name: name.into(),
         plan: answer.plan.clone(),
         answer: Some(answer),
+        runs: Some(vec![]),
         ..State::default()
     };
     app.send("ui.wallets.list", Value::Null, "wallets.columns.wallets");
@@ -287,6 +298,7 @@ fn scene_remembered(app: &mut App) {
 fn scene_blocked(app: &mut App) {
     let mut a = trades();
     a["columns"][0]["field"] = json!("ignore");
+    a["plan"]["columns"][0]["field"] = json!("ignore");
     a["blocked"] = json!("date");
     a["questions"] = json!([]);
     a["booked"] = json!([]);
@@ -317,6 +329,11 @@ pub const SCENES: &[Scene] = &[
     ("wallets-columns-menu", |a| {
         scene(a);
         stm(a).menu = Some(Menu::Column(2));
+    }),
+    ("wallets-columns-menu-more", |a| {
+        scene(a);
+        stm(a).menu = Some(Menu::Column(2));
+        stm(a).menu_rest = true;
     }),
     ("wallets-columns-wallet", |a| {
         scene(a);
