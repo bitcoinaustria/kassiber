@@ -401,6 +401,9 @@ pub struct Draft {
     pub note: String,
     pub at_regime: String,
     pub at_category: String,
+    /// The user chose the category. Without a stored one, the two fields above only show what
+    /// the flow suggests, and picking exactly that is still a decision.
+    pub at_picked: bool,
     pub pricing_source_kind: Option<String>,
     pub pricing_quality: String,
     pub manual_currency: String,
@@ -469,6 +472,7 @@ pub fn baseline(r: &Value) -> Draft {
         note: s(r, "note").to_owned(),
         at_regime: opt_s(r, "atRegime").unwrap_or_else(|| reg.into()),
         at_category: opt_s(r, "atCategory").unwrap_or_else(|| cat.into()),
+        at_picked: false,
         pricing_source_kind: opt_s(r, "pricingSourceKind")
             .or_else(|| rate.map(|_| "generic_import".into())),
         pricing_quality: opt_s(r, "pricingQuality").unwrap_or_else(|| {
@@ -517,7 +521,7 @@ pub fn diff(a: &Draft, b: &Draft) -> Dirty {
         a.label != b.label,
         a.tags != b.tags,
         a.note != b.note,
-        a.at_regime != b.at_regime,
+        a.at_regime != b.at_regime || a.at_picked != b.at_picked,
         a.at_category != b.at_category,
         a.pricing_source_kind != b.pricing_source_kind,
         a.pricing_quality != b.pricing_quality,
@@ -559,6 +563,7 @@ pub fn rebase(old: &Draft, fresh: &Draft, draft: &Draft) -> Draft {
         note,
         at_regime,
         at_category,
+        at_picked,
         pricing_source_kind,
         pricing_quality,
         manual_currency,
@@ -632,11 +637,13 @@ pub fn save_args(id: &str, d: &Draft, base: &Draft, source_tags: &[String], scop
     if d.excluded != base.excluded {
         args["excluded"] = json!(d.excluded);
     }
-    if d.taxable != base.taxable
-        || d.at_regime != base.at_regime
-        || d.at_category != base.at_category
-    {
+    // Switching "taxable" alone never sends the category: what the flow suggests is no decision,
+    // and stored it would turn tax-free old holdings into new ones.
+    let category = diff(d, base).at;
+    if category || d.taxable != base.taxable {
         args["taxable"] = json!(d.taxable);
+    }
+    if category {
         args["at_regime"] = json!(d.at_regime);
         args["at_category"] = json!(d.at_category);
     }
@@ -735,6 +742,33 @@ mod tests {
         d.pricing_source_kind = Some("manual_override".into());
         let a = save_args("t1", &d, &base, &[], Value::Null);
         assert_eq!(a["fiat_value"], json!("472.27"));
+    }
+
+    #[test]
+    fn the_taxable_switch_never_stores_a_suggested_category() {
+        let mut r = row();
+        r["type"] = json!("Withdrawal");
+        r["amountSat"] = json!(-534123);
+        let base = baseline(&r);
+        let mut d = base.clone();
+        d.taxable = false;
+        let a = save_args("t1", &d, &base, &[], Value::Null);
+        assert_eq!(a["taxable"], json!(false));
+        assert!(a.get("at_regime").is_none() && a.get("at_category").is_none());
+        // Choosing the very category the flow suggests is a decision and is stored.
+        let mut d = base.clone();
+        d.at_picked = true;
+        assert_eq!(diff(&d, &base).count, 1);
+        let a = save_args("t1", &d, &base, &[], Value::Null);
+        assert_eq!(
+            (&a["at_regime"], &a["at_category"]),
+            (&json!("neu"), &json!("neu_gain"))
+        );
+        // Saved, it is no longer an open change.
+        r["atRegime"] = json!("neu");
+        r["atCategory"] = json!("neu_gain");
+        let fresh = baseline(&r);
+        assert_eq!(diff(&rebase(&d, &fresh, &d), &fresh).count, 0);
     }
 
     #[test]

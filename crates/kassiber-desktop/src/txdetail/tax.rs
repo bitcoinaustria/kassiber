@@ -268,6 +268,10 @@ pub fn tax(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> El {
             if let Some(o) = a.detail.open.as_mut() {
                 o.draft.at_regime = o2.regime.into();
                 o.draft.at_category = o2.category.into();
+                o.draft.at_picked = o
+                    .record
+                    .as_ref()
+                    .is_none_or(|r| opt_s(r, "atCategory").is_none());
                 o.draft.taxable = o2.taxable;
             }
         });
