@@ -456,7 +456,7 @@ Import templates stay separate.
 | Workbook | Sheets |
 | --- | --- |
 | Full report | the full report document, then the verification appendix unless `--no-verify` |
-| Austrian E 1kv | the Austrian document (Kennzahlen, sections, disposals, income, holdings, transactions) |
+| Austrian E 1kv | the Austrian document (Kennzahlen, sections, disposals, income, holdings, transactions); the PDF shows the holdings on request only |
 | Exit tax | the exit-tax document |
 | Year handoff | scope and status, then wallets, transactions, journal, balances, roll-forward, reconciliation and excluded rows |
 | Cross-check | a summary of the comparison, then one sheet per outcome (differences, only in the tool, only in Kassiber, excluded, matched, not comparable) |

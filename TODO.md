@@ -2326,6 +2326,9 @@ See [tax countries](docs/reference/tax-countries.md) and
 
 ## AI tool failure follow-ups
 
+- [ ] Let the assistant and MCP ask for current holdings in the Austrian PDF, as
+  the CLI and the desktop can. It changes the export tool's schema and with it
+  a recorded chat transcript.
 - [ ] Carry MCP tool-failure records from operator-broker child processes
   (paired desktop calls, `mcp serve --desktop`) to the desktop's log ring and
   to later calls on the same connection. Records are per-process RAM today

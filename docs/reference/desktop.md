@@ -1761,8 +1761,9 @@ the preview. The ledger's own exports stay on Transactions.
 For portfolio and wealth exports, search wallets by name or chain. **Select
 matches** adds the visible wallets to the checklist. **Apply** confirms the
 selection and updates the preview. If a refresh removes all selected wallets,
-choose at least one again before previewing or saving. The summary also lets
-you choose whether to include current balances.
+choose at least one again before previewing or saving. The summary and the
+Austrian tax report PDF also let you choose whether to include current
+balances; the tax report leaves them out unless you turn them on.
 
 The wealth statement defaults to December 31 of the selected year or
 today's UTC date, whichever comes
@@ -1852,7 +1853,7 @@ bring the saved file and its actions into view, including when you leave a new
 version unsaved. If you saved nothing, they restore the previous scroll position.
 The form shows the same selection and disclosure status for the last PDF,
 including any copies made from the form itself. The saved file's details
-record whether the summary includes current balances or how the wealth
+record whether the summary or Austrian tax report includes current balances or how the wealth
 statement shows values and holdings. For these reports the row above the
 receipt labels the settings for the next export.
 Use **Collapse file details** to hide file actions while keeping the report
@@ -1869,7 +1870,7 @@ cannot turn them back on or change the tables. Hiding names and IDs
 is always available while editing. Editing an option requests a fresh preview.
 The history icon opens the list of earlier PDFs saved during this preview,
 most recent first. Each entry shows the book filename and whether the file
-contains names and IDs. For summaries it also shows whether current balances
+contains names and IDs. For summaries and Austrian tax reports it also shows whether current balances
 are included. For wealth statements it shows the valuation and breakdown
 chosen for that version. Each entry also lists its copies by number and path.
 You can open the book file or a copy in the system viewer or show it in its
