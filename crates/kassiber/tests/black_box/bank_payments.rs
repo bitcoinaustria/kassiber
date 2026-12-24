@@ -351,6 +351,35 @@ fn an_undone_booking_comes_back_only_while_its_payment_is_free() {
 }
 
 #[test]
+fn a_payment_booked_over_another_is_undone_as_a_whole() {
+    let book = book(&[RECEIPT, NEAR]);
+    let (first, second) = (paid("-1000", "2025-03-03"), paid("-990", "2025-03-03"));
+    let price = "SELECT fiat_value_exact||' '||pricing_external_ref FROM transactions WHERE external_id='aa01'";
+    let event = trade(&book, first.clone(), "aa01");
+    revert(&book, "aa01", &event, Some("kind"));
+    let over = trade(&book, second.clone(), "aa01");
+    assert_eq!(
+        book.query_strings(price),
+        ["990.00 Bank payment 2025-03-03 -990.00 EUR"]
+    );
+    // The first payment is free by now, and one field brings all of it back.
+    let done = revert(&book, "aa01", &over, Some("fiat_value"));
+    assert_eq!(done["data"]["updated"], true, "{done}");
+    assert_eq!(
+        book.query_strings(price),
+        ["1000.00 Bank payment 2025-03-03 -1000.00 EUR"]
+    );
+    // Booked elsewhere, it does not come back.
+    let again = done["data"]["history_event_id"].as_str().unwrap();
+    undo(&book, "aa01", again);
+    trade(&book, first, "aa02");
+    for field in [None, Some("fiat_value")] {
+        let refused = revert(&book, "aa01", &over, field);
+        assert_eq!(code(&refused), "conflict", "{refused}");
+    }
+}
+
+#[test]
 fn a_doubtful_trade_is_shown_again_when_its_doubts_changed() {
     let other = "aa03,2025-03-02T10:00:00Z,2025-03-02T10:00:00Z,inbound,BTC,0.0201,0,";
     let book = book(&[RECEIPT, NEAR, other]);

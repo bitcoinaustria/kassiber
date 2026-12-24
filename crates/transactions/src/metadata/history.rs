@@ -1,6 +1,6 @@
 //! Append-only edit history, filtered browsing and forward-edit reverts.
 use super::*;
-use crate::bank_statements::p2p::{can_return, BOOKED};
+use crate::bank_statements::p2p::{can_return, names_payment, BOOKED};
 use kassiber_envelope::redaction::redact_secret_value;
 use kassiber_envelope::{py_str, truthy};
 use kassiber_store::rusqlite::{params_from_iter, types::Value as SqlValue};
@@ -232,7 +232,7 @@ pub(super) fn undo_edit(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn revert(
-    conn: &Connection,
+    conn: &kassiber_store::WriteLock<'_>,
     scope: &Scope<'_>,
     reference: &str,
     event: &str,
@@ -265,14 +265,15 @@ pub(super) fn revert(
                     .with_details(dict([("field", s(field))])),
             );
         }
-        // A payment is booked and freed with its whole price.
+        // A payment is booked and freed with its whole price. Booking another one over it
+        // leaves the method as it was, but never the reference.
         let is_price = |name: &str| FIELDS.iter().any(|f| f.0 == name && f.2 == "pricing");
         let whole = is_price(field)
             && fields.iter().any(|row| {
-                text(row, "field") == "pricing_method"
+                text(row, "field") == "pricing_external_ref"
                     && ["before_value", "after_value"]
-                        .map(|key| load(&value(row, key)))
-                        .contains(&s(BOOKED))
+                        .iter()
+                        .any(|key| names_payment(&load(&value(row, key))))
             });
         fields.retain(|row| {
             let name = text(row, "field");
@@ -378,7 +379,10 @@ pub(super) fn revert(
         // History reverts bypass the ordinary pricing payload normalizer.
         validate_transaction_price(text(&tx, "id"), &restored)?;
     }
-    if changed && updates.contains(&("pricing_method".into(), s(BOOKED))) {
+    let rebooked = ["pricing_method", "pricing_external_ref"]
+        .iter()
+        .any(|field| updates.iter().any(|(column, _)| column == field));
+    if changed && rebooked && restored("pricing_method") == s(BOOKED) {
         let reference = py_str(&restored("pricing_external_ref"));
         can_return(conn, scope, text(&tx, "id"), &reference)?;
     }

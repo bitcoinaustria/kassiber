@@ -773,10 +773,15 @@ fn operation(
     ])
 }
 
+/// Whether a price's reference was written by a booking.
+pub(crate) fn names_payment(reference: &Value) -> bool {
+    kassiber_envelope::py_str(reference).starts_with("Bank payment ")
+}
+
 /// An undo may bring a booked price back, unless its payment is booked for
 /// another transaction by now.
 pub(crate) fn can_return(
-    conn: &Connection,
+    conn: &kassiber_store::WriteLock<'_>,
     scope: &Scope<'_>,
     transaction: &str,
     reference: &str,
