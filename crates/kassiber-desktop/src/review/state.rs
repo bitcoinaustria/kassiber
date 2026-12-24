@@ -17,8 +17,6 @@ use crate::reports::report::model::CoreReadiness;
 pub const PAGE: usize = 100;
 /// Decisions settle this long before the journals recalculate (`SETTLE_MS`).
 const SETTLE: f64 = 0.8;
-/// Exact matches in one step (`MAX_EXACT_PAIRS`).
-const MAX_BATCH: usize = 250;
 /// How long a decision can be undone from the list.
 const UNDO_SECS: f64 = 20.0;
 
@@ -1309,13 +1307,22 @@ fn finish_undo(app: &mut App, error: Option<String>) {
 
 // ---- A batch of exact matches ------------------------------------------------------------------
 
-/// The matches one press may link: the core named them, and it checks them again.
+/// The matches one press links: the core names them, and it checks them again.
 pub fn batch(candidates: &[Value]) -> Vec<&Value> {
-    let exact = candidates.iter().filter(|c| c["batch_kind"].is_string());
-    exact.take(MAX_BATCH).collect()
+    let named = candidates.iter().filter(|c| c["batch_kind"].is_string());
+    named.collect()
 }
 
-/// Previews linking every exact match on this page's list, up to a batch.
+/// Reads the list a batch came from again: one of its matches changed.
+pub fn reload_matches(app: &mut App, from: &str) {
+    if from == "/review" {
+        load_suggest(app, None);
+    } else {
+        crate::custody::suggestions::reload(app);
+    }
+}
+
+/// Previews linking the batch the core names in this page's list.
 pub fn link_exact(app: &mut App) {
     let from = app.route.path();
     let (from, candidates) = if from == "/review" {
@@ -1325,6 +1332,10 @@ pub fn link_exact(app: &mut App) {
     };
     let reason = t("review:inbox.transfers.bulk.reason");
     let matches: Vec<Value> = batch(&candidates).into_iter().cloned().collect();
+    if matches.is_empty() {
+        rv(app).prop = None;
+        return;
+    }
     let ops = matches
         .iter()
         .map(|c| {
@@ -1604,25 +1615,43 @@ mod remount_tests {
         assert_eq!(app.review.rv.tr.saving, 0);
     }
 
-    /// One press links what the core named, at most a batch of it, and one request undoes it.
+    /// One press links what the core named, "Check again" what it names by then, and one
+    /// request undoes it.
     #[test]
     fn a_batch_takes_only_the_named_matches_and_is_undone_at_once() {
         let mut app = crate::app::tests::quiet_app();
         app.route.0 = "/review".into();
         let named = |i: usize| json!({ "out_id": format!("o{i}"), "in_id": format!("i{i}"), "batch_kind": "manual", "confidence": "exact" });
         let mut list = vec![json!({ "out_id": "o", "in_id": "i", "confidence": "exact" })];
-        list.extend((0..MAX_BATCH + 1).map(named));
-        rv(&mut app).tr.live = Some(list);
+        list.extend((0..4).map(named));
+        rv(&mut app).tr.live = Some(list.clone());
         link_exact(&mut app);
+        assert_eq!(app.review.rv.prop.as_ref().unwrap().ops.len(), 4);
+
+        // One of them stopped qualifying: the list is read again and the batch follows it.
+        let changed = Reply {
+            error: Some("changed".into()),
+            error_detail: json!({ "code": "review_case_changed" }),
+            ..reply(Value::Null)
+        };
+        on_reply(&mut app, "review.prop.cases", &changed);
+        assert_eq!(app.sent.last().unwrap().0, "ui.transfers.suggest");
+        list.pop();
+        on_reply(
+            &mut app,
+            "review.suggest",
+            &reply(json!({ "candidates": list })),
+        );
+        super::super::dialogs::prop_retry(&mut app);
         let ops = &app.review.rv.prop.as_ref().unwrap().ops;
-        assert_eq!(ops.len(), MAX_BATCH);
+        assert_eq!(ops.len(), 3);
         assert_eq!(ops[0]["out_transaction_id"], "o0");
         assert!(ops.iter().all(|op| op["exact_match"] == true));
 
         let result = |i: usize| json!({ "result": { "pair_id": format!("p{i}"), "transaction_ids": [format!("o{i}"), format!("i{i}")] } });
         let applied = json!({ "operations": [result(0), result(1)] });
         batch_linked(&mut app, "/review", &applied);
-        assert_eq!(app.review.rv.tr.candidates().len(), MAX_BATCH);
+        assert_eq!(app.review.rv.tr.candidates().len(), 2);
         run_undo(&mut app);
         assert_eq!(app.review.rv.tr.saving, 1, "the undo shows as saving");
         let (kind, args) = app.sent.last().unwrap();
@@ -1630,6 +1659,6 @@ mod remount_tests {
         assert_eq!(args["pair_ids"], json!(["p0", "p1"]));
         on_reply(&mut app, "review.unpair", &reply(json!({})));
         assert_eq!(app.review.rv.tr.saving, 0);
-        assert_eq!(app.review.rv.tr.candidates().len(), MAX_BATCH + 2);
+        assert_eq!(app.review.rv.tr.candidates().len(), 4);
     }
 }

@@ -7,7 +7,7 @@ use crate::support::Sandbox;
 
 const PAIRS: usize = 60;
 
-fn book() -> Sandbox {
+fn book(pairs: usize) -> Sandbox {
     let mut book = Sandbox::book(&format!(
         "INSERT INTO workspaces(id,label,created_at) VALUES('w','Main','2025-01-01');
          INSERT INTO profiles(id,workspace_id,label,fiat_currency,created_at)
@@ -16,7 +16,7 @@ fn book() -> Sandbox {
          INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES
            ('hot','w','p','Hot','descriptor','{{\"network\":\"main\"}}','2025-01-01'),
            ('cold','w','p','Cold','descriptor','{{\"network\":\"main\"}}','2025-01-01');
-         WITH RECURSIVE swap(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM swap WHERE i<{PAIRS}),
+         WITH RECURSIVE swap(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM swap WHERE i<{pairs}),
            leg(side,direction,wallet) AS (VALUES(0,'outbound','hot'),(1,'inbound','cold'))
          INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,external_id,
              occurred_at,direction,asset,amount,fee,raw_json,created_at)
@@ -65,7 +65,7 @@ fn plan(book: &Sandbox, operations: &[Value]) -> Value {
 
 #[test]
 fn a_batch_links_and_unlinks_in_one_step() {
-    let book = book();
+    let book = book(PAIRS);
     let whole = batch(&book);
     assert_eq!(whole.len(), PAIRS);
     let planned = plan(&book, &whole);
@@ -103,7 +103,7 @@ fn a_batch_links_and_unlinks_in_one_step() {
 
 #[test]
 fn a_batch_never_takes_what_the_owner_unlinked_or_what_changed() {
-    let book = book();
+    let book = book(PAIRS);
     let whole = batch(&book);
     let linked = book
         .machine(&[
@@ -163,15 +163,51 @@ fn a_batch_never_takes_what_the_owner_unlinked_or_what_changed() {
 }
 
 #[test]
-fn the_assistant_cannot_plan_a_batch() {
-    let book = book();
+fn one_batch_names_at_most_250_matches() {
+    let book = book(251);
+    let suggested = ask(&book, "ui.transfers.suggest", json!({"batch":true}));
+    let candidates = suggested["data"]["candidates"].as_array().unwrap();
+    assert_eq!(candidates.len(), 251);
+    assert_eq!(batch(&book).len(), 250);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_assistant_cannot_plan_or_apply_a_batch() {
+    use std::os::unix::fs::PermissionsExt;
+    let book = book(PAIRS);
     let one = &batch(&book)[..1];
-    let version = plan(&book, one)["data"]["base_input_version"].clone();
-    let lines = book.daemon(&[json!({"request_id":"tool","kind":"test.ai_tool","args":{
-        "name":"ui_review_plan","call_id":"tool",
-        "arguments":{"operations":one,"expected_input_version":version},
-        "state":{"scope_workspace_id":"w","scope_profile_id":"p","provider_kind":"local",
-            "provider_full_access":true,"read_maintenance":"disabled","auto_sync_attempted":true}
-    }})]);
-    assert!(lines[0].contains("unsupported fields"), "{}", lines[0]);
+    let artifact = plan(&book, one)["data"].clone();
+    let version = &artifact["base_input_version"];
+    let chat = |name: &str, arguments: Value| {
+        let lines = book.daemon(&[json!({"request_id":"tool","kind":"test.ai_tool","args":{
+            "name":name,"call_id":"tool","arguments":arguments,
+            "state":{"scope_workspace_id":"w","scope_profile_id":"p","provider_kind":"local",
+                "provider_full_access":true,"consented_call_ids":["tool"],
+                "read_maintenance":"disabled","auto_sync_attempted":true}
+        }})]);
+        lines[0].clone()
+    };
+    let planned = chat(
+        "ui_review_plan",
+        json!({"operations":one,"expected_input_version":version}),
+    );
+    assert!(planned.contains("unsupported fields"), "{planned}");
+    // Nor a plan the owner made: one consent never links a whole queue.
+    let apply = json!({"artifact":artifact,"idempotency_key":"k"});
+    let applied = chat("ui_review_apply", apply.clone());
+    assert!(applied.contains("only for the user to apply"), "{applied}");
+
+    let access = book.path("agents.json");
+    let grant = json!({"agent_access":"full","grant":"accounting_decisions",
+        "mcp_enabled":true,"schema_version":1});
+    std::fs::write(&access, grant.to_string()).unwrap();
+    std::fs::set_permissions(&access, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let arguments = apply.to_string();
+    let call = "mcp call --workspace w --profile p --tool review_apply --arguments";
+    let mut argv: Vec<_> = call.split(' ').collect();
+    argv.push(&arguments);
+    let mcp = book.machine(&argv).json().to_string();
+    assert!(mcp.contains("only for the user to apply"), "{mcp}");
+    assert_eq!(batch(&book).len(), PAIRS);
 }

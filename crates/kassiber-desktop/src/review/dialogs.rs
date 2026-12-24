@@ -259,6 +259,12 @@ pub fn on_prop_reply(app: &mut App, tag: &str, r: &Reply) {
         return;
     }
     let stale = state::stale(r);
+    if stale
+        && let Some(PropKind::Links { from, .. }) = app.review.rv.prop.as_ref().map(|p| &p.kind)
+    {
+        let from = *from;
+        state::reload_matches(app, from);
+    }
     let p = app.review.rv.prop.as_mut().unwrap();
     match tag {
         "review.prop.cases" => {
@@ -369,8 +375,12 @@ pub fn prop_confirm(app: &mut App) {
 }
 
 pub fn prop_retry(app: &mut App) {
+    let prop = app.review.rv.prop.as_ref();
+    let links = prop.is_some_and(|p| matches!(p.kind, PropKind::Links { .. }));
     match app.review.rv.prop.as_ref().map(|p| p.phase.clone()) {
         Some(Phase::Uncertain(..)) => prop_confirm(app),
+        // A batch starts over from the list, without the matches that changed.
+        Some(Phase::Stale) if links => state::link_exact(app),
         Some(Phase::Stale | Phase::Failed(_)) => prop_check(app),
         _ => {}
     }

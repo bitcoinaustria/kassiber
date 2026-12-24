@@ -1241,7 +1241,7 @@ a journal run decides by the same rule. The pairs are drafted first and then
 activated on one reading of the book, so a full batch takes seconds. `ui.transfers.unpair` takes the linked
 `pair_ids` and removes them in one step. The owner unlinked these pairs then,
 so no batch and no automatic run links them again. The assistant's and MCP's
-tools accept neither field.
+tools accept neither field, nor a finished plan that carries `exact_match`.
 
 When a component's interpretation was wrong, supersede it and create the
 corrected component on the same anchors in one batch, or revise it. Leg and

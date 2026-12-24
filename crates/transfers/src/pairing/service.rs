@@ -15,7 +15,7 @@ pub struct PairingOptions {
     pub authored_source: Option<String>,
     /// Uncoerced transport filters retain Python's non-text split refusals.
     pub raw_pair_filters: Option<Value>,
-    /// Name the suggestions a batch may link (`batch_kind`).
+    /// Name the suggestions one batch may link (`batch_kind`), a full batch at most.
     pub batch: bool,
 }
 #[derive(Default, Clone)]
@@ -527,6 +527,11 @@ fn suggestions_from(
     } else {
         HashSet::new()
     };
+    let mut room = if o.batch {
+        review_operations::MAX_EXACT_PAIRS
+    } else {
+        0
+    };
     let result = candidates
         .iter()
         .map(|c| {
@@ -543,8 +548,11 @@ fn suggestions_from(
                     ]),
                 );
             }
-            if let Some(kind) = batch_kind(c, &rules, &unpaired).filter(|_| o.batch) {
-                set(&mut data, "batch_kind", s(kind));
+            if room > 0 {
+                if let Some(kind) = batch_kind(c, &rules, &unpaired) {
+                    set(&mut data, "batch_kind", s(kind));
+                    room -= 1;
+                }
             }
             data
         })

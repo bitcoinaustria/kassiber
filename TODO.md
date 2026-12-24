@@ -2537,6 +2537,11 @@ See [tax countries](docs/reference/tax-countries.md) and
   hint, not proof: a hop through an untracked wallet also has two, so
   unpairing stays the owner's choice per pair. Done when such a pair is listed
   on its own with that hint, not only as evidence on a suspense.
+- [ ] Keep sales grouped under their one unpriced receipt while its price is entered but the journals are not rebuilt yet; the badge counts them one by one until then.
+- [ ] Group those sales also when the wallet holds priced coins and some of them are held as `basis_provenance_incomplete`.
+- [ ] Give the rule for one missing price (`review_cases/missing_price.rs`) its own mutation catalog entries.
+- [ ] Let the preview of a batch of exact matches open the single pairs, not only the routes and totals.
+- [ ] Link the exact matches of the automatic run in one step, as a reviewed batch does; it still activates pair by pair.
 - [ ] Decide whether receipts behind a custody basis barrier stay held: their
   own basis is their market value, but the pool timeline is cut at the
   barrier. Done when the policy is written down in the tax reference and the
