@@ -179,7 +179,7 @@ describes. The following build inputs are fixed:
   path is the only fix for two inputs Rust flags cannot reach: vendored
   OpenSSL's `ENGINESDIR`/`MODULESDIR` point into Cargo's `OUT_DIR`
   (`openssl-src` offers no override), and Cargo hashes the absolute path of
-  the desktop's out-of-workspace `crates/extension-sdk` dependency into its
+  the desktop's out-of-workspace `crates/extension-sdk` and `crates/qr-frames` into their
   crate metadata;
 - the commit inputs, which come from the host because the image has no Git:
   `SOURCE_DATE_EPOCH` is the commit time (vendored OpenSSL embeds a `built on:`

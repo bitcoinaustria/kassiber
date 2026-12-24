@@ -125,10 +125,11 @@ pub fn detect(value: &str) -> Detection {
         return d(Kind::Empty, "empty", None);
     }
     if trimmed.starts_with('[')
-        && trimmed.split_once(']').is_some_and(|(_, key)| {
-            ["xpub", "tpub", "zpub", "vpub"]
-                .iter()
-                .any(|prefix| key.starts_with(prefix))
+        && trimmed.split_once(']').is_some_and(|(origin, key)| {
+            !origin.contains('"')
+                && ["xpub", "tpub", "zpub", "vpub"]
+                    .iter()
+                    .any(|prefix| key.starts_with(prefix))
         })
     {
         return d(Kind::Descriptor, "outputDescriptor", None);
@@ -199,6 +200,8 @@ mod tests {
         assert_eq!(detect("   ").kind, Kind::Empty);
         assert_eq!(detect(r#"{"descriptors":[]}"#).kind, Kind::DescriptorJson);
         assert_eq!(detect("[]").kind, Kind::DescriptorJson);
+        let listed = r#"[{"desc":"wpkh([01234567/84h/0h/0h]xpub.../0/*)"}]"#;
+        assert_eq!(detect(listed).kind, Kind::DescriptorJson);
         assert_eq!(detect("wpkh(xpub.../0/*)").kind, Kind::Descriptor);
         assert_eq!(detect("sh(wpkh(xpub.../0/*))").kind, Kind::Descriptor);
         assert_eq!(detect("ct(slip77(...),elwpkh(...))").kind, Kind::Descriptor);

@@ -422,14 +422,14 @@ pub fn austrian(model: &Value) -> Document {
         disposal_rows
             .iter()
             .map(|(id, row)| {
-                let q = quantity(row);
+                let [amount, units] = asset_pair(row, quantity(row));
                 vec![
                     Cell::Text(id.clone()),
                     Cell::Date(text(row, "date")),
                     txt(row, "wallet"),
                     txt(row, "asset"),
-                    q.clone(),
-                    msat(&q),
+                    amount,
+                    units,
                     regime(row),
                     count(row, "holding_period_days"),
                     cents_of(row, "cost_basis_eur_cents"),
@@ -492,14 +492,14 @@ pub fn austrian(model: &Value) -> Document {
         income_rows
             .iter()
             .map(|(id, row)| {
-                let q = quantity(row);
+                let [amount, units] = asset_pair(row, quantity(row));
                 vec![
                     Cell::Text(id.clone()),
                     Cell::Date(text(row, "date")),
                     txt(row, "wallet"),
                     txt(row, "asset"),
-                    q.clone(),
-                    msat(&q),
+                    amount,
+                    units,
                     txt(row, "kind"),
                     cents_of(row, "income_eur_cents"),
                     code(row),
@@ -557,13 +557,13 @@ pub fn austrian(model: &Value) -> Document {
         list(model, "portfolio")
             .iter()
             .map(|row| {
-                let q = btc(row, "quantity");
+                let [amount, units] = asset_pair(row, btc(row, "quantity"));
                 vec![
                     txt(row, "wallet"),
                     txt(row, "account"),
                     txt(row, "asset"),
-                    q.clone(),
-                    msat(&q),
+                    amount,
+                    units,
                     fiat(row, "avg_cost"),
                     fiat(row, "cost_basis"),
                     fiat(row, "market_value"),
@@ -875,10 +875,7 @@ pub fn austrian(model: &Value) -> Document {
                     None => Cell::Fiat(Decimal::zero()),
                 };
                 let direction = text(row, "direction");
-                let amount = || {
-                    let q = btc(row, "amount");
-                    [q.clone(), msat(&q)]
-                };
+                let amount = || asset_pair(row, btc(row, "amount"));
                 let none = || [Cell::Empty, Cell::Empty];
                 let [inbound, inbound_msat] = if direction == "inbound" {
                     amount()
@@ -1004,4 +1001,27 @@ fn printed_headlines_keep_the_code_and_exact_amount_together() {
             Cell::Empty.display(Lang::De)
         );
     }
+}
+
+#[test]
+fn other_assets_keep_their_digits_and_get_no_msat() {
+    let model = kassiber_pytext::loads(
+        r#"{"profile":{"tax_country":"at"},"portfolio":[
+            {"wallet":"W","account":"A","asset":"ETH","quantity":2.12345678901},
+            {"wallet":"W","account":"A","asset":"BTC","quantity":0.5}]}"#,
+    )
+    .unwrap();
+    let cells: Vec<String> = (austrian(&model).sections.iter())
+        .flat_map(|section| &section.blocks)
+        .filter_map(|block| match block {
+            Block::Table(table) => Some(&table.rows),
+            _ => None,
+        })
+        .flatten()
+        .flatten()
+        .map(|cell| cell.display(Lang::De))
+        .collect();
+    assert!(cells.contains(&"2,12345678901".to_owned()), "{cells:?}");
+    assert!(cells.contains(&"50.000.000.000".to_owned()), "{cells:?}");
+    assert!(!cells.contains(&"212.345.678.901".to_owned()));
 }

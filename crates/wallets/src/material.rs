@@ -599,10 +599,13 @@ pub(crate) fn public_accounts(input: &str, options: &Value) -> Result<Vec<Value>
     }
     if material.starts_with('{')
         || material.starts_with('[')
-            && !material.split_once(']').is_some_and(|(_, key)| {
-                ["xpub", "tpub", "zpub", "vpub"]
-                    .iter()
-                    .any(|prefix| key.starts_with(prefix))
+            // The first `]` of a JSON list can close a key's origin inside a
+            // quoted descriptor. An `[origin]xpub` line has no quotes.
+            && !material.split_once(']').is_some_and(|(origin, key)| {
+                !origin.contains('"')
+                    && ["xpub", "tpub", "zpub", "vpub"]
+                        .iter()
+                        .any(|prefix| key.starts_with(prefix))
             })
     {
         let payload = public_json(material)?;
@@ -803,6 +806,26 @@ mod tests {
         .is_err());
         let rows = json!({"descriptors":[{"desc":descriptor,"chain":"liquid"}]});
         assert!(normalize(&rows.to_string(), &Value::Null).is_err());
+    }
+
+    #[test]
+    fn a_core_descriptor_list_whose_keys_name_their_origin_is_a_list() {
+        let key = "[4ba43603/84h/0h/0h]xpub6CFtfy4QXsEUW5CtgE7mZe1Lvs15Yw7ctjdyaDRy89JdhtyM1wFf8uY2BdyJ3JmAFfrHdw77hEit1ebVXxB2dytGAvq9mmQJ2c83G1q8P7A";
+        let [receive, change] = [0, 1].map(|branch| format!("wpkh({key}/{branch}/*)"));
+        let list = json!([
+            {"desc":receive, "active":true, "internal":false, "range":[0, 999], "timestamp":"now"},
+            {"desc":change, "active":true, "internal":true, "range":[0, 999], "timestamp":"now"},
+        ]);
+        for export in [list.to_string(), format!("{list:#}")] {
+            assert_eq!(
+                normalize(&export, &Value::Null).ok(),
+                Some(json!({"descriptor":receive, "change_descriptor":change}))
+            );
+        }
+        // One key with its origin stays one account.
+        let account = normalize(key, &Value::Null).ok().unwrap();
+        let descriptor = account["descriptor"].as_str().unwrap();
+        assert!(descriptor.contains("[4ba43603/84") && descriptor.contains("]xpub6CFtfy4QX"));
     }
 
     #[test]

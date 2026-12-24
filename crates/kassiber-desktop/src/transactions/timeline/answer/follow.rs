@@ -2,7 +2,7 @@
 //! core plans the lookup without sending anything and names the server. The
 //! card says so, and only its button starts the lookup.
 use super::*;
-use crate::provenance::key_exposure::middle;
+use crate::ui::address;
 
 pub(super) const TAG: &str = "txs.timeline.answer.follow";
 const PLAN: &str = "ui.chain_analysis.follow.plan";
@@ -287,7 +287,7 @@ fn way(a: &App, tk: &Tk, q: &Question) -> El {
         })
         .collect();
     if there.is_empty() && trail.status() == Some("resting") {
-        let place = trail.address().map(|at| middle(at, 8, 6));
+        let place = trail.address().map(address::short);
         there.push((
             place.unwrap_or_else(|| text_of("addresses")),
             amount(trail.sats("resting_sat")),
