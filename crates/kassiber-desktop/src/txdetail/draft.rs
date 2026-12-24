@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 
-use crate::i18n::t;
+use crate::i18n::{t, tr};
 
 // ---- Record access (the transaction row JSON as list/resolve return it) --------------------
 
@@ -108,15 +108,40 @@ pub fn asset(r: &Value) -> &str {
 /// The desktop row expresses every asset in sat-sized units, down to 0.001.
 /// Preserve that precision independently of the floating-point market quote.
 pub fn row_amount(r: &Value) -> String {
-    use crate::custody::{
-        link_model::msat_from_sats,
-        model::{is_bitcoin, msat_asset, msat_btc},
+    use crate::custody::link_model::msat_from_sats;
+    match msat_from_sats(&r["amountSat"]) {
+        Some(0) if r["type"] == "Consolidation" => {
+            asset_amount(r, msat_from_sats(&r["feeSat"]).unwrap_or(0))
+        }
+        Some(msat) => asset_amount(r, msat),
+        None => t("transactions:details.unknown"),
+    }
+}
+
+/// The quantity a typed price applies to, in BTC. The core decides it.
+pub fn priced_btc(r: &Value) -> f64 {
+    f(r, "pricedAmountSat").unwrap_or(0.) / 1e8
+}
+
+/// That quantity in words, naming the network fee when it leaves one out.
+pub fn priced_text(r: &Value) -> String {
+    use crate::custody::link_model::msat_from_sats;
+    let Some(priced) = msat_from_sats(&r["pricedAmountSat"]) else {
+        return t("transactions:details.unknown");
     };
-    let msat = match msat_from_sats(&r["amountSat"]) {
-        Some(0) if r["type"] == "Consolidation" => msat_from_sats(&r["feeSat"]).unwrap_or(0),
-        Some(value) => value,
-        None => return t("transactions:details.unknown"),
-    };
+    let whole = msat_from_sats(&r["amountSat"]).unwrap_or(0).abs();
+    tr(
+        if priced < whole {
+            "transactions:pricing.calculatedWithoutFee"
+        } else {
+            "transactions:pricing.calculatedFromAmount"
+        },
+        &[("amount", &asset_amount(r, priced))],
+    )
+}
+
+fn asset_amount(r: &Value, msat: i128) -> String {
+    use crate::custody::model::{is_bitcoin, msat_asset, msat_btc};
     let unit = asset(r);
     if is_bitcoin(unit) {
         format!("{} {unit}", msat_btc(msat).trim_start_matches('₿'))
@@ -370,6 +395,13 @@ pub fn source_kind_label(kind: &str) -> String {
 
 // ---- Draft -----------------------------------------------------------------------------------
 
+/// The two figures of a manual price.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Figure {
+    Price,
+    Value,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Draft {
     pub label: String,
@@ -382,6 +414,8 @@ pub struct Draft {
     pub manual_currency: String,
     pub manual_price: String,
     pub manual_value: String,
+    /// The figure the user typed; the other one is rounded for display.
+    pub typed_figure: Option<Figure>,
     pub manual_source: String,
     pub review_status: String,
     pub taxable: bool,
@@ -456,6 +490,7 @@ pub fn baseline(r: &Value) -> Draft {
         manual_currency: opt_s(r, "fiatCurrency").unwrap_or_else(|| "EUR".into()),
         manual_price: rate.map(js_num).unwrap_or_default(),
         manual_value: amount.map(js_num).unwrap_or_default(),
+        typed_figure: None,
         manual_source: opt_s(r, "pricingExternalRef").unwrap_or_default(),
         review_status: opt_s(r, "reviewStatus")
             .or_else(|| opt_s(r, "status"))
@@ -550,6 +585,9 @@ pub fn rebase(old: &Draft, fresh: &Draft, draft: &Draft) -> Draft {
         excluded,
         kind
     );
+    if out.manual_price == fresh.manual_price && out.manual_value == fresh.manual_value {
+        out.typed_figure = None;
+    }
     out
 }
 
@@ -634,8 +672,13 @@ pub fn save_args(id: &str, d: &Draft, base: &Draft, source_tags: &[String], scop
         args["pricing_source_kind"] = json!(d.pricing_source_kind);
         args["pricing_quality"] = json!(d.pricing_quality);
         args["fiat_currency"] = json!(d.manual_currency.trim().to_uppercase());
-        args["fiat_rate"] = decimal_text(&d.manual_price).map_or(Value::Null, |v| json!(v));
-        args["fiat_value"] = decimal_text(&d.manual_value).map_or(Value::Null, |v| json!(v));
+        // The core derives the figure the user did not type, unrounded.
+        let figure = |own, text| match d.typed_figure {
+            Some(typed) if typed != own => Value::Null,
+            _ => json!(decimal_text(text)),
+        };
+        args["fiat_rate"] = figure(Figure::Price, &d.manual_price);
+        args["fiat_value"] = figure(Figure::Value, &d.manual_value);
         args["pricing_external_ref"] = if d.manual_source.trim().is_empty() {
             Value::Null
         } else {

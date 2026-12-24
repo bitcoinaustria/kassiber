@@ -1280,6 +1280,7 @@
     "manualOverride": "Manuelle Bewertung",
     "manualOverrideHint": "Überschreibt den automatischen Marktkurs für diese Transaktion. Verarbeite die Journale nach dem Speichern erneut.",
     "calculatedFromAmount": "Berechnet aus dem festen Betrag: {{amount}}.",
+    "calculatedWithoutFee": "Berechnet ohne die Netzwerkgebühr: {{amount}}.",
     "currency": "Währung",
     "pricePerAsset": "Preis / {{asset}}",
     "unitPrice": "Preis pro Einheit",

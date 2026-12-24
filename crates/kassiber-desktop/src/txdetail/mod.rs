@@ -709,7 +709,7 @@ fn open_inner(app: &mut App, id: &str, tab: Tab, trail: Vec<String>, follow_from
     send_for(
         app,
         "ui.transactions.resolve",
-        json!({ "query": id }),
+        json!({ "query": id, "include_priced_amount": true }),
         "txd.resolve",
         Value::Null,
     );
@@ -1173,7 +1173,7 @@ pub(super) fn reload_to(app: &mut App, to: Target) {
         app,
         to.clone(),
         "ui.transactions.resolve",
-        json!({ "query": query }),
+        json!({ "query": query, "include_priced_amount": true }),
         "txd.reload",
     );
     side_reads(app, &to);

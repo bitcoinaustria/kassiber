@@ -2001,6 +2001,8 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
 
 ## Accounting correctness and custody
 
+- [ ] Correct the currency or evidence of a manual price without sending its
+  displayed rate and total again.
 - [x] Add [local Verus checks](docs/reference/testing.md#local-verus-proofs)
   for Austrian fee rounding and cutoff, elapsed days, month lengths,
   withdrawal fee caps and shared payment ranges. Extend coverage to lot

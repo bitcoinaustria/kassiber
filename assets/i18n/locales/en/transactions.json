@@ -1260,6 +1260,7 @@
     "manualOverride": "Manual price override",
     "manualOverrideHint": "Saves a reviewed price source and exact manual rate/value to the transaction row. Reprocess journals after saving.",
     "calculatedFromAmount": "Calculated from the fixed amount: {{amount}}.",
+    "calculatedWithoutFee": "Calculated without the network fee: {{amount}}.",
     "currency": "Currency",
     "pricePerAsset": "Price / {{asset}}",
     "unitPrice": "Unit price",
