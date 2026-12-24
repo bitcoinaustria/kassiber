@@ -106,7 +106,10 @@ fn own_review(row: &Value) -> Option<Decision> {
         return None;
     }
     let mut decision = match row["reason"].as_str()? {
-        "map_columns" => Decision::new("columns", "map_columns"),
+        "map_columns" => {
+            let known = row["detail"]["reason"].as_str().map(issues::known);
+            Decision::new("columns", known.unwrap_or("map_columns"))
+        }
         "ambiguous" => Decision::new("columns", "ambiguous"),
         "review_rows" => match row["detail"]["reason"].as_str() {
             Some("other_account") => Decision::new("review", "several_accounts"),

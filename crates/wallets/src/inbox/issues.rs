@@ -10,6 +10,10 @@ pub(super) fn detail(row: Option<usize>, reason: &str) -> Value {
     }
 }
 
+/// A spreadsheet wrote the file again with its own numbers. The provider's
+/// reader cannot tell `1,234` apart, the column match asks.
+pub(super) const DECIMAL_COMMA: &str = "decimal_comma";
+
 /// What an error's own words (never a quoted value) are about.
 fn topic(message: &str) -> &'static str {
     static QUOTED: OnceLock<regex::Regex> = OnceLock::new();
@@ -20,6 +24,8 @@ fn topic(message: &str) -> &'static str {
     let says = |words: &[&str]| words.iter().any(|word| message.contains(word));
     if says(&["another account"]) {
         "other_account"
+    } else if says(&["decimal comma"]) {
+        DECIMAL_COMMA
     } else if says(&[
         "more fields",
         "more cells",
@@ -67,6 +73,7 @@ pub(super) fn known(reason: &str) -> &'static str {
         "asset",
         "type",
         "columns",
+        DECIMAL_COMMA,
         "review_evidence",
         "wallet_export",
         "match_labels",
@@ -93,10 +100,33 @@ pub(super) fn named(message: &str) -> Option<usize> {
     }
 }
 
+/// [`stopped`], and whether the numbers were rewritten with a decimal comma.
+pub(super) fn locate(
+    format: Format,
+    records: &[Vec<String>],
+    error: &AppError,
+) -> (Option<usize>, &'static str) {
+    static COMMA: OnceLock<regex::Regex> = OnceLock::new();
+    let (row, reason) = stopped(format, records, error);
+    let comma = COMMA.get_or_init(|| {
+        regex::Regex::new(r"^\s*[-+(]?[^\d\s,.]{0,4}\s*[\d. ]*,\d+\s*[^\d\s,.]{0,4}\)?\s*$")
+            .expect("static pattern")
+    });
+    let rows = match row {
+        Some(row) => &records[row..=row],
+        None => &records[1..],
+    };
+    let written = |cell: &String| comma.is_match(cell);
+    if matches!(reason, "amount" | "fee") && rows.iter().flatten().any(written) {
+        return (row, DECIMAL_COMMA);
+    }
+    (row, reason)
+}
+
 /// The first data row (from one) that stops the whole export, and what it is
 /// about. `None` where the readers judge several rows together and none of
 /// them stands out.
-pub(super) fn locate(
+fn stopped(
     format: Format,
     records: &[Vec<String>],
     error: &AppError,

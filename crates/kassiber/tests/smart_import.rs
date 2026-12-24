@@ -2842,3 +2842,98 @@ fn only_the_session_that_imported_can_undo_and_only_its_last_import() {
     assert_eq!(refused["error"]["details"]["cause"], "expired", "{refused}");
     another.daemon.exit_cleanly();
 }
+
+#[test]
+fn a_decimal_comma_never_multiplies_an_amount() {
+    // Each export with its bitcoin amount, retyped the way a German
+    // spreadsheet saves it, with semicolons and with tabs.
+    let cases = [
+        (STRIKE, "0.001", "Strike"),
+        (RIVER, "0.002", "River"),
+        (TWENTYONE, "0.002", "21bitcoin"),
+        (PHOENIX, "100000000", "Phoenix"),
+        (POCKET, "0.00199", "Pocket"),
+        (COINFINITY, "0.002", "Coinfinity"),
+        (DIVIDEND, "0.002", "Binance"),
+        (BITSTAMP, "0.02000000", "Bitstamp"),
+        (BLOCKPIT, "0.02", "Blockpit"),
+        (COINTRACKING, "0.01", "CoinTracking"),
+        (
+            include_str!("fixtures/smart_providers/binance.csv"),
+            "0.0025",
+            "Binance",
+        ),
+        (
+            include_str!("fixtures/smart_providers/bitvavo.csv"),
+            "0.01",
+            "Bitvavo",
+        ),
+        (
+            include_str!("fixtures/smart_providers/bitfinex.csv"),
+            "0.05",
+            "Bitfinex",
+        ),
+        (
+            include_str!("fixtures/smart_providers/ledger.csv"),
+            "0.023",
+            "Ledger",
+        ),
+        (
+            include_str!("fixtures/smart_providers/bitcoinde.csv"),
+            "0.01000000",
+            "Bitcoin.de",
+        ),
+        (BITPANDA, "0.00500000", "Bitpanda"),
+        (COINOS, "0", "coinos"),
+    ];
+    std::thread::scope(|scope| {
+        for (export, amount, name) in cases {
+            scope.spawn(move || {
+                let desk = fresh_book();
+                let path = folder(&desk, &[""]);
+                let largest = |desk: &Desk| -> i64 {
+                    let sql = "SELECT COALESCE(max(max(amount,fee)),0) FROM transactions";
+                    desk.connection().query_row(sql, [], |r| r.get(0)).unwrap()
+                };
+                fs::write(path.join("1"), export).unwrap();
+                import(&desk, json!([path]), json!([]));
+                let right = largest(&desk);
+                assert!(right > 0, "{name}");
+                let comma = amount.replace('.', ",");
+                for delimiter in [";", "\t"] {
+                    let desk = fresh_book();
+                    let retyped = if export.contains(';') && !export.contains(",") {
+                        export.replace(amount, &comma).replace(';', delimiter)
+                    } else {
+                        export.replace(',', delimiter).replace(amount, &comma)
+                    };
+                    let path = folder(&desk, &[&retyped]);
+                    let (plan, args) = folder_plan(&desk, &path);
+                    // Refused for its commas, it goes to the column match,
+                    // which reads them right or leaves the row open.
+                    for decision in plan["decisions"].as_array().unwrap() {
+                        assert_eq!(decision["need"], "columns", "{name} {plan}");
+                        assert_eq!(decision["detail"]["reason"], "decimal_comma");
+                        let digest = &plan["files"][0]["digest"];
+                        let file = json!({"paths":[path],"index":1,"digest":digest});
+                        let matched = ask(&desk, "ui.wallets.table_match", &json!({"inbox":file}));
+                        for row in matched["data"]["booked"].as_array().unwrap() {
+                            let amount =
+                                row["amount"].as_str().filter(|_| row["status"] == "ready");
+                            let btc: f64 = amount.map_or(0.0, |n| n.parse().unwrap());
+                            assert!(btc * 1e11 < 10.0 * right as f64, "{name} {row}");
+                        }
+                    }
+                    if args["selected"] != json!([]) {
+                        apply_folder(&desk, &args);
+                    }
+                    let stored = largest(&desk);
+                    assert!(
+                        stored < 10 * right,
+                        "{name} {delimiter:?}: {stored} > {right}"
+                    );
+                }
+            });
+        }
+    });
+}

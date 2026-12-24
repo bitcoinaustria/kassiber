@@ -97,9 +97,13 @@ impl Candidate {
     /// A recognized export that cannot be imported whole. `row` counts data
     /// rows from one.
     fn issue(format: Format, count: usize, row: Option<usize>, reason: &'static str) -> Self {
+        let ask = match reason {
+            issues::DECIMAL_COMMA => "map_columns",
+            _ => "review_rows",
+        };
         Self {
             issue: Some((row, reason)),
-            ..Self::ask(format.name(), "review_rows").with_rows(count)
+            ..Self::ask(format.name(), ask).with_rows(count)
         }
     }
 
