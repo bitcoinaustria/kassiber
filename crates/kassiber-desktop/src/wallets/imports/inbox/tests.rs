@@ -391,6 +391,32 @@ fn linked_exports_are_ticked_and_directed_together() {
 }
 
 #[test]
+fn files_linked_across_wallets_are_ticked_together_but_directed_apart() {
+    let mut a = start();
+    drop_in(&mut a, &["/exports"]);
+    let files = [ready(1, "bitstamp_csv"), ready(2, "cointracking_csv")];
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    let mut items = vec![
+        planned(1, "bitstamp_csv", "Bitstamp", None),
+        planned(2, "cointracking_csv", "CoinTracking", None),
+    ];
+    for item in &mut items {
+        item["export_group"] = json!([1, 2]);
+    }
+    items[1]["held"] = json!(2);
+    deliver(&mut a, PLAN, plan(items, vec![]));
+    assert_eq!(st(&mut a).selected().len(), 2);
+    batch::toggle(&mut a, Some(1));
+    assert!(st(&mut a).selected().is_empty());
+    batch::toggle(&mut a, Some(1));
+    batch::choose(&mut a, 1, |c| c.wallet = Some("w1".into()));
+    assert_eq!(
+        sent(&a, PLAN)[1]["choices"],
+        json!([{"index":1,"wallet":"w1"}])
+    );
+}
+
+#[test]
 fn a_whole_folder_is_one_selection_and_a_refused_import_reads_it_again() {
     let mut a = start();
     drop_in(&mut a, &["/folder"]);

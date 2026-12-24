@@ -270,6 +270,7 @@ fn receipt(imported: usize, wallet: Option<&str>) -> batch::Receipt {
             updated: 4,
             skipped: 416,
         },
+        held: 0,
         warning: false,
         wallet: wallet.map(str::to_owned),
     }

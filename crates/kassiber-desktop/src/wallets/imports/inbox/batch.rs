@@ -23,8 +23,25 @@ pub(super) struct Entry {
     pub export_group: Vec<usize>,
     #[serde(default)]
     pub left_out: Vec<LeftOut>,
+    /// Imported rows that wait for review and count nothing yet.
+    #[serde(default)]
+    pub held: usize,
     #[serde(flatten)]
     pub counts: Counts,
+}
+
+impl Entry {
+    /// It only adds prices to transactions the book has.
+    pub(super) fn prices(&self) -> bool {
+        self.wallet_id.is_none() && !self.new_wallet
+    }
+
+    fn same_wallet(&self, other: &Self) -> bool {
+        self.wallet_id == other.wallet_id
+            && self.new_wallet == other.new_wallet
+            && self.label == other.label
+            && !self.prices()
+    }
 }
 
 /// Rows the reader knowingly does not book.
@@ -64,6 +81,8 @@ pub(super) struct Decision {
 pub(super) struct Detail {
     #[serde(default)]
     pub row: Option<usize>,
+    #[serde(default)]
+    pub reason: String,
 }
 
 impl Decision {
@@ -104,6 +123,7 @@ pub(super) struct Asked {
 
 pub(super) struct Receipt {
     pub counts: Counts,
+    pub held: usize,
     pub warning: bool,
     /// The one wallet everything went to, for its own transactions.
     pub wallet: Option<String>,
@@ -195,16 +215,33 @@ impl State {
         planned
     }
 
-    /// The files whose choices go together: an export's linked versions share one wallet.
-    fn linked(&self, index: usize) -> Vec<String> {
+    /// The files confirmed together with this one: they fill one wallet, or one leaves out what
+    /// another brings.
+    fn linked(&self, index: usize) -> BTreeSet<usize> {
         let items = self.plan.iter().flat_map(|p| &p.items);
         let group = items
             .filter(|e| e.index == index)
             .flat_map(|e| e.export_group.iter().copied());
-        let all: BTreeSet<usize> = group.chain([index]).collect();
-        all.into_iter()
-            .filter_map(|i| Some(self.item(i)?.key()))
-            .collect()
+        group.chain([index]).collect()
+    }
+
+    /// Those of them that share its wallet, so a choice is for all of them.
+    fn together(&self, index: usize) -> BTreeSet<usize> {
+        let entry = |i: usize| {
+            let mut items = self.plan.iter().flat_map(|p| &p.items);
+            items.find(|e| e.index == i)
+        };
+        let mut all = self.linked(index);
+        all.retain(|i| {
+            *i == index
+                || matches!((entry(index), entry(*i)), (Some(a), Some(b)) if a.same_wallet(b))
+        });
+        all
+    }
+
+    fn keys(&self, files: BTreeSet<usize>) -> Vec<String> {
+        let items = files.into_iter().filter_map(|i| self.item(i));
+        items.map(Item::key).collect()
     }
 }
 
@@ -278,7 +315,7 @@ pub(super) fn moved(app: &App) -> bool {
     plan.is_some_and(|p| p.current() && p.args["expected_scope"] != app.expected_scope())
 }
 
-/// Changes a file's choice (and its linked versions') and asks again.
+/// Changes a file's choice (and that of the files in the same wallet) and asks again.
 pub(super) fn choose(app: &mut App, index: usize, change: impl Fn(&mut Choice)) {
     let st = &app.wallets.imports.inbox;
     if !active(app) || app.prefs.hide_sensitive() || st.busy() {
@@ -287,7 +324,7 @@ pub(super) fn choose(app: &mut App, index: usize, change: impl Fn(&mut Choice)) 
     let Some(key) = st.item(index).map(Item::key) else {
         return;
     };
-    let linked = st.linked(index);
+    let linked = st.keys(st.together(index));
     let st = &mut app.wallets.imports.inbox;
     let before = st.choices.clone();
     for key in linked {
@@ -352,14 +389,10 @@ fn checked_plan(app: &App, r: &Reply, args: Value) -> Option<Plan> {
         {
             return None;
         }
-        // Linked files share one destination and are confirmed as one.
+        // Linked files are confirmed as one, whichever wallets they fill.
         for index in &entry.export_group {
             let other = plan.items.iter().find(|e| e.index == *index)?;
-            if other.export_group != entry.export_group
-                || other.label != entry.label
-                || other.new_wallet != entry.new_wallet
-                || other.save_sync_path
-            {
+            if other.export_group != entry.export_group || other.save_sync_path {
                 return None;
             }
         }
@@ -440,7 +473,7 @@ fn applied(app: &mut App, r: &Reply) {
         let entries = st.plan.iter().flat_map(|p| &p.items);
         let labels: BTreeSet<_> = entries
             .filter(|e| done.contains(&e.index))
-            .map(|e| e.label.clone())
+            .map(|e| (!e.prices()).then(|| e.label.clone()))
             .collect();
         let keys: Vec<_> = done
             .iter()
@@ -449,9 +482,14 @@ fn applied(app: &mut App, r: &Reply) {
         keys.into_iter().for_each(|key| st.complete(key));
         st.receipt = Counts::deserialize(&r.data).ok().map(|counts| Receipt {
             counts,
+            held: items
+                .iter()
+                .filter_map(|i| usize::try_from(i["held"].as_u64()?).ok())
+                .sum(),
             warning: maint::journal_step_needs_attention(&r.data["journals"]),
             wallet: (labels.len() == 1)
                 .then(|| labels.into_iter().next())
+                .flatten()
                 .flatten(),
         });
     } else {
@@ -479,7 +517,7 @@ pub(super) fn toggle(app: &mut App, index: Option<usize>) {
         None => st.selected().len() == planned.len(),
     };
     let keys: Vec<String> = match index {
-        Some(i) if planned.iter().any(|e| e.index == i) => st.linked(i),
+        Some(i) if planned.iter().any(|e| e.index == i) => st.keys(st.linked(i)),
         Some(_) => return,
         None => planned
             .iter()

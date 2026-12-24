@@ -126,6 +126,9 @@ fn note(st: &State, item: &Item, need: Need, decision: Option<&Decision>) -> Opt
             let row = decision?.detail.row?.to_string();
             Some(tr("connections:inbox.badRow", &[("row", &row)]))
         }
+        Need::Review if decision?.detail.reason == "companion" => {
+            Some(t("connections:inbox.companion"))
+        }
         Need::Setup if item.format == "sparrow_wallet" => Some(t("connections:inbox.sparrow")),
         Need::Overlap | Need::Setup => {
             let cover = item.suggested_source.filter(|i| *i != item.index);
@@ -349,6 +352,12 @@ fn destination(app: &App, tk: &Tk, layer: &mut Vec<El>, item: &Item, entry: &Ent
     let index = item.index;
     if let Some(edit) = st.edit.as_ref().filter(|e| e.index == index) {
         return field(tk, edit);
+    }
+    if entry.prices() {
+        return text(t("connections:inbox.prices"))
+            .font(tk.txs(400.))
+            .color(tk.muted_fg)
+            .truncate();
     }
     let wallets = st.plan.as_ref().and_then(|p| p.wallets.as_deref());
     // A choice shows at once; its plan follows.
@@ -656,6 +665,9 @@ fn file_row(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, item: &Item, 
             main = Some(counts(&entry.counts));
             if entry.counts.skipped > 0 {
                 small.push(tc("connections:inbox.skipped", entry.counts.skipped, &[]));
+            }
+            if entry.held > 0 {
+                small.push(tc("connections:inbox.held", entry.held, &[]));
             }
             let (left, all) = left_out(&entry.left_out);
             small.extend(left);
@@ -970,6 +982,9 @@ fn result(app: &App, tk: &Tk) -> Option<El> {
             .color(tk.fg)
             .wrap(),
     );
+    if receipt.held > 0 {
+        words = words.child(muted(tk, tc("connections:inbox.held", receipt.held, &[])));
+    }
     if receipt.warning {
         words = words.child(
             text(t("connections:inbox.journal"))
