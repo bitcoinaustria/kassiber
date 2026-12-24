@@ -11,7 +11,7 @@ use kassiber_envelope::{build_error_envelope, dict, get, py_str, s, success, typ
 use kassiber_pyjson::{BigInt, Value};
 use kassiber_wallets::{
     catalog_detection,
-    file_import::{self, analysis, ledger, DesktopImport},
+    file_import::{self, analysis, ledger, table_match, DesktopImport},
     identify::onchain::Start,
 };
 use std::collections::HashMap;
@@ -27,6 +27,7 @@ pub const KINDS: &[&str] = &[
     "ui.wallets.import_file",
     "ui.wallets.import_samourai",
     "ui.wallets.import_preview",
+    TABLE_MATCH,
     "ui.wallets.ledger_preview",
     "ui.transactions.ledger_template",
     "ui.wallets.analyze_file",
@@ -34,6 +35,9 @@ pub const KINDS: &[&str] = &[
     "wallets.reveal_descriptor",
 ];
 
+/// How any table reads as ledger rows, before it is imported
+/// (docs/reference/imports.md#matching-the-columns-of-any-table).
+pub(crate) const TABLE_MATCH: &str = "ui.wallets.table_match";
 const ONCHAIN: &str = "ui.wallets.identify_onchain";
 const ONCHAIN_CANCEL: &str = "ui.wallets.identify_onchain.cancel";
 const ONCHAIN_PROGRESS: &str = "ui.wallets.identify_onchain.progress";
@@ -250,6 +254,7 @@ pub(super) fn handle(
             .service(kind, args.unwrap_or(&Value::Null))?,
         "ui.wallets.ledger_preview" => ledger_preview(&object(args)?)?,
         "ui.wallets.import_preview" => import_preview(daemon, &object(args)?)?,
+        TABLE_MATCH => match_table(daemon, &object(args)?)?,
         "ui.transactions.ledger_template" => ledger_template(daemon, &object(args)?)?,
         _ => {
             let args = detection_args(&object(args)?)?;
@@ -289,6 +294,60 @@ fn import_preview(daemon: &mut Daemon, args: &Value) -> Result<Value, AppError> 
     let token = file_import::file_preview_token(&profile_id, format, &file)?;
     kassiber_envelope::set(&mut preview, "preview_token", s(token));
     Ok(preview)
+}
+
+/// `ui.wallets.table_match`: reads the uploaded table, writes nothing.
+fn match_table(daemon: &mut Daemon, args: &Value) -> Result<Value, AppError> {
+    let plan = table_plan(args)?.unwrap_or_default();
+    let limit = match get(args, "limit") {
+        None | Some(Value::Null) => None,
+        limit => Some(preview_limit(limit)?),
+    };
+    // A file of a Smart Import preview, by its paths, index and digest.
+    if let Some(selection) = get(args, "inbox").filter(|v| !matches!(v, Value::Null)) {
+        let source = kassiber_wallets::smart_import::reviewed_source(selection)?;
+        let memory = table_memory(daemon)?;
+        let name = source
+            .path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy();
+        return table_match::answer_upload(&source.bytes, &name, &plan, limit, &memory);
+    }
+    // The picked file itself, as the import takes it: a request line holds
+    // no more than about 700 KB of a file's bytes.
+    if let Some(file) = crate::wallets::source_file(args)? {
+        let memory = table_memory(daemon)?;
+        return table_match::answer(&file, &plan, limit, &memory);
+    }
+    let Some(encoded) = optional_string(args, "source_bytes_base64")? else {
+        return Err(AppError::new(
+            "validation",
+            "source_file or source_bytes_base64 is required",
+        )
+        .with_hint("Choose the file with the file picker first."));
+    };
+    let filename = optional_string(args, "filename")?.unwrap_or_else(|| "table.csv".into());
+    let bytes = strict_base64(&encoded).ok_or_else(|| {
+        AppError::new("validation", "Could not decode the selected file.")
+            .with_hint("Choose the file again and retry.")
+    })?;
+    let memory = table_memory(daemon)?;
+    table_match::answer_upload(&bytes, &filename, &plan, limit, &memory)
+}
+
+fn table_memory(daemon: &mut Daemon) -> Result<table_match::Memory, AppError> {
+    let book = daemon.book_mut()?;
+    let (_, profile_id) = book.resolve_scope(None, None)?;
+    book.table_memory(&profile_id)
+}
+
+/// The `plan` of a request, if it carries one.
+fn table_plan(args: &Value) -> Result<Option<table_match::Plan>, AppError> {
+    match get(args, "plan") {
+        None | Some(Value::Null) => Ok(None),
+        Some(plan) => table_match::Plan::from_python(plan).map(Some),
+    }
 }
 
 /// `_import_wallet_file_payload` up to the importer: argument checks in
@@ -385,6 +444,17 @@ fn import_file(daemon: &mut Daemon, args: &Value) -> Result<DesktopImport, AppEr
         }
     };
     let format = format.expect("validated source format");
+    let plan = table_plan(args)?;
+    if plan.is_some() && (format != file_import::Format::Ledger || column_map.is_some()) {
+        return Err(AppError::new(
+            "validation",
+            "plan is only supported for generic_ledger imports, without a column_map",
+        ));
+    }
+    // A plan answers for the file it was made from.
+    if let (Some(_), Some(digest)) = (&plan, optional_string(args, "digest")?) {
+        table_match::check_digest(&file, &digest)?;
+    }
     let (_, profile_id) = daemon.book_mut()?.resolve_scope(None, None)?;
     // An import the asset question answered imports only the previewed file.
     if let Some(token) = optional_string(args, "preview_token")? {
@@ -403,6 +473,7 @@ fn import_file(daemon: &mut Daemon, args: &Value) -> Result<DesktopImport, AppEr
             amount_includes_fee: amount_includes_fee(args)?,
         },
         column_map,
+        plan,
     })
 }
 

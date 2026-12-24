@@ -3709,6 +3709,24 @@ impl Book for RealBook {
             identity.as_ref(),
         )
     }
+    fn import_matched_file(
+        &mut self,
+        request: kassiber_wallets::file_import::Request,
+        plan: kassiber_wallets::file_import::table_match::Plan,
+    ) -> Result<Value, AppError> {
+        kassiber_wallets::file_import::execute_matched(
+            self.conn()?,
+            request,
+            &plan,
+            import_identity().as_ref(),
+        )
+    }
+    fn table_memory(
+        &self,
+        profile_id: &str,
+    ) -> Result<kassiber_wallets::file_import::table_match::Memory, AppError> {
+        kassiber_wallets::file_import::table_match::Memory::of(self.conn()?, profile_id)
+    }
     fn import_samourai(
         &mut self,
         request: kassiber_wallets::file_import::samourai::Request,
@@ -3901,7 +3919,13 @@ impl Book for RealBook {
         let payload = match import {
             DesktopImport::File {
                 request,
+                plan: Some(plan),
+                ..
+            } => self.import_matched_file(request, plan)?,
+            DesktopImport::File {
+                request,
                 column_map,
+                plan: None,
             } => self.import_ledger_file(request, column_map)?,
             DesktopImport::WasabiPayload { request, payload } => {
                 kassiber_wallets::file_import::execute_wasabi_payload(

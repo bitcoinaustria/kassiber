@@ -219,6 +219,33 @@ fn python_catalog() -> Value {
         };
         arguments.push(fee_flag.clone());
     }
+    // `--plan` comes last where any table can be matched
+    // (docs/reference/imports.md#matching-the-columns-of-any-table).
+    for (leaf, help) in [
+        (
+            "wallets.import-ledger",
+            kassiber_cli::spec::IMPORT_PLAN_HELP,
+        ),
+        (
+            "wallets.analyze-file",
+            kassiber_cli::spec::ANALYZE_PLAN_HELP,
+        ),
+    ] {
+        for command in commands.iter_mut() {
+            if get(command, "kind") == Some(&Value::Str(leaf.into())) {
+                let Value::List(arguments) = field(command, "arguments") else {
+                    panic!("arguments")
+                };
+                arguments.push(
+                    kassiber_pytext::loads(&format!(
+                        r#"{{"name":"plan","flags":["--plan"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":{}}}"#,
+                        dumps(&Value::Str(help.into()), &Options::new()).unwrap()
+                    ))
+                    .unwrap(),
+                );
+            }
+        }
+    }
     for command in commands.iter_mut() {
         if get(command, "kind") == Some(&Value::Str("imports.rollback".into())) {
             let Value::List(arguments) = field(command, "arguments") else {
