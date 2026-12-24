@@ -78,6 +78,17 @@ fn checked_wallet_sync_uses_the_desktop_stream_and_keeps_agent_consent() {
         .requires_consent());
 }
 
+/// It opens no book and changes nothing, and stays a tool of the local user.
+#[test]
+fn message_checks_are_only_for_the_local_desktop() {
+    let kind = kassiber_wallets::message_proof::KIND;
+    assert!(desktop_allowlist().contains(kind));
+    assert!(supported().contains(kind));
+    assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
+    assert!(kassiber_ai::get_tool(kind).is_none());
+    assert!(kassiber_mcp::tools::entry_for(&kassiber_pyjson::PyStr::from(kind)).is_none());
+}
+
 #[test]
 fn public_wallet_imports_are_only_for_the_local_desktop() {
     let kind = "ui.wallets.read_public_export";

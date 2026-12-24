@@ -1,0 +1,431 @@
+{
+ "source": "https://github.com/bitcoin/bips/tree/37fa4ad3f499a7239741bae628f916a5338be9f4/bip-0322 (basic-test-vectors.json, generated-test-vectors.json, and the single-key cases of generated-negative-test-vectors.json), without the private keys. \"expected\" is what Kassiber answers; \"never valid\" marks the BIP's error vectors.",
+ "message_hashes": [
+  {
+   "message": "",
+   "address": "bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l",
+   "to_spend": "c5680aa69bb8d860bf82d4e9cd3504b55dde018de765a91bb566283c545a99a7",
+   "to_sign": "1e9654e951a5ba44c8604c4de6c67fd78a27e81dcadcfe1edf638ba3aaebaed6"
+  },
+  {
+   "message": "Hello World",
+   "address": "bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l",
+   "to_spend": "b79d196740ad5217771c1098fc4a4b51e0535c32236c71f1ea4d61a2d603352b",
+   "to_sign": "88737ae86f2077145f93cc4b153ae9a1cb8d56afa511988c149c5c8c9d93bddf"
+  },
+  {
+   "message": "UTF-8 support: öäüéàè 测试文本 😄",
+   "address": "bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l",
+   "to_spend": "c8f4f525fe8afb1bc09b44175bd2096f079c98425e8a1be676b712add1fb62f0",
+   "to_sign": "8f488e06b89eafd019ec528109eafaf7f1d1811fd617aa1eeb9658f1c1be6586"
+  }
+ ],
+ "signatures": [
+  {
+   "case": "simple p2wpkh",
+   "expected": "valid",
+   "address": "bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l",
+   "message": "",
+   "signature": "smpAkcwRAIgM2gBAQqvZX15ZiysmKmQpDrG83avLIT492QBzLnQIxYCIBaTpOaD20qRlEylyxFSeEA2ba9YOixpX8z46TSDtS40ASECx/EgAxlkQpQ9hYjgGu6EBCPMVPwVIVJqO4XCsMvViHI="
+  },
+  {
+   "case": "simple p2wpkh",
+   "expected": "valid",
+   "address": "bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l",
+   "message": "",
+   "signature": "smpAkgwRQIhAPkJ1Q4oYS0htvyuSFHLxRQpFAY56b70UvE7Dxazen0ZAiAtZfFz1S6T6I23MWI2lK/pcNTWncuyL8UL+oMdydVgzAEhAsfxIAMZZEKUPYWI4BruhAQjzFT8FSFSajuFwrDL1Yhy"
+  },
+  {
+   "case": "simple p2wpkh",
+   "expected": "valid",
+   "address": "bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l",
+   "message": "Hello World",
+   "signature": "smpAkcwRAIgZRfIY3p7/DoVTty6YZbWS71bc5Vct9p9Fia83eRmw2QCICK/ENGfwLtptFluMGs2KsqoNSk89pO7F29zJLUx9a/sASECx/EgAxlkQpQ9hYjgGu6EBCPMVPwVIVJqO4XCsMvViHI="
+  },
+  {
+   "case": "simple p2wpkh",
+   "expected": "valid",
+   "address": "bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l",
+   "message": "Hello World",
+   "signature": "smpAkgwRQIhAOzyynlqt93lOKJr+wmmxIens//zPzl9tqIOua93wO6MAiBi5n5EyAcPScOjf1lAqIUIQtr3zKNeavYabHyR8eGhowEhAsfxIAMZZEKUPYWI4BruhAQjzFT8FSFSajuFwrDL1Yhy"
+  },
+  {
+   "case": "simple p2wsh-multisig-3of3",
+   "expected": "unsupported",
+   "address": "bc1qp0ahvfh83088w49k405szqgg4f3pptr7p2g06tdxfjcd40z4lh4q95lsz9",
+   "message": "This will be a p2wsh 3-of-3 multisig BIP 322 signed message",
+   "signature": "smpBQBHMEQCIFX9aaqPJWq2Ff2kpen5bFDTid+ehgUOpHV0LfjncXy4AiA3GNicF7aKPzdpa9PCpmaYQs3pHd+qbvvhXdxOCKCAMAFIMEUCIQD/ELXg6CNYyUQijCg96JtgvgjZb9dsl1Ctof4QAeyTcQIgVM/1AAblFl/DCt6A1gJg+T/i2qU5SQD09+chFJzolRwBSDBFAiEAlqRfSFyWNVQhvaCnmeV5tyneiCWMTcFbuujoD/pFa3wCIGnZjfQb8NolSYq9asV+ZeBSkCGHJcqnaV4JYS5MYPEGAWlTIQJ1aLEfEi/4p7wcV+XHZCBVvGGJZ7L3v+jhH+mZA8lN0yECCovfec+kIdllXpKCgA8RX/HZ2x5yHOtCSKP8/sf6pnwhAwxSng6kCgCXXSAmJOOZFdr3vdK3HzGqCFloOHgc5fM6U64="
+  },
+  {
+   "case": "simple p2tr",
+   "expected": "valid",
+   "address": "bc1pss0zhytly75awhm6x2hhvd5lnzv3vssgrf9axfheq8ldyzn88ges79fler",
+   "message": "No prefix fallback",
+   "signature": "AUCJYOwOjxYAvatTAGYaVlNXBVyFuc4MwNQkOuK2tl8xhfKDONd0NjfYyNSYcRqeCp8hsAnCEPHAVEkO9h6vbQ/R"
+  },
+  {
+   "case": "simple p2wpkh",
+   "expected": "valid",
+   "address": "bc1q090mjp3fangcwx3pcpdvnx2etdp99skt9p4vk9",
+   "message": "DWKEDKK2C5SCLJB46FD4N5XVIH",
+   "signature": "smpAkgwRQIhALqdF6nJrsRYgUY4UeMZ/IlfFAj0K43HM9DSKBwYrCZGAiB7oEbn6MQ8zRrTZOkv0k2dnBofPCsM9hvpXiHMTsaf3AEhAqywYj2W44HMCxv+rcxoryJjUNnfYA5AmwlKzjcgoig6"
+  },
+  {
+   "case": "simple p2tr",
+   "expected": "valid",
+   "address": "bc1pud70rjk9wrcm62s465s70ynjz5mpyrvfyr2v7yrklsf8xq4z04csd4kp97",
+   "message": "GWX7UEKBRIBFSYORDOFQQNP7BH",
+   "signature": "smpAUDp1jDqJyx/+FBRLy0GWSo8InmrDxcz2tZ1eeYR/QM+OPsXG841HOnFCi5Z9jgFiyThNKUHRC2b0LQQTNNLESX2"
+  },
+  {
+   "case": "simple p2wsh-multisig-2of2",
+   "expected": "unsupported",
+   "address": "bc1q0aduk9j2v8kn4fd5ux4uzejje8vekdfkpdl6fmdtus0h43wc0tmqvhklds",
+   "message": "EOYMRLSL6QMSGALT4LDZDACRQX",
+   "signature": "smpBABIMEUCIQDNbOUISwseZi7zTTWon52IZA/uWLKA5dO0nC/qlJNKsQIgKt9DRBcPgR3+mkgY9btMd0X6VZOUE9cKEjFvCPYXESUBSDBFAiEAjYatzWASwnYVdPuW4J3CNuAjdi3QkVn6lk7wi87O0YsCIET0T43N25WhsHGpFtPImYvnQ4mgbpQ+6HiZ65ezrSHKAUdSIQO4FoDhfzoUJgtXF7X8SyrUkqTkxf/IoSfl6JqUg7m41iEDLRP7T4tvYOKlrXW3tGeU6GhltbCJt/GaqFnDEfXD6QtSrg=="
+  },
+  {
+   "case": "simple p2wsh-multisig-3of3",
+   "expected": "unsupported",
+   "address": "bc1qj2wph7l089xksx3yjafd5r9p7d0nfwpzul28dvwgac7fy26myzcq9fx428",
+   "message": "UF6EAYJVM4INFEFNUOQOV5MFLY",
+   "signature": "smpBQBHMEQCIAsmBmCU8lABOVvvU8XCLt4Dza/0UukLStNMtH3CsOS+AiBH0y5mKRORqpVsDjewYTLyDaQ7ZxoMUxSc7ZeK6zx/9gFHMEQCIH7uqO5c2jWeFqymma/KX8kEabjjjqlxxbK5W1nsqgHwAiAjZcwfww+PNTP7TgY/QNcC4FGCiy8N7tSKhW+wzwMAdwFHMEQCIGMLlgYW01vsyDGkAhOP9kcvZrAllcV4agCmYeOUttVfAiAcHAHVPUPD9F+GKno+N6ei4f8qQZzHQrvC9cPLEiSPpQFpUyEDqc2gSHsMw0kyj89NTc4R+aQbCaV7rMMMqiuHHLqSrKghAisiNz7HwTIqWWXjb1whGtbBJiogk9pMjngwlC0mjj/RIQOOdpE+/99nBai/xd4rTQUWU2n2j64i2fACR4+0uds1PVOu"
+  },
+  {
+   "case": "valid P2TR tapscript (HTLC) spend whose preimage resembles a 65-byte Schnorr signature",
+   "expected": "unsupported",
+   "address": "bc1prcjws24grzqyatm0h24xpr0t7h57rhprty4ewzgn9zh8r85qgwes0vjpr5",
+   "message": "Hello World",
+   "signature": "smpBUDFyv0qSSuNwHwxyMs064kILVtcCgnx4wXoYoRONmDYwjiS2d2hncDXPBIbh2jqNzeuzMPKYs1pGwJtJzmkXhwZQQECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0ACAQFvY6ggc9cCfr9GRSq4DoYv9ZUX2DDVRcctvXDM/4YAmN55fUyIIO7HJF1rfSzLMDgL++KjZIzXqUJlP1qjQO3OofKDaGYZrGcC9AGxdSAkZT6sQ0SIACzAa7+38Q/hiZHjX5/kMC2+ptI1PcCrHKxoIcB/MevFRiwf3OG3N+z/UtN9dd6kPOEcdNJaopcWX6ogBw=="
+  },
+  {
+   "case": "valid P2WSH script (HTLC) spend whose preimage resembles a DER-encoded ECDSA signature",
+   "expected": "unsupported",
+   "address": "bc1q9zgd3xcxanse37y7365zty493qf725rhw5mjpqm36f62vltvcwssrp6vul",
+   "message": "Hello World",
+   "signature": "smpBEgwRQIhAIdOUJUBtWvNlc6fAJ5RNU6NN9XbByNFLc3Cf4yGQXnJAiAX0Mj6w6Ur4am4LHZzhCQPntXvBKcB+NJqA/hXrI3TTgEgMB0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIBAXFjqCAgx8lbUGza5gB08FceetY5oFOgaOzdSA3MhtO/vUMalYghA7r3aJwKNVj7YEWJA2qNHktoXZCfbg4sYBihQEmuZOwmrGcC9AGxdSECnB9YWqgHYvn0RY9oBpeLe++0bHtor4LTmWMHk/8aK1CsaA=="
+  },
+  {
+   "case": "valid P2WPKH spend with an uncompressed public key",
+   "expected": "unsupported",
+   "address": "bc1q220fuqpdm3vf6cddlqtj0rmedrwz7ue9ueqczc",
+   "message": "Hello World",
+   "signature": "smpAkgwRQIhALsMyFdoxA9qhjeWcsSSYvtuCCJXdzEpuZlv6QSi0fxeAiASEnLRNZp+PAtLk39CLFG5AmjinvyS0axyVrtlTgZ6XgFBBOYPzpO1np7FMBGqvCHCPpeyoxNpuHpa6cRO6J4qbewK9+NQc5nllZKduZ809Xk3EBKWiR5E0j8L4fMszmlhaCE="
+  },
+  {
+   "case": "valid P2WSH spend with an uncompressed public key in the witness script",
+   "expected": "unsupported",
+   "address": "bc1qpyeyh398f579snzt6twgufs676gqt4nd984v9qk3nr87urywynfqnlfmga",
+   "message": "Hello World",
+   "signature": "smpAkcwRAIgXDIM192Pql60rpUuf228vCvPXf8lOHtcKBx897Lux/gCIDDRFf7c+frflTfoFm5sNrMQ/3HnrweFmrbvIQGXrkivAUNBBOYPzpO1np7FMBGqvCHCPpeyoxNpuHpa6cRO6J4qbewK9+NQc5nllZKduZ809Xk3EBKWiR5E0j8L4fMszmlhaCGs"
+  },
+  {
+   "case": "invalid base64 encoding",
+   "expected": "never valid",
+   "address": "bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l",
+   "message": "",
+   "signature": "not-valid-base64!!!"
+  },
+  {
+   "case": "wrong message for valid simple p2wpkh signature (empty message was signed)",
+   "expected": "never valid",
+   "address": "bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l",
+   "message": "Wrong message that was not signed",
+   "signature": "smpAkcwRAIgM2gBAQqvZX15ZiysmKmQpDrG83avLIT492QBzLnQIxYCIBaTpOaD20qRlEylyxFSeEA2ba9YOixpX8z46TSDtS40ASECx/EgAxlkQpQ9hYjgGu6EBCPMVPwVIVJqO4XCsMvViHI="
+  },
+  {
+   "case": "wrong address for valid simple p2wpkh signature (signed for different address)",
+   "expected": "never valid",
+   "address": "bc1qp0ahvfh83088w49k405szqgg4f3pptr7p2g06tdxfjcd40z4lh4q95lsz9",
+   "message": "",
+   "signature": "smpAkcwRAIgM2gBAQqvZX15ZiysmKmQpDrG83avLIT492QBzLnQIxYCIBaTpOaD20qRlEylyxFSeEA2ba9YOixpX8z46TSDtS40ASECx/EgAxlkQpQ9hYjgGu6EBCPMVPwVIVJqO4XCsMvViHI="
+  },
+  {
+   "case": "empty witness stack (single zero byte)",
+   "expected": "never valid",
+   "address": "bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l",
+   "message": "",
+   "signature": "smpAA=="
+  },
+  {
+   "case": "wrong message for valid simple p2wsh 3-of-3 multisig signature",
+   "expected": "never valid",
+   "address": "bc1qp0ahvfh83088w49k405szqgg4f3pptr7p2g06tdxfjcd40z4lh4q95lsz9",
+   "message": "This is not the message that was signed",
+   "signature": "smpBQBHMEQCIFX9aaqPJWq2Ff2kpen5bFDTid+ehgUOpHV0LfjncXy4AiA3GNicF7aKPzdpa9PCpmaYQs3pHd+qbvvhXdxOCKCAMAFIMEUCIQD/ELXg6CNYyUQijCg96JtgvgjZb9dsl1Ctof4QAeyTcQIgVM/1AAblFl/DCt6A1gJg+T/i2qU5SQD09+chFJzolRwBSDBFAiEAlqRfSFyWNVQhvaCnmeV5tyneiCWMTcFbuujoD/pFa3wCIGnZjfQb8NolSYq9asV+ZeBSkCGHJcqnaV4JYS5MYPEGAWlTIQJ1aLEfEi/4p7wcV+XHZCBVvGGJZ7L3v+jhH+mZA8lN0yECCovfec+kIdllXpKCgA8RX/HZ2x5yHOtCSKP8/sf6pnwhAwxSng6kCgCXXSAmJOOZFdr3vdK3HzGqCFloOHgc5fM6U64="
+  },
+  {
+   "case": "invalid signature prefix",
+   "expected": "never valid",
+   "address": "bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l",
+   "message": "",
+   "signature": "fooAA=="
+  },
+  {
+   "case": "incorrect prefix type",
+   "expected": "never valid",
+   "address": "bc1pyrgrm6cu6n54jrvkdjd9rvyd3xfyu84s2623awu2srn6mxhscwpsm5644w",
+   "message": "incorrect prefix",
+   "signature": "fulAUDZwFXUp+adN+/UZj5dVrGAbB3zKs1Vcalz5fCF9srxS63eSWNGvH1NYbrBkPt1BJDUyWUz9zgUxfc63/QheT6M"
+  },
+  {
+   "case": "wrong first input prev outpoint (not to_spend.txid)",
+   "expected": "never valid",
+   "address": "bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l",
+   "message": "Hello World",
+   "signature": "fulAAAAAAABAefgOV4T7eH9omMAYEh6usEbN3XsHUAEWZO6hYxpaBffAAAAAAAAAAAAAQAAAAAAAAAAAWoCRzBEAiAgE8y4jECU7FwFLPCvrQoE8TZrrfUt51hP55swxsaCvQIgRNrC4iRRYjw3C7FMt625ui9R8fpmQirSUmhr/uQP57sBIQLH8SADGWRClD2FiOAa7oQEI8xU/BUhUmo7hcKwy9WIcgAAAAA="
+  },
+  {
+   "case": "to_sign has more than one output",
+   "expected": "never valid",
+   "address": "bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l",
+   "message": "Hello World",
+   "signature": "fulAAAAAAABASs1A9aiYU3q8XFsIzJcU+BRS0r8mBAcdxdSrUBnGZ23AAAAAAAAAAAAAgAAAAAAAAAAAWoAAAAAAAAAAAFqAkgwRQIhAJU6h3iXWbvNYmcUkBvuMlNw2QuSElQaXuHoKZDG/01iAiBSvxO21J1OY7+SA0XpepI6wdPyeuWUBj9RQZozDUlc1gEhAsfxIAMZZEKUPYWI4BruhAQjzFT8FSFSajuFwrDL1YhyAAAAAA=="
+  },
+  {
+   "case": "to_sign output scriptPubKey is not OP_RETURN",
+   "expected": "never valid",
+   "address": "bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l",
+   "message": "Hello World",
+   "signature": "fulAAAAAAABASs1A9aiYU3q8XFsIzJcU+BRS0r8mBAcdxdSrUBnGZ23AAAAAAAAAAAAAQAAAAAAAAAAAXYCSDBFAiEA+C6IExKqNl4xTKrT3RE5yoUD8fuCIAh3MmWgp/LphTkCIEopcLx0+uZAzttqhOT/hr+x1oyKlTIybR1qEKabHQ7FASECx/EgAxlkQpQ9hYjgGu6EBCPMVPwVIVJqO4XCsMvViHIAAAAA"
+  },
+  {
+   "case": "to_sign output value is non-zero",
+   "expected": "never valid",
+   "address": "bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l",
+   "message": "Hello World",
+   "signature": "fulAAAAAAABASs1A9aiYU3q8XFsIzJcU+BRS0r8mBAcdxdSrUBnGZ23AAAAAAAAAAAAAQEAAAAAAAAAAWoCSDBFAiEAvB0R/Tuyyn19FfZEhfOqDz7dt39ez130ltFwIoihpMsCIBGGwEct2Di7NKTdkXWtMv8uBKAI7fz4WNTjE8cgsKeVASECx/EgAxlkQpQ9hYjgGu6EBCPMVPwVIVJqO4XCsMvViHIAAAAA"
+  },
+  {
+   "case": "to_sign has tx version 1 (must be 0 or 2)",
+   "expected": "never valid",
+   "address": "bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l",
+   "message": "Hello World",
+   "signature": "fulAQAAAAABASs1A9aiYU3q8XFsIzJcU+BRS0r8mBAcdxdSrUBnGZ23AAAAAAAAAAAAAQAAAAAAAAAAAWoCSDBFAiEAt3+tQT2ohV4qdGYyYUtvjb0huVHDYYapZMtBLvMtPQMCIFPE0tz79jasG9W0ptM0V5uLaI85jhNyU0UD3xE8fGjaASECx/EgAxlkQpQ9hYjgGu6EBCPMVPwVIVJqO4XCsMvViHIAAAAA"
+  },
+  {
+   "case": "to_sign has tx version 3 (must be 0 or 2)",
+   "expected": "never valid",
+   "address": "bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l",
+   "message": "Hello World",
+   "signature": "fulAwAAAAABASs1A9aiYU3q8XFsIzJcU+BRS0r8mBAcdxdSrUBnGZ23AAAAAAAAAAAAAQAAAAAAAAAAAWoCSDBFAiEA1+uw/ICOtLbY+d3UDnoFpbCUW+B2W7ZbzXYG20PAsoACIEDVw194aGEZum0DtWw0FzCy2IGFFkxRRrn0cI9EyaynASECx/EgAxlkQpQ9hYjgGu6EBCPMVPwVIVJqO4XCsMvViHIAAAAA"
+  },
+  {
+   "case": "ECDSA signature with sighash flag SIGHASH_NONE (must be SIGHASH_ALL)",
+   "expected": "never valid",
+   "address": "bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l",
+   "message": "Hello World",
+   "signature": "fulAAAAAAABASs1A9aiYU3q8XFsIzJcU+BRS0r8mBAcdxdSrUBnGZ23AAAAAAAAAAAAAQAAAAAAAAAAAWoCRzBEAiAO6q+NrtgkK9FKOwkfNd7BLr4QVqqc9wtPhTIl5P/H3gIgbieR7UiA+SuQM6bdn4dF9J+AAr0shhlcanEiJkF495YCIQLH8SADGWRClD2FiOAa7oQEI8xU/BUhUmo7hcKwy9WIcgAAAAA="
+  },
+  {
+   "case": "ECDSA signature with sighash flag SIGHASH_SINGLE (must be SIGHASH_ALL)",
+   "expected": "never valid",
+   "address": "bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l",
+   "message": "Hello World",
+   "signature": "fulAAAAAAABASs1A9aiYU3q8XFsIzJcU+BRS0r8mBAcdxdSrUBnGZ23AAAAAAAAAAAAAQAAAAAAAAAAAWoCSDBFAiEApP1p14ZOAWklkPF1atoOCCFmBp/dtjhMQU4P43VZGEICIEMG4eprl9nS9AXVT/P/O9fGVU8DJys0juITXvMb6DKhAyECx/EgAxlkQpQ9hYjgGu6EBCPMVPwVIVJqO4XCsMvViHIAAAAA"
+  },
+  {
+   "case": "ECDSA signature with sighash flag SIGHASH_ALL|ANYONECANPAY (must be SIGHASH_ALL)",
+   "expected": "never valid",
+   "address": "bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l",
+   "message": "Hello World",
+   "signature": "fulAAAAAAABASs1A9aiYU3q8XFsIzJcU+BRS0r8mBAcdxdSrUBnGZ23AAAAAAAAAAAAAQAAAAAAAAAAAWoCRzBEAiAinWb6HWWl1jBphd4FBc1Bisy2azxbhdN0/r8yt1M7uwIgRePkKdg+kAlUmOVSq+CkT22B1FoFzw1bkYG7kzlRWxGBIQLH8SADGWRClD2FiOAa7oQEI8xU/BUhUmo7hcKwy9WIcgAAAAA="
+  },
+  {
+   "case": "P2TR Schnorr signature with incorrect explicit sighash byte (must be SIGHASH_DEFAULT or SIGHASH_ALL)",
+   "expected": "never valid",
+   "address": "bc1ppv609nr0vr25u07u95waq5lucwfm6tde4nydujnu8npg4q75mr5sxq8lt3",
+   "message": "Hello World",
+   "signature": "fulAAAAAAABAQZ52yMWanylo3mYung2wzGYu6l1UmV7Eo2xCNKfbmYhAAAAAAAAAAAAAQAAAAAAAAAAAWoBQZF+Ab60Pu60awleJ889xsf7PXDkM1t/kCs4TJeDogG87RG9TpgijWKdEXMVL8dG6+W/CaD0Js0kujPXRTfg3TACAAAAAA=="
+  },
+  {
+   "case": "OP_CODESEPARATOR in a P2WSH witness script is forbidden",
+   "expected": "never valid",
+   "address": "bc1q00yx5wpnln4c2ya097u0cu3ae4auxcglk4rwkyvs58ayv2lnsvwqj7h0zr",
+   "message": "Hello World",
+   "signature": "smpAQKrUQ=="
+  },
+  {
+   "case": "OP_CODESEPARATOR in a P2TR tapscript (script-path spend) is forbidden",
+   "expected": "never valid",
+   "address": "bc1psncxkzalrhfwlssw6enn6n6nje9gm2cvujqdkg8zm0jrzr4nfuyqsvu5mh",
+   "message": "Hello World",
+   "signature": "smpAgKrUSHBTzVb3LfMCvco7zzOuWFdkGhLtbLKX4WasPC3BAdYcao="
+  },
+  {
+   "case": "P2TR tapscript signature with disallowed sighash flag SIGHASH_SINGLE (must be SIGHASH_DEFAULT or SIGHASH_ALL)",
+   "expected": "never valid",
+   "address": "bc1pfqwdte9y4k4su0pnngk3uz5qku5gpq8gtrcuxc0n6fd05w8dzkpqr45pea",
+   "message": "Hello World",
+   "signature": "smpBUF71zyYilHdnJwf9jjUEQtK/He6SNyyzEbP4r4tlSzP+dmQvcfKICfjuDLbPTdf8Ld5eXvWebl3t6OG3ZvjnYo+AyABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fIAEBb2OoIK4hbC71JHo3gsE176J5o+TNxhCUJw9dK+WMYgS3phLJiCCNdQDdTBJoXR9Wi0wrUEjoU0uHMxnzqNqmErRpEy7H96xnAvQBsXUgRm1/yuVj5csJoNGHC7WANEgEYXh5oUlJzyIoXxuuPyesaCHA4R9Ar2tB9JS/vCfEeheM5XLouMpofMZ+EphRSGGsXkg="
+  },
+  {
+   "case": "P2WSH multisig signature with disallowed sighash flag SIGHASH_SINGLE (must be SIGHASH_ALL)",
+   "expected": "never valid",
+   "address": "bc1qrhfzums6ve0ftkdr8fltwwu0udv5hcyx9m94j5kl9md95y0447kq58rxyu",
+   "message": "Hello World",
+   "signature": "smpBABHMEQCIH4Vxgnaif9dJoJqXOcrREwo68vOrueuniF9FMMrQsjTAiAklN3WWQCTYyWFs2Kg3OlYl+SaNxGUkqmD4lyG36nfrgFHMEQCIAM/gld3ksCnpFqOF84RhvnPWGbeO4N16eGkC7ZMIHusAiBwbwuQc9O+OKkM6TgGPrQyd2/DZ5LPKh2jGNVFcn6BKgNHUiEDaTD0bdCxbYZtWdEFSqYymLNXSZzRhi7xbz9V8cr864IhApCZnbv0MDS/+x3VPqwetMM6TqHE9Iulhc/eODCEDwVVUq4="
+  },
+  {
+   "case": "reserved upgradeable NOP (OP_NOP5) in witness script is inconclusive",
+   "expected": "never valid",
+   "address": "bc1qqv2jj3l8f73fkcqj3dwgduc2dfur30u3mgk5n4zm8dupl8jq5lhqmjjpa3",
+   "message": "Hello World",
+   "signature": "smpAQK0UQ=="
+  },
+  {
+   "case": "full p2pkh",
+   "expected": "unsupported",
+   "address": "1MZPxUBqc5DS3RTC8WTh1VYxJp65AHG5X",
+   "message": "MBC2L6KNBD7UQABVPAHQ3E7JLJ",
+   "signature": "fulAgAAAAE4Q2BTvhQOFbtSdO5Vb3uYV3uo5EGqEo8ORW8gd8mRRQAAAABrSDBFAiEAgp8LwYzt8GrCj+wlIbFsTi7fJCRSFrPWeh/X1AyC5+YCIG1Ea+fmGcnC/h5rqhcVeRQBfdbg5gkFmScXr7jlppIYASEDI7cMtsm1/aN6H5bLakkfn8M5xB4RQLmKxlEEfXm8Ew3gBwAAAQAAAAAAAAAAAWrgBwAA"
+  },
+  {
+   "case": "full p2wpkh",
+   "expected": "unsupported",
+   "address": "bc1qyct9q2dt33fwp36ndctl9qjxp2wyp4lkxyrrke",
+   "message": "IFCSDWSHR5YUM6ATSTZN4A37UB",
+   "signature": "fulAgAAAAABARhcUa+co2TTcV3YFt0xVCeiy0tPngbuOXz2TidvIxgjAAAAAADgBwAAAQAAAAAAAAAAAWoCSDBFAiEA5qoIVPxw4+ZL3AtJZnxb0gkMrxnqPrV+Cbw3GlYy570CIAjjCRmP9/mJG0iPMCq9ZCzHdl3tQZ6CL8qpCn/hirKqASEDP5mOTnq5psmfip3kCAI6oCpgvKGeom3Sd9MJrSyU3orgBwAA"
+  },
+  {
+   "case": "full p2tr",
+   "expected": "unsupported",
+   "address": "bc1pwge6ts0a5dpnzaz6cedk88scrga0q4udaz6ad0u0402atng3y0pq8r7qtw",
+   "message": "7CTUGAM2KLQPVZJ3IJXOFC7WMZ",
+   "signature": "fulAgAAAAABAb17jzVmxvgSiVm+dn6Ob1/rXWESvf7WHX7eOcbxJrgWAAAAAADgBwAAAQAAAAAAAAAAAWoBQMKitvm0qbmmios5ZoVUzv3C4vErEwScValAySAgGQ/N5coNRFVmVdbfyEF85DUN2EyynJBEAM1JQsCjEZsIOU7gBwAA"
+  },
+  {
+   "case": "full p2tr-time-lock",
+   "expected": "unsupported",
+   "address": "bc1p8pa69clqmu5ue8gfskha0txgdmm644y8aj5ark7x42gpftky9r6q5c54sz",
+   "message": "B5UFDLDC6XUEUNIKIUCUFS6A5P",
+   "signature": "fulAgAAAAABAWHsykrvU5UhgczJ0I1FO2J0PTEr9CGU7CioMPQn05qgAAAAAADgBwAAAQAAAAAAAAAAAWoEQPCB3xQj+6rNL6Ui5d8K8NO1/5Xu31KKip94G2JOxZPOiWh7RAp1kH1V9miQ0dgLMAfQvr2FT0QLqm1UlaYHUgkAS2MgrYfXhOkh0CvwuJpB+O3tal2ECfO0v7k1/A4PTlGcQiBnAuAHsnUgizZJ3WHj13vvpfC0y1D3IbbpZfk/NtWzjy9Brz+gGA5orCHAizZJ3WHj13vvpfC0y1D3IbbpZfk/NtWzjy9Brz+gGA7gBwAA"
+  },
+  {
+   "case": "full p2sh-p2wpkh",
+   "expected": "unsupported",
+   "address": "34Rpaf7qKjEFtSa5cgjFV65Gesn1MG6RRj",
+   "message": "SYSIUK3F5ECJCVY7STPPSY7BZG",
+   "signature": "fulAgAAAAABAQMtwtqA+ZStiSLrfJX3ec/a4pLdlUfuTSt9abma5PL/AAAAABcWABS9SnOwd4tfU/UhvE0+TWxou2gO/+AHAAABAAAAAAAAAAABagJHMEQCICWcT45/nNjC/SPQBfk+Mh4nWutH1AIGaeOdGadrd2M3AiB8odieK9o74A+BANgOX8XUkZw+tGRu2DBLfheVoDzaQAEhA05byjCvMoykHQ4XgePcWqeVNUMH+fpK8dPKl1ct//EJ4AcAAA=="
+  },
+  {
+   "case": "full p2wsh-time-lock",
+   "expected": "unsupported",
+   "address": "bc1qqjvf4qtmq28jpchxedh0c0lphhxmcv3yf5j9tn5a9ywara4qa9xqes7wc3",
+   "message": "EGA4VPOGMJ3RGA6MVU6CQ6OHES",
+   "signature": "fulAgAAAAABAV2F55emQmzAKIV2VdMFYK9L60v+6btGTxpnKndpnJMnAAAAAADgBwAAAQAAAAAAAAAAAWoDRzBEAiAU8bId2stu5NhW8pokxs5q1nmU5vxI627ez1qAW+/SkwIgAVFOEtEGhAuUvFtRYbT2AhR4XTY8p7vOhynUj3Y5M7cBAE1jIQOth9eE6SHQK/C4mkH47e1qXYQJ87S/uTX8Dg9OUZxCIGcC4AeydSECMQDCnyEtqmJ3PKjaYquaFwcEtqCCsA140ouTuG8doD1orOAHAAA="
+  },
+  {
+   "case": "full p2wsh-multisig-2of2",
+   "expected": "unsupported",
+   "address": "bc1qx4yfhk64vsvf78hng6yn3eyudy80mk4fyugjd7y3q7pszkqh9q7s76mwej",
+   "message": "WKIFF76HOU7UP5PNACPRDNKJOE",
+   "signature": "fulAgAAAAABAeAlTevE8YGUlsjgMRJGD0IMswMYWmAhQfS+CouqnzwBAAAAAADgBwAAAQAAAAAAAAAAAWoEAEgwRQIhAO/+3iXpm3JTGZEHX1+MLk0u+LlHxZoyEB5c1sPrpauOAiBLUUFtBazZc9WT0mCFhcpiebA2mgkcYm51YhXfCmdXgAFHMEQCICwhUWvNFWoe8/3l6+bYY2ykw/uP4nXPqhj/ezhf05VwAiAgki9SUuDNhUW8S8Hpdp/wpe15QblU6Dc9u57l/AvqKgFHUiECoc6ItT1YCk4vJbw0IMj9v6CnwIpJkElyfTKnDQVkaxwhA6rEhwHBr40FY/RUJsvNGXfJeF36SK6qbNfGhSqB4ILZUq7gBwAA"
+  },
+  {
+   "case": "full p2wsh-multisig-3of3",
+   "expected": "unsupported",
+   "address": "bc1qfspfhvzzrqektdx76uj0kzds6h3lu8wdh8vk3z2g28m4zem7xl7s47l3ng",
+   "message": "A7YVK3GGY4MMUA6C4F2L3ASEDW",
+   "signature": "fulAgAAAAABAVgs1IXe15rh8SqO2jbTmgmtdP1gsS6/T/RxdRinI8xMAAAAAADgBwAAAQAAAAAAAAAAAWoFAEcwRAIgAyXERMyt400pIZIz3RGO4F2p4n6rsBrnARunlirgXW8CIAHMthgjnkYtDIsP4japYFfDafSPOCTgnD2BBzlqXfWXAUcwRAIgRZPUCX9TMbhAKYZWXk8S7o5K2zzG9eAG/1wZVv9rtZMCIBSmylJ6Y6f9tQnRsYaXmYiB9EuMFE+1laNLGRbvrd+XAUcwRAIgeE6VBIf47QmMNLr9rrD1YrUJt7wyetg+oHYJ/avg5QoCIHxh4zBqYBQxOoHbYmQglu6o3Ap3i5h4RzQylDfyzUASAWlTIQK7JRu8wgagfYM4/Ug7OFEjxHSHfIfjEEJhj2YmnegeiCEDY3O7yk5D0DnzgysEoMMGN2wYs7ZpbzNqUvLNu+phI/MhAuwUllpOEHH0N8jMQYRwjxFuejdXtnhhOSWSTdVxWlNpU67gBwAA"
+  },
+  {
+   "case": "full p2sh-p2wsh-multisig-2of2",
+   "expected": "unsupported",
+   "address": "3QN3gGr1WL5i4Z7njGLJDdosTf9VqukC9m",
+   "message": "4FMVP445Q7UDQA5PHEJAJPEBXT",
+   "signature": "fulAgAAAAABAehf4I+wavWpjzx3T1sLa5ERLVWGKnKTl+j4U5mqHCzLAAAAACMiACC36LM1vvTTMwlLFLFTidJzSIX+OH19Zkx4aYdQ/D6W6uAHAAABAAAAAAAAAAABagQARzBEAiA1/E8KVNhFgVwXFFtvbQWHm7uttryotBvNZLnraDauOgIgFGQS7pBg4g7QRj4ju/s2IlTx4MvVIololRRBKUGXypYBSDBFAiEA7yxOM8miz0NSaezUc3gmcHVGRuVXcmP85aUxQt51bPECIAzUXn6gV9REeRpyt2fLFdh38LR/JqIlDFGMNCknEtiMAUdSIQKs1lIVs9aXZfsXItWlH4Z/v7Rm3Rp3UYLmk8YAPdl4oCECZIOEnG9YDE8eV2ANd89hc5SZBSu5blENClhxJ1hF159SruAHAAA="
+  },
+  {
+   "case": "full p2sh-multisig-2of2",
+   "expected": "unsupported",
+   "address": "3EnD6QQdPwVNLzw7MYdkJN6m9refVLvuYN",
+   "message": "2NXJGXTLGKREF37LY4MYDAPAAJ",
+   "signature": "fulAgAAAAENwuZZhE9piECSsE0ZpR8VUpJwdppH6aVrtpJoKEIfcAAAAADZAEcwRAIgGI69RNIL2JR0dw0raRB2t8mFJPwgU+7bVp/amPMo9t0CIH0/rzAfdfEiUXzhr/3nXdMJPLRGy3uc8k4/9ROVHGM5AUcwRAIgMDqFXDbvCRK9EOxw0vQ9thRDvXpMz/kBL0jnHsz58e0CID4OPnrsKRN5z80oCBKv9THGwjWzI5sScn25cMPrcAtlAUdSIQNmoQbyT39W+zRP0Rr6nsO2sh99TqTZ3XL2Gxglm+PnoCECmjX7zXfdntCWYKfhiC6xxyZzPZF/Nune1w8ewSi9PMBSruAHAAABAAAAAAAAAAABauAHAAA="
+  },
+  {
+   "case": "proof_of_funds p2pkh",
+   "expected": "unsupported",
+   "address": "1LBG4ok3P4QmhU1jzBQLkqtgcBak3m6P8U",
+   "message": "DVVJPIKSJBEZIKKH75YMIOWY5U",
+   "signature": "pofcHNidP8BAI8CAAAAAzhakorxa1lQzERqfi97npI+DJlVGuMYSikFL+plY3+XAAAAAADIAQAAmLvvZ6yn5m56ZcXCm1qLScRWBiGKDfmmiwgTkPsfnskAAAAAAAAAAAA9kDdc1fDNQ39XxIoLyGEUeuUOTMl6Tp91HOtae/Dc6gAAAAAAAAAAAAEAAAAAAAAAAAFqewAAAAABAHcAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/////yIAIMoDOUmC2lXzCG/6HvBljs3sr0VI/sOXkuqPw8ErCeE3AAAAAAEAAAAAAAAAABl2qRTSWyAq7XAwW6scW8wKe0JAF3bAz4isAAAAAAEHakcwRAIgLblNPIyOcYqlWzD1M1P0xRo0f+TLX74j4jXmYBWyDngCIF8cuefb+6oo8FzQfXbV3LNzWj3rvf+w/Bzchko2vi3NASECmXctUKrrhiVdtEyugLljylqDGupLddFXAQrHto4oqZMAAQBVAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFORgUAAAAAABl2qRRj2bA9GLPghwyYJrexCMX4A/uuq4isAAAAAAEHa0gwRQIhAMskmH7nxrPVHQG4fS2x5SW8qwn9reHmf8+siXXH1SQKAiBJl6Pw/yxZOGARGecqMEepCWAFfWPcJrpW2lrO+faH5AEhA3VTGOTrsTuXV/ht+J1ggPYjRGk3Vrzl382thVCR/cPlAAEBIE5GBQAAAAAAF6kUwWEalCaf2qWusyDaO0QvnG5i/fWHAQcXFgAUSrBr53awnJ+3nPi0yy7TzvY+6b4BCGsCRzBEAiAU7pXVKAPZ5OrREjRkXGySWsN6p6ouS4m7jT24aXgUVQIgVNfeiQAfZXQuAujtgp4X+K2LKwRtCJA9wcUF7T1SWZMBIQJo/g2GH5jZrWyxTkYYl+jpYnQJ2hzQjzt34TnuFiR7sAAA"
+  },
+  {
+   "case": "proof_of_funds p2pkh",
+   "expected": "unsupported",
+   "address": "1FFV3MRZZrzmxDo9ujtZ6foL6jYqR286tR",
+   "message": "B6KTPSLHSE3GO2PXJVGBNOUKWE",
+   "signature": "pofcHNidP8BAOECAAAABX924shXghkk7lZFlxQTsqnzhuRZEBIbJjGIv33rhBjgAAAAAADIAQAA+Nf0xvIZBOcDxbzpBF8e2lxZrA2b33cg7zk+vVBo7E0AAAAAAAAAAAD41/TG8hkE5wPFvOkEXx7aXFmsDZvfdyDvOT69UGjsTQEAAAAAAAAAAPjX9MbyGQTnA8W86QRfHtpcWawNm993IO85Pr1QaOxNAgAAAAAAAAAA3WfwpvHV7RuJVgCah2cXmBsy+xTmioRZf/aDrRTOeO0AAAAAAAAAAAABAAAAAAAAAAABansAAAAAAQB3AAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP////8iACBXzO/CT8IkNar6mlFAZs+yBcIWhh27982a++5nJJlT/wAAAAABAAAAAAAAAAAZdqkUnE7909XOub71oVvcQ3+TpiW0ZJ6IrAAAAAABB2pHMEQCIBqmqWOj2VMbgDrvRRIuNXgwhe70hNQs6KLAqcoyZdq5AiBIuxFbH7Qwqx2K8ezeVnLplmzb/GYI2K8UXyQ/12pxrgEhApGMrjqJplDlUQz+hlbCwjG9GbqP1FZGydW4GNNVnBQ2AAEAmQAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADTkYFAAAAAAAZdqkUIqdLLotzDVo9koPrjbliK8TEOkeIrE5GBQAAAAAAGXapFBuK3D1hKyCNcC5bjgql39nvxUP7iKxORgUAAAAAABl2qRSQ1tdRvtf3NLQmUCPh/TftLMbSY4isAAAAAAEHakcwRAIgHUwP7f5J9YYQ/BJOnnXkWe8RIHlgccuD+4ZB/D3Wr1cCIEyYt49slk2jY/ijpTCS6FvSAhaGbfVOOYEHIl2kLAORASECBpjIAEQvke2LxLJnFgjGkPo7zK/dXY2MzqQySY5yWPkAAQdqRzBEAiBRae6+A3ow8wXCB9hE/6duwxSrFk7T0+PbeURb+yr6iAIgK0nlMm8dbY6ZUGJ4dc0xIv/CqYdej7OHhJZPiAFRl+gBIQOLBf4vHc5mV2/ecJIWSbXs5W+MJDTdUthepiZFj0kE5QABB2tIMEUCIQD7ewo4ByWfo0lOYx2D4A61pQAKKxXeBG88xkbCW+fSYwIgBG2HE6EeZXon5sJIKEQCbwhbGPwE3z+byVm+/dbWHXsBIQLw5qs9lqCyBYN8qyyxUbIXxB2GMc5rQtVk+14WDIYMagABASBORgUAAAAAABepFAaTSkDIgJd87RpmCAwHrrLmgH/6hwEHFxYAFGoWpRuZCF/8O1ktUDx+9M9FQJhyAQhrAkcwRAIgajWlV8Jo3hVDlgVmaKWYTfS2JcWCjsPI2fxg7QVzM+MCIH89X6MS0F6+x6zZ+hyaliEwoP96TgLFklgF2EQC794YASEDUzmt7UyzNuqkbySie/6CA5XLhlY4wn5BdjaBiG+8yBcAAA=="
+  },
+  {
+   "case": "proof_of_funds p2tr",
+   "expected": "unsupported",
+   "address": "bc1p6jw2axp9yf25ftj2sytumrjspyrw7v5gy4zg2nm8n9ndfd4eyamqxwql4p",
+   "message": "KOWVNEVAHBYFKJJLE4WCQ37DMI",
+   "signature": "pofcHNidP8BALgCAAAABIGlmfCetQ0TJuRe8FqQIKWyzno553wxHY0/eEJb167IAAAAAADIAQAAsdlHtqOb1NKybMj9TIX0EUcmqPjW4JDwSeS9H6kXLeUAAAAAAAAAAABWUW9kUuUP6CoCUqeMqjLI5VdjAjJ045moMuNK6kukmQAAAAAAAAAAAFZRb2RS5Q/oKgJSp4yqMsjlV2MCMnTjmagy40rqS6SZAQAAAAAAAAAAAQAAAAAAAAAAAWp7AAAAAAEBKwAAAAAAAAAAIlEg1JyumCUiVUSuSoEXzY5QCQbvMoglRIVPZ5lm1La5J3YBCEIBQLyyK2u7G6/sK9q9AqGBrj45zZQ29MnCY6GOY6iOrsIbq+5KSzDiXgwu9viOfgjkQutJFAyJeDQLTx3M4Vsq4wIAAQErTkYFAAAAAAAiUSDhM/8zTiHCEx6s0l/kSBAuavGCOS6AyumKK4CIMRKi6QEIQgFAClyEXlMj3OP3vupZ7MZo4mZ/VbMQjQPuhSv/hGKw/vNLGpilGX0fqddKTci5Oj6z1jPFWDfcixsaeTZHm3ZvkAABAStORgUAAAAAACJRII2TnpxBOcxC+lYs5+c2tYlq0HV1Q7sLpzO9ddKkJVlpAQhCAUCMK3h/p4wxIsTQ/Opg+KLFFaoz3i+BIj+7krRERqNsuHUGUQFCw8py4CB4pcc+Gc0ShQpnQXT24odDu1oISayWAAEBK05GBQAAAAAAIlEgWmtej7ItXqv38Ewp41JKtVX4r7Svr3PBYIhsO7aSvbMBCEIBQFNRtcGU1iGuUCaG2CsUUJpoyucKWIGsJSywQElIhtKpUqTbr5Z3sWTSB3xMPEkU0BDkWISnPwVNOATB7zcEW1kAAA=="
+  },
+  {
+   "case": "P2WPKH simple signature uses SIGHASH_NONE",
+   "expected": "never valid",
+   "address": "bc1qq6hag67dl53wl99vzg42z8eyzfz2xlkvxechjp",
+   "message": "probe",
+   "signature": "smpAkcwRAIgMh+rdOmc651iZZigbqSCahW5jjZ8Huxg/3rK7KJPucUCIBVZDCfnaSCCi3GG1vci2ehXfBqc0jlbmNfRX8YUqblJAiECxgR/lEHtfW0wRUBulcB82Fx3jkuM7zynq6wJuVxwnuU="
+  },
+  {
+   "case": "taproot key-path simple signature uses SIGHASH_SINGLE",
+   "expected": "never valid",
+   "address": "bc1pgxxyvcmdncdxs06cudd5yvmwwahaesaj6n3eu7st7x4sw9hrchaqjy33gs",
+   "message": "probe",
+   "signature": "smpAUHhEngJtmfWGYo53RDcHbICSSRSCvJA5d9U7xC8i3sMNKIMj3xk/ZKuG03VQkJbR/FTGwCiQkCrZ7W3a7RillvlAw=="
+  },
+  {
+   "case": "P2WPKH signature R value has unnecessary padding",
+   "expected": "never valid",
+   "address": "bc1qrpg5pw65wp9fuu6szma202xmaezyn0wumxh02v",
+   "message": "probe",
+   "signature": "smpAkkwRgIiAADa2vBQCxkrsHln9vbsxdLA+At7l02tJV2C47lNGOziugIgbVmwliFaenRsVWXJbQGFhcb7MiTFVL/gsu9GeQL/tzwBIQOgQ02eR/PIYjVHfHsa5q5dNELUmxlDwrdSpo4qR+JHxw=="
+  },
+  {
+   "case": "P2WPKH signature has a high S value",
+   "expected": "never valid",
+   "address": "bc1qm5gqhe7e46jhyy2ca00x66slmrlljwa33n9fts",
+   "message": "probe",
+   "signature": "smpAkgwRQIgSqwHtZMaEOV0TdN0WtuQ5CYyJWWq4QSpOvav5T44fxMCIQC1rEYpR+lu0X6XDkBc8jR1clIsREd+woGHt3eQ+cnodgEhA9ARFdVI51YbFcOPAE1zRjNofPRBliAJW8Ww9HBwr+ha"
+  },
+  {
+   "case": "taproot annex is inconclusive",
+   "expected": "never valid",
+   "address": "bc1phzpl9cd0q0zxln5722s3y4ack6828sqtjs07cky9u2dteenal32qae06qp",
+   "message": "probe",
+   "signature": "smpAwFRIcBJn9+eiV5xnP1k5n8H044yJqp7Y2eJSebkmyQaYOgj5AFQ"
+  },
+  {
+   "case": "wrong message for p2wpkh simple signature",
+   "expected": "never valid",
+   "address": "bc1q090mjp3fangcwx3pcpdvnx2etdp99skt9p4vk9",
+   "message": "not the correct message",
+   "signature": "smpAkgwRQIhALqdF6nJrsRYgUY4UeMZ/IlfFAj0K43HM9DSKBwYrCZGAiB7oEbn6MQ8zRrTZOkv0k2dnBofPCsM9hvpXiHMTsaf3AEhAqywYj2W44HMCxv+rcxoryJjUNnfYA5AmwlKzjcgoig6"
+  },
+  {
+   "case": "wrong address for p2wpkh simple signature",
+   "expected": "never valid",
+   "address": "bc1q9u22da393gq5s6lc3ww6kvpx076hj8nnctx5ew",
+   "message": "DWKEDKK2C5SCLJB46FD4N5XVIH",
+   "signature": "smpAkgwRQIhALqdF6nJrsRYgUY4UeMZ/IlfFAj0K43HM9DSKBwYrCZGAiB7oEbn6MQ8zRrTZOkv0k2dnBofPCsM9hvpXiHMTsaf3AEhAqywYj2W44HMCxv+rcxoryJjUNnfYA5AmwlKzjcgoig6"
+  },
+  {
+   "case": "wrong message for p2tr simple signature",
+   "expected": "never valid",
+   "address": "bc1pud70rjk9wrcm62s465s70ynjz5mpyrvfyr2v7yrklsf8xq4z04csd4kp97",
+   "message": "not the correct message",
+   "signature": "smpAUDp1jDqJyx/+FBRLy0GWSo8InmrDxcz2tZ1eeYR/QM+OPsXG841HOnFCi5Z9jgFiyThNKUHRC2b0LQQTNNLESX2"
+  },
+  {
+   "case": "wrong address for p2tr simple signature",
+   "expected": "never valid",
+   "address": "bc1p0gwr72v2vtmfnp9gyht6c2fwf5apa9cp8pxcsqhurhp44f0v0auqnsglu9",
+   "message": "GWX7UEKBRIBFSYORDOFQQNP7BH",
+   "signature": "smpAUDp1jDqJyx/+FBRLy0GWSo8InmrDxcz2tZ1eeYR/QM+OPsXG841HOnFCi5Z9jgFiyThNKUHRC2b0LQQTNNLESX2"
+  }
+ ]
+}

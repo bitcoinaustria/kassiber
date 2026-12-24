@@ -1502,6 +1502,7 @@ impl App {
             && kind != "ui.wallets.output_descriptor"
             && kind != "wallets.reveal_descriptor"
             && kind != "ui.wallets.addresses"
+            && kind != "ui.wallets.verify_message"
             && kind != "ui.wallets.labels"
             && !kind.starts_with("ui.transactions.signatures")
             && !kind.starts_with("ui.wallets.signers")
@@ -1732,6 +1733,8 @@ impl App {
     }
 
     fn reset_book_state_with(&mut self, retire_async: bool) {
+        // Its answer would not come any more, and behind the lock it must not show.
+        self.shell.message_check = None;
         // A scene's sample-connections preview belongs to the book it was set on.
         self.demo.preview = false;
         let ids: Vec<String> = self

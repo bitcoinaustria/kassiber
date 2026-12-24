@@ -1076,6 +1076,7 @@ static SCENES: &[crate::app::Scene] = &[
         a.shell.support_open = true;
         a.shell.donate_confirm = true;
     }),
+    ("message-check", shell::message_check::scene),
     // Overview scenes.
     ("tx-detail", |a| {
         txdetail::scene_open(a, "details", |_| true)

@@ -55,6 +55,7 @@ mod interchange;
 pub mod key_exposure;
 pub mod labels;
 pub mod material;
+pub mod message_proof;
 pub mod observer_apply;
 pub mod observer_state;
 pub mod publication;

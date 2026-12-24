@@ -198,6 +198,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.checkpoints.check",
     "ui.connections.btcpay.attach",
     "ui.connections.btcpay.detach",
+    kassiber_wallets::message_proof::KIND,
     // Reading the Wasabi on this computer (docs/reference/imports.md).
     "ui.backends.wasabi.find",
     "ui.backends.wasabi.history",
@@ -406,6 +407,7 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.push(kassiber_wallets::transaction_bytes::KIND);
     kinds.push(kassiber_wallets::labels::KIND);
     kinds.push(freshness::product::CHECKED_SYNC);
+    kinds.push(kassiber_wallets::message_proof::KIND);
     kinds.extend(extensions::KINDS);
     kinds.extend(kassiber_node::KINDS);
     // Advertise in Python's order; test-only kinds Python lacks stay last.
@@ -1161,6 +1163,22 @@ impl Daemon {
             ));
         }
         self.backup_sessions.expire();
+        if kind_text == kassiber_wallets::message_proof::KIND {
+            // Reads only the three texts, so it needs no open book.
+            let args = wallets::json_args(args.as_ref().unwrap_or(&Value::Null))?;
+            let payload = kassiber_wallets::message_proof::execute(&args)?;
+            let payload = dict([
+                (
+                    "address",
+                    s(payload["address"].as_str().unwrap_or_default()),
+                ),
+                ("result", s(payload["result"].as_str().unwrap_or_default())),
+            ]);
+            return Ok((
+                Some(with_request_id(success(&kind_text, payload), &request_id)),
+                false,
+            ));
+        }
         if extensions::KINDS.contains(&kind_text.as_str()) {
             let payload = extensions::handle(&kind_text, args.as_ref())?;
             return Ok((

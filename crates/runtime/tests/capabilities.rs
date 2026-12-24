@@ -319,6 +319,7 @@ fn tables_match_python() {
         ),
         ("ui.wallets.signers", "ui.wallets.addresses"),
         ("ui.wallets.signers.rename", "wallets.reveal_descriptor"),
+        ("ui.wallets.verify_message", "wallets.reveal_descriptor"),
         ("ui.wallets.checkpoints.list", "ui.wallets.list"),
         ("ui.wallets.addresses", "ui.wallets.utxos"),
         ("ui.wallets.checkpoints.add", "ui.attachments.add"),
