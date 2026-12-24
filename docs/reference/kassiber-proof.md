@@ -71,6 +71,10 @@ about 1.4 MB to a tax report, most of it the program itself, and 0.2 MB to a
 source of funds. Checking takes under a second
 natively and two to three in a browser.
 
+A proof of a source of funds names the deposit's transaction ID. A case that
+leaves that ID out gets no proof: the app hides the option, and the export
+refuses with `proof_names_deposit`.
+
 For a source of funds the exporter asks the Electrum servers the wallets
 already sync from for transactions, headers and Merkle branches the book does
 not hold. See [external requests](privacy-and-security.md#external-requests-complete-list).
@@ -146,11 +150,13 @@ checker says so.
 
 ## Building
 
-The three programs, on Linux x86-64 (this is what the release does, and two
-independent builds give the same bytes):
+The three programs, on Linux x86-64. This is what the release does. The build
+works in `/tmp/kassiber-proof` with a Rust installation of its own, because the
+compiler derives names from paths. With that, different systems give the same
+bytes:
 
 ```bash
-crates/kassiber-proof/install-toolchain.sh /tmp/proof-toolchain > /tmp/proof-env
+crates/kassiber-proof/install-toolchain.sh > /tmp/proof-env
 source /tmp/proof-env
 crates/kassiber-proof/guests/build.sh /tmp/proof-programs
 crates/kassiber-proof/guests/check.sh /tmp/proof-programs

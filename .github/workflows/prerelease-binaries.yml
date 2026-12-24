@@ -102,7 +102,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          crates/kassiber-proof/install-toolchain.sh "$RUNNER_TEMP/proof-toolchain" > "$RUNNER_TEMP/proof-env"
+          crates/kassiber-proof/install-toolchain.sh > "$RUNNER_TEMP/proof-env"
           source "$RUNNER_TEMP/proof-env"
           crates/kassiber-proof/guests/build.sh "$RUNNER_TEMP/proof-build"
           crates/kassiber-proof/guests/check.sh "$RUNNER_TEMP/proof-build"
