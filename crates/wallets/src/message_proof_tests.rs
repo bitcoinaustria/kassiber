@@ -54,6 +54,21 @@ fn the_official_vectors_are_valid_open_or_refused_as_the_bip_says() {
     assert_eq!(valid, 7);
 }
 
+/// BIP341 allows one encoding of the default type; spelling it out makes the
+/// same signature invalid in a transaction, and so here.
+#[test]
+fn a_taproot_signature_may_not_spell_out_the_default_type() {
+    let address = "bc1pss0zhytly75awhm6x2hhvd5lnzv3vssgrf9axfheq8ldyzn88ges79fler";
+    let message = "No prefix fallback";
+    let official =
+        "AUCJYOwOjxYAvatTAGYaVlNXBVyFuc4MwNQkOuK2tl8xhfKDONd0NjfYyNSYcRqeCp8hsAnCEPHAVEkO9h6vbQ/R";
+    assert_eq!(answer(address, message, official), "valid");
+    let mut raw = STANDARD.decode(official).unwrap();
+    raw[1] = 65;
+    raw.push(0);
+    assert_eq!(answer(address, message, &STANDARD.encode(raw)), "invalid");
+}
+
 /// A classic signature fits exactly the addresses of the key that made it,
 /// whichever of the two header conventions the signer uses.
 #[test]

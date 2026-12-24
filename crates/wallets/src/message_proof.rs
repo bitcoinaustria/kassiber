@@ -194,9 +194,10 @@ fn simple(script: &Script, message: &str, signature: &str) -> Outcome {
         } else {
             let key = XOnlyPublicKey::from_slice(script.as_bytes().get(2..)?).ok()?;
             let signature = bitcoin::taproot::Signature::from_slice(&witness[0]).ok()?;
+            // The default type has only the 64-byte form (BIP341).
             if !matches!(
-                signature.sighash_type,
-                TapSighashType::Default | TapSighashType::All
+                (witness[0].len(), signature.sighash_type),
+                (64, TapSighashType::Default) | (65, TapSighashType::All)
             ) {
                 return None;
             }
