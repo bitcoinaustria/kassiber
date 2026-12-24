@@ -4318,14 +4318,13 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .is_some_and(|j| j.stage == super::submit::Stage::AssetPreview)
     {
         form = form.child(crate::wallets::asset_choice::checking_view(tk, history));
-    } else if let Some(ask) = s
+    } else if let Some(c) = s
         .asset_ask
         .as_ref()
         .filter(|a| current.as_ref() == Some(&a.source))
+        .and_then(|a| a.cannot_keep.as_ref())
     {
-        if let Some(c) = &ask.cannot_keep {
-            form = form.child(crate::wallets::asset_choice::cannot_keep_view(tk, c));
-        }
+        form = form.child(crate::wallets::asset_choice::cannot_keep_view(tk, c));
     }
     if let Some(e) = &s.asset_error {
         let provider = super::exchange::provider_name(meta(src.id).exchange.unwrap_or(""));
