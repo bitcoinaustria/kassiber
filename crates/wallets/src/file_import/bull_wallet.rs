@@ -121,7 +121,7 @@ fn folded(value: Option<String>) -> String {
 /// negative count, so the caller holds such a row for review rather than
 /// booking its absolute value.
 fn sats(columns: &Columns, column: &str, default: bool) -> Result<(String, bool), AppError> {
-    let value = match river::number(columns.get(&[column]))? {
+    let value = match river::satoshis(columns.get(&[column]))? {
         Some(PriceNumber::Finite(value)) => value,
         Some(PriceNumber::Special(text)) if text.contains("sNaN") => {
             return Err(decimal_error(DecimalError::InvalidOperation));

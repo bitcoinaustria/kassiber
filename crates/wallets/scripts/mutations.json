@@ -1350,12 +1350,23 @@
   {
     "id": "W-river-commas",
     "file": "crates/wallets/src/file_import/river.rs",
-    "find": "text.replace([',', ' '], \"\")",
-    "replace": "text.replace(' ', \"\")",
+    "find": "text = text.replace(',', \"\");",
+    "replace": "text = text.replace(' ', \"\");",
     "expect_failing": [
       "python_river_import_vectors"
     ],
     "rule": "Grouping commas are removed from exported amounts."
+  },
+  {
+    "id": "W-river-decimal-comma",
+    "file": "crates/wallets/src/file_import/river.rs",
+    "find": "if !grouped(&text, integers) {",
+    "replace": "if false {",
+    "expect_failing": [
+      "a_decimal_comma_is_refused_and_never_dropped",
+      "no_reader_turns_a_cent_of_a_bitcoin_into_one"
+    ],
+    "rule": "A decimal comma stops the import; it is never dropped, which would multiply the amount."
   },
   {
     "id": "W-river-absolute",
