@@ -10,6 +10,7 @@
 //! The answer is network data. The caller may store its total as a balance
 //! checkpoint, which is only compared with the book.
 use super::{btc_to_sat, connect, int, protocol, Client, Core, Electrum, Esplora, Result};
+use kassiber_chain::split;
 use kassiber_envelope::AppError;
 use kassiber_net::Gate;
 use serde_json::{json, Value};
@@ -106,12 +107,13 @@ pub fn observe(
         )
         .with_hint("Sync the wallet instead; a sync reads its whole history."));
     }
+    let network = backend["network"].as_str().unwrap_or("").trim();
     let mut client = connect(backend, protocol, gate, version, deadline)?;
     for _ in 0..TIP_TRIES {
         let observed = match &mut client {
-            Client::Core(core) => core_observe(core, known)?,
-            Client::Esplora(esplora) => esplora_observe(esplora, known)?,
-            Client::Electrum(electrum) => electrum_observe(electrum, known)?,
+            Client::Core(core) => core_observe(core, known, network)?,
+            Client::Esplora(esplora) => esplora_observe(esplora, known, network)?,
+            Client::Electrum(electrum) => electrum_observe(electrum, known, network)?,
         };
         if let Some(observed) = observed {
             return Ok(observed);
@@ -124,8 +126,14 @@ pub fn observe(
     .with_hint("Run the check again."))
 }
 
+/// Whether the answer needs the 2026 chain split check: coins of the other
+/// chain must never become this book's evidence.
+fn checked(network: &str, tip_height: i64) -> bool {
+    split::applies("bitcoin", network) && u64::try_from(tip_height).is_ok_and(split::reached)
+}
+
 /// `Some` when the tip stayed the same for the whole check.
-fn core_observe(core: &Core, known: &Known) -> Result<Option<Observed>> {
+fn core_observe(core: &Core, known: &Known, network: &str) -> Result<Option<Observed>> {
     let tip_hash = core
         .call("getbestblockhash", json!([]))?
         .as_str()
@@ -134,6 +142,9 @@ fn core_observe(core: &Core, known: &Known) -> Result<Option<Observed>> {
     let header = core.call("getblockheader", json!([tip_hash, true]))?;
     let tip_height = int(&header["height"])
         .ok_or_else(|| protocol_error("Bitcoin Core returned an invalid tip"))?;
+    if checked(network, tip_height) {
+        split::verify_core(core.call("getblockhash", json!([split::HEIGHT])))?;
+    }
     let mut unspent = Vec::new();
     for output in &known.unspent {
         let found = core.call("gettxout", json!([output.txid, output.vout, true]))?;
@@ -175,8 +186,12 @@ fn esplora_tip(esplora: &Esplora) -> Result<(i64, String)> {
     Ok((height, hash.to_ascii_lowercase()))
 }
 
-fn esplora_observe(esplora: &Esplora, known: &Known) -> Result<Option<Observed>> {
+fn esplora_observe(esplora: &Esplora, known: &Known, network: &str) -> Result<Option<Observed>> {
     let (tip_height, tip_hash) = esplora_tip(esplora)?;
+    if checked(network, tip_height) {
+        let hash = esplora.text_required(&format!("block-height/{}", split::HEIGHT))?;
+        split::verify(Some(&hash))?;
+    }
     let mut unspent = Vec::new();
     for script in &known.scripts {
         let hash = crate::scan::esplora_query_hash(script)?;
@@ -205,8 +220,19 @@ fn esplora_observe(esplora: &Esplora, known: &Known) -> Result<Option<Observed>>
     }))
 }
 
-fn electrum_observe(electrum: &mut Electrum, known: &Known) -> Result<Option<Observed>> {
+fn electrum_observe(
+    electrum: &mut Electrum,
+    known: &Known,
+    network: &str,
+) -> Result<Option<Observed>> {
     let (tip_height, header) = electrum.tip()?;
+    if checked(network, tip_height) {
+        let header = electrum.call("blockchain.block.header", json!([split::HEIGHT]))?;
+        let hash = header
+            .as_str()
+            .and_then(kassiber_chain::genesis::bitcoin_header_hash);
+        split::verify(hash.as_deref())?;
+    }
     // The client splits the batch by the backend's batch size.
     let requests = known
         .scripts

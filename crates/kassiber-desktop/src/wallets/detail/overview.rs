@@ -1,5 +1,5 @@
-//! Local navigation and overview shared by both desktop editions.
-use super::{Conn, Tab, history, signers, ui};
+//! On-chain wallet overview. All reads are shared with the other wallet tabs.
+use super::{Conn, Tab, roster, txs};
 #[cfg(feature = "pro")]
 use super::{actions, draft};
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
         button::{Size, Variant, button_trailing},
         ic,
     },
-    wallets::{conn, signer_view},
+    wallets::conn,
 };
 use rune::{El, col, row, text};
 
@@ -23,12 +23,13 @@ pub(super) fn active(c: &Conn) -> bool {
             "descriptor" | "xpub" | "address" | "silent-payment" | "samourai"
         )
 }
+
 #[cfg(feature = "pro")]
 pub(super) fn eligible(app: &App, c: &Conn) -> bool {
     app.prefs.experimental_pro
         && app.wallets.detail.watch_script.is_none()
         && active(c)
-        && signers::available(app, c)
+        && roster::available(app, c)
         && !actions::is_deprecated(app, c)
 }
 
@@ -41,38 +42,6 @@ pub(super) fn payment_inventory<'a>(a: &'a App, c: &Conn) -> Option<&'a serde_js
     d.utxos.ready().filter(|v| draft::available(v))
 }
 
-pub(super) fn select(a: &mut App, tab: Tab) {
-    a.wallets.detail.after_policy = None;
-    super::addresses::clear(a);
-    let d = &mut a.wallets.detail;
-    d.signers = None;
-    d.roster = Default::default();
-    if tab != Tab::Coins {
-        d.selected.clear();
-    }
-    #[cfg(feature = "pro")]
-    if d.tab != tab {
-        d.queue.collapse();
-    }
-    d.focused_coin = None;
-    d.tab = tab;
-}
-
-fn go(next: impl Fn(&mut App) + Clone) -> impl Fn(&mut App, &mut rune::Tx) + Clone {
-    move |a, tx| {
-        #[cfg(feature = "pro")]
-        if super::navigable(a) {
-            draft::close(a);
-        }
-        a.wallets.detail.view_menu = false;
-        if a.shell.popup == Some(crate::shell::Popup::Wallets) {
-            crate::wallets::tree::dismiss(a);
-        }
-        next(a);
-        super::restore_position(a, tx);
-    }
-}
-
 pub(super) fn kind(kind: &str) -> String {
     match kind {
         "address" => t("connections:explorer.address"),
@@ -81,284 +50,118 @@ pub(super) fn kind(kind: &str) -> String {
     }
 }
 
-// The tab strip and the privacy picker share the same eligibility checks.
-struct Destination {
-    id: &'static str,
-    icon: &'static rune::Icon,
-    label: String,
-    selected: bool,
-    open: fn(&mut App),
-}
-
-fn destinations(a: &App, c: &Conn) -> Vec<Destination> {
-    let workspace = active(c);
-    let d = &a.wallets.detail;
-    let available = workspace && signers::available(a, c);
-    let task = super::navigable(a);
-    let managing = !task && signers::inline(a);
-    let selected = |tab| {
-        !task
-            && !managing
-            && (d.tab == tab || (!workspace && d.tab == Tab::Overview && tab == Tab::Transactions))
-    };
-    let mut views = Vec::new();
-    if workspace {
-        views.push(Destination {
-            id: "overview",
-            icon: &I::LAYOUT_DASHBOARD,
-            label: t("connections:workspace.overview"),
-            selected: selected(Tab::Overview),
-            open: |a| select(a, Tab::Overview),
-        });
-    }
-    views.push(Destination {
-        id: "transactions",
-        icon: &I::ARROW_LEFT_RIGHT,
-        label: t("connections:detail.tabs.transactions"),
-        selected: selected(Tab::Transactions),
-        open: |a| select(a, Tab::Transactions),
-    });
-    #[cfg(feature = "pro")]
-    {
-        let inventory = payment_inventory(a, c);
-        let receiving = draft::receive_active(a);
-        let composing = draft::editing(a);
-        if receiving || inventory.is_some() {
-            views.push(Destination {
-                id: "receive",
-                icon: &I::ARROW_DOWN_LEFT,
-                label: t("connections:draft.receiveButton"),
-                selected: receiving,
-                open: draft::start_receive,
-            });
-        }
-        if composing || inventory.is_some_and(|inv| d.selected.is_empty() && d.queue.can_send(inv))
-        {
-            views.push(Destination {
-                id: "send",
-                icon: &I::ARROW_UP_RIGHT,
-                label: t("connections:draft.action"),
-                selected: composing,
-                open: draft::start_payment,
-            });
-        }
-    }
-    if available {
-        views.push(Destination {
-            id: "addresses",
-            icon: &I::BOOK_OPEN,
-            label: t("connections:explorer.title"),
-            selected: selected(Tab::Addresses),
-            open: super::addresses::open,
-        });
-    }
-    if workspace
-        || d.tab == Tab::Coins
-        || (d.wallet == c.id
-            && d.utxos.ready().is_some_and(|v| {
-                v["support"]["supported"] == true
-                    || v["utxos"].as_array().is_some_and(|rows| !rows.is_empty())
-            }))
-    {
-        views.push(Destination {
-            id: "coins",
-            icon: &I::COINS,
-            label: t("connections:detail.metric.utxos"),
-            selected: selected(Tab::Coins),
-            open: |a| select(a, Tab::Coins),
-        });
-    }
-    if available {
-        views.push(Destination {
-            id: "keys",
-            icon: &I::KEY_ROUND,
-            label: t("connections:pro.keys"),
-            selected: managing,
-            open: signers::manage,
-        });
-    }
-    views.push(Destination {
-        id: "details",
-        icon: &I::SETTINGS_2,
-        label: t("connections:detail.tabs.details"),
-        selected: selected(Tab::Details),
-        open: |a| select(a, Tab::Details),
-    });
-    views
-}
-
+/// The open view, for the title bar when it does not show the wallet's name.
 pub(in crate::wallets) fn navigation_title(a: &App, c: &Conn) -> Option<String> {
-    destinations(a, c)
-        .into_iter()
-        .find(|v| v.selected)
-        .map(|v| v.label)
-}
-
-pub(super) fn tabs(a: &App, tk: &Tk, c: &Conn, more: Option<El>) -> El {
-    // Keep each track at its natural width. Split only if the pane cannot
-    // hold all views, e.g. alongside a docked transaction or assistant.
-    let width = rune::memo::layout_size("wd-tabs").map_or(f32::INFINITY, |s| s[0]);
-    let mut tabs = col()
-        .key("wd-views")
-        .gap(tk.r(0.25))
-        .items_start()
-        .role("tablist")
-        .label(t("connections:workspace.view"))
-        .focus_group();
-    let mut track = Vec::new();
-    let mut used = 4.;
-    let mut actions = row().center_y().gap(tk.r(0.35)).flex_wrap();
-    for view in destinations(a, c) {
-        let key = format!("wd-tab-{}", view.id);
-        let action = matches!(view.id, "send" | "receive");
-        let mut item = if action {
-            let button = crate::ui::button::button(
-                tk,
-                &key,
-                Variant::Outline,
-                Size::Sm,
-                Some(view.icon),
-                &view.label,
-                true,
-            );
-            if view.selected {
-                button
-                    .fill(tk.fg.alpha(if tk.dark { 0.18 } else { 0.11 }))
-                    .current(rune::Current::Page)
-            } else {
-                button
-            }
-        } else {
-            let w = rune::text::measure(&view.label, &[], tk.txs(500.), None)
-                .0
-                .ceil()
-                + tk.r(1.25)
-                + 2.;
-            if !track.is_empty() && used + w > width {
-                tabs =
-                    tabs.child(crate::ui::segmented(tk, std::mem::take(&mut track)).role("none"));
-                used = 4.;
-            }
-            used += w;
-            crate::ui::segment(tk, &key, view.label, view.selected)
-                .role("tab")
-                .focus_selected(view.selected)
-                .a11y_selected(view.selected)
-        };
-        if !view.selected || a.wallets.detail.after_policy.is_some() {
-            item = item.on_press(go(view.open));
-        }
-        if action {
-            actions = actions.child(item);
-        } else {
-            track.push(item);
-        }
-    }
-    tabs = tabs.child(crate::ui::segmented(tk, track).role("none"));
-    row()
-        .key("wd-tabs")
-        .w_full()
-        .center_y()
-        .flex_wrap()
-        .justify_between()
-        .gap(tk.r(0.5))
-        .child(tabs)
-        .child(actions.children(more))
-}
-
-// Privacy mode keeps view navigation while hiding every other wallet.
-pub(super) fn view_picker(
-    a: &App,
-    tk: &Tk,
-    c: &Conn,
-    layer: &mut Vec<El>,
-    name: &str,
-    font: rune::TextStyle,
-) -> El {
-    use crate::ui::popup::{Popup, TriggerExt};
-    let d = &a.wallets.detail;
-    let title = t("connections:workspace.view");
-    let trigger = crate::shell::context_title(tk, "wd-view", name, font, d.view_menu)
-        .label(format!("{title} · {name}"))
-        .menu_trigger(d.view_menu, |a: &mut App| {
-            a.wallets.detail.view_menu = !a.wallets.detail.view_menu;
-        });
-    if d.view_menu {
-        let mut menu = Popup::menu("wd-view", |a: &mut App| a.wallets.detail.view_menu = false);
-        for view in destinations(a, c) {
-            let key = format!("wd-view-{}", view.id);
-            let mut item = super::dialogs::menu_item(tk, &key, view.icon, &view.label, false, true)
-                .role("menuitemradio")
-                .checked(view.selected);
-            if view.selected {
-                item = item
-                    .child(rune::el().grow(1.))
-                    .child(ic(&I::CHECK, tk.r(0.9), tk.fg));
-            }
-            menu.item(
-                item.on_press(go(view.open)),
-                key,
-                view.label,
-                true,
-                view.selected,
-            );
-        }
-        menu.mount(
-            tk,
-            layer,
-            col().w(tk.r(13.)).label(title),
-            |list| {
-                crate::shell::glass(tk, col().min_h(0.).padding(tk.r(0.25)).child(list))
-                    .key("wd-views")
-            },
-            rune_kit::Placement::BottomStart,
-            4.,
-        );
-    }
-    trigger
-}
-
-// The complete roster and the local receipts live together in Signers.
-// The overview carries a single entry, without repeating a second key list.
-fn keys(app: &App, tk: &Tk, width: f32) -> El {
-    let signers::Policy::Ready { required, total } = app.wallets.detail.policy else {
-        return rune::el();
-    };
-    let label = signer_view::signing_rule(required, total);
     #[cfg(feature = "pro")]
-    let label = if signers::health::due(app) {
-        format!("{label} · {}", t("connections:safety.due"))
-    } else {
-        label
+    if draft::receive_active(a) {
+        return Some(t("connections:draft.receiveButton"));
+    } else if draft::editing(a) {
+        return Some(t("connections:draft.action"));
+    }
+    if roster::inline(a) {
+        return Some(t("connections:pro.keys"));
+    }
+    let tab = a.wallets.detail.tab.for_connection(c);
+    Some(t(&format!("connections:detail.tabs.{}", tab.key())))
+}
+
+/// Receive and Send beside the tabs, while the wallet's coins and queue allow them. They stay
+/// in place on their own pages.
+#[cfg(feature = "pro")]
+pub(super) fn payment_actions(a: &App, tk: &Tk, c: &Conn) -> Option<El> {
+    let d = &a.wallets.detail;
+    let inventory = payment_inventory(a, c);
+    let receiving = draft::receive_active(a);
+    let composing = draft::editing(a);
+    let action = |key: &str, icon, label: &str, selected: bool, open: fn(&mut App)| {
+        let button = crate::ui::button::button(
+            tk,
+            key.to_owned(),
+            Variant::Outline,
+            Size::Sm,
+            Some(icon),
+            &t(label),
+            true,
+        );
+        if selected {
+            return button
+                .fill(tk.fg.alpha(if tk.dark { 0.18 } else { 0.11 }))
+                .current(rune::Current::Page);
+        }
+        button.on_press(move |a: &mut App, tx: &mut rune::Tx| {
+            // Moving between Receive and an unsigned payment replaces the page.
+            if super::navigable(a) {
+                draft::close(a);
+            }
+            open(a);
+            super::restore_position(a, tx);
+        })
     };
-    let group = row()
-        .key("wd-manage-keys")
-        .w_full()
-        .gap(tk.r(0.6))
-        .center_y()
-        .role("button")
-        .focusable(true)
-        .cursor(rune::Cursor::Pointer)
-        .label(format!(
-            "{} · {label} · {}",
-            t("connections:pro.keys"),
-            t("connections:pro.records")
-        ))
-        .pt(tk.r(0.68))
-        .border_sides([1., 0., 0., 0.], tk.border)
-        .border_layout()
-        .child(ic(&I::SHIELD, tk.r(1.1), tk.muted_fg))
-        .child(text(label).font(tk.tsm(550.)).color(tk.fg))
-        .on_press(go(signers::manage));
-    let group = group.child(rune::el().grow(1.));
-    group
-        .children((width > tk.r(26.)).then(|| {
-            text(t("connections:pro.records"))
-                .font(tk.tsm(500.))
-                .color(tk.muted_fg)
-        }))
-        .child(ic(&I::CHEVRON_RIGHT, tk.r(1.), tk.muted_fg))
-        .hover(tk.accent)
+    let receive = (receiving || inventory.is_some()).then(|| {
+        action(
+            "wd-tab-receive",
+            &I::ARROW_DOWN_LEFT,
+            "connections:draft.receiveButton",
+            receiving,
+            draft::start_receive,
+        )
+    });
+    // Picked coins have their own Send in the Coins table.
+    let sendable = inventory.is_some_and(|inv| d.selected.is_empty() && d.queue.can_send(inv));
+    let send = (composing || sendable).then(|| {
+        action(
+            "wd-tab-send",
+            &I::ARROW_UP_RIGHT,
+            "connections:draft.action",
+            composing,
+            draft::start_payment,
+        )
+    });
+    (receive.is_some() || send.is_some()).then(|| {
+        row()
+            .key("wd-payment-actions")
+            .center_y()
+            .gap(tk.r(0.35))
+            .children(receive)
+            .children(send)
+    })
+}
+
+/// The signing rule with a due signer check, in Pro only. Details lists the keys.
+#[cfg(feature = "pro")]
+fn keys(app: &App, tk: &Tk, c: &Conn) -> Option<El> {
+    if !app.prefs.experimental_pro || !roster::available(app, c) {
+        return None;
+    }
+    let rule = roster::rule(app, c)?;
+    let label = if roster::health::due(app) {
+        format!("{rule} · {}", t("connections:safety.due"))
+    } else {
+        rule
+    };
+    Some(
+        row()
+            .key("wd-overview-keys")
+            .w_full()
+            .gap(tk.r(0.6))
+            .center_y()
+            .role("button")
+            .focusable(true)
+            .cursor(rune::Cursor::Pointer)
+            .label(format!("{} · {label}", t("connections:pro.keys")))
+            .pt(tk.r(0.68))
+            .border_sides([1., 0., 0., 0.], tk.border)
+            .border_layout()
+            .hover(tk.accent)
+            .on_press(|a: &mut App, tx: &mut rune::Tx| {
+                roster::manage(a);
+                tx.scroll_to_instant("app-main", 0., 0.);
+            })
+            .child(ic(&I::SHIELD, tk.r(1.1), tk.muted_fg))
+            .child(text(label).font(tk.tsm(550.)).color(tk.fg).wrap().shrink())
+            .child(rune::el().grow(1.))
+            .child(ic(&I::CHEVRON_RIGHT, tk.r(1.), tk.muted_fg)),
+    )
 }
 
 pub(super) fn legacy_hint(app: &App, tk: &Tk, c: &Conn) -> Option<El> {
@@ -381,24 +184,26 @@ pub(super) fn legacy_hint(app: &App, tk: &Tk, c: &Conn) -> Option<El> {
     None
 }
 
-pub(super) fn summary(app: &App, tk: &Tk, c: &Conn, width: f32, header: El) -> El {
+pub(super) fn summary(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
     let pad = tk.card_pad();
-    let w = width - 2. - pad * 2.;
-    let mut balance = ui::card(tk)
+    let mut card = super::ui::card(tk)
         .key("wd-wallet-balance")
-        .w_full()
         .padding(pad)
         .gap(tk.r(0.9))
-        .child(header);
+        .child(super::hero::balance(app, tk, c, super::hero::BalanceLayout::Summary).0);
     if !app.prefs.hide_sensitive()
-        && (history::has_history(app) || app.wallets.detail.history.failed())
+        && (super::history::has_history(app) || app.wallets.detail.history.failed())
     {
-        balance = balance.child(history::view(app, tk, c, w + tk.r(0.5)));
+        card = card.child(super::history::view(
+            app,
+            tk,
+            c,
+            width - 2. - pad * 2. + tk.r(0.5),
+        ));
     }
-    if signers::available(app, c) {
-        balance = balance.child(keys(app, tk, w));
-    }
-    balance
+    #[cfg(feature = "pro")]
+    let card = card.children(keys(app, tk, c));
+    card
 }
 
 pub(super) fn activity(app: &App, tk: &Tk, c: &Conn, width: f32, pending: Option<String>) -> El {
@@ -406,26 +211,28 @@ pub(super) fn activity(app: &App, tk: &Tk, c: &Conn, width: f32, pending: Option
         .key("wd-activity-header")
         .w_full()
         .center_y()
-        .gap(tk.r(0.85))
+        .gap(tk.r(0.5))
         .flex_wrap()
+        .justify_between()
         .child(
             text(t("connections:detail.recentTransactions.title"))
                 .font(tk.tsm(600.))
                 .color(tk.fg)
                 .role("heading"),
-        )
-        .children(pending.map(|label| {
-            crate::ui::tag(tk, tk.warn.text, Some(&I::CLOCK), label).key("wd-status-pending")
-        }))
-        .child(rune::el().key("wd-activity-space").grow(1.));
+        );
+    if !app.prefs.hide_sensitive()
+        && let Some(span) = super::hero::activity_span(app)
+    {
+        header = header.child(text(span).font(tk.txs(400.)).color(tk.muted_fg));
+    }
+    if let Some(label) = pending {
+        header = header.child(super::ui::badge_secondary(tk, &label).key("wd-status-pending"));
+    }
     let d = &app.wallets.detail;
-    if super::txs::more_drafts(app, c)
+    if txs::more_drafts(app, c)
         || d.tx_cursor.is_some()
-        || d.txs
-            .ready()
-            .is_some_and(|rows| rows.len() > d.recent.len())
-        || c.transaction_count
-            .is_some_and(|n| n > d.recent.len() as f64)
+        || d.txs.ready().is_some_and(|rows| rows.len() > txs::PREVIEW)
+        || c.transaction_count.is_some_and(|n| n > txs::PREVIEW as f64)
     {
         header = header.child(
             button_trailing(
@@ -434,47 +241,213 @@ pub(super) fn activity(app: &App, tk: &Tk, c: &Conn, width: f32, pending: Option
                 Variant::Ghost,
                 Size::Sm,
                 None,
-                &t("connections:workspace.more"),
+                &t("connections:detail.recentTransactions.more"),
                 &I::ARROW_RIGHT,
                 true,
             )
-            .on_press(go(|a: &mut App| select(a, Tab::Transactions))),
+            .on_press(|a: &mut App, tx: &mut rune::Tx| {
+                super::select_tab(a, Tab::Transactions);
+                super::restore_position(a, tx);
+            }),
         );
     }
     col()
+        .key("wd-activity")
         .w_full()
         .gap(tk.r(0.45))
         .child(header)
-        .child(super::txs::panel(app, tk, c, width))
+        .child(txs::panel(app, tk, c, width))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        app::{Privacy, Route, tests::quiet_app},
+        wallets::detail::{Read, history},
+    };
+    use serde_json::json;
+
     #[test]
-    fn only_on_chain_wallets_use_the_workspace() {
+    fn only_on_chain_wallets_open_on_overview() {
         for (kind, chain, expected) in [
-            ("descriptor", "bitcoin", true),
-            ("descriptor", "liquid", true),
-            ("address", "bitcoin", true),
-            ("xpub", "bitcoin", true),
-            ("exchange", "bitcoin", false),
-            ("lnd", "bitcoin", false),
-            ("backend", "bitcoin", false),
-            ("file", "bitcoin", false),
+            ("descriptor", "bitcoin", Tab::Overview),
+            ("descriptor", "liquid", Tab::Overview),
+            ("address", "bitcoin", Tab::Overview),
+            ("xpub", "bitcoin", Tab::Overview),
+            ("kraken", "bitcoin", Tab::Transactions),
+            ("lnd", "bitcoin", Tab::Transactions),
+            ("backend", "bitcoin", Tab::Transactions),
+            ("file", "bitcoin", Tab::Transactions),
         ] {
             let c = Conn {
                 kind: kind.into(),
                 chain: Some(chain.into()),
                 ..Default::default()
             };
-            assert_eq!(active(&c), expected, "{kind}");
+            assert_eq!(Tab::default().for_connection(&c), expected, "{kind}");
         }
+    }
+
+    fn wallet() -> App {
+        let mut a = quiet_app();
+        a.sent.clear();
+        a.route = Route("/connections/w".into());
+        a.locked = false;
+        a.prefs.privacy = Privacy::Normal;
+        a.prefs.lang = crate::i18n::Lang::De;
+        a.prefs.scale = 1.1;
+        let d = &mut a.wallets.detail;
+        d.wallet = "w".into();
+        d.generation = a.book_generation;
+        d.tx_visible = txs::PAGE;
+        d.txs = Read::Ready(
+            (0..6)
+                .map(|i| {
+                    if i == 1 {
+                        return json!({
+                            "id":"row1","type":"Swap","asset":"ETH","amountSat":-12345678.901,
+                            "note":"Private description","tag":"Private tag","date":"2026-12-13 12:00",
+                            "pair":{"crossAsset":true,"outAsset":"ETH","outAmountSat":12345678.901,
+                                    "inAsset":"BTC","inAmountSat":2000000}
+                        });
+                    }
+                    json!({
+                        "id":format!("row{i}"), "asset":"BTC", "amountSat":12345678, "note":"Private description",
+                        "tag":"Private tag", "date":"2026-12-13 12:00", "queueStatus":"pending"
+                    })
+                })
+                .collect(),
+        );
+        d.history = history::History::scene(json!({"rows":[
+            {"asset":"BTC", "quantity":0.12345678, "period_start":"2020-03-01"},
+            {"asset":"BTC", "quantity":0.25, "period_start":"2026-12-01"}
+        ]}));
+        a
+    }
+
+    fn view(a: &App, cx: &mut rune::Cx<App>) -> El {
+        crate::i18n::set_lang(a.prefs.lang);
+        let c = Conn {
+            id: "w".into(),
+            label: "Treasury".into(),
+            kind: "descriptor".into(),
+            chain: Some("bitcoin".into()),
+            balance: 0.12345678,
+            ..Default::default()
+        };
+        let mut layer = vec![];
+        let page = super::super::view(a, cx, &a.tk(), &mut layer, &c);
+        rune_kit::root(page, layer)
+    }
+
+    #[test]
+    fn docked_width_keeps_ranges_and_recent_rows_accessible_and_private() {
+        let size = (410., 1500.);
+        let mut rt = rune::App::new(rune::AppSpec::new("overview", size, wallet, view))
+            .headless_runtime(size, rune::Env::new(true, 1.));
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        let els = rt.elements();
+        for key in [
+            "wd-tab-overview",
+            "wd-tab-transactions",
+            "wd-tab-coins",
+            "wd-tab-details",
+            "wd-range-24h",
+            "wd-range-7d",
+            "wd-range-30d",
+            "wd-range-1y",
+            "wd-range-3y",
+            "wd-range-all",
+            "wd-tx-row3",
+            "wd-all-txs",
+        ] {
+            let e = els
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"));
+            assert!(e.focusable && e.accessible_name.is_some(), "{key}");
+            assert!(
+                e.rect[0] >= 0. && e.rect[0] + e.rect[2] <= size.0 + 1.,
+                "{key} {:?}",
+                e.rect
+            );
+        }
+        let has = |rt: &rune::Runtime<App>, key: &str| {
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some(key))
+        };
+        let check_swap = |rt: &rune::Runtime<App>| {
+            let amount = "− 0,12345678901 ETH";
+            let els = rt.elements();
+            let text = els
+                .iter()
+                .find(|e| !e.exiting && e.text.as_deref() == Some(amount))
+                .unwrap();
+            assert!(text.rect[0] >= 0. && text.rect[0] + text.rect[2] <= size.0 + 1.);
+            let row = els
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some("wd-tx-row1"))
+                .unwrap();
+            let name = row.accessible_name.as_deref().unwrap();
+            assert!(name.contains(amount) && !name.contains('₿'), "{name}");
+        };
+        assert!(has(&rt, "wd-history-plot") && !has(&rt, "wd-tx-row4"));
+        check_swap(&rt);
+        rt.click("wd-all-txs");
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.wallets.detail.tab, Tab::Transactions);
+        assert!(
+            has(&rt, "wd-tx-row5"),
+            "missing table row, keys {:?}",
+            rt.elements()
+                .into_iter()
+                .filter_map(|e| e.key)
+                .collect::<Vec<_>>()
+        );
+        assert!(!has(&rt, "wd-history-plot"));
+        check_swap(&rt);
+        for privacy in [Privacy::HideAmounts, Privacy::HideAll] {
+            rt.click("wd-tab-overview");
+            rt.update(|a, _| {
+                a.prefs.privacy = privacy;
+                a.wallets.detail.hist_hover = Some(0);
+            });
+            rt.settle_all();
+            rt.frame(1. / 60.);
+            assert!(has(&rt, "wd-activity") && !has(&rt, "wd-balance-history"));
+            for tab in [Tab::Overview, Tab::Transactions] {
+                if tab == Tab::Transactions {
+                    rt.click("wd-all-txs");
+                    rt.settle_all();
+                    rt.frame(1. / 60.);
+                }
+                assert_eq!(rt.state.wallets.detail.tab, tab);
+                assert!(has(&rt, "wd-tx-row1"));
+                for e in rt.elements() {
+                    for s in [&e.text, &e.label, &e.help, &e.accessible_name]
+                        .into_iter()
+                        .flatten()
+                    {
+                        assert!(
+                            !s.contains("Private") && !s.contains("12345678") && !s.contains("ETH"),
+                            "{:?} leaked {s}",
+                            e.key
+                        );
+                    }
+                }
+            }
+        }
+        assert!(rt.state.sent.is_empty());
     }
 
     #[test]
     fn legacy_inventory_hint_is_current_wallet_specific_and_private() {
-        use crate::app::{Privacy, Reply, tests::quiet_app};
+        use crate::app::Reply;
         let mut a = quiet_app();
         for (status, privacy, expected) in [
             ("current", Privacy::Normal, true),
@@ -492,7 +465,6 @@ mod tests {
 
     #[test]
     fn overview_exposes_counts_only_and_has_one_empty_state() {
-        use crate::app::{Privacy, Route, tests::quiet_app};
         fn make() -> App {
             let mut a = quiet_app();
             a.route = Route("/connections/w".into());
@@ -503,17 +475,17 @@ mod tests {
             d.generation = a.book_generation;
             d.wallet = "w".into();
             d.tab = Tab::Overview;
-            d.policy = signers::Policy::Ready {
+            d.policy = roster::Policy::Ready {
                 required: 2,
                 total: 3,
             };
-            d.txs = super::super::Read::Ready(vec![]);
+            d.txs = Read::Ready(vec![]);
             #[cfg(feature = "pro")]
-            d.queue.set_saved(&serde_json::json!({"revision":"r","amount_sat":1500,"recipient":"demo",
+            d.queue.set_saved(&json!({"revision":"r","amount_sat":1500,"recipient":"demo",
                 "names":{"aabbccdd":"Confidential Treasury"},"required":2,"signed_by":["aabbccdd"]}));
             a
         }
-        fn view(a: &App, _cx: &mut rune::Cx<App>) -> El {
+        fn page(a: &App, _cx: &mut rune::Cx<App>) -> El {
             crate::i18n::set_lang(a.prefs.lang);
             let tk = a.tk();
             let c = Conn {
@@ -526,12 +498,12 @@ mod tests {
 
             rune_kit::root(
                 layout
-                    .child(summary(a, &tk, &c, 790., rune::el()))
+                    .child(summary(a, &tk, &c, 790.))
                     .child(activity(a, &tk, &c, 790., None)),
                 vec![],
             )
         }
-        let mut rt = rune::App::new(rune::AppSpec::new("overview", (800., 680.), make, view))
+        let mut rt = rune::App::new(rune::AppSpec::new("overview", (800., 680.), make, page))
             .headless_runtime((800., 680.), rune::Env::new(true, 1.));
         for _ in 0..3 {
             rt.frame(1. / 60.);
@@ -539,7 +511,7 @@ mod tests {
         let els = rt.elements();
         let has = |key: &str| els.iter().any(|e| e.key.as_deref() == Some(key));
         assert_eq!(has("wd-activity-first"), !cfg!(feature = "pro"));
-        assert!(has("wd-manage-keys"));
+        assert_eq!(has("wd-overview-keys"), cfg!(feature = "pro"));
         assert!(!has("wd-empty-refresh") && !has("wd-empty-import") && !has("wd-all-txs"));
         #[cfg(feature = "pro")]
         assert!(has("wd-proposal-0") && !has("wd-resume"));
@@ -548,16 +520,5 @@ mod tests {
                 assert!(!s.contains("Confidential Treasury") && !s.contains("aabbccdd"));
             }
         }
-    }
-
-    #[test]
-    fn leaving_coins_drops_selection_and_returning_home_closes_sensitive_panels() {
-        let mut a = crate::app::tests::quiet_app();
-        a.wallets.detail.selected.insert("a:0".into(), 12);
-        signers::scene_manage(&mut a, false);
-        select(&mut a, Tab::Overview);
-        let d = &a.wallets.detail;
-        assert!(d.signers.is_none() && d.selected.is_empty());
-        assert_eq!(d.tab, Tab::Overview);
     }
 }

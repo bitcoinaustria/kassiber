@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
-pub const WORKER_FLAG: &str = "--wallet-public-reader";
+pub const WORKER_FLAG: &str = "--wallet-public-recovery";
 const LIMIT: usize = 65536;
 
 // Restrict the simple descriptor envelope to one policy. In particular,

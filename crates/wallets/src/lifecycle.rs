@@ -7,6 +7,15 @@ use serde_json::{json, Value};
 #[cfg(test)]
 mod tests;
 
+pub(crate) mod keys;
+mod merge;
+mod same;
+pub use merge::{join_new_wallets, price_sql};
+pub use same::{
+    counted, duplicate_wallets, edit_of, wallets_with_copies, Carry, Counted, CARRY_REASON,
+    COPY_REASON, EXCLUDED_BY, KIND, KIND_REASON, KIND_SQL, PRICE, QUOTE,
+};
+
 pub enum Operation {
     List {
         profile_id: String,
@@ -35,6 +44,36 @@ pub enum Operation {
         account: Option<String>,
         config: Value,
         clear: Vec<String>,
+    },
+    /// `wallets keys`: the wallet's keys and histories, never a key itself.
+    Keys {
+        profile_id: String,
+        wallet: String,
+    },
+    AddKey {
+        profile_id: String,
+        wallet: String,
+        /// A descriptor, export or extended public key as the owner has it.
+        material: String,
+        script_type: Option<String>,
+    },
+    /// The keys of all its accounts; those it already watches are left alone.
+    CompleteKeys {
+        profile_id: String,
+        wallet: String,
+        keys: Vec<Value>,
+    },
+    /// One key by its id, or all of them.
+    RemoveKey {
+        profile_id: String,
+        wallet: String,
+        key: Option<String>,
+    },
+    /// Two wallets that hold one wallet's history become one.
+    Merge {
+        profile_id: String,
+        wallet: String,
+        into: String,
     },
     StoreArchive {
         profile_id: String,
@@ -129,6 +168,14 @@ fn state(config: &Value) -> Result<(String, String, String), AppError> {
                     plan.network,
                 ))
             }
+            // Keep the wallet identifiable for repair without accepting
+            // the rejected record as a usable policy.
+            Err(_)
+                if crate::material::rejected_bsms_fingerprint(config)
+                    .is_ok_and(|p| p.is_some()) =>
+            {
+                return Ok(("invalid".into(), scope.0, scope.1))
+            }
             Err(descriptors::Error::App(error)) if error.code != "dependency_missing" => {
                 return Err(error)
             }
@@ -149,6 +196,7 @@ fn safe_projection(c: &Value) -> Result<Py, AppError> {
         "descriptor",
         "change_descriptor",
         "xpub",
+        "more_keys",
         "sp_descriptor",
     ]) {
         if let Some(value) = safe.get(key) {
@@ -305,7 +353,7 @@ fn list(conn: &Connection, profile: &str) -> Result<Py, AppError> {
             ("created_at", s(w.created_at)),
         ]));
     }
-    crate::draft::accounts::annotate(conn, profile, &mut out)?;
+    crate::account_groups::annotate(conn, profile, &mut out)?;
     Ok(Py::List(out))
 }
 /// `repo.accounts.resolve_account(...)["id"]`: exact id, then code, then a
@@ -549,6 +597,10 @@ pub(crate) fn execute_with_creation_source(
             )?))
         }
         Operation::Get { profile_id, wallet } => details(&load(conn, &profile_id, &wallet)?),
+        Operation::Keys { profile_id, wallet } => {
+            let sources = keys::list(conn, &load(conn, &profile_id, &wallet)?)?;
+            Ok(projection(&sources))
+        }
         operation => {
             let lock = kassiber_store::WriteLock::begin(conn, "wallet_lifecycle")
                 .map_err(database_error)?;
@@ -557,6 +609,28 @@ pub(crate) fn execute_with_creation_source(
             Ok(result)
         }
     }
+}
+/// Add a changed wallet policy to the book's opt-in history.
+fn rekeyed(
+    conn: &Connection,
+    profile: &str,
+    wallet: &str,
+    change: impl FnOnce() -> Result<Py, AppError>,
+) -> Result<Py, AppError> {
+    let before = load(conn, profile, wallet)?;
+    let result = change()?;
+    let after = load(conn, profile, &before.id)?;
+    if after.config != before.config {
+        kassiber_store::revisions::connection(
+            conn,
+            profile,
+            &after.id,
+            "update",
+            btcpay(&after.config),
+        )
+        .map_err(database_error)?;
+    }
+    Ok(result)
 }
 fn btcpay(config: &Value) -> bool {
     config["sync_source"] == "btcpay"
@@ -597,9 +671,43 @@ fn write(
             conn.execute("INSERT INTO wallets(id,workspace_id,profile_id,account_id,label,kind,config_json,created_at) VALUES(?,?,?,?,?,?,?,?)",params![id,workspace_id,profile_id,account,label,kind,config::stored_json(&config),created_at]).map_err(|e|if matches!(e,kassiber_store::rusqlite::Error::SqliteFailure(ref e,_) if e.code==kassiber_store::rusqlite::ErrorCode::ConstraintViolation){conflict(conn,&profile_id,&label,false)}else{database_error(e)})?;
             kassiber_store::revisions::connection(conn, &profile_id, &id, "add", btcpay(&config))
                 .map_err(database_error)?;
+            keys::mark(conn, &profile_id, &config)?;
             invalidate_journals(conn, &profile_id)?;
             details(&load(conn, &profile_id, &id)?)
         }
+        Operation::AddKey {
+            profile_id,
+            wallet,
+            material,
+            script_type,
+        } => rekeyed(conn, &profile_id, &wallet, || {
+            keys::add(
+                conn,
+                &profile_id,
+                &wallet,
+                &material,
+                script_type.as_deref(),
+            )
+        }),
+        Operation::CompleteKeys {
+            profile_id,
+            wallet,
+            keys,
+        } => rekeyed(conn, &profile_id, &wallet, || {
+            keys::complete(conn, &profile_id, &wallet, keys)
+        }),
+        Operation::RemoveKey {
+            profile_id,
+            wallet,
+            key,
+        } => rekeyed(conn, &profile_id, &wallet, || {
+            keys::remove(conn, &profile_id, &wallet, key.as_deref())
+        }),
+        Operation::Merge {
+            profile_id,
+            wallet,
+            into,
+        } => merge::merge(conn, &profile_id, &wallet, &into),
         Operation::StoreArchive {
             profile_id,
             wallet,
@@ -687,6 +795,18 @@ fn write(
             }
             let config = network::new_config(conn, &profile_id, &w.kind, config)?;
             let config = config::validate(&w.kind, &config)?;
+            // Only the stored row under this write lock can trigger a repair.
+            // The replacement already passed the ordinary intake checks.
+            if let Some(previous) = crate::material::rejected_bsms_fingerprint(&w.config)
+                .map_err(descriptors::Error::into_app)?
+            {
+                let replacement =
+                    descriptors::load(&config).map_err(descriptors::Error::into_app)?;
+                if replacement.is_none_or(|plan| plan.fingerprint != previous) {
+                    return Err(AppError::new("validation", "Stored BSMS policy does not match the replacement")
+                        .with_hint("Keep the original network, gap limit and exact receive and change branches when repairing the wallet."));
+                }
+            }
             let has_history: bool = conn
                 .query_row(
                     "SELECT EXISTS(SELECT 1 FROM transactions WHERE wallet_id=?)",
@@ -710,6 +830,7 @@ fn write(
                 )
                 .map_err(database_error)?;
             }
+            keys::mark(conn, &profile_id, &config)?;
             refresh(conn, &w, &config)?;
             invalidate_journals(conn, &profile_id)?;
             details(&load(conn, &profile_id, &w.id)?)

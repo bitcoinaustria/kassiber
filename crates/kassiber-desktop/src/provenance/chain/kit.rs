@@ -153,11 +153,12 @@ pub fn input(
         i = i.on_change(move |a: &mut App, _tx: &mut Tx| f(a));
     }
     let control = i.build(&kit).key(k.to_owned());
-    if sensitive {
+    let e = if sensitive {
         crate::ui::private_editor(tk, control, edit, hide)
     } else {
         crate::ui::fields::field(tk, control)
-    }
+    };
+    if enabled { e } else { e.opacity(0.5) }
 }
 
 /// One option of a `<select>`.

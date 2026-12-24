@@ -14,7 +14,7 @@ use crate::i18n::t;
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::button;
-use crate::ui::{dot, ic};
+use crate::ui::ic;
 
 /// Nothing leaves this device for a backend: offline mode, or `KASSIBER_NO_EGRESS`.
 pub(crate) fn offline(app: &App) -> bool {
@@ -47,12 +47,12 @@ fn offline_note(app: &App) -> Option<&'static str> {
     }
 }
 
-fn demo(app: &App) -> bool {
+pub(super) fn demo(app: &App) -> bool {
     app.demo.active.is_some() || app.demo.preview
 }
 
 /// The rows the dropdown lists: the book's backends, or in the demo the sample rows.
-fn listed(app: &App) -> Vec<Value> {
+pub(super) fn listed(app: &App) -> Vec<Value> {
     if demo(app) {
         demo_samples()
     } else {
@@ -102,11 +102,7 @@ fn state(app: &App) -> State {
     if demo(app) {
         return State::Sample;
     }
-    if app
-        .read("ui.backends.settings.list")
-        .and_then(|v| v["backends"].as_array())
-        .is_none_or(Vec::is_empty)
-    {
+    if backends(app).is_empty() {
         return State::Nothing;
     }
     let probes = &app.shell.probes;
@@ -247,6 +243,33 @@ pub fn on_probe(app: &mut App, r: &Reply) {
     next_probe(app);
 }
 
+/// A new list of servers: what a check found stays only for a server that is still there and
+/// unchanged. One still waiting for its check keeps its turn, with its new address.
+pub(crate) fn servers_read(app: &mut App, data: &Value) {
+    let old = backends(app);
+    let new = data["backends"].as_array();
+    let same = |name: &str| {
+        // Everything but how the app shows and uses it: some checks name the server alone.
+        let find = |list: &[Value]| {
+            let mut b = list.iter().find(|b| b["name"] == name)?.clone();
+            for shown in [
+                "display_name",
+                "is_default",
+                "wallet_refs",
+                "infrastructure_owner",
+            ] {
+                b.as_object_mut()?.remove(shown);
+            }
+            Some(b)
+        };
+        find(&old).is_some() && new.and_then(|new| find(new)) == find(&old)
+    };
+    let there = |name: &str| new.is_some_and(|new| new.iter().any(|b| b["name"] == name));
+    app.shell
+        .probes
+        .retain(|(name, probe)| same(name) || (*probe == Probe::Waiting && there(name)));
+}
+
 /// Whether a probe's answer reports a failure, and its message: the HTTP, Electrum, BTCPay and
 /// Lightning checks answer `ok`, the Bitcoin Core check `reachable` with a nested `error`.
 fn probe_failure(data: &Value) -> Option<Option<String>> {
@@ -284,86 +307,60 @@ fn tone(tk: &Tk, s: State) -> Color {
     }
 }
 
-pub(super) fn menu_entry(app: &App) -> (&'static rune::Icon, String) {
+pub fn button(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let s = state(app);
+    let tn = tone(tk, s);
+    let open = app.shell.popup == Some(Popup::Network);
     let glyph = if matches!(s, State::Offline | State::Nothing) {
         &I::WIFI_OFF
     } else {
         &I::WIFI
     };
-    (glyph, label(s))
-}
-
-pub(super) fn indicator(app: &App, tk: &Tk) -> Option<El> {
-    let s = state(app);
-    let glyph = match s {
-        State::Offline => &I::WIFI_OFF,
-        State::Failures | State::Issue => &I::WIFI,
-        _ if app.shell.popup == Some(Popup::NetworkStatus) => &I::WIFI,
-        _ => return None,
-    };
-    Some(
-        row()
-            .key("sh-network-status")
-            .center()
-            .size(tk.r(1.6), tk.r(2.))
-            .role("button")
-            .focusable(true)
-            .label(label(s))
-            .help(label(s))
-            .radius(tk.r(0.4))
-            .hover(tk.row_hover)
-            .expanded(app.shell.popup == Some(Popup::NetworkStatus))
-            .on_press(|a: &mut App| a.shell.toggle(Popup::NetworkStatus))
-            .child(ic(glyph, tk.r(1.), tone(tk, s))),
-    )
-}
-
-pub(super) fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
-    mount_popup(
+    // A ghost icon button; the connection's tone colours only its glyph.
+    let h = tk.r(2.0);
+    let mut b = button::sized_surface(
         tk,
-        layer,
-        "sh-network-pop",
-        if app.shell.popup == Some(Popup::NetworkStatus) {
-            "sh-network-status"
-        } else {
-            "sh-more"
-        },
-        Placement::BottomEnd,
-        panel(app, tk),
+        row().key("sh-network").size(h, h).center(),
+        button::Variant::Ghost,
+        h,
     );
-}
-
-/// `backendProtocolLabel` (settings/SettingsModel.ts).
-fn protocol_label(b: &Value) -> String {
-    match b["kind"]
-        .as_str()
-        .unwrap_or_default()
-        .to_lowercase()
-        .as_str()
-    {
-        "esplora" | "liquid-esplora" => "Explorer API".into(),
-        "electrum" => "Electrum / Fulcrum".into(),
-        "bitcoinrpc" => "Bitcoin Core RPC".into(),
-        "btcpay" => "BTCPay".into(),
-        "lnd" => "LND REST".into(),
-        "coreln" => "Core Lightning".into(),
-        _ if b["net"].as_str() == Some("FX") => "Rate provider".into(),
-        _ => "Endpoint".into(),
+    if open {
+        b = b.fill(button::soft_fill(tk));
     }
+    // The glyph is the connection's state.
+    let says = label(s);
+    let b = b
+        .role("button")
+        .label(says.clone())
+        .help(says)
+        .expanded(open)
+        .focusable(true)
+        .on_press(|s: &mut App| {
+            s.shell.toggle(Popup::Network);
+            // Which price source is on, as it may have changed since: a local read.
+            if s.shell.popup == Some(Popup::Network) {
+                s.send("ui.maintenance.settings", Value::Null, "shell.maintenance");
+            }
+        })
+        .child(ic(glyph, tk.r(1.0), tn));
+    if open {
+        mount_popup(
+            tk,
+            layer,
+            "sh-network-pop",
+            "sh-network",
+            Placement::BottomEnd,
+            panel(app, tk),
+        );
+        super::connections::mount(app, tk, layer);
+    }
+    b
 }
 
 fn panel(app: &App, tk: &Tk) -> El {
     let is_offline = offline(app);
     let in_demo = demo(app);
-    // `w-[min(64rem,calc(100vw-1rem))]` inside the menu surface (`p-1`, 1 px border).
-    // Before the first layout the window width is unknown (0): take the full width then, as a
-    // headless snapshot's single frame does.
-    let width = if app.shell.window_w > 0.0 {
-        tk.r(64.0).min(app.shell.window_w - tk.rem)
-    } else {
-        tk.r(64.0)
-    };
+    let width = super::connections::width(app, tk);
     // The switch is the preference: drawing the combined state made it read "off" under
     // KASSIBER_NO_EGRESS, and a press then wrote the preference it already had.
     let online_switch = crate::ui::switch(
@@ -410,31 +407,25 @@ fn panel(app: &App, tk: &Tk) -> El {
             ic(&I::REFRESH_CW, tk.r(0.875), tk.muted_fg)
         }
     });
-    // The glass header: the title, then a `gap-3` group of the switch (with its `text-xs
-    // font-medium` caption after it) and the check button.
-    // The demo's rows are samples: nothing to check.
-    let mut controls = row().gap(tk.r(0.75)).center_y().child(
-        row().gap(tk.r(0.5)).center_y().child(online_switch).child(
-            text(t("chrome:network.offlineMode.label"))
-                .font(tk.txs(500.0))
-                .color(tk.muted_fg),
-        ),
-    );
-    if !in_demo {
-        controls = controls.child(check);
-    }
+    // The header: the title, the check button, and the switch at the end. The switch's name is
+    // in its label and tooltip. The demo's rows are samples: nothing to check.
+    let controls = row()
+        .gap(tk.r(0.5))
+        .center_y()
+        .children((!in_demo).then_some(check))
+        .child(online_switch.help(t("chrome:network.offlineMode.label")));
     let header = super::popover_header(
         tk,
         &t("chrome:network.outboundConnections"),
         None,
         Some(controls),
     );
-    let list = listed(app);
+    let list = super::exposure::list(app);
     let pad = super::menu_pad(tk);
     let mut wrap = col().key("sh-net-body").w_full().padding(pad);
     if !in_demo && app.read("ui.backends.settings.list").is_none() {
         wrap = wrap.child(
-            row().w_full().px(tk.r(0.5)).py(tk.r(1.0)).child(
+            row().w_full().px(tk.r(0.625)).py(tk.r(1.0)).child(
                 text(t("chrome:network.loading"))
                     .font(tk.tsm(400.0))
                     .color(tk.muted_fg),
@@ -444,7 +435,7 @@ fn panel(app: &App, tk: &Tk) -> El {
         wrap = wrap.child(
             col()
                 .w_full()
-                .px(tk.r(0.5))
+                .px(tk.r(0.625))
                 .py(tk.r(1.0))
                 .gap(tk.r(0.75))
                 .child(
@@ -462,185 +453,11 @@ fn panel(app: &App, tk: &Tk) -> El {
                         &t("chrome:network.addConnection"),
                         true,
                     )
-                    .on_press(|s: &mut App| {
-                        s.shell.popup = None;
-                        s.shell.settings_open = true;
-                    }),
+                    .on_press(crate::settings::open),
                 ),
         );
     } else {
-        // `table-fixed` with columns 4rem / 30rem / 26rem, stretched to the table's width.
-        let table_w = width - 2.0 - 2.0 * pad;
-        let scale = table_w / tk.r(60.0);
-        let cols = [tk.r(4.0) * scale, tk.r(30.0) * scale, tk.r(26.0) * scale];
-        let head = |s: &str, w: f32| {
-            row()
-                .w(w)
-                .h(tk.r(2.5))
-                .px(tk.r(0.5))
-                .center_y()
-                .child(text(s.to_owned()).font(tk.tsm(500.0)).color(tk.fg))
-        };
-        wrap = wrap.child(
-            row()
-                .w_full()
-                .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
-                .border_layout()
-                .child(head(&t("chrome:network.columnState"), cols[0]))
-                .child(head(&t("chrome:network.columnConnection"), cols[1]))
-                .child(head(&t("chrome:network.columnEndpoint"), cols[2])),
-        );
-        let mut rows = col()
-            .w_full()
-            .max_h(tk.r(8.0 * 3.25))
-            .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-            .border_layout()
-            .scroll(rune::ScrollSpec {
-                stick_bottom: false,
-            });
-        let n = list.len();
-        for (i, b) in list.iter().enumerate() {
-            let name = b["name"].as_str().unwrap_or_default();
-            let display = b["display_name"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .unwrap_or(name);
-            let probe = app
-                .shell
-                .probes
-                .iter()
-                .find(|(n, _)| n == name)
-                .map(|(_, p)| p.clone());
-            // `connectionDotClassName`: unknown `bg-muted-foreground/35`, unavailable slate-400.
-            let (color, state_text) = match &probe {
-                _ if in_demo && !is_offline => (
-                    tk.muted_fg.alpha(0.35),
-                    t("chrome:network.health.notContacted"),
-                ),
-                _ if is_offline => (
-                    rune::color::hex("#94a3b8").unwrap(),
-                    t("chrome:network.health.offline"),
-                ),
-                None => (
-                    tk.muted_fg.alpha(0.35),
-                    t("chrome:network.health.notChecked"),
-                ),
-                Some(Probe::Waiting) | Some(Probe::Running) => (
-                    rune::color::hex("#f59e0b").unwrap(),
-                    t("chrome:network.health.checking"),
-                ),
-                Some(Probe::Ok) => (
-                    rune::color::hex("#10b981").unwrap(),
-                    t("chrome:network.health.healthy"),
-                ),
-                Some(Probe::Failed(_)) => (
-                    rune::color::hex("#ef4444").unwrap(),
-                    t("chrome:network.health.failed"),
-                ),
-            };
-            let title = match &probe {
-                Some(Probe::Failed(e)) => e.clone(),
-                _ => state_text.clone(),
-            };
-            let subtitle = format!("{} · {state_text}", protocol_label(b));
-            let url = b["url"].as_str().unwrap_or_default().trim().to_owned();
-            let open_settings = |s: &mut App| {
-                s.shell.popup = None;
-                s.shell.settings_open = true;
-            };
-            // The name, and in the demo its **Sample** tag (the demo's amber flask).
-            let mut name_line = row().w_full().min_w(0.0).gap(tk.r(0.5)).center_y().child(
-                crate::ui::oneline::revealed(display.to_owned(), crate::ui::oneline::Cut::Middle)
-                    .font(tk.tsm(500.0))
-                    .color(tk.fg)
-                    .shrink(),
-            );
-            if in_demo {
-                name_line = name_line.child(crate::ui::tag(
-                    tk,
-                    crate::demo::amber(tk),
-                    Some(&I::FLASK_CONICAL),
-                    t("chrome:network.sample.tag"),
-                ));
-            }
-            let mut conn = col()
-                .key(format!("sh-net-conn{i}"))
-                .shrink()
-                .child(name_line)
-                .child(
-                    text(subtitle.clone())
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg)
-                        .truncate()
-                        // The whole line (protocol and state, or the failure reason).
-                        .help(if title == state_text {
-                            subtitle.clone()
-                        } else {
-                            format!("{subtitle}\n{title}")
-                        }),
-                );
-            // Endpoint cut in the middle at the column's width: scheme and host on the left,
-            // port and path on the right (`abbreviateEndpointMiddle`).
-            let mut endpoint = row()
-                .key(format!("sh-net-endpoint{i}"))
-                .shrink()
-                .help(url.clone())
-                .child(
-                    text(url.clone())
-                        .font(tk.txs(400.0).mono())
-                        .color(tk.muted_fg)
-                        .truncate_middle(),
-                );
-            // A real row opens its settings; a sample row has none to open.
-            if !in_demo {
-                conn = conn
-                    .role("button")
-                    .label(format!("{display} {subtitle}"))
-                    .focusable(true)
-                    .on_press(open_settings);
-                endpoint = endpoint
-                    .role("button")
-                    .label(url.clone())
-                    .focusable(true)
-                    .on_press(open_settings);
-            }
-            let mut r = row()
-                .key(format!("sh-net-row{i}"))
-                .w_full()
-                .h(tk.r(3.25))
-                .center_y()
-                .hover(tk.muted.alpha(0.5))
-                .child(
-                    row().w(cols[0]).px(tk.r(0.5)).center_y().child(
-                        dot(tk.r(0.625), color)
-                            .label(state_text.clone())
-                            .help(title.clone()),
-                    ),
-                )
-                .child(
-                    row()
-                        .w(cols[1])
-                        .min_w(0.0)
-                        .px(tk.r(0.5))
-                        .center_y()
-                        .child(conn),
-                )
-                .child(
-                    row()
-                        .w(cols[2])
-                        .min_w(0.0)
-                        .px(tk.r(0.5))
-                        .center_y()
-                        .child(endpoint),
-                );
-            if i + 1 < n {
-                r = r
-                    .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
-                    .border_layout();
-            }
-            rows = rows.child(r);
-        }
-        wrap = wrap.child(rows);
+        wrap = wrap.child(super::connections::view(app, tk, list));
     }
     let mut out = col()
         .w(width)
@@ -671,6 +488,20 @@ fn panel(app: &App, tk: &Tk) -> El {
         out = out.child(note("chrome:network.sample.note").key("sh-net-sample-note"));
     }
     out
+}
+
+/// One line of the dropdown's list.
+pub(super) fn entry(tk: &Tk, key: String) -> El {
+    row()
+        .key(key)
+        .w_full()
+        .min_h(tk.r(2.25))
+        .px(tk.r(0.625))
+        .py(tk.r(0.3125))
+        .gap(tk.r(0.625))
+        .center_y()
+        .radius(tk.r(0.625))
+        .hover(tk.muted.alpha(0.5))
 }
 
 #[cfg(test)]
@@ -752,7 +583,10 @@ mod demo_tests {
             ]
         );
         assert_eq!(
-            rows.iter().map(protocol_label).collect::<Vec<_>>(),
+            super::super::exposure::list(&app)
+                .iter()
+                .map(crate::settings::model::protocol_label)
+                .collect::<Vec<_>>(),
             ["Electrum / Fulcrum", "Explorer API", "Explorer API"]
         );
         for b in &rows {
@@ -767,7 +601,7 @@ mod demo_tests {
         // Building the button and dropdown reads nothing and stores nothing.
         app.shell.popup = Some(Popup::Network);
         let mut layer = Vec::new();
-        mount(&app, &Tk::new(true, 1.0), &mut layer);
+        let _ = button(&app, &Tk::new(true, 1.0), &mut layer);
         assert!(!layer.is_empty(), "the dropdown is mounted");
         assert!(app.read("ui.backends.settings.list").is_none());
         assert!(app.sent.is_empty(), "{:?}", app.sent);
@@ -793,6 +627,44 @@ mod demo_tests {
         assert!(app.sent.is_empty(), "{:?}", app.sent);
         app.demo.active = None;
         assert_eq!(listed(&app).len(), 1);
+    }
+
+    /// A check's result goes with the server it checked, not with whatever takes its name.
+    #[test]
+    fn a_changed_or_removed_server_loses_its_check_result() {
+        let mut app = quiet_app();
+        let list = |app: &mut App, servers: Value| {
+            let id = inject(app, "ui.backends.settings.list", "app.backends");
+            let data = json!({ "backends": servers });
+            answer(app, &id, "ui.backends.settings.list", data);
+            app.pump();
+        };
+        let server = |name: &str, url: &str| json!({"name": name, "kind": "esplora", "url": url});
+        let (a, b, c) = (
+            server("a", "https://a"),
+            server("b", "https://b"),
+            server("c", "https://c"),
+        );
+        list(&mut app, json!([a, b, c]));
+        app.shell.probes = ["a", "b", "c"].map(|n| (n.into(), Probe::Ok)).into();
+        list(&mut app, json!([a, b, c]));
+        assert_eq!(app.shell.probes.len(), 3);
+        list(&mut app, json!([a, server("b", "https://other")]));
+        assert_eq!(app.shell.probes, [("a".to_owned(), Probe::Ok)]);
+        // Also where the check names the server and not its address. A new label changes nothing.
+        let node = |url: &str, label: &str| json!({"name": "n", "kind": "lnd", "url": url, "display_name": label});
+        list(&mut app, json!([node("https://n", "Node")]));
+        app.shell.probes = vec![("n".into(), Probe::Ok)];
+        list(&mut app, json!([node("https://n", "My node")]));
+        assert_eq!(app.shell.probes.len(), 1);
+        list(&mut app, json!([node("https://other", "My node")]));
+        assert!(app.shell.probes.is_empty());
+        // One that still waits for its turn is checked at its new address, unless it is gone.
+        app.shell.probes = vec![("n".into(), Probe::Waiting)];
+        list(&mut app, json!([node("https://third", "My node")]));
+        assert_eq!(app.shell.probes, [("n".to_owned(), Probe::Waiting)]);
+        list(&mut app, json!([]));
+        assert!(app.shell.probes.is_empty());
     }
 
     #[test]

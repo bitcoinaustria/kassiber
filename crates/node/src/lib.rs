@@ -1,17 +1,19 @@
 //! One user session owns one isolated mainnet Core process.
 //! No book path, URL, command, argument vector or credential crosses this API.
 mod background;
+pub mod cli;
+mod existing;
 mod install;
 mod location;
 mod login;
 mod tor;
 use base64::{engine::general_purpose::STANDARD, Engine};
+use kassiber_chain::split;
 use kassiber_envelope::{dict, get, s, AppError};
 use kassiber_net::{
     Cancel, Consent, Endpoint, Gate, HttpOptions, HttpRequest, Ledger, Offline, Proxy, Request,
     Route, Subsystem, TlsTrust,
 };
-use kassiber_paths::core_storage::Storage;
 use kassiber_pyjson::Value;
 use kassiber_setup::core_credentials::{managed_root, MANAGED_URL};
 use location::{storage, Location};
@@ -30,6 +32,8 @@ pub const KINDS: &[&str] = &[
     "ui.node.stop",
 ];
 type Result<T> = std::result::Result<T, &'static str>;
+/// The block file target of a new space-saving node.
+const PRUNED_MIB: u64 = 10240;
 
 pub fn serve(login: bool) -> bool {
     background::serve(login).is_ok()
@@ -239,12 +243,69 @@ impl Job {
         if let Some(child) = tor.as_mut() {
             child.check()?;
         }
+        // Before the folder is marked: the user may still choose another one.
+        if location.existing().is_some() && existing::in_use(&location.data(root))? {
+            return Err("in_use");
+        }
+        // Until Core has shown that it can use another node's folder, a refusal
+        // gives the choice back. Later the folder stays fixed.
+        let trial = location.existing().is_some() && storage(root)?.is_none();
         let location = location.bind(root, pruned)?;
+        let mut accepted = !trial;
+        let result = self.run_core(
+            root,
+            &path,
+            &local,
+            &location,
+            pruned,
+            &mut tor,
+            &mut accepted,
+        );
+        if !accepted {
+            fs::remove_file(root.join("storage")).map_err(|_| "storage")?;
+        }
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_core(
+        &self,
+        root: &Path,
+        binary: &Path,
+        local: &Path,
+        location: &Location,
+        pruned: bool,
+        tor: &mut Option<tor::Tor>,
+        accepted: &mut bool,
+    ) -> Result<()> {
         let data = location.data(root);
-        check_private(&data)?;
+        let (prune, extra) = match location.existing() {
+            None => {
+                check_private(&data)?;
+                (
+                    if pruned { PRUNED_MIB } else { 0 },
+                    vec!["-blockfilterindex=1".to_owned()],
+                )
+            }
+            Some(pruned) => {
+                check_owned(&data)?;
+                // Core cannot build an index once blocks are gone. The owner's
+                // indexes can catch up later, because no block is deleted.
+                let mut extra = Vec::new();
+                if !pruned {
+                    extra.push("-blockfilterindex=1".to_owned());
+                }
+                let wallets = existing::wallet_dir(&data)?;
+                extra.push(format!("-walletdir={}", wallets.to_str().ok_or("storage")?));
+                (existing::prune_flag(pruned), extra)
+            }
+        };
         check_settings(&data)?;
         self.set("starting", 0);
-        let mut core = spawn(self, &path, &data, &local, pruned)?;
+        let mut core = spawn(self, binary, &data, local, prune, &extra)?;
+        // Another program may have synced an existing folder on the chain that
+        // split from Bitcoin in 2026.
+        let mut check_split = location.existing().is_some();
         let mut next = Instant::now();
         loop {
             self.check()?;
@@ -258,9 +319,23 @@ impl Job {
                 if !location.connected(root) {
                     return Err("drive");
                 }
-                if let Some(info) = rpc(&self.gate, &local, "getblockchaininfo", &self.cancel) {
+                if let Some(info) = rpc(&self.gate, local, "getblockchaininfo", &self.cancel) {
+                    if check_split && info["blocks"].as_u64().is_some_and(split::reached) {
+                        let params = serde_json::json!([split::HEIGHT]);
+                        let hash =
+                            rpc_with(&self.gate, local, "getblockhash", params, &self.cancel);
+                        if let Some(hash) = hash {
+                            split::verify(hash.as_str()).map_err(|_| "wrong_chain")?;
+                            check_split = false;
+                        }
+                    }
+                    // Below the split, or past the check above.
+                    *accepted |=
+                        !check_split || !info["blocks"].as_u64().is_some_and(split::reached);
                     let (stage, percent) = progress(&info);
-                    self.set(stage, percent);
+                    // Not usable before the check above has its answer.
+                    let waiting = check_split && stage == "synced";
+                    self.set(if waiting { "starting" } else { stage }, percent);
                 } else {
                     self.set("starting", 0);
                 }
@@ -332,6 +407,19 @@ fn private_dir(path: &Path) -> Result<()> {
     check_private(path)
 }
 fn check_private(path: &Path) -> Result<()> {
+    check_owned(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let m = fs::symlink_metadata(path).map_err(|_| "storage")?;
+        if m.mode() & 0o077 != 0 {
+            return Err("storage");
+        }
+    }
+    Ok(())
+}
+/// The user's own real folder. Its mode is theirs to choose.
+fn check_owned(path: &Path) -> Result<()> {
     let m = fs::symlink_metadata(path).map_err(|_| "storage")?;
     if !m.is_dir()
         || kassiber_paths::canonicalize_allow_missing(path).map_err(|_| "storage")? != path
@@ -341,7 +429,7 @@ fn check_private(path: &Path) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        if m.uid() != kassiber_paths::current_uid() || m.mode() & 0o077 != 0 {
+        if m.uid() != kassiber_paths::current_uid() {
             return Err("storage");
         }
     }
@@ -365,6 +453,15 @@ fn available_gb(root: &Path) -> Value {
 
 // This private channel is bound to the child, never a user-configurable backend.
 fn rpc(gate: &Gate, data: &Path, method: &str, cancel: &Cancel) -> Option<serde_json::Value> {
+    rpc_with(gate, data, method, serde_json::json!([]), cancel)
+}
+fn rpc_with(
+    gate: &Gate,
+    data: &Path,
+    method: &str,
+    params: serde_json::Value,
+    cancel: &Cancel,
+) -> Option<serde_json::Value> {
     let request = Request::new(
         Subsystem::Sync,
         Endpoint::new("127.0.0.1", 38329).ok()?,
@@ -389,7 +486,7 @@ fn rpc(gate: &Gate, data: &Path, method: &str, cancel: &Cancel) -> Option<serde_
         .header("Content-Type", "application/json")
         .ok()?
         .body(
-            serde_json::json!({"jsonrpc":"2.0","id":"node","method":method,"params":[]})
+            serde_json::json!({"jsonrpc":"2.0","id":"node","method":method,"params":params})
                 .to_string()
                 .into_bytes(),
         )
@@ -408,7 +505,14 @@ fn rpc(gate: &Gate, data: &Path, method: &str, cancel: &Cancel) -> Option<serde_
 
 struct Core(Child, #[cfg(windows)] Gate, #[cfg(windows)] PathBuf);
 
-fn spawn(job: &Job, binary: &Path, data: &Path, local: &Path, pruned: bool) -> Result<Core> {
+fn spawn(
+    job: &Job,
+    binary: &Path,
+    data: &Path,
+    local: &Path,
+    prune: u64,
+    extra: &[String],
+) -> Result<Core> {
     let mut cmd = Command::new(binary);
     cmd.args(job.network.core_args());
     cmd.env_clear()
@@ -432,9 +536,9 @@ fn spawn(job: &Job, binary: &Path, data: &Path, local: &Path, pruned: bool) -> R
             "-rpcbind=127.0.0.1",
             "-rpcallowip=127.0.0.1",
             "-rpcport=38329",
-            "-blockfilterindex=1",
-            if pruned { "-prune=10240" } else { "-prune=0" },
         ])
+        .arg(format!("-prune={prune}"))
+        .args(extra)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -610,6 +714,7 @@ impl Supervisor {
                 })?;
                 if !install::supported()
                     || !location.connected(&root)
+                    || location.existing().is_some_and(|now| now != *pruned)
                     || storage(&root)
                         .map_err(|_| invalid())?
                         .is_some_and(|v| v.pruned != *pruned)
@@ -677,9 +782,10 @@ impl Supervisor {
             .map_or((stage, pct), |s| (s.stage.as_str(), s.percent));
         let saved = storage(&root).map_err(|_| invalid())?;
         let location = saved
-            .as_ref()
-            .map(|v| Location::from(v.volume.clone()))
+            .clone()
+            .map(Location::from)
             .unwrap_or_else(|| self.pending.clone());
+        let configured = saved.is_some();
         let connected = location.connected(&root);
         let stage = if !install::supported() {
             "unsupported"
@@ -731,14 +837,17 @@ impl Supervisor {
                 saved
                     .map(|v| v.pruned)
                     .or_else(|| bg.map(|s| s.pruned))
+                    .or_else(|| location.existing())
                     .map_or(Value::Null, Value::Bool),
             ),
+            ("configured", Value::Bool(configured)),
+            ("existing", Value::Bool(location.existing().is_some())),
             ("version", s(install::VERSION)),
         ]))
     }
     fn location(&self, root: &Path) -> Result<Location> {
         Ok(storage(root)?
-            .map(|v| Location::from(v.volume))
+            .map(Location::from)
             .unwrap_or_else(|| self.pending.clone()))
     }
     fn start(
@@ -1081,5 +1190,181 @@ mod tests {
         drop(supervisor);
         assert!(!root.join("main/.cookie").exists());
         assert!(!data.join("regtest/debug.log").exists());
+    }
+
+    /// Another Bitcoin Core made and pruned the folder. Kassiber refuses it
+    /// while that Core runs, then uses it without deleting a block.
+    #[test]
+    #[ignore = "requires verified local Core executable and loopback. P2P disabled by cfg(test)"]
+    fn real_core_takes_over_an_existing_folder_without_losing_blocks() {
+        use serde_json::json;
+        for pruned in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let base = kassiber_paths::canonicalize(temp.path()).unwrap();
+            let root = base.join("core");
+            let local = root.join("main");
+            private_dir(&local).unwrap();
+            let binary = install::binary(&root);
+            fs::copy(std::env::var_os("KASSIBER_TEST_CORE").unwrap(), &binary).unwrap();
+            let data = base.join("Bitcoin");
+            fs::create_dir(&data).unwrap();
+            let gate = Gate::new(|| Offline::Online, Ledger::default());
+            let cancel = Cancel::new();
+            let call = |method: &str, params: serde_json::Value| {
+                let until = Instant::now() + Duration::from_secs(20);
+                loop {
+                    if let Some(found) = rpc_with(&gate, &local, method, params.clone(), &cancel) {
+                        return found;
+                    }
+                    assert!(Instant::now() < until, "{method}");
+                    thread::sleep(Duration::from_millis(100));
+                }
+            };
+            let mut other = Command::new(&binary)
+                .args([
+                    "-regtest",
+                    "-noconf",
+                    "-listen=0",
+                    "-connect=0",
+                    "-fixedseeds=0",
+                ])
+                .args([
+                    "-dnsseed=0",
+                    "-fastprune",
+                    "-rpcport=38329",
+                    "-printtoconsole=0",
+                ])
+                .arg(if pruned { "-prune=1" } else { "-prune=0" })
+                .arg(format!("-datadir={}", data.display()))
+                .arg(format!(
+                    "-rpccookiefile={}",
+                    local.join(".cookie").display()
+                ))
+                .spawn()
+                .unwrap();
+            let address = bitcoin::Address::p2wsh(
+                bitcoin::Script::from_bytes(&[1]),
+                bitcoin::Network::Regtest,
+            )
+            .to_string();
+            for _ in 0..9 {
+                call("generatetoaddress", json!([100, address]));
+            }
+            if pruned {
+                call("pruneblockchain", json!([600]));
+            }
+            call("createwallet", json!(["spending", false]));
+            let before = call("getblockchaininfo", json!([]));
+            assert_eq!(before["pruned"], pruned);
+            assert_eq!(before["blocks"], 900);
+            let run = |location: &Location| {
+                let (port, server) = kassiber_net::test_support::socks_greeting(true).unwrap();
+                let job = Job::new(gate.clone(), Network::Tor(port));
+                let mut supervisor = Supervisor::default();
+                supervisor
+                    .start(root.clone(), pruned, false, job, location.clone())
+                    .unwrap();
+                server.join().unwrap();
+                supervisor
+            };
+            let location = Location::pick(&root, &data).unwrap();
+            assert_eq!(location.data(&root), data);
+            assert_eq!(location.existing(), Some(pruned));
+            let mut refused = run(&location);
+            let (job, handle) = refused.worker.take().unwrap();
+            handle.join().unwrap();
+            assert_eq!(job.progress.lock().unwrap().0, "in_use");
+            assert!(storage(&root).unwrap().is_none());
+            assert!(!data.join(kassiber_paths::core_storage::MARKER).exists());
+            call("stop", json!([]));
+            other.wait().unwrap();
+            assert!(!existing::in_use(&data).unwrap());
+            // Older installs have an unnamed wallet, which Core loads by itself.
+            let wallets = data.join("regtest/wallets");
+            fs::copy(
+                wallets.join("spending/wallet.dat"),
+                wallets.join("wallet.dat"),
+            )
+            .unwrap();
+            let files = || {
+                let mut names: Vec<_> = fs::read_dir(data.join("regtest/blocks"))
+                    .unwrap()
+                    .map(|entry| entry.unwrap().file_name())
+                    .collect();
+                names.sort();
+                names
+            };
+            let kept = files();
+            let supervisor = run(&location);
+            let after = call("getblockchaininfo", json!([]));
+            for key in ["blocks", "bestblockhash", "pruned", "pruneheight"] {
+                assert_eq!(after[key], before[key], "{key} (pruned: {pruned})");
+            }
+            let index = call("getindexinfo", json!([]));
+            assert_eq!(
+                index["basic block filter index"].is_object(),
+                !pruned,
+                "{index}"
+            );
+            assert_eq!(files(), kept);
+            assert_eq!(call("listwallets", json!([])), json!([]));
+            drop(supervisor);
+        }
+    }
+
+    /// A folder Core cannot open must not lock the user into it.
+    #[test]
+    #[ignore = "requires verified local Core executable and loopback. P2P disabled by cfg(test)"]
+    fn real_core_refusing_a_folder_gives_the_choice_back() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = kassiber_paths::canonicalize(temp.path()).unwrap();
+        let root = base.join("core");
+        private_dir(&root).unwrap();
+        fs::copy(
+            std::env::var_os("KASSIBER_TEST_CORE").unwrap(),
+            install::binary(&root),
+        )
+        .unwrap();
+        let data = base.join("Bitcoin");
+        for dir in ["blocks/index", "chainstate"] {
+            let dir = data.join("regtest").join(dir);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("CURRENT"), "not a database").unwrap();
+        }
+        fs::write(data.join("regtest/blocks/blk00000.dat"), [0; 64]).unwrap();
+        let (port, server) = kassiber_net::test_support::socks_greeting(true).unwrap();
+        let job = Job::new(
+            Gate::new(|| Offline::Online, Ledger::default()),
+            Network::Tor(port),
+        );
+        let location = Location::pick(&root, &data).unwrap();
+        assert_eq!(job.run(&root, false, false, location), Err("exited"));
+        server.join().unwrap();
+        assert!(storage(&root).unwrap().is_none());
+        // So does stopping before Core has answered, or a retry could not.
+        fs::remove_dir_all(data.join("regtest/chainstate")).unwrap();
+        fs::remove_dir_all(data.join("regtest/blocks/index")).unwrap();
+        fs::create_dir(data.join("regtest/chainstate")).unwrap();
+        let (port, server) = kassiber_net::test_support::socks_greeting(true).unwrap();
+        let job = Job::new(
+            Gate::new(|| Offline::Online, Ledger::default()),
+            Network::Tor(port),
+        );
+        let cancel = job.cancel.clone();
+        let progress = job.progress.clone();
+        let stopper = thread::spawn(move || {
+            while progress.lock().unwrap().0 != "starting" {
+                thread::sleep(Duration::from_millis(1));
+            }
+            cancel.cancel();
+        });
+        let location = Location::pick(&root, &data).unwrap();
+        assert_eq!(job.run(&root, false, false, location), Err("stopped"));
+        stopper.join().unwrap();
+        server.join().unwrap();
+        assert!(storage(&root).unwrap().is_none());
+        // The same folder can be tried again, and so can another one.
+        assert!(Location::pick(&root, &data).is_ok());
+        assert!(Location::pick(&root, &base).is_ok());
     }
 }

@@ -406,6 +406,12 @@ fn partition_public_wallet_material_drops_credentials_and_private_keys() {
         assert!(get(&output, "descriptor").is_none());
         assert!(get(&output, "token").is_none());
         assert_eq!(member(&output, "xpub"), &s("xpub-public"));
+        for (key, kept) in [("tr(xpub-other/<0;1>/*)", true), (private, false)] {
+            let more = Value::List(vec![dict([("descriptor", s(key))])]);
+            let input = dict([("network", s("main")), ("more_keys", more.clone())]);
+            let output = partition::public_wallet_config(&input).unwrap();
+            assert_eq!(get(&output, "more_keys"), kept.then_some(&more));
+        }
     }
 }
 #[test]
@@ -562,26 +568,14 @@ fn partition_export_preserves_ids_encryption_attachments_and_source() {
                 .unwrap(),
             "wallet-a"
         );
-        assert_eq!(
-            target
+        for table in ["bitcoin_signer_events", "bitcoin_wallet_checks"] {
+            let sql = format!("SELECT group_concat(wallet_id) FROM {table}");
+            let kept: String = target
                 .connection()
-                .query_row(
-                    "SELECT group_concat(wallet_id) FROM bitcoin_signer_events",
-                    [],
-                    |row| row.get::<_, String>(0)
-                )
-                .unwrap(),
-            "wallet-a"
-        );
-        let selected: String = target
-            .connection()
-            .query_row(
-                "SELECT group_concat(wallet_id) FROM bitcoin_wallet_checks",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(selected, "wallet-a");
+                .query_row(&sql, [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(kept, "wallet-a", "{table}");
+        }
         let age: String = target
             .connection()
             .query_row(

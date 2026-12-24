@@ -183,7 +183,7 @@ fn payments_require_opt_in_and_a_book_scope() {
         "ui.wallets.policy",
         "ui.wallets.draft",
         "ui.wallets.signatures",
-        "ui.wallets.signers",
+        "ui.wallets.signing",
         "ui.wallets.broadcast",
         "ui.wallets.peer",
     ] {

@@ -192,8 +192,8 @@
   {
     "id": "utxos-unspent-only",
     "file": "crates/wallets/src/utxos.rs",
-    "find": "FROM (SELECT * FROM wallet_utxos WHERE wallet_id = ? AND spent_at IS NULL{source_where}",
-    "replace": "FROM (SELECT * FROM wallet_utxos WHERE wallet_id = ?{source_where}",
+    "find": "FROM wallet_utxos u WHERE u.wallet_id = ? AND spent_at IS NULL{source_where}",
+    "replace": "FROM wallet_utxos u WHERE u.wallet_id = ?{source_where}",
     "expect_failing": [
       "utxos_every_support_branch_and_inventory_matches_wire_bytes"
     ],
@@ -352,12 +352,12 @@
   {
     "id": "coinos-create-undoes-written-wallets",
     "file": "crates/kassiber/src/real_store/coinos.rs",
-    "find": "                let undone = self.coinos_undo(&created);\n",
-    "replace": "                let undone: Result<(), AppError> = Ok(());\n",
+    "find": "            injected_failure(role)?;",
+    "replace": "            if let Err(failure) = injected_failure(role) { lock.commit().unwrap(); return Err(failure); }",
     "expect_failing": [
       "a_failure_after_a_write_leaves_nothing_behind"
     ],
-    "rule": "A Coinos setup step that fails after earlier writes removes the wallets and backend it created."
+    "rule": "An interrupted Coinos setup rolls back the wallets, key and backend settings together."
   },
   {
     "id": "coinos-create-checks-savings-network-first",

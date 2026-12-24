@@ -72,7 +72,7 @@ pub fn narrative(app: &App, o: &Open, r: &Value) -> String {
             )],
         )
     };
-    let amount = draft::btc_amount(draft::amount_btc(r));
+    let amount = draft::row_amount(r);
     let date = s(r, "date");
     let key = match (draft::direction(r), counterparty.is_some()) {
         (Direction::Receive, true) => "transactions:tax.narrative.receivedFrom",
@@ -357,7 +357,7 @@ pub fn tax(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> El {
         .on_press(|a: &mut App| {
             if let Some(o) = a.detail.open.as_mut() {
                 o.at_override = true;
-                o.select = Some(Select::Category);
+                o.set_select(Some(Select::Category));
             }
         });
         body = body.child(toggles.items_start().child(more));

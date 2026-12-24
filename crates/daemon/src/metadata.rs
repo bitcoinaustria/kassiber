@@ -204,7 +204,15 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
             "kind",
         ],
         "ui.activity.stale" => &[],
-        "ui.transactions.history.revert" => &["transaction", "event", "field", "source", "reason"],
+        "ui.transactions.history.revert" => &[
+            "transaction",
+            "event",
+            "field",
+            "source",
+            "reason",
+            "require_current",
+            "require_current_exclusion",
+        ],
         "ui.transactions.history" => &[
             "transaction",
             "include_event",
@@ -297,6 +305,36 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
             }))
         }
         "ui.activity.stale" => Command::Stale,
+        "ui.transactions.history.revert" if get(args, "require_current_exclusion").is_some() => {
+            if !flag(args, "require_current_exclusion", false)?
+                || optional(args, "field")?.as_deref() != Some("excluded")
+            {
+                return Err(AppError::new(
+                    "validation",
+                    "Exclusion undo requires require_current_exclusion=true and field=excluded.",
+                ));
+            }
+            Command::UndoExclusion {
+                transaction: required(args, "transaction", "transaction id")?,
+                event: required(args, "event", "event id")?,
+                source: optional(args, "source")?.unwrap_or_else(|| "gui".into()),
+                reason: optional(args, "reason")?,
+            }
+        }
+        "ui.transactions.history.revert" if get(args, "require_current").is_some() => {
+            if !flag(args, "require_current", false)? || get(args, "field").is_some() {
+                return Err(AppError::new(
+                    "validation",
+                    "A guarded undo requires require_current=true and reverts the whole edit.",
+                ));
+            }
+            Command::UndoEdit {
+                transaction: required(args, "transaction", "transaction id")?,
+                event: required(args, "event", "event id")?,
+                source: optional(args, "source")?.unwrap_or_else(|| "gui".into()),
+                reason: optional(args, "reason")?,
+            }
+        }
         "ui.transactions.history.revert" => Command::Revert {
             transaction: required(args, "transaction", "transaction id")?,
             event: required(args, "event", "event id")?,

@@ -17,7 +17,6 @@ pub const KINDS: &[&str] = &[
     "ui.reports.privacy_hygiene",
     "ui.reports.privacy_mirror",
     "ui.reports.key_exposure",
-    "ui.reports.private_origins",
     "ui.reports.psbt_privacy",
     "ui.reports.exit_tax_preview",
     "ui.reports.wealth_preview",
@@ -66,15 +65,20 @@ pub const KINDS: &[&str] = &[
     "ui.connections.node.snapshot",
     "ui.exports.preview",
     "ui.reports.cross_check",
+    "ui.reports.private_origins",
 ];
 pub fn execute(book: &mut dyn Book, kind: &str, raw: Option<&Value>) -> Result<Value, AppError> {
     if kind == "ui.reports.private_origins" {
         let args = cross_check_args(raw)?;
-        if !matches!(&args,Value::Dict(fields) if fields.is_empty() || (fields.len()==1 && matches!(get(&args,"review"),Some(Value::Dict(_)))))
+        let scope = get(&args, "expected_scope");
+        let review = get(&args, "review");
+        if !matches!(scope, Some(Value::Dict(_)))
+            || !matches!(review, None | Some(Value::Dict(_)))
+            || !matches!(&args, Value::Dict(fields) if fields.len() == 1 + usize::from(review.is_some()))
         {
             return Err(AppError::new(
                 "validation",
-                "Expected only an optional private review object",
+                "Expected book scope and an optional private review object",
             ));
         }
         return book.reports(kind, &args);
@@ -947,12 +951,12 @@ mod tests {
                 "ui.reports.lightning_profitability",
                 "ui.reports.cross_check",
                 "ui.reports.key_exposure",
-                "ui.reports.private_origins",
                 "ui.reports.wealth_preview",
                 "ui.reports.preview_layout",
                 "ui.reports.export_wealth_pdf",
                 "ui.reports.export_wealth_xlsx",
                 "ui.reports.export_wealth_csv",
+                "ui.reports.private_origins",
             ]
         );
     }
@@ -1035,13 +1039,13 @@ mod tests {
     }
 
     #[test]
-    fn lightning_daemon_preserves_alias_scope_window_and_registration() {
+    fn lightning_daemon_preserves_alias_scope_range_and_registration() {
         assert!(KINDS.contains(&"ui.reports.lightning_profitability"));
         let args = dict([
             ("label", s("node")),
             ("workspace", s("Main")),
             ("profile", s("Book")),
-            ("window_days", s("7")),
+            ("start", s("2026-01-01")),
         ]);
         assert_eq!(cross_check_args(Some(&args)).unwrap(), args);
         assert_eq!(cross_check_args(None).unwrap(), dict::<&str>([]));

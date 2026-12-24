@@ -45,23 +45,21 @@ impl ProtectedError {
     }
 }
 
-/// The reason the Touch ID sheet gives, in the user's language: set on the UI thread before a
-/// read (`secrets::start_touch_unlock`), read by the worker that shows the sheet.
-static PROMPT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-
-pub fn set_prompt(text: String) {
-    if let Ok(mut prompt) = PROMPT.lock() {
-        *prompt = text;
-    }
+// Each Keychain worker owns its prompt. An unlock must never replace a move's reason.
+thread_local! {
+    static PROMPT: std::cell::OnceCell<String> = const { std::cell::OnceCell::new() };
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // macOS-only path
+pub fn set_prompt(text: String) {
+    PROMPT.with(|p| {
+        let _ = p.set(text);
+    });
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn prompt() -> String {
     PROMPT
-        .lock()
-        .ok()
-        .map(|p| p.clone())
-        .filter(|p| !p.is_empty())
+        .with(|p| p.get().cloned())
         .unwrap_or_else(|| "unlock your books".to_string())
 }
 

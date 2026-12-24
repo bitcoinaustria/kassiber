@@ -40,8 +40,9 @@ fn points(tk: &Tk, v: &Value) -> Vec<track::Point> {
             let transaction = side.and_then(|k| entity_id(v[k]["transaction_id"].as_str()));
             track::Point {
                 marker: marker(tk, side.is_some()),
+                mark: asset_mark(&v["out"]),
                 provider: None,
-                inferred_after: false,
+                inferred_after: i + 1 < balances.len(),
                 caption: None,
                 accent: side.is_some(),
                 help: transaction.as_ref().map(|_| {
@@ -86,9 +87,9 @@ fn marker(tk: &Tk, known: bool) -> El {
         .a11y_hidden()
 }
 
-pub(super) fn view(tk: &Tk, v: &Value, width: f32, dev: bool) -> El {
+pub(super) fn view(tk: &Tk, v: &Value, width: f32, dev: bool, frame: Option<u8>) -> El {
     let pad = tk.r(0.85);
-    let path = track::view(tk, points(tk, v), width - 2. * pad, None);
+    let path = track::view(tk, points(tk, v), width - 2. * pad, None, frame);
     let mut footer = line(tk)
         .child(hint(
             tk,
@@ -142,6 +143,10 @@ mod tests {
     fn changes_use_adjacent_observations_and_preserve_missing_amounts() {
         let values = json!(["997000000", "996000000", "995000000", "987000000"]);
         let path = points(&Tk::new(true, 1.), &json!({"balances_msat":values}));
+        assert_eq!(
+            path.iter().map(|p| p.inferred_after).collect::<Vec<_>>(),
+            [true, true, true, false]
+        );
         assert!(path[0].delta.is_none());
         assert_eq!(path[1].delta, Some(format!("−{}", msat_sats(1_000_000))));
         assert_eq!(path[3].delta, Some(format!("−{}", msat_sats(8_000_000))));

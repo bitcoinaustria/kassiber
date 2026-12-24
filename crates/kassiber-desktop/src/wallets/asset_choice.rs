@@ -90,7 +90,10 @@ pub const FILE_FORMATS: [&str; 6] = [
 
 /// Whether a new exchange API connection is asked (every exchange but those read only Bitcoin).
 pub fn exchange_asks(exchange: &str) -> bool {
-    !matches!(exchange, "bitfinex" | "bitcoinde" | "coinos")
+    matches!(
+        exchange,
+        "kraken" | "coinbase" | "bitpanda" | "bitvavo" | "bitstamp"
+    )
 }
 
 /// What a preview was run for: the file the dialog chose, or the pasted key.
@@ -325,6 +328,16 @@ pub fn checking_view(tk: &Tk, history: bool) -> El {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn bitcoin_only_apis_go_directly_to_setup() {
+        for name in ["binance", "bitfinex", "bitcoinde", "coinos"] {
+            assert!(!exchange_asks(name), "{name}");
+        }
+        for name in ["kraken", "coinbase", "bitpanda", "bitvavo", "bitstamp"] {
+            assert!(exchange_asks(name), "{name}");
+        }
+    }
 
     #[test]
     fn the_choice_needs_other_crypto_and_defaults_to_keeping_it() {

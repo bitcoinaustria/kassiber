@@ -22,8 +22,8 @@
     "difference": "Unexplained difference",
     "fee": "Fee",
     "observedFee": "Recorded fee",
-    "attested": "Confirmed network fee",
-    "providerFee": "Additional network fee",
+    "attested": "Owner-attested network fee",
+    "providerFee": "Provider-reported network fee",
     "hidden": "Amounts hidden",
     "error": "Couldn’t load matches",
     "retry": "Try again",
@@ -65,13 +65,31 @@
     "selectedStep": "Selected step {{n}}",
     "bitcoin": "On-chain",
     "lightning": "Lightning",
+    "ark": "Ark",
     "liquid": "Liquid",
     "manual": "Manual",
     "local": "Local",
     "minute": "Minute rate",
     "hour": "Hourly rate",
     "day": "Daily rate",
-    "sample": "Rate"
+    "sample": "Rate",
+    "comparison": {
+      "estimateOnly": "Estimate",
+      "nextPage": "Next page",
+      "prevPage": "Previous page",
+      "hidden": "Payment comparisons are hidden in privacy mode.",
+      "clearGroup": "Show all trades",
+      "annual": "Average difference from market price",
+      "belowMarket": "Below market",
+      "aboveMarket": "Above market",
+      "priced": "{{priced}} of {{all}} priced",
+      "filterGroup": "Show matching trades",
+      "lessGroups": "Show less",
+      "allGroups": "Show all",
+      "platforms": {
+        "cash": "Cash"
+      }
+    }
   },
   "swap": {
     "tabs": {
@@ -793,8 +811,16 @@
       "notInKassiber": "Not in Kassiber",
       "headline": {
         "agrees": "{{tool}} and Kassiber agree",
+        "attention_one": "{{count}} transaction needs a look",
+        "attention_other": "{{count}} transactions need a look",
+        "rowsAgree": "All paired transactions agree",
+        "compared_one": "{{count}} transaction compared",
+        "compared_other": "{{count}} transactions compared",
         "walletNotInTool": "{{wallet}} is not in the {{tool}} file",
         "walletNotInKassiber": "{{wallet}} from {{tool}} is not in Kassiber",
+        "walletRows_one": "{{count}} transaction, listed below",
+        "walletRows_other": "{{count}} transactions, listed below",
+        "nothingCompared": "Nothing to compare",
         "nothingComparedDetail": "There are no transactions to compare for the selected assets and period."
       },
       "parts": {

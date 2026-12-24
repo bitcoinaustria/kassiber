@@ -6,7 +6,7 @@ use crate::entry::Detail;
 use crate::error::{EngineError, EngineResult};
 use crate::ledger::{
     request::{self, LedgerRequest, Method},
-    response::{LedgerResponse, StagedError},
+    response::{LedgerResponse, RegimeFlows, StagedError},
     run,
 };
 pub use adjustments::Adjustment;
@@ -74,9 +74,7 @@ pub fn replay(baseline: &LedgerRequest, variant: &Variant) -> Result<Scenario, S
         .prepare(&mut request)
         .map_err(StagedError::contract)?;
     let result = run::ledger_with(&request, Some(&variant))?;
-    variant
-        .verify(&request, &result)
-        .map_err(StagedError::contract)?;
+    variant.verify(&result).map_err(StagedError::contract)?;
     let adjustments =
         adjustments::calculate(&request, &result, &variant).map_err(StagedError::contract)?;
     Ok(Scenario {
@@ -263,19 +261,7 @@ impl Variant {
         Ok(())
     }
 
-    fn verify(&self, r: &LedgerRequest, response: &LedgerResponse) -> EngineResult<()> {
-        if r.policy.method == Some(Method::MovingAverageAt)
-            && r.policy.pool_scope == PoolScope::Wallet
-            && response.intra_audit.iter().any(|a| {
-                a.regime_flows
-                    .as_ref()
-                    .is_some_and(|f| f.out.alt > 0 && f.out.neu > 0)
-            })
-        {
-            return Err(invalid(
-                "Transfers spanning Alt and Neu need separate basis instructions.",
-            ));
-        }
+    fn verify(&self, response: &LedgerResponse) -> EngineResult<()> {
         for (id, picks) in &self.specific {
             let mut used = BTreeMap::new();
             for entry in &response.entries {
@@ -367,6 +353,7 @@ impl Variant {
     pub(crate) fn compute(
         &self,
         parsed: &ParsedAsset<'_>,
+        flows: &HashMap<&str, &RegimeFlows>,
         country: Country,
         method: MethodName,
         scope: PoolScope,
@@ -405,6 +392,16 @@ impl Variant {
                 country,
             )
             .map(Some);
+        }
+        // A move can carry Alt and Neu at once. Its principal leaves each
+        // regime's own holdings in the wallet and arrives in the same regime.
+        let mut carried = HashMap::new();
+        if austrian {
+            for (index, entry) in prepared.entries.iter().enumerate() {
+                if matches!(entry.detail, Detail::Intra { .. }) {
+                    carried.insert(index, carried_regimes(entry, flows)?);
+                }
+            }
         }
         // Group only the internal inventory keys, after the physical balance
         // checks. Original source wallet identities stay on every result.
@@ -450,7 +447,7 @@ impl Variant {
                 }
             }
         }
-        let (fragments, remaining) = wallets::scenario(&prepared, method, country, self)?;
+        let (fragments, remaining) = wallets::scenario(&prepared, method, country, self, &carried)?;
         // Compute physical wallet balances with the original identity keys.
         prepared.entries = Cow::Borrowed(&parsed.entries);
         let mut output = finish(&prepared, &fragments, &basis, &basis, country)?;
@@ -459,6 +456,44 @@ impl Variant {
         }
         Ok(Some(output))
     }
+}
+
+/// The Alt and Neu principal of one Austrian move, as the regime tracker
+/// already settled it for the physical wallet that sent it. The fee is one
+/// disposal in one regime, as on the filing path.
+fn carried_regimes(
+    entry: &crate::entry::Entry,
+    flows: &HashMap<&str, &RegimeFlows>,
+) -> EngineResult<wallets::Carried> {
+    use crate::austria::{regime_from_notes, Regime};
+    let Detail::Intra {
+        crypto_received,
+        crypto_fee,
+        ..
+    } = &entry.detail
+    else {
+        return Err(invalid("Expected a move."));
+    };
+    let flows = flows
+        .get(entry.unique_id.as_str())
+        .ok_or_else(|| invalid("Missing the Alt and Neu parts of a transfer."))?;
+    let btc = |msat| crate::ledger::normalize::btc(msat);
+    let fee = match regime_from_notes(&entry.notes)? {
+        Some(Regime::Alt) => flows.out.alt.checked_sub(flows.inbound.alt),
+        Some(Regime::Neu) => flows.out.neu.checked_sub(flows.inbound.neu),
+        None => None,
+    };
+    if fee.map(btc).transpose()?.as_ref() != Some(crypto_fee)
+        || &btc(flows.inbound.alt + flows.inbound.neu)? != crypto_received
+    {
+        return Err(invalid(
+            "The network fee of a transfer spans Alt and Neu. Review its regime first.",
+        ));
+    }
+    Ok([
+        ("alt", btc(flows.inbound.alt)?),
+        ("neu", btc(flows.inbound.neu)?),
+    ])
 }
 
 /// Only an ownership-derived move and its residual payment at the very

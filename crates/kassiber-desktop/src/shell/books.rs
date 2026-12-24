@@ -13,6 +13,52 @@ use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::ic;
 
+/// Put the three most recently opened sets first, then sort by public name.
+pub(crate) fn ordered_sets(projects: &[Value]) -> Vec<&Value> {
+    let mut sets: Vec<_> = projects.iter().collect();
+    sets.sort_by_cached_key(|p| p["name"].as_str().unwrap_or_default().to_lowercase());
+    let mut recent: Vec<_> = sets
+        .iter()
+        .copied()
+        .filter(|p| p["last_opened_at"].as_str().is_some_and(|s| !s.is_empty()))
+        .collect();
+    recent.sort_by_key(|p| std::cmp::Reverse(p["last_opened_at"].as_str()));
+    recent.truncate(3);
+    sets.retain(|p| !recent.iter().any(|r| std::ptr::eq(*p, *r)));
+    recent.extend(sets);
+    recent
+}
+
+fn other_sets(app: &App) -> Vec<&Value> {
+    let Some(sets) = app
+        .read("ui.projects.list")
+        .and_then(|v| v["projects"].as_array())
+    else {
+        return vec![];
+    };
+    let q = app.shell.books_filter.text.trim().to_lowercase();
+    ordered_sets(sets)
+        .into_iter()
+        .filter(|p| {
+            !crate::onboarding::current_project(p, app.daemon.data_root())
+                && p["id"].is_string()
+                && p["name"]
+                    .as_str()
+                    .is_some_and(|name| name.to_lowercase().contains(&q))
+        })
+        .collect()
+}
+
+/// A lock replaces the bottom right corner of an encrypted folder.
+pub(crate) fn folder(encrypted: bool) -> &'static rune::Icon {
+    static LOCKED: rune::Icon = rune::Icon {
+        name: "kassiber-folder-lock",
+        view: 24.,
+        body: r##"<path d="M9 20H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4l3 3h9a2 2 0 0 1 2 2v1M15 15v-2a2.5 2.5 0 0 1 5 0v2M14 15h7a1 1 0 0 1 1 1v5H13v-5a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"##,
+    };
+    if encrypted { &LOCKED } else { &I::FOLDER }
+}
+
 #[derive(Clone, Debug)]
 pub struct BookRow {
     pub workspace_id: String,
@@ -23,6 +69,13 @@ pub struct BookRow {
     pub wallets: usize,
     pub policy: String,
     pub active: bool,
+    pub pinned: bool,
+}
+
+pub(crate) fn pin_mark(tk: &Tk) -> El {
+    ic(&I::PIN, tk.r(0.75), tk.muted_fg)
+        .role("img")
+        .label(t("onboarding:books.row.pinned"))
 }
 
 pub fn rows(app: &App) -> Vec<BookRow> {
@@ -33,6 +86,7 @@ pub fn rows(app: &App) -> Vec<BookRow> {
     let q = app.shell.books_filter.text.trim().to_lowercase();
     let mut out = Vec::new();
     for ws in p["workspaces"].as_array().into_iter().flatten() {
+        let start = out.len();
         let wname = ws["name"].as_str().unwrap_or_default().to_owned();
         for prof in ws["profiles"].as_array().into_iter().flatten() {
             let name = prof["name"].as_str().unwrap_or_default().to_owned();
@@ -48,12 +102,14 @@ pub fn rows(app: &App) -> Vec<BookRow> {
                 workspace: wname.clone(),
                 currency: ws["currency"].as_str().unwrap_or_default().to_owned(),
                 active: id == active,
+                pinned: crate::persist::book_pinned(app, &id),
                 profile_id: id,
                 name,
                 wallets: prof["wallets"].as_u64().unwrap_or(0) as usize,
                 policy: prof["taxPolicy"].as_str().unwrap_or_default().to_owned(),
             });
         }
+        out[start..].sort_by_key(|row| !row.pinned);
     }
     out
 }
@@ -129,12 +185,23 @@ fn initials(name: &str) -> String {
 }
 
 fn on_list_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    // Escape closes the popover (the field would otherwise keep it), focus back on the crumb.
+    // Escape closes the popover (the field would otherwise keep it), focus back on the switcher.
     if ev.key == Key::Escape {
         s.shell.popup = None;
         return true;
     }
-    let n = rows(s).len();
+    if !matches!(
+        ev.key,
+        Key::Up | Key::Down | Key::Home | Key::End | Key::Enter
+    ) {
+        return false;
+    }
+    let books = rows(s);
+    let sets: Vec<_> = other_sets(s)
+        .into_iter()
+        .map(|p| p["id"].as_str().unwrap().to_owned())
+        .collect();
+    let n = books.len() + sets.len();
     if n == 0 {
         return false;
     }
@@ -144,14 +211,25 @@ fn on_list_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Home => s.shell.books_sel = 0,
         Key::End => s.shell.books_sel = n - 1,
         Key::Enter => {
-            let r = rows(s);
-            if let Some(b) = r.get(s.shell.books_sel.min(n - 1)) {
-                switch_to(s, &b.profile_id.clone(), b.active);
+            let i = s.shell.books_sel.min(n - 1);
+            if i >= books.len() {
+                select_project(s, &sets[i - books.len()]);
+                return true;
             }
+            let b = &books[i];
+            switch_to(s, &b.profile_id, b.active);
+            return true;
         }
         _ => return false,
     }
-    let _ = tx;
+    if let Some(b) = books.get(s.shell.books_sel) {
+        tx.scroll_into_view(format!("sh-book-{}", b.profile_id));
+    } else {
+        tx.scroll_into_view(format!(
+            "sh-project-{}",
+            sets[s.shell.books_sel - books.len()]
+        ));
+    }
     true
 }
 
@@ -165,11 +243,14 @@ pub(super) fn switch_label(app: &App) -> String {
     tr("chrome:shell.switchBooksLabel", &[("book", &spoken)])
 }
 
-pub(super) fn toggle(s: &mut App) {
+pub(crate) fn toggle(s: &mut App, tx: &mut Tx) {
     if s.read("ui.profiles.snapshot").is_none() {
         s.send("ui.profiles.snapshot", Value::Null, "app.profiles");
     }
     s.shell.toggle(Popup::Books);
+    if s.shell.popup == Some(Popup::Books) {
+        tx.focus("sh-books-input", tx.by_keys());
+    }
 }
 
 pub(super) fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>, folded: bool) {
@@ -194,23 +275,29 @@ fn popover(app: &App, tk: &Tk) -> El {
         .placeholder(t("chrome:bookSwitcher.searchPlaceholder"))
         .label(t("chrome:bookSwitcher.title"))
         .on_edit(|s: &mut App| &mut s.shell.books_filter)
-        .on_change(|s: &mut App, _| s.shell.books_sel = 0)
+        .on_change(|s: &mut App, tx: &mut Tx| {
+            s.shell.books_sel = 0;
+            tx.scroll_to_instant("sh-books-list", 0., 0.);
+        })
         .on_key(on_list_key);
-    let input = crate::ui::fields::search_input(tk, input)
-        .key("sh-books-input")
-        .w_full();
+    let input = crate::ui::search_input(tk, input).key("sh-books-input");
     let list = rows(app);
+    let sets = other_sets(app);
+    let cursor = app
+        .shell
+        .books_sel
+        .min((list.len() + sets.len()).saturating_sub(1));
     let mut body = col()
         .key("sh-books-list")
         .w_full()
-        .max_h(tk.r(20.0))
+        .max_h((super::window_h(app) - tk.r(17.)).clamp(tk.r(5.), tk.r(20.)))
         .padding(super::menu_pad(tk))
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         });
     if app.read("ui.profiles.snapshot").is_none() {
         body = body.child(note(tk, &t("chrome:bookSwitcher.loading")));
-    } else if list.is_empty() {
+    } else if list.is_empty() && sets.is_empty() {
         body = body.child(note(
             tk,
             &t(if app.shell.books_filter.text.is_empty() {
@@ -265,7 +352,7 @@ fn popover(app: &App, tk: &Tk) -> El {
                     ),
             );
         }
-        let selected = i == app.shell.books_sel.min(list.len().saturating_sub(1));
+        let selected = i == cursor;
         let pending = app.shell.switching_profile.as_deref() == Some(b.profile_id.as_str());
         let (id, active) = (b.profile_id.clone(), b.active);
         let wallets = tc("chrome:bookSwitcher.wallets", b.wallets, &[]);
@@ -319,6 +406,9 @@ fn popover(app: &App, tk: &Tk) -> El {
                             .truncate(),
                     ),
             );
+        if b.pinned {
+            r = r.child(pin_mark(tk));
+        }
         if pending {
             r = r.child(crate::ui::loading(tk.r(1.0), tk.muted_fg));
         } else if active {
@@ -328,32 +418,29 @@ fn popover(app: &App, tk: &Tk) -> El {
     }
     // Profiles belong to the open book set. Keep switching sets available
     // from the same surface, including when a set has no profiles.
-    if app.shell.books_filter.text.is_empty()
-        && let Some(projects) = app
-            .read("ui.projects.list")
-            .and_then(|v| v["projects"].as_array())
-        && projects.iter().any(|p| p["selected"] != true)
-    {
+    if !sets.is_empty() {
         body = body
             .child(super::menu_sep(tk))
             .child(note(tk, &t("chrome:projects.menuLabel")));
-        for p in projects {
-            let Some(id) = p["id"].as_str() else { continue };
-            let name = p["name"].as_str().unwrap_or(id);
-            let mut item =
-                super::menu_row_spaced(tk, format!("sh-project-{id}"), &I::DATABASE, name, None);
-            if p["selected"] == true {
-                item = item
-                    .role("group")
-                    .focusable(false)
-                    .child(ic(&I::CHECK, tk.r(1.), tk.fg));
+        for (i, p) in sets.iter().enumerate() {
+            let i = i + list.len();
+            let id = p["id"].as_str().unwrap().to_owned();
+            let item = super::menu_row_spaced(
+                tk,
+                format!("sh-project-{id}"),
+                folder(p["encrypted"] == true),
+                p["name"].as_str().unwrap(),
+                None,
+            )
+            .role("button")
+            .focusable(true)
+            .fill(if i == cursor {
+                tk.accent
             } else {
-                let id = id.to_owned();
-                item = item
-                    .role("button")
-                    .focusable(true)
-                    .on_press(move |s: &mut App| select_project(s, &id));
-            }
+                Color::TRANSPARENT
+            })
+            .on_hover(move |s: &mut App| s.shell.books_sel = i)
+            .on_press(move |s: &mut App| select_project(s, &id));
             body = body.child(item);
         }
     }
@@ -361,7 +448,7 @@ fn popover(app: &App, tk: &Tk) -> El {
         .w(tk.r(20.0))
         .role("dialog")
         .label(t("chrome:bookSwitcher.title"))
-        .child(input)
+        .child(col().w_full().padding(super::menu_pad(tk)).child(input))
         .child(el().h(1.0).w_full().fill(tk.border))
         .child(body);
     if let Some(e) = &app.shell.books_error {

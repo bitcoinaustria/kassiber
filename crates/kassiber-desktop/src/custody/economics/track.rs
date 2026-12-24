@@ -2,6 +2,7 @@
 //! displayed amount. Only observed transaction IDs make a point interactive.
 use super::super::{route::entity_id, show_transaction};
 use super::*;
+use crate::ui::pixels::Strip;
 
 // Only the core's itemized charges belong to a conversion. Keep each
 // amount in its native unit and the evidence kind available on hover.
@@ -15,11 +16,7 @@ impl Fee {
         let label = hint(tk, &self.text)
             .font(c::tnum(tk.txs(500.)))
             .group_color(tk.fg);
-        if self.text == self.evidence {
-            label
-        } else {
-            label.help(&self.evidence).label(&self.evidence)
-        }
+        label.help(&self.evidence).label(&self.evidence)
     }
 }
 
@@ -36,7 +33,7 @@ pub(super) fn fees(event: &Value) -> Vec<Fee> {
             };
             let value = detail::leg_amount(item);
             let evidence = format!("{} {value}", l(kind));
-            let text = if items.len() == 1 {
+            let text = if items.len() == 1 && !matches!(s(item, "kind"), "attested" | "provider") {
                 format!("{} {value}", l("fee"))
             } else {
                 evidence.clone()
@@ -48,6 +45,8 @@ pub(super) fn fees(event: &Value) -> Vec<Fee> {
 
 pub(super) struct Point {
     pub marker: El,
+    /// Colours the links on either side.
+    pub mark: AssetMark,
     pub provider: Option<El>,
     pub inferred_after: bool,
     pub label: String,
@@ -76,6 +75,7 @@ impl Point {
         let transaction = entity_id(v["transaction_id"].as_str());
         Self {
             marker,
+            mark: asset_mark(v),
             provider: None,
             inferred_after: side == "out" && unknown_cash(event),
             label,
@@ -115,7 +115,7 @@ pub(super) fn pair(
             step.is_some(),
         )
     });
-    view(tk, points.into(), width, step)
+    view(tk, points.into(), width, step, pulse(marks.app))
 }
 
 pub(super) fn unknown_cash(event: &Value) -> bool {
@@ -138,55 +138,89 @@ pub(super) fn dashes(tk: &Tk, width: f32) -> El {
     rune::canvas(shape).size(width, 2.).a11y_hidden()
 }
 
-pub(super) fn connector(tk: &Tk, inferred: bool, width: f32) -> El {
-    let bar = row().w(0.).grow(1.).a11y_hidden();
-    if inferred {
-        bar.clip_x().child(dashes(tk, width))
-    } else {
-        bar.h(1.)
-            .fill(tk.muted_fg.alpha(0.45))
-            .group_fill(tk.sky.text.alpha(0.85))
+/// The coloured link between two assets. A possible or estimated one is broken into dashes.
+pub(super) fn strip(
+    tk: &Tk,
+    marks: [AssetMark; 2],
+    inferred: bool,
+    length: f32,
+    pitch: f32,
+    frame: Option<u8>,
+) -> Strip {
+    Strip {
+        colors: marks.map(|mark| mark.color(tk)),
+        pitch,
+        columns: Strip::columns(length, pitch, 1, 201),
+        dense: true,
+        vertical: false,
+        reverse: false,
+        clear: None,
+        dashed: inferred,
+        frame,
     }
 }
 
-fn track(
-    tk: &Tk,
-    marker: El,
-    before: Option<f32>,
-    after: Option<f32>,
-    height: f32,
-    inferred: bool,
-    cell_width: f32,
-) -> El {
-    // Each point contributes half the connector on either side of its marker.
-    let half = |link: Option<f32>, arrow: bool| {
-        let mut stem = row().w(0.).grow(1.).center_y().a11y_hidden();
-        if let Some(gap) = link {
-            if arrow {
-                stem = stem.child(rune::el().w(gap / 2.));
-            }
-            stem = stem.child(connector(tk, inferred && !arrow, cell_width / 2.));
-            if arrow {
-                stem = stem.child(
-                    ic(&I::CHEVRON_RIGHT, tk.r(0.625), tk.muted_fg).group_color(tk.sky.text),
-                );
-            } else {
-                stem = stem.child(rune::el().w(gap / 2.));
-            }
-        }
-        stem
+/// The link in a stacked path, with the dashed one explained on hover.
+pub(super) fn down(tk: &Tk, marks: [AssetMark; 2], inferred: bool, frame: Option<u8>) -> El {
+    let strip = Strip {
+        vertical: true,
+        columns: 7,
+        ..strip(tk, marks, inferred, 0., tk.r(0.1875), frame)
     };
-    row()
-        .w_full()
-        .h(height)
-        .center_y()
-        .gap(tk.r(0.225))
-        .child(half(before, true))
-        .child(marker)
-        .child(half(after, false))
+    let link = pixels::linked(tk, strip);
+    if inferred {
+        link.help(l("inferred"))
+    } else {
+        link
+    }
 }
 
-pub(super) fn view(tk: &Tk, points: Vec<Point>, width: f32, step: Option<usize>) -> El {
+/// The link between two stations: `length` points centred on their boundary, open in the middle
+/// for the `charges` it carries.
+fn link(
+    tk: &Tk,
+    marks: [AssetMark; 2],
+    inferred: bool,
+    length: f32,
+    height: f32,
+    charge: f32,
+    frame: Option<u8>,
+) -> El {
+    let pitch = tk.r(0.1875);
+    let head = tk.r(0.625);
+    // The same room at both ends, so the gap sits under the charges.
+    let mut strip = Strip {
+        dense: false,
+        ..strip(tk, marks, inferred, length - 2. * head, pitch, frame)
+    };
+    if charge > 0. {
+        strip.clear = Some((charge / 2. / pitch).ceil() as i32);
+    }
+    let (w, h) = strip.size();
+    rune::el()
+        .absolute(0., 0.)
+        .size(length, height)
+        .inert()
+        .a11y_hidden()
+        .child(
+            strip
+                .view(tk)
+                .absolute((length - w) / 2., (height - h) / 2.),
+        )
+        .child(
+            ic(&I::CHEVRON_RIGHT, head, tk.muted_fg)
+                .group_color(tk.sky.text)
+                .absolute(length - head, (height - head) / 2.),
+        )
+}
+
+pub(super) fn view(
+    tk: &Tk,
+    points: Vec<Point>,
+    width: f32,
+    step: Option<usize>,
+    frame: Option<u8>,
+) -> El {
     let len = points.len();
     let measure = ui::table::text_width;
     let amount_font = c::tnum(tk.tbase(600.));
@@ -214,9 +248,9 @@ pub(super) fn view(tk: &Tk, points: Vec<Point>, width: f32, step: Option<usize>)
                 .fold(0., f32::max)
         })
         .collect();
-    // Stations own equal columns. A connector straddles the boundary and
-    // both adjacent stems leave half its width clear, including the arrowhead.
-    let link_space = widths.iter().copied().fold(0., f32::max) + tk.r(3.75);
+    // Stations own equal columns. A link straddles the boundary between two of them and leaves
+    // the width of its charges clear. With no room for pixels beside them, the path stacks.
+    let link_space = widths.iter().copied().fold(0., f32::max) + tk.r(5.6);
     let wide = width >= cell.max(link_space) * len as f32;
     let height = points
         .iter()
@@ -226,7 +260,8 @@ pub(super) fn view(tk: &Tk, points: Vec<Point>, width: f32, step: Option<usize>)
         .w_full()
         .py(tk.r(0.35))
         .hover_motion_within(fade(), fade());
-    let mut inferred_before = false;
+    let length = (width / len as f32 - tk.r(role::ASSET_BADGE_SM.1) - tk.r(0.45)).max(0.);
+    let mut before: Option<(AssetMark, bool)> = None;
     for (i, p) in points.into_iter().enumerate() {
         let key = match step {
             Some(n) => format!("route-step-{n}-point-{i}"),
@@ -239,7 +274,8 @@ pub(super) fn view(tk: &Tk, points: Vec<Point>, width: f32, step: Option<usize>)
             .group_scale(1.08)
             .focus_ring_for(key.clone(), 1.5, 2., tk.sky.text)
             .focus_ring_radius(tk.r(1.));
-        let link = widths[i];
+        let charge = widths[i];
+        let here = p.mark;
         let label = hint(tk, p.label).color(if p.accent { tk.sky.text } else { tk.muted_fg });
         let label = row()
             .center_y()
@@ -261,15 +297,24 @@ pub(super) fn view(tk: &Tk, points: Vec<Point>, width: f32, step: Option<usize>)
         });
         let delta = p.delta.map(|s| hint(tk, s).font(delta_font));
         let mut node = if wide {
-            if i > 0 && link > 0. {
+            if let Some((from, inferred)) = before {
                 path = path.child(
                     col()
-                        .key(format!("path-change-{i}"))
+                        .key(format!("{key}-link"))
                         .reveal_shared(key.clone())
-                        .w(link)
-                        .mx(-link / 2.)
+                        .w(length)
+                        .mx(-length / 2.)
                         .h(height)
                         .center()
+                        .child(link(
+                            tk,
+                            [from, here],
+                            inferred,
+                            length,
+                            height,
+                            charge,
+                            frame,
+                        ))
                         .children(delta)
                         .children(p.fees.iter().map(|fee| fee.view(tk))),
                 );
@@ -279,34 +324,24 @@ pub(super) fn view(tk: &Tk, points: Vec<Point>, width: f32, step: Option<usize>)
                 .grow(1.)
                 .center_y()
                 .gap(tk.r(0.15))
-                .child(track(
-                    tk,
-                    marker,
-                    (i > 0).then_some(link),
-                    widths.get(i + 1).copied(),
-                    height,
-                    p.inferred_after,
-                    width / len as f32,
-                ))
+                .child(row().h(height).center().child(marker))
                 .child(amount)
                 .child(label)
                 .children(caption)
         } else {
-            if !p.fees.is_empty() || inferred_before {
+            if let Some((from, inferred)) = before {
                 path = path.child(
                     row()
-                        .key(format!("path-change-{i}"))
+                        .key(format!("{key}-link"))
                         .reveal_shared(key.clone())
                         .center_y()
                         .gap(tk.r(0.5))
-                        .child(row().w(tk.r(1.85)).center().child(if inferred_before {
-                            row()
-                                .size(tk.r(1.), tk.r(1.))
-                                .center()
-                                .child(dashes(tk, tk.r(1.)).rotate(std::f32::consts::FRAC_PI_2))
-                        } else {
-                            ic(&I::ARROW_DOWN, tk.r(0.85), tk.muted_fg).a11y_hidden()
-                        }))
+                        .child(row().w(tk.r(1.85)).center().child(down(
+                            tk,
+                            [from, here],
+                            inferred,
+                            frame,
+                        )))
                         .child(
                             col()
                                 .shrink()
@@ -329,7 +364,7 @@ pub(super) fn view(tk: &Tk, points: Vec<Point>, width: f32, step: Option<usize>)
                 .child(amount);
             line(tk).py(tk.r(0.2)).child(name).child(values)
         };
-        inferred_before = p.inferred_after;
+        before = Some((here, p.inferred_after));
         if let Some(help) = p.help {
             node = node.help(help);
         }
@@ -374,7 +409,7 @@ mod tests {
                     point
                 })
                 .collect();
-            view(&tk, points, 720., None)
+            view(&tk, points, 720., None, None)
         });
         let center = |name: &str| {
             let [x, _, width, _] = items
@@ -411,6 +446,30 @@ mod tests {
                 crate::custody::model::msat_sats(2501)
             )
         );
+    }
+
+    #[test]
+    fn single_network_fee_keeps_provenance_visible_and_accessible_in_both_languages() {
+        use crate::i18n::{self, Lang};
+        let prior = i18n::lang();
+        for lang in [Lang::De, Lang::En] {
+            i18n::set_lang(lang);
+            for (kind, key) in [("attested", "attested"), ("provider", "providerFee")] {
+                let expected = l(key);
+                let items = crate::ui::oneline::probe::elements(280., move || {
+                    let event = json!({"fees":[{"kind":kind,"asset":"BTC","msat":"2501"}]});
+                    fees(&event)[0].view(&Tk::new(true, 1.))
+                });
+                assert!(items.iter().any(|e| {
+                    e.text
+                        .as_deref()
+                        .is_some_and(|text| text.contains(&expected))
+                        && e.label == e.text
+                        && e.help == e.text
+                }));
+            }
+        }
+        i18n::set_lang(prior);
     }
 
     #[test]

@@ -48,42 +48,6 @@ pub(crate) fn check_pair(receive: &str, change: &str) -> Result<()> {
     Ok(())
 }
 
-/// Serialize only typed public Bitcoin keys. A combined export must expand
-/// back to the wallet's actual branches, including origins and key order.
-pub(crate) fn output_descriptor(config: &Value) -> Result<String> {
-    if config.get("sp_descriptor").is_some_and(|v| !v.is_null())
-        || config.get("blinding_key").is_some_and(|v| !v.is_null())
-        || !config["descriptor"].is_string()
-    {
-        return Err(bad());
-    }
-    let plan = crate::descriptors::load(config)?.ok_or_else(bad)?;
-    if plan.chain != "bitcoin" {
-        return Err(bad());
-    }
-    let [receive, change] = plan.branches.as_slice() else {
-        return match plan.branches.as_slice() {
-            [only] => Ok(parse(&only.selected_descriptor())?.to_string()),
-            _ => Err(bad()),
-        };
-    };
-    let r = parse(&receive.selected_descriptor())?;
-    let c = parse(&change.selected_descriptor())?;
-    let combined = if receive.selector.is_some() {
-        parse(receive.descriptor_text())?
-    } else {
-        parse(&format!("{r:#}").replace("/0/*", "/<0;1>/*"))?
-    };
-    if combined
-        .clone()
-        .into_single_descriptors()
-        .map_err(|_| bad())?
-        != [r, c]
-    {
-        return Err(bad());
-    }
-    Ok(combined.to_string())
-}
 /// Core emits one row per branch, often interleaved by script type. Match
 /// the entire canonical policy, including all key origins and leaf paths.
 pub(crate) fn core(rows: &[Value]) -> Result<Vec<Value>> {
@@ -124,20 +88,19 @@ pub(crate) fn core(rows: &[Value]) -> Result<Vec<Value>> {
         if body.contains("/1/*") {
             return Err(bad());
         }
-        let mut v = if let Some(c) = internal.remove(&body.replace("/0/*", "/1/*")) {
+        let v = if let Some(c) = internal.remove(&body.replace("/0/*", "/1/*")) {
             check_pair(r, c)?;
             pair(r.to_string(), c.to_string())
-        } else {
-            if !body.contains("/<0;1>/*") && rows.len() > 1 {
+        } else if body.contains("/0/*") {
+            if rows.len() > 1 {
                 return Err(bad());
             }
+            // A Core list enumerates the exported branches. The plain
+            // descriptor shorthand for an implicit change branch doesn't apply.
+            json!({"descriptor":r,"synthesize_change":false})
+        } else {
             json!({"descriptor":r})
         };
-        v["kind"] = json!(body.split('(').next());
-        v["origin"] = json!(body
-            .split_once('[')
-            .and_then(|(_, s)| s.split_once(']'))
-            .map(|(s, _)| s));
         pairs.push(v);
     }
     if !internal.is_empty() || pairs.is_empty() {
@@ -203,7 +166,7 @@ struct Inputs<'a> {
 impl Inputs<'_> {
     fn policy(&self) -> Result<Value> {
         if self.keys.len() != self.count
-            || !(1..=crate::draft::script::Script::MAX_COSIGNERS).contains(&self.count)
+            || !(1..=16).contains(&self.count)
             || !(1..=self.count).contains(&self.needed)
         {
             return Err(bad());
@@ -344,7 +307,8 @@ pub(crate) fn json_wallet(v: &Value) -> Result<Value> {
         }
     };
     if v["use_encryption"] == true
-        || count > crate::draft::script::Script::MAX_COSIGNERS
+        || count > 16
+        || (count == 1 && v["wallet_type"] != "standard")
         || v.as_object()
             .ok_or_else(bad)?
             .keys()
@@ -442,38 +406,45 @@ mod tests {
     const SINGLE:&str="wpkh([3442193e/84'/1'/0']tpubDDNRbZGvdA33cgpY5uy2mmphT7sK4uciRjcQScSd64S5KRyZDxHcPuzs24or84Hywugb2JbEEt2jWH8fduiN9cmZzkSj8sSSx6txXkhXyZs/<0;1>/*)#hvc6s07u";
     const MULTI:&str="wsh(sortedmulti(2,[3442193e/48'/1'/0'/2']tpubDEC8p4skY4i7mNjxt9yF3u7my5T6KtGLcvEDcH5rKA6XVtJN4JV3SsHWoePTqsHNh47WBkQ79r77KsUYc2PAmaqqasBJMvidbxiupZpJexg/<0;1>/*,[f915f65b/48'/1'/0'/2']tpubDEQbasQqQjW5rdgdTeyX1fQSvHXKkT6rHATySU2Nu4txRzduM5ggAPjQ9i96Wu17p7QwS9ogHCBAELynpvJ577WHGfK1fPCRcdMRUbAMpnC/<0;1>/*,[0c327bcc/48'/1'/0'/2']tpubDFiDVXxqdYZYmtCKEqkMxAszYFF8JUKM6jBNnoAiguM9TxaSPKzzkL9SjFJ8WtqCqcs8r7dRPhJKWQV4oGjxHJ13twSFuxL5LprgEFSQB6f/<0;1>/*))#yppjxqpc";
     #[test]
-    fn public_output_is_checksummed_and_preserves_only_the_actual_branches() {
-        for descriptor in [SINGLE, MULTI] {
-            let d = parse(descriptor).ok().unwrap();
-            let branches = d.clone().into_single_descriptors().unwrap();
-            let r = branches[0].to_string();
-            let c = branches[1].to_string();
-            for cfg in [
-                json!({"descriptor":descriptor}),
-                json!({"descriptor":r,"change_descriptor":c}),
-            ] {
-                assert_eq!(output_descriptor(&cfg).ok(), Some(d.to_string()));
-            }
-            assert_eq!(
-                output_descriptor(&json!({"descriptor":r,"synthesize_change":false})).ok(),
-                Some(r.clone())
-            );
-            for cfg in [
-                json!({"descriptor":r,"change_descriptor":r}),
-                json!({"descriptor":r,"chain":"liquid"}),
-                json!({"descriptor":r,"sp_descriptor":"sensitive"}),
-                json!({"descriptor":r,"blinding_key":"sensitive"}),
-                json!({"descriptor":"wpkh(invalid)"}),
-            ] {
-                assert!(output_descriptor(&cfg).is_err());
-            }
+    fn native_multisig_exports_match_the_same_existing_descriptor() {
+        let keys = MULTI
+            .split('[')
+            .skip(1)
+            .map(|part| {
+                let (origin, rest) = part.split_once(']').unwrap();
+                let (fp, path) = origin.split_once('/').unwrap();
+                let key = rest.split('/').next().unwrap();
+                json!({"xfp":fp,"bip32Path":format!("m/{path}"),"xpub":key})
+            })
+            .collect::<Vec<_>>();
+        let mut file = String::from("Policy: 2 of 3\nFormat: P2WSH\nDerivation: m/48'/1'/0'/2'\n");
+        for key in &keys {
+            file.push_str(&format!(
+                "{}: {}\n",
+                key["xfp"].as_str().unwrap(),
+                key["xpub"].as_str().unwrap()
+            ));
         }
+        let mut caravan = json!({"network":"signet","addressType":"P2WSH",
+          "quorum":{"requiredSigners":2,"totalSigners":3},"extendedPublicKeys":keys});
+        let read = |s: &str| {
+            let mut cfg = material::normalize(s, &json!({"network":"signet"})).ok()?;
+            cfg["network"] = json!("signet");
+            crate::descriptors::encode_public(&cfg)
+        };
+        let expected = read(MULTI).unwrap();
+        assert_eq!(read(&file).unwrap(), expected);
+        assert_eq!(read(&caravan.to_string()).unwrap(), expected);
+        assert!(read(&file.replace("2 of 3", "4 of 3")).is_none());
+        assert!(read(&caravan.to_string().replace("signet", "testnet4")).is_none());
+        caravan["extendedPublicKeys"][1] = caravan["extendedPublicKeys"][0].clone();
+        assert!(read(&caravan.to_string()).is_none());
     }
 
     fn addresses(input: &str) -> Vec<String> {
-        let mut cfg = material::normalize(input, &Value::Null)
-            .ok()
-            .expect("normalize");
+        let mut cfg = material::normalize(input, &json!({"network":"regtest"}))
+            .map_err(crate::descriptors::Error::into_app)
+            .unwrap_or_else(|e| panic!("{}: {input}", e.message));
         cfg["network"] = json!("regtest");
         let p = descriptors::load(&cfg).ok().unwrap().unwrap();
         p.derive(None, 0, 5)
@@ -483,6 +454,24 @@ mod tests {
             .map(|r| r["address"].as_str().unwrap().to_string())
             .collect()
     }
+    #[test]
+    fn origin_and_electrum_export_require_compatible_key_versions_and_paths() {
+        let key = SINGLE.split(']').nth(1).unwrap().split('/').next().unwrap();
+        let origin = format!("[3442193e/84'/1'/0']{key}");
+        let mut raw = bitcoin::base58::decode_check(key).unwrap();
+        raw[..4].copy_from_slice(&version(false, false).to_be_bytes());
+        let electrum = json!({"wallet_type":"standard","keystore":{"type":"bip32",
+          "xpub":bitcoin::base58::encode_check(&raw),"root_fingerprint":"3442193e","derivation":"m/84'/1'/0'"}});
+        let expected = origin_account(&origin).ok().unwrap();
+        assert_eq!(json_wallet(&electrum).ok().unwrap(), expected);
+        assert!(origin_account(&origin.replace("84'", "49'")).is_err());
+        assert!(origin_account(&origin.replace("/1'/", "/0'/")).is_err());
+        assert!(json_wallet(
+            &json!({"use_encryption":true,"wallet_type":"standard","keystore":electrum["keystore"]})
+        )
+        .is_err());
+    }
+
     #[test]
     fn public_formats_preserve_both_branches() {
         for d in [SINGLE, MULTI] {
@@ -528,6 +517,7 @@ mod tests {
             assert!(material::normalize(&unsafe_file.to_string(), &Value::Null).is_err());
         }
     }
+
     #[test]
     fn core_pairs_by_policy_and_requires_explicit_account_selection() {
         let a = parse(SINGLE)

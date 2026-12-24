@@ -1682,6 +1682,7 @@ mod tests {
         use crate::app::tests::{inject_ticket, quiet_app};
         let mut a = quiet_app();
         a.locked = false;
+        a.onboarding.identity = Some(Default::default());
         a.shell.book = Some("test".into());
         a.prefs.privacy = crate::app::Privacy::Normal;
         a.prefs.experimental_pro = true;
@@ -1734,6 +1735,7 @@ mod tests {
         use crate::app::tests::{inject_ticket, quiet_app};
         let mut a = quiet_app();
         a.locked = false;
+        a.onboarding.identity = Some(Default::default());
         a.prefs.experimental_sync = true;
         super::super::open_index(&mut a, SYNC);
         let response = |state: &str| Reply {
@@ -1776,6 +1778,7 @@ mod tests {
     fn navigation_does_not_start_a_session_and_hidden_routes_are_blocked() {
         let mut a = crate::app::tests::quiet_app();
         a.locked = false;
+        a.onboarding.identity = Some(Default::default());
         assert!(super::super::open_index(&mut a, EXPERIMENTAL));
         assert!(!super::super::open_index(&mut a, SYNC));
         assert!(

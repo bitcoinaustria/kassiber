@@ -129,15 +129,15 @@ pub enum Unlock<'a> {
 pub enum ProjectCatalog<'a> {
     /// `list_projects()`, refreshing and persisting encryption metadata.
     List,
+    /// Change the public name of the open catalog entry only.
+    Rename {
+        project_id: &'a str,
+        data_root: &'a str,
+        expected_name: &'a str,
+        name: &'a str,
+    },
     /// `get_project(id)`.
     Get(&'a str),
-    /// `create_project(name, project_id=..., select=...,
-    /// replace_existing=False, allow_existing_database=False)`.
-    Create {
-        name: &'a str,
-        project_id: Option<&'a str>,
-        select: bool,
-    },
     /// `mark_project_opened(id, data_root, select)` when `stamp`, otherwise
     /// `refresh_project_metadata(id, data_root)`.
     Opened {
@@ -245,6 +245,25 @@ pub trait ReviewPlanJob: Send {
     /// The plan's artifact, or `review_plan_cancelled` once `cancelled`
     /// holds at one of its steps.
     fn run(self: Box<Self>, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Value, AppError>;
+}
+
+/// Only explicit desktop exchange requests may hand their network part
+/// off to a worker. Completion still belongs to the original open book.
+pub enum ConnectionReply {
+    Ready(Value),
+    Reading(
+        std::thread::ThreadId,
+        kassiber_wallets::file_import::exchange_api::ExchangeProgress,
+    ),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FinishRead {
+    Poll,
+    /// A finite JSONL input has ended. Answer its accepted requests.
+    Drain,
+    /// The book is being closed, locked or replaced.
+    Cancel,
 }
 
 pub trait Book: Send {
@@ -391,6 +410,30 @@ pub trait Book: Send {
     fn current_default_backend(&self) -> Option<String> {
         None
     }
+    /// The checked scope travels separately from provider inputs. A save
+    /// must still match its ids after acquiring the write reservation.
+    fn connection_request(
+        &mut self,
+        kind: &str,
+        args: &Value,
+        _expected: Option<&BookContext>,
+    ) -> Result<ConnectionReply, AppError> {
+        self.service(kind, args).map(ConnectionReply::Ready)
+    }
+
+    /// Stop this action's egress immediately. Its original request still gets
+    /// exactly one terminal result through `finish_connection`.
+    fn interrupt_connection(&mut self, _id: std::thread::ThreadId, _reason: AppError) {}
+
+    /// None while a read is pending. A terminal result consumes its handle.
+    fn finish_connection(
+        &mut self,
+        _id: std::thread::ThreadId,
+        _mode: FinishRead,
+    ) -> Option<Result<Value, AppError>> {
+        Some(Err(not_implemented("service", "connection read")))
+    }
+
     /// Domain service dispatch, shared by CLI and daemon family adapters.
     fn service(&mut self, operation: &str, _args: &Value) -> Result<Value, AppError> {
         Err(not_implemented("service", operation))
@@ -654,12 +697,8 @@ pub trait Book: Send {
         Err(not_implemented("wallets", "wallet lifecycle"))
     }
     /// Preview or explicitly confirm a group of locally selected exports.
-    fn desktop_inbox_batch(&mut self, _args: &Value, _apply: bool) -> Result<Value, AppError> {
-        Err(not_implemented("wallets", "desktop inbox batch"))
-    }
-    /// Recheck a native inbox selection and suggest a destination in this book.
-    fn desktop_inbox_select(&self, _args: &Value) -> Result<Value, AppError> {
-        Err(not_implemented("wallets", "desktop inbox selection"))
+    fn inbox_batch(&mut self, _args: &Value, _apply: bool) -> Result<Value, AppError> {
+        Err(not_implemented("wallets", "Smart Import"))
     }
     /// `ui.wallets.import_file` / `ui.wallets.import_samourai`: the import,
     /// then the local journal step for the book captured before it.
@@ -1012,9 +1051,15 @@ pub trait BookStore: Send + Sync {
     fn project_catalog(&self, _operation: ProjectCatalog<'_>) -> Result<Value, AppError> {
         Err(not_implemented("store", "the project catalog"))
     }
-    /// `create_empty_encrypted_database(database, passphrase)`.
-    fn create_encrypted_database(&self, _database: &str, _: &Secret) -> Result<(), AppError> {
-        Err(not_implemented("store", "encrypted database creation"))
+    /// Only publish a new catalog entry once any requested encryption succeeded.
+    fn create_project(
+        &self,
+        _name: &str,
+        _id: Option<&str>,
+        _select: bool,
+        _passphrase: Option<&Secret>,
+    ) -> Result<Value, AppError> {
+        Err(not_implemented("store", "project creation"))
     }
     /// `load_runtime_config(resolve_effective_env_file(None, data_root))`,
     /// without creating the layout.

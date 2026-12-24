@@ -70,16 +70,16 @@ key not on chain). Each has a `_count` of addresses and a `_msat` total.
 - CLI: `kassiber reports key-exposure [--wallet W] [--taproot-hidden]`. JSON
   returns the full report; `--format table|csv` lists one row per address.
 - Desktop: `ui.reports.key_exposure` with optional `wallet` (id or label) and
-  `taproot_hidden` (boolean). **Count Taproot from** sets it to false for
-  **First receipt** and true for **First spend**. This changes how the report
-  counts keys. The output key is public from the first receipt in either case.
-- **Wallets → Addresses** uses one local report for the selected wallet
-  when **Key exposure** is on. Receive and change share the session's Taproot
-  rule with Analysis. The explorer matches the network and full address,
-  even for spent outputs. A dash means no matching assessment. Incomplete
-  coverage still shows observed exposure and leaves otherwise hidden keys
-  unassessed. Under **First spend**, an unspent Taproot key is **Not counted**.
-  See [explorer filters](kassiber-pro.md#explore-wallet-addresses).
+  `taproot_hidden` (boolean). The page's **Count Taproot from** choice sets it
+  to false for **First receipt** and true for **First spend**. The key is
+  public from the first receipt in either case.
+- **Wallets → Addresses** shares that Taproot setting. When enabled, the
+  optional **Key exposure** column uses one report for the selected wallet.
+  The desktop matches both branches by network and full address, including
+  spent addresses. A missing match is unassessed. Incomplete history still
+  shows observed exposure but cannot establish that a key is hidden.
+  Under **First spend**, a Taproot key that has yet to be spent from appears
+  as **Not counted**.
 - The report is a read with capability `read`, beside Privacy Mirror.
 - Assistant and MCP: `ui_reports_key_exposure` (MCP `reports_key_exposure`),
   redacted; see [below](#assistant-and-mcp).
@@ -157,6 +157,8 @@ The report runs locally and contacts nothing (`coverage.egress` is `none`). Its
 desktop and CLI payloads carry addresses, scripts, outpoints and public keys
 already visible on chain so the owner can act on them; they never carry
 descriptors, xpubs, derivation paths, or wallet configuration.
+The address browser keeps just the classification and counts indexed by
+network and address. Its evidence dialog shows no keys or outpoints.
 
 ## Assistant and MCP
 

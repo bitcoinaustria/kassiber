@@ -196,7 +196,8 @@ pub(super) fn evidence(row: &Value) -> Option<Evidence> {
                 cash("Buy Currency", "Buy Amount")?
             },
             fee(&["Fee Currency", "Fee Cur."], &["Fee", "Fee Amount"]),
-            BeforeFee,
+            // Its cash leg is what was paid or paid out, fee included.
+            AfterFee,
         ),
         "blockpit_csv" => (
             if buy {
@@ -373,7 +374,7 @@ mod tests {
             (
                 "cointracking_csv",
                 false,
-                json!({"Buy Currency":"EUR","Buy Amount":"100","Fee Currency":"EUR","Fee":"1"}),
+                json!({"Buy Currency":"EUR","Buy Amount":"99","Fee Currency":"EUR","Fee":"1"}),
             ),
             (
                 "binance_supplemental_csv",

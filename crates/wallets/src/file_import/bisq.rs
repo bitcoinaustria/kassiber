@@ -171,7 +171,7 @@ pub(super) fn read(
     companion: Option<&str>,
 ) -> Result<Parsed, AppError> {
     let zone = load_zone(book.timezone)?;
-    let trades = csv::rows(&csv::read_sig(file)?)?;
+    let trades = csv::load(file)?;
     let Some(companion) = companion.filter(|c| !c.is_empty()) else {
         return Err(AppError::new(
             "validation",
@@ -181,7 +181,7 @@ pub(super) fn read(
             "Export Funds > Transactions to CSV in Bisq and pass it with --transactions next to the Portfolio > History export.",
         ));
     };
-    let transactions = csv::rows(&csv::read_sig(companion)?)?;
+    let transactions = csv::load(companion)?;
     parse(book, &zone, trades, transactions)
 }
 

@@ -102,9 +102,6 @@ required-features = ["test-harness"]
 [dependencies]
 kassiber-chain = { path = "../chain" }
 kassiber-net = { path = "../net" }
-# Reuse the pipe-only OS sandbox and clear bounded wallet file buffers.
-kassiber-ipc = { path = "../ipc" }
-zeroize = "1"
 # The AI provider store and its error mapping, shared with chat (R6-6a).
 kassiber-ai = { path = "../ai" }
 # Withholds the provider key from what a provider sends back.
@@ -141,11 +138,22 @@ elements-miniscript = "0.5"
 bdk_wallet = { version = "=4.0.0-alpha.0", default-features = false, features = ["std"] }
 bdk_chain = { version = "=0.23.4", default-features = false, features = ["std"] }
 bdk_core = { version = "=0.6.4", default-features = false, features = ["std"] }
-# The desktop and daemon share a closed, typed wallet-check record format.
+# Inspect duplicate JSON fields and confine public text and QR decoding to a disposable process.
+# The desktop and daemon also share a closed, typed wallet-check record format.
 serde = { version = "1", features = ["derive"] }
+# Reuse the pipe-only OS sandbox for them.
+kassiber-ipc = { path = "../ipc" }
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
+quircs = "=0.10.3"
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 sha2 = "0.11"
-# Single-use Bitstamp request nonces; the standard library has no portable
+# Coinbase App requires ES256 (P-256, not Bitcoin's secp256k1) and unpadded
+# base64url. Both implementations are already locked in the workspace.
+p256 = { version = "=0.13.2", default-features = false, features = ["ecdsa", "pkcs8"] }
+base64 = "0.22"
+# Clear the Smart Import intake, bounded wallet file buffers, decoded credentials and signing buffers on every return path.
+zeroize = "1"
+# Single-use Bitstamp and Coinbase request nonces; the standard library has no portable
 # cryptographic random-byte API.
 getrandom = "=0.4.3"
 regex = "1"
@@ -163,6 +171,10 @@ lwk_wollet = { version = "=0.20.0", default-features = false }
 lwk_common = { version = "=0.20.0", default-features = false }
 
 [dev-dependencies]
+# Encode synthetic Coinbase keys for the local wire tests.
+p256 = { version = "=0.13.2", default-features = false, features = ["alloc"] }
+# Exercise real PNG and JPEG input with the same encoder as desktop export.
+qr_code = { version = "=2.0.0", default-features = false }
 kassiber-test-support = { path = "../test-support", features = ["xlsx"] }
 kassiber-net = { path = "../net", features = ["test-support"] }
 

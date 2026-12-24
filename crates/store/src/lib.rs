@@ -1126,7 +1126,7 @@ fn transition_journal_settings<'a>(
     }
 }
 fn sqlite_is_busy(e: &rusqlite::Error) -> bool {
-    matches!(e, rusqlite::Error::SqliteFailure(code, _) if matches!(code.extended_code & 255, 5 | 6))
+    matches!(e, rusqlite::Error::SqliteFailure(code, _) if matches!(code.extended_code.get() & 255, 5 | 6))
 }
 pub fn map_sqlite_error(error: rusqlite::Error) -> Error {
     let mut result = if sqlite_is_busy(&error) {
@@ -1139,7 +1139,7 @@ pub fn map_sqlite_error(error: rusqlite::Error) -> Error {
         Error::new(ErrorKind::DatabaseError, "database operation failed")
     };
     if let rusqlite::Error::SqliteFailure(code, _) = error {
-        result.details = json!({"sqlite_error_code":code.extended_code});
+        result.details = json!({"sqlite_error_code":code.extended_code.get()});
     }
     result
 }

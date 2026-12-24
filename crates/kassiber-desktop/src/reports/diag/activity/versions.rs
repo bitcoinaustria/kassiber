@@ -958,6 +958,7 @@ mod tests {
     fn history_ignores_old_replies_and_discarded_permissions() {
         let mut a = quiet_app();
         a.locked = false;
+        a.onboarding.identity = Some(Default::default());
         open(&mut a, true);
         assert!(!a.reports.diag.act.versions.open);
         a.prefs.experimental_sync = true;

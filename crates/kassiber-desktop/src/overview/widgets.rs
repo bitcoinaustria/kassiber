@@ -81,11 +81,25 @@ pub fn tax_year(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -
             tk.alert.solid
         }
     };
-    let block = |key: &str, label: String, value: Option<f64>| {
-        let (txt, color) = match value {
-            Some(v) => (mask(format::signed_fiat(v, &cur), hide), tone(v)),
-            None => ("—".to_owned(), tk.muted_fg),
-        };
+    let amount = |value: Option<f64>| match value {
+        Some(v) => (mask(format::signed_fiat(v, &cur), hide), tone(v), hide),
+        None => ("—".to_owned(), tk.muted_fg, false),
+    };
+    let realized = amount(basis_known.then_some(f.eur_realized_ytd));
+    let unrealized = slot
+        .wide()
+        .then(|| amount((basis_known && !comp.market_rate_missing).then_some(f.eur_unrealized)));
+    let width = if slot.wide() {
+        (slot.w - tk.r(1.)) / 2.
+    } else {
+        slot.w
+    };
+    let measured = std::iter::once(&realized)
+        .chain(unrealized.as_ref())
+        .map(|(txt, _, _)| rune::text::measure(txt, &[], frame::figure(tk, 1.75), None).0)
+        .fold(0., f32::max);
+    let style = frame::fit_figure(tk, width, measured);
+    let block = |key: &str, label: String, (txt, color, masked): (String, Color, bool)| {
         col()
             .key(slot.key(key))
             .grow(1.0)
@@ -98,22 +112,18 @@ pub fn tax_year(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -
                     .color(tk.muted_fg)
                     .truncate(),
             )
-            .child(
-                sensitive(txt, frame::figure(tk, 1.75), color, hide && value.is_some())
-                    .truncate()
-                    .min_w(0.0),
-            )
+            .child(sensitive(txt, style, color, masked).truncate().min_w(0.0))
     };
     let mut figures = row().w_full().min_w(0.0).gap(tk.r(1.0)).child(block(
         "tax-realized",
         t("overview:widgets.tax.realized"),
-        basis_known.then_some(f.eur_realized_ytd),
+        realized,
     ));
-    if slot.wide() {
+    if let Some(unrealized) = unrealized {
         figures = figures.child(block(
             "tax-unrealized",
             t("overview:widgets.tax.unrealized"),
-            (basis_known && !comp.market_rate_missing).then_some(f.eur_unrealized),
+            unrealized,
         ));
     }
     // As on Wallets: an inventory waiting on journals or blocked by quarantines is not shown.
@@ -150,7 +160,8 @@ pub fn tax_year(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -
                     .w(0.0)
                     .min_w(0.0)
                     .child(
-                        text(label)
+                        text(label.clone())
+                            .help_when_truncated(label)
                             .font(tk.t2xs(500.0))
                             .color(tk.muted_fg)
                             .truncate(),

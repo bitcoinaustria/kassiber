@@ -1,6 +1,6 @@
 //! Private, book-backed wallet checks. The desktop holds only the current
 //! view and tickets for the active account. The daemon owns every write.
-use super::{signers, ui};
+use super::{roster, ui};
 use crate::{
     app::{App, Reply, Ticket, ToastTone},
     i18n::t,
@@ -156,7 +156,7 @@ fn failed(a: &mut App) {
 
 fn send(a: &mut App, edit: Edit, purpose: Purpose) -> bool {
     let s = &a.wallets.detail.local;
-    if !signers::visible(a) || s.failed || s.account.is_empty() {
+    if !roster::visible(a) || s.failed || s.account.is_empty() {
         return false;
     }
     if !s.pending.is_empty() && !matches!(edit, Edit::Export { .. }) {
@@ -169,7 +169,7 @@ fn send(a: &mut App, edit: Edit, purpose: Purpose) -> bool {
     };
     let args = json!({"action":"checks","wallet":a.wallets.detail.wallet,"account":s.account,
         "policy":s.policy,"revision":s.revision,"edit":edit});
-    let ticket = a.send_ticket(kind, args, signers::TAG);
+    let ticket = a.send_ticket(kind, args, roster::TAG);
     a.wallets.detail.local.pending.push((ticket, purpose));
     true
 }
@@ -196,7 +196,7 @@ pub(super) fn reply(a: &mut App, r: &Reply) -> bool {
         return false;
     };
     let (_, purpose) = a.wallets.detail.local.pending.remove(i);
-    if !signers::visible(a) {
+    if !roster::visible(a) {
         return true;
     }
     let d = &mut a.wallets.detail;
@@ -235,7 +235,7 @@ pub(super) fn reply(a: &mut App, r: &Reply) -> bool {
                 .and_then(|l| l.events.last())
                 .is_some_and(|e| e.utc == utc && e.check == Check::Signer { key, usb })
             {
-                signers::health::recorded(a, &nonce);
+                roster::health::recorded(a, &nonce);
             } else {
                 failed(a);
             }
@@ -272,11 +272,12 @@ pub(super) fn reply(a: &mut App, r: &Reply) -> bool {
 pub(super) fn export(a: &mut App, format: Format, channel: Channel) {
     let d = &a.wallets.detail;
     let enabled = if format == Format::Descriptor {
-        d.output.as_ref().is_some_and(|o| {
-            o.binding.as_ref().is_some_and(|(account, policy)| {
-                account == &d.local.account && policy == &d.local.policy && o.record_exports
+        d.output
+            .as_ref()
+            .and_then(|o| o.binding.as_ref())
+            .is_some_and(|(account, policy)| {
+                account == &d.local.account && policy == &d.local.policy
             })
-        })
     } else {
         bound(a).is_some() && d.local.log.as_ref().is_some_and(|l| l.exports)
     };
@@ -317,11 +318,9 @@ fn snapshot(data: &Value) -> Option<WalletPolicySnapshot> {
 
 fn bound(a: &App) -> Option<&Value> {
     let d = &a.wallets.detail;
-    let h = d.signers.as_ref()?;
-    if !signers::visible(a)
+    let h = d.roster.as_ref()?;
+    if !roster::visible(a)
         || h.pending.is_some()
-        || !h.inline
-        || !h.managing
         || h.data["wallet"] != d.wallet
         || h.data["identity"]["account"] != d.local.account
         || h.data["policy"] != d.local.policy
@@ -747,7 +746,7 @@ pub(super) fn section(a: &App, tk: &Tk) -> Option<El> {
 
 pub(super) fn scene(a: &mut App, editing: bool) {
     use serde_json::json;
-    signers::scene_manage(a, false);
+    roster::scene_manage(a, false);
     let account = "c".repeat(64);
     let policy = "a".repeat(64);
     let key = "d".repeat(64);
@@ -792,7 +791,7 @@ pub(super) fn scene(a: &mut App, editing: bool) {
         },
     );
     let d = &mut a.wallets.detail;
-    if let Some(h) = &mut d.signers {
+    if let Some(h) = &mut d.roster {
         h.data["policy"] = json!(policy);
         h.data["identity"] = json!({"account":account,"policy":policy,"network":"regtest","script":"wsh","required":2,
             "keys":{"c7d82f40":key,"ad9b6af1":"e".repeat(64),"f129ca60":"f".repeat(64)}});
@@ -805,7 +804,7 @@ pub(super) fn scene(a: &mut App, editing: bool) {
         ..Default::default()
     };
     if editing {
-        signers::edit(a, "c7d82f40");
+        roster::edit(a, "c7d82f40");
     }
 }
 
@@ -813,7 +812,7 @@ pub(super) fn scene(a: &mut App, editing: bool) {
 pub(super) fn fixture(a: &mut App) {
     let d = &mut a.wallets.detail;
     d.local.load(&"c".repeat(64), &"a".repeat(64), &Value::Null);
-    if let Some(h) = &mut d.signers {
+    if let Some(h) = &mut d.roster {
         h.data["names"] = json!({"aa0000bb":"Finance"});
         h.data["policy"] = json!(d.local.policy);
         h.data["identity"] = json!({"account":d.local.account,"policy":d.local.policy,"network":"signet","script":"wpkh","required":1,"keys":{"aa0000bb":"d".repeat(64)}});
@@ -844,7 +843,7 @@ pub(super) fn answer_check(a: &mut App, check: Value, utc: u64) {
     let id = a
         .pending
         .iter()
-        .find(|(_, (tag, _, _))| *tag == signers::TAG)
+        .find(|(_, (tag, _, _))| *tag == roster::TAG)
         .unwrap()
         .0
         .clone();

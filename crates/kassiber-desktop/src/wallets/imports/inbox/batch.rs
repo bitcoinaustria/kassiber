@@ -17,7 +17,10 @@ struct Entry {
     format: String,
     label: String,
     new_wallet: bool,
+    save_sync_path: bool,
     crypto: bool,
+    #[serde(default)]
+    export_group: Vec<usize>,
     #[serde(flatten)]
     counts: Counts,
 }
@@ -127,7 +130,8 @@ pub(super) fn action(app: &App, tk: &Tk, preview: &Preview) -> Option<El> {
             !item.alternative()
                 && (item.overlaps.is_empty()
                     || item.suggested_source.is_some()
-                    || !item.suggested_sources.is_empty())
+                    || !item.suggested_sources.is_empty()
+                    || !item.export_group.is_empty())
         })
     {
         return None;
@@ -194,10 +198,26 @@ fn checked_plan(app: &App, r: &Reply) -> Option<Plan> {
         let original = candidates(preview, &inbox.completed).find(|f| f.index == entry.index)?;
         if entry.format != original.format
             || entry.label.trim().is_empty()
+            || entry.export_group != original.export_group
+            || (!entry.export_group.is_empty() && !entry.export_group.contains(&entry.index))
             || !plan.selected.insert(entry.index)
             || source(app, &entry.format).is_none()
         {
             return None;
+        }
+    }
+    for entry in &plan.items {
+        for index in &entry.export_group {
+            let other = plan.items.iter().find(|e| e.index == *index)?;
+            if other.export_group != entry.export_group
+                || other.format != entry.format
+                || other.label != entry.label
+                || other.crypto != entry.crypto
+                || other.new_wallet != entry.new_wallet
+                || other.save_sync_path
+            {
+                return None;
+            }
         }
     }
     plan.scope = inbox.plan_scope.clone()?;
@@ -261,7 +281,8 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) -> bool {
                     Some("inbox-batch"),
                 );
             }
-            app.refresh_reads();
+            app.wallets.imports_done += 1;
+            app.refresh_reads_only();
         }
         _ => return false,
     }
@@ -276,8 +297,17 @@ pub(super) fn toggle(app: &mut App, index: Option<usize>) {
         return;
     };
     if let Some(i) = index {
-        if !plan.selected.remove(&i) && plan.items.iter().any(|e| e.index == i) {
-            plan.selected.insert(i);
+        let Some(entry) = plan.items.iter().find(|e| e.index == i) else {
+            return;
+        };
+        let removing = plan.selected.contains(&i);
+        // Keep the simulated counts valid when the files share a wallet.
+        for &index in std::iter::once(&i).chain(&entry.export_group) {
+            if removing {
+                plan.selected.remove(&index);
+            } else {
+                plan.selected.insert(index);
+            }
         }
     } else if plan.selected.len() == plan.items.len() {
         plan.selected.clear();
@@ -292,7 +322,9 @@ fn line(app: &App, cx: &Cx<App>, tk: &Tk, entry: &Entry, on: bool) -> El {
         return row();
     };
     let file = tr("connections:inbox.number", &[("index", &index.to_string())]);
-    let target = t(if entry.new_wallet {
+    let target = t(if entry.save_sync_path {
+        "connections:inbox.batch.createSync"
+    } else if entry.new_wallet {
         "connections:inbox.batch.create"
     } else {
         "connections:inbox.batch.existing"
@@ -303,6 +335,17 @@ fn line(app: &App, cx: &Cx<App>, tk: &Tk, entry: &Entry, on: bool) -> El {
         "connections:inbox.batch.btc"
     });
     let effect = entry.counts.detail();
+    let file = if entry.export_group.is_empty() {
+        file
+    } else {
+        format!(
+            "{file} · {}",
+            tr(
+                "connections:inbox.linkedFiles",
+                &[("indices", &file_numbers(&entry.export_group))]
+            )
+        )
+    };
     let label = format!(
         "{file} · {} · {target} · {} · {assets} · {effect}",
         src.title(),
@@ -511,10 +554,10 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> Option<El> {
 
 pub(super) fn scene(app: &mut App) {
     let st = &mut app.wallets.imports.inbox;
-    let mut plan:Plan=serde_json::from_value(json!({"token":"example","items":[
-        {"index":1,"format":"cointracking_csv","label":"CoinTracking","new_wallet":true,"crypto":false,"imported":362,"updated":0,"skipped":0},
-        {"index":3,"format":"bitstamp_csv","label":"Bitstamp","new_wallet":false,"crypto":false,"imported":123,"updated":4,"skipped":416},
-        {"index":4,"format":"bitvavo_csv","label":"Bitvavo","new_wallet":true,"crypto":true,"imported":107,"updated":0,"skipped":0}
+    let mut plan: Plan = serde_json::from_value(json!({"token":"example","items":[
+        {"index":1,"format":"cointracking_csv","label":"CoinTracking","new_wallet":true,"save_sync_path":false,"crypto":false,"imported":362,"updated":0,"skipped":0},
+        {"index":3,"format":"bitstamp_csv","label":"Bitstamp","new_wallet":false,"save_sync_path":false,"crypto":false,"imported":123,"updated":4,"skipped":416},
+        {"index":4,"format":"bitvavo_csv","label":"Bitvavo","new_wallet":true,"save_sync_path":true,"crypto":true,"imported":107,"updated":0,"skipped":0}
     ]})).expect("synthetic plan");
     plan.selected = [1, 3, 4].into();
     st.plan = Some(plan);

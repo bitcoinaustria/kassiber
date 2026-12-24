@@ -170,6 +170,8 @@ pub struct Ui {
     /// Waiting for the folder's names after an unlock.
     after_names: Option<AfterNames>,
     pub import_selection: Option<Selection>,
+    /// Unlock can succeed even when the subsequent list read fails.
+    import_unlocked: bool,
     /// The opened folder's `ui.profiles.snapshot`.
     pub import_snapshot: Option<Value>,
     pub importing: bool,
@@ -181,12 +183,14 @@ pub struct Ui {
     pending_open: Option<(Value, Value)>,
     pub import_pass: TextEdit,
     pub import_reveal: bool,
+    import_path_visible: bool,
+    import_query: TextEdit,
     /// The launch book's `status` when it is the regtest demo.
     pub regtest: Option<Value>,
     pub loading_regtest: bool,
     pub opening_regtest: bool,
     auto_opened_regtest: bool,
-    /// `ui.backends.public_defaults` (None until read).
+    /// Only a successful `ui.backends.public_defaults` reply can establish an empty list.
     pub defaults: Option<Vec<BackendRow>>,
     defaults_asked: bool,
     can_migrate_credentials: bool,
@@ -216,6 +220,34 @@ pub struct Ui {
     /// Why the imported book this launch should open could not be opened (AppShell's
     /// `importRootError`): the restore screen shows it with "Back to setup".
     pub import_root_error: Option<String>,
+}
+
+impl Ui {
+    fn checking_folder(&self) -> bool {
+        self.step == 0 && (self.folder_read.is_some() || self.defaults_ticket.is_some())
+    }
+
+    fn needs_import_passphrase(&self) -> bool {
+        self.import_selection.as_ref().is_some_and(|s| s.encrypted) && !self.import_unlocked
+    }
+
+    fn relock_import(&mut self) {
+        self.import_unlocked = false;
+        self.loading_profiles = false;
+        self.opening_profile = None;
+        self.pending_open = None;
+        self.import_snapshot = None;
+        self.import_query = TextEdit::new("");
+        self.open_error = None;
+        self.import_reveal = false;
+        self.import_pass = TextEdit::new("");
+        self.import_pass.focused = self.needs_import_passphrase();
+        self.import_error = Some(t(if self.needs_import_passphrase() {
+            "onboarding:import.relocked"
+        } else {
+            "onboarding:import.reselect"
+        }));
+    }
 }
 
 /// Tags this module sends with.
@@ -488,14 +520,24 @@ fn leave_to_welcome(app: &mut App) {
 
 // ---- Start choices ------------------------------------------------------------------------------
 
-impl Ui {
-    fn checking_folder(&self) -> bool {
-        self.step == 0 && (self.folder_read.is_some() || self.defaults_ticket.is_some())
-    }
+/// "Create new books".
+pub fn begin_setup(app: &mut App) {
+    prepare_setup(app);
+    request_folder(app);
 }
 
-/// Start setup for new books.
-pub fn begin_setup(app: &mut App) {
+/// Start in the catalog without inspecting or unlocking the previous database.
+pub fn begin_new_set(app: &mut App) {
+    if app.onboarding.seed_explicit || app.demo.active.is_some() || app.locked {
+        return;
+    }
+    app.lock_session(true);
+    enter_welcome_with(app, false);
+    prepare_setup(app);
+    separate_project(app, true);
+}
+
+fn prepare_setup(app: &mut App) {
     app.demo.error = None;
     let ui = &mut app.onboarding;
     ui.start_with_files = false;
@@ -504,7 +546,10 @@ pub fn begin_setup(app: &mut App) {
     ui.import_error = None;
     // Only translate untouched defaults, never a user's edited book name.
     ui.form.localize_default_name(app.prefs.lang);
-    ui.form.profile = crate::i18n::t_in("onboarding:essentials.defaultProfile", app.prefs.lang);
+    ui.form.profile = TextEdit::new(crate::i18n::t_in(
+        "onboarding:essentials.defaultProfile",
+        app.prefs.lang,
+    ));
     ui.flow = Flow::Setup;
 
     ui.defaults_ticket = None;
@@ -512,7 +557,6 @@ pub fn begin_setup(app: &mut App) {
     ui.defaults_asked = true;
     ui.can_migrate_credentials = false;
     ui.form.taken.clear();
-    request_folder(app);
 }
 
 /// The data folder's `status` (local, like the server list): whether it already holds books,
@@ -975,8 +1019,14 @@ fn provider_args(app: &App, ai_mode: AiMode) -> Option<Value> {
         "kind": c.kind,
         "acknowledged": c.acknowledged,
     });
-    if c.kind != "local" && app.onboarding.form.ai.restrict {
-        args["agent_access"] = json!("restricted");
+    if c.kind != "local" {
+        // A retry can update a provider saved before a keychain failure.
+        let access = if app.onboarding.form.ai.restrict {
+            "restricted"
+        } else {
+            "full"
+        };
+        args["agent_access"] = json!(access);
     }
     if let Some(fmt) = c.api_format {
         args["api_format"] = json!(fmt);
@@ -1038,7 +1088,7 @@ fn finish_done(app: &mut App) {
     let (workspace, name) = fin.created.clone().unwrap_or_else(|| {
         (
             model::or(f.workspace.text.trim(), model::DEFAULT_BOOKS_NAME).to_owned(),
-            model::or(f.profile.trim(), "Private").to_owned(),
+            model::or(f.profile.text.trim(), "Private").to_owned(),
         )
     });
     let (tax_country, fiat) = fin
@@ -1072,7 +1122,6 @@ fn finish_done(app: &mut App) {
             .take()
             .map(|root| crate::persist::model::book_key(Some(&root))),
     };
-    let first_source = !f.books_before.unwrap_or_else(|| f.folder.has_books());
     // Existing providers are shared across books. Only an explicit switch change
     // affects their visibility. "Set up later" preserves the desktop preference.
     if f.keeps_assistant() {
@@ -1097,9 +1146,7 @@ fn finish_done(app: &mut App) {
     app.onboarding.submitting = false;
     app.onboarding.celebrate = true;
     enter_app(app, identity);
-    let files = std::mem::take(&mut app.onboarding.start_with_files);
-    app.ov.first_source = first_source && !files;
-    if files {
+    if std::mem::take(&mut app.onboarding.start_with_files) {
         app.navigate("/imports");
         app.back.clear();
     }
@@ -1114,36 +1161,52 @@ fn finish_done(app: &mut App) {
 
 /// "Open existing books": the native folder picker, then `select_import_project_directory`.
 pub fn begin_import(app: &mut App, tx: &mut Tx) {
+    if app.switching() {
+        return;
+    }
     let ui = &mut app.onboarding;
-    if ui.importing || ui.submitting {
+    if ui.importing || ui.submitting || ui.loading_profiles || ui.opening_profile.is_some() {
         return;
     }
     app.demo.error = None;
     ui.finish_error = None;
-    ui.import_error = None;
-    ui.import_snapshot = None;
+    // Keep the current list until another folder is accepted. Cancel is a no-op.
     ui.importing = true;
     let options = rune::FileDialogOptions {
-        title: "Choose a Kassiber project folder".into(),
-        directory: projects::picker_root(),
+        title: t("onboarding:import.chooseFolder"),
+        directory: ui
+            .import_selection
+            .as_ref()
+            .map(|s| PathBuf::from(&s.state_root))
+            .or_else(projects::picker_root),
         ..Default::default()
     };
     tx.open_folder(
         options,
-        |a: &mut App, r: rune::FileDialogResult, _tx: &mut Tx| match r {
-            Ok(Some(path)) => picked(a, &path),
-            Ok(None) => a.onboarding.importing = false,
-            Err(e) => {
-                a.onboarding.importing = false;
-                a.onboarding.import_error = Some(e.0);
-            }
+        |a: &mut App, r: rune::FileDialogResult, _tx: &mut Tx| {
+            finish_picker(a, r);
         },
     );
+}
+
+fn finish_picker(app: &mut App, result: rune::FileDialogResult) {
+    if !std::mem::take(&mut app.onboarding.importing) || !shows(app) {
+        return;
+    }
+    match result {
+        Ok(Some(path)) => picked(app, &path),
+        Ok(None) => {}
+        Err(_) => {
+            app.onboarding.open_error = None;
+            app.onboarding.import_error = Some(t("onboarding:shell.errorImportProject"));
+        }
+    }
 }
 
 /// A folder came back from the picker (or a test injected one): inspect, approve, open. The
 /// "Open existing books" button keeps its spinner until the folder's daemon is ready.
 pub fn picked(app: &mut App, path: &std::path::Path) {
+    app.onboarding.open_error = None;
     let failed = |app: &mut App, e: String| {
         app.onboarding.importing = false;
         app.onboarding.import_error = Some(if e.is_empty() {
@@ -1158,19 +1221,45 @@ pub fn picked(app: &mut App, path: &std::path::Path) {
         Ok(sel) => sel,
         Err(e) => return failed(app, e),
     };
-    app.onboarding.importing = true;
+    // Choosing the current folder again does not restart its daemon.
+    if app.onboarding.import_selection.as_ref() == Some(&sel) {
+        app.onboarding.importing = false;
+        app.onboarding.import_error = None;
+        app.onboarding.import_path_visible = true;
+        if app.onboarding.import_snapshot.is_none() {
+            if app.onboarding.import_unlocked {
+                refresh_import_profiles(app);
+            } else if !sel.encrypted {
+                unlock_import(app, None);
+            }
+        }
+        return;
+    }
+    // Never submit a passphrase drafted for the previous folder.
+    let ui = &mut app.onboarding;
+    ui.importing = true;
+    ui.import_pass = TextEdit::new("");
+    ui.import_reveal = false;
+    ui.import_error = None;
     let opened = sel.clone();
     switch_to(
         app,
         &sel,
         move |app: &mut App, result: Result<(), String>| {
             if let Err(e) = result {
+                // A failed switch leaves the previous daemon and selection in place.
                 return failed(app, e);
             }
             app.onboarding.importing = false;
+            app.onboarding.import_snapshot = None;
+            app.onboarding.import_query = TextEdit::new("");
             let encrypted = opened.encrypted;
             app.encrypted = encrypted;
             app.onboarding.import_selection = Some(opened);
+            app.onboarding.import_path_visible = false;
+            app.onboarding.import_unlocked = false;
+            app.onboarding.import_reveal = false;
+            app.onboarding.open_error = None;
             app.onboarding.import_pass = TextEdit::new("");
             app.onboarding.import_pass.focused = encrypted;
             if !encrypted {
@@ -1195,12 +1284,17 @@ pub fn unlock_import(app: &mut App, passphrase: Option<String>) {
 
 pub fn submit_import_pass(app: &mut App) {
     let p = app.onboarding.import_pass.text.clone();
-    if p.is_empty() || app.onboarding.loading_profiles {
+    if p.is_empty()
+        || app.onboarding.loading_profiles
+        || app.onboarding.importing
+        || app.switching()
+    {
         return;
     }
     // `.finally(() => setPassphrase(""))`.
     app.onboarding.import_pass = TextEdit::new("");
     app.onboarding.import_pass.focused = true;
+    app.onboarding.import_reveal = false;
     unlock_import(app, Some(p));
 }
 
@@ -1212,7 +1306,7 @@ pub fn refresh_import_profiles(app: &mut App) {
 
 /// `openProfile`: switch to the book, then enter it.
 pub fn open_profile(app: &mut App, workspace: Value, profile: Value) {
-    if app.onboarding.opening_profile.is_some() {
+    if app.onboarding.opening_profile.is_some() || app.onboarding.importing || app.switching() {
         return;
     }
     let id = profile["id"].as_str().unwrap_or_default().to_owned();
@@ -1232,6 +1326,7 @@ pub fn cancel_import(app: &mut App) {
             Ok(()) => {
                 let ui = &mut app.onboarding;
                 ui.import_selection = None;
+                ui.import_query = TextEdit::new("");
                 ui.import_snapshot = None;
                 ui.loading_profiles = false;
                 ui.flow = Flow::Start;
@@ -1486,9 +1581,8 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             if !app.onboarding.can_migrate_credentials {
                 app.onboarding.form.migrate_credentials = false;
             }
-            app.onboarding.defaults = Some(match &r.error {
-                Some(_) => vec![],
-                None => r.data["backends"]
+            app.onboarding.defaults = r.error.is_none().then(|| {
+                r.data["backends"]
                     .as_array()
                     .into_iter()
                     .flatten()
@@ -1508,7 +1602,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                         }
                     })
                     .filter(|b| !b.name.is_empty() && !b.kind.is_empty() && !b.url.is_empty())
-                    .collect(),
+                    .collect()
             });
         }
         TAG_OFFLINE | TAG_PROJECT | TAG_SECRETS | TAG_COMPLETE | TAG_AI if !finish_claimed(app) => {
@@ -1778,18 +1872,17 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 _ => {}
             }
         }
+        TAG_UNLOCK | TAG_PROFILES | TAG_SWITCH if r.error_detail["code"] == "auth_required" => {
+            app.onboarding.relock_import();
+        }
         TAG_UNLOCK => match &r.error {
             Some(_) => {
                 app.onboarding.loading_profiles = false;
-                let msg = if r.error_detail["code"] == "auth_required" {
-                    t("onboarding:shell.passphraseRequired")
+                let m = crate::app::unlock_failure(r);
+                let msg = if m.is_empty() {
+                    t("onboarding:shell.errorOpenProject")
                 } else {
-                    let m = crate::app::unlock_failure(r);
-                    if m.is_empty() {
-                        t("onboarding:shell.errorOpenProject")
-                    } else {
-                        m
-                    }
+                    m
                 };
                 app.onboarding.import_error = Some(msg.clone());
                 app.onboarding.open_error = Some(msg);
@@ -1798,15 +1891,14 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 if let Some(enc) = r.data["status"]["database_encrypted"].as_bool() {
                     app.encrypted = enc;
                 }
+                app.onboarding.import_unlocked = true;
+                app.onboarding.import_path_visible = false;
                 refresh_import_profiles(app);
             }
         },
         TAG_PROFILES => {
             app.onboarding.loading_profiles = false;
             match &r.error {
-                Some(_) if r.error_detail["code"] == "auth_required" => {
-                    app.onboarding.import_error = Some(t("onboarding:shell.passphraseRequired"))
-                }
                 Some(_) => {
                     app.onboarding.import_error = Some(
                         r.error_detail["message"]
@@ -1829,19 +1921,17 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             app.onboarding.opening_profile = None;
             match (&r.error, pending) {
                 (Some(_), _) => {
-                    app.onboarding.open_error =
-                        Some(if r.error_detail["code"] == "auth_required" {
-                            t("onboarding:import.passphraseRequired")
-                        } else {
-                            r.error_detail["message"]
-                                .as_str()
-                                .map(str::to_owned)
-                                .unwrap_or_else(|| t("onboarding:import.errorOpenBooks"))
-                        });
+                    app.onboarding.open_error = Some(
+                        r.error_detail["message"]
+                            .as_str()
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| t("onboarding:import.errorOpenBooks")),
+                    );
                 }
                 (None, Some((w, p))) => {
                     let identity = identity_from_profile(app, &w, &p);
                     app.onboarding.import_selection = None;
+                    app.onboarding.import_query = TextEdit::new("");
                     app.onboarding.import_snapshot = None;
                     enter_app(app, identity);
                 }
@@ -1918,11 +2008,18 @@ fn empty_book_check(app: &mut App, r: &Reply) {
 
 /// The catalog is available before unlock. A folder opened by path may
 /// differ from the catalog selection, so only match that exact root.
-fn catalog_alias(data: &Value, root: Option<&std::path::Path>) -> Option<String> {
-    let mut matching = data["projects"].as_array()?.iter().filter(|p| match root {
+pub(crate) fn current_project(p: &Value, root: Option<&std::path::Path>) -> bool {
+    match root {
         Some(root) => p["data_root"].as_str().map(std::path::Path::new) == Some(root),
         None => p["selected"] == true,
-    });
+    }
+}
+
+fn catalog_alias(data: &Value, root: Option<&std::path::Path>) -> Option<String> {
+    let mut matching = data["projects"]
+        .as_array()?
+        .iter()
+        .filter(|p| current_project(p, root));
     let name = matching.next()?["name"].as_str()?.trim();
     (!name.is_empty() && matching.next().is_none()).then(|| name.to_owned())
 }
@@ -2006,9 +2103,9 @@ pub fn poll(app: &mut App) -> bool {
             if app.onboarding.form.folder == Folder::Locked {
                 app.onboarding.step = SECURITY_STEP;
             }
-        } else if app.onboarding.loading_profiles {
-            app.onboarding.loading_profiles = false;
-            app.onboarding.import_error = Some(msg);
+        } else if app.onboarding.import_selection.is_some() {
+            // The lock retired the outstanding request. No switch reply will clear it.
+            app.onboarding.relock_import();
         }
         changed = true;
     }
@@ -2025,6 +2122,7 @@ fn track_touched(app: &mut App) -> bool {
     let f = &app.onboarding.form;
     let now = [
         ("workspace", f.workspace.focused),
+        ("profile", f.profile.focused),
         ("taxLongTermDays", f.long_term_days.focused),
         ("database-passphrase", f.passphrase.focused),
         ("database-passphrase-confirm", f.confirm.focused),
@@ -2124,7 +2222,11 @@ pub fn prime(app: &mut App) {
         }
         pump_until(
             app,
-            |a| a.onboarding.defaults.is_some(),
+            |a| {
+                a.onboarding.folder_read.is_none()
+                    && a.onboarding.defaults_ticket.is_none()
+                    && a.onboarding.folder_request.is_none()
+            },
             Duration::from_secs(20),
         );
     }
@@ -2269,7 +2371,7 @@ mod folder_tests {
 
     /// Answers setup's one pending `tag` request through the app, as the daemon would, so its
     /// ticket decides who hears it.
-    fn deliver(app: &mut App, tag: &'static str, data: Value, error: Option<Value>) {
+    pub(super) fn deliver(app: &mut App, tag: &'static str, data: Value, error: Option<Value>) {
         let ids: Vec<String> = app
             .pending
             .iter()
@@ -2290,6 +2392,158 @@ mod folder_tests {
         }
         app.pump();
         drop_answers(app);
+    }
+
+    fn encrypted_selection() -> App {
+        let mut app = quiet_app();
+        enter_welcome_with(&mut app, false);
+        app.onboarding.import_selection = Some(Selection {
+            state_root: "/example".into(),
+            data_root: "/example/data".into(),
+            database: "/example/data/kassiber.sqlite3".into(),
+            encrypted: true,
+        });
+        app
+    }
+
+    fn unlock_selection(app: &mut App) {
+        assert!(app.onboarding.needs_import_passphrase());
+        app.onboarding.import_pass = TextEdit::new("example passphrase");
+        submit_import_pass(app);
+        deliver(
+            app,
+            TAG_UNLOCK,
+            json!({"status":{"database_encrypted": true}}),
+            None,
+        );
+    }
+
+    #[test]
+    fn cancelling_the_folder_picker_preserves_the_unlocked_list_and_filter() {
+        let mut app = encrypted_selection();
+        unlock_selection(&mut app);
+        let snapshot = json!({"workspaces":[{"profiles":[{"name":"Private"}]}]});
+        deliver(&mut app, TAG_PROFILES, snapshot.clone(), None);
+        app.onboarding.import_query = TextEdit::new("Priv");
+        let sent = app.sent.len();
+        begin_import(&mut app, &mut Tx::default());
+        assert!(app.onboarding.importing);
+        finish_picker(&mut app, Ok(None));
+        assert!(!app.onboarding.importing);
+        assert_eq!(app.onboarding.import_snapshot, Some(snapshot));
+        assert_eq!(app.onboarding.import_query.text, "Priv");
+        assert!(app.onboarding.import_unlocked);
+        assert_eq!(app.sent.len(), sent);
+    }
+
+    #[test]
+    fn reselecting_the_open_folder_clears_a_bad_pick_without_reopening() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("books");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("kassiber.sqlite3"), [1; 16]).unwrap();
+        let mut app = encrypted_selection();
+        app.onboarding.approved = projects::Approved::default();
+        app.onboarding.import_selection = Some(projects::inspect(&folder).unwrap());
+        unlock_selection(&mut app);
+        let snapshot = json!({"workspaces":[{"profiles":[{"name":"Private"}]}]});
+        deliver(&mut app, TAG_PROFILES, snapshot.clone(), None);
+        let sent = app.sent.len();
+        picked(&mut app, root.path());
+        assert!(app.onboarding.import_error.is_some());
+        picked(&mut app, &folder);
+        assert!(app.onboarding.import_error.is_none());
+        assert!(app.onboarding.import_unlocked);
+        assert_eq!(app.onboarding.import_snapshot, Some(snapshot));
+        assert_eq!(app.sent.len(), sent);
+    }
+
+    #[test]
+    fn another_attempt_on_an_opened_folder_starts_masked() {
+        let mut app = encrypted_selection();
+        app.onboarding.import_reveal = true;
+        app.onboarding.import_pass = TextEdit::new("example passphrase");
+        submit_import_pass(&mut app);
+        deliver(
+            &mut app,
+            TAG_UNLOCK,
+            Value::Null,
+            Some(json!({"code":"local_auth_denied","message":"denied"})),
+        );
+        assert!(app.onboarding.needs_import_passphrase());
+        assert!(!app.onboarding.import_reveal);
+        assert!(app.onboarding.import_pass.text.is_empty());
+        assert!(app.onboarding.import_error.is_some());
+    }
+
+    #[test]
+    fn failed_book_list_after_unlock_retries_without_another_passphrase() {
+        let mut app = encrypted_selection();
+        unlock_selection(&mut app);
+        deliver(
+            &mut app,
+            TAG_PROFILES,
+            Value::Null,
+            Some(json!({"code":"internal_error","message":"Read failed"})),
+        );
+        assert!(app.onboarding.import_error.is_some());
+        assert!(!app.onboarding.needs_import_passphrase());
+        refresh_import_profiles(&mut app);
+        deliver(&mut app, TAG_PROFILES, json!({"workspaces":[]}), None);
+        assert!(app.onboarding.import_error.is_none());
+        assert_eq!(
+            app.sent
+                .iter()
+                .filter(|(k, _)| k == "daemon.unlock")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn relocked_import_can_retry_after_loading_or_choosing_a_book() {
+        for selecting in [false, true] {
+            let mut app = encrypted_selection();
+            let book = json!({"id":"p","name":"First"});
+            let group = json!({"id":"w","name":"Group","profiles":[book]});
+            let snapshot = json!({"workspaces":[group]});
+            unlock_selection(&mut app);
+            let tag = if selecting {
+                deliver(&mut app, TAG_PROFILES, snapshot.clone(), None);
+                app.onboarding.import_query = TextEdit::new("First");
+                open_profile(&mut app, group, book);
+                TAG_SWITCH
+            } else {
+                TAG_PROFILES
+            };
+            // A restarted daemon has lost the unlocked connection.
+            let id = app
+                .pending
+                .iter()
+                .find(|(_, (t, _, _))| *t == tag)
+                .unwrap()
+                .0
+                .clone();
+            drop_answers(&mut app);
+            answer(
+                &mut app,
+                &id,
+                "auth_required",
+                json!({"scope":"unlock_database"}),
+            );
+            app.pump();
+            poll(&mut app);
+            assert!(!app.onboarding.loading_profiles);
+            assert!(app.onboarding.opening_profile.is_none());
+            assert!(app.onboarding.pending_open.is_none());
+            assert!(app.onboarding.import_snapshot.is_none());
+            assert!(app.onboarding.import_query.text.is_empty());
+            assert!(app.onboarding.import_error.is_some());
+            unlock_selection(&mut app);
+            deliver(&mut app, TAG_PROFILES, snapshot.clone(), None);
+            assert_eq!(app.onboarding.import_snapshot, Some(snapshot));
+            assert!(app.onboarding.import_error.is_none());
+        }
     }
 
     /// The provider step's request, sent for the stage the test set, fails.
@@ -2385,7 +2639,6 @@ mod folder_tests {
             created(&mut app);
             assert!(app.onboarding.identity.is_some());
             assert_eq!(app.prefs.ai_features, books);
-            assert_eq!(app.ov.first_source, !books);
             assert_eq!(sent(&app, "ai.providers.create"), 0);
         }
     }
@@ -2445,6 +2698,64 @@ mod folder_tests {
                     && args["agent_access"] == "restricted"
                     && args["acknowledged"] == true)
         );
+        // A seeded subscription is updated after the create reports a conflict.
+        deliver(
+            &mut app,
+            TAG_AI,
+            Value::Null,
+            Some(json!({"code":"conflict","message":"already exists"})),
+        );
+        assert!(
+            app.sent
+                .iter()
+                .any(|(kind, args)| kind == "ai.providers.update"
+                    && args["agent_access"] == "restricted"
+                    && args["acknowledged"] == true)
+        );
+    }
+
+    #[test]
+    fn retry_after_keychain_failure_applies_the_revised_access_choice() {
+        use crate::settings::aiform::{Slot, scene_pick};
+
+        let mut app = at_review(
+            Folder::Known {
+                books: false,
+                encrypted: false,
+            },
+            DbMode::Plaintext,
+        );
+        scene_pick(&mut app, Slot::Onboarding, "api", "openai");
+        let ai = &mut app.onboarding.form.ai;
+        ai.api_key = TextEdit::new("test-key");
+        ai.remote_ack = true;
+        ai.restrict = true;
+        submit(&mut app);
+        created(&mut app);
+        assert!(app.sent.iter().any(|(kind, args)| {
+            kind == "ai.providers.create" && args["agent_access"] == "restricted"
+        }));
+        deliver(&mut app, TAG_AI, Value::Null, None);
+        assert_eq!(sent(&app, "ai.providers.set_api_key"), 1);
+        deliver(
+            &mut app,
+            TAG_AI,
+            Value::Null,
+            Some(json!({"code":"internal_error","message":"keychain unavailable"})),
+        );
+
+        app.onboarding.form.ai.restrict = false;
+        submit(&mut app);
+        assert_eq!(sent(&app, "ai.providers.create"), 1);
+        deliver(
+            &mut app,
+            TAG_AI,
+            Value::Null,
+            Some(json!({"code":"conflict","message":"already exists"})),
+        );
+        assert!(app.sent.iter().any(|(kind, args)| {
+            kind == "ai.providers.update" && args["agent_access"] == "full"
+        }));
     }
 
     #[test]
@@ -2996,7 +3307,6 @@ mod folder_tests {
             None,
         );
         assert_eq!(app.route.path(), "/imports");
-        assert!(!app.ov.first_source);
         assert!(!app.onboarding.start_with_files);
         assert!(app.back.is_empty());
         assert_eq!(sent(&app, "ui.wallets.inbox_preview"), 0);
@@ -3301,6 +3611,70 @@ mod folder_tests {
                 .as_ref()
                 .is_some_and(|i| i.encrypted)
         );
+    }
+
+    #[test]
+    fn managing_sets_locks_the_previous_book_and_never_asks_for_its_password() {
+        let mut a = quiet_app();
+        a.locked = false;
+        a.encrypted = true;
+        begin_new_set(&mut a);
+        assert_eq!(sent(&a, "daemon.lock"), 1);
+        assert_eq!(sent(&a, "ui.projects.list"), 1);
+        assert_eq!(sent(&a, "daemon.unlock"), 0);
+        assert_eq!(a.onboarding.form.folder, Folder::NewProject);
+        assert!(a.onboarding.form.passphrase.text.is_empty());
+        a.onboarding.form.profile = TextEdit::new("Local");
+        assert_eq!(
+            a.onboarding
+                .form
+                .complete_args(BackendMode::Skip, 0, "FIFO")["profile_label"],
+            "Local"
+        );
+    }
+    #[test]
+    fn unlock_retries_failed_defaults_but_keeps_a_successful_empty_list() {
+        for failed in [false, true] {
+            let mut app = quiet_app();
+            enter_welcome_with(&mut app, false);
+            app.onboarding.seed_explicit = true;
+            begin_setup(&mut app);
+            deliver(
+                &mut app,
+                TAG_FOLDER,
+                json!({"workspaces":1,"database_encrypted":true}),
+                None,
+            );
+            deliver(
+                &mut app,
+                TAG_DEFAULTS,
+                json!({"backends": []}),
+                failed.then(|| json!({"code": "internal_error", "message": "read failed"})),
+            );
+            poll(&mut app);
+            assert_eq!(sent(&app, "ui.backends.public_defaults"), 0);
+            app.lock_session(false);
+            poll(&mut app);
+            assert_eq!(sent(&app, "ui.backends.public_defaults"), 0);
+            app.onboarding.form.workspace = TextEdit::new("Second");
+            app.onboarding.form.passphrase = TextEdit::new("folder passphrase");
+            app.onboarding.step = SECURITY_STEP;
+            submit(&mut app);
+            let status = json!({"status": {"workspaces": 0, "database_encrypted": true}});
+            deliver(&mut app, TAG_STEP_UNLOCK, status, None);
+            assert_eq!(
+                sent(&app, "ui.backends.public_defaults"),
+                usize::from(failed)
+            );
+            if failed {
+                let rows = json!({"backends": [{
+                    "name": "Liquid", "kind": "electrum", "url": "ssl://example.invalid:995",
+                    "chain": "liquid", "liquid_opt_in": true
+                }]});
+                deliver(&mut app, TAG_DEFAULTS, rows, None);
+                assert!(app.onboarding.defaults.as_ref().unwrap()[0].liquid_opt_in);
+            }
+        }
     }
 
     #[test]

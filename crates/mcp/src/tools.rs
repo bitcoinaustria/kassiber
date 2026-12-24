@@ -101,6 +101,8 @@ fn registry_aliases(name: &str) -> Option<&'static [&'static str]> {
         "ui.wallets.balance_trace" => &["daemon:ui.wallets.checkpoints.list"],
         // Rust only: a local spending estimate from the stored coins.
         "ui.wallets.spend_cost" => &["daemon:ui.wallets.utxos"],
+        // Rust only: the gains read over one sale that has not happened.
+        "ui.reports.plan_sale" => &["daemon:ui.reports.capital_gains"],
         "ui.transactions.verify" => &["cli:transactions.verify"],
         // Rust only: the server's own failed calls for its book, read from
         // RAM like the desktop's log snapshot.
@@ -128,9 +130,12 @@ const EGRESS_WITHOUT_FLAG: [&str; 6] = [
 /// `MUTATING_TOOL_HINTS`: `(destructiveHint, idempotentHint)` for every
 /// mutating tool MCP exposes. A mutating tool missing here is not exposed
 /// until a reviewer classifies it.
-pub const MUTATING_TOOL_HINTS: [(&str, bool, bool); 65] = [
+pub const MUTATING_TOOL_HINTS: [(&str, bool, bool); 68] = [
     // Rust only: a coverage statement, set or cleared, replaces the last one.
     ("ui.sources.attest_coverage", false, true),
+    // Each group edit consumes the reviewed membership revision.
+    ("ui.wallets.groups.save", true, false),
+    ("ui.wallets.groups.dissolve", true, false),
     // Rust only (docs/reference/balance-checkpoints.md); removing deletes.
     ("ui.wallets.checkpoints.add", false, false),
     ("ui.wallets.checkpoints.remove", true, true),
@@ -141,6 +146,8 @@ pub const MUTATING_TOOL_HINTS: [(&str, bool, bool); 65] = [
     ("ui.maintenance.configure", false, true),
     ("ui.maintenance.run", false, true),
     ("ui.rates.rebuild", false, true),
+    // Loading a named pair again marks the journals for another run.
+    ("ui.rates.history.fetch", false, false),
     ("ui.rates.latest", false, false),
     ("ui.journals.quarantine.resolve", false, true),
     // A batch has no single undo; the idempotency key replays an earlier
@@ -289,6 +296,11 @@ impl McpTool {
     pub fn read_only(&self) -> bool {
         self.entry.kind_class == kassiber_ai::KindClass::ReadOnly
     }
+
+    /// These reads must never follow a reassigned label or a mutable default.
+    pub fn requires_book_ids(&self) -> bool {
+        kassiber_ai::consent::private_wallet_read(&self.entry.name)
+    }
 }
 
 /// `mcp_tool_name(entry)`: the catalog's wire name with `.` as `_` and
@@ -430,7 +442,15 @@ fn title(name: &str) -> String {
 }
 
 fn definition(tool: &McpTool) -> Value {
+    const GROUP_SETUP: &str = "If activates_group_schema is true, only the user can enable groups by saving the first one in Kassiber. Explain that this permanently prevents older Rust builds without group support from opening any book in this project database. Read fresh options afterwards.";
     let title = title(&tool.name);
+    let description = match tool.entry.name.as_str() {
+        name if kassiber_ai::consent::private_wallet_read(name) => s(format!("Requires a server pinned by workspace and profile IDs. Labels are rejected. {}", tool.entry.description)),
+        "ui.wallets.groups.activity" => s(tool.entry.description.replace("ui_wallets_groups_list", "wallets_groups_list")),
+        "ui.wallets.groups.options" => s(format!("Read available accounts, current selection, revision and input_version. Omit group for creation. Review unavailable members with the user before removing them. {GROUP_SETUP}")),
+        "ui.wallets.groups.save" => s(format!("With consent, create or replace a Bitcoin account group in the pinned book. Read wallets_groups_options for this selection first. Review the complete membership before saving. Omitted accounts leave the group. {GROUP_SETUP}")),
+        _ => s(tool.entry.description.as_str()),
+    };
     let mut schema = tool.entry.parameters.clone();
     if let Value::Dict(pairs) = &mut schema {
         if !pairs.iter().any(|(key, _)| *key == Key::from("type")) {
@@ -440,7 +460,7 @@ fn definition(tool: &McpTool) -> Value {
     dict([
         ("name", s(tool.name.as_str())),
         ("title", s(title.as_str())),
-        ("description", s(tool.entry.description.as_str())),
+        ("description", description),
         ("inputSchema", schema),
         (
             "annotations",

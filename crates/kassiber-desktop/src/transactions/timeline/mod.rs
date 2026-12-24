@@ -1,10 +1,13 @@
 //! Filtered local history with a calendar overview and bounded detail reads.
+pub(super) mod answer;
 mod board;
 mod calendar;
 pub(super) use calendar::{poll, reply};
 mod index;
 mod navigation;
 mod overview;
+pub(super) mod paths;
+pub(super) mod tail;
 #[cfg(test)]
 use navigation::prefetch;
 
@@ -25,28 +28,54 @@ use crate::ui::{
     reveal::Reveal,
 };
 
-use index::{Activity, Index, Scale, Slot};
+use index::{Activity, Goal, Index, Scale, Slot};
 
 const GRID: &str = "history-grid";
 
 #[derive(Default)]
 pub(super) struct Timeline {
     pub open: bool,
+    pub(in crate::transactions) fold: board::Fold,
     scale: Scale,
-    zoom: i8,
-    wheel_delta: f32,
+    zoom: f32,
+    /// Zoomed past the last step, until the period changes.
+    over: f32,
+    /// Row height as a power of two of the usual one.
+    rows: f32,
     index: OnceCell<Index>,
     // Calendar and label anchors survive late imports, page overlaps and reordering.
     start: Option<Slot>,
     fraction: f32,
+    /// What the board shows while a hand resizes it, in parts of columns.
+    live: Option<[f32; 2]>,
+    pinching: bool,
+    /// The board was wider than its place. Kept during a drag, which would
+    /// not survive the scroll view around it coming or going.
+    wide: std::cell::Cell<bool>,
+    /// The rows on the board, which only grow in number while a hand moves it.
+    lanes: std::cell::RefCell<BTreeSet<usize>>,
+    gap_rows: std::cell::Cell<usize>,
+    /// Row pitch and height of the board as last drawn. A hand keeps both, or
+    /// the navigator below would slide away from it.
+    frame: std::cell::Cell<[f32; 2]>,
+    /// What a pinch scales: the board as last drawn, and where its dates start.
+    layout: std::cell::Cell<Option<(overview::Span, f32)>>,
     drag: Option<(Slot, f32, f32)>,
+    /// Row height and position of a press on the wallet names.
+    held_rows: Option<(f32, f32)>,
+    /// Dates and rows were dragged once, so their hint is no longer needed.
+    known: [bool; 2],
+    brush: overview::Brush,
     visible: std::cell::Cell<usize>,
     index_version: u64,
     focus_version: u64,
     selected: Option<(Slot, String)>,
     event_pos: usize,
     calendar: Option<calendar::Calendar>,
-    pending_jump: Option<(Slot, bool)>,
+    /// Shown while a re-read of the same query is on its way.
+    retained: Option<calendar::Calendar>,
+    paths: Option<paths::Paths>,
+    pending_jump: Option<(Slot, Goal)>,
     table_filter: Option<(String, Vec<String>)>,
 }
 
@@ -68,7 +97,13 @@ pub(super) fn restore_filter(a: &mut App) {
 
 impl Timeline {
     fn remote(&self) -> Option<&calendar::Calendar> {
-        self.calendar.as_ref().filter(|c| c.ready)
+        self.retained
+            .as_ref()
+            .or_else(|| self.calendar.as_ref().filter(|c| c.ready))
+    }
+
+    fn detours(&self) -> &[String] {
+        self.paths.as_ref().map_or(&[], |p| p.open.as_slice())
     }
 
     fn rows<'a>(&'a self, ui: &'a TxUi) -> &'a [Row] {
@@ -76,28 +111,32 @@ impl Timeline {
             .map_or(ui.rows.as_slice(), |c| c.previews.as_slice())
     }
 
-    fn target(&mut self, slot: Slot, wallet: String, pos: usize, gaps: bool) {
+    fn target(&mut self, slot: Slot, wallet: String, pos: usize, goal: Goal) {
         if wallet.is_empty() && self.remote().is_some() {
             self.jump(slot);
-            self.pending_jump = Some((slot, gaps));
+            self.pending_jump = Some((slot, goal));
         } else {
             self.select(slot, wallet, pos);
         }
     }
 
-    fn next_review(&self, index: &Index, gaps: bool) -> Option<(Slot, String, usize)> {
+    fn next_review(&self, index: &Index, goal: Goal) -> Option<(Slot, String, usize)> {
         if let Some(selection) = &self.selected
             && let Some(next) = self
                 .remote()
-                .and_then(|c| c.next_event(selection, self.event_pos, gaps))
+                .and_then(|c| c.next_event(selection, self.event_pos, goal))
         {
             return Some((selection.0, selection.1.clone(), next));
         }
-        index.next_review(self.selected.as_ref(), self.event_pos, gaps)
+        index.next_review(self.selected.as_ref(), self.event_pos, goal)
     }
 
     pub fn invalidate(&mut self) {
+        self.fold.clear();
         self.index.take();
+        self.lanes.take();
+        // A pinch waits for the board to be drawn with the new periods.
+        self.layout.set(None);
         self.index_version = super::next_version();
     }
 
@@ -131,8 +170,8 @@ impl Timeline {
         if let Some(activity) = h.activity()
             && let Ok(pos) = activity
                 .rows
-                .binary_search_by_key(&(&ui.rows[row].date, &ui.rows[row].id), |&i| {
-                    (&ui.rows[i].date, &ui.rows[i].id)
+                .binary_search_by_key(&(&ui.rows[row].timeline_at, &ui.rows[row].id), |&i| {
+                    (&ui.rows[i].timeline_at, &ui.rows[i].id)
                 })
         {
             ui.timeline.event_pos = pos;
@@ -149,10 +188,36 @@ impl Timeline {
         self.event_pos = pos;
     }
 
-    fn set_zoom(&mut self, zoom: i8, first: Option<usize>) {
-        self.zoom = zoom;
+    fn rescale(&mut self, scale: Scale, start: Option<Slot>, zoom: f32) {
+        *self = Timeline {
+            open: true,
+            scale,
+            zoom,
+            rows: self.rows,
+            known: self.known,
+            pinching: self.pinching,
+            frame: self.frame.clone(),
+            paths: self.paths.take(),
+            start: start.map(|s| s.at_scale(scale)),
+            ..Default::default()
+        };
+    }
+
+    /// A drag or a pinch is under way.
+    fn moving(&self) -> bool {
+        self.drag.is_some()
+            || self.live.is_some()
+            || self.brush.active()
+            || self.held_rows.is_some()
+            || self.pinching
+    }
+
+    fn set_zoom(&mut self, zoom: f32, first: Option<usize>) {
+        self.fold.clear();
+        self.over = 0.;
+        self.live = None;
+        self.zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
         self.fraction = 0.;
-        self.wheel_delta = 0.;
         if let Some(col) = first.and_then(|n| self.index.get()?.columns.get(n)) {
             self.start = Some(col.slot);
         }
@@ -191,6 +256,7 @@ pub(super) fn toggle(app: &App, tk: &Tk) -> El {
         ui.timeline.open = !ui.timeline.open;
         if !ui.timeline.open {
             ui.timeline.calendar = None;
+            ui.timeline.retained = None;
             ui.timeline.invalidate();
         }
         ui.popup = None;
@@ -215,48 +281,61 @@ fn controls(tk: &Tk) -> El {
 
 fn scales(tk: &Tk, selected: Scale) -> El {
     let items = [
-        (Scale::Year, "history-year", t("transactions:timeline.year")),
+        (Scale::Day, "history-day", t("transactions:timeline.day")),
         (
             Scale::Month,
             "history-month",
             t("transactions:timeline.month"),
         ),
-        (Scale::Day, "history-day", t("transactions:timeline.day")),
+        (Scale::Year, "history-year", t("transactions:timeline.year")),
     ]
     .into_iter()
     .map(|(scale, key, label)| {
-        ui::segment(tk, key, label, scale == selected).on_press(move |a: &mut App| {
+        ui::chip(tk, key, &label, scale == selected).on_press(move |a: &mut App| {
             let h = &mut a.txs.timeline;
             if h.scale != scale {
-                *h = Timeline {
-                    open: true,
-                    scale,
-                    zoom: h.zoom,
-                    start: h
-                        .selected
-                        .as_ref()
-                        .map(|(slot, _)| *slot)
-                        .or(h.start)
-                        .map(|s| s.at_scale(scale)),
-                    ..Default::default()
-                };
+                let start = h.selected.as_ref().map(|(slot, _)| *slot).or(h.start);
+                h.rescale(scale, start, h.zoom);
             }
         })
-    })
-    .collect();
-    ui::segmented(tk, items)
+    });
+    row()
+        .key("history-scales")
+        .role("group")
+        .label(t("transactions:timeline.periods"))
+        .gap(tk.r(0.125))
+        .center_y()
+        .children(items)
 }
 
-fn capacity(width: f32, label: f32, minimum: f32) -> usize {
-    ((width - label) / minimum).clamp(1., 12.) as usize
+// Spend spare horizontal space on names without losing a period or moving
+// the date axis when different wallets enter the viewport.
+const MAX_COLUMNS: f32 = 12.;
+
+/// The least width of the wallet names.
+fn names(width: f32, rem: f32) -> f32 {
+    rem * if width >= 36. * rem { 6.75 } else { 6. }
 }
 
-fn min_column(tk: &Tk, zoom: i8) -> f32 {
-    tk.r(match zoom {
-        -1 => 7.5,
-        1 => 15.,
-        _ => 10.,
-    })
+/// The width of the wallet names beside `shown` columns.
+fn names_beside(width: f32, rem: f32, minimum: f32, shown: f32) -> f32 {
+    let base = names(width, rem);
+    let limit = (width * 0.2).min(13. * rem).max(base);
+    (width - minimum * shown).clamp(base, limit)
+}
+
+fn columns(width: f32, rem: f32, minimum: f32, count: usize) -> (usize, f32) {
+    let room = (width - names(width, rem)) / minimum;
+    let visible = (room.clamp(1., MAX_COLUMNS) as usize).min(count);
+    (visible, names_beside(width, rem, minimum, visible as f32))
+}
+
+const MIN_ZOOM: f32 = -1.;
+const MAX_ZOOM: f32 = 2.;
+const ZOOM_STEP: f32 = 0.5;
+
+fn min_column(rem: f32, zoom: f32) -> f32 {
+    rem * 6.75 * 1.4_f32.powf(zoom)
 }
 
 pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
@@ -271,35 +350,42 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .transition(rune::Transition::none())
         .w_full()
         .min_w(0.)
-        .gap(tk.r(0.65))
-        .reveal_group();
+        .gap(tk.r(0.65));
     if app.prefs.hide_shares() {
-        return card.child(
-            caption(tk, t("transactions:timeline.hidden"))
-                .wrap()
-                .w_full(),
-        );
+        return card
+            .children(super::view_actions(app, tk).map(|actions| actions.w_full().justify_end()))
+            .child(
+                caption(tk, t("transactions:timeline.hidden"))
+                    .wrap()
+                    .w_full(),
+            );
     }
+    card = navigation::pinchable(card);
     let width = ui::table::viewport_w(GRID).unwrap_or(tk.r(60.));
     let total = h.remote().map_or(ui.filtered.len(), |c| c.total);
-    let ready = !ui.refreshing && ui.list == ListState::Ready && total > 0;
-    let mut header = controls(tk)
+    // A re-read of the same query keeps its rows on screen until they are replaced.
+    let refreshing = ui.refreshing && ui.shown_key != ui.list_key;
+    let ready = !refreshing && ui.list == ListState::Ready && total > 0;
+    let time = row()
+        .key("history-time")
+        .center_y()
+        .gap(tk.r(0.5))
+        .reveal_group()
+        .child(scales(tk, h.scale))
+        .children(ready.then(|| board::zoom_controls(tk, h)));
+    let header = controls(tk)
         .key("history-toolbar")
         .role("toolbar")
         .label(t("transactions:timeline.title"))
-        .child(scales(tk, h.scale).help(t("transactions:timeline.legend")));
-    let wide = width >= tk.r(36.);
-    if ready && wide {
-        header = header.child(board::zoom_controls(tk, h));
-    }
-    let mut actions = row().gap(tk.r(0.5)).center_y().flex_wrap();
+        .child(time);
+    let mut actions = row().gap(tk.r(0.5)).center_y().justify_end().flex_wrap();
     if ready {
-        actions = actions.child(board::tools(tk, h, h.index(ui), hide));
+        actions = actions.child(board::tools(tk, ui, h.index(ui), hide));
     }
     if !hide {
         actions = actions.child(table::filters_menu(app, tk, layer));
     }
-    card = card.child(header.child(actions));
+    card = card.child(header.child(actions.children(super::view_actions(app, tk))));
     if !hide && let Some(chips) = table::chips(app, tk) {
         let mut filters = row().w_full().gap(tk.r(0.5)).center_y().child(chips);
         if ui.filters.active_count() > 1 {
@@ -307,7 +393,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         }
         card = card.child(filters);
     }
-    if matches!(ui.list, ListState::Failed(_)) && !ui.refreshing {
+    if matches!(ui.list, ListState::Failed(_)) && !refreshing {
         return card.child(
             controls(tk)
                 .child(caption(tk, t("transactions:route.unavailable.title")).role("alert"))
@@ -325,7 +411,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 ),
         );
     }
-    if ui.refreshing || ui.list != ListState::Ready {
+    if refreshing || ui.list != ListState::Ready {
         return card.child(caption(tk, t("transactions:table.virtual.refreshing")));
     }
     if h.calendar.as_ref().is_some_and(|c| c.failed) {
@@ -349,8 +435,14 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 ),
         );
     }
-    if h.calendar.as_ref().is_some_and(|c| !c.ready && !c.fallback) {
-        return card.child(caption(tk, t("transactions:table.virtual.refreshing")).role("status"));
+    if h.remote().is_none() && h.calendar.as_ref().is_some_and(|c| !c.ready && !c.fallback) {
+        // As tall as the board it stands in for, so the page does not jump.
+        return card.child(
+            col()
+                .w_full()
+                .min_h(h.frame.get()[1])
+                .child(caption(tk, t("transactions:table.virtual.refreshing")).role("status")),
+        );
     }
     let count = if h.remote().is_some() {
         tc("transactions:timeline.events", total, &[])
@@ -399,41 +491,60 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         };
     }
     let index = h.index(ui);
-    let label_w = tk.r(if wide { 8. } else { 7. });
-    let min_w = min_column(tk, h.zoom);
-    let visible = capacity(width, label_w, min_w).min(index.columns.len());
+    let min_w = min_column(tk.r(1.), h.zoom);
+    let (visible, label_w) = columns(width, tk.r(1.), min_w, index.columns.len());
+    let live = h.live_in(index);
+    let (position, shown, label_w) = match live {
+        Some([lo, hi]) => {
+            let label_w = names_beside(width, tk.r(1.), min_w, hi - lo);
+            (lo, hi - lo, label_w)
+        }
+        None => (h.position(index, visible), visible as f32, label_w),
+    };
+    let visible = shown.ceil() as usize;
     h.visible.set(visible);
-    let position = h.position(index, visible);
     let first = position.floor() as usize;
-    let end = (position.ceil() as usize + visible).min(index.columns.len());
+    let end = ((position + shown).ceil() as usize).min(index.columns.len());
     let cols = &index.columns[first..end];
-    let lanes = cols
-        .iter()
-        .flat_map(|c| c.lanes.keys().copied())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
-    let mut navigation = controls(tk).child(scope);
-    if !wide {
-        navigation = navigation.child(board::zoom_controls(tk, h));
+    let mut lanes: BTreeSet<_> = cols.iter().flat_map(|c| c.lanes.keys().copied()).collect();
+    if h.moving() {
+        // Rows leaving in between would move the others from under the hand.
+        lanes.extend(h.lanes.borrow().iter().copied());
     }
-    if index.columns.len() > visible {
-        card = card.child(overview::strip(tk, h, index, first..end, width, hide));
+    // A wallet keeps its row through the whole history if there is room for all.
+    if board::steady(ui, tk, index, hide) {
+        lanes.extend(0..index.wallets.len());
     }
+    h.lanes.replace(lanes.clone());
+    let lanes: Vec<_> = lanes.into_iter().collect();
+    // A zoomed board keeps the navigator that can zoom it back.
+    let count = index.columns.len();
+    let span = overview::Span {
+        count,
+        visible,
+        width,
+        rem: tk.r(1.),
+        position,
+    };
+    h.layout.set(Some((span, label_w)));
+    let strip = (count > visible
+        || count > 1 && (live.is_some() || h.zoom != 0. || h.brush.active()))
+    .then(|| overview::strip(tk, h, index, span, label_w, hide));
     if lanes.is_empty() {
         return card
             .child(
                 col()
                     .key(GRID)
                     .w_full()
-                    .min_h(tk.r(15.))
+                    .min_h(tk.r(15.).max(h.frame.get()[1]))
                     .center()
                     .child(caption(tk, t("transactions:table.virtual.refreshing")).role("status")),
             )
-            .child(navigation);
+            .children(strip)
+            .child(scope);
     }
     let grid_w = width.max(label_w + min_w);
-    let cell_w = (grid_w - label_w) / visible as f32;
+    let cell_w = (grid_w - label_w) / shown;
     let labels: Vec<_> = cols
         .iter()
         .enumerate()
@@ -461,6 +572,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         tk,
         hide,
         index,
+        span,
         first,
         offset: position.fract() * cell_w,
         columns: cols,
@@ -469,27 +581,44 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         width: grid_w,
         label_w,
         cell_w,
-        node_limit: tk.r(17.),
+        node_limit: min_w * 1.12,
+        voids: vec![],
     };
+    board.voids = board.find_voids();
     board.fit_amounts();
     board.offset = position.fract() * board.cell_w;
-    board.width = board.width.max(label_w + board.cell_w * visible as f32);
-    let (graph, details) = board.render();
+    board.width = board.width.max(label_w + board.cell_w * shown);
+    if !h.moving() {
+        h.wide.set(board.width > width + 0.5);
+    }
+    let (graph, details, vertical) = board.render();
+    answer::card(app, tk, &board, layer);
+    tail::card(app, tk, &board, layer);
     card = card
-        .child(col().key(GRID).w_full().min_w(0.).child({
-            let plot = navigation::interactive_plot(graph, &board, width, visible);
-            if board.width > width + 0.5 {
-                ui::table::hscroll(
-                    "history-wide-amount",
-                    t("transactions:timeline.title"),
-                    board.width,
-                    plot,
-                )
-            } else {
-                plot
-            }
-        }))
-        .child(navigation);
+        .child(
+            col()
+                .key(GRID)
+                .role("group")
+                .label(t("transactions:timeline.title"))
+                .description(t("transactions:timeline.legend"))
+                .w_full()
+                .min_w(0.)
+                .child({
+                    let plot = navigation::interactive_plot(graph, &board, vertical);
+                    if h.wide.get() {
+                        ui::table::hscroll(
+                            "history-wide-amount",
+                            t("transactions:timeline.title"),
+                            board.width,
+                            plot,
+                        )
+                    } else {
+                        plot
+                    }
+                }),
+        )
+        .children(strip)
+        .child(scope);
     if let Some(list) = details {
         card = card.child(list.key("history-selection"));
     }
@@ -516,15 +645,24 @@ fn description(r: &Row, hide: bool) -> String {
     parts.join(" · ")
 }
 
-fn events(ui: &TxUi, tk: &Tk, activity: &Activity, heading: &str, hide: bool) -> El {
+fn events(ui: &TxUi, tk: &Tk, activity: &Activity, name: &str, date: &str, hide: bool) -> El {
     let header = controls(tk)
         .child(
-            text(heading.to_owned())
-                .font(tk.tsm(600.))
-                .color(tk.fg)
-                .truncate()
+            row()
+                .center_y()
+                .gap(tk.r(0.375))
                 .shrink()
-                .help_when_truncated(heading.to_owned()),
+                .child(
+                    text(name.to_owned())
+                        .key("history-selected-wallet")
+                        .font(tk.tsm(600.))
+                        .color(tk.fg)
+                        .max_lines(2)
+                        .elide_middle()
+                        .shrink()
+                        .help_when_truncated(name.to_owned()),
+                )
+                .child(caption(tk, format!("· {date}")).key("history-selected-date")),
         )
         .child(caption(
             tk,
@@ -605,7 +743,7 @@ fn events(ui: &TxUi, tk: &Tk, activity: &Activity, heading: &str, hide: bool) ->
             .w_full()
             .h(list_h)
             .role("region")
-            .label(heading.to_owned())
+            .label(format!("{name} · {date}"))
             .focusable(true)
             .scroll(rune::ScrollSpec {
                 stick_bottom: false,
@@ -634,7 +772,8 @@ fn selected_row(ui: &TxUi, pos: usize) -> Option<&Row> {
         if let Some(row) = c.event(h.selected.as_ref()?, pos) {
             return Some(row);
         }
-        if pos == activity.first_gap.unwrap_or(0) {
+        // The representative the calendar picks for a period.
+        if pos == activity.shown() {
             return c.previews.get(*activity.rows.first()?);
         }
         return None;
@@ -716,7 +855,32 @@ fn event_row(ui: &TxUi, tk: &Tk, pos: usize, hide: bool) -> El {
             super::open_detail(a, &id, "classify");
         }
     });
-    let mut actions = row().gap(tk.r(0.25)).child(reveal);
+    let mut actions = row().gap(tk.r(0.25));
+    if !hide && r.question && !ui.answers.showing() {
+        let id = r.id.clone();
+        let name = t("transactions:timeline.answer.action");
+        actions = actions.child(
+            button(
+                tk,
+                format!("history-answer-{pos}"),
+                Variant::Outline,
+                Size::Xs,
+                Some(&I::CIRCLE_HELP),
+                &name,
+                true,
+            )
+            .label(format!("{name} · {} · {label}", pos + 1))
+            .on_press(move |a: &mut App| {
+                if valid(a)
+                    && selected_row(&a.txs, pos).is_some_and(|r| r.id == id)
+                    && let Some((slot, wallet)) = a.txs.timeline.selected.clone()
+                {
+                    answer::open(a, slot, &wallet, pos);
+                }
+            }),
+        );
+    }
+    actions = actions.child(reveal);
     if !hide {
         actions = actions.child(classify);
     }
@@ -826,8 +990,15 @@ mod tests;
 // SYNTHETIC. Sparse years, a dense Lightning month, paired wallet moves and
 // two independently reported journal gaps. Only the local list is replaced.
 pub(super) fn scene(app: &mut App, focused: bool) {
+    scene_with_wallets(app, focused, &[]);
+}
+
+pub(super) fn scene_with_wallets(app: &mut App, focused: bool, extra: &[&str]) {
     use serde_json::json;
     app.navigate("/transactions?period=all");
+    // The timeline asks for more than the table. Loading as the table would
+    // replace the synthetic rows on the next poll.
+    app.txs.timeline.open = true;
     super::prime(app, false);
     let mut rows = vec![];
     for year in 2016..=2024 {
@@ -841,12 +1012,20 @@ pub(super) fn scene(app: &mut App, focused: bool) {
     rows.extend([
         json!({"id":"missing-basis","account":"Vault","amountSat":-11000000,"asset":"BTC","date":"2021-02-02 12:00","queueStatus":"review","quarantineReason":"insufficient_lots"}),
         json!({"id":"buy","account":"Bitstamp","amountSat":5500000,"asset":"BTC","date":"2025-01-11 13:10","counter":"BTC / EUR","paymentMethod":"Exchange","conf":1}),
-        json!({"id":"send","account":"Bitstamp -> Vault","type":"Transfer","asset":"BTC","date":"2025-02-12 08:15","pair":{"type":"transfer","outWallet":"Bitstamp","inWallet":"Vault","outAmountSat":5001000,"inAmountSat":5000000,"outAsset":"BTC","inAsset":"BTC"},"conf":1}),
+        json!({"id":"send","account":"Bitstamp -> Vault","type":"Transfer","asset":"BTC","date":"2025-02-12 08:15","pair":{"type":"transfer","outWallet":"Bitstamp","inWallet":"Vault","outAmountSat":5001000,"inAmountSat":5000000,"feeSat":1000,"outAsset":"BTC","inAsset":"BTC"},"conf":1}),
         json!({"id":"topup","account":"Vault -> Phoenix","type":"Transfer","asset":"BTC","date":"2025-04-04 15:10","pair":{"type":"transfer","outWallet":"Vault","inWallet":"Phoenix","outAmountSat":300100,"inAmountSat":300000,"outAsset":"BTC","inAsset":"BTC"},"conf":1}),
         json!({"id":"missing-source","account":"Vault","amountSat":1730000,"asset":"BTC","date":"2025-05-04 07:33","queueStatus":"review","quarantineReason":"ownership_transfer_source_missing","conf":1}),
         json!({"id":"sale","account":"Bitstamp","amountSat":-500000,"asset":"BTC","date":"2025-06-07 17:20","counter":"BTC / EUR","paymentMethod":"Exchange","conf":1}),
         json!({"id":"lunch","account":"Phoenix","amountSat":-15400,"asset":"BTC","date":"2025-06-12 14:15","counter":"Café","paymentMethod":"Lightning","conf":1}),
     ]);
+    for (i, wallet) in extra.iter().enumerate() {
+        let month = i % 6 + 1;
+        rows.push(json!({
+            "id":format!("savings-{i}"), "account":wallet,
+            "amountSat":(i + 1) * 250000, "asset":"BTC", "counter":"BTC / EUR",
+            "date":format!("2025-{month:02}-12 09:00"), "conf":1
+        }));
+    }
     let fiat = super::fiat_mode(app);
     let ui = &mut app.txs;
     ui.rows = rows.iter().map(Row::parse).collect();
@@ -858,7 +1037,6 @@ pub(super) fn scene(app: &mut App, focused: bool) {
     ui.invalidate_wallet_labels();
     ui.refilter(fiat);
     ui.timeline.open = true;
-    ui.timeline.zoom = -1;
     if focused {
         ui.timeline
             .select(Slot::new("2025-05-04", Scale::Month), "Vault".to_owned(), 0);

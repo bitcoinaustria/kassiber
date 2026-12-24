@@ -78,6 +78,7 @@ macOS builds require macOS 13 (Ventura) or later for Rune's native Metal rendere
 Linux builds need `pkg-config`, fontconfig and the Wayland client headers
 (`libfontconfig1-dev libwayland-dev libxkbcommon-dev`), the USB and camera
 build dependencies above, and Vulkan, libusb 1.0 and libudev at run time.
+Reading a hardware wallet needs the vendor’s udev rules.
 
 ## Checks
 

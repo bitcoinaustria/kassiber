@@ -66,12 +66,12 @@ TX = ["--scene", "open-tx", "--tx", "{fx:full}"]  # parity/fixtures.json
 ov("shell-search", [], [("key", "k", "cmd")], "sh-search-dialog", "glass_dialog")
 ov("shell-books", [], [("tap", "sh-book-crumb")], "sh-books-surface", "popover")
 ov("shell-alpha", [], [("tap", "sh-alpha")], "sh-alpha-pop-surface", "popover")
-ov("shell-refresh-menu", R("/transactions"), [("tap", "sh-more"), ("tap", "sh-refresh-caret")], "sh-refresh-menu-surface", "menu (no refresh action is pressed)")
-ov("shell-theme-menu", R("/transactions"), [("tap", "sh-more"), ("tap", "sh-theme")], "sh-theme-menu-surface", "menu")
+ov("shell-refresh-menu", R("/transactions"), [("tap", "sh-refresh-caret")], "sh-refresh-menu-surface", "menu (only the caret; no item is pressed)")
+ov("shell-more-menu", R("/transactions"), [("tap", "sh-more")], "sh-more-menu", "menu")
 ov("shell-privacy-menu", [], [("tap", "sh-privacy")], "sh-privacy-menu-surface", "menu")
-ov("shell-network", [], [("tap", "sh-more"), ("tap", "sh-network")], "sh-network-pop-surface", "popover (opening probes nothing)")
-ov("shell-notifications", S("notifications-recent"), [], "sh-notifications-surface", "popover")
-ov("shell-settings-modal", [], [("tap", "sh-settings")], "set-backdrop", "root-level blur backdrop (its own fade)")
+ov("shell-books-folded", S("collapsed"), [("tap", "sh-book-crumb")], "sh-books-surface", "popover")
+ov("shell-network", [], [("tap", "sh-network")], "sh-network-pop-surface", "popover (opening probes nothing)")
+ov("shell-notifications", R("/transactions"), [("tap", "sh-bell")], "sh-notifications-surface", "popover")
 ov("shell-toast", S("reports-logs"), [("tap", "logs-copy")], "sh-toast1", "toast (headless clipboard)")
 ov("shell-sync-card", S("sync-card"), [("tap", "sh-sync-close"), ("tap", "sh-bell"), ("tap", "sh-note-running")], "sh-sync-card", "card under a wrapper (fake sync state; nothing is sent)")
 # ---- settings ----
@@ -81,7 +81,7 @@ ov("settings-dialog", [], [("tap", "sh-settings"), ("tap", "set-nav-data"), ("ta
 ov("overview-add-connection", [], [("tap", "sh-more"), ("tap", "add-connection")], "add-connection-dialog", "dialog")
 ov("chart-controls-sheet", [], [("tap", "gear-0"), ("tap", "gear-menu-0-item9")], "controls-scrim", "root-level blur scrim; the sheet slides in")
 # ---- transaction detail ----
-ov("txdetail-dialog", S("detail-details"), [("wheel", 1100, 600, -1500), ("tap", "txd-attach-links")], "txd-links-dialog", "dialog (never submitted)")
+ov("txdetail-dialog", S("detail-details"), [("wheel", 1100, 600, -1500), ("tap", "txd-attach"), ("tap", "txd-attach-links")], "txd-links-dialog", "dialog (never submitted)")
 ov("txdetail-select", TX + ["--tab", "classify"], [("wheel", 1100, 600, -400), ("tap", "txd-label")], "txd-label-menu", "select")
 ov("txdetail-add-menu", S("detail-details"), [("tap", "txd-add-surface")], "txd-add-menu", "menu")
 # ---- assistant ----
@@ -101,7 +101,7 @@ ov("review-cause-dialog", R("/review"), [("tapre", "rv-cause-.*-accept")], "rv-p
 ov("wallets-detail-menu", S("wallets-detail-spending"), [("tap", "wd-more")], "wd-menu", "menu")
 ov("wallets-detail-dialog", S("wallets-detail-spending"), [("tap", "wd-more"), ("tap", "wd-menu-edit")], "wd-edit", "dialog (never saved)")
 ov("wallets-detail-select", S("wallets-detail-spending"), [("tap", "wd-more"), ("tap", "wd-menu-edit"), ("tap", "wd-edit-backend")], "wd-edit-backend-menu", "select")
-ov("wallets-add-scanner", [], [("tap", "sh-more"), ("tap", "add-connection"), ("tap", "add-method-import"), ("tap", "add-scan")], "scanner-dialog", "dialog (no camera)")
+ov("wallets-add-scanner", [], [("tap", "sh-more"), ("tap", "add-connection"), ("tap", "add-continue"), ("tap", "add-scan")], "scanner-dialog", "dialog (no camera)")
 ov("wallets-add-select", S("wallets-import-review"), [("tap", "connection-backend")], "connection-backend-menu", "select")
 ov("wallets-node-sheet", S("wallets-node-channels"), [("tap", "node-channel-row-ch-alpha")], "node-sheet-overlay", "root-level blur overlay; the sheet slides in", needs="a Lightning node connection")
 # ---- reports ----

@@ -26,7 +26,7 @@ pub(in crate::wallets) fn payment_active(a: &App) -> bool {
             .draft
             .as_ref()
             .is_some_and(|f| !f.receiving)
-        && super::super::signers::visible(a)
+        && super::super::roster::visible(a)
         && super::super::current(a).is_some()
 }
 
@@ -38,7 +38,7 @@ pub(in crate::wallets) fn payment_page(
 ) -> Option<El> {
     let d = &a.wallets.detail;
     let f = d.draft.as_ref().filter(|f| !f.receiving)?;
-    if !super::super::signers::visible(a) {
+    if !super::super::roster::visible(a) {
         return None;
     }
     let wallet = super::super::current(a)?;
@@ -238,7 +238,7 @@ pub(in crate::wallets) fn payment_page(
             } else {
                 t(TITLES[step])
             },
-            nav: super::super::task_views(a, tk, &wallet),
+            nav: super::super::task_views(a, cx, tk, &wallet),
             wallet: super::super::task_wallet(a, tk, &wallet),
             network,
             script: super::super::hero::script(a, &wallet),
@@ -805,6 +805,7 @@ pub(super) mod tests {
 
     pub(in crate::wallets::detail::draft) fn payment() -> App {
         let mut a = quiet_app();
+        a.onboarding.identity = Some(Default::default());
         a.prefs.experimental_pro = true;
         a.prefs.experimental_sharing = true;
         a.locked = false;

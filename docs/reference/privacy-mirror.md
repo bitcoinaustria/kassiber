@@ -13,7 +13,7 @@ For private owner assertions and a watch-only comparison of selected Bitcoin
 inputs, use [Private origins](private-origins.md). It reuses the public
 observer without feeding answers back into Mirror.
 
-- Open **Analysis → Privacy Mirror** to see a local Bitcoin
+- Open **Extras → Privacy Mirror** to see a local Bitcoin
   example when a path is available, then a summary of your activity and coverage.
   The **Tools** menu (•••) opens the full investigation, draft spend checks,
   attribution datasets and the assistant when enabled.
@@ -136,6 +136,10 @@ with an up-to-date index takes about 0.45 s, after a small change about 0.8 s,
 and a first full index build about 4 s.
 
 ## Audience projection
+
+**Show local outputs** opens a separate [private comparison](private-origins.md).
+Only the explicit action reads the inventory for this panel. The selection,
+answers and results stay out of the public report and assistant handoffs.
 
 The desktop daemon receives local physical references for navigation. CLI
 exports and AI dispatch instead receive book/process-scoped `ca-ref:` handles

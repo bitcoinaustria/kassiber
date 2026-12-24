@@ -131,12 +131,15 @@ fn import_long(a: &mut App) {
         a,
         "/Users/me/Library/Mobile Documents/com~apple~CloudDocs/Steuer/Kassiber Archiv 2017–2026/Familie Musterhuber",
     );
+    a.onboarding.import_path_visible = true;
 }
 
 /// SYNTHETIC: [`import_long`] unlocked: a book with a long unbroken name and two profiles
 /// whose names differ only at the end (nothing is opened; the books are placeholders).
 fn import_long_unlocked(a: &mut App) {
     import_long(a);
+    a.onboarding.import_path_visible = false;
+    a.onboarding.import_unlocked = true;
     a.onboarding.import_pass.focused = false;
     let profile = |id: &str, year: &str, active: bool| {
         json!({
@@ -206,6 +209,39 @@ pub static SCENES: &[crate::app::Scene] = &[
         super::choose_protocol(a, BackendKind::BitcoinRpc);
         a.onboarding.form.backend_url = TextEdit::new("http://127.0.0.1:8332");
     }),
+    ("onboarding-node-existing", |a| {
+        setup_at(a, 1);
+        a.onboarding.node.setup = true;
+        super::node::prime(a);
+        a.onboarding.node.pruned = true;
+        a.onboarding.node.status = json!({"stage":"idle","installed":false,"available_gb":400,
+            "pruned":true,"existing":true,"configured":false,
+            "location_id":"preview","data_dir":"/Volumes/Bitcoin SSD/Bitcoin"});
+    }),
+    // Adopted, started once and stopped: the note about its blocks stays.
+    ("onboarding-node-existing-stopped", |a| {
+        setup_at(a, 1);
+        a.onboarding.node.setup = true;
+        super::node::prime(a);
+        a.onboarding.node.pruned = true;
+        a.onboarding.node.status = json!({"stage":"stopped","installed":true,"available_gb":400,
+            "pruned":true,"existing":true,"configured":true,
+            "location_id":"saved","data_dir":"/Volumes/Bitcoin SSD/Bitcoin"});
+    }),
+    ("onboarding-node-in-use", |a| {
+        setup_at(a, 1);
+        a.onboarding.node.setup = true;
+        super::node::prime(a);
+        a.onboarding.node.status = json!({"stage":"in_use","installed":true,"available_gb":400,
+            "pruned":false,"existing":true,"configured":false,
+            "location_id":"preview","data_dir":"/Volumes/Bitcoin SSD/Bitcoin"});
+    }),
+    ("onboarding-core-not-found", |a| {
+        setup_at(a, 1);
+        super::choose_existing(a);
+        super::choose_protocol(a, BackendKind::BitcoinRpc);
+        super::node::no_node_found(a);
+    }),
     ("onboarding-node-overview", |a| node_overview(a, "syncing")),
     ("onboarding-node-ready", |a| node_overview(a, "synced")),
     ("onboarding-start", welcome),
@@ -223,11 +259,6 @@ pub static SCENES: &[crate::app::Scene] = &[
     ("onboarding-copy", |a| {
         welcome(a);
         crate::settings::devices::sample(a, "preview")
-    }),
-    #[cfg(feature = "pro")]
-    ("onboarding-existing", |a| {
-        welcome(a);
-        a.onboarding.select = Some("onb-existing".into());
     }),
     ("onboarding-demo-choice", |a| {
         welcome(a);
@@ -567,6 +598,25 @@ pub static SCENES: &[crate::app::Scene] = &[
         long_values(a, 4);
     }),
     ("onboarding-import-long", import_long),
+    ("onboarding-import-many", |a| {
+        import_long_unlocked(a);
+        let groups: Vec<_> = ["Privat", "Verein"]
+            .iter()
+            .enumerate()
+            .map(|(index, group)| {
+                let books: Vec<_> = (2021..=2026)
+                    .map(|year| {
+                        json!({
+                            "id":format!("scene-{index}-{year}"), "name":format!("Buch {year}"),
+                            "active":index==0 && year == 2026, "accounts":2, "wallets":1
+                        })
+                    })
+                    .collect();
+                json!({"name":group, "currency":"EUR", "jurisdiction":"AT", "profiles":books})
+            })
+            .collect();
+        a.onboarding.import_snapshot = Some(json!({"workspaces":groups}));
+    }),
     ("onboarding-import-long-unlocked", import_long_unlocked),
     ("onboarding-import-long-unlocked-de", |a| {
         de(a);
@@ -671,12 +721,7 @@ fn disconnected_drive_offers_a_check_without_an_install_or_start() {
 fn welcome_controls_fit_and_menus_have_accessible_names() {
     for size in [(640., 540.), (2000., 1255.)] {
         for lang in Lang::ALL {
-            for trigger in [
-                "onb-lang",
-                "onb-demo",
-                #[cfg(feature = "pro")]
-                "onb-existing",
-            ] {
+            for trigger in ["onb-lang", "onb-demo"] {
                 let mut rt = setup_runtime(size);
                 rt.state.onboarding.flow = super::Flow::Start;
                 rt.state.prefs.lang = lang;
@@ -687,9 +732,11 @@ fn welcome_controls_fit_and_menus_have_accessible_names() {
                 let elements = rt.elements();
                 for key in [
                     "onb-create",
+                    "onb-open",
                     "onb-start-with-files",
                     "onb-demo",
-                    "onb-existing",
+                    #[cfg(feature = "pro")]
+                    "onb-join",
                     "onb-lang",
                 ] {
                     let [x, y, w, h] = elements
@@ -724,15 +771,14 @@ fn welcome_controls_fit_and_menus_have_accessible_names() {
 
 #[cfg(all(test, feature = "tooling", feature = "pro"))]
 #[test]
-fn welcome_existing_books_offers_folder_and_device_before_connecting() {
+fn welcome_offers_folder_and_device_before_connecting() {
     let mut rt = setup_runtime((640., 540.));
     rt.state.onboarding.flow = super::Flow::Start;
-    click(&mut rt, "onb-existing");
+    rt.frame(1. / 60.);
     assert!(rt.find("onb-open").is_some());
     assert!(!rt.state.onboarding.importing);
     assert!(!crate::settings::devices::welcome_open(&rt.state));
     click(&mut rt, "onb-join");
-    assert!(rt.state.onboarding.select.is_none());
     assert!(crate::settings::devices::welcome_open(&rt.state));
 }
 
@@ -846,23 +892,20 @@ fn welcome_offers_both_demos_without_starting_setup() {
 fn setup_requires_a_public_operator_and_offers_assistant_choices() {
     let mut rt = setup_runtime((1280., 1000.));
     rt.state.onboarding.flow = super::Flow::Start;
-    rt.click("onb-create");
-    // The quiet runtime has no daemon. While the local reads are outstanding
-    // Continue must stay disabled.
-    rt.click("onb-continue");
-    assert_eq!(rt.state.onboarding.step, 0);
-    rt.update(|a, _| {
-        a.onboarding.folder_read = None;
-        a.onboarding.defaults_ticket = None;
-        super::set_folder(
-            &mut a.onboarding,
-            super::Folder::Known {
-                books: false,
-                encrypted: false,
-            },
-        );
-    });
-    rt.click("onb-continue");
+    click(&mut rt, "onb-create");
+    super::folder_tests::deliver(
+        &mut rt.state,
+        super::TAG_FOLDER,
+        json!({"workspaces":0}),
+        None,
+    );
+    super::folder_tests::deliver(
+        &mut rt.state,
+        super::TAG_DEFAULTS,
+        json!({"backends":[]}),
+        None,
+    );
+    click(&mut rt, "onb-continue");
     assert_eq!(rt.state.onboarding.step, 1);
     assert!(rt.state.onboarding.form.backend_mode.is_none());
     assert!(rt.find("onb-sync-skip").is_some());
@@ -896,13 +939,11 @@ fn setup_requires_a_public_operator_and_offers_assistant_choices() {
     assert!(rt.state.onboarding.form.ai_off);
     rt.click("onb-back");
     rt.update(|a, _| {
-        super::set_folder(
-            &mut a.onboarding,
-            super::Folder::Known {
-                books: true,
-                encrypted: false,
-            },
-        );
+        a.onboarding.form.books_before = Some(true);
+        a.onboarding.form.folder = super::Folder::Known {
+            books: true,
+            encrypted: false,
+        };
         a.onboarding.form.public_server = None;
         a.prefs.ai_features = true;
     });
@@ -913,6 +954,27 @@ fn setup_requires_a_public_operator_and_offers_assistant_choices() {
     assert!(rt.state.sent.iter().all(|(k, _)| !k.starts_with("ai.")
         && k != "ui.backends.electrum.test"
         && k != "ui.network.offline.set"));
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn onboarding_keeps_restriction_but_requires_acknowledgement_for_each_agent() {
+    let mut rt = setup_runtime((1280., 1000.));
+    rt.state.onboarding.step = 2;
+    rt.state.onboarding.form.backend_mode = Some(BackendMode::Default);
+    rt.click("onb-ai-way-app");
+    rt.click("onb-ai-agent-claude");
+    rt.click("onb-ai-restrict");
+    assert!(rt.state.onboarding.form.ai.restrict);
+    assert!(!rt.state.onboarding.form.ai_complete());
+    rt.click("onb-ai-ack");
+    assert!(rt.state.onboarding.form.ai_complete());
+    rt.click("onb-ai-agent-codex");
+    assert!(rt.state.onboarding.form.ai.restrict);
+    assert!(!rt.state.onboarding.form.ai_complete());
+    rt.click("onb-ai-way-app");
+    assert!(rt.find("onb-ai-way-off").is_some());
+    assert!(rt.state.sent.iter().all(|(k, _)| !k.starts_with("ai.")));
 }
 
 #[cfg(all(test, feature = "tooling"))]

@@ -584,8 +584,8 @@ mod tests {
             "welcome",
         ] {
             let mut a = payment();
-            if case != "welcome" {
-                a.onboarding.identity = Some(Default::default());
+            if case == "welcome" {
+                a.onboarding.identity = None;
             }
             if case != "open" {
                 close(&mut a);

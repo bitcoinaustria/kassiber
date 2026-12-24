@@ -171,8 +171,8 @@ impl Folder {
 #[derive(Clone)]
 pub struct Form {
     pub workspace: TextEdit,
-    /// The hidden default book label (no field in the web either).
-    pub profile: String,
+    /// The first book inside the set.
+    pub profile: TextEdit,
     pub tax_country: String,
     pub fiat: String,
     pub long_term_days: TextEdit,
@@ -186,6 +186,8 @@ pub struct Form {
     pub migrate_credentials: bool,
     pub update_checks: bool,
     pub core_ref: Option<(String, String)>,
+    /// The data folder `core_ref` was found in, when the user picked one.
+    pub core_folder: Option<String>,
     /// A recommendation never selects a server.
     pub backend_mode: Option<BackendMode>,
     pub include_liquid: bool,
@@ -226,7 +228,7 @@ impl Default for Form {
     fn default() -> Form {
         Form {
             workspace: TextEdit::new(DEFAULT_BOOKS_NAME),
-            profile: "Private".into(),
+            profile: TextEdit::new("Private"),
             tax_country: "at".into(),
             fiat: "EUR".into(),
             long_term_days: TextEdit::new("365"),
@@ -244,6 +246,7 @@ impl Default for Form {
             update_checks: true,
             backend_mode: None,
             core_ref: None,
+            core_folder: None,
             include_liquid: false,
             public_server: None,
             backend_kind: BackendKind::Electrum,
@@ -784,7 +787,8 @@ impl Form {
 
     pub fn identity_complete(&self) -> bool {
         !self.workspace.text.trim().is_empty()
-            && !self.profile.trim().is_empty()
+            && !self.profile.text.trim().is_empty()
+            && crate::book_name::supported(self.profile.text.trim())
             && !self.name_taken()
     }
 
@@ -1057,7 +1061,7 @@ impl Form {
         };
         let mut args = json!({
             "workspace_label": or(self.workspace.text.trim(), DEFAULT_BOOKS_NAME),
-            "profile_label": or(self.profile.trim(), "Private"),
+            "profile_label": or(self.profile.text.trim(), "Private"),
             "tax_country": self.tax_country,
             "fiat_currency": self.fiat,
             "tax_long_term_days": long_term_days,
@@ -1096,6 +1100,9 @@ impl Form {
             }
             if let Some(reference) = self.detected_ref() {
                 b["credential_ref"] = json!(reference);
+                if let Some(folder) = &self.core_folder {
+                    b["core_folder"] = json!(folder);
+                }
             }
             args["backend"] = b;
         }
@@ -1207,8 +1214,13 @@ pub struct LaunchBook {
 
 impl LaunchBook {
     pub fn to_json(&self) -> Value {
+        let target = match self.imported.as_deref() {
+            None => "launch",
+            Some(key) if crate::persist::model::is_book_key(key) => key,
+            Some(_) => return Value::Null,
+        };
         json!({
-            "target": self.imported.as_deref().unwrap_or("launch"),
+            "target": target,
             "encrypted": self.encrypted,
             "customBackend": self.custom_backend,
         })
@@ -1285,6 +1297,16 @@ mod tests {
 
     fn form() -> Form {
         Form::default()
+    }
+
+    #[test]
+    fn only_the_first_book_name_must_be_a_report_token() {
+        let mut f = form();
+        f.workspace = TextEdit::new("My group, 2026");
+        f.profile = TextEdit::new("Home:2026");
+        assert!(!f.identity_complete());
+        f.profile = TextEdit::new("Zuhause – 2026");
+        assert!(f.identity_complete());
     }
 
     /// Maple picked under "Through your subscription" (the Maple preset on the app way): the
@@ -1468,8 +1490,12 @@ mod tests {
         f.core_ref = Some((url.into(), "opaque".into()));
         let args = |f: &Form| f.complete_args(BackendMode::Custom, 0, "FIFO");
         assert_eq!(args(&f)["backend"]["credential_ref"], "opaque");
+        assert!(args(&f)["backend"].get("core_folder").is_none());
+        f.core_folder = Some("/drive/Bitcoin".into());
+        assert_eq!(args(&f)["backend"]["core_folder"], "/drive/Bitcoin");
         f.use_proxy = true;
         assert!(args(&f)["backend"].get("credential_ref").is_none());
+        assert!(args(&f)["backend"].get("core_folder").is_none());
         f.use_proxy = false;
         f.backend_url = TextEdit::new("http://127.0.0.1:8332");
         assert!(args(&f)["backend"].get("credential_ref").is_none());
@@ -1562,7 +1588,8 @@ mod tests {
 
     #[test]
     fn identity_keeps_no_paths() {
-        let id = Identity {
+        let mut id = Identity {
+            project_alias: Some("Catalog name".into()),
             name: "Private".into(),
             workspace: "My Books".into(),
             profile: "Private".into(),
@@ -1573,7 +1600,7 @@ mod tests {
             ..Default::default()
         };
         let v = id.launch_book().to_json();
-        for private in ["/tmp", "Private", "My Books", "AT"] {
+        for private in ["/tmp", "Private", "My Books", "Catalog name", "AT"] {
             assert!(!v.to_string().contains(private));
         }
         let restored = LaunchBook::from_json(&v).unwrap().resume();
@@ -1581,5 +1608,9 @@ mod tests {
         assert!(restored.workspace.is_empty() && restored.profile.is_empty());
         assert_eq!(book_identity_key(Some(&restored), None), id.imported);
         assert!(LaunchBook::from_json(&json!({"target": "/x", "encrypted": true})).is_none());
+        for invalid in ["/x", "launch"] {
+            id.imported = Some(invalid.into());
+            assert!(id.launch_book().to_json().is_null());
+        }
     }
 }

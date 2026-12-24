@@ -593,7 +593,9 @@ pub fn trust_for(url: &str, has_proxy: bool, kind: Option<&str>, owner: Option<O
     let onion = host.ends_with(".onion");
     let proxied =
         has_proxy && kind.is_none_or(|k| PROXY_AWARE.contains(&k.to_lowercase().as_str()));
-    if is_local_host(&host) {
+    // Kassiber reaches Core Lightning only through this computer's `lightning-cli`.
+    let own_cli = url.trim().to_lowercase().starts_with("cln://local");
+    if own_cli || is_local_host(&host) {
         return Trust {
             posture: Posture::OnDevice,
             label: t("settings:trust.onDevice"),

@@ -130,6 +130,8 @@ const SENSITIVE_KEYS: &[&str] = &[
     "token",
     "descriptor",
     "change_descriptor",
+    "wallet_material",
+    "bare_key",
     "blinding_key",
     "auth_header",
     "password",
@@ -1338,11 +1340,14 @@ impl Supervisor {
         // AI provider kinds may keep keys in the OS store (`augment_ai_provider_secret_args`).
         let bridged = crate::secrets::bridge::augment_args(kind, args);
         let args = bridged.as_ref().unwrap_or(args);
-        let line = if args.is_null() {
+        let mut line = if args.is_null() {
             json!({"request_id": request_id, "kind": kind})
         } else {
             json!({"request_id": request_id, "kind": kind, "args": args})
         };
+        if crate::kinds::exchange_stream(kind) {
+            line["report_progress"] = Value::Bool(true);
+        }
         p.started_node |= kind == "ui.node.start";
         match p.write(&line) {
             Ok(()) => Ok(p.pgen),

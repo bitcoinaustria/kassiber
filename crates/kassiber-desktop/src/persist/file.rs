@@ -263,9 +263,12 @@ mod tests {
         write(&path, &legacy).unwrap();
         assert_eq!(policy(), Some(false));
         assert_eq!(read(&path), Some(legacy));
-        for version in [1, super::super::model::SCHEMA_VERSION] {
+        for version in [1, crate::persist::model::SCHEMA_VERSION] {
             for enabled in [false, true] {
-                let doc = json!({"schemaVersion": version, "ui": {"excludeUnencryptedFromBackups": enabled}});
+                let doc = json!({
+                    "schemaVersion": version,
+                    "ui": {"excludeUnencryptedFromBackups": enabled}
+                });
                 write(&path, &doc).unwrap();
                 assert_eq!(policy(), Some(enabled));
                 assert_eq!(read(&path), Some(doc));

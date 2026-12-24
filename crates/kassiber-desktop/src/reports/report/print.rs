@@ -408,6 +408,11 @@ fn selection(app: &App, form: Form) -> Option<Selection> {
 }
 fn active(app: &App) -> Option<&Preview> {
     let p = app.reports.print.as_ref()?;
+    if p.embedded
+        && !matches!(p.selection.form, Form::Report(fmt, false) if app.reports.report.dialog == Some(fmt))
+    {
+        return None;
+    }
     if matches!(p.export, Export::Idle) && busy(app, p.selection.form) {
         return None;
     }
@@ -510,7 +515,7 @@ fn back(app: &mut App) {
     close(app);
 }
 fn embedded(app: &App) -> Option<&Preview> {
-    active(app).filter(|p| p.embedded && matches!(p.selection.form,Form::Report(fmt,false) if app.reports.report.dialog==Some(fmt)))
+    active(app).filter(|p| p.embedded)
 }
 
 pub(super) fn dismiss_inline(app: &mut App) {
@@ -533,7 +538,9 @@ fn sync_dialog(app: &mut App) -> bool {
             let data = ui.current()?.ready()?;
             let austrian = super::model::region(data["jurisdictionCode"].as_str().unwrap_or(""))
                 == super::model::Region::At;
-            if busy(app, Form::Report(fmt, false))
+            if super::waiting_for_journals(app)
+                || ui.year.is_some_and(|year| data["year"] != year)
+                || busy(app, Form::Report(fmt, false))
                 || (fmt == Fmt::Pdf && austrian && data["e1kvApplies"] == false)
             {
                 return None;
@@ -2486,6 +2493,7 @@ mod tests {
         let mut app = crate::app::tests::quiet_app();
         app.route = Route("/reports".into());
         app.reports.report.year = Some(2026);
+        app.reports.report.journal_entry_started = true;
         app.reports
             .report
             .update_wallets(vec![super::super::WalletChoice {
@@ -2493,7 +2501,6 @@ mod tests {
                 label: "A".into(),
                 chain: String::new(),
             }]);
-        app.reports.report.summary_snapshot = true;
         app.locked = false;
         app.prefs.privacy = Privacy::Normal;
         let form = Form::Report(Fmt::SummaryPdf, false);
@@ -2518,12 +2525,16 @@ mod tests {
         use super::super::{WalletChoice, files, model::Report};
         use crate::app::Load;
 
-        let size = (850., 800.);
         for (entry, key, report) in [
             ("rep-file-tax", "rep-fmt-tax-preview", "austrian_e1kv"),
             ("rep-file-wealth", "rep-fmt-wealth-preview", "wealth"),
             ("rep-file-summary", "rep-fmt-summary_pdf", "summary"),
         ] {
+            let size = if report == "summary" {
+                (1200., 800.)
+            } else {
+                (850., 800.)
+            };
             let desktop = rune::App::new(rune::AppSpec::<App> {
                 fonts: crate::FONTS,
                 families: (crate::sans_stack(), crate::MONO),
@@ -2587,7 +2598,39 @@ mod tests {
                 rt.state.reports.report.dialog
             );
             assert!(rt.state.reports.report.active.is_none());
-            if report != "summary" {
+            if report == "summary" {
+                rt.update(|app, _| {
+                    app.reports.report.update_wallets(
+                        ["a", "b"]
+                            .map(|id| WalletChoice {
+                                id: id.into(),
+                                label: id.into(),
+                                chain: if id == "b" { "Lightning" } else { "BTC" }.into(),
+                            })
+                            .to_vec(),
+                    );
+                });
+                click(&mut rt, "rep-names-1");
+                assert!(single_names(&rt.state));
+                click(&mut rt, "rep-wallets");
+                click(&mut rt, "rep-pick-clear");
+                rt.update(|app, _| {
+                    app.reports.report.wallet_filter = rune::TextEdit::new("LIGHT");
+                });
+                click(&mut rt, "rep-pick-all");
+                assert_eq!(rt.state.reports.report.wallet_draft, ["b"]);
+                assert_eq!(
+                    embedded(&rt.state).unwrap().options["wallets"],
+                    json!(["a"])
+                );
+                assert!(single_names(&rt.state));
+                click(&mut rt, "rep-pick-apply");
+                assert_eq!(
+                    embedded(&rt.state).unwrap().options["wallets"],
+                    json!(["b"])
+                );
+                assert!(!single_names(&rt.state));
+            } else {
                 for choice in ["rep-format-CSV", "rep-format-XLSX"] {
                     click(&mut rt, choice);
                     assert!(rt.find(key).is_none());
@@ -2906,10 +2949,7 @@ mod tests {
             )
         });
         let viewer = &active(&rt.state).unwrap().viewer;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        while viewer.decoding() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        viewer.wait_decoded();
         assert!(viewer.draft());
         for _ in 0..3 {
             rt.frame(1. / 60.);
@@ -2918,16 +2958,8 @@ mod tests {
         // The extra high-resolution image must follow the same revocation
         // boundary, even when it replaces an already visible base image.
         rt.update(|app, _| zoom(app, Zoom::Percent(300)));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        loop {
-            let mut ready = false;
-            rt.update(|app, tx| ready = poll(app, tx));
-            if ready {
-                break;
-            }
-            assert!(std::time::Instant::now() < deadline, "missing 300% image");
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        active(&rt.state).unwrap().viewer.wait_decoded();
+        rt.update(|app, tx| assert!(poll(app, tx), "missing 300% image"));
         assert_eq!(page_size(rt.frame_snapshot(1. / 60.)), Some([2550, 3400]));
 
         let (x, y) = rt.find("print-privacy_mode").unwrap();

@@ -1,15 +1,15 @@
-# Private Bitcoin origins and selected inputs
+# Compare the histories of Bitcoin outputs
 
 Use this local, watch-only read to ask whether combining specific unspent
 outputs could expose a connection between histories. It reads stored wallet
-inventory and the same public observer used for PSBT privacy. It never syncs
+inventory and uses the same public observer as PSBT privacy. It never syncs
 or fetches a parent, chooses inputs, changes locks, constructs a transaction,
 signs or broadcasts. For an actual proposal use the separate
 [PSBT preflight](local-chain-analysis.md#psbt-preflight-and-payjoin-proposals).
 
 ## Compare two outputs on desktop
 
-Open **Analysis → Privacy Mirror → Show local outputs**. Select two unspent
+Open **Extras → Privacy Mirror → Show local outputs**. Select two unspent
 Bitcoin outputs, even across different pages, then choose **Compare selected
 outputs**. The panel shows what an observer could infer above the two
 selected coins. Expand a coin to inspect its wallet ID and outpoint.
@@ -17,8 +17,8 @@ For a joint payment, enable the joint payment option before comparing.
 A common spend alone cannot prove common ownership.
 
 The explanation uses your optional answers about identity verification
-and other identifying evidence. Leave the verification question
-open if you do not know the origin. The comparison cannot verify live balances or fill gaps in
+and other identifying evidence. Leave the verification question open if
+you do not know the origin. The comparison cannot verify live balances or fill gaps in
 wallet history. Changing a selection or answer clears the previous result.
 
 **Clear and close**, leaving Privacy Mirror, switching books, locking or
@@ -57,11 +57,14 @@ For example, after replacing the placeholders with your own values, save
 ```
 
 Run `kassiber --machine reports private-origins --review-file review.json`.
+Use a regular local file without symlinks or parent-directory components.
+Omit `--review-file` for inventory alone. An empty path fails validation.
 For a public comparison alone omit `batches`. For a review without comparison
 omit `selected`. For a possible collaborative payment set `collaborative`
-to true alongside the selection. The local daemon accepts the same object
-inside `{"review": ...}` at `ui.reports.private_origins`, or empty arguments
-to inspect the active book. It accepts no file path or book override.
+to true alongside the selection. The [desktop daemon](daemon.md#desktop-invoke-contract)
+requires the active book's `expected_scope` and accepts this object as
+`review`. Omit `review` to inspect the inventory. It accepts no file path
+or book override.
 
 Protect the file and the output as sensitive data. The file stays outside
 the book, its encryption and its backups. The caller keeps the revision
@@ -99,7 +102,10 @@ reference never applies an answer to another payment.
   `{"revision":3,"author_ref":"owner","undo":2}` without `changes`.
 
 The whole review must validate against the current database, profile,
-network, inventory and graph. After a stale result inspect them again before
+network, inventory and graph. The public observer supports mainnet, testnet3,
+public signet and regtest. Regtest requires a bound chain instance.
+Mixed histories and testnet4 are unavailable for this comparison.
+After a stale result inspect the current holdings again before
 reusing any decisions. No claim can add a coin to the inventory. A current
 holding counts once under its wallet's coverage category. Amounts are decimal
 strings in integer msat. A mixed history lists possible origins. It gives
@@ -120,5 +126,11 @@ hypothesis. A new link is possible under ordinary common-input assumptions.
 Insufficient evidence gives no assurance. Compare the referenced outputs in
 [Chain Analysis](local-chain-analysis.md) before drawing conclusions.
 Public traversal uses the reduced PSBT baseline limits of 2,000 nodes, 6,000
-edges and depth 12. The private walk allows 4,096 visits across holdings and
+edges and depth 12. Reaching a limit or encountering missing, conflicting or
+stale history makes the public comparison inconclusive. An output with no
+observed successor is an expected endpoint for this historical comparison.
+It still needs separate confirmation of its current status. Your reviewed
+identity evidence remains separate from public coverage.
+
+The private walk allows 4,096 visits across holdings and
 depth 32. The review accepts up to 512 batches and 1 MiB.

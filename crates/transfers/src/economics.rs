@@ -8,6 +8,7 @@ mod routes;
 mod trades;
 use super::{dict, get, records, rows, AppError, Connection, Result, Scope, Value};
 use crate::sql::error;
+use bitcoin_hashes::{sha256, Hash};
 use kassiber_custody::{codec, components::review};
 use kassiber_pydecimal::{finite_price, Decimal};
 use kassiber_store::rusqlite::params;
@@ -31,6 +32,7 @@ fn parameter(args: &Value, key: &str, default: usize, max: usize) -> Result<usiz
 pub(super) fn list(conn: &Connection, scope: &Scope<'_>, args: &Value) -> Result<Value> {
     let limit = parameter(args, "limit", 50, 250)?;
     let offset = parameter(args, "offset", 0, usize::MAX)?;
+    let paths_only = matches!(get(args, "timeline_paths"), Some(Value::Bool(true)));
     let grouped = match get(args, "group_routes") {
         None | Some(Value::Null) => false,
         Some(Value::Bool(b)) => *b,
@@ -46,10 +48,10 @@ pub(super) fn list(conn: &Connection, scope: &Scope<'_>, args: &Value) -> Result
         .map(|_| parameter(args, "annual_index", 0, usize::MAX))
         .transpose()?;
     if !conn.is_autocommit() {
-        return read(conn, scope, offset, limit, index, grouped);
+        return read(conn, scope, offset, limit, index, grouped, paths_only);
     }
     let tx = conn.unchecked_transaction().map_err(error)?;
-    let result = read(&tx, scope, offset, limit, index, grouped);
+    let result = read(&tx, scope, offset, limit, index, grouped, paths_only);
     kassiber_store::debug_assert_no_write(&tx, true, "transfer economics");
     tx.rollback().map_err(error)?;
     result
@@ -80,6 +82,7 @@ fn history(conn: &Connection, scope: &Scope<'_>) -> Result<(BTreeMap<String, Jso
         inactive,
     ))
 }
+
 fn quote_currency(s: &str) -> bool {
     kassiber_transactions::FIAT_CODES.contains(&s)
 }
@@ -89,6 +92,13 @@ fn symbol(s: &str) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
 }
+/// Coinos Spending, or a BTCPay store wallet of the Bark plugin under any ID its payment
+/// method has had.
+const ARK_WALLET: &str =
+    "(lower(w.kind)='coinosv3' OR lower(w.kind)='custom' AND json_valid(w.config_json)
+    AND json_extract(w.config_json,'$.sync_source')='btcpay'
+    AND replace(upper(coalesce(json_extract(w.config_json,'$.payment_method_id'),'')),'_','-')
+        IN ('BTC-ARK','BARK','BARK-CHAIN'))";
 fn provider(row: &Json) -> &'static str {
     for name in ["pricing_provider", "wallet_kind"] {
         match field(row, name).to_ascii_lowercase().as_str() {
@@ -120,6 +130,8 @@ struct Observation {
     wallet: String,
     rail: String,
     network: Option<String>,
+    /// The wallet holds its bitcoin on Ark. `rail` stays the chain it settles on.
+    ark: bool,
     inbound: bool,
     boundary: bool,
     provider: &'static str,
@@ -137,7 +149,12 @@ impl Observation {
             return None;
         }
         let at = field(row, "occurred_at");
-        let (rail, _, network) = if matches!(asset, "BTC" | "LBTC") {
+        let (rail, _, network) = if asset == "L-BTC" {
+            // Scope uses the canonical Liquid ticker. Keep the observed spelling on the leg.
+            let mut scoped = row.clone();
+            scoped["asset"] = json!("LBTC");
+            review::protocol_scope(&scoped)
+        } else if kassiber_store::assets::is_bitcoin(asset) {
             review::protocol_scope(row)
         } else {
             ("external".to_owned(), None, Some(String::new()))
@@ -153,6 +170,7 @@ impl Observation {
             },
             rail,
             network,
+            ark: asset == "BTC" && row["ark"] == 1,
             inbound: row["direction"] == "inbound",
             boundary: row["boundary"] == 1
                 || !matches!(field(row, "direction"), "inbound" | "outbound"),
@@ -163,7 +181,12 @@ impl Observation {
         })
     }
     fn leg(&self, n: i64) -> Json {
-        json!({"asset":self.asset,"amount":fixed(&units(n)),"msat":n.to_string(),"rail":self.rail,"transaction_id":self.id})
+        let mut leg = json!({"asset":self.asset,"amount":fixed(&units(n)),"msat":n.to_string(),"rail":self.rail,"transaction_id":self.id});
+        // Names the wallet's network for display. Matching and the event kind use `rail`.
+        if self.ark {
+            leg["layer"] = json!("ark");
+        }
+        leg
     }
     fn fee(&self) -> Option<Json> {
         (self.fee > 0)
@@ -192,19 +215,44 @@ fn read(
     limit: usize,
     index: Option<usize>,
     grouped: bool,
+    paths_only: bool,
 ) -> Result<Value> {
-    let (version,currency,fresh):(i64,String,bool)=conn.query_row(
-        &format!("SELECT journal_input_version,upper(fiat_currency),
-          coalesce(length(last_processed_at)>0,0) AND journal_input_version=last_processed_input_version
-          AND last_processed_tx_count=(SELECT count(*) FROM transactions WHERE profile_id=p.id AND excluded=0)
-          AND {}
-         FROM profiles p WHERE id=?1 AND workspace_id=?2", kassiber_store::semantics::current_sql("p")),
-         params![scope.profile_id,scope.workspace_id],
-         |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(error)?;
-    if !quote_currency(&currency) {
+    let semantics = kassiber_store::semantics::current_sql("p");
+    let (version, currency, fresh, processed, processed_version) = conn.query_row(
+        &format!("SELECT journal_input_version, upper(fiat_currency),
+            coalesce(length(last_processed_at)>0,0) AND journal_input_version=last_processed_input_version
+            AND last_processed_tx_count=(SELECT count(*) FROM transactions WHERE profile_id=p.id AND excluded=0)
+            AND {semantics}, last_processed_at, last_processed_input_version
+            FROM profiles p WHERE id=?1 AND workspace_id=?2"),
+        params![scope.profile_id, scope.workspace_id],
+        |r| Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, bool>(2)?,
+            r.get::<_, Option<String>>(3)?,
+            r.get::<_, Option<i64>>(4)?,
+        )),
+    ).map_err(error)?;
+    // The timeline can skip the entire history read when the local graph
+    // exceeds its budget. The ordinary economics page still needs its trades.
+    let preflight = if paths_only {
+        let Some(bytes) = missing::search_bytes(conn, scope)? else {
+            return codec::from_json(&json!({"input_version":version,"limited":true,"paths":[]}))
+                .map_err(|_| AppError::new("internal_error", "Invalid path projection"));
+        };
+        Some(bytes)
+    } else {
+        None
+    };
+    if !paths_only && !quote_currency(&currency) {
         return Err(AppError::new("validation", "Invalid book currency"));
     }
-    let (history, inactive) = history(conn, scope)?;
+    // P2P payments never enter the local path search.
+    let (history, inactive) = if paths_only {
+        Default::default()
+    } else {
+        history(conn, scope)?
+    };
     let escrow = bank_statements::p2p::escrow_ids(conn, scope.profile_id)?;
     let links = links::load(conn, scope, fresh)?;
     let linked = links
@@ -234,12 +282,13 @@ fn read(
                     GROUP BY payment_hash HAVING count(*)>1)) AS boundary,
                 CASE WHEN json_valid(w.config_json) THEN json_extract(w.config_json,'$.chain') END AS chain,
                 CASE WHEN json_valid(w.config_json) THEN json_extract(w.config_json,'$.network') END AS network,
+                {ARK_WALLET} AS ark,
                 t.occurred_at,w.kind AS wallet_kind,t.pricing_method,t.pricing_provider,t.pricing_source_kind,
                 upper(t.fiat_currency) AS fiat_currency,t.fiat_value_exact,t.fiat_rate_exact,
                 lower(trim(coalesce(nullif(t.kind_override,''),t.kind,''))) AS kind,
                 CASE WHEN length(cast(t.raw_json AS BLOB))<=262144 THEN
                     CASE WHEN t.pricing_source_kind='exchange_execution' THEN t.raw_json
-                        WHEN upper(t.asset) IN ('BTC','LBTC') AND json_valid(t.raw_json) THEN
+                        WHEN upper(t.asset) IN ('BTC','LBTC','L-BTC') AND json_valid(t.raw_json) THEN
                         json_object('chain',json_extract(t.raw_json,'$.chain'),'network',json_extract(t.raw_json,'$.network'))
                     END END AS raw_json,
                 m.component_id
@@ -277,7 +326,7 @@ fn read(
         {
             unlinked.insert(id.to_owned());
         }
-        if !is_link && !other {
+        if !paths_only && !is_link && !other {
             if let Some(event) = trades::trade(conn, &mut cache, &currency, &obs, &row, &tx, trade)?
             {
                 events.push(event)
@@ -287,14 +336,51 @@ fn read(
         }
         observations.insert(id.to_owned(), obs);
     }
-    for link in &links {
-        if let Some(event) = links::event(conn, &mut cache, &currency, &observations, link)? {
-            events.push(event);
-        } else {
-            skipped += 1
+    if !paths_only {
+        for link in &links {
+            if let Some(event) = links::event(conn, &mut cache, &currency, &observations, link)? {
+                events.push(event);
+            } else {
+                skipped += 1
+            }
         }
     }
-    let coverage = missing::discover(conn, scope, &observations, &unlinked, &escrow, &mut events)?;
+    let coverage = missing::discover(
+        conn,
+        scope,
+        &observations,
+        &unlinked,
+        &escrow,
+        &mut events,
+        preflight,
+    )?;
+    if paths_only {
+        let sent = |e: &Event| field(&e.body["out"], "transaction_id").to_owned();
+        let asking = kassiber_transactions::desktop::asking(
+            conn,
+            &kassiber_transactions::Scope {
+                workspace_id: scope.workspace_id,
+                profile_id: scope.profile_id,
+            },
+            &events.iter().map(sent).collect(),
+        )?;
+        let paths: Vec<_> = events
+            .iter()
+            .map(|event| {
+                let e = &event.body;
+                json!({"out_id":e["out"]["transaction_id"],"in_id":e["in"]["transaction_id"],
+                "hops":e["hops"],"competing":e["competing"],"gap_id":e["gap_id"],
+                "difference_msat":e["difference_msat"],
+                "out_at":e["occurred_at"],"in_at":e["received_at"],
+                "asks":asking.get(&sent(event))})
+            })
+            .collect();
+        return codec::from_json(
+            &json!({"input_version":version,"limited":coverage["limited"],
+            "paths":paths}),
+        )
+        .map_err(|_| AppError::new("internal_error", "Invalid path projection"));
+    }
     events.sort_by_cached_key(|e| {
         (
             std::cmp::Reverse(instant(field(&e.body, "occurred_at"))),
@@ -320,9 +406,10 @@ fn read(
         (0..events.len()).collect()
     };
     if let Some(i) = index {
-        let group = annual
-            .get(i)
-            .ok_or_else(|| AppError::new("validation", "Unknown annual group"))?;
+        let group = annual.get(i).ok_or_else(|| {
+            AppError::new("validation", "Unknown annual group")
+                .with_details(super::dict([("unknown_annual_group", Value::Bool(true))]))
+        })?;
         selected.retain(|&i| {
             let e = &events[i];
             ["provider", "kind", "asset", "currency"]
@@ -338,7 +425,32 @@ fn read(
         grouped,
     );
     let next = offset.saturating_add(page.len());
-    codec::from_json(&json!({"input_version":version,"currency":currency,"journal_current":fresh,
+    // Publishing journals can change links and booked costs without changing
+    // the inputs or chain index. The publication timestamp advances even on a
+    // same-input rebuild. Keep one identity across offsets and annual groups.
+    let binding = json!([
+        scope.workspace_id,
+        scope.profile_id,
+        version,
+        coverage["graph_revision"],
+        fresh,
+        processed,
+        processed_version
+    ]);
+    // A foreign quote can change without invalidating this book's journals.
+    // Use all events, including both swap legs, regardless of the requested page or group.
+    let mut digest = sha256::Hash::engine();
+    serde_json::to_writer(&mut digest, &binding).expect("JSON snapshot binding");
+    for event in &events {
+        let body = &event.body;
+        let quotes = (&body["benchmark"], &body["in_benchmark"]);
+        if !quotes.0.is_null() || !quotes.1.is_null() {
+            serde_json::to_writer(&mut digest, &(&body["id"], quotes))
+                .expect("JSON benchmark binding");
+        }
+    }
+    let snapshot = sha256::Hash::from_engine(digest).to_string();
+    codec::from_json(&json!({"input_version":version,"snapshot":snapshot,"currency":currency,"journal_current":fresh,
         "events":page,"routes":routes,"wallet_search":coverage,"annual":annual,"total":total,"skipped":skipped,"inactive_count":inactive,"next_offset":(next<total).then_some(next)}))
         .map_err(|_|AppError::new("internal_error","Invalid economic projection"))
 }

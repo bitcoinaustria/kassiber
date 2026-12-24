@@ -139,7 +139,7 @@ pub fn differs(app: &App, id: &str) -> bool {
 /// waits. Wallet names follow the privacy mode as the other rows' labels do.
 /// A wallet name as the privacy mode shows it: hidden under Hide all, and under Hide amounts
 /// when it carries digits (a name can hold a balance).
-fn masked_name(name: &str, privacy: Privacy) -> String {
+pub(crate) fn masked_name(name: &str, privacy: Privacy) -> String {
     match privacy {
         Privacy::HideAll => crate::theme::MASK.to_owned(),
         Privacy::HideAmounts if name.chars().any(|c| c.is_ascii_digit()) => {
@@ -603,7 +603,7 @@ fn checkpoint_row(app: &App, tk: &Tk, i: usize, c: &Value, removable: bool, last
         .w_full()
         .gap(tk.r(0.5))
         .center_y()
-        .wrap()
+        .flex_wrap()
         .child(text(origin_label).font(tk.tsm(500.0)).color(tk.fg))
         .child(status_badge(tk, status))
         .child(

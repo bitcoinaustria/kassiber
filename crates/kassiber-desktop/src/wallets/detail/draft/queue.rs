@@ -1,5 +1,5 @@
 //! Local queue. Only the daemon can reconstitute a review from a saved item.
-use super::super::signers;
+use super::super::roster;
 use super::*;
 use crate::i18n::tr;
 use crate::ui::button::icon_button;
@@ -60,7 +60,7 @@ impl State {
                     item[key] = value.clone();
                 }
             }
-            if let Some(id) = r["proposal_txid"].as_str().and_then(signers::txid) {
+            if let Some(id) = r["proposal_txid"].as_str().and_then(roster::txid) {
                 item["proposal_txid"] = json!(id);
             }
             if r["conflict"] == true
@@ -69,7 +69,7 @@ impl State {
                 item["conflict_txids"] = json!(
                     ids.iter()
                         .take(128)
-                        .filter_map(|v| signers::txid(v.as_str()?))
+                        .filter_map(|v| roster::txid(v.as_str()?))
                         .collect::<std::collections::BTreeSet<_>>()
                 );
             }
@@ -480,7 +480,7 @@ impl Entry<'_> {
         if let Some(txid) = r["fee_bump"]["txid"].as_str() {
             panel = panel
                 .child(ui::label(tk, &t("connections:bump.original")))
-                .child(signers::transaction_id(a, tk, 129, txid));
+                .child(roster::transaction_id(a, tk, 129, txid));
         }
         if (r.get("fee_bump").is_none() || r["fee_bump"]["method"] == "spend")
             && r["recipient_count"].as_u64().unwrap_or(1) == 1
@@ -503,7 +503,7 @@ impl Entry<'_> {
                     });
                 }
                 for (i, id) in ids.iter().enumerate() {
-                    list = list.child(signers::transaction_id(a, tk, i, id.as_str()?));
+                    list = list.child(roster::transaction_id(a, tk, i, id.as_str()?));
                 }
                 panel = panel
                     .child(ui::label(tk, &t("connections:safety.spent")))
@@ -515,7 +515,7 @@ impl Entry<'_> {
         {
             panel = panel
                 .child(ui::label(tk, &t("connections:safety.proposal")))
-                .child(signers::transaction_id(a, tk, 128, id));
+                .child(roster::transaction_id(a, tk, 128, id));
         }
         if r["observed"] == true {
             panel = panel.child(
@@ -631,7 +631,7 @@ mod tests {
         close(&mut a);
         let c = current(&a).unwrap();
         let d = &mut a.wallets.detail;
-        d.policy = signers::Policy::Ready {
+        d.policy = roster::Policy::Ready {
             required: 2,
             total: 3,
         };

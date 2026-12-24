@@ -8,6 +8,9 @@ pub struct RepairedInputs {
     pub profile: Value,
     pub source_overlap_repair: Option<Value>,
     pub source_overlap_warning: Option<Value>,
+    /// Wallets that arrived twice and are one now.
+    pub wallets_joined: Vec<Value>,
+    pub counted_once: Option<Value>,
     pub consolidation: ConsolidationResult,
 }
 
@@ -49,12 +52,16 @@ pub fn repair_journal_inputs(
         let id = profile["id"]
             .as_str()
             .ok_or_else(|| Refusal::new("KeyError", "id"))?;
+        let joined = kassiber_wallets::join_new_wallets(conn, id).map_err(app)?;
+        let counted_once = same_wallet::count_once(conn, id, clock, identity)?;
         let (repair, warning) = overlap::repair_and_warn(conn, id, clock, identity)?;
         let legacy = refresh_drifted_legacy_pair_components(conn, profile, clock)?;
         Ok(RepairedInputs {
             profile: legacy.profile,
             source_overlap_repair: repair,
             source_overlap_warning: warning,
+            wallets_joined: joined,
+            counted_once,
             consolidation: legacy.consolidation,
         })
     })

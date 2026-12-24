@@ -307,10 +307,19 @@ impl Cli {
         let template = self.desk.raw_command::<&str>(&[]);
         let mut command = {
             let mut script = Command::new("script");
-            // BSD script takes the command as argv after the transcript path.
+            // BSD script takes argv after the transcript path. Capture the
+            // CLI's status separately so we don't depend on a particular
+            // version of script supporting the exit-status flag.
             #[cfg(target_os = "macos")]
             script
-                .args(["-q", "-e", "/dev/null", "/bin/sh"])
+                .args([
+                    "-q",
+                    "/dev/null",
+                    "/bin/sh",
+                    "-c",
+                    r#"/bin/sh "$@"; echo $? > "$KASSIBER_DOC_STATUS""#,
+                    "sh",
+                ])
                 .arg(&wrapper)
                 .args(argv);
             #[cfg(not(target_os = "macos"))]
@@ -328,6 +337,8 @@ impl Cli {
                     None => script.env_remove(key),
                 };
             }
+            #[cfg(target_os = "macos")]
+            script.env("KASSIBER_DOC_STATUS", run.join("status"));
             if let Some(dir) = template.get_current_dir() {
                 script.current_dir(dir);
             }
@@ -393,7 +404,14 @@ impl Cli {
             }
             text
         };
-        (status.code(), read(&out), read(&err))
+        #[cfg(target_os = "macos")]
+        let code = {
+            assert!(status.success(), "script failed: {status}");
+            Some(read(&run.join("status")).trim().parse().unwrap())
+        };
+        #[cfg(not(target_os = "macos"))]
+        let code = status.code();
+        (code, read(&out), read(&err))
     }
 
     fn record_hits(&mut self) {

@@ -252,7 +252,7 @@ fn comparison_scalars_refuse_noncanonical_tokens() {
     assert!(cursor.write_str("wrong").is_err());
     assert!(Scalar::text(&json!(0)).is_none());
     assert!(Cursor(b"").scalar(&json!(true)).is_none());
-    let zero = Value::Number(serde_json::Number::from_string_unchecked("-0".into()));
+    let zero: Value = serde_json::from_str("-0").unwrap();
     assert_eq!(zero.as_number().unwrap().as_str(), "-0");
     assert!(Scalar::integer(&zero.clone().into())
         .consume(&mut Cursor(b"0"))

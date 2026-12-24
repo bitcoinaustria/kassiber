@@ -92,6 +92,7 @@ impl Host for Daemon {
     }
     fn close_database(&mut self, expected: &Fingerprint) -> Result<(), AppError> {
         self.stop_watch_worker(true)?;
+        self.finish_connections(kassiber_runtime::store::FinishRead::Cancel)?;
         self.previews.stop();
         self.analysis.clear();
         self.document_sessions.clear();

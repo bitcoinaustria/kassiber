@@ -85,7 +85,7 @@ fn encrypted_mcp_protects_each_write_without_granting_restore_or_file_access() {
 /// One session; input ends only once every request was answered. Requests
 /// go in windows of 16 answered before the next is sent (the server
 /// refuses calls beyond 32 in flight).
-fn serve(sandbox: &Sandbox, messages: &[Value], extra: &[&str]) -> Vec<String> {
+pub(super) fn serve(sandbox: &Sandbox, messages: &[Value], extra: &[&str]) -> Vec<String> {
     let root = sandbox.root.to_string_lossy().into_owned();
     let mut command = sandbox.command();
     command

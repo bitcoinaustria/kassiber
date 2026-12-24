@@ -50,6 +50,7 @@ use crate::ui::surface;
 
 pub use data::{LegKey, Payload, Warning};
 pub use dev::{dev_page, scene_open};
+pub(crate) use model::is_exchange;
 
 #[derive(Clone, Debug)]
 pub enum Entry {
@@ -230,6 +231,9 @@ fn request(app: &mut App, reference: &str, public: bool) {
         )
         .is_none()
     {
+        if let Some(queue) = app.graph.asked.get_mut(&key) {
+            queue.pop_back();
+        }
         app.graph
             .cache
             .insert(key, Entry::Failed(t("transactions:graph.error")));
@@ -251,6 +255,9 @@ pub(super) fn ensure_local(app: &mut App, transaction_id: &str) {
 /// A cached partial result may already qualify for a wallet lookup. Keep all
 /// optional backend work behind the local reads, including approved retries.
 pub(super) fn ensure_lookups(app: &mut App, transaction_id: &str) {
+    if open_lookup_id(app) != Some(transaction_id) {
+        return;
+    }
     if app.graph.public_for(transaction_id) {
         request(app, transaction_id, true);
     }
@@ -265,12 +272,17 @@ fn open_id(app: &App) -> Option<&str> {
     open_record(app)?["id"].as_str()
 }
 
-/// Lightning payment hashes cannot supply missing chain references, even if
-/// the list row carries Bitcoin as its default chain.
+/// Lightning payment hashes and Ark VTXO IDs cannot supply missing chain references,
+/// even if the list row carries Bitcoin as its default chain.
 fn open_lookup_id(app: &App) -> Option<&str> {
-    open_record(app)
-        .filter(|r| r["paymentMethod"] != "Lightning")
-        .and_then(|r| r["id"].as_str())
+    let record = open_record(app)?;
+    let id = record["id"].as_str()?;
+    if super::off_chain(record)
+        || matches!(app.graph.entry(id, false), Some(Entry::Ready(p)) if receipt::for_row(record, p).is_some())
+    {
+        return None;
+    }
+    Some(id)
 }
 
 /// Asks the wallet's own backend for `reference`'s missing amounts when `auto::wanted` says so.
@@ -304,6 +316,9 @@ fn maybe_auto(app: &mut App, reference: &str) {
 
 /// The "Look up on-chain" click: the consent for this transaction id only.
 fn approve_lookup(app: &mut App, id: &str) {
+    if open_lookup_id(app) != Some(id) && !dev_page_route(app) {
+        return;
+    }
     app.graph.approved = Some(id.to_owned());
     request(app, id, true);
 }
@@ -527,7 +542,7 @@ pub(super) fn swap_frame(app: &App, record_id: &str) -> Option<(LegKey, u8)> {
     (id == record_id).then_some((*leg, frame))
 }
 
-const SWAP_FRAMES: u8 = 24;
+const SWAP_FRAMES: u8 = crate::ui::pixels::FRAMES;
 
 fn poll_focus(app: &mut App, tx: &mut Tx) -> bool {
     if let Some(max) = app.graph.focus.resize.take() {
@@ -774,12 +789,15 @@ fn lookup_button(tk: &Tk, key: &str, record_id: String, off: bool) -> El {
 
 /// The header actions apply to the open transaction, even when the graph shows another swap leg.
 pub(super) fn analysis_action(app: &App, tk: &Tk, record: &Value) -> Option<El> {
+    if super::off_chain(record) {
+        return None;
+    }
     let record_id = record["id"].as_str()?;
     let (entry, _, _) = pick(&app.graph, record_id, app.graph.public_for(record_id));
     let Entry::Ready(payload) = entry? else {
         return None;
     };
-    // A book row can carry Bitcoin as its default chain even for a Lightning payment hash.
+    // A book row can carry Bitcoin as its default chain even for an off-chain payment.
     if !payload.drawable()
         && !matches!(
             record["paymentMethod"].as_str(),
@@ -815,7 +833,7 @@ pub(super) fn analysis_action(app: &App, tk: &Tk, record: &Value) -> Option<El> 
 }
 
 #[test]
-fn graphless_payment_hash_is_not_a_chain_analysis_subject() {
+fn graphless_payment_reference_is_not_a_chain_analysis_subject() {
     let mut app = crate::app::tests::quiet_app();
     let hash = "ab".repeat(32);
     let payload = Payload::parse(&json!({
@@ -826,6 +844,7 @@ fn graphless_payment_hash_is_not_a_chain_analysis_subject() {
     scene_local(&mut app, "row", Entry::Ready(Rc::new(payload)));
     for (method, available) in [
         ("Lightning", false),
+        ("Ark", false),
         ("Exchange", false),
         ("On-chain", true),
     ] {
@@ -833,8 +852,13 @@ fn graphless_payment_hash_is_not_a_chain_analysis_subject() {
         let mut panel = super::Open::new("row", super::Tab::Details, vec![]);
         panel.record = Some(record.clone());
         app.detail.open = Some(Box::new(panel));
-        if method == "Lightning" {
+        if matches!(method, "Lightning" | "Ark") {
             assert!(open_lookup_id(&app).is_none());
+            approve_lookup(&mut app, "row");
+            app.graph.approve("row");
+            ensure_lookups(&mut app, "row");
+            assert!(app.sent.is_empty());
+            app.graph.approved = None;
             assert!(matches!(
                 sources::lookup(&app, &record, &shown(&app, "row")),
                 sources::Lookup::NotOnChain

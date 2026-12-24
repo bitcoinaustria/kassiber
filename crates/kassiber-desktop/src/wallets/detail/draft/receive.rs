@@ -1,7 +1,7 @@
 //! Offline receive and full-address comparison. Only a separate, explicit
 //! device choice can request account material or start a USB job.
 use super::*;
-use crate::{i18n::tr, ui::ic, wallets::detail::signers};
+use crate::{i18n::tr, ui::ic, wallets::detail::roster};
 
 #[derive(Default)]
 pub(super) struct State {
@@ -63,7 +63,7 @@ pub(super) fn device_button(a: &App, tk: &Tk, model: usb::Device, signing: bool)
 }
 
 fn display(a: &mut App, model: usb::Device, signing: bool) {
-    if !signers::visible(a) {
+    if !roster::visible(a) {
         return;
     }
     let d = &a.wallets.detail;
@@ -212,7 +212,7 @@ fn save_label(a: &mut App) {
 }
 
 fn next(a: &mut App) {
-    if !signers::visible(a) {
+    if !roster::visible(a) {
         return;
     }
     let d = &a.wallets.detail;
@@ -262,7 +262,7 @@ fn copy_target(tk: &Tk, key: &str, el: El) -> El {
 }
 
 fn copy(a: &mut App, tx: &mut Tx) {
-    if signers::visible(a)
+    if roster::visible(a)
         && let Some(f) = a.wallets.detail.draft.as_ref()
         && f.receiving
         && !f.receive.checking
@@ -360,7 +360,7 @@ fn comparison_method(f: &Form) -> Option<bool> {
 }
 
 fn remember(a: &mut App, device: bool) {
-    if !a.prefs.experimental_pro || !signers::visible(a) {
+    if !a.prefs.experimental_pro || !roster::visible(a) {
         return;
     }
     let Some(f) = &a.wallets.detail.draft else {
@@ -544,7 +544,7 @@ fn can_pay(a: &App, r: &Value) -> bool {
 }
 
 fn select_action(a: &mut App, pay: bool) {
-    if !signers::visible(a) {
+    if !roster::visible(a) {
         return;
     }
     let d = &a.wallets.detail;
@@ -624,7 +624,7 @@ pub(in crate::wallets) fn receive_page(a: &App, cx: &rune::Cx<App>, tk: &Tk) -> 
             key: "wd-receive",
             script: f.review.as_ref().map(address_kind),
             title: title(f),
-            nav: super::super::task_views(a, tk, &wallet),
+            nav: super::super::task_views(a, cx, tk, &wallet),
             wallet: super::super::task_wallet(a, tk, &wallet),
             network,
             steps: &[],
@@ -1165,7 +1165,7 @@ mod tests {
         rt.update(|a, _| {
             a.shell.window_w = size.0;
             a.prefs.ai_features = true;
-            a.wallets.detail.policy = signers::Policy::Ready { required: 2, total: 3 };
+            a.wallets.detail.policy = roster::Policy::Ready { required: 2, total: 3 };
             a.wallets.detail.utxos = crate::wallets::detail::Read::Ready(json!({
                 "wallet":{"kind":"descriptor","backend":{"kind":"electrum"},"chain":"bitcoin","network":"signet"},
                 "freshness":{"status":"current"},

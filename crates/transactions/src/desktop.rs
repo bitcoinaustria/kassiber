@@ -3,12 +3,14 @@
 mod audit;
 mod dashboard;
 mod lineage;
+mod questions;
 mod render;
 mod resolve;
 mod sql;
 mod timeline;
 
 pub use dashboard::Zones;
+pub use questions::asking;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -250,6 +252,7 @@ fn payment(t: &str) -> String {
         "lightning" => "Lightning".into(),
         "liquid" => "Liquid".into(),
         "ark" => "Ark".into(),
+        "ecash" => "Ecash".into(),
         _ => String::new(),
     }
 }
@@ -268,6 +271,37 @@ fn wallet_args(args: &mut Vec<SqlValue>, wallet: &str) {
 fn current(conn: &Connection, scope: &Scope<'_>) -> Result<bool> {
     let result = rows(conn, &format!("SELECT CASE WHEN (SELECT COUNT(*) FROM transactions WHERE profile_id=p.id AND excluded=0)=0 THEN 1 ELSE COALESCE(p.last_processed_at,'')<>'' AND p.last_processed_tx_count=(SELECT COUNT(*) FROM transactions WHERE profile_id=p.id AND excluded=0) AND p.journal_input_version=p.last_processed_input_version AND {} END AS current FROM profiles p WHERE p.id=?",kassiber_store::semantics::current_sql("p")), [scope.profile_id])?;
     Ok(result.first().is_some_and(|r| truthy(&val(r, "current"))))
+}
+/// Whether only transaction edits separate the stored journals from the book.
+/// Each edit leaves a history event with the input versions it led from and to,
+/// so any import or link change since the last run breaks the count. Journals
+/// stamped with other calculation rules never count as current. The edit itself
+/// takes the stamp off, which leaves zero.
+/// Declining a match takes one version and leaves a dismissal, which only has a
+/// date. An edit clears the run's own marks on the profile; its entries still
+/// date it. Excluding a payment, or classifying one that is linked, can undo a
+/// link, so neither keeps them. Times are whole seconds, so a dismissal in the
+/// second of the run may fall on either side.
+fn only_edited(conn: &Connection, scope: &Scope<'_>) -> Result<bool> {
+    let result = rows(conn, &format!("WITH run AS (SELECT MAX(created_at) AS at FROM journal_entries WHERE profile_id=?1),
+        edits AS (SELECT COALESCE(SUM(e.journal_input_version_after-e.journal_input_version),0) AS versions
+            FROM transaction_edit_events e JOIN profiles p ON p.id=e.profile_id
+            WHERE e.profile_id=?1 AND e.journal_input_version>=p.last_processed_input_version),
+        declined AS (SELECT COALESCE(SUM(d.created_at>run.at),0) AS after, COUNT(*) AS since
+            FROM transaction_pair_dismissals d, run WHERE d.profile_id=?1 AND d.created_at>=run.at)
+        SELECT p.last_processed_input_version>0 AND p.journal_semantics_version IN (0,{})
+            AND p.journal_input_version-p.last_processed_input_version-edits.versions BETWEEN declined.after AND declined.since
+            AND NOT EXISTS(SELECT 1 FROM transactions t WHERE t.profile_id=?1 AND t.created_at>run.at)
+            AND NOT EXISTS(SELECT 1 FROM transaction_edit_events e JOIN transaction_edit_fields f ON f.event_id=e.id
+                WHERE e.profile_id=?1 AND e.journal_input_version>=p.last_processed_input_version
+                AND (f.field='excluded' OR f.field IN ('kind','taxable','at_regime','at_category') AND (
+                    EXISTS(SELECT 1 FROM journal_custody_decisions d WHERE d.profile_id=?1
+                        AND e.transaction_id IN (d.source_transaction_id,d.target_transaction_id))
+                    OR EXISTS(SELECT 1 FROM journal_custody_economic_relations r WHERE r.profile_id=?1
+                        AND e.transaction_id IN (r.source_transaction_id,r.target_transaction_id)))))
+            AS edited
+        FROM profiles p, run, edits, declined WHERE p.id=?1", kassiber_store::semantics::JOURNAL_CALCULATION_SEMANTICS_VERSION), [scope.profile_id])?;
+    Ok(result.first().is_some_and(|r| truthy(&val(r, "edited"))))
 }
 /// `transaction_review_queue_counts(conn, profile_id)` over the whole book.
 pub fn review_queue_counts(conn: &Connection, scope: &Scope<'_>) -> Result<Value> {
@@ -682,6 +716,15 @@ pub fn execute(
             ),
         ]));
     }
+    if kind == "ui.transactions.list" && get(args, "timeline").is_some() && conn.is_autocommit() {
+        // Pin freshness, snapshot identity, grouped IDs and their display rows
+        // together even if another connection imports while the page is read.
+        let tx = conn.unchecked_transaction().map_err(crate::sql::error)?;
+        let result = page(&tx, scope, kind, args, false);
+        kassiber_store::debug_assert_no_write(&tx, true, "transaction timeline");
+        tx.rollback().map_err(crate::sql::error)?;
+        return result;
+    }
     page(conn, scope, kind, args, false)
 }
 
@@ -691,6 +734,36 @@ fn bitcoin_filter() -> String {
         "upper(trim(t.asset)) IN ('{}')",
         kassiber_store::assets::BITCOIN.join("','")
     )
+}
+
+/// SQLite lower() is ASCII-only. Match the desktop snapshot's Unicode
+/// lowercase and literal, whitespace-separated terms, once per candidate.
+fn install_palette_match(conn: &Connection) -> Result<()> {
+    use kassiber_store::rusqlite::functions::FunctionFlags;
+
+    let installed: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_function_list WHERE name='kassiber_palette_matches')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(crate::sql::error)?;
+    if !installed {
+        conn.create_scalar_function(
+            "kassiber_palette_matches",
+            2,
+            FunctionFlags::SQLITE_UTF8
+                | FunctionFlags::SQLITE_DETERMINISTIC
+                | FunctionFlags::SQLITE_DIRECTONLY,
+            |ctx| {
+                let query = ctx.get::<String>(0)?;
+                let text = ctx.get::<String>(1)?.to_lowercase();
+                Ok(query.split_whitespace().all(|term| text.contains(term)))
+            },
+        )
+        .map_err(crate::sql::error)?;
+    }
+    Ok(())
 }
 
 fn page(
@@ -713,6 +786,7 @@ fn page(
             "limit",
             "cursor",
             "query",
+            "match_all_terms",
             "txids",
             "candidate_txids",
             "direction",
@@ -733,10 +807,21 @@ fn page(
             "quick",
             "sort",
             "order",
+            "questions",
             "timeline",
         ],
     )?;
     let query = optional(args, "query")?.unwrap_or_default();
+    let all_terms = match get(args, "match_all_terms") {
+        None => false,
+        Some(Value::Bool(value)) => *value,
+        _ => return Err(invalid("match_all_terms must be a boolean")),
+    };
+    if all_terms && !(1..=160).contains(&query.len()) {
+        return Err(invalid(
+            "match_all_terms requires a query of 1 to 160 bytes",
+        ));
+    }
     if query.is_empty() && kind == "ui.transactions.search" {
         return Err(invalid(format!("{kind} query must be a non-empty string")));
     }
@@ -753,7 +838,26 @@ fn page(
             500
         },
     )?;
-    let current = current(conn, scope)?;
+    // Opt-in: the row shape of an ordinary list stays as recorded. Answering a
+    // question is itself an edit, which must not split every linked movement
+    // until the journals have run again.
+    let questions = match get(args, "questions") {
+        None => false,
+        Some(Value::Bool(value)) => *value,
+        _ => return Err(invalid("questions must be a boolean")),
+    };
+    let current = current(conn, scope)? || questions && only_edited(conn, scope)?;
+    // An unprocessed book cannot tell a payment from a move between own wallets.
+    let (question, missing) = if questions && current {
+        (sql::QUESTION, sql::UNARRIVED)
+    } else {
+        ("0", "0")
+    };
+    let matches = if question == "0" {
+        vec![]
+    } else {
+        questions::matches(conn, scope)?
+    };
     let direction = normalized(
         args,
         "direction",
@@ -926,14 +1030,27 @@ fn page(
         "missing_price"=>conditions.push("(t.fiat_rate IS NULL OR t.fiat_rate<=0 OR lower(COALESCE(t.pricing_quality,''))='missing' OR lower(COALESCE(t.pricing_source_kind,''))='missing')".into()),
         _=>{}
     }
-    if !query.is_empty() {
+    if all_terms {
+        // A term can match a different field or tag from every other term.
+        // Keep one fixed SQL predicate regardless of how many terms are typed.
+        install_palette_match(conn)?;
+        conditions.push(format!(
+            "kassiber_palette_matches(?, concat_ws(' ', t.id, t.external_id, t.kind, t.kind_override,
+                t.description, t.counterparty, t.note, w.label, t.asset,
+                substr(t.occurred_at, 1, 16), {},
+                (SELECT group_concat(tags.label, ' ') FROM transaction_tags tt
+                 JOIN tags ON tags.id=tt.tag_id WHERE tt.transaction_id=t.id)))",
+            sql::PAYMENT
+        ));
+        bind.push(SqlValue::Text(query.to_lowercase()));
+    } else if !query.is_empty() {
         conditions.push("(lower(t.id) LIKE ? OR lower(COALESCE(t.external_id,'')) LIKE ? OR lower(COALESCE(t.kind,'')) LIKE ? OR lower(COALESCE(t.description,'')) LIKE ? OR lower(COALESCE(t.counterparty,'')) LIKE ? OR lower(COALESCE(t.note,'')) LIKE ? OR lower(w.label) LIKE ? OR EXISTS(SELECT 1 FROM transaction_tags tt JOIN tags ON tags.id=tt.tag_id WHERE tt.transaction_id=t.id AND lower(tags.label) LIKE ?))".into());
         bind.extend(std::iter::repeat_n(
             SqlValue::Text(format!("%{}%", lower(&query))),
             8,
         ));
     }
-    let filters = dict([
+    let mut filters = dict([
         ("workspace_id", s(scope.workspace_id)),
         ("profile_id", s(scope.profile_id)),
         ("direction", s(direction.as_str())),
@@ -951,6 +1068,9 @@ fn page(
         ("with_fees", s(if fees { "1" } else { "" })),
         ("quick", s(quick.as_str())),
     ]);
+    if all_terms {
+        set(&mut filters, "match_all_terms", Value::Bool(true));
+    }
     if extremes {
         if asset.is_empty() {
             conditions.push(bitcoin_filter());
@@ -967,6 +1087,10 @@ fn page(
                 conditions: conditions.join(" AND "),
                 bind,
                 current,
+                question,
+                missing,
+                matches,
+                wallets: questions,
                 limit,
                 cursor: optional(args, "cursor")?,
             },
@@ -1007,7 +1131,7 @@ fn page(
     };
     let raw_limit = (limit * 6).max(limit + 20);
     bind.push(SqlValue::Integer(raw_limit + 1));
-    let mut raw=rows(conn,&format!("SELECT {COLUMNS},{} AS payment_method,{column} AS _sort_value {FROM} WHERE {} ORDER BY {ordering} LIMIT ?",sql::PAYMENT,conditions.join(" AND ")),params_from_iter(bind))?;
+    let mut raw=rows(conn,&format!("SELECT {COLUMNS},{} AS payment_method,{column} AS _sort_value,{question} AS question,{missing} AS missing {FROM} WHERE {} ORDER BY {ordering} LIMIT ?",sql::PAYMENT,conditions.join(" AND ")),params_from_iter(bind))?;
     let raw_more = raw.len() > raw_limit as usize;
     raw.truncate(raw_limit as usize);
     let pairs = render::pairs(conn, &raw, current)?;
@@ -1044,7 +1168,7 @@ fn page(
             }
             seen.insert(id, pair.unwrap());
         }
-        let mut payload = render::row(conn, row, pair)?;
+        let mut payload = render::questioned(conn, row, pair)?;
         if extremes {
             // A transfer's displayed amountSat may be just its fee.
             set(&mut payload, "movementMsat", val(row, "_sort_value"));
@@ -1065,6 +1189,7 @@ fn page(
         }
         output.push(payload);
     }
+    questions::attach(conn, scope, &matches, &mut output)?;
     for (id, pair) in seen {
         if !consumed.contains(text(pair, "out_transaction_id"))
             || !consumed.contains(text(pair, "in_transaction_id"))

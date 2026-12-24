@@ -120,7 +120,10 @@ impl Book for FakeBook<'_> {
         }
         if kind == "ui.profiles.snapshot" {
             self.log.push(format!("read:{kind}"), arguments.clone());
-            return Ok(load(r#"{"workspaces":[{"id":"w1"},{"id":"w2"}]}"#));
+            return Ok(load(
+                r#"{"activeWorkspaceId":"w1","activeProfileId":"p1",
+                "workspaces":[{"id":"w1","name":"approved-set"},{"id":"w2","name":"private-set"}]}"#,
+            ));
         }
         if matches!(
             kind,
@@ -906,12 +909,14 @@ fn book_scope_is_one_explicit_decision_even_in_full_access() {
         ("these books", "allow_session"),
         ("Treasury", "deny"),
         ("all books", "allow_once"),
+        ("alle Bücher", "consent_timeout"),
     ] {
         let provider = ScriptedProvider::new().unwrap();
         let overview = |id, workspace| {
-            function_call(id, "ui_workspace_overview_snapshot").replace(
-                "{}",
-                &dumps(&dict([("workspace_id", s(workspace))])).replace('"', "\\\""),
+            function_call_with(
+                id,
+                "ui_workspace_overview_snapshot",
+                &dumps(&dict([("workspace_id", s(workspace))])),
             )
         };
         provider.queue(
@@ -924,16 +929,14 @@ fn book_scope_is_one_explicit_decision_even_in_full_access() {
             ],
         );
         let mut host = Host::new();
-        host.on_record = Some(answer_consent(&registry, "books", decision));
         let mut turn = turn(&provider, &registry, &TOOLS.replace("hello", prompt));
         turn.validated.session_id = Some(PyStr::from("local-session"));
-        let name = turn.provider.name.clone();
-        registry.remember_provider_session(
-            Some("local-session"),
-            &name,
-            Some("existing"),
-            "old-history",
-        );
+        turn.chat = registry.register(Some(KEY), Some("local-session"));
+        if decision == "consent_timeout" {
+            turn.consent_timeout = Some(Duration::ZERO);
+        } else {
+            host.on_record = Some(answer_consent(&registry, "books", decision));
+        }
         turn.chat.consent.set_permission_mode("full_access");
         Worker::new(turn).run(&mut host);
         assert_eq!(
@@ -947,13 +950,21 @@ fn book_scope_is_one_explicit_decision_even_in_full_access() {
                 .count(),
             1
         );
-        let allowed = decision != "deny";
+        let allowed = matches!(decision, "allow_once" | "allow_session");
+        let receipt = get(
+            get(host.terminal(), "provenance").unwrap(),
+            "privacy_receipt",
+        )
+        .unwrap();
         assert_eq!(
-            registry
-                .provider_session(Some("local-session"), &name, Some("old-history"))
-                .is_none(),
-            allowed
+            get(receipt, "cross_book_data_disclosed"),
+            Some(&Value::Bool(allowed))
         );
+        for (index, body) in provider.bodies("responses").iter().enumerate() {
+            let body = std::str::from_utf8(body).unwrap();
+            assert!(!body.contains("private-set"));
+            assert_eq!(body.contains("approved-set"), allowed && index > 0);
+        }
         for id in ["books", "overview", "other"] {
             let result = host.result(id);
             assert_eq!(
@@ -966,6 +977,105 @@ fn book_scope_is_one_explicit_decision_even_in_full_access() {
             host.reads.log.operations().len(),
             if allowed { 2 } else { 0 }
         );
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn native_provider_results_cannot_follow_a_cross_book_answer() {
+    use kassiber_ai::chat::turn::{history_fingerprint, resume_fingerprint};
+
+    // A native session can remember tool results outside the visible history.
+    let script = r#"
+        IFS= read -r request
+        case "$request" in *'"provider_session_id": "original"'*) ;; *) exit 1 ;; esac
+        echo '{"type":"tool_call","call_id":"books","name":"ui_profiles_snapshot","arguments":{}}'
+        IFS= read -r results
+        echo '{"type":"delta","content":"done"}'
+        echo '{"type":"done","finish_reason":"stop","provider_session_id":"returned"}'
+    "#;
+    let program = kassiber_net::BrokerProgram::new(
+        kassiber_net::which("sh"),
+        vec!["-c".into(), script.into()],
+    );
+    for decision in ["allow_once", "deny"] {
+        let registry = ActiveChats::default();
+        let mut host = Host::new();
+        host.on_record = Some(answer_consent(&registry, "books", decision));
+        let provider = ScriptedProvider::new().unwrap();
+        let mut turn = turn(&provider, &registry, TOOLS);
+        turn.provider.base_url = "codex-cli://default".into();
+        turn.validated.session_id = Some(PyStr::from("session"));
+        let name = turn.provider.name.clone();
+        let mut messages = turn.validated.messages.clone();
+        let before = resume_fingerprint(&messages).unwrap();
+        registry.remember_provider_session(Some("session"), &name, Some("original"), &before);
+        turn.gate = online()
+            .with_test_observer(false)
+            .with_broker_fixture(program.clone());
+        let fixture = program.clone();
+        turn.locate = Arc::new(move || fixture.clone());
+        Worker::new(turn).run(&mut host);
+        assert_eq!(
+            get(&host.result("books"), "ok"),
+            Some(&Value::Bool(decision == "allow_once"))
+        );
+        assert_eq!(get(host.terminal(), "finish_reason"), Some(&s("stop")));
+        messages.push(dict([("role", s("assistant")), ("content", s("done"))]));
+        assert_eq!(
+            registry.take_provider_session(Some("session"), &name, Some(&before)),
+            None
+        );
+        assert_eq!(
+            registry
+                .take_provider_session(
+                    Some("session"),
+                    &name,
+                    Some(&history_fingerprint(&messages))
+                )
+                .as_deref(),
+            (decision == "deny").then_some("returned")
+        );
+    }
+}
+
+#[test]
+fn cancelling_while_asking_or_starting_a_book_read_stops_before_disclosure() {
+    for grant in [false, true] {
+        let provider = ScriptedProvider::new().unwrap();
+        provider.queue(
+            "POST",
+            "responses",
+            vec![responses(
+                &[function_call_with(
+                    "books",
+                    "ui_workspace_overview_snapshot",
+                    r#"{"workspace_id":"w1"}"#,
+                )],
+                None,
+            )],
+        );
+        let registry = ActiveChats::default();
+        let mut host = Host::new();
+        let cancelling = registry.clone();
+        host.on_record = Some(Box::new(move |record| {
+            if get(record, "kind") == Some(&s("ai.chat.tool_consent_required")) {
+                if grant {
+                    assert!(cancelling.record_consent(KEY, "books", "allow_once"));
+                } else {
+                    cancelling.cancel(KEY);
+                }
+            } else if get(record, "kind") == Some(&s("ai.chat.tool_call"))
+                && get(get(record, "data").unwrap(), "needs_consent") == Some(&Value::Bool(false))
+            {
+                cancelling.cancel(KEY);
+            }
+        }));
+        Worker::new(turn(&provider, &registry, TOOLS)).run(&mut host);
+        assert_eq!(get(host.terminal(), "finish_reason"), Some(&s("cancelled")));
+        assert!(host.reads.log.operations().is_empty());
+        assert_eq!(provider.requests().len(), 1);
+        assert!(!registry.record_consent(KEY, "books", "allow_once"));
     }
 }
 
@@ -1660,6 +1770,124 @@ fn a_cli_proxy_chat_asks_consent_and_writes_through_chat_completions() {
         let body = load(&String::from_utf8_lossy(&body));
         assert_eq!(get(&body, "reasoning_effort"), Some(&s("xhigh")));
         assert_eq!(get(&body, "store"), Some(&Value::Bool(false)));
+    }
+}
+
+#[test]
+fn sharing_addresses_always_shows_the_range_and_waits_for_consent() {
+    let provider = ScriptedProvider::new().unwrap();
+    let args = r#"{"wallet":"cold","branch":1,"index":87,"count":12}"#;
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            responses(
+                &[function_call_with("range", "ui_wallets_addresses", args)],
+                None,
+            ),
+            answer("ok"),
+        ],
+    );
+    let registry = ActiveChats::default();
+    let mut host = Host::new();
+    host.on_record = Some(answer_consent(&registry, "range", "deny"));
+    let task = turn(&provider, &registry, TOOLS);
+    task.chat.consent.set_permission_mode("full_access");
+    Worker::new(task).run(&mut host);
+    let card = consent_card(&host, "range");
+    assert_eq!(get(&card, "can_allow_session"), Some(&Value::Bool(false)));
+    assert_eq!(get(&card, "arguments_preview"), Some(&load(args)));
+    let summary = kassiber_envelope::py_str(get(&card, "summary").unwrap());
+    for detail in ["cold", "change", "87", "12", "balances", "provider"] {
+        assert!(summary.contains(detail), "{summary}");
+    }
+    assert_eq!(
+        get(&host.result("range"), "reason"),
+        Some(&s("user_denied"))
+    );
+}
+
+#[test]
+fn sharing_signers_waits_for_each_answer_even_with_full_access() {
+    for (name, args, id) in [
+        (
+            "ui_transactions_signatures",
+            r#"{"transaction":"payment-7"}"#,
+            "payment-7",
+        ),
+        ("ui_wallets_signers", r#"{"wallet":"treasury"}"#, "treasury"),
+    ] {
+        let provider = ScriptedProvider::new().unwrap();
+        provider.queue(
+            "POST",
+            "responses",
+            vec![
+                responses(&[function_call_with("signers", name, args)], None),
+                answer("ok"),
+            ],
+        );
+        let registry = ActiveChats::default();
+        let mut host = Host::new();
+        host.on_record = Some(answer_consent(&registry, "signers", "deny"));
+        let task = turn(&provider, &registry, TOOLS);
+        task.chat.consent.set_permission_mode("full_access");
+        Worker::new(task).run(&mut host);
+        let card = consent_card(&host, "signers");
+        assert_eq!(get(&card, "can_allow_session"), Some(&Value::Bool(false)));
+        let summary = kassiber_envelope::py_str(get(&card, "summary").unwrap());
+        for detail in [id, "names", "provider"] {
+            assert!(summary.contains(detail), "{summary}");
+        }
+        assert_eq!(
+            get(&host.result("signers"), "reason"),
+            Some(&s("user_denied"))
+        );
+    }
+}
+
+#[test]
+fn full_access_still_requires_each_account_group_decision() {
+    for (name, args, warning) in [
+        (
+            "ui_wallets_groups_dissolve",
+            r#"{"group":"existing","revision":"reviewed","expected_input_version":1}"#,
+            "all memberships",
+        ),
+        (
+            "ui_wallets_groups_save",
+            r#"{"members":["one","two"],"label":"Family","revision":"reviewed","expected_input_version":1}"#,
+            "any book in this project database",
+        ),
+        (
+            "ui_wallets_groups_save",
+            r#"{"group":"existing","members":["one","two"],"label":"Family","revision":"reviewed","expected_input_version":1}"#,
+            "Omitted accounts leave the group",
+        ),
+    ] {
+        let provider = ScriptedProvider::new().unwrap();
+        provider.queue(
+            "POST",
+            "responses",
+            vec![
+                responses(&[function_call_with("group", name, args)], None),
+                answer("ok"),
+            ],
+        );
+        let registry = ActiveChats::default();
+        let mut host = Host::new();
+        host.on_record = Some(answer_consent(&registry, "group", "deny"));
+        let task = turn(&provider, &registry, TOOLS);
+        task.chat.consent.set_permission_mode("full_access");
+        Worker::new(task).run(&mut host);
+        assert_eq!(approvals(&host, "group"), [s("required")], "{name}");
+        let card = consent_card(&host, "group");
+        assert_eq!(get(&card, "can_allow_session"), Some(&Value::Bool(false)));
+        let summary = kassiber_envelope::py_str(get(&card, "summary").unwrap());
+        assert!(summary.contains(warning), "{summary}");
+        assert_eq!(
+            get(&host.result("group"), "reason"),
+            Some(&s("user_denied"))
+        );
     }
 }
 

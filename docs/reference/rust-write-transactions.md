@@ -127,7 +127,7 @@ connection can reach). Each row lists the opener as it now stands.
 | Site | Function | Opener | Class |
 | --- | --- | --- | --- |
 | `ai/src/providers/mod.rs` | `atomically` | `BEGIN IMMEDIATE` (was `BEGIN`) | write |
-| `imports/src/lib.rs` | `rollback` | `begin_write_savepoint` (was `SAVEPOINT`) | write |
+| `imports/src/lib.rs` | `plan`, `rollback` | `WriteLock::begin` | stage preview IDs in temp, recheck scope and delete on confirmation |
 | `journals/src/comparison.rs` | `read_comparison` | `unchecked_transaction`, rolled back | read |
 | `journals/src/comparison.rs` | `dispatch` when saving a revision | `write_transaction` | write |
 | `journals/src/prebuild.rs` | `atomic` | `begin_write_savepoint` (was `SAVEPOINT`; nested in the caller's writer) | write |
@@ -184,6 +184,7 @@ connection can reach). Each row lists the opener as it now stands.
 | `store/src/retired.rs` | `drop_device_sync_with_observer` | `TransactionBehavior::Immediate` | open (already) |
 | `store/src/semantics.rs` | `migrate_selected`, `partial_payout` | `TransactionBehavior::Immediate` | open (already) |
 | `store/src/stored_errors.rs` | `migrate` | `TransactionBehavior::Immediate` | open (already) |
+| `transactions/src/desktop.rs` | `execute` | `unchecked_transaction` for timeline grouping and display rows, rolled back | read |
 | `transactions/src/sql.rs` | `atomic` | `begin_write_savepoint` (was `SAVEPOINT`; metadata, notes, tags, documents, loans) | write |
 | `transfers/src/sql.rs` | `atomic` | `begin_write_savepoint` (was `SAVEPOINT`) | write |
 | `transfers/src/legacy_refresh.rs` | `atomic` | `begin_write_savepoint` (was `SAVEPOINT`) | write |

@@ -1,31 +1,45 @@
-//! The node detail page as NodeConnectionDetail.tsx draws it: `NodeHeader`, the no-snapshot
-//! card, `NodeOperatorHero`, the five tabs (Overview, Channels, Activity, Profitability,
-//! Accounting) with their cards, and `ChannelDetailSheet`.
+//! The node page: its header, the tab strip, the node's recent forwards and the Details tab.
+//! The first tab is `super::overview`, the channel table `super::channels`, a channel's own
+//! sheet `super::sheet`.
 //!
-//! Measure the node pane after the navigation and any docked panel take their space.
+//! Breakpoints follow the web's viewport media queries (`sm` 640, `md` 768, `xl` 1280, `2xl`
+//! 1536 px of window width).
 
-use rune::{Color, Cx, El, Icon, Shadow, TextStyle, Tx, col, el, row, text};
+use rune::{Color, Cx, El, Icon, TextStyle, col, row, text};
 
 use super::Tab;
-use super::model::{self as m, Channel, Forward, Node, Pill, Routing};
+use super::model::{self as m, Forward, Node};
 use crate::app::App;
 use crate::i18n::{t, tr};
 use crate::icons as I;
-use crate::theme::{MASK, Tk};
-use crate::ui::button::{Size, Variant, button, button_busy};
-use crate::ui::{ic, surface};
+use crate::theme::Tk;
+use crate::ui::button::{Size, Variant, button_busy};
+use crate::ui::ic;
 use crate::wallets::conn::{Conn, kind_label};
+use crate::wallets::detail::ui::{card, strip};
 
-fn hidden(app: &App) -> bool {
+/// Window width (viewport) for the web's media queries.
+pub(super) fn vw(app: &App, cx: &Cx<App>) -> f32 {
+    cx.layout_size("sh-root")
+        .map(|[w, _]| w)
+        .filter(|w| *w > 0.0)
+        .unwrap_or(if app.shell.window_w > 0.0 {
+            app.shell.window_w
+        } else {
+            1440.0
+        })
+}
+
+pub(super) fn hidden(app: &App) -> bool {
     app.prefs.hide_sensitive()
 }
 
 /// Text the privacy modes blur (`.sensitive`).
-fn sens(s: impl Into<String>, style: TextStyle, color: Color, hide: bool) -> El {
+pub(super) fn sens(s: impl Into<String>, style: TextStyle, color: Color, hide: bool) -> El {
     crate::ui::sensitive(s, style, color, hide)
 }
 
-fn mono(tk: &Tk, size_rem: f32, line_rem: f32, w: f32) -> TextStyle {
+pub(super) fn mono(tk: &Tk, size_rem: f32, line_rem: f32, w: f32) -> TextStyle {
     TextStyle::new(tk.r(size_rem), w)
         .lh(tk.r(line_rem))
         .mono()
@@ -34,23 +48,57 @@ fn mono(tk: &Tk, size_rem: f32, line_rem: f32, w: f32) -> TextStyle {
 
 // ---- Buttons ---------------------------------------------------------------------------------
 
-/// A secondary `Sm` button that navigates (`Button asChild` around a router `Link`).
-fn link_button(tk: &Tk, key: &str, glyph: &'static Icon, label: &str, to: String) -> El {
-    button(
+/// The Refresh button (`onSync`, egress on press), a secondary `Sm` button that spins while
+/// busy. `wide` keeps the header button as wide as its longest label (Refresh / Refreshing), so
+/// the header does not jump.
+fn refresh_button(
+    tk: &Tk,
+    key: &str,
+    c: &Conn,
+    busy: bool,
+    wide: bool,
+    a11y: Option<String>,
+) -> El {
+    let label = if busy {
+        t("connections:node.header.refreshing")
+    } else {
+        t("connections:node.header.refresh")
+    };
+    let mut b = button_busy(
         tk,
         key,
         Variant::Outline,
         Size::Sm,
-        Some(glyph),
-        label,
-        true,
-    )
-    .role("link")
-    .on_press(move |a: &mut App| a.navigate(&to))
+        busy,
+        Some(&I::REFRESH_CW),
+        &label,
+        !busy,
+    );
+    if wide {
+        let w = [
+            t("connections:node.header.refresh"),
+            t("connections:node.header.refreshing"),
+        ]
+        .iter()
+        .map(|s| rune::text::measure(s, &[], tk.tsm(500.0), None).0)
+        .fold(0.0f32, f32::max);
+        // The `Sm` metrics: px 0.75 with a glyph, the 0.875 rem glyph, gap 0.375, the label.
+        b = b.w(w + tk.r(0.875) + tk.r(0.375) + 2.0 * tk.r(0.75) + 2.0);
+    }
+    if let Some(n) = a11y {
+        b = b.label(n);
+    }
+    let id = c.id.clone();
+    if busy {
+        b
+    } else {
+        b.on_press(move |a: &mut App| super::sync(a, &id))
+    }
 }
 
-fn transactions_route(c: &Conn) -> String {
-    let enc: String = c
+/// The Transactions page, filtered to this wallet.
+pub(super) fn transactions_route(c: &Conn) -> String {
+    let encoded: String = c
         .label
         .bytes()
         .map(|b| match b {
@@ -60,193 +108,20 @@ fn transactions_route(c: &Conn) -> String {
             _ => format!("%{b:02X}"),
         })
         .collect();
-    format!("/transactions?wallet={enc}")
-}
-
-// ---- Cards -----------------------------------------------------------------------------------
-
-/// `Card` (`kb-surface gap-4 py-5`) with a `CardHeader className="border-b px-4 pb-3"` (the
-/// `[.border-b]:pb-5` rule wins over `pb-3`): title `text-sm sm:text-base font-semibold
-/// leading-none` (with an icon `gap-2`), description `text-sm text-muted-foreground`, gap 1.5.
-fn card(
-    tk: &Tk,
-    wide: bool,
-    glyph: Option<&'static Icon>,
-    title: El,
-    description: Option<El>,
-    content: Option<El>,
-) -> El {
-    let title_font = if wide { tk.tbase(600.0) } else { tk.tsm(600.0) }.lh(if wide {
-        tk.r(1.0)
-    } else {
-        tk.r(0.875)
-    });
-    let mut t_row = row().gap(tk.r(0.5)).center_y().role("heading");
-    if let Some(g) = glyph {
-        t_row = t_row.child(ic(g, tk.r(1.0), tk.fg));
-    }
-    let _ = title_font;
-    t_row = t_row.child(title);
-    let mut head = col()
-        .w_full()
-        .px(tk.r(1.0))
-        .pb(tk.card_pad())
-        .gap(tk.r(0.375))
-        .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
-        .child(t_row);
-    if let Some(d) = description {
-        head = head.child(d);
-    }
-    let mut c = surface(tk)
-        .w_full()
-        .min_w(0.0)
-        .py(tk.card_pad())
-        .gap(tk.r(1.0))
-        .child(head);
-    if let Some(body) = content {
-        c = c.child(body);
-    }
-    c
-}
-
-fn card_title(tk: &Tk, wide: bool, s: &str) -> El {
-    let f = if wide {
-        tk.tbase(600.0).lh(tk.r(1.0))
-    } else {
-        tk.tsm(600.0).lh(tk.r(0.875))
-    };
-    text(s.to_owned()).font(f).color(tk.fg)
-}
-
-/// The grid rows of `CardHeader` place the description one `leading-none` title row plus
-/// `gap-1.5` below the title's top; Rune's 1 rem title box sits 4 pt short of the browser's.
-fn card_desc(tk: &Tk, s: String) -> El {
-    text(s)
-        .font(tk.tsm(400.0))
-        .color(tk.muted_fg)
-        .wrap()
-        .mt(4.0)
-}
-
-/// `text-2xs font-medium uppercase tracking-wide text-muted-foreground` with an optional icon.
-fn eyebrow(tk: &Tk, glyph: Option<&'static Icon>, s: &str) -> El {
-    let mut r = row().gap(tk.r(0.5)).center_y().min_w(0.0);
-    if let Some(g) = glyph {
-        r = r.child(ic(g, tk.r(1.0), tk.muted_fg));
-    }
-    r.child(
-        text(s.to_uppercase())
-            .font(tk.t2xs(500.0).tracking(0.025 * tk.r(0.694)))
-            .color(tk.muted_fg)
-            .truncate(),
-    )
-}
-
-/// `rounded-md border bg-background px-3 py-2.5`.
-fn tile(tk: &Tk) -> El {
-    col()
-        .min_w(0.0)
-        .radius(tk.r(0.375))
-        .border(1.0, tk.border)
-        .border_layout()
-        .fill(tk.background)
-        .px(tk.r(0.75))
-        .py(tk.r(0.625))
-}
-
-/// `CompactStat`.
-fn compact_stat(tk: &Tk, glyph: &'static Icon, label: &str, value: String, detail: String) -> El {
-    tile(tk)
-        .child(eyebrow(tk, Some(glyph), label))
-        .child(
-            text(value)
-                .font(mono(tk, 0.875, 1.25, 600.0))
-                .color(tk.fg)
-                .truncate()
-                .mt(tk.r(0.25)),
-        )
-        .child(
-            text(detail)
-                .font(tk.txs(400.0))
-                .color(tk.muted_fg)
-                .truncate()
-                .mt(tk.r(0.125)),
-        )
-}
-
-/// A status label in its tone's ink (`crate::ui::tag`).
-fn ring_pill(tk: &Tk, p: Pill, glyph: Option<&'static Icon>, label: String) -> El {
-    crate::ui::tag(tk, p.ink, glyph, label)
-}
-
-/// The count beside a card title.
-fn count_chip(tk: &Tk, wide: bool, n: usize) -> El {
-    crate::ui::count(tk, n, if wide { tk.tbase(400.0) } else { tk.tsm(400.0) })
-}
-
-/// A neutral label.
-fn outline_badge(tk: &Tk, s: String) -> El {
-    crate::ui::tag(tk, tk.muted_fg, None, s)
-}
-
-/// An equal-column grid (`grid-cols-N gap-3`).
-fn grid(tk: &Tk, cols: usize, items: Vec<El>) -> El {
-    let gap = tk.r(0.75);
-    let mut out = col().w_full().gap(gap);
-    let mut it = items.into_iter().peekable();
-    while it.peek().is_some() {
-        let mut r = row().w_full().gap(gap).items_stretch();
-        for _ in 0..cols {
-            r = match it.next() {
-                Some(e) => r.child(e.grow(1.0).min_w(0.0)),
-                None => r.child(el().grow(1.0)),
-            };
-        }
-        out = out.child(r);
-    }
-    out
-}
-
-/// `grid-cols-[minmax(0,1fr)_minmax(360px,0.8fr)] gap-3` at `xl`, stacked below.
-fn split(tk: &Tk, xl: bool, a: El, b: El) -> El {
-    if xl {
-        row()
-            .w_full()
-            .gap(tk.r(0.75))
-            .items_start()
-            .child(a.grow(1.0).min_w(0.0))
-            .child(b.grow(0.8).min_w(360.0))
-    } else {
-        col().w_full().gap(tk.r(0.75)).child(a).child(b)
-    }
-}
-
-/// A liquidity bar (`flex h-N overflow-hidden rounded-full bg-muted`, emerald then sky).
-fn bar(tk: &Tk, height: f32, local_pct: f32, remote_pct: f32, aria: String) -> El {
-    row()
-        .w_full()
-        .h(height)
-        .radius(height / 2.0)
-        .fill(tk.muted)
-        .clip_rounded(height / 2.0)
-        .role("img")
-        .label(aria)
-        .child(
-            el().h_full()
-                .w_frac(local_pct.clamp(0.0, 100.0) / 100.0)
-                .fill(m::bar_local(tk)),
-        )
-        .child(
-            el().h_full()
-                .w_frac(remote_pct.clamp(0.0, 100.0) / 100.0)
-                .fill(m::bar_remote(tk)),
-        )
+    format!("/transactions?wallet={encoded}")
 }
 
 /// `DetailRow`: `flex items-center gap-3 text-sm`, the label `text-xs font-medium muted`, the
 /// value right-aligned and truncated (`font-mono text-xs` when `mono`), a copy button for
 /// string values with `copy`.
-fn detail_row(app: &App, tk: &Tk, key: &str, label: &str, value: El, copy: Option<String>) -> El {
+pub(super) fn detail_row(
+    app: &App,
+    tk: &Tk,
+    key: &str,
+    label: &str,
+    value: El,
+    copy: Option<String>,
+) -> El {
     let mut r = row()
         .w_full()
         .min_w(0.0)
@@ -264,7 +139,7 @@ fn detail_row(app: &App, tk: &Tk, key: &str, label: &str, value: El, copy: Optio
     r
 }
 
-fn dv(tk: &Tk, s: impl Into<String>, mono_font: bool) -> El {
+pub(super) fn dv(tk: &Tk, s: impl Into<String>, mono_font: bool) -> El {
     let f = if mono_font {
         mono(tk, 0.75, 1.0, 400.0)
     } else {
@@ -273,7 +148,7 @@ fn dv(tk: &Tk, s: impl Into<String>, mono_font: bool) -> El {
     text(s.into()).font(f).color(tk.fg).truncate()
 }
 
-fn dv_sens(tk: &Tk, s: impl Into<String>, mono_font: bool, hide: bool) -> El {
+pub(super) fn dv_sens(tk: &Tk, s: impl Into<String>, mono_font: bool, hide: bool) -> El {
     let f = if mono_font {
         mono(tk, 0.75, 1.0, 400.0)
     } else {
@@ -314,25 +189,12 @@ pub fn page(
     node: Option<Node>,
 ) -> El {
     let st = &app.wallets.node;
-    let snapshot_loading = node.is_none() && st.fetching;
-    let busy = st.fetching || snapshot_loading;
-    let w = cx
-        .layout_size("wallets-node")
-        .map(|[width, _]| width)
-        .filter(|width| *width > 0.)
-        .unwrap_or(960.);
-    let sm = w >= 640.0;
-    let shell = col()
-        .key("wallets-node")
-        .w_full()
-        .padding(tk.page_pad())
-        .gap(tk.section_gap())
-        .fill(tk.background);
-    let header = header(app, cx, tk, c, node.as_ref(), sm);
+    let busy = st.fetching;
+    let sm = vw(app, cx) >= 640.0;
     // The balance checks (local reads; a node's balance warning leads here): a warning or one
-    // quiet line above the tabs, every check on the Accounting tab, and the Add balance dialog.
+    // quiet line above the tabs, every check on the Details tab, and the Add balance dialog.
     fn show_checks(a: &mut App) {
-        a.wallets.node.tab = Tab::Accounting;
+        a.wallets.node.tab = Tab::Details;
     }
     let checks = crate::wallets::checks::notice(app, tk, c, show_checks)
         .or_else(|| crate::wallets::checks::confirmed(app, tk, c, show_checks))
@@ -342,115 +204,92 @@ pub fn page(
                 .child(r)
         });
     crate::wallets::checks::mount(app, tk, layer);
-    let Some(node) = node else {
-        let title = t(if snapshot_loading {
-            "connections:node.loadingSnapshot.title"
-        } else {
-            "connections:node.noSnapshot.title"
-        });
-        let desc = if snapshot_loading {
-            t("connections:node.loadingSnapshot.description")
-        } else if let Some(e) = &st.error {
-            tr(
-                "connections:node.noSnapshot.errorDescription",
-                &[("message", e)],
-            )
-        } else {
-            t("connections:node.noSnapshot.description")
-        };
-        let body = row()
-            .w_full()
-            .px(tk.r(1.0))
-            .pt(tk.r(1.0))
-            .gap(tk.r(0.5))
-            .items_start()
-            .child({
-                let id = c.id.clone();
-                let mut load = button_busy(
-                    tk,
-                    "node-empty-refresh",
-                    Variant::Outline,
-                    Size::Sm,
-                    busy,
-                    Some(&I::REFRESH_CW),
-                    &t("connections:node.header.refresh"),
-                    !busy,
-                );
-                if !busy {
-                    load = load.on_press(move |a: &mut App| super::sync(a, &id));
-                }
-                load
-            });
-        return shell
-            .child(header)
-            .child(card(
-                tk,
-                sm,
-                None,
-                card_title(tk, sm, &title),
-                Some(card_desc(tk, desc)),
-                Some(body),
-            ))
-            .child(crate::wallets::checks::section(app, tk, c));
-    };
-    let xl = w >= 1280.0;
-    let mut out = shell
-        .child(tabs(tk, sm, st.tab))
-        .child(header)
-        .child(hero(app, tk, c, &node, w));
+    let mut out = col()
+        .key("wallets-node")
+        .w_full()
+        .padding(tk.page_pad())
+        .gap(tk.section_gap())
+        .fill(tk.background)
+        .child(header(app, cx, tk, c, node.as_ref(), busy, sm));
     if let Some(checks) = checks {
         out = out.child(checks);
     }
-
+    if let Some(e) = &st.error {
+        out = out.child(
+            text(tr("connections:node.refreshFailed", &[("message", e)]))
+                .font(tk.tsm(400.0))
+                .color(m::ink_red(tk))
+                .wrap(),
+        );
+    }
+    if !st.unread.is_empty() {
+        let methods = st.unread.join(", ");
+        out = out.child(
+            text(tr("connections:node.unread", &[("methods", &methods)]))
+                .key("node-unread")
+                .role("status")
+                .font(tk.tsm(400.0))
+                .color(tk.warn.text)
+                .wrap(),
+        );
+    }
+    out = out.child(tabs(tk, st.tab));
+    let w = cx
+        .layout_size("wallets-node")
+        .map_or(tk.r(72.0), |[w, _]| w - 2.0 * tk.page_pad());
+    let page_h = cx
+        .layout_size("app-main")
+        .map_or(app.shell.window_h, |[_, h]| h);
+    let report = st.result.report.read.ready().and_then(Option::as_ref);
     let content = match st.tab {
-        Tab::Overview => col()
-            .w_full()
-            .gap(tk.r(0.75))
-            .child(metrics(app, tk, &node, w))
-            .child(split(
-                tk,
-                xl,
-                activity_card(tk, sm, xl, &node),
-                accounting_card(tk, sm, c, &node),
-            )),
-        Tab::Channels => col()
-            .w_full()
-            .gap(tk.r(0.75))
-            .child(channels_card(app, cx, tk, sm, &node, layer)),
-        Tab::Activity => {
-            let mut col_ = col()
-                .w_full()
-                .gap(tk.r(0.75))
-                .child(activity_card(tk, sm, xl, &node));
-            if let Some(f) = node.forwards.as_ref().filter(|f| !f.is_empty()) {
-                col_ = col_.child(forwards_card(app, cx, tk, sm, f));
+        Tab::Overview => super::overview::view(app, tk, c, w, page_h),
+        Tab::Channels => {
+            let mut body = col().w_full().gap(tk.section_gap());
+            body = match report {
+                Some(report) => {
+                    if !report.covered {
+                        body = body.child(super::overview::note(
+                            tk,
+                            t("connections:node.result.notCovered"),
+                        ));
+                    }
+                    body.child(super::channels::table(app, cx, tk, report))
+                }
+                None => body.child(super::overview::view(app, tk, c, w, page_h)),
+            };
+            if let Some(f) = node
+                .as_ref()
+                .and_then(|n| n.forwards.as_ref())
+                .filter(|f| !f.is_empty())
+            {
+                body = body.child(forwards_card(app, cx, tk, sm, f));
             }
-            col_
+            body
         }
-        Tab::Profitability => {
-            let mut col_ = col().w_full().gap(tk.r(0.75));
-            if let Some(r) = &node.routing {
-                col_ = col_.child(routing_card(app, tk, sm, w, r));
-            }
-            col_.child(economics_card(app, cx, tk, sm, &node.channels))
-        }
-        Tab::Accounting => col()
-            .w_full()
-            .gap(tk.r(0.75))
-            .child(split(
-                tk,
-                xl,
-                accounting_card(tk, sm, c, &node),
-                details_cards(app, tk, sm, c, &node),
-            ))
-            .child(crate::wallets::checks::section(app, tk, c)),
+        Tab::Details => details(app, tk, w >= tk.r(60.0), c, node.as_ref()),
     };
-    // `<Tabs className="gap-3">`: the panel sits 0.75 rem under the list.
+    if let Some(ch) = (st.open_channel.as_ref()).and_then(|id| report?.channel(id)) {
+        let live = node.as_ref().and_then(|n| n.channel(ch));
+        super::sheet::mount(app, tk, ch, live, report.is_some_and(|r| r.covered), layer);
+    }
     out.child(content.role("tabpanel").label(tab_label(st.tab)))
 }
 
+/// How long ago, in the UI's language.
+fn ago(at: &str) -> Option<String> {
+    crate::overview::l10n::relative(at, crate::format::now_secs())
+}
+
 /// `NodeHeader`.
-fn header(app: &App, cx: &Cx<App>, tk: &Tk, c: &Conn, node: Option<&Node>, sm: bool) -> El {
+fn header(
+    app: &App,
+    cx: &Cx<App>,
+    tk: &Tk,
+    c: &Conn,
+    node: Option<&Node>,
+    busy: bool,
+    sm: bool,
+) -> El {
     let back = crate::ui::button::icon_button(
         tk,
         "node-back",
@@ -468,12 +307,17 @@ fn header(app: &App, cx: &Cx<App>, tk: &Tk, c: &Conn, node: Option<&Node>, sm: b
             .color(tk.muted_fg)
             .a11y_hidden()
     };
-    let mut sub = row().gap(tk.r(0.5)).center_y().min_w(0.0).child(
-        text(kind_label(&c.kind))
-            .font(tk.txs(400.0))
-            .color(tk.muted_fg)
-            .truncate(),
-    );
+    let mut sub = row()
+        .mt(tk.r(0.25))
+        .gap(tk.r(0.5))
+        .center_y()
+        .min_w(0.0)
+        .child(
+            text(kind_label(&c.kind))
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .truncate(),
+        );
     if let Some(n) = node {
         if !n.alias.is_empty() && n.alias != c.label {
             sub = sub.child(dot()).child(
@@ -492,690 +336,108 @@ fn header(app: &App, cx: &Cx<App>, tk: &Tk, c: &Conn, node: Option<&Node>, sm: b
             );
         }
     }
+    if let Some(when) = c.last_sync_at.as_deref().and_then(ago) {
+        sub = sub
+            .child(dot())
+            .child(text(when).font(tk.txs(400.0)).color(tk.muted_fg));
+    }
     if c.status != "synced"
         && let Some(p) = crate::wallets::common::status_pill(tk, &c.status, true)
     {
         sub = sub.child(dot()).child(p);
     }
+    let title_font = tk.tlg(600.0).lh(tk.r(1.4));
     let mut left = row()
         .min_w(0.0)
         .grow(1.0)
         .gap(tk.r(0.75))
         .center_y()
         .children((!crate::wallets::tree::allowed(app)).then_some(back));
-    // The title bar already names the node and the tab strip identifies its view.
-    if crate::wallets::named_in_title(app, c) {
-        return left.child(sub);
-    }
     if sm {
         left = left.child(node_badge(app, cx, tk, c));
     }
-    let title_font = if sm {
-        TextStyle::new(tk.r(1.5), 600.0).lh(tk.r(2.0))
+    // The title bar already names the node.
+    let title = (!crate::wallets::named_in_title(app, c))
+        .then(|| crate::wallets::tree::title(tk, c.label.clone(), title_font));
+    left = left.child(col().min_w(0.0).children(title).child(sub));
+    let refresh_label = if busy {
+        t("connections:node.header.refreshing")
     } else {
-        tk.txl(600.0)
-    }
-    .tracking(-0.025 * tk.r(1.5));
-    left.child(
-        col()
-            .min_w(0.0)
-            .child(crate::wallets::tree::title(tk, c.label.clone(), title_font))
-            .child(sub.mt(tk.r(0.25))),
-    )
-}
-
-/// `HeroStat`.
-fn hero_stat(
-    tk: &Tk,
-    glyph: &'static Icon,
-    label: &str,
-    value: String,
-    detail: String,
-    tone: Color,
-    hide: bool,
-) -> El {
-    tile(tk)
-        .child(eyebrow(tk, Some(glyph), label))
-        .child(
-            sens(value, mono(tk, 1.0, 1.5, 600.0), tone, hide)
-                .truncate()
-                .mt(tk.r(0.25)),
-        )
-        .child(
-            sens(detail, tk.txs(400.0), tk.muted_fg, hide)
-                .truncate()
-                .mt(tk.r(0.125)),
-        )
-}
-
-/// `NodeOperatorHero`.
-fn hero(app: &App, tk: &Tk, c: &Conn, n: &Node, w: f32) -> El {
-    let hide = hidden(app);
-    // Valued in the book's currency at its market rate, like the wallet detail hero.
-    let (cur, price) = crate::wallets::detail::fiat(app);
-    let active = n.active_count();
-    let cap = n.total_capacity_sat.max(0.0);
-    let local_pct = if cap > 0.0 {
-        (n.total_local_balance_sat / cap * 100.0).clamp(0.0, 100.0)
-    } else {
-        0.0
+        t("connections:node.header.refresh")
     };
-    let remote_pct = if cap > 0.0 {
-        (n.total_remote_balance_sat / cap * 100.0).clamp(0.0, 100.0)
-    } else {
-        0.0
-    };
-    let inbound = if cap > 0.0 {
-        n.total_remote_balance_sat / cap
-    } else {
-        0.0
-    };
-    let outbound = if cap > 0.0 {
-        n.total_local_balance_sat / cap
-    } else {
-        0.0
-    };
-    let signal = if active == 0 {
-        "noActiveChannels"
-    } else if inbound < 0.15 {
-        "lowReceive"
-    } else if outbound < 0.15 {
-        "lowSend"
-    } else {
-        "balanced"
-    };
-    let tone = match signal {
-        "balanced" => m::emerald(tk),
-        "noActiveChannels" => m::red(tk),
-        _ => m::amber(tk),
-    };
-    let net_sat = n.routing.as_ref().map(|r| r.net_profit_sat).unwrap_or(0.0);
-    let operator = crate::ui::tag(
-        tk,
-        tk.muted_fg,
-        None,
-        t("connections:node.hero.operatorView"),
+    let a11y = tr(
+        "connections:node.header.refreshAction",
+        &[("action", &refresh_label), ("label", &c.label)],
     );
-    let signal_pill = row()
-        .gap(tk.r(0.375))
+    row()
+        .w_full()
+        .gap(tk.r(0.75))
         .center_y()
-        .child(ic(&I::GAUGE, tk.r(0.875), tone.ink))
-        .child(
-            text(t(&format!("connections:node.hero.signal.{signal}")))
-                .font(tk.txs(500.0))
-                .color(tone.ink),
-        );
-    let line = tr(
-        "connections:node.hero.snapshotLine",
-        &[
-            ("channels", &m::count(active as f64)),
-            ("forwards", &m::count(n.forward_total())),
-            ("peers", &m::count(n.peer_count)),
-        ],
-    );
-    let badges = row()
-        .w_full()
-        .gap(tk.r(0.5))
-        .center_y()
-        .flex_wrap()
-        .child(operator)
-        .child(signal_pill)
-        .child(text(line).font(tk.txs(400.0)).color(tk.muted_fg));
-    let net_tone = if net_sat > 0.0 {
-        m::ink_emerald(tk)
-    } else if net_sat < 0.0 {
-        m::ink_red(tk)
-    } else {
-        tk.muted_fg
-    };
-    let stats = vec![
-        hero_stat(
+        .justify_between()
+        .child(left)
+        .child(refresh_button(
             tk,
-            &I::ZAP,
-            &t("connections:node.hero.canSend"),
-            m::sat(n.total_local_balance_sat),
-            m::fiat(n.total_local_balance_sat / 1e8 * price, &cur),
-            m::ink_emerald(tk),
-            hide,
-        ),
-        hero_stat(
-            tk,
-            &I::CABLE,
-            &t("connections:node.hero.canReceive"),
-            m::sat(n.total_remote_balance_sat),
-            t("connections:node.hero.remoteCapacity"),
-            m::ink_sky(tk),
-            hide,
-        ),
-        hero_stat(
-            tk,
-            &I::COINS,
-            &t("connections:node.hero.onchainReserve"),
-            m::sat(n.onchain_balance_sat),
-            m::fiat(n.onchain_balance_sat / 1e8 * price, &cur),
-            tk.fg,
-            hide,
-        ),
-        hero_stat(
-            tk,
-            &I::TRENDING_UP,
-            &t("connections:node.hero.netRouting"),
-            m::sat_signed(net_sat),
-            m::fiat(net_sat / 1e8 * price, &cur),
-            net_tone,
-            hide,
-        ),
-    ];
-    let cols = if w >= 1536.0 {
-        4
-    } else if w >= 768.0 {
-        2
-    } else {
-        1
-    };
-    let share = |pct: f32, ink: Color, key: &str| {
-        let s = format!("{}% {}", pct.round(), t(key));
-        if hide {
-            sens(s, tk.txs(400.0).features("'tnum' 1"), tk.muted_fg, true)
-        } else {
-            row()
-                .child(
-                    text(format!("{}%", pct.round()))
-                        .font(tk.txs(400.0).features("'tnum' 1"))
-                        .color(ink),
-                )
-                .child(
-                    text(format!(" {}", t(key)))
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg),
-                )
-        }
-    };
-    let liquidity = col()
-        .w_full()
-        .gap(tk.r(0.5))
-        .child(bar(
-            tk,
-            tk.r(0.75),
-            local_pct as f32,
-            remote_pct as f32,
-            tr(
-                "connections:node.hero.liquidityAria",
-                &[
-                    ("local", &m::count(n.total_local_balance_sat)),
-                    ("remote", &m::count(n.total_remote_balance_sat)),
-                ],
-            ),
+            "node-header-refresh",
+            c,
+            busy,
+            true,
+            Some(a11y),
         ))
-        .child(
-            row()
-                .w_full()
-                .gap(tk.r(0.5))
-                .center_y()
-                .justify_between()
-                .flex_wrap()
-                .child(share(
-                    local_pct as f32,
-                    m::ink_emerald(tk),
-                    "connections:node.hero.localShare",
-                ))
-                .child(share(
-                    remote_pct as f32,
-                    m::ink_sky(tk),
-                    "connections:node.hero.remoteShare",
-                ))
-                .child(sens(
-                    tr("connections:node.hero.capacity", &[("value", &m::sat(cap))]),
-                    tk.txs(400.0).features("'tnum' 1"),
-                    tk.muted_fg,
-                    hide,
-                )),
-        );
-    let left = col()
-        .min_w(0.0)
-        .grow(1.0)
-        .gap(tk.r(1.0))
-        .child(badges)
-        .child(grid(tk, cols, stats))
-        .child(liquidity);
-    let actions = col()
-        .gap(tk.r(0.5))
-        .justify_center()
-        .child(link_button(
-            tk,
-            "node-hero-transactions",
-            &I::RECEIPT_TEXT,
-            &t("connections:node.hero.viewTransactions"),
-            transactions_route(c),
-        ))
-        .child(link_button(
-            tk,
-            "node-hero-reports",
-            &I::ARROW_RIGHT,
-            &t("connections:node.hero.openReports"),
-            "/reports".into(),
-        ));
-    // `CardContent grid gap-4 px-4 py-4 xl:grid-cols-[minmax(0,1fr)_220px]` inside the card's py-5.
-    let content = if w >= 1280.0 {
-        row()
-            .w_full()
-            .gap(tk.r(1.0))
-            .items_stretch()
-            .child(left)
-            .child(actions.w(220.0))
-    } else {
-        col()
-            .w_full()
-            .gap(tk.r(1.0))
-            .child(left)
-            .child(actions.items_start())
-    };
-    surface(tk)
-        .w_full()
-        .py(tk.card_pad())
-        .child(content.px(tk.r(1.0)).py(tk.r(1.0)))
 }
 
 fn tab_label(tab: Tab) -> String {
     t(&format!("connections:node.tabs.{}", tab.key()))
 }
 
-/// `TabsList className="grid h-auto w-full grid-cols-2 gap-1 p-1 sm:grid-cols-5"`.
-fn tabs(tk: &Tk, sm: bool, current: Tab) -> El {
-    let mut items = Vec::new();
-    for tab in Tab::ALL {
-        let active = tab == current;
-        items.push(
-            crate::ui::segment(
-                tk,
-                &format!("node-tab-{}", tab.key()),
-                tab_label(tab),
-                active,
-            )
-            .role("tab")
-            .focus_selected(active)
-            .on_press(move |a: &mut App| {
-                a.wallets.node.tab = tab;
-                a.wallets.node.open_channel = None;
-            }),
-        );
-    }
-    // The shared segmented control, keeping the tab roles: one track from `sm`, narrower one
-    // track per pair of tabs.
-    let cols = if sm { 5 } else { 2 };
-    let mut list = col()
+/// The wallet page's tab strip.
+fn tabs(tk: &Tk, current: Tab) -> El {
+    let items = Tab::ALL
+        .into_iter()
+        .map(|tab| {
+            let on = tab == current;
+            crate::ui::segment(tk, &format!("node-tab-{}", tab.key()), tab_label(tab), on)
+                .role("tab")
+                .a11y_selected(on)
+                .focus_selected(on)
+                .on_press(move |a: &mut App| super::open_tab(a, tab))
+        })
+        .collect();
+    col()
         .key("node-tabs")
         .w_full()
-        .gap(tk.r(0.25))
+        .items_start()
         .role("tablist")
-        .label(
-            Tab::ALL
-                .iter()
-                .map(|t| tab_label(*t))
-                .collect::<Vec<_>>()
-                .join(" "),
-        )
-        .focus_group();
-    let mut it = items.into_iter().peekable();
-    while it.peek().is_some() {
-        let mut r = Vec::new();
-        for _ in 0..cols {
-            r.push(match it.next() {
-                Some(e) => e.grow(1.0).min_w(0.0),
-                None => el().grow(1.0),
-            });
-        }
-        // Each row is only styling: the tabs belong to the one tablist above, not to a group.
-        list = list.child(crate::ui::segmented(tk, r).w_full().role("none"));
-    }
-    list
-}
-
-/// `MetricCard` (`Card gap-2.5 py-4`, `CardContent space-y-2 px-4`).
-fn metric_card(tk: &Tk, glyph: &'static Icon, label: &str, value: El, detail: String) -> El {
-    surface(tk).min_w(0.0).py(tk.r(1.0)).child(
-        col()
-            .w_full()
-            .px(tk.r(1.0))
-            .gap(tk.r(0.5))
-            .child(
-                row()
-                    .gap(tk.r(0.5))
-                    .center_y()
-                    .child(ic(glyph, tk.r(1.0), tk.muted_fg))
-                    .child(
-                        text(label.to_owned())
-                            .font(tk.txs(500.0))
-                            .color(tk.muted_fg),
-                    ),
-            )
-            .child(value)
-            .child(text(detail).font(tk.txs(400.0)).color(tk.muted_fg).wrap()),
-    )
-}
-
-/// `NodeMetrics`.
-fn metrics(app: &App, tk: &Tk, n: &Node, w: f32) -> El {
-    let hide = hidden(app);
-    // Valued in the book's currency at its market rate, like the wallet detail hero.
-    let (cur, price) = crate::wallets::detail::fiat(app);
-    let value_font = tk
-        .txl(600.0)
-        .tracking(-0.025 * tk.r(1.25))
-        .features("'tnum' 1");
-    let local_btc = n.total_local_balance_sat / 1e8;
-    let onchain_btc = n.onchain_balance_sat / 1e8;
-    let total_ln = n.total_local_balance_sat + n.total_remote_balance_sat;
-    let items = vec![
-        metric_card(
-            tk,
-            &I::ZAP,
-            &t("connections:node.metrics.localBalance"),
-            sens(m::btc(local_btc), value_font, tk.fg, hide),
-            tr(
-                "connections:node.metrics.localBalanceDetail",
-                &[
-                    ("sat", &m::count(n.total_local_balance_sat)),
-                    ("eur", &m::fiat(local_btc * price, &cur)),
-                ],
-            ),
-        ),
-        metric_card(
-            tk,
-            &I::CABLE,
-            &t("connections:node.metrics.inboundLiquidity"),
-            sens(m::sat(n.total_remote_balance_sat), value_font, tk.fg, hide),
-            tr(
-                "connections:node.metrics.totalCapacity",
-                &[("capacity", &m::sat(n.total_capacity_sat))],
-            ),
-        ),
-        metric_card(
-            tk,
-            &I::SERVER,
-            &t("connections:node.metrics.channels"),
-            text(format!("{} / {}", n.active_count(), n.channels.len()))
-                .font(value_font)
-                .color(tk.fg),
-            tr(
-                "connections:node.metrics.channelsDetail",
-                &[
-                    ("peers", &format!("{}", n.peer_count)),
-                    ("closed", &n.closed_channels.len().to_string()),
-                ],
-            ),
-        ),
-        metric_card(
-            tk,
-            &I::COINS,
-            &t("connections:node.metrics.onChain"),
-            sens(m::btc(onchain_btc), value_font, tk.fg, hide),
-            if total_ln > 0.0 {
-                tr(
-                    "connections:node.metrics.localInChannels",
-                    &[(
-                        "percent",
-                        &format!("{}", (n.total_local_balance_sat / total_ln * 100.0).round()),
-                    )],
-                )
-            } else {
-                t("connections:node.metrics.noChannelLiquidity")
-            },
-        ),
-    ];
-    let cols = if w >= 1280.0 {
-        4
-    } else if w >= 640.0 {
-        2
-    } else {
-        1
-    };
-    grid(tk, cols, items)
-}
-
-/// `NodeActivityCard`.
-fn activity_card(tk: &Tk, sm: bool, xl: bool, n: &Node) -> El {
-    let paid = n.paid_invoice_count.unwrap_or(0.0);
-    let invoices = n.invoice_count.unwrap_or(paid);
-    let completed = n.completed_payment_count.unwrap_or(0.0);
-    let payments = n.payment_count.unwrap_or(completed);
-    let exceptions = n.failed_payment_count.unwrap_or(0.0) + n.expired_invoice_count.unwrap_or(0.0);
-    let items = vec![
-        compact_stat(
-            tk,
-            &I::ARROW_DOWN_RIGHT,
-            &t("connections:node.activity.invoices"),
-            format!("{} / {}", m::count(paid), m::count(invoices)),
-            t("connections:node.activity.paid"),
-        ),
-        compact_stat(
-            tk,
-            &I::ARROW_UP_RIGHT,
-            &t("connections:node.activity.payments"),
-            format!("{} / {}", m::count(completed), m::count(payments)),
-            t("connections:node.activity.completed"),
-        ),
-        compact_stat(
-            tk,
-            &I::REPEAT,
-            &t("connections:node.activity.forwards"),
-            m::count(n.forward_total()),
-            n.routing
-                .as_ref()
-                .map(|r| r.window_label.clone())
-                .unwrap_or_else(|| t("connections:node.activity.snapshotWindow")),
-        ),
-        compact_stat(
-            tk,
-            &I::CIRCLE_X,
-            &t("connections:node.activity.exceptions"),
-            m::count(exceptions),
-            t("connections:node.activity.failedExpired"),
-        ),
-    ];
-    let cols = if xl {
-        4
-    } else if sm {
-        2
-    } else {
-        1
-    };
-    card(
-        tk,
-        sm,
-        Some(&I::ACTIVITY),
-        card_title(tk, sm, &t("connections:node.activity.title")),
-        Some(card_desc(tk, t("connections:node.activity.description"))),
-        Some(
-            col()
-                .w_full()
-                .px(tk.r(1.0))
-                .pt(tk.r(1.0))
-                .child(grid(tk, cols, items)),
-        ),
-    )
-}
-
-/// `AccountingReadinessCard`.
-fn accounting_card(tk: &Tk, sm: bool, c: &Conn, n: &Node) -> El {
-    let imported = c.transaction_count.unwrap_or(0.0);
-    let booked = n.paid_invoice_count.unwrap_or(0.0);
-    let events = booked
-        + n.completed_payment_count.unwrap_or(0.0)
-        + n.routing.as_ref().map(|r| r.forward_count).unwrap_or(0.0);
-    let items = vec![
-        compact_stat(
-            tk,
-            &I::RECEIPT_TEXT,
-            &t("connections:node.accounting.imported"),
-            m::count(imported),
-            t("connections:node.accounting.transactions"),
-        ),
-        compact_stat(
-            tk,
-            &I::SHIELD_CHECK,
-            &t("connections:node.accounting.bookedInvoices"),
-            m::count(booked),
-            t("connections:node.accounting.finalized"),
-        ),
-        compact_stat(
-            tk,
-            &I::ACTIVITY,
-            &t("connections:node.accounting.nodeEvents"),
-            m::count(events),
-            t("connections:node.accounting.auditTrail"),
-        ),
-    ];
-    let buttons = row()
-        .gap(tk.r(0.5))
-        .flex_wrap()
-        .child(link_button(
-            tk,
-            "node-accounting-transactions",
-            &I::RECEIPT_TEXT,
-            &t("connections:node.accounting.viewTransactions"),
-            transactions_route(c),
-        ))
-        .child(link_button(
-            tk,
-            "node-accounting-journals",
-            &I::CLIPBOARD_LIST,
-            &t("connections:node.accounting.openJournals"),
-            "/journals".into(),
-        ));
-    card(
-        tk,
-        sm,
-        Some(&I::CLIPBOARD_LIST),
-        card_title(tk, sm, &t("connections:node.accounting.title")),
-        Some(card_desc(tk, t("connections:node.accounting.description"))),
-        Some(
-            col()
-                .w_full()
-                .px(tk.r(1.0))
-                .pt(tk.r(1.0))
-                .gap(tk.r(0.75))
-                .child(grid(tk, if sm { 3 } else { 1 }, items))
-                .child(buttons),
-        ),
-    )
-}
-
-/// `RoutingSummary`.
-fn routing_card(app: &App, tk: &Tk, sm: bool, w: f32, r: &Routing) -> El {
-    let hide = hidden(app);
-    // Valued in the book's currency at its market rate, like the wallet detail hero.
-    let (cur, price) = crate::wallets::detail::fiat(app);
-    let stat = |label: &str, value: String, detail: Option<String>, tone: Color| {
-        let mut c = col()
-            .min_w(0.0)
-            .gap(tk.r(0.25))
-            .radius(tk.r(0.375))
-            .border(1.0, tk.border)
-            .border_layout()
-            .fill(tk.background)
-            .px(tk.r(0.75))
-            .py(tk.r(0.625))
-            .child(
-                text(label.to_uppercase())
-                    .font(tk.t2xs(500.0).tracking(0.025 * tk.r(0.694)))
-                    .color(tk.muted_fg),
-            )
-            .child(sens(value, mono(tk, 0.875, 1.25, 600.0), tone, hide));
-        if let Some(d) = detail {
-            c = c.child(sens(
-                d,
-                tk.txs(400.0).features("'tnum' 1"),
-                tk.muted_fg,
-                hide,
-            ));
-        }
-        c
-    };
-    let profit_tone = if r.net_profit_sat > 0.0 {
-        m::ink_emerald(tk)
-    } else if r.net_profit_sat < 0.0 {
-        m::ink_red(tk)
-    } else {
-        tk.muted_fg
-    };
-    let items = vec![
-        stat(
-            &t("connections:node.routing.revenue"),
-            m::sat_signed(r.routing_revenue_sat),
-            None,
-            m::ink_emerald(tk),
-        ),
-        stat(
-            &t("connections:node.routing.paymentFees"),
-            m::sat_signed(-r.payment_cost_sat),
-            None,
-            m::ink_red(tk),
-        ),
-        stat(
-            &t("connections:node.routing.rebalanceFees"),
-            m::sat_signed(-r.rebalance_cost_sat),
-            None,
-            m::ink_red(tk),
-        ),
-        stat(
-            &t("connections:node.routing.onChainCosts"),
-            m::sat_signed(-r.onchain_cost_sat),
-            None,
-            m::ink_red(tk),
-        ),
-        stat(
-            &t("connections:node.routing.netProfit"),
-            m::sat_signed(r.net_profit_sat),
-            Some(m::fiat(r.net_profit_sat / 1e8 * price, &cur)),
-            profit_tone,
-        ),
-    ];
-    let cols = if w >= 1280.0 {
-        5
-    } else if sm {
-        2
-    } else {
-        1
-    };
-    let desc = tr(
-        "connections:node.routing.description",
-        &[
-            ("window", &r.window_label),
-            ("forwards", &m::count(r.forward_count)),
-            ("payments", &m::count(r.payment_count)),
-            ("rebalances", &m::count(r.rebalance_count)),
-        ],
-    );
-    card(
-        tk,
-        sm,
-        Some(&I::TRENDING_UP),
-        card_title(tk, sm, &t("connections:node.routing.title")),
-        Some(card_desc(tk, desc)),
-        Some(
-            col()
-                .w_full()
-                .px(tk.r(1.0))
-                .pt(tk.r(1.0))
-                .child(grid(tk, cols, items)),
-        ),
-    )
+        .label(t("connections:detail.tabs.label"))
+        .focus_group()
+        .child(crate::ui::segmented(tk, items).role("none"))
 }
 
 // ---- Tables ----------------------------------------------------------------------------------
 
 /// A table column: relative width (grow) and alignment.
 #[derive(Clone, Copy)]
-struct ColSpec {
+pub(super) struct ColSpec {
     grow: f32,
     right: bool,
+}
+
+impl ColSpec {
+    pub(super) const fn new(grow: f32, right: bool) -> Self {
+        Self { grow, right }
+    }
 }
 
 /// shadcn's `Table` container (`overflow-x-auto`) around an auto-layout table: the columns
 /// share the card's width, and below `least` (about the cells' least widths) the table keeps
 /// that width and scrolls sideways.
-fn scroll_table(cx: &Cx<App>, tk: &Tk, key: &str, label: String, least: f32, table: El) -> El {
+pub(super) fn scroll_table(
+    cx: &Cx<App>,
+    tk: &Tk,
+    key: &str,
+    label: String,
+    least: f32,
+    table: El,
+) -> El {
     let fallback = cx
         .layout_size("wallets-node")
         .map(|[w, _]| w - 2.0 * tk.page_pad() - 2.0)
@@ -1185,16 +447,26 @@ fn scroll_table(cx: &Cx<App>, tk: &Tk, key: &str, label: String, least: f32, tab
 }
 
 /// The header row: the table kit's band and labels.
-fn thead(tk: &Tk, cols: &[ColSpec], labels: &[String]) -> El {
+/// A cell's left and right inset in rem: the outer ones line up with the cards' content.
+fn edges(i: usize, n: usize) -> [f32; 2] {
+    [
+        if i == 0 { 1.0 } else { 0.5 },
+        if i + 1 == n { 1.0 } else { 0.5 },
+    ]
+}
+
+pub(super) fn thead(tk: &Tk, cols: &[ColSpec], labels: &[String]) -> El {
     let mut r = crate::ui::table::head(tk)
         .h(tk.r(crate::ui::table::HEAD_H))
         .center_y();
-    for (c, l) in cols.iter().zip(labels) {
+    for (i, (c, l)) in cols.iter().zip(labels).enumerate() {
+        let [left, right] = edges(i, cols.len());
         let mut cell = row()
             .grow(c.grow)
             .w(0.0)
             .min_w(0.0)
-            .px(tk.r(0.5))
+            .pl(tk.r(left))
+            .pr(tk.r(right))
             .center_y();
         if c.right {
             cell = cell.justify_end();
@@ -1205,460 +477,23 @@ fn thead(tk: &Tk, cols: &[ColSpec], labels: &[String]) -> El {
 }
 
 /// A body row (the table kit's rule and hover), cells `p-2 align-top`.
-fn trow(tk: &Tk, cols: &[ColSpec], cells: Vec<El>, last: bool) -> El {
+pub(super) fn trow(tk: &Tk, cols: &[ColSpec], cells: Vec<El>, last: bool) -> El {
     let mut r = crate::ui::table::tr(tk, last).items_start();
-    for (c, e) in cols.iter().zip(cells) {
-        let mut cell = col().grow(c.grow).w(0.0).min_w(0.0).padding(tk.r(0.5));
+    for (i, (c, e)) in cols.iter().zip(cells).enumerate() {
+        let [left, right] = edges(i, cols.len());
+        let mut cell = col()
+            .grow(c.grow)
+            .w(0.0)
+            .min_w(0.0)
+            .py(tk.r(0.5))
+            .pl(tk.r(left))
+            .pr(tk.r(right));
         if c.right {
             cell = cell.items_end();
         }
         r = r.child(cell.child(e));
     }
     r.role("row")
-}
-
-/// `ChannelEconomicsCard`.
-fn economics_card(app: &App, cx: &Cx<App>, tk: &Tk, sm: bool, channels: &[Channel]) -> El {
-    let hide = hidden(app);
-    let mut rows: Vec<&Channel> = channels.iter().collect();
-    rows.sort_by(|a, b| {
-        b.earned_routing_sat
-            .unwrap_or(0.0)
-            .total_cmp(&a.earned_routing_sat.unwrap_or(0.0))
-    });
-    let cols = [
-        ColSpec {
-            grow: 2.2,
-            right: false,
-        },
-        ColSpec {
-            grow: 1.0,
-            right: true,
-        },
-        ColSpec {
-            grow: 1.0,
-            right: true,
-        },
-        ColSpec {
-            grow: 1.0,
-            right: true,
-        },
-        ColSpec {
-            grow: 1.0,
-            right: true,
-        },
-    ];
-    let labels = ["peer", "forwards", "earned", "openCost", "state"]
-        .map(|k| t(&format!("connections:node.channelEconomics.{k}")));
-    let mut table = col()
-        .w_full()
-        .role("table")
-        .child(thead(tk, &cols, &labels));
-    if rows.is_empty() {
-        table = table.child(
-            row().w_full().padding(tk.r(0.5)).justify_center().child(
-                text(t("connections:node.channelEconomics.empty"))
-                    .font(tk.tsm(400.0))
-                    .color(tk.muted_fg),
-            ),
-        );
-    }
-    let n = rows.len();
-    for (i, ch) in rows.into_iter().enumerate() {
-        let earned = ch.earned_routing_sat.unwrap_or(0.0);
-        let covers = earned >= m::DEFAULT_OPEN_COST_SAT;
-        let peer = col()
-            .min_w(0.0)
-            .child(
-                text(ch.peer_alias.clone())
-                    .font(tk.tsm(500.0))
-                    .color(tk.fg)
-                    .truncate(),
-            )
-            .child(
-                text(ch.short_channel_id.clone().unwrap_or_else(|| ch.id.clone()))
-                    .font(if sm {
-                        mono(tk, 0.75, 1.0, 400.0)
-                    } else {
-                        mono(tk, 0.694, 1.0, 400.0)
-                    })
-                    .color(tk.muted_fg)
-                    .truncate(),
-            );
-        let cells = vec![
-            peer,
-            text(m::count(ch.forward_count.unwrap_or(0.0)))
-                .font(mono(tk, 0.875, 1.25, 400.0))
-                .color(tk.fg),
-            sens(m::sat(earned), mono(tk, 0.875, 1.25, 400.0), tk.fg, hide),
-            ring_pill(
-                tk,
-                if covers {
-                    m::emerald(tk)
-                } else {
-                    m::neutral(tk)
-                },
-                None,
-                t(if covers {
-                    "connections:node.channelEconomics.covered"
-                } else {
-                    "connections:node.channelEconomics.notYet"
-                }),
-            ),
-            ring_pill(
-                tk,
-                m::state_tone(tk, &ch.state),
-                None,
-                m::state_label(&ch.state),
-            ),
-        ];
-        table = table.child(trow(tk, &cols, cells, i + 1 == n));
-    }
-    let desc = tr(
-        "connections:node.channelEconomics.description",
-        &[("cost", &m::count(m::DEFAULT_OPEN_COST_SAT))],
-    );
-    let table = scroll_table(
-        cx,
-        tk,
-        "node-economics-table",
-        t("connections:node.channelEconomics.title"),
-        tk.r(34.0),
-        table,
-    );
-    card(
-        tk,
-        sm,
-        Some(&I::TRENDING_UP),
-        card_title(tk, sm, &t("connections:node.channelEconomics.title")),
-        Some(card_desc(tk, desc)),
-        Some(table),
-    )
-}
-
-/// `ChannelsCard`.
-fn channels_card(app: &App, cx: &Cx<App>, tk: &Tk, sm: bool, n: &Node, layer: &mut Vec<El>) -> El {
-    let hide = hidden(app);
-    let closed_only = n.channels.is_empty() && !n.closed_channels.is_empty();
-    let show_closed = app.wallets.node.show_closed.unwrap_or(closed_only);
-    let mut sorted: Vec<&Channel> = n.channels.iter().collect();
-    sorted.sort_by(|a, b| b.capacity_sat.total_cmp(&a.capacity_sat));
-    let mut closed: Vec<&Channel> = n.closed_channels.iter().collect();
-    closed.sort_by(|a, b| b.capacity_sat.total_cmp(&a.capacity_sat));
-    let visible: Vec<&Channel> = if show_closed {
-        sorted.iter().chain(closed.iter()).copied().collect()
-    } else {
-        sorted.clone()
-    };
-    let mut title = row()
-        .gap(tk.r(0.5))
-        .center_y()
-        .child(card_title(tk, sm, &t("connections:node.channels.title")))
-        .child(count_chip(tk, sm, n.channels.len()));
-    let _ = &mut title;
-    let mut head = row()
-        .w_full()
-        .gap(tk.r(0.5))
-        .center_y()
-        .justify_between()
-        .flex_wrap()
-        .child(title);
-    if !closed.is_empty() {
-        let v = m::count(closed.len() as f64);
-        let label = if show_closed {
-            tr("connections:node.channels.hideClosed", &[("value", &v)])
-        } else {
-            tr("connections:node.channels.showClosed", &[("value", &v)])
-        };
-        let b = button(
-            tk,
-            "node-toggle-closed",
-            Variant::Ghost,
-            Size::Xs,
-            None,
-            &label,
-            true,
-        )
-        .on_press(move |a: &mut App| a.wallets.node.show_closed = Some(!show_closed));
-        head = head.child(b);
-    }
-    let cols = [
-        ColSpec {
-            grow: 2.0,
-            right: false,
-        },
-        ColSpec {
-            grow: 2.4,
-            right: false,
-        },
-        ColSpec {
-            grow: 0.9,
-            right: true,
-        },
-        ColSpec {
-            grow: 1.0,
-            right: true,
-        },
-        ColSpec {
-            grow: 0.9,
-            right: true,
-        },
-    ];
-    let body = if visible.is_empty() {
-        col().w_full().px(tk.card_pad()).py(tk.r(2.0)).child(
-            text(t("connections:node.channels.empty"))
-                .font(tk.tsm(400.0))
-                .color(tk.muted_fg),
-        )
-    } else {
-        let labels = ["peer", "balance", "capacity", "feePolicy", "state"]
-            .map(|k| t(&format!("connections:node.channels.{k}")));
-        let mut table = col()
-            .w_full()
-            .role("table")
-            .child(thead(tk, &cols, &labels));
-        let len = visible.len();
-        for (i, ch) in visible.iter().enumerate() {
-            table = table.child(channel_row(
-                tk,
-                sm,
-                hide,
-                ch,
-                n.total_capacity_sat,
-                &cols,
-                i + 1 == len,
-            ));
-        }
-        scroll_table(
-            cx,
-            tk,
-            "node-channels-table",
-            t("connections:node.channels.title"),
-            tk.r(42.0),
-            table,
-        )
-    };
-    // The card: header row (title + toggle) and description, then the flush table.
-    let header = col()
-        .w_full()
-        .px(tk.r(1.0))
-        .pb(tk.card_pad())
-        .gap(tk.r(0.375))
-        .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
-        .child(head)
-        .child(card_desc(tk, t("connections:node.channels.description")));
-    if let Some(id) = &app.wallets.node.open_channel
-        && let Some(ch) = sorted.iter().chain(closed.iter()).find(|c| &c.id == id)
-    {
-        channel_sheet(app, tk, ch, n.total_capacity_sat, layer);
-    }
-    surface(tk)
-        .w_full()
-        .min_w(0.0)
-        .py(tk.card_pad())
-        .gap(tk.r(1.0))
-        .child(header)
-        .child(body)
-}
-
-/// `ChannelRow`: the whole row opens the sheet; the in-cell button names it for keyboards.
-fn channel_row(
-    tk: &Tk,
-    sm: bool,
-    hide: bool,
-    ch: &Channel,
-    total_cap: f64,
-    cols: &[ColSpec],
-    last: bool,
-) -> El {
-    let small = if sm { tk.txs(400.0) } else { tk.t2xs(400.0) };
-    let small_mono = if sm {
-        mono(tk, 0.75, 1.0, 400.0)
-    } else {
-        mono(tk, 0.694, 1.0, 400.0)
-    };
-    let capacity = ch.capacity_sat.max(1.0);
-    let local_pct = (ch.local_balance_sat / capacity * 100.0).clamp(0.0, 100.0) as f32;
-    let remote_pct = (ch.remote_balance_sat / capacity * 100.0).clamp(0.0, 100.0) as f32;
-    let share = if total_cap > 0.0 {
-        (ch.capacity_sat / total_cap * 100.0).round()
-    } else {
-        0.0
-    };
-    let show_share = ch.state == "active" || ch.state == "inactive";
-    let id = ch.id.clone();
-    let mut name = row().gap(tk.r(0.375)).center_y().min_w(0.0).child(
-        text(ch.peer_alias.clone())
-            .font(tk.tsm(500.0))
-            .color(tk.fg)
-            .truncate(),
-    );
-    if ch.is_private {
-        name = name.child(outline_badge(tk, t("connections:node.channels.private")));
-    }
-    if !ch.is_initiator {
-        name = name.child(outline_badge(
-            tk,
-            t("connections:node.channels.remoteOpened"),
-        ));
-    }
-    let mut ident = ch
-        .peer_pubkey
-        .as_deref()
-        .map(m::pubkey)
-        .unwrap_or_else(|| t("connections:node.channels.unannouncedPeer"));
-    if let Some(s) = &ch.short_channel_id {
-        ident.push_str(&format!(" · {s}"));
-    }
-    let open_id = id.clone();
-    let peer = col()
-        .key(format!("node-channel-{id}"))
-        .min_w(0.0)
-        .gap(tk.r(0.25))
-        .radius(tk.r(0.375))
-        .role("button")
-        .label(tr(
-            "connections:node.channels.openDetail",
-            &[("peer", &ch.peer_alias)],
-        ))
-        .focusable(true)
-        .on_press(move |a: &mut App| a.wallets.node.open_channel = Some(open_id.clone()))
-        .child(name)
-        .child(sens(ident, small_mono, tk.muted_fg, hide).truncate());
-    let amounts = if hide {
-        row().w_full().child(sens(
-            format!(
-                "{} {} {} {}",
-                m::sat(ch.local_balance_sat),
-                t("connections:node.channels.localLabel"),
-                m::sat(ch.remote_balance_sat),
-                t("connections:node.channels.remoteLabel")
-            ),
-            small_mono,
-            tk.muted_fg,
-            true,
-        ))
-    } else {
-        let part = |v: f64, ink: Color, key: &str| {
-            row()
-                .child(text(m::sat(v)).font(small_mono).color(ink))
-                .child(
-                    text(format!(" {}", t(key)))
-                        .font(small_mono)
-                        .color(tk.muted_fg),
-                )
-        };
-        row()
-            .w_full()
-            .justify_between()
-            .child(part(
-                ch.local_balance_sat,
-                m::ink_emerald(tk),
-                "connections:node.channels.localLabel",
-            ))
-            .child(part(
-                ch.remote_balance_sat,
-                m::ink_sky(tk),
-                "connections:node.channels.remoteLabel",
-            ))
-    };
-    let balance = col()
-        .w_full()
-        .gap(tk.r(0.25))
-        .child(bar(
-            tk,
-            tk.r(0.5),
-            local_pct,
-            remote_pct,
-            tr(
-                "connections:node.channels.balanceAria",
-                &[
-                    ("local", &m::count(ch.local_balance_sat)),
-                    ("capacity", &m::count(ch.capacity_sat)),
-                ],
-            ),
-        ))
-        .child(amounts);
-    let mut cap = col().items_end().child(sens(
-        m::sat(ch.capacity_sat),
-        mono(tk, 0.875, 1.25, 400.0),
-        tk.fg,
-        hide,
-    ));
-    if show_share {
-        cap = cap.child(
-            text(tr(
-                "connections:node.channels.shareOfNode",
-                &[("percent", &format!("{share}"))],
-            ))
-            .font(small)
-            .color(tk.muted_fg),
-        );
-    }
-    let mut fee = col().items_end();
-    if ch.base_fee_msat.is_none() && ch.fee_rate_ppm.is_none() {
-        fee = fee.child(text("—").font(tk.txs(400.0)).color(tk.muted_fg));
-    } else {
-        let ppm = ch.fee_rate_ppm.map(m::count).unwrap_or_else(|| "—".into());
-        fee = fee
-            .child(
-                text(tr("connections:node.channels.ppm", &[("value", &ppm)]))
-                    .font(mono(tk, 0.875, 1.25, 400.0))
-                    .color(tk.fg),
-            )
-            .child(
-                text(tr(
-                    "connections:node.channels.baseMsat",
-                    &[("value", &m::count(ch.base_fee_msat.unwrap_or(0.0)))],
-                ))
-                .font(small)
-                .color(tk.muted_fg),
-            );
-    }
-    if let Some(fc) = ch.forward_count.filter(|v| *v != 0.0) {
-        fee = fee.child(
-            text(tr(
-                "connections:node.channels.forwardsEarned",
-                &[
-                    ("value", &m::count(fc)),
-                    ("earned", &m::sat(ch.earned_routing_sat.unwrap_or(0.0))),
-                ],
-            ))
-            .font(small)
-            .color(tk.muted_fg)
-            .mt(tk.r(0.125)),
-        );
-    }
-    // A chip only for a channel that needs a look; an active one just says so.
-    let mut state = col().items_end().child(if ch.state == "active" {
-        text(m::state_label(&ch.state))
-            .font(tk.txs(400.0))
-            .color(tk.muted_fg)
-    } else {
-        ring_pill(
-            tk,
-            m::state_tone(tk, &ch.state),
-            None,
-            m::state_label(&ch.state),
-        )
-    });
-    if let Some(closed) = &ch.closed_at {
-        state = state.child(
-            text(format!(
-                "{} · {}",
-                m::close_kind_label(ch.close_kind.as_deref()),
-                m::short_date(Some(closed))
-            ))
-            .font(small)
-            .color(tk.muted_fg)
-            .mt(tk.r(0.125)),
-        );
-    }
-    let row_id = id.clone();
-    trow(tk, cols, vec![peer, balance, cap, fee, state], last)
-        .key(format!("node-channel-row-{id}"))
-        .hover(tk.muted.alpha(0.45))
-        .on_press(move |a: &mut App| a.wallets.node.open_channel = Some(row_id.clone()))
 }
 
 /// `ForwardsCard`.
@@ -1706,7 +541,7 @@ fn forwards_card(app: &App, cx: &Cx<App>, tk: &Tk, sm: bool, forwards: &[Forward
                 .font(tk.tsm(400.0))
                 .color(tk.fg),
         );
-        if let Some(r) = m::relative(Some(&f.occurred_at)) {
+        if let Some(r) = ago(&f.occurred_at) {
             time = time.child(text(r).font(small).color(tk.muted_fg));
         }
         let leg = |glyph: &'static Icon, ink: Color, alias: &str, scid: &Option<String>| {
@@ -1747,30 +582,20 @@ fn forwards_card(app: &App, cx: &Cx<App>, tk: &Tk, sm: bool, forwards: &[Forward
                 &f.out_short_channel_id,
             ));
         let amount = sens(
-            m::sat((f.amount_in_msat / 1000.0).round()),
-            mono(tk, 0.875, 1.25, 400.0),
+            m::btc((f.amount_in_msat / 1000.0).round() as i64 * 1000),
+            crate::ui::table::num_style(tk),
             tk.fg,
             hide,
         );
-        let fee_text = if f.status == "settled" && f.fee_msat > 0.0 {
-            if f.fee_msat < 1000.0 {
-                tr(
-                    "connections:node.forwards.feeMsat",
-                    &[("value", &m::count(f.fee_msat))],
-                )
-            } else {
-                tr(
-                    "connections:node.forwards.feeSat",
-                    &[("value", &m::count((f.fee_msat / 1000.0).round()))],
-                )
-            }
-        } else {
-            "—".into()
-        };
+        let settled = f.status == "settled";
         let fee = sens(
-            fee_text,
-            mono(tk, 0.875, 1.25, 400.0),
-            if f.status == "settled" {
+            if settled && f.fee_msat > 0.0 {
+                m::btc_signed(f.fee_msat as i64)
+            } else {
+                "—".into()
+            },
+            crate::ui::table::num_style(tk),
+            if settled {
                 m::ink_emerald(tk)
             } else {
                 tk.muted_fg
@@ -1782,9 +607,9 @@ fn forwards_card(app: &App, cx: &Cx<App>, tk: &Tk, sm: bool, forwards: &[Forward
             "failed" => &I::CIRCLE_X,
             _ => &I::ARROW_UP_RIGHT,
         };
-        let mut status = col().items_end().child(ring_pill(
+        let mut status = col().items_end().child(crate::ui::tag(
             tk,
-            m::forward_tone(tk, &f.status),
+            m::forward_ink(tk, &f.status),
             Some(glyph),
             m::forward_status_label(&f.status),
         ));
@@ -1803,11 +628,12 @@ fn forwards_card(app: &App, cx: &Cx<App>, tk: &Tk, sm: bool, forwards: &[Forward
             i + 1 == n,
         ));
     }
-    let title = row()
-        .gap(tk.r(0.5))
-        .center_y()
-        .child(card_title(tk, sm, &t("connections:node.forwards.title")))
-        .child(count_chip(tk, sm, n));
+    let title = strip(tk).child(
+        text(t("connections:node.forwards.title"))
+            .font(tk.tsm(500.0))
+            .color(tk.fg)
+            .role("heading"),
+    );
     let table = scroll_table(
         cx,
         tk,
@@ -1816,572 +642,91 @@ fn forwards_card(app: &App, cx: &Cx<App>, tk: &Tk, sm: bool, forwards: &[Forward
         tk.r(38.0),
         table,
     );
-    card(
-        tk,
-        sm,
-        Some(&I::REPEAT),
-        title,
-        Some(card_desc(tk, t("connections:node.forwards.description"))),
-        Some(table),
-    )
+    card(tk).child(title).child(table)
 }
 
-/// `NodeDetailsCard`: Node identity, then Sync status.
-fn details_cards(app: &App, tk: &Tk, sm: bool, c: &Conn, n: &Node) -> El {
+/// Who the node is, and where the book stands with it.
+fn details(app: &App, tk: &Tk, wide: bool, c: &Conn, n: Option<&Node>) -> El {
     let hide = hidden(app);
-    let mut id_rows = col().w_full().px(tk.r(1.0)).pt(tk.r(1.0)).gap(tk.r(0.75));
-    id_rows = id_rows
-        .child(detail_row(
-            app,
-            tk,
-            "alias",
-            &t("connections:node.identity.alias"),
-            dv(tk, n.alias.clone(), false),
-            None,
-        ))
-        .child(detail_row(
-            app,
-            tk,
-            "pubkey",
-            &t("connections:node.identity.publicKey"),
-            dv_sens(tk, n.pubkey.clone(), true, hide),
-            None,
-        ))
-        .child(detail_row(
-            app,
-            tk,
-            "network",
-            &t("connections:node.identity.network"),
-            dv(tk, n.network.clone(), false),
-            None,
-        ));
-    if let Some(v) = &n.implementation_version {
-        id_rows = id_rows.child(detail_row(
-            app,
-            tk,
-            "impl",
-            &t("connections:node.identity.implementation"),
-            dv(tk, v.clone(), false),
-            None,
-        ));
-    }
-    if let Some(h) = n.block_height {
-        id_rows = id_rows.child(detail_row(
-            app,
-            tk,
-            "height",
-            &t("connections:node.identity.blockHeight"),
-            dv(tk, m::count(h), true),
-            None,
-        ));
-    }
-    id_rows = id_rows
-        .child(detail_row(
-            app,
-            tk,
-            "kind",
-            &t("connections:node.identity.connectionKind"),
-            dv(tk, c.kind.clone(), true),
-            None,
-        ))
-        .child(detail_row(
-            app,
-            tk,
-            "kassiber-id",
-            &t("connections:node.identity.kassiberId"),
-            dv(tk, c.id.clone(), true),
-            Some(c.id.clone()),
-        ));
-    let identity = card(
-        tk,
-        sm,
-        Some(&I::EARTH),
-        card_title(tk, sm, &t("connections:node.identity.title")),
-        Some(card_desc(tk, t("connections:node.identity.description"))),
-        Some(id_rows),
-    );
-    let mut sync_rows = col().w_full().px(tk.r(1.0)).pt(tk.r(1.0)).gap(tk.r(0.75));
-    sync_rows = sync_rows
-        .child(detail_row(
-            app,
-            tk,
-            "status",
-            &t("connections:node.syncStatus.status"),
-            dv(tk, c.status.clone(), true),
-            None,
-        ))
-        .child(detail_row(
-            app,
-            tk,
-            "last",
-            &t("connections:node.syncStatus.lastRefresh"),
-            dv(tk, c.last.clone(), false),
-            None,
-        ));
-    if let Some(v) = &c.last_sync_at {
-        sync_rows = sync_rows.child(detail_row(
-            app,
-            tk,
-            "last-sync",
-            &t("connections:node.syncStatus.lastSyncAt"),
-            dv(tk, m::short_date(Some(v)), true),
-            None,
-        ));
-    }
-    if let Some(v) = &c.last_transaction_at {
-        sync_rows = sync_rows.child(detail_row(
-            app,
-            tk,
-            "last-tx",
-            &t("connections:node.syncStatus.lastTransaction"),
-            dv(tk, m::short_date(Some(v)), true),
-            None,
-        ));
-    }
-    if let Some(v) = c.transaction_count {
-        sync_rows = sync_rows.child(detail_row(
-            app,
-            tk,
-            "imported",
-            &t("connections:node.syncStatus.importedTransactions"),
-            dv(tk, m::count(v), false),
-            None,
-        ));
-    }
-    let sync = card(
-        tk,
-        sm,
-        None,
-        card_title(tk, sm, &t("connections:node.syncStatus.title")),
-        Some(card_desc(tk, t("connections:node.syncStatus.description"))),
-        Some(sync_rows),
-    );
-    col().w_full().gap(tk.r(0.75)).child(identity).child(sync)
-}
-
-// ---- Channel sheet ---------------------------------------------------------------------------
-
-fn sheet_heading(tk: &Tk, s: &str) -> El {
-    text(s.to_uppercase())
-        .font(tk.t2xs(500.0).tracking(0.025 * tk.r(0.694)))
-        .color(tk.muted_fg)
-        .role("heading")
-}
-
-/// `ChannelDetailSheet` / `ChannelDetailBody`: the right sheet (`sm:max-w-md`, popover fill,
-/// `border-l`) under the title bar, over a `bg-background/60 backdrop-blur-xs` overlay.
-fn channel_sheet(app: &App, tk: &Tk, ch: &Channel, total_cap: f64, layer: &mut Vec<El>) {
-    let hide = hidden(app);
-    let close = |a: &mut App| a.wallets.node.open_channel = None;
-    let capacity = ch.capacity_sat.max(1.0);
-    let local_pct = (ch.local_balance_sat / capacity * 100.0) as f32;
-    let remote_pct = (ch.remote_balance_sat / capacity * 100.0) as f32;
-    let show_share = ch.state == "active" || ch.state == "inactive";
-    let share =
-        (show_share && total_cap > 0.0).then(|| (ch.capacity_sat / total_cap * 100.0).round());
-    let tone = m::state_tone(tk, &ch.state);
-    let title = row()
-        .gap(tk.r(0.5))
-        .center_y()
-        .min_w(0.0)
-        .role("heading")
-        .child(
-            row()
-                .size(tk.r(1.75), tk.r(1.75))
-                .center()
-                .radius(tk.r(0.375))
-                .fill(tone.fill)
-                .border(1.0, tone.ring)
-                .border_layout()
-                .a11y_hidden()
-                .child(ic(&I::ZAP, tk.r(0.875), tone.ink)),
-        )
-        .child(
-            text(ch.peer_alias.clone())
-                .font(tk.tbase(600.0))
-                .color(tk.fg)
-                .truncate(),
-        );
-    let mut desc = format!(
-        "{} · {}",
-        m::state_label(&ch.state),
-        t(if ch.is_initiator {
-            "connections:node.channelDetail.locallyInitiated"
-        } else {
-            "connections:node.channelDetail.remoteOpened"
-        })
-    );
-    if ch.is_private {
-        desc.push_str(&format!(
-            " · {}",
-            t("connections:node.channelDetail.private")
-        ));
-    }
-    let head = col()
-        .w_full()
-        .padding(tk.r(1.0))
-        .gap(tk.r(0.375))
-        .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
-        .border_layout()
-        .child(title)
-        .child(text(desc).font(tk.tsm(400.0)).color(tk.muted_fg).wrap());
-
-    let amounts = if hide {
-        row().w_full().child(sens(
-            format!(
-                "{}  {}",
-                tr(
-                    "connections:node.channelDetail.localBalance",
-                    &[("value", &m::sat(ch.local_balance_sat))]
+    let line = |key: &str, value: El, copy: Option<String>| {
+        let label = t(&format!("connections:node.details.{key}"));
+        detail_row(app, tk, key, &label, value, copy)
+    };
+    let block = |title: &str, rows: Vec<El>| {
+        card(tk)
+            .key(format!("node-details-{title}"))
+            .child(
+                strip(tk).child(
+                    text(t(&format!("connections:node.details.{title}")))
+                        .font(tk.tsm(500.0))
+                        .color(tk.fg)
+                        .role("heading"),
                 ),
-                tr(
-                    "connections:node.channelDetail.remoteBalance",
-                    &[("value", &m::sat(ch.remote_balance_sat))]
-                )
-            ),
-            mono(tk, 0.75, 1.0, 400.0),
-            tk.fg,
-            true,
-        ))
-    } else {
-        row()
-            .w_full()
-            .justify_between()
-            .child(
-                text(tr(
-                    "connections:node.channelDetail.localBalance",
-                    &[("value", &m::sat(ch.local_balance_sat))],
-                ))
-                .font(mono(tk, 0.75, 1.0, 400.0))
-                .color(m::ink_emerald(tk)),
             )
             .child(
-                text(tr(
-                    "connections:node.channelDetail.remoteBalance",
-                    &[("value", &m::sat(ch.remote_balance_sat))],
-                ))
-                .font(mono(tk, 0.75, 1.0, 400.0))
-                .color(m::ink_sky(tk)),
+                col()
+                    .w_full()
+                    .padding(tk.r(1.0))
+                    .gap(tk.r(0.75))
+                    .children(rows),
             )
     };
-    let mut cap_line = row().w_full().justify_between().child(
-        text(tr(
-            "connections:node.channelDetail.capacity",
-            &[("capacity", &m::sat(ch.capacity_sat))],
-        ))
-        .font(tk.txs(400.0))
-        .color(tk.muted_fg),
-    );
-    if let Some(s) = share {
-        cap_line = cap_line.child(
-            text(tr(
-                "connections:node.channelDetail.shareOfNode",
-                &[("percent", &format!("{s}"))],
-            ))
-            .font(tk.txs(400.0))
-            .color(tk.muted_fg),
-        );
-    }
-    let balance = col()
-        .w_full()
-        .gap(tk.r(0.5))
-        .radius(tk.r(0.375))
-        .border(1.0, tk.border)
-        .border_layout()
-        .fill(tk.background)
-        .px(tk.r(0.75))
-        .py(tk.r(0.75))
-        .child(bar(
-            tk,
-            tk.r(0.625),
-            local_pct,
-            remote_pct,
-            tr(
-                "connections:node.channels.balanceAria",
-                &[
-                    ("local", &m::count(ch.local_balance_sat)),
-                    ("capacity", &m::count(ch.capacity_sat)),
-                ],
-            ),
-        ))
-        .child(amounts)
-        .child(cap_line);
-
-    let section = |heading: &str, rows: Vec<El>| {
-        let mut c = col()
-            .w_full()
-            .gap(tk.r(0.625))
-            .child(sheet_heading(tk, heading));
-        for r in rows {
-            c = c.child(r);
+    let mut node = Vec::new();
+    if let Some(n) = n {
+        let key = n.pubkey.clone();
+        node.push(line("alias", dv(tk, n.alias.clone(), false), None));
+        node.push(line(
+            "publicKey",
+            dv_sens(tk, key.clone(), true, hide),
+            Some(key),
+        ));
+        node.push(line("network", dv(tk, n.network.clone(), false), None));
+        if let Some(version) = &n.implementation_version {
+            node.push(line("version", dv(tk, version.clone(), false), None));
         }
-        c
-    };
-    let dr = |key: &str, label: &str, value: El, copy: Option<String>| {
-        detail_row(app, tk, &format!("sheet-{key}"), label, value, copy)
-    };
-
-    let mut peer_rows = vec![dr(
-        "alias",
-        &t("connections:node.channelDetail.alias"),
-        dv(tk, ch.peer_alias.clone(), false),
-        None,
-    )];
-    peer_rows.push(match &ch.peer_pubkey {
-        Some(pk) => dr(
-            "pubkey",
-            &t("connections:node.channelDetail.publicKey"),
-            dv_sens(tk, pk.clone(), true, hide),
-            None,
-        ),
-        None => dr(
-            "pubkey",
-            &t("connections:node.channelDetail.publicKey"),
-            text(t("connections:node.channelDetail.publicKeyHidden"))
+        if let Some(height) = n.block_height {
+            node.push(line("blockHeight", dv(tk, m::count(height), false), None));
+        }
+    } else {
+        node.push(
+            text(t("connections:node.details.notRead"))
                 .font(tk.tsm(400.0))
                 .color(tk.muted_fg)
-                .truncate(),
-            None,
-        ),
-    });
-    if ch.is_private {
-        peer_rows.push(dr(
-            "visibility",
-            &t("connections:node.channelDetail.visibility"),
-            dv(
-                tk,
-                t("connections:node.channelDetail.privateVisibility"),
-                false,
-            ),
-            None,
-        ));
-    }
-
-    let mut chan_rows = vec![match &ch.short_channel_id {
-        Some(s) => dr(
-            "scid",
-            &t("connections:node.channelDetail.shortChannelId"),
-            dv(tk, s.clone(), true),
-            Some(s.clone()),
-        ),
-        None => dr(
-            "scid",
-            &t("connections:node.channelDetail.shortChannelId"),
-            dv(
-                tk,
-                t("connections:node.channelDetail.shortChannelIdPending"),
-                false,
-            ),
-            None,
-        ),
-    }];
-    if let Some(op) = &ch.funding_outpoint {
-        let mut v = row().grow(1.0).gap(tk.r(0.25)).center_y().min_w(0.0).child(
-            sens(op.clone(), mono(tk, 0.75, 1.0, 400.0), tk.fg, hide)
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
+                .wrap(),
         );
-        if let Some(href) = m::explorer_href(Some(op)) {
-            // Opens the system browser on press (the web's `<a target="_blank">`): a user action.
-            v = v.child(
-                row()
-                    .key("node-sheet-explorer")
-                    .role("link")
-                    .label(t("connections:node.channelDetail.openFundingTx"))
-                    .help(t("connections:node.channelDetail.openFundingTx"))
-                    .focusable(true)
-                    .on_press(move |_: &mut App, tx: &mut Tx| {
-                        let _ = tx.open_url(&href);
-                    })
-                    .child(ic(&I::EXTERNAL_LINK, tk.r(0.75), tk.muted_fg)),
-            );
-        }
-        chan_rows.push(dr(
-            "outpoint",
-            &t("connections:node.channelDetail.fundingOutpoint"),
-            v,
-            None,
-        ));
     }
-    let with_rel = |ts: &str, rel: Option<String>| {
-        format!(
-            "{}{}",
-            m::short_date(Some(ts)),
-            rel.map(|r| format!(" · {r}")).unwrap_or_default()
-        )
-    };
-    if let Some(o) = &ch.opened_at {
-        chan_rows.push(dr(
-            "opened",
-            &t("connections:node.channelDetail.opened"),
-            dv(tk, with_rel(o, m::relative(Some(o))), true),
-            None,
-        ));
+    let at = |at: &Option<String>| dv(tk, m::short_date(at.as_deref()), false);
+    let mut book = vec![line("lastRefresh", at(&c.last_sync_at), None)];
+    if c.last_transaction_at.is_some() {
+        book.push(line("lastTransaction", at(&c.last_transaction_at), None));
     }
-    if let Some(cl) = &ch.closed_at {
-        let kind = ch
-            .close_kind
-            .as_deref()
-            .map(|k| format!(" · {}", m::close_kind_label(Some(k))))
-            .unwrap_or_default();
-        chan_rows.push(dr(
-            "closed",
-            &t("connections:node.channelDetail.closed"),
-            dv(tk, format!("{}{kind}", m::short_date(Some(cl))), true),
-            None,
-        ));
+    if let Some(n) = c.transaction_count {
+        book.push(line("transactions", dv(tk, m::count(n), false), None));
     }
-    if let Some(la) = &ch.last_activity_at {
-        chan_rows.push(dr(
-            "activity",
-            &t("connections:node.channelDetail.lastActivity"),
-            dv(tk, with_rel(la, m::relative(Some(la))), true),
-            None,
-        ));
-    }
-    if let Some(hc) = ch.htlc_count {
-        chan_rows.push(dr(
-            "htlcs",
-            &t("connections:node.channelDetail.inFlightHtlcs"),
-            dv(tk, m::count(hc), false),
-            None,
-        ));
-    }
-
-    let mut routing_rows = vec![
-        dr(
-            "fee-rate",
-            &t("connections:node.channelDetail.feeRate"),
-            dv(
-                tk,
-                tr(
-                    "connections:node.channelDetail.feeRateValue",
-                    &[("value", &m::count(ch.fee_rate_ppm.unwrap_or(0.0)))],
-                ),
-                false,
-            ),
-            None,
-        ),
-        dr(
-            "base-fee",
-            &t("connections:node.channelDetail.baseFee"),
-            dv(
-                tk,
-                tr(
-                    "connections:node.channelDetail.baseFeeValue",
-                    &[("value", &m::count(ch.base_fee_msat.unwrap_or(0.0)))],
-                ),
-                false,
-            ),
-            None,
-        ),
-    ];
-    if let Some(fc) = ch.forward_count {
-        routing_rows.push(dr(
-            "forwards",
-            &t("connections:node.channelDetail.forwardsWindow"),
-            dv(tk, m::count(fc), false),
-            None,
-        ));
-    }
-    if let Some(e) = ch.earned_routing_sat {
-        routing_rows.push(dr(
-            "earned",
-            &t("connections:node.channelDetail.earnedRouting"),
-            dv(tk, m::sat(e), true),
-            None,
-        ));
-    }
-
-    let body = col()
-        .w_full()
-        .px(tk.r(1.0))
-        .pb(tk.r(1.5))
-        .gap(tk.r(1.0))
-        .child(balance)
-        .child(section(
-            &t("connections:node.channelDetail.peer"),
-            peer_rows,
-        ))
-        .child(section(
-            &t("connections:node.channelDetail.channel"),
-            chan_rows,
-        ))
-        .child(section(
-            &t("connections:node.channelDetail.routing"),
-            routing_rows,
-        ));
-
-    let win_w = if app.shell.window_w > 0.0 {
-        app.shell.window_w
-    } else {
-        1440.0
-    };
-    let width = (win_w - tk.r(3.0)).min(if win_w >= 640.0 { tk.r(28.0) } else { f32::MAX });
-    // The shared ghost close, centred where the sheet's 1 rem X sat.
-    let close_btn = crate::ui::button::icon_button(
-        tk,
-        "node-sheet-close",
-        Variant::Ghost,
-        tk.r(1.75),
-        &I::X,
-        tk.r(1.0),
-        t("common:actions.close"),
-    )
-    .absolute(width - tk.r(2.375) - 1.0, tk.r(0.625))
-    .on_press(close);
-    let rim = if tk.dark {
-        Color::WHITE.alpha(0.06)
-    } else {
-        Color::BLACK.alpha(0.04)
-    };
-    let panel = col()
-        .key("node-channel-sheet")
-        .role("dialog")
-        .label(ch.peer_alias.clone())
-        .w(width)
-        .fill(tk.popover)
-        .border_sides([0.0, 0.0, 0.0, 1.0], tk.border)
-        .border_layout()
-        .box_shadow(Shadow {
-            y: 10.0,
-            blur: 15.0,
-            spread: -3.0,
-            color: Color::BLACK.alpha(0.05),
-            ..Default::default()
-        })
-        .box_shadow(Shadow {
-            y: if tk.dark { -1.0 } else { 1.0 },
-            color: rim,
-            inset: true,
-            ..Default::default()
-        })
-        .transition(crate::shell::sheet_enter(tk))
-        .modal(true, close)
-        .child(
-            col()
-                .key("node-sheet-scroll")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(rune::ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(col().w_full().gap(tk.r(1.0)).child(head).child(body)),
-        )
-        .child(close_btn);
-    layer.push(
-        crate::shell::sheet_backdrop(tk, "node-sheet-overlay")
-            .on_press(close)
-            .a11y_hidden(),
-    );
-    // Its own layer root, pinned right below the title bar, so it slides in and out itself.
-    layer.push(panel.pin(
-        None,
-        Some(crate::shell::window_top_inset()),
-        Some(0.0),
-        Some(0.0),
+    book.push(line(
+        "kassiberId",
+        dv(tk, c.id.clone(), true),
+        Some(c.id.clone()),
     ));
-    let _ = MASK;
+    // Beside the balance checks, as on a wallet's Details tab.
+    let about = col()
+        .min_w(0.0)
+        .gap(tk.section_gap())
+        .child(block("node", node))
+        .child(block("book", book));
+    let checks = crate::wallets::checks::section(app, tk, c);
+    if wide {
+        row()
+            .w_full()
+            .gap(tk.section_gap())
+            .items_start()
+            .child(about.w(0.0).grow(1.0))
+            .child(checks.w(0.0).grow(1.0))
+    } else {
+        col()
+            .w_full()
+            .gap(tk.section_gap())
+            .child(about.w_full())
+            .child(checks)
+    }
 }

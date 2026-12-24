@@ -11,7 +11,7 @@ fn managed() -> App {
     a.wallets.detail.generation = a.book_generation;
     a.locked = false;
     a.prefs.privacy = crate::app::Privacy::Normal;
-    signers::scene_manage(&mut a, false);
+    roster::scene_manage(&mut a, false);
     fixture(&mut a);
     a
 }
@@ -20,7 +20,7 @@ fn receipt(a: &mut App, data: Option<Value>) {
     let id = a
         .pending
         .iter()
-        .find(|(_, (tag, _, _))| *tag == signers::TAG)
+        .find(|(_, (tag, _, _))| *tag == roster::TAG)
         .unwrap()
         .0
         .clone();

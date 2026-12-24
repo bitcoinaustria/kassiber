@@ -132,7 +132,7 @@ mod tests {
     use super::*;
     use crate::{
         app::tests::{answer, drop_answers},
-        wallets::detail::{Read, signers::Policy},
+        wallets::detail::{Read, roster::Policy},
     };
 
     #[test]

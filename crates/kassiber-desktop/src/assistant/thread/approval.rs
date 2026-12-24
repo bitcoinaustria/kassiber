@@ -381,7 +381,9 @@ pub fn plan_body(app: &App, tk: &Tk, name: &str, preview: &Value) -> El {
                 value_text(tk, f),
             ));
         }
-        c = c.child(dl);
+        c = c
+            .child(dl)
+            .children(crate::wallets::detail::rollback_warnings(plan, tk));
         let removed: Vec<(String, u64)> = plan["also_removed"]
             .as_object()
             .into_iter()
@@ -1315,18 +1317,7 @@ fn more_menu(tk: &Tk, r: &Consent, can_session: bool, layer: &mut Vec<El>) {
     );
 }
 
-/// `PendingApprovalRow`, drawn as Nativ's consent card (`tcard`): a soft filled panel with
-/// the request's icon and title, what will run (the plan, or the call in a code block), the
-/// risks, then Deny and the one primary decision as pills and the rarer choices under ⋯.
-pub(super) fn books(name: &str) -> bool {
-    matches!(
-        name,
-        "ui.profiles.snapshot" | "ui.workspace.overview.snapshot"
-    )
-}
-
-fn book_permission(app: &App, tk: &Tk, r: &Consent) -> El {
-    let key = format!("asst-approval-{}", r.call_id);
+pub(in crate::assistant) fn book_question(app: &App) -> String {
     let provider = app
         .assistant
         .turn
@@ -1339,7 +1330,24 @@ fn book_permission(app: &App, tk: &Tk, r: &Consent) -> El {
                 .map_or_else(|| name.to_owned(), |p| p.label())
         })
         .unwrap_or_else(|| t("assistant:bookScope.provider"));
-    let live = app.prefs.ai_features && app.assistant.streaming;
+    tr("assistant:bookScope.ask", &[("provider", &provider)])
+}
+
+fn book_permission_live(app: &App) -> bool {
+    app.prefs.ai_features
+        && app.assistant.streaming
+        && app
+            .assistant
+            .turn
+            .as_ref()
+            .is_none_or(|turn| !turn.stopping)
+        && app.assistant.book.is_some()
+        && app.assistant.book == crate::assistant::chat::book_now(app)
+}
+
+fn book_permission(app: &App, tk: &Tk, r: &Consent) -> El {
+    let key = format!("asst-approval-{}", r.call_id);
+    let live = book_permission_live(app);
     let mut card = col()
         .key(key.clone())
         .w_full()
@@ -1349,13 +1357,14 @@ fn book_permission(app: &App, tk: &Tk, r: &Consent) -> El {
         .border(1.0, tk.border)
         .fill(tk.card)
         .child(
-            text(tr("assistant:bookScope.ask", &[("provider", &provider)]))
+            text(book_question(app))
                 .font(tk.tsm(500.0))
-                .color(tk.fg),
+                .color(tk.fg)
+                .wrap_anywhere(),
         );
     if let Some(snapshot) = app
         .read("ui.profiles.snapshot")
-        .filter(|_| !app.prefs.hide_sensitive())
+        .filter(|_| live && !app.prefs.hide_sensitive())
         && let Some(ws) = snapshot["workspaces"].as_array().and_then(|list| {
             list.iter()
                 .find(|w| w["id"] == snapshot["activeWorkspaceId"])
@@ -1393,7 +1402,17 @@ fn book_permission(app: &App, tk: &Tk, r: &Consent) -> El {
             live,
         );
         if live {
-            b = b.on_press(move |a: &mut App| crate::assistant::chat::send_consent(a, &id, choice));
+            let request = app.assistant.turn.as_ref().map(|t| t.request_id.clone());
+            b = b.on_press(move |a: &mut App| {
+                if book_permission_live(a)
+                    && a.assistant.turn.as_ref().map(|t| &t.request_id) == request.as_ref()
+                    && a.assistant.pending_consents.iter().any(|c| {
+                        c.call_id == id && crate::assistant::stream::book_set_read(&c.name)
+                    })
+                {
+                    crate::assistant::chat::send_consent(a, &id, choice);
+                }
+            });
         }
         actions = actions.child(b);
     }
@@ -1401,7 +1420,7 @@ fn book_permission(app: &App, tk: &Tk, r: &Consent) -> El {
 }
 
 pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
-    if books(&r.name) {
+    if crate::assistant::stream::book_set_read(&r.name) {
         return book_permission(app, tk, r);
     }
     let key = format!("asst-approval-{}", r.call_id);
@@ -1461,6 +1480,14 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
     if !r.reversible {
         risks.push(t("assistant:consent.risk.permanent"));
     }
+    let title = native.as_ref().map_or_else(
+        || match kind {
+            "wallets" => t("assistant:consent.workbook.walletTitle"),
+            "reference" => t("assistant:consent.workbook.linkTitle"),
+            _ => r.display_summary(),
+        },
+        |n| n.title(),
+    );
     let head = row()
         .w_full()
         .min_w(0.0)
@@ -1477,17 +1504,10 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
                 .min_w(0.0)
                 .pt(2.0)
                 .child(
-                    text(native.as_ref().map_or_else(
-                        || match kind {
-                            "wallets" => t("assistant:consent.workbook.walletTitle"),
-                            "reference" => t("assistant:consent.workbook.linkTitle"),
-                            _ => r.summary.clone(),
-                        },
-                        |n| n.title(),
-                    ))
-                    .font(tk.tsm(500.0).lh(tk.r(0.875) * 1.625))
-                    .color(tk.fg)
-                    .wrap_anywhere(),
+                    text(title.clone())
+                        .font(tk.tsm(500.0).lh(tk.r(0.875) * 1.625))
+                        .color(tk.fg)
+                        .wrap_anywhere(),
                 )
                 .children(match &native {
                     Some(_) => Some(
@@ -1795,13 +1815,7 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
     };
     frame
         .role("group")
-        .label(format!(
-            "{}: {}",
-            t("assistant:consent.rowLabel"),
-            native
-                .as_ref()
-                .map_or_else(|| r.summary.clone(), |n| n.title())
-        ))
+        .label(format!("{}: {}", t("assistant:consent.rowLabel"), title))
         // `tabIndex={-1}`: focus moves here when the row appears (`closed::poll`), Tab skips it.
         // The soft panel draws no ring for that programmatic focus (its pills ring under Tab).
         .focusable(true)
@@ -1928,6 +1942,21 @@ pub fn wallet_request_card(app: &App, tk: &Tk, c: &ToolCall) -> Option<El> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn book_prompt_is_bound_to_the_running_answer_and_open_book() {
+        use crate::assistant::chat;
+        let mut app = chat::tests::ready_app();
+        assert!(chat::send_prompt(&mut app, "Compare my books", None));
+        assert!(book_permission_live(&app));
+        assert!(book_question(&app).contains("stub"));
+        let snapshot = "ui.profiles.snapshot";
+        app.reads.get_mut(snapshot).unwrap().data["activeProfileId"] = json!("next");
+        assert!(!book_permission_live(&app));
+        app.reads.get_mut(snapshot).unwrap().data["activeProfileId"] = json!("p");
+        chat::abort(&mut app);
+        assert!(!book_permission_live(&app));
+    }
 
     #[test]
     fn an_operation_finds_the_fee_its_plan_attests() {

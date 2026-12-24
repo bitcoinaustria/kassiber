@@ -69,7 +69,12 @@ pub(super) fn load(source: ExportSource<'_>, mapper: &mut Mapper) -> Result<(), 
         }
         events.extend(event(&columns)?);
     }
-    let mapped = shared::map(events, "bitvavo_csv", shared::FeeReading::AfterFee, mapper)?;
+    let mapped = shared::map(
+        &shared::unique(events)?,
+        "bitvavo_csv",
+        shared::FeeReading::AfterFee,
+        mapper,
+    )?;
     shared::push(mapper, mapped)
 }
 

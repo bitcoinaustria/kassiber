@@ -873,10 +873,12 @@ fn signed_bsms_roundtrip_and_first_address_binding() {
     let mut args = json!({"network":"signet","required":2,"signers":[{"key":signed},simulated(3,true).1,simulated(4,true).1]});
     let v = setup::preview(&conn, &args).unwrap();
     assert_eq!(v["signers"][0]["bsms_verified"], true);
-    assert!(crate::material::bsms(v["bsms"].as_str().unwrap())
-        .ok()
-        .unwrap()
-        .is_some());
+    assert!(
+        crate::material::bsms_for(v["bsms"].as_str().unwrap(), &json!({"network":"signet"}))
+            .ok()
+            .unwrap()
+            .is_some()
+    );
     for invalid in [message, signed.replace("Finance", "Attacker")] {
         args["signers"][0]["key"] = json!(invalid);
         assert!(setup::preview(&conn, &args).is_err());
@@ -897,16 +899,30 @@ fn signed_bsms_roundtrip_and_first_address_binding() {
         .unwrap()
         .contains("Policy: 2 of 3"));
     assert_eq!(exported["first"], v["receive"]);
-    assert!(crate::material::bsms(record).ok().unwrap().is_some());
+    let signet = json!({"network":"signet"});
+    assert!(crate::material::bsms_for(record, &signet)
+        .ok()
+        .unwrap()
+        .is_some());
+    // Without its network, the record is not guessed from the address.
+    assert!(crate::material::bsms(record).is_err());
     assert!(crate::material::bsms_for(record, &json!({"network":"regtest"})).is_err());
-    assert!(crate::material::bsms_for(record, &json!({"change_descriptor":r})).is_err());
-    assert!(crate::material::bsms(&record.replace("))\n/", "))#12345678\n/")).is_err());
-    assert!(crate::preview::preview(&json!({"wallet_material":record,"descriptor":c})).is_err());
-    assert!(crate::material::bsms(&record.replace(
-        v["receive"].as_str().unwrap(),
-        v["change"].as_str().unwrap()
-    ))
+    assert!(
+        crate::material::bsms_for(record, &json!({"network":"signet","change_descriptor":r}))
+            .is_err()
+    );
+    assert!(
+        crate::material::bsms_for(&record.replace("))\n/", "))#12345678\n/"), &signet).is_err()
+    );
+    assert!(crate::preview::preview(
+        &json!({"wallet_material":record,"network":"signet","descriptor":c})
+    )
     .is_err());
+    let swapped = record.replace(
+        v["receive"].as_str().unwrap(),
+        v["change"].as_str().unwrap(),
+    );
+    assert!(crate::material::bsms_for(&swapped, &signet).is_err());
 }
 
 #[test]

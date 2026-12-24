@@ -20,7 +20,7 @@ pub enum Figure {
         ink: Option<Color>,
         sensitive: bool,
     },
-    /// Built in the row's figure style; `shown` is measured using the same font.
+    /// Built in the row's figure style; `shown` is measured in the row’s font.
     Custom {
         shown: String,
         build: Box<dyn FnOnce(TextStyle) -> El>,
@@ -48,7 +48,6 @@ pub struct Stat {
     figure: Figure,
     line: Option<Line>,
     spark: Option<(Vec<f64>, Color)>,
-    trend_height: Option<f32>,
     fade: f32,
     action: Option<(&'static str, String, crate::app::Handler)>,
     help: Option<String>,
@@ -75,7 +74,6 @@ impl Stat {
             },
             line: None,
             spark: None,
-            trend_height: None,
             fade: 1.0,
             action: None,
             help: None,
@@ -106,79 +104,16 @@ impl Stat {
         s
     }
 
-    /// A larger figure for the primary balance, with its own trend.
-    pub fn primary(mut self, app: &App, tk: &Tk, width: f32) -> El {
-        let inner = width - 2. * frame::pad(tk);
-        self.trend_height = Some(tk.r(3.2));
-        let style = figure_style(tk, self.figure_width(tk), inner, 2.25);
-        tile(app, tk, self, style, inner, false, Frame::Card).w(width)
-    }
-
-    fn figure_width(&self, tk: &Tk) -> f32 {
+    /// The figure as it shows, so a hidden amount's length cannot be read from the layout.
+    fn figure_width(&self, app: &App, tk: &Tk) -> f32 {
         let value = match &self.figure {
+            Figure::Text {
+                sensitive: true, ..
+            } if app.prefs.hide_sensitive() => crate::theme::MASK,
             Figure::Text { text, .. } => text,
             Figure::Custom { shown, .. } => shown,
         };
         rune::text::measure(value, &[], frame::figure(tk, 1.75), None).0
-    }
-
-    /// One secondary fact beside the primary balance. Mask the caption detail
-    /// and value independently, just as on the full tile.
-    pub fn compact(self, app: &App, tk: &Tk) -> El {
-        let hide = app.prefs.hide_sensitive();
-        let mut info = col().min_w(0.).grow(1.).child(
-            rune::text(self.label.clone())
-                .font(tk.tsm(500.))
-                .color(tk.fg)
-                .wrap(),
-        );
-        if let Some(l) = self.line {
-            info = info.child(
-                sensitive(
-                    l.text,
-                    tk.txs(400.),
-                    l.ink.unwrap_or(tk.muted_fg),
-                    hide && l.sensitive,
-                )
-                .wrap(),
-            );
-        }
-        let style = tk.tbase(600.).features("'tnum' 1");
-        let value = match self.figure {
-            Figure::Text {
-                text,
-                ink,
-                sensitive: mask,
-            } => {
-                let v = sensitive(text, style, ink.unwrap_or(tk.fg), hide && mask);
-                if mask { v.single_line() } else { v.wrap() }
-            }
-            Figure::Custom { build, .. } => build(style),
-        };
-        let r = row()
-            .key(self.key)
-            .w_full()
-            .center_y()
-            .gap(tk.r(0.7))
-            .px(tk.r(0.6))
-            .py(tk.r(0.5))
-            .radius(tk.r(0.5))
-            .child(ic(
-                self.glyph,
-                tk.r(1.),
-                self.glyph_ink.unwrap_or(tk.muted_fg),
-            ))
-            .child(info)
-            .child(value.max_w(tk.r(10.)));
-        match self.action {
-            Some((role, label, action)) => r
-                .role(role)
-                .label(label)
-                .focusable(true)
-                .hover(tk.accent)
-                .on_press(move |a: &mut App| action(a)),
-            None => r.role("group").label(self.label),
-        }
     }
 
     /// Keeps `part` of the label whole in a narrow caption: the text before it is cut instead
@@ -335,7 +270,10 @@ fn layout(
     } else {
         2. * frame::pad(tk)
     };
-    let measured = stats.iter().map(|s| s.figure_width(tk)).fold(0., f32::max);
+    let measured = stats
+        .iter()
+        .map(|s| s.figure_width(app, tk))
+        .fold(0., f32::max);
     let min = if compact {
         tk.r(9.).max(measured / 1.75 + padding + tk.r(0.25))
     } else {
@@ -596,13 +534,11 @@ fn tile(
     c = c.child(body);
     if let Some((values, ink)) = s.spark {
         // "Hide all" drops the trend (it tells how the figure moved); "Hide amounts" blurs it.
-        let h = s.trend_height.unwrap_or_else(|| {
-            if frame == Frame::Strip {
-                tk.r(1.0)
-            } else {
-                spark_h(tk)
-            }
-        });
+        let h = if frame == Frame::Strip {
+            tk.r(1.0)
+        } else {
+            spark_h(tk)
+        };
         let line = if app.prefs.hide_shares() {
             el().w_full().h(h)
         } else {

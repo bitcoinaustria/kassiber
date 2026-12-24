@@ -266,7 +266,15 @@ pub fn mount(app: &mut App, first: bool) {
                     },
                 );
                 // `onConsumeLink`: the one-shot `link` leaves the URL (replace).
-                app.route.0 = route::TOOLS.into();
+                let next = Search {
+                    saved_view: saved_view.clone(),
+                    ..Search::default()
+                };
+                app.route.0 = if next.saved_view.is_some() {
+                    route::href(&next)
+                } else {
+                    route::TOOLS.into()
+                };
                 app.custody.seen = app.route.0.clone();
             }
             if saved_view != st(app).seen_view {
@@ -2499,6 +2507,7 @@ fn unlinked_card(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, lw: 
                 r.from_rail,
                 r.to_rail,
                 true,
+                true,
                 route_cell_w(tk, lw, wide_list, tk.r(9.0)),
             ))
             .child(
@@ -2722,6 +2731,7 @@ fn set_aside_card(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, lw:
             model::rail_for_leg(Some(&d.out.asset), None),
             model::rail_for_leg(Some(&d.inn.asset), None),
             false,
+            true,
             route_cell_w(tk, lw, wide_list, tk.r(8.5)),
         ));
         let date = transfer_date(
@@ -3417,6 +3427,7 @@ fn linked_row(
             m.from_rail,
             m.to_rail,
             true,
+            m.source == Source::Undone,
             c.route,
         ),
     )

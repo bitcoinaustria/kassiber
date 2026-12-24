@@ -178,9 +178,11 @@ pub fn view(app: &App, tk: &Tk, host: Host, layer: &mut Vec<El>) -> El {
                 ),
         );
     }
+    // Keep the off-device acknowledgement and access choice together. The
+    // selected card's header returns to the other choices.
     if host == Host::Onboarding
-        && let Some(route) = f.route
-        && (route == "local" || !offline(app))
+        && let Some(route @ ("api" | "app")) = f.route
+        && !offline(app)
     {
         return c.child(way(app, tk, host, f, route));
     }
@@ -2086,6 +2088,13 @@ mod tests {
                 _ => "assistant:setup.way.local.title",
             });
             assert!(tree.contains(&shown), "{name}: the setup is drawn");
+            if name.starts_with("onboarding") {
+                assert_eq!(
+                    tree.contains(&crate::i18n::t("settings:aiProvider.restrictAccessLabel")),
+                    matches!(*name, "onboarding subscription" | "onboarding api"),
+                    "{name}"
+                );
+            }
             let bad: Vec<_> = sent
                 .iter()
                 .filter(|(k, args)| contacts_provider(k, args))

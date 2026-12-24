@@ -617,11 +617,61 @@ fn blocked_error() -> Value {
 }
 
 pub const SCENES: &[crate::app::Scene] = &[
+    ("transactions-timeline-book", |a| {
+        a.navigate("/transactions?period=all");
+        a.txs.timeline.open = true;
+        super::prime(a, false);
+    }),
     ("transactions-timeline", |a| {
         super::timeline::scene(a, false)
     }),
+    ("transactions-timeline-links", super::timeline::paths::scene),
+    ("transactions-timeline-answer", |a| {
+        super::timeline::answer::scene(a)
+    }),
+    ("transactions-timeline-follow", |a| {
+        super::timeline::answer::follow::scene(a, "ask")
+    }),
+    ("transactions-timeline-follow-returned", |a| {
+        super::timeline::answer::follow::scene(a, "returned")
+    }),
+    ("transactions-timeline-follow-resting", |a| {
+        super::timeline::answer::follow::scene(a, "resting")
+    }),
+    ("transactions-timeline-follow-away", |a| {
+        super::timeline::answer::follow::scene(a, "moved_on")
+    }),
     ("transactions-timeline-gap", |a| {
         super::timeline::scene(a, true)
+    }),
+    ("transactions-timeline-names", |a| {
+        super::timeline::scene_with_wallets(
+            a,
+            false,
+            &[
+                "Familienvermögen Multisig Wien · Rücklagen 2026",
+                "Familienvermögen Multisig Graz · Rücklagen 2026",
+                "HardwareWalletColdStorage000000000000000000000000000000000007",
+                "🔒 Gemeinsam → Österreich",
+            ],
+        )
+    }),
+    ("transactions-timeline-wallets", |a| {
+        super::timeline::scene_with_wallets(
+            a,
+            false,
+            &[
+                "BitBox",
+                "BlueWallet",
+                "Coldcard",
+                "Green",
+                "Ledger",
+                "Liana",
+                "Nunchuk",
+                "Sparrow",
+                "Trezor",
+            ],
+        )
     }),
     ("transactions-export-csv", |a| {
         scene(a, |a| a.txs.export.format = Format::Csv)

@@ -11,6 +11,7 @@ Source1:        LICENSE
 BuildArch:      %{kassiber_arch}
 
 Requires:       glibc >= 2.35
+Requires:       libudev.so.1()(64bit)
 # The libraries the desktop app (crates/kassiber-desktop, Rune) loads, by soname so Fedora and
 # openSUSE resolve them alike: fontconfig and the display stack Rune opens at
 # run time. Keep in step with crates/kassiber-desktop/packaging/linux/debian/control.in.

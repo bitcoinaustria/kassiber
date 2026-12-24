@@ -11,6 +11,9 @@ pub const KINDS: &[&str] = &[
     "ui.backends.detect_core",
     "ui.backends.electrum.test",
     "ui.backends.http.test",
+    "ui.backends.wasabi.find",
+    "ui.backends.wasabi.history",
+    "ui.backends.wasabi.keys",
 ];
 /// Preserve Python's observable JSON key order without enabling a workspace-wide
 /// serde_json feature (which would change unrelated service serialization).
@@ -154,20 +157,29 @@ impl Probes {
             "ui.backends.http.test" => self.http(args),
             "ui.backends.electrum.test" => self.electrum(args),
             "ui.backends.bitcoinrpc.test" => self.core(args, saved),
-            "ui.backends.detect_core" => self.detect(&detection::bitcoin_dir()?),
+            "ui.backends.detect_core" => self.detect(detection::search(args)?),
+            "ui.backends.wasabi.find" => {
+                wasabi::find(&self.gate, &self.version, &wasabi::data_dir()?)
+            }
+            "ui.backends.wasabi.history" => {
+                wasabi::history(&self.gate, &self.version, &wasabi::data_dir()?, args)
+            }
+            "ui.backends.wasabi.keys" => {
+                wasabi::keys(&self.gate, &self.version, &wasabi::data_dir()?, args)
+            }
             _ => Err(AppError::new(
                 "not_implemented",
                 "Backend probe is not implemented in the Rust backend yet",
             )),
         }
     }
-    /// Local Core candidates under `root` that answer. A candidate whose node reports a
+    /// The local Core candidates that answer. A candidate whose node reports a
     /// chain other than the network its reference saves (a `test` candidate reaching a
     /// testnet4 node through a shared port) is dropped: saving it would keep the
     /// candidate's network, not the node's.
-    pub(crate) fn detect(&self, root: &std::path::Path) -> Result<Value> {
+    pub(crate) fn detect(&self, candidates: Vec<Value>) -> Result<Value> {
         let mut found = Vec::new();
-        for config in detection::candidates(root)? {
+        for config in candidates {
             let result = (|| {
                 let backend = Backend::new(&config, false)?;
                 let consent = Consent::explicit_trigger(backend.request());
@@ -341,7 +353,7 @@ impl Probes {
     fn core(&self, args: &Value, saved: Option<Value>) -> Result<Value> {
         let detected = optional(args, "credential_ref")
             .map(|reference| {
-                detection::candidates(&detection::bitcoin_dir()?)?
+                detection::search(args)?
                     .into_iter()
                     .find(|v| detection::credential_ref(v) == reference)
                     .ok_or_else(|| {
@@ -503,6 +515,14 @@ fn chain_check(
     };
     match found {
         Ok(Some(hash)) if hash == expected => {
+            if let Err(error) = split_check(client, chain, network, deadline) {
+                logs.push(if error.code == "backend_chain_split" {
+                    format!("Wrong network: {error}.")
+                } else {
+                    format!("Chain check failed: {error}")
+                });
+                return false;
+            }
             logs.push(format!(
                 "Chain check: the server follows {} ({network}).",
                 genesis::label(expected).unwrap_or(network)
@@ -529,6 +549,22 @@ fn chain_check(
         }
     }
 }
+/// The chain that split from Bitcoin in 2026 shares its genesis block.
+fn split_check(
+    client: &mut ElectrumClient,
+    chain: &str,
+    network: &str,
+    deadline: std::time::Instant,
+) -> Result<()> {
+    if !split::applies(chain, network) {
+        return Ok(());
+    }
+    let tip = client.call("blockchain.headers.subscribe", Some(&json!([])), deadline)?;
+    let height = tip["height"].as_u64().ok_or_else(|| {
+        AppError::new("protocol_error", "The server returned an invalid chain tip")
+    })?;
+    client.require_bitcoin(chain, network, height, deadline)
+}
 fn py(value: &Value) -> String {
     kassiber_envelope::py_str(&details(value.clone()))
 }
@@ -552,6 +588,7 @@ fn validate_args(kind: &str, args: &Value) -> Result<()> {
             "backend",
             "url",
             "credential_ref",
+            "core_folder",
             "birthday",
             "name",
             "network",
@@ -566,6 +603,7 @@ fn validate_args(kind: &str, args: &Value) -> Result<()> {
             "rpcpassword",
             "rpc_password",
         ][..],
+        "ui.backends.detect_core" => &["core_folder"][..],
         "ui.backends.btcpay.test" => &[
             "backend",
             "server_url",
@@ -575,6 +613,8 @@ fn validate_args(kind: &str, args: &Value) -> Result<()> {
             "backend_label",
             "instance_label",
         ][..],
+        "ui.backends.wasabi.history" => &["wallet"][..],
+        "ui.backends.wasabi.keys" => &["wallet", "into"][..],
         _ => &[],
     };
     for key in fields {
@@ -632,6 +672,11 @@ pub(crate) fn core_probe(
             "Bitcoin Core getblockchaininfo returned an unexpected payload",
         )
         .retryable(true));
+    }
+    if split::applies("bitcoin", chain["chain"].as_str().unwrap_or(""))
+        && chain["blocks"].as_u64().is_some_and(split::reached)
+    {
+        split::verify_core(call("getblockhash", Some(&json!([split::HEIGHT]))))?;
     }
     let network = call("getnetworkinfo", None)?;
     if !network.is_object() {

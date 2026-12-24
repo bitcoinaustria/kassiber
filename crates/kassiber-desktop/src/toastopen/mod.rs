@@ -673,7 +673,7 @@ fn gallery_tones(a: &mut App) {
 /// the transfers page's note with its undo (drawn in the same stack).
 fn gallery_forms(a: &mut App) {
     crate::star::backdrop(a);
-    crate::custody::open_tools(a);
+    a.navigate(crate::custody::route::TOOLS);
     crate::custody::page::inject_note(a, false);
     a.toasts.clear();
     for _ in 0..3 {

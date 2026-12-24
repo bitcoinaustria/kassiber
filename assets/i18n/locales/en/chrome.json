@@ -77,9 +77,12 @@
       "node": "Just this node",
       "book": "Entire book",
       "rescanBook": "Rescan entire book",
+      "options": "Refresh options",
       "reprocessJournals": "Reprocess journals",
       "fullRescan": "Full rescan"
     },
+    "refresh": "Refresh book set",
+    "refreshTitle": "Refresh book set ({{shortcut}})",
     "switchBooksLabel": "Switch books. Current books: {{book}}",
     "booksFallback": "Local books",
     "fallbackTitle": "Kassiber",
@@ -269,6 +272,7 @@
       "failed": "Refresh needs attention",
       "needsJournals": "Journals need processing",
       "idle": "No refresh running",
+      "current": "Up to date",
       "newTransactions_one": "{{count}} new transaction",
       "newTransactions_other": "{{count}} new transactions",
       "removedTransactions_one": "{{count}} transaction removed",
@@ -388,6 +392,7 @@
       "pages": "Pages",
       "reports": "Reports",
       "review": "Review",
+      "sale": "Planned sale",
       "settings": "Settings",
       "transactions": "Transactions",
       "wallets": "Wallets",
@@ -686,7 +691,11 @@
     "assistantMoreSources_other": "{{line}} (+{{count}} more)"
   },
   "currencyToggle": {
-    "switchTo": "Show amounts in {{unit}}"
+    "switchTo": "Show amounts in {{unit}}",
+    "bitcoin": "bitcoin",
+    "euro": "euro",
+    "label": "Display currency is {{current}}. Switch to {{next}}.",
+    "title": "Display currency: {{current}}. Switch to {{next}}."
   },
   "sensitive": {
     "trigger": "Privacy: {{current}}",
@@ -734,7 +743,14 @@
     "openBooks": "Open books",
     "openOtherBooks": "Open other books",
     "passphraseEmpty": "Enter the passphrase first.",
-    "passphraseFailed": "That passphrase did not unlock these books.",
+    "passphraseFailed": "The passphrase doesn’t match this set.",
+    "retryIn": "Too many attempts. Try again in {{seconds}} s.",
+    "retryLater": "Too many attempts. Please wait a moment.",
+    "setInUse": "This set is already open. Close it first.",
+    "setBusy": "This set is busy. Try again in a moment.",
+    "setMissing": "Set not found. Check the data folder.",
+    "setAccess": "Check the permissions on the data folder.",
+    "setInvalid": "This set’s database is invalid.",
     "unlockFailed": "Kassiber could not unlock these books. Try again.",
     "touchIdFailed": "Touch ID did not unlock these books.",
     "touchIdStale": "The passphrase saved for Touch ID no longer opens these books. Unlock once with the passphrase to save it again."
@@ -754,7 +770,7 @@
     "hideHint": "You can show it again in Settings → Desktop → Developer tools."
   },
   "network": {
-    "outboundConnections": "Outbound connections",
+    "outboundConnections": "Connections",
     "checkConnections": "Check connections",
     "loading": "Loading connections…",
     "loadError": "Could not load configured connections.",
@@ -766,6 +782,38 @@
     "sample": {
       "tag": "Sample",
       "note": "Demo book: sample connections. Nothing is contacted."
+    },
+    "checked": {
+      "unreachable_one": "{{count}} unreachable",
+      "unreachable_other": "{{count}} unreachable"
+    },
+    "kinds": {
+      "bitcoin": "Bitcoin",
+      "liquid": "Liquid",
+      "lightning": "Lightning",
+      "btcpay": "BTCPay",
+      "exchange": "Exchanges",
+      "prices": "Prices"
+    },
+    "card": {
+      "server": "Server",
+      "address": "Address",
+      "protocol": "Protocol",
+      "proxy": "Proxy",
+      "wallets": "Wallets",
+      "error": "Error",
+      "own": "Add your own server",
+      "default": "all without their own server"
+    },
+    "exposure": {
+      "device": "On this computer",
+      "lan": "In your network",
+      "own": "Your own server",
+      "shielded": "Third-party server via Tor or proxy, sees addresses",
+      "foreign": "Third-party server, sees addresses and IP",
+      "unused": "Saved, not in use",
+      "account": "Your account at the exchange",
+      "prices": "Sees your IP, no wallet data"
     },
     "route": {
       "tor": "Tor",
@@ -784,8 +832,8 @@
       "sample": "Sample connections (demo book)"
     },
     "health": {
-      "healthy": "Healthy",
-      "failed": "Failed",
+      "healthy": "Reachable",
+      "failed": "Unreachable",
       "checking": "Checking",
       "notCheckable": "Not checkable",
       "notChecked": "Not checked",
@@ -809,10 +857,10 @@
   },
   "bookSwitcher": {
     "title": "Switch books",
-    "searchPlaceholder": "Switch to a book…",
+    "searchPlaceholder": "Search books and sets…",
     "loading": "Loading books…",
     "loadError": "Could not load books.",
-    "noMatches": "No books match.",
+    "noMatches": "No matching books or sets.",
     "empty": "No books in this data folder.",
     "manageBooks": "Manage books",
     "switchError": "Could not switch books.",
@@ -1053,14 +1101,14 @@
     "defaultUiScale": "Default UI Scale",
     "toggleFullscreen": "Toggle Full Screen",
     "addWalletConnection": "Import Wallet…",
-    "setupWallet": "Set Up Wallet…",
+    "setupWallet": "Add Connection…",
+    "syncCurrent": "Sync Current Wallet",
     "syncAllWallets": "Sync All Wallets",
     "processJournals": "Process Journals",
     "reportsAndExport": "Reports & Export...",
     "importFiles": "Import from File…",
     "receive": "Receive Bitcoin…",
     "send": "Send Bitcoin…",
-    "syncCurrent": "Sync Current Wallet",
     "localDataAndBackup": "Local Data & Backup...",
     "syncBackends": "Sync Backends",
     "localData": "Local Data",
@@ -1072,6 +1120,7 @@
     "topFile": "File",
     "topEdit": "Edit",
     "topView": "View",
+    "topWallet": "Wallet",
     "topWorkflows": "Workflows",
     "topSettings": "Settings",
     "topWindow": "Window",

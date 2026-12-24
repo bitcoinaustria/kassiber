@@ -22,6 +22,20 @@ use crate::wallets::assets::model::Replay;
 
 pub const MAX_GAP: i64 = 5000;
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum SyncTarget {
+    Label(String),
+    Saved { id: String, label: String },
+}
+
+impl SyncTarget {
+    fn label(&self) -> &str {
+        match self {
+            Self::Label(label) | Self::Saved { label, .. } => label,
+        }
+    }
+}
+
 /// The submit in flight.
 pub struct Job {
     pub stage: Stage,
@@ -32,10 +46,9 @@ pub struct Job {
     pub request_id: Option<String>,
     /// The claim on that step's answer: dropped with the job, the answer reaches nobody.
     pub ticket: Option<crate::app::Ticket>,
-    /// Immutable wallet label submitted to `ui.wallets.sync` for the current `Stage::Sync`.
-    pub sync_wallet: Option<String>,
-    /// Wallets still to `ui.wallets.sync`.
-    pub syncs: VecDeque<String>,
+    /// The submitted target is independent of the live progress text.
+    pub(super) sync_wallet: Option<SyncTarget>,
+    pub(super) syncs: VecDeque<SyncTarget>,
     /// The toast once everything is done.
     pub done: Option<(String, String, ToastTone)>,
     /// Keep the dialog open when done (an import into an existing wallet shows its summary).
@@ -73,11 +86,33 @@ pub struct Refused {
     pub done: Option<(String, String, ToastTone)>,
 }
 
-impl Refused {
-    /// An exchange sync rather than a file import.
-    pub fn is_sync(&self) -> bool {
-        self.stage == Stage::ExchangeSync
+impl Job {
+    fn exchange_wallet(&self) -> Option<&str> {
+        if self.stage != Stage::ExchangeSync {
+            return None;
+        }
+        self.sent.as_ref()?.1["wallet"].as_str()
     }
+}
+
+/// The daemon can already show a syncing wallet while creation is still awaiting its ID.
+pub(super) fn creating_exchange(app: &App) -> bool {
+    let state = st(app);
+    state
+        .job
+        .iter()
+        .chain(&state.background_jobs)
+        .any(|job| matches!(job.stage, Stage::ExchangeCreate | Stage::CoinosCreate))
+}
+
+/// A first sync keeps its wallet busy even after the setup dialog closes.
+pub(super) fn syncing_exchanges(app: &App) -> impl Iterator<Item = &str> {
+    let state = st(app);
+    state
+        .job
+        .iter()
+        .chain(&state.background_jobs)
+        .filter_map(Job::exchange_wallet)
 }
 
 /// The dialog's inputs an import reads (source, file, format, target wallet, history target):
@@ -86,6 +121,7 @@ pub fn current_inputs(app: &App) -> String {
     let f = &st(app).form;
     let history = history_target(app)
         .and_then(|w| w.get("id").and_then(Value::as_str).map(str::to_owned))
+        .or_else(|| super::wasabi_connect::target(f).map(|(id, _)| id))
         .unwrap_or_default();
     format!(
         "{}\n{}\n{}\n{}\n{}\n{}",
@@ -109,6 +145,11 @@ pub enum Stage {
     ImportSamourai,
     ImportFile,
     WasabiImport,
+    /// The accounts' public keys, after the history, or without it when the wallet needs them
+    /// first (`wallet_key_missing`).
+    WasabiKeys {
+        imported: bool,
+    },
     PriorReport,
     BullCreate,
     BtcpayCreate,
@@ -135,7 +176,7 @@ fn asset_scope_for(
     }
     stm(app).asset_ask = None;
     start(app, label);
-    let (kind, mut args) = match &source {
+    let (kind, args) = match &source {
         crate::wallets::asset_choice::Source::File { format, path } => (
             "ui.wallets.import_preview",
             json!({"source_file": path, "source_format": format, "label": label}),
@@ -145,9 +186,6 @@ fn asset_scope_for(
             Value::Object(super::exchange::model::credential_args(c)),
         ),
     };
-    if let Some(selection) = &st(app).form.inbox_file {
-        args["preview_token"] = json!(selection.token);
-    }
     if let Some(j) = stm(app).job.as_mut() {
         j.replay = None;
     }
@@ -334,7 +372,7 @@ fn selected_is_core(app: &App) -> bool {
 /// `missingBackend`.
 pub fn missing_backend(app: &App) -> bool {
     if selected(app).id == "descriptor" {
-        return form(app).sync_after && selected_backend(app).is_none();
+        return st(app).form.sync_after && selected_backend(app).is_none();
     }
     matches!(
         kind(app),
@@ -345,9 +383,21 @@ pub fn missing_backend(app: &App) -> bool {
     ) && selected_options(app).is_empty()
 }
 
+pub(super) fn choose_backend(app: &mut App, name: &str) {
+    let importing = selected(app).id == "descriptor";
+    let s = stm(app);
+    s.form.backend = name.to_owned();
+    if importing {
+        s.form.no_backend_selected = name.is_empty();
+        s.form.sync_after = false;
+    }
+    s.errors.remove("backend");
+    coverage_inputs_changed(app);
+}
+
 /// The effect that fills the backend from the default when the options arrive.
 pub fn apply_default_backend(app: &mut App) {
-    if selected(app).id == "descriptor" && st(app).preferred_core.is_none() {
+    if st(app).form.no_backend_selected {
         return;
     }
     let k = kind(app);
@@ -471,11 +521,20 @@ pub fn submit_label(app: &App) -> String {
     let stage = s.job.as_ref().map(|j| j.stage.clone());
     let key = if k == SetupKind::BackendSettings && src.id != "bitcoin-core" {
         "add.submit.openBackendSettings"
-    } else if matches!(stage, Some(Stage::Sync | Stage::ExchangeSync)) {
+    } else if matches!(stage, Some(Stage::Sync | Stage::ExchangeSync))
+        || (stage == Some(Stage::ExchangeCreate)
+            && s.job
+                .as_ref()
+                .and_then(|job| job.sent.as_ref())
+                .is_some_and(|(_, args)| args["preview_token"].is_string()))
+    {
         "add.submit.refreshing"
     } else if stage == Some(Stage::ImportSamourai) {
         "add.submit.importingSamourai"
-    } else if matches!(stage, Some(Stage::ImportFile | Stage::WasabiImport)) {
+    } else if matches!(
+        stage,
+        Some(Stage::ImportFile | Stage::WasabiImport | Stage::WasabiKeys { .. })
+    ) {
         "add.submit.importing"
     } else if stage == Some(Stage::AssetPreview) {
         "add.submit.checkingAssets"
@@ -492,8 +551,6 @@ pub fn submit_label(app: &App) -> String {
         || matches!(s.coverage, Coverage::Checking)
     {
         "add.submit.saving"
-    } else if f.inbox_file.is_some() && f.sync_after && !history_uses_existing(app) {
-        return t("connections:inbox.createImport");
     } else if k == SetupKind::Btcpay {
         if super::btcpay::converting(app) {
             return crate::i18n::t("connections:add.btcpay.confirmBark");
@@ -515,13 +572,14 @@ pub fn submit_label(app: &App) -> String {
     } else if k == SetupKind::Descriptor && f.sync_after {
         "add.submit.createAndScan"
     } else if src.id == "descriptor" {
-        "pro.importWallet"
+        "walletImport.save"
     } else if k == SetupKind::BullbitcoinWallet && f.bull_mode == "existing_wallets" {
         "add.submit.saveWalletMapping"
     } else if k == SetupKind::BullbitcoinWallet && f.bull_networks.len() > 1 {
         "add.submit.createConnections"
     } else if k == SetupKind::FileWallet
         && (history_uses_existing(app)
+            || (meta(src.id).source_format == Some("wasabi_bundle") && f.wasabi_mode == "connect")
             || (meta(src.id).source_format == Some("btcpay_csv")
                 && f.btcpay_csv_mode == "existing_wallet"))
     {
@@ -551,19 +609,21 @@ pub fn validate(app: &mut App) -> Vec<(&'static str, String)> {
     let f = form(app);
     let btcpay_existing =
         m.source_format == Some("btcpay_csv") && f.btcpay_csv_mode == "existing_wallet";
-    let needs_label =
-        matches!(
-            k,
-            SetupKind::Descriptor
-                | SetupKind::SilentPayment
-                | SetupKind::AddressList
-                | SetupKind::Samourai
-                | SetupKind::Btcpay
-                | SetupKind::ExchangeApi
-                | SetupKind::BullbitcoinWallet
-                | SetupKind::PriorReport
-        ) || (k == SetupKind::FileWallet && !btcpay_existing && !history_uses_existing(app))
-            || (k == SetupKind::BackendSettings && src.id == "bitcoin-core");
+    let needs_label = matches!(
+        k,
+        SetupKind::Descriptor
+            | SetupKind::SilentPayment
+            | SetupKind::AddressList
+            | SetupKind::Samourai
+            | SetupKind::Btcpay
+            | SetupKind::ExchangeApi
+            | SetupKind::BullbitcoinWallet
+            | SetupKind::PriorReport
+    ) || (k == SetupKind::FileWallet
+        && !btcpay_existing
+        && !history_uses_existing(app)
+        && super::wasabi_connect::target(f).is_none())
+        || (k == SetupKind::BackendSettings && src.id == "bitcoin-core");
     if needs_label && txt(&f.label).is_empty() {
         e.push(("label", t("connections:add.validation.labelRequired")));
     }
@@ -739,7 +799,14 @@ pub fn validate(app: &mut App) -> Vec<(&'static str, String)> {
                     t("connections:add.enrichment.errorChooseWallet"),
                 ));
             }
-            if m.source_format == Some("wasabi_bundle") && f.wasabi_mode == "rpc" {
+            if m.source_format == Some("wasabi_bundle") && f.wasabi_mode == "connect" {
+                if f.wasabi_read.is_none() {
+                    e.push((
+                        "wasabiConnect",
+                        t("connections:add.wasabi.connect.errorFirst"),
+                    ));
+                }
+            } else if m.source_format == Some("wasabi_bundle") && f.wasabi_mode == "rpc" {
                 let w = &f.wasabi;
                 let b = wasabi::build_bundle(&w[0].text, &w[1].text, &w[2].text, &w[3].text);
                 for (key, v) in [
@@ -880,8 +947,19 @@ pub fn validate(app: &mut App) -> Vec<(&'static str, String)> {
 fn dispatch_job(app: &mut App, mut job: Job, stage: Stage, kind: &str, args: Value) {
     job.stage = stage;
     job.sent = Some((kind.to_owned(), args.clone()));
+    if let Some(wallet) = job.exchange_wallet() {
+        super::exchange::manual_started(app, wallet);
+    }
     let args = scoped(app, args);
-    let (id, ticket) = app.send_ticket_id(kind, args, "wallets.add.job");
+    // A dismissed provider request can be in backoff for minutes. Jobs
+    // already find their own reply by ticket, including background jobs.
+    let (id, ticket) = match kind {
+        "ui.connections.exchange.preview"
+        | "ui.connections.exchange.create"
+        | "ui.connections.exchange.sync"
+        | "ui.connections.coinos.create" => app.send_independent(kind, args, "wallets.add.job"),
+        _ => app.send_ticket_id(kind, args, "wallets.add.job"),
+    };
     job.request_id = Some(id);
     job.ticket = Some(ticket);
     if job.dismissed {
@@ -947,7 +1025,7 @@ pub fn answer_refusal(app: &mut App, answer: crate::wallets::reimport::Answer) {
     }
     // The answer buttons go away; the dialog's submit keeps the focus.
     stm(app).focus_required = Some("add-submit");
-    let args = crate::wallets::reimport::Refusal::answered(&r.args, answer);
+    let args = r.refusal.answered(&r.args, answer);
     send_job(app, r.stage, &r.kind, args);
 }
 
@@ -973,15 +1051,8 @@ pub fn submit(app: &mut App) {
     let m = meta(src.id);
     let k = m.kind();
     if src.id == "descriptor" {
-        if app.locked
-            || app.prefs.hide_sensitive()
-            || !app.ov.add_open
-            || st(app).step != super::Step::Setup
-        {
-            return;
-        }
-        if !super::reviewing_wallet(app) {
-            preview_addresses(app);
+        if super::public::review(app).is_none() {
+            super::public::preview(app);
             return;
         }
         if missing_backend(app) {
@@ -1016,6 +1087,13 @@ pub fn submit(app: &mut App) {
     let errors = validate(app);
     stm(app).errors = errors.iter().cloned().collect();
     if !errors.is_empty() {
+        if src.id == "descriptor"
+            && errors
+                .iter()
+                .any(|(key, _)| matches!(*key, "birthday" | "gapLimit"))
+        {
+            stm(app).import.advanced = true;
+        }
         return;
     }
     let f = form(app);
@@ -1060,7 +1138,7 @@ pub fn submit(app: &mut App) {
             });
             if let Some(j) = stm(app).job.as_mut() {
                 // The scan always runs right after a Silent Payments wallet is saved.
-                j.syncs.push_back(label.clone());
+                j.syncs.push_back(SyncTarget::Label(label.clone()));
                 j.done = Some((
                     t("connections:add.added.title"),
                     tr(
@@ -1253,7 +1331,8 @@ pub fn first_required_missing(app: &App) -> Option<(&'static str, bool)> {
             | SetupKind::ExchangeApi
     ) || (m.kind() == SetupKind::FileWallet
         && !(m.source_format == Some("btcpay_csv") && f.btcpay_csv_mode == "existing_wallet")
-        && !history_uses_existing(app))
+        && !history_uses_existing(app)
+        && super::wasabi_connect::target(f).is_none())
         || (m.kind() == SetupKind::BackendSettings && src.id == "bitcoin-core");
     if label_shown && empty(&f.label) {
         return Some(("connection-label", false));
@@ -1281,7 +1360,9 @@ pub fn first_required_missing(app: &App) -> Option<(&'static str, bool)> {
         )
         .or_else(|| text(empty(&f.sp_descriptor), "connection-sp-descriptor")),
         SetupKind::FileWallet => {
-            if m.source_format == Some("wasabi_bundle") && f.wasabi_mode == "rpc" {
+            if m.source_format == Some("wasabi_bundle") && f.wasabi_mode == "connect" {
+                None
+            } else if m.source_format == Some("wasabi_bundle") && f.wasabi_mode == "rpc" {
                 text(empty(&f.wasabi[0]), "connection-wasabi-history")
             } else if m.source_format == Some("btcpay_csv")
                 && f.btcpay_csv_mode == "existing_wallet"
@@ -1370,6 +1451,9 @@ fn after_coverage(app: &mut App, mut job: Job) {
         let bare = wallet_material::detect(&job.form.wallet_material.text).kind
             == wallet_material::Kind::BareXpub;
         if bare && job.form.script_type.is_empty() {
+            if job.source_id == "descriptor" {
+                return fail_job(app, job, t("connections:walletImport.invalid"));
+            }
             let args = json!({
                 "wallet_material": txt(&job.form.wallet_material),
                 "backend": opt(&job.form.backend),
@@ -1404,7 +1488,7 @@ fn after_coverage(app: &mut App, mut job: Job) {
             "birthday": opt(&iso_date(&job.form.birthday.text)),
         });
         if job.form.sync_after {
-            job.syncs.push_back(label.clone());
+            job.syncs.push_back(SyncTarget::Label(label.clone()));
         }
         job.done = Some((
             t("connections:add.added.title"),
@@ -1440,7 +1524,7 @@ fn create_descriptor(app: &mut App, mut job: Job, script_types: Option<Vec<Strin
         "birthday": opt(&iso_date(&job.form.birthday.text)),
     });
     if job.form.sync_after {
-        job.syncs.push_back(label.clone());
+        job.syncs.push_back(SyncTarget::Label(label.clone()));
     }
     job.done = Some((
         t("connections:add.added.title"),
@@ -1454,6 +1538,26 @@ fn create_descriptor(app: &mut App, mut job: Job, script_types: Option<Vec<Strin
         "ui.wallets.create",
         strip_nulls(args),
     );
+}
+
+/// Import arguments for `wallet` with the Wasabi history a form has: the one the daemon read
+/// and holds, or pasted responses. `None` for a file or another source.
+fn wasabi_import(source_format: Option<&str>, f: &super::Form, wallet: &Value) -> Option<Value> {
+    if source_format != Some("wasabi_bundle") {
+        return None;
+    }
+    let w = &f.wasabi;
+    let mut args = json!({"wallet": wallet, "source_format": "wasabi_bundle"});
+    match f.wasabi_mode {
+        "connect" => args["wasabi_read"] = f.wasabi_read.as_ref()?["read"].clone(),
+        "rpc" => {
+            args["source_bundle"] =
+                wasabi::build_bundle(&w[0].text, &w[1].text, &w[2].text, &w[3].text).bundle?;
+            args["record_run"] = json!(true);
+        }
+        _ => return None,
+    }
+    Some(args)
 }
 
 fn submit_file_wallet(app: &mut App, label: &str) {
@@ -1477,26 +1581,17 @@ fn submit_file_wallet(app: &mut App, label: &str) {
             return fail(app, t("connections:add.enrichment.errorChooseWallet"));
         };
         let id = target.get("id").cloned().unwrap_or(Value::Null);
-        let mut args = json!({"wallet": id, "source_format": fmt});
-        let w = &f.wasabi;
-        let bundle = if m.source_format == Some("wasabi_bundle") && f.wasabi_mode == "rpc" {
-            wasabi::build_bundle(&w[0].text, &w[1].text, &w[2].text, &w[3].text).bundle
-        } else {
-            None
-        };
-        // Only ordinary picked paths can be replayed. A Smart Import needs a fresh review.
-        let replay = (bundle.is_none() && f.inbox_file.is_none()).then(|| Replay {
+        let wasabi = wasabi_import(m.source_format, f, &id);
+        // A path the user chose here is kept for importing it again (`withReplay`); a bundle
+        // is not.
+        let replay = wasabi.is_none().then(|| Replay {
             wallet: id.as_str().unwrap_or_default().to_owned(),
             source_format: fmt.to_owned(),
             source_file: txt(&f.source_file),
         });
-        match bundle {
-            Some(b) => args["source_bundle"] = b,
-            None => args["source_file"] = json!(txt(&f.source_file)),
-        }
-        if let Some(selection) = &f.inbox_file {
-            args["preview_token"] = json!(selection.token);
-        }
+        let mut args = wasabi.unwrap_or_else(
+            || json!({"wallet": id, "source_format": fmt, "source_file": txt(&f.source_file)}),
+        );
         bisq_args(f, fmt, &mut args);
         if let Some(j) = stm(app).job.as_mut() {
             j.replay = replay;
@@ -1524,14 +1619,29 @@ fn submit_file_wallet(app: &mut App, label: &str) {
         send_job(app, Stage::ImportFile, "ui.wallets.import_file", args);
         return;
     }
-    let rpc = m.source_format == Some("wasabi_bundle") && f.wasabi_mode == "rpc";
+    let update = super::wasabi_connect::target(f).and_then(|(id, wallet)| {
+        wasabi_import(m.source_format, f, &json!(id)).map(|args| (wallet, args))
+    });
+    if let Some((wallet, args)) = update {
+        // The history of a wallet the book already has: rows only, no new wallet.
+        if let Some(j) = stm(app).job.as_mut() {
+            j.label = wallet.clone();
+            j.done = Some((
+                t("connections:add.wasabi.connect.updatedTitle"),
+                tr(
+                    "connections:add.wasabi.connect.updatedBody",
+                    &[("wallet", &wallet)],
+                ),
+                ToastTone::Success,
+            ));
+        }
+        send_job(app, Stage::ImportFile, "ui.wallets.import_file", args);
+        return;
+    }
+    let rpc = m.source_format == Some("wasabi_bundle") && f.wasabi_mode != "bundle-file";
     // A provider file imported right away whose wallet may keep other crypto assets: ask first
     // (docs/reference/imports.md#choosing-the-assets-before-the-first-import).
-    // Revalidate a mixed inbox export even if the user defers importing the rows.
-    let mixed_inbox = f.inbox_file.as_ref().is_some_and(|s| s.crypto_history);
-    let asks = (f.sync_after || mixed_inbox)
-        && !rpc
-        && crate::wallets::asset_choice::FILE_FORMATS.contains(&fmt);
+    let asks = f.sync_after && !rpc && crate::wallets::asset_choice::FILE_FORMATS.contains(&fmt);
     let source = crate::wallets::asset_choice::Source::File {
         format: fmt.to_owned(),
         path: txt(&f.source_file),
@@ -1543,15 +1653,6 @@ fn submit_file_wallet(app: &mut App, label: &str) {
     let (scope, token) = answered(app, &source);
     let token = token.filter(|_| asks);
     let f = &st(app).form;
-    // Keep the original file binding even if the user opts to import later.
-    let token = if let Some(selected) = &f.inbox_file {
-        if token.as_ref().is_some_and(|t| t != &selected.token) {
-            return fail(app, t("connections:inbox.error"));
-        }
-        Some(selected.token.clone())
-    } else {
-        token
-    };
     let mut args =
         json!({"label": label, "kind": m.wallet_kind.unwrap_or("custom"), "source_format": fmt});
     if let Some(scope) = scope {
@@ -1567,7 +1668,7 @@ fn submit_file_wallet(app: &mut App, label: &str) {
     let sync = f.sync_after && !rpc;
     // The sync imports the file the user chose here; its result keeps the path for importing
     // it again (`withReplay`).
-    let replay = (sync && f.inbox_file.is_none()).then(|| Replay {
+    let replay = sync.then(|| Replay {
         wallet: label.to_owned(),
         source_format: fmt.to_owned(),
         source_file: txt(&f.source_file),
@@ -1579,7 +1680,7 @@ fn submit_file_wallet(app: &mut App, label: &str) {
         // The answered import imports exactly the previewed file; any other runs as a sync.
         match import_after {
             Some(args) => j.import_after = Some(args),
-            None if sync => j.syncs.push_back(label.to_owned()),
+            None if sync => j.syncs.push_back(SyncTarget::Label(label.to_owned())),
             None => {}
         }
         j.replay = replay;
@@ -1612,7 +1713,10 @@ fn core_config_for(f: &super::Form) -> Value {
 pub fn core_probe_args(app: &App) -> Value {
     let f = &st(app).form;
     if !f.core_credential_ref.is_empty() {
-        json!({"credential_ref": f.core_credential_ref, "timeout": 10})
+        with_core_folder(
+            f,
+            json!({"credential_ref": f.core_credential_ref, "timeout": 10}),
+        )
     } else {
         json!({"url": txt(&f.core_url), "network": if f.core_network.is_empty() { "main" } else { f.core_network.as_str() }, "config": core_config_for(f), "timeout": 10})
     }
@@ -1650,8 +1754,17 @@ fn core_backend_args_for(f: &super::Form) -> Value {
     });
     if !f.core_credential_ref.is_empty() {
         a["credential_ref"] = json!(f.core_credential_ref);
+        a = with_core_folder(f, a);
     }
     a
+}
+
+/// A login found in a picked data folder resolves only with that folder.
+fn with_core_folder(f: &super::Form, mut args: Value) -> Value {
+    if !f.core_folder.is_empty() {
+        args["core_folder"] = json!(f.core_folder);
+    }
+    args
 }
 
 /// `openBackendSettings`: remember the setup, close, open Settings → Backends.
@@ -1726,6 +1839,45 @@ fn fail_job(app: &mut App, job: Job, message: String) {
     app.send("ui.wallets.list", Value::Null, "wallets.add.wallets");
 }
 
+/// Both creation with a preview and the separate first sync can stop after
+/// the wallet and its key have been saved. A changed-rows decision belongs
+/// to that wallet's card, never to an editable form for another source.
+fn first_sync_interrupted(
+    app: &mut App,
+    mut job: Job,
+    wallet: Option<&str>,
+    error: &Value,
+    message: Option<&str>,
+) {
+    let exchange = meta(job.source_id).exchange.unwrap_or("");
+    let label = job.label.clone();
+    let dismissed = job.dismissed;
+    job.stay_open = false;
+    let info = if crate::wallets::reimport::Refusal::of(error).is_some() {
+        job.done = None;
+        super::exchange::sync_paused(app, &label);
+        None
+    } else {
+        let info = super::exchange::model::ErrorInfo::from_reply(error, message);
+        let detail = super::exchange::error_text(super::exchange::provider_name(exchange), &info);
+        job.done = Some((
+            t("connections:exchange.added.syncFailed"),
+            tr(
+                "connections:exchange.added.retry",
+                &[("label", &label), ("error", &detail)],
+            ),
+            ToastTone::Error,
+        ));
+        Some(info)
+    };
+    finish_job(app, job);
+    if dismissed {
+        super::exchange::card_result(app, wallet, info);
+    } else if let Some(id) = wallet.filter(|id| !id.is_empty()) {
+        super::exchange::show_saved_wallet(app, id, label, exchange, info);
+    }
+}
+
 fn finish_job(app: &mut App, job: Job) {
     if !job.dismissed {
         stm(app).progress = None;
@@ -1790,6 +1942,25 @@ pub fn stop_scan(app: &mut App) {
     }
 }
 
+/// A read-only preview can be abandoned. A submitted save must keep its
+/// source and inputs until the result has been handled.
+pub(super) fn can_change_source_mode(app: &App) -> bool {
+    st(app)
+        .job
+        .as_ref()
+        .is_none_or(|j| j.stage == Stage::AssetPreview)
+}
+
+pub(super) fn dismiss_asset_preview(app: &mut App) {
+    if st(app)
+        .job
+        .as_ref()
+        .is_some_and(|job| job.stage == Stage::AssetPreview)
+    {
+        dismiss_job(app);
+    }
+}
+
 /// Dismisses the dialog mid-submit without leaving half-configured connections behind:
 /// required multi-step writes continue in `background_jobs`, optional post-create scans are
 /// skipped with a summary toast, and an active `Stage::Sync` is cancelled and tracked through
@@ -1805,6 +1976,14 @@ pub fn dismiss_job(app: &mut App) {
         return;
     }
     if job.stage == Stage::AssetPreview {
+        if let Some(id) = &job.request_id
+            && job
+                .sent
+                .as_ref()
+                .is_some_and(|(kind, _)| kind == "ui.connections.exchange.preview")
+        {
+            super::exchange::cancel_setup(app, id);
+        }
         stm(app).asset_ask_pending = None;
         return;
     }
@@ -1828,7 +2007,10 @@ pub fn on_progress(app: &mut App, tag: &str, request_id: &str, env: &Value) {
         (j.stage == Stage::Sync).then(|| {
             (
                 j.request_id.clone(),
-                j.sync_wallet.clone().unwrap_or_else(|| j.label.clone()),
+                j.sync_wallet
+                    .as_ref()
+                    .map_or(j.label.as_str(), SyncTarget::label)
+                    .to_owned(),
             )
         })
     }) else {
@@ -1898,22 +2080,23 @@ fn next_sync_job(app: &mut App, mut job: Job) {
         return finish_job(app, job);
     }
     match job.syncs.pop_front() {
-        Some(w) => {
-            job.sync_wallet = Some(w.clone());
+        Some(target) => {
             if !job.dismissed {
                 stm(app).progress = Some(SyncProgress {
-                    wallet: w.clone(),
+                    wallet: target.label().to_owned(),
                     percent: crate::shell::maint::STARTING_VALUE,
                     ..SyncProgress::default()
                 });
             }
-            dispatch_job(
-                app,
-                job,
-                Stage::Sync,
-                "ui.wallets.sync",
-                json!({"wallet": w}),
-            );
+            let (kind, args) = match &target {
+                SyncTarget::Label(label) => ("ui.wallets.sync", json!({"wallet":label})),
+                SyncTarget::Saved { id, .. } => (
+                    "ui.wallets.sync_checked",
+                    json!({"wallet":id, "expected_wallet_id":id, "process_journals":true}),
+                ),
+            };
+            job.sync_wallet = Some(target);
+            dispatch_job(app, job, Stage::Sync, kind, args);
         }
         None => finish_job(app, job),
     }
@@ -1991,6 +2174,41 @@ fn take_matching_job(app: &mut App) -> Option<Job> {
     idx.map(|i| stm(app).background_jobs.remove(i))
 }
 
+const WASABI_KEYS: &str = "ui.backends.wasabi.keys";
+
+/// The keys of the wallet this job's last request imported into, when the user wanted them.
+fn wasabi_keys(job: &Job) -> Option<Value> {
+    if meta(job.source_id).source_format != Some("wasabi_bundle") {
+        return None;
+    }
+    super::wasabi_connect::keys_request(&job.form, &job.sent.as_ref()?.1["wallet"])
+}
+
+/// The history is in, or waits for these keys; either way the dialog is done.
+fn wasabi_keys_done(app: &mut App, mut job: Job, imported: bool, r: &Reply) {
+    let say = |k: &str| t(&format!("connections:add.wasabi.connect.{k}"));
+    let ready = r.error.is_none() && r.data["state"] == "ready";
+    if !imported && !ready {
+        return fail_job(app, job, say("keyMissing"));
+    }
+    if !ready {
+        job.done = Some((
+            say("keysFailedTitle"),
+            say("keysFailedBody"),
+            ToastTone::Warning,
+        ));
+    } else if !imported {
+        job.done = Some((say("keysFirstTitle"), say("keysFirstBody"), ToastTone::Info));
+    } else if r.data["added"].as_u64().unwrap_or(0) > 0 {
+        job.done = Some((
+            say("keysAddedTitle"),
+            say("keysAddedBody"),
+            ToastTone::Success,
+        ));
+    }
+    finish_job(app, job);
+}
+
 fn on_job(app: &mut App, r: &Reply) {
     let Some(mut job) = take_matching_job(app) else {
         return;
@@ -2008,27 +2226,22 @@ fn on_job(app: &mut App, r: &Reply) {
         finish_job(app, job);
         return;
     }
+    if let Stage::WasabiKeys { imported } = job.stage {
+        return wasabi_keys_done(app, job, imported, r);
+    }
+    if r.error_detail["code"] == "wallet_key_missing" {
+        return match wasabi_keys(&job) {
+            Some(args) => {
+                let stage = Stage::WasabiKeys { imported: false };
+                dispatch_job(app, job, stage, WASABI_KEYS, args)
+            }
+            None => fail_job(app, job, t("connections:add.wasabi.connect.keyMissing")),
+        };
+    }
     if let Some(e) = &r.error {
-        // A Smart Import handoff must never replace a stale selection by re-previewing a
-        // different file. Neither picker diagnostics nor errors may reveal the path here.
-        if job.form.inbox_file.is_some()
-            && (job.dismissed
-                || job.stage == Stage::AssetPreview
-                || r.error_detail["code"] == "import_preview_stale"
-                || crate::wallets::reimport::Refusal::of(&r.error_detail).is_none())
-        {
-            if !job.dismissed {
-                stm(app).asset_ask_pending = None;
-            }
-            if r.error_detail["code"] == "wallet_kind_mismatch" {
-                return fail_job(app, job, wallet_kind_refusal(&r.error_detail));
-            }
-            let key = if job.stage == Stage::ImportFile {
-                "connections:inbox.importFailed"
-            } else {
-                "connections:inbox.setupFailed"
-            };
-            return fail_job(app, job, t(key));
+        if job.stage == Stage::ExchangeSync && r.error_detail["code"] != "stale_context" {
+            let wallet = job.exchange_wallet().map(str::to_owned);
+            return first_sync_interrupted(app, job, wallet.as_deref(), &r.error_detail, Some(e));
         }
         // A submit the user closed has no dialog to answer in: it fails with its toast.
         if job.dismissed {
@@ -2100,6 +2313,9 @@ fn on_job(app: &mut App, r: &Reply) {
         }
         if stage == Stage::ExchangeCreate {
             super::exchange::on_create_error(app, &r.error_detail);
+            if r.error_detail["details"]["reason"] == "exchange_export_conflict" {
+                return fail_job(app, job, t("connections:exchange.error.fullHistory"));
+            }
         }
         fail_job(app, job, e.clone());
         return;
@@ -2181,23 +2397,27 @@ fn on_job(app: &mut App, r: &Reply) {
             }
         },
         Stage::Create => {
-            let rpc = meta(job.source_id).source_format == Some("wasabi_bundle")
-                && job.form.wasabi_mode == "rpc";
-            if rpc {
-                let w = &job.form.wasabi;
-                let b = wasabi::build_bundle(&w[0].text, &w[1].text, &w[2].text, &w[3].text);
-                let label = job.label.clone();
+            // File creation starts with a label. Bind subsequent scope edits and replays to the returned ID.
+            if let (Some(replay), Some(id)) = (job.replay.as_mut(), d["wallet"]["id"].as_str()) {
+                replay.wallet = id.to_owned();
+            }
+            let wasabi = wasabi_import(
+                meta(job.source_id).source_format,
+                &job.form,
+                &json!(job.label),
+            );
+            if let Some(args) = wasabi {
                 dispatch_job(
                     app,
                     job,
                     Stage::WasabiImport,
                     "ui.wallets.import_file",
-                    json!({"wallet": label, "source_format": "wasabi_bundle", "source_bundle": b.bundle}),
+                    args,
                 );
             } else if let Some(args) = job.import_after.take() {
                 if job.dismissed {
                     // Closed before its import: skipped like the sync it stands in for.
-                    job.syncs.push_back(job.label.clone());
+                    job.syncs.push_back(SyncTarget::Label(job.label.clone()));
                     next_sync_job(app, job);
                 } else {
                     dispatch_job(app, job, Stage::ImportFile, "ui.wallets.import_file", args);
@@ -2208,9 +2428,6 @@ fn on_job(app: &mut App, r: &Reply) {
         }
         Stage::WasabiImport | Stage::ImportFile => {
             if !job.dismissed {
-                if let Some(selected) = &job.form.inbox_file {
-                    crate::wallets::imports::completed(app, selected.index);
-                }
                 set_last_import(app, &mut job, d.clone());
             }
             app.wallets.imports_done += 1;
@@ -2248,8 +2465,14 @@ fn on_job(app: &mut App, r: &Reply) {
                     ToastTone::Warning,
                 ));
             }
+            if let Some(args) = wasabi_keys(&job) {
+                let stage = Stage::WasabiKeys { imported: true };
+                return dispatch_job(app, job, stage, WASABI_KEYS, args);
+            }
             finish_job(app, job);
         }
+        // Answered above.
+        Stage::WasabiKeys { .. } => finish_job(app, job),
         Stage::ImportSamourai => {
             let children: Vec<String> = d
                 .get("children")
@@ -2274,7 +2497,8 @@ fn on_job(app: &mut App, r: &Reply) {
                 )
             };
             if sync {
-                job.syncs.extend(children);
+                job.syncs
+                    .extend(children.into_iter().map(SyncTarget::Label));
             }
             job.done = Some((
                 t("connections:add.samourai.importedTitle"),
@@ -2348,29 +2572,40 @@ fn on_job(app: &mut App, r: &Reply) {
                 (false, false) => "connections:add.bullWallet.sourcesBody",
             };
             if sync {
-                job.syncs.extend(labels);
+                job.syncs.extend(labels.into_iter().map(SyncTarget::Label));
             }
             job.done = Some((title, tc(key, n, &[]), ToastTone::Success));
             next_sync_job(app, job);
         }
         Stage::CoinosCreate => {
-            let (refresh, title, body, tone) = super::coinos::created(d);
-            if job.form.sync_after {
-                job.syncs.extend(refresh);
+            let (refresh, title, body, tone) = super::coinos::created(d, job.form.sync_after);
+            let failure = d.get("sync_error").filter(|e| e.is_object());
+            if failure.is_some() {
+                // Skipping or failing a subsequent file/Savings scan replaces the final toast.
+                app.shell.note(&title, Some(body.clone()), tone, app.clock);
             }
+            if failure.is_some() || d["sync"].is_object() {
+                let wallet = super::coinos::account(d).and_then(|w| w["id"].as_str());
+                let error = failure.map(|e| super::exchange::model::ErrorInfo::from_reply(e, None));
+                super::exchange::card_result(app, wallet, error);
+            }
+            job.syncs.extend(refresh);
             job.done = Some((title, body, tone));
             next_sync_job(app, job);
         }
         Stage::BtcpayCreate => {
             let created = super::btcpay::created(app, d);
             if job.form.sync_after {
-                job.syncs.extend(created.sync);
+                job.syncs
+                    .extend(created.sync.into_iter().map(SyncTarget::Label));
             }
             job.done = Some((created.title, created.body, created.tone));
             next_sync_job(app, job);
         }
         Stage::ExchangeCreate => {
-            super::exchange::clear_attach(app);
+            if !job.dismissed {
+                super::exchange::clear_attach(app);
+            }
             let wallet = d.get("wallet").cloned().unwrap_or(Value::Null);
             let label = wallet
                 .get("label")
@@ -2381,6 +2616,7 @@ fn on_job(app: &mut App, r: &Reply) {
                 super::exchange::provider_name(meta(job.source_id).exchange.unwrap_or(""));
             // A create after the asset question synced the previewed history itself.
             if let Some(sync) = d.get("sync").filter(|s| s.is_object()) {
+                super::exchange::card_result(app, wallet["id"].as_str(), None);
                 let body = crate::wallets::reimport::toast_body(&label, sync);
                 job.done = Some((
                     tr(
@@ -2393,14 +2629,8 @@ fn on_job(app: &mut App, r: &Reply) {
                 return finish_job(app, job);
             }
             if let Some(e) = d.get("sync_error").filter(|e| e.is_object()) {
-                // The connection is saved; its first sync failed as Sync now would.
-                let info = super::exchange::model::ErrorInfo::from_reply(e, None);
-                if job.dismissed {
-                    let message = info.message.unwrap_or_default();
-                    return fail_job(app, job, message);
-                }
-                stm(app).asset_error = Some(info);
-                return fail_job(app, job, String::new());
+                job.label = label;
+                return first_sync_interrupted(app, job, wallet["id"].as_str(), e, None);
             }
             if job.form.sync_after && wallet.is_object() {
                 job.label = label;
@@ -2437,6 +2667,7 @@ fn on_job(app: &mut App, r: &Reply) {
             }
         }
         Stage::ExchangeSync => {
+            super::exchange::card_result(app, job.exchange_wallet(), None);
             let provider =
                 super::exchange::provider_name(meta(job.source_id).exchange.unwrap_or(""));
             // New rows, rows already in the book, updated rows, and the values it kept.
@@ -2462,24 +2693,8 @@ fn on_job(app: &mut App, r: &Reply) {
             if let Some(source) = s.asset_ask_pending.take() {
                 let ask = crate::wallets::asset_choice::Ask::of(source, d);
                 let (asks, explains) = (ask.choice.is_some(), ask.cannot_keep.is_some());
-                if let Some(selected) = &job.form.inbox_file
-                    && (ask.token.as_ref() != Some(&selected.token)
-                        || (selected.crypto_history && (!asks || explains)))
-                {
-                    return fail_job(app, job, t("connections:inbox.error"));
-                }
                 s.asset_ask = Some(ask);
-                if asks
-                    && job
-                        .form
-                        .inbox_file
-                        .as_ref()
-                        .is_some_and(|s| s.crypto_history)
-                {
-                    // The bounded reader validated the full export. Keep both sides of
-                    // swaps and separate fees with the already confirmed file.
-                    submit(app);
-                } else if asks {
+                if asks {
                     // The question takes the focus "Checking assets…" had.
                     s.focus_required = Some(crate::wallets::asset_choice::FIRST_ANSWER);
                 } else if !explains {
@@ -2514,16 +2729,26 @@ fn on_job(app: &mut App, r: &Reply) {
             // `recordConnectionSetupMutation`: a sync that is not fully "synced" leaves the
             // connection saved but partial. Match against the submitted wallet identity rather
             // than the live progress slot (whose label can change during journal follow-up).
-            let wallet = job.sync_wallet.clone().unwrap_or_else(|| job.label.clone());
             let results = d
                 .get("results")
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
+            let result = match &job.sync_wallet {
+                // Checked sync selects exactly one saved ID. Its label may have changed.
+                Some(SyncTarget::Saved { .. }) => match results.as_slice() {
+                    [only] => Some(only),
+                    _ => None,
+                },
+                target => {
+                    let label = target
+                        .as_ref()
+                        .map_or(job.label.as_str(), SyncTarget::label);
+                    results.iter().find(|x| x["wallet"].as_str() == Some(label))
+                }
+            };
             if !job.dismissed
-                && let Some(res) = results
-                    .iter()
-                    .find(|x| x.get("wallet").and_then(Value::as_str) == Some(wallet.as_str()))
+                && let Some(res) = result
                 && let Some(summary) = import_result_from_sync(res)
             {
                 set_last_import(app, &mut job, summary);
@@ -2549,7 +2774,11 @@ fn on_job(app: &mut App, r: &Reply) {
 
 // ---- Setup actions ---------------------------------------------------------------------------
 
-fn req_matches(slot: &Option<(u64, Option<Sent>)>, expected_gen: u64, app: &App) -> bool {
+pub(super) fn req_matches(
+    slot: &Option<(u64, Option<Sent>)>,
+    expected_gen: u64,
+    app: &App,
+) -> bool {
     let Some((g, sent)) = slot else {
         return false;
     };
@@ -2565,29 +2794,11 @@ fn req_matches(slot: &Option<(u64, Option<Sent>)>, expected_gen: u64, app: &App)
 /// A setup check's request id and the claim on its answer.
 pub type Sent = (String, crate::app::Ticket);
 
-/// A bare account key needs an explicit address type before local review.
-pub(super) fn can_preview_import(app: &App) -> bool {
-    let s = st(app);
-    let raw = s.form.wallet_material.text.trim();
-    app.ov.add_open
-        && !app.locked
-        && !app.prefs.hide_sensitive()
-        && !super::submitting(app)
-        && s.step == super::Step::Setup
-        && !s.preview_pending
-        && !super::reviewing_wallet(app)
-        && match wallet_material::detect(raw).kind {
-            wallet_material::Kind::Empty | wallet_material::Kind::Unknown => false,
-            wallet_material::Kind::BareXpub => !s.form.script_type.is_empty(),
-            _ => true,
-        }
-}
-
-/// Bitcoin import is always local. Only the legacy Liquid flow can request detection.
+/// "Preview addresses": detect script types first for a bare xpub on auto, then derive five.
+/// Script-type detection asks the backend (egress), as the web's does.
 pub fn preview_addresses(app: &mut App) {
-    let importing = selected(app).id == "descriptor";
-    if importing && !can_preview_import(app) {
-        return;
+    if selected(app).id == "descriptor" {
+        return super::public::preview(app);
     }
     let m = meta(selected(app).id);
     let f = &st(app).form;
@@ -2604,16 +2815,7 @@ pub fn preview_addresses(app: &mut App) {
     let f = &st(app).form;
     let bare =
         wallet_material::detect(&f.wallet_material.text).kind == wallet_material::Kind::BareXpub;
-    if importing {
-        let args = json!({"action":"import_preview","wallet_material":txt(&f.wallet_material),
-            "script_types":bare.then(|| vec![f.script_type.clone()])});
-        let req_id = app.send_ticket_id(
-            crate::wallets::pro::CONFIG,
-            strip_nulls(args),
-            "wallets.add.preview",
-        );
-        stm(app).preview_req = Some((epoch, Some(req_id)));
-    } else if bare && f.script_type.is_empty() {
+    if bare && f.script_type.is_empty() {
         let args = json!({"wallet_material": txt(&f.wallet_material), "backend": opt(&f.backend), "chain": m.chain, "network": m.network});
         let req_id = app.send_ticket_id(
             "ui.wallets.detect_script_types",
@@ -2645,17 +2847,22 @@ fn derive(app: &mut App, script_types: Option<Vec<String>>, epoch: u64) {
 /// "Detect" (`ui.backends.detect_core`): looks for a local node (loopback probes) — only on
 /// its press.
 pub fn detect_core(app: &mut App) {
+    detect_core_in(app, String::new());
+}
+
+/// Detect in the data folder the user picked, or in Core's default folders.
+pub fn detect_core_in(app: &mut App, folder: String) {
     let epoch = {
         let s = stm(app);
         s.core_test = None;
         s.core_detect_pending = true;
+        // A login found earlier must not resolve in the folder searched now.
+        s.form.core_credential_ref.clear();
+        s.form.core_folder = folder;
         s.form_gen
     };
-    let req_id = app.send_ticket_id(
-        "ui.backends.detect_core",
-        json!({}),
-        "wallets.add.core_detect",
-    );
+    let args = with_core_folder(form(app), json!({}));
+    let req_id = app.send_ticket_id("ui.backends.detect_core", args, "wallets.add.core_detect");
     stm(app).core_detect_req = Some((epoch, Some(req_id)));
 }
 
@@ -2777,6 +2984,8 @@ fn probe_message(d: &Value, fallback: &str) -> String {
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
         "wallets.add.job" => on_job(app, r),
+        "wallets.add.public" => super::public::answer(app, r),
+        super::usb::TAG => super::usb::answer(app, r),
         "wallets.add.backends" | "wallets.add.settings" | "wallets.add.wallets" => {
             if tag == "wallets.add.backends" {
                 apply_default_backend(app);
@@ -2821,31 +3030,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             if !req_matches(&st(app).preview_req, st(app).preview_gen, app) {
                 return;
             }
-            let importing = selected(app).id == "descriptor";
             let s = stm(app);
             s.preview_pending = false;
             s.preview_req = None;
-            if importing {
-                let rows = r.data["addresses"].as_array();
-                let network = r.data["network"].as_str().filter(|n| !n.is_empty());
-                if r.error.is_some()
-                    || network.is_none()
-                    || rows.is_none_or(|rows| {
-                        rows.is_empty()
-                            || rows
-                                .iter()
-                                .any(|row| row["address"].as_str().is_none_or(str::is_empty))
-                    })
-                {
-                    s.preview_error = Some(t("connections:pro.readError"));
-                    return;
-                }
-                s.form.import_network = network.map(str::to_owned);
-                s.import_rows = rows.cloned().unwrap_or_default();
-                s.form_gen += 1;
-                s.accounts_request = None;
-                s.select = None;
-            }
             match &r.error {
                 Some(e) => {
                     s.preview_addresses = None;
@@ -2871,6 +3058,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     );
                 }
             }
+        }
+        super::wasabi_connect::FIND | super::wasabi_connect::READ => {
+            super::wasabi_connect::on_reply(app, tag, r)
         }
         "wallets.add.core_detect" => {
             if !req_matches(&st(app).core_detect_req, st(app).form_gen, app) {
@@ -3271,8 +3461,8 @@ mod tests {
             label: "Cold".into(),
             request_id: Some("req-sync-prefetch".into()),
             ticket: None,
-            sync_wallet: Some("Cold".into()),
-            syncs: VecDeque::from(["NextWallet".to_owned()]),
+            sync_wallet: Some(SyncTarget::Label("Cold".into())),
+            syncs: VecDeque::from([SyncTarget::Label("NextWallet".to_owned())]),
             done: None,
             stay_open: false,
             dismissed: false,
@@ -3360,7 +3550,7 @@ mod tests {
             label: "Cold".into(),
             request_id: Some("req-sync-1".into()),
             ticket: None,
-            sync_wallet: Some("Cold".into()),
+            sync_wallet: Some(SyncTarget::Label("Cold".into())),
             syncs: VecDeque::new(),
             done: None,
             stay_open: false,
@@ -3504,8 +3694,36 @@ mod tests {
     }
 
     #[test]
+    fn a_login_found_in_a_picked_folder_is_tested_and_saved_with_that_folder() {
+        let mut app = crate::app::tests::quiet_app();
+        let src = super::super::meta::source("bitcoin-core").unwrap();
+        super::super::reset_form(&mut app, src);
+        detect_core_in(&mut app, "/drive/Bitcoin".into());
+        apply_core_candidate(
+            &mut app,
+            &json!({"url": "http://127.0.0.1:8332", "network": "main",
+                "auth_source": "cookiefile", "credential_ref": "local-core:x"}),
+        );
+        assert_eq!(core_probe_args(&app)["core_folder"], "/drive/Bitcoin");
+        assert_eq!(
+            core_backend_args_for(&st(&app).form)["core_folder"],
+            "/drive/Bitcoin"
+        );
+        // A search of the default folders forgets both the folder and its login.
+        detect_core(&mut app);
+        assert!(st(&app).form.core_credential_ref.is_empty());
+        assert!(core_probe_args(&app).get("core_folder").is_none());
+        assert!(
+            core_backend_args_for(&st(&app).form)
+                .get("core_folder")
+                .is_none()
+        );
+    }
+
+    #[test]
     fn stale_coverage_preview_and_core_detect_replies_are_dropped() {
         let mut app = crate::app::tests::quiet_app();
+        app.locked = false;
         app.reads.insert(
             "ui.backends.options".into(),
             Reply {
@@ -3639,6 +3857,445 @@ mod tests {
         (j.stage.clone(), kind, args)
     }
 
+    /// Nothing is asked of Wasabi before a press; the picked wallet's history imports into a new
+    /// wallet under its own name, or into the wallet the daemon recognised, without a question.
+    #[test]
+    fn wasabi_is_read_only_on_a_press_and_updates_the_wallet_that_has_the_history() {
+        use super::super::wasabi_connect as connect;
+        for update in [None, Some(true), Some(false)] {
+            let mut app = crate::app::tests::quiet_app();
+            app.onboarding.identity = Some(Default::default());
+            super::super::open(&mut app, Some("wasabi"));
+            assert!(
+                !app.sent
+                    .iter()
+                    .any(|(kind, _)| kind.starts_with("ui.backends.wasabi")),
+                "opening the dialog asks nothing"
+            );
+            assert!(connect::waiting(&app) && !connect::names_wallet(&app));
+            let same = update.map_or(Value::Null, |update| {
+                json!({"wallet_id": "w1", "wallet": "Existing", "known": 140, "update": update})
+            });
+            connect::scene(&mut app, &connect::sample(same));
+            assert_eq!(connect::names_wallet(&app), update.is_none());
+            // A wallet that syncs itself needs no import.
+            assert_eq!(connect::waiting(&app), update == Some(false));
+            if connect::waiting(&app) {
+                continue;
+            }
+            assert_eq!(txt(&st(&app).form.label), "Alltag");
+            // Switching to pasted responses leaves the recognised wallet alone.
+            stm(&mut app).form.wasabi_mode = "rpc";
+            assert!(connect::target(&st(&app).form).is_none());
+            stm(&mut app).form.wasabi_mode = "connect";
+            if update.is_some() {
+                // The hidden name of a new wallet does not hold up an update.
+                stm(&mut app).form.label = rune::TextEdit::new("");
+            }
+            assert!(validate(&mut app).is_empty());
+            submit(&mut app);
+            let (stage, kind, args) = sent(&app);
+            if update.is_some() {
+                assert_eq!(
+                    (stage, kind.as_str()),
+                    (Stage::ImportFile, "ui.wallets.import_file")
+                );
+                assert_eq!(args["wallet"], "w1");
+            } else {
+                assert_eq!((stage, kind.as_str()), (Stage::Create, "ui.wallets.create"));
+                assert_eq!(args["label"], "Alltag");
+                assert!(args.get("source_file").is_none());
+                on_job(
+                    &mut app,
+                    &reply(json!({"wallet": {"id": "n", "label": "Alltag"}}), None),
+                );
+            }
+            let (_, _, args) = sent(&app);
+            assert_eq!(args["wasabi_read"], "fixture-read");
+            assert!(args.get("source_bundle").is_none());
+        }
+    }
+
+    /// The keys are asked for only after a yes, only after the history or when the wallet needs
+    /// them first, and a failure never takes back the import.
+    #[test]
+    fn wasabi_keys_follow_the_history_after_their_own_yes() {
+        use super::super::wasabi_connect as connect;
+        let known = json!({"wallet_id": "w1", "wallet": "Existing", "known": 140, "update": true});
+        let missing = json!({"code": "wallet_key_missing", "message": "synthetic"});
+        for (yes, refused, answer, tone) in [
+            (false, false, None, Some(ToastTone::Success)),
+            (false, true, None, None),
+            (
+                true,
+                false,
+                Some(json!({"state": "ready", "added": 2})),
+                Some(ToastTone::Success),
+            ),
+            (
+                true,
+                false,
+                Some(json!({"state": "not_running"})),
+                Some(ToastTone::Warning),
+            ),
+            (
+                true,
+                true,
+                Some(json!({"state": "ready", "added": 1})),
+                Some(ToastTone::Info),
+            ),
+            (true, true, Some(json!({"state": "not_running"})), None),
+        ] {
+            let case = format!("{yes} {refused} {answer:?}");
+            let mut app = crate::app::tests::quiet_app();
+            app.onboarding.identity = Some(Default::default());
+            super::super::open(&mut app, Some("wasabi"));
+            connect::scene(&mut app, &connect::sample(known.clone()));
+            stm(&mut app).form.wasabi_keys = yes;
+            submit(&mut app);
+            let imported = json!({"imported": 2, "updated": 0, "skipped": 0});
+            let refusal = refused.then(|| missing.clone());
+            on_job(
+                &mut app,
+                &reply(if refused { Value::Null } else { imported }, refusal),
+            );
+            if let Some(answer) = answer {
+                let (_, kind, args) = sent(&app);
+                assert_eq!(kind, WASABI_KEYS, "{case}");
+                assert_eq!(args, json!({"wallet": "Alltag", "into": "w1"}), "{case}");
+                on_job(&mut app, &reply(answer, None));
+            }
+            assert!(st(&app).job.is_none(), "{case}");
+            match tone {
+                Some(tone) => assert_eq!(app.toasts.last().unwrap().tone, tone, "{case}"),
+                None => assert!(st(&app).setup_error.is_some(), "{case}"),
+            }
+        }
+        // Another wallet needs its own yes.
+        let mut app = crate::app::tests::quiet_app();
+        app.onboarding.identity = Some(Default::default());
+        super::super::open(&mut app, Some("wasabi"));
+        connect::scene(&mut app, &connect::sample(Value::Null));
+        stm(&mut app).form.wasabi_keys = true;
+        connect::pick(&mut app, "Sparen");
+        assert!(!st(&app).form.wasabi_keys);
+    }
+
+    #[test]
+    fn changed_rows_on_first_sync_are_answered_only_on_the_saved_wallet() {
+        for previewed in [true, false] {
+            let mut app = crate::app::tests::quiet_app();
+            app.onboarding.identity = Some(Default::default());
+            super::super::open(&mut app, Some("bitstamp-api"));
+            stm(&mut app).exchange.api_secret = rune::TextEdit::new("temporary");
+            stm(&mut app).form.sync_after = true;
+            start(&mut app, "Broker");
+            stm(&mut app).job.as_mut().unwrap().stage = Stage::ExchangeCreate;
+            let mut created = json!({"wallet":{"id":"saved","label":"Broker"}});
+            let error = json!({"code":"import_changed_rows","details":{"changed_rows_digest":"a".repeat(43),"corrected":1}});
+            if previewed {
+                created["sync_error"] = error.clone();
+            }
+            on_job(&mut app, &reply(created, None));
+            if !previewed {
+                assert_eq!(sent(&app).0, Stage::ExchangeSync);
+                on_job(&mut app, &reply(Value::Null, Some(error.clone())));
+            }
+            assert!(!app.ov.add_open);
+            assert!(st(&app).refused.is_none());
+            assert!(txt(&st(&app).exchange.api_secret).is_empty());
+            assert_eq!(app.route.0, "/connections/saved");
+            assert_eq!(app.toasts.last().unwrap().tone, ToastTone::Info);
+            assert!(st(&app).exchange.sync.last_error.is_none());
+            assert_eq!(st(&app).exchange.statuses.back().unwrap(), "saved");
+            // The refreshed status is the source of the question.
+            stm(&mut app).exchange.sync.row = Some(json!({
+                "wallet_id":"saved", "last_sync":{"status":"error","error":error}
+            }));
+            let refusal = crate::wallets::reimport::Refusal::of(&error).unwrap();
+            super::super::exchange::run_sync_answered(
+                &mut app,
+                &refusal,
+                crate::wallets::reimport::Answer::Skip,
+            );
+            let (kind, args) = app.sent.last().unwrap();
+            assert_eq!(kind, "ui.connections.exchange.sync");
+            assert_eq!(args["wallet"], "saved");
+            assert_eq!(args["changed_rows"], "skip");
+            assert_eq!(args["changed_rows_digest"], "a".repeat(43));
+        }
+    }
+
+    #[test]
+    fn a_failed_first_exchange_sync_retries_the_saved_wallet_without_another_create() {
+        for previewed in [true, false] {
+            let mut app = crate::app::tests::quiet_app();
+            app.onboarding.identity = Some(Default::default());
+            super::super::open(&mut app, Some("kraken"));
+            stm(&mut app).exchange.api_secret = rune::TextEdit::new("temporary");
+            stm(&mut app).form.sync_after = true;
+            start(&mut app, "Kraken");
+            stm(&mut app).job.as_mut().unwrap().stage = Stage::ExchangeCreate;
+            let mut created = json!({"wallet":{"id":"saved","label":"Kraken"}});
+            let error = json!({"code":"rate_limited","message":"test","retryable":true});
+            if previewed {
+                created["sync_error"] = error.clone();
+            }
+            on_job(&mut app, &reply(created, None));
+            if !previewed {
+                let (stage, _, args) = sent(&app);
+                assert_eq!(stage, Stage::ExchangeSync);
+                assert_eq!(args["wallet"], "saved");
+                on_job(&mut app, &reply(Value::Null, Some(error)));
+            }
+            assert!(!app.ov.add_open);
+            assert!(st(&app).job.is_none());
+            assert!(txt(&st(&app).exchange.api_secret).is_empty());
+            assert_eq!(app.route.0, "/connections/saved");
+            let exchange = &st(&app).exchange;
+            assert_eq!(exchange.sync.wallet.as_deref(), Some("saved"));
+            assert_eq!(
+                exchange.sync.last_error.as_ref().unwrap().code.as_deref(),
+                Some("rate_limited")
+            );
+            assert!(exchange.syncs.is_empty());
+            super::super::exchange::run_sync(&mut app);
+            assert_eq!(st(&app).exchange.syncs.first().unwrap().wallet, "saved");
+            assert!(st(&app).job.is_none());
+        }
+    }
+
+    #[test]
+    fn switching_between_api_and_file_drops_a_preview_but_cannot_replace_a_save() {
+        use crate::app::tests::{answer, drop_answers, quiet_app};
+        let mut app = quiet_app();
+        super::super::open(&mut app, Some("bitvavo-api"));
+        let credentials = super::super::exchange::current_credentials(&app);
+        let source = crate::wallets::asset_choice::Source::Exchange(credentials);
+        assert!(asset_scope_for(&mut app, "Bitvavo", source).is_none());
+        let old = st(&app).job.as_ref().unwrap().request_id.clone().unwrap();
+        super::super::choose_source_mode(&mut app, "bitvavo");
+        assert_eq!(selected(&app).id, "bitvavo");
+        assert!(st(&app).job.is_none() && st(&app).asset_ask_pending.is_none());
+        assert!(
+            app.sent
+                .iter()
+                .any(|(kind, args)| kind == "ui.connections.exchange.cancel"
+                    && args["target_request_id"] == old)
+        );
+        drop_answers(&mut app);
+        answer(
+            &mut app,
+            &old,
+            "ui.connections.exchange.preview",
+            json!({"preview_token":"old"}),
+        );
+        app.pump();
+        assert!(st(&app).job.is_none() && st(&app).asset_ask.is_none());
+        assert!(st(&app).setup_error.is_none());
+        start(&mut app, "File");
+        super::super::choose_source_mode(&mut app, "bitvavo-api");
+        assert_eq!(selected(&app).id, "bitvavo");
+        assert_eq!(st(&app).job.as_ref().unwrap().label, "File");
+    }
+
+    #[test]
+    fn a_reopened_exchange_preview_can_finish_ahead_of_the_dismissed_one() {
+        use crate::app::tests::{answer, answer_error, drop_answers, quiet_app};
+        let mut app = quiet_app();
+        let preview = |app: &mut App, exchange: &'static str| {
+            super::super::open(app, Some(exchange));
+            let credentials = super::super::exchange::current_credentials(app);
+            let source = crate::wallets::asset_choice::Source::Exchange(credentials);
+            assert!(asset_scope_for(app, exchange, source).is_none());
+            st(app).job.as_ref().unwrap().request_id.clone().unwrap()
+        };
+        let old = preview(&mut app, "kraken");
+        super::super::close(&mut app);
+        assert!(
+            app.sent
+                .iter()
+                .any(|(kind, args)| kind == "ui.connections.exchange.cancel"
+                    && args["target_request_id"] == old)
+        );
+        let new = preview(&mut app, "coinbase");
+        drop_answers(&mut app);
+        answer(
+            &mut app,
+            &new,
+            "ui.connections.exchange.preview",
+            json!({
+                "choice":true, "other_assets":{"ETH":1}, "preview_token":"current"
+            }),
+        );
+        app.pump();
+        assert!(st(&app).job.is_none());
+        assert_eq!(
+            st(&app).asset_ask.as_ref().unwrap().token.as_deref(),
+            Some("current")
+        );
+        answer_error(
+            &mut app,
+            &old,
+            json!({"code":"rate_limited","message":"old request"}),
+        );
+        app.pump();
+        assert!(st(&app).asset_error.is_none());
+        assert_eq!(
+            st(&app).asset_ask.as_ref().unwrap().token.as_deref(),
+            Some("current")
+        );
+    }
+
+    #[test]
+    fn a_saved_wallet_opened_during_first_sync_follows_its_final_status() {
+        use super::super::exchange;
+        for integrated in [true, false] {
+            for paused in [true, false] {
+                let mut app = crate::app::tests::quiet_app();
+                super::super::open(&mut app, Some("kraken"));
+                stm(&mut app).form.sync_after = true;
+                start(&mut app, "Kraken");
+                stm(&mut app).job.as_mut().unwrap().stage = Stage::ExchangeCreate;
+                let mut saved = json!({"wallet":{"id":"saved","label":"Kraken"}});
+                if !integrated {
+                    on_job(&mut app, &reply(saved.clone(), None));
+                }
+                super::super::close(&mut app);
+                let route = app.route.0.clone();
+                let card = &mut stm(&mut app).exchange.sync;
+                card.wallet = Some("saved".into());
+                card.row = Some(json!({"wallet_id":"saved","syncing":true}));
+                assert!(exchange::sync_pending(&app));
+                let error = json!({"code":"import_changed_rows","details":{"changed_rows_digest":"a".repeat(43),"corrected":2}});
+                let sync = json!({"imported":3});
+                let result = if integrated {
+                    if paused {
+                        saved["sync_error"] = error;
+                    } else {
+                        saved["sync"] = sync;
+                    }
+                    reply(saved, None)
+                } else {
+                    reply(sync, paused.then_some(error))
+                };
+                on_job(&mut app, &result);
+                assert_eq!(app.route.0, route);
+                assert!(st(&app).background_jobs.is_empty());
+                assert_eq!(st(&app).exchange.statuses.back().unwrap(), "saved");
+                assert!(!exchange::sync_pending(&app));
+                if paused {
+                    assert_eq!(app.toasts.last().unwrap().tone, ToastTone::Info);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn coinos_follow_ups_use_each_saved_id_even_if_the_label_changes() {
+        let mut app = crate::app::tests::quiet_app();
+        super::super::open(&mut app, Some("coinos"));
+        app.reads.insert(
+            "ui.profiles.snapshot".into(),
+            reply(
+                json!({"activeWorkspaceId":"w", "activeProfileId":"p"}),
+                None,
+            ),
+        );
+        stm(&mut app).form.sync_after = true;
+        start(&mut app, "Coinos");
+        stm(&mut app).job.as_mut().unwrap().stage = Stage::CoinosCreate;
+        let data = json!({
+            "wallets":[
+                {"role":"coinos","id":"account","label":"Shop"},
+                {"role":"savings","id":"cold","label":"Savings"},
+                {"role":"coinosv3","id":"file","label":"Spending"}
+            ],
+            "refresh":["Spending","Savings"], "sync":{"imported":1}
+        });
+        on_job(&mut app, &reply(data, None));
+        for (label, id) in [("Spending", "file"), ("Savings", "cold")] {
+            let (kind, args) = app.sent.last().unwrap();
+            assert_eq!(kind, "ui.wallets.sync_checked");
+            assert_eq!(
+                args,
+                &json!({
+                    "wallet":id, "expected_wallet_id":id, "process_journals":true,
+                    "expected_scope":{"workspace_id":"w","profile_id":"p"}
+                })
+            );
+            assert_eq!(st(&app).progress.as_ref().unwrap().wallet, label);
+            let result = json!({"wallet":"Renamed","status":"synced","imported":2});
+            on_job(&mut app, &reply(json!({"results":[result]}), None));
+            if id == "file" {
+                assert_eq!(st(&app).last_import.as_ref(), Some(&result));
+            }
+        }
+        assert!(st(&app).job.is_none());
+        assert_eq!(
+            app.sent
+                .iter()
+                .filter(|(k, _)| k.starts_with("ui.wallets.sync"))
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn dismissed_coinos_bundle_keeps_its_account_failure_when_follow_up_scans_are_skipped() {
+        let mut app = crate::app::tests::quiet_app();
+        app.shell.book = Some("book".into());
+        super::super::open(&mut app, Some("coinos"));
+        stm(&mut app).form.sync_after = true;
+        start(&mut app, "Coinos");
+        stm(&mut app).job.as_mut().unwrap().stage = Stage::CoinosCreate;
+        super::super::close(&mut app);
+        let data = json!({
+            "wallets":[{"role":"coinosv3", "id":"file", "label":"Spending"}, {"role":"coinos", "id":"saved","label":"My account"}],
+            "refresh":["Spending"],"sync_error":{"code":"rate_limited","message":"hidden message"}
+        });
+        on_job(&mut app, &reply(data, None));
+        let notice = app
+            .shell
+            .recent
+            .iter()
+            .find(|notice| notice.tone == ToastTone::Warning)
+            .unwrap();
+        let body = notice.body.as_deref().unwrap();
+        assert!(body.contains("My account") && !body.contains("hidden message"));
+        assert!(
+            !app.sent
+                .iter()
+                .any(|(kind, _)| kind.starts_with("ui.wallets.sync"))
+        );
+    }
+
+    #[test]
+    fn a_dismissed_exchange_setup_cannot_replace_the_new_dialog_on_sync_failure() {
+        let mut app = crate::app::tests::quiet_app();
+        super::super::open(&mut app, Some("kraken"));
+        start(&mut app, "Kraken");
+        stm(&mut app).job.as_mut().unwrap().stage = Stage::ExchangeCreate;
+        super::super::close(&mut app);
+        super::super::open(&mut app, Some("bitpanda"));
+        stm(&mut app).exchange.attach_wallet = Some("new".to_owned());
+        let route = app.route.0.clone();
+        on_job(
+            &mut app,
+            &reply(
+                json!({
+                    "wallet":{"id":"previous","label":"Kraken"},
+                    "sync_error":{"code":"rate_limited"}
+                }),
+                None,
+            ),
+        );
+        assert!(app.ov.add_open);
+        assert_eq!(app.route.0, route);
+        assert_eq!(st(&app).exchange.attach_wallet.as_deref(), Some("new"));
+        assert!(st(&app).background_jobs.is_empty());
+    }
+
     /// A CoinTracking history imported right away, in a dialog of an app without a daemon.
     fn cointracking(file: &str) -> App {
         let mut app = crate::app::tests::quiet_app();
@@ -3648,116 +4305,6 @@ mod tests {
         f.source_file = rune::TextEdit::new(file);
         f.sync_after = true;
         app
-    }
-
-    #[test]
-    fn inbox_import_into_existing_wallet_keeps_the_token_and_refuses_a_stale_file() {
-        let mut app = cointracking("/synthetic.csv");
-        let mut list = reply(
-            json!({"wallets":[{"id":"existing","kind":"cointracking","label":"Original"}]}),
-            None,
-        );
-        list.kind = "ui.wallets.list".to_owned();
-        app.reads.insert(list.kind.clone(), list);
-        stm(&mut app).history = Some(super::super::History {
-            target: "existing".into(),
-            chosen: true,
-            initial: None,
-        });
-        stm(&mut app).form.inbox_file = Some(super::super::InboxFile {
-            index: 1,
-            crypto_history: false,
-            token: "original".into(),
-        });
-        submit(&mut app);
-        let (stage, kind, args) = sent(&app);
-        assert_eq!(
-            (stage, kind.as_str()),
-            (Stage::ImportFile, "ui.wallets.import_file")
-        );
-        assert_eq!(args["wallet"], "existing");
-        assert_eq!(args["preview_token"], "original");
-        on_job(
-            &mut app,
-            &reply(
-                Value::Null,
-                Some(json!({"code":"import_preview_stale","message":"/synthetic.csv"})),
-            ),
-        );
-        assert!(st(&app).job.is_none());
-        assert_eq!(
-            st(&app).setup_error,
-            Some(t("connections:inbox.importFailed"))
-        );
-    }
-
-    #[test]
-    fn inbox_token_binds_preview_create_and_import_and_cannot_be_replaced() {
-        let file = std::env::temp_dir().join(format!("kassiber-inbox-{}.csv", std::process::id()));
-        std::fs::write(&file, "Type\n").unwrap();
-        let path = file.to_str().unwrap();
-        for token in ["same", "changed"] {
-            let mut app = cointracking(path);
-            stm(&mut app).form.inbox_file = Some(super::super::InboxFile {
-                index: 1,
-                crypto_history: false,
-                token: "same".into(),
-            });
-            submit(&mut app);
-            assert_eq!(sent(&app).2["preview_token"], "same");
-            on_job(
-                &mut app,
-                &reply(json!({"choice":false,"preview_token":token}), None),
-            );
-            if token == "same" {
-                assert_eq!(sent(&app).0, Stage::Create);
-                assert_eq!(sent(&app).2["preview_token"], "same");
-                assert_eq!(
-                    st(&app)
-                        .job
-                        .as_ref()
-                        .unwrap()
-                        .import_after
-                        .as_ref()
-                        .unwrap()["preview_token"],
-                    "same"
-                );
-            } else {
-                assert!(st(&app).job.is_none());
-                assert!(st(&app).setup_error.is_some());
-            }
-        }
-        std::fs::remove_file(file).unwrap();
-    }
-
-    #[test]
-    fn a_mixed_inbox_file_keeps_all_supported_crypto_after_one_confirmation() {
-        for sync_after in [true, false] {
-            let mut app = cointracking("/synthetic.csv");
-            let f = &mut stm(&mut app).form;
-            f.sync_after = sync_after;
-            f.inbox_file = Some(super::super::InboxFile {
-                index: 1,
-                crypto_history: true,
-                token: "mixed".into(),
-            });
-            submit(&mut app);
-            assert_eq!(sent(&app).0, Stage::AssetPreview);
-            on_job(
-                &mut app,
-                &reply(
-                    json!({"choice":true,"other_assets":{"ETH":3},"preview_token":"mixed"}),
-                    None,
-                ),
-            );
-            assert_eq!(sent(&app).0, Stage::Create);
-            assert_eq!(sent(&app).2["asset_scope"], "crypto");
-            assert_eq!(sent(&app).2["preview_token"], "mixed");
-            assert_eq!(
-                st(&app).job.as_ref().unwrap().import_after.is_some(),
-                sync_after
-            );
-        }
     }
 
     #[test]
@@ -3869,7 +4416,7 @@ mod tests {
             "ui.wallets.import_file",
             json!({"wallet": "w1", "source_format": "river_csv", "source_file": "/r.csv"}),
         );
-        let error = json!({"code": "import_changed_rows", "message": "This export identifies 2 rows differently", "details": {"reidentified": 2, "corrected": 0}});
+        let error = json!({"code": "import_changed_rows", "message": "This export identifies 2 rows differently", "details":{"changed_rows_digest":"a".repeat(43),"reidentified": 2, "corrected": 0}});
         on_job(&mut app, &reply(Value::Null, Some(error)));
         assert!(st(&app).job.is_none());
         assert_eq!(st(&app).setup_error, None);
@@ -3882,6 +4429,7 @@ mod tests {
             (Stage::ImportFile, "ui.wallets.import_file")
         );
         assert_eq!(args["changed_rows"], "skip");
+        assert_eq!(args["changed_rows_digest"], "a".repeat(43));
         assert_eq!(args["wallet"], "w1");
         assert!(st(&app).refused.is_none());
         // Any other failure is shown as before.
@@ -4051,7 +4599,7 @@ mod tests {
             "ui.wallets.import_file",
             json!({"wallet": "w", "source_file": "/a.csv"}),
         );
-        let error = json!({"code": "import_changed_rows", "message": "x", "details": {"reidentified": 1, "corrected": 0}});
+        let error = json!({"code": "import_changed_rows", "message": "x", "details":{"changed_rows_digest":"a".repeat(43),"reidentified": 1, "corrected": 0}});
         on_job(&mut app, &reply(Value::Null, Some(error.clone())));
         // Another file on screen: the old answer is not sent.
         stm(&mut app).form.source_file = rune::TextEdit::new("/b.csv");

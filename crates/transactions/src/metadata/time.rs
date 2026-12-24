@@ -201,6 +201,13 @@ pub(crate) fn instant(raw: &str) -> Option<i64> {
 /// date functions (which round sub-millisecond instants). SQL names/operators
 /// are internal literals. Unknown persisted values cannot satisfy a bound.
 pub fn predicate(conn: &Connection, column: &str, op: &str) -> Result<String> {
+    install_timestamp_us(conn)?;
+    Ok(format!(
+        "kassiber_timestamp_us({column}) {op} kassiber_timestamp_us(?)"
+    ))
+}
+
+pub(crate) fn install_timestamp_us(conn: &Connection) -> Result<()> {
     let installed: bool = conn
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_function_list WHERE name='kassiber_timestamp_us')",
@@ -222,9 +229,7 @@ pub fn predicate(conn: &Connection, column: &str, op: &str) -> Result<String> {
         )
         .map_err(crate::sql::error)?;
     }
-    Ok(format!(
-        "kassiber_timestamp_us({column}) {op} kassiber_timestamp_us(?)"
-    ))
+    Ok(())
 }
 
 pub fn timestamp(raw: Option<&str>, field: &str) -> Result<String> {

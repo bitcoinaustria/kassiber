@@ -238,15 +238,19 @@ fn linux_never_looks_beside_the_app_binary() {
 /// A `sh` stand-in for `kassiber daemon`. Its mode is the `--data-root` argument:
 /// - `normal` (or anything else): ready, then answers each request with its own kind and
 ///   `data.pid`, except `test.exit` (exits 3), `test.noid` (a record without request_id),
-///   `test.delta` (a non-terminal record), `test.auth` (`auth_required`);
+///   `test.delta` (a non-terminal record), `test.auth` (`auth_required`) and
+///   `ui.network.offline` (reports online mode);
+/// - `checked`: also advertises checked wallet sync;
 /// - `silent`: never sends ready; `crash`: dies at once after some stderr.
 pub(crate) fn stub() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("rune-stub-{}", std::process::id()));
-    let path = dir.join("kassiber-stub.sh");
+    // Sandboxed runs can reuse a PID and the same temporary root across builds.
+    thread_local! {
+        static DIR: tempfile::TempDir = tempfile::tempdir().unwrap();
+    }
+    let path = DIR.with(|dir| dir.path().join("kassiber-stub.sh"));
     if path.exists() {
         return path;
     }
-    std::fs::create_dir_all(&dir).unwrap();
     let script = r#"#!/bin/sh
 mode="$2"
 case "$mode" in
@@ -254,12 +258,17 @@ case "$mode" in
   crash) echo "boom passphrase_secret=hunter2" >&2; exit 1 ;;
 esac
 echo "starting" >&2
-echo '{"kind":"daemon.ready","schema_version":1,"data":{"version":"stub"}}'
+if [ "$mode" = checked ]; then
+  echo '{"kind":"daemon.ready","schema_version":1,"data":{"version":"stub","supported_kinds":["ui.wallets.sync_checked"]}}'
+else
+  echo '{"kind":"daemon.ready","schema_version":1,"data":{"version":"stub"}}'
+fi
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
   kind=$(printf '%s' "$line" | sed -n 's/.*"kind":"\([^"]*\)".*/\1/p')
   case "$kind" in
     test.exit) echo "dying on purpose" >&2; exit 3 ;;
+    ui.network.offline) echo "{\"kind\":\"$kind\",\"schema_version\":1,\"request_id\":\"$id\",\"data\":{\"offline\":false,\"environment_blocked\":false}}" ;;
     test.noid) echo '{"kind":"test.noid","schema_version":1}' ;;
     test.delta) echo "{\"kind\":\"test.delta.part\",\"schema_version\":1,\"request_id\":\"$id\"}" ;;
     test.auth) echo "{\"kind\":\"auth_required\",\"schema_version\":1,\"request_id\":\"$id\",\"data\":{\"scope\":\"unlock_database\"}}" ;;
@@ -395,6 +404,78 @@ fn exit_fails_pending_and_the_next_request_respawns() {
         .as_i64()
         .unwrap();
     assert_ne!(pid1, pid2);
+}
+
+#[cfg(unix)]
+#[test]
+fn wallet_refresh_restarts_an_exited_daemon_before_checked_sync() {
+    for revision_first in [false, true] {
+        refresh_after_exit(revision_first);
+    }
+}
+
+#[cfg(unix)]
+fn refresh_after_exit(revision_first: bool) {
+    use crate::{app::App, wallets::detail};
+    let mut a = detail::menu::test_wallet();
+    a.daemon = supervisor("checked");
+    a.daemon_ready = None;
+    let (wake, ready) = std::sync::mpsc::channel();
+    a.set_waker(Arc::new(move || {
+        let _ = wake.send(());
+    }));
+    let pump_until = |a: &mut App, done: fn(&App) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !done(a) {
+            ready
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .expect("daemon response");
+            a.pump();
+        }
+    };
+    a.send("status", Value::Null, "wallets.detail.status");
+    pump_until(&mut a, |a| a.pending.is_empty());
+    let doomed = a.daemon.alloc_id();
+    a.daemon
+        .request(&doomed, "test.exit", &Value::Null)
+        .unwrap();
+    pump_until(&mut a, |a| a.daemon_error.is_some());
+    assert!(!a.daemon.running());
+
+    let scope = a.expected_scope();
+    let generation = a.book_generation;
+    if revision_first {
+        // A book refresh can have a revision request in flight before the
+        // wallet's offline check. The stub replies in request order.
+        a.refresh_reads();
+    }
+    a.sent.clear();
+    detail::sync_now(&mut a);
+    assert_eq!(a.sent.len(), 1);
+    assert_eq!(a.sent[0].0, "ui.network.offline");
+    pump_until(&mut a, |a| {
+        !a.pending
+            .values()
+            .any(|(tag, _, _)| *tag == "wallets.detail.reconnect")
+    });
+    assert!(a.daemon.running() && a.daemon_error.is_none());
+    if revision_first {
+        assert!(a.book_generation > generation);
+    }
+    assert!(
+        a.wallets.detail.syncing,
+        "{:?}",
+        a.wallets.detail.sync_error
+    );
+    let mut syncs = a
+        .sent
+        .iter()
+        .filter(|(kind, _)| kind == "ui.wallets.sync_checked");
+    let (_, args) = syncs.next().unwrap();
+    assert!(syncs.next().is_none());
+    assert_eq!(args["expected_wallet_id"], "w");
+    assert_eq!(args["expected_scope"], scope);
+    assert_eq!(args["process_journals"], true);
 }
 
 #[cfg(unix)]

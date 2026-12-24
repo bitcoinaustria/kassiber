@@ -74,31 +74,8 @@ pub fn kind(command: &str) -> Option<&'static str> {
 }
 pub fn execute(book: &mut dyn Book, command: &str, args: &Namespace) -> Result<Value, AppError> {
     if command == "reports.private-origins" {
-        use std::io::Read;
-        let review = if let Some(path) = args.text("review_file") {
-            let invalid = || {
-                AppError::new(
-                    "validation",
-                    "Expected a local private review JSON object up to 1 MiB",
-                )
-            };
-            let path = std::path::Path::new(path);
-            let absolute = std::env::current_dir().map_err(|_| invalid())?.join(path);
-            if !kassiber_paths::core_storage::local_path(&absolute) {
-                return Err(invalid());
-            }
-            let file = kassiber_paths::open_regular_nofollow(&absolute).map_err(|_| invalid())?;
-            let mut raw = String::new();
-            file.take(1_048_577)
-                .read_to_string(&mut raw)
-                .map_err(|_| invalid())?;
-            if raw.len() > 1_048_576 {
-                return Err(invalid());
-            }
-            match kassiber_pytext::loads(&raw).map_err(|_| invalid())? {
-                v @ Value::Dict(_) => v,
-                _ => return Err(invalid()),
-            }
+        let review = if args.supplied("review_file") {
+            private_review(args.text("review_file"))?
         } else {
             Value::Null
         };
@@ -280,6 +257,35 @@ fn exit_tax_request(args: &Namespace) -> Value {
     request
 }
 
+/// Only this CLI command reads a caller's file. Keep its path and parser
+/// diagnostics out of the report request and any failure response.
+fn private_review(path: Option<&str>) -> Result<Value, AppError> {
+    use std::io::Read;
+    let invalid = || {
+        AppError::new(
+            "validation",
+            "Expected a local private review JSON object up to 1 MiB",
+        )
+    };
+    let path = path.ok_or_else(invalid)?;
+    let absolute = std::env::current_dir().map_err(|_| invalid())?.join(path);
+    if !kassiber_paths::core_storage::local_path(&absolute) {
+        return Err(invalid());
+    }
+    let file = kassiber_paths::open_regular_nofollow(&absolute).map_err(|_| invalid())?;
+    let mut raw = String::new();
+    file.take(1_048_577)
+        .read_to_string(&mut raw)
+        .map_err(|_| invalid())?;
+    if raw.len() > 1_048_576 {
+        return Err(invalid());
+    }
+    match kassiber_pytext::loads(&raw).map_err(|_| invalid())? {
+        v @ Value::Dict(_) => Ok(v),
+        _ => Err(invalid()),
+    }
+}
+
 /// The shared report request plus `--taproot-hidden`, the key-exposure report's own flag.
 fn key_exposure_request(args: &Namespace) -> Value {
     let mut request = request(args);
@@ -365,10 +371,14 @@ fn source_funds_request(args: &Namespace) -> Value {
 }
 
 fn lightning_request(args: &Namespace) -> Value {
-    dict(
-        ["connection", "window_days", "file", "workspace", "profile"]
+    let mut request = dict(
+        ["connection", "start", "end", "file", "workspace", "profile"]
             .map(|k| (k, args.get(k).cloned().unwrap_or(Value::Null))),
-    )
+    );
+    let text =
+        !args.flag("machine") && matches!(args.text("format"), None | Some("table" | "plain"));
+    kassiber_envelope::set(&mut request, "text", Value::Bool(text));
+    request
 }
 
 fn cross_check_request(args: &Namespace) -> Value {
@@ -1063,7 +1073,7 @@ mod tests {
         assert!(crate::run::implemented("reports.source-funds", &saving));
     }
     #[test]
-    fn lightning_cli_preserves_action_scope_window_file_and_registration() {
+    fn lightning_cli_preserves_scope_range_file_and_registration() {
         for command in [
             "lightning-profitability",
             "export-lightning-profitability-csv",
@@ -1073,8 +1083,10 @@ mod tests {
                 command,
                 "--connection",
                 "node",
-                "--window-days",
-                "7",
+                "--start",
+                "2026-01-01",
+                "--end",
+                "2026-01-31",
                 "--workspace",
                 "Main",
                 "--profile",
@@ -1092,7 +1104,7 @@ mod tests {
             )
             .unwrap();
             let payload = lightning_request(&args);
-            for key in ["connection", "window_days", "workspace", "profile"] {
+            for key in ["connection", "start", "end", "workspace", "profile"] {
                 assert_eq!(get(&payload, key), args.get(key));
                 assert!(!matches!(get(&payload, key), None | Some(Value::Null)));
             }

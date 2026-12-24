@@ -69,6 +69,7 @@ impl Size {
         self.slots_with_minimum(tk, from, to, 0.)
     }
 
+    /// Side by side. A list lays its narrow pairs out itself, with the link between them.
     pub fn slots_with_minimum(self, tk: &Tk, from: El, to: El, minimum: f32) -> El {
         let (gap, arrow) = match self {
             Self::Detail => (1., 1.25),

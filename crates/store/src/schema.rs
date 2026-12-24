@@ -79,6 +79,7 @@ pub fn verify(conn: &Connection) -> Result<()> {
             || (!known
                 && ![
                     "custody-durable-evidence-v1",
+                    crate::semantics::WALLET_KEYS,
                     "device-sync-removal-v1",
                     "at-fee-consumed-regime-v1",
                     "bark-onchain-settlement-v1",
@@ -88,6 +89,8 @@ pub fn verify(conn: &Connection) -> Result<()> {
                     "exchange-link-hardening-v1",
                     "exchange-recorded-counterpart-v1",
                     "fee-inclusive-sends-v1",
+                    crate::semantics::LEDGER_ACCOUNT_LEGS,
+                    crate::semantics::UNCLASSIFIED_MOVEMENTS,
                     "coinbase-network-scope-v1",
                     "exchange-lightning-hash-v1",
                     "btcpay-chain-links-v1",
@@ -96,6 +99,7 @@ pub fn verify(conn: &Connection) -> Result<()> {
                     "bark-custody-parity-v1",
                     "reviewed-residual-network-fee-v1",
                     "shared-transactions-v1",
+                    crate::semantics::SAME_WALLET_HISTORY,
                     crate::semantics::RATE_WINDOW_AUDIT,
                     crate::semantics::WALLET_DISPOSAL_SLICES,
                 ]

@@ -385,6 +385,21 @@ fn merge(a: &mut Json, b: &Json) -> bool {
     })
 }
 
+pub(super) fn search_bytes(c: &Connection, scope: &Scope<'_>) -> Result<Option<usize>> {
+    let (count, bytes): (i64, i64) = c
+        .query_row(
+            "SELECT count(*),coalesce(sum(bytes),0) FROM (
+                SELECT length(cast(coalesce(t.raw_json,'') AS BLOB))
+                    + length(cast(w.config_json AS BLOB)) AS bytes
+                FROM transactions t JOIN wallets w ON w.id=t.wallet_id
+                WHERE t.profile_id=?1 LIMIT ?2)",
+            params![scope.profile_id, MAX_ROWS as i64 + 1],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(error)?;
+    Ok((count <= MAX_ROWS as i64 && bytes <= MAX_BYTES as i64).then_some(bytes as usize))
+}
+
 pub(super) fn discover(
     c: &Connection,
     scope: &Scope<'_>,
@@ -392,6 +407,7 @@ pub(super) fn discover(
     eligible: &BTreeSet<String>,
     escrow: &BTreeSet<String>,
     events: &mut Vec<Event>,
+    preflight: Option<usize>,
 ) -> Result<Json> {
     let _memos = ReadMemos;
     let revision: Option<i64> = c
@@ -406,18 +422,13 @@ pub(super) fn discover(
     {
         return Ok(coverage(false, 0));
     }
-    let (count, bytes): (i64, i64) = c
-        .query_row(
-            "SELECT count(*),coalesce(sum(length(cast(coalesce(t.raw_json,'') AS BLOB))
-              + length(cast(w.config_json AS BLOB))),0)
-         FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE t.profile_id=?",
-            [scope.profile_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .map_err(error)?;
-    if count > MAX_ROWS as i64 || bytes > MAX_BYTES as i64 {
-        return Ok(coverage(true, 0));
-    }
+    let bytes = match preflight {
+        Some(bytes) => bytes,
+        None => match search_bytes(c, scope)? {
+            Some(bytes) => bytes,
+            None => return Ok(coverage(true, 0)),
+        },
+    };
     let Some(loaded) = gap_candidates::for_discovery(c, scope)? else {
         return Ok(coverage(true, 0));
     };
@@ -462,7 +473,7 @@ pub(super) fn discover(
     clear_memos();
     let binding = networks::resolve(c, scope.profile_id)?;
     let mut graph = Index {
-        bytes: bytes as usize,
+        bytes,
         ..Index::default()
     };
     let mut anchors = BTreeMap::new();

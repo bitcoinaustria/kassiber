@@ -219,8 +219,14 @@ pub fn displayed_status(o: &Open, r: &Value) -> String {
         .unwrap_or_else(|| "pending".into())
 }
 
-fn now_rate(app: &App) -> Option<f64> {
-    app.snapshot().map(|sn| sn.rate()).filter(|x| *x > 0.0)
+fn now_rate(app: &App, r: &Value) -> Option<f64> {
+    // The overview carries a Bitcoin quote, regardless of the record's asset.
+    if !crate::custody::model::is_bitcoin(draft::asset(r)) {
+        return None;
+    }
+    app.snapshot()
+        .map(|sn| sn.rate())
+        .filter(|x| x.is_finite() && *x > 0.0)
 }
 
 /// Keep market movement separate from the booked amount and any price override.
@@ -237,7 +243,7 @@ fn rate_change(app: &App, tk: &Tk, r: &Value) -> Option<El> {
         return None;
     }
     let rate = f(r, "rate").filter(|v| *v > 0.)?;
-    let change = (now_rate(app)? - rate) / rate * 100.;
+    let change = (now_rate(app, r)? - rate) / rate * 100.;
     if !change.is_finite() {
         return None;
     }
@@ -290,7 +296,7 @@ pub fn header(
         .snapshot()
         .map(|s| s.fiat_currency())
         .unwrap_or_else(|| then_currency.clone());
-    let now = now_rate(app)
+    let now = now_rate(app, r)
         .filter(|_| amount_btc != 0.)
         .map(|nr| nr * amount_btc);
 
@@ -332,7 +338,6 @@ pub fn header(
         );
     }
 
-    top = top.children(super::signatures::indicator(app, tk, o));
     let toggle = |a: &mut App| {
         a.prefs.currency = if a.prefs.currency == Currency::Btc {
             Currency::Fiat
@@ -349,10 +354,17 @@ pub fn header(
         let mut e = row().key(key.to_owned()).child(value);
         if priced {
             // `CurrencyToggleText`: the amount names it, the switch it makes describes it.
-            let hint = if fiat_first {
+            let hint = if !fiat_first {
+                t("chrome:currencyToggleText.showFiat")
+            } else if hide {
+                t("transactions:detailHeader.showOriginal")
+            } else if draft::asset(r) == "BTC" {
                 t("chrome:currencyToggleText.showBitcoin")
             } else {
-                t("chrome:currencyToggleText.showFiat")
+                tr(
+                    "transactions:detailHeader.showAsset",
+                    &[("asset", draft::asset(r))],
+                )
             };
             e = e
                 .role("button")
@@ -366,7 +378,7 @@ pub fn header(
     };
     let big = tk.ty_amount();
     let then_text = then.map(|v| format::fiat(v, &then_currency));
-    let btc_text = draft::btc_amount(amount_btc);
+    let asset_text = draft::row_amount(r);
     let ink = if o.draft.excluded { tk.muted_fg } else { tk.fg };
     let headline = row()
         .key("txd-amount")
@@ -377,7 +389,7 @@ pub fn header(
             if fiat_first {
                 then_text.clone().unwrap_or_default()
             } else {
-                btc_text.clone()
+                asset_text.clone()
             },
             big,
             ink,
@@ -388,9 +400,12 @@ pub fn header(
     if let Some(th) = then_text {
         let then = word("transactions:header.then");
         secondary = if fiat_first {
-            secondary
-                .child(then)
-                .child(amount_btn("txd-amount-other", btc_text, sec, tk.muted_fg))
+            secondary.child(then).child(amount_btn(
+                "txd-amount-other",
+                asset_text,
+                sec,
+                tk.muted_fg,
+            ))
         } else {
             secondary.child(
                 row()
@@ -403,6 +418,7 @@ pub fn header(
         if let Some(nv) = now {
             secondary = secondary.child(
                 row()
+                    .key("txd-value-now")
                     .center_y()
                     .gap(tk.r(0.25))
                     .child(text("·").font(sec).color(tk.muted_fg))

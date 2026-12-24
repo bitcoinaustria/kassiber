@@ -671,7 +671,7 @@ impl Worker {
             }
             let mut options = self.turn.validated.options.clone();
             let cursor = if self.turn.validated.keeps_provider_session() {
-                self.turn.registry.provider_session(
+                self.turn.registry.take_provider_session(
                     self.turn
                         .validated
                         .session_id
@@ -791,7 +791,7 @@ impl Worker {
         // The broker fingerprints its cursor with the advertised tools, so a
         // changed catalog starts a fresh native thread.
         let cursor = if self.turn.validated.keeps_provider_session() {
-            self.turn.registry.provider_session(
+            self.turn.registry.take_provider_session(
                 self.turn
                     .validated
                     .session_id
@@ -1256,26 +1256,6 @@ impl Worker {
                             entry.egresses,
                         ),
                     };
-                    if crate::consent::book_set_read(&entry.name) {
-                        book_decision = Some(match decision.as_str() {
-                            "allow_once" => {
-                                if let Some(session) = validated.session_id.as_ref() {
-                                    self.turn.registry.retire_provider_session(
-                                        &lossy(session),
-                                        &self.turn.provider.name,
-                                    );
-                                }
-                                set(
-                                    &mut self.turn.state,
-                                    "cross_book_read_allowed",
-                                    Value::Bool(true),
-                                );
-                                "allow_once"
-                            }
-                            "consent_timeout" => "consent_timeout",
-                            _ => "deny",
-                        });
-                    }
                     let decided_at = host.now();
                     // A denied, timed-out or cancelled custody proposal is
                     // audited in the book although nothing ran.
@@ -1291,6 +1271,18 @@ impl Worker {
                         finish_reason = Some("cancelled".into());
                         break;
                     }
+                    if needs_consent && crate::consent::book_set_read(&entry.name) {
+                        book_decision = Some(match decision.as_str() {
+                            "allow_once" => "allow_once",
+                            "consent_timeout" => "consent_timeout",
+                            _ => "deny",
+                        });
+                        set(
+                            &mut self.turn.state,
+                            "cross_book_read_allowed",
+                            Value::Bool(book_decision == Some("allow_once")),
+                        );
+                    }
                     match decision.as_str() {
                         "deny" => {
                             self.record_unexecuted(
@@ -1302,7 +1294,12 @@ impl Worker {
                                 ("denied", "user_denied"),
                             );
                             if crate::consent::book_set_read(&entry.name) {
-                                tool_result_denied("user_denied", Some(&PyStr::from("Use only the active book for this answer. Continue without asking again.")))
+                                tool_result_denied(
+                                    "user_denied",
+                                    Some(&PyStr::from(
+                                        "Continue with the active book only. Do not ask again for this answer.",
+                                    )),
+                                )
                             } else {
                                 tool_result_denied("user_denied", None)
                             }
@@ -1330,6 +1327,10 @@ impl Worker {
                             };
                             if !host.emit(call_record(false, approval)) {
                                 return Err(Stop::Closed);
+                            }
+                            if chat.is_cancelled() && crate::consent::book_set_read(&entry.name) {
+                                finish_reason = Some("cancelled".into());
+                                break;
                             }
                             // Consent follows `requires_consent`; execution
                             // follows `kind_class`. Both executors run only
@@ -1403,6 +1404,8 @@ impl Worker {
         if chat.is_cancelled() {
             finish_reason = Some("cancelled".into());
         }
+        // A native session can retain hidden tool results beyond the
+        // visible transcript. Never return it after sharing other books.
         if finish_reason.as_deref() != Some("cancelled")
             && self.turn.validated.keeps_provider_session()
             && book_decision != Some("allow_once")

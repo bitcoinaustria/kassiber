@@ -57,7 +57,7 @@ remains blocked. These additions apply when creating a fresh business demo.
 - On Welcome or the lock screen, open **Try the demo** and choose an
   example. The book switcher also offers both examples. When a demo is open,
   the switcher offers the other example, **Leave demo** and **Reset demo**.
-  A **Demo** tag sits beside the book name in the title bar.
+  The **Demo** tag beside the page title opens the same switcher.
   In the demo the Overview
   shows no sync line or **Add connection** (nothing connects to it), prices are
   labelled **Sample prices**, and **Stack goal** uses the demo's own target (a
@@ -123,11 +123,13 @@ the user's books and cannot be selected into one. `--data-root` and
 `--project` are refused on `projects demo`.
 
 The command then opens the copy like any book, which runs the schema
-migrations, so a payload written by an older build opens on a newer schema. It
-also builds the local analysis index (about 3 seconds), so the first
-investigation does not pay for it. Each copy has a fresh
-`database_instance_id`. Building the index grows the business database
-from 25 MB to about 108 MB.
+migrations, so a payload written by an older build opens on a newer schema.
+From the CLI, it also builds the local analysis index (about 1.3 seconds), so
+the first investigation does not pay for it; building the index grows the
+business database from 25 MB to about 108 MB. When launched from the desktop
+app (`KASSIBER_DEMO_HANDOFF=1`), the analysis index is deferred until the
+first Chain Analysis or Privacy Mirror read so opening the demo does not wait
+on the index write. Each copy has a fresh `database_instance_id`.
 
 ## Privacy
 
@@ -142,7 +144,7 @@ none of them is added on open. It also removed the generator's wallet
 names have no server configuration, credentials or live connection.
 
 - live wallet sync in the business example cannot reach a server;
-- the desktop's title-bar **Outbound connections** dropdown lists three
+- the desktop's title-bar **Connections** dropdown lists three
   sample rows (an Electrum/Fulcrum server and Explorer API/Esplora for Bitcoin
   and Liquid, on made-up regtest hosts), each tagged **Sample**, with no
   **Check connections** button. They exist only in the desktop view, are never
@@ -188,7 +190,9 @@ while turning offline mode off, enabling external
 agents, or turning on Privacy's "Fill in transaction details from the
 wallet's backend" inside the demo never changes the user's own settings. Window
 and UI preferences (theme, language) stay shared. The desktop never stores
-the demo as the open book or remembers a demo route.
+the demo as the open book or remembers a demo route. Preferences keep the
+previous launch target and page without saving the workspace name, profile
+name or tax settings. Returning to an encrypted book still requires unlocking it.
 
 ### AI providers
 

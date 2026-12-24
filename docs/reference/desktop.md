@@ -113,8 +113,9 @@ like their pages, and close when they are turned off. A surface reads
 nothing until it is opened. A transaction a page opens is that page's
 preview tab (in italics), replaced by the next one the page opens. Double-click
 the tab or right-click it and choose **Pin tab** to keep it open. Shift+F10
-opens the same menu on a focused tab. Pinning a background tab keeps the
-current tab in front. Transactions opened from a surface are already pinned.
+opens the same menu on a focused tab. Choose **Close tab** to close either a
+preview or a pinned transaction. Pinning or closing a background tab keeps
+the current tab in front.
 Closing a detail returns to the tab it was opened from. A tab's icon turns
 into its close mark on hover; a middle click or Delete closes it too, and
 only that tab. `+` in the tab bar adds a surface, and a panel whose last tab
@@ -153,6 +154,32 @@ The picker carries the model, its reasoning level, the speed toggle and the
 chat's permission mode in one popover (see
 [AI](ai.md#in-app-surface)).
 
+The Overview's **BTC activity** chart has two views, and the app reopens the last one.
+**Balance** shows the holdings with every activity dot on them; a dot's size
+stands for what came in or went out, so moves between own wallets and swaps
+stay small. The average cost is drawn under it on the price's scale, and the
+legend adds the price and the portfolio value. The app remembers the legend's
+switches for each view. **Price** shows
+the BTC price over the range with its high and low, and puts receipts and
+payments on the line where they happened. Moves between own wallets and swaps
+stay out of it. Its header shows how the price moved over the range and splits
+the change in the holdings' value into what the price did and what coins
+coming in and going out did, each day valued at its close. The view reads only
+the prices the book already stores. A book without any price keeps the
+balance.
+
+The full window leads with one figure, the price or the balance, and its change
+over the range. The range's other figures are a line under the plot. Columns at
+the foot of the plot show what was received and sent per day, week or month,
+depending on the range; hovering names the period and its two amounts.
+
+The hover card starts with what the view is about: a day's holdings and their
+value, or its price and how far that is from the average cost. A transaction's
+card has its amount and value, the price, wallet, counterparty and fee, and the
+holdings after it. It names the status only while the transaction is pending,
+failed or in review; pressing the dot opens the transaction with everything
+else.
+
 The app talks only to its daemon. It resolves the binary from `--kassiber-bin`
 or `KASSIBER_BIN` when set, then the bundled sidecar, then, only in builds with
 the `tooling` feature (every debug build and `scripts/run.sh`), the checkout's
@@ -182,22 +209,32 @@ previous file with its own passphrase. Adding a book within a set from
 private and business examples. If a demo fails to open, a message stays
 under the button until you retry or choose another action. A saved assistant
 panel or composer waits until a book opens before reading its providers.
-**Open** leads to the local folder picker.
-In Pro, **Open** first offers **Open a local folder** or **Connect a device**
-to [set up another device](kassiber-pro.md#set-up-another-device) from an
-invitation. Opening the form, pasting and scanning stay local.
+**Open existing books** leads to the local folder picker. **Start with files**
+runs the same setup and then opens [Smart Import](smart-import.md). It reads
+no file before the book exists. The **Connect a device** link
+[sets up another device](kassiber-pro.md#set-up-another-device) from an
+invitation. Opening its form, pasting and scanning stay local.
 Only **Connect** enables experimental sync and starts the requested connection.
 The validated copy opens through the same approved folder picker flow.
 
 The Welcome screen can open existing local books: the native folder picker
 (Rune's file dialogs) opens near the default state root, accepts either a
 project folder or its `data/` folder, records the approved data root, restarts
-the daemon with that `--data-root`, and then lists local books grouped by
-books set (`src/onboarding/projects.rs`). Only an approved data root is opened
-again. SQLCipher databases must be unlocked before book names can be read
+the daemon with that `--data-root`, and then lists local books by
+workspace group (`src/onboarding/projects.rs`). Only an approved data root is opened
+again. On the opening card, expand the folder name to check the full
+path. **Choose another folder** opens the native picker there. Cancelling
+keeps the previous selection and filter. If you select an invalid folder,
+you can select the original folder again without unlocking it a second time.
+After unlocking, select a book by name. With five or more books, search by
+book or group. SQLCipher databases must be unlocked before book names can be read
 because the internal workspace/profile rows live inside the encrypted
-database. Closing an opened folder returns the daemon to the launch's own
-root.
+database. If the list fails to load after a successful unlock, **Reload books**
+retries the read. If the daemon requests authentication again, the picker
+discards the previous list and pending selection and asks for the encrypted
+file's passphrase again. The folder picker rejects an incomplete database
+header before asking for a passphrase. Closing an opened folder returns the
+daemon to the launch's own root.
 
 Release desktop packages bundle the Rust `kassiber` binary as a
 `kassiber-cli-<target triple>` sidecar, with the AI provider broker beside it
@@ -214,51 +251,114 @@ in `tooling` builds only, the checkout build above. A missing binary is a
 `daemon_binary_missing` error. The same `KASSIBER_BIN`
 override applies to installed-app CLI forwarding.
 
-Switch books or book sets from the bottom of the main sidebar. When the
-sidebar is collapsed, select the initials. The sidebar toggle and history
-buttons sit on the left of the 40pt title bar. The current page title lines
-up with the content below. When the sidebar collapses, the title moves next
-to the history buttons. Year selectors and chat history stay in the page
-toolbar. In Settings, the section title stays level with **Back to app**
-below the window controls as the content scrolls. A nested form shows a
-breadcrumb such as **Bitcoin › Add backend**. Select the parent to return
-to the section. Unsaved changes still prompt before leaving.
-Privacy, lock and the right panel have
-dedicated buttons. **More actions** (the ellipsis) opens **Refresh**,
-**Appearance** (theme and display currency), and network status. Offline
-mode and network issues also show a network icon in the bar.
-On macOS the window uses an overlay
-title bar with the traffic lights in that row; only the bar's empty stretches
+The title bar's network button opens **Connections**: a short list of the saved
+servers and the price source. Up to five are listed one by one. More show as one
+line per kind (Bitcoin, Liquid, Lightning, BTCPay, exchanges, prices) with the
+number of further servers ("+9"). A line has one dot, for the last check: red for
+a server that did not answer, green for one that did, none before a check. A kind
+with an unreachable server comes first.
+
+Resting the pointer on a line opens a card to its left with everything else:
+whose each server is, its state, address, protocol, proxy, wallets (hidden by the
+privacy modes as elsewhere) and last error. The list itself does not move.
+A press opens a server's own settings page, on the line or in the card; on a
+kind's line it opens the card. From the keyboard, focusing a line opens its card, Left or
+Right moves between the two, and Up and Down move within the card. Where the
+window has no room for the card, a press shows the same content under the line.
+
+Whose a server is stands in the card as a fact, without a warning in the list or
+the title bar: many do not mind, and a server of the user's own does not mean
+that nobody watches the line to it. Where a wallet asks a Bitcoin or Liquid server
+run by someone else, without Tor or a proxy, the card offers **Add your own
+server**. The server's own page takes a proxy and whose it is. Settings → Privacy
+lists all third-party services. All of it comes from saved settings; only **Check
+connections** contacts the servers, and it does not contact the price source.
+
+The 40 pt title bar aligns the page title with the content beside the expanded
+sidebar. Navigation and history stay on the left. Refresh, notifications,
+privacy, network, lock and the optional side panel stay directly available.
+**More actions** offers the display currency and theme. On Overview it also
+offers layout editing and, for connected books outside the demo, adding a
+connection. Search stays at the top of the sidebar. Support and Extras scroll
+with the page links, keeping Settings and the book switcher at the bottom.
+The switcher searches open books, their groups and other sets’ public names.
+Use it to switch books or sets, manage books or try a demo.
+In **Manage books**, double-click the open set’s name (including **Default**)
+or right-click and choose **Rename book set**. Keyboard users can focus the
+name and press Enter. The public name appears before unlock. Changing it
+leaves the folder, database, passphrase, groups and books unchanged.
+In **Manage books**, **New set** locks the current session and starts setup
+for a separate database. Choose the set name, first book and encryption.
+**Add book** uses the open database. Its books share one unlock, including
+books in different groups (workspaces). A group organizes books within a set.
+Selecting another encrypted set asks for that set’s passphrase before listing
+its books. A demo or a launch pinned to a data folder omits **New set**.
+A padlock on a folder means its database is encrypted. With five or more
+books and other sets combined, search filters open groups and books by
+name, tax policy, country or currency. Closed sets match only their public
+names. Selecting a book row opens it. Right-click any book to see its actions
+without switching books, or hover or tab into the row and choose **⋯**.
+**Rename** changes only that book’s name. **Pin to top** keeps the book first
+within its group here and in the sidebar switcher. Multiple pins keep their
+usual order. Choose **Unpin** to restore the usual position. Pins are local
+to this desktop and book set. **Use as template** starts a new book with
+the selected book’s settings, leaving its wallets and transactions behind.
+Setup and book renaming reject line breaks and `# , : ; = [ ] %` in new
+book names because reports use them in configuration files. Existing names
+stay unchanged. This restriction does not apply to a set's public name.
+
+To split a managed set with at least two books, open the book to move,
+then choose **Move to a new set** in its row menu. Review the counts,
+choose a public set name and a new passphrase, then confirm removal.
+In the signed macOS app, if Touch ID is set up for the original set, choose
+**Move with Touch ID** or enter that set’s passphrase instead. Cancelling Touch ID
+returns to manual entry without moving the book. Other encrypted sets require
+their current passphrase. For a plaintext source, tick the confirmation box.
+Kassiber verifies the new encrypted database and its referenced files
+before committing removal. The original set stays open on another book.
+Open the new set with its own passphrase. Reconnect servers and select
+local import files again before the next sync. Manual rates stay in the
+original set. Filed report notices follow the book. Chain analysis watches
+and private Liquid blinding keys prevent a move.
+Previous backups still hold the original data. If interrupted, check both
+sets before retrying. [Storage and sharing limits](privacy-and-security.md#local-storage)
+apply even to a set with a single book.
+
+In a narrow window the sidebar opens temporarily without changing its saved
+collapsed or expanded state.
+
+On macOS the traffic lights sit in the overlay title bar. Only the empty stretches
 move the window and take the double-click zoom, so its buttons keep their own
 presses. Dialogs and sheets start below the bar so it stays reachable.
 In full screen the traffic lights are gone and
 the bar's controls move to the window's edge. On Windows the window has no
 native title bar: the same row moves the window and Rune draws the caption
-buttons at its trailing edge. On Linux the desktop can provide a separate
-frame. Where Rune draws the buttons it follows the desktop's button layout.
-
-On the start screen, during setup and while locked, the sky fills the
-window behind the window controls. The top 40 pt remain a transparent
-drag area. The optional alpha chip leaves room for any window buttons
-on the right using the inset reported by Rune.
-
-The lock screen shows one glass card a little above centre with a small
-wordmark, the book's name as the heading and whether it is encrypted. Under
-that is one way in. A book saved for Touch ID leads with an Unlock with Touch ID
+buttons at its trailing edge. Linux keeps its native decorated frame, and the
+row is an in-app toolbar. Welcome, setup and the lock screen extend the
+background behind the drag region. The lock screen centres the monochrome
+Kassiber wordmark above a glass card. The card starts with the public catalog
+name or a generic heading and a folder icon showing encryption status.
+When multiple managed sets are available, choose one from the heading.
+The three most recently opened sets come first, followed
+by the others in alphabetical order. From six sets, the menu searches public
+names and shows up to seven rows before scrolling. Arrow keys move through
+matches, Enter chooses a set and Escape closes the menu.
+Changing the selection clears any passphrase draft
+and waits for an explicit unlock. A book saved for Touch ID leads with an Unlock with Touch ID
 button and a "Use passphrase instead" link; typing anything switches to the
 passphrase too. Otherwise the passphrase field (only the reveal button inside)
 sits over a full-width Unlock button, with "Use Touch ID instead" under it when
 Touch ID can be used; a plaintext book gets an Open books button. One reserved
 line under the button shows a refusal, or a Caps Lock note while the passphrase
-is typed. Open other books and Try the demo sit in a tray along the card's foot,
-with the app version at the bottom of the window.
-Open other books only clears the UI session and returns to
+is typed. Back to setup (Open other books for a single set) and Try the demo sit in a tray along the card’s foot,
+the app version at the foot of the panel; the alpha chip sits at the title bar's right end, as on the start
+screen and in setup. Open other books only clears the UI session and returns to
 the start screen; it deletes no books. While the native Touch ID prompt is open,
 the Touch ID button shows a spinner and the waiting status. Cancelling the
 prompt leaves the button ready again; a refusal that asks for the passphrase
 brings the field forward.
 
-Touch ID belongs to a book: each encrypted book has its own saved passphrase,
+Touch ID belongs to the database. Each encrypted set has its own saved passphrase,
 and there is no app-wide Touch ID switch. A book saved for Touch ID shows the
 Touch ID button and prompts by itself at launch and when another book is opened
 from the switcher; cancelling the prompt returns to the button, and Forget
@@ -278,17 +378,13 @@ the new book's passphrase the same way.
 The lock screen, the unlock, setup and the start screen sit over the website's
 dawn light (`src/art/`): a planet's limb catching orange light, quantised to four
 inks by a 4×4 Bayer dither on a 3 pt grid, with the glass surfaces blurring it.
-The light dims behind text and stays off book pages. A reflection crosses
-the horizon once when Welcome, the lock screen or the first setup step
-opens. On Welcome and the lock screen a pixel meteor occasionally crosses
-one outer margin when there is room. The horizon stays cached between
-passes. An unlock attempt stops the meteor and a refusal briefly dims the
-light. When the books
+The light dims behind text and stays off book pages. An unlock attempt stops
+a passing meteor and a refusal briefly dims the light. When the books
 open, or setup finishes, the sun breaks over the limb behind the wordmark for
-0.6 s and the app fades in. On the start screen the limb is the hero; in setup it
-sits low behind the step and rises a little with each step; the step's column
-stays clear of it from the top to just under its content. Light
-mode prints it in muted orange. The light is drawn locally from no book data,
+0.6 s and the app fades in. A brief sweep lights the horizon on entry.
+Occasional meteors cross the edges of Welcome and the lock screen. Setup keeps
+the form clear while the horizon rises a little between steps. Reduced motion
+skips the sweep and meteors. Light mode uses muted orange. The light is drawn locally from no book data,
 stays out of the accessibility tree, and redraws only while it moves. Under
 reduced motion the sky stays still and the unlock is a short crossfade.
 
@@ -300,9 +396,9 @@ An unfocused window limits ambient motion to 30 frames per second until input
 resumes. Hidden windows stop drawing these animations. The pixel progress bar keeps
 its deliberate 12 steps per second.
 
-Welcome centres the wordmark above the book and demo choices. The language
-control at the bottom right sets the UI language before setup starts and
-shares its setting with Settings → Appearance.
+On Welcome, the options to create books, open existing books, start with
+files and try the demo sit under the wordmark. The language selector at the bottom uses the same
+setting as Settings → Appearance.
 
 The pixel wordmark appears throughout setup, the lock screen, and the sidebar.
 It arrives as falling cells on the welcome screen, decrypts when the lock
@@ -322,10 +418,6 @@ scrolls. Select a completed step to revisit it. Editing an answer from
 Review returns to Review as soon as the required answers are complete.
 A new folder defaults to encryption. Keep the passphrase safe because
 Kassiber cannot recover it. The unencrypted option is for testing only.
-
-For a new folder, the first Overview offers source search, wallets,
-exchanges and file imports. **Explore first** shows the regular Overview.
-Pending node setup or missing Core credentials take priority.
 
 Sync recommends an existing node and waits for an explicit choice. Users can
 find local Core or choose Electrum / Fulcrum, Bitcoin Core RPC, Esplora or
@@ -385,11 +477,13 @@ skips the step, preserving the existing switch.
 For a new folder, **Set up later** leaves the desktop preference unchanged
 and **No AI** hides the assistant. The shared
 [assistant setup](ai.md#setting-up-the-assistant-in-the-desktop) makes no
-provider requests during onboarding. An external provider requires an
-acknowledgement. You can restrict its tools and results here. Review shows
-the selected access level. A selected provider becomes the default
+provider requests during onboarding. For an off-device provider, acknowledge
+that prompts may leave the device and choose whether to restrict agent access.
+Review shows the access level before you create the books. A selected provider becomes the default
 on completion and makes the assistant visible. Its key goes to the daemon's keychain store.
 
+If the folder locks during the initial checks, setup retries missing server
+presets after you unlock it on the Security step.
 Security defaults to encryption. Moving existing CLI credentials from
 `backends.env` is opt-in and shown only when the file defines credential
 fields. It leaves a plaintext recovery copy as described in
@@ -413,8 +507,8 @@ elsewhere).
 Dialogs, confirmations, the palette, and the sync progress card share the
 command palette's treatment: the same faint, unblurred backdrop
 (`dialog_wash` in `src/shell/mod.rs`) and frosted surface (`dialog_blur`).
-Sheets, including the right panel's sheet, follow T3 Code:
-an opaque popover (or page) surface over a dimmed, 4px-blurred backdrop
+Sheets, including the right panel's sheet, use an opaque popover or page
+surface over a dimmed, 4px-blurred backdrop
 (`sheet_backdrop`). Backdrops, dialogs and sheets all stay below the macOS
 title bar, and a press on the backdrop closes the dialog or sheet (the Add
 connection wizard included). Dialogs are centred in the window by their
@@ -434,62 +528,133 @@ stay in reach. The assistant's confirmations focus OK; Settings' confirmations,
 which include deleting a backend or a provider and forgetting remembered
 unlock, open with the dialog itself focused, so Enter never approves them.
 
-Screens share a spacing scale in `src/theme.rs`. At the default scale,
-the page inset grows from 16 to 20 to 24 points as the frame beside the
-navigation gets wider and taller. Opening, resizing or closing the right
-panel keeps the page inset and title position fixed.
-Gaps stay at 12 points between cards and 16 between
-sections. Table rows and controls keep their size. The title bar names the
-current page. In **Reports**, select the displayed period to change the tax
-year. In **Assistant**, open **History** to return to a saved chat.
-In **Transactions**, choose **Year**
-beside the date ranges to see a single calendar year. Both table views
-show active filters next to **Filters**. Remove one with its × or use
-**Clear all** when several are active.
-When the assistant or transaction details dock beside the page, the cards
-use the space left for the page. Widening the dock can move cards onto
-another row. Closing it restores the wider layout. A sheet over the page
-leaves the layout underneath unchanged.
+Screens share one spacing scale in `src/theme.rs` (page inset, gap between
+cards, gap between blocks, card padding). The gutters grow in larger windows.
+The page reflows inside them when a side panel docks. The title bar serves as
+the page heading. Pages add a heading only for a more specific title,
+such as a settings section or a wallet’s name.
 
 Use the diagonal arrows to expand the table in **Transactions**, **Wallets &
 sources**, **Matches → Transfers → Linked**, **Journals → Ledger entries**
-or **Network Monitor**. The frame and surrounding summaries give way to the
-rows. Filters stay active and Network Monitor keeps security warnings visible
-above the table. In a wallet's **Addresses** view, expand **Receive** or
-**Change** independently. The index search, export and wallet warnings stay
-visible. Use the same button or press Escape to restore the page.
-Escape closes an open menu or dialog first. Expansion lasts only for the
-current view.
+or **Network Monitor**. The surrounding summaries give way to the rows, while
+filters and security warnings stay. In a wallet's **Addresses** view, expand
+**Receive** or **Change** independently. The same button or Escape restores
+the page. Escape closes an open menu or dialog first. Expansion lasts only
+for the current view.
 
-On narrow pages, **Wallets & sources** shows the wallet name and balance
-side by side, with the other details under the name. Use **Sort** to choose
-a field and press the current field to reverse the order. **Transactions**
-keeps amounts, status and row actions visible. Accounting, pricing and
-network columns return as space permits. Status and payment filters remain
-available under **Filters**.
+Settings fills the window. **Back to app** returns to the previous page
+with its route, query and history intact. The section list and content
+scroll independently. Nested forms show a breadcrumb such as **Bitcoin ›
+Add backend**. Select the parent section to return to it. If you have
+unsaved edits, you can discard them or keep editing. In Book settings, explanations sit beside
+the controls. The compact editor in Books stacks the fields.
+On narrow panes, settings rows stack their controls below their labels.
 
-Settings takes over the window while keeping the current route and navigation
-history. **Back to app** returns to that route. The sidebar and content scroll
-independently. Categories and nested forms share the same title position and
-content width. Book settings use the same rows as other preferences, with
-explanations beside their controls. The compact editor in Books stacks the fields.
+In Settings, Cmd/Ctrl+F and Cmd/Ctrl+K focus the local search. Up and Down
+select a match. Enter opens the selected result, initially the first.
+Choosing a setting reveals and highlights its row. Escape, `Cmd/Ctrl+[`,
+Alt+Left and the mouse Back button step out one level at a time. They
+clear a search, return from a form or Book review, then leave Settings.
+Leaving an edited form or Book settings asks before discarding changes,
+including when you use a page shortcut or Cmd/Ctrl+Shift+A to add a wallet.
+Cancelling the prompt keeps the draft. Backend fields stay read-only during
+a save. Incoming links wait for **Connect & save** to finish its connection
+test and any resulting write. Back or Cancel during the test stops the
+pending save and shows a notice. A write already sent can still finish
+after you leave the editor. A notification shows its result without closing
+another editor. If navigation is pending when the test or write fails, the
+notification includes the available error detail. Privacy mode hides this
+detail. If the current editor saves successfully while the discard
+prompt is open, navigation continues to the requested destination.
+The Sync All Wallets and Process Journals menu items and shortcuts are disabled
+while Settings fills the window. The `kassiber://workflow/process-journals`
+link returns to the main window before starting work so progress is visible.
+During a Book settings preview or save, Settings keeps the latest navigation
+destination for that book. If sync or journal processing starts while the
+journal link is waiting, the link waits for that job to finish too. If the
+job starts during the discard prompt, Settings keeps the draft and asks
+again once the job finishes if there are still edits. Once you confirm
+discard and leave Settings, a failure to start journal processing does
+not restore those edits. Changing books cancels the pending navigation.
+Cancelling a discard prompt also cancels its link. A new journal link
+received while a job is already running leaves Settings and its drafts
+in place. Open it again after the job finishes.
 
-Cmd/Ctrl+F or Cmd/Ctrl+K focuses the local settings search. Enter
-opens its first result. A setting-level result reveals and highlights the row.
-Escape or Back clears the search, returns from a nested form or leaves Settings,
-one step at a time. Leaving an edited form asks before discarding changes.
-
-Each category keeps its `/settings/<slug>` route for links, the native menu,
+Each section keeps its `/settings/<slug>` route for links, the native menu,
 app search and `kassiber://` intents. Opening logs, resuming setup or locking
-the app closes Settings. Requests made while locked are dropped.
+the app closes Settings. Settings requires an open book. Requests made
+while locked or on Welcome are dropped.
 
-The command palette (Cmd/Ctrl+K) opens as a launcher: the main pages and
-everyday actions with their shortcuts, before anything is typed. The
-palette, its actions, and the workflow shortcuts stay closed while the app is
-locked. Search also finds saved address labels, observed Bitcoin addresses,
-outpoints and whole-satoshi amounts such as `200000 sat` in the current
-book. It uses local data only. Opening a match does not select coins for
-payment. The index search in **Addresses** stays within one wallet.
+The command palette (Cmd/Ctrl+K) opens with the main pages and everyday
+actions. Type to search the current book alongside pages and settings.
+Use `wallet` followed by a name, type, network or status to narrow the results
+to wallets, `tx` for transactions, and `>` for pages and settings.
+`sell 0.5` answers what that sale would leave after tax, and Enter opens it as
+a [planned sale](tax-variants.md#planning-a-sale) on Reports.
+
+Transactions match IDs, counterparties, wallet names, tags, notes and dates.
+Combine terms as in `tx 2025-03 rent`. A whole-satoshi amount such as
+`200000 sat` matches either direction exactly. A bare year such as `2025`
+searches text and dates. Up to eight transactions appear. Enter opens the
+selected transaction in the side panel on the current page. When the book
+refreshes or more matches arrive, the same result stays selected while it
+remains in the list. Search brings an existing tab back into view and keeps
+edited previews open, including unfinished tags, attachment labels and
+links, acquisition classifications and BTCPay review choices. A link draft
+stays with its transaction. Cancelling the link dialog clears the draft.
+
+Search uses the current snapshot and local reads only. After typing pauses,
+the palette checks full transaction records for older notes and tags or
+resolves a transaction ID. It also finds saved address labels and observed
+outputs of the book's Bitcoin wallets by address, outpoint or whole-satoshi
+amount. Opening one never selects coins for a payment. If the full-record search fails, for example
+with an older daemon, the palette warns that matches may be missing and
+keeps the snapshot results available. Search terms can match different fields on the
+same transaction, including a wallet name and an older tag. The eight-result
+limit applies after matching all terms. Paste a complete Bitcoin address to find matching
+wallets using the local Reconcile check. This uses the book's inventory,
+address lists and configured derivation coverage. The local check may derive
+addresses for current and retired policies, which can delay other requests
+on books with many policies or deep scans. Multiple matches stay
+visible and a missing match cannot establish that an address is external.
+Opening a transaction follows the usual [graph lookup preference](privacy-and-security.md#external-requests-complete-list).
+Both privacy modes hide wallet and transaction results and suppress those
+search reads. Locking closes the palette and clears its query and results.
+
+On macOS, the **Wallet** menu opens **Import Wallet** (⌘⇧A) for a public
+descriptor, **Add Connection** for the source chooser and **Import from
+File** (⌘⇧I) for file formats. In an open wallet, use **Transactions**
+(⌘⇧T), **Coins** (⌘⇧C) and **Details** (⌘⇧D) to switch tabs. Windows and
+Linux use Ctrl in place of ⌘ for these shortcuts. **Signers** opens the key
+workspace of the open wallet. In Pro, **Receive Bitcoin** and **Send Bitcoin**
+open the same pages as the buttons beside the wallet tabs. The menu cannot
+sign or broadcast.
+
+The menu uses generic labels and local state. **Sync Current Wallet**
+refreshes the open live wallet without processing book journals or pairing
+transfers. On non-exchange wallet pages, Refresh and Full rescan keep their
+usual local journal step. These single-wallet actions require a daemon
+that checks the wallet ID. Book-wide refreshes and exchange API syncs
+use separate commands without this single-wallet ID check.
+
+If the daemon stops, use **Refresh** on the wallet page to reconnect.
+Kassiber rechecks the book, wallet and offline setting before continuing.
+If you selected an older daemon, restart with the bundled daemon.
+If the wallet name now refers to another wallet or matches multiple
+wallets, refresh the list and check the wallet names before trying again.
+
+Before resuming a full rescan, Kassiber also checks the wallet's backend
+and birthday against the restarted daemon. If they changed, review the
+wallet and start the rescan again. Bitcoin Core's coverage check and the
+rescan are separate steps. Leaving the wallet or submitting an edit during
+the check cancels the pending rescan. If a wallet dialog or Settings is
+open when the check finishes, close it and start the rescan again.
+
+File imports and exchange API wallets keep their own controls.
+**Sync All Wallets** requests a book
+refresh. The existing Cmd/Ctrl+R shortcut also includes configured exchange
+APIs, as described in [Refresh all and reports](#refresh-all-and-reports).
+Opening the menu, navigating and opening import forms never start a sync.
 
 The main window is sized before it opens. The first launch centres a frame on
 the primary display (82% by 88%, capped at 1440×960 and floored at the
@@ -505,6 +670,10 @@ default-root migration moves it (`src/persist/file.rs`).
 The lock screen uses the project name from the local catalog when
 available and a generic heading otherwise. Choose a neutral project name if
 you share your screen or allow other software to read your local files.
+Unlock failures use localized messages without raw daemon text. When the
+daemon reports a retry delay, the lock screen counts down in seconds. You
+can edit the field or choose another set during the wait. Unlocking always
+requires a new action after the countdown.
 After unlock, the switcher gets workspace and profile names from the open
 database. Preferences remember the launch target without caching those names.
 See [local metadata](privacy-and-security.md#local-storage) for what remains visible.
@@ -590,8 +759,214 @@ understood it and a passphrase entered twice (at least 8 characters), and then
 calls `ui.diagnostics.replay_bundle.export`. The daemon writes the encrypted file
 under `exports/diagnostics/` and returns its path; the app never names a path.
 
-Open a confirmed incoming or outgoing transaction and choose **Export → Confirmation PDF**
-in the transaction header. It opens an A4
+### Transactions and timeline
+
+Use the icons at the right of the **Transactions** toolbar to switch between
+the table and timeline or open the export dialog. The table's year menu
+follows the time ranges, as on Overview. Both views share filters
+and explicit periods. With the automatic period, the timeline opens the
+whole local history and the table keeps its suggested period.
+In the timeline, choose a range or a calendar year under **Filters → Time**.
+The year, month and day selector changes how the diagram groups the results.
+
+**Transactions → Timeline** groups filtered transactions by wallet and UTC
+year, month or day. Only wallets with activity in the visible periods get
+a lane. The spacing adapts to the window height. When the lanes need to
+scroll, the dates stay visible above them.
+
+Long wallet names can use two lines. For names with a shared beginning,
+the second line helps distinguish neighbouring wallets. Hover over a
+shortened name to read it in full. Selecting a movement shows its wallet
+and period above the events. Display abbreviations never change matching.
+
+Time runs left to right. Swipe horizontally with two fingers, drag the
+diagram or hold Shift while using the mouse wheel. A selection stays open
+while its whole period remains in view. Swipe vertically to scroll wallets
+or the page. With the diagram focused, use Left and Right for one period,
+Shift with an arrow for half a window, or Home and End for the first and
+last active periods. Use + and − to zoom and 0 to restore the default zoom.
+
+Both scales can be dragged, as on a price chart. Drag the dates above the
+diagram to squeeze or stretch time: the date under the pointer follows it and
+the last one stays. Drag the wallet names to squeeze or stretch the rows, down
+to one line for each wallet. A double-click on either restores its usual size.
+The diagram follows the hand smoothly and comes to rest on whole periods.
+A pinch or the mouse wheel over the wallet names changes the row height too,
+and so do Alt+Up and Alt+Down with the diagram focused. When the rows need to
+scroll, dragging the diagram moves through them and through time at once.
+Keep pinching or turning the wheel past the last zoom step and days become
+months, or months days, at the date under the pointer. The end of a pinch or
+one step of the wheel does not cross that limit.
+
+For large selections, the timeline first reads counts for all matching
+periods from the book. Scroll or jump directly to an old date without
+loading the intervening transactions. The app reads wallet previews around
+the visible dates and fetches events as you scroll through a selection.
+When the table already has all the rows it builds the diagram locally.
+For filters that need additional checks in the app or with an older daemon,
+a partial count indicates that more rows will load as you scroll. A failed
+read offers a retry.
+
+An ellipsis skips periods without matching transactions. Undated rows,
+including placeholder timestamps, have a separate column. Neither an
+empty interval nor the end of the list establishes wallet coverage.
+
+Every wallet of the selection keeps its row at all dates as long as all of
+them fit. With more wallets the diagram shows those active in the visible
+dates and scrolls. Its height never changes under a drag.
+
+A navigator below the wallet lanes shows the whole filtered history. It has
+the look and controls of the one under the Overview chart. Its bars count
+transactions on a square-root scale. Drag the window to move through time and
+the handles at its edges to choose how much the diagram shows. Press anywhere
+else to bring the window there, and double-click to return to the default
+zoom at the latest dates. If you pull a handle past what fits, days become
+months and months become years. A very short window changes to shorter
+periods. With a handle or the window focused, use the arrow keys, Shift with
+an arrow, Home and End. Hover over the navigator to read the dates of the
+window. A dot marks a stretch with a history gap. For a single year or when
+year labels would not fit, the bars group active periods into smaller
+intervals.
+
+History gaps are part of the **gaps** count. They cover matching transactions with a journal
+reason for missing wallet or acquisition history. They skip excluded rows
+and reasons that need more evidence to interpret. Use the count to step
+through affected transactions. The explanation offers **Import history** or
+**Connect wallet**. Choose the source and target in setup. Closing setup
+keeps your place. **Next review** appears when it reaches additional
+transactions to review or when gap details are hidden.
+
+A payment is **unexplained** without a name, note, tag, classification,
+commercial match or link to another own wallet. Among these the core looks
+for likely transfers between own wallets: the same asset, at most 72 hours
+apart, a plausible fee, and no second payment that fits either side. An
+arrival up to 30 days later still counts if next to nothing is missing beside
+the recorded fee. The card then asks more carefully whether the
+payment arrived here. A payment nothing fits on its own can also have arrived
+in two or three parts, if they add up to exactly what was sent within 72 hours
+and in no second way. The
+timeline draws such a match as a dashed arrow without waiting for the
+pointer, and a button counts them, because without the link the payment
+books as a sale.
+
+Select either end or use the button to open a card beside the payment. It
+names the wallets and amounts, every part of a split arrival included, gives the reasons for the match and shows
+what a link would change in the estimated tax or gain, calculated on a copy
+of the book. **That's right** links them all. **No** declines the match for
+good, and each payment asks on its own again. For two payments **Details**
+opens **Link manually** with every figure. A match is never booked without an answer.
+
+**May be missing** is an extra lane for coins that seem to have gone to a
+wallet Kassiber does not know. It appears for two findings. An exchange paid
+out Bitcoin and no matching receipt was found in any wallet. Or coins left for an unknown
+address and came back, and observed spends prove the way there and back. The
+dashed box then spans the time in between. The card asks **Is a wallet
+missing here?** and offers to add that wallet, to find the receipt yourself
+or to record a payment. For a proven way back you can also join both ends if
+you no longer have the wallet. The card names the difference that then
+counts as network fees and shows the effect before you confirm.
+
+**Follow the coins** looks up what happened to a sent Bitcoin payment
+afterwards, without a time limit. The card first names the server it would
+ask and says what that server learns. Only **Look it up** sends anything. The
+lookup runs in the background and can be cancelled. Its answer is kept, also
+when the card is closed, and shown with its date until you **Look again**.
+Kassiber follows just the outputs that make up the payment, three spends
+deep, and six with **Look further**:
+
+| Finding | What the card offers |
+| --- | --- |
+| **All of it came back** | Join both ends. The fees on the way and the effect are shown first |
+| **Part of it came back** | How much is still elsewhere, and adding the missing wallet |
+| **The coins are still there** | Adding that wallet, or recording a payment |
+| **Nothing came back** | Recording a payment, or looking further |
+
+A new wallet starts with every address on the way filled in. Remove the ones
+that are not yours. After its first sync the two ends link by themselves.
+
+It stops at payments to many people and at coinjoins, because from there the
+coins could be anybody's. Once other coins join on the way, an amount is only
+an upper limit and nothing can be joined. The way proves where coins went,
+not whose wallet held them, so Kassiber never books it by itself.
+
+A lane is hatched after the last row of an imported file. An empty stretch
+there means that nobody knows, not that nothing happened. Select it to
+import a newer file or to note that nothing has happened since. Live
+connections and wallets sharing a name are not hatched.
+
+The **gaps** button counts and steps through likely own transfers first,
+then missing wallets, then missing history. Hatched stretches are not
+counted.
+
+Other unexplained payments ask quietly beside their arrow, **From?** or
+**To?**. The tag button goes through them one after another. The card shows
+the payment's value at the time, says how it is booked now and what each
+answer would change:
+
+| Answer | What happens |
+| --- | --- |
+| **Bought**, **Paid**, **Sold** | Saved at once as the recorded kind |
+| **Earned** | The core previews it first. Changed yearly figures are shown for confirmation. Without a change it applies directly |
+| **From / To my other wallet** | Search for the other payment, or add the missing wallet |
+| **I don't remember** | Leaves a remark so the payment stops asking. The books stay as they are |
+
+The notification after an answer offers **Undo** as long as nobody has
+changed the same fields again. Undoing a link removes it, including any
+change made to it since. Until the journals have been recalculated,
+the timeline keeps the links of the last run. A quarantined payment is not
+part of this because Review already explains it. The timeline asks nothing
+before the first journal run, and nothing in either privacy mode.
+
+Select a card or an individual incoming or outgoing label to inspect
+events in chronological order. A card previews the first gap if present,
+otherwise the first event, and counts any others. A solid arrow between
+wallets follows the two legs of a transfer or swap. Only those links are
+visible at rest. Hover, focus or select a card to trace an external payment
+or a possible connection. A dashed arrow shows
+a suggested pairing or a possible path through locally observed Bitcoin
+spends. Hops count spends, not wallets. Both endpoints must be the events
+shown on their cards. Conflicting hints are omitted, as are paths from
+incomplete searches. Neither privacy mode displays these suggestions.
+
+Rest the pointer on either card or focus it with the keyboard. The wallet
+rows in between fold away so the two endpoints sit directly above one
+another, each under its own date. The first card stays under the pointer.
+Follow the arrow to the other wallet or pause between the cards to read
+the route. The wallet icons show which side sent and which received.
+For BTC transfers the route shows a recorded nonzero pair fee in sats.
+It never estimates a fee from the difference between the two amounts.
+Dashed routes show the suggestion or hop count instead. On a tight layout
+the route label moves to the wallet column heading.
+Move away or press Escape to restore the intervening rows. Reduced motion
+switches layouts immediately. In privacy mode the row positions stay fixed.
+Select a card to keep the trace highlighted while inspecting its own events.
+Select it again to release it.
+Tracing a suggestion never pairs transactions or establishes ownership.
+The timeline starts compact. Zoom in for larger cards with a second line
+of detail. Zoom out for transaction counts by wallet and period. Hover or
+focus a card for its preview, or select it to inspect each amount.
+Pinch to zoom around the pointer. On trackpads with Smart Zoom enabled,
+the system's smart magnify gesture toggles detail and default zoom.
+Ctrl or Command with the wheel also zooms. A stepped mouse wheel zooms
+without modifiers when all wallet lanes fit. Hover over the **Day / Month / Year**
+controls or focus them with the keyboard to reveal zoom buttons beside them.
+A pinned selection stays in view while zooming.
+The pencil opens classification. A paired transaction can appear in both
+wallet lanes and counts once in the overall selection.
+The timeline shows observed activity without adding amounts across assets
+or inferring ownership, balances or spend status. **Show in table** highlights
+the selected row. Restore the table or press Escape to return. Opening the
+transaction itself remains a separate action with the usual graph settings.
+
+Browsing requires no network or AI provider. **Hide amounts** uses
+numbered wallets and periods and omits gap details and identifying text
+from the timeline, including tooltips and accessible names. Counts and activity patterns remain
+visible. **Hide all** conceals the timeline.
+
+### Transaction detail
+
+Open a confirmed incoming or outgoing transaction and choose **Export →
+Confirmation PDF** below the timestamp on any transaction tab. It opens an A4
 transaction confirmation in the app language. **Save PDF…** writes that
 page to a new local file. The action requires visible amounts and a saved
 entry in the active book. The service checks the confirmation time and
@@ -610,135 +985,44 @@ transaction ID can still appear in any mode. Both euro options require a
 usable EUR price or value on that entry. The receipt reports the local
 confirmation without a network check. It cannot authorize a payment.
 
-**Wallets & sources → [Smart Import](smart-import.md)** checks files and
-folders locally. **Start with files** leads there after initial book setup.
-The list puts verified selections first. Expand the counts below the list
-to see duplicate and omitted files. Public output descriptors open a
-prefilled watch-only review with sync off.
-Review the date ranges and suggested sources. Smart Import includes
-supported crypto automatically when setting up a mixed export. Open
-**Transactions → Matches → Match payment** to compare a payment manually.
-If the payment is lost, choose **Search without a payment record**. Set an
-approximate date, currency and window, then search for a sale or purchase.
-The [historical estimate](bank-statements.md#compare-a-missing-p2p-trade)
-uses cached prices. The actual payment remains unknown. Expand the excluded
-movements to see why they were set aside.
-**Find payments** checks up to 250 statement rows together. In the results,
-preview and history, the arrow points from the amount spent to the amount
-received. A sale starts with bitcoin and a purchase starts with the payment.
-An approximate value marked ≈ represents an estimate. The selection covers
-unique matches across all pages. Open an unmatched payment separately or
-preview and confirm the selected trades together.
+In a narrow transaction panel, the tabs sit above the flow. **Details** starts
+with the graph. **Classify** puts the label and review status above tags and
+notes. **Pricing** selects the valuation source. The headline, unit prices and
+currency toggle use the transaction's asset. Bitcoin and L-BTC can show the
+current value at the book's Bitcoin rate. Other assets show their recorded
+value only. The signed percentage compares Bitcoin rates in the same currency
+and disappears when amounts are masked. **Tax** groups the tax controls with
+the journal effect. **Linked** shows the movement's policy separately from
+the classification.
+Wide panels show the flow and editor side by side. The review checklist sits
+in the header's timeline.
 
-Saved estimates appear with the other trades in **Matches**. Select one
-to add the actual payment or withdraw the estimate. Both actions check
-the current record and show a preview before confirmation. Leaving the
-payment form discards the preview. Saving a statement as evidence is separate.
+The header offers Chain Analysis, Export and a menu for copying the identifier,
+opening an explorer and asking the assistant when available. Choose **+** beside
+**Attachments** to attach files, reuse evidence or save links. A single link can
+have a display name. For several links, enter one URL per line. Kassiber stores
+the references without fetching them. A partial failure leaves only the
+remaining links in the dialog.
 
-The icons next to **Transactions** switch between the table and timeline
-and open the export dialog. Both views share filters
-and explicit periods. With the automatic period, the timeline opens the
-whole local history and the table keeps its suggested period.
-In the timeline, choose a range or a calendar year under **Filters → Time**.
-The year, month and day selector changes how the diagram groups the results.
+The save bar appears when there are unsaved changes. Enter confirms the edits
+or a link name. In notes and multiline URL fields, Enter adds a line break and
+Command+Enter or Ctrl+Enter confirms. Focused menus, buttons and the tag editor
+handle Enter themselves.
 
-**Transactions → Timeline** groups filtered transactions by wallet and UTC
-year, month or day. Time runs left to right. Scroll horizontally, drag the
-diagram or hold Shift while using the mouse wheel. With the diagram focused,
-use Left and Right for one period or Home and End for the first and last active periods.
-Scroll vertically through long wallet lists and through events in a selection.
+Press **E** or use **Tax** to change report inclusion. The header marks an
+excluded amount with a strikethrough. Type an optional reason in the save bar
+or pick one from the list. The table's exclusion confirmation also accepts a
+reason. Kassiber records it in the edit history. Choose **Excluded** to see
+the reason or include the transaction again. **Undo** in the notification
+reverses only the exclusion from that save. Other edits stay in place. A later
+change to report inclusion invalidates that Undo, even if another client
+excludes the transaction again. You can still choose an older edit explicitly
+in the history. An active custody review can block exclusion.
 
-For large selections, the timeline first reads counts for all matching
-periods from the book. Scroll or jump directly to an old date without
-loading the intervening transactions. The app reads wallet previews around
-the visible dates and fetches events as you scroll through a selection.
-When the table already has all the rows it builds the diagram locally.
-For filters that need additional checks in the app or with an older daemon,
-a partial count indicates that more rows will load as you scroll. A failed
-read offers a retry.
-
-An ellipsis skips periods without matching transactions. Undated rows,
-including placeholder timestamps, have a separate column. Neither an
-empty interval nor the end of the list establishes wallet coverage.
-
-When dates extend beyond the window, the strip above the wallet lanes shows
-the number of transactions in each group of active periods across all
-wallets in the filter. When there is room each year has a labeled bar.
-The underline marks the visible range.
-Choose a bar to jump to that range. A dot marks a group containing a
-history gap and takes you directly to its first affected transaction.
-
-The **history gaps** count covers matching transactions with a journal
-reason for missing wallet or acquisition history. It skips excluded rows
-and reasons that need more evidence to interpret. Use the count to step
-through affected transactions. The explanation offers **Import history** or
-**Connect wallet**. Choose the source and target in setup. Closing setup
-keeps your place. **Next review** appears when it reaches additional
-transactions to review or when gap details are hidden.
-
-Select a card or an individual incoming or outgoing label to inspect
-events in chronological order. A card previews the first gap if present,
-otherwise the first event, and counts any others. Arrows connect visible
-wallet legs of the same pair. Hover or focus a card to trace those
-legs and their wallet labels. Select the card to keep the trace
-highlighted while inspecting the events. Select it again to release it.
-Hover or focus the timeline to reveal the zoom controls. The mouse wheel
-zooms around the pointer. When the wallet list scrolls vertically, hold
-Ctrl or Command to zoom. A pinned selection stays in view while zooming.
-The pencil opens classification. A paired transaction can appear in both
-wallet lanes and counts once in the overall selection.
-The timeline shows observed activity without adding amounts across assets
-or inferring ownership, balances or spend status. **Show in table** highlights
-the selected row. Restore the table or press Escape to return. Opening the
-transaction itself remains a separate action with the usual graph settings.
-
-Browsing requires no network or AI provider. **Hide amounts** uses
-numbered wallets and periods and omits gap details and identifying text
-from the timeline, including tooltips and accessible names. Counts and activity patterns remain
-visible. **Hide all** conceals the timeline.
-
-Transaction detail keeps the tabs above the flow in a narrow panel. **Details**
-shows the graph first. **Classify** puts the label and review status above tags
-and notes. **Pricing** selects the source for the transaction valuation.
-The signed percentage beside the current value compares BTC rates in the
-same currency. It is hidden when amounts are masked. **Tax** groups
-the tax controls with the journal effect. **Linked** shows the movement's
-policy separately from the transaction's own classification. The save bar
-appears when there are unsaved changes. A wide panel shows the flow and
-editor side by side and lets the graph grow with the available space.
-The icons below the timestamp open Chain Analysis, **Export** and more
-actions when available. **Export** also offers a hex preview where available.
-More actions include copying the identifier, opening an
-explorer and asking the assistant when enabled. The plus beside **Attachments**
-opens the attachment menu. **Attach links** accepts a single URL with an
-optional display name or several URLs, one per line. Kassiber stores the
-references without fetching them. If only part of a batch succeeds, the
-dialog keeps the remaining links for correction. Enter confirms pending
-transaction edits or a link name. In the note and multiline URL fields,
-Enter inserts a line break and Command+Enter or Ctrl+Enter confirms. A
-focused menu, tag editor or button keeps its own Enter action.
-
-Press **E** or use **Tax** to toggle exclusion for the open transaction.
-The header marks the draft with **Excluded** and strikes through the primary
-amount. The save bar accepts an optional reason, typed or picked from a list.
-The transaction table also accepts a reason in its exclusion confirmation.
-The reason is part of the edit history. Click **Excluded** to read it or
-include the transaction again. **Undo** in the notification reverses only
-the exclusion, preserving any other edits in that save. An active custody
-review can prevent exclusion. Changing the graph selection never changes
-which transaction is being edited.
-
-The pixel link between the two wallets uses their network colours. When
-you switch sides, a highlight travels towards the selected wallet. On the GPU
-a brief highlight follows the ribbon edges out from the centre of the new graph.
-Both effects settle in under half a second and respect reduced motion.
-
-Expand the graph to use the page width. Escape or the upper-right restore
-button returns to the previous panel size. The review checklist sits in the
-header's timeline bar. The panel requests the local, read-only flow view
-(`ui.transactions.graph`) before attachments and history. The first graph
-after opening a book can take longer while Kassiber derives wallet addresses.
-Subsequent graphs can reuse these local derivations until the book closes or locks.
+The panel requests the local, read-only flow from `ui.transactions.graph`
+before attachments and history. Expand the graph to use the available page
+width. Escape or the upper-right restore button returns to the previous panel
+size and scroll position.
 
 Valued Bitcoin vin/vout become proportional input/output strands with a distinct fee
 leg, reference-only or confidential records can show amountless public
@@ -759,12 +1043,15 @@ strand, with a block for the coin at its outer end (the fee has none). The
 glass piece folds sooner, past 60 legs a side, so a large transaction keeps the
 same shape instead of growing into a tall column of hairlines; the list below
 keeps every leg. It is seen from one fixed angle and does not turn. The
-smoked glass ribbons meet in a slim glass ring. A transaction spends all its inputs
-together. Their order does not say which input paid which output. Orange blocks
-mark your wallets. The upper edges of the ribbons catch more light than the lower
-edges. The CPU fallback keeps this lighting static. Frosted ribbons carry no known amount, and hidden values give every leg an equal share
-of the same shape. The info button shows the legend for the current drawing.
-Inputs and outputs are listed below the graph, side by side when space permits. An input whose coin a row in this book
+smoked glass ribbons meet in one slim collar. Their upper edges catch more
+light than their lower edges in both the GPU view and the CPU fallback.
+The shallow camera angle and wider spread leave room for the coin blocks.
+Orange marks wallets in this book and grey marks other blocks. A transaction
+spends its inputs together. Ribbon order cannot tell which input paid which
+output. Frosted ribbons carry no known amount. Masking amounts gives every leg
+an equal share of the same shape. The info button toggles the legend for the
+current drawing. The input and output lists sit below the graph, side by side
+when space permits. An input whose coin a row in this book
 created, and an output this book later spent, open that row in place: the book's
 own history can be walked back and forth like an explorer, without a request,
 and the header's Back button returns along the coins followed. Pointing at a
@@ -775,7 +1062,7 @@ its row into view, unfolding its column if needed (the fee and a folded
 "+N more" leg have no row to bring).
 The glass view renders on the GPU through Rune's compositor
 (`src/txdetail/graph/gpu/`), only when its pose, size, highlight, swap animation or theme
-changes, needs no network, and falls back to the 2.5D drawing when no GPU
+changed, needs no network, and falls back to the 2.5D drawing when no GPU
 compositor is available or the window keeps to the CPU renderer (below). The
 header's amount and the listed legs and totals follow the app's bitcoin/fiat
 switch, and clicking an amount flips it;
@@ -800,8 +1087,18 @@ loaded", "Input amounts unavailable: backend unreachable").
 Manual lookups use the wallet's own backend first and never a server
 Kassiber merely ships as a default, so the panel follows whatever observes the
 wallet and stays silent instead of reaching for third-party infrastructure; with
-nothing configured it offers an explicit backend-setup action. The view is
-explanatory, not a source of new accounting truth;
+nothing configured it offers an explicit backend-setup action.
+**Signatures** in **Details** shows which keys signed an outgoing payment of a
+supported Bitcoin descriptor wallet. Opening the payment reads saved checks;
+**Check signatures** verifies the stored transaction locally and saves the
+result. The wallet's **Details** tab lists its **Signers**, where keys can be
+named, and the checked payments
+([what a check proves](daemon.md#signature-checks)).
+**Raw transaction** at the end of **Details** shows an on-chain Bitcoin transaction's
+bytes on request, coloured by input, output and witness. Pointing at a field
+explains it; a click keeps the explanation and marks the related bytes. The hex
+can be copied ([sources and lookup](daemon.md#raw-transaction-bytes)).
+The graph view is explanatory, not a source of new accounting truth;
 ownership tags such as owned wallet, external recipient, change, transfer,
 swap, Coinjoin, blocker, or quarantine come from the same transaction graph and
 manual-pair semantics used by the journal pipeline. If a public backend lookup
@@ -813,168 +1110,127 @@ complete for the current transaction. Hidden-sensitive mode keeps amounts and
 long references masked. Reviewed paired routes, including swaps and
 manual/AI-consented Coinjoin links, can show the spent and received legs; the
 desktop preloads both safe graph payloads once the route is known so switching
-between legs is UI-only when the daemon data is already available. For swaps,
-choose a wallet beside or below the amount, above the tabs. A check marks the
-selection and the graph title names the wallet, including in graph focus,
-unless privacy mode hides it. Switching wallets here leaves the
-transaction being edited unchanged. Hover the pixel link for the recorded
-fee and link provenance.
+between legs is UI-only when the daemon data is already available. Choose a
+wallet above the tabs to switch the graph. A check marks the selection and
+the graph title names the wallet unless privacy hides it. The editor stays on
+the original transaction. Hover over the link for the recorded fee and link
+provenance. A short highlight travels towards the selected wallet. On the GPU
+the ribbon edges also light up from the centre. The CPU lighting stays static.
 
-When there is no chain graph or linked route, a purchase or sale shows the
-asset and the trade value side by side. Only an exact exchange execution
-with a recorded total supplies the fiat side. A manual price or market quote
-leaves the trade value marked as unreported. Lightning entries show the wallet and
-amount in payment order, including fractional sats and any recorded fee.
-The two sides share the swap selector's pixel strip. It lights up once on
-opening and stays still with reduced motion. The bolt identifies Lightning
-without suggesting a routing path. A Lightning payment hash never opens a
-block explorer from this card. A standalone fee
-appears once. Other amounts are shown as recorded, with no adjustment for
-fees that may already be included. Privacy mode masks both sides and hides the fee.
+A purchase or sale without a chain graph or linked route shows the asset and
+the trade value. Only a recorded total from an exact exchange execution
+supplies the fiat side. A manual price or market quote leaves it marked as
+unreported. A Lightning receipt shows the wallet and amount in payment order,
+including fractional sats and any recorded fee. A standalone fee appears once.
+Other amounts stay as recorded, even when they already include fees. The bolt
+identifies Lightning without implying a routing path. An Ark payment gets the
+same receipt with the Ark logo, or the mark of the store plugin that holds the
+wallet. Payment hashes and VTXO IDs never trigger a chain lookup or open an
+explorer. An Ark wallet's payment to one of your on-chain wallets joins both
+sides with the coloured link of a swap. So does an exchange deposit or
+withdrawal linked to a wallet. One without a link or a transaction ID gets a
+receipt with the exchange's logo, like a purchase or sale. The transaction
+graph always stays: the link sits above it, and a receipt only appears when
+there is no graph to draw. Privacy mode masks both sides and
+hides the fee. The link between the two sides lights up once on opening.
+Both receipt and swap animations finish in under half a second and respect
+reduced motion.
 
-**Wallets & sources** shows the balance and trend across the book alongside
-transaction counts, the tax-free split where available and any coverage issues.
-Choose **+ Add** to open the **Add connection** catalog in either edition.
-Choose a category on the left or, in narrow windows, next to search.
-Search across categories by name or format. Each result opens its own form.
-For example, Ledger USB setup and Ledger Live CSV import are separate results.
-Under **Wallets**, choose **Import wallet**, **Connect hardware wallet** or
-**Set up with account keys (xpub)**. The [hardware picker](kassiber-pro.md#add-a-wallet)
-lets you filter devices, choose a logo or use QR or a file. Device access and
-saving each require a separate action. Both editions
-can read public accounts and share [wallet configurations](kassiber-pro.md#offline-devices-and-recovery)
-from **Signers**. Only Pro can coordinate a payment.
-
-On macOS, the **Wallet** menu groups wallet import (⌘⇧A), setup, file import and sync
-for one wallet or all wallets (⌘R). Open a wallet to navigate its pages
-from the menu. **Receive Bitcoin** and **Send Bitcoin** in Pro open the
-same pages as the buttons beside the wallet tabs. The menu cannot sign or broadcast.
-The menu uses generic labels and reads local state. Sync starts only
-when selected. Windows and Linux retain the keyboard shortcuts.
-
-For Bitcoin descriptor wallets, use **Details → Output descriptor** or
-the **Wallet** menu to view, show as QR or copy the checksummed public
-descriptor. The viewer can also save a text file. Compatible receive and
-change branches share a single multipath descriptor. The copy clears
-after 60 seconds if unchanged. Sharing it exposes wallet activity.
-
-Choose **Wallets & sources** in the sidebar to browse the full list.
-Use the table search
-to find wallets by name, account group, type or network. Enter opens the first
-visible wallet that matches the query and active filters. Opening a wallet,
-account group or node replaces the main links with a wallet list. The book
-switcher stays in place. Choose **All wallets** to return to the full list
-and main navigation. Back in the title bar follows your navigation history.
-When folded, select the wallet icon to switch wallets.
-
-**Cmd/Ctrl+K** searches the open book and app navigation. Type a wallet name,
-a tag, a counterparty, a transaction ID or a date such as `2022-08`. Combine
-keywords from the activity list, or use `tx rent`, `wallet treasury` and
-`> reports` to narrow results to transactions, wallets or pages and settings.
-Enter opens a transaction in the detail panel on the current page. An edited
-preview stays open in a separate tab. Typing does not open a transaction.
-
-The palette shows up to eight transaction matches. In addition to the snapshot,
-after a short pause it uses the local transaction list for a text phrase of
-three or more characters, including older notes and tags. Privacy modes
-suppress wallet and transaction results. Search history is not saved.
+Open a wallet or Lightning node to replace the main sidebar links with
+the current book's wallets. The book switcher stays in place. Choose
+**All wallets** to return to the full table and main navigation. The title
+bar's Back button still follows navigation history. In the folded sidebar,
+select the wallet icon to open the switcher.
 
 With four or more wallets the expanded sidebar includes a local filter.
-Combine a wallet name, group, type or network to narrow the list. Enter
-opens the first matching wallet. The shortcut beside it opens app search.
-The selected wallet stays in place. Switch views using the tabs above the
-balance. Privacy modes hide the list and keep a view selector in the heading.
+Combine a wallet name, type or network with a store name, store ID or server
+host and press Enter to open the first visible match. The filter checks each
+store and wallet together, even when several stores share a wallet.
+If a store refresh fails, the sidebar keeps the last known grouping for
+this book. Switching between wallets or between nodes keeps the selected tab.
+After a switch or refresh, the wallet page ignores late results from
+the previous wallet or refresh. The shortcut beside the filter opens app
+search. The full table also supports multi-word wallet search and Enter
+respects its filters and sort order. These actions read local data only.
+Both privacy modes hide the switcher and clear its search.
 
-Bitcoin wallet views include Overview, Transactions, UTXOs and Details. Supported Bitcoin
-descriptors also have Addresses and Signers. Both editions can inspect
-[signatures on observed payments](kassiber-pro.md#signers-and-history).
-The header shows sync status. The overview pairs the balance with its history.
-In Pro, **Receive** and **Send** appear beside the tabs when available.
-**Details** groups connection settings and linked stores beside coverage and
-balance checks, stacking them when space is limited. On supported Bitcoin
-wallets select a key in the signing rule to inspect it under **Signers**.
-Transactions and UTXOs keep a compact balance in the header. The overview previews four rows, including up to two saved
-drafts in Pro. The most recent activity stays available after scrolling
-through older transactions. Sources without a coin inventory omit the UTXO
-count from their balance summary.
+In Wallets & sources, on-chain wallets open on **Overview** with the balance
+and its history above up to four recent transactions. The header shows the
+backend and last sync when available. The tabs show transaction and coin
+counts. The balance moves into the header on other tabs. Recent activity
+includes the date span when known and opens in the docked detail panel.
+**View all** switches to the wallet's Transactions tab.
+Bitcoin descriptor wallets show their script type in the header. In Pro,
+**Receive** and **Send** sit beside the tabs, saved drafts appear above the
+recent activity, and the rule on Overview opens the wallet's
+[keys](kassiber-pro.md#signers-and-history). Pro shows signature counts on
+draft rows without signer names.
+Both views show each transaction in its own asset. For swaps between different
+assets, the amount and rate belong to the displayed leg.
+Other sources keep their existing tabs and monthly balance panel.
 
-On **Addresses**, type an index in the shared search field to start both the
-receive and change lists there. Each list scrolls independently. Switch on
-**Key exposure** to see a key icon beside the activity of each assessed
-address. Select it to inspect the local evidence. The desktop remembers the
-switch across wallets. It starts off. **Export CSV** lets you
-set both endpoints regardless of how far you scrolled. After saving, the
-notification shows the path and offers to open or reveal the file.
-See [address exports and optional signatures](kassiber-pro.md#explore-wallet-addresses).
+The chart uses the local booked balances from `ui.reports.balance_history`.
+During a refresh the open wallet keeps its own last chart and transaction
+rows visible until the new results arrive. Switching wallets clears both.
+If a refresh of the same range fails, the last chart and its controls stay
+visible with a warning that the values may be out of date. The warning
+clears when the selected range loads successfully. If an unresolved
+collateral return blocks a report at any resolution, a link to Review
+replaces the chart.
+Bitcoin wallets chart only BTC. Liquid and other sources also count Liquid
+Bitcoin (LBTC or L-BTC). Other assets contribute neither quantity nor fiat value.
+On-chain wallets offer 24 hours, 7 days, 30 days, 1 year, 3 years and All as
+history permits. Short histories use daily or hourly points, with hours in
+UTC. Selecting a recent range updates its end to the current UTC hour or day.
+The chart starts at the first available balance. A single point stands
+alone. In fiat mode the chart shows market value when every point in the
+range is priced, otherwise it stays in bitcoin. Hiding amounts removes the
+chart and masks transaction amounts and descriptions. Changing the range
+reads only the local book and never starts a sync.
 
-Choose **… → Group accounts** to [organize Bitcoin accounts](kassiber-pro.md#group-accounts-under-a-wallet).
-The wallet list counts a group once, even when expanded or filtered.
-The parent shows a combined UTXO balance and 25 transactions per page.
-Expand a payment observed across several accounts to open either side.
-Use **Manage accounts** to add another public account. Address derivation,
-signatures and any Pro payment always belong to one account.
-
-On **Signers**, compare the current signing policy and named keys with
-the local signature history. Each entry keeps the names recorded at the
-time of verification. Each entry counts verified keys. The **Signatures**
-heading on the transaction gives the account rule, such as **2 of 3 keys**.
-The small fraction on a payment row shows progress toward the required
-threshold. A partially signed or fully signed PSBT
-remains separate from evidence in a synced transaction. Open a spending
-row and expand the local check count under **Signatures** to see all
-checks for that transaction. **Verify locally and save** checks the
-witness stored in this account. The expanded entry includes a copyable
-**wtxid** for comparing the exact signed version. The time records when
-this book first verified each distinct proof. It cannot establish who
-operated a device, the time of signing or the order in which the keys
-signed. Pro shows signature counts on draft rows. Signer names and
-fingerprints stay in the signer and transaction views.
-
-The monthly booked balance comes from
-`ui.reports.balance_history` (month-end market value when the app shows fiat;
-months the wallet held nothing in show as zero, and the line stays in bitcoin
-for a range with an unpriced month). A small warning beside the balance
-opens **Details** when a comparison is pending or the figures differ.
-The address list keeps its reconciliation warning. Hiding amounts
-also hides the difference.
-
-For on-chain wallets, **Details** shows source coverage, backend setup,
-sync errors and comparisons. It also links to transactions awaiting review
-or missing prices. Open the bell for current issues and recent sync
-failures. The open wallet can add a local notice with a shortcut to
-**Details**. This notice follows the selected wallet. Its summary contains
-no amounts or raw error text. The offline indicator in the title bar
-applies to the app. A wallet without a configured backend can still need
-setup when the app is online.
-
-The wallet overview shows the pending
-count beside recent transactions. The table marks individual pending rows. Pending
-transactions have no confirmation time yet and do not block a report.
-The status section shows a balance check when the
+For on-chain wallets, **Details** shows source coverage, wallet settings,
+balance checks and any difference between the local inventory and the books.
+Other tabs link to Details when attention is needed. A sync error or missing
+backend keeps its actions on the current tab as well. Other sources show
+Status under the balance panel. Status gives the source's mode and state,
+the period covered and the actions available to extend it. Rows for review,
+failed and unpriced transactions use the wallet-scoped
+`ui.transactions.dashboard` read and open the filtered Transactions page.
+Pending transactions block no report. They appear beside recent activity on
+Overview or in a quiet Status row for other sources. A balance check shows there only when the
 latest reported balance differs (or waits for the next sync), with its
 reported, booked and difference amounts, or as one quiet row when a stored
 balance (exchange API, holdings check, your own entry) matches; a derived
 chain or node check that matches is not shown there, since it compares the
-book with the data it came from. With nothing to act on (a current source
-and none of these rows) the card is not shown; "No activity after…" and
-Clear statement are in the header's More menu too.
+book with the data it came from. Details keeps the coverage row for a current
+source. Other tabs omit an empty Status card. "No activity after…" and Clear
+statement are also in the header’s More menu.
 
-Choose **More → Archive wallet** and confirm. Encrypted books require
-the passphrase to archive or restore a wallet. The flag beside the wallet
-name explains the archive state on hover. Use **More → Restore wallet**
-to reverse it. Archived wallets
-skip automatic updates after their first sync. A full rescan still
-includes them. The wallets list puts archived wallets that hold nothing
-last. Details lists every balance check
+The unlocked session authorizes source edits, asset scope changes, archiving
+and restoring. **Delete source** names the source and warns that deleting it
+also removes its imported transactions from this book permanently. Confirm
+once or cancel. There is no passphrase or text to retype. Copying a wallet
+export and deleting a whole group retain their separate checks.
+
+Choose **Archive wallet** and confirm once. Restore takes effect immediately.
+Refresh all still includes wallets that have never synced, and a full rescan
+includes all wallets. An archived wallet shows
+an Archived row with Restore instead of the Behind state, and once it has
+synced instead of the no-backend row and Sync now (until then Refresh all still
+includes it), plus an amber row while it still holds bitcoin; the wallets list puts
+archived wallets that hold nothing last. The Details tab lists every balance check
 with View history and Add balance, and the header's More menu has Add
 balance too ([balance checkpoints](balance-checkpoints.md)); the wallets list
 marks a wallet whose latest reported balance differs, and such a wallet is a
-Needs attention condition until a later read shows it matching. Transactions is
-a table of the wallet's transactions. Open a row for its docked details.
-Status appears when a row needs attention or a draft is present. In narrow
-windows it sits below the date. Expand a draft to resume or remove it.
-The footer opens the full list on the Transactions page.
-Coins groups the unspent outputs by size
+Needs attention condition until a later read shows it matching. Tabs carry
+the rest. Transactions is
+a table of the wallet's transactions (date, type, description, amount, value,
+status) whose rows open in the docked transaction detail. Scrolling through
+on-chain activity keeps three pages of up to 100 rows each in memory plus the
+four latest rows for Overview. The footer counts the actual rows reached,
+including earlier pages that have left memory. Scroll up to load them again.
+The footer opens the full list on the Transactions page. In Pro, expand a
+draft to resume or remove it. Coins groups the unspent outputs by size
 and by age since confirmation, with the largest, median and smallest coin;
 these are chain facts, not tax lots, so a coin's age says nothing about its
 holding period. With values hidden, the size bands show nothing, since their
@@ -982,42 +1238,111 @@ counts bound the balance; a capped inventory says how many coins it covers. Deta
 Samourai and BTCPay provenance panels. All of these are local display reads;
 none starts a sync.
 
-Coins includes a UTXOs table for chain-backed
+To import an existing Bitcoin wallet, open **Add wallet** and select
+**Hardware wallet** or the wallet export option. Kassiber reads a Ledger,
+Trezor, BitBox02, COLDCARD, Jade or Specter DIY over USB. Every device in the
+catalog also works with an export.
+
+**Find USB devices** searches once and lists what is connected. A Ledger,
+Trezor or Jade also says whether it is ready. Choose the device, its address type and
+account number, then **Read from device** and confirm on the device if it asks.
+A BitBox02 shows a pairing code to compare first. Close other wallet apps, since
+only one can use a device. **Stop reading**, Back or Escape keep the form. The
+key then goes through the same review as an export, and nothing is saved before
+**Save wallet**. The path is the standard one for the address type
+(`m/84'`, `m/49'`, `m/44'` or `m/86'`) in the book's network. **Set up wallet**
+on the form opens the [setup editor](kassiber-pro.md#add-a-wallet) for multisig,
+other paths and signer names. Passport works with an export only.
+Kassiber never collects a PIN or a passphrase. Only
+[Pro](kassiber-pro.md#usb-coverage) sends a payment to a device for signing.
+
+For an export, paste a public descriptor, a supported plaintext BSMS coordinator record or an
+account key, scan a QR code, or choose or drop a public file. A PNG or
+JPEG must contain a single QR code. Keep backups and recovery words out
+of the form. Anyone with an account key can follow the wallet's activity.
+
+Choose the address type from the original wallet for a bare xpub or tpub.
+A Bitcoin Core export can contain several accounts. Select one and compare
+its network, policy, key origins when available, and first addresses on the
+original wallet before choosing **Save wallet**. A new unbound book defaults
+to mainnet. Select the correct book network before importing test-family
+keys. Checking an export is local. Sync after saving is opt-in.
+
+For a Bitcoin descriptor wallet, **Details → Output descriptor** lets you
+show the checksummed public descriptor as text or QR, copy it for 30 seconds,
+or save it to a new `.txt` file. Large descriptors use rotating BBQr frames
+up to 32 KiB. Only an explicit action requests the descriptor. Hiding sensitive
+data, leaving Details or locking the book closes the viewer. Anyone with
+the descriptor can follow the wallet's activity. Keep saved copies private.
+**More → Copy wallet export** retrieves the original stored material.
+Encrypted books require the passphrase. For a plaintext book, you enter
+a fixed acknowledgement that does not verify your identity.
+
+The Coins tab includes a read-only UTXOs table for chain-backed
 wallet sources. Refreshing a descriptor/xpub/address wallet updates the local
 output inventory, and the table shows current unspent transaction outputs with
 outpoint, amount, confirmation state, receive/change branch/index when known,
-address or safe label, and source freshness. It shows the rows returned by the
-daemon payload a page at a time, reports when that payload is capped, offers
-sorting by size, chain date, confirmations, or outpoint, and can open the UTXO's
-transaction in a configured/public explorer after the same privacy warning used
-by transaction detail explorer links. Standard keeps the table read-only.
+address or safe label, and source freshness. Scroll to reveal 50 rows at
+a time. The desktop reads further pages of up to 500 coins from the local
+inventory as needed and checks the returned page number, wallet, freshness,
+totals and outpoints before appending them. A failed request offers **Retry**.
+If an older daemon omits the page number, the loaded rows stay visible.
+Update the daemon or use the bundled version to load further pages.
+Sort the loaded rows by size, chain date or outpoint.
+The breakdown above the table describes the first page and indicates when
+that sample is partial. Selecting a coin looks up its transaction locally.
+Hiding values masks labels and identifiers and removes the copy controls.
 On eligible Bitcoin wallets, [Pro](kassiber-pro.md#send) adds manual coin
-selection and optional BDK suggestions for reviewed transactions. The
-full-window editor supports individual recipients, CSV and TSV batches,
-exact BTC or sat amounts, spot and historical fiat conversion, fee rates
-and absolute fees. Its local preview reuses the transaction detail graph.
-The composer never requests additional graph data.
+selection, coin locks and optional BDK suggestions for a payment.
 Unsupported file/BTCPay/Lightning-style sources show an unsupported state, and
 Liquid sources show an unblind blocker unless Kassiber has descriptor material
 that can unblind outputs locally.
 
-On **Overview**, choose **More actions → Edit Home Screen** or long-press a widget
-to rearrange widgets. Use **Add widget**, **Reset** or **Done** above the grid.
-For a new book, choose **Add connection** above the grid. Once the book
-has a source or transactions, choose **More actions → Add connection**.
-Demo books have no connection button.
-If sources, stale journals, open review, custody gaps or missing prices
-block reports, Overview shows a link to the relevant page or an action to
-reprocess journals in place. A ready demo book starts directly with the grid.
+On an active Bitcoin descriptor wallet, open **Addresses** to browse the
+receive and change branches independently. This requires a bound book, matching
+account branches and a fresh local BDK observation from an Electrum sync.
+The tab is hidden while sensitive details are hidden. Enter an index such as
+`42` or `#42` to jump both lists to that row. Clear the field to start at zero.
+Scrolling loads 50 more entries on that branch. The display groups characters
+in fours. Selection, Copy and CSV export keep the full address without spaces.
+**Not observed** means the local snapshot has no output for that address.
+An address beyond the scan horizon may already have been used. Browsing
+neither reserves addresses nor changes the sync range.
 
-The default layout includes key figures, the tax year, the activity chart,
-recent transactions and holdings by source. The grid fits the available
-width, including when a docked assistant takes up part of the window.
-**Show all** opens Transactions. A row names its status only when it asks
-for something. Holdings by Source ranks sources by value and shows each
-source's share of the bitcoin held.
-Past eight, the smallest fold into one Other sources row. Its header leaves an
-incomplete cost basis to the tile and the chart.
+Turn on **Key exposure** to check both branches against the wallet's
+[local report](key-exposure.md). The switch starts off and the desktop
+remembers it across wallets. Select a key icon to see the assessment and
+the recorded receive, spend and unspent counts. A dash means the report
+has no matching assessment. Filters apply to the rows already loaded in
+each list. While filtering, use **Load 50 more** on either list to extend
+that branch. Filters leave the CSV range and contents unchanged.
+
+**Export CSV** lets you choose either branch and any inclusive range of up
+to 1,000 addresses between indices 0 and 2147483647, including rows outside
+the current view. The file records the network, branch name and number, index,
+address, observed and unspent output counts, and balance in whole satoshis.
+Choose a new `.csv` file. Anyone who sees it can link the addresses and
+balances. A changed observer snapshot requires reopening the tab.
+
+[Assistant](ai.md#agent-access) and [MCP](mcp.md) address requests have
+separate permissions. With full agent access, a request can share up to 20
+addresses, their activity and balances. Chat asks you to confirm each
+range. MCP follows the host's approval policy. Neither can export the CSV.
+
+Overview shows a readiness action when the book needs attention. It takes
+you to the issue or reprocesses stale journals in place. When there is no action or sync status, the
+widgets start at the top of the page.
+
+A book without connections and transactions asks where they are instead of
+showing empty widgets: search, a wallet, an exchange or a file. Each choice
+opens Add connection. **Explore first** shows the widgets until the book
+is opened again. Node setup and missing Core credentials come first.
+
+Use **More actions** to edit the layout or open a widget's context menu
+to resize or remove it. The grid fits up to six columns and drops to a
+single column when two tiles cannot fit beside the dock. Resizing keeps
+the saved order and widget sizes. Figures adapt to the available space,
+including when amounts are hidden.
 
 Overview, Wallets, the book-set overview, and the Reports metric strip read the
 daemon's `fiat.completeness` block (see [the daemon reference](daemon.md)) instead of
@@ -1036,8 +1361,8 @@ A wallet sync after confirmation can clear the hold. Report checks still apply.
 For other incomplete histories the fiat portfolio card shows one amber
 explanation in place of the percentage. It names the BTC without cost
 basis when available and links to Review, or to
-Journals when stale. The holdings header and chart summary drop their unrealized
-percentage. Chart points from the first gap on show cost basis, average cost, and
+Journals when stale. The holdings header drops its unrealized percentage.
+Chart points from the first gap on show cost basis, average cost, and
 unrealized as "—" with an explanation, the average-cost line stops there, and
 earlier points keep their values. When average cost is visible, a hatched
 region marks the plot from the first incomplete day onward (the whole plot if
@@ -1054,9 +1379,9 @@ quarantines, custody gaps, or missing prices exist. The notice links to
 the page that resolves the cause. A blocked export with the same quarantine
 count for that year keeps the affected rows and actions together in Exports.
 
-**Trace these funds** in a transaction's context menu opens
+**Review payment path** in a transaction's context menu opens
 **Source of funds** directly on **Trace & resolve** for the full selected
-transaction. Under **Reports → Source of funds**, search for a transaction
+transaction. Under **Extras → Source of funds**, search for a transaction
 or use **Filters** to narrow the list by direction, period, status, network,
 asset or wallet. The filter count excludes the search text.
 Opening an incomplete route assembles local links once per target and book
@@ -1118,14 +1443,18 @@ book. An empty preferences file opens Welcome.
 }
 ```
 
+### Matches and transfers
+
 Review collects decisions that need the owner. **Transactions → Matches**
 (`/transfers`, also reached from `/swaps`) brings together purchases,
 sales, transfers and swaps. A payment matched to a Bitcoin movement appears
-once, alongside trades from exchanges. The comparison uses local prices.
+once, alongside trades from exchanges. The comparison uses local prices. Liquid Bitcoin
+(`LBTC` or `L-BTC`) uses the Bitcoin market price in the same currency.
+The list and annual comparison keep the original asset symbol.
 The execution rate, the effective rate including known costs, and the
 market rate can differ. A difference from market price can include spread or
-timing and does not establish a fee. The title bar puts **Transfers** and
-payment matching beside the page name. Its **Market comparison** chart icon
+timing and does not establish a fee. The toolbar above the list opens
+**Transfers** and **Match payment**. Its **Market comparison** chart icon
 shows the average deviation of effective rates from market prices for
 purchases and sales by year, provider, side, asset and currency. Select a
 group to filter the history. The filter remains visible when you close the
@@ -1133,18 +1462,26 @@ comparison. Estimates and trades without comparable rates are excluded
 from the average.
 Only current, unambiguous journal entries supply booked basis or gain.
 Missing prices or stale journals leave the remaining observations visible.
+If the book, local graph, journal publication or a benchmark quote used in
+the comparison changes between pages, Matches reloads the first page and
+clears the annual selection.
 
 Expand a row to follow the amounts from left to right, or from top to bottom
 in a narrow window. Select a station backed by a transaction to open it.
 An approximate market value marked **≈** leaves the payment unknown. Each
 arrow shows the recorded fees for that step in their original units.
+The label distinguishes a network fee attested by the owner from one
+reported by the provider.
 The first price comparison shows the market rate, effective rate and
 deviation when available. **Calculation** reveals secondary amounts,
 quote sources and available journal figures.
 
 Complete possible sequences appear once, with the original outgoing amount
 and final receipt. Splits and merges keep each endpoint separate. Expand
-the row to follow the intermediate amounts. Solid lines show individual
+the row to follow the intermediate amounts. A strip of pixels in the colours
+of both networks, the same as in the transaction panel, joins the two sides
+and lights up once when a row opens. Reduced motion keeps it still.
+Unbroken strips show individual
 movements. Dashes mark a possible connection between bookings or an
 estimated amount. Hover or tab to a row to preview up to three intermediate
 asset symbols when the full linear path fits. Hover or focus a transaction
@@ -1153,12 +1490,26 @@ to see the quote source, also available under **Calculation**.
 **Steps and rates** gives access to the individual
 transactions, rates and journal figures. The comparison filter, open
 matches and longer paths keep individual rows with the selected event
-highlighted in the sequence. On a linear
+highlighted in the sequence. When a receipt and a later spend share one
+displayed amount, **Open send** opens the outgoing transaction for that
+step. On a linear
 path, the overall rate compares a known fiat payment with the final quantity
 received or original quantity sent. Branches show which steps supplied each
 amount. A partial view shows up to 12 nearby steps. An unresolved match
 stops that branch and leaves earlier steps visible. These [local suggestions](daemon.md#transfer-pairs-and-exchange-economics)
 leave the book unchanged.
+
+**Match payment** compares a payment with Bitcoin movements by date, amount
+and currency. If the payment is lost, choose **Search without a payment
+record** and set an approximate date, currency and window. The
+[historical estimate](bank-statements.md#compare-a-missing-p2p-trade) uses
+cached prices and the actual payment remains unknown. A statement, chosen here
+or with **Find payments** in [Smart Import](smart-import.md), checks up to 250
+rows together. The selection covers unique matches across all pages. Open an
+unmatched payment separately. Every booking has a preview and a confirmation.
+Expand the excluded movements to see why they were set aside. A saved estimate
+appears among the other trades, marked **≈**. Select it to add the actual
+payment or withdraw the estimate. Saving a statement as evidence is separate.
 
 **Missing wallet?** appears inline when a known Bitcoin outflow and a later
 receipt are connected by up to three locally observed spends. Expand the row
@@ -1169,13 +1520,17 @@ Developer tools also offer **Review gap** for the corresponding custody case.
 The search is automatic and local. The owner of the intervening funds and
 the reason for any difference remain open. No wallet or transfer is created.
 
-**Matches → Transfers** (`/transfers?section=tools`) opens **Needs you**
-when questions or candidates are waiting. Otherwise it opens **Linked**.
-**Linked** shows
-the transfer history, counts and value moved between wallets in the display
-currency. **Unlinked by you** and **Set aside** appear when they have entries.
-The toolbar offers **Link manually** and, when needed, **Recalculate journals**.
-Clicking a linked transfer opens it in a panel beside the table
+Both privacy modes hide comparisons and skip the economics read.
+
+Review sits in the main nav and collects what waits on the owner, each item
+decided where it is listed. **Matches → Transfers** (`/transfers?section=tools`)
+has a selector at the top left with each status and its count: **Needs you**
+(held questions and open suggestions, first while it holds anything), **Linked**
+(with the linked transfers and what moved between wallets in the display
+currency above the list), **Unlinked by you** and **Set aside**, the last two only
+while they hold anything. The toolbar offers **Link manually** and, while the
+journals are stale, **Recalculate journals**. The advanced custody tools are at
+`/custody-gaps`. Clicking a linked transfer opens it in a panel beside the table
 when the page is wide enough, the row marked, and as a dialog otherwise. Link
 manually docks in the same place (one panel at a time; a transfer opened while
 a link is being made comes as a dialog that offers no link of its own, so the
@@ -1315,11 +1670,10 @@ matches, then the kind and treatment it records), marks the suggestions it
 matches with a Rule chip and fills in its terms when they are linked; deleting
 one asks first.
 
-**Transactions** reveals Matches. **Reports** reveals Journals, Source of
-funds and Exit Tax. **Analysis** expands to Privacy Mirror, Key Exposure
-and Chain Analysis. Developer tools enable Exit Tax and show Network Monitor
-next to Logs. Open the Assistant from the side panel or search for the full
-page. The existing page shortcuts and direct links still work.
+Journals, Reconcile and Source of funds sit under **Extras** in the sidebar,
+above the Exit-Calculator, Privacy Mirror, Key Exposure, Chain Analysis and
+Network Monitor. The fold opens and is marked whenever one of its pages is
+open, however you got there.
 
 **Review → Tools** (the **…** menu) opens Matches, manual linking, address checks or tax export checks,
 even with an empty inbox. Search also recognizes Reconcile. **Review with AI**
@@ -1401,7 +1755,7 @@ stored with an English reason whatever the app's language, like accepted and
 entered prices. `/quarantine` and `kassiber://quarantine`
 open Review, and the native menu's Review item keeps Quarantine's shortcut.
 
-Review also lists all current report blockers, including unresolved loan
+Review also lists stored report blockers, including unresolved loan
 collateral. It reads stored data on entry and after the book changes.
 The all-clear state requires an explicit ready result for the current book.
 The sidebar count still measures the journal and transfer queues.
@@ -1429,9 +1783,12 @@ name the specific cause first, but the year never reads "Ready for reports"
 while the core answers `ready: false`, has not answered, or failed to answer;
 the notice then shows the core's first blocker (a pending Silent Payments scan,
 for example) and how many more there are. The notice wraps above the metrics.
-The collateral notice and a PDF preview blocked by collateral both link to
-the first affected transaction. Review shows each type of blocker and the
-number of unresolved collateral groups when there are several.
+When collateral is the only blocker, the notice links to the affected
+transaction. A refresh failure links to Wallets & sources to check the
+connection, since that failure may be known only to the current report
+request. With several blockers, open Review to see stored blockers and
+the number of unresolved collateral groups. The collateral entry in Review
+and any PDF preview blocked by collateral link to the same transaction.
 
 The breakdown card starts with a compact annual summary. An Austrian book
 shows E 1kv fields 172, 174 and 176 with the core's cent amounts. KZ 801
@@ -1476,24 +1833,26 @@ applicable rate, the Altbestand or holding-period rule, the tax year and time
 zone, and a link to the book settings. Leaving Reports collapses both rows.
 Readiness and coverage warnings remain visible when the rows are closed.
 
-**Exports** groups the destinations by task. Tax and accounting show
-the Austrian filing year or the generic report's full history, plus
-the annual bookkeeping handoff (XLSX). Assets shows the portfolio's
-tax year and the wealth statement's cutoff date. Under Evidence,
-**Source of funds** opens the payment selector. The audit package has
-its own scope and contents dialog. These two keep separate permissions.
+**Exports** groups the six destinations by task.
 
-Selecting a PDF opens its settings alongside the live document. At narrow
-widths the preview sits below the options. Expand it to use the full viewer.
-Opening a row, changing options and switching formats write no file.
-Tax and wealth also offer XLSX and CSV without a PDF preview.
-The ledger's own exports stay on Transactions.
+- **Tax and bookkeeping** offers the year's E 1kv for an Austrian book or
+  the full history for other books, plus the annual bookkeeping handoff (XLSX).
+- **Assets** shows the tax year for **Portfolio performance** (the summary
+  PDF) and the cutoff date for the wealth statement.
+- **Evidence** offers the audit package and **Source of funds**. Each has
+  its own selection and disclosure controls.
 
-The portfolio and wealth dialogs have a searchable wallet checklist.
-Apply confirms the selection. If every selected wallet disappears during
-a refresh, select wallets again before previewing or saving. The portfolio
-excludes book-wide tax fields. The Austrian filing covers the entire book.
-Each PDF has its own opt-in for current holdings where available.
+Selecting a PDF shows a live preview beside the options or below them in
+a narrow window. **Enlarge** opens the full viewer. Changing options or
+formats writes no file. Selecting XLSX or CSV for tax or wealth closes
+the preview. The ledger's own exports stay on Transactions.
+
+For portfolio and wealth exports, search wallets by name or chain. **Select
+matches** adds the visible wallets to the checklist. **Apply** confirms the
+selection and updates the preview. If a refresh removes all selected wallets,
+choose at least one again before previewing or saving. The portfolio excludes
+book-wide tax fields. It and the E 1kv PDF each let you choose whether to
+include current balances.
 
 The wealth statement defaults to December 31 of the selected year or
 today's UTC date, whichever comes
@@ -1521,11 +1880,11 @@ in-memory drawing. When you open a PDF from an export dialog, Escape
 returns to that dialog before saving. After saving, it returns to the
 page with the confirmation.
 
-Names and IDs are off by default. Choose **This PDF** to disclose them
-for one version or **This visit** to keep them on across Reports exports
-until revoked or you leave the page. A different wallet selection, year
-or file format discards a one-PDF permission. The expanded viewer also
-offers a one-PDF control in **PDF options**. Exit tax has its own switch.
+Names and IDs are off by default. In Reports choose **This PDF** for a
+single version or **This visit** for subsequent exports until you revoke
+permission or leave Reports. Changing wallets, year or format clears the
+one-PDF permission. The expanded viewer also offers **Names and IDs for
+this PDF only** in **PDF options**. Exit tax has its own switch.
 The Reports setting covers tax, accounting, wealth and summary exports.
 While it is on, the Exports header shows **With names and IDs**. Click
 this control to revoke access for subsequent exports.
@@ -1638,43 +1997,37 @@ draft spend checks and attribution sources open in Chain Analysis. Its
 connections and lets you step through matching outputs. Reading the
 report does not sync, sign, broadcast, select coins or mutate accounting data.
 
-Key exposure (Analysis, `/key-exposure`) reads `ui.reports.key_exposure` and
+Key exposure (Extras, `/key-exposure`) reads `ui.reports.key_exposure` and
 shows the book's own Bitcoin addresses flagged for address reuse and for public
 keys already on chain, after Keyhole (see [key exposure](key-exposure.md)). Its
 wording presents it as optional Q-day preparation for the extra careful, not an
-urgent problem. A public key alone cannot spend coins today. The dashboard
-shows the assessed balance, the balance behind exposed keys and its share.
-Coverage gaps stay visible above the dashboard and in the full-page list.
-Select the information icon beside refresh for an explanation of the check.
+urgent problem. A public key alone cannot spend coins today. Nothing on it is
+styled as an alarm (no red). The page shows the assessed balance, the balance
+behind exposed keys and its share. Coverage gaps stay visible as tags above the
+map and the list. The information icon beside refresh explains the check.
 **Coins by key exposure** shows one bar with amounts and counts below it.
-Hover over a group for guidance or select it to inspect just that group.
-In the card header, **Count Taproot from** offers
-**First receipt** (the default) and **First spend**. Changing the choice
-refreshes the local report. The choice lasts for the session across pages
-and books. Below the bar, each wallet has one square per funded address,
-most exposed kind and then largest amount first. The preview fits about
-two lines per wallet, capped at 120 squares. Select "+N more" to expand
-that wallet. Totals include all addresses in the report. Select a supported Bitcoin descriptor wallet's name
-to open its **Addresses** view with exposure visible for this visit.
+Hover over a group for guidance or select it to list just that group.
+**Count Taproot from** offers **First receipt** (the default) and **First
+spend**. Changing the choice reads the local report again (`taproot_hidden`).
+It lasts for the session across pages and books. Below the bar, each wallet has
+one square per funded address, most exposed kind and then largest amount first.
+The preview fits about two lines per wallet, capped at 120 squares, before a
+"+N more" toggle. Select an active Bitcoin descriptor wallet's name
+to open its **Addresses** tab with key exposure visible for this visit.
 This shortcut leaves the saved switch unchanged. Select a square to see
 the outputs, address or script and available public key over the map.
 
-**Show all exposed addresses** opens the full-page list for both funded
+**Show all exposed addresses** replaces the map with the list of both funded
 exposure groups across wallets. Clear the filter to see all funded addresses.
 When no funded keys count as exposed, **Show all addresses** opens the list
-including empty addresses. **Overview** or Escape returns to the dashboard.
-The list shares its
-toolbar and address rows with **Wallets → Addresses**. Its colours describe
-key exposure. The wallet view keeps local activity and the optional
-exposure column separate.
-The address list shows
-funded addresses, most exposed first, 100 rows at a time, each as its colour,
-address, kind and counts. "Show N empty addresses" adds the rest. A row opens to its outputs, unspent first with a copy
-button for the outpoint (what a wallet's coin control selects), its full
-address, and its public key folded away. Hiding amounts masks addresses,
-outpoints, scripts and public keys too. The map then omits amounts and
-addresses from its labels and disables evidence dialogs and wallet links.
-Hiding shares removes the bar and percentage. An unknown funded amount
+including empty addresses. **Overview** or Escape returns to the map.
+The list shows most exposed addresses first, 100 rows at a time, each as its
+colour, address, kind and counts. "Show N empty addresses" adds the rest. A row
+opens to its outputs, unspent first with a copy button for the outpoint (what a
+wallet's coin control selects), its full address, and its public key folded
+away. Hiding amounts masks addresses, outpoints, scripts and public keys too.
+The map then omits amounts and addresses from its labels, and its squares open
+nothing. Hiding shares removes the bar and percentage. An unknown funded amount
 also suppresses both and shows "Amount unknown" for affected totals. The read goes out
 with `App::send_ticket`, so a newer read or a book change drops an older answer. The read is local and read-only like Privacy Mirror's (refetched on
 mount and each book refresh cycle, retried before an error shows). Nothing the
@@ -1683,7 +2036,7 @@ page shows reaches the assistant: asked from this page, it gets the
 redacted counts through `ui_reports_key_exposure`
 ([key exposure](key-exposure.md#assistant-and-mcp)).
 
-Exit tax (Reports, `/exit-tax`, an early-stage page) reads `ui.reports.exit_tax_preview`.
+Exit tax (Extras, `/exit-tax`, an early-stage page) reads `ui.reports.exit_tax_preview`.
 The daemon can rebuild journals before answering. If the estimate has journal
 entries and the title bar still shows stale journals, the desktop re-reads
 the local overview and review badges to confirm the book status. The page
@@ -1755,7 +2108,7 @@ AI features switch into that preference, writing only when it changed, so
 Settings -> Desktop -> Developer tools carries the early-stage-features switch,
 which is off by default and gates the surfaces that are not finished yet. With
 it off, Network Monitor, Logs, and Settings -> Lightning disappear from the
-side nav, the Settings sidebar, and app search, while Activity, Custody Gaps, and Exit
+side nav, the Settings rail, and app search, while Activity, Custody Gaps, and Exit
 Calculator stay in the nav as greyed-out, inert rows. The
 nav treatment is a signpost, not the barrier: every one of those routes carries
 a guard that redirects to Overview (Settings -> Lightning stays shut, and falls
@@ -1781,9 +2134,9 @@ receipts appear on the first page and in the dedicated transfer view.
 Book versions and the searchable device list each show 25 entries at a time.
 The Changes panel and journal status still use saved edits alone.
 
-The title bar's bell appears when the book has a warning, running job or
-recent entry. Clearing the last entry keeps the list open until dismissed.
-The list (`src/shell/notifications.rs`) has three sections:
+The title bar's bell opens the notification list (`src/shell/notifications.rs`)
+in three sections. In Pro it also lists the
+[drafts waiting for signatures](kassiber-pro.md#waiting-for-signatures):
 
 - **Needs attention**: unresolved conditions, blockers first. A failed book
   refresh and a failed journal run each have their own row with Retry, which
@@ -1893,11 +2246,13 @@ The Rune desktop's handling lives in `crates/kassiber-desktop/src/osleaks/`. The
 privacy rules are in
 [privacy and security](privacy-and-security.md#operating-system-surfaces).
 
-- **Copies** go through `osleaks::clipboard::copy` (`settings::effects::copy`
-  delegates to it). Never call `Tx::copy` directly. macOS writes the
-  pasteboard on a `kassiber-clipboard` worker thread: current host only, plus
-  the concealed and transient nspasteboard.org types. Windows and Linux use
-  Rune's `copy_secret`. **Settings → Privacy → Clear clipboard after copy**
+- **Copies** go through `osleaks::clipboard`. Never call `Tx::copy` directly.
+  On macOS the event thread publishes one host-only pasteboard item with
+  the concealed and transient nspasteboard.org types. The
+  `kassiber-clipboard` worker handles timed clearing. Windows and Linux use
+  Rune's `copy_secret`. The descriptor viewer waits for Rune to confirm the
+  copy before showing success. It cancels a still-pending write after five
+  seconds or when the view is dismissed. **Settings → Privacy → Clear clipboard after copy**
   (`clearClipboard`) sets the 30-second clear. Locking the session and
   quitting clear a copy that is still held.
 - **Hide amounts while the screen is shared** (`hideAmountsWhileScreenShared`
@@ -2015,6 +2370,79 @@ kassiber status
 
 Use `--cli ...` for any other symlink or executable name.
 
+## Bitcoin account groups
+
+In **Wallets → Bitcoin account groups → Group accounts**, name a wallet and
+select two to 256 existing accounts. Select the group name to see the balance,
+the share held by each account and their combined Bitcoin activity. Choose
+**Manage** there to rename the group, change its members or ungroup it.
+An open account offers the same editor under **… → Manage accounts**. There,
+**Add account** [sets up another account](kassiber-pro.md#group-accounts-under-a-wallet)
+in the group.
+The arrow in the wallet list folds or expands the accounts. Local search
+matches group names together with account terms. A filtered group shows
+how many accounts match and omits the combined balance. Only individual
+wallets contribute to book totals and have sync actions.
+
+Select an account to see its wallet. Switch accounts in the sidebar to
+keep the current tab when available. The wallet's back arrow returns to
+the group, and the group's back arrow returns to all wallets.
+
+Activity shows up to 25 transactions per page. Matching Bitcoin transaction
+IDs share a row. Expand it to inspect each account's observation. Repeated
+observations in one account expand in place under its wallet ID, with each
+record's date, local ID and amount when known. If the transaction has more
+than 25 observations or an older daemon supplies only a count, the count
+remains visible without a link. Ambiguous movements have no net amount.
+Grouping changes neither ownership nor tax treatment. Reload
+after a membership or book change to start again with current activity.
+
+Each account can belong to one group in its book. The editor offers active
+Bitcoin descriptor and xpub accounts with matching receive and change
+branches on the book's bound network. It excludes file imports, BTCPay
+sources and mapped settlement wallets, and refuses duplicate script sets.
+
+Saving the first group permanently upgrades the project database. Older
+Rust builds without group support can no longer open **any book** in that
+database, even after you ungroup the accounts. The legacy Python app can
+open the database and ignores the groups. Keep a backup from before the
+first save if you need to use an older version.
+
+The Assistant asks each time you create, replace or dissolve a group, even
+in Full access. The first save must happen in Kassiber before an external
+MCP client can edit groups.
+
+If the book refreshes while you edit, choose **Reload**. The editor keeps
+your draft name and the accounts that are still available. Review the
+updated selection before saving.
+
+Going back closes an unsent draft. Once you submit a change, going back
+leaves it in progress. Kassiber waits for the result before allowing another
+group edit and refreshes the accounts on success. If the change cannot be
+confirmed, check the current membership before trying again.
+
+The group shows the last observed Bitcoin balance from the members' local
+UTXO inventories. An out-of-date inventory carries a warning. The group
+section is hidden while sensitive information is masked.
+
+If the group total is unavailable, check the affected accounts.
+
+- Sync accounts with missing or inconsistent inventories individually.
+  A repeated output within one account also hides that account's balance.
+- If two complete inventories share an output, you can still see each
+  account's balance. Review which accounts watch the same addresses.
+- If an account changed identity or was archived, choose **Manage**.
+  Save without the unavailable accounts if at least two active accounts
+  remain, or choose **Ungroup wallet**. Review a changed account before
+  adding it again. Sync alone cannot update the saved identity.
+
+The account table and portfolio totals still count only the underlying
+accounts. Grouping changes no wallet configuration, ownership, custody,
+bookings or tax inputs. Ungrouping keeps every account and transaction.
+In `kassiber --machine wallets list`, grouped rows include the group's
+`wallet_group.id` and `wallet_group.label`. Continue to use the account ID
+for sync, history and other wallet commands.
+
 ## Sources: live sync and file snapshots
 
 Kassiber has two kinds of sources, and the desktop says which one each wallet
@@ -2079,8 +2507,15 @@ hash, as for a file too large to fingerprint; an older run's hash says
 nothing about the last import). Other reads never open the file. The book stores the size, not the file's
 time, inode or device, so stored bytes stay deterministic.
 Hashing happens only during an explicit import or check, streamed, up to
-256 MiB, after a regular-file check that refuses symlinks and FIFOs. Every exchange API sync,
-CLI or desktop, stores its outcome on the wallet it ran for, also when no
+256 MiB, after a regular-file check that refuses symlinks and FIFOs.
+
+An [exchange API sync](exchange-desktop.md) can finish while another wallet
+is still loading. Its rows and successful status commit together. Switching
+offline during a sync records an `offline` error on the unchanged wallet and
+preserves `last_synced_at`. If the source changes, the daemon discards the
+result before writing any rows or status. Cancelling the read on book switch,
+lock or shutdown also leaves the previous status intact. CLI and desktop
+store the outcome on the wallet the sync ran for, also when no
 `--wallet` named it (`config_json.exchange_sync`: time, status, counts, and for
 a failure only an error class: `auth`, `rate_limited`, `offline`, `network`,
 `protocol`, `validation`, `config`, `plain_http`, or `other`). No provider message, hint, or
@@ -2108,15 +2543,28 @@ behind the assistant's consent gate like every mutating tool.
 
 ### Wallets & sources list
 
-The Coverage column replaces "Last activity", and the metric that counted
-wallets with any transaction as "Up to date" now counts current sources.
+Choose **Smart Import** to [inspect local exports](smart-import.md), compare
+overlaps and review destinations before confirming a selection. The same
+page offers individual sources for manual setup.
+
+The balance card shows BTC and its fiat value when a market rate is available.
+Select the amount to switch the main currency. The second card shows transaction
+counts, the tax-free split when available, and any sync or coverage issues.
+Coverage counts sources current for today, even when the table shows a past period.
+
+When the window narrows or a docked chat takes more space, the second card
+moves below the balance. The table drops composition bars first, then moves
+details under each wallet name. If the remaining columns still do not fit,
+scroll horizontally to reach the balances and actions. Choose
+**Sort** to change the field and select the current field to reverse the order.
+Closing the dock restores the wider layout.
 
 ```
- All wallets                                                       [ + Add ]
- ┌───────────────┬───────────────┬────────────────┐
- │ Total balance │ Current       │ Needs action   │
- │ 1.2345 BTC    │ 4 of 6        │ 2              │
- └───────────────┴───────────────┴────────────────┘
+ Wallets & sources                   [ Smart Import ]  [ + Add wallet ]
+ ┌────────────────────────┐ ┌──────────────────────┐
+ │ Wallet balance         │ │ Transactions     128 │
+ │ 1.23450000 BTC         │ │ Current        4 / 6 │
+ └────────────────────────┘ └──────────────────────┘
  Wallets & sources  6     [ Search wallets ] [ Needs action 2 ] [ Filters ]
  Name            Kind        Coverage                              Balance
  Cold storage    Descriptor  ● Live · synced 2 h ago               0.80000
@@ -2168,18 +2616,22 @@ The default list shows each wallet once. [`ui.sources.groups`](daemon.md#btcpay-
 reads local BTCPay links when the list mounts and after each book refresh.
 Where a wallet has links, its row names the stores and shows any payment
 methods kept as records only. Hover for all linked stores, backend names
-and IDs. An invoice-only store without a wallet keeps its own section so
-its records remain accessible. In the Stores view, a store with records
-whose wallets are all hidden indicates that its wallet links still exist.
+and IDs. In the table search, combine a store name or ID with a payment
+method kept as records only. This works with or without linked wallets.
+An invoice-only store without a wallet keeps its own section. In the Stores
+view, a store with records whose wallets are all hidden indicates that its
+wallet links still exist.
 
 - **Stores** appears only in books with BTCPay stores.
   It shows a foldable section per store followed by **Other wallets**.
   **Collapse all** reduces the sections to their headers and payment methods.
-  **… → Payment methods** shows the latest record sync status and
+  At narrow widths, payment methods and sync warnings wrap below the store
+  name. **Manage**, the balance and the actions menu share a separate row.
+  **Manage** opens payment methods, the latest record sync status and
   available invoice and payout counts. A failed record sync also appears
   in the store header and on linked wallets in the default view.
 - **Filters → BTCPay server** appears when stores span multiple backends.
-  It filters either view. Use **+ Add → BTCPay Server** to import stores.
+  It filters either view. Use **Add wallet → BTCPay Server** to import stores.
   The book metrics remain book-wide. Choose **Wallets**
   to return to the wallet list. Changing views or filters contacts no server.
 
@@ -2198,7 +2650,7 @@ over the list. Deleting here keeps the selected coverage period. **Show
 transactions** uses the full wallet label, including arrows in names, and
 matches either leg of a transfer. Compatible active wallets also offer
 **Add to store**.
-The store’s **…** menu offers **Payment methods**, **Add wallet to store**
+The store header also offers **Payment methods**, **Add wallet to store**
 and **Unlink store**. Payment methods lists, per method, the wallets it pays into
 (Unlink for a link the user made, Open wallet for a wallet imported from
 BTCPay, which is archived or removed on its own page) and its invoice records
@@ -2214,29 +2666,35 @@ on-chain for an on-chain wallet, Lightning and LNURL for a node, and sends one
 A refusal, such as a payment ledger already booking the store's Lightning,
 stays in the dialog.
 
-### On-chain wallet overview
+### Lightning node page
 
-Both desktop editions put **Overview**, **Transactions**, **UTXOs** and
-**Details** in the wallet view menu. The overview shows the balance, its
-booked history and up to four recent transactions. A short history can
-start in the first hour with a single real point. It needs no second month.
-The chart uses the existing local balance report for this wallet, with
-monthly history, at most 93 daily buckets and at most 25 hourly buckets.
-Shorter views reuse these data until the wallet reloads. No provider is
-contacted. Missing market valuations leave the chart in Bitcoin units.
+A node's page is a wallet page: the same amount card, step chart and rows, drawn by the same
+code (`wallets/detail/{hero,history/plot,txs}.rs`), with amounts in ₿. Its **Overview** is
+drawn from the book as the last sync left it, so it is complete when it opens and contacts no
+node:
 
-Open **UTXOs** for the inventory and the size and age breakdown. On
-supported descriptors the overview shows the signing threshold and
-counts only. Open a transaction to review the signer names on recorded
-checks or **Signers** to manage the wallet's keys. Pro adds external
-signing, [fee estimates and acceleration](kassiber-pro.md#confirmation-estimates)
-where supported. The standard desktop remains watch-only.
+- one card with the balance over channels and on-chain, what the node can send and receive
+  now, and the result for 30 days, this year, one year or everything. The chart adds the
+  result up from the period's first day; a point's hover card has that day's, week's,
+  month's or quarter's own fees. Under it stand the routing fees earned, rebalancing and
+  channel fees ([what counts](lightning-opsec.md#the-lightning-result)); a fee the node has
+  no record of is said to be missing;
+- the open channels, the best earners first, each with one bar: what the node can send, then
+  what it can receive (what both sides must leave in the channel is not drawn);
+- its latest transactions. Both lists show as many rows as the window has room for.
+
+**Channels** lists every channel including closed ones with the same fees; a row
+opens the channel. **Details** has the node's identity, its state in the book
+and the balance checks. **Refresh** is the only action that contacts the node:
+it syncs the wallet, then reads the live snapshot, which adds the identity,
+recent forwards and a channel's fee policy. What the node left unanswered is
+named on the page until the next Refresh. "Hide all" also blanks the
+liquidity bars, and the result is left out while amounts are hidden.
 
 ### Connection detail: Status card
 
-On-chain wallets keep full source coverage and its controls in **Details**.
-The overview keeps the last sync in the header, links to scan warnings and
-still shows actionable errors and reconciliation issues. Other sources keep
+On-chain wallets keep this card in **Details**, as described
+[above](#transaction-detail). Other sources keep
 the card under the balance panel, above an exchange's sync card. Its header
 and first row are the source's coverage (`crates/kassiber-desktop/src/wallets/sources.rs`);
 the rows after it are the page's attention items (`wallets/detail/notices.rs`) and
@@ -2279,16 +2737,10 @@ the gap from its date on; clearing it asks again.
 
 ### Add connection: key or file
 
-For an existing Bitcoin wallet, open or drop one public export file, paste
-the export or scan its QR code. Selecting a source such as Sparrow keeps its
-instructions in the dialog. For a bare xpub or tpub, select the address type.
-An unambiguous file or QR export opens a local address preview for the active
-book. For pasted text, choose **Review wallet**. Check the
-addresses and origins, name the wallet and optionally select a server.
-The scan window and birthday are under **Advanced settings**. Saving without
-opting into a scan makes no network request.
-
-In both editions, **Set up with account keys (xpub)** opens the signer editor in the dialog.
+In both modes, **Set up with account keys (xpub)** in the catalog, **QR code
+or file** under the hardware wallets and **Set up wallet** on a device's form
+open the signer editor. Existing wallets use the
+[import form](#transaction-detail) instead.
 Pick a signature policy
 and a compatible **Script type** at the top. The same editor accepts each
 public key. Multisig adds a scrollable signer list beside the editor or
@@ -2298,7 +2750,7 @@ follows the selected type, book network and account index. The pencil beside
 the path allows a manual origin for USB and public key entry. The reset
 button restores the standard path. Changing the script clears the keys. Fill the
 signer slots together, then name the wallet and compare addresses in review.
-Both editions can load a signed BSMS key per signer and export the public
+Both modes can load a signed BSMS key per signer and export the public
 coordinator file during wallet review. Pro uses dedicated pages for
 **Create Transaction** and **Sign Transaction**. Review offers direct PSBT
 export. Signing keeps USB and external exchange visible together. Back
@@ -2346,8 +2798,8 @@ choices in either mode.
   books or going online later does not trigger a catch-up run. Changing
   the switch takes effect at the next unlock. Turning it off cancels
   queued work for that wallet.
-- **Refresh → Start live updates** subscribes for the current wallet
-  session. The first update catches changes since the last sync. Later
+- **Start live updates** in the refresh button's menu subscribes for the
+  current wallet session. The first update catches changes since the last sync. Later
   updates follow block and script notifications. Stop in the same menu.
   Changing wallets, locking, hiding sensitive data or going offline ends
   the session. A disconnect requires starting again.
@@ -2361,10 +2813,10 @@ rebuilding journals or fetching graph references. See
 
 ### Refresh all and reports
 
-Select **More actions → Refresh** in the title bar to open the local menu. An eligible wallet or node
-has a separate action for that connection. **Entire book** and **Rescan
-entire book**, Cmd/Ctrl+R and Cmd/Ctrl+Shift+R, and the command palette's
-refresh and rescan actions apply to the active book. After the book refresh
+The title bar refresh (its button and menu, Cmd/Ctrl+R and Cmd/Ctrl+Shift+R, and the
+command palette's Refresh and Full rescan) is an explicit user action for the
+active book. The menu adds **Just this wallet** or **Just this node** for the
+connection on the page. After the book refresh
 the app also syncs every exchange wallet with a key, one `ui.connections.exchange.sync`
 each. The sequence belongs to the book the click was made in: each request
 carries that book's `expected_scope`, which the daemon refuses for another
@@ -2423,6 +2875,15 @@ tax year on Reports shows a placeholder until that year's report arrives,
 because the previous year's figures under the new heading would be wrong.
 Filter and period changes on Transactions keep the previous rows dimmed while
 the new ones load.
+
+The Transactions table fits the space left by the sidebar and any docked
+chat or transaction details. Larger text or a narrower page moves amounts and
+status below the transaction name, with the row menu beside the name. Date
+and amount sorting stay available. Use **Filters** for status and payment
+method even when their column headers are hidden. As space permits, the table
+adds accounting, pricing and network columns. **Expand** uses the full
+page width inside the page margins. **Restore** brings back the dashboard
+and any docked chat.
 
 Long lists load more as their end scrolls into view, with no Show more or
 Load more button: rows already read show first, then the daemon's next page.

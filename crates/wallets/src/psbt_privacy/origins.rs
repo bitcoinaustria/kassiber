@@ -72,7 +72,10 @@ fn inventory(graph: &Value, baseline: &Baseline, rows: &[Value]) -> Result<Inven
         if chain != "bitcoin" {
             continue;
         }
-        if !matches!(network.as_str(), "test" | "main" | "signet" | "regtest")
+        if row["network"]
+            .as_str()
+            .is_none_or(|raw| raw.trim().is_empty())
+            || !matches!(network.as_str(), "test" | "main" | "signet" | "regtest")
             || result.network.as_ref().is_some_and(|n| n != &network)
         {
             return Err(unavailable());
@@ -296,7 +299,14 @@ impl<'a> View<'a> {
             let earlier = self.graph["nodes"][&parent.parent]["occurred_at"]
                 .as_str()
                 .and_then(|v| crate::time::timestamp(v).ok());
-            if earlier.is_none_or(|v| v > when) || !parent.spent {
+            if earlier.is_none_or(|v| v > when)
+                || !parent.spent
+                || parent
+                    .spender
+                    .as_deref()
+                    .and_then(|s| s.strip_prefix("spend:"))
+                    != tx["txid"].as_str()
+            {
                 *remaining -= 1;
                 result.stops.insert("missing_or_inconsistent_history");
                 continue;
@@ -437,14 +447,13 @@ pub fn report(conn: &Connection, profile: &str, review: &Py) -> Result<Py> {
             return Err(unavailable());
         }
         let index = sources::build_index(conn, profile, "owner")?;
-        let graph = history::json_value(index.snapshot())?;
         // The graph alone does not capture spent_at (e.g. a coin disappears
         // on sync but the spender is unknown). Bind both sources on this read.
         let rows = history::read(
             conn,
             "SELECT u.wallet_id,u.id,u.chain,u.network,u.asset,u.amount,u.txid,u.vout,
                     u.outpoint,u.spent_at,u.spent_by,u.confirmations,u.confirmation_status,
-                    u.last_seen_at,w.config_json AS wallet_config_json
+                    u.last_seen_at
              FROM wallet_utxos u JOIN wallets w ON u.wallet_id=w.id AND u.profile_id=w.profile_id
              WHERE u.profile_id=? ORDER BY u.id",
             [profile],
@@ -487,7 +496,8 @@ pub fn report(conn: &Connection, profile: &str, review: &Py) -> Result<Py> {
             }
             v
         };
-        let baseline = history::project(conn, profile, &index)?;
+        let baseline = history::project_for(conn, profile, &index, history::Purpose::Origins)?;
+        let graph = history::json_value(index.snapshot())?;
         let inv = inventory(&graph, &baseline, &rows)?;
         if let Some(network) = inv.network.as_deref() {
             if get(&binding, "environment").is_some_and(|v| *v != s(network))

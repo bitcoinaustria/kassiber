@@ -2,7 +2,9 @@
 //! This coordinator cannot establish chain ownership or tax input authority.
 use super::*;
 
-pub(super) struct Columns(Vec<(String, Json)>);
+/// Preserve the original headings for evidence. Fold each heading just
+/// once per row after the CSV reader has checked uniqueness.
+pub(super) struct Columns(Vec<(String, Json)>, Vec<String>);
 impl Columns {
     pub fn new(row: &csv::Row) -> Self {
         Self::collect(row, true)
@@ -12,32 +14,29 @@ impl Columns {
     }
     fn collect(row: &csv::Row, strip: bool) -> Self {
         let mut entries: Vec<(String, Json)> = Vec::new();
-        let mut seen = std::collections::BTreeSet::new();
+        // The shared CSV reader has already checked normalized uniqueness.
         for key in &row.headers {
-            if !seen.insert(key) {
-                continue;
-            }
             let clean = if strip {
                 kassiber_pytext::strip(key).to_owned()
             } else {
                 key.clone()
             };
             let value = row.data[key].clone();
-            if let Some((_, old)) = entries.iter_mut().find(|(k, _)| *k == clean) {
-                *old = value;
-            } else {
-                entries.push((clean, value));
-            }
+            entries.push((clean, value));
         }
-        Self(entries)
+        let folded = entries.iter().map(|(key, _)| river::column(key)).collect();
+        Self(entries, folded)
     }
     pub fn get(&self, names: &[&str]) -> Option<String> {
         names.iter().find_map(|name| {
+            let name = river::column(name);
             self.0
                 .iter()
+                .zip(&self.1)
+                // Retained source columns keep the legacy last-match order.
                 .rev()
-                .find(|(k, _)| river::column(k) == river::column(name))
-                .and_then(|(_, v)| v.as_str())
+                .find(|(_, key)| **key == name)
+                .and_then(|((_, v), _)| v.as_str())
                 .filter(|v| !v.is_empty())
                 .map(str::to_owned)
         })
@@ -385,15 +384,7 @@ pub(super) fn find_profile(
         return Err(error.clone());
     }
     let query = |exact: bool| -> Result<Vec<Fields>, AppError> {
-        let mut stmt=conn.prepare("SELECT t.*,w.label AS wallet_label,(SELECT authority_version FROM chain_observation_provenance WHERE transaction_id=t.id) AS observation_authority_version,(SELECT graph_hash FROM chain_observation_provenance WHERE transaction_id=t.id) AS observation_graph_hash,(SELECT quantity_hash FROM chain_observation_provenance WHERE transaction_id=t.id) AS observation_quantity_hash FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE t.profile_id=? AND external_id=? AND direction=? AND asset=? AND amount=? AND (NOT ? OR fee=?) AND (? IS NULL OR wallet_id!=?) ORDER BY t.created_at DESC LIMIT 2").map_err(database_error)?;
-        let names = stmt
-            .column_names()
-            .iter()
-            .map(|s| s.to_string())
-            .collect::<Vec<_>>();
-        let rows = stmt
-            .query_map(
-                params![
+        query_fields(conn,"SELECT t.*,w.label AS wallet_label,(SELECT authority_version FROM chain_observation_provenance WHERE transaction_id=t.id) AS observation_authority_version,(SELECT graph_hash FROM chain_observation_provenance WHERE transaction_id=t.id) AS observation_graph_hash,(SELECT quantity_hash FROM chain_observation_provenance WHERE transaction_id=t.id) AS observation_quantity_hash FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE t.profile_id=? AND external_id=? AND direction=? AND asset=? AND amount=? AND (NOT ? OR fee=?) AND (? IS NULL OR wallet_id!=?) ORDER BY t.created_at DESC LIMIT 2",params![
                     profile,
                     external,
                     r.fields["direction"],
@@ -403,19 +394,7 @@ pub(super) fn find_profile(
                     r.fields["fee"],
                     exclude,
                     exclude
-                ],
-                |row| {
-                    names
-                        .iter()
-                        .enumerate()
-                        .map(|(i, k)| Ok((k.clone(), row.get(i)?)))
-                        .collect()
-                },
-            )
-            .map_err(database_error)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(database_error)?;
-        Ok(rows)
+                ])
     };
     let mut rows = query(true)?;
     if rows.is_empty() && string(&r.fields, "pricing_source_kind") == "exchange_execution" {
@@ -437,15 +416,7 @@ fn find_economics(
     let occurred = string(&r.fields, "occurred_at");
     let start = crate::time::shifted(&occurred, -r.tolerance.max(0))?;
     let end = crate::time::shifted(&occurred, r.tolerance.max(0))?;
-    let mut stmt = conn.prepare("SELECT w.label AS wallet_label,t.*,(SELECT authority_version FROM chain_observation_provenance WHERE transaction_id=t.id) AS observation_authority_version,(SELECT graph_hash FROM chain_observation_provenance WHERE transaction_id=t.id) AS observation_graph_hash,(SELECT quantity_hash FROM chain_observation_provenance WHERE transaction_id=t.id) AS observation_quantity_hash FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE t.profile_id=? AND direction=? AND asset=? AND amount=? AND (? IS NULL OR wallet_id!=?) AND NOT (excluded=1 AND pricing_method=?) AND occurred_at BETWEEN ? AND ? ORDER BY t.created_at DESC LIMIT 2").map_err(database_error)?;
-    let names = stmt
-        .column_names()
-        .iter()
-        .map(|s| s.to_string())
-        .collect::<Vec<_>>();
-    let mut rows = stmt
-        .query_map(
-            params![
+    let mut rows = query_fields(conn,"SELECT w.label AS wallet_label,t.*,(SELECT authority_version FROM chain_observation_provenance WHERE transaction_id=t.id) AS observation_authority_version,(SELECT graph_hash FROM chain_observation_provenance WHERE transaction_id=t.id) AS observation_graph_hash,(SELECT quantity_hash FROM chain_observation_provenance WHERE transaction_id=t.id) AS observation_quantity_hash FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE t.profile_id=? AND direction=? AND asset=? AND amount=? AND (? IS NULL OR wallet_id!=?) AND NOT (excluded=1 AND pricing_method=?) AND occurred_at BETWEEN ? AND ? ORDER BY t.created_at DESC LIMIT 2",params![
                 profile,
                 r.fields["direction"],
                 r.fields["asset"],
@@ -455,18 +426,7 @@ fn find_economics(
                 r.fields["pricing_method"],
                 start,
                 end
-            ],
-            |row| {
-                names
-                    .iter()
-                    .enumerate()
-                    .map(|(i, k)| Ok((k.clone(), row.get(i)?)))
-                    .collect()
-            },
-        )
-        .map_err(database_error)?
-        .collect::<Result<Vec<Fields>, _>>()
-        .map_err(database_error)?;
+            ])?;
     let status = if rows.is_empty() {
         "unmatched"
     } else if rows.len() == 1 {

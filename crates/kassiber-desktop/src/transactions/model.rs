@@ -306,7 +306,14 @@ impl Status {
     }
 }
 
-pub const PAYMENTS: [&str; 5] = ["On-chain", "Exchange", "Lightning", "Liquid", "Ark"];
+pub const PAYMENTS: [&str; 6] = [
+    "On-chain",
+    "Exchange",
+    "Lightning",
+    "Liquid",
+    "Ark",
+    "Ecash",
+];
 
 /// One transaction row as the table shows it (`toDashboardTransaction` + `draftForTransaction`).
 /// Raw fields the table doesn't draw yet are kept for the row menu and detail hand-off.
@@ -318,6 +325,8 @@ pub struct Row {
     pub txn_id: String,
     pub explorer_id: Option<String>,
     pub date: String,
+    /// Full UTC event key. The table's minute label cannot order a timeline.
+    pub timeline_at: String,
     /// UTC seconds for the chart filters and date sort, parsed once as each page arrives.
     time: Option<f64>,
     /// `conf > 0`: names a placeholder `date` "Unknown" rather than "Unconfirmed".
@@ -356,6 +365,62 @@ pub struct Row {
     pub chain: String,
     /// A reviewed same-asset move (`pairedTransferRow`).
     pub paired: Option<Paired>,
+    /// The core found no explanation for this payment (`questions` on the list).
+    pub question: bool,
+    /// An exchange paid it out and nothing in the book received it.
+    pub missing: bool,
+    /// The one other unexplained payment it fits as a move between own wallets.
+    pub matched: Option<Match>,
+}
+
+/// A likely own transfer (`match` on the list), the same on each of its payments.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Match {
+    pub sent: Side,
+    /// Never empty. More than one when it arrived in parts, the first one first.
+    pub received: Vec<Side>,
+    /// Sent, but neither arrived nor recorded as the fee.
+    pub missing_sat: f64,
+    /// It arrived later than transfers usually do.
+    pub late: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Side {
+    pub id: String,
+    pub wallet: String,
+    pub at: String,
+    pub amount_sat: f64,
+    pub fee_sat: f64,
+}
+
+impl Match {
+    fn parse(m: &Value) -> Option<Match> {
+        let side = |v: &Value| {
+            Some(Side {
+                id: os(v, "id")?,
+                wallet: s(v, "account"),
+                at: s(v, "occurredAt"),
+                amount_sat: n(v, "amountSat").abs(),
+                fee_sat: n(v, "feeSat").abs(),
+            })
+        };
+        let received: Vec<_> = m["received"]
+            .as_array()?
+            .iter()
+            .map(side)
+            .collect::<Option<_>>()?;
+        (!received.is_empty()).then_some(Match {
+            sent: side(&m["sent"])?,
+            received,
+            missing_sat: n(m, "missingSat"),
+            late: m["late"] == true,
+        })
+    }
+
+    pub fn has(&self, id: &str) -> bool {
+        self.sent.id == id || self.received.iter().any(|side| side.id == id)
+    }
 }
 
 /// `pairedTransferRow`: how the table shows a reviewed same-asset move. The daemon collapses
@@ -512,12 +577,26 @@ impl Row {
                 rest.push(tg.clone());
             }
         }
-        let date = s(v, "date");
+        let date = v["timelineAt"]
+            .as_str()
+            .and_then(|at| at.get(..16))
+            .map(|at| at.replace('T', " "))
+            .unwrap_or_else(|| s(v, "date"));
+        let mut timeline_at = v["timelineAt"]
+            .as_str()
+            .or_else(|| v["occurredAt"].as_str())
+            .unwrap_or(&date)
+            .trim_end_matches('Z')
+            .replace('T', " ");
+        if timeline_at.len() == 10 {
+            timeline_at.push_str(" 00:00:00");
+        }
         Row {
             id: s(v, "id"),
             txn_id: os(v, "externalId").unwrap_or_else(|| s(v, "id")),
             explorer_id: os(v, "explorerId"),
             time: format::parse_ts(&date),
+            timeline_at,
             date,
             confirmed: conf > 0.0,
             tx_type,
@@ -557,6 +636,9 @@ impl Row {
             flow,
             chain,
             paired,
+            question: v["question"] == true,
+            missing: v["missing"] == true,
+            matched: v.get("match").and_then(Match::parse),
         }
     }
 
@@ -813,6 +895,16 @@ pub struct Candidates {
 }
 
 impl Candidates {
+    /// Dashboard references are stored as inbound, outbound pairs.
+    pub(super) fn proposals(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.transfer
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .chain(self.swap.as_chunks::<2>().0)
+            .map(|[input, out]| (out.as_str(), input.as_str()))
+    }
+
     pub fn from_dashboard(list: &[Value]) -> Candidates {
         let mut sets: std::collections::HashMap<String, usize> = Default::default();
         for c in list {

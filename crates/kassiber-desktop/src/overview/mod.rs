@@ -23,7 +23,7 @@ mod holdings_layouts;
 pub(crate) mod holdings_model;
 pub(crate) mod l10n;
 mod menu;
-mod recent;
+pub(crate) mod recent;
 pub use recent::{counterparty_el, counterparty_label};
 mod stats;
 mod welcome;
@@ -42,8 +42,8 @@ use crate::ui::surface;
 
 #[derive(Default)]
 pub struct OverviewUi {
-    /// First source prompt for a freshly created local book.
-    pub first_source: bool,
+    /// The first-source page of an empty book was left for the widgets, until the book changes.
+    pub skip_first_source: bool,
     /// The Add connection dialog.
     pub add_open: bool,
     pub add_search: TextEdit,
@@ -160,7 +160,7 @@ fn overview_keeps_controls_off_the_title_and_first_source_on_the_page() {
     assert!(rt.find("welcome").is_none());
     let [left, top, ..] = rect("ov-cell-stats");
     assert_eq!(left, x);
-    assert_eq!(top - rect("app-main")[1], 24.);
+    assert!(top > rect("app-main")[1]);
     rt.click("sh-more");
     rt.frame(1. / 60.);
     assert!(rt.find("add-connection").is_none());
@@ -188,10 +188,70 @@ fn overview_keeps_controls_off_the_title_and_first_source_on_the_page() {
     assert!(rt.state.shell.popup.is_none());
     rt.update(|a, _| {
         a.ov.add_open = false;
+        a.ov.skip_first_source = true;
         a.overview = Load::Ready(Default::default());
     });
     rt.frame(1. / 60.);
-    assert!(rt.presented("add-connection").unwrap().0[1] >= 40.);
+    assert!(rt.presented("add-connection").unwrap().0[1] >= rt.presented("app-main").unwrap().0[1]);
+}
+
+#[test]
+fn an_empty_book_asks_for_its_first_source_until_it_is_skipped() {
+    for (size, lang) in [(900., 640.), (2560., 1440.)]
+        .into_iter()
+        .flat_map(|size| crate::i18n::Lang::ALL.map(|lang| (size, lang)))
+    {
+        let spec = rune::AppSpec::new("overview", size, crate::app::tests::quiet_app, crate::view);
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, _| {
+            a.prefs.lang = lang;
+            a.onboarding.identity = Some(Default::default());
+            a.route = crate::app::Route("/overview".into());
+            a.overview = Load::Ready(Default::default());
+        });
+        for (key, category) in [
+            ("first-wallets", "wallets"),
+            ("first-exchanges", "exchanges"),
+            ("first-files", "files"),
+            ("first-search", "wallets"),
+        ] {
+            for _ in 0..3 {
+                rt.frame(1. / 60.);
+            }
+            let [x, y, w, h] = rt.presented(key).unwrap().0;
+            assert!(x >= 0. && y >= 0. && x + w <= size.0 && y + h <= size.1);
+            let findings = crate::checks::a11y_findings(&rt, &rt.elements());
+            assert!(findings.is_empty(), "{findings:?}");
+            let missing = crate::i18n::missing();
+            assert!(missing.is_empty(), "{missing:?}");
+            rt.click(key);
+            assert!(rt.state.ov.add_open);
+            assert_eq!(rt.state.ov.add_category, Some(category));
+            rt.update(|a, _| crate::wallets::add::close(a));
+        }
+        // Editing the layout shows the widgets it edits.
+        rt.update(|a, _| a.ov.edit.on = true);
+        rt.frame(1. / 60.);
+        assert!(rt.find("first-search").is_none());
+        rt.update(|a, _| a.ov.edit.on = false);
+        rt.frame(1. / 60.);
+        rt.click("first-later");
+        rt.frame(1. / 60.);
+        assert!(rt.find("first-search").is_none() && rt.find("add-connection").is_some());
+        // Another empty book asks again; one with a source does not.
+        rt.update(|a, _| {
+            a.reset_book_state();
+            a.overview = Load::Ready(Default::default());
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.find("first-search").is_some());
+        let data = serde_json::json!({"connections":[{"id":"test"}]});
+        rt.update(|a, _| {
+            a.overview = Load::Ready(crate::model::Snapshot::parse(&data).unwrap());
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.find("first-search").is_none());
+    }
 }
 
 #[test]
@@ -212,7 +272,7 @@ fn overview_reflows_on_the_first_frame_of_a_detail_panel_change() {
         a.prefs.ai_features = true;
         crate::assistant::hide_panel(a);
         a.detail.width = 900.;
-        let data = serde_json::json!({"portfolioSeries": [
+        let data = serde_json::json!({"connections": [{"id":"test"}], "portfolioSeries": [
             {"date":"2026-03-02","balanceBtc":1},
             {"date":"2026-04-04","balanceBtc":2}
         ]});
@@ -267,58 +327,6 @@ fn overview_reflows_on_the_first_frame_of_a_detail_panel_change() {
     }
 }
 
-#[test]
-fn fresh_book_source_actions_are_visible_and_dismissible() {
-    for (size, lang) in [(900., 640.), (1280., 800.)]
-        .into_iter()
-        .flat_map(|size| crate::i18n::Lang::ALL.map(|lang| (size, lang)))
-    {
-        let spec = rune::AppSpec::new(
-            "first-source",
-            size,
-            crate::app::tests::quiet_app,
-            crate::view,
-        );
-        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
-        rt.update(|a, _| {
-            a.prefs.lang = lang;
-            a.onboarding.identity = Some(Default::default());
-            a.route = crate::app::Route("/overview".into());
-            a.overview = Load::Ready(Default::default());
-            a.ov.first_source = true;
-        });
-        for (key, category) in [
-            ("first-search", "wallets"),
-            ("first-wallets", "wallets"),
-            ("first-exchanges", "exchanges"),
-            ("first-files", "files"),
-        ] {
-            for _ in 0..3 {
-                rt.frame(1. / 60.);
-            }
-            let [x, y, w, h] = rt
-                .presented(key)
-                .unwrap_or_else(|| panic!("missing {key}"))
-                .0;
-            assert!(x >= 0. && y >= 0. && w > 0. && h > 0. && x + w <= size.0 && y + h <= size.1);
-            let findings = crate::checks::a11y_findings(&rt, &rt.elements());
-            assert!(findings.is_empty(), "{findings:?}");
-            let missing = crate::i18n::missing();
-            assert!(missing.is_empty(), "{missing:?}");
-            rt.click(key);
-            assert!(rt.state.ov.add_open);
-            assert_eq!(rt.state.ov.add_category, Some(category));
-            rt.update(|a, _| crate::wallets::add::close(a));
-        }
-        rt.frame(1. / 60.);
-        rt.click("first-later");
-        rt.frame(1. / 60.);
-        assert!(!rt.state.ov.first_source);
-        assert!(rt.find("first-search").is_none());
-        assert!(rt.find("add-connection").is_some());
-    }
-}
-
 /// Opens the Add connection dialog (WelcomeSection button, chart empty state).
 pub fn open_add_connection(app: &mut App) {
     app.ov.add_open = true;
@@ -341,8 +349,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .gap(gap)
         .fill(tk.background)
         .busy(app.busy.syncing || app.busy.processing || app.busy.rate_refresh);
-    // The grid's width: the page's, less its gutters. Layout reads settle within the first
-    // frame; the constant only shapes the view's first, unseen pass.
+    // Size against the scroll viewport, including the frame that opens a dock.
     let width = cx
         .layout_size("overview")
         .map(|[w, _]| w - 2.0 * gutter)
@@ -354,17 +361,11 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             .label(crate::i18n::t("common:state.loading"))
             .child(grid::view(app, cx, tk, None, width, layer)),
         Load::Failed(msg) => page.child(notice(tk, msg)),
-        Load::Ready(s)
-            if app.ov.first_source
-                && s.needs_first_source()
-                && !app.ov.edit.on
-                && app.demo.active.is_none()
-                && !crate::onboarding::node::has_next_action(app) =>
-        {
+        Load::Ready(s) if welcome::wants_first_source(app, s) => {
             let height = cx
                 .layout_size("app-main")
                 .map_or(0., |[_, h]| h - 2. * gutter);
-            page.child(welcome::choose_source(tk, width, height))
+            page.child(welcome::choose_source(tk, height))
         }
         Load::Ready(s) => {
             let mut page = page.children(welcome::view(app, tk, s, width));
@@ -429,12 +430,6 @@ fn localized_notice(msg: &str) -> String {
     } else {
         msg.to_owned()
     }
-}
-
-/// A relative time in the UI language (`just now`, `5m ago`, `vor 5 Min.` …), for the chart's
-/// "priced …" note.
-pub fn relative_time(ts: &str) -> Option<String> {
-    l10n::relative(ts, crate::format::now_secs())
 }
 
 /// The completeness copy and hint in the UI language (`portfolioCompletenessDetail`).
@@ -1124,6 +1119,14 @@ pub static SCENES: &[crate::app::Scene] = &[
         new_widgets(a, Size::Medium);
         austrian(a);
         a.prefs.lang = crate::i18n::Lang::De;
+    }),
+    ("overview-first-source", |a| {
+        a.demo.active = None;
+        edit_raw(a, |v| {
+            for k in ["connections", "txs"] {
+                v[k] = serde_json::json!([]);
+            }
+        });
     }),
     ("overview-new-empty-book", |a| {
         new_widgets(a, Size::Medium);

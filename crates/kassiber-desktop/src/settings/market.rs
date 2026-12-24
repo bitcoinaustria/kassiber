@@ -492,6 +492,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     col()
         .w_full()
         .gap(tk.r(1.5))
+        .children(super::prices::view(app, tk))
         .child(live_group.build(app, tk))
         .child(policy.build(app, tk))
         .child(super::controls::advanced(app, tk, ADVANCED, extra))

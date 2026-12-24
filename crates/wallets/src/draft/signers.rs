@@ -66,9 +66,10 @@ struct Roster {
 
 /// BIP 129 round two. Use the same verified coordinator record before
 /// wallet creation and when provisioning a saved wallet.
-pub(super) fn coordinator(template: &str, first: &str) -> Result<String> {
+pub(super) fn coordinator(template: &str, first: &str, network: &str) -> Result<String> {
     let record = format!("BSMS 1.0\n{template}\n/0/*,/1/*\n{first}\n");
-    crate::material::bsms(&record)
+    // An address alone cannot tell the test networks apart.
+    crate::material::bsms_for(&record, &json!({"network":network}))
         .map_err(|_| unsupported())?
         .ok_or_else(unsupported)?;
     Ok(record)
@@ -120,7 +121,7 @@ impl Roster {
             .address
             .to_string());
         if receive.starts_with("sh(") && self.names.len() > 1 {
-            out["bsms"] = json!(coordinator(&template, &first)?);
+            out["bsms"] = json!(coordinator(&template, &first, &self.network)?);
         }
         // The extra device formats below encode only native SegWit.
         if !receive.starts_with("wpkh(") && !receive.starts_with("wsh(") {
@@ -135,7 +136,7 @@ impl Roster {
         crate::interchange::export(&mut out, keys, self.required, &self.network)
             .map_err(|_| unsupported())?;
         if self.names.len() > 1 {
-            out["bsms"] = json!(coordinator(&template, &first)?);
+            out["bsms"] = json!(coordinator(&template, &first, &self.network)?);
             let (_, keys) = policy(receive, 0)?;
             let mut cc = format!(
                 "Name: Kassiber\nPolicy: {} of {}\nFormat: P2WSH\n",
@@ -603,30 +604,27 @@ pub fn inspection(conn: &Connection, args: &Value) -> Result<Value> {
 }
 /// Public output only, independent of signer support and sync state. Do
 /// not forward parser diagnostics or the original wallet configuration.
-fn output_descriptor(conn: &Connection, id: &str) -> Result<Value> {
-    let context = kassiber_setup::context::snapshot(conn)?;
-    let profile = py_str(get(&context, "profile_id").ok_or_else(stale)?);
-    let workspace = py_str(get(&context, "workspace_id").ok_or_else(stale)?);
-    let raw: String = conn.query_row(
-        "SELECT config_json FROM wallets WHERE id=? AND profile_id=? AND workspace_id=? AND kind='descriptor'",
-        params![id, profile, workspace], |row| row.get(0),
-    ).optional().map_err(database_error)?.ok_or_else(stale)?;
-    let config: Value = serde_json::from_str(&raw).map_err(|_| stale())?;
-    network::guard(conn, &profile, &config, None)?;
-    match crate::interchange::output_descriptor(&config) {
-        Ok(descriptor) => {
-            let mut out = json!({"wallet":id,"descriptor":descriptor});
-            if let Ok(roster) = Roster::configuration(conn, id) {
-                out["account_id"] = json!(roster.snapshot.account_id);
-                out["policy_id"] = json!(roster.policy);
-                if history::exports(conn, &roster)? {
-                    out["record_exports"] = json!(true);
-                }
-            }
-            Ok(out)
+/// Whose export history a public descriptor belongs to. Wallets outside the
+/// signer roster have none.
+pub fn export_record(
+    conn: &Connection,
+    args: &kassiber_pyjson::Value,
+) -> Result<Vec<(&'static str, kassiber_pyjson::Value)>> {
+    use kassiber_envelope::s;
+    let wallet = py_str(get(args, "wallet").ok_or_else(invalid)?);
+    kassiber_setup::networks::read_snapshot(conn, || {
+        let Ok(roster) = Roster::configuration(conn, &wallet) else {
+            return Ok(vec![]);
+        };
+        let mut fields = vec![
+            ("account_id", s(roster.snapshot.account_id.as_str())),
+            ("policy_id", s(roster.policy.as_str())),
+        ];
+        if history::exports(conn, &roster)? {
+            fields.push(("record_exports", kassiber_pyjson::Value::Bool(true)));
         }
-        Err(_) => Ok(json!({"wallet":id,"supported":false})),
-    }
+        Ok(fields)
+    })
 }
 
 /// Scope is checked by the daemon. This separate allowlist never delegates
@@ -646,7 +644,6 @@ pub fn configuration(
     let fields: &[&str] = match args["action"].as_str() {
         Some("import_preview") => &["wallet_material", "script_types"],
         Some("accounts") => &["descriptors"],
-        Some("output_descriptor") => &["wallet"],
         Some("export") => &["wallet", "policy"],
         Some("create") => &["setup", "label", "backend", "material", "account_group"],
         Some("preview") => &["network", "required", "signers", "script_type"],
@@ -660,15 +657,23 @@ pub fn configuration(
         return Err(invalid());
     }
     match args["action"].as_str() {
-        Some("output_descriptor") => kassiber_setup::networks::read_snapshot(conn, || {
-            output_descriptor(conn, args["wallet"].as_str().ok_or_else(invalid)?)
-        }),
         Some("accounts") => {
             let list = args["descriptors"].as_array().ok_or_else(invalid)?;
             if args.to_string().len() > 1024 * 1024 {
                 return Err(invalid());
             }
-            let accounts = crate::interchange::core(list).map_err(|_| unsupported())?;
+            let mut accounts = crate::interchange::core(list).map_err(|_| unsupported())?;
+            // Name each listed account by its script and key origin.
+            for account in &mut accounts {
+                let body = account["descriptor"].as_str().unwrap_or_default();
+                let kind = json!(body.split('(').next());
+                let origin = json!(body
+                    .split_once('[')
+                    .and_then(|(_, s)| s.split_once(']'))
+                    .map(|(s, _)| s));
+                account["kind"] = kind;
+                account["origin"] = origin;
+            }
             Ok(json!({"accounts":accounts}))
         }
         Some("import_preview") => {

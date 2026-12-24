@@ -40,11 +40,7 @@ impl Sources for Fixed {
 }
 fn table(c: &Connection, sql: &str) -> Value {
     let mut statement = c.prepare(sql).unwrap();
-    let names: Vec<_> = statement
-        .column_names()
-        .iter()
-        .map(|n| n.to_string())
-        .collect();
+    let names: Vec<_> = statement.column_names().map(|n| n.to_string()).collect();
     let mut cursor = statement.query([]).unwrap();
     let mut rows = Vec::new();
     while let Some(row) = cursor.next().unwrap() {

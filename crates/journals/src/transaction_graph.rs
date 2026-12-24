@@ -2425,7 +2425,7 @@ fn annotate_heights(
 
 struct Semantics {
     current: bool,
-    by_row: HashMap<String, Vec<Value>>,
+    annotations: Vec<Value>,
 }
 
 /// `_stored_custody_semantics`.
@@ -2441,17 +2441,15 @@ fn semantics(conn: &Connection, profile: &Value, tx_id: &str) -> Result<Semantic
     let freshness = kassiber_workspace::readiness::evaluate_freshness(profile, active)?;
     let mut output = Semantics {
         current: truthy(g(&freshness, "is_current")),
-        by_row: HashMap::new(),
+        annotations: Vec::new(),
     };
     if !output.current {
         return Ok(output);
     }
     let mut add = |transaction: String, item: &Value| {
-        output
-            .by_row
-            .entry(transaction)
-            .or_default()
-            .push(without_none(item.clone()));
+        if transaction == tx_id {
+            output.annotations.push(without_none(item.clone()));
+        }
     };
     for row in rows(
         conn,
@@ -3003,7 +3001,7 @@ pub fn snapshot_with(
     }
     let (index, index_warnings) = crate::loader::owned_index(conn, &profile_id, &references)
         .map_err(|error| AppError::new("internal_error", error.to_string()))?;
-    let by_row = semantics.by_row.get(&tx_id).cloned().unwrap_or_default();
+    let by_row = semantics.annotations;
     annotate(&mut graph, &row, &index, &by_row, &enriched);
     annotate_spends(&row, &mut graph, &spends);
     annotate_funding(conn, &profile_id, &row, &mut graph)?;
@@ -3168,6 +3166,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn custody_annotations_keep_both_directions_and_require_current_journals() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE transactions(profile_id,excluded);
+            CREATE TABLE wallets(id,label);
+            CREATE TABLE journal_custody_decisions(profile_id, decision_id, source_transaction_id,
+                target_transaction_id, source_wallet_id, target_wallet_id, source_end_msat,
+                source_start_msat, state, basis_state, reason, atomic_group_id, component_id, occurred_at);
+            INSERT INTO journal_custody_decisions VALUES
+                ('p','d','src','tx',NULL,NULL,9007199254740996,3,NULL,NULL,NULL,NULL,NULL,0),
+                ('p','e','tx','dest',NULL,NULL,12,1,NULL,NULL,NULL,NULL,NULL,0);
+            CREATE TABLE journal_custody_projection_relations(profile_id,id, relation_kind,
+                out_transaction_id, in_transaction_id, component_id, out_asset, in_asset, out_amount,
+                in_amount, kind, policy, basis_state, occurred_at);
+            INSERT INTO journal_custody_projection_relations VALUES
+                ('p','r1','direct_payout','tx',NULL,NULL,'BTC',NULL,17,0,NULL,NULL,NULL,0),
+                ('p','r2','conversion','src','tx',NULL,'BTC','LBTC',23,20,NULL,NULL,NULL,0);").unwrap();
+        let mut profile = dict([
+            ("id", s("p")),
+            ("last_processed_at", s("now")),
+            ("required_journal_semantics_version", int_value(0)),
+            ("journal_semantics_version", int_value(0)),
+        ]);
+        let items = semantics(&db, &profile, "tx").unwrap().annotations;
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| int_or_none(g(item, "amountMsat")).unwrap())
+                .collect::<Vec<_>>(),
+            [9007199254740993, 11, 17, 23]
+        );
+        assert_eq!(g(&items[0], "outTransactionId"), &s("src"));
+        assert_eq!(g(&items[1], "inTransactionId"), &s("dest"));
+        assert_eq!(g(&items[3], "targetAmountMsat"), &int_value(20));
+        assert!(semantics(&db, &profile, "absent")
+            .unwrap()
+            .annotations
+            .is_empty());
+        set(&mut profile, "journal_input_version", int_value(1));
+        let stale = semantics(&db, &profile, "tx").unwrap();
+        assert!(!stale.current);
+        assert!(stale.annotations.is_empty());
+    }
+
+    #[test]
     fn spend_candidates_keep_escaped_conflicts_and_local_precedence() {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch("CREATE TABLE wallets(id, kind, config_json);
@@ -3181,17 +3223,19 @@ mod tests {
         .unwrap();
         let row = dict([("asset", s("BTC"))]);
         let mut graph = parse_graph(&row, &raw, &BTreeMap::new()).unwrap();
-        for (id, parent, vout, network) in [
-            ("1", hash.to_uppercase(), "0", "main"),
-            ("2", hash.replacen('a', r"\u0061", 1), "0", "main"),
-            ("3", hash.to_uppercase(), "1", "main"),
-            ("4", hash.clone(), "1", "regtest"),
+        for (id, spender, parent, vout, network) in [
+            ("1", "1", hash.to_uppercase(), "0", "main"),
+            ("2", "2", hash.replacen('a', r"\u0061", 1), "0", "main"),
+            ("3", "3", hash.to_uppercase(), "1", "main"),
+            ("4", "4", hash.clone(), "1", "regtest"),
+            ("5", "3", hash.clone(), "1", "main"),
+            ("6", "6", "legacy".to_owned(), "0", "main"),
         ] {
             let raw =
                 format!(r#"{{"network":"{network}","vin":[{{"txid":"{parent}","vout":{vout}}}]}}"#);
             db.execute(
                 "INSERT INTO transactions VALUES(?,?,?,'BTC','w','p',0,0)",
-                [id, &id.repeat(64), &raw],
+                [id, &spender.repeat(64), &raw],
             )
             .unwrap();
         }
@@ -3211,6 +3255,11 @@ mod tests {
         assert_eq!(g(&graph.outputs[0], "spentByTxid"), &Value::Null);
         assert_eq!(g(&graph.outputs[1], "spentByTransactionId"), &s("3"));
         assert_eq!(g(&graph.outputs[2], "spentByTxid"), &s("5".repeat(64)));
+        let legacy = kassiber_pytext::loads(r#"{"txid":"legacy","vin":[],"vout":[{}]}"#).unwrap();
+        let mut graph = parse_graph(&row, &legacy, &BTreeMap::new()).unwrap();
+        let spends = profile_spends(&db, "p", &graph).unwrap();
+        annotate_spends(&row, &mut graph, &spends);
+        assert_eq!(g(&graph.outputs[0], "spentByTransactionId"), &s("6"));
     }
 
     #[test]

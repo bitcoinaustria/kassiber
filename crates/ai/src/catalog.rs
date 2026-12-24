@@ -50,17 +50,19 @@ impl ToolEntry {
         self.wire_name.as_deref().unwrap_or(&self.name)
     }
 
-    /// Mutations, network requests, managed documents and other books need consent.
+    /// Writes, network requests and sensitive disclosures need consent.
     pub fn requires_consent(&self) -> bool {
         self.kind_class == KindClass::Mutating
             || self.egresses
             || self.name == "ui.source_funds.evidence.inspect"
+            || crate::consent::private_wallet_read(&self.name)
             || crate::consent::book_set_read(&self.name)
     }
 
     /// `to_responses_tool()`.
     pub fn to_responses_tool(&self) -> Value {
-        // Chat applies narrower status and movement projections than MCP.
+        // Chat omits database-wide counts from status and applies a narrower
+        // movement projection. MCP has its own.
         let description = match self.name.as_str() {
             "ui.transactions.extremes" => concat!(
                 "Read largest and smallest nonzero movements by absolute movementMsat before the limit. ",

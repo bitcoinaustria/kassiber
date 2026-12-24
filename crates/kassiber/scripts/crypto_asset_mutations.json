@@ -2,7 +2,7 @@
   {
     "id": "swap-counter-leg-priced",
     "file": "crates/journals/src/prebuild/pricing.rs",
-    "find": "    Ok(count + counter_legs(conn, scope, &transactions, &priced)?)\n",
+    "find": "    Ok(count + counter_legs(conn, scope, &derived)?)\n",
     "replace": "    Ok(count)\n",
     "expect_failing": [
       "a_cached_btc_rate_prices_both_legs_of_a_btc_swap_and_no_other_swap"
@@ -22,7 +22,7 @@
   {
     "id": "swap-counter-leg-derived-each-pass",
     "file": "crates/journals/src/prebuild/pricing.rs",
-    "find": "    if !earlier.is_empty() {\n        conn.execute(",
+    "find": "    if !cleared.is_empty() {\n        conn.execute(",
     "replace": "    if false {\n        conn.execute(",
     "expect_failing": [
       "a_counter_leg_price_follows_its_pair_on_every_pass"
@@ -32,12 +32,12 @@
   {
     "id": "swap-counter-leg-quiet-pass",
     "file": "crates/journals/src/prebuild/pricing.rs",
-    "find": "        return counter_legs(conn, scope, &transactions, &BTreeSet::new());",
+    "find": "        return counter_legs(conn, scope, &derived);",
     "replace": "        return Ok(0);",
     "expect_failing": [
-      "a_counter_leg_price_follows_its_pair_on_every_pass"
+      "a_swap_between_two_coins_takes_one_value_from_their_own_rates"
     ],
-    "rule": "A pass that prices nothing else still re-derives the counter legs."
+    "rule": "A pass that prices nothing else still gives a newly paired swap one value."
   },
   {
     "id": "untracked-retained-custody-sink",

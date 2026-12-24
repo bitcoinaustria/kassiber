@@ -75,13 +75,15 @@ fn backend_detail(b: Option<&Value>) -> (String, ui::Val) {
 }
 
 pub fn panel(app: &App, tk: &Tk, c: &Conn, width: f32, status: Option<El>) -> Vec<El> {
+    let split = super::overview::active(c) && width >= tk.r(60.);
     let routes = super::actions::provenance_routes(app, c);
     let mut connection = col()
         .key("wd-connection-column")
         .min_w(0.)
         .gap(tk.section_gap())
-        .children(super::signers::keys_card(app, tk, c))
-        .child(details(app, tk, c));
+        .child(details(app, tk, c))
+        .children(super::keys::card(app, tk))
+        .children(super::signers::card(app, tk));
     if !routes.is_empty() {
         connection = connection.child(provenance(app, tk, &routes));
     }
@@ -91,7 +93,7 @@ pub fn panel(app: &App, tk: &Tk, c: &Conn, width: f32, status: Option<El>) -> Ve
         .gap(tk.section_gap())
         .children(status)
         .child(crate::wallets::checks::section(app, tk, c));
-    let mut out = if width >= tk.r(60.) {
+    let mut out = if split {
         vec![
             row()
                 .w_full()
@@ -211,13 +213,41 @@ fn details(app: &App, tk: &Tk, c: &Conn) -> El {
             None,
         ));
     }
-    if !app.prefs.hide_sensitive()
-        && wd
-            .and_then(|w| w.get("descriptor"))
-            .and_then(Value::as_bool)
-            == Some(true)
+    if super::descriptor::available(app, c) {
+        rows.push(super::descriptor::controls(app, tk));
+    } else if wd
+        .and_then(|w| w.get("descriptor"))
+        .and_then(Value::as_bool)
+        == Some(true)
     {
-        rows.push(super::descriptor::controls(app, tk, c));
+        let status = t(
+            if wd
+                .and_then(|w| w.get("change_descriptor"))
+                .and_then(Value::as_bool)
+                == Some(true)
+            {
+                "connections:detail.reveal.descriptorWithChange"
+            } else {
+                "connections:detail.reveal.descriptorOnly"
+            },
+        );
+        let copy = crate::ui::button::icon_button(
+            tk,
+            "wd-reveal-inline",
+            Variant::Ghost,
+            tk.r(1.75),
+            &I::COPY,
+            tk.r(0.94),
+            t("connections:detail.reveal.menuItem"),
+        )
+        .on_press(super::actions::open_reveal);
+        rows.push(field(
+            tk,
+            &t("connections:detail.connectionDetails.descriptorMaterial"),
+            &status,
+            ui::Val::Prose,
+            Some(copy),
+        ));
     }
     if let Some(g) = c.gap {
         rows.push(field(
@@ -299,6 +329,56 @@ fn details(app: &App, tk: &Tk, c: &Conn) -> El {
         .child(col().w_full().px(tk.r(1.0)).py(tk.r(0.75)).child(grid))
 }
 
+pub(super) fn import_warning(batch: &Value, tk: &Tk) -> Option<El> {
+    let review = batch.get("import_review")?;
+    let key = match s(review, "reason")? {
+        "dividend_time" => "connections:detail.imports.checkTime",
+        "csv_bom" => "connections:detail.imports.checkColumn",
+        _ => return None,
+    };
+    Some(
+        text(tc(key, f(review, "rows")? as usize, &[]))
+            .font(tk.tsm(500.0))
+            .color(tk.fg)
+            .wrap()
+            .w_full(),
+    )
+}
+
+/// Surviving records that change, shown on both local and assistant plans.
+pub(crate) fn rollback_warnings(plan: &Value, tk: &Tk) -> Vec<El> {
+    [
+        (
+            "checkpoint_attachments_detached",
+            "connections:detail.imports.checkpointsDetached",
+        ),
+        (
+            "custody_legs_detached",
+            "connections:detail.imports.custodyDetached",
+        ),
+        (
+            "reimport_ranges_cleared",
+            "connections:detail.imports.rangesCleared",
+        ),
+        (
+            "wasabi_coins_cleared",
+            "connections:detail.imports.coinsCleared",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(field, key)| {
+        let count = plan.get(field)?.as_u64().filter(|n| *n > 0)?;
+        Some(
+            text(tc(key, count as usize, &[]))
+                .font(tk.tsm(500.0))
+                .color(tk.fg)
+                .wrap()
+                .w_full(),
+        )
+    })
+    .collect()
+}
+
 /// `ImportRunsPanel`: nothing when the connection has no file imports.
 fn imports(app: &App, tk: &Tk) -> Option<El> {
     let batches = &app.wallets.detail.imports;
@@ -360,6 +440,9 @@ fn imports(app: &App, tk: &Tk) -> Option<El> {
                 ),
             )
             .child(rb);
+        if let Some(warning) = import_warning(b, tk) {
+            item = col().w_full().child(item).child(warning);
+        }
         if i + 1 < n {
             item = item
                 .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)

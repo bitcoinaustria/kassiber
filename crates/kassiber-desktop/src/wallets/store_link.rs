@@ -457,7 +457,7 @@ pub fn mount_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 );
                 if bulk::can_sync(&c) {
                     let label = t("connections:manage.sync");
-                    let enabled = !super::detail::sync_running(app);
+                    let enabled = !super::detail::sync_running_for(app, &c.id);
                     let target = id.clone();
                     let mut item = menu_row(tk, "wallets-ctx-sync", &I::REFRESH_CW, &label, false);
                     if enabled {

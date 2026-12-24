@@ -12,7 +12,11 @@ use network::{NetworkIssue, Proposal};
 mod simulation;
 mod verification;
 use super::script::Script;
-use super::{add::hardware::Method, detail::ui, usb, workspace};
+use super::{
+    add::hardware::{self, Entry, Method},
+    detail::ui,
+    usb, workspace,
+};
 use crate::{
     app::{App, Reply, Ticket, ToastTone},
     i18n::{t, tr},
@@ -25,7 +29,7 @@ use serde_json::{Value, json};
 use std::io::Read;
 
 #[cfg(feature = "pro")]
-pub(super) const SIGNERS: &str = "ui.wallets.signers";
+pub(super) const SIGNERS: &str = "ui.wallets.signing";
 pub(super) const CONFIG: &str = "ui.wallets.configuration";
 #[cfg(feature = "pro")]
 pub(super) const POLICY: &str = "ui.wallets.policy";
@@ -87,7 +91,7 @@ pub(super) struct Setup {
     pub open: bool,
     catalog: Option<(&'static str, Method)>,
     dialog_route: Option<String>,
-    device_filter: Option<TextEdit>,
+    entry: Entry,
     scan: Option<super::airgap::Scan>,
     serial: u64,
     generation: u64,
@@ -348,15 +352,14 @@ pub(super) fn close(a: &mut App) {
     };
 }
 pub(super) fn from_catalog(a: &mut App, id: &'static str, method: Method) {
-    if method == Method::Import || !super::add::hardware::offers(a, id, method) {
+    if !hardware::offers(a, id, method) {
         return;
     }
-    let device_filter =
-        super::add::hardware::active(a).then(|| std::mem::take(&mut a.wallets.add.device_search));
+    let entry = hardware::entry(a);
     super::add::close(a);
     open(a);
     a.wallets.pro.dialog_route = Some(a.route.path().to_owned());
-    a.wallets.pro.device_filter = device_filter;
+    a.wallets.pro.entry = entry;
     a.wallets.pro.catalog = Some((id, method));
 }
 pub(super) fn from_parent(a: &mut App, parent: Parent) {
@@ -369,36 +372,26 @@ pub(super) fn from_parent(a: &mut App, parent: Parent) {
 fn back_to_catalog(a: &mut App) {
     if let Some(parent) = a.wallets.pro.parent.take() {
         close(a);
-        super::accounts::manage(a, &parent.wallet);
+        super::account_groups::manage_wallet(a, &parent.wallet);
         return;
     }
     let Some((id, _)) = a.wallets.pro.catalog else {
         close(a);
         return;
     };
-    let devices = a.wallets.pro.device_filter.take();
+    let entry = a.wallets.pro.entry;
     let category = a.ov.add_category;
     let query = std::mem::take(&mut a.ov.add_search);
     close(a);
     super::add::open(a, None);
     a.ov.add_search = query;
     a.ov.add_category = category;
-    a.ov.add_selected = Some(id);
-    if let Some(filter) = devices {
-        super::add::hardware::show(a);
-        a.wallets.add.device_search = filter;
+    match entry {
+        Entry::Catalog => a.ov.add_selected = Some(id),
+        Entry::Devices => hardware::show(a, None),
+        Entry::Form => hardware::show(a, Some(id)),
     }
 }
-pub(super) fn start(a: &mut App) {
-    if a.locked || a.prefs.hide_sensitive() || a.ov.add_open || visible(a) || super::focused(a) {
-        return;
-    }
-    a.navigate("/connections");
-    if a.route.path() == "/connections" {
-        open(a);
-    }
-}
-
 fn open(a: &mut App) {
     if a.prefs.hide_sensitive() || a.locked {
         return;
@@ -425,13 +418,12 @@ fn leave_demo(a: &mut App) {
 
 pub(super) fn scene_connect(a: &mut App) {
     super::scene_route(a, "/connections");
-    super::add::open(a, None);
-    super::add::hardware::show(a);
-    a.ov.add_selected = Some("coldcard");
+    hardware::show(a, None);
     super::add::settle(a);
 }
 pub(super) fn scene_device(a: &mut App) {
     scene_connect(a);
+    hardware::show(a, Some("coldcard"));
     from_catalog(a, "coldcard", Method::Usb(usb::Device::Coldcard));
     super::common::settle(a);
     let s = &mut a.wallets.pro;
@@ -514,7 +506,7 @@ fn reveal_summary(s: &Setup, tx: &mut Tx) {
 #[cfg(feature = "tooling")]
 pub(super) fn scene_hardware(a: &mut App, model: usb::Device, checked: bool) {
     super::scene_route(a, "/connections");
-    super::add::open(a, Some(model.source()));
+    hardware::show(a, Some(model.source()));
     from_catalog(a, model.source(), Method::Usb(model));
     super::common::settle(a);
     let s = &mut a.wallets.pro;
@@ -548,7 +540,7 @@ pub(super) fn scene_binds(a: &mut App) {
 #[cfg(feature = "tooling")]
 pub(super) fn scene_found(a: &mut App) {
     scene_connect(a);
-    super::add::hardware::scene_found(a);
+    hardware::scene_found(a);
 }
 
 #[cfg(feature = "tooling")]
@@ -987,7 +979,8 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
             close(a);
             a.refresh_reads();
             if nested && let Some(id) = r.data["wallet"].as_str() {
-                a.wallets.accounts = Default::default();
+                a.wallets.account_groups = Default::default();
+                a.wallets.list.invalidate_accounts();
                 a.navigate(&format!("/connections/{id}"));
             }
             a.toast(
@@ -1548,7 +1541,7 @@ fn signer_panel(
     match (&slot.summary, slot.source) {
         (Some(summary), _) => items.push(summary.panel(a, tk, layout, slot)),
         (_, Source::Choose) => {
-            use super::add::picker::{source_icon, source_row};
+            use super::add::picker::method_row;
             let mut sources = col().w_full().gap(tk.r(0.25));
             for (key, icon, title, hint, source) in [
                 (
@@ -1577,10 +1570,11 @@ fn signer_panel(
                     Source::Public,
                 ),
             ] {
-                sources = sources.child(
-                    source_row(tk, key, source_icon(tk, icon), t(title), t(hint), false)
-                        .on_press(move |a: &mut App| change_source(&mut a.wallets.pro, source)),
-                );
+                sources =
+                    sources
+                        .child(method_row(tk, key, icon, t(title), t(hint)).on_press(
+                            move |a: &mut App| change_source(&mut a.wallets.pro, source),
+                        ));
             }
             items.push(sources);
         }
@@ -2125,10 +2119,10 @@ mod tests {
 
     fn bitbox_setup() -> App {
         let mut a = crate::app::tests::quiet_app();
+        a.onboarding.identity = Some(Default::default());
         a.locked = false;
         a.navigate("/connections");
-        super::super::add::open(&mut a, None);
-        a.ov.add_search = TextEdit::new("BitBox02");
+        hardware::show(&mut a, Some("bitbox"));
         from_catalog(&mut a, "bitbox", Method::Usb(usb::Device::BitBox));
         assert!(in_dialog(&a));
         a

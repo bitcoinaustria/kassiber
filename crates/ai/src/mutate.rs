@@ -16,7 +16,8 @@ use kassiber_pyjson::{Key, PyStr, Value};
 
 use crate::catalog::{get_tool_py, KindClass, ToolEntry};
 use crate::executor::{
-    assert_scope, consented, is_advertised, tool_result_denied, Book, ReadHost, Runtime,
+    assert_scope, consented, is_advertised, tool_result_denied, Book, PriceReply, PriceStep,
+    ReadHost, Runtime,
 };
 use crate::projections::{redact_evidence_for_ai, redact_source_funds_for_ai};
 use crate::redact::redact_ai_tool_result;
@@ -415,6 +416,30 @@ pub fn report_export_target(arguments: &Value) -> Result<(&'static str, Value), 
         ],
         _ => &["transaction", "transactions", "source_funds_case"],
     };
+    // Filtering the generic tool arguments must never widen the selected scope.
+    let wallet = get(arguments, "wallet");
+    let wallets = get(arguments, "wallets");
+    if (wallet.is_some() && !allowed.contains(&"wallet"))
+        || (wallets.is_some() && !allowed.contains(&"wallets"))
+    {
+        return Err(AppError::new(
+            "validation",
+            "This export does not support the requested wallet filter. Choose a portfolio summary or wealth statement to select wallets.",
+        ));
+    }
+    let named =
+        |v: &Value| matches!(v, Value::Str(name) if !kassiber_pytext::strip_py(name).is(""));
+    if (wallet.is_some() && wallets.is_some())
+        || wallet.is_some_and(|v| !named(v))
+        || wallets.is_some_and(
+            |v| !matches!(v, Value::List(items) if !items.is_empty() && items.iter().all(named)),
+        )
+    {
+        return Err(AppError::new(
+            "validation",
+            "Select one wallet or a non-empty list of wallets.",
+        ));
+    }
     let mut forwarded: Vec<(Key, Value)> = match arguments {
         Value::Dict(pairs) => pairs
             .iter()
@@ -423,28 +448,12 @@ pub fn report_export_target(arguments: &Value) -> Result<(&'static str, Value), 
             .collect(),
         _ => Vec::new(),
     };
-    if matches!(
-        kind,
-        "ui.reports.export_summary_pdf"
-            | "ui.reports.export_wealth_pdf"
-            | "ui.reports.export_wealth_xlsx"
-            | "ui.reports.export_wealth_csv"
-    ) {
+    if allowed.contains(&"wallets") {
         if let Some(index) = forwarded
             .iter()
             .position(|(key, _)| *key == Key::from("wallet"))
         {
             let (_, wallet) = forwarded.remove(index);
-            if !matches!(wallet, Value::Str(ref v) if !v.is(""))
-                || forwarded
-                    .iter()
-                    .any(|(key, _)| *key == Key::from("wallets"))
-            {
-                return Err(AppError::new(
-                    "validation",
-                    "Select one wallet or a list of wallets.",
-                ));
-            }
             forwarded.push((Key::from("wallets"), Value::List(vec![wallet])));
         }
     }
@@ -655,6 +664,32 @@ fn mutate(
         "ui.journals.quarantine.resolve" => scoped(runtime, host, &mut |book, _| {
             Ok(envelope(kind, book.mutate(kind, arguments, "ai_tool")?))
         }),
+        // Each question is a turn of its own, so the user can lock, go offline
+        // or use the app while Kraken answers.
+        "ui.rates.history.fetch" => {
+            let mut step = PriceStep::Start(arguments);
+            loop {
+                let mut running = None;
+                let answer = scoped(runtime, host, &mut |book, _| {
+                    Ok(match book.price_history(step)? {
+                        PriceReply::Ready(payload) => envelope(kind, payload),
+                        PriceReply::Running(id) => {
+                            running = Some(id);
+                            Value::Null
+                        }
+                    })
+                })?;
+                let Some(id) = running else {
+                    return Ok(answer);
+                };
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                step = if host.stopped() {
+                    PriceStep::Stop(id)
+                } else {
+                    PriceStep::Ask(id)
+                };
+            }
+        }
         "ui.rates.rebuild" | "ui.rates.latest" | "ui.maintenance.configure" => {
             scoped(runtime, host, &mut |book, _| {
                 Ok(envelope(kind, book.mutate(kind, arguments, "gui")?))
@@ -762,6 +797,12 @@ fn mutate(
                     entry, kind, &call_id, arguments, workspace, profile, audit, "executed", None,
                 );
                 let payload = book.custody_assisted_write(kind, arguments, &record)?;
+                Ok(envelope(kind, payload))
+            })
+        }
+        "ui.wallets.groups.save" | "ui.wallets.groups.dissolve" => {
+            scoped(runtime, host, &mut |book, _| {
+                let payload = book.mutate(kind, arguments, "ai_tool")?;
                 Ok(envelope(kind, payload))
             })
         }

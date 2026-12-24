@@ -7,7 +7,14 @@ use kassiber_runtime::store::Book;
 use crate::output::{with_request_id, RequestId};
 use crate::{Daemon, Handled};
 
-pub const KINDS: &[&str] = &["ui.imports.list", "ui.imports.rollback"];
+pub const KINDS: &[&str] = &[
+    "ui.wallets.inbox_preview",
+    "ui.wallets.inbox_plan",
+    "ui.wallets.inbox_apply",
+    "ui.wallets.inbox_select",
+    "ui.imports.list",
+    "ui.imports.rollback",
+];
 
 pub(super) fn optional_string(args: &Value, key: &str) -> Result<Option<String>, AppError> {
     match get(args, key) {
@@ -78,22 +85,37 @@ pub(super) fn handle(
         }
     };
     let book = daemon.book.as_mut().expect("opened book");
-    let payload = if kind == "ui.imports.list" {
+    if kind == "ui.wallets.inbox_preview" {
+        let payload = kassiber_wallets::smart_import::preview(get(args, "paths"))?;
+        return Ok((
+            Some(with_request_id(success(kind, payload), request_id)),
+            false,
+        ));
+    }
+    if matches!(kind, "ui.wallets.inbox_plan" | "ui.wallets.inbox_apply") {
+        let apply = kind == "ui.wallets.inbox_apply";
+        if get(args, "files").is_none() {
+            return Err(AppError::new("validation", "Inspect the selected files first.").into());
+        }
+        let payload = book.inbox_batch(args, apply)?;
+        return Ok((
+            Some(with_request_id(success(kind, payload), request_id)),
+            apply,
+        ));
+    }
+    let payload = if kind == "ui.wallets.inbox_select" {
+        kassiber_wallets::smart_import::select(args)?
+    } else if kind == "ui.imports.list" {
         list(book.as_mut(), args)?
     } else {
         let (_, profile_id) = book.resolve_scope(None, None)?;
         let batch = optional_string(args, "batch")?.ok_or_else(|| {
             AppError::new("validation", "Import run is required.").with_hint("Enter import run.")
         })?;
-        let mut plan = book.import_runs(Operation::Plan {
-            profile_id: profile_id.clone(),
-            batch: batch.clone(),
-        })?;
-        if get(args, "dry_run").is_some_and(truthy) {
-            set(&mut plan, "applied", Value::Bool(false));
-            plan
-        } else {
-            if get(args, "confirm") != Some(&s("DELETE")) {
+        let dry_run = get(args, "dry_run").is_some_and(truthy);
+        if dry_run || get(args, "confirm") != Some(&s("DELETE")) {
+            let mut plan = book.import_runs(Operation::Plan { profile_id, batch })?;
+            if !dry_run {
                 return Err(AppError::new(
                     "validation",
                     "ui.imports.rollback requires confirm='DELETE'",
@@ -107,7 +129,20 @@ pub(super) fn handle(
                 )]))
                 .into());
             }
-            let mut payload = book.import_runs(Operation::Rollback { profile_id, batch })?;
+            set(&mut plan, "applied", Value::Bool(false));
+            plan
+        } else {
+            let plan_digest = optional_string(args, "plan_digest")?.ok_or_else(|| {
+                AppError::new(
+                    "validation",
+                    "Preview this rollback and supply its plan_digest.",
+                )
+            })?;
+            let mut payload = book.import_runs(Operation::Rollback {
+                profile_id,
+                batch,
+                plan_digest,
+            })?;
             set(&mut payload, "applied", Value::Bool(true));
             payload
         }

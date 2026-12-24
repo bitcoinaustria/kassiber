@@ -12,6 +12,9 @@
 //!   `behind`: the `sources.behind` Needs attention read.
 //! - `checks`: the Balance checks card and the book-wide balance check read.
 //! - `node`: routes/NodeConnectionDetail.tsx (+ ConnectionDetail's NodeConnectionContainer).
+//! - `account_groups`: named groups of Bitcoin accounts, their page and their editor.
+//! - `pro`: the wallet setup from public keys (one or more signers), `usb`: the one place that
+//!   talks to a hardware wallet, `watch`: the opt-in live wallet updates.
 //! - `add`: components/kb/AddConnectionDialog.tsx (both steps, every setup form);
 //!   `add::btcpay` and `add::exchange` the BTCPay / exchange setup panels and ExchangeSyncCard.
 //! - `assets`: components/kb/assets/* (the asset scope notice of the exchange card and of an
@@ -20,7 +23,7 @@
 //!   (Rust only).
 //! - `asset_choice`: the asset question before a new provider wallet's import (Rust only).
 
-mod accounts;
+mod account_groups;
 pub mod add;
 mod address_text;
 mod airgap;
@@ -51,10 +54,9 @@ pub mod reimport;
 #[path = "../../../wallets/src/draft/script.rs"]
 mod script;
 mod signer_view;
+#[cfg(feature = "pro")]
 pub(crate) use signer_view::bitcoin_identity;
-pub(crate) use signer_view::{
-    payment_identity, proof_style, receipt as signature_receipt, signer_difference, signing_rule,
-};
+pub(crate) use signer_view::{payment_identity, signing_rule};
 mod marks;
 pub mod sources;
 pub mod store_link;
@@ -77,13 +79,13 @@ pub struct Ui {
     mark: Option<marks::Editor>,
     #[cfg(feature = "pro")]
     pub(crate) inbox: inbox::State,
-    accounts: accounts::State,
     pro: pro::Setup,
     pub list: list::State,
+    account_groups: account_groups::State,
+    // A submitted edit can commit after the editor or the entire list closes.
+    group_write: Option<account_groups::Submitted>,
     pub imports: imports::State,
     pub detail: detail::State,
-    /// Once per unlocked book, even when switching between wallet pages.
-    descriptor_notice_shown: bool,
     pub node: node::State,
     pub add: add::State,
     pub assets: assets::State,
@@ -100,6 +102,17 @@ pub struct Ui {
     pub(super) conn_cache: std::cell::RefCell<conn::Cache>,
 }
 
+impl Ui {
+    /// Cancel only outstanding page reads. Keep the last committed view while
+    /// the new generation loads and leave explicit user actions alone.
+    pub(crate) fn invalidate_page_reads(&mut self) {
+        self.detail.invalidate_page_reads();
+        self.sources.read_ticket = None;
+        self.list.groups_ticket = None;
+        self.checks.card.read_ticket = None;
+    }
+}
+
 /// Whether this area renders `path` (the route without its query).
 pub fn owns(path: &str) -> bool {
     path == "/connections" || path.starts_with("/connections/") || path == "/imports"
@@ -113,13 +126,13 @@ fn named_in_title(app: &App, c: &conn::Conn) -> bool {
 
 /// This title belongs to the in-app toolbar. Keep the native window title generic.
 pub(crate) fn navigation_title(app: &App) -> Option<String> {
-    if accounts::route(app).is_some() {
+    if account_groups::route(app).is_some() {
         if tree::allowed(app)
-            && let Some(group) = accounts::current(app)
+            && let Some(group) = account_groups::current(app)
         {
             return Some(group.label.clone());
         }
-        return Some(crate::i18n::t("connections:accounts.all"));
+        return Some(crate::i18n::t("connections:accountGroups.accounts"));
     }
     let id = route_id(app)?;
     let rows = conn::cached_all(app);
@@ -220,6 +233,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let path = app.route.path();
     let page = if path == "/imports" {
         imports::view(app, cx, tk, layer)
+    } else if account_groups::route(app).is_some() {
+        account_groups::view(app, cx, tk, layer)
     } else if let Some(id) = route_id(app) {
         match conn::snapshot(app) {
             None => detail::skeleton(tk),
@@ -229,8 +244,6 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 Some(c) => detail::view(app, cx, tk, layer, &c),
             },
         }
-    } else if accounts::route(app).is_some() {
-        accounts::view(app, cx, tk)
     } else if app.wallets.add.exchange.card_scene {
         add::exchange::card_scene_view(app, cx, tk)
     } else {
@@ -240,7 +253,6 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     if add::showing(app) {
         add::dialog(app, cx, tk, layer);
     }
-    accounts::mount(app, tk, layer);
     page
 }
 
@@ -314,6 +326,7 @@ pub(crate) fn task_back(app: &mut App) -> bool {
 /// Every frame: start the reads the current route needs (local reads only), advance timers.
 /// True when anything changed.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
+    tree::poll(app);
     let mut changed = add::poll(app, tx);
     changed |= watch::poll(app, tx);
     #[cfg(feature = "pro")]
@@ -326,7 +339,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     if !owns(app.route.path()) {
         return changed;
     }
-    changed |= accounts::poll(app);
+    changed |= account_groups::poll(app);
     changed |= list::poll(app, tx);
     tree::poll(app);
     changed |= imports::poll(app, tx);
@@ -341,7 +354,6 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 pub fn on_leave(app: &mut App, from: &str) {
     app.wallets.mark = None;
     watch::leave(app, from);
-    accounts::leave(app);
     if !tree::area(app) {
         app.wallets.tree = Default::default();
     }
@@ -350,6 +362,7 @@ pub fn on_leave(app: &mut App, from: &str) {
         imports::leave(app);
     } else if from == "/connections" {
         pro::close(app);
+        account_groups::leave(app);
         // `kindFilter`, `statusFilter`, open menus.
         let l = &mut app.wallets.list;
         l.kind = None;
@@ -363,6 +376,10 @@ pub fn on_leave(app: &mut App, from: &str) {
         l.popup = None;
     } else if from.starts_with("/connections/") {
         pro::close(app);
+        account_groups::leave(app);
+        if route_id(app).is_none() && account_groups::route(app).is_none() {
+            app.wallets.tree = Default::default();
+        }
         app.wallets.detail.leave();
         // The Coverage card's dialogs, file check and import result; its read stays.
         let s = &mut app.wallets.sources;
@@ -399,10 +416,8 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if !tag.starts_with("wallets.") {
         return;
     }
+    account_groups::on_reply(app, tag, r);
     list::on_reply(app, tag, r);
-    if tag.starts_with("wallets.accounts.") {
-        accounts::on_reply(app, tag, r);
-    }
     if tag.starts_with("wallets.pro.") {
         pro::on_reply(app, tag, r);
     }
@@ -427,6 +442,10 @@ pub fn on_progress(app: &mut App, tag: &str, request_id: &str, env: &serde_json:
 }
 
 /// Key presses before the shell sees them; true when handled.
+pub(crate) fn private_dialog_open(app: &App) -> bool {
+    app.wallets.account_groups.editing() || detail::export_open(app)
+}
+
 pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if focused(app) && (app.shell.popup.is_some() || app.shell.settings_open) {
         return false;
@@ -452,13 +471,8 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if !owns(app.route.path()) {
         return false;
     }
-    if accounts::editing(app) {
-        if matches!(ev.key, rune::Key::Escape) {
-            return accounts::escape(app);
-        }
-        return false;
-    }
-    detail::on_key(app, ev, tx)
+    (matches!(ev.key, rune::Key::Escape) && account_groups::escape(app))
+        || detail::on_key(app, ev, tx)
         || node::on_key(app, ev, tx)
         || list::on_key(app, ev, tx)
         || imports::on_key(app, ev, tx)
@@ -469,6 +483,12 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 pub fn prime(app: &mut App) {
     common::settle(app);
     let path = app.route.path().to_owned();
+    if account_groups::poll(app) {
+        common::settle(app);
+        if account_groups::poll(app) {
+            common::settle(app);
+        }
+    }
     if path == "/imports" {
         imports::prime(app);
     } else if let Some(id) = route_id(app) {
@@ -487,7 +507,7 @@ use crate::app::Scene;
 /// Named states for `--scene` (headless snapshots and the parity harness); prefix names with
 /// `wallets-`. Each submodule lists its own; they are joined at compile time.
 pub const SCENES: &[Scene] = &join(&[
-    accounts::SCENES,
+    account_groups::SCENES,
     list::SCENES,
     imports::SCENES,
     detail::SCENES,
@@ -498,7 +518,7 @@ pub const SCENES: &[Scene] = &join(&[
     add::exchange::SCENES,
 ]);
 
-const N_SCENES: usize = accounts::SCENES.len()
+const N_SCENES: usize = account_groups::SCENES.len()
     + list::SCENES.len()
     + imports::SCENES.len()
     + detail::SCENES.len()

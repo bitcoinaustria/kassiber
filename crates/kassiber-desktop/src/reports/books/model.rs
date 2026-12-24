@@ -113,38 +113,23 @@ impl Profiles {
     }
 }
 
-/// `BOOK_FILTER_THRESHOLD`: the filter field shows only above this many books.
-pub const BOOK_FILTER_THRESHOLD: usize = 6;
-
-/// `filterWorkspaces`: books whose name or tax policy match, under their set; a set whose own
-/// name matches keeps all of its books.
-pub fn filter_workspaces(workspaces: &[Workspace], query: &str) -> Vec<Workspace> {
-    let needle = query.trim().to_lowercase();
-    if needle.is_empty() {
-        return workspaces.to_vec();
-    }
-    workspaces
+/// A group match includes all its books. Build a view, keeping the complete
+/// workspace for menus, counts and edits even when only one row matches.
+pub fn matching_books<'a>(w: &'a Workspace, needle: &str) -> Vec<&'a Profile> {
+    let group = needle.is_empty() || w.name.to_lowercase().contains(needle);
+    w.profiles
         .iter()
-        .map(|w| {
-            if w.name.to_lowercase().contains(&needle) {
-                w.clone()
-            } else {
-                Workspace {
-                    profiles: w
-                        .profiles
-                        .iter()
-                        .filter(|p| {
-                            format!("{} {}", p.name, p.tax_policy)
-                                .to_lowercase()
-                                .contains(&needle)
-                        })
-                        .cloned()
-                        .collect(),
-                    ..w.clone()
-                }
-            }
+        .filter(|p| {
+            group
+                || [
+                    &p.name,
+                    &p.tax_policy,
+                    &p.fiat_currency,
+                    &region_label(p.country()),
+                ]
+                .iter()
+                .any(|v| v.to_lowercase().contains(needle))
         })
-        .filter(|w| !w.profiles.is_empty())
         .collect()
 }
 
@@ -624,6 +609,30 @@ pub fn start_label(start: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn search_keeps_complete_groups_available_to_book_actions() {
+        let w = Workspace {
+            name: "Familie".into(),
+            profiles: vec![
+                Profile {
+                    name: "Rücklagen".into(),
+                    fiat_currency: "EUR".into(),
+                    ..Default::default()
+                },
+                Profile {
+                    name: "Firma".into(),
+                    fiat_currency: "CHF".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(matching_books(&w, "familie").len(), 2);
+        assert_eq!(matching_books(&w, "rück")[0].name, "Rücklagen");
+        assert_eq!(matching_books(&w, "chf")[0].name, "Firma");
+        assert!(matching_books(&w, "konto").is_empty());
+        assert_eq!(w.profiles.len(), 2);
+    }
     use super::*;
     use crate::i18n::Lang;
 

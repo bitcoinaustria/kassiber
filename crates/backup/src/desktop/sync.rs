@@ -283,7 +283,6 @@ fn fields(c: &Connection, table: &str) -> Result<Vec<String>> {
         c.prepare(&format!("SELECT * FROM main.\"{table}\" LIMIT 0"))
             .map_err(sql_error)?
             .column_names()
-            .iter()
             .map(|name| format!("\"{name}\"")),
     );
     Ok(columns)

@@ -401,10 +401,10 @@ pub fn table(c: &Ctx, cx: &Cx<App>, rows: &[Item]) -> El {
         }
     }
     let pad = tk.r(0.5) * 2.0;
+    // The source column takes 24%. Let the horizontal viewport handle overflow
+    // instead of squeezing the measured headers and amounts.
     let sum: f32 = max_content.iter().map(|w| w + pad).sum();
-    // Never narrower than the columns' content: past the card's width the table scrolls
-    // sideways (below) instead of cutting headers like "Transactions" short.
-    let width = c.inner.max(tk.r(44.0)).max((sum / 0.76).ceil());
+    let width = c.inner.max(tk.r(44.)).max((sum / 0.76).ceil());
     let source_w = width * 0.24;
     let widths: Vec<f32> = max_content
         .iter()

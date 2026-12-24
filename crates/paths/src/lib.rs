@@ -1,9 +1,12 @@
 //! Read-only path resolution. No mkdir, legacy migration, catalog refresh, or
 //! settings rewrite occurs here. Explicit bootstrap belongs to kassiber-store.
+pub mod bitcoin_core;
 pub mod core_storage;
 pub mod document;
 pub mod durable;
 mod error;
+#[cfg(unix)]
+pub mod unix_import;
 #[cfg(windows)]
 pub mod windows;
 pub use error::{Error, ErrorKind, Result};

@@ -8,7 +8,6 @@ use std::rc::Rc;
 use serde_json::{Value, json};
 
 use super::graph::{self, Entry, Payload};
-use super::signatures::Example;
 use crate::app::{App, Reply};
 
 use crate::app::Scene;
@@ -229,29 +228,6 @@ fn open_args(a: &mut App) {
     }
 }
 
-// Keep the fixture's outgoing observation. The synthetic multisig receipts
-// and matching script tags apply only to these isolated presentation scenes.
-fn signatures(a: &mut App, expanded: bool, example: Example) {
-    let id = crate::wallets::detail::scene_spending_history(
-        a,
-        matches!(example, Example::Empty),
-        matches!(example, Example::Proposal),
-    )
-    .unwrap_or_else(|| fx("full").to_owned());
-    open(a, &id);
-    if let Some(p) = local(a, &id) {
-        let mut q = (*p).clone();
-        for n in q.inputs.iter_mut().chain(&mut q.outputs) {
-            if n.ownership.as_deref() == Some("owned") {
-                n.script_type = Some("p2wsh".into());
-                n.address = None;
-            }
-        }
-        graph::scene_local(a, &id, Entry::Ready(Rc::new(q)));
-    }
-    super::signatures::scene(a, expanded, example);
-}
-
 pub const SCENES: &[Scene] = &[
     ("tx-classify", |a| {
         a.navigate("/transactions");
@@ -279,33 +255,40 @@ pub const SCENES: &[Scene] = &[
         super::open(a, fx("liquid"), "details");
         super::settle(a);
     }),
+    // SYNTHETIC: a 2-of-3 payment checked once, signed in two versions, and not yet checked.
+    ("txd-signatures", |a| {
+        open(a, fx("full"));
+        super::signatures::scene(a, false, false);
+    }),
+    ("txd-signatures-versions-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        open(a, fx("full"));
+        super::signatures::scene(a, true, false);
+    }),
+    ("txd-signatures-none", |a| {
+        open(a, fx("full"));
+        super::signatures::scene(a, false, true);
+    }),
+    ("txd-signatures-proposal", |a| {
+        open(a, fx("full"));
+        super::signatures::scene_proposal(a);
+    }),
+    // SYNTHETIC: the same outgoing payment before its first confirmation.
     #[cfg(feature = "pro")]
     ("txd-accelerate", |a| {
-        signatures(a, false, Example::Both);
+        open(a, fx("full"));
+        super::signatures::scene(a, false, false);
         super::bump::scene(a);
     }),
-    // Synthetic receipts, bound to the fixture's real local outgoing row.
-    ("txd-signatures", |a| signatures(a, false, Example::Both)),
-    ("txd-signatures-history", |a| {
-        signatures(a, true, Example::Both)
+    // SYNTHETIC: the raw bytes with an amount selected, and an input with its witness.
+    ("txd-raw", |a| {
+        open(a, fx("full"));
+        super::raw::scene(a, 14);
     }),
-    ("txd-signatures-empty", |a| {
-        signatures(a, false, Example::Empty)
-    }),
-    ("txd-signatures-psbt", |a| {
-        signatures(a, false, Example::Proposal)
-    }),
-    ("txd-signatures-synced", |a| {
-        signatures(a, true, Example::Synced)
-    }),
-    ("txd-signatures-different", |a| {
-        signatures(a, true, Example::Different)
-    }),
-    ("txd-signatures-versions", |a| {
-        signatures(a, false, Example::Versions)
-    }),
-    ("txd-signatures-rechecked", |a| {
-        signatures(a, false, Example::CheckedVersion)
+    ("txd-raw-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        open(a, fx("full"));
+        super::raw::scene(a, 23);
     }),
     // Full local graph: lookup not needed, no explorer for regtest.
     ("txd-src-local", |a| open(a, fx("full"))),
@@ -450,6 +433,30 @@ pub const SCENES: &[Scene] = &[
         .unwrap();
         graph::scene_local(a, id, Entry::Ready(Rc::new(p)));
     }),
+    // SYNTHETIC: an Ark receipt. Its reference is a VTXO, not a transaction.
+    ("txd-ark", |a| {
+        let id = fx("graphless");
+        open(a, id);
+        if let Some(r) = a.detail.open.as_mut().and_then(|o| o.record.as_mut()) {
+            r["paymentMethod"] = json!("Ark");
+            r["externalId"] = Value::Null;
+            r["explorerId"] = Value::Null;
+            r["account"] = json!("Café · Bark");
+            r["counter"] = Value::Null;
+            r["kind"] = json!("income");
+            r["type"] = json!("Income");
+            r["amountSat"] = json!(18400);
+            r["feeSat"] = json!(0);
+            r["eur"] = Value::Null;
+            r["rate"] = Value::Null;
+        }
+        let p = Payload::parse(&json!({"supportLevel":"graphless","transaction":{
+            "id":id,"asset":"BTC","direction":"inbound","amountMsat":18_400_000,
+            "feeMsat":0,"wallet":{"label":"Café · Bark","kind":"custom"}
+        }}))
+        .unwrap();
+        graph::scene_local(a, id, Entry::Ready(Rc::new(p)));
+    }),
     // Privacy mode: explorer links hidden.
     ("txd-src-hidden", |a| {
         a.prefs.privacy = crate::app::Privacy::HideAmounts;
@@ -557,6 +564,28 @@ pub const SCENES: &[Scene] = &[
     ("xfer-trade-hidden", |a| {
         xfer_trade(a, fx("strike_sell"), false);
         a.prefs.privacy = crate::app::Privacy::HideAmounts;
+    }),
+    // SYNTHETIC: an exchange withdrawal nothing is linked to, and one linked to the wallet that
+    // received it, whose chain graph stays below the link.
+    ("xfer-exchange", |a| {
+        let id = fx("strike_sell");
+        xfer_trade(a, id, false);
+        if let Some(r) = a.detail.open.as_mut().and_then(|o| o.record.as_mut()) {
+            r["kind"] = json!("withdrawal");
+            r["type"] = json!("Withdrawal");
+        }
+    }),
+    ("xfer-exchange-linked", |a| {
+        xfer_linked(a, false);
+        let id = fx("linked_in");
+        if let Some(p) = local(a, id) {
+            let mut q = (*p).clone();
+            if let Some(route) = &mut q.swap_route {
+                route.out_leg.wallet.label = Some("Kraken".into());
+                route.out_leg.wallet.kind = Some("kraken".into());
+            }
+            super::graph::scene_local(a, id, Entry::Ready(Rc::new(q)));
+        }
     }),
     // The route card's ⋯ menu (Unlink) on the owner's swap link.
     ("xfer-swap-menu", |a| {

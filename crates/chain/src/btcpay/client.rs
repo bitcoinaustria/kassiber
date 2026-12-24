@@ -281,7 +281,7 @@ impl Greenfield {
                 url,
                 consent,
                 deadline,
-                http::StatusPolicy::Return,
+                http::StatusPolicy::Greenfield,
                 || {
                     HttpRequest::new("GET", url)
                         .and_then(|r| r.header("Accept", "application/json"))
@@ -427,6 +427,76 @@ mod withhold_tests {
             json!({"url":"http://shop.onion","tor_proxy":"127.0.0.1:9050","token":KEY}),
         ] {
             assert!(client(&cfg).is_ok());
+        }
+    }
+
+    #[test]
+    fn greenfield_repeats_only_the_failed_wallet_page_within_the_original_grant() {
+        use crate::btcpay::fetch::{wallet_page, Reads};
+        use kassiber_net::{test_support::FakeProvider, Ledger, Offline};
+        use std::time::Duration;
+
+        let retry = |status, delay: &str| {
+            (
+                status,
+                vec![("Retry-After".to_owned(), delay.to_owned())],
+                format!(r#"{{"message":"temporary failure {KEY}"}}"#),
+            )
+        };
+        let fake = FakeProvider::script(vec![
+            (200, vec![], r#"[{"id":"first"}]"#.into()),
+            retry(502, "0"),
+            retry(504, "0"),
+            (200, vec![], r#"[{"id":"second"}]"#.into()),
+            retry(503, "900"),
+            (
+                403,
+                vec![],
+                r#"{"missingPermission":"btcpay.store.canviewwallet"}"#.into(),
+            ),
+        ])
+        .unwrap();
+        let config =
+            serde_json::json!({"kind":"btcpay","name":"shop","url":fake.base(),"token":KEY});
+        let gate = Gate::new(|| Offline::Online, Ledger::default());
+        let client = Greenfield::from_backend(&config, gate, "test", [1; 32], None).unwrap();
+        assert!(fake.requests().is_empty());
+        let grant = Consent::explicit_trigger(client.request());
+        let reads = Reads {
+            client: &client,
+            consent: &grant,
+            deadline: Instant::now() + Duration::from_secs(10),
+            progress: None,
+        };
+        let mut legacy = false;
+        let mut page = |skip| wallet_page(reads, "shop", "BTC-CHAIN", skip, 100, &mut legacy);
+        for (offset, expected) in [(0, "first"), (100, "second")] {
+            let rows = page(offset).unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(get(&rows[0], "id"), Some(&s(expected)));
+        }
+        let unavailable = page(200).unwrap_err();
+        assert_eq!(unavailable.code, "upstream_error");
+        assert!(unavailable.retryable);
+        assert!(!format!("{unavailable:?}").contains(KEY));
+        assert_eq!(
+            get(unavailable.details.as_ref().unwrap(), "http_status"),
+            Some(&Value::from(503))
+        );
+        assert_eq!(page(200).unwrap_err().code, "auth_error");
+        grant.revoke();
+        assert!(page(200).is_err());
+        assert!(!legacy);
+        let requests = fake.requests();
+        assert_eq!(requests.len(), 6);
+        for (request, skip) in requests.iter().zip([0, 100, 100, 100, 200, 200]) {
+            assert!(request.starts_with("GET "));
+            assert!(request
+                .lines()
+                .next()
+                .unwrap()
+                .contains(&format!("skip={skip}&limit=100 ")));
+            assert!(request.contains(&format!("token {KEY}")));
         }
     }
 

@@ -420,16 +420,36 @@ impl Report {
         }
     }
 
-    /// The years the picker lists: the report's, plus the shown one, newest first.
+    /// The book's current tax year, the only one a planned sale can still join.
+    pub fn current_year(&self) -> i32 {
+        self.year_at(crate::format::now_secs())
+    }
+
+    /// The tax year of an instant (seconds since 1970) in the zone the core cuts years in: on
+    /// New Year's Eve an Austrian book is a year ahead of UTC for an hour.
+    fn year_at(&self, secs: f64) -> i32 {
+        use crate::format::Day;
+        let (zone, start) = self.year_cut();
+        let (days, rest) = ((secs / 86_400.0).floor(), secs.rem_euclid(86_400.0) as u32);
+        let utc = Day::from_epoch_days(days as i64);
+        let (hours, minutes, seconds) = (rest / 3600, rest / 60 % 60, rest % 60);
+        let instant = format!("{}T{hours:02}:{minutes:02}:{seconds:02}Z", utc.iso());
+        let day = crate::tax_calendar::local_day(&zone, &instant)
+            .and_then(|day| Day::parse(&day))
+            .unwrap_or(utc);
+        crate::reports::books::settings_model::year_containing(start, day)
+            .0
+            .y
+    }
+
+    /// The years the picker lists: the report's, the shown and the current one, newest first.
     pub fn years(&self, effective: i32) -> Vec<i32> {
         let mut v: Vec<i32> = if self.available_years.is_empty() {
             vec![effective]
         } else {
             self.available_years.clone()
         };
-        if !v.contains(&effective) {
-            v.push(effective);
-        }
+        v.extend([effective, self.current_year()]);
         v.sort_by(|a, b| b.cmp(a));
         v.dedup();
         v
@@ -1017,6 +1037,13 @@ pub fn readiness(
                 ));
             }
             let blocking = blockers.is_empty() || blockers.iter().any(|b| b.blocking);
+            // A refresh can fail before the source records a persistent
+            // blocker. Review only knows stored facts, so offer repair here.
+            let destination = if first.is_some_and(|b| b.id == "sync_failed") {
+                "/connections"
+            } else {
+                "/review"
+            };
             let mut notice = ready(
                 t("reports:readiness.coreBlocked.title"),
                 detail,
@@ -1026,7 +1053,7 @@ pub fn readiness(
                 } else {
                     Glyph::Alert
                 },
-                Some("/review"),
+                Some(destination),
             );
             if let [only] = blockers.as_slice() {
                 notice.collateral = only.transaction_id.clone();
@@ -1172,6 +1199,16 @@ pub fn encode(s: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_current_year_follows_the_books_zone() {
+        // 31 December 2026, 23:30 UTC.
+        let secs = 1_798_759_800.0;
+        let at = Report::parse(&serde_json::json!({"jurisdictionCode": "AT"}));
+        let generic = Report::parse(&serde_json::json!({"jurisdictionCode": "GENERIC"}));
+        assert_eq!((at.year_at(secs), generic.year_at(secs)), (2027, 2026));
+        assert_eq!(at.year_at(secs - 7200.0), 2026);
+    }
 
     #[test]
     fn rule_summary_uses_the_books_actual_method_and_localizes_country_methods() {
@@ -1380,6 +1417,26 @@ mod tests {
             .detail,
             "3 quarantined items should be resolved before filing."
         );
+    }
+
+    #[test]
+    fn a_refresh_failure_opens_connections_even_without_stored_source_errors() {
+        let core = CoreReadiness::parse(&json!({"ready":false, "blockers":[
+            {"id":"sync_failed","severity":"blocking"}
+        ]}));
+        let got = readiness(
+            &generic(),
+            2.0,
+            2025,
+            Some(&complete()),
+            false,
+            0,
+            &core,
+            &[],
+        );
+        assert_eq!(got.detail, t("reports:readiness.reasons.sync_failed"));
+        assert_eq!(got.href, Some("/connections"));
+        assert_eq!(got.tone, Tone::Alert);
     }
 
     #[test]

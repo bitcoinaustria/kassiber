@@ -218,8 +218,11 @@ The assistant's attachment import uses AI-only kinds that are not in
 `ui.wallets.import_attachment.plan` / `.apply`, `ui.imports.rollback.plan`,
 `ui.attachments.add_from_chat` and `ui.wallets.request_input`. Each names a
 chat file by its id (`file-1` …), never a path. Its `ui.imports.list` and `ui.imports.rollback`
-calls go through the AI executor with plan-digest binding, not the desktop's
-`dry_run` / `confirm` arguments. See
+calls go through the AI executor with a separate consent digest. Desktop
+rollback uses `dry_run: true`, then `confirm: "DELETE"` and the returned
+`plan_digest`. Both paths recheck deletions, custody links, checkpoint
+evidence links and file ranges before writing. The assistant cannot detach
+custody or checkpoint links. See
 [onboarding with the assistant](imports.md#onboarding-an-unsupported-exchange-with-the-assistant).
 
 `supported_kinds` describes daemon capabilities, not renderer authority. The
@@ -285,17 +288,16 @@ still show operator-facing endpoint rows through the existing first-party
 backend-settings permission; that richer local UI view is separate from the
 privacy-hygiene payload and is not what the AI tool receives.
 
-`ui.reports.privacy_mirror` is the north-star local privacy report behind the
-Privacy Mirror page, wallet/transaction detail privacy panels,
-`kassiber reports privacy-mirror`, and the assistant read tool
-`ui_reports_privacy_mirror`. It composes the redacted linkage graph and
-privacy-hygiene facts into exposure summary, adversary cards, wallet,
-transaction, UTXO, timeline, coverage, unknown, evidence-drilldown, and
-worst-risk rows. It is local-only, read-only, advisory-only, and carries
-`evidence_level` on every result. The payload uses the same AI/export redaction
-rules as privacy hygiene: no addresses, scripts, descriptors, xpubs, backend
-URLs/tokens, wallet config JSON, raw JSON, branch/index values, or derivation
-paths. `ui.reports.psbt_privacy` is a desktop/CLI local preflight path for raw
+`ui.reports.privacy_mirror` returns the public-observer findings, coverage
+and conditional interpretations from the local Chain Analysis index. The
+desktop can also receive `local_trails`, up to twelve observed Bitcoin paths
+with physical references for navigation. The report uses wallet ownership
+to select relevant examples without inferring ownership along a path.
+`kassiber reports privacy-mirror` and the assistant tool
+`ui_reports_privacy_mirror` omit these paths and use opaque references for
+investigations. No report read contacts a backend or changes accounting.
+
+`ui.reports.psbt_privacy` is a desktop/CLI local preflight path for raw
 unsigned PSBT text; it is not in the assistant tool catalog, and raw PSBT
 contents must not be exposed to AI. See
 [`privacy-mirror.md`](privacy-mirror.md) for methodology, degraded states,
@@ -320,9 +322,13 @@ The desktop manages [a single local Core session](backends.md#managed-bitcoin-co
 with five Rust-only machine operations. `ui.node.status` (read) takes no
 fields. It reads cached progress and local installation and storage metadata
 without probing. Before first start, `ui.node.location` (operator) accepts
-only `folder`, an existing absolute local parent directory from the native
-picker or null for the default. It previews the location in memory. Only
-Start may create the fixed child folder and save the binding.
+only `folder`, an existing absolute local directory from the native picker or
+null for the default. It previews the location in memory. A directory that
+already holds a mainnet node's `blocks` and `chainstate` is used itself and
+reported as `existing: true` with its `pruned` mode, read from its blocks each
+time; any other becomes the parent of the fixed child folder. Only Start may create the child or the marker file
+and save the binding (`configured: true`); it refuses an existing folder's
+other mode.
 `ui.node.start` (operator) requires `confirm: true`,
 a boolean `download` authorizing installation if missing, and a boolean
 `pruned`. A custom folder requires the exact `location_id` from the last
@@ -348,7 +354,10 @@ only uses the cached, verified bundle and shares the original deadline.
 If bootstrap exceeds three minutes, `tor_timeout` ends the attempt without
 starting Core or switching to a direct connection.
 The SOCKS5 check precedes the Core download or launch. A missing or
-mismatched data folder yields `drive`. Rechecking never starts a job.
+mismatched data folder yields `drive`. Rechecking never starts a job. An
+existing folder can also yield `in_use` (another Core holds its lock; nothing
+was written) or `wrong_chain` (it follows the other side of the
+[2026 split](backends.md#the-2026-chain-split); Core was stopped).
 `ui.node.stop` (operator) takes no fields and requests cancellation
 or shutdown for the current foreground or background session. Daemon
 shutdown cancels only its own foreground worker. Responses contain stage, integer percent, installed flag,
@@ -377,6 +386,73 @@ total as a `node` balance checkpoint. It accepts `wallet`, an optional
 `backend` and `expected_input_version`, holds no write lock while the backend
 answers, and is refused offline and under `KASSIBER_NO_EGRESS`. See
 [checking against a backend](balance-checkpoints.md#checking-against-a-backend).
+
+### Filtered transaction timeline
+
+The optional `timeline` object on `ui.transactions.list` uses the list's
+filters and chronological UTC periods. Omit it for ordinary list results.
+Retained offsets are normalized before grouping and filtering a window.
+Within each lane, full UTC instants (including microseconds) sort first,
+then transaction ID breaks ties. The display minute is never the sort key.
+List and timeline rows keep the original `occurredAt`. When present,
+`timelineAt` supplies the normalized UTC instant for locally built timelines.
+
+- Set `scale` to `year`, `month` (default) or `day`. The response includes
+  a `snapshot`, empty `txs` and `buckets` with `slot`, `count`, `gaps` and
+  `reviews`. Slots are active years, months, dates or `?` for undated rows.
+  A reviewed pair counts once. Its representative prioritizes documented
+  gaps, then review, then the most recent matching leg.
+- Repeat the filters and scale, put the returned snapshot in
+  `timeline.snapshot` and request up to 20 keys in `timeline.slots`.
+  Each wallet-period cell in `cells` references one preview in `txs`.
+  A movement can appear in both lanes. Use bucket totals for overall counts.
+- With one slot and its exact `timeline.wallet` lane label, `events` links
+  chronological positions to `txs`. Use a zero-based `timeline.offset` to
+  jump directly. `nextGap` and `nextReview` locate subsequent affected
+  events in that lane and period.
+
+Pass the top-level `questions: true` on a list or timeline request to have the
+core mark unexplained payments: an included, unquarantined deposit or
+withdrawal with no name, note, tag, tax or kind classification, loan mark,
+commercial link or reviewed movement. Rows then carry `question: true`,
+the overview the labels of all matching `wallets`, buckets a `questions` count, cells a `firstQuestion` position and events a
+`nextQuestion`. Two such payments that fit only each other as a move between
+own wallets (same asset, received between two hours before and 72 hours after
+the send, at most 1% or 2,500 sats missing beside the recorded fee, not
+declined) also carry a `match` with the whole move: `sent`, the `received`
+list, `missingSat` (what was sent but neither arrived nor recorded as the
+fee) and `late`. Each side has `id`, `account`, `occurredAt`, `amountSat` and
+`feeSat`, inside the filter or not. Payments
+without such a match can still have a late one: received up to 30 days after
+the send with at most 1% and at most 2,500 sats missing, `late: true`. A send that no
+single payment fits can have arrived in two or three parts: `received` lists
+them when they add up to exactly what was sent (without its fee) within 72
+hours, in one way only, and no other send could use one of them. A match counts once, where the payment left,
+as `matches`, `firstMatch` and `nextMatch` instead of as questions. An exchange withdrawal
+without any arrival, note, tag or classification carries `missing: true` as
+well and is counted as `missing`, `firstMissing` and `nextMissing` instead,
+whatever text the importer gave it. `timeline.detours` can name up to 500
+payments that `timeline_paths` found to have come back; those of them that ask
+and match the filters count as `missing` too, and still as questions. Repeat it
+with the snapshot. A period's preview shows a history gap
+first, then such a payment. A match
+is a display hint and never changes the books. With this flag, links from the last journal run stay visible
+while only transaction edits or declined matches wait for the next run. After an import, link
+change or upgrade the response behaves as without them and marks no questions.
+
+All modes honor the top-level `limit` (maximum 500). For further records
+pass `nextCursor` as `cursor` on the same request, omitting `timeline.offset`.
+Restart from the overview on `stale_timeline` after a change of journal
+inputs, processing state, scale or filters.
+
+### Transaction search and detail
+
+The command palette calls `ui.transactions.list` with `match_all_terms: true`
+and a nonempty `query` of up to 160 bytes. Each whitespace-separated term
+must occur literally in a field or tag on the same transaction. Both the
+query and the record use Unicode lowercase, preserving accents. The filter
+applies before counting and paging and is bound to the cursor. Omitting the
+flag preserves the usual single-pattern search.
 
 `ui.transactions.resolve` is the narrow local lookup used by deep links and
 global search: it accepts a Kassiber transaction id or external transaction id
@@ -465,9 +541,10 @@ absent from the desktop invoke allowlist.
 `ui.report.blockers` returns the core's `ready` verdict and the book's
 `blockers`. By default this is a maintained read like
 `ui.reports.capital_gains`. A book whose report-read refresh policy is on
-may refresh first. Desktop Review sends `local_only: true` to skip maintenance
-and read the stored state only. The Reports page and AI tools keep their
-existing refresh policies. The collateral blocker includes the
+may refresh first. Desktop Review uses `ui.report.blockers.snapshot` to read
+stored state without maintenance. Older daemons reject this distinct request,
+and Review then shows readiness as unavailable. The Reports page and AI tools
+keep their existing refresh policies. The collateral blocker includes the
 number of unresolved groups in `group_count` and the `transaction_id` of
 the first group's invalid entry or latest unmatched return.
 Strict report failures with code `loan_return_unresolved` include the first
@@ -486,8 +563,8 @@ the same class of data as `ui.transfers.list`. `ui.transfers.suggest` and
 
 ## Transfer pairs and exchange economics
 
-`ui.transfers.list` normally returns the CLI's `transfers list` rows under
-`pairs`. With `priced: true` (the Transfers screen) it adds each leg's
+`ui.transfers.list` is the desktop's pair list: the CLI's `transfers list`
+rows. With `priced: true` (the Transfers screen) it adds each leg's
 `fiat_value` and, for linking a transfer part by part,
 each leg's `unlinked_msat` (its transaction's principal less what the active
 pairs allocate from or to it) and each pair's `shares_legs` (true only for a
@@ -495,19 +572,31 @@ same-asset `manual`, `coinjoin` or `whirlpool` pair at carrying value, the
 pairs whose transactions may take further pairs). Both are read-only
 projections of the stored allocations and say nothing about tax or
 ownership: an uncovered amount is not a disposal, a fee or income, and how
-the journals treat it is read from the quarantine. A further pair is
+the journals treat it is read from the quarantine. Without `priced` the rows
+keep the shape the assistant reads. [Assistant access](ai.md) describes
+the projections available to agents. A further pair is
 still planned and validated in full.
 
 With `{"economics":true}`, `ui.transfers.list` returns the same local analysis
 as `kassiber --machine transfers list --economics`. It cannot be combined with
 `priced: true` or `include_unlinked: true`. The response data contains
-`input_version`, `currency`, `journal_current`, `events`, `routes`, `wallet_search`, `annual`, `total`,
+`snapshot`, `input_version`, `currency`, `journal_current`, `events`, `routes`, `wallet_search`, `annual`, `total`,
 `skipped`, `inactive_count` and `next_offset`. The two counts distinguish
 unusable observations or links from outdated P2P decisions. Missing or stale journals leave the booked
 figures unavailable. The comparison can still use the local observations.
 `limit` (1–250, default 50) and `offset` (default 0) page through events.
-Pass `next_offset` as `offset` until it is null. Restart if `input_version`
-or `wallet_search.graph_revision` changes. The CLI uses `--limit` and `--offset`.
+Pass `next_offset` as `offset` until it is null. The CLI uses `--limit` and `--offset`.
+Compare the opaque `snapshot` on every page, including the first annual
+drilldown. It binds the active workspace and profile, `input_version`,
+`wallet_search.graph_revision`, journal freshness, the last publication
+(processed input version and exact timestamp) and the benchmark quotes used
+across the full result. A corrected quote in a foreign currency can change
+a comparison even when the journal stays current. Republishing the same
+inputs can change routes and booked amounts. If the snapshot changes, discard the
+page, restart at offset zero without a group, and reselect the annual group
+from the new summary. An unavailable annual index returns a validation
+error with `details.unknown_annual_group` set to true. Restart from the
+summary in that case too. The snapshot is a result field only.
 
 The desktop requests `group_routes: true` with `economics: true` for its
 Matches list. The default, CLI and assistant views still page individual
@@ -521,6 +610,10 @@ branch. Open and truncated paths keep their individual rows. Annual
 statistics always use individual purchases and sales. An `annual_index`
 filter restores individual rows even when grouping was requested.
 
+A leg of a wallet that holds its bitcoin on Ark (Coinos Spending or a BTCPay
+Bark wallet) carries `layer: "ark"`. It names the network to display. Its
+`rail` stays `bitcoin`, and matching, routes and the event's `kind` use `rail`.
+
 For purchases and sales, `execution_rate` divides consideration by principal,
 while `effective_rate` uses the payment and wallet movement. A positive
 `effective_premium_pct` means the buyer paid above market or the seller
@@ -531,15 +624,20 @@ the legs' market values in the book currency at the outgoing time.
 
 The comparison uses exact positive local quotes at or before the observation
 within 24 hours, retaining the saved benchmark for a reviewed payment when
-available. It never assumes a stablecoin peg. `execution_delta` subtracts
+available. For trades and swap legs, `LBTC` and `L-BTC` use the
+corresponding BTC quote in the comparison currency. Events and annual
+groups retain the observed ticker. Other assets require their own quotes.
+The comparison never assumes a stablecoin peg. `execution_delta` subtracts
 the principal's market value from the trade consideration. For buys and
 sales, `effective_delta` subtracts the wallet movement's market value from
 the unsigned fiat payment. For conversions it is incoming market value
 minus outgoing market value. Both fields use the displayed currency.
 The differences may reflect timing or spread. Only independently supported
 fees appear in `fees`. On complete same-unit links, `difference_msat` is the
-remaining signed shortfall after known charges. Partial and shared links
-omit the full transfer fee and residual.
+remaining signed shortfall after known charges. A reviewed Liquid transfer
+between `LBTC` and `L-BTC` keeps the full debit and lists observed and
+owner-attested fees separately. Partial and shared links omit the full
+transfer fee and residual.
 
 Annual summaries cover purchases and sales across all pages. Each group
 distinguishes the year, provider, side, asset and currency. The average of
@@ -605,6 +703,46 @@ revision and `limited` flag. The [local search](local-chain-analysis.md#missing-
 uses existing gap candidates and existing observations. A limited search
 may return no paths even when other economic activity is available.
 
+For the desktop timeline, `ui.transfers.list` accepts `economics: true`
+with `timeline_paths: true` and no paging, grouping or annual filter.
+This read returns `input_version`, `limited` and a bounded `paths` array
+with `out_id`, `in_id`, `hops`, `competing`, `gap_id`, `difference_msat` and
+the times `out_at` and `in_at`. `asks` is `question` or `missing` while the
+outgoing payment is unexplained (see `questions` below), otherwise null. It reuses the same
+local search and skips price comparisons and journal projections. The
+assistant continues to use the ordinary economics read.
+
+`ui.chain_analysis.follow.plan` (`transaction`, optional `max_hops` 1 to 6,
+default 3; Rust only, desktop allowlisted, capability `read`) prepares
+following a sent Bitcoin payment forward. It is local and returns `plan_id`,
+the `server` it would ask (`name`, `kind`, `host` without credentials, and
+`wallet_syncs_here`) and the bounds as `effects`. `last` is what the latest
+lookup that went at least as far found, with `looked_up_at`, or null. It is
+worked out again from the stored observations and today's book, so a wallet
+added since counts. The wallet's own sync server
+is the only choice for a wallet that has one. `follow_unavailable` carries a
+`reason`: `no_transaction_id`, `unclear_amount`, `no_server` or `network`.
+`ui.chain_analysis.follow.start` (the same arguments and `plan_id`; capability
+`operator`) checks that the plan is unchanged and returns the receipt of a
+background job, which alone contacts that server. Read it with
+`ui.chain_analysis.jobs.get` and stop it before its next request with
+`ui.chain_analysis.jobs.cancel`. A stopped lookup stores nothing. Its receipt has
+`local_only: false`. A `result` with `status: "refused"` has a `code` and
+`reason` instead of findings: `follow_unavailable` with `unclear_output` when the transaction does not say
+which output is the payment, and with `spender_index` for a Bitcoin Core
+without `txospenderindex`; `follow_unreachable` when the server is silent.
+Otherwise the result has a `status` of `returned`, `resting`, `moved_on` or `unknown`,
+the lists `returned` (`id`, `account`, `occurredAt`, `amountSat`, `hops`,
+`mixed`) and `resting` (`address`, `amountSat`, `hops`, `mixed`), the sums
+`returned_sat`, `resting_sat` and `moved_on_sat`, and why a branch ended in
+`stopped` (`hops`, `many_people`, `busy_address`, `unclear`, `budget`,
+`unavailable`).
+`addresses` lists every stop on a way that led back or to coins that still sit
+there, for adding the missing wallet. `mixed` marks amounts that other coins joined, which are upper limits.
+`fee_sat` is null in that case. `whole` is true only when one receipt is the
+entire payment less the fees on the way. The transactions read are kept as
+reference observations. Nothing is linked or booked.
+
 `ui.transfers.pair_options` (`tx_out`, `tx_in`; Rust only,
 desktop allowlisted, capability `read`) says which ways the book lets two
 transactions be paired before anything is planned: `policies` lists
@@ -650,9 +788,17 @@ they do not take.
 `ui.review.worklist` is the AI-only bounded accounting queue. It composes
 report readiness, quarantine, stale edits, transfer candidates, and heuristic
 loan locks by default; commercial and source-funds sections are opt-in
-categories. Chat requires explicit consent for the first profile list
+categories. Its readiness section omits the collateral blocker's
+`group_count` and `transaction_id`.
+
+Chat requires explicit consent for the first profile list
 or book-set overview per answer, including in full access mode. Both reads
 are limited to the original workspace and keep every book boundary visible.
+The consent record has `can_allow_session: false`. An explicit
+`allow_session` response is reduced to `allow_once`. Denial and timeout
+apply to both tools for the rest of the answer. The daemon ignores any
+caller-supplied `options.provider_session_id` and never resumes a native
+session that received cross-book data.
 
 `ui.journals.quarantine.groups` (quarantine counts and msat totals by reason
 and root cause, with a journal-state-bound member cursor) and
@@ -672,9 +818,15 @@ Wasabi-imported wallets also include privacy-accounting fields such as
 `anonymity_score`, `spent_by`, `excluded_from_coinjoin`, and `key_state`; the
 AI variant drops addresses, labels, branch/index values, and anonymity-history
 details.
-The optional zero-based integer `inventory_page` selects a page of up to
-500 outputs. Omitting it selects the first page. AI retains the wallet-only
-argument contract. The row payload includes `summary.returned_count`,
+An optional zero-based integer `inventory_page` selects up to 500 outputs in
+stable chain order. For an explicit request, a supported inventory echoes the
+applied `inventory_page` at the top level, even for page zero or an empty page.
+Omitting the field returns the original first sample without the echo.
+Reject a missing or different page number before appending rows. Older daemons
+can silently ignore the request. Each request reads the active book, wallet,
+rows, totals and freshness in one database snapshot. Separate requests can
+observe different refreshes.
+The row payload is capped and includes `summary.returned_count`,
 `summary.count`, `summary.truncated`, and `summary.row_limit`; asset totals and
 freshness counts are computed against the full active inventory, not just the
 returned rows. The response includes backend name/kind only; it never returns
@@ -725,6 +877,17 @@ new forward metadata edit; it never updates or deletes prior history rows.
 For a P2P booking, `revert_scope: "whole"` permits only a complete event
 reversal. Its reversal has `revert_scope: "recompare"`. Reopen the payment
 comparison to book again, so a subsequent use of the payment is respected.
+For the desktop exclusion notification, pass `require_current_exclusion=true`,
+`field="excluded"`, the saved transaction and event IDs, and `expected_scope`.
+The service takes the writer lock before checking that the transaction is
+still excluded and that the event is the last edit to that field in append
+order. A superseded exclusion returns `conflict` without a write. Edits to
+other fields do not invalidate the action. Older daemons reject the extra
+argument. Never retry a failed notification action as an unguarded revert.
+Explicit history restores, including CLI and assistant restores, omit this flag.
+To undo any other announced edit as a whole, pass `require_current=true`
+without `field`, again with `expected_scope`. It returns `conflict` once any
+field of that edit has been written again. The assistant cannot send it.
 
 `ai.providers.set_api_key` accepts
 `{"name":"provider","api_key":"..."}` or `{"name":"provider","api_key":null}`.
@@ -783,17 +946,30 @@ for a model it did not ask. `ai.chat` on it fails before any request with
 `ai_cli_proxy_format_unknown`.
 
 `ui.profiles.switch` accepts `{"profile_id":"..."}` and updates the active
-book set / book (`context_workspace` / `context_profile` internally) after the
+group / book (`context_workspace` / `context_profile` internally) after the
 database is already unlocked. It does not create a per-book passphrase
-boundary; SQLCipher encryption is database-level.
+boundary. SQLCipher encryption is database-level.
+
+`ui.profiles.separate_plan` and `ui.profiles.separate` are local desktop
+admin operations. Neither is an AI or MCP tool. Both require the open
+book’s `expected_scope`. The plan returns a revision, label, file count
+and counts of wallets, transactions and attachments. Applying requires
+the same revision, `confirm: "MOVE"`, the current label in `confirm_profile`,
+a new public set `name`, and `new_passphrase_secret` (at least 12 characters).
+Local authorization requires `auth_response.passphrase_secret` for the
+source database or `auth_response.plaintext_move_ack` of `MOVE BOOK` for
+a plaintext source. Success switches the source session to a remaining
+book and returns `moved`, `project_id` and `cleanup_required`. If cleanup is
+required, check the old attachments directory for remaining copies.
+See [storage and sharing limits](privacy-and-security.md#local-storage).
 
 `ui.profiles.create` accepts `{"workspace_id":"...","label":"..."}` and creates
-a new book in that book set. `workspace` and `profile` remain the daemon/API
-names for book set and book. It inherits fiat currency, tax country, long-term
-period, and gains algorithm from the active book in that set when available;
-otherwise it uses the first book in the set, then generic EUR/FIFO defaults for
-empty sets. It can also accept `source_profile_id` to copy those settings from a
-specific book in the same set; a book of the same country also keeps the
+a new book in that group. `workspace` and `profile` remain the daemon/API
+names for group and book. It inherits fiat currency, tax country, long-term
+period, and gains algorithm from the active book in that group when available.
+Otherwise it uses the first book in the group, then generic EUR/FIFO defaults for
+empty groups. It can also accept `source_profile_id` to copy those settings from a
+specific book in the same group. A book of the same country also keeps the
 source's own tax calendar. Wallets, accounts/buckets, and transactions are
 not copied. The new book becomes active.
 
@@ -839,6 +1015,11 @@ Each side includes up to 100 lot portions with a truncation flag.
 Remaining basis covers the entire projection. Subsequent reads pass
 `expected_snapshot` from the first read. This local projection is
 separate from the assistant's aggregate comparison.
+`compare: {"sell":{"amount":"0.1"}}` (also as text, from the CLI) plans one
+future sale and returns `planned_sale` instead
+([fields](tax-variants.md#planning-a-sale)). The assistant and MCP use
+`ui_reports_plan_sale` instead. Two refusals differ: `comparison_blocked` means the book has open
+issues, `scenario_blocked` that only the tried rules leave rows unresolved.
 
 For scenario comparisons and saves, `include_activity: true` returns the
 first 100 changed rows per variant in chronological order with row ID
@@ -870,19 +1051,22 @@ Stale inputs or a changed snapshot require a new comparison.
 The desktop also sends `expected_input_version` on both the preview and
 application of active settings. Changes after preview require fresh review.
 
-`ui.workspace.create` accepts `{"label":"..."}` and creates an empty book set.
-`workspace` remains the daemon/API name. The daemon makes the new book set
-current and clears the active book until the user creates or switches to
-books inside that set.
+`ui.workspace.create` accepts `{"label":"..."}` and creates an empty group
+inside the current database. The daemon makes this workspace current and
+clears the active book until the user creates or switches to a book. A new
+book set uses `ui.projects.create` and has a separate database.
+Encrypted creation initializes and verifies the database in a temporary
+directory before publishing the new folder and selecting it in the catalog.
+An encryption failure leaves the previous selection unchanged.
 
 `ui.workspace.delete` accepts
-`{"confirm":"DELETE","confirm_workspace":"..."}` for the current book set. Like
-wallet deletes, encrypted databases require `args.auth_response.passphrase_secret`
-and plaintext databases require `DELETE LOCAL DATA`.
+`{"confirm":"DELETE","confirm_workspace":"..."}` for the current group.
+Encrypted databases require `args.auth_response.passphrase_secret` and
+plaintext databases require `DELETE LOCAL DATA`.
 
 `ui.profiles.reset_data` accepts
 `{"confirm":"RESET","confirm_profile":"...","clear_shared_rates":false,"wipe_everything":false}`
-for the current book. It keeps the current book set, book, bucket/account
+for the current book. It keeps the current group, book, bucket/account
 rows, wallet connection rows, configured backends and every decision and
 document, then deletes synced transactions, journals and observer state. It
 also empties every wallet source's sync checkpoint (keeping its pause and
@@ -936,6 +1120,51 @@ re-supplies auth for the host it wants to reach.
 Both endpoints are desktop mutating kinds because they touch local RPC/cookie
 state and are not AI tools.
 
+<a id="wasabi-on-this-computer"></a>
+
+`ui.backends.wasabi.find` and `ui.backends.wasabi.history` (`wallet`) read the
+Wasabi running on this computer, each only on its own request
+([what they read](imports.md#wasabi-wallet)). Both answer with a `state`. A
+situation the user can resolve is a state, not an error: `not_installed`,
+`rpc_off`, `remote_address`, `other_network` (with `network`), `not_running`,
+`busy`, `login_refused`, `not_loaded`, `not_found`, `unexpected_answer`. With `ready`,
+`find` returns the wallet names in `wallets`; `history` returns `wallet`,
+`transactions`, `coinjoins`, `unconfirmed`, `first`, `last`, `syncing`,
+`coins_unavailable`, `read` and `same`. `same` is the wallet of the book whose
+history this is, or null: `wallet_id`, `wallet`, `known` transactions, and
+whether the history can be imported there (`update`).
+
+The history itself stays in the daemon's memory: a long one is larger than a
+request line may be. `ui.wallets.import_file` takes the id in `read` as
+`wasabi_read` instead of `source_bundle` and records the run. The daemon holds
+one history, for the book it was read in, until it is imported, another is read
+or the book closes; then the id answers `wasabi_read_expired`. Neither request
+stores anything, and no reply contains the RPC login or key paths.
+
+`ui.backends.wasabi.keys` (`wallet` as Wasabi names it, `into` the wallet of the
+book, `expected_scope`) reads the public keys of that wallet's SegWit and
+Taproot accounts and adds those the book's wallet does not watch yet. It answers
+the same states, and `ready` with the number `added`, never a key. None of the
+three is an AI tool.
+
+`ui.wallets.read_public_export` is a local, desktop-only read requiring
+the unlocked book and matching `expected_scope`. Supply exactly one of
+`source_file` or `wallet_material`. For a bare extended key, resubmit
+the returned `bare_key` as text with an explicit `script_type`.
+The book selects the Bitcoin environment, with mainnet for an unbound
+book. Supported inputs include public Core descriptor lists, Sparrow
+descriptor text, Specter DIY exports, BIP84 account keys with origins,
+supported watch-only Electrum files and existing native P2WSH policies
+in Caravan or Coldcard format. Plaintext BSMS records must match their
+first address and any explicit change branch. The result contains the
+network and one or more accounts with canonical public material, script,
+optional threshold, key origins and first addresses. The user selects
+one account before saving through `ui.wallets.create`. The desktop keeps
+this reply out of its general read cache. Pass the selected canonical
+`wallet_material` unchanged. A Core list with a single receive `/0/*` row
+stays a one-row list so preview and save preserve its receive-only scope.
+A standalone `/0/*` descriptor keeps the existing implicit change branch.
+
 `ui.wallets.create` is the desktop connection setup path for local/imported
 wallet sources. It accepts `label`, `kind`, and the same wallet config fields
 the CLI stores (`backend`, `chain`, `network`, `descriptor`,
@@ -977,10 +1206,23 @@ address when present. The daemon does not persist anything; callers use the
 preview to confirm a descriptor produces the expected wallet before
 committing.
 
+<a id="review-operations"></a>
+
 `ui.wallets.import_file` accepts `wallet`, `source_file`, and `source_format`
 for wallet-scoped CSV/JSON imports, and `changed_rows` (`skip` or `import`),
 the answer to an `import_changed_rows` refusal
 ([re-importing a newer export](imports.md#re-importing-a-newer-export)).
+For both this request and `ui.connections.exchange.sync`,
+`error.details.rows` contains up to 20 examples. The desktop uses
+`occurred_at`, `asset`, `stored_amount`, `file_amount`, `stored_fee` and
+`file_fee` to show the differences. Both values in a pair are exact decimal
+strings in the indicated asset. For a sync the file fields hold the exchange's
+values. The desktop returns `error.details.changed_rows_digest` as `args.changed_rows_digest`
+with its answer. The daemon checks the wallet, source format and all
+unresolved differences again before writing. A changed set produces a new
+question. If the differences disappeared, the old answer is invalid.
+A saved error code alone cannot authorize an answer. Older clients that
+pass a choice without the digest retain the CLI's explicit option.
 `source_format="bisq_csv"` also requires `companion_file` and `timezone`, and
 imports the [Bisq](../exchanges/bisq.md) escrow ledger in full mode, with
 `wallet` optional. Wallet CSV import results include `inserted_records`,
@@ -1036,6 +1278,8 @@ into a wallet-scoped `wasabi` source, returns `wasabi_transactions`,
 Wasabi wallet metadata plus durable UTXO anonymity evidence. Raw wallet JSON,
 full key paths, public keys, xpub/extpub material, encrypted secrets, and
 backend URLs remain outside daemon/UI/AI outputs.
+With `record_run: true` an inline Wasabi bundle records an import run that can
+be undone.
 The result also includes `matched`, `skipped_unmatched`, and
 `skipped_ambiguous` in relevant mode, or `matched`, `unmatched`, `ambiguous`,
 `excluded`, and `reconciliation_records` in Bull Bitcoin/Coinfinity/Pocket full
@@ -1200,14 +1444,48 @@ defaults `all` for read-only and `single` for wallet history), and either
 steps, and a pre-filled `/api-keys/authorize` link the user opens in their own
 browser.
 
-`ui.connections.btcpay.test` makes a single Greenfield request against
+`ui.connections.btcpay.test` sends a Greenfield GET using
 the saved-backend or inline instance credentials plus `store_id` (and optional
 `payment_method_id`, defaulting to `BTC-CHAIN`) to confirm that wallet history
 is readable. It returns `{backend, store_id, payment_method_id, ok: true}` on
 success, and otherwise propagates the structured error codes (`auth_error`
 with `details.missing_permission`, `not_found`, `network_error`) the sync path
-uses. `ui.backends.btcpay.test` stays a one-request store-list probe for
-connection health. Nothing is persisted.
+uses. `ui.backends.btcpay.test` checks connection health by listing stores.
+Both checks can [retry the same GET](backends.md#btcpay-server-greenfield-api)
+within the original grant and deadline. Neither saves a result.
+
+### Exchange and Coinos reads
+
+[Exchange setup and sync](exchange-desktop.md#daemon-kinds) and Coinos
+account reads can finish out of order. Match replies by `request_id`. The
+daemon accepts up to eight simultaneous provider reads and one sync per
+wallet. Exceeding either limit returns the retryable
+`project_operation_in_progress`. Local status stays available during
+provider requests and backoff. Each read has a single terminal response.
+A finite JSONL input ending at EOF drains accepted requests. Explicit
+shutdown, lock and book replacement cancel outstanding reads. If setup has
+already committed, the create response still identifies the saved wallets
+and any Coinos `refresh` targets. The cancelled first sync returns
+`sync_error.code` of `cancelled` and writes neither history nor a sync receipt.
+
+Live JSONL clients can include `report_progress: true` alongside a nonempty
+string `request_id` at the top level. This applies to exchange test, preview,
+create and sync and to Coinos test, discovery and create. During a read the
+daemon may send `<request kind>.progress` with that ID before the terminal
+response. It samples changes at most once per second. The data contains
+only `requests` (HTTP attempts started, including retries) and
+`wait_seconds` (the current provider pause rounded up, otherwise zero).
+Total read time depends on how much history remains and any further
+pauses. Clients that omit the flag receive only the terminal response.
+
+`ui.connections.exchange.cancel` is a local operator action. Pass only
+`target_request_id`, a nonempty string naming a pending exchange test or
+preview or a Coinos test or discovery. A unique match returns
+`cancelled: true` and the original read ends with `cancelled`. A missing,
+ambiguous or ineligible target returns `cancelled: false`. There is no
+standing cancellation for a future request. The desktop uses this on
+dismissal and input changes, even during an active freshness run. The assistant and MCP have no access to
+these requests.
 
 `ui.connections.coinos.key_guide`, `.test`, `.discover` and `.create` are the
 desktop's one Coinos setup (Rust only, never AI tools;
@@ -1220,8 +1498,10 @@ of the payment list) and `create` with `sync: true` (the account's first
 sync) contact Coinos, each under a consent for that request. `discover`
 returns the plan (wallets with free labels, counts, held and Savings rows,
 the on-chain and Liquid counterparts no owned wallet observes, prompts) and
-writes nothing; `create` checks every input and label before its first write
-and removes what it created when a later step fails.
+writes nothing. `create` checks the inputs and labels, reserves the writer
+and commits the local bundle together. A local failure rolls back the
+bundle. If the optional first account sync fails after that commit, the
+connection stays saved and the result includes `sync_error`.
 
 `ui.connections.bullbitcoin_wallet.create` configures Bull's unified mobile
 wallet CSV in one of two modes. The default `wallet_sources` mode accepts
@@ -1295,23 +1575,25 @@ names to remove. `wallet_material`
 overwrites the receive/change descriptors when present so users can paste a
 fresh export to fix a typo. `ui.wallets.delete` accepts
 `{"wallet":"...","confirm":"DELETE","confirm_wallet":"...","cascade":true|false}`.
-Both kinds are sensitive local-state changes: encrypted databases require
-`args.auth_response.passphrase_secret`, verified with the same throwaway
-SQLCipher round-trip used by reveal requests; plaintext databases require an
-explicit acknowledgement (`CHANGE LOCAL DATA` for updates, `DELETE LOCAL DATA`
-for deletes). An update that only renames the wallet (`label` alone) needs
-neither: a name opens no connection and changes no accounting. Any config
-change or `clear` beside it still asks, and the desktop's Edit dialog shows the
-passphrase or acknowledgement field only then. `{"wallet":"...","deprecated":true|false}` archives or restores the
-wallet. It is authenticated like every other update: besides taking the wallet
-out of Refresh all and background refresh once it has synced (a wallet that never
-synced, and a forced-full sync of all wallets, still include it; see
-[backends](backends.md)), `deprecated` decides custody's owner when two wallets
-claim the same coins (the non-archived one wins), so it is an accounting input.
-The desktop's Archive dialog is the plaintext acknowledgement on a plaintext book
-and asks for the passphrase on an encrypted one. Asking for the state the wallet
-is already in writes nothing (journal inputs stay as they are), so a repeated or
-retried request has no effect.
+The desktop uses the unlocked session for these operations. It sends
+`expected_scope` (the open workspace and profile IDs) and `expected_wallet_id`.
+The latter must equal both `wallet` and the resolved source ID. Deletion also
+requires `confirm` and the exact current label in `confirm_wallet`. The desktop
+sends these after a single confirmation that names the source and describes
+the cascade. These checks guard against acting on the wrong source. They
+are not independent authentication.
+
+For compatibility, requests without `expected_wallet_id` still require
+`args.auth_response.passphrase_secret` on encrypted databases or a plaintext
+acknowledgement (`CHANGE LOCAL DATA` or `DELETE LOCAL DATA`), except for
+label-only updates. Wallet export authorization is unchanged.
+
+`{"wallet":"...","deprecated":true|false}` archives or restores the
+wallet. Once the wallet has synced, archiving removes it from Refresh all
+and background refresh. A forced full sync still includes it (see
+[backends](backends.md)). When two wallets claim the same coins, the
+non-archived one wins, so `deprecated` is an accounting input. Requesting
+the current state again leaves the journal inputs unchanged.
 
 For a store-wide archive or restore the desktop sends each wallet ID with
 `expected_exclusive_store: {"backend":"…","store_id":"…"}`. This condition
@@ -1321,6 +1603,95 @@ store. A moved, shared or detached wallet causes a conflict. An individual
 wallet action omits this condition and uses the same authentication.
 
 ## Desktop invoke contract
+
+`ui.projects.rename` updates the open set’s public catalog name. It takes
+`project_id`, `expected_name` and `name`. The open database root must match
+exactly one catalog entry with that ID and previous name. The new name
+must be unique ignoring case, trimmed and 1–80 characters without control
+characters. This desktop-only action returns the updated catalog entry.
+It does not open a database, move files, select a set or change credentials.
+
+[Smart Import](smart-import.md) has four native desktop operations.
+`ui.wallets.inbox_preview` accepts `paths`, a list of selected files and
+folders, and returns numbered `files` and `truncated`. Ready files, recognized
+statements and public wallet policies include a `digest`. The other
+operations require `expected_scope`. `ui.wallets.inbox_select` takes the same
+`paths`, a one-based `index` and that file's `digest`, reads the file again and
+hands it to its own review. A bank statement returns `source_format` and up to
+250 `payment_rows` with position, booking date, amount and currency only, or
+null if it cannot be parsed. A public wallet policy returns
+`source_format: "wallet_material"` and a canonical `wallet_material` string.
+Neither returns a path or authorizes a write. Ready exports go through the
+import plan. The two plan operations take the
+same `paths` and `files` containing the reviewed `{index, digest}` pairs.
+`ui.wallets.inbox_plan` simulates the imports locally and returns the fresh
+scan, a `token`, proposed `items` with destinations, asset scope and counts,
+and `review` indices withheld from the batch. `ui.wallets.inbox_apply` also
+requires that token, a nonempty `selected` list of unique proposed indices
+and `confirm: true`. The server recomputes the plan and verifies the active
+book and input revision under the write lock. It commits all selected
+imports together and returns per-file run IDs, counts and journal status.
+A successful apply closes the daemon session like a desktop file import.
+None of these operations is a chat or MCP tool.
+
+`ui.reports.private_origins` requires `expected_scope` with the open workspace
+and profile IDs. The daemon checks the scope again in the report's SQLite
+snapshot. The only other argument is an optional `review` object following the
+[private origins format](private-origins.md#review-a-snapshot). It takes no
+paths, selectors or caller-provided inventory. This sensitive read returns
+outpoints, wallet IDs, integer msat strings and review categories. It performs
+no sync or journal maintenance. The desktop never caches or retries it.
+
+The local [Bitcoin account group](desktop.md#bitcoin-account-groups) kinds
+use the active book. `ui.wallets.groups.list` returns the groups, their members,
+observed integer `balance_msat` or null, `overlap` and `stale` flags, and a
+`version` for each group. Pass that version, the `group` ID and a zero-based
+`page` to `ui.wallets.groups.activity`. The desktop sends `expected_scope`.
+The read groups local BTC observations by native txid before paging, with
+25 entries per page. Each account keeps its wallet ID and observation count.
+A single observation has a row ID. Repeats have a null `id` and `delta_msat`.
+For transactions with at most 25 observations across all accounts, the desktop
+also gets each repeated account's `records` with local ID, time and individual
+`delta_msat`. These records are omitted from AI and MCP results. Ambiguous
+movement returns a null aggregate. Reload the list after membership or input changes.
+`ui.wallets.groups.options` accepts a `group` ID for edits. Omit it for creation.
+The response field `activates_group_schema` is true when saving would
+create the optional membership table for the entire project database.
+Show the compatibility warning before saving. The revision covers this
+flag, which is not a request argument. MCP checks the pinned book's
+options before allowing a write. It refuses to enable the project-wide
+table and requires a fresh revision after the user enables it in Kassiber.
+In chat, every group change requires individual approval in every permission
+mode. Wait for `ai.chat.tool_consent_required` before prompting. It includes
+the summary of the change and sets `can_allow_session` to false.
+Both `ui.wallets.groups.save` and `ui.wallets.groups.dissolve` require
+`expected_scope`, the options' `revision` and its `input_version` as
+`expected_input_version`. Save replaces the complete `members` list of wallet
+IDs and the `label`. Dissolve requires an existing group. The writer checks
+the selection, identities, active book and version again under the write lock.
+The group ID never serves as a wallet ID.
+
+`ui.wallets.addresses` is a local read for the desktop's **Addresses** tab.
+It requires `expected_scope`, the exact `wallet` id, `branch` (0 receive or
+1 change), a non-hardened starting `index`, positive `count` and boolean
+`export`. A page allows up to 100 rows and stops at index 2147483647.
+An export allows up to 1,000 rows and rejects a range that crosses that
+boundary. Both return the wallet id, network, branch, starting index,
+observer epoch, tip height and rows of addresses with local output counts
+and satoshi balances. The read checks the bound network, paired public
+descriptors and fresh BDK checkpoint. It rechecks the expected book in
+the same database snapshot as the observer. It takes no file path, performs no
+sync and exposes no descriptor or configuration. The desktop writes the
+CSV after the user chooses a new file.
+
+The [Assistant](ai.md#agent-access) and [MCP](mcp.md) can request a separate
+projection with full agent access. The executor checks the original project
+and book and takes only `wallet`, `branch`, `index` and `count` (1–20).
+It fixes `export` to false and returns the wallet, network, branch, starting
+index, tip height and rows with index, address, output count, unspent coin
+count and integer `balance_msat`. The observer epoch stays local.
+
+### Wallet inspection and setup
 
 Both modes require `expected_scope` and an admin session for
 `ui.wallets.inspection` and `ui.wallets.configuration`. The paired desktop
@@ -1342,7 +1713,7 @@ match one Bitcoin source and the same configured Electrum backend.
 The fetch uses a narrowly scoped grant. Direct fallback and graph
 follow-up are disabled. The Assistant and MCP cannot start a subscription.
 
-In Pro, `ui.wallets.signers` action `inbox` reads up to six saved proposals
+In Pro, `ui.wallets.signing` action `inbox` reads up to six saved proposals
 per page in the active profile. It returns counts, revision references
 and observation flags. Up to 32 submitted transaction references can be
 matched to unique local transaction rows. This action never returns PSBTs,
@@ -1394,13 +1765,14 @@ Electrum lookup for `transaction_hex` can contact a server.
   requires an empty history and marks transferred events. `Export` requires
   active tracking. `Observe` records a policy change for a tracked account.
   Successful edits return the updated history and revision, except deletion.
-  Only Pro `ui.wallets.signers` accepts new `Address` and `Signer` checks.
+  Only Pro `ui.wallets.signing` accepts new `Address` and `Signer` checks.
   The latter rechecks the signed challenge and discards the proof.
 - `statuses` accepts `wallet` and 1 to 100 distinct transaction row IDs
   in `rows`. Only matching Bitcoin outflows with a receipt return a txid,
   source, verified count and threshold. The response omits wtxids, key
   identifiers and names.
-- `transaction_hex` takes `row` and the Bitcoin `txid`. It reads one
+- `transaction_hex` takes `row` and the Bitcoin `txid`. The desktop uses
+  [`ui.transactions.raw`](#raw-transaction-bytes) instead. This action reads one
   incoming or outgoing observation in the active workspace and profile.
   The source is the row's stored bytes or the matching local BDK wallet.
   Historical reads work while sync is paused or stale, even without a
@@ -1444,23 +1816,15 @@ standard network in the request without reading a wallet or storing anything.
 `ui.wallets.configuration` accepts `network`, `accounts` (up to 512 Core
 descriptor rows), `import_preview` (public Bitcoin wallet material),
 `preview` (public accounts, network, threshold and optional `script_type`),
-`create` (rechecks material before saving both branches and local names),
-`export` (wallet and matching policy) and `output_descriptor` (wallet ID).
-The last action reads only the named descriptor wallet in the active book.
-It serializes a checksummed public Bitcoin descriptor from typed keys.
-For a pair, the multipath descriptor must expand back to both branches.
-The response contains `wallet` and either `descriptor` or `supported: false`.
-For accounts with a validated signer roster, a successful response and
-the ordinary Pro receive or address inspection preview also include
-`account_id` and `policy_id`. These bind local observations to the
-displayed account without exposing the roster in those responses.
-Descriptor reads include `record_exports: true` only when enabled. Receive
-previews restrict history to the last comparison at the displayed branch
+`create` (rechecks material before saving both branches and local names) and
+`export` (wallet and matching policy).
+For accounts with a validated signer roster, the ordinary Pro receive or
+address inspection preview includes `account_id` and `policy_id`, like
+[`ui.wallets.output_descriptor`](#public-bitcoin-output-descriptor). These bind
+local observations to the displayed account without exposing the roster.
+Receive previews restrict history to the last comparison at the displayed branch
 and index, omit signer metadata and flag observed changes to tracked
 policies with `checks_policy_changed`.
-Reading the descriptor needs no sync, hardware connection or second authentication. The desktop
-requests it only on an explicit view, QR or copy action and keeps it out
-of the shared read cache.
 
 Rust callers can read `kassiber_wallets::draft::signers::policy_snapshot`
 under one database snapshot. It validates both descriptor branches and
@@ -1493,27 +1857,17 @@ It uses the active book’s Bitcoin network and returns `network` and the
 first address for each branch. Each row includes the branch and index,
 script type and policy where recognized, and only the origin fingerprints
 and paths present in the export. It never echoes account keys, accepts a
-backend or performs discovery. The desktop discards the preview on edit.
-Saving uses `ui.wallets.create` with the reviewed network and the same inputs.
+backend or performs discovery. The desktop's import form uses
+`ui.wallets.read_public_export` instead.
 
-The configuration kind also handles explicit
-[Bitcoin account grouping](kassiber-pro.md#group-accounts-under-a-wallet).
-
-- `group_list` returns groups in the current book, their member accounts,
-  local inventory totals and freshness. A missing or inconsistent inventory
-  or a repeated outpoint suppresses the group total.
-- `group_options` takes an anchor `wallet` and returns the selectable
-  accounts, current membership, a revision and an optional next account
-  index. `group_save` requires that anchor, `revision`, `label` and 2 to
-  256 distinct `members`. `group_dissolve` requires the anchor and revision.
-  `create` accepts `account_group` with `wallet`, `revision` and `label` to
-  add the new account in the same commit. A changed roster or duplicated
-  script set rolls back the operation.
-- `group_activity` takes a `group` ID and zero-based `page`. After page
-  zero, pass the returned `version` binding membership and book inputs.
-  Each page covers up to 25 payments, keeping account observations distinct
-  within each native Bitcoin transaction ID. Ambiguous changes have a null
-  `delta_msat`. A group ID is never a payment or sync target.
+The configuration kind also adds what the group kinds above leave out.
+`group_list` returns each member's script, signing rule, account path and
+index. `group_options` takes an anchor `wallet` and returns a revision and an
+optional next account index. `create` accepts `account_group` with `wallet`,
+`revision` and `label` to add the new account to the group in the same commit.
+A changed roster or duplicated script set rolls back the operation. The same
+kind still accepts `group_save`, `group_dissolve` and `group_activity`. The
+desktop uses the `ui.wallets.groups` kinds for them.
 
 The desktop and bundled daemon include [experimental Pro](kassiber-pro.md).
 The desktop supplies the path of its local opt-in marker via
@@ -1626,7 +1980,7 @@ Pro operations follow.
   records. A multisig setup review includes the round-two coordinator
   file in `bsms` for explicit export before creation. Optional signer
   names stay separate from the public policy.
-- `ui.wallets.signers` with `action: "create"` revalidates the setup and
+- `ui.wallets.signing` with `action: "create"` revalidates the setup and
   reviewed descriptor pair and saves the wallet and labels atomically.
   `list` returns the wallet's current policy, names, revision and ten
   signature records at a time. To continue, pass the returned positive
@@ -1637,7 +1991,7 @@ Pro operations follow.
   `verify` requires the displayed `policy` digest and a transaction ID. It
   checks the local BDK witness and records the verified key set. These
   actions make no network calls.
-- Pro-only `ui.wallets.signers` action `health` takes `wallet`, `policy`
+- `ui.wallets.signing` action `health` takes `wallet`, `policy`
   and `fingerprint`. It returns a fresh nonce, message, path and USB
   capability. Supply the nonce with `device: true` for the BIP84 public
   display material or with a compact Base64 `signature` to verify the
@@ -1646,7 +2000,7 @@ Pro operations follow.
   keeps no challenge state. Only the separate explicit `checks` action
   saves a result. The Pro summary with
   `include_queue` includes the policy digest as `policy_id` for reminders.
-- The same `ui.wallets.signers` method accepts `queue`, `resume` and
+- The same `ui.wallets.signing` method accepts `queue`, `resume` and
   `discard` with a wallet ID and the saved proposal's `revision` (null
   for initial save). `queue` rechecks the reviewed `proposal` and any
   `previous` partial PSBT. It merges approvals for that exact proposal,
@@ -1659,7 +2013,7 @@ Pro operations follow.
   views `held` maps each reserved outpoint to its proposal ID or `true`
   when unavailable. A conflicting proposal includes the distinct valid
   spending IDs in `conflict_txids`. The bell receives only the conflict flag.
-- `ui.wallets.signers` with `action: "organize"` accepts the wallet,
+- `ui.wallets.signing` with `action: "organize"` accepts the wallet,
   workspace revision, kind, subjects and detail. These store coin locks
   and tags, collection rules, spending preferences and notes. A send policy
   requires `limit` in satoshis or null. Only an explicit `clear_restriction: true`
@@ -1798,51 +2152,6 @@ Pro operations follow.
   and, when applicable, the tracked output on that Electrum session.
   Recheck failure stops submission. Never retry a lost response automatically.
 
-The [Smart Import inbox](smart-import.md) starts with local desktop reads.
-`ui.wallets.inbox_preview` accepts `paths`, a list of selected local files or
-folders, and returns numbered results. A `suggested_source` index identifies
-one export covering the other files in its group. Alternatively,
-`suggested_sources` lists the nonoverlapping whole files that together
-cover it. Neither grants authority to merge rows. A ready export with reason
-`crypto_history` uses all supported crypto in new wallet setup.
-`ui.wallets.inbox_select` accepts the same list, a one-based `index` and an
-eligible item's `digest`. For a validated descriptor export or a supported
-mixed JSON wallet (`public_only`), separate digest domains bind the
-canonical public policy. A `sparrow_wallet` hint (`check_sparrow` or
-`unlock_sparrow`) has no digest or selection. For a public policy,
-selection returns only `source_format`
-and a revalidated public `wallet_material` string for local watch-only setup.
-There is no path or import token for this case. For a bank statement it returns `source_format`
-and up to 20 `payment_rows` with position, booking date, amount and currency
-only. A parse refusal sets `payment_rows` to null. For a ready export it
-returns a `source_file`, `source_format` and `preview_token` to the native form.
-Only a unique compatible destination in the active profile adds a
-`suggested_wallet` ID with `match_reason` of `same_file` or `provider_id`.
-Treat this as a form default. Confirm the chosen wallet separately and
-retain the import token. Neither response belongs in the shared cache or
-the agent tool catalog.
-Keep that token through `ui.wallets.import_preview`, `ui.wallets.create` and
-`ui.wallets.import_file`. Each step rechecks the selection. A changed file
-requires another inspection. In this individual flow, creation and import
-remain separate operations.
-
-For whole-file selection, `ui.wallets.inbox_plan` accepts `expected_scope`,
-`paths` and `files` containing each remaining ready export's `index` and
-`digest`, including folded alternatives. It returns a private `token`,
-`items` with file index, format, destination label, new-wallet and crypto
-flags and transaction counts, plus the excluded indices in `review`.
-The desktop mutation `ui.wallets.inbox_apply` takes the same inputs, the
-token, a nonempty `selected` array of distinct proposed indices and
-`confirm: true`. The daemon rebuilds the plan, verifies scope, source
-bindings, book inputs, wallet configuration and effects, then writes the
-selection in one transaction. Each result item includes its `batch_id`.
-Totals use `imported`, `updated` and `skipped`. For both folder operations
-the counts are disjoint. A row refreshed by the provider counts only as
-`updated`, even when the underlying import run also counts it among the
-rows skipped for insertion. The `journals` result
-describes the separate post-commit refresh. A stale plan needs a fresh
-review. Both operations stay outside agent tools and the shared read cache.
-
 `ui.reports.preview_layout` is a scoped, read-only desktop request. It
 takes a report kind, its typed export options and a one-based page number.
 The source-of-funds variant requires the current review fingerprint.
@@ -1978,7 +2287,17 @@ before the kind's handler runs, the daemon compares it with the open book
 and refuses a mismatch with `stale_context`, so nothing in that request
 reaches a handler, a provider or a tool. Desktop dialogs that span an
 asynchronous step use it, and every desktop `ai.chat` turn carries the book
-it was asked in (see [AI](ai.md)).
+it was asked in (see [AI](ai.md)). The exchange and Coinos handlers
+retain the checked book context. They check it again when preparing a
+read, under the write lock when saving a connection and before publishing
+a sync. A change of active book during a request cannot redirect the save.
+
+Successful `ui.wallets.import_file` and `ui.wallets.import_samourai`
+requests normally end the desktop daemon session.
+If an exchange read is pending, the session stays open. The file receives
+its own receipt immediately after import. A sync checks the current book
+again when it publishes, including any rows just imported. Lock, shutdown,
+offline mode and a book switch still interrupt outstanding reads.
 
 `status.data.database_encrypted` reflects the live database file, so desktop
 views should prefer it over persisted UI identity when deciding whether a
@@ -2209,7 +2528,26 @@ and optionally drains due jobs. `ui.wallets.sync` now delegates to that same
 daemon-owned queue with `rates=false`; when a wallet is supplied it is
 source-scoped to that wallet, while a book/global refresh can enqueue the
 remaining wallet, rate, and journal jobs without duplicating the already queued
-source. `ui.freshness.cancel`, `ui.freshness.pause`, and `ui.freshness.resume`
+source.
+
+The desktop uses `ui.wallets.sync_checked` for **Sync Current Wallet**,
+Refresh and Full rescan on non-exchange wallet pages, and the Spending and
+Savings refreshes after [Coinos setup](coinos.md#desktop-setup). Exchange API wallets
+use `ui.connections.exchange.sync` instead. The desktop supplies the active
+book scope when known, but that path has no `expected_wallet_id` check.
+
+The daemon advertises `ui.wallets.sync_checked` in
+`daemon.ready`. It requires `expected_scope`, `wallet`, `expected_wallet_id`
+and an explicit `process_journals` boolean. The menu sends `false`. Refresh
+and Full rescan on the page send `true` for the usual local journal step.
+Coinos follow-ups also send `true` and use the ID from the save reply for
+both `wallet` and `expected_wallet_id`.
+The plan must select that single ID. A reassigned name or a name matching
+another wallet's ID returns `stale_context` before queueing work or contacting a backend.
+The worker revalidates the selection before execution. The desktop never
+falls back to a label-only request if a different daemon starts.
+
+`ui.freshness.cancel`, `ui.freshness.pause`, and `ui.freshness.resume`
 mutate the job/source state. `ui.freshness.cancel` also accepts
 `target_request_id` to cancel an active or queued freshness request (including
 prefetch and direct-sync stages before a queue `job_id` exists), and when both
@@ -2219,8 +2557,9 @@ Their entire response, including `result`, uses the shared freshness UI
 projection. Private source checkpoints stay in SQLite and are omitted from
 cancel, pause, and resume results as well as status snapshots.
 
-Every user-triggered `ui.wallets.sync` (unless `process_journals: false`),
-`ui.wallets.import_file`, `ui.wallets.document_import.import`,
+Every user-triggered `ui.wallets.sync` or `ui.wallets.sync_checked`
+(unless `process_journals: false`),
+`ui.wallets.import_file`, `ui.wallets.inbox_apply`, `ui.wallets.document_import.import`,
 `ui.wallets.import_samourai` and confirmed BTCPay Bark conversion finishes
 with the local journal step. This runs exact
 automatic transfer pairing followed by a rebuild, recorded as the book's
@@ -2309,7 +2648,9 @@ Liquid graphs already present on the row are never replaced. A private source
 checkpoint advances the scan even past failed rows so the next sync can cover
 leftovers. Job results contain counts only. Completion emits the existing
 `ui.freshness.background` event, whose desktop query invalidation includes
-`ui.transactions.graph`. Ordinary graph reads remain local; the desktop's
+`ui.transactions.graph`. A graph-only completion or graph worker failure
+refreshes the display without requesting journal maintenance. A separate
+book refresh can still request maintenance. Ordinary graph reads remain local; the desktop's
 automatic wallet-backend lookup and the explicit lookup button are the only
 graph reads that reach a backend.
 
@@ -2351,7 +2692,8 @@ process memory.
 
 First sync progress phases are `discovery`, `backend_fetch`, `decode_enrich`,
 `import`, `rate_coverage`, `journal_refresh`, `done`, and `error`. The streaming
-`ui.wallets.sync.progress` and `ui.freshness.run.progress` records include the
+`ui.wallets.sync.progress`, `ui.wallets.sync_checked.progress` and
+`ui.freshness.run.progress` records include the
 phase plus source identifiers. When several wallets sync at once, each wallet's
 prefetch records (`discovery`, `backend_fetch`, `decode_enrich` without a
 `job_id`) keep their own order, but their interleaving between wallets is not
@@ -2524,11 +2866,17 @@ certificate's error details carry `reason` (`expired`, `not_yet_valid`,
 
 ## Lightning node kinds
 
-`ui.connections.node.snapshot` and `ui.reports.lightning_profitability`
-route through the book service in
+`ui.reports.lightning_profitability` is a book read: `args.connection` (a
+wallet id or label) and optional `args.start` and `args.end` (whole UTC days,
+`YYYY-MM-DD`). Amounts are integer msat. `summary` is null until the node was
+synced once by a build that stores its earnings
+([Lightning result](lightning-opsec.md#the-lightning-result)).
+
+`ui.connections.node.snapshot` contacts the node. It routes through the book
+service in
 [`crates/kassiber/src/real_store/lightning.rs`](../../crates/kassiber/src/real_store/lightning.rs),
 which calls the LND and Core Lightning clients in
-[`crates/chain/src/lightning`](../../crates/chain/src/lightning.rs). Each
+[`crates/chain/src/lightning`](../../crates/chain/src/lightning.rs). The
 request takes `args.connection` (a wallet id or label that resolves to a
 Lightning-kind wallet) and optional `args.window_days` (default 30, max 365).
 The daemon resolves the wallet and dispatches the read for its kind. `lnd` and
@@ -2543,11 +2891,11 @@ exposed to the desktop use these camelCase booleans; they never include
 peer pubkeys, channel funding outpoints, short channel ids, descriptors,
 backend URLs/tokens, raw wallet config, or other identity graph data.
 
-Only these explicit requests grant node acquisition; book open, status and
+Only this explicit request grants node acquisition; book open, status and
 configuration reads remain inert. Scope/config changes between resources
 refuse before another read or publication. Transport errors retain the
-documented raw-response redactions. The AI tool of the same name returns the
-redacted variant described in [Lightning discard policy](lightning-opsec.md).
+documented raw-response redactions. The AI tools of the same names return the
+redacted variants described in [Lightning discard policy](lightning-opsec.md).
 The port record is the
 [Lightning product checkpoint](rust-shell.md#lightning-profitability-product-wiring-r5).
 
@@ -2560,6 +2908,87 @@ interactive prompt only if a controlling TTY is attached. The desktop's
 supervisor uses the existing `auth_required` challenge and a secret-store bridge whose
 passphrase reply is consumed in daemon memory; terminal broker workers use
 inherited anonymous fds and never put the passphrase in daemon JSON.
+
+## Public Bitcoin output descriptor
+
+`ui.wallets.output_descriptor` is an explicit desktop-only, admin-class
+request. It requires `expected_scope` and an exact `wallet` id in the active
+book. It returns that id and a checksummed `descriptor` built from
+typed public Bitcoin keys. For a wallet with a validated signer roster it adds
+`account_id`, `policy_id` and, when the user records exports, `record_exports:
+true`. A combined policy must expand back to the wallet's
+receive and change branches. Invalid or ambiguous material fails without
+returning the parser input. Liquid, Silent Payments and spending keys are
+excluded. There is no backend request, file argument, AI tool or MCP tool.
+The desktop excludes this reply from its shared cache.
+
+## Signature checks
+
+Four kinds report which keys signed a Bitcoin payment and hold the user's names
+for them. All require `expected_scope`, checked again in the snapshot that reads
+or writes, read only the active book and contact nothing. The two reads also have an [AI and MCP projection](ai.md) without
+fingerprints. Checking and renaming are desktop-only and admin-class.
+
+- `ui.transactions.signatures` takes an outgoing Bitcoin `row` and returns its
+  wallet's rule (`required` of `total`, and `policy`, a hash of the network,
+  threshold and keys), the saved `checks` newest first, their `count` and
+  `next` for the following page (`through`). Each check has `source`
+  (`witness`, or `psbt` for one recorded on a proposal by another build),
+  `wtxid`, the time of the first check and the `keys` that signed. `versions`
+  says that the payment was checked with different signer sets; a transaction
+  ID leaves out the signatures, so both can be valid. Once there is a check,
+  `stored` is the `wtxid` of the version in the book. `unchecked` is true until
+  that version has a check: a verified signature stays valid, so the desktop
+  offers no second one.
+- `ui.transactions.signatures.verify` takes `row` and the `policy` just shown.
+  It needs a current sync (`signature_sync_required`). It takes every previous
+  output and key origin from the wallet, verifies each signature over the
+  whole transaction (`SIGHASH_ALL`, or a Taproot key-path signature with the
+  default hash and no annex) and runs each script on its witness. A foreign
+  input, a missing or invalid signature (`signature_invalid`) or different keys
+  on different inputs (`signature_mixed_keys`) saves nothing.
+  Checking the same version again adds no entry.
+- `ui.wallets.signers` takes a `wallet` and returns its rule, `signers`
+  (master `fingerprint`, `name` and `number`, the key's place in the list), a `revision` and the checked `payments`
+  by latest check.
+- `ui.wallets.signers.rename` takes `wallet`, `policy`, `revision` and all
+  `names` by fingerprint. Names are distinct, at most 40 characters, or empty.
+
+Covered wallets are descriptor wallets with matching receive and change
+branches: native SegWit single-key and sorted multisig, and key-path Taproot.
+Others return `supported: false`. `first_save` is true until this project has
+a saved name or check; the desktop then says that
+[older builds cannot open it](database-compatibility.md#opt-in-schema-groups)
+afterwards. A changed rule or key set starts a new history. A saved check keeps
+the names of its time; a key named only later shows its current name with
+`named_later`. A check proves which keys signed the
+stored transaction, not who held them, when they signed or in what order, and
+anyone who can write to the book can alter it. The kinds change no balance,
+journal, tax or ownership data.
+
+## Raw transaction bytes
+
+`ui.transactions.raw` is an explicit desktop-only, admin-class read. It
+requires `expected_scope` and takes a transaction `row` of the active book. The
+row must be a Bitcoin observation with a transaction ID. The bytes come from
+the row's own stored observation or the wallet's stored BDK history, which
+needs no current sync. They must hash to the row's transaction ID. Stored
+copies, or a stored `wtxid`, that disagree on the witness are refused with
+`transaction_bytes_inconsistent`.
+
+`lookup: "wallet_electrum"` additionally allows one request to the wallet's own
+Electrum server when no bytes are stored
+([conditions](privacy-and-security.md#external-requests-complete-list)). A
+failed request returns `supported: false` with `reason: "electrum_failed"`.
+Other rows without bytes return just `supported: false`. The read never writes.
+
+A result holds `row`, `txid`, `wtxid`, `hex`, `source` (`local` or
+`wallet_electrum`) and `fields`. Fields cover every byte once, in wire order:
+`at` and `len` count bytes, `kind` names the field and `value` holds its
+decoded number, address or signature hash type. `part` (`input`, `output` or
+`witness`), `index` and a witness `item` locate it. A witness stack past the
+item limit stays one `witness_data` field. The desktop only displays these; it
+does not parse transactions. The reply is excluded from its shared cache.
 
 ## Reveal kinds (local-auth round-trip)
 
@@ -2583,7 +3012,7 @@ Plaintext databases have no database passphrase to re-check, so reveal clients
 must send `args.auth_response = {"plaintext_reveal_ack": "COPY LOCAL SECRET"}`
 after the user types that exact acknowledgement.
 The public Bitcoin output descriptor described above uses a separate
-configuration action. For other stored material, the desktop wallet
+request. For other stored material, the desktop wallet
 detail screen allowlists only `wallets.reveal_descriptor`
 from this owner-reveal surface. It uses the passphrase round-trip for encrypted
 books or the plaintext acknowledgement for unencrypted books, then copies the

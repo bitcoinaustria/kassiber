@@ -29,17 +29,20 @@ pub fn view(app: &App, tk: &Tk, s: &Snapshot, width: f32) -> Option<El> {
         ReadinessIcon::ShieldAlert => &I::SHIELD_ALERT,
         ReadinessIcon::CheckCircle => &I::CIRCLE_CHECK,
     };
-    // `sm` and up: one row; below it the button drops its label and the block stacks.
+    // Keep the main action visible beside a dock, even at larger text scales.
     let narrow = width < tk.r(40.0);
-    let mut left = row()
-        .key("readiness-row")
-        .gap(tk.r(0.75))
-        .center_y()
-        .grow(1.0)
-        .min_w(0.0);
+    let attention = !r.connect_source && !matches!(r.tone, ToneKind::Good | ToneKind::Neutral);
+    let mut left = if narrow && attention {
+        rune::col().items_start()
+    } else {
+        row().center_y()
+    }
+    .key("readiness-row")
+    .gap(tk.r(if narrow { 0.375 } else { 0.75 }))
+    .grow(1.0)
+    .min_w(0.0);
     // Only what needs doing is shown (ready, or a sync running, shows just the last sync): a
     // quiet line in the tone's ink with its icon, a link or button to the fix.
-    let attention = !r.connect_source && !matches!(r.tone, ToneKind::Good | ToneKind::Neutral);
     if r.connect_source && crate::onboarding::node::has_next_action(app) {
         left = left.child(
             text(t("onboarding:node.firstWallet"))
@@ -52,7 +55,7 @@ pub fn view(app: &App, tk: &Tk, s: &Snapshot, width: f32) -> Option<El> {
             text(r_detail)
                 .font(if narrow { tk.txs(400.0) } else { tk.tsm(400.0) })
                 .color(tk.muted_fg)
-                .truncate(),
+                .wrap(),
         );
     } else if attention {
         let busy = r.reprocess && app.busy.processing;
@@ -76,6 +79,8 @@ pub fn view(app: &App, tk: &Tk, s: &Snapshot, width: f32) -> Option<El> {
                 text(title.clone())
                     .font(tk.tsm(500.0))
                     .color(tone.text)
+                    .wrap()
+                    .min_w(0.)
                     .group_opacity(1.0, 0.8),
             )
             .help(r_detail.clone());
@@ -99,7 +104,7 @@ pub fn view(app: &App, tk: &Tk, s: &Snapshot, width: f32) -> Option<El> {
             text(r_detail)
                 .font(if narrow { tk.txs(400.0) } else { tk.tsm(400.0) })
                 .color(tk.muted_fg)
-                .truncate(),
+                .wrap(),
         );
     } else if app.demo.active.is_none()
         && let Some(sync) = crate::wallets::list::sync_line(app, tk)
@@ -117,14 +122,17 @@ pub fn view(app: &App, tk: &Tk, s: &Snapshot, width: f32) -> Option<El> {
         None
     };
     Some(
-        row()
-            .key("welcome")
-            .w_full()
-            .gap(tk.r(0.75))
-            .center_y()
-            .justify_between()
-            .child(left)
-            .children(action),
+        (if narrow && app.ov.edit.on {
+            rune::col().items_start()
+        } else {
+            row().center_y()
+        })
+        .key("welcome")
+        .w_full()
+        .gap(tk.r(0.75))
+        .justify_between()
+        .child(left)
+        .children(action),
     )
 }
 
@@ -162,27 +170,34 @@ fn first_source(app: &App, tk: &Tk, narrow: bool) -> El {
     .on_press(super::open_add_connection)
 }
 
-/// A fresh local book has no widgets to populate yet. Keep all source-specific
-/// setup, search and filtering in the same picker that populated books use.
-pub fn choose_source(tk: &Tk, width: f32, height: f32) -> El {
+/// An empty book has nothing for the widgets to show. A node being set up keeps its own next step.
+pub(super) fn wants_first_source(app: &App, s: &Snapshot) -> bool {
+    s.needs_first_source()
+        && !app.ov.skip_first_source
+        && !app.ov.edit.on
+        && app.demo.active.is_none()
+        && !crate::onboarding::node::has_next_action(app)
+}
+
+/// The first-source page. Every row opens the picker that books with sources use.
+pub(super) fn choose_source(tk: &Tk, height: f32) -> El {
     use crate::ui::button::{Size, Variant, button};
     use crate::wallets::add;
-    let search = t("onboarding:local.search");
+    let search = t("overview:firstSource.search");
     let field = row()
         .key("first-search")
         .role("button")
         .label(search.clone())
         .focusable(true)
         .w_full()
-        .min_h(tk.r(3.))
-        .px(tk.r(1.))
+        .min_h(tk.r(2.5))
+        .px(tk.r(0.75))
         .center_y()
         .gap(tk.r(0.75))
-        .radius(tk.r(0.75))
-        .fill(tk.card)
+        .radius(tk.r(0.625))
         .border(1., tk.input)
         .hover(tk.row_hover)
-        .child(ic(&I::SEARCH, tk.r(1.125), tk.muted_fg))
+        .child(ic(&I::SEARCH, tk.r(1.), tk.muted_fg))
         .child(
             text(search)
                 .font(tk.tsm(400.))
@@ -191,36 +206,25 @@ pub fn choose_source(tk: &Tk, width: f32, height: f32) -> El {
                 .min_w(0.)
                 .wrap(),
         )
-        .on_press(open_wallets);
+        .on_press(super::open_add_connection);
     let mut list = rune::col().w_full().gap(tk.r(0.125));
-    for (id, icon, label, action) in [
+    for (id, icon, action) in [
         (
             "wallets",
             &I::WALLET,
-            "onboarding:local.wallet",
-            open_wallets as fn(&mut App),
+            super::open_add_connection as fn(&mut App),
         ),
-        (
-            "exchanges",
-            &I::DATABASE,
-            "onboarding:local.exchange",
-            open_exchanges,
-        ),
-        (
-            "files",
-            &I::FILE_UP,
-            "onboarding:local.files",
-            add::open_files,
-        ),
+        ("exchanges", &I::DATABASE, open_exchanges),
+        ("files", &I::FILE_UP, add::open_files),
     ] {
-        let title = t(label);
+        let title = t(&format!("overview:firstSource.{id}"));
         list = list.child(
             row()
                 .key(format!("first-{id}"))
                 .w_full()
-                .px(tk.r(1.))
-                .min_h(tk.r(3.))
-                .gap(tk.r(0.875))
+                .px(tk.r(0.75))
+                .min_h(tk.r(2.75))
+                .gap(tk.r(0.75))
                 .center_y()
                 .radius(tk.r(0.625))
                 .hover(tk.row_hover)
@@ -228,7 +232,7 @@ pub fn choose_source(tk: &Tk, width: f32, height: f32) -> El {
                 .focusable(true)
                 .label(title.clone())
                 .on_press(action)
-                .child(ic(icon, tk.r(1.125), tk.muted_fg))
+                .child(ic(icon, tk.r(1.), tk.muted_fg))
                 .child(
                     text(title)
                         .font(tk.tsm(500.))
@@ -243,15 +247,11 @@ pub fn choose_source(tk: &Tk, width: f32, height: f32) -> El {
     let body = rune::col()
         .key("first-source")
         .w_full()
-        .max_w(tk.r(30.))
-        .gap(tk.r(1.25))
+        .max_w(tk.r(28.))
+        .gap(tk.r(1.))
         .child(
-            text(t("onboarding:local.title"))
-                .font(
-                    rune::TextStyle::new(tk.r(if width < 440. { 1.375 } else { 1.75 }), 600.)
-                        .lh(tk.r(2.2))
-                        .tracking(-0.6),
-                )
+            text(t("overview:firstSource.title"))
+                .font(tk.txl(600.))
                 .color(tk.fg)
                 .role("heading")
                 .level(2)
@@ -260,34 +260,25 @@ pub fn choose_source(tk: &Tk, width: f32, height: f32) -> El {
         .child(field)
         .child(list)
         .child(
-            row()
-                .w_full()
-                .justify_center()
-                .pt(tk.r(0.75))
-                .border_sides([1., 0., 0., 0.], tk.border)
-                .child(
-                    button(
-                        tk,
-                        "first-later",
-                        Variant::Ghost,
-                        Size::Sm,
-                        None,
-                        &t("onboarding:local.explore"),
-                        true,
-                    )
-                    .on_press(|a: &mut App| a.ov.first_source = false),
-                ),
+            row().child(
+                button(
+                    tk,
+                    "first-later",
+                    Variant::Ghost,
+                    Size::Sm,
+                    None,
+                    &t("overview:firstSource.later"),
+                    true,
+                )
+                .on_press(|a: &mut App| a.ov.skip_first_source = true),
+            ),
         );
-    // app-main already scrolls. A second scroll view has no intrinsic height here.
+    // The page already scrolls, so the column only has to fill it.
     rune::col()
         .w_full()
         .min_h(height.max(0.))
         .center()
         .child(body)
-}
-
-fn open_wallets(app: &mut App) {
-    crate::wallets::add::open(app, None);
 }
 
 fn open_exchanges(app: &mut App) {

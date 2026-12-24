@@ -29,9 +29,22 @@ pub(super) fn public_export(text: &str) -> Option<String> {
     }
     let material = lines.join("\n");
     let config = crate::material::normalize(&material, &Value::Null).ok()?;
-    let public = crate::interchange::output_descriptor(&config).ok()?;
+    let public = crate::descriptors::encode_public(&config)?;
     let check = |value: &str| crate::preview::preview(&json!({"wallet_material":value}));
     (check(&material).ok()? == check(&public).ok()?).then_some(public)
+}
+
+/// MVStore is also used by other software. This hint can only open an empty
+/// public export form, never the selected database.
+pub(super) fn possible_sparrow_database(path: &Path, bytes: &[u8]) -> bool {
+    bytes.starts_with(b"H:2,")
+        && bytes[..bytes.len().min(256)]
+            .windows(10)
+            .any(|s| s == b"blockSize:")
+        && path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.ends_with(".mv.db"))
 }
 
 fn private_marker(text: &str) -> bool {
@@ -136,6 +149,10 @@ fn spreadsheet(book: workbook::Workbook) -> Candidate {
     }
 }
 
+pub(super) fn has_zip_header(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"PK\x03\x04")
+}
+
 pub(super) fn classify(bytes: &[u8]) -> Candidate {
     // Header recognition is routing only. Sparrow hot keystores omit
     // the xpub, so the owner chooses the passphrase in Sparrow itself.
@@ -154,7 +171,7 @@ pub(super) fn classify(bytes: &[u8]) -> Candidate {
             return Candidate::ask("sparrow_wallet", "unlock_sparrow");
         }
     }
-    if bytes.starts_with(b"PK\x03\x04") {
+    if has_zip_header(bytes) {
         let Ok(book) = workbook::Workbook::spreadsheet_bytes(bytes.to_vec(), ".xlsx".to_owned())
         else {
             return Candidate::blocked("unsupported_archive");
@@ -167,13 +184,9 @@ pub(super) fn classify(bytes: &[u8]) -> Candidate {
     {
         return Candidate::ask("document", "review_evidence");
     }
-    let Ok(text) = std::str::from_utf8(bytes) else {
+    let Ok(text) = csv::utf8(bytes) else {
         return Candidate::blocked("opaque_backup");
     };
-    if text.contains('\0') {
-        return Candidate::blocked("opaque_backup");
-    }
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return unknown();
@@ -213,15 +226,15 @@ pub(super) fn classify(bytes: &[u8]) -> Candidate {
     }
     let masked = workbook::keys::masked(text);
     if masked != text {
-        if text.len() <= 65536
-            && !masked.contains("[redacted-private-key]")
-            && !masked.contains("[redacted-secret]")
-            && !masked.contains("[withheld:")
-            && crate::preview::preview(&json!({"wallet_material":trimmed})).is_ok()
-        {
-            return Candidate::ask("wallet_material", "setup_wallet");
-        }
         return Candidate::blocked("private_material");
+    }
+    if trimmed.starts_with(['{', '[']) && trimmed.contains("\"datetime\"") {
+        if let Some(count) = super::super::wasabi::history_count(trimmed) {
+            if count > 20_000 {
+                return Candidate::blocked("limit");
+            }
+            return Candidate::ask(Format::Wasabi.name(), "review_rows").with_rows(count);
+        }
     }
     if trimmed.starts_with('{') {
         let mut count = 0;
@@ -614,7 +627,20 @@ fn validate_table(text: Option<&str>, records: &[Vec<String>]) -> Candidate {
         return unknown();
     };
     let review = || Candidate::ask(format.name(), "review_rows").with_rows(count);
-    if names.len() != header.len() || names.contains("") && format != Format::CoinosV3 {
+    let blanks = header
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| h.trim().is_empty())
+        .map(|(i, _)| i)
+        .collect::<Vec<_>>();
+    if names.len() + blanks.len().saturating_sub(1) != header.len()
+        || (format != Format::CoinosV3 || blanks.len() > 1)
+            && blanks.iter().any(|&i| {
+                records[1..]
+                    .iter()
+                    .any(|r| r.get(i).is_some_and(|v| !v.trim().is_empty()))
+            })
+    {
         return Candidate::ask(format.name(), "ambiguous");
     }
     if count == 0

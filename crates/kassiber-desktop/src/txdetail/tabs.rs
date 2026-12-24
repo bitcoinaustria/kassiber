@@ -53,10 +53,11 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
         && !o.draft.manual_price.is_empty()
     {
         tr(
-            "transactions:details.manualPerBtc",
+            "transactions:details.manualPerAsset",
             &[
                 ("price", &o.draft.manual_price),
                 ("currency", &o.draft.manual_currency),
+                ("asset", draft::asset(r)),
             ],
         )
     } else if o.draft.pricing_source_kind.as_deref() == Some("manual_override")
@@ -65,11 +66,14 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
         t("transactions:pricing.automatic")
     } else if let Some(rt) = f(r, "rate").filter(|x| *x != 0.0) {
         tr(
-            "transactions:details.perBtc",
-            &[(
-                "value",
-                &format::fiat(rt, &super::tax::row_currency(Some(app), r)),
-            )],
+            "transactions:details.perAsset",
+            &[
+                ("asset", draft::asset(r)),
+                (
+                    "value",
+                    &format::fiat(rt, &super::tax::row_currency(Some(app), r)),
+                ),
+            ],
         )
     } else {
         t("transactions:details.priceMissing")
@@ -252,14 +256,14 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
             note,
         ));
     }
-    body = body
-        .key("txd-details-grid")
-        .children(super::hex::view(app, tk, o));
+    body = body.key("txd-details-grid");
     col()
         .w_full()
         .gap(tk.r(0.75))
         .child(body)
         .children(super::rail::commercial(app, tk, o))
+        .children(super::signatures::view(app, tk, o))
+        .children(super::raw::view(app, tk, o))
 }
 
 /// The label-row copy button: `crate::ui::copy_button`, a 1 rem ghost square that fits the label
@@ -870,6 +874,14 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
                 .child(field_label(tk, label, None, false))
                 .child(input)
         };
+        let price_label = if hide {
+            t("transactions:pricing.unitPrice")
+        } else {
+            tr(
+                "transactions:pricing.pricePerAsset",
+                &[("asset", draft::asset(r))],
+            )
+        };
         let editor = col()
             .key("txd-manual")
             .w_full()
@@ -916,9 +928,9 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
                     )
                     .child(
                         labeled(
-                            &t("transactions:pricing.pricePerBtc"),
+                            &price_label,
                             field(
-                                &t("transactions:pricing.pricePerBtc"),
+                                &price_label,
                                 &app.detail.price,
                                 "txd-manual-price",
                                 Some(t(if app.detail.value.text.is_empty() {
@@ -977,11 +989,14 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
         .filter(|x| *x != 0.0)
         .map(|v| {
             tr(
-                "transactions:pricing.perBtc",
-                &[(
-                    "value",
-                    &format::fiat(v, &super::tax::row_currency(Some(app), r)),
-                )],
+                "transactions:details.perAsset",
+                &[
+                    ("asset", draft::asset(r)),
+                    (
+                        "value",
+                        &format::fiat(v, &super::tax::row_currency(Some(app), r)),
+                    ),
+                ],
             )
         })
         .unwrap_or_else(|| t("transactions:pricing.importedPriceNone"));

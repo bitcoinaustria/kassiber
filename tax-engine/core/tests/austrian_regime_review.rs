@@ -155,3 +155,74 @@ fn a_purchase_reviewed_as_alt_is_alt_inventory_of_its_wallet() {
         vec![json!(["alt_taxfree", "100E0", "300E0"])]
     );
 }
+
+#[test]
+fn a_wallet_comparison_carries_the_alt_and_neu_parts_of_one_move() {
+    use kassiber_tax_core::ledger::{request::LedgerRequest, response::EntryOut};
+    let at = |day| timestamp(day, 12, 0);
+    let mut out = row("out", "A", "outbound", at("2025-02-01"), 0, 1000);
+    out["amount_msat"] = json!(14 * BTC / 10);
+    out["fee_msat"] = json!(BTC / 10);
+    let mut arrival = row("in", "B", "inbound", at("2025-02-01"), 0, 1000);
+    arrival["amount_msat"] = json!(14 * BTC / 10);
+    let mut last = row("last", "B", "outbound", at("2025-03-01"), 0, 1000);
+    last["amount_msat"] = json!(14 * BTC / 10);
+    let mut req = request(
+        true,
+        "Hot",
+        vec![
+            row("alt", "A", "inbound", at("2020-01-01"), 1, 100),
+            row("neu-cold", "A", "inbound", at("2024-09-09"), 1, 500),
+            row("neu-hot", "B", "inbound", at("2024-10-01"), 1, 900),
+            row("first", "B", "outbound", at("2025-01-01"), 1, 1000),
+            out,
+            arrival,
+            last,
+        ],
+    );
+    req["intra_pairs"] =
+        json!([{"out":"custody-tax:out","in":"custody-tax:in","source":null,"group_id":null}]);
+    let book: LedgerRequest = serde_json::from_value(req).unwrap();
+    let basis = |pool: &str| {
+        let variant = serde_json::from_value(json!({"name":"Pool","pool":pool})).unwrap();
+        let ledger = kassiber_tax_core::scenarios::replay(&book, &variant)
+            .unwrap()
+            .ledger;
+        assert!(ledger.quarantines.is_empty());
+        let mut total = ledger
+            .holdings
+            .iter()
+            .map(|holding| holding.cost_basis.0.to_string().parse::<f64>().unwrap())
+            .sum::<f64>();
+        let mut rows = Vec::new();
+        for entry in &ledger.entries {
+            if let EntryOut::Realized(d) = entry {
+                let cost = d.cost_basis.0.to_string().parse::<f64>().unwrap();
+                total += cost;
+                let category = d.at_category.clone().unwrap_or_default();
+                rows.push((d.row.replace("custody-tax:", ""), category, cost));
+            }
+        }
+        // Every unit's cost is booked once or still held.
+        assert_eq!(total, 1500.0);
+        rows
+    };
+    let expected = |first: f64, fee: f64, neu: f64| {
+        [
+            ("first", "neu_gain", first),
+            ("last", "alt_taxfree", 50.0),
+            ("last", "neu_gain", neu),
+            ("out", "", fee),
+        ]
+        .map(|(row, category, cost)| (row.to_owned(), category.to_owned(), cost))
+        .to_vec()
+    };
+    let sorted = |pool| {
+        let mut rows = basis(pool);
+        rows.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        rows
+    };
+    // The move carries 0.9 Neu and 0.5 Alt after paying 0.1 Neu as its fee.
+    assert_eq!(sorted("global"), expected(700.0, 70.0, 630.0));
+    assert_eq!(sorted("wallet"), expected(900.0, 50.0, 450.0));
+}

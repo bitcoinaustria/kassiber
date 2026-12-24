@@ -332,6 +332,21 @@ fn shader_sources() -> (String, String) {
     (scene, blur)
 }
 
+#[test]
+fn ribbon_shader_compiles_without_a_device() {
+    use wgpu::wgsl_hooks::{self, SpvEmitRequest};
+
+    wgpu::register_wgsl_compiler();
+    let hooks = wgsl_hooks::get().expect("Rune WGSL compiler");
+    let (scene, _) = shader_sources();
+    (hooks.emit_spv)(&SpvEmitRequest {
+        source: &scene,
+        constants: &[],
+        entry_point: None,
+    })
+    .expect("compile the glass scene");
+}
+
 impl Pipes {
     fn new(device: &wgpu::Device, key: DeviceKey) -> Pipes {
         let (scene_src, blur_src) = shader_sources();

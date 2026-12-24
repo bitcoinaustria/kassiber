@@ -16,14 +16,15 @@ use crate::{
     ui::{
         self,
         button::{Size, Variant, button, icon_button},
-        ic, pairing,
+        ic, pairing, pixels,
         reveal::{Reveal, fade},
         surface,
     },
 };
-use rune::{Cx, El, col, row, text};
+use rune::{Cx, El, Tx, col, row, text};
 pub(super) use scenes::{
-    sample, sample_comparison, sample_fees, sample_missing, sample_move, sample_open, sample_route,
+    sample, sample_annual_sale, sample_ark, sample_comparison, sample_fees, sample_missing,
+    sample_move, sample_open, sample_route,
 };
 use serde_json::{Value, json};
 const PAGE: usize = 25;
@@ -38,10 +39,37 @@ pub struct State {
     expanded: Option<usize>,
     group: Option<usize>,
     selected_group: Option<Value>,
-    page_version: Option<(Value, Value)>,
+    page_version: Option<[Value; 4]>,
     show_all: bool,
     show_comparison: bool,
     show_details: bool,
+    /// The light that runs once along a match when it opens: its start and current frame.
+    pulse: Option<(f64, u8)>,
+}
+/// The frame of the open match's pulse.
+fn pulse(a: &App) -> Option<u8> {
+    a.custody.economics.pulse.map(|(_, frame)| frame)
+}
+fn expand(a: &mut App, row: Option<usize>) {
+    let motion = !a.shell.marks.reduced_motion();
+    let p = &mut a.custody.economics;
+    p.expanded = row;
+    p.show_details = false;
+    p.pulse = row.filter(|_| motion).map(|_| (a.clock, 0));
+}
+/// Advances the pulse. True when the open match has to be drawn again.
+pub(super) fn animate(a: &mut App, tx: &mut Tx) -> bool {
+    let Some((start, shown)) = a.custody.economics.pulse else {
+        return false;
+    };
+    let frame = pixels::frame_at(a.clock - start)
+        .filter(|_| eligible(a) && !a.shell.marks.reduced_motion());
+    a.custody.economics.pulse = frame.map(|frame| (start, frame));
+    if let Some(frame) = frame {
+        let next = start + f64::from(frame + 1) * pixels::STEP;
+        tx.wake_after(std::time::Duration::from_secs_f64((next - a.clock).max(0.)));
+    }
+    frame != Some(shown)
 }
 fn eligible(a: &App) -> bool {
     a.route.0 == super::route::HOME && !a.locked && !a.switching() && !a.prefs.hide_sensitive()
@@ -52,7 +80,8 @@ fn current(a: &App) -> bool {
 }
 fn move_to(a: &mut App, offset: usize, group: Option<usize>) {
     let p = &mut a.custody.economics;
-    p.page_version = p.data.as_ref().filter(|_| offset > 0).map(page_version);
+    // The first annual page is also a continuation of the summary.
+    p.page_version = p.data.as_ref().map(page_version);
     p.selected_group = group.and_then(|i| p.data.as_ref()?.get("annual")?.get(i).cloned());
     p.offset = offset;
     p.expanded = None;
@@ -61,11 +90,14 @@ fn move_to(a: &mut App, offset: usize, group: Option<usize>) {
     p.data = None;
     p.failed = false;
 }
-fn page_version(data: &Value) -> (Value, Value) {
-    (
+fn page_version(data: &Value) -> [Value; 4] {
+    // Keep checking the original markers when connected to an older daemon.
+    [
         data["input_version"].clone(),
         data["wallet_search"]["graph_revision"].clone(),
-    )
+        data["journal_current"].clone(),
+        data["snapshot"].clone(),
+    ]
 }
 pub(super) fn poll(a: &mut App) -> bool {
     if !current(a) {
@@ -103,6 +135,14 @@ pub(super) fn on_reply(a: &mut App, _: &str, r: &Reply) {
     }
     let p = &mut a.custody.economics;
     p.pending = None;
+    if p.group.is_some()
+        && r.error.is_some()
+        && r.error_detail["details"]["unknown_annual_group"] == true
+    {
+        // The group disappeared between the summary and the drilldown.
+        *p = State::default();
+        return;
+    }
     if r.error.is_some() || !r.data["events"].is_array() {
         p.failed = true;
         return;
@@ -122,7 +162,7 @@ fn l(key: &str) -> String {
     t(&format!("review:economics.{key}"))
 }
 fn pay(key: &str) -> String {
-    t(&format!("review:payments.{key}"))
+    t(&format!("review:economics.comparison.{key}"))
 }
 fn line(tk: &Tk) -> El {
     row()
@@ -194,24 +234,31 @@ fn percent(raw: &str) -> String {
     };
     format!("{sign}{} %", number(raw))
 }
+/// The network to show for a leg: an Ark wallet's own, else the chain it settles on.
+fn network(v: &Value) -> &str {
+    match s(v, "layer") {
+        "ark" => "ark",
+        _ => s(v, "rail"),
+    }
+}
 fn asset_mark(v: &Value) -> AssetMark {
     if v["basis"].is_string() {
         AssetMark::Fiat
     } else {
-        AssetMark::crypto(s(v, "asset"), s(v, "rail"))
+        AssetMark::crypto(s(v, "asset"), network(v))
     }
 }
 fn leg_value(event: &Value, key: &str, sats: bool) -> (String, Option<String>) {
     let v = &event[key];
     let asset = s(v, "asset");
     let same = event["in"]["asset"] == event["out"]["asset"]
-        && event["in"]["rail"] != event["out"]["rail"];
+        && network(&event["in"]) != network(&event["out"]);
     let note = match s(v, "basis") {
         "reported" => Some(l("reported")),
         "consideration" => Some(l("consideration")),
         "missing" if !event["market_value"].is_string() => Some(l("noAmount")),
-        _ if same && matches!(s(v, "rail"), "bitcoin" | "lightning" | "liquid") => {
-            Some(l(s(v, "rail")))
+        _ if same && matches!(network(v), "bitcoin" | "lightning" | "liquid" | "ark") => {
+            Some(l(network(v)))
         }
         _ => None,
     };
@@ -224,6 +271,10 @@ fn leg_value(event: &Value, key: &str, sats: bool) -> (String, Option<String>) {
     };
     (value, note)
 }
+fn inferred_connection(event: &Value, grouped: bool) -> bool {
+    grouped || event["kind"] == "wallet_path" || track::unknown_cash(event)
+}
+
 fn flow(
     tk: &Tk,
     marks: AssetMarks<'_>,
@@ -232,6 +283,7 @@ fn flow(
     available: f32,
 ) -> El {
     let horizontal = available >= tk.r(22.);
+    let inferred = inferred_connection(event, group.is_some());
     let leg = |key: &str| {
         let endpoint = |e: &Value| {
             let (value, note) = leg_value(e, key, group.is_some());
@@ -259,14 +311,19 @@ fn flow(
         track::fees(event)
     };
 
+    // A route can start or end in several places. Its first one names the colour.
+    let end = |key: &str| {
+        let event = group
+            .and_then(|path| route::endpoints(path, key).next())
+            .unwrap_or(event);
+        asset_mark(&event[key])
+    };
+    let ends = [end("out"), end("in")];
     let charges = col()
         .min_w(0.)
         .shrink()
         .children(fees.iter().map(|f| f.view(tk)));
     if !horizontal {
-        if fees.is_empty() {
-            return pairing::Size::List.flow(tk, leg("out"), leg("in"), false);
-        }
         return col()
             .w_full()
             .gap(tk.r(0.375))
@@ -275,7 +332,7 @@ fn flow(
                 row()
                     .center_y()
                     .gap(tk.r(0.5))
-                    .child(ic(&I::ARROW_DOWN, tk.r(1.), tk.muted_fg).a11y_hidden())
+                    .child(track::down(tk, ends, inferred, None))
                     .child(charges),
             )
             .child(leg("in"));
@@ -283,20 +340,44 @@ fn flow(
     // Reserve the same fee lane across the page, including rows without charges.
     // Keep at least 8.25 rem for the incoming amount after the arrow and gaps.
     let minimum = tk.r(14.).min(available - tk.r(10.55));
-    let inferred = group.is_some() || event["kind"] == "wallet_path" || track::unknown_cash(event);
     let slot = minimum.max((available - tk.r(2.3)) / 2.);
     let preview = group.and_then(|path| route::preview(tk, marks, path, slot));
-    let connector = track::connector(tk, inferred, available);
+    // What the outgoing amount and the charges leave of the slot.
+    let sent = match group {
+        Some(path) => route::endpoints(path, "out").collect(),
+        None => vec![event],
+    }
+    .into_iter()
+    .map(|e| {
+        let (value, note) = leg_value(e, "out", group.is_some());
+        ui::table::text_width(&value, c::tnum(tk.tsm(500.)))
+            .max(note.map_or(0., |s| ui::table::text_width(&s, tk.txs(400.))))
+    })
+    .fold(0., f32::max);
+    let charged = fees
+        .iter()
+        .map(|f| ui::table::text_width(&f.text, c::tnum(tk.txs(500.))) + tk.r(0.5))
+        .fold(0., f32::max);
+    let length = slot - tk.r(role::RAIL.1 + 1.25) - sent - charged;
+    let strip = track::strip(tk, ends, inferred, length, tk.r(0.1875), None);
+    let connector = row()
+        .w(0.)
+        .grow(1.)
+        .center()
+        .clip_x()
+        .a11y_hidden()
+        // A few loose pixels say less than the arrow alone.
+        .children((strip.columns >= 7).then(|| strip.view(tk)));
     let connector = if let Some(preview) = preview {
         row()
             .w(0.)
             .grow(1.)
             .center_y()
             .h(tk.r(1.5))
-            .child(connector.group_opacity(1., 0.35))
+            .child(connector.group_opacity(0.8, 0.35))
             .child(preview)
     } else {
-        connector
+        connector.group_opacity(0.8, 1.)
     };
     let from = row()
         .center_y()
@@ -468,17 +549,22 @@ fn entry(tk: &Tk, marks: AssetMarks<'_>, v: &Value, i: usize, p: &State, width: 
         .hover(tk.row_hover)
         .focus_highlight(tk.accent)
         .on_press(move |a: &mut App| {
-            a.custody.economics.expanded = (!open).then_some(i);
-            a.custody.economics.show_details = false;
+            expand(a, (!open).then_some(i));
         });
-    let btn = if grouped.is_some() || track::unknown_cash(v) {
+    let btn = if inferred_connection(v, grouped.is_some()) {
         btn.help(l("inferred"))
     } else {
         btn
     };
     if open {
         let content = if v["kind"] == "wallet_path" {
-            missing::view(tk, v, width, marks.app.prefs.developer_tools)
+            missing::view(
+                tk,
+                v,
+                width,
+                marks.app.prefs.developer_tools,
+                pulse(marks.app),
+            )
         } else {
             detail::view(tk, marks, v, p.data.as_ref().unwrap(), width)
         };
@@ -496,7 +582,7 @@ fn can_compare(p: &State, data: &Value) -> bool {
     p.group.is_some() || arr(data, "annual").iter().any(|g| magnitude(g).is_some())
 }
 
-pub(crate) fn title_actions(app: &App, tk: &Tk) -> Option<El> {
+fn actions(app: &App, tk: &Tk) -> Option<El> {
     if app.route.0 != super::route::HOME
         || app.locked
         || app.switching()
@@ -504,7 +590,7 @@ pub(crate) fn title_actions(app: &App, tk: &Tk) -> Option<El> {
     {
         return None;
     }
-    let actions = row().center_y().pl(tk.r(0.35));
+    let actions = row().center_y().gap(tk.r(0.125)).justify_end();
     let transfers = |key| {
         ui::icon_button(
             tk,
@@ -539,8 +625,13 @@ pub(crate) fn title_actions(app: &App, tk: &Tk) -> Option<El> {
             .children(chart)
             .child(transfers("economics-tools").on_press(super::open_transfers))
             .child(
-                ui::icon_button(tk, "economics-payment", &I::LANDMARK, &pay("title"))
-                    .on_press(super::open_payment),
+                ui::icon_button(
+                    tk,
+                    "economics-payment",
+                    &I::LANDMARK,
+                    &t("review:payments.title"),
+                )
+                .on_press(super::open_payment),
             ),
     )
 }
@@ -596,9 +687,10 @@ fn pagination(tk: &Tk, p: &State, data: &Value, total: usize) -> Option<El> {
 
 pub(super) fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
     let mut page = c::shell(tk).key("economics");
+    let page_with_actions = |page: El| page.children(actions(app, tk).map(|a| a.w_full()));
     let h = c::free_h(app, tk);
     if !eligible(app) {
-        return page.child(c::centered(
+        return page_with_actions(page).child(c::centered(
             tk,
             "economics-hidden",
             &I::EYE_OFF,
@@ -611,7 +703,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
     }
     let p = &app.custody.economics;
     if current(app) && p.failed {
-        return page.child(c::centered(
+        return page_with_actions(page).child(c::centered(
             tk,
             "economics-error",
             &I::CIRCLE_ALERT,
@@ -634,7 +726,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
         ));
     }
     let Some(data) = p.data.as_ref().filter(|_| current(app)) else {
-        return page.child(
+        return page_with_actions(page).child(
             col()
                 .w_full()
                 .min_h(h)
@@ -666,7 +758,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
         page = page.child(hint(tk, l("pathLimited")));
     }
     if total == 0 && p.group.is_none() {
-        return page.child(c::centered(
+        return page_with_actions(page).child(c::centered(
             tk,
             "economics-empty",
             &I::ARROW_RIGHT_LEFT,
@@ -707,14 +799,22 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
         )
     });
     let pages = pagination(tk, p, data, total);
-    let head =
-        (pages.is_some() || clear.is_some()).then(|| line(tk).children(clear).children(pages));
+    let head = line(tk).children(clear).child(
+        row()
+            .grow(1.)
+            .center_y()
+            .justify_end()
+            .flex_wrap()
+            .gap(tk.r(0.5))
+            .children(pages)
+            .children(actions(app, tk)),
+    );
     page.child(
         col()
             .key("economics-history")
             .w_full()
             .gap(tk.r(0.3))
-            .children(head)
+            .child(head)
             .children(
                 (can_compare(p, data) && p.show_comparison)
                     .then(|| chart(tk, marks, p, groups, width >= tk.r(40.))),
@@ -802,7 +902,7 @@ fn chart(tk: &Tk, marks: AssetMarks<'_>, p: &State, groups: &[Value], wide: bool
     {
         let selected = p.group == Some(i);
         let all = tr(
-            "review:payments.priced",
+            "review:economics.comparison.priced",
             &[
                 ("priced", &g["priced_count"].to_string()),
                 ("all", &g["count"].to_string()),
@@ -921,6 +1021,112 @@ mod tests {
         a.pump();
     }
     #[test]
+    fn an_opened_match_lights_up_once_and_not_with_reduced_motion() {
+        let size = (720., 720.);
+        let spec = rune::AppSpec::new("matches", size, book, |_, _| col());
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, tx| {
+            expand(a, Some(0));
+            assert_eq!(pulse(a), Some(0));
+            a.clock += 0.25;
+            assert!(animate(a, tx));
+            assert!(pulse(a).is_some_and(|frame| frame > 0));
+            a.clock += 0.25;
+            assert!(animate(a, tx));
+            assert_eq!(pulse(a), None);
+            assert!(!animate(a, tx));
+            expand(a, None);
+            assert_eq!(pulse(a), None);
+            a.shell.marks.set_reduced_for_test(true);
+            expand(a, Some(0));
+            assert_eq!(pulse(a), None);
+        });
+    }
+
+    #[test]
+    fn an_ark_wallet_shows_its_own_network_on_a_transfer_to_the_chain() {
+        let event = json!({"kind":"transfer",
+            "out":{"asset":"BTC","amount":"0.01","rail":"bitcoin","layer":"ark"},
+            "in":{"asset":"BTC","amount":"0.01","rail":"bitcoin"}});
+        assert_eq!(leg_value(&event, "out", false).1, Some(l("ark")));
+        assert_eq!(leg_value(&event, "in", false).1, Some(l("bitcoin")));
+        assert!(matches!(
+            asset_mark(&event["out"]),
+            AssetMark::Rail(crate::logos::RailLogo::Ark)
+        ));
+    }
+
+    #[test]
+    fn narrow_connectors_distinguish_possible_links_with_and_without_charges() {
+        for fees in [
+            json!([]),
+            json!([{"asset":"BTC","kind":"observed","msat":"5000"}]),
+        ] {
+            for (kind, missing, grouped, dashed) in [
+                ("transfer", false, false, false),
+                ("wallet_path", false, false, true),
+                ("buy", true, false, true),
+                ("swap", false, true, true),
+            ] {
+                let a = book();
+                let event = json!({"kind":kind,"fees":fees,"out":{"asset":"EUR","amount":"2",
+                    "basis":if missing {"missing"} else {"payment"}},"in":{"asset":"BTC","msat":"7000"}});
+                let path = json!({"steps":[event]});
+                let items = crate::ui::oneline::probe::elements(240., move || {
+                    flow(
+                        &Tk::new(true, 1.),
+                        AssetMarks { app: &a, scale: 1. },
+                        &event,
+                        grouped.then_some(&path),
+                        240.,
+                    )
+                });
+                assert_eq!(
+                    items
+                        .iter()
+                        .any(|e| e.help.as_deref() == Some(l("inferred").as_str())),
+                    dashed,
+                    "{kind}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn annual_sale_reuses_the_purchase_amount_but_keeps_both_observations_accessible() {
+        for width in [260., 860.] {
+            let mut a = book();
+            sample_annual_sale(&mut a);
+            let items = crate::ui::oneline::probe::elements(width, move || {
+                let data = a.custody.economics.data.as_ref().unwrap();
+                route::view(
+                    &Tk::new(true, 1.),
+                    AssetMarks { app: &a, scale: 1. },
+                    &data["events"][0],
+                    data,
+                    width,
+                )
+            });
+            let amount = crate::custody::model::msat_sats(2000000000);
+            assert_eq!(
+                items
+                    .iter()
+                    .filter(|e| e.text.as_ref() == Some(&amount))
+                    .count(),
+                1
+            );
+            for key in ["path-point-1", "route-send-1"] {
+                assert!(
+                    items
+                        .iter()
+                        .any(|e| e.key.as_deref() == Some(key) && e.help.is_some()),
+                    "{key}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn grouped_row_hides_the_middle_and_keeps_each_transaction_accessible() {
         for (expanded, details) in [(false, false), (true, false), (true, true)] {
             let mut a = book();
@@ -957,7 +1163,7 @@ mod tests {
     }
 
     #[test]
-    fn title_actions_follow_visibility_and_hide_comparisons_in_private_mode() {
+    fn actions_follow_visibility_and_hide_comparisons_in_private_mode() {
         for mode in [Privacy::Normal, Privacy::HideAmounts, Privacy::HideAll] {
             let mut a = book();
             a.custody.economics.scope = a.expected_scope();
@@ -965,7 +1171,7 @@ mod tests {
             a.custody.economics.data = Some(json!({"annual":[{"average_premium_percent":"1.0"}]}));
             a.prefs.privacy = mode;
             let items = crate::ui::oneline::probe::elements(720., move || {
-                title_actions(&a, &Tk::new(true, 1.)).unwrap()
+                actions(&a, &Tk::new(true, 1.)).unwrap()
             });
             let has = |key| items.iter().any(|e| e.key.as_deref() == Some(key));
             assert_eq!(has("economic-chart"), mode == Privacy::Normal);
@@ -974,7 +1180,7 @@ mod tests {
         }
         let mut a = book();
         a.route = Route(crate::custody::route::TOOLS.into());
-        assert!(title_actions(&a, &Tk::new(true, 1.)).is_none());
+        assert!(actions(&a, &Tk::new(true, 1.)).is_none());
     }
 
     #[test]
@@ -1047,6 +1253,69 @@ mod tests {
         assert!(a.custody.economics.group.is_none());
     }
     #[test]
+    fn only_a_vanished_annual_group_restarts_after_a_failed_drilldown() {
+        for missing in [true, false] {
+            let mut a = book();
+            assert!(poll(&mut a));
+            respond(&mut a, json!({"annual":[{"count":1}],"events":[]}));
+            move_to(&mut a, 0, Some(0));
+            assert!(poll(&mut a));
+            let id = a
+                .pending
+                .iter()
+                .find(|(_, (_, k, _))| k == "ui.transfers.list")
+                .unwrap()
+                .0
+                .clone();
+            drop_answers(&mut a);
+            crate::app::tests::answer_error(
+                &mut a,
+                &id,
+                json!({
+                    "code":"validation","message":"Unavailable","details":{"unknown_annual_group":missing}
+                }),
+            );
+            a.pump();
+            assert_eq!(poll(&mut a), missing);
+            if missing {
+                let args = &a.sent.last().unwrap().1;
+                assert_eq!(args["offset"], 0);
+                assert!(args.get("annual_index").is_none());
+            } else {
+                assert!(a.custody.economics.failed);
+            }
+        }
+    }
+
+    #[test]
+    fn publication_restarts_list_and_annual_navigation_before_showing_mixed_rows() {
+        for (offset, group) in [(25, None), (0, Some(0)), (25, Some(0))] {
+            for was_current in [false, true] {
+                let mut a = book();
+                let mut data = json!({"input_version":1,"wallet_search":{"graph_revision":12},
+                    "journal_current":was_current,"snapshot":"original","annual":[{"count":50}],
+                    "events":[{"kind":"sell"}]});
+                assert!(poll(&mut a));
+                respond(&mut a, data.clone());
+                move_to(&mut a, offset, group);
+                assert!(poll(&mut a));
+                data["snapshot"] = json!("republished");
+                data["journal_current"] = json!(true);
+                respond(&mut a, data.clone());
+                let state = &a.custody.economics;
+                assert!(state.data.is_none() && state.group.is_none());
+                assert_eq!(state.offset, 0);
+                assert!(poll(&mut a));
+                let req = &a.sent.last().unwrap().1;
+                assert_eq!(req["offset"], 0);
+                assert!(req.get("annual_index").is_none());
+                respond(&mut a, data.clone());
+                assert_eq!(a.custody.economics.data, Some(data));
+            }
+        }
+    }
+
+    #[test]
     fn new_graph_evidence_restarts_paging_even_when_book_inputs_are_unchanged() {
         let mut a = book();
         let mut data = json!({"input_version":1,"events":[{"kind":"wallet_path"}],"wallet_search":{"graph_revision":12}});
@@ -1059,6 +1328,49 @@ mod tests {
         assert_eq!(a.custody.economics.offset, 0);
         assert!(a.custody.economics.data.is_none());
     }
+
+    #[test]
+    fn leaving_matches_discards_the_preview_and_its_ticket_even_on_return() {
+        use crate::custody::{open_suggestions, route};
+        let mut a = book();
+        a.onboarding.identity = Some(Default::default());
+        crate::shell::on_leave(&mut a);
+        assert!(poll(&mut a));
+        respond(&mut a, json!({"events":[{"payment":"100"}]}));
+        assert!(a.custody.economics.data.is_some());
+        a.custody.economics.expanded = Some(0);
+        open_suggestions(&mut a);
+        assert_eq!(a.route.0, route::TOOLS);
+        assert!(a.custody.economics.data.is_none());
+        assert!(a.custody.economics.expanded.is_none());
+        a.go_back();
+        assert_eq!(a.route.0, route::HOME);
+        assert!(a.custody.page.tab.is_none());
+        assert!(poll(&mut a));
+        let kind = "ui.transfers.list";
+        let old = a
+            .pending
+            .iter()
+            .find(|(_, (_, k, _))| k == kind)
+            .unwrap()
+            .0
+            .clone();
+        a.go_forward();
+        assert_eq!(a.route.0, route::TOOLS);
+        assert!(a.custody.economics.pending.is_none());
+        a.go_back();
+        assert!(poll(&mut a));
+        drop_answers(&mut a);
+        answer(&mut a, &old, kind, json!({"events":[{"payment":"stale"}]}));
+        a.pump();
+        assert!(a.custody.economics.data.is_none());
+        assert!(a.custody.economics.pending.is_some());
+        assert!(a.read(kind).is_none());
+        let current = json!({"events":[{"payment":"200"}]});
+        respond(&mut a, current.clone());
+        assert_eq!(a.custody.economics.data, Some(current));
+    }
+
     #[test]
     fn late_prices_cannot_populate_a_hidden_or_refreshed_book() {
         for mode in [Privacy::Normal, Privacy::HideAll, Privacy::HideAmounts] {

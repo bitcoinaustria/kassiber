@@ -850,7 +850,6 @@ fn transaction_menu_stays_above_the_assistant_sheet() {
         a.shell.window_w = size.0;
         a.shell.window_h = size.1;
         crate::txdetail::open(a, "previous", "details");
-        a.detail.open.as_mut().unwrap().record = Some(serde_json::json!({"id":"previous"}));
         crate::txdetail::pin(a);
         crate::txdetail::open(a, "preview", "details");
         super::poll(a, tx);
@@ -866,6 +865,11 @@ fn transaction_menu_stays_above_the_assistant_sheet() {
         rt.click("txd-tab-context-item0");
         rt.update(|a, tx| {
             super::poll(a, tx);
+            if pinned {
+                // The newly exposed background detail finishes loading after the close.
+                a.detail.open.as_mut().unwrap().record = Some(serde_json::json!({"id":"previous"}));
+                super::poll(a, tx);
+            }
         });
         rt.frame(1. / 60.);
         assert!(super::assistant_in_view(&rt.state));

@@ -33,8 +33,8 @@ bash crates/kassiber-desktop/scripts/run.sh --demo-signet --lang de
 ```
 
 Turn on Pro in Settings to try the payment tools. The demo opens **Firmenkasse**, a synthetic 2-of-2 Signet wallet. Open **Atelier · Design**
-to see its verified witness and transaction graph. Select the speedometer
-to check RBF options. To spend unconfirmed change, open **UTXOs**. Use
+to see its checked signatures and transaction graph. Select the speedometer
+to check RBF options. To spend unconfirmed change, open **Coins**. Use
 the wallet list to switch to **Betriebsausgaben**, a single-signature wallet.
 To test a new transaction, copy an address from the second wallet and create
 a draft in the first. You can review or export the unsigned PSBT. The example
@@ -73,9 +73,8 @@ There is no hosted signing service, device bridge, Python or Java runtime.
 ## Add a wallet
 
 Public setup and configuration exchange work in **both modes**. Selecting a source does not open USB,
-start a camera or sync. Pick a category on the left and a method on the right,
+start a camera or sync. Pick a category and a source,
 or search across all categories by source or format.
-In narrow windows the category menu sits next to search.
 
 An older book can have synced wallets without a network set for the book.
 If its records agree on one network, setup uses that network and shows it in
@@ -89,12 +88,16 @@ that read. In a demo book without a network binding, **Back** returns to the
 catalog and **Leave demo** returns to your own books or Welcome. Setup does
 not use a sample wallet’s network to configure the book.
 
-1. Open **Wallets & sources → + Add**.
-   In **Wallets**, choose **Import wallet** for an existing descriptor or
-   plaintext BSMS configuration. Choose **Set up with account keys (xpub)**
-   to use one extended public key for a single signer or combine several
-   for multisig. Under **Connect hardware wallet**, filter by
-   name and select a device logo, or choose the offline QR or file option.
+1. Open **Wallets & sources → Add wallet**.
+   To import an existing wallet, use the
+   [import form](desktop.md#transaction-detail): **Wallet export** takes a
+   descriptor, an account key or a plaintext BSMS configuration, and
+   **Hardware wallet** lists the devices. A device's form reads one standard
+   single-signature account over USB or takes an export.
+   The setup editor described below covers multisig, custom paths and signer
+   names. It opens from **Set up with account keys (xpub)** in the catalog,
+   from **QR code or file** below the device list, and from **Set up wallet**
+   on a device's form, with that device selected for the first signer.
    **Find USB devices** searches once, locally. It also asks a Ledger,
    Trezor or Jade whether it is ready, so a locked device or a closed
    Bitcoin app shows up before you read a key. This opens a short session,
@@ -102,12 +105,10 @@ not use a sample wallet’s network to configure the book.
    are only listed as connected. If several devices of one type appear,
    disconnect the others and search again.
    Close other wallet apps first. Only one app can use a device at a time.
-   The standard account needs no input. **Edit** beside its path selects
-   another account or path. Reading a device and
-   starting the camera each require a separate action. Ledger Live CSV
-   import has its own entry.
+   Reading a device and starting the camera each require a separate action.
+   Ledger Live CSV import has its own entry.
    **Address list** watches individual addresses.
-2. Under **Policy type**, choose **Single signature** or **Multisig**, then select the **Script type**.
+2. In the setup editor, under **Policy type**, choose **Single signature** or **Multisig**, then select the **Script type**.
    Expand the **Script type** label to preview the script with local names
    or slot numbers in place of public keys.
    Native SegWit is the default in both cases. Single signature also
@@ -124,9 +125,8 @@ not use a sample wallet’s network to configure the book.
    Pick a signer tab above the editor. Scroll the tabs horizontally, or
    for more than five signers search by number, name or fingerprint.
    Each signer accepts one
-   public account and an optional local name, such as “Finance” or “Backup”. If you picked
-   USB in the catalog, the first slot opens with that device selected.
-   For another slot, choose **USB device** to use USB.
+   public account and an optional local name, such as “Finance” or “Backup”.
+   Choose **USB device** in a slot to use USB.
    Check the device's account path. The default is account 0
    with coin type 0 on mainnet and 1 on test networks. Set **Account index**
    to read another account. The standard path for a single key is
@@ -161,7 +161,7 @@ not use a sample wallet’s network to configure the book.
    BIP129 round-one record. Kassiber checks the `00` token, the account
    origin and the legacy Bitcoin message signature against the public key
    during review. A failed signature blocks creation. For a complete
-   coordinator file use **Import wallet → Open wallet file or BSMS**.
+   coordinator file use **Wallet export**.
    Encrypted BSMS files and BIP322 signatures on BSMS key records are unsupported.
 4. Check the source, master fingerprint, account path and shortened public
    key in the summary. For pasted text, choose **Show key summary**.
@@ -199,7 +199,7 @@ selected script and standard derivation. A public `crypto-hdkey` needs the origi
 chain code and parent fingerprint. Verify each origin independently. QR
 support depends on the device's encoding and firmware.
 
-For existing wallets choose **Import wallet**. Public
+For existing wallets choose **Wallet export**. Public
 descriptor text can contain a multipath policy, both branches or Sparrow's
 matching combined and separate descriptors. For Bitcoin Core
 `listdescriptors` JSON or `importdescriptors` arrays, choose the account
@@ -208,7 +208,8 @@ policies are offered from multi-row exports. Matching uses the full policy
 and both branches. An individual BIP84 account key with a complete origin
 can also be imported directly. BIP48 keys belong in the multisig setup.
 
-Under **Signers → Share wallet configuration**, choose a destination,
+In the wallet's **Details → Signers → Manage**, choose **Share wallet
+configuration**. Pick a destination,
 then a format and delivery method. The default saves a checksummed
 multipath descriptor. Expand the address check to compare receive and
 change at index zero. A Core export is an `importdescriptors` request
@@ -259,33 +260,22 @@ participate through compatible public exports and binary PSBT files.
 
 ## Group accounts under a wallet
 
-In either mode, open a Bitcoin account and choose **… → Group accounts**.
-Name the wallet and select the other accounts that belong under it. A group
-can contain 2 to 256 active accounts in the same book and Bitcoin network.
+In either mode, [Bitcoin account groups](desktop.md#bitcoin-account-groups)
+show several accounts under one wallet name. From an open account, choose
+**… → Manage accounts**. A new group starts with that account.
 Kassiber never assumes two accounts belong together from a name, device or
 master fingerprint. Each account keeps its own sync, addresses, coins,
 signers, verification records and any Pro draft.
 
-- In **All wallets**, expand or collapse the account list. Select the wallet
-  name to see the last local balance and transactions across its accounts.
-  A stale sync shows a warning. A missing inventory or repeated outpoint
-  hides the total. The parent contributes no additional balance.
-- A transaction seen by several accounts appears once when they share a
-  Bitcoin transaction ID. Expand the row to open the individual records.
-  The net change is blank when it cannot be computed reliably. Grouping
-  does not decide whether a transfer is internal.
-- In the wallet sidebar, select a group to expand or collapse its accounts.
-  Choose **All accounts** in the group to see its shared transaction history and each
-  account's share of a known positive total. **All wallets** covers the entire
-  book. Scrolling loads older entries while the group and its journal version
-  match. Choose **Manage accounts** to change membership, rename the wallet
-  or dissolve the group. Dissolving keeps every underlying account and its history.
-- Choose **Add account** to read another public account. When the selected
-  account has an unambiguous standard path with an account index, Kassiber
-  suggests the next index for that script type in the group. Review the
-  path with each signer. An empty shared index allows individual origins.
-  Read or import each account key again. A new account, signer names and
-  group membership are saved together after review.
+In the list and the sidebar, each account has its color and shows its script
+or signing rule. Hover for the account path.
+
+Choose **Add account** in the editor, before changing the selection, to read
+another public account. When the account it starts from has an unambiguous
+standard path with an account index, Kassiber suggests the next index for that
+script type in the group. Review the path with each signer. An empty shared
+index allows individual origins. Read or import each account key again. A new
+account, signer names and group membership are saved together after review.
 
 Key-only Taproot, nested SegWit and legacy public accounts can also be
 grouped when their receive and change branches match. Grouping never
@@ -296,14 +286,16 @@ receive, spend or inspect its signatures.
 
 Opening a wallet shows its name in the app toolbar and a list of wallets
 in the sidebar. **All wallets** returns to the full list and main navigation.
-Choose a wallet in place. Its tabs appear above the balance. Switching wallets
+Choose a wallet in place. Its tabs are **Overview**, **Transactions**,
+**Coins**, **Addresses** and **Details**. In Pro, **Receive** and **Send** sit
+beside them. Switching wallets
 keeps the sidebar filter, expanded groups and compatible view. In larger lists,
 type to filter and press Enter to open the first matching wallet. When the
 sidebar is folded, select the wallet icon to switch wallets.
 
 Switching views within one wallet keeps the reading position and the last
-valid address search index. Leaving **UTXOs** clears the coin selection.
-Privacy modes hide the list and keep the view selector available.
+valid address search index. Leaving **Coins** clears the coin selection.
+Privacy modes hide the list and keep the tabs available.
 Expand a BTCPay store or an account group to choose a wallet. A wallet that
 receives payments from several stores appears under each one. All entries for that wallet share the same history.
 The count beside a store or an account group shows how many wallets or
@@ -311,11 +303,10 @@ accounts it contains. Hover over a wallet to see its type and read-only
 status. Invoice-only methods stay in **All wallets**. Search by name, type
 or network, or choose **All wallets** for the full list, including backends.
 
-Open **More actions → Refresh** in the title bar to choose **Just this wallet**
-or **Entire book**. The latter refreshes the active book, including its
-configured exchange APIs, as does Cmd/Ctrl+R. A Lightning node with an
-existing snapshot offers **Just this node**. Opening the menu starts no
-requests. For optional Electrum updates, see
+The refresh button in the title bar refreshes the active book, including its
+configured exchange APIs, as does Cmd/Ctrl+R. Its menu offers **Just this
+wallet** or, for a Lightning node with an existing snapshot, **Just this
+node**. Opening the menu starts no requests. For optional Electrum updates, see
 [wallet icons and automatic updates](desktop.md#wallet-icons-and-automatic-updates).
 
 Select the balance to switch units. The overview shows the booked balance,
@@ -323,40 +314,39 @@ its history from the first available observation and up to four recent
 transactions. A single balance appears as a point. Short histories use
 hourly or daily buckets. Longer histories open on the past year if the monthly
 balance changed during that year. Otherwise they open on **All**. The chart uses local book data.
-The bell collects issues for the open wallet. **Details** holds sync
-coverage, recovery actions, balance comparisons and any legacy holdings
-hint. A small warning beside the balance opens the comparison. A scope
-limitation stays beside the last sync time. Archived wallets show a flag
+**Details** holds sync coverage, recovery actions and balance comparisons.
+Other tabs link there when attention is needed. Archived wallets show a flag
 by the wallet name. Choose **More → Restore wallet** to restore one.
 
-On supported Bitcoin descriptors, both modes show **Addresses** and
-**Signers**. The overview shows the threshold and key count. **Details**
-shows the signing rule and script type with local signer names and master
-fingerprints. Select a key to expand its entry in **Signers**. Compare the
+On supported Bitcoin descriptors, both modes show **Addresses** and, under
+**Details**, a **Signers** card with the signing rule, local signer names,
+master fingerprints and the checked payments. Compare a
 fingerprint with the device independently. A label does not prove who holds
 a key. The saved
 draft and transaction rows show counts without names or fingerprints.
 Open an individual transaction to see the key labels recorded at each
-local check. **Signers** shows the current rule and key list alongside
-the payment signature history. Expand a key to see its short book ID,
+local check.
+
+**Manage** on that card opens the key workspace in place of the tab. The rule
+on Pro's overview and **Wallet → Signers** in the macOS menu bar open it too.
+Expand a key to see its short book ID,
 saved details and verification method, or choose **Edit** to change its
 name and optional details. A green check marks a current saved check.
 An amber warning marks an outdated one. Masking sensitive data hides these details.
-Both modes can export the public configuration. Pro adds payment actions
+Both modes can export the public configuration there. Pro adds payment actions
 on eligible accounts.
 Liquid stays watch-only. Lightning and exchange connections keep their
 source-specific pages.
 
 The wallet loads transactions as you scroll, in groups of up to 100. It
 keeps up to three groups in memory and reads older or newer rows locally
-when needed. **UTXOs** loads up to 500 outputs at a time and sorts the
+when needed. **Coins** loads up to 500 outputs at a time and sorts the
 loaded outputs together. Totals cover the whole inventory. Select coins
 as you scroll before choosing **Send**. Pro checks the selected
-outpoints and amounts again at review. **Signature history** loads ten
-payments at a time, ordered by the most recent local check. Open one for
-its individual checks, also ten per page. When exactly one active outgoing
-record in this account matches, select its transaction ID to open that
-payment beside the history. Unmatched proposals retain their local checks.
+outpoints and amounts again at review. The **Signers** card lists checked
+payments by the most recent local check, with older ones on request. When
+exactly one active outgoing record in this account matches, select the
+payment to open it. Unmatched proposals keep their local checks.
 
 For Austrian books with current journals, the wallet details can flag
 possible tax-free legacy holdings. Only the book has a calculated tax-free
@@ -364,7 +354,8 @@ amount. The flag does not assign a tax regime to individual coins.
 
 ## Test one signer
 
-In **Signers**, choose the shield beside a key. Each test generates a
+In the key workspace (**Details → Signers → Manage**), Pro shows a shield
+beside each key. Each test generates a
 fresh message for this wallet policy and fingerprint. Compare the message
 and path on your device. For BIP84 accounts you can select BitBox02 or
 Trezor over USB. For external checks, sign the exact text with **Bitcoin
@@ -377,7 +368,8 @@ no payment, PSBT or signature history entry. Verify backups, other keys
 and the full wallet policy separately.
 
 The optional reminder appears in the wallet after 90 days. A successful
-test starts the interval again. A clock marks the due signer in **Signers**.
+test starts the interval again. A clock marks the due signer there, on the
+**Signers** card and on the overview.
 Clear the checkbox on the same device to stop reminders.
 
 After a successful check, **Save check in book** records the UTC
@@ -439,7 +431,8 @@ offer **Open**. Signing material and public wallet configurations only
 offer the folder action. The path stays in the current wallet session and
 is never included in the book's export history.
 
-Open **Signers → Checks and exports** for a supported Bitcoin account.
+For a supported Bitcoin account, open **Details → Signers → Manage** and
+expand **Checks and exports**.
 The history starts empty. Saving a check or enabling export history also
 tracks policy changes that this desktop observes. When the rule or keys
 change, previous checks show **Outdated**, even if the previous policy
@@ -483,7 +476,7 @@ outputs from addresses with no observed activity. The latter may have been
 used outside the scan range. Browsing does not reserve addresses, extend
 the gap limit or request a sync. Use **Receive** for a new deposit.
 
-In either edition, turn on [Key exposure](key-exposure.md) to inspect
+In either mode, turn on [Key exposure](key-exposure.md) to inspect
 the outputs and any recorded public key. Select the key icon for evidence.
 Filter by exposure or choose **Reused** for addresses with multiple
 receipts, including those later spent. Filters cover the loaded range of
@@ -544,7 +537,7 @@ Physical device and firmware compatibility still needs testing.
 
 ## Send
 
-Choose **Send** beside the wallet tabs or select BTC outputs in **UTXOs** first.
+Choose **Send** beside the wallet tabs or select BTC outputs in **Coins** first.
 Automatic selection uses confirmed coins only. To spend an unconfirmed
 output, [select it on its own](#speed-up-an-unconfirmed-transaction).
 The account and network stay visible through the four steps.
@@ -691,7 +684,7 @@ A cancellation always requires an explicit choice.
   the value to a new internal address, less the fee. It requires a fresh
   quorum. The original can still confirm first.
 
-For **child pays for parent (CPFP)**, open the wallet's **UTXOs**, select
+For **child pays for parent (CPFP)**, open the wallet's **Coins**, select
 one eligible unconfirmed output and choose **Send**. This can be an
 incoming payment or your own change. Enter one recipient and an amount,
 deduct the fee from that amount, or use **Max**. Any change goes back to
@@ -718,7 +711,7 @@ network mismatches. It never follows links from an invoice.
 Check the full destination independently. Labels from invoices and batch
 files apply to the current transaction and do not verify a recipient.
 
-In **UTXOs**, select coins to lock them, assign a colored collection or
+In **Coins**, select coins to lock them, assign a colored collection or
 consolidate multiple coins into a new self-transfer proposal. A collection
 can automatically lock every member, including future change assigned to
 it during review. A blank collection name targets untagged coins.
@@ -886,7 +879,7 @@ devices. Agree which device holds the version to keep before updating.
    separately on each device.
 2. Select a route below and choose **Create invitation**. Keep the QR and
    invitation private. They expire after five minutes.
-3. On the new device choose **Open → Connect a device** in Welcome. Scan or paste
+3. On the new device choose **Connect a device** in Welcome. Scan or paste
    the invitation and review the route. **Connect** enables experimental
    device sync locally and initiates the connection. No account is needed.
 4. Compare all three groups on a trusted channel and confirm on both devices.
@@ -1160,17 +1153,9 @@ when the preview spans several pages. **Save .hex** writes the same format to
 a new file. Both work offline. Neither action submits the transaction.
 Use **PSBT · Hex** only for exchanging a PSBT.
 
-In either desktop edition, open a Bitcoin transaction and expand
-**Transaction · Hex** at the bottom of the **Details** fields to inspect,
-copy or save the transaction bytes. The same field highlighting works
-for incoming and outgoing transactions, including legacy transactions.
-Kassiber checks local data first. When bytes are missing, expanding the
-section can retrieve them by transaction ID from the wallet's synced
-Electrum server if you selected **Me** under **Who runs it** and enabled
-**Settings → Privacy → Fill in transaction details from the wallet's backend**.
-The panel identifies data retrieved from Electrum. Offline mode keeps
-this lookup local. The signed transaction on the broadcast screen always
-comes from the local signing workflow.
+This preview always comes from the local signing workflow. The bytes of a
+transaction already in the book are under **Raw transaction** in its
+[Details](desktop.md#transaction-detail), in both modes.
 
 **Load signed PSBT** recognizes binary, Base64 and hex files with a decoded
 size up to 128 KiB. **Paste signed PSBT** reads Base64 or hex from the
@@ -1184,23 +1169,24 @@ signatures can broadcast it.
 
 ## Signers and history
 
-In either mode, open **Signature history** on a Bitcoin descriptor
-wallet with matching P2WPKH, P2WSH sortedmulti or key-only Taproot branches. Choose
-**Signers → Edit** beside a fingerprint to name a key, rename it or clear its label.
+In either mode, a Bitcoin descriptor wallet with matching P2WPKH, P2WSH
+sortedmulti or key-only Taproot branches lists its keys and checked payments
+on the **Signers** card in **Details**. Use the pencil beside a fingerprint to
+name a key, rename it or clear its label.
 Names must be distinct when present, with a maximum of 40 characters. A
 rename invalidates the open payment review. Earlier entries retain the names
-in use when checked. A blank label leaves the fingerprint as the identifier.
+in use when checked. A key named only later shows its current name with that
+note. A blank label leaves the fingerprint as the identifier.
 
-Open an outgoing payment under **Transactions**. A shield indicates a local
-witness check and a document indicates a PSBT check. Hover over the icon for
-the source and counts. Select the icon beside the network in the transaction
-header to see this payment's local checks. A key icon offers a first check
-when none is saved. Each check counts the keys verified on every input.
-Warnings about different sets of keys remain visible with the history closed.
+Open an outgoing payment under **Transactions**. **Signatures** in **Details**
+shows the saved checks and the keys verified on every input. **Check
+signatures** verifies the transaction stored in this book and saves the
+result. In the wallet's own list, a shield marks a payment with a witness check
+and a document one with a PSBT check. Hover over the icon for the counts.
 A 2-of-3 wallet might show the following sequence of local observations.
 
 1. Pro verified Alice’s key on every input of a partially signed PSBT.
-2. After sync, someone chose **Verify locally and save**. Kassiber verified
+2. After sync, someone chose **Check signatures**. Kassiber verified
    Alice’s and Finance’s keys against the witness stored in this account.
 
 These are two checks of one transaction. If a team exchanged every PSBT
@@ -1210,34 +1196,23 @@ and requires a current sync, all previous outputs in this account, complete
 witnesses and the same valid signing quorum on every input. An incoming
 payment, mixed-wallet transaction or missing witness cannot establish that
 result. If different key sets signed different inputs, the app explains
-why it cannot attribute the entire payment to one set of keys. You can
-also paste a transaction ID under **Signers → Check transaction**. The
-corresponding open transaction updates after a successful check.
+why it cannot attribute the entire payment to one set of keys.
 
 Pro records a PSBT check when it accepts new signatures. Unsigned export
-creates no record. A fully signed PSBT can remain unbroadcast. A checked
-witness takes precedence over any PSBT in the summary, then the most
-complete PSBT, then the latest check. The timestamp is the first local
-verification in UTC for a distinct key set and source. A different witness
-is recorded separately. Repeating the same check preserves its timestamp
-and the names recorded then.
+creates no record. A fully signed PSBT can remain unbroadcast. Such an entry
+says that it was checked on an unsent proposal. The timestamp is the first
+local verification in UTC for a distinct key set and source. A different
+witness is recorded separately. Checking the same version again adds no entry.
 
 Two native SegWit transactions can have the same transaction ID and
 different signatures. For example, Alice signs a proposal, then Finance
-and Backup sign the version used for payment. The summary shows Finance
-and Backup and flags the difference. Expanding the checks shows Alice
-on the proposal. A change of local names alone never triggers this notice.
-If the book contains verified transactions with different signing keys for
-the same ID, the collapsed summary flags those versions and leaves the
-signers unspecified. Expand the checks to compare them. **Verify again
-locally** shows the result for the witness currently available in the
-account, even when it was first checked before another version.
-Reopening the payment shows the warning again. A check from **Signers**
-shows the exact result first. Select **All checks for this payment** to
-open its history.
+and Backup sign the version used for payment. The panel then says that a key
+that signed a checked PSBT is missing from the synced transaction. A second
+notice appears when the book holds checks of synced versions signed by
+different keys. A change of local names alone never triggers either. If the book holds another version than the one
+checked, **Check this version** verifies it.
 
-In the expanded history, each verified transaction shows a short **wtxid**.
-Hover to see the full ID or use the copy icon to compare it with another
+Hover over a check's time to see its **wtxid** for comparison with another
 wallet or node. The wtxid includes the signatures. A PSBT check has no
 wtxid. A transaction ID (txid) alone cannot distinguish two witnesses.
 An incremental sync can reuse a transaction that BDK already knows by txid.

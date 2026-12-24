@@ -830,7 +830,7 @@ fn sensitive_field(value: &str) -> bool {
 /// MIN_WORDS fragments span at most MIN_WORDS rows. Overlap consecutive windows
 /// by that many rows so a phrase crossing a boundary is still detected.
 pub(in crate::file_import) fn sensitive_delimited(path: &str) -> Result<bool> {
-    let (text, _) = super::decoded(&super::delimited_bytes(path)?);
+    let (text, _) = super::decoded(&super::delimited_bytes(path)?)?;
     let mut fragments = BTreeMap::new();
     let mut row = 0;
     let mut sensitive = false;

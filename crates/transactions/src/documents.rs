@@ -38,7 +38,7 @@ pub(crate) fn reference_failure(mut error: AppError) -> AppError {
     error
 }
 pub(crate) fn error(error: kassiber_store::rusqlite::Error) -> AppError {
-    if matches!(&error, kassiber_store::rusqlite::Error::SqliteFailure(code, _) if matches!(code.extended_code & 255, 5 | 6))
+    if matches!(&error, kassiber_store::rusqlite::Error::SqliteFailure(code, _) if matches!(code.extended_code.get() & 255, 5 | 6))
     {
         return crate::sql::error(error);
     }

@@ -231,6 +231,20 @@ pub fn execute_with_sources(
         ) {
             return source_funds_coverage::execute(conn, command, args);
         }
+        if command == "reports.export-lightning-profitability-csv" {
+            return lightning::export_csv(conn, args, std::path::Path::new(&text(args, "file")));
+        }
+        if matches!(
+            command,
+            "reports.lightning-profitability" | "ui.reports.lightning_profitability"
+        ) {
+            let report = lightning::report(conn, args)?;
+            return Ok(if truthy(value(args, "text")) {
+                s(lightning::render(&report))
+            } else {
+                report
+            });
+        }
         if command == "ui.reports.preview_layout" {
             return export_request::preview_layout(conn, args, sources);
         }
@@ -292,6 +306,27 @@ pub fn execute_with_sources(
         let (workspace, profile) = kassiber_setup::references::scope(conn, args)?;
         if matches!(
             command,
+            "reports.private-origins" | "ui.reports.private_origins"
+        ) {
+            if command == "ui.reports.private_origins" {
+                let expected = value(args, "expected_scope");
+                if value(expected, "workspace_id") != value(&workspace, "id")
+                    || value(expected, "profile_id") != value(&profile, "id")
+                {
+                    return Err(AppError::new(
+                        "stale_context",
+                        "The active book changed before reading local outputs",
+                    ));
+                }
+            }
+            return kassiber_wallets::psbt_privacy::origins::report(
+                conn,
+                &text(&profile, "id"),
+                value(args, "review"),
+            );
+        }
+        if matches!(
+            command,
             "reports.privacy-hygiene" | "ui.reports.privacy_hygiene"
         ) {
             let report = privacy_hygiene::report(conn, &workspace, &profile)?;
@@ -305,16 +340,6 @@ pub fn execute_with_sources(
         }
         if matches!(command, "reports.key-exposure" | "ui.reports.key_exposure") {
             return key_exposure::execute(conn, &profile, args);
-        }
-        if matches!(
-            command,
-            "reports.private-origins" | "ui.reports.private_origins"
-        ) {
-            return kassiber_wallets::psbt_privacy::origins::report(
-                conn,
-                &text(&profile, "id"),
-                value(args, "review"),
-            );
         }
         if command == "reports.explain-capital-gain" {
             let reference = kassiber_pytext::loads(&text(args, "reference"))

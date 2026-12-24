@@ -492,15 +492,21 @@ or access to wallet configuration or material.
 The CLI preserves implicit planning without `--confirm`, the distinct
 `imports.rollback.plan` envelope and `--dry-run` precedence. The daemon kinds
 `ui.imports.list` and `ui.imports.rollback` preserve active-book scope checks,
-`confirm='DELETE'` and `applied`. Like Python, a successfully applied daemon
+`confirm='DELETE'` and `applied`. Since this checkpoint a confirmation
+also requires the preview's `plan_digest` (`--plan-digest` on the CLI).
+The writer checks the reviewed rows and input version again before
+[deleting the run](imports.md#import-runs-and-rolling-one-back).
+Like Python, a successfully applied daemon
 rollback writes its final response and closes the daemon; planning and errors
 leave it running. Python-only internal-error traceback text is not fabricated
 by Rust; expected application errors and successful records compare as bytes.
 
 Only rows created by the selected run are deleted. Enriched pre-existing rows
-and other runs remain. Collateral counts follow the schema's CASCADE graph,
-including transitive paths; repeated paths count each row once and SET NULL
-references are excluded. IDs are staged in an in-memory SQLite temp table,
+and other runs remain. Deletion counts follow the schema's CASCADE graph,
+including transitive paths. Repeated paths count each row once. The plan
+separately counts custody legs detached by SET NULL and other runs whose
+file coverage is cleared. Both effects are bound to the reviewed digest.
+IDs are staged in an in-memory SQLite temp table,
 without a parameter per transaction. Rollback and journal invalidation share a
 savepoint, including recovery from a failed cascade/invalidation. Empty runs
 do not change journal inputs. The owning profile's input version advances after
@@ -837,8 +843,9 @@ of those unported services.
 
 `wallets import-csv` now uses the network-free `crates/wallets::file_import`
 service on the admitted book connection. The CSV reader follows Python's
-default non-strict dialect: UTF-8, literal BOM headings, quoted commas and
-embedded CR/LF, duplicate headings, null short cells and its field-size limit.
+default non-strict dialect for quoted commas, embedded CR/LF, null short cells
+and its field-size limit. The current [text reader](imports.md#text-files-and-dates)
+strips a leading UTF-8 BOM and refuses duplicate headings.
 Amounts, fees, exact pricing and fingerprints reuse the existing decimal and
 JSON compatibility crates. ISO timestamps reuse the wallet timestamp parser.
 File enrichment cannot replace a current observer commitment; the custody
@@ -1939,7 +1946,7 @@ mode before wallet creation or file access. Provider row IDs remain separate
 from on-chain transaction IDs. BTC/LBTC aliases, trade/deposit/withdrawal legs,
 exact Decimal fiat values and fees, integer msat amounts, timestamps and raw
 provenance follow Python. Fiat sale proceeds are already net and retain that
-value. UTF-8 decoding retains BOM data; blank CSV rows are filtered before
+value. UTF-8 decoding removes a leading BOM. Blank CSV rows are filtered before
 header validation. Dotted dates preserve Python's two/three-digit year rules,
 UTC interpretation, fractional-second discard and integer-overflow refusals.
 
@@ -2050,7 +2057,7 @@ production Python code, dependencies or egress are changed.
 ## Pocket file-ingestion continuation (R5 importers batch 1, partial)
 
 Native `wallets import-pocket` and `import-pocketbitcoin` share the same parser
-and evidence coordinator. UTF-8 retains BOM data; delimiters, quoting and header
+and evidence coordinator. UTF-8 drops a leading BOM. Delimiters, quoting and header
 variants follow Python. Before sanitizing records, pairing uses the original
 header insertion order, canonical BTC/LBTC asset and exact Decimal gross amount
 (net withdrawal plus BTC fee). Candidates sort stably by their exported date
@@ -2160,7 +2167,7 @@ Relevant mode refuses before wallet/file admission; full mode creates/reuses the
 Strike wallet. Zero/fiat-only BTC rows are skipped only after provider-reference
 validation. UTC English-month dates preserve Python's month lookup and distinct
 Unicode day/year/clock regex rules, with ordinary timestamp normalization as
-the fallback. UTF-8 retains BOM data; CSV/header families and quoting follow
+the fallback. UTF-8 drops a leading BOM. CSV/header families and quoting follow
 Python.
 
 Fiat currency follows sanitized header insertion order, ignoring BTC families.
@@ -3000,9 +3007,9 @@ The following Python reference quirks remain, with an offline reproduction in
   integer-coercion error. Rust preserves the exact refusal.
 - A missing Wasabi file raises an uncaught `FileNotFoundError`, exposed as
   `internal_error`; the shared CSV reader uses a typed `not_found` refusal.
-- Wasabi returns before import-run recording. Successful imports create no
-  `import_batches` row and have no batch rollback token. This continuation
-  preserves that bug.
+- The original port skipped run recording. Wasabi bundle files now record a
+  run. Inline responses still have no batch rollback token. See the current
+  [Wasabi import contract](imports.md#wasabi-wallet) for amounts and timestamps.
 
 Run `uv run --locked python -m tests.rust_port.repro_wasabi_reference` offline.
 The new mutation mappings are appended to
@@ -18308,7 +18315,9 @@ name them.
 
 | Difference | Why | Pinned by |
 | --- | --- | --- |
+| `wallets inbox-preview`, `wallets inbox-plan`, `wallets inbox-apply` | [Smart Import](smart-import.md) inspects local files without a book, then plans and confirms a selection in the active book | `crates/kassiber/tests/smart_import.rs`, `crates/runtime/tests/capabilities.rs` |
 | `ext` commands | [WebAssembly SDK](extensions.md) with file actions, encrypted extension histories and explicit wallet reports | `crates/kassiber/tests/extensions.rs`, `crates/extensions/src/tests.rs`, `crates/runtime/tests/capabilities.rs` |
+| `node status`, `node start`, `node stop`, `node sign-in on\|off` control the [managed Bitcoin Core](backends.md#managed-bitcoin-core); `status` has capability `read`, the others `operator`, and none is routed through the broker | the desktop's node needs a terminal counterpart | `crates/kassiber/tests/managed_node.rs`, `crates/runtime/tests/capabilities.rs` |
 | `wallets sync-bitpanda --backend B [--wallet W]` runs the [Bitpanda](bitpanda.md) API sync; Python refuses it as an invalid choice (usage error, exit 2) | Bitpanda is Rust only | `exchange_api/tests/bitpanda_api.rs`, `tests/test_rust_bitpanda_api.py`, `tests/test_python_rust_only_bitpanda.py` |
 | `wallets` usage and invalid-choice errors list `sync-bitpanda` after `sync-binance`; `commands describe` adds the leaf (described as `sync-binance` is, capability `operator`) | the CLI must not hide a command it serves | `crates/runtime/tests/capabilities.rs`, `tests/test_rust_shell_parity.py::RustCliParityTest::test_commands_describe_full_catalog` |
 | `wallets import-binance-history --wallet W --file F` imports Binance's Transaction History CSV ([imports](imports.md#binance-transaction-history-csv)); `wallets` usage lists it after `import-river`, and `commands describe` describes it as `import-river` is (capability `operator`) | the export is read only by the Rust exchange contract | `crates/wallets/src/file_import/tests/binance_history.rs`, `crates/runtime/tests/capabilities.rs` |
@@ -18324,6 +18333,7 @@ name them.
 
 | `ui.connections.exchange.status`, `.test`, `.create` and `.sync` set up and sync exchange API connections in the desktop ([exchange connections in the desktop](exchange-desktop.md)); Python does not advertise them and answers each with `daemon_unavailable` without writing; the Rust daemon advertises them after Python's kinds | the desktop flow is new in Rust | `exchange_api/tests/desktop_api.rs`, `tests/test_rust_exchange_desktop.py`, `tests/test_python_rust_only_exchange_desktop.py`, `crates/runtime/tests/capabilities.rs`, `tests/test_connection_catalog_drift.py` |
 | `wallets coverage [--wallet W] [--period-end D] [--check-file]` and `wallets attest-coverage --wallet W (--kind K --date D [--note N] \| --clear)`, and the daemon kinds `ui.sources.coverage` and `ui.sources.attest_coverage` ([source coverage](desktop.md#sources-live-sync-and-file-snapshots)); they follow `sync-bitpanda` in usage, have their own `commands describe` entries, carry `read` and `accounting_decisions`, are AI and MCP tools appended after Python's catalog so every Python tool keeps its index, and the daemon lists the kinds in `kassiber_daemon::RUST_ONLY_KINDS`, so recorded replays leave them out of `daemon.ready` | coverage is new in Rust | `crates/runtime/tests/capabilities.rs`, `crates/ai/tests/python_vectors.rs` (`RUST_ONLY`), `crates/mcp/tests/registry.rs` (`RUST_ONLY`), `crates/kassiber/tests/desktop_sources.rs` |
+| `wallets keys --wallet W`, `wallets add-key --wallet W [--script-type T] (--descriptor-file F \| --descriptor-stdin \| --descriptor-fd FD)` and `wallets remove-key --wallet W (--key ID \| --all)`, `wallets merge --wallet W --into W2`, and the daemon kinds `ui.wallets.keys`, `ui.wallets.add_key`, `ui.wallets.remove_key` and `ui.wallets.merge` ([several keys in one wallet](chain-observers.md#several-keys-in-one-wallet)); capability `read` for the list and `operator` for the others; never AI tools. |
 | `wallets checkpoints list\|add\|remove\|import\|export` and `ui.wallets.checkpoints.{list,add,remove,import,export}` ([balance checkpoints](balance-checkpoints.md)); `wallets` usage lists `checkpoints` after `identify`, `commands describe` adds the five leaves (list read, the rest operator), and the daemon advertises the kinds after Python's. Routing-port goldens and frozen books predate them: their replays leave the kinds (`kassiber_daemon::RUST_ONLY_KINDS`) and the empty `balance_checkpoints` table (`routing_ports/replay.rs`, `black_box/legacy_ledger.rs`) out of the comparison. The assistant and MCP get `ui_wallets_checkpoints_list|add|remove` ([AI](ai.md#balance-checkpoints)), appended last to the tool catalog | new in Rust | `crates/kassiber/tests/black_box/balance_checkpoints.rs`, `crates/cli/src/operator.rs` (`wallets_checkpoints_leaves_classify_under_their_own_capability`), `crates/runtime/tests/capabilities.rs` |
 | `wallets checkpoints trace` and the assistant's `ui.wallets.balance_trace` ([balance trace](balance-checkpoints.md#balance-trace)); a sixth `wallets checkpoints` leaf (capability `read`, described from the Rust tree as the other checkpoint leaves are); the AI tool is appended last to the catalog and MCP classifies it like `ui.wallets.checkpoints.list`; no daemon kind | new in Rust | `crates/workspace/src/balance_trace.rs`, `crates/cli/src/operator.rs`, `crates/runtime/tests/capabilities.rs`, `crates/kassiber/tests/black_box/ai_tools.rs`, `crates/kassiber/tests/black_box/balance_checkpoints.rs` |
 | The daemon kind `ui.sources.groups` ([BTCPay store groups](daemon.md#btcpay-store-groups)), a local read of which wallets each BTCPay store pays into for the desktop's Wallets list; capability `read`, an AI tool appended last to the catalog and an MCP read, listed in `kassiber_daemon::RUST_ONLY_KINDS`, so recorded replays leave it out of `daemon.ready`; no CLI command | new in Rust | `crates/wallets/src/groups.rs`, `crates/kassiber/tests/desktop_sources.rs`, `crates/runtime/tests/capabilities.rs`, `crates/ai/tests/python_vectors.rs` (`RUST_ONLY`), `crates/mcp/tests/registry.rs` (`RUST_ONLY`) |
@@ -18337,6 +18347,7 @@ name them.
 | `ui.backends.query` (operator) and the assistant's `ui_backends_query` ([asking a backend](backends.md#asking-a-backend)); the daemon lists the kind in `kassiber_daemon::RUST_ONLY_KINDS`, the AI tool is appended last to the catalog, and MCP offers `backends_query` from the `operator` grant with `openWorldHint`; `backends query QUESTION` is its CLI command (`backends` usage lists `query` last; `commands describe` describes it from its own grammar, capability `operator` like `wallets sync`) | network questions are new in Rust | `crates/wallets/src/backend_query/tests.rs`, `crates/ai/tests/drift.rs`, `crates/mcp/tests/registry.rs`, `crates/runtime/tests/capabilities.rs` |
 | `wallets checkpoints check --wallet W [--backend B]`, `ui.wallets.checkpoints.check` (operator) and the assistant's `ui_wallets_checkpoints_check` ([checking against a backend](balance-checkpoints.md#checking-against-a-backend)); `wallets checkpoints` usage lists `check` last, the daemon lists the kind in `kassiber_daemon::RUST_ONLY_KINDS`, the AI tool is appended last to the catalog, and MCP offers it from the `operator` grant with `openWorldHint` | holdings checks are new in Rust | `crates/runtime/tests/capabilities.rs`, `crates/wallets/src/backend_query/holdings/tests.rs`, `crates/kassiber/tests/backend_query.rs`, `crates/ai/tests/python_vectors.rs`, `crates/mcp/tests/registry.rs` |
 | `ui_wallets_spend_cost` ([spending cost](ai.md#spending-cost)), an assistant and MCP read appended last to the catalog; MCP classifies it like `ui.wallets.utxos`; no daemon kind or CLI command | spending estimates are new in Rust | `crates/wallets/src/spend_cost.rs`, `crates/ai/tests/python_vectors.rs`, `crates/mcp/tests/registry.rs` |
+| `ui_reports_plan_sale` ([planning a sale](ai.md#planning-a-sale)), an assistant and MCP read appended last to the catalog; MCP classifies it like `ui.reports.capital_gains`; no daemon kind of its own (the desktop sends `compare: {"sell": …}` to `ui.profiles.settings`) | planned sales are new in Rust | `crates/journals/src/comparison/plan.rs`, `crates/ai/tests/python_vectors.rs`, `crates/mcp/tests/registry.rs` |
 | `reports source-funds --evidence-grades` adds [graded evidence and proportional attribution](source-of-funds-review.md#shared-transactions-and-exchange-records). CLI report depth defaults to 32 and `source-funds assemble` defaults to 16 passes. | A wallet rotation through shared transactions can exceed the old limits. Explicit limits still apply. | `crates/cli/tests/argparse_parity.rs`, `crates/cli/tests/describe_drift.rs`, `tests/integration/coinjoin_story.py` |
 | `reports key-exposure [--wallet W] [--taproot-hidden]` and `ui.reports.key_exposure` ([key exposure](key-exposure.md)); `reports` usage lists `key-exposure` after `privacy-mirror`, `commands describe` describes it from its own grammar (capability `read`, as `reports privacy-mirror`), and the daemon lists the kind in `kassiber_daemon::RUST_ONLY_KINDS`; the assistant and MCP (`reports_key_exposure`, a read at every grant) get a redacted projection as `ui_reports_key_exposure`, appended last in the catalog | the check is new in Rust | `crates/wallets/src/key_exposure/tests.rs`, `crates/runtime/tests/capabilities.rs`, `crates/ai/tests/key_exposure_projection.rs`, `crates/ai/tests/python_vectors.rs`, `crates/mcp/tests/registry.rs` |
 
@@ -18826,6 +18837,7 @@ native fetch now does too:
 | `proxy_transport` | A `tor_proxy` or `proxy`, or an `.onion` endpoint (`bdk_electrum` has no `socks5h`) |
 | `custom_ca` | A `certificate` (`bdk_electrum` has no custom trust store); the proxy reason wins |
 | `source_overlap_partial_descriptor` | The ownership preflight trimmed the descriptor |
+| `several_keys` | A wallet with [several keys](chain-observers.md#several-keys-in-one-wallet): BDK holds one receive and one change branch |
 | `source_overlap_dependency_discovery` | BDK discovered a script past the horizon that a better wallet owns: its prepared updates are discarded and the compatibility observer runs |
 
 `fetch.rs::electrum_reason` follows `bdk_compatibility_reason`'s order. A

@@ -197,7 +197,13 @@ pub fn select_menu(
     choose: impl Fn(&mut App, &str) + Clone + 'static,
 ) {
     let mut p = crate::ui::popup::Popup::listbox(anchor, close);
-    let list = col().w(width).padding(tk.r(0.25)).label(anchor.to_owned());
+    // The surface is at least as wide as its trigger. The rows fill it, so the
+    // highlight never ends partway.
+    let list = col()
+        .min_w(width)
+        .w_full()
+        .padding(tk.r(0.25))
+        .label(anchor.to_owned());
     for (v, lbl, enabled, title) in options {
         let checked = v == current;
         let pick = choose.clone();

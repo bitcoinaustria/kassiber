@@ -233,3 +233,66 @@ pub fn start(
     };
     runtime.start(conn, key, submitted, Box::new(compute))
 }
+
+/// `follow.start`: checks the reviewed plan on the daemon thread, then asks
+/// the server on a worker, so that nothing else waits for it. This is the one
+/// job here that egresses, behind the caller's gate and offline mode.
+pub fn follow(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    runtime: &Arc<Runtime>,
+    args: &Value,
+    open_worker: OpenWorker,
+    mut ids: Box<dyn Sources + Send>,
+    network: Box<dyn super::Runtime + Send>,
+) -> Result<Value> {
+    let mut args = normalize(args)?;
+    check_scope(&args, scope)?;
+    remove(&mut args, "expected_scope");
+    acquisition::check_follow(conn, scope.profile_id, &args)?;
+    // The worker opens its own connection, fenced to this identity.
+    super::watches::database_instance_id(conn)?;
+    let submitted = dict([
+        ("operation", s("follow.start")),
+        ("transaction", field(&args, "transaction").clone()),
+        ("egresses", Value::Bool(true)),
+    ]);
+    let profile = scope.profile_id.to_owned();
+    let compute = move |worker: &Worker<'_>| -> Result<Value> {
+        let stop = || worker.cancelled();
+        let outcome = (|| -> Result<Value> {
+            let book = open_worker()?;
+            let conn = book.connection();
+            let runtime = Stoppable {
+                inner: &*network,
+                stop: &stop,
+            };
+            let read = |count: usize| {
+                worker.progress(dict([
+                    ("phase", s("reading")),
+                    ("transactions", Value::Int((count as u64).into())),
+                ]));
+            };
+            let found = acquisition::follow(conn, &profile, &args, &mut *ids, &runtime, &read)?;
+            if !conn.is_autocommit() {
+                conn.execute_batch("COMMIT").map_err(database_error)?;
+            }
+            Ok(found)
+        })();
+        match outcome {
+            Err(_) if stop() => Ok(dict([("status", s("cancelled"))])),
+            // A receipt has only a code. The card needs the reason as well.
+            Err(error) => {
+                let reason = error.details.as_ref().and_then(|d| get(d, "reason"));
+                Ok(dict([
+                    ("status", s("refused")),
+                    ("code", s(error.code.as_str())),
+                    ("reason", reason.cloned().unwrap_or(Value::Null)),
+                ]))
+            }
+            found => found,
+        }
+    };
+    let key = scope_key(conn, scope.profile_id);
+    runtime.start(conn, key, submitted, Box::new(compute))
+}

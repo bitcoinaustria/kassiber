@@ -133,8 +133,16 @@ pub fn dispatch(app: &mut App, intent: &Intent) {
         Intent::Action("ui-scale-reset") => set_scale(app, crate::app::DEFAULT_SCALE),
         Intent::Action("check-for-updates") => super::update::run_manual(app),
         Intent::Action("verify-download") => super::verify::open(app),
+        Intent::Action("add-wallet") if crate::settings::showing(app) => {
+            leave_settings(app, intent)
+        }
         Intent::Action("add-wallet") => add_wallet(app),
-        Intent::Action("process-journals") => app.process_journals(),
+        // A delayed menu event or a deep link must obey the same gate as the menu.
+        Intent::Action("process-journals")
+            if super::menu::MenuState::of(app).enabled(super::menu::Gate::Maintenance) =>
+        {
+            app.process_journals()
+        }
         Intent::Action(_) => {}
         Intent::OpenSettings(section) => {
             // `lightning` resolves to a section hidden while early-stage features are off: point
@@ -161,7 +169,17 @@ pub fn dispatch(app: &mut App, intent: &Intent) {
                 reveal(app, "developer", "earlyFeatures");
                 return;
             }
-            app.navigate(route);
+            if *route != "/settings" && crate::settings::showing(app) {
+                leave_settings(app, intent);
+            } else {
+                app.navigate(route);
+            }
         }
     }
+}
+
+/// A menu or deep link must not navigate the suspended page behind an editor.
+fn leave_settings(app: &mut App, intent: &Intent) {
+    use crate::settings::subpage::{After, leave};
+    leave(app, After::Native(intent.clone()));
 }

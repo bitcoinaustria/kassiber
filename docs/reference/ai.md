@@ -358,6 +358,10 @@ descriptors, xpubs, wallet configuration, secrets, local paths or URLs, or
 offers raw shell, filesystem or CLI dispatch, and consent still gates every
 write.
 
+The [private Bitcoin origins panel](private-origins.md) is local even with
+full access. Its selections and identity answers have no assistant or MCP
+tool. The public Privacy Mirror tool receives none of that session state.
+
 For a shared transaction, a full-access assistant uses `ui.review.cases`
 to ask about the difference between the user's inputs and outputs. A
 suggested mining fee needs owner confirmation. The assistant can plan
@@ -389,9 +393,8 @@ renderer-only, so only the user's own Sync now contacts an exchange.
 
 ### Permission modes
 
-Who approves a write is the chat's `permission_mode`, decided by the daemon
-for every consented tool call (mutating tools and tools that leave the
-machine):
+The daemon applies the chat's `permission_mode` to writes, network requests
+and sensitive reads.
 
 - `approval` asks before each call, as before: allow once, allow for this
   chat, or deny. Once-only tools (`AI_TOOL_ONCE_ONLY_CONSENT`) never take a
@@ -404,9 +407,11 @@ machine):
   chain-analysis acquisition), deletes without a restore, rollbacks, exports,
   policy changes and batch writes always ask.
 - `full_access` approves ordinary calls automatically, including network tools.
-  Workbook wallet ownership, private link storage and managed document
-  inspection always require individual confirmation. Reading other books
-  requires one decision per answer, even after switching modes or passing
+  Sharing a wallet address range or its signers, saving or dissolving an account group,
+  confirming workbook wallet ownership, storing a private link and inspecting
+  a managed document always require
+  individual confirmation. Reading other books requires one decision per answer,
+  even after switching modes or passing
   `--yes` to terminal chat.
 
 `ai.chat` takes `permission_mode`; `ai.chat.permission_mode`
@@ -541,8 +546,11 @@ once it lists models they appear as choices, and on the Assistant page
 **Use** *model* saves the provider, makes it the default and the chat's model.
 In Settings the footer saves without a test. Editing a saved provider opens
 its fields in one column (name, address, key, privacy, model and test).
-Onboarding has no book to ask yet, so its copy never tests or checks: it saves
-the choice when setup finishes. The desktop test
+Onboarding never tests or checks a provider. The restriction is optional
+and does not replace the off-device acknowledgement. Review shows the
+chosen access level before setup saves it, including for a subscription
+already listed in a new book. Select the open subscription or API card's
+heading again to return to all choices. The desktop test
 `assistant::setup::tests::showing_and_choosing_contacts_no_provider` draws the
 setup in every host, opens each way and chooses a preset, and fails on any
 request that would reach a provider.
@@ -975,9 +983,11 @@ selected model changes to one that does not offer it;
 Model discovery follows each provider's protocol. Where discovery supplies
 aliases, forward those aliases rather than maintaining versioned model IDs in
 this document. The provider's configured default applies when no model is sent.
-Provider session cursors are kept only in daemon memory and
-are reused only while the visible Kassiber transcript remains unchanged;
-editing or branching starts a clean native provider session.
+The daemon keeps provider session cursors in memory. Only one turn can resume
+a cursor, and only for the same visible transcript. Editing, branching or
+starting a concurrent turn opens a fresh native session. After approving
+other books, the next answer starts from the visible conversation. Hidden
+tool results from the broader read cannot be resumed through a cursor.
 
 ## In-app surface
 
@@ -1273,9 +1283,13 @@ Output modes cover scripting:
   the encrypted database.
 
 For automation, `kassiber chat --yes "..."` approves mutating tool requests for
-that chat session without prompting. Custody review, workbook wallet ownership
-and saving a private workbook link each require a fresh interactive answer to
-the daemon-validated preview.
+that chat session without prompting. Custody review, sharing an address range or signers,
+saving or dissolving an account group, workbook wallet ownership and saving
+a private workbook link each require a fresh interactive answer to the
+daemon-validated preview.
+Sharing the book list and summaries always needs an interactive decision for
+that answer, even with `--yes`. Declining lets the assistant continue with
+the current book. Cancelling stops the turn.
 Neither `--allow-tool`, `/allow`, nor prior session consent bypasses that
 requirement, and non-interactive chat denies these tools. Use the explicit
 `review plan/apply` CLI for externally reviewed artifacts. Prefer the narrower
@@ -1569,6 +1583,13 @@ external services and import new transactions. Automatic refresh results are
 redacted before they enter AI/UI tool metadata; exact backend URLs are not sent
 to the provider. If any source refresh row fails, the maintenance/report-blocker
 path returns a blocking `sync_failed` item instead of saying reports are ready.
+For other tools, the `auto_report_blockers` attachment includes only the readiness
+flag and the sync failure's ID, severity, title, explanation and suggested action.
+It omits source lists, collateral links and other readiness details.
+A later `ui_report_blockers` call in the same turn reads the current stored
+blockers. It skips an already attempted refresh and can omit a failure recorded
+only in the earlier response. A later `ready: true` therefore does not rule
+out that earlier `sync_failed` or establish that the sources are current.
 
 `ui_journals_verify` is a read tool over the [reproducibility check](replay-bundle.md):
 it recomputes the journals in a private in-memory copy and returns statuses,
@@ -1636,6 +1657,12 @@ this chat) or `not_needed` (no consent applies). `ai.chat.tool_consent_required`
 also carries `reversible`, `egresses` and `can_allow_session`, so the card can
 say "can't be undone" or "contacts the network" and hide the chat-wide allow
 for once-only tools.
+
+For the book list and book-set overview the desktop names the provider and
+offers **Include all books** or **Current book only**. When sensitive details
+are visible, the card lists the books in this set from the desktop's local
+snapshot. The choice lasts for the current answer. A timeout keeps the
+assistant in the current book.
 
 The desktop shows a waiting call as a row in the chat's work log, in place of
 its card, rather than a dialog: the daemon's summary, the redacted arguments or
@@ -1721,8 +1748,9 @@ Each desktop chat sends its permission mode as `permission_mode` with every
 `ai.chat`. **Approval** asks before every change. **Auto** lets the daemon
 approve changes that can be undone and stay on this device, and asks before
 network access and anything permanent. **Full access** includes syncs and other network
-actions. It still asks about wallet ownership and private workbook links. New chats start in the mode set at Settings →
-Assistant → **New chats start in** (Auto unless changed). A saved chat reopens in the mode it
+actions. It still asks before sharing an address range or signers, saving or dissolving an
+account group, or confirming wallet ownership or private workbook links.
+New chats start in the mode set at Settings → Assistant → **New chats start in** (Auto unless changed). A saved chat reopens in the mode it
 last used, which the UI preferences keep by session id. Switching the mode in
 the model picker's footer while an answer streams sends `ai.chat.permission_mode` for that
 turn, and the daemon releases waiting approvals the new mode covers.
@@ -1945,6 +1973,21 @@ smuggle a hidden network or mutation argument into a narrower tool.
 Read tools return bounded, redacted projections. The following boundaries
 matter across tool additions:
 
+- Only the dedicated `ui.wallets.addresses` read shares indexed receive or
+  change addresses from the active book's local Bitcoin checkpoint. It needs
+  full agent access and individual confirmation of the wallet, branch, start
+  and count (1–20) on every call. The provider can link each address to the
+  wallet, observed output and unspent coin counts, and `balance_msat`.
+  Unobserved addresses may already have been used. This read never reserves
+  an address, starts a sync or exports a file.
+- `ui.transactions.signatures` and `ui.wallets.signers` share saved
+  [signature checks](daemon.md#signature-checks) under the same rules: full
+  agent access and confirmation of every call. The provider gets the names the
+  user gave a wallet's keys, the signing rule and which keys signed each
+  checked payment. A key without a name is told apart by its `number`, its
+  place on the wallet's **Signers** card. Fingerprints, the policy hash and
+  the `wtxid` are left out. A payment without a check is not evidence of a
+  missing signature. Only the user can run a check or name a key.
 - UTXO/privacy projections omit addresses, scripts, derivation details, wallet
   material and backend endpoints. Privacy Mirror and chain analysis share the
   same snapshot and opaque provider references; use `ui.chain_analysis.ai_context`
@@ -2045,8 +2088,8 @@ restricted to packaged files under `crates/ai/skill_references/`:
 `secrets-and-backup`, `swap-matching`, `troubleshooting`, `verification`, and
 `wallets-backends`.
 
-Tools marked mutating or egressing require consent. Their catalog metadata,
-not a copied list of names, determines the execution path. Reviewed same-asset
+Writes, network requests, managed document inspection and cross-book reads
+require consent. Catalog metadata determines the execution path. Reviewed same-asset
 pairing can express one-to-many or many-to-one ownership hops; cross-asset and
 layer-transition links remain one-to-one on that pairing surface.
 
@@ -2111,6 +2154,39 @@ Treat `wallet_path` as a possible missing wallet. The read shows the known
 endpoints and the amounts along up to three locally observed Bitcoin spends.
 Report competing explanations and incomplete searches. Restart paging on
 a changed `input_version` or `wallet_search.graph_revision`. Never infer the
+number of wallets, ownership, a transfer or a fee from the path.
+
+For historical questions the agent can use the optional
+[`timeline` read](daemon.md#filtered-transaction-timeline) on `ui.transactions.list`.
+It can count activity and documented gaps over the filtered book, then inspect
+specific wallet periods. An idle period provides no evidence of missing
+history. A zero gap count cannot establish report readiness.
+
+For purchase, sale and swap costs use `ui_transfers_list` with
+`{"economics":true}`. The [local analysis](daemon.md#transfer-pairs-and-exchange-economics)
+returns event pages and annual summaries from the active book. The Assistant
+can request `limit`, `offset` and the zero-based `annual_index` of a group
+to inspect, but cannot change the book, enable `priced`
+or request unlinked pairs through this tool. Default context reads still
+request the ordinary pairs. This mode uses the existing local read grant and
+does no sync or journal processing.
+
+Compare execution and effective rates with the available market rate.
+Identify estimates explicitly. Missing prices stay unknown. A premium or
+discount alone cannot establish a fee, acquisition basis or realized gain.
+Use each event's `route_index` to read possible sequences from this page's
+`routes`. Follow step IDs in `next` for splits and merges. Preserve open
+ends and truncation. These steps can include events outside the current
+filter. Never count them again or infer ownership. Use the journal and tax
+tools for booked results.
+
+Treat `wallet_path` as a possible missing wallet. The read shows the known
+endpoints and the amounts along up to three locally observed Bitcoin spends.
+Report competing explanations and incomplete searches. Compare `snapshot`
+on every economics page and annual drilldown. It covers `input_version`,
+`wallet_search.graph_revision`, journal publication and the benchmark quotes
+used by the comparison. On mismatch discard the page, restart at offset zero
+without an annual filter and reselect the group. Never infer the
 number of wallets, ownership, a transfer or a fee from the path.
 
 Three properties of `ui_transfers_pair` are documented on the tool because the
@@ -2293,9 +2369,17 @@ transaction ids, never the values; a file whose rows look like rows the book
 has under another id or amount is a blocker (`import_changed_rows`) the user
 answers in the desktop or CLI ([re-importing](imports.md#re-importing-a-newer-export)). Only file
 and exchange wallets, or a new `custom` wallet, are targets. Applied imports
-are ordinary import runs: `ui_imports_list`, `ui_imports_rollback_plan` and the
+are ordinary import runs. The list and rollback plan can flag
+[older imports](imports.md#checking-older-files) with an `import_review`
+reason and row count. The warning exposes no source keys or cell values.
+`ui_imports_list`, `ui_imports_rollback_plan` and the
 consented, plan-bound `ui_imports_rollback` undo them, except when a rollback
-would delete reviewed work, which stays in the desktop. No tool takes a path,
+would delete reviewed work, detach custody links or unlink checkpoint
+evidence. Those cases require local review. The plan reports affected
+custody legs, checkpoint links and cleared file ranges as
+counts. The consent digest includes the core rollback scope, which the writer
+checks again before deleting.
+No tool takes a path,
 and results never carry one. A restricted provider gets counts and the column
 plan, without dates, amounts or the filename. Descriptor, xpub, address and
 credential-backed connections are never created by the assistant:
@@ -2441,10 +2525,12 @@ turn's book and the confirmed payment before writing the file locally.
 The model receives artifact metadata only. The desktop preview stays private.
 
 The export tool's `year` reaches the capital-gains,
-E 1kv and summary exports. For the summary it selects the book's own tax
-year. Summary and wealth accept either `wallet` or `wallets`. Austrian tax
-exports reject wallet filters. Current holdings in the summary and Austrian
-tax PDFs require explicit `include_snapshot: true`. Stale journals may also be
+E 1kv and summary exports. For the summary it selects the book's own tax year.
+Summary and wealth reports accept either `wallet` or a non-empty `wallets` list.
+Full reports accept a single `wallet`. Other reports, including E 1kv, reject
+wallet filters so the export cannot silently broaden its scope. Current holdings
+in the summary and Austrian tax PDFs require explicit `include_snapshot: true`.
+Stale journals may also be
 refreshed automatically before read/report tools as local maintenance. Wallet
 sync before report reads is disabled by default; it runs automatically only
 after `ui_maintenance_configure` enables that active-profile setting, or when
@@ -2459,6 +2545,13 @@ Loan review writes (`ui_loans_mark`, `ui_loans_link`, `ui_loans_unmark`) are
 also consent-gated and invalidate journals. Link returns to the corresponding
 pledges before final reporting. Desktop collateral suggestions never create
 marks automatically or add graph addresses to the AI loan tools.
+For `loan_return_unresolved`, a direct call to `ui_report_blockers` includes
+the number of unresolved groups and the first affected transaction's internal
+ID so the assistant can look up the entry. Automatic context reads of the
+same tool keep the warning and suggested action and omit both fields. The
+readiness section of `ui_review_worklist` applies the same restriction whether
+requested explicitly or included by default. Changing a loan still requires
+separate consent.
 
 Suggestion seeding (`ui_btcpay_provenance_suggest`, `ui_source_funds_suggest`)
 is consent-gated too: both upsert unreviewed link rows and commit, so neither
@@ -2582,6 +2675,42 @@ Each read checks the active book and access again. On
 `review_cursor_stale`, drop the cursor and finding ID and start again.
 Applying a review clears that turn's investigation references. No new
 background job or separate investigation history is created.
+
+### Wallet coins
+
+The read-only `ui_wallets_utxos` tool accepts an optional zero-based
+`inventory_page`. An explicit page must be confirmed by the same number
+in the result or the tool fails. The same redaction applies to every page.
+Each page is a separate snapshot. Check wallet, freshness, totals and
+outpoints before combining pages.
+
+### Bitcoin account groups
+
+`ui_wallets_groups_list` reads [display groups](desktop.md#bitcoin-account-groups)
+and their last observed balances. Never add a group balance to its members'
+balances. Treat a null balance as unknown and flag stale observations.
+`ui_wallets_list` includes the optional group ID and label on each member.
+Use `ui_wallets_groups_activity` with that group's ID, its `version` from
+`ui_wallets_groups_list`, and `page` starting at zero. Each page contains up to
+25 payments. Check each observation before describing movement. A shared
+txid establishes neither ownership nor tax treatment. A null delta is unknown.
+Repeated observations in one account give a count with no selected record.
+
+Read `ui_wallets_groups_options` with the group ID to edit, or without one
+to create a group. If `activates_group_schema` is true, explain before
+approval that the first save permanently upgrades the entire project
+database. Older Rust builds without group support will no longer open any
+of its books, even after ungrouping. The legacy Python app ignores groups.
+Review the full membership with the user, including unavailable accounts
+that would leave the group. Desktop and terminal chat
+ask for confirmation every time you create, replace or dissolve a group,
+even in Full access. The terminal waits for the consent card so the user
+sees the consequences before deciding. The `ui_wallets_groups_save` and
+`ui_wallets_groups_dissolve` tools require the same selection, revision
+and input version. These local tools use the
+turn's book scope. MCP grants the reads at `read` and edits at `operator`
+once the project supports groups. External agents cannot enable the
+optional table. See [MCP grants](mcp.md).
 
 ### Balance checkpoints
 
@@ -2775,6 +2904,13 @@ It writes and egresses, so it always asks first, and it is bound to
 add. Its answer lists differing outpoints and amounts, never scripts,
 addresses or the backend's URL.
 
+`ui_rates_history_fetch` loads hourly prices for the coins whose transactions
+have none ([price history](price-history.md)), with `provider: "defillama"`
+approximate ones for the coins Kraken lacks. It writes and egresses, so it
+needs consent like the other networked writes: a card that names the source and the
+pair, if one was given, unless the user allowed the tool for this chat or gave
+full access. The app stays usable while it runs.
+
 ### Spending cost
 
 `ui_wallets_spend_cost` estimates what spending one chain-synced Bitcoin
@@ -2791,6 +2927,22 @@ scripts or addresses. Like `fee_bump` answers, it is advice; Kassiber builds,
 signs and broadcasts nothing. It is an assistant and MCP tool (a read, like
 `ui.wallets.utxos`) with no desktop kind or CLI command. Questions about
 consolidating, stuck transactions, RBF or CPFP offer the wallets area.
+
+### Planning a sale
+
+`ui_reports_plan_sale` answers which wallet to sell from, this year or next,
+and what a sale at an assumed price would cost
+([planning a sale](tax-variants.md#planning-a-sale)). It runs the
+calculation of Reports and the search over the processed journals plus the
+planned sale: the cheapest way
+across all wallets, and each single wallet that holds enough. Without an amount
+it answers how much sells tax-free. The answer names wallets by label and gives gain, holdings, the
+Austrian estimate and what remains, never IDs, addresses or transactions. It
+returns the twelve best options and largest holdings and counts the others. Tax
+is null for other countries, and the tool text tells the model not to work one
+out. It is a local read that books, stores and contacts nothing, and an
+estimate, not tax advice. MCP offers it from the operator grant, like the gains
+report. The tax-settings tool still withholds wallet and row IDs.
 
 ### Backend certificate errors
 

@@ -79,15 +79,16 @@ fn counts(app: &App) -> (f64, f64, f64) {
 }
 
 fn mismatch(app: &App, c: &Conn) -> Option<(i64, i64)> {
+    // A wallet the book holds twice says so in its own row (`keys::status_rows`).
     reconciliation(c.balance, app.wallets.detail.utxos.ready())
-        .filter(|(book, chain)| book.abs_diff(*chain) > 1)
+        .filter(|(book, chain)| book.abs_diff(*chain) > 1 && !super::keys::twice(app))
 }
 
 /// Only project local results for the wallet currently being inspected.
 /// No labels, amounts, error text or new reads in the notification center.
 pub(crate) fn wallet_issues(app: &App) -> Vec<String> {
     let mut issues = Vec::new();
-    if !super::signers::visible(app) || crate::wallets::focused(app) {
+    if !super::roster::visible(app) || crate::wallets::focused(app) {
         return issues;
     }
     let Some(c) = super::current(app).filter(super::overview::active) else {
@@ -106,7 +107,7 @@ pub(crate) fn wallet_issues(app: &App) -> Vec<String> {
         issues.push(t("connections:detail.sync.failedFallback"));
     }
     if mismatch(app, &c).is_some() && !crate::wallets::checks::differs(app, &c.id) {
-        issues.push(t("connections:workspace.balanceGap"));
+        issues.push(t("connections:detail.balanceGap"));
     }
     let (review, missing, _) = counts(app);
     if review > 0. && !app.badges.as_ref().is_some_and(|b| b.total() > 0.) {
@@ -126,29 +127,6 @@ pub(crate) fn wallet_issues(app: &App) -> Vec<String> {
     issues
 }
 
-pub(super) fn balance_hint(app: &App, c: &Conn) -> Option<String> {
-    let d = &app.wallets.detail;
-    if d.wallet != c.id || d.generation != app.book_generation || !super::overview::active(c) {
-        return None;
-    }
-    if mismatch(app, c).is_some() {
-        return Some(t("connections:workspace.balanceGap"));
-    }
-    let card = &app.wallets.checks.card;
-    if card.wallet != c.id || card.generation != app.book_generation {
-        return None;
-    }
-    let rows = crate::wallets::checks::attention_rows(card);
-    if rows.is_empty() {
-        return None;
-    }
-    Some(t(if rows.iter().any(|r| r["status"] == "differs") {
-        "connections:balanceChecks.notice.differsTitle"
-    } else {
-        "connections:balanceChecks.notice.waitsTitle"
-    }))
-}
-
 /// The wallet's attention items, split by where the page shows them: `rows` go into the Status
 /// card (no backend, the sync error, the review / unpriced line), `cards` stand on their own
 /// (the reconciliation's figures).
@@ -156,19 +134,19 @@ pub struct Notices {
     /// No backend: the Status card offers Add backend instead of Sync now.
     pub backend_missing: bool,
     pub sync_rows: Vec<El>,
-    pub attention_rows: Vec<El>,
     pub pending: Option<String>,
+    pub attention_rows: Vec<El>,
     pub cards: Vec<El>,
 }
 
 /// `retired`: an archived wallet Refresh all skips (it has synced) is not asked for a backend
-/// (the title flag explains the archive state).
+/// (`archive::status_rows` says what archiving means instead).
 pub fn all(app: &App, tk: &Tk, c: &Conn, retired: bool, width: f32) -> Notices {
     let mut out = Notices {
         backend_missing: super::backend_required(app, c),
         sync_rows: vec![],
-        attention_rows: vec![],
         pending: None,
+        attention_rows: vec![],
         cards: vec![],
     };
     let hide = app.prefs.hide_sensitive();
@@ -236,14 +214,8 @@ pub fn all(app: &App, tk: &Tk, c: &Conn, retired: bool, width: f32) -> Notices {
         );
     }
     if let Some((imported, utxo)) = mismatch(app, c) {
-        out.cards.push(reconcile_card(
-            tk,
-            imported,
-            utxo,
-            hide,
-            width,
-            app.wallets.detail.tab == super::Tab::Addresses,
-        ));
+        out.cards
+            .push(reconcile_card(tk, imported, utxo, hide, width));
     }
     let (review, missing, pending) = counts(app);
     if review > 0.0 || missing > 0.0 {
@@ -308,26 +280,31 @@ pub fn all(app: &App, tk: &Tk, c: &Conn, retired: bool, width: f32) -> Notices {
             .role("status"),
         );
     }
-    if pending > 0.0 {
+    if pending > 0. && super::overview::active(c) {
         out.pending = Some(tc(
             "connections:detail.attention.pending",
             pending as usize,
             &[],
         ));
+    } else if pending > 0.0 {
+        out.attention_rows.push(ui::status_row(
+            tk,
+            "wd-status-pending",
+            &I::CLOCK,
+            tk.muted_fg,
+            text(tc(
+                "connections:detail.attention.pending",
+                pending as usize,
+                &[],
+            ))
+            .font(tk.tsm(400.0))
+            .color(tk.fg)
+            .wrap(),
+            vec![],
+            vec![],
+        ));
     }
     out
-}
-
-pub(super) fn pending_row(tk: &Tk, label: String) -> El {
-    ui::status_row(
-        tk,
-        "wd-status-pending",
-        &I::CLOCK,
-        tk.muted_fg,
-        text(label).font(tk.tsm(400.0)).color(tk.fg).wrap(),
-        vec![],
-        vec![],
-    )
 }
 
 fn enc(s: &str) -> String {
@@ -343,7 +320,7 @@ fn enc(s: &str) -> String {
 
 /// The reconciliation card (`Card border-amber-300 py-3`): the on-chain inventory ≠ the books,
 /// and the signed gap with its likely cause.
-fn reconcile_card(tk: &Tk, imported: i64, utxo: i64, hide: bool, width: f32, expanded: bool) -> El {
+fn reconcile_card(tk: &Tk, imported: i64, utxo: i64, hide: bool, width: f32) -> El {
     let delta = imported - utxo;
     let narrow = width < tk.r(45.);
     let warn_ink = if tk.dark { h("#fbbf24") } else { h("#d97706") };
@@ -393,8 +370,7 @@ fn reconcile_card(tk: &Tk, imported: i64, utxo: i64, hide: bool, width: f32, exp
     } else {
         h("#fcd34d")
     };
-    // Keep the discrepancy visible above the address list. At narrow
-    // widths let the explanation use the entire line below the balances.
+    // At narrow widths let the explanation use the entire line below the balances.
     let warning = || {
         row()
             .w_full()
@@ -415,9 +391,6 @@ fn reconcile_card(tk: &Tk, imported: i64, utxo: i64, hide: bool, width: f32, exp
                     ),
             )
     };
-    if expanded {
-        return warning();
-    }
     let body = if narrow {
         col().gap(tk.r(0.5))
     } else {
@@ -512,7 +485,7 @@ mod tests {
 
     #[test]
     fn privacy_masks_wallet_figures_and_the_difference_at_every_width() {
-        for (width, expanded) in [(980., false), (500., false), (980., true)] {
+        for width in [980., 500.] {
             let size = (width, 320.);
             let spec = rune::AppSpec::new(
                 "Balance",
@@ -525,17 +498,11 @@ mod tests {
                         3_750_000,
                         app.prefs.hide_sensitive(),
                         app.shell.window_w,
-                        app.wallets.detail.tab == super::super::Tab::Addresses,
                     )
                 },
             );
             let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
-            rt.update(|a, _| {
-                a.shell.window_w = width;
-                if expanded {
-                    a.wallets.detail.tab = super::super::Tab::Addresses;
-                }
-            });
+            rt.update(|a, _| a.shell.window_w = width);
             rt.frame(1. / 60.);
             assert!(rt.accessibility_json().to_string().contains("0.02750000"));
             rt.update(|a, _| a.prefs.privacy = crate::app::Privacy::HideAll);

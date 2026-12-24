@@ -1,7 +1,7 @@
 //! An address proof has no path to a payment or a saved signature record.
 //! Only a verified response to the pending private ticket releases a proof.
 use super::*;
-use crate::{ui::ic, wallets::detail::signers};
+use crate::{ui::ic, wallets::detail::roster};
 use bitcoin::base64::{Engine, engine::general_purpose::STANDARD};
 
 #[derive(Default)]
@@ -40,7 +40,7 @@ fn valid(text: &str) -> bool {
 }
 
 fn review(a: &mut App) {
-    if !signers::visible(a) {
+    if !roster::visible(a) {
         return;
     }
     if let Some(f) = &mut a.wallets.detail.draft
@@ -56,7 +56,7 @@ fn review(a: &mut App) {
 }
 
 fn request(a: &mut App) {
-    if !payment_scope(a) || !signers::visible(a) {
+    if !payment_scope(a) || !roster::visible(a) {
         return;
     }
     let d = &a.wallets.detail;
@@ -89,7 +89,7 @@ fn request(a: &mut App) {
 }
 
 pub(super) fn verify(a: &mut App, proof: String) {
-    if !signers::visible(a) {
+    if !roster::visible(a) {
         return;
     }
     let d = &a.wallets.detail;

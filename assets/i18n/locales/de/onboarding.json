@@ -11,29 +11,34 @@
     "folderHasBooks": "Dieser Datenordner enthält bereits Bücher. Gib diesen Büchern einen Namen und prüfe das Setup, bevor du sie anlegst."
   },
   "books": {
+    "unsupportedName": "Verwende einen Buchnamen ohne Zeilenumbrüche und ohne # , : ; = [ ] %, damit du Berichte erstellen kannst.",
     "intro": "Nutze getrennte Bücher für private und geschäftliche Zwecke; nutze getrennte Kassiber-Dateien für verschiedene Klient:innen.",
-    "newBookSet": "Neues Bücher-Set",
+    "newBookSet": "Neues Set",
     "meta": {
       "since": "seit {{date}}"
     },
     "workspace": {
-      "overview": "Bücher-Set-Übersicht",
+      "overview": "Gruppenübersicht",
       "newBook": "Neues Buch",
       "actions": "Aktionen für {{name}}",
-      "rename": "Bücher-Set umbenennen",
-      "empty": "In diesem Bücher-Set gibt es noch keine Bücher.",
+      "rename": "Gruppe umbenennen",
+      "empty": "Noch keine Bücher in dieser Gruppe.",
       "newBookIn": "Neues Buch in {{name}}"
     },
     "row": {
       "open": "Öffnen",
       "lastOpened": "Zuletzt geöffnet",
       "settings": "Bucheinstellungen…",
-      "copy": "Neues Buch mit diesen Einstellungen",
+      "copy": "Als Vorlage verwenden…",
+      "pin": "Oben anheften",
+      "unpin": "Nicht mehr anheften",
+      "pinned": "Angeheftet",
+      "rename": "Umbenennen…",
       "actions": "Weitere Aktionen für {{name}}"
     },
     "filter": {
-      "placeholder": "Bücher filtern",
-      "noMatches": "Keine passenden Bücher."
+      "placeholder": "Bücher und Sets suchen",
+      "noMatches": "Keine Treffer. Öffne ein anderes Set, um dessen Bücher zu durchsuchen."
     },
     "profileCard": {
       "settings": "Bucheinstellungen für {{name}}",
@@ -45,7 +50,7 @@
     "create": {
       "title": "Neues Buch",
       "descriptionFromSource": "Lege ein eigenes Buch in {{workspace}} mit den Steuereinstellungen von {{source}} an.",
-      "descriptionInWorkspace": "Lege ein eigenes Buch in {{workspace}} an und wähle Region und Bewertungsmethode.",
+      "descriptionInWorkspace": "Das Buch gehört zu „{{workspace}}“ und nutzt dieselbe Datenbank. Es braucht keine eigene Passphrase.",
       "descriptionDefault": "Lege ein eigenes Buch mit Standardeinstellungen an.",
       "startFrom": "Übernehmen von",
       "defaultSettings": "Standardeinstellungen",
@@ -60,6 +65,8 @@
       "errorGeneric": "Buch konnte nicht erstellt werden."
     },
     "renameProfile": {
+      "renameTitle": "Buch umbenennen",
+      "renameHint": "Der Name des Buchsets bleibt unverändert.",
       "title": "Bucheinstellungen",
       "description": "Benenne das Buch um oder ändere Region, Bewertungsmethode und Pool der Anschaffungskosten. Bei geänderten Steuereinstellungen werden die Journale neu verarbeitet, damit Berichte neu berechnet werden.",
       "nameLabel": "Buchname",
@@ -101,21 +108,21 @@
       "JP_MOVING_AVERAGE": "Gleitender Durchschnittspreis (Japan, 移動平均法)"
     },
     "renameWorkspace": {
-      "title": "Name des Bücher-Sets bearbeiten",
-      "description": "Benenne dieses Bücher-Set um. Bücher, Wallets und Transaktionen bleiben unverändert.",
-      "nameLabel": "Bücher-Set-Name",
+      "title": "Name der Gruppe bearbeiten",
+      "description": "Benenne diese Gruppe um. Bücher, Wallets und Transaktionen bleiben unverändert.",
+      "nameLabel": "Gruppenname",
       "submit": "Namen speichern",
-      "errorEmptyName": "Gib einen Bücher-Set-Namen ein.",
-      "errorGeneric": "Bücher-Set konnte nicht umbenannt werden."
+      "errorEmptyName": "Gib einen Gruppennamen ein.",
+      "errorGeneric": "Gruppe konnte nicht umbenannt werden."
     },
     "createWorkspace": {
-      "title": "Neues Bücher-Set",
-      "description": "Ein eigenes Bücher-Set in diesem Datenordner. Die meisten brauchen nur eines.",
-      "nameLabel": "Bücher-Set-Name",
-      "namePlaceholder": "Bücher-Set-Name",
-      "submit": "Set erstellen",
-      "errorEmptyName": "Gib einen Bücher-Set-Namen ein.",
-      "errorGeneric": "Bücher-Set konnte nicht erstellt werden."
+      "title": "Neue Gruppe",
+      "description": "Gruppen ordnen Bücher innerhalb derselben Datenbank. Die Verschlüsselung bleibt gleich.",
+      "nameLabel": "Gruppenname",
+      "namePlaceholder": "Gruppenname",
+      "submit": "Gruppe erstellen",
+      "errorEmptyName": "Gib einen Gruppennamen ein.",
+      "errorGeneric": "Gruppe konnte nicht erstellt werden."
     },
     "switch": {
       "errorGeneric": "Bücher konnten nicht gewechselt werden."
@@ -280,7 +287,8 @@
         "invalid": "Gib die Regeln als JSON-Objekt ein.",
         "help": "Für Gruppen, einzelne Lose und Methodenwechsel kannst du eigene Regeln eingeben. Wallet- und Zeilen-IDs müssen aus diesem Buch stammen.",
         "stale": "Bitte zuerst die Journale neu berechnen.",
-        "blocked": "Es gibt ungeklärte Buchungen. Kontrolliere unter „Prüfen“ die Zuordnungen, Bestände und Bewertungen. Falls nur diese Variante betroffen ist, passe ihre Regeln an.",
+        "blocked": "In diesem Buch gibt es ungeklärte Buchungen. Kontrolliere unter „Prüfen“ die Zuordnungen, Bestände und Bewertungen.",
+        "scenarioBlocked": "Dein Buch ist vollständig, aber mit diesen Regeln lassen sich nicht alle Transaktionen buchen. Wähle andere Regeln.",
         "changed": "Der Buchstand hat sich geändert. Öffne die Simulation erneut.",
         "edit": "Regeln ändern",
         "walletName": "Wallet „{{name}}“",
@@ -356,7 +364,76 @@
           "tax_free_first": "Steuerfreier Bestand zuerst"
         }
       }
-    }
+    },
+    "renameSet": {
+      "title": "Buchset umbenennen",
+      "hint": "Doppelklick oder Rechtsklick zum Umbenennen",
+      "description": "Der Name ist auf dem Sperrbildschirm sichtbar. Bücher, Ordner und Passphrase bleiben unverändert.",
+      "label": "Name des Buchsets",
+      "invalid": "Gib einen einzeiligen Namen mit bis zu 80 Zeichen ein.",
+      "taken": "Ein anderes Buchset heißt bereits so.",
+      "failed": "Das Buchset konnte nicht umbenannt werden. Öffne es erneut und versuch es noch einmal."
+    },
+    "sets": {
+      "search": "Buchset suchen",
+      "noMatches": "Kein Buchset gefunden",
+      "choose": "Buchset wechseln",
+      "add": "Buch hinzufügen",
+      "title": "Buchsets",
+      "local": "Lokale Datenbank",
+      "encrypted": "Verschlüsselt · Eine Passphrase für alle Bücher in diesem Set",
+      "plain": "Unverschlüsselt · Alle Bücher teilen eine Datenbank",
+      "hint": "Jedes Set hat eine eigene Datenbank. Die Passphrase wählst du beim Erstellen.",
+      "fixed": "Für ein neues Set starte Kassiber ohne festen Datenordner oder Demo.",
+      "group": "Neue Gruppe"
+    },
+    "move": {
+      "action": "In eigenes Set verschieben…",
+      "title": "Buch in ein eigenes Set verschieben",
+      "description": "Dieses Buch erhält eine eigene verschlüsselte Datenbank mit neuer Passphrase.",
+      "heading": "„{{name}}“ verschieben",
+      "wallets_one": "{{count}} Quelle",
+      "wallets_other": "{{count}} Quellen",
+      "transactions_one": "{{count}} Transaktion",
+      "transactions_other": "{{count}} Transaktionen",
+      "attachments_one": "{{count}} Anhang",
+      "attachments_other": "{{count}} Anhänge",
+      "name": "Name des neuen Sets",
+      "public": "Dieser Name ist auf dem Sperrbildschirm sichtbar.",
+      "pass": "Neue Passphrase",
+      "minimum": "Mind. 12 Zeichen",
+      "repeat": "Passphrase bestätigen",
+      "excluded": "Richte Server und Importpfade im neuen Set neu ein. Zugangsdaten, KI-Einstellungen und Kurse bleiben im bisherigen Set, auch manuell eingetragene Kurse.",
+      "review": "Weiter",
+      "from": "Bisheriges Set",
+      "to": "Neues Set",
+      "effects": "Kassiber prüft die Kopie vor dem Entfernen. Bestehende Backups bleiben unverändert.",
+      "share": "Für Steuerberatung oder Prüfung nur den benötigten Bericht teilen. Das Set enthält auch private Daten.",
+      "touchSubmit": "Mit Touch ID verschieben",
+      "touchPrompt": "das Buch in ein neues Set verschieben",
+      "touchFailed": "Touch ID ist nicht verfügbar. Gib die Passphrase des bisherigen Sets ein.",
+      "oldPass": "Passphrase des bisherigen Sets",
+      "ack": "Buch nach erfolgreicher Prüfung aus dem bisherigen Set entfernen.",
+      "submit": "Buch verschieben",
+      "running": "Wird verschoben…",
+      "loading": "Buch wird geprüft…",
+      "invalid": "Wähle einen Setnamen und gib dieselbe Passphrase mit mindestens 12 Zeichen zweimal ein.",
+      "done": "Buch ins neue Set verschoben",
+      "chats": "Das Buch enthält gespeicherte Chats. Sie können Inhalte anderer Bücher enthalten. Das Buch bleibt im bisherigen Set.",
+      "files": "Ein Anhang fehlt, wurde verändert oder ist mehrfach zugeordnet. Das Buch bleibt im bisherigen Set.",
+      "cleanup": "Im alten Anhangsordner können noch Dateikopien liegen. Prüfe ihn vor dem nächsten Backup.",
+      "localFiles": "Dateianhänge liegen auch im neuen Set unverschlüsselt außerhalb der Datenbank.",
+      "config": "Eine Quelle enthält geschützte oder unbekannte Einstellungen, etwa einen privaten Liquid-Blinding-Key. Das Buch bleibt im bisherigen Set.",
+      "grants": "Dieses Buch enthält an die Datenbank gebundene Freigaben für die Chain-Analyse und kann nicht verschoben werden.",
+      "watches": "Dieses Buch kann nicht verschoben werden. Seine Beobachtungen in der Chain-Analyse sind an das aktuelle Buchset gebunden.",
+      "failed": "Kassiber konnte das Buch nicht sicher verschieben. Das Original bleibt erhalten.",
+      "interrupted": "Der Vorgang wurde unterbrochen. Prüfe beide Sets, bevor du es erneut versuchst.",
+      "exists": "Der Setname ist schon vergeben. Wähle einen anderen.",
+      "stale": "Das Buch hat sich geändert. Öffne den Dialog erneut und prüfe die Änderungen.",
+      "authFailed": "Die Passphrase des bisherigen Sets wurde nicht akzeptiert.",
+      "authMissing": "Bestätige die Entfernung aus dem bisherigen Set."
+    },
+    "searchScope": "Durchsucht Setnamen und Bücher im geöffneten Set."
   },
   "frame": {
     "setup": "Setup",
@@ -402,6 +479,7 @@
   },
   "start": {
     "language": "Sprache",
+    "headline": "Deine Bitcoin-Bücher, auf deinem Rechner.",
     "createNew": {
       "title": "Neue Bücher anlegen"
     },
@@ -409,7 +487,10 @@
       "titleOpening": "Bücher werden geöffnet…",
       "title": "Bestehende Bücher öffnen",
       "prompt": "Schon Bücher angelegt?",
-      "folder": "Lokalen Ordner öffnen"
+      "folder": "Lokalen Ordner öffnen",
+      "desktopOnly": "nur Desktop-App",
+      "tooltipAvailable": "Bestehende lokale Kassiber-Bücher öffnen",
+      "tooltipUnavailable": "Das Öffnen bestehender Bücher ist nur in der Desktop-App verfügbar."
     },
     "regtest": {
       "titleOpening": "Regtest-Demo wird geöffnet…",
@@ -421,18 +502,35 @@
       "titleOpening": "Demo wird vorbereitet…",
       "failed": "Das Demo-Buch konnte nicht geöffnet werden. Versuch es erneut.",
       "tooltip": "Wähle ein Beispiel für Privatpersonen oder Unternehmen. Beide funktionieren offline und bleiben von deinen eigenen Büchern getrennt."
+    },
+    "quickStart": "Oder mit empfohlenen Standardwerten erstellen",
+    "highlights": {
+      "localDatabase": {
+        "title": "Eine lokale Datenbank"
+      },
+      "encrypted": {
+        "title": "Standardmäßig verschlüsselt"
+      },
+      "watchOnly": {
+        "title": "Watch-only"
+      }
     }
   },
   "import": {
     "title": "Bestehende Bücher öffnen",
-    "selectedBooks": "Ausgewählte lokale Bücher",
+    "selectedBooks": "Datenordner",
+    "changeFolder": "Anderen Ordner wählen",
+    "missingDatabase": "Kein Buchset gefunden. Wähle den Ordner mit kassiber.sqlite3 oder den Buchset-Ordner, wenn die Datei im Unterordner data liegt.",
+    "chooseFolder": "Buchset-Ordner oder zugehörigen data-Ordner wählen",
+    "search": "Buch oder Gruppe suchen",
+    "noMatches": "Kein passendes Buch gefunden.",
     "encrypted": "Verschlüsselt",
     "plaintext": "Unverschlüsselt",
     "bookCount_one": "{{count}} Buch",
     "bookCount_other": "{{count}} Bücher",
     "passphraseLabel": "Passphrase",
     "unlock": "Bücher entsperren",
-    "backToSetup": "Zurück zum neuen Setup",
+    "backToSetup": "Zurück zum Start",
     "rightBody": "Kassiber verwendet jetzt den gewählten Datenordner. Sobald ein Buch geöffnet ist, arbeitet die ganze App damit.",
     "loading": "Lokale Bücher werden geladen…",
     "empty": "In diesem Datenordner gibt es keine Bücher.",
@@ -441,6 +539,10 @@
     "errorUnlock": "Diese Bücher konnten nicht entsperrt werden.",
     "errorOpenBooks": "Bücher konnten nicht geöffnet werden.",
     "passphraseRequired": "Gib die Passphrase ein.",
+    "reselect": "Der Zugriff auf die Datei hat sich geändert. Geh zurück und wähle den Ordner erneut aus.",
+    "relocked": "Die Datei wurde wieder gesperrt. Entsperre sie erneut, um die Bücher zu laden.",
+    "incompleteFile": "Die Datenbankdatei ist unvollständig. Prüfe, ob du den richtigen Ordner ausgewählt hast.",
+    "retryList": "Bücher erneut laden",
     "accounts_one": "{{count}} Konto",
     "accounts_other": "{{count}} Konten",
     "wallets_one": "{{count}} Wallet",
@@ -473,6 +575,8 @@
     "use": "Mit {{url}} verbinden",
     "detected": "Kassiber verwendet für diese Adresse die gefundenen Core-Zugangsdaten.",
     "empty": "Kein Mainnet-Node hat geantwortet. Prüfe, ob Core mit aktivierter RPC-Schnittstelle läuft.",
+    "pickData": "Datenordner von Core wählen …",
+    "pickDataTitle": "Ordner mit „blocks“ und „chainstate“ wählen",
     "detectFailed": "Lokale Nodes konnten nicht geprüft werden. Prüfe den Offline-Modus und die RPC-Einstellungen von Core.",
     "ready": "Bereit zur Installation",
     "downloading": "Bitcoin Core wird heruntergeladen · {{percent}} %",
@@ -528,9 +632,14 @@
     "torUnavailable": "Dein Tor-Dienst antwortet auf 127.0.0.1:9050 nicht. Starte ihn oder lass Kassiber Tor einrichten.",
     "data": "Bitcoin-Core-Daten",
     "pick": "Ordner ändern…",
-    "pickTitle": "Speicherort für „Kassiber Bitcoin Core“ wählen",
+    "pickTitle": "Laufwerk oder Ordner mit vorhandenen Bitcoin-Core-Daten wählen",
     "defaultFolder": "Standard",
-    "folderError": "Wähle einen beschreibbaren lokalen Ordner ohne Unterordner „Kassiber Bitcoin Core“ oder verwende den Standard.",
+    "folderError": "Wähle einen beschreibbaren lokalen Ordner ohne Unterordner „Kassiber Bitcoin Core“ oder einen mit einem Bitcoin-Core-Node samt Blöcken. Du kannst auch den Standard verwenden.",
+    "existingHelp": "Kassiber lädt Bitcoin Core von bitcoincore.org und prüft es vor dem Start. Vorhandene Blöcke werden nicht erneut heruntergeladen.",
+    "existingArchive": "Verwendet die vorhandenen Bitcoin-Core-Daten in diesem Ordner mit allen Blöcken. Beende vor dem Start jedes andere Bitcoin Core, das sie verwendet.",
+    "existingPruned": "Verwendet die vorhandenen Bitcoin-Core-Daten in diesem Ordner. Kassiber löscht dort keine Blöcke, daher wächst er mit der Zeit. Beende vor dem Start jedes andere Bitcoin Core, das sie verwendet.",
+    "inUse": "Ein anderes Bitcoin Core verwendet diese Daten. Beende es und starte erneut.",
+    "wrongChain": "Diese Daten folgen einer anderen Chain, die sich 2026 von Bitcoin abgespalten hat. Core wurde gestoppt. Verwende einen anderen Ordner oder Node.",
     "external": "Lass das Laufwerk angeschlossen, solange Core läuft. Stoppe Core und warte vor dem Auswerfen auf „Gestoppt“.",
     "driveMissing": "Datenlaufwerk von Bitcoin Core nicht verfügbar",
     "driveResume": "Dein gespeicherter Verlauf ist verfügbar. Schließe das ursprüngliche Laufwerk am selben Pfad an und prüfe es, bevor du Core für die Synchronisierung startest.",
@@ -645,13 +754,13 @@
   },
   "essentials": {
     "title": "Richte deine Bücher ein",
-    "fileName": "Dateiname",
-    "fileDescription": "Dieser Name ist auf dem Sperrbildschirm und im lokalen Ordner sichtbar. Dein erstes Buch in dieser Datei heißt „{{profile}}“.",
-    "fileTaken": "Eine Datei mit diesem Namen gibt es bereits.",
-    "fileInvalid": "Verwende im Dateinamen mindestens einen Buchstaben von A bis Z oder eine Ziffer.",
-    "booksName": "Name",
+    "fileName": "Name des Buchsets",
+    "fileDescription": "Dieses Set bekommt eine eigene Datenbank. Der Name ist auch auf dem Sperrbildschirm und im lokalen Ordner sichtbar.",
+    "fileTaken": "Dieses Buchset gibt es bereits.",
+    "fileInvalid": "Der Name des Buchsets muss mindestens einen Buchstaben von A bis Z oder eine Ziffer enthalten.",
+    "booksName": "Gruppenname",
     "booksNamePlaceholder": "Meine Bücher",
-    "booksNameDescription": "Dein erstes Buch heißt „{{profile}}“. Weitere kannst du später anlegen.",
+    "booksNameDescription": "In dieser Gruppe kannst du später weitere Bücher anlegen.",
     "taxHeading": "Steuern",
     "taxJurisdiction": "Steuerland",
     "jurisdictionAustria": "Österreich",
@@ -663,10 +772,11 @@
     "longTermDays": "Langfristige Behaltedauer (Tage)",
     "longTermDaysPlaceholder": "365",
     "defaultProfile": "Privat",
-    "booksNameTaken": "In diesem Datenordner gibt es bereits Bücher mit diesem Namen.",
+    "booksNameTaken": "Diese Gruppe gibt es bereits.",
     "booksNameDefault": "Meine Bücher",
     "booksNamePlaceholderExisting": "z. B. Firma, Familie",
-    "booksNameRequired": "Gib diesen Büchern einen Namen."
+    "booksNameRequired": "Gib diesen Büchern einen Namen.",
+    "firstBook": "Erstes Buch"
   },
   "security": {
     "title": "Schütze deine Bücher",
@@ -679,7 +789,7 @@
       "description": "Alle mit Zugriff auf diesen Computer können sie lesen. Nur zum Testen."
     },
     "passphrase": "Passphrase",
-    "newPassphrase": "Neue Passphrase für diese Datei",
+    "newPassphrase": "Neue Passphrase für dieses Buchset",
     "passphrasePlaceholder": "Mindestens 12 Zeichen",
     "confirmPassphrase": "Passphrase bestätigen",
     "confirmPassphrasePlaceholder": "Passphrase wiederholen",
@@ -719,7 +829,7 @@
   "aiStep": {
     "title": "AI & Privatsphäre",
     "privacy": "Lokal bleiben deine Anfragen auf diesem Gerät. Externe Anbieter können beim Chatten auch Beträge, Adressen und Notizen erhalten.",
-    "restrictHint": "Begrenzt Tools und schwärzt Ergebnisse. Sonst kann der Anbieter auch Beträge, Adressen und Inhalte von Anhängen erhalten.",
+    "restrictHint": "Begrenzt Tools und schwärzt Ergebnisse. Sonst kann der Provider auch Beträge, Adressen und Inhalte von Anhängen erhalten.",
     "remoteWarning": "Auch über eine lokale App können Nachrichten und Buchdaten an externe Dienste gehen. Gib keine Zugangsdaten, Wallet-Exporte oder privaten Deskriptoren ein."
   },
   "review": {
@@ -761,11 +871,11 @@
       "valueEnabled": "Ein",
       "valueDisabled": "Aus",
       "value": "{{kind}}: {{name}}",
-      "noteRemote": "Beim Chatten kann der Anbieter Beträge, Adressen und Notizen aus vollständigen Tool-Ergebnissen erhalten.",
+      "noteRemote": "Mit vollem Zugriff kann der Provider beim Chatten Beträge, Adressen und Notizen aus Tool-Ergebnissen erhalten.",
+      "noteRestricted": "Mit eingeschränktem Zugriff erhält der Provider deine Nachrichten und geschwärzte Tool-Ergebnisse.",
       "valueLater": "Noch kein Anbieter gewählt",
       "valueKept": "Bisherige Einrichtung, unverändert",
-      "noteLocal": "Deine Anfragen gehen an das Modell auf diesem Gerät.",
-      "noteRestricted": "Eingeschränkter Zugriff. Der Anbieter erhält deine Nachrichten und geschwärzte Tool-Ergebnisse."
+      "noteLocal": "Deine Anfragen gehen an das Modell auf diesem Gerät."
     },
     "updates": {
       "valueEnabled": "An",

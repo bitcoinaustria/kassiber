@@ -27,10 +27,6 @@ pub const KINDS: &[&str] = &[
     "ui.wallets.import_file",
     "ui.wallets.import_samourai",
     "ui.wallets.import_preview",
-    "ui.wallets.inbox_preview",
-    "ui.wallets.inbox_select",
-    "ui.wallets.inbox_plan",
-    "ui.wallets.inbox_apply",
     "ui.wallets.ledger_preview",
     "ui.transactions.ledger_template",
     "ui.wallets.analyze_file",
@@ -229,16 +225,6 @@ pub(super) fn handle(
     if kind == "wallets.reveal_descriptor" {
         return reveal_descriptor(daemon, args, request_id);
     }
-    if matches!(kind, "ui.wallets.inbox_plan" | "ui.wallets.inbox_apply") {
-        let apply = kind == "ui.wallets.inbox_apply";
-        let payload = daemon
-            .book_mut()?
-            .desktop_inbox_batch(&object(args)?, apply)?;
-        return Ok((
-            Some(with_request_id(success(kind, payload), request_id)),
-            apply,
-        ));
-    }
     if ["ui.wallets.import_file", "ui.wallets.import_samourai"].contains(&kind) {
         let args = object(args)?;
         let import = if kind == "ui.wallets.import_file" {
@@ -247,14 +233,15 @@ pub(super) fn handle(
             DesktopImport::Samourai(samourai(&args)?)
         };
         let payload = daemon.book_mut()?.desktop_import(import)?;
-        // Python ends the session after a committed desktop import.
+        // A successful file import normally ends the desktop session.
+        // Keep the book open for concurrent exchange reads. Each sync
+        // rechecks the live book before publishing its results.
         return Ok((
             Some(with_request_id(success(kind, payload), request_id)),
-            true,
+            daemon.connection_reads.is_empty(),
         ));
     }
     let payload = match kind {
-        "ui.wallets.inbox_select" => daemon.book_mut()?.desktop_inbox_select(&object(args)?)?,
         "ui.wallets.analyze_file" => analyze_file(daemon, &object(args)?)?,
         ONCHAIN_CANCEL => cancel_onchain(daemon, &object(args)?)?,
         // Python hands the raw args to the snapshot, which checks them itself.
@@ -263,9 +250,6 @@ pub(super) fn handle(
             .service(kind, args.unwrap_or(&Value::Null))?,
         "ui.wallets.ledger_preview" => ledger_preview(&object(args)?)?,
         "ui.wallets.import_preview" => import_preview(daemon, &object(args)?)?,
-        "ui.wallets.inbox_preview" => {
-            kassiber_wallets::smart_import::preview(get(&object(args)?, "paths"))?
-        }
         "ui.transactions.ledger_template" => ledger_template(daemon, &object(args)?)?,
         _ => {
             let args = detection_args(&object(args)?)?;
@@ -300,16 +284,6 @@ fn import_preview(daemon: &mut Daemon, args: &Value) -> Result<Value, AppError> 
     };
     let label = optional_string(args, "label")?.unwrap_or_default();
     let (_, profile_id) = daemon.book_mut()?.resolve_scope(None, None)?;
-    if let Some(expected) = optional_string(args, "preview_token")? {
-        if file_import::inbox::is_inbox_token(&expected) {
-            let captured =
-                file_import::inbox::Reviewed::capture(&profile_id, format, &file, &expected)?;
-            let mut preview = captured.preview(&label)?;
-            kassiber_envelope::set(&mut preview, "preview_token", s(expected));
-            return Ok(preview);
-        }
-        file_import::check_file_preview(&profile_id, format, &file, &expected)?;
-    }
     let mut preview = file_import::preview_assets(&file, format, &label)?;
     // The create and import after the answer refuse another file.
     let token = file_import::file_preview_token(&profile_id, format, &file)?;
@@ -327,6 +301,20 @@ fn import_file(daemon: &mut Daemon, args: &Value) -> Result<DesktopImport, AppEr
         })
     };
     let source_format = required("source_format", "Source format")?;
+    if let Some(read) = optional_string(args, "wasabi_read")? {
+        if source_format != "wasabi_bundle" {
+            return Err(AppError::new(
+                "validation",
+                "wasabi_read is only supported for Wasabi imports",
+            ));
+        }
+        let wallet = required("wallet", "Wallet")?;
+        let (_, profile_id) = daemon.book_mut()?.resolve_scope(None, None)?;
+        return Ok(DesktopImport::WasabiRead {
+            request: wasabi_request(profile_id, wallet, true, args)?,
+            read,
+        });
+    }
     if let Some(bundle) = get(args, "source_bundle").filter(|v| !matches!(v, Value::Null)) {
         if source_format != "wasabi_bundle" {
             return Err(AppError::new(
@@ -337,17 +325,12 @@ fn import_file(daemon: &mut Daemon, args: &Value) -> Result<DesktopImport, AppEr
         let wallet = required("wallet", "Wallet")?;
         let (_, profile_id) = daemon.book_mut()?.resolve_scope(None, None)?;
         return Ok(DesktopImport::WasabiPayload {
-            request: file_import::Request {
+            request: wasabi_request(
                 profile_id,
                 wallet,
-                file: "inline:wasabi_bundle".into(),
-                format: file_import::Format::Wasabi,
-                mode: None,
-                companion: None,
-                timezone: None,
-                changed_rows: changed_rows(args)?,
-                amount_includes_fee: None,
-            },
+                get(args, "record_run") == Some(&Value::Bool(true)),
+                args,
+            )?,
             payload: bundle.clone(),
         });
     }
@@ -403,32 +386,48 @@ fn import_file(daemon: &mut Daemon, args: &Value) -> Result<DesktopImport, AppEr
     };
     let format = format.expect("validated source format");
     let (_, profile_id) = daemon.book_mut()?.resolve_scope(None, None)?;
-    let request = file_import::Request {
-        profile_id,
-        wallet: wallet.unwrap_or_default(),
-        file,
-        format,
-        mode,
-        companion: crate::wallets::companion_file(args)?,
-        timezone: crate::imports::optional_string(args, "timezone")?,
-        changed_rows: changed_rows(args)?,
-        amount_includes_fee: amount_includes_fee(args)?,
-    };
+    // An import the asset question answered imports only the previewed file.
     if let Some(token) = optional_string(args, "preview_token")? {
-        if file_import::inbox::is_inbox_token(&token) {
-            let reviewed = file_import::inbox::Reviewed::capture(
-                &request.profile_id,
-                format,
-                &request.file,
-                &token,
-            )?;
-            return Ok(DesktopImport::Reviewed { request, reviewed });
-        }
-        file_import::check_file_preview(&request.profile_id, format, &request.file, &token)?;
+        file_import::check_file_preview(&profile_id, format, &file, &token)?;
     }
     Ok(DesktopImport::File {
-        request,
+        request: file_import::Request {
+            profile_id,
+            wallet: wallet.unwrap_or_default(),
+            file,
+            format,
+            mode,
+            companion: crate::wallets::companion_file(args)?,
+            timezone: crate::imports::optional_string(args, "timezone")?,
+            changed_rows: changed_rows(args)?,
+            amount_includes_fee: amount_includes_fee(args)?,
+        },
         column_map,
+    })
+}
+
+/// A Wasabi history without a file. `recorded` runs can be undone.
+fn wasabi_request(
+    profile_id: String,
+    wallet: String,
+    recorded: bool,
+    args: &Value,
+) -> Result<file_import::Request, AppError> {
+    Ok(file_import::Request {
+        profile_id,
+        wallet,
+        file: if recorded {
+            file_import::WASABI_RECORDED
+        } else {
+            "inline:wasabi_bundle"
+        }
+        .into(),
+        format: file_import::Format::Wasabi,
+        mode: None,
+        companion: None,
+        timezone: None,
+        changed_rows: changed_rows(args)?,
+        amount_includes_fee: None,
     })
 }
 
@@ -449,9 +448,7 @@ pub(crate) fn amount_includes_fee(args: &Value) -> Result<Option<bool>, AppError
 /// `changed_rows`: the user's answer to rows that look like a stored row
 /// (docs/reference/imports.md#re-importing-a-newer-export).
 pub(crate) fn changed_rows(args: &Value) -> Result<Option<file_import::ChangedRows>, AppError> {
-    optional_string(args, "changed_rows")?
-        .map(|value| file_import::ChangedRows::parse(&value))
-        .transpose()
+    file_import::ChangedRows::desktop(args)
 }
 
 /// `_import_samourai_payload`: watch-only source sets only.

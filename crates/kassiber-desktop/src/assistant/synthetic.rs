@@ -776,7 +776,7 @@ pub fn load_books(a: &mut App) {
     }];
     a.assistant.streaming = true;
     a.assistant.synthetic = true;
-    bind_scope(a);
+    a.assistant.book = super::chat::book_now(a);
 }
 
 pub fn load_insights(a: &mut App) {

@@ -199,6 +199,7 @@ pub struct MonthBalance {
 
 #[derive(Clone, Debug, Default)]
 pub struct ConnExtra {
+    pub label: String,
     pub method_rail: Option<crate::logos::RailLogo>,
     pub last_transaction_at: Option<String>,
     /// `None` when the daemon does not send the field (before the month-balance change).
@@ -261,6 +262,7 @@ impl Extras {
             conns.insert(
                 id.to_owned(),
                 ConnExtra {
+                    label: c["label"].as_str().unwrap_or_default().to_owned(),
                     method_rail: crate::wallets::common::btcpay_wallet_method(
                         c["kind"].as_str().unwrap_or_default(),
                         c["syncSource"].as_str(),
@@ -747,6 +749,7 @@ mod tests {
             x.conns.insert(
                 (*id).into(),
                 ConnExtra {
+                    label: "Wallet".into(),
                     method_rail: None,
                     last_transaction_at: last.map(str::to_owned),
                     month_balances: months.as_ref().map(|v| {

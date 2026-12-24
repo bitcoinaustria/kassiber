@@ -5,6 +5,10 @@ use super::{
     assets, csv, exchange_api, ledger, platform_csv, river, tax_platform, workbook, Format,
 };
 use kassiber_envelope::AppError;
+#[cfg(unix)]
+use kassiber_paths::unix_import::ImportEntry;
+#[cfg(windows)]
+use kassiber_paths::windows::ImportEntry;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -27,7 +31,7 @@ mod tests;
 
 const MAX_FILE: u64 = 8 * 1024 * 1024;
 const MAX_BATCH: u64 = 32 * 1024 * 1024;
-const MAX_ENTRIES: usize = 512;
+pub(crate) const MAX_ENTRIES: usize = 512;
 const MAX_DEPTH: usize = 8;
 const BUDGET: Duration = Duration::from_secs(30);
 
@@ -38,6 +42,7 @@ struct Candidate {
     rows: Option<usize>,
     tax_table: Option<Vec<Vec<String>>>,
     parsed: Vec<csv::Row>,
+    /// The only thing a wallet file hands over: its canonical public policy.
     public: Option<String>,
     table_hash: Option<[u8; 32]>,
 }
@@ -69,18 +74,23 @@ impl Candidate {
     }
 }
 
-pub(crate) enum Selection {
-    Public(String),
-    File(SelectedFile),
+pub(super) struct SelectedFile {
+    format: Format,
+    path: PathBuf,
+    directly_selected: bool,
+    bytes: Vec<u8>,
+    tax_table: Option<Vec<Vec<String>>>,
+    checked: Vec<target::Checked>,
+    crypto: bool,
 }
 
-pub(crate) struct SelectedFile {
-    pub format: String,
-    pub path: PathBuf,
-    pub bytes: Vec<u8>,
-    tax_table: Option<Vec<Vec<String>>>,
-    parsed: Vec<csv::Row>,
-    crypto: bool,
+/// A source that opens its own review instead of joining the import plan.
+pub(crate) enum Handoff {
+    Public(String),
+    Statement {
+        format: &'static str,
+        bytes: Vec<u8>,
+    },
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -90,21 +100,37 @@ enum Identity {
     Table(&'static str, [u8; 32]),
 }
 
-struct Scan<'a> {
+struct Representative {
+    index: usize,
+    directly_selected: bool,
+    digest: String,
+    copies: Vec<usize>,
+    inspected: Option<(Value, overlap::Observations)>,
+}
+
+fn repeatable(directly_selected: bool, bytes: &[u8]) -> bool {
+    directly_selected && !detect::has_zip_header(bytes)
+}
+
+struct Scan {
     files: Vec<Value>,
-    seen: BTreeMap<Identity, usize>,
+    seen: BTreeMap<Identity, Representative>,
     overlap: overlap::Index,
     remaining: u64,
     entries: usize,
     truncated: bool,
     deadline: Instant,
-    review: Option<(usize, &'a str)>,
-    selected: Option<Selection>,
+    review: Option<(usize, String)>,
+    handoff: Option<Handoff>,
     batch: Option<BTreeMap<usize, SelectedFile>>,
 }
 
-impl<'a> Scan<'a> {
-    fn run(paths: &[PathBuf], review: Option<(usize, &'a str)>, batch: bool) -> Self {
+impl Scan {
+    fn run(paths: &[PathBuf], batch: bool) -> Self {
+        Self::reviewing(paths, None, batch)
+    }
+
+    fn reviewing(paths: &[PathBuf], review: Option<(usize, String)>, batch: bool) -> Self {
         let mut scan = Self {
             files: vec![],
             seen: BTreeMap::new(),
@@ -114,7 +140,7 @@ impl<'a> Scan<'a> {
             truncated: false,
             deadline: Instant::now() + BUDGET,
             review,
-            selected: None,
+            handoff: None,
             batch: batch.then(BTreeMap::new),
         };
         for path in paths {
@@ -130,9 +156,29 @@ impl<'a> Scan<'a> {
             if let Some(root) = absolute.filter(|p| {
                 !path.as_os_str().is_empty() && kassiber_paths::core_storage::local_path(p)
             }) {
-                scan.visit(&root, 0);
+                scan.visit(&root, 0, ImportEntry::inspect(&root));
             } else {
                 scan.reject("unsafe_path");
+            }
+        }
+        // Number overlap references only after the actual source for each
+        // validated table is known. Each table consumes the row budget once.
+        for (key, source) in std::mem::take(&mut scan.seen) {
+            let reason = match key {
+                Identity::Public(_) => "same_descriptor",
+                _ => "identical",
+            };
+            for copy in source.copies {
+                let row = &mut scan.files[copy - 1];
+                row["status"] = json!("duplicate");
+                row["duplicate_of"] = json!(source.index);
+                row["reason"] = json!(reason);
+            }
+            if let Some((coverage, observations)) = source.inspected {
+                let row = &mut scan.files[source.index - 1];
+                row["digest"] = Value::String(source.digest);
+                row["coverage"] = coverage;
+                scan.overlap.include(source.index, observations);
             }
         }
         scan
@@ -153,40 +199,28 @@ impl<'a> Scan<'a> {
             .push(json!({"index":index,"format":"unknown","status":"blocked","reason":reason}));
     }
 
-    fn visit(&mut self, path: &Path, depth: usize) {
-        use std::fs;
+    fn visit(&mut self, path: &Path, depth: usize, entry: std::io::Result<ImportEntry>) {
         if Instant::now() >= self.deadline {
             self.truncated = true;
             return;
         }
-        if !kassiber_paths::core_storage::local_path(path) {
+        let Ok(checked) = entry else {
             return self.reject("unsafe_path");
-        }
-        let Ok(meta) = fs::symlink_metadata(path) else {
+        };
+        let Ok(meta) = checked.metadata() else {
             return self.reject("unreadable");
         };
-        if meta.is_symlink() {
-            return self.reject("unsafe_path");
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            // Junctions and other reparse points must not extend a chosen tree.
-            if meta.file_attributes() & 0x400 != 0 {
-                return self.reject("unsafe_path");
-            }
-        }
-        // Even intermediate links would let a child point outside the tree.
-        // Recheck identity after opening, before reading any selected bytes.
-        if kassiber_paths::canonicalize(path).as_deref().ok() != Some(path) {
-            return self.reject("unsafe_path");
-        }
         if meta.is_dir() {
             if depth >= MAX_DEPTH {
                 self.truncated = true;
                 return self.reject("limit");
             }
-            let Ok(entries) = fs::read_dir(path) else {
+            #[cfg(unix)]
+            let entries = checked.children();
+            #[cfg(windows)]
+            let entries =
+                std::fs::read_dir(path).map(|dir| dir.map(|item| item.map(|e| (e.path(), ()))));
+            let Ok(entries) = entries else {
                 return self.reject("unreadable");
             };
             let mut children = Vec::new();
@@ -195,13 +229,28 @@ impl<'a> Scan<'a> {
                     break;
                 }
                 match entry {
-                    Ok(file) => children.push(file.path()),
+                    Ok(file) => children.push(file),
                     Err(_) => self.reject("unreadable"),
                 }
             }
+            #[cfg(unix)]
+            if checked.verify().is_err() {
+                return self.reject("unsafe_path");
+            }
             children.sort_unstable();
-            for child in children {
-                self.visit(&child, depth + 1);
+            for (child, identity) in children {
+                if Instant::now() >= self.deadline {
+                    self.truncated = true;
+                    break;
+                }
+                #[cfg(unix)]
+                let entry = checked.child(&child, identity);
+                #[cfg(windows)]
+                let entry = {
+                    let () = identity;
+                    ImportEntry::inspect(&child)
+                };
+                self.visit(&child, depth + 1, entry);
             }
             return;
         }
@@ -211,22 +260,9 @@ impl<'a> Scan<'a> {
         if meta.len() > self.remaining.min(MAX_FILE) {
             return self.reject("limit");
         }
-        let Ok(file) = kassiber_paths::open_regular_nofollow(path) else {
-            return self.reject("unreadable");
-        };
-        if kassiber_paths::canonicalize(path).as_deref().ok() != Some(path) {
+        let Ok(file) = checked.reader() else {
             return self.reject("unsafe_path");
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            if !file
-                .metadata()
-                .is_ok_and(|opened| opened.dev() == meta.dev() && opened.ino() == meta.ino())
-            {
-                return self.reject("unsafe_path");
-            }
-        }
+        };
         use std::io::Read;
         // Allocate once, including the growth sentinel. Drop the buffer on
         // every return path, including malformed inputs and failed reads.
@@ -243,141 +279,146 @@ impl<'a> Scan<'a> {
         if bytes.len() as u64 != limit {
             return self.reject("unreadable");
         }
-        let item = if bytes.starts_with(b"H:2,")
-            && bytes[..bytes.len().min(256)]
-                .windows(10)
-                .any(|s| s == b"blockSize:")
-            && path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .is_some_and(|s| s.ends_with(".mv.db"))
-        {
-            // MVStore is also used by other software. This hint can only
-            // open an empty public export form, never the selected database.
+        #[cfg(unix)]
+        if checked.verify().is_err() {
+            return self.reject("unsafe_path");
+        }
+        let item = if detect::possible_sparrow_database(path, &bytes) {
             Candidate::ask("sparrow_wallet", "check_sparrow")
         } else {
             detect::classify(&bytes)
         };
-        self.record(item, path, &bytes);
+        self.record(item, path, &bytes, depth == 0);
     }
 
-    fn record(&mut self, item: Candidate, path: &Path, bytes: &[u8]) {
+    fn record(&mut self, item: Candidate, path: &Path, bytes: &[u8], directly_selected: bool) {
         let index = self.files.len() + 1;
         let mut row =
             json!({"index":index,"format":item.format,"status":item.status,"reason":item.reason});
         if let Some(n) = item.rows {
             row["rows"] = json!(n);
         }
-        if matches!(item.status, "ready" | "needs_input") {
-            // Only the canonical watch-only policy participates in selection
-            // and deduplication. Never copy a descriptor file into a handoff.
-            let hash = match &item.public {
-                Some(public) => super::sha256_hex(format!("descriptor-v1:{public}").as_bytes()),
-                None => super::sha256_hex(bytes),
-            };
-            let key = match item.table_hash {
-                Some(table) => Identity::Table(item.format, table),
-                None if item.public.is_some() => Identity::Public(hash.clone()),
-                None => Identity::File(hash.clone()),
-            };
-            if let Some(first) = self.seen.get(&key) {
-                row["status"] = json!("duplicate");
-                row["duplicate_of"] = json!(first);
-                row["reason"] = if item.public.is_some() {
-                    json!("same_descriptor")
-                } else {
-                    json!("identical")
+        self.files.push(row);
+        if !matches!(item.status, "ready" | "needs_input") {
+            return;
+        }
+        let digest = super::sha256_hex(bytes);
+        let key = match (&item.public, item.table_hash) {
+            // Never tell a wallet's exports apart by anything but the policy.
+            (Some(public), _) => Identity::Public(public.clone()),
+            (None, Some(table)) => Identity::Table(item.format, table),
+            (None, None) => Identity::File(digest.clone()),
+        };
+        // A plain export replaced by a mixed file needs a fresh review, even
+        // if its public policy happens to match.
+        let review = match &item.public {
+            Some(public) if item.reason == "public_only" => {
+                Some(format!("public-only-v1:{public}"))
+            }
+            Some(public) => Some(format!("descriptor-v1:{public}")),
+            None => None,
+        }
+        .map(|policy| super::sha256_hex(policy.as_bytes()))
+        .or_else(|| matches!(item.format, "bank_csv" | "camt053").then(|| digest.clone()));
+        use std::collections::btree_map::Entry;
+        let mut checked = Vec::new();
+        match self.seen.entry(key) {
+            Entry::Occupied(mut entry) => {
+                let source = entry.get_mut();
+                if source.directly_selected
+                    || !repeatable(directly_selected, bytes)
+                    || source.inspected.is_none()
+                    || item.status != "ready"
+                {
+                    source.copies.push(index);
+                    return;
+                }
+                // Identical table, possibly different transport bytes. Replace the
+                // whole source with the explicitly selected delimited file.
+                source.copies.push(source.index);
+                if let Some(previous) = self.batch.as_mut().and_then(|b| b.remove(&source.index)) {
+                    // Same validated table. Retain its normalized receipts
+                    // while binding the newly selected path and bytes.
+                    checked = previous.checked;
+                }
+                source.index = index;
+                source.directly_selected = true;
+                source.digest = digest;
+            }
+            Entry::Vacant(entry) => {
+                let mut source = Representative {
+                    index,
+                    directly_selected,
+                    digest,
+                    copies: vec![],
+                    inspected: None,
                 };
-            } else {
-                self.seen.insert(key, index);
                 if item.status == "ready" {
-                    let Some(coverage) =
-                        self.overlap
-                            .include(index, item.format, &item.parsed, self.deadline)
-                    else {
+                    source.inspected = self.overlap.inspect(
+                        item.format,
+                        &item.parsed,
+                        self.deadline,
+                        self.batch.is_some().then_some(&mut checked),
+                    );
+                    if source.inspected.is_none() {
+                        let row = &mut self.files[index - 1];
                         row["status"] = json!("needs_input");
                         row["reason"] = json!("review_rows");
-                        if self.overlap.limited(self.deadline) {
-                            self.truncated = true;
-                        }
-                        self.files.push(row);
-                        return;
-                    };
-                    row["coverage"] = coverage;
+                        self.truncated |= self.overlap.limited(self.deadline);
+                    }
                 }
-                if let Some(public) = item.public {
-                    // A plain export replaced by a mixed file needs a fresh
-                    // review, even if its public policy happens to match.
-                    let hash = if item.reason == "public_only" {
-                        super::sha256_hex(format!("public-only-v1:{public}").as_bytes())
-                    } else {
-                        hash
-                    };
-                    if self.review == Some((index, hash.as_str())) {
-                        self.selected = Some(Selection::Public(public));
+                if entry.insert(source).inspected.is_none() {
+                    let Some(review) = review else { return };
+                    self.files[index - 1]["digest"] = json!(review);
+                    if self.review == Some((index, review)) {
+                        self.handoff = Some(match item.public {
+                            Some(public) => Handoff::Public(public),
+                            None => Handoff::Statement {
+                                format: item.format,
+                                bytes: bytes.to_vec(),
+                            },
+                        });
                     }
-                    row["digest"] = json!(hash);
-                } else if item.status == "ready" || matches!(item.format, "bank_csv" | "camt053") {
-                    if self.review == Some((index, hash.as_str()))
-                        || (self.batch.is_some() && item.status == "ready")
-                    {
-                        let file = SelectedFile {
-                            format: item.format.to_string(),
-                            path: path.to_path_buf(),
-                            bytes: bytes.to_vec(),
-                            tax_table: item.tax_table,
-                            parsed: item.parsed,
-                            crypto: item.reason == "crypto_history",
-                        };
-                        if let Some(batch) = &mut self.batch {
-                            batch.insert(index, file);
-                        } else {
-                            self.selected = Some(Selection::File(file));
-                        }
-                    }
-                    row["digest"] = json!(hash);
+                    return;
                 }
             }
         }
-        self.files.push(row);
+        if let Some(batch) = &mut self.batch {
+            let format = Format::from_source_format(item.format).expect("validated provider");
+            batch.insert(
+                index,
+                SelectedFile {
+                    format,
+                    path: path.to_path_buf(),
+                    directly_selected,
+                    bytes: bytes.to_vec(),
+                    tax_table: item.tax_table,
+                    checked,
+                    crypto: item.reason == "crypto_history",
+                },
+            );
+        }
     }
 }
 
 /// One-based ordinals refer to this intake only. Preserve selection order,
 /// traversing folders in sorted order. No user-controlled text is returned.
 pub fn preview(paths: &[PathBuf]) -> Value {
-    let mut scan = Scan::run(paths, None, false);
+    let mut scan = Scan::run(paths, false);
     scan.truncated |= !scan.overlap.annotate(&mut scan.files, !scan.truncated);
     json!({"files":scan.files,"truncated":scan.truncated})
 }
 
-/// Recover a validated export or a statement for payment preview. The
-/// digest identifies bytes, never permission to apply them. The caller must
-/// still bind a reviewed operation to the book, wallet and current inputs.
-pub fn reviewed_selection(
-    paths: &[PathBuf],
-    index: usize,
-    digest: &str,
-) -> Result<(String, PathBuf, Vec<u8>), AppError> {
-    match selection(paths, index, digest)? {
-        Selection::File(file) => Ok((file.format, file.path, file.bytes)),
-        Selection::Public(_) => Err(super::preview_stale("selection")),
-    }
-}
-
-pub(crate) fn selection(
-    paths: &[PathBuf],
-    index: usize,
-    digest: &str,
-) -> Result<Selection, AppError> {
-    Scan::run(paths, Some((index, digest)), false)
-        .selected
+/// Read the selection again and hand over the reviewed statement or public
+/// policy. The digest identifies content, never permission to save it.
+pub(crate) fn handoff(paths: &[PathBuf], index: usize, digest: &str) -> Result<Handoff, AppError> {
+    Scan::reviewing(paths, Some((index, digest.to_owned())), false)
+        .handoff
         .ok_or_else(|| super::preview_stale("selection"))
 }
 
-/// Only explicitly reviewed CSV readers can supply a file to desktop setup.
-/// A new exchange registration alone cannot grant file handoff.
-pub(crate) fn supports_handoff(format: Format) -> bool {
+/// Registering an exchange alone cannot make its reader eligible for a batch.
+fn supports_handoff(format: Format) -> bool {
     matches!(
         format,
         Format::BinanceHistory
@@ -407,7 +448,7 @@ fn screened_rows(
             let rows = records
                 .ok_or_else(|| super::preview_stale("selection"))?
                 .to_vec();
-            tax_platform::parse_table(platform_csv::table(rows), format, Some(target))
+            tax_platform::parse_table(platform_csv::table(rows)?, format, Some(target))
         }
         Format::LedgerLive => {
             let mut tally = assets::Tally::default();
@@ -418,84 +459,9 @@ fn screened_rows(
     }
 }
 
-/// Only the native file chooser passes this token. It selects the bounded
-/// reader at every step, including wallet creation and the subsequent import.
-const PREFIX: &str = "inbox-v1.";
-
-pub fn is_inbox_token(token: &str) -> bool {
-    token.starts_with(PREFIX)
-}
-
-pub(crate) fn token(profile: &str, format: Format, bytes: &[u8]) -> String {
-    format!(
-        "{PREFIX}{}.{}",
-        super::sha256_hex(bytes),
-        super::bytes_preview_token(profile, format, bytes)
-    )
-}
-
-/// In-memory only. The final parser consumes this buffer, never a second
-/// open of a path that could have been replaced after inspection.
-pub struct Reviewed {
-    tax_table: Option<Vec<Vec<String>>>,
-    crypto: bool,
-    bytes: Vec<u8>,
-    format: Format,
-    profile: String,
-    file: String,
-}
-
-impl Reviewed {
-    pub fn capture(
-        profile: &str,
-        format: Format,
-        file: &str,
-        expected: &str,
-    ) -> Result<Self, AppError> {
-        let stale = || super::preview_stale("selection");
-        let (digest, _) = expected
-            .strip_prefix(PREFIX)
-            .and_then(|s| s.split_once('.'))
-            .ok_or_else(stale)?;
-        let path = PathBuf::from(file);
-        if !path.is_absolute()
-            || !kassiber_paths::core_storage::local_path(&path)
-            || !std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
-        {
-            return Err(stale());
-        }
-        let Selection::File(selected) = selection(std::slice::from_ref(&path), 1, digest)? else {
-            return Err(stale());
-        };
-        let bytes = selected.bytes;
-        if path != selected.path
-            || selected.format != format.name()
-            || token(profile, format, &bytes) != expected
-        {
-            return Err(stale());
-        }
-        Ok(Self {
-            tax_table: selected.tax_table,
-            crypto: selected.crypto,
-            bytes,
-            format,
-            profile: profile.to_owned(),
-            file: file.to_owned(),
-        })
-    }
-
+impl SelectedFile {
     pub(super) fn check_scope(&self, scope: assets::Scope) -> Result<(), AppError> {
         if self.crypto && scope != assets::Scope::Crypto {
-            return Err(super::preview_stale("selection"));
-        }
-        Ok(())
-    }
-
-    pub(super) fn check(&self, request: &super::Request) -> Result<(), AppError> {
-        if self.format != request.format
-            || self.profile != request.profile_id
-            || self.file != request.file
-        {
             return Err(super::preview_stale("selection"));
         }
         Ok(())
@@ -515,20 +481,9 @@ impl Reviewed {
         let text = if self.tax_table.is_some() {
             ""
         } else {
-            let text =
-                std::str::from_utf8(&self.bytes).map_err(|_| super::preview_stale("selection"))?;
-            text.strip_prefix('\u{feff}').unwrap_or(text)
+            csv::utf8(&self.bytes).map_err(|_| super::preview_stale("selection"))?
         };
         let (rows, tally) = screened_rows(self.format, text, self.tax_table.as_deref(), target)?;
         Ok((rows, Some(tally)))
-    }
-
-    pub fn preview(&self, label: &str) -> Result<super::Py, AppError> {
-        super::asset_preview(self.format, |scope| {
-            self.load(tax_platform::Target {
-                scope,
-                wallet: label,
-            })
-        })
     }
 }

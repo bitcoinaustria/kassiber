@@ -1617,11 +1617,16 @@ mod tests {
                 .as_str()
                 .is_some_and(|v| v.contains("11 decimal places"))));
             let by_id = |id: &str| &rows.iter().find(|r| r["tool"]["txid"] == id).unwrap()["tool"];
-            // These pin today's importer conventions, without asserting a
-            // provider always uses gross buys and fee-exclusive sells.
-            assert_eq!(by_id("buy")["amount"], "1.90000000");
+            // The importer's conventions: CoinTracking states the wallet's gain
+            // and debit with the fee inside, Blockpit states the fee beside.
+            let (bought, sold) = if tool == "cointracking" {
+                ("2.00000000", "0.90000000")
+            } else {
+                ("1.90000000", "1.00000000")
+            };
+            assert_eq!(by_id("buy")["amount"], bought);
             assert_eq!(by_id("buy")["fee"], "");
-            assert_eq!(by_id("sell")["amount"], "1.00000000");
+            assert_eq!(by_id("sell")["amount"], sold);
             assert_eq!(by_id("sell")["fee"], "0.10000000");
             assert_eq!(by_id("foreign")["value"], "");
             assert_eq!(by_id("foreign")["source_currency"], "USD");

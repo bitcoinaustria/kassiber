@@ -368,6 +368,7 @@ impl Daemon {
             kind,
             "daemon.lock"
                 | "daemon.shutdown"
+                | "ui.profiles.separate"
                 | "ui.profiles.switch"
                 | "ui.backup.apply"
                 | "ui.projects.create"
@@ -387,6 +388,7 @@ impl Daemon {
                     | "ui.node.stop"
                     | "ui.network.offline"
                     | "ui.network.offline.set"
+                    | crate::connections::CANCEL
                     | "ui.freshness.cancel"
                     | "ui.freshness.pause"
                     | "ui.freshness.resume"
@@ -465,9 +467,15 @@ impl Daemon {
         let plan = if journals {
             None
         } else {
-            Some(book.freshness_plan(request)?)
+            let plan = book.freshness_plan(request)?;
+            if let ("ui.wallets.sync" | product::CHECKED_SYNC, Some(expected)) =
+                (kind, get(args, "expected_wallet_id"))
+            {
+                plan.require_wallet_id(expected)?;
+            }
+            Some(plan)
         };
-        if kind == "ui.wallets.sync"
+        if request.wallets_sync
             && !plan
                 .as_ref()
                 .is_some_and(|plan| plan.supports_wallets_sync())

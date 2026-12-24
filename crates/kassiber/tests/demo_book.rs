@@ -81,7 +81,39 @@ fn desktop_handoff_keeps_both_copies_until_the_pipe_closes() {
     .next()
     .unwrap()
     .unwrap();
+    assert!(
+        response["data"]["index"].is_null(),
+        "desktop handoff defers the upfront local analysis index build"
+    );
     let pending = PathBuf::from(response["data"]["state_root"].as_str().unwrap());
+    let pending_data = PathBuf::from(response["data"]["data_root"].as_str().unwrap());
+    let pending_count = || {
+        let conn = kassiber_store::rusqlite::Connection::open(
+            kassiber_paths::resolve_database_path(&pending_data),
+        )
+        .unwrap();
+        conn.query_row("SELECT count(*) FROM chain_index_nodes", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    assert_eq!(pending_count(), 0);
+    let mut pending_desk = Desk::with_seed("demo_book_handoff", None);
+    pending_desk.env = desk.env.clone();
+    pending_desk.root = pending_data.clone();
+    let overview = pending_desk.ask("ui.overview.snapshot", "{}");
+    assert_eq!(kind_of(&overview), "ui.overview.snapshot", "{overview:?}");
+    assert_eq!(
+        pending_count(),
+        0,
+        "overview does not build the chain index"
+    );
+    let query = pending_desk.ask("ui.chain_analysis.query", r#"{"mode": "overview"}"#);
+    assert_eq!(kind_of(&query), "ui.chain_analysis.query", "{query:?}");
+    assert!(
+        pending_count() > 0,
+        "first chain analysis read builds the index on demand"
+    );
     let other = desk.raw_command(&args).output().unwrap();
     let error: serde_json::Value = serde_json::from_slice(&other.stdout).unwrap();
     assert_eq!(error["error"]["code"], "demo_in_use");
@@ -160,6 +192,18 @@ fn the_demo_book_opens_with_nothing_to_contact() {
     );
     assert_eq!(count("SELECT count(*) FROM import_batch_transactions m JOIN import_batches b ON b.id=m.batch_id
         WHERE b.source_format IN ('bitstamp_csv','bitvavo_csv') AND b.first_row_at<b.last_row_at"), 4);
+    // The final collateral receipt does not establish statement coverage through 2026.
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM import_batches b
+             JOIN import_batch_transactions m ON m.batch_id=b.id
+             JOIN transactions t ON t.id=m.transaction_id
+             JOIN loan_legs l ON l.transaction_id=t.id
+             WHERE b.wallet_id='demo-bitstamp' AND l.role='collateral_release'
+             AND t.amount=10000000 AND b.first_row_at=t.occurred_at AND b.last_row_at=t.occurred_at"
+        ),
+        1
+    );
     assert_eq!(
         count(
             "SELECT count(*) FROM wallets WHERE id='demo-reserve' AND kind='descriptor'
@@ -192,12 +236,83 @@ fn the_demo_book_opens_with_nothing_to_contact() {
         "{setup:?}"
     );
 
-    let blockers = desk.ask("ui.report.blockers", r#"{"local_only":true}"#);
+    let blockers = desk.ask("ui.report.blockers.snapshot", "{}");
     assert_eq!(
         path(&blockers, &["data", "ready"]),
         Some(&Value::Bool(true)),
         "{blockers:?}"
     );
+    // A book ready for its reports is ready for planning, although its loans
+    // keep the pledged coins' basis in the wallet they left.
+    let profile = path(&blockers, &["data", "health", "profile", "id"])
+        .and_then(text)
+        .unwrap();
+    let plan = |compare: &str| {
+        let answer = desk.ask(
+            "ui.profiles.settings",
+            &format!(r#"{{"profile_id":"{profile}","compare":{compare}}}"#),
+        );
+        assert_eq!(kind_of(&answer), "ui.profiles.settings", "{answer:?}");
+        answer
+    };
+    let compared = plan(r#"[{"name":"Wallet","pool":"wallet"}]"#);
+    let variants = list(&compared, &["data", "variants"]);
+    assert_ne!(
+        path(&variants[0], &["changed_count"]),
+        Some(&Value::from(0_i64))
+    );
+    let sale = plan(r#"{"sell":{"amount":"5","price":"90000","at":"next_tax_year"}}"#);
+    let options = list(&sale, &["data", "planned_sale", "options"]);
+    let taxes: Vec<_> = options
+        .iter()
+        .map(|option| {
+            (
+                path(option, &["election"]).and_then(text),
+                path(option, &["tax_eur_cents"]) == Some(&Value::from(0_i64)),
+            )
+        })
+        .collect();
+    // Only one wallet holds five coins: tax-free from its Altbestand.
+    assert_eq!(taxes, [(Some("alt"), true), (None, false)], "{sale:?}");
+    assert_eq!(
+        path(&options[0], &["wallet"]).and_then(text),
+        Some("Cold Storage 2024")
+    );
+    // The assistant's tool gives the same answer by wallet name only.
+    let access = desk.base_path().join("planner-agents.json");
+    fs::write(
+        &access,
+        r#"{"schema_version":1,"mcp_enabled":true,"grant":"operator","agent_access":"full"}"#,
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&access, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let mut server = desk
+        .raw_command(&["--data-root", desk.root.to_str().unwrap(), "mcp", "serve"])
+        .env("KASSIBER_AGENT_ACCESS_FILE", &access)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write;
+    let session = [
+        r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"reports_plan_sale","arguments":{"amount":"5","price":"90000","at":"next_tax_year","wallet":"Cold Storage 2024"}}}"#,
+    ];
+    let mut input = server.stdin.take().unwrap();
+    for message in session {
+        writeln!(input, "{message}").unwrap();
+    }
+    drop(input);
+    let answer = String::from_utf8(server.wait_with_output().unwrap().stdout).unwrap();
+    let answer = answer.lines().last().unwrap();
+    assert!(answer.contains("Cold Storage 2024"), "{answer}");
+    assert!(answer.contains(r#"\"tax_eur_cents\":0"#), "{answer}");
+    assert!(!answer.contains("wallet_id"), "{answer}");
     let snapshot = desk.ask("ui.overview.snapshot", "{}");
     assert_eq!(list(&snapshot, &["data", "connections"]).len(), 18);
     let groups = desk.ask("ui.sources.groups", "{}");

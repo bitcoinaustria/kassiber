@@ -24,11 +24,11 @@ pub mod draft;
 pub(crate) mod exclusion;
 pub mod graph;
 pub mod header;
-mod hex;
 pub mod linked;
 pub mod rail;
+pub(crate) mod raw;
 pub mod scenes;
-mod signatures;
+pub(crate) mod signatures;
 pub mod tabs;
 pub mod tax;
 mod toolbar;
@@ -37,7 +37,6 @@ pub mod widgets;
 
 use draft::Draft;
 pub use scenes::SCENES;
-pub(crate) use signatures::refresh_signatures;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -152,6 +151,13 @@ pub struct Reuse {
     pub selected: Vec<String>,
 }
 
+struct Rename {
+    attachment: String,
+    error: Option<String>,
+    /// Only this submission may close the editor, and only while its text is unchanged.
+    submitted: Option<(u64, String)>,
+}
+
 pub struct Open {
     pub collateral: collateral::Review,
     pub collateral_first: bool,
@@ -166,9 +172,9 @@ pub struct Open {
     pub query: String,
     pub tab: Tab,
     pub record: Option<Value>,
-    proofs: signatures::State,
     confirmation: Option<confirmation::Preview>,
-    hex: Option<hex::State>,
+    signatures: signatures::State,
+    raw: Option<raw::State>,
     #[cfg(feature = "pro")]
     bump: bump::State,
     pub loading: bool,
@@ -185,11 +191,13 @@ pub struct Open {
     pub next_after_save: bool,
     pub attachments: Option<Vec<Value>>,
     pub history: Option<Value>,
-    pub older_exclusion: Option<Value>,
+    older_exclusion: Option<exclusion::OlderExclusion>,
     pub events: Option<Value>,
     pub commercial: Option<Value>,
     pub select: Option<Select>,
-    pub rename: Option<(String, Option<String>)>,
+    rename: Option<Rename>,
+    /// The attachment label and selection while this panel is parked.
+    parked_rename: Option<TextEdit>,
     pub links_open: bool,
     pub link_label: TextEdit,
     pub exclude_reason: TextEdit,
@@ -220,6 +228,8 @@ pub struct Open {
     /// The split card's text fields while this panel is parked (out amount, payout,
     /// counterparty, notes); the shown panel's live in `DetailUi`.
     pub split_text: [String; 4],
+    /// Partially typed tag, not yet committed to the draft, while parked.
+    tag_text: String,
     /// `t` pressed: focus the tag input on the next view.
     pub focus_tag: bool,
     /// "Override Austrian category…" pressed: the category select is shown (it is hidden while
@@ -235,8 +245,16 @@ pub struct Open {
 }
 
 static NEXT_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+const DEFAULT_SPLIT_ASSET: &str = "BTC";
+const DEFAULT_SPLIT_POLICY: &str = "carrying-value";
 
 impl Open {
+    fn set_select(&mut self, select: Option<Select>) {
+        // The extra history read belongs to one opening of the exclusion popover.
+        self.older_exclusion = None;
+        self.select = select;
+    }
+
     fn visible_in_book(&self, app: &App) -> bool {
         !app.locked
             && !app.prefs.hide_sensitive()
@@ -259,9 +277,9 @@ impl Open {
             query: query.to_owned(),
             tab,
             record: None,
-            proofs: Default::default(),
             confirmation: None,
-            hex: None,
+            signatures: Default::default(),
+            raw: None,
             #[cfg(feature = "pro")]
             bump: Default::default(),
             loading: true,
@@ -281,6 +299,7 @@ impl Open {
             commercial: None,
             select: None,
             rename: None,
+            parked_rename: None,
             links_open: false,
             link_urls: TextEdit::new(""),
             link_label: TextEdit::new(""),
@@ -302,11 +321,12 @@ impl Open {
             acq_preview: None,
             acq_scope: None,
             acq_error: None,
-            split_asset: "BTC".into(),
-            split_policy: "carrying-value".into(),
+            split_asset: DEFAULT_SPLIT_ASSET.into(),
+            split_policy: DEFAULT_SPLIT_POLICY.into(),
             split_error: None,
             split_msg: None,
             split_text: Default::default(),
+            tag_text: String::new(),
             focus_tag: false,
             at_override: false,
             review: None,
@@ -332,10 +352,22 @@ impl Open {
     pub fn dirty(&self) -> draft::Dirty {
         draft::diff(&self.draft, &self.base)
     }
+
+    /// Acquisition and commercial reviews have their own actions outside Save.
+    fn pending_review(&self) -> bool {
+        self.busy.acq
+            || self.acq_preview.is_some()
+            || self
+                .acq_kind
+                .as_ref()
+                .is_some_and(|kind| kind != &self.base.kind)
+            || self.busy.commercial
+            || rail::commercial_kind_changed(self)
+    }
 }
 
 /// One tab of the side panel (`RightPanel` details): the active tab's content lives in
-/// `DetailUi::open`; the others are parked here. Labels follow the current privacy setting.
+/// `DetailUi::open`; the others are parked here.
 pub struct TabSlot {
     pub parked: Option<Box<Open>>,
     /// Kept open (`pinDetail`); a page's preview (false) is replaced by the next row it opens.
@@ -372,8 +404,8 @@ pub struct DetailUi {
     pub active_tab: usize,
     /// The tab whose icon shows the close mark (pointer over the tab chip).
     pub tab_hover: Option<usize>,
-    /// Transaction tab targeted by the context menu, which can be in the background.
-    pub tab_menu: Option<usize>,
+    /// Serial of the open or parked transaction targeted by the tab menu.
+    pub tab_menu: Option<u64>,
     /// The `+` (Open in side panel) menu.
     pub add_open: bool,
     /// `sidePanelWidth`: default 600, 480–1680.
@@ -384,6 +416,8 @@ pub struct DetailUi {
     /// With each, the draft that was submitted: only that becomes the saved baseline, so edits
     /// made while it saves stay dirty.
     pub saving_ids: std::collections::VecDeque<(u64, String, Draft, bool)>,
+    /// Transaction and edit named by the current exclusion notification.
+    exclusion_undo: Option<(String, String)>,
     /// The panel each request in flight was sent for, per reply tag (replies with one tag arrive
     /// in the order they were sent, a stale-context re-read keeping its place), so a reply after a
     /// tab switch lands on its own panel, active or parked, or is dropped with it. Saves keep
@@ -413,6 +447,17 @@ pub struct DetailUi {
     pub split_notes: TextEdit,
 }
 
+impl DetailUi {
+    fn split_fields(&self) -> [&str; 4] {
+        [
+            &self.split_out.text,
+            &self.split_payout.text,
+            &self.split_counterparty.text,
+            &self.split_notes.text,
+        ]
+    }
+}
+
 impl Default for DetailUi {
     fn default() -> Self {
         DetailUi {
@@ -426,6 +471,7 @@ impl Default for DetailUi {
             width: DEFAULT_WIDTH,
             maximized: false,
             saving_ids: Default::default(),
+            exclusion_undo: None,
             targets: HashMap::new(),
             loans: None,
             loans_generation: 0,
@@ -454,6 +500,15 @@ pub const DEFAULT_WIDTH: f32 = 600.0;
 pub const SHEET_BELOW: f32 = 1023.0;
 
 // ---- Opening ----------------------------------------------------------------------------------
+
+/// A payment that never appears on the chain by itself. Its ID is a payment hash, a VTXO or a
+/// store's own payment ID, which can look like a transaction ID.
+pub(crate) fn off_chain(record: &Value) -> bool {
+    matches!(
+        record["paymentMethod"].as_str(),
+        Some("Lightning" | "Ark" | "Ecash")
+    )
+}
 
 /// Opens the panel for a transaction id / txid / explorer id, on `tab` (`details`, `classify`,
 /// `pricing`, `tax`, `linked`). Opening from anywhere but the coin trail clears the trail.
@@ -493,29 +548,47 @@ pub(crate) fn open_search_result(app: &mut App, id: &str) {
             .iter()
             .position(|t| t.parked.as_deref().is_some_and(matches))
     };
-    if let Some(i) = existing {
-        activate(app, i);
-        if crate::assistant::hosts_panel(app) {
-            app.prefs.right_panel_open = true;
-            crate::assistant::set_front(app, crate::assistant::Front::Detail);
-        }
-        return;
-    }
+    // Protect edited previews even when switching to an existing tab. Otherwise
+    // the next row click can reuse the parked preview. Attachment renames,
+    // partial tags and split payouts are outside the metadata draft.
+    let active_inputs =
+        !d.tag.text.is_empty() || d.split_fields().iter().any(|text| !text.is_empty());
     for (i, slot) in d.tabs.iter_mut().enumerate() {
-        let panel = if i == d.active_tab {
-            &d.open
-        } else {
-            &slot.parked
-        };
+        let active = i == d.active_tab;
+        let panel = if active { &d.open } else { &slot.parked };
         if !slot.pinned
-            && panel
-                .as_ref()
-                .is_some_and(|o| o.saving || o.dirty().count > 0)
+            && panel.as_ref().is_some_and(|o| {
+                o.saving
+                    || o.dirty().count > 0
+                    || o.pending_review()
+                    || o.rename.is_some()
+                    || o.links_open
+                    || o.busy.split
+                    || o.split_asset != DEFAULT_SPLIT_ASSET
+                    || o.split_policy != DEFAULT_SPLIT_POLICY
+                    || (active && active_inputs)
+                    || !o.tag_text.is_empty()
+                    || o.split_text.iter().any(|text| !text.is_empty())
+            })
         {
             slot.pinned = true;
         }
     }
-    open(app, id, "details");
+    if let Some(i) = existing {
+        activate(app, i);
+        // A narrow Source of funds view can hide this exact sheet to show a trace.
+        if let Some(o) = &app.detail.open
+            && app.provenance.sof.deferred_sheet == Some(o.serial)
+        {
+            app.provenance.sof.deferred_sheet = None;
+        }
+        if crate::assistant::hosts_panel(app) {
+            app.prefs.right_panel_open = true;
+            crate::assistant::set_front(app, crate::assistant::Front::Detail);
+        }
+    } else {
+        open(app, id, "details");
+    }
 }
 
 /// Opens a row from the Review page (`openDetail`): as `open`, plus the reading the click came
@@ -551,19 +624,18 @@ fn park_active(app: &mut App) {
     let mut cur = app.detail.open.take();
     if let Some(o) = cur.as_mut() {
         o.collateral = Default::default();
-        o.select = None;
         o.confirmation = None;
-        let d = &app.detail;
-        o.split_text = [
-            d.split_out.text.clone(),
-            d.split_payout.text.clone(),
-            d.split_counterparty.text.clone(),
-            d.split_notes.text.clone(),
-        ];
-    }
-    if let Some(o) = cur.as_deref_mut() {
-        o.proofs = Default::default();
-        o.hex = None;
+        o.split_text = app.detail.split_fields().map(str::to_owned);
+        o.tag_text = std::mem::take(&mut app.detail.tag.text);
+        if o.rename.is_some() {
+            let mut edit = std::mem::take(&mut app.detail.rename);
+            edit.focused = false;
+            o.parked_rename = Some(edit);
+        }
+        o.set_select(None);
+        o.link_urls.focused = false;
+        o.link_label.focused = false;
+        o.exclude_reason.focused = false;
         #[cfg(feature = "pro")]
         {
             o.bump = Default::default();
@@ -576,6 +648,7 @@ fn park_active(app: &mut App) {
 
 /// Brings tab `i` to the front.
 pub fn activate(app: &mut App, i: usize) {
+    app.detail.tab_menu = None;
     if i == app.detail.active_tab || i >= app.detail.tabs.len() {
         return;
     }
@@ -585,10 +658,10 @@ pub fn activate(app: &mut App, i: usize) {
     if let Some(d) = app.detail.open.as_ref().map(|o| o.draft.clone()) {
         sync_edits(app, &d);
     }
-    restore_split(app);
+    restore_panel_inputs(app);
 }
 
-/// "Keep open": the preview keeps its own tab.
+/// Keep the current preview in its own tab.
 pub fn pin(app: &mut App) {
     pin_tab(app, app.detail.active_tab);
 }
@@ -602,6 +675,7 @@ fn pin_tab(app: &mut App, i: usize) {
 /// Closes tab `i` (the active one shows the last remaining tab, or the panel closes).
 pub fn close_tab(app: &mut App, i: usize) {
     app.detail.tab_menu = None;
+    app.detail.tab_hover = None;
     if i != app.detail.active_tab {
         if i < app.detail.tabs.len() {
             app.detail.tabs.remove(i);
@@ -615,7 +689,7 @@ pub fn close_tab(app: &mut App, i: usize) {
     close(app);
     if in_background && let Some(o) = &app.detail.open {
         // The next parked record is not a new request to bring Details forward.
-        app.assistant.seen_detail = Some(o.id().unwrap_or_default().to_owned());
+        app.assistant.seen_detail = Some(o.serial);
     }
 }
 
@@ -639,7 +713,7 @@ fn open_inner(app: &mut App, id: &str, tab: Tab, trail: Vec<String>, follow_from
     let mut o = Open::new(id, tab, trail);
     o.follow_from = follow_from;
     app.detail.open = Some(Box::new(o));
-    restore_split(app);
+    restore_panel_inputs(app);
     // The reply goes to this panel only: a query with `:` resolves to a record that need not
     // carry it, so the record alone cannot tell which panel asked.
     send_for(
@@ -708,6 +782,7 @@ pub fn close(app: &mut App) {
     if app.detail.tabs.is_empty() {
         app.detail.maximized = false;
         app.detail.active_tab = 0;
+        restore_panel_inputs(app);
         return;
     }
     let next = app.detail.tabs.len() - 1;
@@ -716,7 +791,7 @@ pub fn close(app: &mut App) {
     if let Some(d) = app.detail.open.as_ref().map(|o| o.draft.clone()) {
         sync_edits(app, &d);
     }
-    restore_split(app);
+    restore_panel_inputs(app);
 }
 
 pub fn retry(app: &mut App) {
@@ -750,18 +825,18 @@ fn load_record(app: &mut App, panel: u64, record: Value, keep_draft: bool) {
     let prev_base = o.base.clone();
     // A refetched row keeps in-progress edits (§3.2); fields the user left alone take the read.
     let reset = !(keep_draft && same_row);
+    if !same_row {
+        o.signatures = Default::default();
+    }
     let moved = !reset && draft::diff(&prev_base, &base).count > 0;
     if let Some(from) = o.follow_from.take().filter(|f| *f != id) {
         o.trail.push(from);
     }
-    o.proofs = Default::default();
     o.confirmation = None;
-    o.hex = None;
     if reset || base.excluded != prev_base.excluded {
-        o.older_exclusion = None;
         o.exclude_reason = TextEdit::new("");
         if matches!(o.select, Some(Select::Exclusion | Select::Reason)) {
-            o.select = None;
+            o.set_select(None);
         }
     }
     o.record = Some(record);
@@ -773,6 +848,7 @@ fn load_record(app: &mut App, panel: u64, record: Value, keep_draft: bool) {
     if reset {
         o.base = base.clone();
         o.draft = base;
+        o.tag_text.clear();
         // A parked panel's text fields are rebound from its draft when it comes to the front.
         if active {
             let d = o.draft.clone();
@@ -825,15 +901,24 @@ pub fn sync_edits(app: &mut App, d: &Draft) {
     ui.source = TextEdit::new(d.manual_source.clone());
 }
 
-/// Binds the split card's text fields to the shown panel's (empty for a new panel).
-fn restore_split(app: &mut App) {
-    let [out, payout, counterparty, notes] = app
+/// Restore inputs outside the draft, starting empty for a new panel.
+fn restore_panel_inputs(app: &mut App) {
+    let (tag, rename, [out, payout, counterparty, notes]) = app
         .detail
         .open
         .as_mut()
-        .map(|o| std::mem::take(&mut o.split_text))
+        .map(|o| {
+            (
+                std::mem::take(&mut o.tag_text),
+                // A rename may have completed while its panel was parked.
+                o.parked_rename.take().filter(|_| o.rename.is_some()),
+                std::mem::take(&mut o.split_text),
+            )
+        })
         .unwrap_or_default();
     let ui = &mut app.detail;
+    ui.tag = TextEdit::new(tag);
+    ui.rename = rename.unwrap_or_default();
     ui.split_out = TextEdit::new(out);
     ui.split_payout = TextEdit::new(payout);
     ui.split_counterparty = TextEdit::new(counterparty);
@@ -844,8 +929,11 @@ fn restore_split(app: &mut App) {
 pub fn side_reads(app: &mut App, to: &Target) {
     let id = to.tx.clone();
     let mut history = json!({ "transaction": id, "limit": 25 });
-    if let Some(event) = panel_mut(app, to).and_then(|o| o.history_focus.as_ref()) {
-        history["include_event"] = json!(event);
+    if let Some(o) = panel_mut(app, to) {
+        o.older_exclusion = None;
+        if let Some(event) = &o.history_focus {
+            history["include_event"] = json!(event);
+        }
     }
     let reads = [
         (
@@ -868,6 +956,7 @@ pub fn side_reads(app: &mut App, to: &Target) {
     for (kind, args, tag) in reads {
         send_to(app, to.clone(), kind, args, tag);
     }
+    signatures::read(app, to);
 }
 
 // ---- Request targets ---------------------------------------------------------------------------
@@ -930,6 +1019,7 @@ pub(super) fn is_active(app: &App, to: &Target) -> bool {
 // ---- Replies ----------------------------------------------------------------------------------
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
+    exclusion::invalidate(app, r);
     if !tag.starts_with("txd.") {
         return;
     }
@@ -942,12 +1032,8 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         bump::reply(app, r);
         return;
     }
-    if tag == hex::TAG {
-        hex::reply(app, r);
-        return;
-    }
-    if tag == signatures::TAG {
-        signatures::reply(app, r);
+    if tag == raw::TAG {
+        raw::reply(app, r);
         return;
     }
     if tag == "txd.loans" {
@@ -961,6 +1047,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if tag == "txd.collateral" {
         return collateral::on_reply(app, r);
     }
+    if tag == exclusion::TAG {
+        return exclusion::reply(app, r);
+    }
     // Every save reply drains its queued entry, even after the last tab closed.
     if tag == "txd.save" {
         actions::on_saved(app, r);
@@ -970,16 +1059,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     // the panel it was sent for, shown or parked.
     let target = take_target(app, tag);
     match tag {
+        signatures::TAG => signatures::reply(app, r),
         "txd.resolve" | "txd.reload" => {
             let Some(to) = target else { return };
             on_resolved(app, &to, tag == "txd.reload", r);
-        }
-        "txd.exclusion_reason" => {
-            if let Some(o) = target.as_ref().and_then(|to| panel_mut(app, to))
-                && r.error.is_none()
-            {
-                o.older_exclusion = r.data["events"].get(0).cloned();
-            }
         }
         "txd.attachments" | "txd.history" | "txd.events" | "txd.commercial"
             if r.error.is_none() =>
@@ -1093,15 +1176,15 @@ pub fn follow_generation(app: &mut App) -> bool {
         return false;
     }
     want_loans(app);
-    let proofs = signatures::poll(app);
-    let proofs = hex::poll(app) || proofs;
     #[cfg(feature = "pro")]
-    let proofs = bump::poll(app) || proofs;
+    let changed = bump::poll(app);
+    #[cfg(not(feature = "pro"))]
+    let changed = false;
     let Some(o) = app.detail.open.as_mut() else {
         return false;
     };
     if o.generation.is_none_or(|g| g == generation) || o.loading || o.record.is_none() {
-        return proofs;
+        return changed;
     }
     o.generation = Some(generation);
     reload(app);
@@ -1323,6 +1406,357 @@ pub fn pump_until(app: &mut App, done: fn(&App) -> bool) {
 #[cfg(test)]
 mod split_tests {
     use super::*;
+
+    #[test]
+    fn search_reveals_the_selected_deferred_sheet_on_source_of_funds() {
+        let mut app = crate::app::tests::quiet_app();
+        app.route = crate::app::Route(crate::provenance::sof::ROUTE.into());
+        app.shell.window_w = SHEET_BELOW - 1.0;
+        open(&mut app, "traced", "details");
+        pin(&mut app);
+        let serial = app.detail.open.as_ref().unwrap().serial;
+        app.provenance.sof.deferred_sheet = Some(serial);
+        open_search_result(&mut app, "traced");
+        assert_eq!(app.provenance.sof.deferred_sheet, None);
+        assert_eq!(app.detail.open.as_ref().unwrap().serial, serial);
+
+        app.provenance.sof.deferred_sheet = Some(serial);
+        open(&mut app, "another", "details");
+        open_search_result(&mut app, "another");
+        assert_eq!(app.provenance.sof.deferred_sheet, Some(serial));
+        open_search_result(&mut app, "traced");
+        assert_eq!(app.provenance.sof.deferred_sheet, None);
+        assert_eq!(app.detail.open.as_ref().unwrap().serial, serial);
+    }
+
+    #[test]
+    fn search_preserves_pending_reviews_but_reuses_unchanged_previews() {
+        for edit in [
+            "kind",
+            "reset",
+            "preview",
+            "acq_busy",
+            "commercial",
+            "commercial_busy",
+            "defaults",
+        ] {
+            let mut app = crate::app::tests::quiet_app();
+            open(&mut app, "first", "tax");
+            pin(&mut app);
+            open(&mut app, "review", "tax");
+            let o = app.detail.open.as_mut().unwrap();
+            let serial = o.serial;
+            o.base.kind = Some("income".into());
+            o.draft.kind = o.base.kind.clone();
+            o.commercial = Some(json!({"btcpay": [
+                {"link":{"state":"reviewed"}},
+                {"link":{"state":"suggested"},"payment":{"record_type":"payout","origin_kind":"refund"}}
+            ]}));
+            match edit {
+                "kind" => o.acq_kind = Some(Some("buy".into())),
+                "reset" => o.acq_kind = Some(None),
+                "preview" => o.acq_preview = Some(json!({})),
+                "acq_busy" => o.busy.acq = true,
+                "commercial" => o.commercial_kind = Some("expense".into()),
+                "commercial_busy" => o.busy.commercial = true,
+                "defaults" => {
+                    o.acq_kind = Some(o.base.kind.clone());
+                    o.commercial_kind = Some("refund".into());
+                }
+                _ => unreachable!(),
+            }
+            if edit == "commercial" || edit == "reset" {
+                activate(&mut app, 0);
+            }
+            open_search_result(&mut app, "next");
+            if edit == "defaults" {
+                assert_eq!(app.detail.tabs.len(), 2);
+            } else {
+                assert_eq!(app.detail.tabs.len(), 3, "{edit}");
+                open_search_result(&mut app, "review");
+                assert_eq!(app.detail.open.as_ref().unwrap().serial, serial, "{edit}");
+            }
+        }
+    }
+
+    #[test]
+    fn search_existing_tab_protects_the_preview_from_the_next_row_click() {
+        let mut app = crate::app::tests::quiet_app();
+        open(&mut app, "first", "details");
+        pin(&mut app);
+        open(&mut app, "edited", "details");
+        let o = app.detail.open.as_mut().unwrap();
+        let serial = o.serial;
+        o.draft.note = "pending".into();
+        open_search_result(&mut app, "first");
+        open(&mut app, "next", "details");
+        assert_eq!(app.detail.tabs.len(), 3);
+        open_search_result(&mut app, "edited");
+        assert_eq!(app.detail.open.as_ref().unwrap().serial, serial);
+        assert_eq!(app.detail.note.text, "pending");
+    }
+
+    #[test]
+    fn search_keeps_attachment_renames_with_active_and_parked_previews() {
+        for parked in [false, true] {
+            let mut app = crate::app::tests::quiet_app();
+            open(&mut app, "first", "details");
+            pin(&mut app);
+            open(&mut app, "edited", "details");
+            let o = app.detail.open.as_mut().unwrap();
+            o.record = Some(json!({"id":"edited"}));
+            o.attachments = Some(vec![json!({"id":"x","label":"Original"})]);
+            actions::start_rename(&mut app, "x", "Original");
+            app.detail.rename.set_selection(0, 8);
+            app.detail.rename.insert("Invoice A");
+            app.detail.rename.set_selection(0, 7);
+            if parked {
+                activate(&mut app, 0);
+                assert!(app.detail.rename.text.is_empty());
+            }
+            open_search_result(&mut app, "next");
+            assert_eq!(app.detail.tabs.len(), 3);
+            assert!(app.detail.rename.text.is_empty());
+            actions::start_rename(&mut app, "y", "Invoice B");
+            open_search_result(&mut app, "edited");
+            assert_eq!(app.detail.rename.text, "Invoice A");
+            assert_eq!(app.detail.rename.selected(), "Invoice");
+            actions::commit_rename(&mut app);
+            let (kind, args) = app.sent.last().unwrap();
+            assert_eq!(kind, "ui.attachments.rename");
+            assert_eq!(args["attachment"], "x");
+            assert_eq!(args["label"], "Invoice A");
+
+            open_search_result(&mut app, "next");
+            on_reply(
+                &mut app,
+                "txd.rename",
+                &crate::scene_reply(json!({"attachment":{"id":"x","label":"Invoice A"}}), None),
+            );
+            assert_eq!(app.detail.rename.text, "Invoice B");
+            open_search_result(&mut app, "edited");
+            assert!(app.detail.open.as_ref().unwrap().rename.is_none());
+            assert!(app.detail.rename.text.is_empty());
+            close(&mut app);
+            assert_eq!(app.detail.rename.text, "Invoice B");
+        }
+    }
+
+    #[test]
+    fn search_keeps_attachment_links_with_their_transaction_until_the_batch_finishes() {
+        for parked in [false, true] {
+            for error in [None, Some("Failed")] {
+                let mut app = crate::app::tests::quiet_app();
+                open(&mut app, "first", "details");
+                pin(&mut app);
+                open(&mut app, "edited", "details");
+                let o = app.detail.open.as_mut().unwrap();
+                o.record = Some(json!({"id":"edited"}));
+                o.links_open = true;
+                let url = "https://example.org/invoice";
+                o.link_urls = TextEdit::new(url);
+                o.link_urls.set_selection(8, 19);
+                if parked {
+                    activate(&mut app, 0);
+                    assert!(app.detail.open.as_ref().unwrap().link_urls.text.is_empty());
+                }
+                open_search_result(&mut app, "next");
+                assert_eq!(app.detail.tabs.len(), 3);
+                assert!(app.detail.open.as_ref().unwrap().link_urls.text.is_empty());
+                let o = app.detail.open.as_mut().unwrap();
+                o.record = Some(json!({"id":"next"}));
+                o.links_open = true;
+                o.link_urls = TextEdit::new("https://example.org/other");
+                open_search_result(&mut app, "edited");
+                assert_eq!(app.detail.open.as_ref().unwrap().link_urls.text, url);
+                assert_eq!(
+                    app.detail.open.as_ref().unwrap().link_urls.selected(),
+                    "example.org"
+                );
+                actions::attach_links(&mut app);
+                let (kind, args) = app.sent.last().unwrap();
+                assert_eq!(kind, "ui.attachments.add");
+                assert_eq!(args["transaction"], "edited");
+                assert_eq!(args["url"], url);
+                open_search_result(&mut app, "next");
+                on_reply(
+                    &mut app,
+                    "txd.attach_link",
+                    &crate::scene_reply(json!({}), error),
+                );
+                assert_eq!(
+                    app.detail.open.as_ref().unwrap().link_urls.text,
+                    "https://example.org/other"
+                );
+                close(&mut app);
+                let o = app.detail.open.as_ref().unwrap();
+                assert_eq!(o.links_open, error.is_some());
+                assert_eq!(o.links_error.as_deref(), error);
+                assert_eq!(
+                    app.detail.open.as_ref().unwrap().link_urls.text,
+                    if error.is_some() { url } else { "" }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn unchanged_attachment_rename_reports_failure_inline_only() {
+        let mut app = crate::app::tests::quiet_app();
+        open(&mut app, "edited", "details");
+        actions::start_rename(&mut app, "x", "New");
+        actions::commit_rename(&mut app);
+        on_reply(
+            &mut app,
+            "txd.rename",
+            &crate::scene_reply(json!({}), Some("Failed")),
+        );
+        let edit = app.detail.open.as_ref().unwrap().rename.as_ref().unwrap();
+        assert_eq!(edit.error.as_deref(), Some("Failed"));
+        assert!(app.toasts.is_empty());
+    }
+
+    #[test]
+    fn older_rename_replies_leave_newer_attachment_edits_intact() {
+        for parked in [false, true] {
+            for error in [None, Some("Old failure")] {
+                for (reopen, next, submit) in [
+                    (false, "Second", false),
+                    (true, "First", false),
+                    (false, "Second", true),
+                    (false, "First", true),
+                    (false, "Original", true),
+                ] {
+                    let mut app = crate::app::tests::quiet_app();
+                    open(&mut app, "edited", "details");
+                    let o = app.detail.open.as_mut().unwrap();
+                    o.record = Some(json!({"id":"edited"}));
+                    o.attachments = Some(vec![json!({"id":"x","label":"Original"})]);
+                    actions::start_rename(&mut app, "x", "First");
+                    actions::commit_rename(&mut app);
+                    if reopen {
+                        actions::start_rename(&mut app, "x", next);
+                    } else {
+                        app.detail.rename = TextEdit::new(next);
+                    }
+                    if submit {
+                        actions::commit_rename(&mut app);
+                        assert_eq!(app.detail.targets["txd.rename"].len(), 2);
+                    }
+                    if parked {
+                        open_search_result(&mut app, "other");
+                    }
+                    on_reply(
+                        &mut app,
+                        "txd.rename",
+                        &crate::scene_reply(
+                            json!({"attachment":{"id":"x","label":"First"}}),
+                            error,
+                        ),
+                    );
+                    if parked {
+                        open_search_result(&mut app, "edited");
+                    }
+                    let o = app.detail.open.as_ref().unwrap();
+                    let edit = o.rename.as_ref().expect("newer edit survives");
+                    assert!(edit.error.is_none());
+                    assert_eq!(
+                        app.toasts
+                            .iter()
+                            .any(|toast| toast.tone == ToastTone::Error),
+                        error.is_some()
+                    );
+                    assert_eq!(app.detail.rename.text, next);
+                    assert_eq!(
+                        o.attachments.as_ref().unwrap()[0]["label"],
+                        if error.is_none() { "First" } else { "Original" }
+                    );
+                    if submit {
+                        on_reply(
+                            &mut app,
+                            "txd.rename",
+                            &crate::scene_reply(
+                                json!({"attachment":{"id":"x","label":next}}),
+                                None,
+                            ),
+                        );
+                        assert!(app.detail.open.as_ref().unwrap().rename.is_none());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cancelled_attachment_rename_leaves_the_preview_replaceable() {
+        let mut app = crate::app::tests::quiet_app();
+        open(&mut app, "old", "details");
+        actions::start_rename(&mut app, "x", "Original");
+        app.detail.open.as_mut().unwrap().rename = None;
+        open_search_result(&mut app, "next");
+        assert_eq!(app.detail.tabs.len(), 1);
+        assert!(app.detail.rename.text.is_empty());
+        assert!(!app.detail.rename.focused);
+    }
+
+    #[test]
+    fn search_keeps_partial_tags_with_active_and_parked_previews() {
+        for parked in [false, true] {
+            let mut app = crate::app::tests::quiet_app();
+            open(&mut app, "first", "details");
+            pin(&mut app);
+            open(&mut app, "edited", "details");
+            app.detail.tag = TextEdit::new("partial");
+            if parked {
+                activate(&mut app, 0);
+                assert!(app.detail.tag.text.is_empty());
+            }
+            open_search_result(&mut app, "next");
+            assert_eq!(app.detail.tabs.len(), 3);
+            assert!(app.detail.tag.text.is_empty());
+            app.detail.tag = TextEdit::new("another");
+            close(&mut app);
+            assert_eq!(app.detail.tag.text, "partial");
+            activate(&mut app, 0);
+            assert!(app.detail.tag.text.is_empty());
+            open_search_result(&mut app, "edited");
+            assert_eq!(app.detail.tag.text, "partial");
+            assert!(app.detail.open.as_ref().unwrap().draft.tags.is_empty());
+        }
+    }
+
+    #[test]
+    fn search_keeps_active_and_parked_split_previews() {
+        for parked in [false, true] {
+            for edit in ["payout", "asset", "policy", "saving"] {
+                let mut app = crate::app::tests::quiet_app();
+                open(&mut app, "first", "tax");
+                pin(&mut app);
+                open(&mut app, "split", "tax");
+                let o = app.detail.open.as_mut().unwrap();
+                let serial = o.serial;
+                match edit {
+                    "payout" => app.detail.split_payout = TextEdit::new("0.125"),
+                    "asset" => o.split_asset = "LBTC".into(),
+                    "policy" => o.split_policy = "taxable".into(),
+                    "saving" => o.busy.split = true,
+                    _ => unreachable!(),
+                }
+                if parked {
+                    activate(&mut app, 0);
+                }
+                open_search_result(&mut app, "other");
+                assert_eq!(app.detail.tabs.len(), 3, "{edit}, parked={parked}");
+                assert!(app.detail.split_payout.text.is_empty());
+                open_search_result(&mut app, "split");
+                let o = app.detail.open.as_ref().unwrap();
+                assert_eq!(o.serial, serial);
+                if edit == "payout" {
+                    assert_eq!(app.detail.split_payout.text, "0.125");
+                }
+            }
+        }
+    }
 
     /// The split card's inputs belong to their panel: another pinned transaction starts empty,
     /// and switching back brings each panel's own amounts (a save never pairs one panel's

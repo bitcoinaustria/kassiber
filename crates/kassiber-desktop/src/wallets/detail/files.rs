@@ -1,15 +1,14 @@
 //! Local receipts belong to the wallet or to a single draft. Neither paths nor actions go
 //! into notifications, the wallet's optional check history or daemon requests.
-use super::{App, El, I, Tk, col, row, signers, t, text};
+use super::{App, El, I, Tk, col, roster, row, t, text};
 use crate::{toastopen, ui};
 use std::path::Path;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Kind {
-    Addresses,
-    SignedAddresses,
     Configuration,
-    Descriptor,
+    #[cfg(feature = "pro")]
+    SignedAddresses,
     #[cfg(feature = "pro")]
     Message,
     #[cfg(feature = "pro")]
@@ -28,20 +27,18 @@ pub(super) struct Receipt {
 
 impl Receipt {
     fn actions(&self) -> Vec<toastopen::ToastAction> {
-        // A text extension alone does not make a descriptor or Base64 PSBT
+        // A text extension alone does not make a wallet file or Base64 PSBT
         // suitable for handing to an external application.
-        let ext = self
-            .target
-            .path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or_default();
+        #[cfg(feature = "pro")]
+        let is = |ext: &str| {
+            let own = self.target.path.extension();
+            own.is_some_and(|e| e.eq_ignore_ascii_case(ext))
+        };
         let open = match self.kind {
-            Kind::Addresses | Kind::SignedAddresses => ext.eq_ignore_ascii_case("csv"),
             #[cfg(feature = "pro")]
-            Kind::Recipients => ext.eq_ignore_ascii_case("csv"),
+            Kind::SignedAddresses | Kind::Recipients => is("csv"),
             #[cfg(feature = "pro")]
-            Kind::ReceiptPdf => ext.eq_ignore_ascii_case("pdf"),
+            Kind::ReceiptPdf => is("pdf"),
             _ => false,
         };
         let mut actions = toastopen::actions(Some(self.target.clone()));
@@ -81,16 +78,16 @@ pub(super) fn saved(a: &mut App, path: &Path, kind: Kind) {
 }
 
 fn title(kind: Kind) -> &'static str {
-    if kind == Kind::SignedAddresses {
-        "connections:explorer.signedSaved"
-    } else {
-        "connections:draft.saved"
+    match kind {
+        #[cfg(feature = "pro")]
+        Kind::SignedAddresses => "connections:explorer.signedSaved",
+        _ => "connections:draft.saved",
     }
 }
 
 pub(super) fn card(a: &App, tk: &Tk, kinds: &[Kind]) -> Option<El> {
     let receipt = current(a)?;
-    if !signers::visible(a) || !kinds.contains(&receipt.kind) {
+    if !roster::visible(a) || !kinds.contains(&receipt.kind) {
         return None;
     }
     let expanded = !receipt.collapsed;
@@ -195,23 +192,25 @@ mod tests {
         let path = dir.join("wallet.csv");
         std::fs::write(&path, "demo").unwrap();
         let tk = Tk::new(true, 1.);
-        for kind in [Kind::Addresses, Kind::Configuration, Kind::Descriptor] {
+        let kinds: &[(Kind, bool)] = &[
+            (Kind::Configuration, false),
+            #[cfg(feature = "pro")]
+            (Kind::SignedAddresses, true),
+        ];
+        for &(kind, document) in kinds {
             saved(&mut a, &path, kind);
             let actions = a.wallets.detail.saved.as_ref().unwrap().actions();
             assert!(actions.iter().any(|a| a.id == "reveal"));
-            assert_eq!(
-                actions.iter().any(|a| a.id == "open"),
-                kind == Kind::Addresses
-            );
+            assert_eq!(actions.iter().any(|a| a.id == "open"), document);
             assert!(card(&a, &tk, &[kind]).is_some());
         }
-        let kinds = [Kind::Descriptor];
+        let kinds = [Kind::Configuration];
         a.prefs.privacy = Privacy::HideAll;
         assert!(card(&a, &tk, &kinds).is_none());
         super::super::poll(&mut a, &mut rune::Tx::default());
         assert!(a.wallets.detail.saved.is_none());
         a.prefs.privacy = Privacy::Normal;
-        saved(&mut a, &path, Kind::Descriptor);
+        saved(&mut a, &path, Kind::Configuration);
         a.book_generation += 1;
         assert!(card(&a, &tk, &kinds).is_none());
         std::fs::remove_dir_all(dir).unwrap();

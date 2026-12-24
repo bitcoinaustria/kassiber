@@ -522,7 +522,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             .wrap(),
         );
     }
-    let width = crate::shell::content_width(app, cx, tk);
+    let width = super::page::content_width(cx, tk);
     for (group, offset, label) in [
         (&blockers, 0, "sourceFunds:journey.reportBlocked"),
         (&warnings, blockers.len(), "sourceFunds:journey.advisory"),
@@ -1799,7 +1799,7 @@ fn case_brief(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
                 ),
         );
     }
-    let width = crate::shell::content_width(app, cx, tk);
+    let width = super::page::content_width(cx, tk);
     let side = col().gap(tk.r(0.5)).child(mix).child(chips);
     let lower = if width >= tk.r(64.) {
         row()

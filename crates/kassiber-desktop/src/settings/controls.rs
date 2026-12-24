@@ -1,4 +1,4 @@
-//! The settings building blocks (SettingsControls.tsx): the hairline group box with divided
+//! The settings building blocks (SettingsControls.tsx): section headings and divided
 //! rows, the row (name + explanation left, control right), the fixed-width select, switches,
 //! buttons, copy rows, the folding disclosure, inputs and the glass dialog frame.
 
@@ -57,7 +57,7 @@ pub fn muted(tk: &Tk, s: impl Into<String>) -> El {
         .wrap_anywhere()
 }
 
-/// An inline message on the same axis as a preference row.
+/// An inline message aligned with the preference rows.
 pub fn para(tk: &Tk, s: impl Into<String>, color: Color) -> El {
     col().w_full().py(tk.r(0.9375)).child(
         text(s.into())
@@ -192,8 +192,6 @@ impl Group {
             }
             c = c.child(head);
         }
-        // Full-page sections share the pane surface. Standalone boxes in
-        // dialogs and specialised editors still use their own frame.
         let mut list = col().w_full();
         for r in self.rows {
             list = list.child(r.border_sides([1., 0., 0., 0.], tk.border).border_layout());
@@ -261,7 +259,13 @@ pub fn srow_a(
     if let Some(d) = description {
         left = left.child(d);
     }
-    let stacked = app.shell.window_w > 0.0 && app.shell.window_w < tk.r(40.0);
+    // The full-window rail takes space even when the window itself is wide.
+    let width = if super::showing(app) {
+        super::layout(app, tk).width
+    } else {
+        app.shell.window_w
+    };
+    let stacked = width > 0. && width < tk.r(40.);
     let mut r = if stacked {
         col().items_start()
     } else {
@@ -273,7 +277,14 @@ pub fn srow_a(
     .gap(tk.r(if stacked { 0.625 } else { 1.5 }))
     .child(left);
     if !controls.is_empty() {
-        r = r.child(row().gap(tk.r(0.5)).center_y().children(controls));
+        r = r.child(
+            row()
+                .min_w(0.)
+                .flex_wrap()
+                .gaps(tk.r(0.5), tk.r(0.5))
+                .center_y()
+                .children(controls),
+        );
     }
     if let Some(a) = anchor {
         r = r.key(anchor_key(a));

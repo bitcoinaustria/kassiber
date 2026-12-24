@@ -460,6 +460,40 @@ fn fingerprint_pins_connection_project_database_sidecars_and_sqlite_generations(
 }
 
 #[test]
+fn reading_the_book_keeps_a_preview_current_and_a_commit_does_not() {
+    let host = Target::new();
+    let conn = host.conn.as_ref().unwrap();
+    let db = host.data.join(DATABASE);
+    conn.execute_batch("PRAGMA journal_mode=WAL; INSERT INTO profiles VALUES('second');")
+        .unwrap();
+    // Once the shared index is written back, the first read after a commit
+    // moves its timestamp: SQLite records the reader there.
+    let index = host.data.join(format!("{DATABASE}-shm"));
+    File::options()
+        .read(true)
+        .write(true)
+        .open(&index)
+        .unwrap()
+        .sync_all()
+        .unwrap();
+    let before = host.fingerprint().unwrap();
+    host.summary().unwrap();
+    assert_eq!(host.fingerprint().unwrap(), before);
+
+    let external = Connection::open(&db).unwrap();
+    external
+        .execute("UPDATE profiles SET label='external'", [])
+        .unwrap();
+    let committed = host.fingerprint().unwrap();
+    assert!(committed.version > before.version);
+    assert_ne!(committed.files, before.files);
+    conn.execute("UPDATE profiles SET label='own'", []).unwrap();
+    let own = host.fingerprint().unwrap();
+    assert!(own.changes > committed.changes);
+    assert_ne!(own.files, committed.files);
+}
+
+#[test]
 fn restore_credentials_revoke_remembered_unlock_without_native_access() {
     let host = Target::new();
     let settings = host.data.parent().unwrap().join("config/settings.json");

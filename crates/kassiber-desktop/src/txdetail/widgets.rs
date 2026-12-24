@@ -35,16 +35,6 @@ pub fn hint_named(tk: &Tk, name: String, body: String, color: Color) -> El {
 
 pub use crate::ui::button::{Size, Variant, button, icon_button};
 
-/// `kb-surface-inset`: card fill, 1 px border at 70 %, 0.5 rem radius.
-pub fn surface_inset(tk: &Tk) -> El {
-    col()
-        .w_full()
-        .min_w(0.0)
-        .radius(tk.r(0.5))
-        .fill(tk.card)
-        .border(1.0, tk.border.alpha(tk.border.a * 0.7))
-}
-
 /// The 6 px amber "Unsaved change" dot.
 pub fn dirty_dot(tk: &Tk) -> El {
     el().size(6.0, 6.0)
@@ -276,13 +266,13 @@ pub fn select_menu(
 
 pub fn close_select(a: &mut App) {
     if let Some(o) = a.detail.open.as_mut() {
-        o.select = None;
+        o.set_select(None);
     }
 }
 
 pub fn toggle_select(a: &mut App, s: super::Select) {
     if let Some(o) = a.detail.open.as_mut() {
-        o.select = if o.select == Some(s) { None } else { Some(s) };
+        o.set_select((o.select != Some(s)).then_some(s));
     }
 }
 

@@ -1,50 +1,64 @@
 # Smart Import
 
-Use the import inbox to inspect a mix of local files before choosing a
-connection. Choose **Start with files** during setup and finish creating
-the book, or open **Wallets & sources → Smart Import** in an existing book.
-Drop files or a folder there, use the picker, or run the same read-only
-inspection from the CLI.
+Open **Wallets & sources → Smart Import** in an existing book, or choose
+**Start with files** on the Welcome screen and finish creating the book first.
+Choose local transaction exports with **Choose files** or **Choose folder**,
+or drop them on the page. Put only exports in the folder. Leave out wallet
+backups, keys, recovery words and unrelated private files.
 
-```sh
-kassiber wallets inbox-preview --path ./exports --path ./older-statement.csv
-```
+Inspection reads the files locally. It never uploads them, runs OCR, calls
+an AI provider, fetches prices or starts a sync. It saves no attachment,
+wallet or transaction. **Clear preview** returns to the manual source catalog.
 
-Select a folder containing **exports**. Keep signing keys, recovery words,
-wallet backups and unrelated private files outside it. Prefer a public
-output descriptor and, separately, any BIP329 labels.
+## Review and confirm
 
-Inspection uses the Rust readers on this computer. It creates no wallet,
-imports no transaction, stores no attachment and sends nothing to a model.
-It starts no OCR, network lookup, price fetch or wallet sync. The result is a
-list of proposals.
+1. Check each numbered source, its UTC date range and asset count. A date
+   range describes the rows present. It cannot prove the export is complete.
+   Expand the overlapping files to inspect alternatives. Expand the duplicate
+   and omitted counts for details about files that need attention.
+2. Choose **Import plan**. Kassiber runs the provider readers on a private
+   in-memory copy of the active book. Check the existing or proposed wallet,
+   asset scope and counts of new, updated and skipped transactions for each
+   file. Check whether a new wallet will save the file path for sync.
+   A provider can refresh existing metadata or prices.
+3. Deselect any unwanted files. Linked files are selected together because
+   each file's counts depend on the earlier files. **Select all** covers every page. The import
+   button confirms the selected files together. If the proposed destinations
+   are wrong, go back and use the individual source setup instead.
 
-## Import a folder with one confirmation
+Confirming files found in a folder or its subfolders authorizes a one-time
+import. Only a delimited file selected directly can become a new wallet's
+sync source. A directly selected delimited file takes precedence over a
+folder copy in either order. Among directly selected copies, the first wins.
+The preview keeps each file's original number. The plan binds the chosen
+copy's number, path, selection method and exact bytes. A later sync reads
+the current contents of that path. Workbooks are always one-time imports.
+Linked files are one-time imports too, since no single path represents
+the whole history. Existing wallets keep their sync settings.
 
-Choose **Import plan** on the desktop after a complete inspection. Kassiber
-tries the eligible exports on a temporary copy of the book in memory. Each
-line shows the file number, asset scope, proposed new or existing wallet
-and how many transactions would be added, updated or skipped. Review the
-destinations. Select all across pages or clear individual files, then
-confirm the selection once. You can go back to set up a file individually.
-On a repeat, the provider can refresh existing prices or metadata. Those
-rows count as updated even when the price stays the same.
+Kassiber rechecks the files and book at confirmation. It writes the selected
+wallets, transactions and import runs in one transaction. A stale plan, failed
+import or changed effect rolls back the entire selection. The local journal
+step runs once after commit. If journal processing fails, the imports remain
+saved. Check journal status before reporting.
 
-The plan uses the covering export or complementary whole files when the
-comparison supports that choice. It leaves out competing versions, uncertain
-wallet matches, incompatible fiat prices, corrections and possible overlaps
-with another wallet in the book. Separate files from the same provider can
-propose separate wallets.
-Use individual setup if they belong to the same account. Bank statements,
-wallet policies and files that need more input keep their own review steps.
+Each file has its own [import run](imports.md#import-runs-and-rolling-one-back).
+Check those runs before retrying an interrupted confirmation. A rollback of
+one run can remove eligible new rows but cannot reverse all updates to
+earlier records.
 
-Kassiber checks the files and book again when you confirm. If a selected
-import fails or its effect changes, the entire selection rolls back,
-including any new wallets. After success, the desktop shows totals and
-leaves the other sources available. It refreshes journals once after the
-commit. If this step fails, the imports remain saved. Check journal status
-before reporting. Each file has its own import run. If confirmation was
-interrupted, check those runs before trying again.
+## Statements and public wallet files
+
+Bank statements and public wallet policies never join the import plan. Each
+opens its own review after Kassiber reads the file again and compares its
+content with the preview.
+
+- **Find payments** compares up to 250 rows of a recognized statement with
+  Bitcoin activity in **Transactions → Matches**. This saves nothing until a
+  separate [confirmation](bank-statements.md#confirm-estimate-or-undo).
+- A public descriptor or supported public wallet export fills in the
+  watch-only setup. Check the policy, [network](book-networks.md) and first
+  receiving address before saving. Sync is off.
 
 ## Wallets with a password or passphrase
 
@@ -56,9 +70,9 @@ to paste it, scan a QR code or open a public export. Compare the first
 receiving address at index 0 with Sparrow before saving. Repeat for each
 account or passphrase you use.
 
-Certain encrypted Sparrow headers, legacy wallet JSON and possible
-`.mv.db` databases lead to this empty form. Other applications also use
-that database format. The hint never selects or decrypts a database.
+Encrypted Sparrow headers, legacy wallet JSON and possible `.mv.db`
+databases lead to this empty form. Other applications also use that database
+format. The hint never selects or decrypts a database.
 Sparrow [omits the public key for hot keystores](https://github.com/sparrowwallet/sparrow/blob/master/src/main/java/com/sparrowwallet/sparrow/io/db/KeystoreDao.java#L72-L74)
 and [derives it when opening the wallet](https://github.com/sparrowwallet/sparrow/blob/master/src/main/java/com/sparrowwallet/sparrow/io/Storage.java#L156-L201).
 
@@ -77,186 +91,143 @@ key belongs to a seed. Check the first receiving address in the original
 wallet. A fully encrypted file or a seed alone cannot supply an account.
 The original file stays unchanged.
 
-## Try it with sample exports
+## CLI
 
-Drop the [sample folder](../../crates/kassiber/tests/fixtures/smart_import)
-into a disposable book. The four files illustrate two separate decisions.
+Use the same paths in the same order for planning and confirmation. Repeat
+`--path` for several files or folders. Inspection works without a book.
+Planning and confirmation use the active book. In a project configured for
+[brokered access](operator-broker.md), all three commands require a running
+broker with a suitable lease, including preview.
 
-1. The Bitstamp purchase also appears in Blockpit. The older cash purchase
-   appears in both Blockpit and CoinTracking. Compare the dates, counts and
-   overlap warnings. In this example **Blockpit** contains both purchases.
-   Smart Import suggests Blockpit and groups the two smaller files under
-   **Show overlapping files**. Review the new historical wallet in the
-   import plan. The file contributes two purchases totaling 0.03 BTC for EUR 800.
-   Importing that file into the same wallet again adds no purchases.
-   Importing the competing files into other wallets could double count them.
-2. The other CoinTracking export has four assets. Review its separate
-   historical wallet and confirm both exports together. Smart Import keeps
-   all supported crypto. Follow the
-   ETH → USDT → BTC trades and BNB fee. The swap prices are missing. Check the original
-   records before using that history for tax reporting.
+```sh
+kassiber --machine wallets inbox-preview --path ./exports
+kassiber --machine wallets inbox-plan --path ./exports
+```
 
-In your own book, check which accounts and dates each file actually covers.
-If no single export covers the period, review remaining activity using
-[Review → Tools → Compare a tax export](imports.md#checking-cointracking-or-blockpit-against-the-book). Smart Import
-cannot yet combine selected rows from different files.
+Check `data.files`, then review the destinations and effects in `data.items`.
+An item with `save_sync_path` set to `true` will save the selected file path
+for future sync. Changing a folder argument to a file requires a new plan,
+even if both selections yield the same export.
+The indices in `data.review` require individual review. Use the exact
+`data.token` from the plan and repeat `--select` for each approved file.
+Select all or none of the indices in each `export_group`. To import just
+one version, plan again with only that file.
+For example, after reviewing files 2 and 4 and setting `TOKEN` locally, run
 
-## Reading the result
+```sh
+kassiber --machine wallets inbox-apply --path ./exports --token "$TOKEN" --select 2 --select 4 --confirm
+```
 
-The desktop shows the sources you can act on first. Copies, blocked files
-and unsupported formats take no space in the list or its page count. Expand
-the counts below it for file numbers and recovery steps. If no source is
-usable, the steps appear immediately. Clear the preview to pick a source
-manually. Original files stay untouched.
+A missing confirmation, duplicate index, empty selection or index outside
+the plan cannot apply an import. Treat digests, tokens and wallet labels as
+private. The [desktop daemon](daemon.md#desktop-invoke-contract) uses the same
+Rust implementation. These file operations are unavailable to chat and MCP.
 
-The CLI and `ui.wallets.inbox_preview` return `files` and `truncated`.
-Each file has a one-based `index`, `format`, `status` and `reason`. Where
-available, `rows` counts the data records inspected. The index refers to
-the current selection, in input order with each directory visited in sorted
-order. File names, paths, raw rows, descriptor text and parser messages stay
-out of this result.
+## What the preview means
 
-For validated exports, `coverage` gives the earliest and latest observed UTC
-dates and the number of distinct crypto assets represented in the parsed
-records, including separate fee assets. These bounds cannot establish that
-the export includes all activity in the interval.
+File indices start at one in selection order, with children of each folder
+visited in sorted order. The preview omits paths, file names, raw rows and
+parser messages. It returns a format and a reason for each status.
 
-| Status | Meaning | Next step |
-| --- | --- | --- |
-| `ready` | A provider reader validated the export. A mixed history uses the full supported crypto scope, including swap legs and fees. | Review the proposed connection, account, coverage, scope and possible overlaps before importing. |
-| `needs_input` | A likely source needs a choice, has a conflicting layout, requires the dedicated reader or serves as evidence. | Use the appropriate route below. A recognized heading alone cannot validate a transaction. |
-| `duplicate` | The same bytes, identical cells in a validated provider table, or the same validated public descriptor (`same_descriptor`) already appeared in this selection. | Refer to `duplicate_of`. Different exports can still describe the same movement. |
-| `unsupported` | The content could not be identified. | Check the original export and use a dedicated reader when available. |
-| `blocked` | The file was unreadable, unsafe, over a limit, an unsupported archive, opaque, or flagged by local key or secret screening. | Obtain a smaller, readable public export. A blocked item has no handoff to mapping, attachments or chat. |
+| Status | Meaning |
+| --- | --- |
+| `ready` | A provider reader validated the export. Check the destination and overlap findings before confirming. |
+| `needs_input` | A heading or format suggests a source that needs setup, mapping, evidence review or additional checks. |
+| `duplicate` | See `duplicate_of` for the chosen copy, which may have a later file number. The same bytes, identical validated tables or the same public wallet policy (`same_descriptor`) count once. |
+| `unsupported` | The content could not be identified. |
+| `blocked` | The file was unsafe, unreadable, opaque, over a limit or flagged by secret screening. |
 
-A validated provider table counts once when the
-provider, header, every field and row order match. A BOM, CSV quoting or a
-different line ending between rows can vary. The selected file still has
-to match its original bytes. Repeated transactions within it stay intact.
+A table comparison includes the provider, heading, all cells and row order.
+A byte order mark, CSV quoting or line endings between records can differ.
+The plan still binds the exact selected bytes. It preserves repeated rows.
 
-For separate validated exports, `overlaps` identifies other file indices with
-the same timestamp, asset and direction. A single record on each side with
-equal kind, amount, fee, fee inclusion, currency and execution value counts
-as a possible match. Known venues and original references must also agree.
-Differences in those terms or multiple records in that
-group count as a conflict. For each file pair, `reasons` lists the differences
-found across its conflicting groups. These can be `source`, `reference`,
-`kind`, `amount`, `fee`
-(including how it was applied), `currency`, `execution_value` or
-`multiple_records`. Repeated entries
-at the same time require review before comparing individual values.
-Two legitimate purchases can look identical. No suggestion merges,
-excludes or changes a row. Check the original records and account identities.
+Separate validated exports can overlap. Kassiber compares movements at the
+same time, in the same asset and direction. It checks kind, quantity, fee
+and fee treatment, currency, execution value, and known venues and original
+references. For example, a Bitvavo transaction ID can also appear in
+Blockpit. A Bitvavo buy and a swap that share a reference and an inbound BTC
+leg require review if their times differ. Fees remain separate. The overlap
+check rejects BTC and LBTC amounts and fees that still have sub-millisatoshi
+precision after parsing. It cannot detect rounding that already happened in
+a provider reader. Repeated movements at the same time across different
+readers require review. The
+`overlaps` summaries count possible matches and conflicts for each file pair
+and list the reasons for differences.
 
-When one file has strictly more normalized entries and matches every entry
-in every other file in its overlap group, `suggested_source` identifies that
-file by number. A tie, conflicting or repeated movements, or an incomplete
-scan prevents this recommendation. The desktop initially folds the smaller
-exports together. Expand them to inspect each alternative. These comparisons
-cover the current selection only. Matching terms cannot prove identity.
+For versions from the same reader, Kassiber compares complete normalized
+records including their frequency. When no single version covers the
+history, matching records at shared times can link files in an `export_group`.
+The plan simulates them in file order in one wallet. Two payments without
+IDs in one Ledger Live export stay separate even if an earlier export
+contained only one. Conflicting records go to individual review. This
+includes a purchase in a tax export that disappears on one date and
+appears on another with otherwise identical details.
 
-Sometimes two exports cover different years and a third overlaps both.
-If unique movements require several files, the inbox can suggest them
-together in `suggested_sources`. They must cover every movement in the
-group, have no overlaps with each other and keep simultaneous legs together.
-Choose **Show overlapping files** to inspect the remaining exports. The
-folder plan checks destinations before offering a combined confirmation.
-It also holds back exports when the same known provider reference, asset
-and direction appear at different times.
+If one export covers every entry in an overlap group, the preview can
+suggest that file in `suggested_source`. It can also suggest complementary
+whole files in `suggested_sources` when they cover every entry without
+overlapping each other or splitting simultaneous legs. A tie between readers, conflict or
+incomplete comparison prevents a recommendation. Suggestions never merge
+rows or decide ownership, custody, basis or tax treatment.
 
-Ready exports and recognized statements include a SHA-256 `digest` of the
-selected bytes. A plain public output descriptor export has a separate
-fingerprint over the canonical public descriptor. Blank lines, a UTF-8 BOM
-and whole-line comments beginning with `#` are discarded. Every remaining line
-must be a valid public descriptor and the full set must describe one policy.
-The reader checks the branches and compares the derived address previews.
-Only this reconstructed descriptor can prefill watch-only review. Inspect
-the addresses and network before saving. Sync is off. Other recognized
-wallet formats can still require manual setup. No private wallet database
-is opened or decrypted. A `public_only` result uses a separate selection
-fingerprint over the reconstructed descriptor. Matching public policies
-still count as duplicates across both formats in one selection.
+A destination can match an existing compatible wallet by an active import
+of the same bytes, by complete matching records from the same reader, or
+by provider transaction IDs with matching details.
+A name, amount or tax export's exchange label alone cannot pick a wallet.
+The plan holds back uncertain destinations, corrections, competing exports,
+possible overlap with another wallet and known provider references repeated
+at different times. Separate exports from the same provider may propose
+separate new wallets. If they belong to one account, use manual setup.
 
-Treat these fingerprints as private. On explicit desktop selection, the native
-`ui.wallets.inbox_select` route scans the supplied selection again and requires
-the same index, eligible status and digest. For a ready export it returns a
-local path and an import preview token bound to the profile, format and file
-contents. The provider reader uses the verified in-memory bytes. A stale
-selection needs a new inspection. A digest alone authorizes no book change.
-Both individual selection and the folder plan look for a destination in
-the active profile.
-It can preselect the one wallet with a still-active import of these exact
-bytes or matching exchange transaction IDs and compatible movement details.
-A tie, a conflicting movement, an incomplete lookup or a narrower asset
-scope leaves the target unset. Verify the destination before confirming.
-A matching amount or a tax export's exchange label alone cannot pick a wallet.
-The path-based routes are unavailable to AI tools.
+## Supported sources
 
-## Reader inventory
+Smart Import shares the [provider readers](imports.md) and their currency,
+fee and precision checks. It can plan whole exports for the following sources.
 
-The [imports reference](imports.md) owns each provider's validation, fee
-interpretation, currency support, wallet compatibility and re-import rules.
-These are the entry points from a mixed selection.
+- Bitstamp RFC 4180 transaction history, Binance transaction history,
+  Bitvavo, Bitcoin.de and individual Bitfinex reports in supported CSV
+  layouts. Use one account per file. Bitcoin.de and Bitfinex read BTC only.
+- Ledger Live operation CSVs with dates and no skipped operations.
+- CoinTracking and Blockpit transaction exports, including delimited files
+  and simple single-sheet XLSX tables with the same headings. Use complete
+  exports. Workbooks need one visible table starting at A1 without hidden
+  rows or columns, formulas, merged cells, comments or links. Stored values
+  determine amounts. An exact replay can match the wallet from an active
+  import even if you renamed the workbook. A newer export can match by
+  unchanged records. If the workbook has changed and
+  no eligible match identifies the existing wallet, Smart Import leaves it
+  for individual review. Use the individual source setup to select the
+  intended wallet and a supported export.
 
-| Source | Inbox treatment | Review and authority |
-| --- | --- | --- |
-| [Bitstamp](bitstamp.md) transaction history | Native validation of the RFC 4180 transaction export. A legacy layout, missing account, invalid row or skipped record requires review. | Use a separate export per account. The reader checks UTC times, transaction IDs and fee currency. Fiat fees adjust trade execution values. |
-| [CoinTracking and Blockpit](imports.md#moving-from-cointracking-or-blockpit) | Native validation of complete transaction CSVs, delimited variants and simple single-sheet XLSX tables with the same columns. | Use an unfiltered export in its dedicated historical wallet. Confirm the export clock, fee conventions and the source account. A platform name in a row cannot assign it to a particular exchange account. |
-| Binance transaction history, Bitvavo, Bitcoin.de and individual Bitfinex reports | Native validation of supported CSV layouts using the [exchange readers](exchange-contract.md). | Supply one account per file. Use the dedicated readers for supplemental Binance exports, Bitfinex archives and reversals. Bitcoin.de and Bitfinex read Bitcoin only. |
-| Ledger Live | Validated operation CSV with dates and no skipped operations. | Confirm account coverage, currencies and fees. |
-| [Bisq](imports.md#bisq) | Recognizes English and German headings for either file. | Supply Portfolio history and the Funds transactions companion, plus the export's IANA time zone. The dedicated importer checks escrow and the book. |
-| Phoenix, coinos v3, River, Bull Bitcoin orders and wallet export, Coinfinity, 21bitcoin, Pocket Bitcoin, Strike and BTCPay CSV | Recognizable headings lead to review. | Choose the dedicated source and check its units, network, fee rules and supported assets. |
-| [Generic ledger](imports.md#generic-ledger-import) | Likely date and amount columns or a readable spreadsheet lead to mapping review. | Check sheets, columns, time zone, currency, direction and whether outgoing amounts include fees. No formula runs and no external reference is followed. |
-| Public descriptor or supported public wallet export | The local watch-only validator must accept the material before setup is suggested. | Confirm wallet policy and [book network](book-networks.md) during setup. A sync is a separate action. |
-| [BIP329](imports.md#bip329) | Recognizes common line-delimited label records. | Match labels against the intended wallet separately. Labels grant no ownership. |
-| [Bank statement](bank-statements.md), earlier tax report, photo or PDF | CAMT.053 markers, common bank CSV headings, PDF, PNG and JPEG signatures suggest evidence review. | Select the appropriate evidence workflow separately. A statement line or report total cannot establish a purchase, basis or filed-year fact. OCR requires a separate explicit action. |
-| Other inputs such as generic JSON, BTCPay JSON, Wasabi bundles, Samourai account sets or Silent Payments sources | Use the [individual import routes](imports.md#supported-import-paths). | The inbox does not open a wallet database or configure a backend. |
+Mixed exports include the supported crypto assets, swap legs and fees.
+Existing wallets keep their asset scope. Missing prices stay unresolved.
+No blockchain observer is created.
 
-For a tax workbook, use Smart Import again when adding a newer version.
-The direct CSV import and tax comparison still expect delimited files.
-The inbox needs one visible table starting at A1 with no hidden rows or
-columns, formulas, merged cells, comments, links or extra sheets. It reads
-stored decimal values, ignores display formatting and uses date cells only
-in date columns. It never recalculates a formula. Unclear layouts stay in
-review. Koinly has no verified transaction reader yet.
+Other recognizable headings, BIP329 labels, generic tables, PDFs and photos
+can lead to manual review only. No signing material or wallet database is
+imported. Screening cannot prove an arbitrary file safe.
 
-A ready `crypto_history` export opens setup for a new wallet or a matching
-wallet that already covers those assets. Confirming the source
-automatically includes supported crypto assets after a fresh check of the
-same bytes. Both sides of a swap stay together. The asset question remains
-available in manual provider setup. Existing wallets keep their own scope.
-The reader checks amounts at 10⁻¹¹ precision, preserves exact values and
-leaves missing prices for review.
-An import creates no new blockchain observer for those assets.
+Try the [synthetic exports](../../crates/kassiber/tests/fixtures/smart_import)
+in a disposable EUR book. Blockpit covers the two purchases found separately
+in Bitstamp and CoinTracking. The other CoinTracking export contains swaps
+and a fee in a third asset. Check the two proposed wallets, then confirm
+both. A fresh plan for the same exports should add no transactions.
 
-For a recognized statement, **Find payments** rechecks the same bytes and
-opens a local comparison in **Transactions → Matches**. Kassiber checks the first 250 booked
-lines together. Inspect the preview by position, booking date, amount and
-currency. Preview saves nothing. A separate [confirmation](bank-statements.md#confirm-estimate-or-undo)
-records only selected trade facts.
+## Limits
 
-## Limits and recovery
-
-- Select 1–512 paths. The walk counts selected roots, folders and children
-  toward a shared budget of 512 entries. It descends at most eight directory
-  levels. It checks a 30-second budget between entries, so a filesystem read
-  or parser already in progress can finish later.
-- The intake reads regular files of up to 8 MiB each and 32 MiB in total.
-  Links, special files, parent traversal and network path syntax are rejected.
-  Use locally stored files. An operating system can present a mounted share
+- Choose 1–512 local paths. A walk counts roots, folders and children toward
+  512 entries, descends at most eight directory levels and checks a
+  30-second budget between entries. A read or parser can finish later.
+- Regular files are limited to 8 MiB each and 32 MiB in total. Links, special
+  files, parent traversal and network path syntax are rejected. Use local
+  storage. Unix opens each component without following links and uses the
+  opened directories to list and open children. Windows checks each
+  component for reparse points and verifies the opened file's path and
+  identity before reading. An operating system can present a mounted share
   as a local path.
-- Delimited text uses UTF-8 with an optional BOM, up to 20,000 data records,
-  128 columns and 250,000 cells. Oversized headers and expanded header copies
-  are refused. Spreadsheet candidates use the bounded ZIP and XML reader.
-  Secret screening is conservative and cannot prove an arbitrary file safe.
-  Image and PDF signatures only route an item to review.
-- If `truncated` is true, file discovery or overlap comparison is incomplete.
-  The comparison considers up to 40,000 records, 40,000 pair comparisons
-  and 2,048 file pairs. Split the folder and inspect smaller groups. A
-  per-file limit can also block an individual item without stopping the walk.
-
-Discarding a preview requires no rollback. After a confirmed import, use
-[import runs and rollback](imports.md#import-runs-and-rolling-one-back) for
-readers that support it. A rollback removes eligible rows created by that run.
-It cannot undo every enrichment of pre-existing rows. Exchange syncs, Wasabi
-bundles and document OCR imports have no such batch rollback.
+- Delimited text uses UTF-8 with an optional byte order mark, up to 20,000
+  data records, 128 columns and 250,000 cells. Spreadsheet candidates use
+  the bounded ZIP and XML reader.
+- Overlap analysis allows 40,000 records, 40,000 comparisons and 2,048 file
+  pairs. If `truncated` is true, choose smaller groups and inspect again.
+  A partial scan cannot authorize a batch.

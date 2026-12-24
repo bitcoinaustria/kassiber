@@ -9,9 +9,9 @@
 use std::path::Path;
 
 use kassiber_ai::executor::Book as AiBook;
-use kassiber_ai::executor::Maintenance;
 #[cfg(feature = "test-kinds")]
 use kassiber_ai::executor::ReadHost;
+use kassiber_ai::executor::{Maintenance, PriceReply, PriceStep};
 use kassiber_ai::ToolError;
 use kassiber_envelope::{s, AppError};
 use kassiber_pyjson::Value;
@@ -336,6 +336,9 @@ impl AiBook for HostBook<'_> {
         Ok(kassiber_transactions::bank_statements::ai_project_bank_evidence(&value))
     }
 
+    fn price_history(&mut self, step: PriceStep<'_>) -> Result<PriceReply, ToolError> {
+        self.daemon.assistant_prices(step).map_err(tool_error)
+    }
     fn maintenance_run(
         &mut self,
         arguments: &Value,
@@ -373,29 +376,24 @@ impl AiBook for HostBook<'_> {
     ) -> Result<Value, ToolError> {
         use kassiber_ai::import_runs::ImportRuns;
         let book = self.daemon.book_mut().map_err(tool_error)?;
-        let run = |book: &mut Box<dyn kassiber_runtime::store::Book>,
-                   operation: fn(String, String) -> kassiber_imports::Operation,
-                   batch: &str| {
-            let (_, profile_id) = book.resolve_scope(None, None)?;
-            book.import_runs(operation(profile_id, batch.to_owned()))
-        };
         match request {
             ImportRuns::List(arguments) => crate::imports::list(book.as_mut(), arguments),
-            ImportRuns::Review(batch) => run(
-                book,
-                |profile_id, batch| kassiber_imports::Operation::Review { profile_id, batch },
-                batch,
-            ),
-            ImportRuns::Rollback(batch) => run(
-                book,
-                |profile_id, batch| kassiber_imports::Operation::Rollback { profile_id, batch },
-                batch,
-            ),
-            ImportRuns::InputVersion => {
-                book.resolve_scope(None, None).and_then(|(_, profile_id)| {
-                    book.import_runs(kassiber_imports::Operation::InputVersion { profile_id })
+            request => book.resolve_scope(None, None).and_then(|(_, profile_id)| {
+                use kassiber_imports::Operation;
+                book.import_runs(match request {
+                    ImportRuns::Review(batch) => Operation::Plan {
+                        profile_id,
+                        batch: batch.to_owned(),
+                    },
+                    ImportRuns::Rollback(batch, digest) => Operation::Rollback {
+                        profile_id,
+                        batch: batch.to_owned(),
+                        plan_digest: digest.to_owned(),
+                    },
+                    ImportRuns::InputVersion => Operation::InputVersion { profile_id },
+                    ImportRuns::List(_) => unreachable!(),
                 })
-            }
+            }),
         }
         .map_err(tool_error)
     }
@@ -740,8 +738,10 @@ fn native_read(
         return daemon.book_mut()?.evidence_summary(raw);
     }
     if kind == "ui.wallets.identify"
+        || kassiber_ai::consent::private_wallet_read(kind)
         || kind == "ui.wallets.balance_trace"
         || kind == "ui.wallets.spend_cost"
+        || kind == "ui.reports.plan_sale"
     {
         return daemon.book_mut()?.service(kind, raw);
     }

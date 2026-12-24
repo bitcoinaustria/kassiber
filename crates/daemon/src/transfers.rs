@@ -70,7 +70,28 @@ pub fn execute_as(
         let include_unlinked = flag("include_unlinked")?;
         let priced = flag("priced")?;
         let group_routes = flag("group_routes")?;
-        if flag("economics")? {
+        let economics = flag("economics")?;
+        let timeline = flag("timeline_paths")?;
+        if group_routes && source != "gui" {
+            return Err(AppError::new(
+                "validation",
+                "group_routes requires desktop economics",
+            ));
+        }
+        if timeline
+            && (source != "gui"
+                || !economics
+                || group_routes
+                || ["limit", "offset", "annual_index"]
+                    .iter()
+                    .any(|key| get(args, key).is_some()))
+        {
+            return Err(AppError::new(
+                "validation",
+                "timeline_paths requires unpaged desktop economics",
+            ));
+        }
+        if economics {
             if priced || include_unlinked {
                 return Err(AppError::new(
                     "validation",
@@ -84,6 +105,9 @@ pub fn execute_as(
             );
             if group_routes {
                 kassiber_envelope::set(&mut payload, "group_routes", Value::Bool(true));
+            }
+            if timeline {
+                kassiber_envelope::set(&mut payload, "timeline_paths", Value::Bool(true));
             }
             return book
                 .transfers("transfers.economics", &payload)
@@ -1237,6 +1261,17 @@ mod dispatch_tests {
         ]);
         let mut args = page.clone();
         set(&mut args, "economics", Value::Bool(true));
+        let mut paths = dict([("timeline_paths", Value::Bool(true))]);
+        assert!(execute(&mut Capture, kind, Some(&paths)).is_err());
+        set(&mut paths, "economics", Value::Bool(true));
+        let compact = execute(&mut Capture, kind, Some(&paths)).unwrap();
+        assert_eq!(
+            get(&compact, "args"),
+            Some(&dict([("timeline_paths", Value::Bool(true))]))
+        );
+        assert!(execute_as(&mut Capture, kind, Some(&paths), "ai_tool").is_err());
+        set(&mut paths, "limit", 1.into());
+        assert!(execute(&mut Capture, kind, Some(&paths)).is_err());
         for source in ["gui", "ai_tool"] {
             let out = execute_as(&mut Capture, kind, Some(&args), source).unwrap();
             assert_eq!(get(&out, "operation"), Some(&s("transfers.economics")));
@@ -1258,6 +1293,7 @@ mod dispatch_tests {
         let mut grouped = dict([("group_routes", Value::Bool(true))]);
         assert!(execute(&mut Capture, kind, Some(&grouped)).is_err());
         set(&mut grouped, "economics", Value::Bool(true));
+        assert!(execute_as(&mut Capture, kind, Some(&grouped), "ai_tool").is_err());
         let out = execute(&mut Capture, kind, Some(&grouped)).unwrap();
         assert_eq!(
             get(get(&out, "args").unwrap(), "group_routes"),

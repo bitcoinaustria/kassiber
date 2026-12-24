@@ -25,12 +25,6 @@ const SPLIT_FLOOR: u64 = 60_000;
 const CONVERT_PACE: Duration = Duration::from_millis(1_100);
 const WITHDRAW_PACE: Duration = Duration::from_millis(6_100);
 
-/// Waits out `pace` before a read.
-#[cfg(not(test))]
-fn wait(pace: Duration) {
-    std::thread::sleep(pace);
-}
-
 #[cfg(test)]
 thread_local! {
     /// Tests keep a virtual clock: each wait advances it, and every read is
@@ -38,10 +32,6 @@ thread_local! {
     /// sleeping.
     pub(super) static PACED: std::cell::RefCell<(Duration, Vec<(String, Duration)>)> =
         const { std::cell::RefCell::new((Duration::ZERO, Vec::new())) };
-}
-#[cfg(test)]
-fn wait(pace: Duration) {
-    PACED.with(|paced| paced.borrow_mut().0 += pace);
 }
 #[cfg(test)]
 fn logged(path: &str) {
@@ -102,6 +92,8 @@ pub(super) static EXCHANGE: Descriptor = Descriptor {
 };
 
 fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, AppError> {
+    // A previous connection test cannot establish today's permissions.
+    check_key(client)?;
     let (start, end) = span()?;
     let mut reads = Reads {
         client,
@@ -241,6 +233,18 @@ fn unpaged(path: &str, field: &str) -> AppError {
     )
 }
 
+/// The live API always returns rows as objects. A malformed item cannot
+/// count towards the total and then disappear in the mapper.
+fn page_rows<'a>(path: &str, data: &'a Py, maximum: usize) -> Result<&'a [Py], AppError> {
+    let Py::List(rows) = data else {
+        return Err(unpaged(path, "row list"));
+    };
+    if rows.len() > maximum || rows.iter().any(|row| !matches!(row, Py::Dict(_))) {
+        return Err(unpaged(path, "row list"));
+    }
+    Ok(rows)
+}
+
 /// The bounded windowed reads of one sync.
 struct Reads<'a, 'b> {
     client: &'a Client<'b>,
@@ -256,10 +260,9 @@ impl Reads<'_, '_> {
             return Err(limit());
         }
         if self.pages > 1 && !pace.is_zero() {
-            if Instant::now() + pace >= self.client.deadline {
-                return Err(limit());
-            }
-            wait(pace);
+            self.client.wait(pace, limit())?;
+            #[cfg(test)]
+            PACED.with(|paced| paced.borrow_mut().0 += pace);
         }
         logged(path);
         signed_get(self.client, path, params)
@@ -271,6 +274,8 @@ impl Reads<'_, '_> {
     fn fiat(&mut self, end: u64) -> Result<Py, AppError> {
         const PATH: &str = "/sapi/v1/fiat/payments";
         let (start, end) = (self.start.to_string(), end.to_string());
+        let mut expected = None;
+        let mut orders = BTreeSet::new();
         let mut rows = vec![];
         for page in 1.. {
             let number = page.to_string();
@@ -285,21 +290,23 @@ impl Reads<'_, '_> {
                 ],
                 Duration::ZERO,
             )?;
-            let data = attribute_get(&reply, "data")?;
             let total = stated_count(at(&reply, "total")).ok_or_else(|| unpaged(PATH, "total"))?;
-            let Py::List(data) = data else {
-                return Err(AppError::new(
-                    "protocol_error",
-                    format!("Binance {PATH} response data was not a JSON list"),
-                ));
-            };
+            let data = page_rows(PATH, at(&reply, "data"), 500)?;
+            if *expected.get_or_insert(total) != total || rows.len() + data.len() > total {
+                return Err(unpaged(PATH, "total"));
+            }
+            for row in data {
+                let key = either(row, &["orderNo", "orderId"]);
+                if !truthy(key) || !orders.insert(text(key)) {
+                    return Err(unpaged(PATH, "unique payment id"));
+                }
+            }
             self.keep(data.len())?;
-            let empty = data.is_empty();
-            rows.extend(data);
-            if rows.len() >= total {
+            rows.extend_from_slice(data);
+            if rows.len() == total {
                 break;
             }
-            if empty {
+            if data.is_empty() {
                 return Err(AppError::new(
                     "protocol_error",
                     format!(
@@ -333,24 +340,27 @@ impl Reads<'_, '_> {
         for (start, stop) in windows(self.start, end, 89 * DAY) {
             let mut offset = 0usize;
             loop {
-                let (start, stop, at) = (start.to_string(), stop.to_string(), offset.to_string());
+                let (start, stop, offset_text) =
+                    (start.to_string(), stop.to_string(), offset.to_string());
                 let mut params = filter.to_vec();
                 params.extend([
                     ("startTime", start.as_str()),
                     ("endTime", stop.as_str()),
-                    ("offset", at.as_str()),
+                    ("offset", offset_text.as_str()),
                     ("limit", "1000"),
                 ]);
                 let page = self.get(path, &params, pace)?;
-                let Py::List(page) = page else {
-                    return Err(AppError::new(
-                        "protocol_error",
-                        format!("Binance {path} response was not a JSON list"),
-                    ));
-                };
+                let page = page_rows(path, &page, 1000)?;
+                if page.iter().any(|row| match at(row, "status") {
+                    Py::Int(_) => false,
+                    status @ Py::Str(_) => folded(status).is_empty(),
+                    _ => true,
+                }) {
+                    return Err(unpaged(path, "transfer status"));
+                }
                 self.keep(page.len())?;
                 let short = page.len() < 1000;
-                rows.extend(page);
+                rows.extend_from_slice(page);
                 if short {
                     break;
                 }
@@ -386,28 +396,13 @@ impl Reads<'_, '_> {
                 ("limit", limit.as_str()),
             ]);
             let reply = self.get(path, &params, how.pace)?;
-            let page = match &reply {
-                Py::Dict(_) => match at(&reply, how.field) {
-                    Py::Null => vec![],
-                    Py::List(page) => page.clone(),
-                    _ => {
-                        return Err(AppError::new(
-                            "protocol_error",
-                            format!("Binance {path} response {} was not a JSON list", how.field),
-                        ))
-                    }
-                },
-                _ => {
-                    return Err(AppError::new(
-                        "protocol_error",
-                        format!("Binance {path} response was not a JSON object"),
-                    ))
-                }
-            };
+            let page = page_rows(path, at(&reply, how.field), how.limit)?;
             let more = match how.paging {
                 Paging::Total => {
-                    stated_count(at(&reply, "total")).ok_or_else(|| unpaged(path, "total"))?
-                        > page.len()
+                    let total = stated_count(at(&reply, "total"))
+                        .filter(|&count| count >= page.len())
+                        .ok_or_else(|| unpaged(path, "total"))?;
+                    total > page.len()
                 }
                 Paging::MoreData => match at(&reply, "moreData") {
                     Py::Bool(more) => *more,
@@ -430,7 +425,7 @@ impl Reads<'_, '_> {
                 continue;
             }
             self.keep(page.len())?;
-            rows.extend(page);
+            rows.extend_from_slice(page);
         }
         Ok(Py::List(rows))
     }
@@ -439,11 +434,16 @@ impl Reads<'_, '_> {
 /// Restrictions that only let a key read.
 const READ_FLAGS: [&str; 2] = ["enableReading", "enableFixReadOnly"];
 
-/// The desktop key check: `GET /sapi/v1/account/apiRestrictions` says what
+fn probe(client: &Client<'_>) -> Result<Option<bool>, AppError> {
+    check_key(client)?;
+    Ok(Some(true))
+}
+
+/// `GET /sapi/v1/account/apiRestrictions` says what
 /// the key may do. It must read, and every other `enable*`/`permits*` flag
 /// (trading, margin, futures, options, withdrawals, transfers, and any flag
 /// Binance adds later) must be off.
-fn probe(client: &Client<'_>) -> Result<Option<bool>, AppError> {
+fn check_key(client: &Client<'_>) -> Result<(), AppError> {
     let restrictions = signed_get(client, "/sapi/v1/account/apiRestrictions", &[])?;
     let Py::Dict(flags) = &restrictions else {
         return Err(AppError::new(
@@ -464,7 +464,7 @@ fn probe(client: &Client<'_>) -> Result<Option<bool>, AppError> {
         .filter(|(name, value)| {
             (name.starts_with("enable") || name.starts_with("permits"))
                 && !READ_FLAGS.contains(&name.as_str())
-                && **value == Py::Bool(true)
+                && **value != Py::Bool(false)
         })
         .map(|(name, _)| name)
         .collect();
@@ -482,7 +482,7 @@ fn probe(client: &Client<'_>) -> Result<Option<bool>, AppError> {
             Py::List(granted.into_iter().map(s).collect()),
         )])));
     }
-    Ok(Some(true))
+    Ok(())
 }
 
 /// `normalize_binance_records(payload)` for an assembled payload dict.
@@ -500,38 +500,72 @@ pub(super) fn normalize_payload(payload: &Py, mapper: &mut Mapper) -> Result<(),
     )
 }
 
-/// `payload.get(key, [])` on whatever the server returned.
-fn attribute_get(payload: &Py, key: &str) -> Result<Py, AppError> {
-    match payload {
-        Py::Dict(_) => Ok(get(payload, key).cloned().unwrap_or(Py::List(vec![]))),
-        other => Err(AppError::new(
-            "internal_error",
-            format!(
-                "'{}' object has no attribute 'get'",
-                kassiber_envelope::type_name(other)
-            ),
-        )),
-    }
-}
-
 /// `_binance_signed_get`: the query in insertion order, a fresh millisecond
 /// timestamp and an HMAC-SHA256 signature over exactly that query.
 fn signed_get(client: &Client<'_>, path: &str, params: &[(&str, &str)]) -> Result<Py, AppError> {
-    let timestamp = now()?.as_millis().to_string();
-    let query = params
-        .iter()
-        .copied()
-        .chain([("timestamp", timestamp.as_str())])
-        .map(|(key, value)| format!("{key}={value}"))
-        .collect::<Vec<_>>()
-        .join("&");
-    let signature = hmac_sha256_hex(client.secret.as_bytes(), query.as_bytes());
-    let url = format!("{}{path}?{query}&signature={signature}", client.base);
-    client.read(
-        "GET",
-        &url,
-        &[("Accept", "application/json"), ("X-MBX-APIKEY", client.key)],
-        None,
+    let route = format!("{}{path}", client.base);
+    let last = std::cell::Cell::new(0);
+    client.page(
+        || {
+            let response = client.http.authenticated_response(
+                &route, client.consent, client.deadline, client.source, &[400, 401, 403, 418], || {
+                    let millis = now()?.as_millis().max(last.get() + 1);
+                    last.set(millis);
+                    let timestamp = millis.to_string();
+                    let query = params
+                        .iter()
+                        .copied()
+                        .chain([("timestamp", timestamp.as_str())])
+                        .map(|(key, value)| format!("{key}={value}"))
+                        .collect::<Vec<_>>()
+                        .join("&");
+                    let signature = hmac_sha256_hex(client.secret.as_bytes(), query.as_bytes());
+                    let url = format!("{route}?{query}&signature={signature}");
+                    HttpRequest::new("GET", &url)
+                        .and_then(|r| r.header("Accept", "application/json"))
+                        .and_then(|r| r.header("X-MBX-APIKEY", client.key))
+                        .map_err(|e| e.app_error())
+                },
+            )?;
+            // HTTP 418 means the IP is already blocked. A further request
+            // can prolong that block. Stop this action even on a short ban.
+            if response.status == 418 {
+                let wait = response.header("Retry-After").and_then(|s| s.trim().parse::<u64>().ok());
+                return Err(client.limited()
+                    .with_hint("Binance has temporarily blocked this IP address. Wait for the block to expire before syncing again.")
+                    .with_details(dict([
+                        ("http_status", Py::from(418)),
+                        ("retry_after_seconds", wait.map_or(Py::Null, |v| Py::Int(v.into()))),
+                    ])));
+            }
+            Ok(response)
+        },
+        |response| {
+            let payload = json_body(&response);
+            let code = payload.as_ref().and_then(|p| match at(p, "code") {
+                Py::Int(n) => i64::try_from(n.clone()).ok(),
+                Py::Str(n) => n.as_str()?.parse::<i64>().ok(),
+                _ => None,
+            });
+            let auth = || AppError::new("auth_error", "Binance refused the API key")
+                .with_hint("Check the API key, its secret, IP restrictions and Enable Reading.");
+            let error = match code {
+                Some(-1021) => auth().with_hint("Synchronize the system clock with UTC, then try again."),
+                Some(-1022 | -2014 | -2015 | -1002) => auth(),
+                Some(-1003 | -1015) => client.limited(),
+                Some(-1001 | -1007 | -1008) => client.unavailable(),
+                _ if matches!(response.status, 401 | 403) => auth(),
+                _ if response.status == 400 || code.is_some_and(|n| n != 0)
+                    || payload.as_ref().is_some_and(|p| *at(p, "success") == Py::Bool(false)) =>
+                    AppError::new("protocol_error", "Binance refused the request"),
+                _ => return payload.ok_or_else(|| AppError::new("protocol_error", "Binance response was not JSON")),
+            };
+            let safe = code.filter(|n| matches!(*n, -1021 | -1022 | -2014 | -2015 | -1002 | -1003 | -1015 | -1001 | -1007 | -1008));
+            Err(error.with_details(dict([
+                ("http_status", Py::from(i64::from(response.status))),
+                ("binance_code", safe.map_or(Py::Null, Py::from)),
+            ])))
+        },
     )
 }
 
@@ -703,12 +737,13 @@ fn fiat_payment(row: &Py, mapper: &mut Mapper) -> Result<Option<Event>, AppError
 /// Binance's documented transfer statuses: deposits 0 pending, 1 success,
 /// 2 rejected, 6 credited (not yet withdrawable), 7 wrong deposit, 8
 /// waiting for the user; withdrawals 0 email sent, 1 cancelled, 2 awaiting
-/// approval, 3 rejected, 4 processing, 5 failure, 6 completed. `Some(true)`
+/// approval, 3 rejected, 4 processing, 5 failure, 6 completed, 7 pending
+/// top-up. `Some(true)`
 /// for a settled one, `Some(false)` for one that moved nothing (yet),
 /// `None` for a status Binance does not document. The Python reference's
 /// words keep their reading where they name a settled transfer (`success`,
-/// `completed`, and `credited` for a deposit), and a row without a status
-/// (Binance always sends one) is read as it read it: settled.
+/// `completed`, and `credited` for a deposit). Only historical assembled
+/// inputs may omit the field. The live reader requires a transfer status.
 fn settled(inbound: bool, status: &Py) -> Option<bool> {
     let code = match status {
         Py::Null => return Some(true),
@@ -720,7 +755,9 @@ fn settled(inbound: bool, status: &Py) -> Option<bool> {
         (_, "" | "success" | "completed") | (true, "1" | "6" | "credited") | (false, "6") => {
             Some(true)
         }
-        (true, "0" | "2" | "7" | "8") | (false, "0" | "1" | "2" | "3" | "4" | "5") => Some(false),
+        (true, "0" | "2" | "7" | "8") | (false, "0" | "1" | "2" | "3" | "4" | "5" | "7") => {
+            Some(false)
+        }
         _ => None,
     }
 }
@@ -1101,6 +1138,9 @@ fn dividend(row: &Py, mapper: &mut Mapper) -> Result<Option<Event>, AppError> {
     }
     let reference = text(either(row, &["id", "tranId", "time", "divTime"]));
     let occurred_at = epoch(either(row, &["divTime", "time"]), true)?;
+    if let Some(utc) = &occurred_at {
+        crate::time::check_crypto_epoch(&lossy(utc), "Binance divTime (milliseconds)")?;
+    }
     let info = str_or_none(either(row, &["enInfo", "type"]));
     let mining = info
         .as_ref()

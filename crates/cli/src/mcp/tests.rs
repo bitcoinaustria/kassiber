@@ -403,6 +403,50 @@ fn a_lease_runs_one_scoped_mcp_call_operation() {
 }
 
 #[test]
+fn only_a_pinned_agent_lease_can_supply_the_book_for_address_reads() {
+    use kassiber_setup::agent_access;
+
+    let store = Store::new(UnlockMode::Brokered);
+    agent_access::set(
+        &store.access,
+        agent_access::Changes {
+            agent_access: Some(s("full")),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let broker = endpoint(vec![
+        status(r#"{"lease":"unlocked","default_scope":{"workspace":"w","profile":"p"}}"#),
+        status(
+            r#"{"lease":"unlocked","agent_scope":true,"default_scope":{"workspace":"w","profile":"q"}}"#,
+        ),
+        Some(vec![ok(r#"{"session_id":"s","token":"allowed"}"#)]),
+        ping(),
+        accepted("queued"),
+        child(
+            &parse(
+                r#"{"kind":"mcp.call","schema_version":1,"data":{"tool":"wallets_addresses","data":{}}}"#,
+            ),
+            "completed",
+        ),
+    ]);
+    let server = tools(store, &broker, None, None);
+    let args = r#"{"wallet":"cold","branch":1,"index":4,"count":2}"#;
+    let outcome = call(&server, "wallets_addresses", args);
+    assert_eq!(error(&outcome, "code"), Some(&s("operator_scope_required")));
+    assert_eq!(actions(&broker), ["status"]);
+
+    // The desktop has now granted a session bound to its own book.
+    let allowed = call(&server, "wallets_addresses", args);
+    assert!(!allowed.is_error, "{:?}", allowed.structured);
+    let argv = submitted_argv(&broker);
+    assert_eq!(
+        &argv[argv.len() - 4..],
+        ["--workspace", "w", "--profile", "q"]
+    );
+}
+
+#[test]
 fn the_pinned_book_wins_over_the_lease_default_and_is_required() {
     let result = parse(r#"{"kind": "mcp.call", "schema_version": 1, "data": {"tool": "status"}}"#);
     let broker = endpoint(vec![

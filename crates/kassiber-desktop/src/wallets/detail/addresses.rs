@@ -1,17 +1,16 @@
-//! Private, bounded BDK address pages. An address page is never a payment authorization.
+//! Private, bounded BDK address pages. The lists hold their own scroll positions and tickets.
 pub(super) mod export;
 pub(super) mod exposure;
-use super::{
-    App, El, I, INSPECTION, Reply, Tab, TextEdit, Tk, Tx, Value, col, json, row, signers, t, text,
-    tr, ui,
-};
+use super::{App, El, I, Reply, Tab, TextEdit, Tk, Tx, Value, col, json, row, t, text, tr, ui};
 use crate::{
-    app::{Ticket, ToastTone},
+    app::Ticket,
+    i18n::tc,
     ui::{address::explorer, button::Variant, table},
 };
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
+const KIND: &str = "ui.wallets.addresses";
 pub(super) const TAG: &str = "wallets.detail.addresses";
 const SIZE: u32 = 50;
 const LIMIT: u32 = 1 << 31;
@@ -27,7 +26,7 @@ pub(super) struct State {
 }
 
 #[derive(Default)]
-pub(super) struct BranchPage {
+struct BranchPage {
     start: u32,
     page: Option<Value>,
     pending: Option<Ticket>,
@@ -48,20 +47,43 @@ pub(super) fn clear(a: &mut App) {
     }
 }
 
+fn visible(a: &App) -> bool {
+    let d = &a.wallets.detail;
+    !a.locked
+        && !a.prefs.hide_sensitive()
+        && !a.shell.settings_open
+        && !a.ov.add_open
+        && !super::switching_book(a)
+        && d.generation == a.book_generation
+        && crate::wallets::route_id(a).as_deref() == Some(&d.wallet)
+}
+
+pub(super) fn available(a: &App, c: &super::Conn) -> bool {
+    visible(a) && c.id == a.wallets.detail.wallet && supported(a, c)
+}
+
+pub(super) fn supported(a: &App, c: &super::Conn) -> bool {
+    c.kind == "descriptor"
+        && super::wallet_chain(a, c) == "bitcoin"
+        && !super::actions::is_deprecated(a, c)
+}
+
 fn active(a: &App) -> bool {
-    signers::visible(a) && a.wallets.detail.tab == Tab::Addresses
+    visible(a) && a.wallets.detail.tab == Tab::Addresses
 }
 
 pub(super) fn open(a: &mut App) {
     open_at(a, a.wallets.detail.address_index);
 }
+/// Opens the browser at `index` in both branches.
 pub(super) fn open_at(a: &mut App, index: Option<u32>) {
-    if !signers::visible(a) {
+    if !visible(a) {
         return;
     }
     let d = &mut a.wallets.detail;
-    d.signers = None;
+    d.roster = None;
     d.selected.clear();
+    d.focused_coin = None;
     d.tab = Tab::Addresses;
     a.shell.table_expanded = false;
     d.addresses = State::default();
@@ -75,12 +97,24 @@ pub(super) fn open_at(a: &mut App, index: Option<u32>) {
     }
 }
 
+fn request(
+    a: &mut App,
+    branch: usize,
+    index: u32,
+    count: u32,
+    export: bool,
+    tag: &'static str,
+) -> Ticket {
+    let args = json!({"expected_scope":a.expected_scope(),"wallet":a.wallets.detail.wallet,
+        "branch":branch,"index":index,"count":count,"export":export});
+    a.send_ticket(KIND, args, tag)
+}
+
 fn load(a: &mut App, branch: usize, start: u32) {
     if !active(a) || branch > 1 || start >= LIMIT {
         return;
     }
-    let args = json!({"wallet":a.wallets.detail.wallet,"action":"addresses","address_page":{"branch":branch,"index":start,"count":SIZE}});
-    let ticket = a.send_ticket(INSPECTION, args, TAG);
+    let ticket = request(a, branch, start, SIZE, false, TAG);
     let d = &mut a.wallets.detail;
     d.dialogs += 1;
     exposure::dismiss(&mut d.addresses);
@@ -95,7 +129,7 @@ fn load(a: &mut App, branch: usize, start: u32) {
 fn more(a: &mut App, branch: usize) {
     let d = &a.wallets.detail;
     let s = &d.addresses.pages[branch];
-    if !active(a) || s.pending.is_some() || s.error.is_some() {
+    if !active(a) || d.addresses.due.is_some() || s.pending.is_some() || s.error.is_some() {
         return;
     }
     let Some(rows) = s.page.as_ref().and_then(|v| v["rows"].as_array()) else {
@@ -105,8 +139,7 @@ fn more(a: &mut App, branch: usize) {
     if index >= LIMIT {
         return;
     }
-    let args = json!({"wallet":d.wallet,"action":"addresses","address_page":{"branch":branch,"index":index,"count":SIZE}});
-    let ticket = a.send_ticket(INSPECTION, args, TAG);
+    let ticket = request(a, branch, index, SIZE, false, TAG);
     a.wallets.detail.addresses.pages[branch].pending = Some(ticket);
 }
 
@@ -134,7 +167,7 @@ fn target(s: &State) -> Option<u32> {
 
 pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
     if !active(a) {
-        return a.wallets.detail.addresses.export.take().is_some();
+        return false;
     }
     let s = &mut a.wallets.detail.addresses;
     if s.export.is_some() {
@@ -153,12 +186,20 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
     true
 }
 
+fn same_snapshot(page: &Value, other: &Value) -> bool {
+    ["tip", "epoch", "network"]
+        .iter()
+        .all(|k| page[*k] == other[*k])
+}
+
 fn valid_page(v: &Value, wallet: &str, branch: usize, start: u32) -> bool {
     valid_rows(v, wallet, branch, start, SIZE.min(LIMIT - start))
 }
 
 fn valid_rows(v: &Value, wallet: &str, branch: usize, start: u32, count: u32) -> bool {
     v["wallet"] == wallet
+        && v["tip"].is_u64()
+        && v["epoch"].is_u64()
         && v["branch"] == branch
         && v["start"] == start
         && matches!(
@@ -192,6 +233,12 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
         return;
     };
     let d = &mut a.wallets.detail;
+    let changed = d
+        .addresses
+        .pages
+        .iter()
+        .filter_map(|p| p.page.as_ref())
+        .any(|page| !same_snapshot(page, &r.data));
     let s = &mut d.addresses.pages[branch];
     s.pending = None;
     let index = s.start
@@ -199,15 +246,19 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
             .as_ref()
             .and_then(|v| v["rows"].as_array())
             .map_or(0, |v| v.len() as u32);
-    if r.error.is_some() || index >= LIMIT || !valid_page(&r.data, &d.wallet, branch, index) {
+    if r.kind != KIND
+        || r.error.is_some()
+        || index >= LIMIT
+        || !valid_page(&r.data, &d.wallet, branch, index)
+    {
         s.error = Some(t("connections:explorer.unavailable"));
         return;
     }
+    if changed {
+        s.error = Some(t("connections:explorer.changed"));
+        return;
+    }
     if let Some(page) = &mut s.page {
-        if page["tip"] != r.data["tip"] || page["network"] != r.data["network"] {
-            s.error = Some(t("connections:explorer.changed"));
-            return;
-        }
         if let (Some(rows), Some(next)) = (page["rows"].as_array_mut(), r.data["rows"].as_array()) {
             rows.extend_from_slice(next);
         }
@@ -270,6 +321,12 @@ pub(super) fn panel(a: &App, tk: &Tk, width: f32) -> El {
         return rune::el();
     }
     let s = &a.wallets.detail.addresses;
+    if s.pages
+        .iter()
+        .all(|p| p.page.is_none() && p.error.is_some())
+    {
+        return crate::ui::error_line(tk, t("connections:explorer.unavailable"));
+    }
     let expanded = a.shell.table_expanded;
     let available = crate::shell::window_h(a);
     let height = if expanded {
@@ -439,6 +496,9 @@ fn branch_panel(a: &App, tk: &Tk, width: f32, height: f32, branch: usize) -> El 
     card = card.child(header.child(expand));
     if let Some(e) = &s.error {
         card = card.child(ui::strip(tk).child(crate::ui::error_line(tk, e)));
+        if s.page.is_none() {
+            return card;
+        }
     }
     let Some(rows) = rows else {
         let mut placeholder = col().h(height).w_full().clip_y();
@@ -547,8 +607,8 @@ fn address_row(
     } else if r["coins"] == 0 {
         t("connections:explorer.spent")
     } else {
-        crate::i18n::tc(
-            "connections:accounts.utxos",
+        tc(
+            "connections:explorer.coins",
             r["coins"].as_u64().unwrap_or_default() as usize,
             &[],
         )
@@ -657,13 +717,15 @@ fn address_row(
 
 pub(super) fn scene(a: &mut App) {
     let d = &mut a.wallets.detail;
-    // Match the synthetic branch balances and bcrt addresses below.
+    // The demo's Spending wallet watches one address. Give the synthetic branch pages a matching
+    // connection, network and balance in the in-memory scene snapshot.
     if let Some(c) = a
         .reads
         .get_mut("ui.overview.snapshot")
         .and_then(|r| r.data["connections"].as_array_mut())
         .and_then(|rows| rows.iter_mut().find(|c| c["id"] == d.wallet))
     {
+        c["kind"] = json!("descriptor");
         c["network"] = json!("regtest");
         c["balance"] = json!(0.03753389);
     }
@@ -700,7 +762,7 @@ pub(super) fn scene(a: &mut App) {
         d.addresses.pages[branch] = BranchPage {
             serial: d.dialogs,
             page: Some(
-                json!({"wallet":d.wallet,"network":"regtest","branch":branch,"start":0,"tip":937112,"rows":rows}),
+                json!({"wallet":d.wallet,"network":"regtest","branch":branch,"start":0,"epoch":1,"tip":937112,"rows":rows}),
             ),
             ..Default::default()
         };
@@ -792,6 +854,35 @@ mod tests {
     }
 
     #[test]
+    fn hiding_sensitive_details_closes_the_browser_and_discards_an_export() {
+        let mut a = quiet_app();
+        a.prefs.privacy = crate::app::Privacy::Normal;
+        a.route = crate::app::Route("/connections/w".into());
+        a.wallets.detail.wallet = "w".into();
+        a.wallets.detail.generation = a.book_generation;
+        let c = super::super::Conn::parse(&json!({"id":"w","kind":"descriptor","chain":"bitcoin"}));
+        assert!(available(&a, &c));
+        scene(&mut a);
+        export::open(&mut a);
+        assert!(a.wallets.detail.addresses.export.is_some());
+        a.prefs.privacy = crate::app::Privacy::HideAmounts;
+        assert!(!available(&a, &c));
+        assert!(!active(&a));
+        clear(&mut a);
+        open(&mut a);
+        assert_ne!(a.wallets.detail.tab, Tab::Addresses);
+        assert!(a.wallets.detail.addresses.export.is_none());
+        assert!(
+            a.wallets
+                .detail
+                .addresses
+                .pages
+                .iter()
+                .all(|p| p.page.is_none() && p.pending.is_none())
+        );
+    }
+
+    #[test]
     fn late_address_pages_do_not_repopulate_a_closed_tab_or_enter_shared_reads() {
         use crate::app::{
             Privacy, Route,
@@ -810,7 +901,7 @@ mod tests {
                     .page
                     .take()
                     .unwrap();
-                let (id, ticket) = inject_ticket(&mut a, INSPECTION, TAG);
+                let (id, ticket) = inject_ticket(&mut a, KIND, TAG);
                 a.wallets.detail.addresses.pages[branch].pending = Some(ticket);
                 replies.push((id, data));
             }
@@ -818,7 +909,7 @@ mod tests {
                 clear(&mut a);
             }
             for (id, data) in replies.into_iter().rev() {
-                answer(&mut a, &id, INSPECTION, data);
+                answer(&mut a, &id, KIND, data);
                 a.pump();
             }
             for (branch, state) in a.wallets.detail.addresses.pages.iter().enumerate() {
@@ -829,7 +920,7 @@ mod tests {
                     (!closed).then_some(&json!(branch))
                 );
             }
-            assert!(a.read(INSPECTION).is_none());
+            assert!(a.read(KIND).is_none());
         }
     }
 
@@ -855,9 +946,9 @@ mod tests {
             if changed {
                 data["tip"] = json!(937113);
             }
-            let (id, ticket) = inject_ticket(&mut a, INSPECTION, TAG);
+            let (id, ticket) = inject_ticket(&mut a, KIND, TAG);
             a.wallets.detail.addresses.pages[0].pending = Some(ticket);
-            answer(&mut a, &id, INSPECTION, data);
+            answer(&mut a, &id, KIND, data);
             a.pump();
             let state = &a.wallets.detail.addresses.pages[0];
             let page = state.page.as_ref().unwrap();

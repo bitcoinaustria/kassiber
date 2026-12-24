@@ -82,6 +82,7 @@ zeroize = "1"
 flate2 = { version = "=1.1.9", default-features = false, features = ["rust_backend"] }
 
 [dev-dependencies]
+sha2 = "0.11"
 kassiber-extension-sdk = { path = "../extension-sdk" }
 kassiber-test-support = { path = "../test-support", features = ["xlsx"] }
 # Loopback OpenCode API fakes for the provider broker's black-box tests.
@@ -106,4 +107,8 @@ required-features = ["test-harness"]
 
 [[test]]
 name = "btcpay_bark_checkout_off"
+required-features = ["test-harness"]
+
+[[test]]
+name = "btcpay_cashu"
 required-features = ["test-harness"]

@@ -253,8 +253,7 @@ pub(super) fn available(inv: &Value) -> bool {
 }
 
 pub(super) fn inspect(a: &mut App, location: Value) {
-    if !a.prefs.experimental_pro || !super::signers::visible(a) || a.wallets.detail.draft.is_some()
-    {
+    if !a.prefs.experimental_pro || !super::roster::visible(a) || a.wallets.detail.draft.is_some() {
         return;
     }
     let args = json!({"wallet":a.wallets.detail.wallet,"inspect":location});
@@ -1293,7 +1292,7 @@ pub(super) fn spendable(inventory: &Value) -> impl Iterator<Item = (&str, u64)> 
 
 /// Inspections and message proofs stay over their source view.
 pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
-    if super::signers::visible(a)
+    if super::roster::visible(a)
         && let Some(f) = a
             .wallets
             .detail
@@ -1310,7 +1309,7 @@ pub(super) fn scene_review(form: Form) -> Option<Value> {
 
 pub(super) fn scene_address(a: &mut App, step: u8) {
     let d = &mut a.wallets.detail;
-    d.policy = super::signers::Policy::Ready {
+    d.policy = super::roster::Policy::Ready {
         required: 1,
         total: 1,
     };
@@ -1423,7 +1422,7 @@ pub(super) fn scene_pair(a: &mut App, signing: bool) {
         inv["totals"][0]["amount_sat"] = json!(250_000);
     }
     let names = json!({"4ba43603":"Alice","8dfc9b34":"Bruno"});
-    d.policy = super::signers::Policy::Ready {
+    d.policy = super::roster::Policy::Ready {
         required: 2,
         total: 2,
     };

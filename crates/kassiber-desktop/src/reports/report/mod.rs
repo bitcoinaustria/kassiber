@@ -14,7 +14,7 @@
 //! offer a separate copy action. Other formats prompt for a copy immediately.
 
 pub(crate) mod blockers;
-mod country;
+pub(super) mod country;
 pub(crate) use country::disclosure;
 pub mod extra;
 mod files;
@@ -213,7 +213,7 @@ pub struct Ui {
     pub popup: Option<Popup>,
     /// Selected format while the export dialog is open.
     pub dialog: Option<Fmt>,
-    pub summary_snapshot: bool,
+    pub no_cover: bool,
     pub tax_snapshot: bool,
     /// Opt in per visit to sharing book and wallet labels and transaction IDs.
     pub include_identifiers: bool,
@@ -304,7 +304,7 @@ impl Ui {
         self.dialog_press = None;
         self.wallet_filter = rune::TextEdit::new("");
         self.wallet_draft.clear();
-        self.summary_snapshot = false;
+        self.no_cover = false;
         self.tax_snapshot = false;
         self.include_identifiers = false;
         self.hidden_by_preview = false;
@@ -889,7 +889,7 @@ fn request(ui: &Ui, fmt: Fmt, year: i32, austrian: bool, draft: bool) -> (&'stat
         Fmt::SummaryPdf => {
             let a = json!({
                 "year": year,
-                "include_snapshot": ui.summary_snapshot,
+                "include_snapshot": !ui.no_cover,
                 "wallets":ui.summary_wallets,
             });
             ("ui.reports.export_summary_pdf", a)
@@ -2058,7 +2058,7 @@ mod transient_tests {
         assert_eq!(kind, "ui.reports.export_summary_pdf");
         assert_eq!(
             args,
-            json!({"year": 2024, "include_snapshot": false,"wallets":[]})
+            json!({"year": 2024, "include_snapshot": true, "wallets":[]})
         );
         // A wallet pick and the cover choice ride along; still no hand-built range.
         ui.wallets = Some(vec![
@@ -2074,11 +2074,11 @@ mod transient_tests {
             },
         ]);
         ui.summary_wallets = vec!["b".into()];
-        ui.summary_snapshot = true;
+        ui.no_cover = true;
         let (_, args) = request(&ui, Fmt::SummaryPdf, 2025, true, false);
         assert_eq!(
             args,
-            json!({"year": 2025, "include_snapshot": true, "wallets": ["b"]})
+            json!({"year": 2025, "include_snapshot": false, "wallets": ["b"]})
         );
         // Draft retry forwards `draft: true`.
         let (kind, args) = request(&ui, Fmt::YearHandoff, 2025, true, true);

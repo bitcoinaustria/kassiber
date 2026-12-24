@@ -30,7 +30,7 @@ full-chain capacity or production throughput estimate. It drove the Python
 implementation and went with Python
 ([plan 22](../plan/22-python-removal.md)); no Rust benchmark replaces it yet.
 
-Open **Analysis → Chain Analysis** (`/chain-analysis`). The investigation workspace
+Open **Extras → Chain Analysis** (`/chain-analysis`). The investigation workspace
 is available without developer mode. It reads the active book and its local
 reference observations. Opening the graph runs one bounded local overview; a
 transaction or Privacy Mirror investigation link runs its selected local query.
@@ -163,7 +163,9 @@ For a `script:` trace the local result includes `script_match_ids`. These are
 exact output matches within the returned observer view. Missing, stale and
 conflicting observations are excluded. The number of matches can differ from
 an earlier bounded report.
-The AI projection omits this local navigation field.
+Assistant handoffs and restricted providers omit this navigation field.
+Full-access Chain Analysis queries retain the unprojected result under
+the existing [agent access settings](ai.md#agent-access).
 
 **Table** lists all nodes in the current result. It opens at the node you
 were inspecting in Path, Flow or Graph. The desktop builds rows near the

@@ -1,5 +1,7 @@
-//! One explicit USB action at a time. Never use service discovery, simulator
-//! fallbacks, host PIN/passphrase collection, or a Jade network unlock.
+//! The one USB implementation, for the import form, the wallet setup and
+//! payments. One explicit action at a time: never use service discovery,
+//! polling, simulator fallbacks, host PIN/passphrase collection, or a Jade
+//! network unlock.
 mod hid;
 mod problem;
 pub(super) mod search;
@@ -41,6 +43,7 @@ impl Device {
         matches!(self, Self::Ledger | Self::BitBox | Self::Trezor)
     }
 
+    /// Its id in the source catalog.
     pub fn source(self) -> &'static str {
         match self {
             Self::Ledger => "ledger",
@@ -50,6 +53,9 @@ impl Device {
             Self::Jade => "jade",
             Self::Specter => "specter-diy",
         }
+    }
+    pub fn of(source: &str) -> Option<Self> {
+        DEVICES.iter().copied().find(|d| d.source() == source)
     }
     pub fn label(self) -> &'static str {
         match self {
@@ -263,12 +269,23 @@ enum Update {
     Pair(String),
     Done(Output),
 }
+/// Answers a [`Job::waiting`]; false once nobody waits any more.
+#[cfg(all(test, feature = "tooling"))]
+pub struct Answer(mpsc::Sender<Update>);
+#[cfg(all(test, feature = "tooling"))]
+impl Answer {
+    pub fn send(&self, output: Output) -> bool {
+        self.0.send(Update::Done(output)).is_ok()
+    }
+}
+
 pub struct Job {
     pub(super) model: Device,
+    /// The BitBox02 code to compare with the device.
+    pub(super) code: Option<String>,
     rx: mpsc::Receiver<Update>,
     live: Arc<AtomicBool>,
     start: Instant,
-    code: Option<String>,
 }
 impl Drop for Job {
     fn drop(&mut self) {
@@ -316,15 +333,27 @@ impl Job {
     /// A request that never answers, for previews and tests.
     #[cfg(feature = "tooling")]
     pub fn scene(model: Device, code: Option<String>) -> Self {
-        let (send, rx) = mpsc::channel();
+        let (job, send) = Self::open(model, code);
         std::mem::forget(send);
-        Self {
+        job
+    }
+    /// A request the test answers. Dropping the job drops a late answer.
+    #[cfg(all(test, feature = "tooling"))]
+    pub fn waiting(model: Device, code: Option<String>) -> (Self, Answer) {
+        let (job, send) = Self::open(model, code);
+        (job, Answer(send))
+    }
+    #[cfg(feature = "tooling")]
+    fn open(model: Device, code: Option<String>) -> (Self, mpsc::Sender<Update>) {
+        let (send, rx) = mpsc::channel();
+        let job = Self {
             model,
             rx,
             live: Arc::new(AtomicBool::new(true)),
             start: Instant::now(),
             code,
-        }
+        };
+        (job, send)
     }
     pub fn poll(&mut self, tx: &mut Tx) -> (bool, Option<Output>) {
         if self.start.elapsed() > Duration::from_secs(120) {
@@ -370,6 +399,16 @@ impl Job {
             .child(logo(a, tk, self.model.source()))
             .child(about)
             .child(crate::ui::loading(tk.r(1.2), tk.muted_fg))
+    }
+}
+
+/// The key of exactly the requested account. A key of another depth or index is
+/// refused, whatever the device called it.
+fn requested(path: &DerivationPath, key: Xpub) -> Result<Xpub, Problem> {
+    let steps = path.as_ref();
+    match steps.last() {
+        Some(last) if usize::from(key.depth) == steps.len() && key.child_number == *last => Ok(key),
+        _ => Err(Problem::Other),
     }
 }
 
@@ -672,7 +711,7 @@ async fn run(
                 if !live.load(Ordering::Acquire) {
                     return Err(Problem::Other);
                 }
-                keys.push(device.get_extended_pubkey(&path).await?);
+                keys.push(requested(&path, device.get_extended_pubkey(&path).await?)?);
             }
             Ok(Output::Accounts(fp, keys))
         }
@@ -750,9 +789,8 @@ fn trezor(network_id: Network, action: Action, live: &AtomicBool) -> Result<Outp
                 if !live.load(Ordering::Acquire) {
                     return Err(Problem::Other);
                 }
-                keys.push(handle_interaction(
-                    dev.get_public_key(&path, network_id, true)?,
-                )?);
+                let key = handle_interaction(dev.get_public_key(&path, network_id, true)?)?;
+                keys.push(requested(&path, key)?);
             }
             Ok(Output::Accounts(fp, keys))
         }
@@ -763,6 +801,32 @@ fn trezor(network_id: Network, action: Action, live: &AtomicBool) -> Result<Outp
             }
             trezor_witness::sign(&mut dev, network_id, p, fp, required, live).ok_or(Problem::Other)
         }
+    }
+}
+
+#[cfg(test)]
+mod read_tests {
+    use super::*;
+
+    #[test]
+    fn a_key_of_another_account_or_depth_is_refused() {
+        let mut key: Xpub = "tpubDCdXCCt6F9BvmsPk8R6rmZLiFz6jYKcgSNEGvmV7U44XTBe46A6kHMCrRg45ZoiQ3aPCFWczELYvhq66vp2GXRLZEXaTTJ4XcZiT21Uvy92".parse().unwrap();
+        let path: DerivationPath = "m/84'/1'/2'".parse().unwrap();
+        key.depth = 3;
+        key.child_number = path.as_ref()[2];
+        assert_eq!(requested(&path, key), Ok(key));
+        key.depth = 4;
+        assert_eq!(requested(&path, key), Err(Problem::Other));
+        key.depth = 3;
+        key.child_number = path.as_ref()[1];
+        assert_eq!(requested(&path, key), Err(Problem::Other));
+    }
+
+    #[test]
+    fn one_device_of_a_type_has_to_be_connected() {
+        assert_eq!(single([1].into_iter()), Ok(1));
+        assert_eq!(single([0u8; 0].into_iter()), Err(Problem::NotFound));
+        assert_eq!(single([1, 2].into_iter()), Err(Problem::Multiple));
     }
 }
 

@@ -577,6 +577,117 @@ inventory evidence, `unknown` for address lists).
 The tables and safe presentation remain Kassiber-owned. Supported observers
 must provide one complete output projection inside the atomic refresh result.
 
+### Several keys in one wallet
+
+A wallet can hold the public keys of several accounts (`config_json`
+`more_keys`, up to 7 beside its first key). Wasabi, for one, keeps a SegWit and
+a Taproot account. All keys join the wallet's one descriptor plan as further
+branches (eight indexes per key), so a transaction that touches two accounts is
+one movement of one wallet. There is no second or hidden wallet.
+
+`wallets add-key`, `wallets keys` and `wallets remove-key` (daemon:
+`ui.wallets.add_key`, `ui.wallets.keys`, `ui.wallets.remove_key`) work on
+on-chain Bitcoin wallets that fill from files or keys. A wallet filled from a
+file keeps its transactions, labels and tags when it gets its first key. From
+then on the chain states amounts, fees and dates, and a file only adds what the
+chain does not know. An export that states a send with the fee inside matches
+the observed send with the fee apart.
+
+**A missing key never changes a history.** Wasabi knows every account of its
+wallet. With only its SegWit key, a round into the Taproot account would look
+like money leaving. So where a Wasabi history states another net change than
+the chain shows for the wallet's keys, the history's row stands, without a
+chain observation. The sync counts such rows in `history_unexplained` and
+`wallets keys` in `unexplained`. Adding the missing key resolves them on the
+next sync. In the other order, importing the history into a wallet that lacks a
+key is refused (`wallet_key_missing`) and nothing is written.
+
+A bare extended public key does not say its address type. Without
+`--script-type` the wallet watches all four instead of asking.
+
+`wallets keys` lists `keys` (id, address types, whether the chain used it and
+whether it is `removable`, never the key), the formats of imported `histories`,
+`unexplained`, whether the wallet `takes_keys`, and the entry of the book that
+is this wallet too (`twice`). The app shows them as **Sources** in the wallet's
+Details tab.
+`remove-key --all` leaves the imported history. If keys are the wallet's only
+source, the command refuses and points to deleting the wallet. A single key can
+go unless the wallet's history uses it, because the rest would misstate
+payments between the accounts. Deleting a wallet removes its keys, histories,
+coins and transactions.
+
+### One wallet that arrived twice
+
+A history imported beside the same wallet's keys, or two exports of one wallet,
+start as two wallets: before the transactions are there, nobody can tell.
+Processing the journals compares on-chain wallets that fill from files or keys
+(`wasabi`, `custom`, `ledgerlive`, `descriptor`, `xpub`), in either order.
+
+**What proves it.** A script or an output both show as their own. Or the same
+net change in at least two transactions and half of the shorter history, with
+at least one of them a spend; the fee counts however a source states it. The
+other side of a payment between two own wallets has the opposite sign. Wasabi
+states one change for all its accounts, so wallets of its accounts belong to it
+when their changes in one transaction add up to it exactly, one of them spends
+there, and it knows all they did until then. A copy an earlier run left out
+names the row it repeats, which keeps a proof that has gone since.
+Receipts alone prove nothing, because two wallets can be paid by
+the same payouts. If all of them agree, `wallet_twice` only mentions it.
+
+**An untouched entry dissolves.** It holds nothing but what its source brought:
+no edit, exclusion, review, loan, pair or dismissed pair, attachment,
+checkpoint, filed report, setting or account of its own, journal entry, or tax
+fact the other entry lacks. Any table that refers to it and is not known to
+come from a source counts as touched. The other entry keeps its rows as they
+are and gains the source. A transaction both have stays as that entry states
+it; the others move over, and the next sync attests them. `journals process`
+lists it in `wallets_joined`. The youngest entry goes first. Archived entries
+do not join, nor does one that states a transaction differently, has rows
+without a transaction id, or has a source the other cannot take. One difference
+is known and stands: Wasabi's own figure against keys that miss an account.
+
+**Coins never count twice.** Entries that stay apart are still one wallet, and
+one of them speaks for it: its row counts, and the other copy is left out with
+an audited edit (`counted_once` in the result). The journals keep lots per
+entry, so a receipt in one and its spend in the other would not meet.
+
+- The keys speak first, all accounts together. A Wasabi history speaks before
+  keys that miss an account, a complete history with reviews before keys
+  without any. Then comes the longest history.
+- A row without a transaction id is the one with the same time, direction,
+  amount and fee, one for one.
+- A classification, price or tax treatment the owner stated on the copy goes
+  into the blank field of the counted row as an audited edit, and follows when
+  the owner changes it there. The owner's own later word on the counted row
+  stands. A price from a file fills a blank as well, and so does a kind
+  that decides the tax, such as `income` or `gift`. A contradiction, or a loan mark or custody review that only the copy has,
+  blocks the reports (`wallet_twice_conflict`) until the owner states both
+  alike or clears one.
+- Excluding the copy that counts excludes the transaction.
+- The choice is made again at every run, so a copy counts again when its
+  counterpart goes away. Archiving an entry changes nothing.
+- Transactions only one entry has count there. A spend among them can miss the
+  lots of a receipt that counts in the other entry; it then waits in review
+  (`insufficient_lots`). Importing the newer file into the entry that counts
+  settles it.
+- An address the keys watch leaves the file's coin list. An entry with copies
+  shows its book balance: what only it has.
+
+Reports note the pair (`wallet_twice`, a warning). `wallets merge --wallet W
+--into W2` (`ui.wallets.merge`) joins them on request. It also accepts an entry
+the journals booked, because its journal entries are derived again. Otherwise
+it answers `wallet_in_review`: add the key or import the file of one to the
+other, then delete the first.
+
+Books processed before this rule are marked stale once when a file wallet
+shares a movement with another on-chain wallet (`same-wallet-history-v1`).
+
+Exchange accounts are matched when they are imported
+([imports](imports.md#import-runs-and-rolling-one-back)). Two wallets that both have keys are told
+apart by their scripts, and BTCPay wallets by
+[their own rules](custody-resolution.md#btcpay-on-chain-wallet-history).
+Address lists, Samourai, Silent Payments and Liquid wallets are not compared.
+
 ### Derivation ownership and source overlap
 
 - `core.ownership.build_owned_index`, `_seed_from_inventory`,
@@ -658,26 +769,29 @@ or network access:
 - CLI `wallets create` and `wallets update` via
   `core.wallets.parse_wallet_config`, including `--descriptor-file`,
   `--change-descriptor-file`, stdin/fd material and config JSON/files.
-- Desktop/daemon `ui.wallets.create`, `ui.wallets.update`,
-  `ui.wallets.preview_descriptor` and `ui.wallets.detect_script_types` via
-  `_wallet_config_from_ui_args`, `_apply_wallet_material_config`,
-  `_preview_descriptor_payload` and `_detect_script_types_payload`.
-- Public [coordinator formats](kassiber-pro.md#offline-devices-and-recovery)
-  via `material::normalize` and `interchange`. Core lists are paired using
-  the full policy, including the receive and change branches.
-- BSMS descriptor records via `material::bsms_for`, with first-address verification.
+- Desktop/daemon `ui.wallets.create`, `ui.wallets.update` and
+  `ui.wallets.preview_descriptor` share validation with the local
+  `ui.wallets.read_public_export` review. The latter runs a bounded reader
+  before returning a canonical policy and derived addresses to the desktop.
+- Core/Sparrow descriptor exports, supported coordinator policies and
+  plaintext BSMS descriptor records use `kassiber_wallets::material`.
+  BSMS requires a matching first address and respects path restrictions.
+  BSMS and the isolated public reader are Bitcoin-only. Generic descriptor
+  preview and save also support Liquid. JSON chain and network declarations
+  must match the selected wallet, including when a network name such as
+  `main` is shared. Only Bitcoin accepts `bitcoin_network`. A Liquid
+  descriptor can contain a private view key in its blinding slot.
 - [Smart Import](smart-import.md#wallets-with-a-password-or-passphrase)
-  checks plain descriptor exports and revalidates the isolated JSON reader's
-  public result through `material::normalize`, `interchange::output_descriptor`
-  and address preview before handing it to desktop setup.
-- In both desktop editions, `ui.wallets.configuration` previews public
-  accounts and rechecks the reviewed branches before creating a descriptor
-  wallet. The desktop reads USB accounts only on explicit request.
+  reconstructs a public policy from a plain export or, in the isolated
+  reader, from a mixed JSON wallet. Desktop setup reviews it again.
+- `ui.wallets.configuration` previews public accounts, including those an
+  explicit USB or QR read supplied, and rechecks the reviewed branches before
+  it creates a descriptor wallet.
 - Bare xpub/tpub plus explicit script types and SLIP-132 ypub/zpub/upub/vpub
-  compatibility input.
-  When the user requests script-type detection for a bare xpub, Esplora probes
-  one script type at a time. A failed probe stops detection and returns the
-  manual fallback with its reason.
+  compatibility input. Desktop Bitcoin import requires an address type for a
+  bare key. It never triggers `ui.wallets.detect_script_types`. Where detection
+  is explicitly requested, Esplora probes one script type at a time. A failed
+  probe stops detection and returns the manual fallback with its reason.
 - Samourai/Whirlpool public source sets via
   `core.samourai.import_samourai_wallet_group`, explicit descriptor sources,
   and account-xpub rendering.
@@ -689,6 +803,32 @@ or network access:
 
 Spending-private Bitcoin or Liquid descriptor material is rejected. Liquid
 private blinding/view keys are allowed but classified as sensitive.
+
+### Repair an older raw BSMS record
+
+Older CLI configuration files and direct descriptor writes could store a
+coordinator record verbatim. The loader used its policy without checking the
+first address. Wallets already stored as expanded descriptors with
+`descriptor_source` set to `bsms` have no coordinator address to recheck and
+need no conversion.
+
+If `wallets get` shows an invalid descriptor after the upgrade, verify the
+original policy and first address independently with the coordinator. Keep
+the existing wallet ID. Prepare a private local JSON file with `descriptor`
+set to the corrected four-line BSMS record, using JSON newline escapes.
+For an older record with a separate change override, preserve that effective
+branch. You can instead supply the exact expanded `descriptor` and
+`change_descriptor` with `synthesize_change` set to `false`. For a receive-only
+policy use `null` for `change_descriptor`. Keep the file out of logs and
+shared folders.
+
+Run `kassiber wallets update --wallet <id> --config-file <private-file>`.
+The update validates the replacement normally and compares it with the
+stored policy under the write lock. Chain, network, gap limit, branch
+numbers, selectors and canonical descriptors must match. A failed comparison
+leaves the record untouched. The previous record remains in local policy
+history. As with other configuration changes, check the wallet again and
+explicitly resync when ready to refresh its observation state.
 
 ## Watch-only enforcement
 

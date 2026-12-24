@@ -12,12 +12,16 @@ mod http;
 pub mod lightning;
 pub mod probes;
 pub mod shipped_certificates;
+pub mod split;
 mod time;
+mod wasabi;
 
-pub use config::Backend;
+pub use config::{backend_certificate_trust, Backend};
 pub use core::CoreClient;
 pub use electrum::{header_fingerprint as electrum_header_fingerprint, ElectrumClient};
-pub use http::{credential_forms, encode_base64, utf8_error, withhold_credentials, HttpClient};
+pub use http::{
+    credential_forms, encode_base64, utf8_error, withhold_credentials, ExchangeProgress, HttpClient,
+};
 use kassiber_envelope::AppError;
 pub use kassiber_net::Consent;
 use serde_json::Value;

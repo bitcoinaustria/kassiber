@@ -4,7 +4,6 @@
 //! A BTC row keeps the Python reference's reading in every asset scope.
 use super::*;
 use assets::{Class, Scope};
-use kassiber_pyjson::BigInt;
 
 mod funding;
 pub(super) use funding::Funding;
@@ -29,12 +28,13 @@ pub(super) static EXCHANGE: Descriptor = Descriptor {
 
 fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, AppError> {
     let mut pages = 0;
-    let trades = paginated(client, "/0/private/TradesHistory", "trades", &mut pages)?;
-    let ledgers = paginated(client, "/0/private/Ledgers", "ledger", &mut pages)?;
+    let api = Session::new(client)?;
+    let trades = paginated(&api, "/0/private/TradesHistory", "trades", &mut pages)?;
+    let ledgers = paginated(&api, "/0/private/Ledgers", "ledger", &mut pages)?;
     let funding = if mapper.enriches() && funded(&ledgers) {
         // Without these reads a sync still imports every row; its BTC
         // deposits and withdrawals just carry no txid to link by.
-        let (funding, failed) = funding::read(client, &mut pages);
+        let (funding, failed) = funding::read(&api, &mut pages);
         if let Some(note) = funding::unread(&failed) {
             mapper.notice(note);
         }
@@ -45,7 +45,7 @@ fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, Ap
     // The reference's hint for a crypto-quoted trade sends the user to the
     // generic ledger, which refuses the other asset's leg; a sync knows the
     // wallet, so it names the scope command that imports both legs.
-    normalize(&ledgers, &trades, &funding, mapper).map_err(|error| {
+    mapper.map_history(|mapper| normalize(&ledgers, &trades, &funding, mapper)).map_err(|error| {
         if error.hint.as_deref() != Some(CROSS_ASSET) {
             return error;
         }
@@ -66,73 +66,187 @@ const CROSS_ASSET: &str =
 /// so a key without either query permission fails here. Kraken does not say
 /// what else a key may do.
 fn probe(client: &Client<'_>) -> Result<Option<bool>, AppError> {
+    let api = Session::new(client)?;
     for path in ["/0/private/TradesHistory", "/0/private/Ledgers"] {
-        if !matches!(
-            at(&post(client, path, &[("ofs", "0")])?, "result"),
-            Py::Dict(_)
-        ) {
-            return Err(AppError::new(
-                "protocol_error",
-                "Kraken response was not a JSON result object",
-            ));
-        }
+        let field = if path.ends_with("Ledgers") {
+            "ledger"
+        } else {
+            "trades"
+        };
+        let page = post(&api, path, &[("ofs", "0")])?;
+        history_rows(at(&page, "result"), field)?;
     }
     Ok(None)
 }
 
-/// `_kraken_private_paginated`: rows keep their first position and take their
-/// latest value, and the reply is `{"result": {field: rows, "count": n}}`.
+fn history_rows<'a>(result: &'a Py, field: &str) -> Result<&'a [(Key, Py)], AppError> {
+    match at(result, field) {
+        Py::Dict(rows) => Ok(rows),
+        _ => Err(AppError::new(
+            "protocol_error",
+            format!("Kraken response result.{field} was not a JSON object"),
+        )),
+    }
+}
+
+/// Offset-only servers may report a high-water mark on a full page,
+/// then report the number of rows read plus one. At the boundary itself
+/// a full page with the marker still needs a look ahead. An actual total
+/// on an earlier page remains binding.
+fn more_offsets(
+    field: &str,
+    announced: &mut Option<usize>,
+    count: usize,
+    seen: usize,
+    page: usize,
+) -> Result<bool, AppError> {
+    let full_count = if field == "trades" { 150_000 } else { 250_000 };
+    if announced.is_some_and(|total| total != count) {
+        return Err(inconsistent(field));
+    }
+    let marker = announced.is_none()
+        && page >= 50
+        && (count == full_count || (seen >= full_count && count == seen + 1));
+    if (!marker && count == seen) || (seen == page && count == 0) {
+        return Ok(false);
+    }
+    if page == 0 || count < seen {
+        return Err(inconsistent(field));
+    }
+    if !marker {
+        *announced = Some(count);
+    }
+    Ok(true)
+}
+
+fn inconsistent(field: &str) -> AppError {
+    AppError::new(
+        "protocol_error",
+        format!("Kraken returned inconsistent {field} history pages"),
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn kraken_full_boundary_pages_need_one_more_offset() {
+    for (field, boundary) in [("trades", 150_000), ("ledger", 250_000)] {
+        let mut total = None;
+        assert!(more_offsets(field, &mut total, boundary, boundary, 50).unwrap());
+        assert!(more_offsets(field, &mut total, boundary + 51, boundary + 50, 50).unwrap());
+        assert!(!more_offsets(field, &mut total, boundary + 50, boundary + 50, 0).unwrap());
+        assert!(!more_offsets(field, &mut total, boundary, boundary, 49).unwrap());
+        assert!(!more_offsets(field, &mut Some(boundary), boundary, boundary, 50).unwrap());
+    }
+}
+
+/// The current API returns count=0 (trades) or null (ledger) in cursor
+/// mode. An older endpoint may ignore with_cursor and answer with its
+/// offset count. Never switch back to offsets after following a cursor.
 fn paginated(
-    client: &Client<'_>,
+    api: &Session<'_, '_>,
     path: &str,
     field: &str,
     pages: &mut usize,
 ) -> Result<Py, AppError> {
-    let mut rows: Vec<(Key, Py)> = vec![];
-    let mut offset = BigInt::from(0);
-    let mut total: Option<BigInt> = None;
-    while total.as_ref().is_none_or(|total| offset < *total) {
+    let mut rows = vec![];
+    let mut ids = BTreeSet::new();
+    let mut cursors = BTreeSet::new();
+    let mut cursor: Option<String> = None;
+    let mut offset = 0usize;
+    let mut announced = None;
+    let invalid = || inconsistent(field);
+    loop {
         *pages += 1;
         if *pages > MAX_PAGES {
             return Err(limit());
         }
-        let payload = post(client, path, &[("ofs", &offset.to_string())])?;
+        let start = offset.to_string();
+        let mut form = vec![];
+        if cursor.is_some() || rows.is_empty() {
+            form.push(("with_cursor", "true"));
+            if field == "trades" {
+                form.push(("limit", "100"));
+            }
+        }
+        // Kraken permits zero on the initial cursor request.
+        form.push(match cursor.as_deref() {
+            Some(next) => ("cursor", next),
+            None => ("ofs", &start),
+        });
+        let payload = post(api, path, &form)?;
         let result = at(&payload, "result");
-        if !matches!(result, Py::Dict(_)) {
-            return Err(AppError::new(
-                "protocol_error",
-                "Kraken response was not a JSON result object",
-            ));
+        let page = history_rows(result, field)?;
+        if page.is_empty() && (cursor.is_some() || announced.is_some()) {
+            return Err(invalid());
         }
-        let Py::Dict(page) = at(result, field) else {
-            return Err(AppError::new(
-                "protocol_error",
-                format!("Kraken response result.{field} was not a JSON object"),
-            ));
-        };
-        for (id, row) in page {
-            if !matches!(row, Py::Dict(_)) {
-                continue;
-            }
-            let id = Key::Str(key_text(id));
-            match rows.iter_mut().find(|(k, _)| *k == id) {
-                Some((_, slot)) => *slot = row.clone(),
-                None => rows.push((id, row.clone())),
-            }
-        }
-        if rows.len() > MAX_ROWS {
+        if rows.len().saturating_add(page.len()) > MAX_ROWS {
             return Err(limit());
         }
-        let count = BigInt::from(rows.len());
-        let parsed = match get(result, "count") {
-            None => count.clone(),
-            Some(value) => integer(value)?.unwrap_or_else(|| count.clone()),
-        };
-        if page.is_empty() || count >= parsed {
-            break;
+        for (id, row) in page {
+            let id = key_text(id);
+            if id.as_str().is_none_or(|value| value.trim().is_empty())
+                || !matches!(row, Py::Dict(_))
+                || !ids.insert(id.clone())
+            {
+                return Err(invalid());
+            }
+            rows.push((Key::Str(id), row.clone()));
         }
-        total = Some(parsed);
-        offset += BigInt::from(page.len());
+        let next = match at(result, "cursor") {
+            Py::Null => &Py::Null,
+            c @ Py::Dict(_) => at(c, "next"),
+            _ => return Err(invalid()),
+        };
+        let count = match at(result, "count") {
+            Py::Null => None,
+            Py::Int(n) => Some(usize::try_from(n.clone()).map_err(|_| invalid())?),
+            Py::Str(n) => Some(
+                n.as_str()
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .ok_or_else(invalid)?,
+            ),
+            _ => return Err(invalid()),
+        };
+        // Zero and null are cursor placeholders. A positive total binds
+        // the entire walk, even if a later page returns a placeholder.
+        if cursor.is_some() || !matches!(next, Py::Null) {
+            if let Some(total) = count.filter(|n| *n > 0) {
+                if announced.replace(total).is_some_and(|prior| prior != total) {
+                    return Err(invalid());
+                }
+            }
+            if announced.is_some_and(|total| match next {
+                Py::Null => rows.len() != total,
+                _ => rows.len() >= total,
+            }) {
+                return Err(invalid());
+            }
+        }
+        match next {
+            Py::Str(value) => {
+                let value = value
+                    .as_str()
+                    .filter(|v| !v.trim().is_empty() && v.len() <= 4096)
+                    .ok_or_else(invalid)?;
+                if offset != 0 || page.is_empty() || !cursors.insert(value.to_owned()) {
+                    return Err(invalid());
+                }
+                cursor = Some(value.to_owned());
+            }
+            Py::Null if cursor.is_some() => break,
+            Py::Null => {
+                let count = match count {
+                    None if offset == 0 => break,
+                    None => return Err(invalid()),
+                    Some(n) => n,
+                };
+                if !more_offsets(field, &mut announced, count, rows.len(), page.len())? {
+                    break;
+                }
+                offset = rows.len();
+            }
+            _ => return Err(invalid()),
+        }
     }
     let count = Py::from(rows.len() as i64);
     Ok(dict([(
@@ -141,133 +255,174 @@ fn paginated(
     )]))
 }
 
-/// `int(value)`; `TypeError` and `ValueError` fall back to the row count.
-fn integer(value: &Py) -> Result<Option<BigInt>, AppError> {
-    Ok(match value {
-        Py::Int(n) => Some(n.clone()),
-        Py::Bool(b) => Some(BigInt::from(i32::from(*b))),
-        Py::Float(f) if f.is_nan() => None,
-        Py::Float(f) if f.is_infinite() => {
-            return Err(AppError::new(
-                "internal_error",
-                "cannot convert float infinity to integer",
-            ))
-        }
-        Py::Float(f) => f.trunc().to_string().parse().ok(),
-        Py::Str(text) => text
-            .as_str()
-            .and_then(|text| kassiber_pytext::parse_int(text).ok()),
-        _ => None,
-    })
+/// After the first throttle, give the Starter call counter time to decay
+/// between pages (two units per history read, one per funding read).
+struct Session<'c, 'a> {
+    client: &'c Client<'a>,
+    secret: zeroize::Zeroizing<Vec<u8>>,
+    limited_at: std::cell::Cell<Option<Instant>>,
 }
 
-/// `_kraken_private_post`: one nonce-signed form POST and its error check.
-fn post(client: &Client<'_>, path: &str, form: &[(&str, &str)]) -> Result<Py, AppError> {
-    let nonce = now()?.as_nanos().to_string();
-    let mut body = format!("nonce={nonce}");
-    for (name, value) in form {
-        body.push_str(&format!("&{name}={}", funding::form_value(value)));
+impl<'c, 'a> Session<'c, 'a> {
+    fn new(client: &'c Client<'a>) -> Result<Self, AppError> {
+        Ok(Self {
+            client,
+            secret: decode_secret(client.secret)?,
+            limited_at: std::cell::Cell::new(None),
+        })
     }
-    let mut secret = base64_decode(client.secret)
-        .ok_or_else(|| AppError::new("config_error", "Kraken API secret must be base64 encoded"))?;
-    let digest = sha256::Hash::hash(format!("{nonce}{body}").as_bytes());
-    let signature = kassiber_chain::encode_base64(&hmac_sha512(
-        &secret,
-        &[path.as_bytes(), digest.as_byte_array()],
-    ));
-    secret.fill(0);
+}
+
+/// A corrupted paste must fail locally. Silently dropping characters
+/// can otherwise turn even a nonempty credential into an empty key.
+pub(super) fn decode_secret(secret: &str) -> Result<zeroize::Zeroizing<Vec<u8>>, AppError> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    STANDARD
+        .decode(secret)
+        .ok()
+        .filter(|bytes| !bytes.is_empty())
+        .map(zeroize::Zeroizing::new)
+        .ok_or_else(|| {
+            AppError::new("config_error", "Kraken API secret must be base64 encoded")
+                .with_hint(
+                    "Paste the full private API secret shown by Kraken when the key was created.",
+                )
+                .with_details(dict([("reason", s("kraken_secret"))]))
+        })
+}
+
+fn post(api: &Session<'_, '_>, path: &str, form: &[(&str, &str)]) -> Result<Py, AppError> {
+    let client = api.client;
+    if let Some(last) = api.limited_at.get() {
+        let cost = if path.ends_with("Status") { 1 } else { 2 };
+        let pace = Duration::from_millis(3100 * cost);
+        if let Some(wait) = pace.checked_sub(last.elapsed()) {
+            client.wait(wait, client.limited())?;
+        }
+    }
     let url = format!("{}{path}", client.base);
-    let payload = client.read(
-        "POST",
-        &url,
-        &[
-            ("API-Key", client.key),
-            ("API-Sign", &signature),
-            ("Content-Type", "application/x-www-form-urlencoded"),
-        ],
-        Some(body.as_bytes()),
-    )?;
-    let errors = at(&payload, "error");
-    if !truthy(errors) {
-        return Ok(payload);
+    let result = client.page(
+        || {
+            client.ordered(&url, &[], || {
+                // Keep the nanosecond scale used by existing keys.
+                static LAST: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+                let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+                let nanos = u64::try_from(now()?.as_nanos()).map_err(|_| limit())?;
+                *last = nanos.max(last.checked_add(1).ok_or_else(limit)?);
+                let nonce = last.to_string();
+                let mut body = format!("nonce={nonce}");
+                for (name, value) in form {
+                    body.push_str(&format!("&{name}={}", funding::form_value(value)));
+                }
+                let digest = sha256::Hash::hash(format!("{nonce}{body}").as_bytes());
+                let signature = kassiber_chain::encode_base64(&hmac_sha512(
+                    &api.secret,
+                    &[path.as_bytes(), digest.as_byte_array()],
+                ));
+                let request = HttpRequest::new("POST", &url)
+                    .and_then(|r| r.header("API-Key", client.key))
+                    .and_then(|r| r.header("API-Sign", &signature))
+                    .and_then(|r| r.header("Content-Type", "application/x-www-form-urlencoded"))
+                    .map_err(|e| e.app_error())?;
+                Ok((request.body(body.into_bytes()), last))
+            })
+        },
+        |response| {
+            let payload = json_body(&response)
+                .ok_or_else(|| AppError::new("protocol_error", "Kraken response was not JSON"))?;
+            let errors = at(&payload, "error");
+            if !truthy(errors) {
+                return Ok(payload);
+            }
+            let error = refusal(client, errors);
+            if error.code == "rate_limited" {
+                api.limited_at.set(Some(Instant::now()));
+            }
+            Err(error)
+        },
+    );
+    if api.limited_at.get().is_some() {
+        api.limited_at.set(Some(Instant::now()));
     }
+    result
+}
+
+fn refusal(client: &Client<'_>, errors: &Py) -> AppError {
     // One error string is one item, so an echoed credential stays whole.
     let items: Vec<PyStr> = match errors {
         Py::List(items) => items.iter().map(text).collect(),
         Py::Str(text) => vec![text.clone()],
         Py::Dict(items) => items.iter().map(|(k, _)| key_text(k)).collect(),
-        other => {
-            return Err(AppError::new(
-                "internal_error",
-                format!(
-                    "'{}' object is not iterable",
-                    kassiber_envelope::type_name(other)
-                ),
-            ))
-        }
+        _ => return AppError::new("protocol_error", "Kraken returned an invalid error list"),
     };
-    let permission = items
-        .iter()
-        .any(|item| lossy(&lower(item)).contains("permission"));
-    let items = items.iter().map(|item| Py::Str(item.clone())).collect();
-    Err(AppError::new(
-        if permission {
-            "auth_error"
+    let mut auth = None;
+    let mut auth_reason = None;
+    let mut limited = false;
+    let mut unavailable = false;
+    let mut other = false;
+    let mut until = None;
+    for item in &items {
+        let item = lossy(item).to_ascii_lowercase();
+        let (class, reason) = item.trim().split_once(':').unwrap_or(("", item.trim()));
+        let reason = reason.trim();
+        if reason.contains("permission") {
+            auth = Some("Check the key's query permissions for trades, ledgers and funds.");
+        } else if class == "eapi" && reason.starts_with("invalid nonce") {
+            auth_reason = Some("invalid_nonce");
+            auth = Some("Check the system clock and use a separate Kraken API key for Kassiber.");
+        } else if class == "egeneral" && reason.starts_with("temporary lockout") {
+            auth_reason = Some("temporary_lockout");
+            auth = Some(
+                "Check for expired or deleted keys and wait for Kraken's temporary lockout to end.",
+            );
+        } else if matches!(class, "eapi" | "eauth" | "eservice" | "")
+            && (reason.starts_with("rate limit")
+                || reason.starts_with("too many requests")
+                || reason.starts_with("throttled"))
+        {
+            limited = true;
+            if let Some(timestamp) = reason
+                .strip_prefix("throttled")
+                .and_then(|s| s.trim().strip_prefix(':'))
+                .and_then(|v| v.trim().trim_matches(['[', ']']).parse::<u64>().ok())
+            {
+                until = Some(timestamp.max(until.unwrap_or(0)));
+            }
+        } else if class == "eauth" || (class == "eapi" && reason.starts_with("invalid")) {
+            auth = Some("Check the Kraken API key, its secret and the account status.");
+        } else if (class == "eservice"
+            && (reason.starts_with("unavailable") || reason.starts_with("deadline elapsed")))
+            || (class == "egeneral" && reason.starts_with("internal error"))
+        {
+            unavailable = true;
         } else {
-            "protocol_error"
-        },
-        "Kraken API returned an error",
-    )
-    .with_details(dict([("kraken_errors", Py::List(items))])))
-}
-
-/// `base64.b64decode(text)`: non-validating `binascii.a2b_base64`, which skips
-/// characters outside the alphabet and stops at a complete pad sequence.
-pub(super) fn base64_decode(text: &str) -> Option<Vec<u8>> {
-    if !text.is_ascii() {
-        return None;
+            // A throttle beside a permanent error cannot be fixed by retrying.
+            other = true;
+        }
     }
-    let value = |c: u8| match c {
-        b'A'..=b'Z' => Some(c - b'A'),
-        b'a'..=b'z' => Some(c - b'a' + 26),
-        b'0'..=b'9' => Some(c - b'0' + 52),
-        b'+' => Some(62),
-        b'/' => Some(63),
-        _ => None,
+    let mut details = dict([(
+        "kraken_errors",
+        Py::List(items.into_iter().map(Py::Str).collect()),
+    )]);
+    let error = if let Some(hint) = auth {
+        if let Some(reason) = auth_reason {
+            kassiber_envelope::set(&mut details, "reason", s(reason));
+        }
+        AppError::new("auth_error", "Kraken refused the API request").with_hint(hint)
+    } else if other {
+        AppError::new("protocol_error", "Kraken API returned an error")
+    } else if limited {
+        if let (Some(until), Ok(now)) = (until, now()) {
+            let seconds = until.saturating_sub(now.as_secs()).saturating_add(1);
+            kassiber_envelope::set(&mut details, "retry_after_seconds", Py::Int(seconds.into()));
+        }
+        client.limited()
+    } else if unavailable {
+        client.unavailable()
+    } else {
+        AppError::new("protocol_error", "Kraken API returned an error")
     };
-    let (mut result, mut quad, mut left, mut pads) = (vec![], 0, 0u8, 0);
-    for c in text.bytes() {
-        if c == b'=' {
-            pads += 1;
-            if quad >= 2 && quad + pads >= 4 {
-                return Some(result);
-            }
-            continue;
-        }
-        let Some(v) = value(c) else { continue };
-        pads = 0;
-        match quad {
-            0 => {
-                quad = 1;
-                left = v;
-            }
-            1 => {
-                quad = 2;
-                result.push((left << 2) | (v >> 4));
-                left = v & 0x0f;
-            }
-            2 => {
-                quad = 3;
-                result.push((left << 4) | (v >> 2));
-                left = v & 0x03;
-            }
-            _ => {
-                quad = 0;
-                result.push((left << 6) | v);
-            }
-        }
-    }
-    (quad == 0).then_some(result)
+    error.with_details(details)
 }
 
 /// `_mapping_rows(payload, *keys)`. Paging always assembles mappings, so the
@@ -302,14 +457,9 @@ pub(super) fn normalize(
     if trade_rows.is_empty() {
         trade_rows = mapping_rows(trades, &["trades"]);
     }
-    // dict(rows): a repeated id keeps its first position and its last value.
-    let mut by_id: Vec<(PyStr, Py)> = vec![];
-    for (id, row) in trade_rows {
-        match by_id.iter_mut().find(|(k, _)| *k == id) {
-            Some((_, slot)) => *slot = row,
-            None => by_id.push((id, row)),
-        }
-    }
+    // The trade lookup is by id alone. Collect keeps the last value just
+    // like dict(rows), without scanning the whole history for each ledger row.
+    let by_id: BTreeMap<_, _> = trade_rows.into_iter().collect();
     let mut rows = mapping_rows(ledgers, &["result", "ledger"]);
     if rows.is_empty() {
         rows = mapping_rows(ledgers, &["ledger"]);
@@ -317,13 +467,16 @@ pub(super) fn normalize(
     // The rows of one trade or Buy Crypto share a `refid`: one event. So do
     // a deposit or withdrawal and the row that reverses it.
     let reversed = reversals(&rows);
+    let booked_back: BTreeSet<_> = reversed.values().copied().collect();
+    let uneven = uneven_moves(&rows);
+    let mut moves = Moves::default();
     let mut events: Vec<Vec<usize>> = vec![];
     let mut by_refid: BTreeMap<PyStr, usize> = BTreeMap::new();
     for (index, (_, row)) in rows.iter().enumerate() {
         let refid = at(row, "refid");
         if let Some(&reversal) = reversed.get(&index) {
             events.push(vec![index, reversal]);
-        } else if reversed.values().any(|&reversal| reversal == index) {
+        } else if booked_back.contains(&index) {
             continue;
         } else if matches!(token(row).as_str(), "trade" | "spend" | "receive") && truthy(refid) {
             match by_refid.get(&text(refid)) {
@@ -373,7 +526,8 @@ pub(super) fn normalize(
             .map(|&i| leg(&rows[i].0, &rows[i].1))
             .collect::<Result<Vec<_>, _>>()?;
         match legs.as_slice() {
-            [leg] => single(leg, &by_id, funding, mapper)?,
+            [leg] if uneven.contains(&event[0]) => mapper.push(unclassified(leg)?)?,
+            [leg] => single(leg, &by_id, funding, &mut moves, mapper)?,
             legs => {
                 let group: Vec<&Leg> = legs.iter().collect();
                 let refid = text(at(group[0].row, "refid"));
@@ -383,6 +537,7 @@ pub(super) fn normalize(
             }
         }
     }
+    moves.notices(mapper);
     Ok(())
 }
 
@@ -417,7 +572,7 @@ fn reversal(rows: &[(PyStr, Py)], pair: [usize; 2], mapper: &mut Mapper) -> Resu
     Ok(())
 }
 
-/// The deposit and withdrawal rows a second row of the same `refid` books/// The deposit and withdrawal rows a second row of the same `refid` books
+/// The deposit and withdrawal rows a second row of the same `refid` books
 /// back (a failed or returned withdrawal, as rotki reads Kraken's ledger),
 /// by position: the first row's and its reversal's. Only an exact pair
 /// cancels: the only two funding rows of that `refid`, of one type,
@@ -519,8 +674,9 @@ fn head(row: &Py) -> (String, Class) {
 /// One ledger row that is its own event.
 fn single(
     leg: &Leg,
-    by_id: &[(PyStr, Py)],
+    by_id: &BTreeMap<PyStr, Py>,
     funding: &Funding,
+    moves: &mut Moves,
     mapper: &mut Mapper,
 ) -> Result<(), AppError> {
     let bitcoin = leg.class == Class::Bitcoin;
@@ -553,24 +709,16 @@ fn single(
             Ok(())
         }
         "staking" => mapper.push(reward(leg)?),
-        "earn" if leg.subtype == "reward" => mapper.push(reward(leg)?),
-        "earn"
-            if matches!(
-                leg.subtype.as_str(),
-                "allocation" | "deallocation" | "autoallocation" | "migration"
-            ) =>
-        {
-            moved(leg)?;
+        "earn" | "transfer" if leg.subtype == "reward" => mapper.push(reward(leg)?),
+        token if own_move(token, &leg.subtype) => {
+            moves.add(leg)?;
             mapper.internal();
             Ok(())
         }
-        "transfer"
-            if matches!(
-                leg.subtype.as_str(),
-                "spottostaking" | "stakingfromspot" | "stakingtospot" | "spotfromstaking"
-            ) =>
-        {
-            moved(leg)?;
+        // Any other `transfer` changed the balance for a reason the row does
+        // not state: an airdrop, a fork, an OTC deal, a Futures move.
+        "transfer" if !is_zero(&leg.parsed.amount)? => mapper.push(unclassified(leg)?),
+        "transfer" if is_zero(&leg.parsed.fee)? => {
             mapper.internal();
             Ok(())
         }
@@ -686,7 +834,7 @@ fn fiat_trade(
     parsed: Parsed,
     currency: String,
     row: &Py,
-    by_id: &[(PyStr, Py)],
+    by_id: &BTreeMap<PyStr, Py>,
 ) -> Result<Event, AppError> {
     let Parsed {
         ledger_id,
@@ -700,11 +848,7 @@ fn fiat_trade(
     let refid = at(row, "refid");
     let refid = truthy(refid).then(|| text(refid));
     let wanted = refid.clone().unwrap_or_else(|| "".into());
-    let trade = by_id
-        .iter()
-        .find(|(id, _)| *id == wanted)
-        .map(|(_, trade)| trade)
-        .filter(|trade| truthy(trade));
+    let trade = by_id.get(&wanted).filter(|trade| truthy(trade));
     let Some(trade) = trade else {
         return Err(AppError::new("validation", "")
             .with_python_message(concat(&[
@@ -880,7 +1024,7 @@ impl Leg<'_> {
 fn refused(message: String, hint: &str) -> AppError {
     AppError::new("validation", message).with_hint(hint.to_owned())
 }
-const MAPPED: &str = "Kassiber imports Kraken deposits, withdrawals, trades, Buy Crypto (spend/receive), staking and earn rewards, and spot/staking moves; anything else needs review: record it yourself with the generic CSV/JSON import (a swap as two rows sharing a swap_ref).";
+const MAPPED: &str = "Kassiber imports Kraken deposits, withdrawals, trades, Buy Crypto (spend/receive), staking and earn rewards, transfers, and moves between your own Kraken balances; anything else needs review: record it yourself with the generic CSV/JSON import (a swap as two rows sharing a swap_ref).";
 
 fn leg<'a>(ledger_id: &PyStr, row: &'a Py) -> Result<Leg<'a>, AppError> {
     let parsed = parse(ledger_id, row)?;
@@ -908,19 +1052,22 @@ fn leg<'a>(ledger_id: &PyStr, row: &'a Py) -> Result<Leg<'a>, AppError> {
         }
     }
     .unwrap_or_else(|| assets::class(&code));
-    let subtype = at(row, "subtype");
-    let subtype = if truthy(subtype) {
-        kassiber_pytext::lower(kassiber_pytext::strip(&lossy(&text(subtype))))
-    } else {
-        String::new()
-    };
     Ok(Leg {
         parsed,
         row,
         class,
         code,
-        subtype,
+        subtype: subtype(row),
     })
+}
+
+fn subtype(row: &Py) -> String {
+    let subtype = at(row, "subtype");
+    if truthy(subtype) {
+        kassiber_pytext::lower(kassiber_pytext::strip(&lossy(&text(subtype))))
+    } else {
+        String::new()
+    }
 }
 
 /// A staking or earn reward: income, unpriced until reviewed.
@@ -950,21 +1097,157 @@ fn reward(leg: &Leg) -> Result<Event, AppError> {
     })
 }
 
-/// A move between the user's own Kraken balances (spot, staking, earn):
-/// both rows name the same asset, so the book skips them. A move that costs
-/// a fee is not balance-neutral and is refused.
-fn moved(leg: &Leg) -> Result<i64, AppError> {
-    if !is_zero(&leg.parsed.fee)? {
-        return Err(refused(
-            format!(
-                "Kraken {} row '{}' charges a fee on a move between Kraken balances",
-                leg.token(),
-                leg.id()
-            ),
-            "Moves between Kraken spot, staking and earn balances are skipped only when they cost nothing.",
-        ));
+/// Kraken's own word for a transfer between two accounts of one user; the
+/// other account's ledger is not read.
+const ACCOUNT_TRANSFER: &str = "useraccounttransfer";
+
+/// Whether Kraken names the row a move between the user's own balances
+/// (spot, staking, earn) or accounts. Kraken files the earn moves under
+/// `earn` or under `transfer`.
+fn own_move(token: &str, subtype: &str) -> bool {
+    match subtype {
+        "allocation" | "deallocation" | "autoallocation" | "migration" => {
+            matches!(token, "earn" | "transfer")
+        }
+        "spottostaking" | "stakingfromspot" | "stakingtospot" | "spotfromstaking"
+        | ACCOUNT_TRANSFER => token == "transfer",
+        _ => false,
     }
-    Ok(1)
+}
+
+/// The balance an own move's asset belongs to: Kraken redeems `ETH2` one for
+/// one, so staked and unstaked ETH are one.
+fn balance(code: &str) -> &str {
+    match code {
+        "ETH2" => "ETH",
+        code => code,
+    }
+}
+
+/// The own moves (by position) whose `refid` shows both sides, but not the
+/// same amount on each: skipping them would lose the difference.
+fn uneven_moves(rows: &[(PyStr, Py)]) -> BTreeSet<usize> {
+    let mut by_refid: BTreeMap<PyStr, Vec<(usize, String, PriceNumber)>> = BTreeMap::new();
+    for (index, (_, row)) in rows.iter().enumerate() {
+        if !truthy(at(row, "refid")) || !own_move(&token(row), &subtype(row)) {
+            continue;
+        }
+        // A value that is no number is refused when its row is read.
+        let Ok(amount) = decimal(at(row, "amount"), "0") else {
+            continue;
+        };
+        let code = balance(&head(row).0).to_owned();
+        by_refid
+            .entry(text(at(row, "refid")))
+            .or_default()
+            .push((index, code, amount));
+    }
+    let balanced = |group: &[(usize, String, PriceNumber)]| -> Result<bool, AppError> {
+        let mut sums = BTreeMap::new();
+        let (mut incoming, mut outgoing) = (false, false);
+        for (_, code, amount) in group {
+            incoming |= positive(amount)?;
+            outgoing |= !at_least_zero(amount)?;
+            add(&mut sums, code, amount)?;
+        }
+        for sum in sums.values() {
+            if incoming && outgoing && !is_zero(sum)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+    by_refid
+        .values()
+        .filter(|group| !balanced(group).unwrap_or(true))
+        .flat_map(|group| group.iter().map(|(index, ..)| *index))
+        .collect()
+}
+
+fn add(
+    sums: &mut BTreeMap<String, PriceNumber>,
+    code: &str,
+    amount: &PriceNumber,
+) -> Result<(), AppError> {
+    let sum = match sums.get(code) {
+        Some(sum) => arithmetic(sum, amount, '+')?,
+        None => amount.clone(),
+    };
+    sums.insert(code.to_owned(), sum);
+    Ok(())
+}
+
+/// The net change per asset of the own moves a sync left out, so a side
+/// Kraken's history does not show is named instead of dropped silently.
+#[derive(Default)]
+struct Moves {
+    balances: BTreeMap<String, PriceNumber>,
+    accounts: BTreeMap<String, PriceNumber>,
+}
+impl Moves {
+    /// A move that costs a fee is not balance-neutral and is refused.
+    fn add(&mut self, leg: &Leg) -> Result<(), AppError> {
+        if !is_zero(&leg.parsed.fee)? {
+            return Err(refused(
+                format!(
+                    "Kraken {} row '{}' charges a fee on a move between Kraken balances",
+                    leg.token(),
+                    leg.id()
+                ),
+                "Moves between your own Kraken balances and accounts are skipped only when they cost nothing.",
+            ));
+        }
+        let sums = match leg.subtype.as_str() {
+            ACCOUNT_TRANSFER => &mut self.accounts,
+            _ => &mut self.balances,
+        };
+        add(sums, balance(&leg.code), &leg.parsed.amount)
+    }
+
+    fn notices(&self, mapper: &mut Mapper) {
+        let open = |sums: &BTreeMap<String, PriceNumber>| {
+            sums.iter()
+                .filter(|(_, sum)| !is_zero(sum).unwrap_or(false))
+                .map(|(code, sum)| match sum.exact() {
+                    Ok(sum) => format!("{sum} {code}"),
+                    Err(_) => code.clone(),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let accounts = open(&self.accounts);
+        if !accounts.is_empty() {
+            mapper.notice(format!(
+                "Kraken moved funds between your own Kraken accounts (net {accounts}). Kassiber left these moves out, because the coins are still yours, but it does not read the other account: anything sold or sent from there is missing"
+            ));
+        }
+        let balances = open(&self.balances);
+        if !balances.is_empty() {
+            mapper.notice(format!(
+                "Kraken's ledger shows only one side of some moves between your spot, staking and earn balances (net {balances}). Kassiber left them out, so compare your Kraken balance"
+            ));
+        }
+    }
+}
+
+/// A `transfer` whose row does not say what it was, or an own move whose two
+/// sides differ: stored with its sign, never booked by it
+/// (`file_import::unclassified`).
+fn unclassified(leg: &Leg) -> Result<Event, AppError> {
+    let parsed = leg.parsed.clone();
+    emit(Entry {
+        provider: "Kraken",
+        external_id: parsed.external_id,
+        occurred_at: parsed.occurred_at,
+        inbound: at_least_zero(&parsed.amount)?,
+        asset: leg.code.clone(),
+        amount: parsed.amount,
+        fee: parsed.fee,
+        kind: crate::file_import::UNCLASSIFIED_MOVEMENT_KIND,
+        raw: parsed.raw,
+        description: Some("Kraken transfer".into()),
+        pricing: None,
+    })
 }
 
 /// The legs of one `refid`: one crypto leg against fiat (a buy or a sell),
@@ -974,7 +1257,7 @@ fn moved(leg: &Leg) -> Result<i64, AppError> {
 fn trade(
     refid: &PyStr,
     group: &[&Leg],
-    by_id: &[(PyStr, Py)],
+    by_id: &BTreeMap<PyStr, Py>,
     fees_only: bool,
     mapper: &mut Mapper,
 ) -> Result<Vec<Event>, AppError> {

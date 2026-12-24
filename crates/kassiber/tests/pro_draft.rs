@@ -169,7 +169,7 @@ fn scoped_review_and_export_stay_local_and_leave_the_book_unchanged() {
     let scope = json!({"workspace_id":"ws","profile_id":"p"});
     let queued = call(
         &desk,
-        "ui.wallets.signers",
+        "ui.wallets.signing",
         &json!({"wallet":"w","action":"queue","proposal":args,"expected_scope":scope}),
     );
     let rev = &queued["data"]["queued"]["revision"];
@@ -192,7 +192,7 @@ fn scoped_review_and_export_stay_local_and_leave_the_book_unchanged() {
     assert!(!summary["data"].to_string().contains("psbt"));
     let resumed = call(
         &desk,
-        "ui.wallets.signers",
+        "ui.wallets.signing",
         &json!({"action":"resume","wallet":"w","revision":rev,"expected_scope":scope}),
     );
     assert_eq!(resumed["data"]["psbt"], exported["data"]["psbt"]);
@@ -211,13 +211,13 @@ fn scoped_review_and_export_stay_local_and_leave_the_book_unchanged() {
     let operate = |op: &str, rev: &Value| {
         call(
             &desk,
-            "ui.wallets.signers",
+            "ui.wallets.signing",
             &json!({"wallet":"w","action":op,"revision":rev,"expected_scope":scope}),
         )
     };
     let saved = call(
         &desk,
-        "ui.wallets.signers",
+        "ui.wallets.signing",
         &json!({"wallet":"w","action":"queue","proposal":args,"expected_scope":scope}),
     );
     let active = &saved["data"]["queued"]["revision"];
@@ -286,7 +286,7 @@ fn public_key_review_creates_a_descriptor_wallet_without_sync() {
     let setup = json!({"signers":[{"key":"tpubDCdXCCt6F9BvmsPk8R6rmZLiFz6jYKcgSNEGvmV7U44XTBe46A6kHMCrRg45ZoiQ3aPCFWczELYvhq66vp2GXRLZEXaTTJ4XcZiT21Uvy92","path":"m/84'/1'/0'","fingerprint":"aa00bb11","name":"Board Chair"}],"network":"signet","required":1,"expected_scope":scope});
     let policy = call(&desk, "ui.wallets.policy", &setup);
     let material = policy["data"]["material"].as_str().unwrap();
-    let kind = "ui.wallets.signers";
+    let kind = "ui.wallets.signing";
     let mut args = json!({"action":"create","label":"Treasury","material":material,"setup":setup});
     assert_eq!(call(&desk, kind, &args)["error"]["code"], "validation");
     args["expected_scope"] = scope.clone();
@@ -379,14 +379,14 @@ fn three_thousand_output_review_export_and_resume_use_the_real_wire() {
     args.as_object_mut().unwrap().remove("expected_scope");
     let queued = call(
         &desk,
-        "ui.wallets.signers",
+        "ui.wallets.signing",
         &json!({"action":"queue","wallet":"w","proposal":args,"expected_scope":scope}),
     );
     let rev = &queued["data"]["queued"]["revision"];
     assert!(rev.is_string(), "{}", queued["error"]);
     let reopened = call(
         &desk,
-        "ui.wallets.signers",
+        "ui.wallets.signing",
         &json!({"action":"resume","wallet":"w","revision":rev,"expected_scope":scope}),
     );
     assert_eq!(
@@ -847,7 +847,8 @@ fn offline_book_versions_record_file_import_and_confirmed_rollback_only_once() {
     assert_eq!(plan["transactions_to_delete"], 1);
     assert_eq!(history()["items"][0], imported);
     let mut rollback = support::Daemon::spawn(&d, &[]);
-    let args = json!({"batch":imported["batch"],"confirm":"DELETE","expected_scope":scope});
+    let args = json!({"batch":imported["batch"],"confirm":"DELETE",
+        "plan_digest":plan["plan_digest"],"expected_scope":scope});
     rollback.request("ui.imports.rollback", "rollback", Some(&args.to_string()));
     let answer: Value = serde_json::from_str(&rollback.terminal("rollback")).unwrap();
     assert_eq!(answer["data"]["rolled_back"], true);
@@ -930,6 +931,41 @@ fn btcpay_store_link_is_recorded_separately_from_fetch_attempts() {
     );
     assert_eq!(history()[0]["btcpay"], true);
     assert_eq!(history().as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn a_changed_wallet_key_is_recorded_once_in_the_book_history() {
+    const KEY: &str = "wpkh(0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798)";
+    let mut d = pro_desk("versioned-keys");
+    d.set_seed(support::DESKTOP_SQL);
+    d.change(r#"INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES ('file','w','p','File','wasabi','{}','2025')"#);
+    std::fs::write(
+        d.base.path().join("experimental-pro.experimental-sync"),
+        "true\n",
+    )
+    .unwrap();
+    let scoped = |kind: &str, mut args: Value| {
+        args["expected_scope"] = json!({"workspace_id":"w","profile_id":"p"});
+        let reply = call(&d, kind, &args);
+        assert_eq!(reply["kind"], kind, "{}", reply["error"]);
+        reply["data"].clone()
+    };
+    let history = || scoped("ui.books.exchange", json!({"action":"history"}))["items"].clone();
+    scoped(
+        "ui.books.exchange",
+        json!({"action":"register","name":"Desk"}),
+    );
+    let add = json!({"wallet":"file","expected_wallet_id":"file","wallet_material":KEY});
+    scoped("ui.wallets.add_key", add.clone());
+    let added = history();
+    assert_eq!(added[0]["kind"], "update", "{added}");
+    assert_eq!(added.as_array().unwrap().len(), 2);
+    assert!(!added.to_string().contains("0279be66"));
+    // The same key again changes nothing, so it adds no entry.
+    let mut again = add;
+    again["expected_scope"] = json!({"workspace_id":"w","profile_id":"p"});
+    call(&d, "ui.wallets.add_key", &again);
+    assert_eq!(history(), added);
 }
 
 #[test]
@@ -1162,7 +1198,7 @@ fn signing_queue_exchange_releases_both_sides_then_requires_local_apply() {
     use support::Daemon;
     fn step(d: &mut Daemon, mut args: Value) -> Value {
         let kind = match args["action"].as_str() {
-            Some("inbox" | "queue") => "ui.wallets.signers",
+            Some("inbox" | "queue") => "ui.wallets.signing",
             None => "ui.wallets.draft",
             _ => {
                 args["purpose"] = json!("queue");

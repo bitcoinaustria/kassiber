@@ -749,7 +749,7 @@ fn preset_permissions(p: &str) -> &'static str {
 
 /// A selectable card (`role="radio"`): `rounded-md border p-3 text-left`, chosen
 /// `border-primary bg-primary/5`.
-fn radio_card(
+pub(super) fn radio_card(
     tk: &Tk,
     key: &str,
     name: &str,
