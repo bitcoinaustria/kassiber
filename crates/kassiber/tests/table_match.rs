@@ -112,7 +112,7 @@ fn a_file_is_booked_once_however_often_and_however_it_is_read() {
         "plan": read["plan"], "digest": "0".repeat(64),
     });
     let refused = ask(&desk, "ui.wallets.import_file", &stale);
-    assert_eq!(refused["error"]["code"], "preview_stale", "{refused}");
+    assert_eq!(refused["error"]["code"], "import_preview_stale", "{refused}");
 
     // The same file again: known columns, nothing new.
     let again = match_file(&desk, None);
