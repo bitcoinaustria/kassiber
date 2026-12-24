@@ -37,6 +37,25 @@ pub(crate) fn ends(kind: &str) -> bool {
     )
 }
 
+fn report(output: &Output, event: Event) -> bool {
+    let (state, wallets) = match event {
+        Event::Changed(wallets) => ("live", wallets),
+        Event::Lost(wallets) => ("connecting", wallets),
+    };
+    let wallets = wallets.iter().map(|id| s(id.as_str())).collect();
+    let data = dict([("wallets", Value::List(wallets)), ("state", s(state))]);
+    output.event(EVENT, data).is_ok()
+}
+
+/// Ends the connections before a request that [`ends`] them. The desktop hears
+/// of it even if that request then fails, and names its wallets again.
+pub(crate) fn stop(daemon: &mut Daemon) {
+    let wallets = daemon.live_updates.stop();
+    if !wallets.is_empty() {
+        report(&daemon.output, Event::Lost(wallets));
+    }
+}
+
 /// `[{"wallet", "binding"}]`: every wallet with its switch on, and the consent
 /// it was switched on for.
 fn switched_on(args: Option<&Value>) -> Result<Option<BTreeMap<String, String>>, AppError> {
@@ -88,15 +107,7 @@ pub(crate) fn handle(daemon: &mut Daemon, args: Option<&Value>, id: &RequestId) 
         return Ok((Some(locked), false));
     }
     let output = daemon.output.clone();
-    let sink: Sink = Arc::new(move |event: Event| {
-        let (state, wallets) = match event {
-            Event::Changed(wallets) => ("live", wallets),
-            Event::Lost(wallets) => ("connecting", wallets),
-        };
-        let wallets = wallets.iter().map(|id| s(id.as_str())).collect();
-        let data = dict([("wallets", Value::List(wallets)), ("state", s(state))]);
-        output.event(EVENT, data).is_ok()
-    });
+    let sink: Sink = Arc::new(move |event| report(&output, event));
     let Daemon {
         book, live_updates, ..
     } = daemon;

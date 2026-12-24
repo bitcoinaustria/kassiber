@@ -1233,7 +1233,7 @@ impl Daemon {
             ));
         }
         if live_updates::ends(&kind_text) {
-            self.live_updates.stop();
+            live_updates::stop(self);
         }
         self.freshness_before_request(&kind_text)?;
         if kind_text == live_updates::KIND {

@@ -278,8 +278,12 @@ impl Drop for Session {
 pub struct Sessions(Vec<Session>);
 
 impl Sessions {
-    pub fn stop(&mut self) {
-        self.0.clear();
+    /// Ends every connection and names the wallets that had one.
+    pub fn stop(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.0)
+            .iter()
+            .flat_map(|session| session.bindings.keys().cloned())
+            .collect()
     }
 
     /// `"live"`, `"connecting"` (also between attempts), or `"off"`.

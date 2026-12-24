@@ -223,6 +223,10 @@ pub(crate) fn on_event(a: &mut App, env: &Value) {
             live.due.insert(id.to_owned());
         }
     }
+    if data["state"] != "live" {
+        // The daemon may have ended it for a request that changes the wallet or its server.
+        live.asked = None;
+    }
 }
 
 pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
@@ -439,12 +443,14 @@ mod tests {
         respond(&mut a, KIND, offered("b1"));
         on_event(&mut a, &notice("connecting"));
         step(&mut a);
-        assert_eq!(a.sent.len(), 2, "a lost connection asks for no sync");
+        assert!(!syncing(&a), "a lost connection asks for no sync");
+        assert_eq!(a.sent.len(), 3, "only for its wallets again");
+        respond(&mut a, KIND, offered("b1"));
         on_event(&mut a, &notice("live"));
         on_event(&mut a, &notice("live"));
         step(&mut a);
-        assert_eq!(a.sent.len(), 3);
-        let (kind, args) = kinds(&a)[2];
+        assert_eq!(a.sent.len(), 4);
+        let (kind, args) = kinds(&a)[3];
         assert_eq!(kind, SYNC);
         assert_eq!(args["expected_wallet_id"], "w");
         assert_eq!(args["live_binding"], "b1");
