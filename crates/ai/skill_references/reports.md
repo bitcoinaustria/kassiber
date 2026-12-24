@@ -661,8 +661,10 @@ For a trade between two people that left no export, compare its bank payment
 with `ui.source_funds.bank_lines.p2p`: a stored `line_id`, or the signed
 `amount` (negative paid for a purchase), `currency` and `booking_date`. Never
 ask for bank text or an account number. Tell the user about every candidate
-and every rival payment, and ask which one it was. Never treat a single
-candidate as the answer.
+and how many other payments could be meant (`rivals`), and ask which one it was. Never treat a single
+candidate as the answer. Once the user named the trade, pass its `operation`
+unchanged to `ui.review.plan`, show the tax effect, and apply it with one
+consent. A trade with `alone: true` goes into a plan of its own.
 
 Target-anchored proof-of-source workflow: pick the outgoing target
 transaction (e.g. a planned exchange sale), link upstream funding evidence,

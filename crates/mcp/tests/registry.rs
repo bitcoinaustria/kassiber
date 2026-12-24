@@ -376,9 +376,11 @@ fn frozen_residuals(definition: &mut Value) {
                 drop_choice(items, "type", "channel_close");
                 drop_choice(items, "type", "shared_residual_classification");
                 drop_choice(items, "type", "undo_shared_residual");
+                // Booking a compared bank payment came after Python.
+                drop_choice(items, "type", "p2p_trade");
                 if let Value::Dict(fields) = items {
                     fields.retain(|(k, _)| {
-                        !["close_fee_msat", "txids", "amount_msat"]
+                        !["close_fee_msat", "txids", "amount_msat", "trade"]
                             .iter()
                             .any(|key| *k == Key::from(*key))
                     });

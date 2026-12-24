@@ -30,7 +30,12 @@ pub(super) fn trade(
     let mut total = None;
     let mut consideration = None;
     let quantity = units(obs.principal);
-    if row["pricing_source_kind"] == "exchange_execution" && row["fiat_currency"] == currency {
+    if row["pricing_method"] == p2p::BOOKED {
+        // The booked payment is the whole price; no fee in fiat is known.
+        consideration = number(field(row, "fiat_value_exact"));
+        total = consideration.clone();
+    } else if row["pricing_source_kind"] == "exchange_execution" && row["fiat_currency"] == currency
+    {
         if let Some(ev) = fees::evidence(raw).filter(|v| v.currency == currency) {
             consideration = ev.consideration;
             total = ev.total;

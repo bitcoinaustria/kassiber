@@ -478,6 +478,18 @@ pub fn normalize(operations: &Value) -> Result<Value> {
             channel_close(operation)?;
             continue;
         }
+        if kind == "p2p_trade" {
+            // The comparison wrote it, and applying it rebuilds and compares it.
+            if !exact(operation, &["type", "transaction_id", "trade"])
+                || !matches!(get(operation, "trade"), Some(Value::Dict(_)))
+            {
+                return Err(error(
+                    "p2p_trade takes the operation of a payment comparison unchanged",
+                ));
+            }
+            trimmed(operation, "transaction_id")?;
+            continue;
+        }
         if kind == "classify_pair_residual" {
             if !exact(
                 operation,
