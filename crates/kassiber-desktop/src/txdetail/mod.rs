@@ -237,7 +237,9 @@ pub struct Open {
     pub scope: Option<Value>,
     /// The open "Explain" dialog of a Tax calculation row (`CapitalGainExplanation`): its
     /// reference and `ui.reports.explain_capital_gain`'s reply.
-    pub explain: Option<(Value, crate::app::Load<Value>)>,
+    pub explain: Vec<(Value, crate::app::Load<Value>)>,
+    /// What is unfolded in the Tax tab's calculation (`reports::report::extra::Pane`).
+    pub explain_open: Vec<String>,
 }
 
 static NEXT_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -325,7 +327,8 @@ impl Open {
             at_override: false,
             review: None,
             scope: None,
-            explain: None,
+            explain: vec![],
+            explain_open: vec![],
         }
     }
 
@@ -1056,7 +1059,12 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     )
                 }
                 "txd.history" => o.history = Some(r.data.clone()),
-                "txd.events" => o.events = Some(r.data.clone()),
+                "txd.events" => {
+                    o.events = Some(r.data.clone());
+                    if let Some(to) = &target {
+                        actions::follow_explanation(app, to);
+                    }
+                }
                 _ => o.commercial = Some(r.data.clone()),
             }
         }
@@ -1070,9 +1078,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         "txd.attachments" | "txd.events" | "txd.commercial" => {}
         "txd.explain" => {
             let Some(to) = target else { return };
-            // Only the dialog still explaining the reference that was asked.
-            if let Some((reference, load)) = panel_mut(app, &to).and_then(|o| o.explain.as_mut())
-                && *reference == to.key
+            // Only a calculation the panel still shows.
+            if let Some((_, load)) =
+                panel_mut(app, &to).and_then(|o| o.explain.iter_mut().find(|(r, _)| *r == to.key))
             {
                 *load = match &r.error {
                     Some(e) => crate::app::Load::Failed(e.clone()),
@@ -1218,7 +1226,6 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if o.links_open
         || o.confirmation.is_some()
         || o.explorer_open
-        || o.explain.is_some()
         || o.reuse.is_some()
         || o.revert_confirm.is_some()
         || o.select.is_some()

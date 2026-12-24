@@ -20,11 +20,14 @@ physical wallet outputs are not asserted to correspond to tax lots.
 
 Each row carries an explanation reference binding the database instance,
 workspace, profile, journal input version, processed timestamp and journal entry.
-The desktop offers links to the calculation and individual frozen source nodes.
-These links open the explanation directly, without the report screen's automatic
-journal refresh. A different book, changed input or rebuilt journal fails closed;
-links do not silently follow a new calculation. Source nodes display the retained
-transaction evidence for that calculation version. Custody links are bounded to
+The desktop unfolds the figures in place: in a sale's **Tax** tab, proceeds and
+cost open to where they come from. Up to eight acquisitions are listed, more are
+grouped by month, 50 lines at a time. After a rebuild an unfolded figure reads
+the new calculation. **Full calculation** links to a page with every exact digit
+(`/reports?result=<reference>`), which opens without the report screen's
+automatic journal refresh. A different book, changed input or rebuilt journal
+fails closed there; the link does not silently follow a new calculation. An
+acquisition opens its transaction as the book holds it now. Custody links are bounded to
 500 inspected decisions, with truncation explicit. Context includes incoming
 canonical eligible custody moves back through the result wallet history to the
 earliest retained engine source. Later moves and unrelated wallet branches are
