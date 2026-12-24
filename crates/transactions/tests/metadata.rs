@@ -1706,3 +1706,80 @@ fn guarded_undo_restores_a_whole_answer_until_one_of_its_fields_changes() {
     assert_eq!(kind().as_deref(), Some("buy"));
     assert_eq!(count(&book, "transaction_edit_events"), before);
 }
+
+/// Undo reads what the edit stored, not how the price came about: only a later
+/// change to the price itself blocks it.
+#[test]
+fn a_typed_sale_price_undoes_until_the_price_changes_again() {
+    use kassiber_transactions::metadata::PricingUpdate;
+    let price = |currency: &str| {
+        Command::Update(Box::new(kassiber_transactions::metadata::GroupedUpdate {
+            pricing: Some(PricingUpdate {
+                fiat_currency: s(currency),
+                fiat_value: s("650"),
+                source_kind: s("manual_override"),
+                ..Default::default()
+            }),
+            ..grouped()
+        }))
+    };
+    for (case, between, undone) in [
+        ("nothing", "", true),
+        (
+            // It divided the proceeds by the whole debit.
+            "stored by a released build",
+            "UPDATE transactions SET fiat_rate=64356.435643564356,
+                fiat_rate_exact='64356.435643564356435643564356436' WHERE id='tx';
+             UPDATE transaction_edit_fields SET after_value='\"64356.435643564356435643564356436\"'
+                WHERE field='fiat_rate';",
+            true,
+        ),
+        (
+            "payment confirmed",
+            "UPDATE transactions SET confirmed_at='2025-01-02T00:00:00Z' WHERE id='tx'",
+            true,
+        ),
+        (
+            "moved to another own wallet",
+            "UPDATE transactions SET wallet_id='second' WHERE id='tx'",
+            true,
+        ),
+        ("currency corrected later", "currency", false),
+    ] {
+        let (_tmp, book) = book();
+        let conn = book.connection();
+        conn.execute_batch(
+            "UPDATE transactions SET direction='outbound',amount=1010000000,fee=10000000,
+                amount_includes_fee=1 WHERE id='tx';
+             INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at)
+                VALUES('second','w','p','Warm','address','2025');",
+        )
+        .unwrap();
+        let result = run(&book, price("EUR"));
+        assert_eq!(get(&result, "fiat_rate_exact"), Some(&s("65000")));
+        let event = kassiber_envelope::py_str(get(&result, "history_event_id").unwrap());
+        if between == "currency" {
+            run(&book, price("USD"));
+        } else {
+            conn.execute_batch(between).unwrap();
+        }
+        let undo = Command::UndoEdit {
+            transaction: "tx".into(),
+            event,
+            source: "gui".into(),
+            reason: None,
+        };
+        match execute(conn, &scope(), &undo) {
+            Ok(_) => assert!(undone, "{case}"),
+            Err(error) => assert!(!undone && error.code == "conflict", "{case}: {error:?}"),
+        }
+        let unpriced: bool = conn
+            .query_row(
+                "SELECT fiat_rate_exact IS NULL AND fiat_value_exact IS NULL FROM transactions WHERE id='tx'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(unpriced, undone, "{case}");
+    }
+}

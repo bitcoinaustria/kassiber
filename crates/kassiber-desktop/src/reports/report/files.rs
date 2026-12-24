@@ -1816,7 +1816,17 @@ fn mount_export(
             } else {
                 tr("reports:files.tax.e1kv", &[("year", &y)])
             };
-            ("reports:files.tax.title", detail, refused, None)
+            let holdings = (fmt == Fmt::Pdf && at && !refused).then(|| {
+                switch_row(
+                    tk,
+                    "rep-austrian-holdings",
+                    t("reports:files.summary.coverToggle"),
+                    t("reports:files.tax.holdingsDetail"),
+                    ui.austrian_holdings,
+                    |a| a.reports.report.austrian_holdings = !a.reports.report.austrian_holdings,
+                )
+            });
+            ("reports:files.tax.title", detail, refused, holdings)
         }
         Fmt::WealthPdf | Fmt::WealthXlsx | Fmt::WealthCsv => (
             "reports:files.wealth.title",

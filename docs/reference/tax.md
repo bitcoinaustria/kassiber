@@ -605,6 +605,15 @@ A price override, from the CLI or a review plan's `price_override`, is in
 the book's currency and is stored as exact with that currency, whatever
 currency an unpriced row was imported with.
 
+A typed price applies to the amount sold, without the network fee, in the CLI,
+a review plan and the transaction editor. Enter the rate or the proceeds;
+Kassiber derives the other one. For a debit of 0.0101 BTC that includes a
+0.0001 BTC fee, proceeds of EUR 650 mean 0.0100 BTC at EUR 65,000. The fee
+still leaves the holdings with its cost basis. If the wallet does not say how
+much of the debit was fee, the whole debit counts as sold. If a debit only
+paid a fee, the price applies to that fee. Prices saved earlier stay as they
+are: for a sale whose proceeds you typed before this rule, type them again.
+
 Each row explains itself: `category`, `blocks_reports`, the `root` for rows
 that only follow from another transaction, `evidence` and the next `actions`
 (see [why a transaction is quarantined](custody-resolution.md#why-a-transaction-is-quarantined)).
@@ -930,8 +939,10 @@ commercial mining, and minting are visible as zero-value placeholders instead
 of disappearing from the handoff. The PDF, XLSX and CSV exports render one
 document in the [shared report design](report-design.md#austrian-sections), in
 German: the Kennzahl page with its section index, disposals and income with a
-`section` column, holdings, a landscape transaction appendix, explanations and
-FAQ. The workbook has one sheet per table; the CSV bundle has one machine-format
+`section` column, the year's movements, a landscape transaction appendix,
+explanations and FAQ. The workbook and the CSV bundle also list the holdings on
+the day of the export. The PDF covers the tax year alone; add
+`--include-snapshot` if it should show today's holdings too. The workbook has one sheet per table; the CSV bundle has one machine-format
 file per table plus `summary.csv` and `manifest.json`.
 
 See [../plan/06-austrian-tax-engine.md](../plan/06-austrian-tax-engine.md) for the broader design and remaining Austrian backlog, plus [../austrian-handoff.md](../austrian-handoff.md) for the current marker / carry-basis contract.

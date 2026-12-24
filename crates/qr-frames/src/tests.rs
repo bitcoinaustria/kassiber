@@ -85,6 +85,19 @@ fn a_missed_frame_is_recovered_from_mixed_ones() {
 }
 
 #[test]
+fn surplus_frames_change_nothing_and_are_not_collected_without_end() {
+    let frames = animation(400);
+    assert_eq!(read(&frames.join("\n")), Ok(account()));
+    // With as many frames and nothing complete, the export is given up.
+    let mut collector = Collector {
+        shared: Some((Format::Ur(ur::Kind::Account), 7)),
+        frames: (100..192).map(|n| (n, String::new())).collect(),
+        ..Collector::default()
+    };
+    assert_eq!(collector.push(&frames[0]), Err(Refusal::Unreadable));
+}
+
+#[test]
 fn two_animations_never_mix() {
     let frames = animation(2);
     let other = {
@@ -262,6 +275,7 @@ fn a_file_of_bbqr_frames_reads_like_the_camera() {
     for (text, refusal) in [
         (one.clone(), Refusal::Incomplete),
         (format!("{one}\nB$HU030161"), Refusal::Mixed),
+        (format!("{one}\nB$HJ0201{b}"), Refusal::Mixed),
         (
             format!("{one}\n{}", one.replace("0200", "020041")),
             Refusal::Mixed,

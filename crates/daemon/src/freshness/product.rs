@@ -451,12 +451,18 @@ pub(crate) fn handle(
             ));
         }
     }
-    // Forward only the wallet identity check, never test-only worker controls.
+    // Forward only the wallet identity check and a live update's narrower
+    // consent, never test-only worker controls.
     let wallet_guard;
     let execution_args = match (kind, get(args, "expected_wallet_id")) {
         ("ui.journals.process", _) => args,
         ("ui.wallets.sync" | CHECKED_SYNC, Some(expected)) => {
-            wallet_guard = dict([("expected_wallet_id", expected.clone())]);
+            let live = get(args, "live_binding").filter(|_| kind == CHECKED_SYNC);
+            wallet_guard = dict(
+                [("expected_wallet_id", expected.clone())]
+                    .into_iter()
+                    .chain(live.map(|binding| ("live_binding", binding.clone()))),
+            );
             &wallet_guard
         }
         _ => &empty,

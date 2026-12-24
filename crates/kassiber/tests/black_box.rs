@@ -43,6 +43,8 @@ mod legacy_migrations;
 mod maintenance_run;
 #[path = "black_box/mcp.rs"]
 mod mcp;
+#[path = "black_box/missing_price.rs"]
+mod missing_price;
 #[path = "black_box/privacy_mirror.rs"]
 mod privacy_mirror;
 #[path = "black_box/projects.rs"]
@@ -61,5 +63,7 @@ mod shell;
 mod transaction_dashboard;
 #[path = "black_box/transaction_graph.rs"]
 mod transaction_graph;
+#[path = "black_box/transfer_batch.rs"]
+mod transfer_batch;
 #[path = "black_box/wallet_completeness.rs"]
 mod wallet_completeness;

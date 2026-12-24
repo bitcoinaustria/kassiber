@@ -1,12 +1,12 @@
 //! Pair authoring is reviewed custody, never an ownership inference.
 use super::*;
-use super::{component_store as store, pair_spec as spec};
+use super::{component_store as store, pair_spec as spec, review_operations::MAX_EXACT_PAIRS};
 use kassiber_custody::{codec, components::review};
 use kassiber_envelope::{set, truthy};
 use kassiber_pydecimal::{Context, Rounding};
 use kassiber_store::rusqlite::params;
 use sql::{atomic, error};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const KINDS: &[&str] = &[
     "manual",
@@ -209,17 +209,22 @@ pub(super) fn active_refs(c: &Connection, scope: &Scope<'_>) -> Result<Vec<Value
             refs.push(dict([("id",value(&leg,"component_id")),("component_id",value(&leg,"component_id")),("out_transaction_id",if outbound{value(&leg,"transaction_id")}else{Value::Null}),("in_transaction_id",if outbound{Value::Null}else{value(&leg,"transaction_id")}),("kind",s("custody-component")),("policy",Value::Null),("term_kind",s("custody_component"))]));
         }
     }
+    let anchors = format!(
+        "SELECT id,asset FROM transactions WHERE id IN ({})",
+        store::ANCHORS
+    );
+    let assets: BTreeMap<_, _> = rows(c, &anchors, [scope.profile_id])?
+        .iter()
+        .map(|t| (text(t, "id"), value(t, "asset")))
+        .collect();
     for r in &mut refs {
         for side in ["out", "in"] {
-            let asset = rows(
-                c,
-                "SELECT asset FROM transactions WHERE id=?",
-                [text(r, &format!("{side}_transaction_id"))],
-            )?
-            .first()
-            .map(|r| value(r, "asset"))
-            .unwrap_or(Value::Null);
-            set(r, &format!("{side}_asset"), asset);
+            let asset = assets.get(&text(r, &format!("{side}_transaction_id")));
+            set(
+                r,
+                &format!("{side}_asset"),
+                asset.cloned().unwrap_or(Value::Null),
+            );
         }
     }
     Ok(refs)
@@ -343,6 +348,24 @@ pub(super) fn create_channel_close(
     atomic(c, || create(c, scope, args, sources, false, true))
 }
 
+/// Links pairs that share no transaction in one step.
+pub(super) fn create_batch(
+    c: &Connection,
+    scope: &Scope<'_>,
+    batch: &[Value],
+    sources: &dyn Sources,
+) -> Result<Vec<Value>> {
+    atomic(c, || {
+        let composed = batch
+            .iter()
+            .map(|args| compose(c, scope, args, sources, false, false))
+            .collect::<Result<Vec<_>>>()?;
+        let (pairs, drafts) = composed.into_iter().unzip();
+        store::confirm(c, scope, drafts)?;
+        Ok(pairs)
+    })
+}
+
 fn create(
     c: &Connection,
     scope: &Scope<'_>,
@@ -351,6 +374,21 @@ fn create(
     provider_swap: bool,
     channel_close: bool,
 ) -> Result<Value> {
+    let (pair, draft) = compose(c, scope, args, sources, provider_swap, channel_close)?;
+    store::confirm(c, scope, vec![draft])?;
+    store::invalidate(c, scope.profile_id)?;
+    Ok(pair)
+}
+
+/// A checked pair with its component, drafted but not active yet.
+fn compose(
+    c: &Connection,
+    scope: &Scope<'_>,
+    args: &Value,
+    sources: &dyn Sources,
+    provider_swap: bool,
+    channel_close: bool,
+) -> Result<(Value, store::Draft)> {
     let out = resolve(c, scope, &value(args, "tx_out"), "outbound")?;
     let inbound = resolve(c, scope, &value(args, "tx_in"), "inbound")?;
     let kind = present(args, "kind")
@@ -532,11 +570,10 @@ fn create(
         set(&mut plan, "lineage_id", value(&active, "lineage_id"));
         plan
     };
-    let id = store::activate(c, scope, &row, &mut plan, &text_source(args), None)?;
+    let draft = store::draft(c, scope, &row, &mut plan, &text_source(args), None)?;
     let mut out = project(&row, PUBLIC);
-    set(&mut out, "component_id", s(id));
-    store::invalidate(c, scope.profile_id)?;
-    Ok(out)
+    set(&mut out, "component_id", s(&draft.id));
+    Ok((out, draft))
 }
 fn text_source(args: &Value) -> String {
     present(args, "authored_source")
@@ -656,16 +693,52 @@ fn incomplete_pair(component: &str) -> AppError {
 }
 
 fn delete(c: &Connection, scope: &Scope<'_>, args: &Value, sources: &dyn Sources) -> Result<Value> {
-    let id = text(args, "pair_id");
-    let result = dict([("deleted", s(&id))]);
+    // A linked batch is undone in one step, and the memberships settle once.
+    let batch = get(args, "pair_ids").map(|ids| match ids {
+        Value::List(ids) => ids.as_slice(),
+        _ => &[],
+    });
+    if batch.is_some_and(|ids| !(1..=MAX_EXACT_PAIRS).contains(&ids.len())) {
+        return Err(AppError::new(
+            "validation",
+            format!("pair_ids names 1 to {MAX_EXACT_PAIRS} pairs"),
+        ));
+    }
+    let ids = batch.map_or_else(
+        || vec![text(args, "pair_id")],
+        |ids| ids.iter().map(py_str).collect(),
+    );
+    let mut result = Value::Null;
+    let mut unsettled = None;
+    for id in &ids {
+        let retired;
+        (result, retired) = unlink(c, scope, id, args, sources)?;
+        unsettled = retired.or(unsettled);
+    }
+    if let Some(now) = unsettled {
+        settle_memberships(c, scope, &now)?;
+    }
+    Ok(batch.map_or(result, |ids| dict([("deleted", Value::List(ids.to_vec()))])))
+}
+
+/// Retires one pair. Names the time when the profile's component memberships
+/// still have to follow ([`settle_memberships`]).
+fn unlink(
+    c: &Connection,
+    scope: &Scope<'_>,
+    id: &str,
+    args: &Value,
+    sources: &dyn Sources,
+) -> Result<(Value, Option<String>)> {
+    let result = dict([("deleted", s(id))]);
     let records = records::pair_records(c, scope, true)?;
     let Some(row) = records.iter().find(|r| text(r, "id") == id) else {
         // A term from an earlier revision can already be unlinked.
-        if !rows(c,"SELECT 1 FROM custody_component_economic_terms WHERE profile_id=? AND legacy_source_id=? AND term_kind='transaction_pair' LIMIT 1",[scope.profile_id,&id])?.is_empty(){return Ok(result);}
+        if !rows(c,"SELECT 1 FROM custody_component_economic_terms WHERE profile_id=? AND legacy_source_id=? AND term_kind='transaction_pair' LIMIT 1",[scope.profile_id,id])?.is_empty(){return Ok((result, None));}
         return Err(AppError::new("not_found", format!("Pair '{id}' not found")));
     };
     if truthy(&value(row, "deleted_at")) {
-        return Ok(result);
+        return Ok((result, None));
     }
     let active = rows(
         c,
@@ -689,6 +762,7 @@ fn delete(c: &Connection, scope: &Scope<'_>, args: &Value, sources: &dyn Sources
         })
         .collect::<Result<Vec<_>>>()?;
     let now = sources.now(c)?;
+    let mut unsettled = None;
     if !remaining.is_empty() {
         let mut plan = spec::group(&remaining, false)?;
         set(&mut plan, "lineage_id", value(&active, "lineage_id"));
@@ -705,30 +779,7 @@ fn delete(c: &Connection, scope: &Scope<'_>, args: &Value, sources: &dyn Sources
     } else {
         c.execute("UPDATE custody_components SET state='superseded',superseded_at=?,change_reason=COALESCE(?,change_reason) WHERE id=? AND state!='superseded'",params![now,format!("transaction_pair review deleted by {}",text_source(args)),text(&active,"id")]).map_err(error)?;
         store::invalidate(c, scope.profile_id)?;
-        let snapshot = store::snapshot(c, scope)?;
-        let computed = kassiber_custody::components::compute(&snapshot)
-            .map_err(|e| AppError::new("internal_error", e.message))?;
-        c.execute(
-            "DELETE FROM custody_component_transaction_memberships WHERE profile_id=?",
-            [scope.profile_id],
-        )
-        .map_err(error)?;
-        for component in computed["components"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|c| c["effective_state"] == "active")
-        {
-            let ids: BTreeSet<_> = component["legs"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter_map(|l| l["transaction_id"].as_str())
-                .collect();
-            for tx in ids {
-                c.execute("INSERT INTO custody_component_transaction_memberships(component_id,profile_id,transaction_id,created_at) VALUES(?,?,?,?)",params![component["id"].as_str().unwrap(),scope.profile_id,tx,now]).map_err(error)?;
-            }
-        }
+        unsettled = Some(now);
     }
     store::invalidate(c, scope.profile_id)?;
     // The removed pair's legs and terms, so it can be paired again.
@@ -741,7 +792,36 @@ fn delete(c: &Connection, scope: &Scope<'_>, args: &Value, sources: &dyn Sources
     }
     let mut result = result;
     set(&mut result, "pair", pair);
-    Ok(result)
+    Ok((result, unsettled))
+}
+
+/// Memberships of every component still active, after one was retired.
+fn settle_memberships(c: &Connection, scope: &Scope<'_>, now: &str) -> Result<()> {
+    let snapshot = store::snapshot(c, scope)?;
+    let computed = kassiber_custody::components::compute(&snapshot)
+        .map_err(|e| AppError::new("internal_error", e.message))?;
+    c.execute(
+        "DELETE FROM custody_component_transaction_memberships WHERE profile_id=?",
+        [scope.profile_id],
+    )
+    .map_err(error)?;
+    for component in computed["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["effective_state"] == "active")
+    {
+        let ids: BTreeSet<_> = component["legs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|l| l["transaction_id"].as_str())
+            .collect();
+        for tx in ids {
+            c.execute("INSERT INTO custody_component_transaction_memberships(component_id,profile_id,transaction_id,created_at) VALUES(?,?,?,?)",params![component["id"].as_str().unwrap(),scope.profile_id,tx,now]).map_err(error)?;
+        }
+    }
+    Ok(())
 }
 
 fn s(v: impl AsRef<str>) -> Value {

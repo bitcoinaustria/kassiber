@@ -213,7 +213,7 @@ The app embeds DM Sans and JetBrains Mono (SIL OFL 1.1,
 Rune's optional embedded fonts are disabled. The [desktop license directory](crates/kassiber-desktop/packaging/licenses/)
 contains the Lucide and Rune notices, the BSD-3-Clause notice for Rune SVG and the
 Apache-2.0 license for the Highlights code included by Rune.
-It also holds the notices of `minicbor`, `async-hwi` and of the HIDAPI C library that
+It also holds the notices of `minicbor`, `async-hwi`, `serialport` and of the HIDAPI C library that
 `hidapi` builds in. HIDAPI is used under its BSD-style license.
 
 | Package | Version policy | Role | License |
@@ -223,28 +223,31 @@ It also holds the notices of `minicbor`, `async-hwi` and of the HIDAPI C library
 | `serde` / `serde_json` | `1` | The daemon's JSONL protocol and the app's preference files | MIT OR Apache-2.0 |
 | `base64` | `0.22` | The shared extension SDK encodes package and form bytes for the daemon | MIT OR Apache-2.0 |
 | `keyring-core`, `apple-native-keyring-store`, `windows-native-keyring-store`, `zbus-secret-service-keyring-store` / `zeroize` | `1.0` / `1.8` | The same native credential stores and versions as the backend and the earlier Tauri desktop, so items they wrote keep working; passphrase buffers are cleared | MIT OR Apache-2.0 |
-| `ur` / `minicbor` | `=0.5.2` / `2` | BC-UR animated QR codes of public wallet exports (`crates/qr-frames`, used by the scanner and the sandboxed export reader): checksummed words, fountain-coded frames, and the CBOR records in them. Neither the standard library nor the existing decoders read them; `ur` already needs `minicbor`. No I/O. | MIT / BlueOak-1.0.0 |
+| `ur` / `minicbor` | `=0.5.2` / `2` | BC-UR animated QR codes of public wallet exports (`crates/qr-frames`, used by the scanner and the sandboxed export reader): checksummed words, fountain-coded frames, and the CBOR records in them. Neither the standard library nor the existing decoders read them; `ur` already needs `minicbor`. No I/O. `minicbor` also writes and reads a Jade's USB messages; the matching `async-hwi` feature would add an HTTP client and the unmaintained `serde_cbor`. | MIT / BlueOak-1.0.0 |
 | `miniz_oxide` | `0.8.9` (already locked) | Raw DEFLATE for BBQR frames (`crates/qr-frames`); the standard library has no inflater | MIT OR Zlib OR Apache-2.0 |
 | `qr_code` | `=2.0.0` | Offline descriptor QR encoding. The existing camera scanner only decodes QR codes. | MIT OR Apache-2.0 |
 | `async-hwi` | `=0.0.35` | Public account keys from a Ledger, BitBox02 or COLDCARD over USB HID. Neither the existing code nor the standard library speaks these device protocols. The features with an HTTP client or serial ports stay off. | BSD-3-Clause |
+| `serialport` | `=4.10.1`, default features off (no libudev) | The USB serial port Jade and Specter DIY speak on. The standard library cannot find or configure one on the three systems. Used unmodified; the app ships its notice with the source link. | MPL-2.0 |
+| `nusb` | `=0.2.10` | The vendor USB interface of a Trezor, which HIDAPI cannot open. Pure Rust, chosen over `trezor-client`, which links the LGPL library libusb and a protobuf runtime. | Apache-2.0 OR MIT |
 | `bitcoin` / `tokio` | `0.32` / `1` | Account paths and keys for these reads, and the runtime the device library needs. Both were already used by the backend. | CC0-1.0 / MIT |
 | `objc2` / `objc2-foundation` / `block2` / `dispatch2` / `core-foundation` / `security-framework` | macOS only | Touch ID, Keychain access control and the QR scanner's camera queue | MIT / Zlib OR Apache-2.0 OR MIT / MIT OR Apache-2.0 |
 
 Across macOS arm64, Linux x86-64 and arm64, and Windows x86-64, the shipped
-desktop uses 315 third-party packages including build dependencies.
+desktop uses 331 third-party packages including build dependencies.
 
 | License expression | Packages |
 | --- | ---: |
-| MIT OR Apache-2.0 | 135 |
-| MIT | 83 |
-| Apache-2.0 OR MIT | 44 |
+| MIT OR Apache-2.0 | 144 |
+| MIT | 84 |
+| Apache-2.0 OR MIT | 45 |
 | CC0-1.0 | 15 |
 | Apache-2.0 | 11 |
 | BSD-3-Clause | 4 |
 | Zlib OR Apache-2.0 OR MIT | 4 |
+| Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | 4 |
 | Unlicense OR MIT | 3 |
-| Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | 3 |
 | Unlicense | 2 |
+| BSD-2-Clause OR MIT OR Apache-2.0 | 2 |
 | 0BSD OR MIT OR Apache-2.0 | 1 |
 | BSD-2-Clause | 1 |
 | MITNFA | 1 |
@@ -256,14 +259,17 @@ desktop uses 315 third-party packages including build dependencies.
 | (MIT OR Apache-2.0) AND Unicode-3.0 | 1 |
 | BSD-2-Clause OR Apache-2.0 OR MIT | 1 |
 | BlueOak-1.0.0 | 1 |
+| MPL-2.0 | 1 |
+| MIT OR GPL-3.0-only | 1 |
 
-No MPL, GPL, LGPL or other copyleft-only package is compiled into the desktop
-app, and the lockfile lists no MPL crate. `r-efi` (UEFI targets only, offered
+`serialport` is the one copyleft package compiled into the desktop app. The
+MPL-2.0 covers its own files only, which are unmodified. No GPL or LGPL package is. `unescaper`, which
+`serialport` needs on Linux, is used under its MIT option. `r-efi` (UEFI targets only, offered
 under MIT OR Apache-2.0 OR LGPL-2.1-or-later) is listed but never built; should
 it ever be, it is used under MIT OR Apache-2.0.
 
 <details>
-<summary>Third-party packages for the shipped targets (315, from <code>cargo tree --no-default-features --edges normal,build</code> and <code>cargo metadata</code> per target)</summary>
+<summary>Third-party packages for the shipped targets (331, from <code>cargo tree --no-default-features --edges normal,build</code> and <code>cargo metadata</code> per target)</summary>
 
 | Package | Version | License | Source |
 | --- | --- | --- | --- |
@@ -307,6 +313,7 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `bitcoin_hashes` | 0.13.1 | CC0-1.0 | crates.io |
 | `bitcoin_hashes` | 0.14.101 | CC0-1.0 | crates.io |
 | `bitcoin_hashes` | 1.2.0 | CC0-1.0 | crates.io |
+| `bitflags` | 1.3.2 | MIT OR Apache-2.0 | crates.io |
 | `bitflags` | 2.13.2 | MIT OR Apache-2.0 | crates.io |
 | `blake2` | 0.10.6 | MIT OR Apache-2.0 | crates.io |
 | `block-buffer` | 0.10.4 | MIT OR Apache-2.0 | crates.io |
@@ -396,6 +403,8 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `indexmap` | 2.14.2 | Apache-2.0 OR MIT | crates.io |
 | `inout` | 0.1.4 | MIT OR Apache-2.0 | crates.io |
 | `inout` | 0.2.6 | MIT OR Apache-2.0 | crates.io |
+| `io-kit-sys` | 0.4.1 | MIT OR Apache-2.0 | crates.io |
+| `io-kit-sys` | 0.5.0 | MIT OR Apache-2.0 | crates.io |
 | `itertools` | 0.10.5 | MIT OR Apache-2.0 | crates.io |
 | `itertools` | 0.14.0 | MIT OR Apache-2.0 | crates.io |
 | `itoa` | 1.0.19 | MIT OR Apache-2.0 | crates.io |
@@ -408,13 +417,17 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `ledger_bitcoin_client` | 0.6.2 | Apache-2.0 | crates.io |
 | `libc` | 0.2.191 | MIT OR Apache-2.0 | crates.io |
 | `linux-raw-sys` | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | crates.io |
+| `linux-raw-sys` | 0.4.15 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | crates.io |
 | `log` | 0.4.35 | MIT OR Apache-2.0 | crates.io |
+| `mach2` | 0.4.3 | BSD-2-Clause OR MIT OR Apache-2.0 | crates.io |
+| `mach2` | 0.5.0 | BSD-2-Clause OR MIT OR Apache-2.0 | crates.io |
 | `memchr` | 2.8.3 | Unlicense OR MIT | crates.io |
 | `minicbor` | 2.3.1 | BlueOak-1.0.0 | crates.io |
 | `miniscript` | 12.3.8 | CC0-1.0 | crates.io |
 | `miniz_oxide` | 0.8.9 | MIT OR Zlib OR Apache-2.0 | crates.io |
 | `mio` | 1.2.5 | MIT | crates.io |
 | `multimap` | 0.8.3 | MIT OR Apache-2.0 | crates.io |
+| `nix` | 0.26.4 | MIT | crates.io |
 | `no-std-compat` | 0.4.1 | MIT | crates.io |
 | `noise-protocol` | 0.2.1 | Unlicense | crates.io |
 | `noise-rust-crypto` | 0.6.2 | Unlicense | crates.io |
@@ -425,6 +438,7 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `num-iter` | 0.1.46 | MIT OR Apache-2.0 | crates.io |
 | `num-rational` | 0.4.2 | MIT OR Apache-2.0 | crates.io |
 | `num-traits` | 0.2.19 | MIT OR Apache-2.0 | crates.io |
+| `nusb` | 0.2.10 | Apache-2.0 OR MIT | crates.io |
 | `objc2` | 0.6.5 | MIT | crates.io |
 | `objc2-core-foundation` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | crates.io |
 | `objc2-encode` | 4.1.0 | MIT | crates.io |
@@ -521,6 +535,7 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `rustc_version` | 0.4.1 | MIT OR Apache-2.0 | crates.io |
 | `rustix` | 0.38.44 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | crates.io |
 | `rustix` | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | crates.io |
+| `scopeguard` | 1.2.0 | MIT OR Apache-2.0 | crates.io |
 | `sec1` | 0.7.3 | Apache-2.0 OR MIT | crates.io |
 | `secp256k1` | 0.29.100 | CC0-1.0 | crates.io |
 | `secp256k1-sys` | 0.10.1 | CC0-1.0 | crates.io |
@@ -533,6 +548,7 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `serde_derive` | 1.0.229 | MIT OR Apache-2.0 | crates.io |
 | `serde_json` | 1.0.157 | MIT OR Apache-2.0 | crates.io |
 | `serde_repr` | 0.1.21 | MIT OR Apache-2.0 | crates.io |
+| `serialport` | 4.10.1 | MPL-2.0 | crates.io |
 | `sha2` | 0.10.9 | MIT OR Apache-2.0 | crates.io |
 | `sha2` | 0.11.1 | MIT OR Apache-2.0 | crates.io |
 | `shlex` | 2.0.1 | MIT OR Apache-2.0 | crates.io |
@@ -549,7 +565,9 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `syn` | 3.0.10 | MIT OR Apache-2.0 | crates.io |
 | `tempfile` | 3.27.0 | MIT OR Apache-2.0 | crates.io |
 | `thiserror` | 1.0.69 | MIT OR Apache-2.0 | crates.io |
+| `thiserror` | 2.0.24 | MIT OR Apache-2.0 | crates.io |
 | `thiserror-impl` | 1.0.69 | MIT OR Apache-2.0 | crates.io |
+| `thiserror-impl` | 2.0.24 | MIT OR Apache-2.0 | crates.io |
 | `tokio` | 1.54.1 | MIT | crates.io |
 | `tokio-macros` | 2.7.2 | MIT | crates.io |
 | `toml_datetime` | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | crates.io |
@@ -559,6 +577,7 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `tracing-attributes` | 0.1.31 | MIT | crates.io |
 | `tracing-core` | 0.1.36 | MIT | crates.io |
 | `typenum` | 1.20.1 | MIT OR Apache-2.0 | crates.io |
+| `unescaper` | 0.1.10 | MIT OR GPL-3.0-only | crates.io |
 | `unicode-ident` | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | crates.io |
 | `universal-hash` | 0.5.1 | MIT OR Apache-2.0 | crates.io |
 | `ur` | 0.5.2 | MIT | crates.io |
@@ -567,7 +586,10 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `which` | 4.4.2 | MIT | crates.io |
 | `windows-link` | 0.2.1 | MIT OR Apache-2.0 | crates.io |
 | `windows-native-keyring-store` | 1.1.0 | MIT OR Apache-2.0 | crates.io |
+| `windows-sys` | 0.52.0 | MIT OR Apache-2.0 | crates.io |
 | `windows-sys` | 0.61.2 | MIT OR Apache-2.0 | crates.io |
+| `windows-targets` | 0.52.6 | MIT OR Apache-2.0 | crates.io |
+| `windows_x86_64_msvc` | 0.52.6 | MIT OR Apache-2.0 | crates.io |
 | `winnow` | 1.0.5 | MIT | crates.io |
 | `x25519-dalek` | 2.0.1 | BSD-3-Clause | crates.io |
 | `zbus` | 5.19.0 | MIT | crates.io |

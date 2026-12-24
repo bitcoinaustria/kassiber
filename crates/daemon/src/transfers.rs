@@ -368,6 +368,7 @@ pub(crate) fn pairing_args(
         "route_pair",
         "method",
         "candidate_type",
+        "batch",
     ] {
         if let Some(value) = get(args, name) {
             set(&mut payload, name, value.clone());
@@ -587,7 +588,7 @@ fn normalize_pair_args(kind: &str, args: &mut Value, source: &str) -> Result<(),
                     .unwrap_or_else(|| default.into());
                 kassiber_envelope::set(args, name, s(v));
             }
-        } else {
+        } else if kind != "ui.transfers.unpair" || get(args, "pair_ids").is_none() {
             let id = get(args, "pair_id")
                 .filter(|v| kassiber_envelope::truthy(v))
                 .ok_or_else(|| AppError::new("validation", format!("{kind} requires pair_id")))?;

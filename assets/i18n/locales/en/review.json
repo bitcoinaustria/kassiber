@@ -1125,8 +1125,8 @@
       "count_one": "{{count}} to confirm",
       "count_other": "{{count}} to confirm",
       "why": "A linked transfer is not a sale. Unlinked, each side counts on its own.",
-      "pairExact_one": "Link {{count}} exact match",
-      "pairExact_other": "Link all {{count}} exact matches",
+      "pairExact_one": "Link {{count}} exact match…",
+      "pairExact_other": "Link {{count}} exact matches…",
       "route": "{{from}} to {{to}}",
       "to": "to",
       "fee": "fee {{amount}}",
@@ -1147,12 +1147,13 @@
       "bulk": {
         "title_one": "Link {{count}} exact match?",
         "title_other": "Link {{count}} exact matches?",
-        "body": "Each becomes a transfer between your own wallets using carrying value. Taxable matches, competing candidates and ownership proofs stay for individual review. Each step includes up to 50 matches. You can undo it right after.",
-        "cancel": "Cancel",
+        "body": "Each becomes a transfer between your own wallets and keeps its cost basis.",
+        "undo": "You can undo this right after.",
+        "line_one": "{{count}} transfer · {{amount}}",
+        "line_other": "{{count}} transfers · {{amount}}",
         "confirm_one": "Link {{count}}",
         "confirm_other": "Link {{count}}",
-        "reason": "Link reviewed exact transfers",
-        "none": "Nothing was linked: the exact matches changed. The list is up to date again."
+        "reason": "Link reviewed exact transfers"
       },
       "saving": "Saving…",
       "aboutLabel": "About suggested links",

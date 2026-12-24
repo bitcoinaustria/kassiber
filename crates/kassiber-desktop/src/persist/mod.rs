@@ -178,10 +178,12 @@ fn apply(app: &mut App, p: &UiPrefs) {
     a.scale = p.scale;
     a.nav_collapsed = p.nav_collapsed;
     a.wallet_key_exposure = p.wallet_key_exposure;
+    a.live_updates = p.live_updates.clone();
     a.developer_tools = p.developer_tools;
     a.ai_features = p.ai_features;
     a.alpha_visible = p.alpha_visible;
     a.right_panel_open = p.right_panel_open;
+    a.wallet_icons = p.wallet_icons.clone();
     let s = &mut app.settings.prefs;
     s.clear_clipboard = p.clear_clipboard;
     s.desktop_notifications = p.desktop_notifications;
@@ -406,6 +408,7 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
         alpha_visible: a.alpha_visible,
         nav_collapsed: a.nav_collapsed,
         wallet_key_exposure: a.wallet_key_exposure,
+        live_updates: a.live_updates.clone(),
         model_selection: selection.clone().map(|(p, m, _)| (p, m)),
         model_selection_row: selection.and_then(|(_, _, row)| {
             let r = row?;
@@ -437,6 +440,7 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
             .collect(),
         book_periods: store.book_periods.clone(),
         pinned_books: store.pinned_books.clone(),
+        wallet_icons: a.wallet_icons.clone(),
         table_sorts,
         chart_lens: app.chart.lens,
         chart_series: app.chart.vis,
@@ -500,6 +504,7 @@ impl UiPrefs {
             || self.chat_modes != old.chat_modes
             || self.tool_profiles != old.tool_profiles
             || self.explorer_fallbacks_allowed != old.explorer_fallbacks_allowed
+            || self.live_updates != old.live_updates
             || self.privacy != old.privacy
             || self.hide_on_unlock != old.hide_on_unlock
             || self.hide_on_screen_share != old.hide_on_screen_share
