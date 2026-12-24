@@ -630,6 +630,35 @@ pub fn masked(text: &str) -> String {
     kassiber_envelope::redaction::redact_secret_text(&out)
 }
 
+/// Whether `text` holds material that can spend bitcoin. Unlike the masking,
+/// this decides whether a file may be imported at all, so a run of ordinary
+/// words that all happen to be list words is not enough
+/// ([`recovery_phrase`]).
+pub(in crate::file_import) fn has_signing_material(text: &str) -> bool {
+    scan(text).iter().any(|hit| match hit.what {
+        What::Signing("bip39_word_list") => recovery_phrase(&text[hit.start..hit.end]),
+        What::Signing(_) => true,
+        What::Key(_) | What::LiquidDescriptor => false,
+    })
+}
+
+/// A run of list words that reads as a phrase: many different words, or
+/// exactly a phrase's length with a valid checksum. A column repeating
+/// "trade" is neither.
+pub(super) fn recovery_phrase(run: &str) -> bool {
+    let words: Vec<String> = run
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .filter(|word| !word.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let distinct: BTreeSet<&String> = words.iter().collect();
+    distinct.len() >= 8
+        || distinct.len() > 1
+            && words.len() <= 24
+            && bip39::Mnemonic::parse_in_normalized(bip39::Language::English, &words.join(" "))
+                .is_ok()
+}
+
 /// Every key, descriptor and piece of signing material in `text`, in order,
 /// without overlaps.
 pub(super) fn scan(text: &str) -> Vec<Hit> {

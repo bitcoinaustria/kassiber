@@ -303,6 +303,7 @@ impl Mapper {
         }
         if classes.iter().all(|class| *class == Class::Fiat) {
             self.fiat_only += 1;
+            self.tally.leave("fiat_only", 1);
             return false;
         }
         // Kept when the scope keeps one of its crypto assets. An excluded
@@ -323,6 +324,7 @@ impl Mapper {
         }
         if !kept {
             self.other += 1;
+            self.tally.leave("unsupported_asset", 1);
         }
         kept
     }
@@ -374,6 +376,18 @@ impl Mapper {
             true => self.fiat_only += 1,
             false => self.other += 1,
         }
+        let reason = if fiat {
+            "fiat_only"
+        } else {
+            "unsupported_asset"
+        };
+        self.tally.leave(reason, 1);
+    }
+
+    /// Counts source rows an export's reader does not book, for reasons
+    /// other than their asset (`assets::Tally::leave`).
+    pub fn left_out(&mut self, reason: &'static str, rows: usize) {
+        self.tally.leave(reason, rows as i64);
     }
 
     /// Maps one admitted event to its record.
@@ -452,6 +466,7 @@ impl Mapper {
     /// change, so nothing is stored.
     pub fn internal(&mut self) {
         self.internal += 1;
+        self.tally.leave("zero", 1);
     }
 
     /// Names a record id the provider's history shows never took effect (a

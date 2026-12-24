@@ -161,7 +161,10 @@ fn kind(tag: &str) -> String {
         _ => tag.replace(' ', "_"),
     }
 }
-pub(super) fn parse(rows: Vec<csv::Row>) -> Result<Vec<csv::Row>, AppError> {
+pub(super) fn parse(
+    rows: Vec<csv::Row>,
+    tally: &mut assets::Tally,
+) -> Result<Vec<csv::Row>, AppError> {
     let Some(first) = rows.first() else {
         return Ok(rows);
     };
@@ -187,7 +190,13 @@ pub(super) fn parse(rows: Vec<csv::Row>) -> Result<Vec<csv::Row>, AppError> {
         ));
     }
     rows.into_iter()
-        .filter_map(|row| record(row).transpose())
+        .filter_map(|row| {
+            let record = record(row);
+            if matches!(record, Ok(None)) {
+                tally.leave("fiat_only", 1);
+            }
+            record.transpose()
+        })
         .collect()
 }
 fn record(row: csv::Row) -> Result<Option<csv::Row>, AppError> {

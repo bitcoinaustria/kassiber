@@ -798,9 +798,15 @@ pub(in crate::file_import::exchange_api) fn map(
         }
         match row.status.trim().to_ascii_uppercase().as_str() {
             "COMPLETED" => completed.push((row, None)),
-            "CANCELED" | "CANCELLED" => canceled += 1,
+            "CANCELED" | "CANCELLED" => {
+                canceled += 1;
+                mapper.left_out("cancelled", 1);
+            }
             // The next sync imports it once Bitfinex completes it.
-            _ => unfinished += 1,
+            _ => {
+                unfinished += 1;
+                mapper.left_out("other", 1);
+            }
         }
         movements.insert(&row.id, row);
     }
@@ -925,6 +931,7 @@ pub(in crate::file_import::exchange_api) fn map(
         });
         book(entry, fits, "is a transfer without its other leg")?;
     }
+    mapper.left_out("zero", legs.len());
     if let Some((lone, ..)) = legs
         .iter()
         .find(|(e, _, paired)| e.amount.is_positive() && paired.is_none())

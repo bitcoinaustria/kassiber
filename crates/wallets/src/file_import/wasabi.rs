@@ -787,6 +787,11 @@ pub(super) fn load(file: &str) -> Result<Bundle, AppError> {
     load_payload(csv::read_json(file, "Wasabi bundle", false)?)
 }
 
+/// [`load`] over a bundle whose bytes were already read.
+pub(super) fn load_text(text: &str) -> Result<Bundle, AppError> {
+    load_payload(kassiber_pytext::loads(text).map_err(|_| invalid_response())?)
+}
+
 // An unlabelled RPC result could be a coin list or any other method.
 // Require the native transaction shape before interpreting amounts as sats.
 fn history_shape(row: &Py) -> bool {

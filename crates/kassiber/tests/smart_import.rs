@@ -5,12 +5,15 @@
 mod support;
 
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::fs;
 use support::Desk;
 
 const BITSTAMP: &str = include_str!("fixtures/smart_import/bitstamp.csv");
 const BLOCKPIT: &str = include_str!("fixtures/smart_import/blockpit.csv");
 const COINTRACKING: &str = include_str!("fixtures/smart_import/cointracking.csv");
+const WORDS: &str =
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 const PREVIEW: &str = "ui.wallets.inbox_preview";
 const PLAN: &str = "ui.wallets.inbox_plan";
 const APPLY: &str = "ui.wallets.inbox_apply";
@@ -31,7 +34,7 @@ fn same_private_offline_preview_on_both_surfaces() {
     fs::write(folder.join("c"), BLOCKPIT).unwrap();
     fs::write(folder.join("d"), COINTRACKING).unwrap();
     fs::write(folder.join("e.csv"), b"\x00\xffopaque-marker").unwrap();
-    fs::write(folder.join("f"), "seed,private-content-marker").unwrap();
+    fs::write(folder.join("f"), format!("private-content-marker {WORDS}")).unwrap();
     let before = desk.tables();
     let result = desk
         .command(&[
@@ -46,8 +49,20 @@ fn same_private_offline_preview_on_both_surfaces() {
     assert!(result.status.success(), "{result:?}");
     let cli: Value = serde_json::from_slice(&result.stdout).unwrap();
     let args = json!({"paths":[folder]});
-    let daemon = ask(&desk, PREVIEW, &args);
+    let mut daemon = ask(&desk, PREVIEW, &args);
     assert_eq!(daemon["kind"], PREVIEW, "{daemon}");
+    // Only the desktop that chose the files gets their base names back.
+    for (row, name) in daemon["data"]["files"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .zip(["a", "b.renamed", "c", "d", "e.csv", "f"])
+    {
+        assert_eq!(
+            row.as_object_mut().unwrap().remove("name"),
+            Some(json!(name))
+        );
+    }
     assert_eq!(cli["data"], daemon["data"]);
     for response in [&cli, &daemon] {
         assert!(!response.to_string().contains("marker"));
@@ -114,20 +129,34 @@ fn folder_plan(desk: &Desk, path: &std::path::Path) -> (Value, Value) {
 }
 
 fn selection_plan(desk: &Desk, paths: Value) -> (Value, Value) {
+    chosen_plan(desk, paths, json!([]))
+}
+
+/// The plan for every readable file under the user's choices, and the
+/// request that confirms all of it.
+fn chosen_plan(desk: &Desk, paths: Value, choices: Value) -> (Value, Value) {
     let preview = ask(desk, PREVIEW, &json!({"paths":paths}));
     let files = preview["data"]["files"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|f| f["status"] == "ready")
+        .filter(|f| f["digest"].is_string())
         .map(|f| json!({"index":f["index"],"digest":f["digest"]}))
         .collect::<Vec<_>>();
-    let mut args = json!({"paths":paths, "files":files,
+    let mut args = json!({"paths":paths, "files":files, "choices":choices,
         "expected_scope":{"workspace_id":"w","profile_id":"p"}});
     let result = ask(desk, PLAN, &args);
     check_private(&result);
     assert_eq!(result["kind"], PLAN, "{result}");
     let data = &result["data"];
+    // The plain list and the decisions name the same files.
+    let undecided: Vec<_> = data["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|decision| decision["index"].clone())
+        .collect();
+    assert_eq!(data["review"], json!(undecided));
     args["token"] = data["token"].clone();
     args["confirm"] = json!(true);
     args["selected"] = Value::Array(
@@ -139,6 +168,25 @@ fn selection_plan(desk: &Desk, paths: Value) -> (Value, Value) {
             .collect(),
     );
     (data.clone(), args)
+}
+
+/// Plans, confirms and returns the receipt.
+fn import(desk: &Desk, paths: Value, choices: Value) -> Value {
+    let (plan, args) = chosen_plan(desk, paths, choices);
+    let result = apply_folder(desk, &args);
+    assert_eq!(result["kind"], APPLY, "{plan} {result}");
+    result["data"].clone()
+}
+
+/// The transactions the book counts: number and total amount.
+fn counted(desk: &Desk) -> (i64, i64) {
+    desk.connection()
+        .query_row(
+            "SELECT count(*),COALESCE(sum(amount),0) FROM transactions WHERE excluded=0",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
 }
 
 fn check_private(result: &Value) {
@@ -156,11 +204,17 @@ fn check_private(result: &Value) {
 }
 
 fn apply_folder(desk: &Desk, args: &Value) -> Value {
+    let result = write_once(desk, APPLY, args);
+    check_private(&result);
+    result
+}
+
+/// A request that ends the daemon's session with its write.
+fn write_once(desk: &Desk, kind: &str, args: &Value) -> Value {
     let mut daemon = support::Daemon::spawn(desk, &[("KASSIBER_NO_EGRESS", "1")]);
-    daemon.request(APPLY, "apply", Some(&args.to_string()));
+    daemon.request(kind, "apply", Some(&args.to_string()));
     let result = serde_json::from_str(&daemon.terminal("apply")).unwrap();
     daemon.exit_cleanly();
-    check_private(&result);
     result
 }
 
@@ -176,7 +230,7 @@ fn folder_approval_covers_only_selected_sources_and_reopens_without_duplicates()
             include_str!("fixtures/smart_providers/binance.csv"),
             include_str!("fixtures/smart_providers/ledger.csv"),
             BITSTAMP,
-            "seed,private-content-marker",
+            WORDS,
         ],
     );
     let before = desk.tables();
@@ -263,8 +317,12 @@ fn folder_conflicts_stay_out_of_bulk_selection_and_stale_or_invalid_requests_do_
     );
     let before = desk.tables();
     let (plan, args) = folder_plan(&desk, &path);
-    assert_eq!(plan["review"], json!([1, 2]), "{plan}");
-    assert_eq!(args["selected"], json!([3, 4]));
+    // The first export goes in. The second tells the same purchase at another
+    // price, so it waits for an answer.
+    assert_eq!(plan["review"], json!([2]), "{plan}");
+    assert_eq!(plan["decisions"][0]["need"], "overlap");
+    assert_eq!(plan["decisions"][0]["files"], json!([1]));
+    assert_eq!(args["selected"], json!([1, 3, 4]));
     for (key, value) in [
         ("confirm", json!(false)),
         ("token", json!("tampered")),
@@ -272,7 +330,7 @@ fn folder_conflicts_stay_out_of_bulk_selection_and_stale_or_invalid_requests_do_
             "expected_scope",
             json!({"workspace_id":"w","profile_id":"other"}),
         ),
-        ("selected", json!([1, 3])),
+        ("selected", json!([2, 3])),
         ("selected", json!([3, 3])),
         ("selected", json!([])),
     ] {
@@ -307,8 +365,13 @@ fn bitvavo_and_blockpit_compare_the_original_reference_within_the_venue() {
     let shifted = export.replace("09:00", "09:01");
     fs::write(path.join("2"), &shifted).unwrap();
     let (plan, args) = folder_plan(&desk, &path);
-    assert_eq!(plan["review"], json!([1, 2]), "{plan}");
-    assert_eq!(args["selected"], json!([]));
+    assert_eq!(plan["review"], json!([2]), "{plan}");
+    assert_eq!(args["selected"], json!([1]));
+    // Taken anyway, the one purchase both files name is still booked once.
+    let taken = json!([{"index":2,"overlap":"import"}]);
+    let (plan, _) = chosen_plan(&desk, json!([path]), taken);
+    assert_eq!(plan["items"][1]["imported"], 0, "{plan}");
+    assert_eq!(plan["items"][1]["skipped"], 1);
 
     for different in [
         shifted.replace("Bitvavo", "Kraken"),
@@ -330,12 +393,15 @@ fn bitvavo_buy_and_swap_with_a_shifted_principal_require_review() {
         format!("{header}\n2024-01-02T09:01:00Z,Bitvavo,Trade,ETH,0.2,BTC,0.01,,,,sample-btc\n");
     let path = folder(&desk, &[&buy, &swap]);
     let (plan, mut args) = folder_plan(&desk, &path);
-    assert_eq!(plan["review"], json!([1, 2]), "{plan}");
-    assert_eq!(args["selected"], json!([]));
-    for index in [1, 2] {
-        args["selected"] = json!([index]);
-        assert_eq!(apply_folder(&desk, &args)["kind"], "error");
-    }
+    assert_eq!(plan["review"], json!([2]), "{plan}");
+    assert_eq!(args["selected"], json!([1]));
+    args["selected"] = json!([2]);
+    assert_eq!(apply_folder(&desk, &args)["kind"], "error");
+    // One bitcoin leg under one trade id: the whole swap stays out with it.
+    let taken = json!([{"index":2,"overlap":"import"}]);
+    let (plan, _) = chosen_plan(&desk, json!([path]), taken);
+    assert_eq!(plan["items"][1]["imported"], 0, "{plan}");
+    assert_eq!(plan["items"][1]["skipped"], 2);
 
     // The same reference on the other side of a swap is a different leg.
     fs::write(
@@ -365,8 +431,8 @@ fn bitfinex_trade_and_movement_numbers_are_independent() {
     )
     .unwrap();
     let (plan, args) = folder_plan(&desk, &path);
-    assert_eq!(plan["review"], json!([1, 2]), "{plan}");
-    assert_eq!(args["selected"], json!([]));
+    assert_eq!(plan["review"], json!([2]), "{plan}");
+    assert_eq!(args["selected"], json!([1]));
 }
 
 #[test]
@@ -377,16 +443,16 @@ fn folder_leaves_reused_provider_references_with_different_times_for_review() {
         &[BITSTAMP, &BITSTAMP.replace("2024-01-02", "2024-01-03")],
     );
     let (plan, args) = folder_plan(&desk, &path);
-    assert_eq!(plan["review"], json!([1, 2]));
-    assert_eq!(args["selected"], json!([]));
+    assert_eq!(plan["review"], json!([2]));
+    assert_eq!(args["selected"], json!([1]));
 
     // Another buy in the same time slot must not hide the reused ID.
     let another = BITSTAMP.replace("2,Main", "3,Main");
     let multiple = format!("{BITSTAMP}{}\n", another.lines().nth(1).unwrap());
     fs::write(path.join("1"), multiple).unwrap();
     let (plan, args) = folder_plan(&desk, &path);
-    assert_eq!(plan["review"], json!([1, 2]));
-    assert_eq!(args["selected"], json!([]));
+    assert_eq!(plan["review"], json!([2]));
+    assert_eq!(args["selected"], json!([1]));
 }
 
 #[test]
@@ -648,6 +714,8 @@ fn only_delimited_exports_become_repeat_sync_sources() {
                 let (changed, args) = folder_plan(&desk, &copy);
                 assert_eq!(changed["files"][0]["status"], "ready", "{changed}");
                 assert_eq!(changed["review"], json!([1]), "{changed}");
+                assert_eq!(changed["decisions"][0]["need"], "overlap");
+                assert_eq!(changed["decisions"][0]["detail"]["reason"], "dates");
                 assert_eq!(args["selected"], json!([]));
                 assert_eq!(desk.tables(), before);
                 // Keeping the earlier trade proves this is a second purchase.
@@ -775,12 +843,17 @@ fn existing_wallet_needs_matching_provider_ids_and_consistent_movements() {
     let repriced = BITSTAMP
         .replace("600.00", "800.00")
         .replace("30000.00", "40000.00");
-    for export in [&other, &repriced] {
-        assert_eq!(inspect(export)["review"], json!([1]));
-    }
+    // No shared record: the only Bitstamp wallet is proposed, not assumed.
+    let plan = inspect(&other);
+    assert_eq!(plan["items"][0]["destination"], "suggested", "{plan}");
+    assert_eq!(plan["items"][0]["label"], "Bitstamp");
+    let plan = inspect(&repriced);
+    assert_eq!(plan["review"], json!([1]), "{plan}");
+    assert_eq!(plan["decisions"][0]["need"], "overlap");
     let more = format!("{BITSTAMP}{}\n", other.lines().nth(1).unwrap());
     let plan = inspect(&more);
     assert_eq!(plan["items"][0]["new_wallet"], false, "{plan}");
+    assert_eq!(plan["items"][0]["destination"], "matched");
     assert_eq!(plan["items"][0]["imported"], 1);
     assert_eq!(plan["items"][0]["label"], "Bitstamp");
     assert_eq!(desk.tables()["transactions"].len(), 1);
@@ -882,8 +955,8 @@ fn complementary_exports_cannot_cover_a_different_account() {
         &[&stamp_history(&[1, 2]), &bridge, &stamp_history(&[3, 4])],
     );
     let (plan, args) = folder_plan(&desk, &path);
-    assert_eq!(plan["review"], json!([1, 2, 3]), "{plan}");
-    assert_eq!(args["selected"], json!([]));
+    assert_eq!(plan["review"], json!([2]), "{plan}");
+    assert_eq!(args["selected"], json!([1, 3]));
 }
 
 #[test]
@@ -894,8 +967,16 @@ fn ambiguous_tax_tool_purchases_in_one_export_stay_out_of_bulk_import() {
     let desk = fresh_book();
     let path = folder(&desk, &[&a, &b]);
     let (plan, args) = folder_plan(&desk, &path);
-    assert_eq!(plan["review"], json!([1, 2]), "{plan}");
-    assert_eq!(args["selected"], json!([]));
+    assert_eq!(plan["review"], json!([2]), "{plan}");
+    assert_eq!(args["selected"], json!([1]));
+    // The purchase that left one date and appeared on another is one purchase.
+    let taken = json!([{"index":2,"overlap":"import"}]);
+    let receipt = import(&desk, json!([path]), taken);
+    assert_eq!(receipt["items"][1]["imported"], 1, "{receipt}");
+    // Two equal purchases at one instant are ambiguous: the second is stored
+    // for review and counts nothing yet.
+    assert_eq!(receipt["items"][1]["held"], 1, "{receipt}");
+    assert_eq!(counted(&desk).0, 2);
 }
 
 #[test]
@@ -988,8 +1069,8 @@ fn the_same_movement_in_another_binance_account_is_not_an_export_version() {
     );
     let path = folder(&desk, &[original, &second]);
     let (plan, args) = folder_plan(&desk, &path);
-    assert_eq!(plan["review"], json!([1, 2]), "{plan}");
-    assert_eq!(args["selected"], json!([]));
+    assert_eq!(plan["review"], json!([2]), "{plan}");
+    assert_eq!(args["selected"], json!([1]));
     fs::rename(path.join("2"), desk.base_path().join("second")).unwrap();
     let (_, args) = folder_plan(&desk, &path);
     assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 2);
@@ -1004,7 +1085,7 @@ fn a_later_version_cannot_hide_a_changed_leg_or_an_excluded_match() {
     let changed = stamp_history(&[2, 3, 4]).replacen("0.00,EUR,912", "1.00,EUR,912", 1);
     let path = folder(&desk, &[&original, &changed]);
     let (plan, _) = folder_plan(&desk, &path);
-    assert_eq!(plan["review"], json!([1, 2]), "{plan}");
+    assert_eq!(plan["review"], json!([2]), "{plan}");
     fs::rename(path.join("2"), desk.base_path().join("later")).unwrap();
     let (_, args) = folder_plan(&desk, &path);
     assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 3);
@@ -1042,6 +1123,764 @@ fn ledger_live_smart_import_preserves_equal_outputs_to_two_accounts() {
             assert_eq!(desk.tables()["transactions"].len(), 2);
         }
     }
+}
+
+const RIVER: &str = "Date,Sent Amount,Sent Currency,Received Amount,Received Currency,Fee Amount,Fee Currency,Tag\n2024-05-01 10:00:00,100,EUR,0.002,BTC,1,EUR,Buy\n2024-05-02 10:00:00,,,100,EUR,,,Cash Deposit\n";
+const STRIKE: &str = "Reference,Date & Time (UTC),Transaction Type,Amount EUR,Fee EUR,Amount BTC,Fee BTC,BTC Price,Destination,Description,Transaction Hash,Note\ns-buy,8/22/2024 9:40,Purchase,-101,1,0.001,,100000,,,,\ns-cash,8/23/2024 9:40,Deposit,50,,,,,,,,\n";
+const TWENTYONE: &str = "id,transaction_date,buy_asset,buy_amount,sell_asset,sell_amount,fee_asset,fee_amount,transaction_type,note\none,01.01.2022 01:02:03,BTC,0.002,EUR,100,EUR,1,trade,purchase\ntwo,02.01.2022 01:02:03,EUR,50,,,,,deposit,\n";
+const PHOENIX: &str = "date,id,type,amount_msat,amount_fiat,fee_credit_msat,mining_fee_sat,mining_fee_fiat,service_fee_msat,service_fee_fiat,payment_hash,tx_id,destination,description\n2024-05-01T10:00:00Z,sample-1,lightning_received,100000000,,0,0,,0,,,,,\n";
+const POCKET: &str = "type,date,reference,price.currency,price.amount,cost.currency,cost.amount,fee.currency,fee.amount,value.currency,value.amount\nexchange,2025-01-02T10:00:00Z,order,EUR,,EUR,100,EUR,1.2,BTC,0.002\nwithdrawal,2025-01-03T10:00:00Z,withdraw,EUR,,EUR,0,BTC,0.00001,BTC,0.00199\n";
+const COINFINITY: &str = "Order ID,Type,Date,Amount EUR,Amount Crypto,Crypto,Rate EUR,Mining Fee Crypto,Total Fee EUR,Transaction\norder,sell,2025-01-02T10:00:00Z,100,0.002,BTC,,0,0,match\n";
+const DIVIDEND: &str = "id,amount,asset,divTime\n7,0.002,BTC,1735812000000\n";
+const COINOS: &str =
+    include_str!("../../../docs/exchanges/samples/coinosv3/coinos-history-2026-01-15.csv");
+const BISQ_TRADES: &str = include_str!("../../../docs/exchanges/samples/bisq/tradeHistory.csv");
+const BISQ_CHAIN: &str = include_str!("../../../docs/exchanges/samples/bisq/transactions.csv");
+
+fn bull_orders(txid: &str) -> String {
+    format!("ORDER_STATUS,PAYIN_AMOUNT,PAYIN_CURRENCY,PAYOUT_AMOUNT,PAYOUT_CURRENCY,COMPLETED_AT (UTC),TRANSACTION_ID\nCompleted,100,EUR,0.002,BTC,2024-05-01T10:00:00Z,{txid}\nCancelled,100,EUR,0.002,BTC,2024-05-02T10:00:00Z,{txid}\n")
+}
+
+fn bull_wallet(txid: &str) -> String {
+    format!("date,type,direction,amount_sats,amount_btc,fee_sats,status,txid,network,address,swap_id,preimage,total_swap_fees_sats,send_network,receive_network,send_txid,receive_txid\n2024-05-01T10:00:00Z,onchain,incoming,200000,0.002,0,confirmed,{txid},bitcoin,,,,,,,,\n2024-05-02T10:00:00Z,onchain,incoming,200000,0.002,0,failed,,bitcoin,,,,,,,,\n")
+}
+
+fn btcpay(txid: &str, amount: &str) -> String {
+    format!("Amount,Comment,Currency,Labels,Timestamp,TransactionId\n{amount},,BTC,,2024-05-01T10:00:00Z,{txid}\n")
+}
+
+fn wasabi(txid: &str) -> String {
+    json!([{"tx":txid,"datetime":"2024-05-01T10:00:00+00:00","amount":200000,"height":1,"label":"sample-note"}])
+        .to_string()
+}
+
+#[test]
+fn every_recognized_export_joins_the_plan_and_a_second_run_adds_nothing() {
+    let txid = "ab".repeat(32);
+    let reasons = |list: &[(&str, i64)]| -> Value {
+        list.iter()
+            .map(|(reason, count)| json!({"reason": reason, "count": count}))
+            .collect()
+    };
+    let fiat = [("fiat_only", 1)];
+    let cancelled = [("cancelled", 1)];
+    // Format, export, wallet label and kind, rows stored, of these held for
+    // review, rows left out.
+    type Case<'a> = (
+        &'a str,
+        String,
+        &'a str,
+        &'a str,
+        i64,
+        i64,
+        &'a [(&'a str, i64)],
+    );
+    let cases: Vec<Case> = vec![
+        ("strike_csv", STRIKE.into(), "Strike", "strike", 1, 0, &fiat),
+        ("river_csv", RIVER.into(), "River", "river", 1, 0, &fiat),
+        (
+            "21bitcoin_csv",
+            TWENTYONE.into(),
+            "21bitcoin",
+            "21bitcoin",
+            1,
+            0,
+            &fiat,
+        ),
+        (
+            "phoenix_csv",
+            PHOENIX.into(),
+            "Phoenix",
+            "phoenix",
+            1,
+            0,
+            &[],
+        ),
+        (
+            "btcpay_csv",
+            btcpay(&txid, "0.002"),
+            "BTCPay",
+            "custom",
+            1,
+            0,
+            &[],
+        ),
+        (
+            "wasabi_bundle",
+            wasabi(&txid),
+            "Wasabi",
+            "wasabi",
+            1,
+            0,
+            &[],
+        ),
+        (
+            "bullbitcoin_wallet_csv",
+            bull_wallet(&txid),
+            "Bull Bitcoin wallet",
+            "bullbitcoin",
+            1,
+            0,
+            &cancelled,
+        ),
+        // An exchange's order proves a price, not a holding: held for review.
+        (
+            "bullbitcoin_csv",
+            bull_orders(&txid),
+            "Bull Bitcoin",
+            "bullbitcoin",
+            1,
+            1,
+            &cancelled,
+        ),
+        (
+            "pocketbitcoin_csv",
+            POCKET.into(),
+            "Pocket Bitcoin",
+            "pocketbitcoin",
+            1,
+            1,
+            &[],
+        ),
+        (
+            "coinfinity_csv",
+            COINFINITY.into(),
+            "Coinfinity",
+            "coinfinity",
+            1,
+            1,
+            &[],
+        ),
+        (
+            "binance_supplemental_csv",
+            DIVIDEND.into(),
+            "Binance",
+            "binance",
+            1,
+            1,
+            &[],
+        ),
+    ];
+    std::thread::scope(|scope| {
+        for (format, export, label, kind, stored, held, left_out) in cases {
+            let left_out = reasons(left_out);
+            scope.spawn(move || {
+                let desk = fresh_book();
+                let path = folder(&desk, &[&export]);
+                let (plan, args) = folder_plan(&desk, &path);
+                assert_eq!(plan["decisions"], json!([]), "{format} {plan}");
+                let item = &plan["items"][0];
+                assert_eq!(item["format"], format, "{plan}");
+                assert_eq!(item["label"], label, "{plan}");
+                assert_eq!(item["destination"], "new");
+                assert_eq!(item["wallet_id"], Value::Null);
+                assert_eq!(item["imported"], stored, "{plan}");
+                assert_eq!(item["held"].as_i64().unwrap_or(0), held, "{plan}");
+                assert_eq!(item["left_out"], left_out, "{plan}");
+                let receipt = apply_folder(&desk, &args);
+                assert_eq!(receipt["data"]["imported"], stored, "{format} {receipt}");
+                assert_eq!(counted(&desk).0, stored - held, "{format}");
+                let stored_kind: String = desk
+                    .connection()
+                    .query_row("SELECT kind FROM wallets", [], |r| r.get(0))
+                    .unwrap();
+                assert_eq!(stored_kind, kind);
+                let before = desk.tables()["transactions"].len();
+                let again = import(&desk, json!([path]), json!([]));
+                assert_eq!(again["imported"], 0, "{format} {again}");
+                assert_eq!(again["items"][0]["new_wallet"], false, "{format} {again}");
+                assert_eq!(desk.tables()["transactions"].len(), before);
+                assert_eq!(desk.tables()["wallets"].len(), 1);
+            });
+        }
+    });
+}
+
+#[test]
+fn coinos_history_and_its_held_coin_import_without_the_savings_rows() {
+    let desk = fresh_book();
+    let path = folder(&desk, &[COINOS]);
+    let (plan, args) = folder_plan(&desk, &path);
+    assert_eq!(plan["decisions"], json!([]), "{plan}");
+    let item = &plan["items"][0];
+    let left: i64 = item["left_out"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|part| part["count"].as_i64().unwrap())
+        .sum();
+    let rows = COINOS.lines().count() as i64 - 1;
+    assert_eq!(item["imported"].as_i64().unwrap() + left, rows, "{plan}");
+    let held = item["held"].as_i64().unwrap();
+    let receipt = apply_folder(&desk, &args);
+    assert_eq!(receipt["data"]["imported"], item["imported"], "{receipt}");
+    assert_eq!(counted(&desk).0, item["imported"].as_i64().unwrap() - held);
+}
+
+#[test]
+fn bisq_asks_for_its_second_export_and_the_time_zone() {
+    let desk = fresh_book();
+    // The on-chain side of the first trade, from the wallet's own export.
+    let (deposit, payout) = ("a1".repeat(32), "b1".repeat(32));
+    let chain = format!("Amount,Comment,Currency,Labels,Timestamp,TransactionId\n-0.00605,,BTC,,2024-03-15T13:45:00Z,{deposit}\n0.031,,BTC,,2024-03-16T09:05:00Z,{payout}\n");
+    let path = folder(&desk, &[BISQ_TRADES]);
+    let (plan, _) = folder_plan(&desk, &path);
+    assert_eq!(plan["decisions"][0]["need"], "review", "{plan}");
+    assert_eq!(plan["decisions"][0]["detail"]["reason"], "companion");
+    fs::write(path.join("2"), BISQ_CHAIN).unwrap();
+    let (plan, _) = folder_plan(&desk, &path);
+    assert_eq!(plan["review"], json!([1, 2]), "{plan}");
+    for decision in plan["decisions"].as_array().unwrap() {
+        assert_eq!(decision["need"], "timezone");
+        assert_eq!(decision["files"], json!([1, 2]));
+    }
+    let zone = |name: &str| json!([{"index":1,"timezone":name}]);
+    let (plan, _) = chosen_plan(&desk, json!([path]), zone("Nowhere/Known"));
+    assert_eq!(plan["decisions"][0]["need"], "timezone", "{plan}");
+    let (plan, args) = chosen_plan(&desk, json!([path]), zone("Europe/Vienna"));
+    assert_eq!(args["selected"], json!([1, 2]), "{plan}");
+    assert_eq!(plan["items"][0]["export_group"], json!([1, 2]));
+    assert_eq!(plan["items"][0]["imported"], 0);
+    assert_eq!(plan["items"][0]["held"], 3);
+    assert_eq!(
+        plan["items"][0]["left_out"],
+        json!([{"reason":"cancelled","count":1}])
+    );
+    drop(args);
+    fs::write(path.join("3"), chain).unwrap();
+    let (plan, args) = chosen_plan(&desk, json!([path]), zone("Europe/Vienna"));
+    assert_eq!(plan["items"][0]["export_group"], json!([1, 2, 3]), "{plan}");
+    assert_eq!(plan["items"][0]["imported"], 3, "{plan}");
+    assert_eq!(plan["items"][1]["imported"], 0);
+    let mut half = args.clone();
+    half["selected"] = json!([1]);
+    assert_eq!(
+        apply_folder(&desk, &half)["error"]["details"]["cause"],
+        "linked_files"
+    );
+    let receipt = apply_folder(&desk, &args);
+    assert_eq!(receipt["data"]["imported"], 5, "{receipt}");
+    let balance: i64 = desk
+        .connection()
+        .query_row(
+            "SELECT sum(CASE direction WHEN 'inbound' THEN amount ELSE -amount END) FROM transactions
+             WHERE external_id LIKE 'bisq:%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    // An escrow returns everything it took.
+    assert_eq!(balance, 0);
+}
+
+#[test]
+fn an_order_prices_the_transaction_the_book_has_instead_of_adding_one() {
+    let desk = fresh_book();
+    let txid = "ab".repeat(32);
+    let path = folder(&desk, &[&btcpay(&txid, "0.002")]);
+    import(&desk, json!([path]), json!([]));
+    fs::write(path.join("1"), bull_orders(&txid)).unwrap();
+    let (plan, args) = folder_plan(&desk, &path);
+    let item = &plan["items"][0];
+    assert_eq!(item["wallet_id"], Value::Null, "{plan}");
+    assert_eq!(item["new_wallet"], false);
+    assert_eq!(
+        (&item["imported"], &item["updated"]),
+        (&json!(0), &json!(1))
+    );
+    let receipt = apply_folder(&desk, &args);
+    assert_eq!(receipt["kind"], APPLY, "{receipt}");
+    assert_eq!(counted(&desk), (1, 200_000_000));
+    assert_eq!(desk.tables()["wallets"].len(), 1);
+    let price: String = desk
+        .connection()
+        .query_row("SELECT fiat_value_exact FROM transactions", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(price, "100");
+}
+
+fn wallet_ids(plan: &Value) -> BTreeMap<String, Value> {
+    plan["wallets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| (w["label"].as_str().unwrap().to_owned(), w["id"].clone()))
+        .collect()
+}
+
+#[test]
+fn the_only_wallet_of_a_provider_is_suggested_and_the_user_can_choose_another() {
+    let desk = fresh_book();
+    let path = folder(&desk, &[&stamp_history(&[1])]);
+    import(&desk, json!([path]), json!([]));
+    fs::write(path.join("1"), stamp_history(&[2])).unwrap();
+    let paths = json!([path]);
+    let (plan, _) = folder_plan(&desk, &path);
+    let first = wallet_ids(&plan)["Bitstamp"].clone();
+    assert_eq!(plan["wallets"][0]["format_match"], true, "{plan}");
+    assert_eq!(plan["items"][0]["destination"], "suggested");
+    assert_eq!(plan["items"][0]["wallet_id"], first);
+    assert_eq!(plan["items"][0]["new_wallet"], false);
+    // A wallet of their own, by the provider's name or one they give.
+    for (label, name) in [(Value::Null, "Bitstamp 2"), (json!("Company"), "Company")] {
+        let choice = json!([{"index":1,"wallet":"new","label":label}]);
+        let (plan, _) = chosen_plan(&desk, paths.clone(), choice);
+        assert_eq!(plan["items"][0]["label"], name, "{plan}");
+        assert_eq!(plan["items"][0]["destination"], "chosen");
+        assert_eq!(plan["items"][0]["new_wallet"], true);
+    }
+    let receipt = import(
+        &desk,
+        paths.clone(),
+        json!([{"index":1,"wallet":"new","label":"Company"}]),
+    );
+    assert_eq!(receipt["imported"], 1);
+    // Two wallets fit now, so Kassiber asks instead of picking one.
+    fs::write(path.join("1"), stamp_history(&[3])).unwrap();
+    let (plan, _) = folder_plan(&desk, &path);
+    assert_eq!(plan["items"], json!([]), "{plan}");
+    assert_eq!(plan["decisions"][0]["need"], "wallet");
+    let ids = wallet_ids(&plan);
+    assert_eq!(plan["decisions"][0]["wallets"].as_array().unwrap().len(), 2);
+    for unknown in [json!("no-such-wallet"), json!("Company")] {
+        let (plan, _) = chosen_plan(&desk, paths.clone(), json!([{"index":1,"wallet":unknown}]));
+        assert_eq!(
+            plan["decisions"][0]["detail"]["reason"], "unknown_wallet",
+            "{plan}"
+        );
+    }
+    let choice = json!([{"index":1,"wallet":ids["Company"]}]);
+    let (plan, args) = chosen_plan(&desk, paths, choice);
+    assert_eq!(plan["items"][0]["label"], "Company", "{plan}");
+    // The confirmation is bound to the choice it was made with.
+    for other in [json!([]), json!([{"index":1,"wallet":first}])] {
+        let mut changed = args.clone();
+        changed["choices"] = other;
+        let refused = apply_folder(&desk, &changed);
+        assert_eq!(
+            refused["error"]["details"]["cause"], "plan_changed",
+            "{refused}"
+        );
+    }
+    assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 1);
+    assert_eq!(counted(&desk).0, 3);
+}
+
+#[test]
+fn yearly_exports_of_one_provider_fill_one_new_wallet() {
+    let desk = fresh_book();
+    let path = folder(
+        &desk,
+        &[
+            &stamp_history(&[1, 2]),
+            &stamp_history(&[3]),
+            &stamp_history(&[4]),
+        ],
+    );
+    let (plan, args) = folder_plan(&desk, &path);
+    assert_eq!(plan["decisions"], json!([]), "{plan}");
+    for item in plan["items"].as_array().unwrap() {
+        assert_eq!(item["label"], "Bitstamp");
+        assert_eq!(item["export_group"], json!([1, 2, 3]));
+    }
+    // A name given to one file names its wallet; the same name shares it.
+    let names = |second: &str, third: &str| {
+        let choices = json!([{"index":2,"label":second},{"index":3,"label":third}]);
+        let (plan, _) = chosen_plan(&desk, json!([path]), choices);
+        let items = plan["items"].as_array().unwrap().clone();
+        let labels: Vec<_> = items.iter().map(|item| item["label"].clone()).collect();
+        let groups: Vec<_> = items
+            .iter()
+            .map(|item| item["export_group"].clone())
+            .collect();
+        (labels, groups)
+    };
+    let (labels, groups) = names("Company", "company");
+    assert_eq!(labels, ["Bitstamp", "Company", "Company"]);
+    assert_eq!(groups, [Value::Null, json!([2, 3]), json!([2, 3])]);
+    let (labels, groups) = names("Company", "Savings");
+    assert_eq!(labels, ["Bitstamp", "Company", "Savings"]);
+    assert_eq!(groups, [Value::Null, Value::Null, Value::Null]);
+    assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 4);
+    assert_eq!(desk.tables()["wallets"].len(), 1);
+    // Another customer's statement is another account, never the same wallet.
+    let binance = include_str!("fixtures/smart_providers/binance.csv");
+    let other = "User_ID,UTC_Time,Account,Operation,Coin,Change,Remark\n200,2025-02-09 10:00:00,Spot,Deposit,BTC,0.03,\n";
+    for (file, export) in [("1", binance), ("2", other)] {
+        fs::write(path.join(file), export).unwrap();
+    }
+    fs::rename(path.join("3"), desk.base_path().join("done")).unwrap();
+    let (plan, _) = folder_plan(&desk, &path);
+    assert_eq!(plan["items"][0]["label"], "Binance", "{plan}");
+    assert_eq!(plan["items"][1]["label"], "Binance 2", "{plan}");
+    // Two providers never share a wallet, whatever it is called.
+    fs::write(
+        path.join("2"),
+        include_str!("fixtures/smart_providers/bitvavo.csv"),
+    )
+    .unwrap();
+    let same = json!([{"index":1,"label":"Exchange"},{"index":2,"label":"Exchange"}]);
+    let (plan, _) = chosen_plan(&desk, json!([path]), same);
+    assert_eq!(plan["items"][0]["label"], "Exchange", "{plan}");
+    assert_eq!(plan["items"][1]["label"], "Exchange 2", "{plan}");
+}
+
+#[test]
+fn a_bitcoin_wallet_takes_the_bitcoin_of_a_mixed_export() {
+    let desk = fresh_book();
+    let vavo = include_str!("fixtures/smart_providers/bitvavo.csv");
+    let mut lines = vavo.lines();
+    let (head, eth, btc) = (
+        lines.next().unwrap(),
+        lines.next().unwrap(),
+        lines.next().unwrap(),
+    );
+    let path = folder(&desk, &[&format!("{head}\n{btc}\n")]);
+    import(&desk, json!([path]), json!([]));
+    let later = btc
+        .replace("2024-01-02", "2024-02-02")
+        .replace("sample-btc", "sample-later");
+    fs::write(path.join("1"), format!("{head}\n{btc}\n{eth}\n{later}\n")).unwrap();
+    let (plan, args) = folder_plan(&desk, &path);
+    let item = &plan["items"][0];
+    assert_eq!(item["destination"], "matched", "{plan}");
+    assert_eq!(
+        (&item["crypto"], &item["imported"]),
+        (&json!(false), &json!(1))
+    );
+    assert_eq!(
+        item["left_out"],
+        json!([{"reason":"unsupported_asset","count":1}])
+    );
+    assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 1);
+    assert_eq!(counted(&desk), (2, 2_000_000_000));
+}
+
+#[test]
+fn repeats_in_another_wallet_count_once_and_conflicts_wait_for_an_answer() {
+    let desk = fresh_book();
+    // The tax tool has the exchange's purchase and one of its own. The
+    // exchange has a second purchase the tax tool lacks.
+    let exchange = format!(
+        "{BITSTAMP}{}\n",
+        BITSTAMP
+            .lines()
+            .nth(1)
+            .unwrap()
+            .replace("2,Main", "3,Main")
+            .replace("01-02T", "01-05T")
+    );
+    let path = folder(&desk, &[&exchange, BLOCKPIT]);
+    let (plan, args) = folder_plan(&desk, &path);
+    assert_eq!(plan["decisions"], json!([]), "{plan}");
+    let second = &plan["items"][1];
+    assert_eq!(
+        (&second["imported"], &second["skipped"]),
+        (&json!(1), &json!(1)),
+        "{plan}"
+    );
+    assert_eq!(second["export_group"], json!([1, 2]));
+    assert_eq!(second["save_sync_path"], false);
+    let mut half = args.clone();
+    half["selected"] = json!([2]);
+    assert_eq!(
+        apply_folder(&desk, &half)["error"]["details"]["cause"],
+        "linked_files"
+    );
+    assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 3);
+    assert_eq!(counted(&desk), (3, 5_000_000_000));
+
+    // The same purchase at another price, from a third tool.
+    let other = COINTRACKING.replace(",200,", ",201,");
+    fs::write(path.join("1"), &other).unwrap();
+    fs::rename(path.join("2"), desk.base_path().join("done")).unwrap();
+    let (plan, _) = folder_plan(&desk, &path);
+    assert_eq!(plan["decisions"][0]["need"], "overlap", "{plan}");
+    let holder = wallet_ids(&plan)["Blockpit"].clone();
+    assert_eq!(plan["decisions"][0]["wallets"], json!([holder]));
+    let answer = |text: &str| json!([{"index":1,"overlap":text}]);
+    let (plan, _) = chosen_plan(&desk, json!([path]), answer("skip"));
+    assert_eq!(
+        (&plan["items"], &plan["decisions"]),
+        (&json!([]), &json!([]))
+    );
+    let (plan, _) = chosen_plan(&desk, json!([path]), answer("import"));
+    assert_eq!(plan["items"][0]["imported"], 0, "{plan}");
+    assert_eq!(plan["items"][0]["skipped"], 1);
+
+    // Another amount at that moment is another movement, if the user says so.
+    fs::write(path.join("1"), COINTRACKING.replace("0.01,", "0.03,")).unwrap();
+    let (plan, _) = folder_plan(&desk, &path);
+    assert_eq!(
+        plan["decisions"][0]["detail"]["reason"], "partly_booked",
+        "{plan}"
+    );
+    let receipt = import(&desk, json!([path]), answer("import"));
+    assert_eq!(receipt["imported"], 1, "{receipt}");
+    assert_eq!(counted(&desk), (4, 8_000_000_000));
+}
+
+#[test]
+fn a_covered_or_changed_export_can_be_taken_without_booking_anything_twice() {
+    let desk = fresh_book();
+    let path = folder(&desk, &[BITSTAMP, BLOCKPIT]);
+    let (plan, _) = folder_plan(&desk, &path);
+    assert_eq!(
+        plan["decisions"][0]["detail"]["reason"], "covered",
+        "{plan}"
+    );
+    assert_eq!(plan["decisions"][0]["files"], json!([2]));
+    let taken = json!([{"index":1,"overlap":"import"}]);
+    let receipt = import(&desk, json!([path]), taken.clone());
+    assert_eq!(receipt["imported"], 2, "{receipt}");
+    assert_eq!(counted(&desk), (2, 3_000_000_000));
+
+    // The exchange corrects a stored trade: the book keeps its own version.
+    let desk = fresh_book();
+    let path = folder(&desk, &[&stamp_history(&[1, 2])]);
+    import(&desk, json!([path]), json!([]));
+    let corrected =
+        stamp_history(&[1, 2, 3]).replacen("0.02000000,BTC,600.00", "0.02500000,BTC,750.00", 1);
+    fs::write(path.join("1"), corrected).unwrap();
+    let (plan, _) = folder_plan(&desk, &path);
+    assert_eq!(plan["decisions"][0]["need"], "overlap", "{plan}");
+    let receipt = import(&desk, json!([path]), taken.clone());
+    assert_eq!(receipt["imported"], 1, "{receipt}");
+    assert_eq!(counted(&desk), (3, 6_000_000_000));
+
+    // What the user excluded stays excluded.
+    desk.change("UPDATE transactions SET excluded=1");
+    let receipt = import(&desk, json!([path]), taken);
+    assert_eq!(receipt["imported"], 0, "{receipt}");
+    assert_eq!(counted(&desk).0, 0);
+    // Not even in another wallet.
+    fs::write(path.join("1"), stamp_history(&[1, 2])).unwrap();
+    let other = |overlap: Value| json!([{"index":1,"wallet":"new","overlap":overlap}]);
+    let (plan, _) = chosen_plan(&desk, json!([path]), other(Value::Null));
+    assert_eq!(
+        plan["decisions"][0]["detail"]["reason"], "excluded",
+        "{plan}"
+    );
+    let (plan, _) = chosen_plan(&desk, json!([path]), other(json!("import")));
+    assert_eq!(plan["items"][0]["imported"], 0, "{plan}");
+}
+
+#[test]
+fn a_chosen_wallet_never_doubles_an_account_another_wallet_holds() {
+    let desk = fresh_book();
+    let path = folder(&desk, &[&stamp_history(&[1, 2])]);
+    import(&desk, json!([path]), json!([]));
+    fs::write(path.join("1"), stamp_history(&[1, 2, 3])).unwrap();
+    let choice = json!([{"index":1,"wallet":"new","label":"Mine","overlap":"import"}]);
+    let receipt = import(&desk, json!([path]), choice);
+    assert_eq!(receipt["imported"], 1, "{receipt}");
+    assert_eq!(counted(&desk), (3, 6_000_000_000));
+}
+
+#[test]
+fn a_store_export_goes_to_the_wallet_that_has_its_transactions() {
+    let desk = fresh_book();
+    let txid = "ab".repeat(32);
+    let path = folder(&desk, &[&btcpay(&txid, "0.002")]);
+    import(&desk, json!([path]), json!([]));
+    // Another program's history of the same wallet.
+    fs::write(path.join("1"), wasabi(&txid)).unwrap();
+    let (plan, args) = folder_plan(&desk, &path);
+    assert_eq!(plan["items"][0]["label"], "BTCPay", "{plan}");
+    assert_eq!(plan["items"][0]["destination"], "matched");
+    assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 0);
+    assert_eq!(counted(&desk), (1, 200_000_000));
+}
+
+#[test]
+fn an_unreadable_row_is_named_and_the_other_files_still_import() {
+    let desk = fresh_book();
+    let broken = format!(
+        "{BITSTAMP}{}\n",
+        BITSTAMP
+            .lines()
+            .nth(1)
+            .unwrap()
+            .replace("2,Main", "3,Main")
+            .replace("0.02000000", "private-value")
+    );
+    let bank = "Booking Date;Amount;Currency;Description\n2024-01-01;-50.00;EUR;private-note\n";
+    let table = "When,Coins in,Remark\n2024-01-01,2,private-note\n";
+    let labels = "{\"type\":\"tx\",\"ref\":\"example\",\"label\":\"private-label\"}";
+    let path = folder(&desk, &[&broken, BLOCKPIT, bank, table, labels]);
+    let (plan, args) = folder_plan(&desk, &path);
+    assert_eq!(args["selected"], json!([2]), "{plan}");
+    let decision = |i: usize| &plan["decisions"][i];
+    assert_eq!(
+        *decision(0),
+        json!({"index":1,"need":"rows","detail":{"row":2,"reason":"amount"}})
+    );
+    for (at, need) in [(1, "review"), (2, "columns"), (3, "review")] {
+        assert_eq!(decision(at)["need"], need, "{plan}");
+    }
+    // Nothing of the broken file goes in, whatever the user answers.
+    for answer in [json!({"overlap":"import"}), json!({"wallet":"new"})] {
+        let mut choice = answer;
+        choice["index"] = json!(1);
+        let (plan, _) = chosen_plan(&desk, json!([path]), json!([choice]));
+        assert_eq!(plan["decisions"][0]["need"], "rows", "{plan}");
+    }
+    assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 2);
+}
+
+#[test]
+fn a_selection_beyond_the_entry_limit_imports_the_files_that_were_read() {
+    let desk = fresh_book();
+    let path = folder(&desk, &[COINTRACKING]);
+    for index in 0..520 {
+        fs::write(path.join(format!("x{index}")), "").unwrap();
+    }
+    let (plan, args) = folder_plan(&desk, &path);
+    assert_eq!(plan["truncated"], true);
+    assert_eq!(args["selected"], json!([1]), "{:?}", plan["items"]);
+    assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 1);
+}
+
+#[test]
+fn malformed_requests_name_their_cause() {
+    let desk = fresh_book();
+    let path = folder(&desk, &[COINTRACKING]);
+    let (_, args) = folder_plan(&desk, &path);
+    let before = desk.tables();
+    for (key, value, cause) in [
+        ("choices", json!([{"index":1,"wallet":""}]), "choices"),
+        (
+            "choices",
+            json!([{"index":1,"path":"private-path"}]),
+            "choices",
+        ),
+        ("choices", json!([{"index":1,"overlap":"both"}]), "choices"),
+        ("choices", json!([{"index":1},{"index":1}]), "choices"),
+        ("choices", json!([{"index":9}]), "choices"),
+        ("files", json!([]), "files"),
+        (
+            "files",
+            json!([{"index":1,"digest":"other"}]),
+            "files_changed",
+        ),
+        ("selected", json!([]), "selection"),
+        ("selected", json!([2]), "not_planned"),
+        ("confirm", json!(false), "confirmation"),
+        ("token", json!("a".repeat(64)), "plan_changed"),
+        ("extra", json!(1), "fields"),
+    ] {
+        let mut bad = args.clone();
+        bad[key] = value;
+        let refused = apply_folder(&desk, &bad);
+        assert_eq!(
+            refused["error"]["details"]["cause"], cause,
+            "{key} {refused}"
+        );
+    }
+    assert_eq!(desk.tables(), before);
+}
+
+#[test]
+fn the_command_line_answers_a_plan_by_file_number() {
+    let desk = fresh_book();
+    let path = folder(&desk, &[&stamp_history(&[1]), BISQ_TRADES, BISQ_CHAIN]);
+    let run = |name: &str, extra: &[&str]| {
+        let output = desk
+            .command(&["wallets", name, "--path", path.to_str().unwrap()])
+            .args(extra)
+            .env("KASSIBER_NO_EGRESS", "1")
+            .output()
+            .unwrap();
+        serde_json::from_slice::<Value>(&output.stdout)
+            .or_else(|_| serde_json::from_slice(&output.stderr))
+            .unwrap()
+    };
+    let answers = [
+        "--wallet",
+        "1=new",
+        "--label",
+        "1=Company",
+        "--timezone",
+        "2=Europe/Vienna",
+    ];
+    let plan = run("inbox-plan", &answers);
+    check_private(&plan);
+    assert_eq!(plan["data"]["items"][0]["label"], "Company", "{plan}");
+    assert_eq!(plan["data"]["items"].as_array().unwrap().len(), 3);
+    let token = plan["data"]["token"].as_str().unwrap();
+    let confirm = ["--token", token, "--select", "1", "--confirm"];
+    let without = run("inbox-apply", &confirm);
+    assert_eq!(
+        without["error"]["details"]["cause"], "plan_changed",
+        "{without}"
+    );
+    let receipt = run("inbox-apply", &[&confirm[..], &answers[..]].concat());
+    assert_eq!(receipt["data"]["imported"], 1, "{receipt}");
+    for bad in [
+        ["--wallet", "new"],
+        ["--overlap", "0=import"],
+        ["--label", "1="],
+    ] {
+        assert_eq!(run("inbox-plan", &bad)["error"]["code"], "validation");
+    }
+}
+
+#[test]
+fn the_setup_opens_a_file_of_the_preview_only_while_it_is_unchanged() {
+    let desk = fresh_book();
+    let folder = desk.base_path().join("path-marker");
+    fs::create_dir(&folder).unwrap();
+    let table = "Date,Amount,Asset,Direction\n2024-01-02,0.02,BTC,inbound\n";
+    let file = folder.join("own-table.csv");
+    fs::write(&file, table).unwrap();
+    let labels = folder.join("p-labels");
+    let line = json!({"type":"tx","ref":"ab".repeat(32),"label":"sample"});
+    fs::write(&labels, line.to_string()).unwrap();
+    let preview = ask(&desk, PREVIEW, &json!({"paths":[folder]}));
+    let pick = |index: usize| {
+        let digest = &preview["data"]["files"][index - 1]["digest"];
+        json!({"paths":[folder],"index":index,"digest":digest})
+    };
+    const COLUMNS: &str = "ui.wallets.ledger_preview";
+    const LABELS: &str = "ui.metadata.bip329.preview";
+    let opened = ask(&desk, COLUMNS, &json!({"inbox":pick(1)}));
+    assert_eq!(opened["kind"], COLUMNS, "{opened}");
+    assert_eq!(opened["data"]["mapped"], 1, "{opened}");
+    let created = ask(
+        &desk,
+        "ui.wallets.create",
+        &json!({"label":"Own","kind":"custom"}),
+    );
+    assert_eq!(created["kind"], "ui.wallets.create", "{created}");
+    let imported = write_once(
+        &desk,
+        "ui.wallets.import_file",
+        &json!({"inbox":pick(1),"wallet":"Own","source_format":"generic_ledger"}),
+    );
+    assert_eq!(imported["data"]["imported"], 1, "{imported}");
+    let opened = ask(&desk, LABELS, &json!({"inbox":pick(2)}));
+    assert_eq!(opened["kind"], LABELS, "{opened}");
+    for (kind, args) in [
+        (
+            COLUMNS,
+            json!({"inbox":pick(1),"source_bytes_base64":"YQ=="}),
+        ),
+        (LABELS, json!({"inbox":pick(2),"file":labels})),
+        (COLUMNS, json!({"inbox":{"paths":[folder],"index":1}})),
+        (
+            COLUMNS,
+            json!({"inbox":{"paths":[folder],"index":1,"digest":pick(2)["digest"]}}),
+        ),
+    ] {
+        assert_eq!(ask(&desk, kind, &args)["kind"], "error");
+    }
+    let selection = pick(1);
+    fs::write(&file, table.replace("0.02", "0.03")).unwrap();
+    let stale = ask(&desk, COLUMNS, &json!({"inbox":selection}));
+    assert_eq!(stale["error"]["code"], "import_preview_stale", "{stale}");
+    assert!(!stale.to_string().contains("marker"));
 }
 
 const POLICY: &str = "wpkh(xpub6CFtfy4QXsEUW5CtgE7mZe1Lvs15Yw7ctjdyaDRy89JdhtyM1wFf8uY2BdyJ3JmAFfrHdw77hEit1ebVXxB2dytGAvq9mmQJ2c83G1q8P7A/0/*)";

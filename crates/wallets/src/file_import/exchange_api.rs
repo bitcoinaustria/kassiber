@@ -701,21 +701,13 @@ fn load_source(
     Ok(Some((rows, mapped.tally, mapped.voided)))
 }
 
-/// Parse the screened snapshot through the registered file reader. A voided
-/// payment needs the dedicated import's comparison against the live wallet.
-pub(super) fn screened_csv(
+/// [`load_file`] over a snapshot Smart Import already screened.
+pub(super) fn load_text(
     format: Format,
     text: &str,
     target: tax_platform::Target<'_>,
-) -> Result<(Vec<csv::Row>, assets::Tally), AppError> {
-    let Some((rows, tally, voided)) = load_source(format, ExportSource::Csv(text), Some(target))?
-    else {
-        return Err(preview_stale("selection"));
-    };
-    if !voided.is_empty() {
-        return Err(preview_stale("selection"));
-    }
-    Ok((rows, tally))
+) -> Result<Option<Loaded>, AppError> {
+    load_source(format, ExportSource::Csv(text), Some(target))
 }
 
 /// Refuses an exchange file export into a wallet that syncs the exchange's
@@ -893,7 +885,7 @@ pub(super) fn account(format: Format, api_source: Option<&str>) -> Option<Exchan
 /// A chain transaction hash (bitcoin, or `0x`-prefixed EVM). Some exchanges
 /// store a deposit's or withdrawal's hash as its id; one batched transaction
 /// can pay several accounts, so a hash never identifies the account.
-fn chain_hash(id: &str) -> bool {
+pub(super) fn chain_hash(id: &str) -> bool {
     let hex = id.strip_prefix("0x").unwrap_or(id);
     hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -903,7 +895,7 @@ fn chain_hash(id: &str) -> bool {
 /// without a time) and Bitcoin.de's statement rows. Two accounts can produce
 /// the same one, so it never identifies the account either. (Binance, whose
 /// ids are mostly built this way, takes no part at all: [`account`].)
-fn derived_id(id: &str) -> bool {
+pub(super) fn derived_id(id: &str) -> bool {
     let digits = |b: &[u8]| b.iter().all(u8::is_ascii_digit);
     // `2024-01-04T…`, `2024-01-04 …`, or compact `:20240104T123045`.
     let iso = |b: &[u8]| {

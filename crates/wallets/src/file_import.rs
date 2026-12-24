@@ -214,13 +214,13 @@ impl Format {
             )),
             Self::Phoenix => phoenix::parse(csv::load(file)?),
             Self::CoinosV3 => coinosv3::read(file).map(|(rows, _)| rows),
-            Self::River => river::parse(csv::load(file)?),
+            Self::River => river::parse(csv::load(file)?, &mut Default::default()),
             Self::Bull => bull::parse(csv::load(file)?, None, &mut Default::default()),
             Self::BullWallet => bull_wallet::parse(csv::load(file)?),
             Self::Coinfinity => coinfinity::parse(csv::load(file)?, None, &mut Default::default()),
-            Self::TwentyOne => twentyone::parse(csv::load(file)?),
-            Self::Strike => strike::parse(csv::load(file)?),
-            Self::Pocket => pocket::parse(csv::load(file)?),
+            Self::TwentyOne => twentyone::parse(csv::load(file)?, &mut Default::default()),
+            Self::Strike => strike::parse(csv::load(file)?, &mut Default::default()),
+            Self::Pocket => pocket::parse(csv::load(file)?, &mut Default::default()),
             Self::LedgerLive => ledgerlive::parse(csv::load(file)?, None, &mut Default::default()),
             Self::Ledger => ledger::load(file, None),
         }
@@ -2406,7 +2406,10 @@ fn run(
     };
     let bundle = match inline {
         Some(payload) => Some(wasabi::load_payload(payload)?),
-        None if request.format == Format::Wasabi => Some(wasabi::load(&request.file)?),
+        None if request.format == Format::Wasabi => Some(match reviewed {
+            Some(file) => wasabi::load_text(file.text()?)?,
+            None => wasabi::load(&request.file)?,
+        }),
         None => None,
     };
     let mut bisq_escrow = None;
@@ -2425,9 +2428,16 @@ fn run(
     } else if request.format == Format::Ledger {
         (ledger::load_table(&request.file, column_map, table)?, None)
     } else if request.format == Format::BullWallet {
-        (bull_wallet::parse_all(csv::load(&request.file)?)?, None)
+        let rows = match reviewed {
+            Some(file) => csv::rows(file.text()?)?,
+            None => csv::load(&request.file)?,
+        };
+        (bull_wallet::parse_all(rows)?, None)
     } else if request.format == Format::CoinosV3 {
-        let (rows, skipped) = coinosv3::read(&request.file)?;
+        let (rows, skipped) = match reviewed {
+            Some(file) => coinosv3::read_text(file.text()?)?,
+            None => coinosv3::read(&request.file)?,
+        };
         coinos = Some(skipped);
         (rows, None)
     } else if request.format == Format::Bisq {
@@ -2443,8 +2453,15 @@ fn run(
                 escrow: &wallet.id,
                 timezone: request.timezone.as_deref(),
             },
-            &request.file,
-            request.companion.as_deref(),
+            |companion| match (reviewed, companion) {
+                (Some(file), false) => csv::rows(file.text()?).map(Some),
+                (Some(file), true) => file.companion_text()?.map(csv::rows).transpose(),
+                (None, false) => csv::load(&request.file).map(Some),
+                (None, true) => (request.companion.as_deref())
+                    .filter(|file| !file.is_empty())
+                    .map(csv::load)
+                    .transpose(),
+            },
         )?;
         let rows = std::mem::take(&mut parsed.rows);
         bisq_escrow = Some(parsed);
@@ -2455,16 +2472,22 @@ fn run(
             scope,
             wallet: &wallet.label,
         };
-        if let Some(reviewed) = reviewed {
-            reviewed.check_scope(target.scope)?;
-            reviewed.load(target)?
-        } else {
-            let (rows, tally, ids) = request.format.load_for_voided(&request.file, target)?;
-            voided = ids;
-            (rows, tally)
-        }
+        let (rows, tally, ids) = match reviewed {
+            Some(file) => file.read(Some(target))?.scoped(),
+            None => request.format.load_for_voided(&request.file, target)?,
+        };
+        voided = ids;
+        (rows, tally)
     } else {
-        (request.format.load(&request.file)?, None)
+        match reviewed {
+            Some(file) => (file.read(None)?.rows, None),
+            None => (request.format.load(&request.file)?, None),
+        }
+    };
+    // Rows the plan found in another wallet or file stay out, by position.
+    let rows = match reviewed {
+        Some(file) => file.without_repeats(rows),
+        None => rows,
     };
     // A Bull Bitcoin wallet imports only the rows of its configured network,
     // and Lightning rows only where the book proves their network.

@@ -8,6 +8,42 @@ use kassiber_wallets::{config, descriptors, material, Operation};
 use serde_json::{json, Value as Json};
 use std::io::{Read, Write};
 
+/// The `INDEX=VALUE` answers of a Smart Import plan, one object per file.
+fn inbox_choices(namespace: &Namespace) -> Result<Value, AppError> {
+    let mut choices: Vec<(i64, Value)> = Vec::new();
+    for key in ["wallet", "label", "timezone", "overlap"] {
+        let Some(Value::List(answers)) = namespace.get(&format!("inbox_{key}")) else {
+            continue;
+        };
+        for answer in answers {
+            let text = kassiber_envelope::py_str(answer);
+            let (index, value) = text
+                .split_once('=')
+                .and_then(|(index, value)| Some((index.trim().parse::<i64>().ok()?, value)))
+                .filter(|(index, value)| *index > 0 && !value.trim().is_empty())
+                .ok_or_else(|| {
+                    AppError::new("validation", format!("--{key} needs INDEX=VALUE"))
+                        .with_hint("Use the file number of the plan, for example --wallet 2=new.")
+                })?;
+            let at = choices.iter().position(|(known, _)| *known == index);
+            let at = at.unwrap_or_else(|| {
+                choices.push((index, dict([("index", Value::from(index))])));
+                choices.len() - 1
+            });
+            if kassiber_envelope::get(&choices[at].1, key).is_some() {
+                return Err(AppError::new(
+                    "validation",
+                    format!("--{key} is given twice for file {index}"),
+                ));
+            }
+            kassiber_envelope::set(&mut choices[at].1, key, s(value.trim()));
+        }
+    }
+    Ok(Value::List(
+        choices.into_iter().map(|(_, choice)| choice).collect(),
+    ))
+}
+
 pub fn execute(
     namespace: &Namespace,
     book: &mut dyn Book,
@@ -17,11 +53,12 @@ pub fn execute(
     stdin_is_tty: bool,
 ) -> Result<Value, AppError> {
     if let Some(command @ ("inbox-plan" | "inbox-apply")) = namespace.text("wallets_command") {
-        let args = dict(
+        let mut args = dict(
             ["paths", "token", "selected", "confirm"]
                 .into_iter()
                 .filter_map(|key| namespace.get(key).map(|value| (key, value.clone()))),
         );
+        kassiber_envelope::set(&mut args, "choices", inbox_choices(namespace)?);
         return book.inbox_batch(&args, command == "inbox-apply");
     }
     if let Some(command @ ("attach-btcpay" | "attach-bullbitcoin-wallet" | "sync-btcpay")) =

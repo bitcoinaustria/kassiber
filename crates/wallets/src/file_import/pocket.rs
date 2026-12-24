@@ -42,7 +42,10 @@ struct Withdrawal {
     date: String,
     index: usize,
 }
-pub(super) fn parse(rows: Vec<csv::Row>) -> Result<Vec<csv::Row>, AppError> {
+pub(super) fn parse(
+    rows: Vec<csv::Row>,
+    tally: &mut assets::Tally,
+) -> Result<Vec<csv::Row>, AppError> {
     exchange::headers(&rows, REQUIRED, "Pocket Bitcoin")?;
     let mut withdrawals = Vec::new();
     for (index, row) in rows.iter().enumerate() {
@@ -95,6 +98,20 @@ pub(super) fn parse(rows: Vec<csv::Row>) -> Result<Vec<csv::Row>, AppError> {
             .0;
         let withdrawal = withdrawals.remove(selected);
         pairs.insert(index, withdrawal.index);
+    }
+    let joined: std::collections::BTreeSet<usize> = pairs.values().copied().collect();
+    for (index, row) in rows.iter().enumerate() {
+        let c = Columns::unstripped(row);
+        match row_type(&c).as_str() {
+            "exchange" if bitcoin(&c, "cost.currency") == bitcoin(&c, "value.currency") => {
+                tally.leave("unsupported_asset", 1)
+            }
+            // A purchase carries the withdrawal that delivered it.
+            "exchange" => {}
+            "withdrawal" if joined.contains(&index) => {}
+            "deposit" if bitcoin(&c, "value.currency").is_none() => tally.leave("fiat_only", 1),
+            _ => tally.leave("other", 1),
+        }
     }
     rows.iter()
         .enumerate()
