@@ -1149,12 +1149,7 @@
     "maskAmounts": "Hide amount scale"
   },
   "imports": {
-    "connections": "Wallets & sources",
-    "sourcesHeading": "Connection sources",
-    "sourcesSubHeading": "Choose the source type. Only watch-only or read-only flows belong here.",
-    "actionConfigure": "Configure",
-    "actionSetup": "Setup",
-    "actionPlanned": "Planned"
+    "connections": "Wallets & sources"
   },
   "inbox": {
     "updating": "Updating the books…",

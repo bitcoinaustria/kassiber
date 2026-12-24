@@ -24,9 +24,16 @@ use crate::ui::{ic, sensitive};
 #[derive(Clone, Debug)]
 pub struct Source {
     pub filename: String,
-    pub bytes_b64: String,
+    pub content: Content,
     /// False for a browser-picked file the daemon cannot read by path: previewable, not importable.
     pub importable: bool,
+}
+
+/// What the daemon reads: the file's bytes, or the Smart Import selection it finds it in.
+#[derive(Clone, Debug)]
+pub enum Content {
+    Bytes(String),
+    Inbox(Value),
 }
 
 #[derive(Default)]
@@ -67,7 +74,10 @@ pub fn set_source(app: &mut App, source: Option<Source>) {
     app.wallets.add.form.amount_includes_fee = None;
     let Some(src) = source else { return };
     let generation = st.generation;
-    let args = json!({ "filename": src.filename, "source_bytes_base64": src.bytes_b64 });
+    let args = match src.content {
+        Content::Bytes(bytes) => json!({"filename": src.filename, "source_bytes_base64": bytes}),
+        Content::Inbox(selection) => json!({"inbox": selection}),
+    };
     if app
         .send("ui.wallets.ledger_preview", args, "wallets.ledger.preview")
         .is_some()
