@@ -811,6 +811,12 @@ pub fn exportable(app: &App) -> bool {
     report(app).is_some_and(|r| r["explain_gates"]["exportable"].as_bool() == Some(true))
 }
 
+/// Whether the reviewed report shows the deposit's transaction ID. A proof names it, so without it
+/// there is none to offer.
+fn names_deposit(app: &App) -> bool {
+    report(app).is_some_and(|r| !model::s(&r["target"], "external_id").is_empty())
+}
+
 pub fn fingerprint(app: &App) -> Option<String> {
     context(app)
         .map(|c| model::s(c, "review_fingerprint").to_owned())
@@ -2285,10 +2291,11 @@ pub fn export(app: &mut App, bundle: bool) {
     };
     let mut args = preview_args(c);
     args["expected_review_fingerprint"] = json!(fingerprint(app));
+    let provable = names_deposit(app);
     let Some(c) = app.provenance.sof.case.as_mut() else {
         return;
     };
-    let proof = std::mem::take(&mut c.proof);
+    let proof = std::mem::take(&mut c.proof) && provable;
     c.export_failure = None;
     c.completed = None;
     c.exporting = Some((bundle, recipe.clone(), None));
@@ -2865,11 +2872,12 @@ mod source_link_tests {
         sof.preview.current = key.clone();
         sof.preview.cache.insert(key.clone(), json!({
             "review_fingerprint":"fresh",
-            "report":{"report_options":{"omit_sections":["identifying_details"]},
+            "report":{"report_options":{"omit_sections":["identifying_details"]},"target":{"external_id":"ab"},
                 "explain_gates":{"exportable":true}, "disclosure_preview":{"txids":[],"attachments":[]}}
         }));
         sof.diagram.current = key.clone();
         sof.diagram.cache.insert(key.clone(), json!({}));
+        assert!(names_deposit(&app));
         let shown = recipe_key(&app);
         app.provenance.sof.case.as_mut().unwrap().proof = true;
         confirm_pdf(&mut app, "older preview");

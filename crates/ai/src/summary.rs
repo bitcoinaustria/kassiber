@@ -569,6 +569,11 @@ pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr,
                 .py(&map_text(report, |report| report.replace('_', " ")))
                 .push(" as ")
                 .py(&map_text(format, kassiber_pytext::upper))
+                .push(if crate::mutate::proven(arguments) {
+                    " with a Kassiber Proof. It discloses the totals of all years and wallets"
+                } else {
+                    ""
+                })
                 .done(),
             _ => text("Export report artifact"),
         },
@@ -576,6 +581,12 @@ pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr,
             Some(format) => Text::default()
                 .push("Export source-funds ")
                 .py(format)
+                .push(if crate::mutate::proven(arguments) {
+                    " with a Kassiber Proof. It names the deposit's transaction ID and asks \
+                     the wallets' own servers for transactions the book lacks"
+                } else {
+                    ""
+                })
                 .done(),
             None => text("Export source-funds case"),
         },

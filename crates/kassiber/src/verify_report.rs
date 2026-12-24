@@ -8,7 +8,7 @@ fn check(mut input: impl Read) -> Option<serde_json::Value> {
     let mut len = [0; 4];
     input.read_exact(&mut len).ok()?;
     let size = u32::from_le_bytes(len) as usize;
-    if size > 1024 * 1024 {
+    if size > kassiber_verify::proof::MAX_BYTES {
         return None;
     }
     let mut companion = vec![0; size];

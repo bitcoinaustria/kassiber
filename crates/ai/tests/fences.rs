@@ -1570,6 +1570,58 @@ fn confirmation_export_requires_scope_and_only_projects_pdf_metadata() {
 }
 
 #[test]
+fn a_proof_is_forwarded_only_where_one_exists_and_says_when_it_asks_servers() {
+    let mut fake = book();
+    let mut state = consented();
+    let load = |raw: &str| kassiber_pytext::loads(raw).unwrap();
+    for (tool, raw) in [
+        (
+            "ui.reports.export",
+            r#"{"report":"wealth","format":"pdf","proof":true}"#,
+        ),
+        (
+            "ui.source_funds.export",
+            r#"{"case":"c1","format":"bundle","proof":true}"#,
+        ),
+    ] {
+        let refused = write(&mut fake, &mut state, tool, load(raw), None);
+        assert_eq!(reason(&refused).as_deref(), Some("validation"), "{raw}");
+    }
+    assert!(fake.writes.is_empty());
+    let report = load(r#"{"report":"full","format":"csv","proof":true}"#);
+    let funds = load(r#"{"case":"c1","format":"pdf","proof":true}"#);
+    write(
+        &mut fake,
+        &mut state,
+        "ui.reports.export",
+        report.clone(),
+        None,
+    );
+    write(
+        &mut fake,
+        &mut state,
+        "ui.source_funds.export",
+        funds.clone(),
+        None,
+    );
+    assert_eq!(
+        fake.writes,
+        [
+            "ui.reports.export_csv:gui",
+            "ui.source_funds.export_pdf:gui"
+        ]
+    );
+    for written in &fake.written {
+        assert_eq!(get(written, "proof"), Some(&Value::Bool(true)));
+    }
+    let entry = |name| kassiber_ai::get_tool(name).unwrap();
+    assert!(!entry("ui.reports.export").egresses_with(&report));
+    assert!(entry("ui.source_funds.export").egresses_with(&funds));
+    let plain = load(r#"{"case":"c1","format":"pdf"}"#);
+    assert!(!entry("ui.source_funds.export").egresses_with(&plain));
+}
+
+#[test]
 fn report_exports_never_silently_drop_wallet_filters() {
     let mut fake = book();
     let mut state = consented();

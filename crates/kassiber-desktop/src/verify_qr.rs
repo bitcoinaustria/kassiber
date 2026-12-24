@@ -12,8 +12,8 @@ use crate::app::{App, ToastTone};
 use crate::i18n::{t, tr};
 use crate::new_export::{SaveError, write_companion};
 
-/// Far above any code the core writes; a larger file under that name is not one.
-const MAX_BYTES: u64 = 1024 * 1024;
+/// A code with the largest proof; a larger file under that name is not one.
+const MAX_BYTES: u64 = kassiber_verify::proof::MAX_BYTES as u64 + 64 * 1024;
 
 /// The code that belongs to the contents now at `export`. The highest number is the newest, and
 /// one older than the file it sits beside was made for earlier contents.

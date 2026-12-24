@@ -667,7 +667,7 @@
       "proofNoProgram": "This build cannot check proofs",
       "proofUpdate": "Update Kassiber and check again.",
       "proofInfoReport": "Proves proceeds, cost basis and gain. Recipients see the totals, not your wallets. Made on this device only.",
-      "proofInfoFunds": "Proves that all transactions are linked, without showing them. Asks your own server for missing blocks. Made on this device only."
+      "proofInfoFunds": "Proves that all transactions are linked. Only the deposit's transaction ID is visible. Asks your own server for missing blocks. Made on this device only."
     },
     "causeCount": "{{cause}} ({{count}})",
     "technicalRepeated": "{{message}} (×{{count}})",

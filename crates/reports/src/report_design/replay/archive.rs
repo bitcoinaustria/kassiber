@@ -66,7 +66,6 @@ pub(super) fn check(bytes: &[u8], totals: &Totals, lang: Lang, country: &str) ->
             || manifest["report"] != "full"
             || manifest["country"] != country
             || manifest.get("draft").is_some()
-            || manifest.get("privacy_mode").is_some()
             || listing.len() + 1 != members.len()
             || listing[0]["name"] != "summary.csv"
         {

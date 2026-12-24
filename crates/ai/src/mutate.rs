@@ -274,6 +274,11 @@ fn with(arguments: &Value, key: &str, value: Value) -> Value {
     arguments
 }
 
+/// Whether the call asks for a Kassiber Proof.
+pub(crate) fn proven(arguments: &Value) -> bool {
+    get(arguments, "proof") == Some(&Value::Bool(true))
+}
+
 const CONFIRMATION_PDF: &str = "ui.reports.export_transaction_confirmation_pdf";
 
 /// `_ai_report_export_target(arguments)`: the export kind and the arguments
@@ -375,10 +380,12 @@ pub fn report_export_target(arguments: &Value) -> Result<(&'static str, Value), 
         ])));
     };
     let allowed: &[&str] = match kind {
-        "ui.reports.export_pdf" | "ui.reports.export_csv" => &["wallet", "draft", "privacy_mode"],
+        "ui.reports.export_pdf" | "ui.reports.export_csv" => {
+            &["wallet", "draft", "privacy_mode", "proof"]
+        }
         // The book's tax year, resolved by the core like the Reports page's.
         "ui.reports.export_summary_pdf" => &["wallet", "wallets", "year", "draft", "privacy_mode"],
-        "ui.reports.export_xlsx" => &["wallet", "verify", "draft", "privacy_mode"],
+        "ui.reports.export_xlsx" => &["wallet", "verify", "draft", "privacy_mode", "proof"],
         "ui.reports.export_capital_gains_csv" => &["year", "privacy_mode"],
         "ui.reports.export_austrian_e1kv_pdf"
         | "ui.reports.export_austrian_e1kv_xlsx"
@@ -400,6 +407,12 @@ pub fn report_export_target(arguments: &Value) -> Result<(&'static str, Value), 
         ],
         _ => &["transaction", "transactions", "source_funds_case"],
     };
+    if get(arguments, "proof").is_some() && !allowed.contains(&"proof") {
+        return Err(AppError::new(
+            "validation",
+            "Only the full report and source-of-funds PDFs can carry a Kassiber Proof.",
+        ));
+    }
     // Filtering the generic tool arguments must never widen the selected scope.
     let wallet = get(arguments, "wallet");
     let wallets = get(arguments, "wallets");
@@ -606,7 +619,17 @@ fn mutate(
         } else {
             "ui.source_funds.export_bundle"
         };
-        let export_args = dict([("case", Value::Str(case))]);
+        let mut export_args = dict([("case", Value::Str(case))]);
+        if proven(arguments) {
+            if export_kind != "ui.source_funds.export_pdf" {
+                return Err(AppError::new(
+                    "validation",
+                    "Only the source-of-funds PDF can carry a Kassiber Proof.",
+                )
+                .into());
+            }
+            set(&mut export_args, "proof", Value::Bool(true));
+        }
         return scoped(runtime, host, &mut |book, _| {
             let mut payload =
                 redact_source_funds_for_ai(&book.mutate(export_kind, &export_args, "gui")?);

@@ -667,7 +667,7 @@
       "proofNoProgram": "Diese Version kann keine Proofs prüfen",
       "proofUpdate": "Aktualisiere Kassiber und prüfe erneut.",
       "proofInfoReport": "Beweist Erlöse, Anschaffungskosten und Gewinn. Empfänger sehen die Summen, nicht deine Wallets. Entsteht nur auf diesem Gerät.",
-      "proofInfoFunds": "Beweist, dass alle Transaktionen zusammenhängen, ohne sie zu zeigen. Fragt fehlende Blöcke bei deinem Server ab. Entsteht nur auf diesem Gerät."
+      "proofInfoFunds": "Beweist, dass alle Transaktionen zusammenhängen. Nur die TXID der Einzahlung ist sichtbar. Fragt fehlende Blöcke bei deinem Server ab. Entsteht nur auf diesem Gerät."
     },
     "causeCount": "{{cause}} ({{count}})",
     "technicalRepeated": "{{message}} (×{{count}})",

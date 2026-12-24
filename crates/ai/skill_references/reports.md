@@ -442,7 +442,9 @@ Ordinary exports use QR comparison only. On the CLI, `--proof` on
 adds a Kassiber Proof. For a tax report it shows that Kassiber's tax engine
 calculated the totals, and it discloses the totals of all years and wallets.
 For a source of funds it shows that confirmed transactions lead to the deposit
-without naming any other transaction. Links the blockchain does not show are
+without naming any other transaction. It names the deposit, so a case that
+hides the deposit's transaction ID gets no proof. In the assistant, set `proof`
+on `ui_reports_export` or `ui_source_funds_export` only when the user asks. Links the blockchain does not show are
 counted as stated by the holder. Making one takes seconds to a minute and
 several gigabytes of memory. A proof never shows that the data is complete,
 who made the report or that coins are unspent. Never project private proof

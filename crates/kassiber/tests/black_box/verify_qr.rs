@@ -381,4 +381,25 @@ fn a_proven_report_opens_again_and_a_changed_one_does_not() {
         assert!(open(&companion, &file).is_none());
     }
     assert_eq!(names(&out).len(), 4);
+
+    // The desktop leaves names out by default. The totals stay the same.
+    let kinds = ["ui.reports.export_csv", "ui.reports.export_xlsx"];
+    let requests: Vec<Value> = kinds
+        .iter()
+        .map(|kind| {
+            json!({"request_id": kind, "kind": kind, "args": {"privacy_mode": true, "proof": true}})
+        })
+        .collect();
+    let exports = book.path("exports/reports");
+    for line in &book.daemon(&requests)[..kinds.len()] {
+        let answer: Value = serde_json::from_str(line).unwrap();
+        let data = &answer["data"];
+        let name = data["filename"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{line}"));
+        let file = std::fs::read(exports.join(name)).unwrap();
+        let companion = std::fs::read(data["verify_qr"]["file"].as_str().unwrap()).unwrap();
+        let claims = open(&companion, &file).unwrap();
+        assert_eq!(claims["claim"]["kind"], "report");
+    }
 }

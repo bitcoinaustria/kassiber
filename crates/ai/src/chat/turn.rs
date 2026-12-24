@@ -1122,7 +1122,7 @@ impl Worker {
                     chat.consent.preapproval(
                         &lossy(&display_name),
                         entry.reversible,
-                        entry.egresses,
+                        entry.egresses_with(&call.arguments),
                     )
                 });
                 let needs_consent = consent_gated && preapproval.is_none();
@@ -1194,7 +1194,10 @@ impl Worker {
                             ),
                             ("arguments_preview", preview.clone()),
                             ("reversible", Value::Bool(entry.reversible)),
-                            ("egresses", Value::Bool(entry.egresses)),
+                            (
+                                "egresses",
+                                Value::Bool(entry.egresses_with(&call.arguments)),
+                            ),
                             (
                                 "can_allow_session",
                                 Value::Bool(!crate::consent::once_only(&entry.name)),
@@ -1222,7 +1225,7 @@ impl Worker {
                             &chat.cancelled,
                             consent_timeout,
                             entry.reversible,
-                            entry.egresses,
+                            entry.egresses_with(&call.arguments),
                         ),
                     };
                     let decided_at = host.now();

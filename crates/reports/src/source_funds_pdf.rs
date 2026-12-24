@@ -126,12 +126,23 @@ pub fn target(
     sources: &dyn kassiber_setup::Sources,
 ) -> Result<(String, String)> {
     let model = model(conn, args, sources)?;
-    let target = text(value(value(&model, "report"), "target"), "transaction_id");
+    let shown = value(value(&model, "report"), "target");
+    let target = text(shown, "transaction_id");
     let (_, profile) = kassiber_setup::references::scope(conn, args)?;
     if target.is_empty() {
         return Err(AppError::new(
             "proof_input_refused",
             "A planned sale has no transaction that a proof could follow",
+        ));
+    }
+    // The proof is about this one transaction, so it cannot leave its id out.
+    if text(shown, "external_id").is_empty() {
+        return Err(AppError::new(
+            "proof_names_deposit",
+            "A Kassiber Proof names the deposit's transaction ID, and this case leaves it out",
+        )
+        .with_hint(
+            "Show the deposit's transaction ID in the case, review it, then export again.",
         ));
     }
     Ok((text(&profile, "id"), target))
