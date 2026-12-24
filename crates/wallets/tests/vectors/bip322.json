@@ -1,5 +1,5 @@
 {
- "source": "https://github.com/bitcoin/bips/tree/37fa4ad3f499a7239741bae628f916a5338be9f4/bip-0322 (basic-test-vectors.json, generated-test-vectors.json), without the private keys. \"expected\" is what Kassiber answers; \"never valid\" marks the BIP's error vectors.",
+ "source": "https://github.com/bitcoin/bips/tree/37fa4ad3f499a7239741bae628f916a5338be9f4/bip-0322 (basic-test-vectors.json, generated-test-vectors.json, and the single-key cases of generated-negative-test-vectors.json), without the private keys. \"expected\" is what Kassiber answers; \"never valid\" marks the BIP's error vectors.",
  "message_hashes": [
   {
    "message": "",
@@ -363,6 +363,69 @@
    "address": "bc1p6jw2axp9yf25ftj2sytumrjspyrw7v5gy4zg2nm8n9ndfd4eyamqxwql4p",
    "message": "KOWVNEVAHBYFKJJLE4WCQ37DMI",
    "signature": "pofcHNidP8BALgCAAAABIGlmfCetQ0TJuRe8FqQIKWyzno553wxHY0/eEJb167IAAAAAADIAQAAsdlHtqOb1NKybMj9TIX0EUcmqPjW4JDwSeS9H6kXLeUAAAAAAAAAAABWUW9kUuUP6CoCUqeMqjLI5VdjAjJ045moMuNK6kukmQAAAAAAAAAAAFZRb2RS5Q/oKgJSp4yqMsjlV2MCMnTjmagy40rqS6SZAQAAAAAAAAAAAQAAAAAAAAAAAWp7AAAAAAEBKwAAAAAAAAAAIlEg1JyumCUiVUSuSoEXzY5QCQbvMoglRIVPZ5lm1La5J3YBCEIBQLyyK2u7G6/sK9q9AqGBrj45zZQ29MnCY6GOY6iOrsIbq+5KSzDiXgwu9viOfgjkQutJFAyJeDQLTx3M4Vsq4wIAAQErTkYFAAAAAAAiUSDhM/8zTiHCEx6s0l/kSBAuavGCOS6AyumKK4CIMRKi6QEIQgFAClyEXlMj3OP3vupZ7MZo4mZ/VbMQjQPuhSv/hGKw/vNLGpilGX0fqddKTci5Oj6z1jPFWDfcixsaeTZHm3ZvkAABAStORgUAAAAAACJRII2TnpxBOcxC+lYs5+c2tYlq0HV1Q7sLpzO9ddKkJVlpAQhCAUCMK3h/p4wxIsTQ/Opg+KLFFaoz3i+BIj+7krRERqNsuHUGUQFCw8py4CB4pcc+Gc0ShQpnQXT24odDu1oISayWAAEBK05GBQAAAAAAIlEgWmtej7ItXqv38Ewp41JKtVX4r7Svr3PBYIhsO7aSvbMBCEIBQFNRtcGU1iGuUCaG2CsUUJpoyucKWIGsJSywQElIhtKpUqTbr5Z3sWTSB3xMPEkU0BDkWISnPwVNOATB7zcEW1kAAA=="
+  },
+  {
+   "case": "P2WPKH simple signature uses SIGHASH_NONE",
+   "expected": "never valid",
+   "address": "bc1qq6hag67dl53wl99vzg42z8eyzfz2xlkvxechjp",
+   "message": "probe",
+   "signature": "smpAkcwRAIgMh+rdOmc651iZZigbqSCahW5jjZ8Huxg/3rK7KJPucUCIBVZDCfnaSCCi3GG1vci2ehXfBqc0jlbmNfRX8YUqblJAiECxgR/lEHtfW0wRUBulcB82Fx3jkuM7zynq6wJuVxwnuU="
+  },
+  {
+   "case": "taproot key-path simple signature uses SIGHASH_SINGLE",
+   "expected": "never valid",
+   "address": "bc1pgxxyvcmdncdxs06cudd5yvmwwahaesaj6n3eu7st7x4sw9hrchaqjy33gs",
+   "message": "probe",
+   "signature": "smpAUHhEngJtmfWGYo53RDcHbICSSRSCvJA5d9U7xC8i3sMNKIMj3xk/ZKuG03VQkJbR/FTGwCiQkCrZ7W3a7RillvlAw=="
+  },
+  {
+   "case": "P2WPKH signature R value has unnecessary padding",
+   "expected": "never valid",
+   "address": "bc1qrpg5pw65wp9fuu6szma202xmaezyn0wumxh02v",
+   "message": "probe",
+   "signature": "smpAkkwRgIiAADa2vBQCxkrsHln9vbsxdLA+At7l02tJV2C47lNGOziugIgbVmwliFaenRsVWXJbQGFhcb7MiTFVL/gsu9GeQL/tzwBIQOgQ02eR/PIYjVHfHsa5q5dNELUmxlDwrdSpo4qR+JHxw=="
+  },
+  {
+   "case": "P2WPKH signature has a high S value",
+   "expected": "never valid",
+   "address": "bc1qm5gqhe7e46jhyy2ca00x66slmrlljwa33n9fts",
+   "message": "probe",
+   "signature": "smpAkgwRQIgSqwHtZMaEOV0TdN0WtuQ5CYyJWWq4QSpOvav5T44fxMCIQC1rEYpR+lu0X6XDkBc8jR1clIsREd+woGHt3eQ+cnodgEhA9ARFdVI51YbFcOPAE1zRjNofPRBliAJW8Ww9HBwr+ha"
+  },
+  {
+   "case": "taproot annex is inconclusive",
+   "expected": "never valid",
+   "address": "bc1phzpl9cd0q0zxln5722s3y4ack6828sqtjs07cky9u2dteenal32qae06qp",
+   "message": "probe",
+   "signature": "smpAwFRIcBJn9+eiV5xnP1k5n8H044yJqp7Y2eJSebkmyQaYOgj5AFQ"
+  },
+  {
+   "case": "wrong message for p2wpkh simple signature",
+   "expected": "never valid",
+   "address": "bc1q090mjp3fangcwx3pcpdvnx2etdp99skt9p4vk9",
+   "message": "not the correct message",
+   "signature": "smpAkgwRQIhALqdF6nJrsRYgUY4UeMZ/IlfFAj0K43HM9DSKBwYrCZGAiB7oEbn6MQ8zRrTZOkv0k2dnBofPCsM9hvpXiHMTsaf3AEhAqywYj2W44HMCxv+rcxoryJjUNnfYA5AmwlKzjcgoig6"
+  },
+  {
+   "case": "wrong address for p2wpkh simple signature",
+   "expected": "never valid",
+   "address": "bc1q9u22da393gq5s6lc3ww6kvpx076hj8nnctx5ew",
+   "message": "DWKEDKK2C5SCLJB46FD4N5XVIH",
+   "signature": "smpAkgwRQIhALqdF6nJrsRYgUY4UeMZ/IlfFAj0K43HM9DSKBwYrCZGAiB7oEbn6MQ8zRrTZOkv0k2dnBofPCsM9hvpXiHMTsaf3AEhAqywYj2W44HMCxv+rcxoryJjUNnfYA5AmwlKzjcgoig6"
+  },
+  {
+   "case": "wrong message for p2tr simple signature",
+   "expected": "never valid",
+   "address": "bc1pud70rjk9wrcm62s465s70ynjz5mpyrvfyr2v7yrklsf8xq4z04csd4kp97",
+   "message": "not the correct message",
+   "signature": "smpAUDp1jDqJyx/+FBRLy0GWSo8InmrDxcz2tZ1eeYR/QM+OPsXG841HOnFCi5Z9jgFiyThNKUHRC2b0LQQTNNLESX2"
+  },
+  {
+   "case": "wrong address for p2tr simple signature",
+   "expected": "never valid",
+   "address": "bc1p0gwr72v2vtmfnp9gyht6c2fwf5apa9cp8pxcsqhurhp44f0v0auqnsglu9",
+   "message": "GWX7UEKBRIBFSYORDOFQQNP7BH",
+   "signature": "smpAUDp1jDqJyx/+FBRLy0GWSo8InmrDxcz2tZ1eeYR/QM+OPsXG841HOnFCi5Z9jgFiyThNKUHRC2b0LQQTNNLESX2"
   }
  ]
 }

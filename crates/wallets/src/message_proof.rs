@@ -46,12 +46,11 @@ pub fn execute(args: &Value) -> Result<Value> {
             .and_then(Value::as_str)
             .ok_or_else(|| refused("Give an address, a message and a signature"))
     };
-    // The message counts exactly as given; only the other two are trimmed.
-    let (address, message, signature) = (
-        text("address")?.trim(),
-        text("message")?,
-        text("signature")?.trim(),
-    );
+    // The message counts exactly as given. The other two have no spaces, but
+    // mail wraps them and some apps show an address in groups.
+    let unspaced = |text: &str| text.split_whitespace().collect::<String>();
+    let message = text("message")?;
+    let (address, signature) = (unspaced(text("address")?), unspaced(text("signature")?));
     if message.len() > MESSAGE_LIMIT || signature.len() > SIGNATURE_LIMIT {
         return Err(refused("The message or the signature is too long"));
     }
@@ -63,7 +62,7 @@ pub fn execute(args: &Value) -> Result<Value> {
         .map_err(|_| AppError::new("invalid_address", "This is not a Bitcoin address"))?
         .assume_checked()
         .script_pubkey();
-    let result = match check(&script, message, signature) {
+    let result = match check(&script, message, &signature) {
         Valid => "valid",
         Invalid => "invalid",
         Unsupported => "unsupported",
@@ -72,14 +71,23 @@ pub fn execute(args: &Value) -> Result<Value> {
 }
 
 fn check(script: &Script, message: &str, signature: &str) -> Outcome {
+    // BIP322's full transaction and proof of funds.
+    if signature.starts_with("ful") || signature.starts_with("pof") {
+        return Unsupported;
+    }
+    let Ok(raw) = STANDARD.decode(signature.strip_prefix("smp").unwrap_or(signature)) else {
+        return Invalid;
+    };
     // A compact signature is 65 bytes. A BIP322 one can be as long, but then
     // starts with its witness item count.
-    if let Ok(raw) = STANDARD.decode(signature) {
-        if raw.len() == 65 && (27..=42).contains(&raw[0]) {
-            return classic(script, message, raw);
-        }
+    if raw.len() == 65 && (27..=42).contains(&raw[0]) {
+        classic(script, message, raw)
+    } else if script.is_p2pkh() {
+        // Nothing else signs for these addresses.
+        Invalid
+    } else {
+        simple(script, message, &raw)
     }
-    simple(script, message, signature)
 }
 
 /// The signed message format of Bitcoin Core and hardware wallets. The key is
@@ -155,22 +163,11 @@ fn virtual_spend(script: &Script, message: &str) -> (Transaction, Transaction) {
 
 /// BIP322 "simple": one witness, for an address with a single key. Other
 /// spending rules would need a script interpreter.
-fn simple(script: &Script, message: &str, signature: &str) -> Outcome {
-    if ["ful", "pof"]
-        .iter()
-        .any(|kind| signature.starts_with(kind))
-    {
-        return Unsupported;
-    }
+fn simple(script: &Script, message: &str, raw: &[u8]) -> Outcome {
     if !(script.is_p2wpkh() || script.is_p2tr()) {
         return Unsupported;
     }
-    let encoded = signature.strip_prefix("smp").unwrap_or(signature);
-    let Some(witness) = STANDARD
-        .decode(encoded)
-        .ok()
-        .and_then(|raw| consensus::deserialize::<Witness>(&raw).ok())
-    else {
+    let Ok(witness) = consensus::deserialize::<Witness>(raw) else {
         return Invalid;
     };
     let (to_spend, to_sign) = virtual_spend(script, message);

@@ -1258,8 +1258,9 @@ was ever used. Labels are names only and stay out of the CSV.
 An address beyond the scan horizon may already have been used. Browsing
 neither reserves addresses nor changes the sync range.
 
-**Check signature** in the same tab checks a message someone signed elsewhere.
-Enter any Bitcoin address, the message and the signature. Kassiber answers on
+**Check signature** in the same tab, or **Check a signed message** in the
+search from any page, checks a message someone signed elsewhere. Enter any
+Bitcoin address, the message and the signature. Kassiber answers on
 this computer whether they fit, and saves nothing
 ([what it covers](daemon.md#signed-messages)). A valid signature means that
 whoever made it could use the address's key for this message. It does not show

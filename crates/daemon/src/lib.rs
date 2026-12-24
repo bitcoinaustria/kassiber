@@ -1165,12 +1165,15 @@ impl Daemon {
         self.backup_sessions.expire();
         if kind_text == kassiber_wallets::message_proof::KIND {
             // Reads only the three texts, so it needs no open book.
-            let invalid = || AppError::new("validation", "Invalid message check");
-            let args = args.as_ref().unwrap_or(&Value::Null);
-            let args = kassiber_pyjson::dumps(args, &Default::default()).map_err(|_| invalid())?;
-            let args = serde_json::from_str(&args).map_err(|_| invalid())?;
+            let args = wallets::json_args(args.as_ref().unwrap_or(&Value::Null))?;
             let payload = kassiber_wallets::message_proof::execute(&args)?;
-            let payload = kassiber_pytext::loads(&payload.to_string()).map_err(|_| invalid())?;
+            let payload = dict([
+                (
+                    "address",
+                    s(payload["address"].as_str().unwrap_or_default()),
+                ),
+                ("result", s(payload["result"].as_str().unwrap_or_default())),
+            ]);
             return Ok((
                 Some(with_request_id(success(&kind_text, payload), &request_id)),
                 false,

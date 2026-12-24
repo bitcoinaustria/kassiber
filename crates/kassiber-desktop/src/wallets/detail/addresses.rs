@@ -1,7 +1,6 @@
 //! Private, bounded BDK address pages. The lists hold their own scroll positions and tickets.
 pub(super) mod export;
 pub(super) mod exposure;
-pub(super) mod message;
 use super::{App, El, I, Reply, Tab, TextEdit, Tk, Tx, Value, col, json, row, t, text, tr, ui};
 use crate::ui::oneline::{Cut, revealed};
 use crate::{app::Ticket, i18n::tc, ui::button::Variant};
@@ -372,7 +371,7 @@ pub(super) fn panel(a: &App, tk: &Tk, width: f32) -> El {
         &t("connections:message.open"),
         true,
     )
-    .on_press(message::open);
+    .on_press(crate::shell::message_check::open);
     let tools = exposure::tools(a, tk, tools.child(rune::el().grow(1.)))
         .child(check)
         .child(b);

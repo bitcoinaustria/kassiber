@@ -2447,8 +2447,10 @@ journal, tax or ownership data.
 `ui.wallets.verify_message` (admin, desktop only) takes exactly `address`,
 `message` and `signature` and returns the `address` and a `result`. It opens no
 book, contacts nothing and stores nothing, so it neither needs `expected_scope`
-nor changes ownership evidence. The message counts byte for byte; only the
-address and the signature are trimmed.
+nor changes ownership evidence. The message counts byte for byte; spaces and
+line breaks in the address and the signature are ignored. The desktop's message
+field turns CR LF into LF, and some signers normalize Unicode first; such a
+message ends as `invalid`.
 
 | `result` | Meaning |
 | --- | --- |

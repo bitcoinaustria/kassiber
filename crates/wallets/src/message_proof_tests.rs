@@ -14,6 +14,14 @@ fn answer(address: &str, message: &str, signature: &str) -> String {
         .to_owned()
 }
 
+fn spaced(text: &str, every: usize) -> String {
+    text.as_bytes()
+        .chunks(every)
+        .map(|part| std::str::from_utf8(part).unwrap())
+        .collect::<Vec<_>>()
+        .join("\r\n")
+}
+
 /// The vectors of BIP322 itself, on what this check covers, what it leaves
 /// open and what the BIP calls wrong.
 #[test]
@@ -44,11 +52,14 @@ fn the_official_vectors_are_valid_open_or_refused_as_the_bip_says() {
         }
         if result == "valid" {
             valid += 1;
-            // Every character counts, spaces and line breaks included.
+            // In the message every character counts, spaces included.
             for message in [format!("{} ", text("message")), "other".into()] {
                 let changed = answer(text("address"), &message, text("signature"));
                 assert_eq!(changed, "invalid", "{case}");
             }
+            // In the other two, breaks from a mail or an address in groups do not.
+            let (address, signature) = (spaced(text("address"), 4), spaced(text("signature"), 76));
+            assert_eq!(answer(&address, text("message"), &signature), "valid");
         }
     }
     assert_eq!(valid, 7);
@@ -151,6 +162,12 @@ fn incomplete_requests_are_refused_and_nothing_else_is_accepted() {
     }
     let wrong = json!({"address": "bc1qwrong", "message": "", "signature": "AA=="});
     assert_eq!(execute(&wrong).unwrap_err().code, "invalid_address");
-    // An empty message is a message; the pasted address may have spaces.
-    assert_eq!(answer(&format!(" {address}\n"), "", "AA=="), "invalid");
+    // An empty message is a message.
+    assert_eq!(answer(address, "", "AA=="), "invalid");
+    // Damaged is not the same as unknown, whatever the address.
+    for address in [address, "1MZPxUBqc5DS3RTC8WTh1VYxJp65AHG5X"] {
+        for damaged in ["hello", "AkcwRAI", "AA=", "H/8="] {
+            assert_eq!(answer(address, "m", damaged), "invalid", "{damaged}");
+        }
+    }
 }

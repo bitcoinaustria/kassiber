@@ -1,14 +1,23 @@
 //! Check a signature that was made elsewhere: an address, its message and the signature go to the
-//! local daemon, and the answer says only what a signature can show. Nothing is saved.
-use super::*;
+//! local daemon, and the answer says only what a signature can show. Nothing is saved, and nothing
+//! of it belongs to a book, so the search opens it from any page.
+
+use rune::{El, TextEdit, col, row, text};
+use serde_json::json;
+
+use crate::app::{App, Reply, Ticket};
+use crate::i18n::t;
+use crate::icons as I;
 use crate::settings::controls::PressIf;
-use crate::ui::button::{Size, button};
+use crate::theme::Tk;
+use crate::ui::button::{Size, Variant, button};
+use crate::wallets::detail::ui;
 
 const KIND: &str = "ui.wallets.verify_message";
-pub(in crate::wallets::detail) const TAG: &str = "wallets.detail.message";
+pub(super) const TAG: &str = "shell.message_check";
 
 #[derive(Default)]
-pub(in crate::wallets::detail) struct State {
+pub(crate) struct State {
     address: TextEdit,
     message: TextEdit,
     signature: TextEdit,
@@ -31,40 +40,24 @@ impl State {
     }
 }
 
-/// It holds nothing of the book, so unlike the address lists it stays through a refresh, on
-/// whatever tab the page then shows.
-fn shown(a: &App) -> bool {
-    !a.locked
-        && !a.prefs.hide_sensitive()
-        && !a.shell.settings_open
-        && !a.ov.add_open
-        && !crate::wallets::detail::switching_book(a)
-        && crate::wallets::route_id(a).as_deref() == Some(&a.wallets.detail.wallet)
-}
-
-pub(in crate::wallets::detail) fn open(a: &mut App) {
-    if active(a) && a.wallets.detail.message.is_none() {
-        a.wallets.detail.message = Some(Default::default());
-    }
+pub(crate) fn open(a: &mut App) {
+    a.shell.message_check = Some(Default::default());
 }
 
 fn close(a: &mut App) {
-    a.wallets.detail.message = None;
+    a.shell.message_check = None;
 }
 
 fn state(a: &mut App) -> &mut State {
-    a.wallets
-        .detail
-        .message
-        .get_or_insert_with(Default::default)
+    a.shell.message_check.get_or_insert_with(Default::default)
 }
 
 fn check(a: &mut App) {
-    let Some(s) = a.wallets.detail.message.as_ref() else {
+    let Some(s) = a.shell.message_check.as_ref() else {
         return;
     };
     let texts = s.texts();
-    if !shown(a) || s.ticket.is_some() || !complete(&texts) {
+    if s.ticket.is_some() || !complete(&texts) {
         return;
     }
     let [address, message, signature] = &texts;
@@ -81,8 +74,8 @@ fn complete([address, _, signature]: &Texts) -> bool {
     !address.trim().is_empty() && !signature.trim().is_empty()
 }
 
-pub(in crate::wallets::detail) fn reply(a: &mut App, r: &Reply) {
-    let answers = (a.wallets.detail.message.as_ref())
+pub(super) fn reply(a: &mut App, r: &Reply) {
+    let answers = (a.shell.message_check.as_ref())
         .and_then(|s| s.ticket.as_ref())
         .is_some_and(|ticket| ticket.answers(a));
     if !answers {
@@ -109,7 +102,7 @@ fn outcome(tk: &Tk, result: &str) -> El {
     let title = t(&format!("connections:message.{key}.title"));
     let detail = t(&format!("connections:message.{key}.detail"));
     row()
-        .key("wa-message-result")
+        .key("message-check-result")
         .role("status")
         .label(format!("{title}. {detail}"))
         .w_full()
@@ -126,13 +119,10 @@ fn outcome(tk: &Tk, result: &str) -> El {
         )
 }
 
-pub(in crate::wallets::detail) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
-    let Some(s) = &a.wallets.detail.message else {
+pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
+    let Some(s) = &a.shell.message_check else {
         return;
     };
-    if !shown(a) {
-        return;
-    }
     let title = t("connections:message.title");
     let label = |key: &str| t(&format!("connections:message.{key}"));
     let ready = s.ticket.is_none() && complete(&s.texts());
@@ -165,7 +155,7 @@ pub(in crate::wallets::detail) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
                 .child(ui::label(tk, &address))
                 .child(ui::input(
                     tk,
-                    "wa-message-address",
+                    "message-check-address",
                     &s.address,
                     &address,
                     "",
@@ -173,11 +163,11 @@ pub(in crate::wallets::detail) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
                     false,
                 )),
         )
-        .child(area("wa-message-text", "text", &s.message, |a| {
+        .child(area("message-check-text", "text", &s.message, |a| {
             &mut state(a).message
         }))
         .child(area(
-            "wa-message-signature",
+            "message-check-signature",
             "signature",
             &s.signature,
             |a| &mut state(a).signature,
@@ -192,7 +182,7 @@ pub(in crate::wallets::detail) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
         vec![
             button(
                 tk,
-                "wa-message-close",
+                "message-check-close",
                 Variant::Outline,
                 Size::Sm,
                 None,
@@ -202,7 +192,7 @@ pub(in crate::wallets::detail) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
             .on_press(close),
             button(
                 tk,
-                "wa-message-check",
+                "message-check-check",
                 Variant::Default,
                 Size::Sm,
                 None,
@@ -216,17 +206,16 @@ pub(in crate::wallets::detail) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
         a,
         tk,
         layer,
-        "wa-message-dialog",
+        "message-check",
         tk.r(32.),
         &title,
-        body.key("wa-message-body"),
+        body.key("message-check-body"),
         close,
     );
 }
 
 /// SYNTHETIC: a vector of BIP322 with its answer.
-pub(in crate::wallets::detail) fn scene(a: &mut App) {
-    super::scene(a);
+pub(crate) fn scene(a: &mut App) {
     open(a);
     let s = state(a);
     s.address = TextEdit::new("bc1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l");
@@ -243,14 +232,10 @@ pub(in crate::wallets::detail) fn scene(a: &mut App) {
 mod tests {
     use super::*;
     use crate::app::tests::{answer, drop_answers};
+    use serde_json::Value;
 
     fn dialog() -> App {
         let mut a = crate::app::tests::quiet_app();
-        a.route = crate::app::Route("/connections/w".into());
-        a.prefs.privacy = crate::app::Privacy::Normal;
-        a.wallets.detail.wallet = "w".into();
-        a.wallets.detail.generation = a.book_generation;
-        a.wallets.detail.tab = Tab::Addresses;
         a.sent.clear();
         open(&mut a);
         let s = state(&mut a);
@@ -259,7 +244,7 @@ mod tests {
         a
     }
     fn result(a: &App) -> Option<Result<String, String>> {
-        let s = a.wallets.detail.message.as_ref()?;
+        let s = a.shell.message_check.as_ref()?;
         s.answer().cloned()
     }
     fn respond(a: &mut App, data: Value) {
@@ -294,25 +279,12 @@ mod tests {
         state(&mut a).address = TextEdit::new("other");
         respond(&mut a, json!({"address": "address", "result": "valid"}));
         assert_eq!(result(&a), None);
-        // A refresh of the book keeps the texts and the answer to come.
-        check(&mut a);
-        a.book_generation += 1;
-        crate::wallets::detail::reload(&mut a);
-        assert!(shown(&a));
-        drop_answers(&mut a);
-        let id = (a.pending.iter())
-            .find(|(_, (tag, _, _))| *tag == TAG)
-            .map(|(id, _)| id.clone())
-            .unwrap();
-        answer(&mut a, &id, KIND, json!({"result": "invalid"}));
-        a.pump();
-        assert_eq!(result(&a), Some(Ok("invalid".into())));
         // Closed and opened again.
         a.pending.clear();
         state(&mut a).asked = None;
         check(&mut a);
         close(&mut a);
-        a.wallets.detail.message = Some(Default::default());
+        a.shell.message_check = Some(Default::default());
         respond(&mut a, json!({"address": "other", "result": "valid"}));
         assert!(result(&a).is_none());
     }
