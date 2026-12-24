@@ -447,20 +447,19 @@ fn wallet_dropdown(app: &App, tk: &Tk, layer: &mut Vec<El>, pick: Pick, label: S
     if open {
         let filter = ui.wallet_filter.text.trim().to_lowercase();
         let search = t("reports:files.walletPicker.search");
-        let input = rune_kit::TextInput::new(&ui.wallet_filter)
-            .label(search.clone())
-            .placeholder(search)
-            .leading_icon(&I::SEARCH)
-            .leading_icon_size(tk.r(0.875))
-            .height(tk.r(2.))
-            .text_style(tk.tsm(400.))
-            .on_edit(|a: &mut App| &mut a.reports.report.wallet_filter)
-            .on_change(|_: &mut App, tx: &mut rune::Tx| {
-                tx.scroll_to_instant("rep-pick-list", 0., 0.)
-            })
-            .build(&tk.kit())
-            .key("rep-pick-search")
-            .w_full();
+        let input = crate::ui::fields::search_frame(tk).w_full().child(
+            rune::text_input(&ui.wallet_filter, tk.tsm(400.))
+                .key("rep-pick-search")
+                .single_line()
+                .placeholder(search.clone(), tk.muted_fg)
+                .label(search)
+                .color(tk.fg)
+                .caret(tk.fg, tk.primary.alpha(0.3))
+                .on_edit(|a: &mut App| &mut a.reports.report.wallet_filter)
+                .on_input_change(|_: &mut App, tx: &mut rune::Tx| {
+                    tx.scroll_to_instant("rep-pick-list", 0., 0.)
+                }),
+        );
         let selected = &ui.wallet_draft;
         let mut ids = Vec::new();
         let mut list = col()
@@ -1320,53 +1319,43 @@ const TXID_MAX_REM: f32 = 9.0;
 
 /// `QuarantineExportBlockNotice`.
 fn quarantine_notice(tk: &Tk, q: &super::Quarantine, draft_fmt: Option<Fmt>, hidden: bool) -> El {
-    let amber = hexc(if tk.dark { "#fbbf24" } else { "#d97706" });
-    let mut c = col()
-        .w_full()
-        .padding(tk.r(1.0))
-        .gap(tk.r(0.75))
-        .radius(tk.r(0.5))
-        .border(1.0, hexc("#f59e0b").alpha(0.4))
-        .border_layout()
-        .fill(hexc("#f59e0b").alpha(0.1))
-        .role("alert")
-        .child(
-            row()
-                .w_full()
-                .gap(tk.r(0.625))
-                .items_start()
-                .child(ic(&I::SHIELD_ALERT, tk.r(1.0), amber).mt(tk.r(0.125)))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .child(
-                            text(tc(
-                                "transactions:dashboard.export.blocked.title",
-                                q.count,
-                                &[],
-                            ))
-                            .font(tk.tsm(500.0))
-                            .color(tk.fg)
+    let mut c = col().w_full().gap(tk.r(0.75)).role("alert").child(
+        row()
+            .w_full()
+            .gap(tk.r(0.625))
+            .items_start()
+            .child(ic(&I::SHIELD_ALERT, tk.r(1.0), tk.warn.text).mt(tk.r(0.125)))
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .child(
+                        text(tc(
+                            "transactions:dashboard.export.blocked.title",
+                            q.count,
+                            &[],
+                        ))
+                        .font(tk.tsm(500.0))
+                        .color(tk.fg)
+                        .wrap()
+                        .w_full(),
+                    )
+                    .child(
+                        text(t("transactions:dashboard.export.blocked.body"))
+                            .font(tk.txs(400.0).lh(tk.r(1.25)))
+                            .color(tk.muted_fg)
                             .wrap()
-                            .w_full(),
-                        )
-                        .child(
-                            text(t("transactions:dashboard.export.blocked.body"))
-                                .font(tk.txs(400.0).lh(tk.r(1.25)))
-                                .color(tk.muted_fg)
-                                .wrap()
-                                .w_full()
-                                .mt(tk.r(0.125)),
-                        ),
-                )
-                .child(crate::shell::transient::dismiss(
-                    tk,
-                    "rep-quarantine-dismiss",
-                    tk.muted_fg,
-                    |a: &mut App| a.reports.report.status = None,
-                )),
-        );
+                            .w_full()
+                            .mt(tk.r(0.125)),
+                    ),
+            )
+            .child(crate::shell::transient::dismiss(
+                tk,
+                "rep-quarantine-dismiss",
+                tk.muted_fg,
+                |a: &mut App| a.reports.report.status = None,
+            )),
+    );
     let mut list = col().w_full().gap(tk.r(0.25));
     for tx in q.rows.iter().take(5) {
         let id = tx["transaction_id"]
@@ -1374,36 +1363,48 @@ fn quarantine_notice(tk: &Tk, q: &super::Quarantine, draft_fmt: Option<Fmt>, hid
             .filter(|s| !s.is_empty())
             .or_else(|| tx["transaction_ref"].as_str())
             .unwrap_or("");
+        // Two lines: the wallet and why on top, when and which below. On one line the wallet
+        // shrank to "…" in the narrow Files card.
         list = list.child(
-            row()
+            col()
                 .w_full()
                 .px(tk.r(0.5))
                 .py(tk.r(0.375))
-                .gap(tk.r(0.75))
-                .center_y()
+                .gap(tk.r(0.125))
                 .radius(tk.r(0.375))
                 .fill(tk.background.alpha(0.6))
                 .child(
-                    text(medium_date(tx["occurred_at"].as_str().unwrap_or("")))
-                        .font(super::widgets::tnum(tk.txs(400.0)))
-                        .color(tk.muted_fg),
+                    row()
+                        .w_full()
+                        .gap(tk.r(0.75))
+                        .center_y()
+                        .child(
+                            row().grow(1.0).w(0.0).min_w(0.0).child(
+                                revealed(tx["wallet"].as_str().unwrap_or(""), Cut::Middle)
+                                    .font(tk.txs(500.0))
+                                    .color(tk.fg),
+                            ),
+                        )
+                        .child(
+                            text(crate::i18n::reason_label(
+                                tx["reason"].as_str().unwrap_or(""),
+                            ))
+                            .font(tk.txs(400.0))
+                            .color(tk.muted_fg)
+                            .single_line(),
+                        ),
                 )
                 .child(
                     row()
-                        .grow(1.0)
-                        .min_w(0.0)
+                        .w_full()
                         .gap(tk.r(0.5))
+                        .center_y()
                         .child(
-                            revealed(tx["wallet"].as_str().unwrap_or(""), Cut::Middle)
-                                .font(tk.txs(500.0))
-                                .color(tk.fg),
+                            text(medium_date(tx["occurred_at"].as_str().unwrap_or("")))
+                                .font(super::widgets::tnum(tk.txs(400.0)))
+                                .color(tk.muted_fg),
                         )
                         .child(txid_el(tk, id, hidden)),
-                )
-                .child(
-                    text(tx["reason"].as_str().unwrap_or("").to_owned())
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg),
                 ),
         );
     }
@@ -1419,7 +1420,7 @@ fn quarantine_notice(tk: &Tk, q: &super::Quarantine, draft_fmt: Option<Fmt>, hid
             .color(tk.muted_fg),
         );
     }
-    let mut actions = col().w_full().gap(tk.r(0.5)).child(
+    let mut actions = row().w_full().flex_wrap().gap(tk.r(0.5)).child(
         row().child(
             w::button(
                 tk,
@@ -1816,7 +1817,17 @@ fn mount_export(
             } else {
                 tr("reports:files.tax.e1kv", &[("year", &y)])
             };
-            ("reports:files.tax.title", detail, refused, None)
+            let appendix = (at && !refused && fmt == Fmt::Pdf).then(|| {
+                switch_row(
+                    tk,
+                    "rep-tax-snapshot",
+                    t("reports:files.currentAppendix"),
+                    t("reports:files.currentDetail"),
+                    ui.tax_snapshot,
+                    |a| a.reports.report.tax_snapshot = !a.reports.report.tax_snapshot,
+                )
+            });
+            ("reports:files.tax.title", detail, refused, appendix)
         }
         Fmt::WealthPdf | Fmt::WealthXlsx | Fmt::WealthCsv => (
             "reports:files.wealth.title",
@@ -2086,6 +2097,7 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
             reports = match &s.quarantine {
                 Some(q) => reports.child(
                     col()
+                        .key("rep-export-quarantine")
                         .w_full()
                         .padding(tk.r(0.75))
                         .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)

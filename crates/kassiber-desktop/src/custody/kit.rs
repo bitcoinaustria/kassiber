@@ -342,6 +342,18 @@ pub fn wallet_name_fit(name: &str, style: TextStyle, color: Color, hidden: bool,
         .child(text(head).font(style).color(color).truncate().w(head_w))
         .child(text(tail).font(style).color(color).truncate().w(tail_w))
 }
+
+/// The row, menu and route must agree on what assistive technology may read.
+pub fn route_label(from: &str, to: &str, hidden: bool) -> String {
+    if hidden {
+        return crate::i18n::t("review:inbox.transfers.title");
+    }
+    crate::i18n::tr(
+        "review:inbox.transfers.route",
+        &[("from", from), ("to", to)],
+    )
+}
+
 /// A transfer's two sides stacked, from over to, so each name gets the cell's whole width: the
 /// logos sit in one column in the table kit's leading slot, joined by pixels in both networks'
 /// colours with an arrowhead into the lower logo (an owner request: the direction reads as one
@@ -419,10 +431,7 @@ pub fn route_stack(
         .w_full()
         .min_w(0.0)
         .gap(tk.r(LEAD_GAP))
-        .label(format!(
-            "{from} {} {to}",
-            crate::i18n::t("review:inbox.transfers.to")
-        ))
+        .label(route_label(from, to, hidden))
         .child(rails)
         .child(
             col()
@@ -514,20 +523,8 @@ impl Entry {
     }
 }
 
-/// `kb-glass-popover rounded-md border bg-popover p-1`.
 pub fn menu_surface(tk: &Tk, content: El) -> El {
-    content
-        .padding(tk.r(0.25) + 1.0)
-        .radius(tk.r(0.375))
-        .fill(tk.popover)
-        .border(1.0, tk.fg.alpha(0.10))
-        .box_shadow(Shadow {
-            y: if tk.dark { 18.0 } else { 16.0 },
-            blur: if tk.dark { 44.0 } else { 40.0 },
-            spread: -18.0,
-            color: Color::BLACK.alpha(if tk.dark { 0.8 } else { 0.55 }),
-            ..Shadow::default()
-        })
+    crate::ui::popup::padded_frame(tk, content)
 }
 
 /// Mounts an open dropdown menu anchored to `anchor`, with the Radix close rules (scrim,
@@ -861,25 +858,7 @@ pub fn dialog_footer(tk: &Tk) -> El {
     row().w_full().justify_end().gap(tk.r(0.5))
 }
 
-/// The page's content width before the first layout: the window less the sidebar, the panel's
-/// inset and border, and the page gutters (`reports::ledger::common::page_w`).
-pub fn page_w(app: &App, cx: &Cx<App>, tk: &Tk) -> f32 {
-    let nav = if crate::shell::nav_folded(app, cx) {
-        tk.r(3.0)
-    } else {
-        tk.r(16.0)
-    };
-    let win = cx
-        .layout_size("sh-root")
-        .map(|[w, _]| w)
-        .filter(|w| *w > 0.0)
-        .unwrap_or(if app.shell.window_w > 0.0 {
-            app.shell.window_w
-        } else {
-            1440.0
-        });
-    win - nav - tk.r(0.375) - 2.0 - 2.0 * tk.page_pad()
-}
+pub(crate) use crate::shell::content_width as page_w;
 
 /// `CurrencyToggleText`: the amount names the control; pressing it switches the display
 /// currency, which its tooltip says.

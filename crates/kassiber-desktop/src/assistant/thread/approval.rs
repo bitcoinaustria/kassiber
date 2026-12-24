@@ -49,7 +49,9 @@ fn effects_ok(v: &Value) -> bool {
         && v["quarantines"].is_array()
 }
 
-const OPERATION_TYPES: [&str; 14] = [
+const OPERATION_TYPES: [&str; 16] = [
+    "p2p_trade",
+    "p2p_retract",
     "shared_residual_classification",
     "undo_shared_residual",
     "price_override",
@@ -79,8 +81,7 @@ pub fn review_artifact(v: &Value) -> Option<&Value> {
         && v["profile_id"].is_string()
         && count_ok(&v["base_input_version"])
         && digest_ok
-        && !ops.is_empty()
-        && ops.len() <= 50
+        && crate::review::model::bounded_review(ops)
         && ops
             .iter()
             .all(|o| o.is_object() && OPERATION_TYPES.contains(&o["type"].as_str().unwrap_or("")))
@@ -654,7 +655,9 @@ fn operation_view(
 ) -> El {
     let ty = op["type"].as_str().unwrap_or("custody_component");
     let key = format!("assistant:review.op.{ty}");
-    let title = if OPERATION_TYPES.contains(&ty) {
+    let title = if ty == "p2p_trade" && op["trade"]["amount"].is_null() {
+        t("assistant:review.op.p2pEstimate")
+    } else if OPERATION_TYPES.contains(&ty) {
         t(&key)
     } else {
         t("assistant:review.op.custody_component")
@@ -686,6 +689,42 @@ fn operation_view(
         li = li.child(mono(text_of(&op["gap_id"])));
     }
     let detail: Vec<String> = match ty {
+        "p2p_trade" => {
+            let trade = &op["trade"];
+            let side = if trade["side"] == "buy" {
+                "p2pBuy"
+            } else {
+                "p2pSell"
+            };
+            let asset = trade["asset"].as_str().unwrap_or("BTC");
+            let fiat = trade["amount"]
+                .as_str()
+                .or_else(|| trade["estimated_market_value"].as_str())
+                .unwrap_or("—");
+            let amounts = format!(
+                "{} · {} {} · {} {}",
+                custody_msat(&trade["principal_msat"], asset),
+                fiat,
+                text_of(&trade["currency"]),
+                t("assistant:review.op.p2pFee"),
+                custody_msat(&trade["fee_msat"], asset)
+            );
+            li = li.child(crate::ui::sensitive(
+                amounts,
+                tk.txs(400.0).mono(),
+                tk.fg,
+                hide,
+            ));
+            let mut fields = vec![
+                t(&format!("assistant:review.op.{side}")),
+                text_of(&trade["booking_date"]),
+            ];
+            if op["platform"] != "unknown" {
+                fields.push(text_of(&op["platform"]));
+            }
+            fields
+        }
+        "p2p_retract" => vec![],
         "shared_residual_classification" | "undo_shared_residual" => {
             let mut parts = Vec::new();
             if let Some(c) = op["classification"].as_str() {
@@ -1380,9 +1419,6 @@ fn book_permission(app: &App, tk: &Tk, r: &Consent) -> El {
     card.child(actions)
 }
 
-/// `PendingApprovalRow`, drawn as Nativ's consent card (`tcard`): a soft filled panel with
-/// the request's icon and title, what will run (the plan, or the call in a code block), the
-/// risks, then Deny and the one primary decision as pills and the rarer choices under ⋯.
 pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
     if crate::assistant::stream::book_set_read(&r.name) {
         return book_permission(app, tk, r);

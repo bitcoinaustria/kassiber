@@ -6,6 +6,47 @@ fn unknown() -> Candidate {
     Candidate::new("unknown", "unsupported", "unknown")
 }
 
+/// Plain output descriptor exports may have whole-line comments. Discard
+/// those locally. Every remaining line must itself be a public descriptor,
+/// including both branches of a Sparrow export. Never search a backup or
+/// arbitrary text for a usable substring.
+pub(super) fn public_export(text: &str) -> Option<String> {
+    use miniscript::{Descriptor, DescriptorPublicKey};
+    let mut lines = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if lines.len() == 3 || !line.contains('(') {
+            return None;
+        }
+        let descriptor = line.parse::<Descriptor<DescriptorPublicKey>>().ok()?;
+        descriptor.sanity_check().ok()?;
+        lines.push(descriptor.to_string());
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    let material = lines.join("\n");
+    let config = crate::material::normalize(&material, &Value::Null).ok()?;
+    let public = crate::descriptors::encode_public(&config)?;
+    let check = |value: &str| crate::preview::preview(&json!({"wallet_material":value}));
+    (check(&material).ok()? == check(&public).ok()?).then_some(public)
+}
+
+/// MVStore is also used by other software. This hint can only open an empty
+/// public export form, never the selected database.
+pub(super) fn possible_sparrow_database(path: &Path, bytes: &[u8]) -> bool {
+    bytes.starts_with(b"H:2,")
+        && bytes[..bytes.len().min(256)]
+            .windows(10)
+            .any(|s| s == b"blockSize:")
+        && path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.ends_with(".mv.db"))
+}
+
 fn private_marker(text: &str) -> bool {
     static PRIVATE: OnceLock<regex::Regex> = OnceLock::new();
     PRIVATE
@@ -113,6 +154,23 @@ pub(super) fn has_zip_header(bytes: &[u8]) -> bool {
 }
 
 pub(super) fn classify(bytes: &[u8]) -> Candidate {
+    // Header recognition is routing only. Sparrow hot keystores omit
+    // the xpub, so the owner chooses the passphrase in Sparrow itself.
+    if bytes.len() >= 40
+        && bytes.starts_with(b"H2encrypt\n")
+        && bytes.get(18..24) == Some(b"SPRW1\n")
+    {
+        return Candidate::ask("sparrow_wallet", "unlock_sparrow");
+    }
+    if bytes.len() > 28 && bytes.starts_with(b"U1BSVz") {
+        use bitcoin::base64::{engine::general_purpose::STANDARD, Engine};
+        if STANDARD
+            .decode(&bytes[..28])
+            .is_ok_and(|header| header.len() == 21 && header.starts_with(b"SPRW1"))
+        {
+            return Candidate::ask("sparrow_wallet", "unlock_sparrow");
+        }
+    }
     if has_zip_header(bytes) {
         let Ok(book) = workbook::Workbook::spreadsheet_bytes(bytes.to_vec(), ".xlsx".to_owned())
         else {
@@ -132,6 +190,36 @@ pub(super) fn classify(bytes: &[u8]) -> Candidate {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return unknown();
+    }
+    if trimmed.starts_with('{') {
+        if trimmed.contains("\"keystores\"")
+            && trimmed.contains("\"scriptType\"")
+            && trimmed.contains("\"policyType\"")
+        {
+            return Candidate::ask("sparrow_wallet", "check_sparrow");
+        }
+        if (trimmed.contains("\"wallet_type\"") && trimmed.contains("\"keystore\""))
+            || (trimmed.contains("\"descriptor\"")
+                && ["\"xprv\"", "\"seed\"", "\"private_key\"", "\"mnemonic\""]
+                    .iter()
+                    .any(|k| trimmed.contains(k)))
+        {
+            return match reader::read(trimmed.as_bytes()) {
+                Some(public) => Candidate {
+                    public: Some(public),
+                    ..Candidate::ask("wallet_material", "public_only")
+                },
+                None => Candidate::blocked("private_material"),
+            };
+        }
+    }
+    if text.len() <= 65536 && trimmed.contains('(') {
+        if let Some(public) = public_export(trimmed) {
+            return Candidate {
+                public: Some(public),
+                ..Candidate::ask("wallet_material", "setup_wallet")
+            };
+        }
     }
     if private_marker(text) {
         return Candidate::blocked("private_material");

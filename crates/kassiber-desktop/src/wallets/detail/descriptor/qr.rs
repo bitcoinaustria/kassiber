@@ -59,6 +59,11 @@ impl Frames {
         })
     }
 
+    /// Whether the policy needs several rotating frames.
+    pub(super) fn animated(&self) -> bool {
+        self.count > 1
+    }
+
     pub(super) fn poll(&mut self, value: &str, tx: &mut Tx) -> bool {
         if self.count <= 1 {
             return false;

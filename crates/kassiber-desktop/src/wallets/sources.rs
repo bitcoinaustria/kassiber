@@ -343,6 +343,29 @@ pub fn needs_attention(app: &App, c: &Conn) -> bool {
             .any(|(_, warn)| *warn)
 }
 
+/// Keep gaps in scanned history visible by the name even when the full
+/// coverage panel is on Details. An empty wallet has its own first-use state.
+pub(super) fn coverage_warning(app: &App, c: &Conn) -> Option<(String, bool)> {
+    let st = &app.wallets.sources;
+    if st.wallet != c.id {
+        return None;
+    }
+    let cov = coverage_of(st, &c.id)?;
+    cov["scan_warnings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|code| !matches!(*code, "never_synced" | "no_transactions"))
+        .min_by_key(|code| *code == "incomplete_by_construction")
+        .map(|code| (scan_warning(code), code == "incomplete_by_construction"))
+        .or_else(|| {
+            facts(cov, crate::format::now_secs())
+                .into_iter()
+                .find_map(|(fact, warn)| warn.then_some((fact, false)))
+        })
+}
+
 /// Whether the wallet's coverage carries a "No activity after…" statement, which the More menu
 /// can clear.
 pub fn attested(app: &App, c: &Conn) -> bool {
@@ -583,6 +606,7 @@ pub fn section(app: &App, tk: &Tk, c: &Conn, can_sync: bool, archived: bool) -> 
     // The card's header strip: Status, the source's mode, and its state.
     let header = dui::strip(tk)
         .key("wd-status-head")
+        .min_h(tk.r(3.) + 1.)
         .child(
             row()
                 .grow(1.0)
@@ -608,11 +632,7 @@ pub fn section(app: &App, tk: &Tk, c: &Conn, can_sync: bool, archived: bool) -> 
                 ),
         )
         // An archived wallet is not expected to keep up: its state says so instead.
-        .child(if archived {
-            text(t("connections:detail.deprecatedBadge"))
-                .font(tk.txs(500.0))
-                .color(tk.muted_fg)
-        } else {
+        .children((!archived).then(|| {
             text(if has(&state_key) {
                 t(&state_key)
             } else {
@@ -620,7 +640,7 @@ pub fn section(app: &App, tk: &Tk, c: &Conn, can_sync: bool, archived: bool) -> 
             })
             .font(tk.txs(500.0))
             .color(ink)
-        });
+        }));
     let mut details: Vec<El> = Vec::new();
     let lines = facts(cov, crate::format::now_secs());
     if !lines.is_empty() {
@@ -1105,8 +1125,17 @@ mod tests {
         };
         set(&mut app, json!([]));
         assert!(!needs_attention(&app, &c));
+        assert!(coverage_warning(&app, &c).is_none());
+        set(&mut app, json!(["no_transactions", "never_synced"]));
+        assert!(coverage_warning(&app, &c).is_none());
         set(&mut app, json!(["history_starts_after_first_funding"]));
         assert!(needs_attention(&app, &c));
+        assert_eq!(
+            coverage_warning(&app, &c),
+            Some((scan_warning("history_starts_after_first_funding"), false))
+        );
+        app.wallets.sources.wallet = "other".into();
+        assert!(coverage_warning(&app, &c).is_none());
     }
 
     /// Codex review B2: an existing coinos v3 wallet still finds its file source (a newer export,

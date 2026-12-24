@@ -12,6 +12,7 @@ publish.workspace = true
 name = "kassiber_runtime"
 
 [features]
+pro = ["kassiber-wallets/pro"]
 # The in-memory store the CLI and daemon tests run against. Never in a
 # release build.
 fake = []

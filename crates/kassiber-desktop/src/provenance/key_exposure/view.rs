@@ -14,7 +14,10 @@ use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{self as w, Variant};
 use crate::ui::table::{self as tb, Tone};
-use crate::ui::{ic, sensitive, surface};
+use crate::ui::{
+    address::explorer::{self, address_text},
+    ic, sensitive, surface,
+};
 use crate::wallets::detail::ui as wallet_ui;
 
 fn num(n: u64) -> String {
@@ -415,7 +418,7 @@ fn payload_view(app: &App, tk: &Tk, p: &Value, width: f32) -> El {
     }
     if n(&summary, "address_count") > 0 {
         if app.provenance.key_exposure.list {
-            return page.child(address_list(app, tk, p));
+            return page.child(address_list(app, tk, p, width));
         }
         page = page.child(super::map::coins_card(app, tk, p, width));
     } else {
@@ -450,7 +453,7 @@ fn payload_view(app: &App, tk: &Tk, p: &Value, width: f32) -> El {
 
 /// The address list under its heading: the filter in force, whether empty addresses show, the
 /// rows drawn so far, and "Show more" while rows are left.
-fn address_list(app: &App, tk: &Tk, p: &Value) -> El {
+fn address_list(app: &App, tk: &Tk, p: &Value, width: f32) -> El {
     let st = &app.provenance.key_exposure;
     let rows = filtered(p, st.filter, st.show_empty);
     let count = num(rows.len() as u64);
@@ -552,7 +555,7 @@ fn address_list(app: &App, tk: &Tk, p: &Value) -> El {
     }
     let shown = if st.shown == 0 { PAGE } else { st.shown }.min(rows.len());
     for (i, a) in rows.iter().take(shown).enumerate() {
-        list = list.child(address_row(app, tk, a, i));
+        list = list.child(address_row(app, tk, a, i, explorer::wide(tk, width)));
     }
     if shown < rows.len() {
         let total = rows.len();
@@ -660,15 +663,16 @@ fn proof_body(app: &App, tk: &Tk, item: &Value, title: &str, complete: bool) -> 
 
 /// One address: its status, address, why, counts, funded amount and wallets; pressing it opens
 /// the public key and the outputs.
-fn address_row(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
+fn address_row(app: &App, tk: &Tk, a: &Value, i: usize, wide: bool) -> El {
     let hide = app.prefs.hide_sensitive();
     let id = row_id(a);
     let open = is_open(app, &id);
     let r = risk(a);
-    let shown = s(a, "address")
-        .or_else(|| s(a, "script_pubkey"))
-        .unwrap_or("")
-        .to_owned();
+    let address = s(a, "address");
+    let raw = address.or_else(|| s(a, "script_pubkey")).unwrap_or("");
+    let shown = address
+        .map(crate::ui::address::grouped)
+        .unwrap_or_else(|| raw.to_owned());
     let small = tk.txs(400.0);
     let meta = metadata(a);
     // Empty by its msat, not its display: a sub-satoshi balance still shows as an amount.
@@ -691,91 +695,46 @@ fn address_row(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
     };
     let status_label = risk_label(r);
     let key = id.clone();
-    let summary = row()
-        .key(format!("ke-row-{i}"))
-        .grow(1.0)
-        .min_w(0.0)
-        .pl(tk.r(1.0))
-        .pr(tk.r(0.5))
-        .py(tk.r(0.625))
-        .gap(tk.r(0.75))
-        .center_y()
-        .role("button")
-        .label(tr(
-            "keyExposure:row.label",
-            &[
-                (
-                    "address",
-                    &if hide {
-                        t("common:privacy.hiddenAddress")
-                    } else {
-                        shown.clone()
-                    },
-                ),
-                ("kind", &status_label),
-            ],
-        ))
-        .expanded(open)
-        .focusable(true)
-        .hover(tk.muted.alpha(0.35))
-        .focus_highlight(tk.muted.alpha(0.35))
-        .on_press(move |a: &mut App| toggle(a, &key))
-        .child(swatch(tk, r, tk.r(0.625)))
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(tk.r(0.125))
-                .child(address_text(
-                    middle(&shown, 18, 12),
-                    tk.tsm(500.0).mono(),
-                    tk.fg,
-                    hide,
-                    Some(shown.clone()),
-                ))
-                .child(
-                    text(status_label.clone())
-                        .font(small)
-                        .color(tk.fg)
-                        .single_line()
-                        .truncate()
-                        .min_w(0.0),
-                )
-                .child(
-                    text(meta)
-                        .font(small)
-                        .color(tk.muted_fg)
-                        .single_line()
-                        .truncate()
-                        .min_w(0.0),
-                ),
-        )
-        .child(
-            row()
-                .w(tk.r(9.0))
-                .min_w(tk.r(6.0))
-                .justify_end()
-                .child(amount),
-        )
-        .child(
-            ic(
-                if open {
-                    &I::CHEVRON_DOWN
+    let summary = explorer::Row {
+        index: None,
+        address: match address {
+            Some(addr) => explorer::compact(tk, addr, tk.fg, hide),
+            None => address_text(
+                middle(&shown, 18, 12),
+                tk.tsm(500.).mono(),
+                tk.fg,
+                hide,
+                Some(shown.clone()),
+            ),
+        },
+        meta: Some(meta),
+        marker: swatch(tk, r, tk.r(0.625)),
+        status: status_label.clone(),
+        amount,
+        disclosure: Some(open),
+    }
+    .view(tk, wide)
+    .key(format!("ke-row-{i}"))
+    .label(tr(
+        "keyExposure:row.label",
+        &[
+            (
+                "address",
+                &if hide {
+                    t("common:privacy.hiddenAddress")
                 } else {
-                    &I::CHEVRON_RIGHT
+                    shown.clone()
                 },
-                tk.r(1.0),
-                tk.muted_fg,
-            )
-            .a11y_hidden(),
-        );
-    let line = row()
-        .w_full()
-        .pr(tk.r(0.75))
-        .gap(tk.r(0.25))
-        .center_y()
-        .child(summary)
-        .child(copy_button(
+            ),
+            ("kind", &status_label),
+        ],
+    ))
+    .expanded(open)
+    .on_press(move |a: &mut App| toggle(a, &key));
+    let line = explorer::line(
+        tk,
+        summary,
+        Some(copy_button(
             app,
             tk,
             format!("ke-copy-{i}"),
@@ -784,8 +743,9 @@ fn address_row(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
             } else {
                 "keyExposure:row.copyScript"
             }),
-            shown.clone(),
-        ));
+            raw.to_owned(),
+        )),
+    );
     let mut c = col().key(format!("ke-item-{i}")).w_full().role("listitem");
     if i > 0 {
         c = c
@@ -813,41 +773,6 @@ fn fact(tk: &Tk, label: String, value: El) -> El {
         .gap(tk.r(0.125))
         .child(text(label).font(tk.txs(500.0)).color(tk.muted_fg))
         .child(value)
-}
-
-/// An address (or another chain identifier: outpoint, script, key) as text: a blurred mask
-/// named "Hidden address" while amounts and addresses are hidden (Settings → Privacy), else
-/// with the whole value on hover when `full` is given.
-fn address_text(
-    shown: String,
-    style: rune::TextStyle,
-    ink: Color,
-    hide: bool,
-    full: Option<String>,
-) -> El {
-    if hide {
-        // The masked text replaces the address: nothing of it reaches the screen or the
-        // accessibility tree.
-        let mask: String = shown
-            .chars()
-            .map(|c| if c == '…' { c } else { '•' })
-            .collect();
-        return sensitive(mask, style, ink, true)
-            .label(t("common:privacy.hiddenAddress"))
-            .single_line()
-            .truncate()
-            .min_w(0.0);
-    }
-    let el = text(shown)
-        .font(style)
-        .color(ink)
-        .single_line()
-        .truncate()
-        .min_w(0.0);
-    match full {
-        Some(f) => el.help(f),
-        None => el,
-    }
 }
 
 fn mono_wrap(tk: &Tk, s: &str) -> El {
@@ -978,7 +903,11 @@ fn details(app: &App, tk: &Tk, a: &Value, index: Option<usize>, complete: bool) 
             let value = if hide {
                 address_text(addr.to_owned(), tk.tsm(400.0).mono(), tk.fg, true, None)
             } else {
-                mono_wrap(tk, addr)
+                crate::ui::address::text(addr)
+                    .font(tk.tsm(400.).mono())
+                    .color(tk.fg)
+                    .wrap()
+                    .w_full()
             };
             body = body.child(fact(tk, t("keyExposure:row.address"), value));
         }

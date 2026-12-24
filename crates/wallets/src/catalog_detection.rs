@@ -63,11 +63,12 @@ fn backend_kind(raw: &str) -> String {
     }
 }
 
-/// One detection request: the four index-0 receive scripts and the backend.
+/// One detection request for script types or a single account.
 pub struct Detection {
     identity: Arc<()>,
     backend: Backend,
     electrum: bool,
+    account_scan: bool,
     scripts: Vec<(&'static str, String)>,
 }
 
@@ -164,8 +165,50 @@ impl Detection {
             identity: Arc::new(()),
             backend: Backend::new(backend, kind == "electrum")?,
             electrum: kind == "electrum",
+            account_scan: false,
             scripts,
         })
+    }
+
+    /// One public, single-signature USB account. The caller selected the
+    /// server and script before granting a bounded scan of both branches.
+    pub fn account(material: &str, script: &str, network: &str, backend: &Value) -> Result<Self> {
+        let kind = d::SCRIPT_TYPES
+            .into_iter()
+            .find(|ty| *ty == script)
+            .ok_or_else(|| AppError::new("validation", "Unknown address type"))?;
+        let mut action = Self::new(material, "bitcoin", Some(network), backend)?;
+        if !action.electrum
+            || network == "regtest"
+            || backend["network"] != network
+            || backend["name"].as_str().is_none_or(str::is_empty)
+        {
+            return Err(AppError::new(
+                "validation",
+                "Select an Electrum server for the book network",
+            ));
+        }
+        let plan = d::load(
+            &json!({"xpub":material,"script_types":[kind],"chain":"bitcoin","network":network}),
+        )
+        .map_err(d::Error::into_app)?
+        .ok_or_else(|| AppError::new("validation", "Missing public account"))?;
+        action.account_scan = true;
+        action.scripts.clear();
+        for target in plan.derive(None, 0, 20).map_err(d::Error::into_app)? {
+            action.scripts.push((
+                kind,
+                target["script_pubkey"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| AppError::new("validation", "Missing account script"))?
+                    .to_owned(),
+            ));
+        }
+        if action.scripts.len() != 40 {
+            return Err(AppError::new("validation", "Incomplete account scan"));
+        }
+        Ok(action)
     }
 
     pub fn run(&self, grant: Option<&Grant>, gate: Gate, deadline: Instant) -> Result<Py> {
@@ -208,8 +251,18 @@ impl Detection {
                     deadline,
                 )?
                 .iter()
-                .map(|status| !status.is_null())
-                .collect::<Vec<_>>()
+                .map(|status| {
+                    if self.account_scan
+                        && !status.is_null()
+                        && !status.as_str().is_some_and(|s| {
+                            s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit())
+                        })
+                    {
+                        return Err(AppError::new("app_error", "Invalid account history status"));
+                    }
+                    Ok(!status.is_null())
+                })
+                .collect::<Result<Vec<_>>>()?
         } else {
             let client = HttpClient::new(self.backend.clone(), gate, env!("CARGO_PKG_VERSION"));
             let mut used = vec![];
@@ -236,6 +289,15 @@ impl Detection {
             }
             used
         };
+        if self.account_scan {
+            if histories.len() != self.scripts.len() {
+                return Err(AppError::new("app_error", "Incomplete account scan"));
+            }
+            return Ok(dict([
+                ("probed", Py::Bool(true)),
+                ("has_history", Py::Bool(histories.into_iter().any(|h| h))),
+            ]));
+        }
         let mut detected = vec![];
         let mut active = vec![];
         for ((script_type, _), used) in self.scripts.iter().zip(histories) {
@@ -284,6 +346,70 @@ mod tests {
     }
     fn deadline() -> Instant {
         Instant::now() + Duration::from_secs(5)
+    }
+
+    #[test]
+    fn account_scan_needs_its_own_grant_and_checks_both_branches() {
+        let reply = |id: u64, result: Value| {
+            format!("{}\n", json!({"jsonrpc":"2.0","id":id,"result":result}))
+        };
+        let responses = (2..=41)
+            .map(|id| {
+                reply(
+                    id,
+                    if id == 41 {
+                        json!("a".repeat(64))
+                    } else {
+                        Value::Null
+                    },
+                )
+            })
+            .collect::<String>();
+        let server = kassiber_net::test_support::FakeElectrum::script(vec![
+            (1, reply(1, json!(["Fulcrum 1.11", "1.4"]))),
+            (40, responses),
+        ])
+        .unwrap();
+        let config = json!({"name":"fake","network":"main","kind":"electrum","batch_size":50,"url":server.url()});
+        let scan = |script| Detection::account(XPUB, script, "main", &config);
+        assert!(scan("p2wsh").is_err());
+        let action = scan("p2wpkh").unwrap();
+        let grant = Grant::explicit(&action);
+        assert!(action.run(None, gate(Offline::Online), deadline()).is_err());
+        assert!(scan("p2tr")
+            .unwrap()
+            .run(Some(&grant), gate(Offline::Online), deadline())
+            .is_err());
+        assert!(action
+            .run(
+                Some(&Grant::explicit(&action)),
+                gate(Offline::Offline),
+                deadline()
+            )
+            .is_err());
+        assert!(server.requests().is_empty());
+        let result = action
+            .run(Some(&grant), gate(Offline::Online), deadline())
+            .unwrap();
+        assert_eq!(get(&result, "has_history"), Some(&Py::Bool(true)));
+        assert!(action
+            .run(Some(&grant), gate(Offline::Online), deadline())
+            .is_err());
+        let requests = server.requests();
+        assert_eq!(requests.len(), 41);
+        assert!(requests
+            .iter()
+            .skip(1)
+            .all(|r| r.contains("blockchain.scripthash.subscribe") && !r.contains(XPUB)));
+        assert_eq!(
+            requests
+                .iter()
+                .skip(1)
+                .map(|r| serde_json::from_str::<Value>(r).unwrap()["params"][0].to_string())
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            40
+        );
     }
 
     #[test]

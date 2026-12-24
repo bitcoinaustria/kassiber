@@ -245,6 +245,21 @@ pub static SCENES: &[crate::app::Scene] = &[
     ("onboarding-node-overview", |a| node_overview(a, "syncing")),
     ("onboarding-node-ready", |a| node_overview(a, "synced")),
     ("onboarding-start", welcome),
+    #[cfg(all(feature = "pro", feature = "tooling"))]
+    ("onboarding-join", |a| {
+        welcome(a);
+        crate::settings::devices::sample(a, "join")
+    }),
+    #[cfg(all(feature = "pro", feature = "tooling"))]
+    ("onboarding-compare", |a| {
+        welcome(a);
+        crate::settings::devices::sample(a, "compare")
+    }),
+    #[cfg(all(feature = "pro", feature = "tooling"))]
+    ("onboarding-copy", |a| {
+        welcome(a);
+        crate::settings::devices::sample(a, "preview")
+    }),
     ("onboarding-demo-choice", |a| {
         welcome(a);
         a.demo.chooser = Some("onb-demo");
@@ -268,6 +283,14 @@ pub static SCENES: &[crate::app::Scene] = &[
     ("onboarding-lang", |a| {
         welcome(a);
         a.onboarding.lang_open = true;
+    }),
+    ("onboarding-tax-details", |a| {
+        setup_at(a, 0);
+        a.onboarding.tax_expanded = true;
+    }),
+    ("onboarding-security-ready", |a| {
+        review(a);
+        a.onboarding.step = super::SECURITY_STEP;
     }),
     ("onboarding-essentials", |a| setup_at(a, 0)),
     ("onboarding-essentials-light", |a| {
@@ -525,6 +548,14 @@ pub static SCENES: &[crate::app::Scene] = &[
         review(a);
         a.onboarding.can_migrate_credentials = true;
     }),
+    ("onboarding-review-restricted", |a| {
+        review(a);
+        let ai = &mut a.onboarding.form.ai;
+        ai.route = Some("app");
+        ai.agent = Some("claude");
+        ai.remote_ack = true;
+        ai.restrict = true;
+    }),
     ("onboarding-review", review),
     ("onboarding-review-light", |a| {
         light(a);
@@ -542,6 +573,10 @@ pub static SCENES: &[crate::app::Scene] = &[
     ("onboarding-review-plain-de", |a| {
         de(a);
         review_plain(a);
+    }),
+    ("onboarding-review-offline-encrypted", |a| {
+        review(a);
+        a.onboarding.form.backend_mode = Some(BackendMode::Skip);
     }),
     ("onboarding-review-offline", |a| {
         review(a);
@@ -683,7 +718,178 @@ fn disconnected_drive_offers_a_check_without_an_install_or_start() {
 
 #[cfg(all(test, feature = "tooling"))]
 #[test]
-fn welcome_create_requires_a_public_operator_and_offers_assistant_choices() {
+fn welcome_controls_fit_and_menus_have_accessible_names() {
+    for size in [(640., 540.), (2000., 1255.)] {
+        for lang in Lang::ALL {
+            for trigger in ["onb-lang", "onb-demo"] {
+                let mut rt = setup_runtime(size);
+                rt.state.onboarding.flow = super::Flow::Start;
+                rt.state.prefs.lang = lang;
+                rt.state.prefs.scale = 1.2;
+                for _ in 0..3 {
+                    rt.frame(1. / 60.);
+                }
+                let elements = rt.elements();
+                for key in [
+                    "onb-create",
+                    "onb-open",
+                    "onb-start-with-files",
+                    "onb-demo",
+                    #[cfg(feature = "pro")]
+                    "onb-join",
+                    "onb-lang",
+                ] {
+                    let [x, y, w, h] = elements
+                        .iter()
+                        .find(|e| e.key.as_deref() == Some(key))
+                        .expect("welcome control")
+                        .rect;
+                    assert!(
+                        x >= 0.
+                            && y >= 0.
+                            && w > 0.
+                            && h > 0.
+                            && x + w <= size.0
+                            && y + h <= size.1,
+                        "{key} clipped at {size:?} in {lang:?}"
+                    );
+                }
+                let findings = crate::checks::a11y_findings(&rt, &elements);
+                assert!(findings.is_empty(), "{findings:?}");
+                click(&mut rt, trigger);
+                let findings = crate::checks::a11y_findings(&rt, &rt.elements());
+                assert!(findings.is_empty(), "{trigger}: {findings:?}");
+                assert!(
+                    crate::i18n::missing().is_empty(),
+                    "{:?}",
+                    crate::i18n::missing()
+                );
+            }
+        }
+    }
+}
+
+#[cfg(all(test, feature = "tooling", feature = "pro"))]
+#[test]
+fn welcome_offers_folder_and_device_before_connecting() {
+    let mut rt = setup_runtime((640., 540.));
+    rt.state.onboarding.flow = super::Flow::Start;
+    rt.frame(1. / 60.);
+    assert!(rt.find("onb-open").is_some());
+    assert!(!rt.state.onboarding.importing);
+    assert!(!crate::settings::devices::welcome_open(&rt.state));
+    click(&mut rt, "onb-join");
+    assert!(crate::settings::devices::welcome_open(&rt.state));
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn welcome_has_no_assistant_panel_or_composer_until_a_book_opens() {
+    let mut app = crate::app::tests::quiet_app();
+    welcome(&mut app);
+    app.prefs.ai_features = true;
+    app.assistant.tab_open = true;
+    app.settings.prefs.closed_bar = "composer";
+    app.prefs.right_panel_open = true;
+    assert!(!crate::assistant::panel_shown(&app));
+    app.prefs.right_panel_open = false;
+    assert!(crate::assistant::closed::bar_mode(&app).is_none());
+    app.onboarding.identity = Some(Default::default());
+    app.navigate("/overview");
+    assert_eq!(crate::assistant::closed::bar_mode(&app), Some("composer"));
+    app.prefs.right_panel_open = true;
+    assert!(crate::assistant::panel_shown(&app));
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn welcome_keeps_demo_failure_visible_until_another_choice() {
+    let mut rt = setup_runtime((640., 540.));
+    welcome(&mut rt.state);
+    rt.state.demo.error = Some("private detail".into());
+    rt.frame(1. / 60.);
+    assert!(rt.find("onb-demo-error").is_some());
+    click(&mut rt, "onb-create");
+    assert!(rt.state.demo.error.is_none());
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+#[ignore = "requires a CLI and disposable launch, demo and preference roots"]
+fn welcome_opens_business_demo() {
+    for var in [
+        "KASSIBER_BIN",
+        "KASSIBER_DEMO_DATA_ROOT",
+        "KASSIBER_DEMO_ROOT",
+        "KASSIBER_DESKTOP_PREFS_FILE",
+        "KASSIBER_OFFLINE_PREFERENCE_FILE",
+        "KASSIBER_AGENT_ACCESS_FILE",
+    ] {
+        assert!(
+            std::env::var_os(var).is_some_and(|v| !v.is_empty()),
+            "{var}"
+        );
+    }
+    assert_eq!(std::env::var("KASSIBER_NO_EGRESS").as_deref(), Ok("1"));
+    let size = (1600., 1000.);
+    let app = rune::App::new(rune::AppSpec::<App> {
+        fonts: crate::FONTS,
+        families: (crate::sans_stack(), crate::MONO),
+        setup: Some(crate::setup),
+        poll: Some(crate::poll),
+        ..rune::AppSpec::new("Kassiber", size, App::new, crate::view)
+    });
+    let mut rt = app.headless_runtime(size, rune::Env::new(true, 1.));
+    super::enter_welcome_with(&mut rt.state, false);
+    rt.state.prefs.ai_features = true;
+    rt.state.prefs.right_panel_open = true;
+    rt.state.assistant.tab_open = true;
+    rt.state.sent.clear();
+    click(&mut rt, "onb-demo");
+    click(&mut rt, "onb-demo-business");
+    assert!(rt.state.demo.busy());
+    assert!(
+        !rt.state
+            .sent
+            .iter()
+            .any(|(kind, _)| kind == "ai.providers.list")
+    );
+    let start = std::time::Instant::now();
+    while rt.state.demo.busy() && start.elapsed().as_secs() < 30 {
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        rt.frame(1. / 60.);
+    }
+    rt.state.settle(std::time::Duration::from_secs(10));
+    rt.frame(1. / 60.);
+    assert!(
+        rt.state.demo.active.is_some(),
+        "demo failed: {:?}",
+        rt.state.demo.error
+    );
+    assert_eq!(rt.state.route.path(), "/overview");
+    assert!(rt.state.onboarding.validated);
+    assert!(!super::shows(&rt.state));
+    assert_eq!(
+        rt.state.read("status").unwrap()["current_profile"],
+        "Regtest Demo"
+    );
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn welcome_offers_both_demos_without_starting_setup() {
+    let mut rt = setup_runtime((640., 540.));
+    rt.state.onboarding.flow = super::Flow::Start;
+    click(&mut rt, "onb-demo");
+    assert!(rt.find("onb-demo-private").is_some());
+    assert!(rt.find("onb-demo-business").is_some());
+    assert_eq!(rt.state.onboarding.flow, super::Flow::Start);
+    assert!(!rt.state.demo.busy());
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn setup_requires_a_public_operator_and_offers_assistant_choices() {
     let mut rt = setup_runtime((1280., 1000.));
     rt.state.onboarding.flow = super::Flow::Start;
     click(&mut rt, "onb-create");
@@ -703,25 +909,35 @@ fn welcome_create_requires_a_public_operator_and_offers_assistant_choices() {
     assert_eq!(rt.state.onboarding.step, 1);
     assert!(rt.state.onboarding.form.backend_mode.is_none());
     assert!(rt.find("onb-sync-skip").is_some());
-    click(&mut rt, "onb-sync-default");
-    click(&mut rt, "onb-continue");
+    rt.click("onb-sync-default");
+    rt.click("onb-continue");
     assert_eq!(rt.state.onboarding.step, 1);
     assert!(rt.state.onboarding.form.public_server.is_none());
     assert!(rt.find("onb-public-server").is_some());
-    click(&mut rt, "onb-public-server");
-    click(&mut rt, "onb-public-server-opt-bitcoin-austria");
+    rt.click("onb-public-server");
+    rt.click("onb-public-server-opt-bitcoin-austria");
     assert_eq!(
         rt.state.onboarding.form.public_server,
         Some(super::model::AUSTRIA_PAIR)
     );
-    click(&mut rt, "onb-continue");
+    rt.click("onb-continue");
     assert_eq!(rt.state.onboarding.step, 2);
     for way in ["onb-ai-way-app", "onb-ai-way-api", "onb-ai-way-local"] {
         assert!(rt.find(way).is_some(), "missing {way}");
     }
-    click(&mut rt, "onb-ai-way-off");
+    rt.click("onb-ai-way-app");
+    rt.click("onb-ai-agent-claude");
+    rt.click("onb-ai-restrict");
+    assert!(rt.state.onboarding.form.ai.restrict);
+    assert!(!rt.state.onboarding.form.ai_complete());
+    rt.click("onb-ai-ack");
+    assert!(rt.state.onboarding.form.ai_complete());
+    rt.click("onb-ai-agent-codex");
+    assert!(!rt.state.onboarding.form.ai_complete());
+    rt.click("onb-ai-way-app");
+    rt.click("onb-ai-way-off");
     assert!(rt.state.onboarding.form.ai_off);
-    click(&mut rt, "onb-back");
+    rt.click("onb-back");
     rt.update(|a, _| {
         a.onboarding.form.books_before = Some(true);
         a.onboarding.form.folder = super::Folder::Known {
@@ -731,8 +947,8 @@ fn welcome_create_requires_a_public_operator_and_offers_assistant_choices() {
         a.onboarding.form.public_server = None;
         a.prefs.ai_features = true;
     });
-    click(&mut rt, "onb-continue");
-    click(&mut rt, "onb-ai-features");
+    rt.click("onb-continue");
+    rt.click("onb-ai-features");
     assert_eq!(rt.state.onboarding.form.existing_ai_features, Some(false));
     assert!(rt.state.prefs.ai_features);
     assert!(rt.state.sent.iter().all(|(k, _)| !k.starts_with("ai.")
@@ -793,6 +1009,72 @@ fn existing_node_can_change_protocol_and_return_to_offline_setup() {
     click(&mut rt, "onb-sync-skip");
     click(&mut rt, "onb-continue");
     assert_eq!(rt.state.onboarding.step, super::SECURITY_STEP);
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn offline_navigation_skips_ai_and_returns_to_the_same_book() {
+    let check_frame = |rt: &rune::Runtime<App>| {
+        let findings = crate::checks::a11y_findings(rt, &rt.elements());
+        assert!(findings.is_empty(), "{findings:?}");
+        let missing = crate::i18n::missing();
+        assert!(missing.is_empty(), "{missing:?}");
+    };
+    for size in [(640., 540.), (1280., 800.)] {
+        for lang in Lang::ALL {
+            let mut rt = setup_runtime(size);
+            rt.update(|a, _| {
+                a.prefs.lang = lang;
+                a.onboarding.form.folder = super::Folder::Known {
+                    books: false,
+                    encrypted: false,
+                };
+            });
+            click(&mut rt, "onb-tax-details");
+            assert!(rt.state.onboarding.tax_expanded);
+            check_frame(&rt);
+            click(&mut rt, "onb-continue");
+            assert_eq!(rt.state.onboarding.step, 1);
+            assert!(rt.state.onboarding.form.checks_enabled());
+            rt.update(|a, _| a.onboarding.form.backend_mode = Some(BackendMode::Skip));
+            click(&mut rt, "onb-continue");
+            assert!(!rt.state.onboarding.form.checks_enabled());
+            assert!(rt.find("onb-step-2").is_none());
+            assert_eq!(rt.state.onboarding.step, super::SECURITY_STEP);
+            for _ in 0..3 {
+                rt.frame(1. / 60.);
+            }
+            for key in [
+                "onb-back",
+                "onb-continue",
+                "database-passphrase",
+                "database-passphrase-confirm",
+                "recovery-ack",
+            ] {
+                let [x, y, w, h] = rt
+                    .presented(key)
+                    .unwrap_or_else(|| panic!("missing {key}"))
+                    .0;
+                assert!(
+                    x >= 0. && y >= 0. && x + w <= size.0 && y + h <= size.1,
+                    "{key} clipped at {size:?}"
+                );
+            }
+            check_frame(&rt);
+            click(&mut rt, "onb-back");
+            assert_eq!(rt.state.onboarding.step, 1);
+            click(&mut rt, "onb-step-0");
+            assert_eq!(rt.state.onboarding.step, 0);
+            click(&mut rt, "onb-tax-details");
+            check_frame(&rt);
+            click(&mut rt, "onb-continue");
+            assert_eq!(rt.state.onboarding.step, 1);
+            assert_eq!(
+                rt.state.onboarding.form.backend_mode,
+                Some(BackendMode::Skip)
+            );
+        }
+    }
 }
 
 #[cfg(all(test, feature = "tooling"))]

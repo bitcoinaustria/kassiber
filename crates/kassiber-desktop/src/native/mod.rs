@@ -98,13 +98,13 @@ pub fn install(app: rune::App<App>) -> rune::App<App> {
     });
     // Wallet commands stay disabled until the first poll checks the open book.
     let initial = menu::MenuState {
+        wallet: Default::default(),
         ai_features: true,
         developer_tools: true,
         has_workspace: true,
         locked: false,
         in_settings: false,
         lang: Lang::En,
-        wallet: Default::default(),
     };
     let mut app = app.on_open_url(on_open_url);
     for item in menu::items(&initial) {

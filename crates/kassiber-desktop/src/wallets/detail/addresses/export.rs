@@ -1,8 +1,11 @@
 //! Prepare one range from a single observer revision. Only a live dialog
-//! can publish these bytes to a new file selected by the user.
+//! can publish these bytes to a new file selected by the user. In Pro a single-key wallet
+//! can sign the file: the exact reviewed bytes wait for the matching address proof.
 use super::*;
 use crate::new_export::{SaveError, write_new};
 use crate::ui::button::{Size, button};
+#[cfg(feature = "pro")]
+use crate::{app::ToastTone, wallets::detail::draft};
 use std::rc::Rc;
 
 pub(in crate::wallets::detail) const TAG: &str = "wallets.detail.address_export";
@@ -12,21 +15,43 @@ pub(in crate::wallets::detail) struct State {
     branch: usize,
     from: TextEdit,
     to: TextEdit,
+    #[cfg(feature = "pro")]
+    sign: bool,
     ticket: Option<Ticket>,
     error: Option<String>,
     prepared: Option<Rc<Prepared>>,
     choosing: bool,
 }
 
-struct Prepared {
+pub(in crate::wallets::detail) struct Prepared {
     name: String,
     bytes: String,
+    #[cfg(feature = "pro")]
+    pub(in crate::wallets::detail) location: Value,
+    #[cfg(feature = "pro")]
+    pub(in crate::wallets::detail) message: String,
 }
 
 fn range(s: &State) -> Option<(u32, u32)> {
     let first = parse_index(&s.from.text)?;
     let count = parse_index(&s.to.text)?.checked_sub(first)? + 1;
     (count <= 1000).then_some((first, count))
+}
+
+#[cfg(feature = "pro")]
+fn can_sign(a: &App) -> bool {
+    use crate::wallets::detail::roster::Policy;
+    let d = &a.wallets.detail;
+    a.prefs.experimental_pro
+        && d.watch_script.is_none()
+        && !d.taproot
+        && matches!(
+            d.policy,
+            Policy::Ready {
+                total: 1,
+                required: 1
+            }
+        )
 }
 
 pub(in crate::wallets::detail) fn open(a: &mut App) {
@@ -67,6 +92,10 @@ fn request(a: &mut App) {
     if s.ticket.is_some() || s.prepared.is_some() {
         return;
     }
+    #[cfg(feature = "pro")]
+    if s.sign && !can_sign(a) {
+        return;
+    }
     let Some((first, count)) = range(s) else {
         return;
     };
@@ -85,9 +114,20 @@ fn prepare(s: &State, v: &Value, wallet: &str, branch: usize) -> Option<Prepared
     let last = first + count - 1;
     let branch_name = if branch == 0 { "receive" } else { "change" };
     let bytes = csv(v, count as usize)?;
+    #[cfg(feature = "pro")]
+    let message = {
+        use bitcoin::hashes::{Hash, sha256};
+        let hash = sha256::Hash::hash(bytes.as_bytes());
+        let network = v["network"].as_str()?;
+        format!("Kassiber address CSV | {network} | {branch_name} {first}-{last} | SHA256: {hash}")
+    };
     Some(Prepared {
         name: format!("bitcoin-{branch_name}-{first}-{last}.csv"),
         bytes,
+        #[cfg(feature = "pro")]
+        location: json!({"branch":branch,"index":first,"address":v["rows"][0]["address"],"network":v["network"]}),
+        #[cfg(feature = "pro")]
+        message,
     })
 }
 
@@ -106,6 +146,8 @@ pub(in crate::wallets::detail) fn reply(a: &mut App, r: &Reply) {
             .page
             .as_ref()
             .is_some_and(|p| same_snapshot(p, &r.data));
+    #[cfg(feature = "pro")]
+    let valid = valid && (!s.sign || can_sign(a));
     let prepared = valid
         .then(|| prepare(s, &r.data, &d.wallet, s.branch))
         .flatten();
@@ -117,6 +159,12 @@ pub(in crate::wallets::detail) fn reply(a: &mut App, r: &Reply) {
         s.error = Some(t("connections:explorer.changed"));
         return;
     };
+    #[cfg(feature = "pro")]
+    if s.sign {
+        close(a);
+        draft::sign_export(a, file);
+        return;
+    }
     s.prepared = Some(Rc::new(file));
 }
 
@@ -182,6 +230,72 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
         s.prepared = None;
     });
     true
+}
+
+/// Neither file replaces an existing one. The proof goes beside the CSV.
+#[cfg(feature = "pro")]
+fn write_signed(path: &std::path::Path, bytes: &str, proof: &str) -> Result<(), &'static str> {
+    let mut sidecar = path.as_os_str().to_os_string();
+    sidecar.push(".sig");
+    let sidecar = std::path::Path::new(&sidecar);
+    if sidecar.try_exists().unwrap_or(true) {
+        return Err("connections:explorer.exists");
+    }
+    write_new(path, bytes.as_bytes()).map_err(|e| match e {
+        SaveError::DirectorySync => "connections:explorer.syncFailed",
+        SaveError::NotSaved(std::io::ErrorKind::AlreadyExists) => "connections:explorer.exists",
+        _ => "connections:explorer.writeError",
+    })?;
+    write_new(sidecar, proof.as_bytes()).map_err(|_| "connections:explorer.partial")
+}
+
+/// Saves the CSV whose message the shown address has signed, with its proof.
+#[cfg(feature = "pro")]
+pub(in crate::wallets::detail) fn save_signed(a: &mut App, tx: &mut Tx) {
+    if !active(a) || !can_sign(a) {
+        return;
+    }
+    let Some((file, _)) = draft::verified_export(a) else {
+        return;
+    };
+    let dialog = rune::FileDialogOptions {
+        title: t("connections:explorer.export"),
+        file_name: Some(file.name.clone()),
+        ..Default::default()
+    }
+    .filter("CSV", &["csv"]);
+    let wallet = a.wallets.detail.wallet.clone();
+    let requested = (a.book_generation, wallet, file.message.clone());
+    tx.save_file(dialog, move |a: &mut App, result, tx: &mut Tx| {
+        if !active(a)
+            || !can_sign(a)
+            || requested.0 != a.book_generation
+            || requested.1 != a.wallets.detail.wallet
+        {
+            return;
+        }
+        let Some((file, proof)) =
+            draft::verified_export(a).filter(|(file, _)| file.message == requested.2)
+        else {
+            return;
+        };
+        let address = file.location["address"].as_str().unwrap_or_default();
+        let signature = draft::signed_message(&file.message, address, proof);
+        let outcome = match result {
+            Ok(None) => return,
+            Ok(Some(path)) => write_signed(&path, &file.bytes, &signature).map(|()| path),
+            Err(_) => Err("connections:explorer.writeError"),
+        };
+        match outcome {
+            Ok(path) => {
+                use crate::wallets::detail::files::{self, Kind};
+                draft::close(a);
+                files::saved(a, &path, Kind::SignedAddresses);
+                tx.scroll_into_view_in("app-main", "wd-saved");
+            }
+            Err(key) => a.toast(ToastTone::Error, &t(key), None, None),
+        }
+    });
 }
 
 fn state(a: &mut App) -> &mut State {
@@ -276,18 +390,32 @@ pub(in crate::wallets::detail) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
                 t("connections:explorer.rangeError"),
             ));
         }
+        #[cfg(feature = "pro")]
+        let supported = can_sign(a);
+        #[cfg(feature = "pro")]
+        if a.prefs.experimental_pro {
+            body = body.child(sign_choice(a, tk, s, supported));
+        }
         body = body.child(ui::helper(tk, &t("connections:explorer.disclosure")));
         if let Some(e) = &s.error {
             body = body.child(crate::ui::error_line(tk, e));
         }
         let enabled = range(s).is_some();
+        #[cfg(feature = "pro")]
+        let (enabled, next) = (enabled && (!s.sign || supported), s.sign);
+        #[cfg(not(feature = "pro"))]
+        let next = false;
         let mut b = button(
             tk,
             "wa-continue",
             Variant::Default,
             Size::Sm,
             None,
-            &t("common:actions.save"),
+            &t(if next {
+                "common:actions.next"
+            } else {
+                "common:actions.save"
+            }),
             enabled,
         );
         if enabled {
@@ -314,6 +442,54 @@ pub(in crate::wallets::detail) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
         }),
         close,
     );
+}
+
+#[cfg(feature = "pro")]
+fn sign_choice(a: &App, tk: &Tk, s: &State, supported: bool) -> El {
+    use crate::wallets::detail::roster::Policy;
+    let sign = t("connections:explorer.sign");
+    let hint = if supported {
+        "connections:explorer.signHint"
+    } else if matches!(a.wallets.detail.policy, Policy::Ready { total: 2.., .. }) {
+        "connections:explorer.multisig"
+    } else {
+        "connections:explorer.signRequires"
+    };
+    ui::checkbox_row(
+        tk,
+        "wa-sign",
+        s.sign,
+        supported,
+        &sign,
+        col()
+            .min_w(0.)
+            .grow(1.)
+            .gap(tk.r(0.25))
+            .child(ui::label(tk, &sign))
+            .child(ui::helper(tk, &t(hint))),
+        |a| {
+            let s = state(a);
+            s.sign = !s.sign;
+        },
+    )
+}
+
+#[cfg(all(test, feature = "pro"))]
+pub(in crate::wallets::detail) fn test_export(location: &Value) -> Prepared {
+    let v = json!({"wallet":"w","network":"signet","branch":0,"start":12,"tip":1,"epoch":1,
+        "rows":[{"index":12,"address":location["address"],"outputs":1,"coins":1,"balance_sat":12000}]});
+    prepare(
+        &State {
+            from: TextEdit::new("12"),
+            to: TextEdit::new("12"),
+            sign: true,
+            ..Default::default()
+        },
+        &v,
+        "w",
+        0,
+    )
+    .unwrap()
 }
 
 #[cfg(test)]
@@ -363,6 +539,55 @@ mod tests {
         write_new(&path, file.bytes.as_bytes()).unwrap();
         assert!(write_new(&path, b"other").is_err());
         assert_eq!(std::fs::read(&path).unwrap(), file.bytes.as_bytes());
+    }
+
+    #[cfg(feature = "pro")]
+    #[test]
+    fn a_signed_export_keeps_the_reviewed_bytes_and_never_replaces_a_file() {
+        use bitcoin::hashes::{Hash, sha256};
+        let mut a = test_wallet();
+        scene(&mut a);
+        open(&mut a);
+        let mut page = a.wallets.detail.addresses.pages[1].page.clone().unwrap();
+        let s = state(&mut a);
+        s.to = TextEdit::new("49");
+        let file = prepare(s, &page, "w", 1).unwrap();
+        let hash = sha256::Hash::hash(file.bytes.as_bytes()).to_string();
+        assert!(file.message.ends_with(&hash));
+        assert_eq!(file.location["address"], page["rows"][0]["address"]);
+        page["rows"][3]["balance_sat"] = json!(7);
+        assert_ne!(file.message, prepare(s, &page, "w", 1).unwrap().message);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(&file.name);
+        let sig = dir.path().join(format!("{}.sig", file.name));
+        std::fs::write(&sig, "existing").unwrap();
+        assert!(write_signed(&path, &file.bytes, "proof").is_err());
+        assert!(!path.exists());
+        std::fs::remove_file(&sig).unwrap();
+        write_signed(&path, &file.bytes, "proof").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), file.bytes.as_bytes());
+        assert_eq!(std::fs::read_to_string(&sig).unwrap(), "proof");
+        assert!(write_signed(&path, "other", "proof").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), file.bytes.as_bytes());
+    }
+
+    #[cfg(feature = "pro")]
+    #[test]
+    fn only_a_single_key_wallet_can_request_a_signed_export() {
+        use crate::wallets::detail::roster::Policy;
+        let mut a = test_wallet();
+        a.prefs.experimental_pro = true;
+        scene(&mut a);
+        open(&mut a);
+        a.wallets.detail.policy = Policy::Ready {
+            total: 2,
+            required: 2,
+        };
+        assert!(!can_sign(&a));
+        state(&mut a).sign = true;
+        a.sent.clear();
+        request(&mut a);
+        assert!(state(&mut a).ticket.is_none() && a.sent.is_empty());
     }
 
     #[test]

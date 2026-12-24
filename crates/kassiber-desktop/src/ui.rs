@@ -5,9 +5,11 @@ use rune::{Color, El, Icon, Shadow, TextStyle, col, el, icon, row, text};
 use crate::gpu::Privacy;
 use crate::theme::{Tk, Tone};
 
+pub mod address;
 pub mod button;
 pub mod date_picker;
 pub mod feedback;
+pub mod fields;
 pub mod kit_menu;
 mod loading;
 pub mod more;
@@ -27,20 +29,7 @@ pub use oneline::Cut;
 /// Local search fields share the sidebar search row’s size and focus treatment.
 /// Each screen owns its filtering, clear action and keyboard navigation.
 pub(crate) fn search_input(tk: &Tk, input: rune_kit::TextInput) -> El {
-    let mut kit = tk.kit();
-    kit.c.icon_muted = tk.sidebar_muted_fg;
-    kit.c.text_faint = tk.sidebar_muted_fg;
-    input
-        .plain()
-        .height(tk.r(2.))
-        .leading_icon(&crate::icons::SEARCH)
-        .leading_icon_size(tk.r(1.))
-        .text_style(tk.tsm(500.))
-        .build(&kit)
-        .w_full()
-        .radius(tk.r(0.375))
-        .hover(tk.row_hover)
-        .focus_within_ring(1.5, -1.5, tk.sidebar_fg)
+    fields::search_input(tk, input).w_full()
 }
 
 /// `.kb-surface`: 0.75 rem radius, 1 px border at 70 %, card fill, soft two-layer shadow.

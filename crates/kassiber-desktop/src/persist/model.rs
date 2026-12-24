@@ -114,6 +114,7 @@ pub struct UiPrefs {
     pub chart_series: [crate::chart::Visible; 2],
     /// `bookChartPeriods`: book key → period key (`auto`, `30days` … `all`, a year).
     pub book_periods: BTreeMap<String, String>,
+    pub wallet_options: BTreeMap<String, String>,
     /// Local display order only. Each entry hashes the data root and profile ID together.
     pub pinned_books: Arc<BTreeSet<String>>,
     /// `tableSorts`: table → remembered sort (`None` = deliberately unsorted). Absent tables
@@ -188,6 +189,7 @@ impl Default for UiPrefs {
             chart_lens: Default::default(),
             chart_series: crate::chart::Lens::ALL.map(crate::chart::Visible::of),
             book_periods: BTreeMap::new(),
+            wallet_options: Default::default(),
             pinned_books: Default::default(),
             table_sorts: BTreeMap::new(),
             holdings_view: HoldingsView::default(),
@@ -428,6 +430,26 @@ impl UiPrefs {
                 }
             }),
             book_periods,
+            wallet_options: ui["walletOptions"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(k, v)| {
+                    let value = v.as_str()?;
+                    if k.len() != 64
+                        || !k.bytes().all(|b| b.is_ascii_hexdigit())
+                        || !(value == "unlock"
+                            || value.strip_prefix("check:").is_some_and(|s| {
+                                (1..=7).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
+                            })
+                            || matches!(value.as_bytes(), [b'1'..=b'9', b'0'..=b'5']))
+                    {
+                        return None;
+                    }
+                    Some((k.clone(), value.to_owned()))
+                })
+                .take(16384)
+                .collect(),
             pinned_books: Arc::new(
                 ui["pinnedBooks"]
                     .as_array()
@@ -567,6 +589,9 @@ impl UiPrefs {
             "assistantChatPermissionModes".into(),
             json!(self.chat_modes),
         );
+        if !self.wallet_options.is_empty() {
+            ui.insert("walletOptions".into(), json!(self.wallet_options));
+        }
         ui.insert("chartLens".into(), json!(self.chart_lens.id()));
         let series: Map<String, Value> = crate::chart::Lens::ALL
             .into_iter()
@@ -864,6 +889,12 @@ mod tests {
             agent_host: "vscode",
             tool_profiles: [("ollama".to_owned(), "core".to_owned())].into(),
             chat_modes: [("chat-1".to_owned(), "full_access")].into(),
+            wallet_options: [
+                ("a".repeat(64), "12".into()),
+                ("c".repeat(64), "unlock".into()),
+                ("d".repeat(64), "check:20999".into()),
+            ]
+            .into(),
             chart_lens: crate::chart::Lens::Price,
             chart_series: [
                 crate::chart::Visible {

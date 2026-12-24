@@ -175,6 +175,55 @@ fn book_bound_writes_are_told_apart_from_reads_and_machine_kinds() {
 }
 
 #[test]
+fn payments_require_opt_in_and_a_book_scope() {
+    let kind = "ui.wallets.inspection";
+    assert!(check(kind, false).is_ok() && is_book_mutation(kind));
+    assert!(!ALLOWED_WHILE_LOCKED.contains(&kind) && !is_read(kind));
+    for kind in [
+        "ui.wallets.policy",
+        "ui.wallets.draft",
+        "ui.wallets.signatures",
+        "ui.wallets.signing",
+        "ui.wallets.broadcast",
+        "ui.wallets.peer",
+    ] {
+        assert!(check_request(kind, true, false, true, true).is_err());
+        assert_eq!(
+            check_request(kind, false, true, false, true).is_ok(),
+            cfg!(feature = "pro")
+        );
+        assert!(!ALLOWED_WHILE_LOCKED.contains(&kind));
+        assert!(is_book_mutation(kind));
+        assert!(!is_read(kind));
+    }
+}
+
+#[test]
+fn separate_device_gates_cannot_grant_payment_access() {
+    for sync in [false, true] {
+        for pro in [false, true] {
+            for sharing in [false, true] {
+                for (kind, enabled) in [
+                    ("ui.books.exchange", sync),
+                    ("ui.wallets.draft", pro),
+                    ("ui.wallets.peer", pro && sharing),
+                ] {
+                    assert_eq!(
+                        check_request(kind, false, pro, sync, sharing).is_ok(),
+                        cfg!(feature = "pro") && enabled
+                    );
+                    assert!(
+                        is_book_mutation(kind)
+                            && !is_read(kind)
+                            && !ALLOWED_WHILE_LOCKED.contains(&kind)
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn extension_pages_are_explicit_local_actions() {
     for k in [
         "ui.extensions.inspect",

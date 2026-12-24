@@ -1066,10 +1066,16 @@ pub fn resolve(conn: &Connection, scope: Scope<'_>, request: &Resolution<'_>) ->
         .into_iter()
         .next()
         .map_or(Py::Null, |row| py(row.get("fiat_currency")));
+        // Keep the command's decimal validation, but let grouped metadata
+        // derive the other side from the reviewed principal under the lock.
         update.pricing = Some(kassiber_transactions::metadata::PricingUpdate {
             fiat_currency: currency,
-            fiat_rate: rate.map_or(Py::Null, |v| s(v.to_string())),
-            fiat_value: total.map_or(Py::Null, |v| s(v.to_string())),
+            fiat_rate: rate
+                .filter(|_| request.fiat_rate.is_some())
+                .map_or(Py::Null, |v| s(v.to_string())),
+            fiat_value: total
+                .filter(|_| request.fiat_value.is_some())
+                .map_or(Py::Null, |v| s(v.to_string())),
             source_kind: s("manual_override"),
             quality: s("exact"),
             method: s("quarantine_price_override"),

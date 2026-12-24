@@ -275,6 +275,15 @@ fn frozen_residuals(definition: &mut Value) {
             choices.retain(|v| *v != s(choice));
         }
     }
+    // Rust accepts up to 250 exact matches. The frozen client supported
+    // ordinary plans of up to 50 operations only.
+    fn check_batch_limit(properties: &mut Value) {
+        let limit = at(properties, "operations")
+            .and_then(|ops| at(ops, "maxItems"))
+            .unwrap();
+        assert_eq!(*limit, Value::Int(250.into()));
+        *limit = Value::Int(50.into());
+    }
     let name = match get(definition, "name") {
         Some(Value::Str(name)) => name.as_str().unwrap_or_default().to_owned(),
         _ => return,
@@ -338,8 +347,22 @@ fn frozen_residuals(definition: &mut Value) {
             panic!("missing transfers description");
         };
         *description = description.as_str().unwrap()
-            .strip_suffix(" For purchases, sales and swaps compared with market prices and fees, set economics=true.")
+            .strip_suffix(" For purchases, sales, P2P and swaps compared with market prices and fees, set economics=true.")
             .expect("opt-in economics read").into();
+    }
+    if name == "review_plan" {
+        let Some(Value::Str(description)) = at(definition, "description") else {
+            panic!("missing plan description");
+        };
+        let bulk = concat!(
+            r#"For a large book use operations [{"type":"pair_exact","limit":100}] "#,
+            "to expand the current eligible transfers locally without copying rows. ",
+            "Up to 50 ordinary operations, or a separate batch of up to 250 exact_match pairs. ",
+            "Use smaller batches if the tool size limit requires it. "
+        );
+        let text = description.as_str().unwrap();
+        assert!(text.contains(bulk));
+        *description = text.replace(bulk, "").into();
     }
     let Some(properties) = at(definition, "inputSchema").and_then(|v| at(v, "properties")) else {
         return;
@@ -367,20 +390,84 @@ fn frozen_residuals(definition: &mut Value) {
         }
     }
     let properties = if name == "review_plan" {
+        check_batch_limit(properties);
         match at(properties, "operations")
             .and_then(|v| at(v, "items"))
             .and_then(|v| at(v, "properties"))
         {
             Some(items) => {
+                assert!(list(field(field(items, "type"), "enum")).contains(&s("pair_exact")));
+                assert_eq!(field(field(items, "exact_match"), "type"), &s("boolean"));
+                assert_eq!(
+                    field(field(items, "limit"), "maximum"),
+                    &Value::Int(250.into())
+                );
+                assert_eq!(
+                    list(field(field(items, "investigation"), "required")),
+                    &[s("finding_id")]
+                );
+                assert_eq!(
+                    field(field(items, "except_transaction_ids"), "uniqueItems"),
+                    &Value::Bool(true)
+                );
+                drop_choice(items, "type", "pair_exact");
+                if let Some(Value::Str(description)) =
+                    at(items, "expected_fingerprint").and_then(|v| at(v, "description"))
+                {
+                    *description = description
+                        .as_str()
+                        .unwrap()
+                        .strip_prefix(
+                            "For p2p_batch copy expected_fingerprint from the compared payments. ",
+                        )
+                        .unwrap()
+                        .into();
+                }
+                for kind in ["p2p_batch", "p2p_trade", "p2p_retract"] {
+                    assert!(list(field(field(items, "type"), "enum")).contains(&s(kind)));
+                    drop_choice(items, "type", kind);
+                }
+                assert_eq!(
+                    field(field(items, "payments"), "maxItems"),
+                    &Value::Int(250.into())
+                );
+                assert_eq!(
+                    field(field(items, "trade"), "additionalProperties"),
+                    &Value::Bool(false)
+                );
+                let Some(Value::Str(description)) =
+                    at(items, "transaction_ids").and_then(|v| at(v, "description"))
+                else {
+                    panic!("missing coarse price selection guidance");
+                };
+                let all = "Without transaction_ids or investigation the plan names every such case in the book.";
+                let text = description.as_str().unwrap();
+                assert!(text.contains(all));
+                *description = text
+                    .replace(all, "Omit to accept every such case; the plan names them.")
+                    .into();
                 drop_choice(items, "type", "classify_pair_residual");
                 drop_choice(items, "type", "channel_close");
                 drop_choice(items, "type", "shared_residual_classification");
                 drop_choice(items, "type", "undo_shared_residual");
                 if let Value::Dict(fields) = items {
                     fields.retain(|(k, _)| {
-                        !["close_fee_msat", "txids", "amount_msat"]
-                            .iter()
-                            .any(|key| *k == Key::from(*key))
+                        ![
+                            "close_fee_msat",
+                            "txids",
+                            "amount_msat",
+                            "exact_match",
+                            "trade",
+                            "payments",
+                            "platform",
+                            "receipt_id",
+                            "days",
+                            "limit",
+                            "investigation",
+                            "except_transaction_ids",
+                        ]
+                        .iter()
+                        .any(|key| *k == Key::from(*key))
                     });
                 }
                 drop_choice(items, "classification", "network_fee");
@@ -454,6 +541,16 @@ fn frozen_residuals(definition: &mut Value) {
                 fields.retain(|(k, _)| *k != Key::from("timeline") && *k != Key::from("cursor"));
             }
         }
+        "review_cases" => {
+            // Live investigation filters were added after Python froze.
+            assert_eq!(
+                field(field(properties, "investigation"), "additionalProperties"),
+                &Value::Bool(false)
+            );
+            if let Value::Dict(fields) = properties {
+                fields.retain(|(k, _)| *k != Key::from("investigation"));
+            }
+        }
         "read_skill_reference" => {
             let Value::List(choices) = field(field(properties, "name"), "enum") else {
                 panic!("missing skill reference choices");
@@ -471,6 +568,7 @@ fn frozen_residuals(definition: &mut Value) {
         // The preview's attested fees, passed back unchanged.
         "review_apply" => {
             if let Some(artifact) = at(properties, "artifact").and_then(|v| at(v, "properties")) {
+                check_batch_limit(artifact);
                 for side in ["before", "after"] {
                     if let Some(Value::Dict(fields)) =
                         at(artifact, side).and_then(|v| at(v, "properties"))
@@ -536,8 +634,18 @@ fn listings_and_definitions_follow_the_grant() {
             _ => true,
         })
         .map(|mut definition| {
-            // The frozen schema predates wealth, draft, privacy and confirmation options.
+            // Check the Rust-only scope and snapshot controls before comparing
+            // the remaining fields to the frozen Python catalog.
             if get(&definition, "name") == Some(&s("reports_export")) {
+                let props = field(field(&definition, "inputSchema"), "properties");
+                assert_eq!(
+                    field(field(props, "include_snapshot"), "type"),
+                    &s("boolean")
+                );
+                assert_eq!(
+                    field(field(props, "wallets"), "minItems"),
+                    &Value::Int(1.into())
+                );
                 if let Value::Dict(ref mut top) = definition {
                     if let Some((_, Value::Dict(schema))) =
                         top.iter_mut().find(|(k, _)| *k == Key::from("inputSchema"))
@@ -546,9 +654,15 @@ fn listings_and_definitions_follow_the_grant() {
                             .iter_mut()
                             .find(|(k, _)| *k == Key::from("properties"))
                         {
+                            if let Some((_, Value::Dict(wallet))) =
+                                props.iter_mut().find(|(k, _)| *k == Key::from("wallet"))
+                            {
+                                wallet.retain(|(key, _)| *key != Key::from("description"));
+                            }
                             props.retain(|(k, _)| {
                                 ![
                                     "wallets",
+                                    "include_snapshot",
                                     "as_of",
                                     "include_regime",
                                     "include_valuation",
@@ -635,9 +749,10 @@ fn rust_only_source_funds_evidence_tools_follow_the_grant() {
         .iter()
         .filter(|tool| source_funds_evidence_tool(tool.entry.name.as_str()))
         .collect();
-    assert_eq!(tools.len(), 4);
+    assert_eq!(tools.len(), 5);
     for tool in &tools {
         let read = tool.entry.name.ends_with(".suggest")
+            || tool.entry.name == "ui.source_funds.bank_lines.p2p"
             || tool.entry.name == "ui.source_funds.evidence.inspect";
         assert_eq!(
             tool.required.as_str(),

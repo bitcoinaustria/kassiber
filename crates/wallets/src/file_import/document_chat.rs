@@ -157,6 +157,7 @@ fn record_batch(
         ],
     )
     .map_err(database_error)?;
+    kassiber_store::revisions::file(conn, profile_id, &batch, false).map_err(database_error)?;
     for (position, id) in (1_i64..).zip(&inserted) {
         conn.execute(
             "INSERT OR IGNORE INTO import_batch_transactions(batch_id, transaction_id, source_position) VALUES(?, ?, ?)",

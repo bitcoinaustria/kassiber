@@ -16,7 +16,7 @@ use crate::reports::ledger::common::{self as lc, Col, ColW, avail, column_widths
 use crate::theme::Tk;
 use crate::ui::button::{self as w, Size, Variant};
 use crate::ui::table::{EDGE, PX};
-use crate::ui::{ic, sensitive, surface};
+use crate::ui::{ic, reveal::Reveal, sensitive, surface};
 use crate::wallets::coverage;
 
 pub(super) fn hexc(s: &str) -> Color {
@@ -124,13 +124,24 @@ pub fn page(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         || coverage_provisional(app.reports.report.coverage.as_ref().map(|(_, l, _)| l));
     let mut page = lc::shell(tk)
         .key("rep-page")
-        .child(header(app, cx, tk, layer, &report, year));
+        .child(header(app, cx, tk, layer, &report, year, provisional).key("rep-heading"));
     // Coverage and readiness can still change the height of the page.
     // Keep the returned payment confirmation above those moving rows.
     if let Some(pdf) = &ui.funds_pdf {
         page = page.child(super::print::saved_card(app, tk, pdf, layer, "rep", &[]));
     }
-    if let Some((glyph, ink)) = readiness_signal(tk, &readiness) {
+    // The failed export already lists the affected rows and both recovery
+    // actions. Keep any unrelated blocker, or a changed count, visible.
+    let export_explains_queue = report.quarantines > 0.
+        && !report.needs_journals
+        && readiness.href == Some("/review")
+        && ui
+            .status
+            .as_ref()
+            .filter(|s| s.year == year)
+            .and_then(|s| s.quarantine.as_ref())
+            .is_some_and(|q| q.count as f64 == report.quarantines);
+    if !export_explains_queue && let Some((glyph, ink)) = readiness_signal(tk, &readiness) {
         use super::blockers::{Action, notice};
         let action = readiness
             .collateral
@@ -145,7 +156,7 @@ pub fn page(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             Some(crate::ui::ic(glyph, tk.r(1.), ink.unwrap_or(tk.muted_fg))),
         ));
     }
-    page = page.child(metrics(app, cx, tk, &report, hidden, provisional));
+    page = page.child(metrics(app, cx, tk, &report, hidden));
     if let Some(n) = coverage_notice(app, tk) {
         page = page.child(n);
     }
@@ -159,6 +170,7 @@ pub fn page(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     if width >= tk.r(69.) {
         page.child(
             row()
+                .key("rep-figures-and-exports")
                 .w_full()
                 .gap(tk.card_gap())
                 .items_start()
@@ -221,17 +233,23 @@ fn readiness_signal(tk: &Tk, r: &model::Readiness) -> Option<(&'static rune::Ico
 
 /// The page header in the sibling pages' pattern (Journals, Transfers): the period select on
 /// the left, the running export's status beside it and a link to the book-wide simulation.
-fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, report: &Report, year: i32) -> El {
+fn header(
+    app: &App,
+    cx: &Cx<App>,
+    tk: &Tk,
+    layer: &mut Vec<El>,
+    report: &Report,
+    year: i32,
+    provisional: bool,
+) -> El {
     let locked = app.reports.report.active.is_some();
     let open = app.reports.report.popup == Some(Popup::Year);
-    // A toolbar menu, so a button with its chevron after the label (docs/buttons.md); it keeps
-    // the select's semantics: named "Tax year", valued by the period.
     let period = report.period_of(year);
-    let trigger =
-        crate::ui::button::trigger(tk, "rep-year", Some(&I::CALENDAR_DAYS), &period, !locked)
-            .role("combobox")
-            .label(t("reports:page.taxYear"))
-            .a11y_value(period.clone());
+    let trigger = w::trigger(tk, "rep-year", Some(&I::CALENDAR_DAYS), &period, !locked)
+        .role("combobox")
+        .label(t("reports:page.taxYear"))
+        .a11y_value(period)
+        .help(t("reports:page.taxYear"));
     let trigger = if locked {
         trigger
     } else {
@@ -267,7 +285,22 @@ fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, report: &Report
             },
         );
     }
-    let mut left = row().min_w(0.0).gap(tk.r(0.75)).center_y().child(trigger);
+    let mut left = row()
+        .min_w(0.0)
+        .gap(tk.r(0.75))
+        .center_y()
+        .flex_wrap()
+        .child(trigger);
+    if provisional {
+        left = left.child(
+            text(t("reports:metrics.provisional"))
+                .key("rep-provisional")
+                .role("status")
+                .font(tk.tsm(500.))
+                .color(tk.warn.text)
+                .help(t("reports:metrics.provisionalHelp")),
+        );
+    }
     if locked {
         left = left.child(lc::inline_status(tk, t("reports:page.exporting")));
     }
@@ -311,26 +344,18 @@ fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, report: &Report
 // ---- Stat tiles -----------------------------------------------------------------------------
 
 /// The tiles below the full-width readiness notice show proceeds, cost basis,
-/// gain or loss and, for Austrian books, the indicative tax. "Provisional"
-/// marks figures that a held row or a gap can still change.
-fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Report, hidden: bool, provisional: bool) -> El {
+/// gain or loss and, for Austrian books, the indicative tax. The period
+/// carries the provisional status once for the whole report.
+fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Report, hidden: bool) -> El {
     use crate::overview::grid::stat::{Stat, row_of};
     let cur = &r.fiat;
     let money = |v: f64| format::fiat(v, cur);
-    let amber = hexc(if tk.dark { "#fcd34d" } else { "#b45309" });
-    let provisional_label = t("reports:metrics.provisional");
-    let provisional_help = t("reports:metrics.provisionalHelp");
     let mut stats = Vec::new();
-    // An open planned sale joins the figures, and each one it changes says so.
+    // An open planned sale joins the figures, and each one it changes says so. Whether the
+    // figures are provisional stands beside the period, for all of them.
     let plan = crate::reports::plan::added(app, r.year);
     let with_plan = t("reports:plan.with");
-    let planned = |s: Stat, of: fn(&crate::reports::plan::Added) -> f64, basis: bool| match &plan {
-        // A provisional figure stays one with a planned sale on top.
-        Some(plan) if of(plan).abs() >= 0.005 && basis && provisional => s.line_with(
-            format!("{provisional_label} · {with_plan}"),
-            Some(amber),
-            false,
-        ),
+    let planned = |s: Stat, of: fn(&crate::reports::plan::Added) -> f64| match &plan {
         Some(plan) if of(plan).abs() >= 0.005 => s.line_with(
             with_plan.clone(),
             Some(crate::reports::ledger::exit_tax::inks(tk).gain_text),
@@ -340,15 +365,6 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Report, hidden: bool, provision
     };
     let plus =
         |v: f64, of: fn(&crate::reports::plan::Added) -> f64| v + plan.as_ref().map_or(0.0, of);
-    // The line under a basis figure: "Provisional" (a signal) or what the figure covers.
-    let basis_line = |s: Stat, quiet: String| {
-        if provisional {
-            s.line_with(provisional_label.clone(), Some(amber), false)
-                .help(provisional_help.clone())
-        } else {
-            s.line(quiet)
-        }
-    };
     stats.push(planned(
         Stat::new(
             "rep-metric-0",
@@ -362,21 +378,17 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Report, hidden: bool, provision
             &[("year", &r.year_label(r.year))],
         )),
         |plan| plan.proceeds,
-        false,
     ));
     stats.push(planned(
-        basis_line(
-            Stat::new(
-                "rep-metric-1",
-                &I::COINS,
-                t("transactions:tax.costBasis"),
-                money(plus(r.cost, |plan| plan.basis)),
-            )
-            .sensitive(true),
-            model::method_short(&r.method),
-        ),
+        Stat::new(
+            "rep-metric-1",
+            &I::COINS,
+            t("transactions:tax.costBasis"),
+            money(plus(r.cost, |plan| plan.basis)),
+        )
+        .sensitive(true)
+        .line(model::method_short(&r.method)),
         |plan| plan.basis,
-        true,
     ));
     let mut parts = vec![];
     // The amounts in the line, which the tile never cuts.
@@ -418,20 +430,13 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Report, hidden: bool, provision
         gain = gain.ink(gain_ink(tk, total, true));
     }
     let action = t("reports:sale.open");
-    gain = if provisional {
-        gain.line_with(
-            format!("{provisional_label} · {action}"),
-            Some(amber),
-            false,
-        )
-        .help(format!("{provisional_help} {includes}."))
-    } else if parts.is_empty() {
+    gain = if parts.is_empty() {
         gain.line(format!("{action}  ↗"))
     } else {
         gain.line(format!("{action} · {includes}"))
             .line_keep_whole(amounts)
     };
-    stats.push(planned(gain, |plan| plan.gain, true).button(
+    stats.push(planned(gain, |plan| plan.gain).button(
         format!("{result_label} · {action}"),
         crate::reports::books::settings::sale::open_report,
     ));
@@ -445,10 +450,10 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Report, hidden: bool, provision
             "reports:metrics.taxSub"
         });
         let rate = model::tax_rate(r.tax_rate.as_deref());
-        // Keep the rate and provisional state legible on a four-tile row.
+        // Keep the rate legible on a four-tile row.
         // A partial formula could suggest a different tax base.
         let compact = !rate.is_empty() && avail(cx, "rep-metric-3", tk.r(16.)) < tk.r(14.);
-        let mut s = Stat::new(
+        let s = Stat::new(
             "rep-metric-3",
             &I::LANDMARK,
             if compact {
@@ -463,16 +468,7 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Report, hidden: bool, provision
         .keep_whole(rate.clone())
         .sensitive(amount.is_some());
         let detail = if compact { rate } else { sub };
-        s = if provisional {
-            s.line_with(
-                format!("{provisional_label} · {detail}"),
-                Some(amber),
-                false,
-            )
-        } else {
-            s.line(detail)
-        };
-        stats.push(planned(s, |plan| plan.tax, true));
+        stats.push(planned(s.line(detail), |plan| plan.tax));
     }
     row_of(
         app,
@@ -519,6 +515,8 @@ pub(super) fn transactions_link(tk: &Tk, key: String, row_: &model::BreakdownRow
     )
     .role("link")
     .label(name)
+    .fill(rune::Color::TRANSPARENT)
+    .group_fill(tk.sky.solid.alpha(0.13))
     .help(label)
     .on_press(move |a: &mut App| a.navigate(&href))
 }
@@ -557,7 +555,10 @@ fn breakdown(
         .role("region")
         .label(title.clone())
         .child(head);
-    if !austrian || groups.is_empty() || r.needs_journals {
+    // The country summary for stale journals consists only of a repeat of
+    // the repair prompt. Keep it when a source failure took priority above.
+    let journals_explained = r.needs_journals && blocking_source_count(app) == 0;
+    if !journals_explained && (!austrian || groups.is_empty() || r.needs_journals) {
         card = card.child(country::summary(tk, r, &groups, hidden));
     }
     if groups.is_empty() || (austrian && r.needs_journals) {
@@ -800,7 +801,7 @@ fn breakdown(
         }
         for row_ in &g.rows {
             let key = format!("rep-row-{}", row_.key);
-            let mut r = row().w_full().hover(tk.muted.alpha(0.35));
+            let mut r = row().w_full().reveal_group().hover(tk.muted.alpha(0.35));
             if austrian {
                 let empty = row_.transaction_count == 0 && row_.amount.unwrap_or(0.0).abs() < 0.005;
                 let ink = if row_.attention && !empty {
@@ -876,7 +877,7 @@ fn breakdown(
                     if inc {
                         text(s).font(tnum(tk.tsm(400.0))).color(tk.muted_fg)
                     } else {
-                        sensitive(s, tnum(tk.tsm(400.0)), tk.muted_fg, hidden)
+                        sensitive(s, tnum(tk.tsm(400.0)), tk.muted_fg, hidden).group_color(tk.fg)
                     }
                 };
                 let mut i = 0;

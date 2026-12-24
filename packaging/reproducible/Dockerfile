@@ -39,7 +39,8 @@ RUN set -eux; \
     DEBIAN_FRONTEND=noninteractive apt-get "${apt_opts[@]}" -o Acquire::https::Verify-Peer=false \
       install -y --no-install-recommends ca-certificates; \
     DEBIAN_FRONTEND=noninteractive apt-get "${apt_opts[@]}" install -y --no-install-recommends \
-      curl file gcc g++ libc6-dev libfontconfig1-dev libwayland-dev libxkbcommon-dev libudev-dev \
+      curl file gcc g++ libc6-dev libfontconfig1-dev libwayland-dev libxkbcommon-dev \
+      libudev-dev libusb-1.0-0-dev libclang-dev linux-libc-dev \
       make perl pkg-config; \
     rm -rf /var/lib/apt/lists/*
 

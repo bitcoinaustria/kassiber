@@ -218,6 +218,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, l: Layer) -> El {
     if l != Layer::Bitcoin {
         return page;
     }
+    let page = page.children(watch_settings(app, tk));
     let page = page.child(crate::onboarding::node::settings(
         app,
         tk,
@@ -233,6 +234,78 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, l: Layer) -> El {
     } else {
         page.child(book_network(app, tk, layer))
     }
+}
+
+fn watch_settings(a: &App, tk: &Tk) -> Option<El> {
+    use crate::wallets::{conn, watch};
+    let s = &a.wallets.watch;
+    if s.list.is_empty() || a.prefs.hide_sensitive() {
+        return None;
+    }
+    let mut group = group()
+        .title(t("chrome:watch.settings"))
+        .footer(t("chrome:watch.about"));
+    for (i, w) in s.list.iter().enumerate().skip(s.page * 6).take(6) {
+        let Some(c) = w["id"].as_str().and_then(|id| conn::find(a, id)) else {
+            continue;
+        };
+        let wallet = w.clone();
+        let enable = switch(
+            tk,
+            format!("set-watch-{i}"),
+            watch::enabled(a, w),
+            &format!("{} · {}", t("chrome:watch.settings"), c.label),
+            true,
+            move |a, on| watch::set(a, &wallet, on),
+        );
+        group = group.row(srow(
+            a,
+            tk,
+            c.label,
+            desc(tk, w["backend"].as_str().unwrap_or_default()),
+            vec![enable],
+        ));
+    }
+    if s.list.len() > 6 {
+        let pages = s.list.len().div_ceil(6);
+        group = group.action(
+            row()
+                .center_y()
+                .gap(tk.r(0.5))
+                .child(
+                    button(
+                        tk,
+                        "watch-prev",
+                        Variant::Ghost,
+                        Size::Sm,
+                        None,
+                        &t("common:actions.back"),
+                        s.page > 0,
+                    )
+                    .press_if(s.page > 0, |a| {
+                        a.wallets.watch.page = a.wallets.watch.page.saturating_sub(1)
+                    }),
+                )
+                .child(
+                    text(format!("{} / {}", s.page + 1, pages))
+                        .font(tk.txs(500.))
+                        .color(tk.muted_fg),
+                )
+                .child(
+                    button(
+                        tk,
+                        "watch-next",
+                        Variant::Ghost,
+                        Size::Sm,
+                        None,
+                        &t("common:actions.next"),
+                        s.page + 1 < pages,
+                    )
+                    .press_if(s.page + 1 < pages, |a| a.wallets.watch.page += 1),
+                ),
+        );
+    }
+    Some(group.build(a, tk))
 }
 
 /// The Bitcoin page's Advanced fold (`search::reveal_key`).

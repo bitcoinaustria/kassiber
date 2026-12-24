@@ -99,6 +99,7 @@ fn textarea(
         .px(tk.r(0.75))
         .py(tk.r(0.5))
         .min_h(inner_min_h)
+        .color(tk.fg)
         .caret(tk.fg, tk.primary.alpha(0.3))
         .label(name.to_owned())
         .on_edit(access)
@@ -118,11 +119,9 @@ fn textarea(
     if let Some(p) = placeholder {
         f = f.placeholder(p.to_owned(), tk.muted_fg);
     }
-    let fill = if tk.dark {
-        tk.input.alpha(tk.input.a * 0.3)
-    } else {
-        Color::TRANSPARENT
-    };
+    if key == "connection-address-list" {
+        f = f.replace_ranges(crate::ui::address::list_ranges(&edit.text));
+    }
     let scroll = col()
         .key(format!("{key}-scroll"))
         .w_full()
@@ -134,23 +133,8 @@ fn textarea(
             stick_bottom: false,
         })
         .child(f);
-    col()
-        // The box the validation bubble hangs under (`<key>-box`).
-        .key(format!("{key}-box"))
-        .w_full()
-        .min_w(0.0)
-        .radius(tk.r(0.375))
-        .border(1.0, if edit.focused { tk.ring } else { tk.input })
-        .border_layout()
-        .fill(fill)
-        .clip_rounded(tk.r(0.375))
-        .box_shadow(rune::Shadow {
-            y: 1.0,
-            blur: 2.0,
-            color: Color::BLACK.alpha(0.05),
-            ..rune::Shadow::default()
-        })
-        .child(scroll)
+    // The validation bubble anchors to the frame, independently of text scrolling.
+    crate::ui::fields::editor(tk, col().key(format!("{key}-box")).w_full()).child(scroll)
 }
 
 /// shadcn `Checkbox` box.
@@ -1143,10 +1127,11 @@ fn descriptor_preview(app: &App, tk: &Tk) -> Option<El> {
                         .w(tk.r(8.0)),
                 )
                 .child(
-                    text(address.clone())
+                    crate::ui::address::text(address)
                         .font(tk.txs(400.0).mono())
                         .color(tk.fg)
-                        .truncate()
+                        .wrap()
+                        .w(0.)
                         .grow(1.0)
                         .min_w(0.0),
                 )
@@ -1502,6 +1487,7 @@ fn descriptor_fields(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> V
     }
     if importing {
         out.push(xs(tk, t("connections:walletImport.warning"), tk.muted_fg));
+        out.extend(super::hardware::combine(app, tk).map(|tile| row().w_full().child(tile)));
         return out;
     }
     out.extend(descriptor_settings(app, tk, layer));
@@ -1762,6 +1748,7 @@ fn address_list_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
 
 /// `applyAddressInput`: scrub pasted key material out of the address list.
 fn apply_address_input(a: &mut App) {
+    crate::ui::address::normalize_list(&mut stm(a).form.address_list);
     let raw = stm(a).form.address_list.text.clone();
     let stripped = address_list::strip_key_material(&raw);
     let removed = stripped.private_keys + stripped.public_keys > 0;

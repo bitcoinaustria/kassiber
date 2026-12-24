@@ -337,11 +337,12 @@ pub(super) fn indicator(
     serial: u64,
     i: usize,
     r: &Value,
-    wide: bool,
+    width: f32,
 ) -> Option<El> {
     let pages = &a.wallets.detail.addresses;
     let s = pages.exposure.as_ref()?;
     s.rows.as_ref()?;
+    let wide = width >= tk.r(40.);
     let w = tk.r(if wide { 12. } else { 1.75 });
     let cell = row()
         .w(w)
@@ -827,6 +828,7 @@ mod tests {
         });
         let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
         rt.update(|a, _| {
+            a.prefs.experimental_pro = cfg!(feature = "pro");
             scene(a);
             a.wallets.detail.addresses.exposure.as_mut().unwrap().filter = Filter::Reused;
         });

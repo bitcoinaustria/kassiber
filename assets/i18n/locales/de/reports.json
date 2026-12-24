@@ -205,7 +205,7 @@
     "cost": "Kosten",
     "overall": "Gesamtergebnis",
     "details": "Erlöse, Kosten und Transaktionen",
-    "atDetails": "Alle Kennzahlen und Transaktionen",
+    "atDetails": "Formularfelder und Erläuterungen",
     "e1kv": "E 1kv · Kryptowährungen",
     "bothForms": "E 1kv und E 1",
     "e1": "E 1",
@@ -463,6 +463,8 @@
     "scopeLost": "Wähle die Wallets für diesen Export erneut aus.",
     "scopeLoading": "Wallets werden geladen …",
     "scopeError": "Wallets konnten nicht geladen werden. Öffne die Berichte erneut.",
+    "currentAppendix": "Aktuelle Bestände anhängen",
+    "currentDetail": "Stand heute, auch bei älteren Steuerjahren",
     "walletPicker": {
       "search": "Wallets suchen",
       "clear": "Auswahl leeren",
@@ -522,7 +524,7 @@
     },
     "handoff": {
       "title": "Buchhaltungsübergabe",
-      "detail": "EA / Jahresabschluss {{year}} · XLSX"
+      "detail": "EA / Jahresabschluss {{year}} · XLSX"
     },
     "summary": {
       "title": "Portfolioentwicklung",

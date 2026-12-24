@@ -150,6 +150,8 @@ crates/node/src/background.rs|launch|let mut cmd = Command::new(exe);
 # Current Kassiber image only, with anonymous pipes and Windows directory variables only.
 crates/wallets/src/public_reader.rs|isolated|let mut command = ChildCommand::new(&program);
 crates/extensions/src/worker.rs|isolated|let mut command = ChildCommand::new(&program);
+# Same running binary, restricted before input. Only one public descriptor may return.
+crates/wallets/src/inbox/reader.rs|isolated|let mut command = ChildCommand::new(&program);
 # Native confinement regression in a disposable copy of the IPC test harness.
 crates/ipc/src/sandbox.rs|native_worker_cannot_open_files_or_query_parent|let mut command = ChildCommand::new(std::env::current_exe().unwrap());
 crates/ipc/src/sandbox.rs|private_file_denied_and_worker_pipes_survive|let mut command = ChildCommand::new(std::env::current_exe().unwrap());

@@ -1,7 +1,8 @@
 //! The ⌘K palette (ShellSearch.tsx + search/appSearch.ts). An empty query shows the launcher
 //! ("Go to", "Quick actions"); a typed one ranks pages, actions, settings, wallets, review
 //! items and transactions from the snapshot. A pause also searches local records for
-//! older notes and tags, exact identifiers or Bitcoin addresses.
+//! older notes and tags, exact identifiers or Bitcoin addresses, and the wallets' own
+//! addresses, receive labels and coins.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -23,6 +24,8 @@ use crate::ui::ic;
 pub enum Action {
     Nav(String),
     Transaction(String),
+    /// A wallet's address (by its receive index) or coin (by its outpoint).
+    WalletHit(String, Option<u32>, Option<String>),
     Refresh,
     AddWallet,
     ProcessJournals,
@@ -373,6 +376,20 @@ fn page_synonyms(href: &str) -> (&'static str, &'static [&'static str]) {
                 "deemed disposal",
             ],
         ),
+        "/review/address" => (
+            "Check an address",
+            &["reconcile", "abgleich", "txid", "ownership", "adresse"],
+        ),
+        "/review/exports" => (
+            "Compare a tax export",
+            &[
+                "reconcile",
+                "abgleich",
+                "cointracking",
+                "blockpit",
+                "steuerexport",
+            ],
+        ),
         "/review" => (
             "Review",
             &[
@@ -390,8 +407,25 @@ fn page_synonyms(href: &str) -> (&'static str, &'static [&'static str]) {
             &["egress", "network", "privacy", "telemetry", "hosts"],
         ),
         "/transfers" => (
-            "Transfers",
+            "Matches",
             &[
+                "reconcile",
+                "abgleich",
+                "bank",
+                "statement",
+                "payment",
+                "kontoauszug",
+                "zahlung",
+                "revolut",
+                "p2p",
+                "pairings",
+                "kauf",
+                "verkauf",
+                "purchase",
+                "sale",
+                "premium",
+                "übertragungen",
+                "zuordnungen",
                 "swap",
                 "swaps",
                 "transfer",
@@ -889,6 +923,11 @@ fn transaction(tx: &crate::model::Tx, terms: &[String]) -> Item {
     row
 }
 
+/// Nothing of the book shows while it is locked or masked, or while a payment owns the page.
+fn show_book(app: &App) -> bool {
+    !app.locked && !app.prefs.hide_sensitive() && !crate::wallets::focused(app)
+}
+
 fn ranked(app: &App, raw: &str, fixed: &Entries, lookup: Option<&Lookup>) -> Vec<Item> {
     let (filter, q) = query(raw);
     let extra = lookup.map_or(&[][..], |v| v.rows.as_slice());
@@ -944,7 +983,7 @@ fn ranked(app: &App, raw: &str, fixed: &Entries, lookup: Option<&Lookup>) -> Vec
             );
         }
     }
-    let show_book = !app.locked && !app.prefs.hide_sensitive();
+    let show_book = show_book(app);
     if show_book && let Some(snap) = app.snapshot() {
         if matches!(filter, Filter::All | Filter::Wallets) {
             let lang = crate::i18n::lang();
@@ -1036,6 +1075,48 @@ fn ranked(app: &App, raw: &str, fixed: &Entries, lookup: Option<&Lookup>) -> Vec
                     None,
                     &I::WALLET,
                     Action::Nav(href),
+                ),
+            ));
+        }
+    }
+    if show_book
+        && let Some(snapshot) = app.snapshot()
+        && let Some(lookup) = lookup
+    {
+        for hit in &lookup.wallet_hits {
+            let Some(c) = snapshot.connections.iter().find(|c| hit["wallet"] == c.id) else {
+                continue;
+            };
+            let index = hit["index"]
+                .as_u64()
+                .filter(|n| *n < 1 << 31)
+                .map(|n| n as u32);
+            let point = hit["outpoint"].as_str().map(str::to_owned);
+            let value = point
+                .as_deref()
+                .or_else(|| hit["address"].as_str())
+                .unwrap_or_default();
+            let detail = if let Some(label) = hit["label"].as_str() {
+                format!("{label} · {value}")
+            } else if let Some(n) = hit["amount_msat"].as_i64() {
+                format!("{} sat · {value}", n / 1000)
+            } else {
+                value.to_owned()
+            };
+            // The address itself, or its coin, says more than the wallet that owns it.
+            if lookup.wallet_ids.contains(&c.id) {
+                let href = format!("/connections/{}", c.id);
+                scored.retain(|(_, it)| !matches!(&it.action, Action::Nav(path) if path == &href));
+            }
+            scored.push((
+                100,
+                item(
+                    Group::Wallets,
+                    &c.label,
+                    Some(detail),
+                    None,
+                    &I::WALLET,
+                    Action::WalletHit(c.id.clone(), index, point),
                 ),
             ));
         }
@@ -1163,7 +1244,7 @@ impl Cache {
 fn results(app: &App) -> Rc<Results> {
     let q = app.shell.search.text.trim();
     let scope = Scope {
-        hide_sensitive: app.locked || app.prefs.hide_sensitive(),
+        hide_sensitive: !show_book(app),
         generation: app.book_generation,
         lang: crate::i18n::lang(),
         developer_tools: app.prefs.developer_tools,
@@ -1243,6 +1324,9 @@ fn run(app: &mut App, action: Action) {
     match action {
         Action::Nav(href) => go(app, &href),
         Action::Transaction(id) => crate::txdetail::open_search_result(app, &id),
+        Action::WalletHit(id, index, point) => {
+            crate::wallets::detail::search_hit(app, &id, index, point)
+        }
         Action::Refresh => app.refresh_book_from_title_bar(false),
         Action::FullRescan => app.refresh_book_from_title_bar(true),
         // As from the app menu: the connection dialog opens once Connections shows.
@@ -1269,10 +1353,13 @@ pub(super) struct Lookup {
     snapshot: Option<u64>,
     due: Option<f64>,
     ticket: Option<crate::app::Ticket>,
+    wallet_ticket: Option<crate::app::Ticket>,
     records_unavailable: bool,
     rows: Vec<crate::model::Tx>,
     resolved: Option<Value>,
     wallet_ids: std::collections::HashSet<String>,
+    /// Addresses, receive labels and coins of the book's wallets.
+    wallet_hits: Vec<Value>,
 }
 
 impl Lookup {
@@ -1287,8 +1374,7 @@ impl Lookup {
     }
 
     fn current(&self, app: &App) -> bool {
-        !app.locked
-            && !app.prefs.hide_sensitive()
+        show_book(app)
             && app.shell.popup == Some(Popup::Search)
             && self.query == app.shell.search.text.trim()
             && self.generation == app.book_generation
@@ -1338,6 +1424,22 @@ fn request(raw: &str) -> Option<(&'static str, Value)> {
     ))
 }
 
+/// What the wallets themselves know: an address, a receive label or a coin. Local, like the
+/// rest, and never sent for a key or a transaction.
+fn wallet_request(raw: &str) -> Option<Value> {
+    use crate::wallets::add::libs::address_list;
+    let (filter, term) = query(raw);
+    if matches!(filter, Filter::Pages | Filter::Transactions)
+        || !(2..=160).contains(&term.len())
+        || looks_like_txid(term)
+        || address_list::classify_key_material(term).is_some()
+    {
+        return None;
+    }
+    let address = crate::ui::address::ungroup(term);
+    Some(json!({"action":"search","query":address.as_deref().unwrap_or(term)}))
+}
+
 /// Wait until typing pauses. Refreshing a book invalidates the previous answer
 /// even if both snapshots contain the same number of rows.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
@@ -1348,7 +1450,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         }
         return false;
     }
-    if app.prefs.hide_sensitive() || app.shell.search.text.trim().is_empty() {
+    if !show_book(app) || app.shell.search.text.trim().is_empty() {
         if app.shell.lookup.is_some() {
             app.shell.clear_search_cache();
         }
@@ -1372,14 +1474,32 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         return false;
     }
     lookup.due = None;
-    if let Some((kind, args)) = request(&lookup.query) {
+    let (records, wallets) = (request(&lookup.query), wallet_request(&lookup.query));
+    if let Some((kind, args)) = records {
         let ticket = app.send_ticket(kind, args, "shell.resolve");
         app.shell.lookup.as_mut().unwrap().ticket = Some(ticket);
+    }
+    if let Some(args) = wallets {
+        let ticket = app.send_ticket("ui.wallets.inspection", args, "shell.resolve");
+        app.shell.lookup.as_mut().unwrap().wallet_ticket = Some(ticket);
     }
     false
 }
 
 pub fn on_resolve(app: &mut App, r: &Reply) {
+    if r.kind == "ui.wallets.inspection" {
+        if app.shell.lookup.as_ref().is_some_and(|v| {
+            v.current(app) && v.wallet_ticket.as_ref().is_some_and(|t| t.answers(app))
+        }) {
+            let lookup = app.shell.lookup.as_mut().unwrap();
+            lookup.wallet_ticket = None;
+            if r.error.is_none() {
+                lookup.wallet_hits = r.data["matches"].as_array().cloned().unwrap_or_default();
+                app.shell.search_answered();
+            }
+        }
+        return;
+    }
     if !app
         .shell
         .lookup
@@ -1734,6 +1854,8 @@ fn option(tk: &Tk, it: &Item, i: usize, sel: usize, version: u64) -> El {
 /// A page result's icon (`iconKey` in search/appSearch.ts through ShellSearch's icon map).
 fn page_icon(href: &str) -> &'static Icon {
     match href {
+        "/review/address" => &I::FINGERPRINT,
+        "/review/exports" => &I::ARROW_LEFT_RIGHT,
         "/overview" => &I::GAUGE,
         "/transactions" | "/transfers" | "/chain-analysis" | "/custody-gaps" => {
             &I::ARROW_LEFT_RIGHT
@@ -1916,6 +2038,73 @@ mod tests {
         assert_eq!(a.shell.popup, Some(Popup::Search));
         close(&mut a);
         assert!(a.shell.lookup.is_none());
+    }
+
+    #[test]
+    fn wallet_hits_follow_the_query_and_do_not_leak_into_masked_results() {
+        let mut a = quiet_app();
+        a.overview = book(2);
+        a.prefs.privacy = crate::app::Privacy::Normal;
+        a.shell.toggle(Popup::Search);
+        a.shell.search = rune::TextEdit::new("invoice");
+        let kind = "ui.wallets.inspection";
+        assert_eq!(wallet_request("invoice").unwrap()["query"], "invoice");
+        assert!(wallet_request("tx invoice").is_none());
+        let (id, ticket) = crate::app::tests::inject_ticket(&mut a, kind, "shell.resolve");
+        a.shell.lookup = Some(Lookup {
+            wallet_ticket: Some(ticket),
+            due: None,
+            ..Lookup::new(&a)
+        });
+        crate::app::tests::answer(
+            &mut a,
+            &id,
+            kind,
+            json!({"matches":[
+                {"wallet":"w1","address":"abc","label":"Invoice","index":12},
+                {"wallet":"other","index":9}
+            ]}),
+        );
+        a.pump();
+        assert!(a.read(kind).is_none());
+        let hits = found(&a, Group::Wallets);
+        assert_eq!(hits.len(), 1);
+        assert!(matches!(&hits[0].action, Action::WalletHit(id, Some(12), None) if id == "w1"));
+        a.prefs.privacy = crate::app::Privacy::HideAll;
+        assert!(found(&a, Group::Wallets).is_empty());
+        a.shell.toggle(Popup::Search);
+        a.shell.toggle(Popup::Search);
+        assert!(a.shell.lookup.is_none());
+    }
+
+    #[test]
+    fn review_checks_are_searchable_by_task_and_legacy_name() {
+        let mut a = quiet_app();
+        a.onboarding.identity = Some(Default::default());
+        for (q, route) in [
+            ("bank", "/transfers"),
+            ("p2p", "/transfers"),
+            ("zuordnungen", "/transfers"),
+            ("blockpit", "/review/exports"),
+            ("txid", "/review/address"),
+            ("reconcile", "/transfers"),
+        ] {
+            a.shell.search = rune::TextEdit::new(q);
+            assert!(has(&a, Group::Pages, route), "{q}");
+        }
+        for (old, new) in [
+            ("/reconcile", "/review/address"),
+            ("/reconcile?mode=tools", "/review/exports"),
+            ("/reconcile?mode=payments", crate::custody::route::PAYMENT),
+            ("/review/payments", crate::custody::route::PAYMENT),
+            (
+                "/review/payments?source=file",
+                crate::custody::route::STATEMENT,
+            ),
+        ] {
+            a.navigate(old);
+            assert_eq!(a.route.0, new);
+        }
     }
 
     #[test]

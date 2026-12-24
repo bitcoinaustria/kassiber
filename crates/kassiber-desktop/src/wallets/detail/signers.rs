@@ -1,7 +1,10 @@
 //! The Details tab's Signers card: a Bitcoin wallet's signing rule, the
 //! user's names for its keys and the payments whose signatures were checked.
-//! Everything here is a local read or write of this book.
-use super::{App, El, I, Reply, Tab, TextEdit, Tk, Value, addresses, col, json, row, t, text, ui};
+//! Everything here is a local read or write of this book. Manage opens the keys'
+//! attributes, device checks and setup files (`roster`).
+use super::{
+    App, El, I, Reply, Tab, TextEdit, Tk, Value, addresses, col, json, roster, row, t, text, ui,
+};
 use crate::{
     app::Ticket,
     i18n::tr,
@@ -332,10 +335,17 @@ pub(super) fn card(a: &App, tk: &Tk) -> Option<El> {
             .items_start()
             .child(crate::ui::error_line(tk, s.error.clone()?))
             .child(retry);
-        return Some(frame(tk, None, body));
+        return Some(frame(a, tk, None, body));
     }
     if s.data["supported"] != true {
-        return None;
+        // Checks do not cover legacy and nested scripts. Their keys still have names.
+        let c = super::current(a).filter(|c| roster::available(a, c))?;
+        let body = col()
+            .w_full()
+            .px(tk.r(1.))
+            .py(tk.r(0.75))
+            .child(ui::helper(tk, &t("connections:workspace.namesHelp")));
+        return Some(frame(a, tk, roster::rule(a, &c), body));
     }
     let mut body = col()
         .w_full()
@@ -385,17 +395,23 @@ pub(super) fn card(a: &App, tk: &Tk) -> Option<El> {
             .press_if(ready, older),
         );
     }
-    Some(frame(tk, Some(rule(&s.data)), body))
+    Some(frame(a, tk, Some(rule(&s.data)), body))
 }
 
-fn frame(tk: &Tk, rule: Option<String>, body: El) -> El {
+fn frame(a: &App, tk: &Tk, rule: Option<String>, body: El) -> El {
     let title = text(t("connections:signers.title"))
         .font(tk.tsm(500.))
         .color(tk.fg);
     let rule = rule.map(|r| text(r).font(tk.txs(450.)).color(tk.muted_fg));
     ui::card(tk)
         .key("wd-signers")
-        .child(ui::strip(tk).justify_between().child(title).children(rule))
+        .child(
+            ui::strip(tk)
+                .child(title)
+                .child(rune::el().grow(1.))
+                .children(rule)
+                .children(roster::entry(a, tk)),
+        )
         .child(body)
 }
 

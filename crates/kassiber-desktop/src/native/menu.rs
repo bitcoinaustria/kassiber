@@ -318,12 +318,44 @@ pub static ENTRIES: &[Entry] = &[
         Gate::Wallet(Action::Import),
     ),
     sep(WALLET),
+    #[cfg(feature = "pro")]
+    item(
+        "kassiber:wallet:receive",
+        WALLET,
+        Text::Key("chrome:nativeMenu.receive"),
+        None,
+        Gate::Wallet(Action::Receive),
+    ),
+    #[cfg(feature = "pro")]
+    item(
+        "kassiber:wallet:send",
+        WALLET,
+        Text::Key("chrome:nativeMenu.send"),
+        None,
+        Gate::Wallet(Action::Send),
+    ),
+    #[cfg(feature = "pro")]
+    sep(WALLET),
+    item(
+        "kassiber:wallet:overview",
+        WALLET,
+        Text::Key("connections:workspace.overview"),
+        None,
+        Gate::Wallet(Action::Page(Tab::Overview)),
+    ),
     item(
         "kassiber:wallet:transactions",
         WALLET,
         Text::Key("connections:detail.tabs.transactions"),
         Some("cmd+shift+t"),
         Gate::Wallet(Action::Page(Tab::Transactions)),
+    ),
+    item(
+        "kassiber:wallet:addresses",
+        WALLET,
+        Text::Key("connections:explorer.title"),
+        None,
+        Gate::Wallet(Action::Page(Tab::Addresses)),
     ),
     item(
         "kassiber:wallet:coins",
@@ -333,11 +365,40 @@ pub static ENTRIES: &[Entry] = &[
         Gate::Wallet(Action::Page(Tab::Coins)),
     ),
     item(
+        "kassiber:wallet:signers",
+        WALLET,
+        Text::Key("connections:pro.keys"),
+        None,
+        Gate::Wallet(Action::Signers),
+    ),
+    item(
         "kassiber:wallet:details",
         WALLET,
         Text::Key("connections:detail.tabs.details"),
         Some("cmd+shift+d"),
         Gate::Wallet(Action::Page(Tab::Details)),
+    ),
+    sep(WALLET),
+    item(
+        "kassiber:wallet:descriptor",
+        WALLET,
+        Text::Key("connections:detail.reveal.show"),
+        None,
+        Gate::Wallet(Action::Descriptor),
+    ),
+    item(
+        "kassiber:wallet:descriptor-qr",
+        WALLET,
+        Text::Key("connections:detail.reveal.qr"),
+        None,
+        Gate::Wallet(Action::Qr),
+    ),
+    item(
+        "kassiber:wallet:descriptor-copy",
+        WALLET,
+        Text::Key("connections:detail.reveal.copyPublic"),
+        None,
+        Gate::Wallet(Action::Copy),
     ),
     sep(WALLET),
     item(

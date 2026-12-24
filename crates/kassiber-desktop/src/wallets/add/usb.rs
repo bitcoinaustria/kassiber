@@ -1,24 +1,23 @@
 //! Reading a public account key from a connected hardware wallet, in front of
 //! the import review. The device supplies a key; the review checks it like any
 //! other export, and only its Save adds a wallet.
-mod device;
-mod hid;
-mod problem;
-mod search;
+//! The transports live in `wallets::usb`, shared with setup and payments.
+mod account;
 mod view;
 
-pub use device::{DEVICES, Device};
-pub(super) use problem::{Problem, prepare};
 pub(super) use view::{found, panel, search_button};
 
+use super::super::usb::{
+    Action, Device, Job, Output, Problem,
+    search::{self, Found},
+};
 use super::{Step, public, scanner, st, stm, submitting};
 use crate::{
     app::{App, Reply, Ticket},
     i18n::tr,
 };
-use device::{Account, Job};
+use account::Account;
 use rune::{TextEdit, Tx};
-use search::Found;
 use serde_json::{Value, json};
 use std::{sync::mpsc, time::Duration};
 
@@ -68,10 +67,10 @@ enum Read {
     Idle,
     /// Waiting for the book's network, which decides the account path.
     Network(Ticket, Bound),
-    Device(Job, Bound),
+    Device(Job, Account, Bound),
 }
 
-/// The device of the open setup form, when USB can read it.
+/// The device of the open import form.
 pub(super) fn model(a: &App) -> Option<Device> {
     public::available(a)
         .then(|| st(a).import.brand.and_then(Device::of))
@@ -85,7 +84,7 @@ pub(super) fn busy(a: &App) -> bool {
 /// The BitBox02 code to compare with the device.
 pub(super) fn pairing(a: &App) -> Option<&str> {
     match &st(a).usb.read {
-        Read::Device(job, _) => job.code.as_deref(),
+        Read::Device(job, ..) => job.code.as_deref(),
         _ => None,
     }
 }
@@ -141,7 +140,11 @@ pub(super) fn answer(a: &mut App, r: &Reply) {
     };
     let s = &mut stm(a).usb;
     match environment.and_then(|e| Account::new(&s.script, e, &s.account.text)) {
-        Some(account) => s.read = Read::Device(Job::read(was.model, account), was),
+        Some(account) => {
+            let action = Action::Read(vec![account.path()]);
+            let job = Job::start(was.model, account.network(), action);
+            s.read = Read::Device(job, account, was);
+        }
         None => s.error = Some(Problem::Network.text(was.model)),
     }
 }
@@ -153,7 +156,7 @@ pub(super) fn cancel(a: &mut App) -> bool {
     match std::mem::replace(&mut s.read, Read::Idle) {
         Read::Idle => return false,
         Read::Network(..) => {}
-        Read::Device(job, _) => {
+        Read::Device(job, ..) => {
             s.note = Some(tr(
                 "connections:usb.cancelled",
                 &[("device", job.model.label())],
@@ -197,7 +200,8 @@ pub(super) fn catalog_height(a: &App, columns: usize) -> f32 {
         _ => (0, 0),
     };
     let grid = (MODELS - moved).div_ceil(columns);
-    15.5 + 5.7 * grid as f32 + 4.7 * rows as f32
+    // The heading and search, the devices, and the row for other signers.
+    20.9 + 5.7 * grid as f32 + 4.7 * rows as f32
 }
 
 pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
@@ -218,14 +222,14 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
     }
     let was = match &st(a).usb.read {
         Read::Idle => return changed,
-        Read::Network(_, b) | Read::Device(_, b) => b,
+        Read::Network(_, b) | Read::Device(_, _, b) => b,
     };
     // Closing, locking, privacy mode, another book or another form end a read.
     if bound(a).as_ref() != Some(was) || scanner::is_open(a) {
         stm(a).usb.read = Read::Idle;
         return true;
     }
-    let Read::Device(job, _) = &mut stm(a).usb.read else {
+    let Read::Device(job, account, _) = &mut stm(a).usb.read else {
         return changed;
     };
     let model = job.model;
@@ -233,10 +237,17 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
     let Some(result) = result else {
         return changed || news;
     };
+    let result = match result {
+        Output::Accounts(fingerprint, keys) if keys.len() == 1 => {
+            account.descriptor(fingerprint, keys[0])
+        }
+        Output::Failed(problem) => Err(problem),
+        _ => Err(Problem::Other),
+    };
     stm(a).usb.read = Read::Idle;
     match result {
         Ok(descriptor) => public::from_device(a, descriptor),
-        Err(problem) => stm(a).usb.error = Some(problem.text(model)),
+        Err(problem) => stm(a).usb.error = Some(problem.read_text(model)),
     }
     true
 }
@@ -252,16 +263,18 @@ pub(super) fn scene_found(a: &mut App) {
     stm(a).usb.search = Search::Done(vec![
         found(Device::Coldcard, Now::Connected),
         found(Device::Ledger, Now::App),
+        found(Device::Trezor, Now::Locked),
     ]);
 }
 
 #[cfg(feature = "tooling")]
 pub(super) fn scene_wait(a: &mut App) {
-    if let Some(bound) = bound(a) {
-        let (job, send) = Job::waiting(bound.model, Some("WXYZ ABCD\nEFGH IJKL".into()));
+    if let Some(bound) = bound(a)
+        && let Some(account) = Account::new("p2wpkh", "main", "0")
+    {
         // The preview's device never answers.
-        std::mem::forget(send);
-        stm(a).usb.read = Read::Device(job, bound);
+        let job = Job::scene(bound.model, Some("WXYZ ABCD\nEFGH IJKL".into()));
+        stm(a).usb.read = Read::Device(job, account, bound);
     }
 }
 

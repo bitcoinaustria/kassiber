@@ -15,9 +15,11 @@
 pub mod action;
 pub mod approval;
 pub mod decision;
+mod insights;
 pub mod md;
 pub mod message;
 pub mod tool;
+mod txid;
 pub mod visual;
 pub mod work;
 
@@ -79,6 +81,8 @@ pub struct State {
     pub decided: HashMap<String, work::Decided>,
     /// The native change cards' transaction reads and undos.
     pub actions: action::State,
+    pub(super) tx_lookup: Option<txid::Lookup>,
+    pub(super) tx_choice: Option<txid::Choice>,
     /// Incremental Markdown parse and table-measurement cache for answers in this thread.
     pub(super) md_cache: md::Cache,
 }
@@ -191,10 +195,16 @@ pub(crate) fn nested_scroll(el: El) -> El {
         })
 }
 
-/// Opens a transaction a result points at (`openLocalReference`): the Transactions page with it.
+/// Keep the conversation mounted. The shared panel returns to it on close.
 pub(crate) fn open_transaction(app: &mut App, id: &str) {
-    app.navigate("/transactions");
+    app.assistant.thread.expanded_visual = None;
     crate::txdetail::open(app, id, "details");
+    // A first open is handled by assistant::poll, which remembers whether
+    // the panel was closed. Re-selecting the same row needs an explicit switch.
+    if app.assistant.seen_detail.is_some() {
+        app.prefs.right_panel_open = true;
+        crate::assistant::set_front(app, crate::assistant::Front::Detail);
+    }
 }
 
 /// The thread for `app.assistant.messages`. `page`: the full page's centered `max-w-3xl px-5`
@@ -356,10 +366,12 @@ pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, page: bool, layer: &mut Vec<E
             }
         }
     }
+    txid::dialog(app, tk, layer);
     frame
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
+    txid::on_reply(app, tag, r);
     action::on_reply(app, tag, r);
 }
 
@@ -367,6 +379,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
 pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     if !matches!(ev.key, Key::Escape) {
         return false;
+    }
+    if app.assistant.thread.tx_choice.take().is_some() {
+        return true;
     }
     if app.assistant.thread.consent_menu.take().is_some()
         || app.assistant.thread.visual_menu.take().is_some()

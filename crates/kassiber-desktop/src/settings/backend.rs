@@ -1813,7 +1813,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         let mut g = group();
         if show_source {
             let mut dsc = col().w_full();
-            if d.blocked && app.read("ui.networks.binding").is_some() {
+            if d.blocked && pubs.is_empty() && app.read("ui.networks.binding").is_some() {
                 dsc = dsc.child(
                     text(tr(
                         "settings:bookNetwork.customBackend",

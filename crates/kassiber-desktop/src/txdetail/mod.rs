@@ -15,6 +15,8 @@ use crate::i18n::{t, tc};
 use crate::theme::Tk;
 
 pub mod actions;
+#[cfg(feature = "pro")]
+mod bump;
 pub mod collateral;
 pub(crate) mod confirmation;
 pub mod dialogs;
@@ -173,6 +175,8 @@ pub struct Open {
     confirmation: Option<confirmation::Preview>,
     signatures: signatures::State,
     raw: Option<raw::State>,
+    #[cfg(feature = "pro")]
+    bump: bump::State,
     pub loading: bool,
     pub error: Option<String>,
     /// Coin trail: ids to go back to.
@@ -276,6 +280,8 @@ impl Open {
             confirmation: None,
             signatures: Default::default(),
             raw: None,
+            #[cfg(feature = "pro")]
+            bump: Default::default(),
             loading: true,
             error: None,
             trail,
@@ -630,6 +636,10 @@ fn park_active(app: &mut App) {
         o.link_urls.focused = false;
         o.link_label.focused = false;
         o.exclude_reason.focused = false;
+        #[cfg(feature = "pro")]
+        {
+            o.bump = Default::default();
+        }
     }
     if let Some(slot) = app.detail.tabs.get_mut(app.detail.active_tab) {
         slot.parked = cur;
@@ -989,6 +999,15 @@ pub(super) fn panel_mut<'a>(app: &'a mut App, to: &Target) -> Option<&'a mut Ope
         .find(|o| o.serial == to.panel && (to.tx.is_empty() || o.id() == Some(to.tx.as_str())))
 }
 
+/// A saved draft excludes another proposal. After a successful queue change
+/// recompute the visible transaction's local options on the next poll.
+#[cfg(feature = "pro")]
+pub(crate) fn proposal_changed(app: &mut App) {
+    if let Some(o) = app.detail.open.as_deref_mut() {
+        o.bump = Default::default();
+    }
+}
+
 /// Whether `to` names the panel shown now.
 pub(super) fn is_active(app: &App, to: &Target) -> bool {
     app.detail
@@ -1006,6 +1025,11 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
     if tag == confirmation::TAG {
         confirmation::reply(app, r);
+        return;
+    }
+    #[cfg(feature = "pro")]
+    if tag == bump::TAG {
+        bump::reply(app, r);
         return;
     }
     if tag == raw::TAG {
@@ -1152,11 +1176,15 @@ pub fn follow_generation(app: &mut App) -> bool {
         return false;
     }
     want_loans(app);
+    #[cfg(feature = "pro")]
+    let changed = bump::poll(app);
+    #[cfg(not(feature = "pro"))]
+    let changed = false;
     let Some(o) = app.detail.open.as_mut() else {
         return false;
     };
     if o.generation.is_none_or(|g| g == generation) || o.loading || o.record.is_none() {
-        return false;
+        return changed;
     }
     o.generation = Some(generation);
     reload(app);

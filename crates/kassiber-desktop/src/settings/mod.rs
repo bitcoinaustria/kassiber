@@ -10,8 +10,12 @@ pub mod certtrust;
 pub mod controls;
 pub mod data;
 pub mod desktop;
+#[cfg(feature = "pro")]
+pub(crate) mod devices;
 pub mod dialogs;
 pub mod effects;
+#[cfg(feature = "pro")]
+mod experimental;
 mod extensions;
 pub(crate) use extensions::WRITE_TAG as EXTENSION_WRITE;
 pub mod market;
@@ -24,6 +28,8 @@ pub mod privacy;
 pub mod search;
 pub mod security;
 pub mod subpage;
+#[cfg(all(feature = "pro", feature = "tooling"))]
+mod sync_preview;
 
 use std::collections::HashMap;
 
@@ -55,13 +61,14 @@ pub const AI: usize = 7;
 pub const DATA: usize = 8;
 pub const TERMINAL: usize = 9;
 pub const DEVELOPER: usize = 10;
-/// The open book's settings (country, tax year, cost basis, review options): appended
-/// so stored indexes keep their meaning, first in the rail by its group.
+/// Keep existing section indexes stable when adding new pages.
 pub const BOOK: usize = 11;
-pub const EXTENSIONS: usize = 12;
+pub const EXPERIMENTAL: usize = 12;
+pub const SYNC: usize = 13;
+pub const EXTENSIONS: usize = 14;
 
 /// The rail order; `app.shell.settings_section` indexes it.
-pub static SECTIONS: [Section; 13] = [
+pub static SECTIONS: [Section; 15] = [
     Section {
         slug: "appearance",
         key: "appearance",
@@ -135,6 +142,18 @@ pub static SECTIONS: [Section; 13] = [
         icon: &I::BOOK_OPEN,
     },
     Section {
+        slug: "experimental",
+        key: "experimental",
+        group: "system",
+        icon: &I::FLASK_CONICAL,
+    },
+    Section {
+        slug: "sync",
+        key: "sync",
+        group: "book",
+        icon: &I::NETWORK,
+    },
+    Section {
         slug: "extensions",
         key: "extensions",
         group: "app",
@@ -148,6 +167,8 @@ const GROUPS: [&str; 4] = ["book", "app", "connections", "system"];
 pub fn section_for_slug(slug: &str) -> Option<usize> {
     let s = slug.trim().trim_start_matches('#').to_lowercase();
     Some(match s.as_str() {
+        "experimental" => EXPERIMENTAL,
+        "sync" => SYNC,
         "appearance" | "display" => APPEARANCE,
         "explorers" | "explorer" | "bitcoin" | "backends" => BITCOIN,
         "lightning" => LIGHTNING,
@@ -163,6 +184,20 @@ pub fn section_for_slug(slug: &str) -> Option<usize> {
         "extensions" => EXTENSIONS,
         _ => return None,
     })
+}
+
+fn visible(app: &App, i: usize) -> bool {
+    i < SECTIONS.len()
+        && (!dev_only(i) || app.prefs.developer_tools)
+        && match i {
+            EXPERIMENTAL => cfg!(feature = "pro"),
+            SYNC => {
+                cfg!(feature = "pro")
+                    && (app.prefs.experimental_sync
+                        || (app.prefs.experimental_pro && app.prefs.experimental_sharing))
+            }
+            _ => true,
+        }
 }
 
 /// Developer-only sections (`DEV_ONLY_SETTINGS_SECTIONS`).
@@ -250,6 +285,10 @@ pub struct Ui {
     pub market: market::Market,
     pub prices: prices::Prices,
     pub backup: data::Backup,
+    #[cfg(feature = "pro")]
+    devices: devices::State,
+    #[cfg(all(feature = "pro", feature = "tooling"))]
+    preview_revision: Option<usize>,
     pub ai: ai::AiUi,
     pub agents: ai::Agents,
     pub terminal: desktop::Terminal,
@@ -305,10 +344,6 @@ pub fn toggle_open(app: &mut App, key: &str, default: bool) {
     app.settings.open.insert(key.to_owned(), !now);
 }
 
-fn visible(app: &App, i: usize) -> bool {
-    i < SECTIONS.len() && (!dev_only(i) || app.prefs.developer_tools)
-}
-
 /// The section shown: the requested one, or the default while developer tools hide it.
 pub fn current(app: &App) -> usize {
     let i = app.shell.settings_section;
@@ -318,9 +353,18 @@ pub fn current(app: &App) -> usize {
 /// Every frame: the reads the open section needs, the search-jump reveal, timers.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let mut changed = effects::poll(app, tx);
+    let previous = app.settings.loaded;
     changed |= step(app);
+    #[cfg(feature = "pro")]
+    if app.settings.loaded == Some(SYNC) || devices::welcome_open(app) {
+        changed |= devices::poll(app, tx);
+        crate::reports::diag::activity::versions::scroll(app, tx, true);
+    }
     if !app.shell.settings_open {
         return changed;
+    }
+    if app.settings.loaded != previous {
+        tx.scroll_into_view(format!("set-nav-{}", SECTIONS[current(app)].slug));
     }
     changed |= subpage::poll(app, tx);
     if app.settings.pending_page.is_some() {
@@ -454,6 +498,15 @@ fn leave_section(app: &mut App, sec: usize) {
             s.market = market::Market::default()
         }
         BITCOIN | LIGHTNING | LIQUID => s.bn = network::BookNet::default(),
+        #[cfg(feature = "pro")]
+        SYNC => {
+            #[cfg(feature = "tooling")]
+            {
+                app.settings.preview_revision = None;
+            }
+            crate::reports::diag::activity::versions::close(app);
+            devices::leave(app);
+        }
         PRIVACY => s.privacy_filter = None,
         BOOK => crate::reports::books::settings::close_page(app),
         EXTENSIONS => s.extensions = Default::default(),
@@ -518,7 +571,8 @@ fn open_book_page(app: &mut App, p: &crate::reports::books::model::Profiles) -> 
     true
 }
 
-/// A reply can complete the initial profile lookup for Settings › Book.
+/// A direct link can open Book before the shell's profile snapshot arrives.
+/// Only complete that initial load while the same empty pane is still visible.
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     effects::on_reply(app, tag, r);
     extensions::on_reply(app, tag, r);
@@ -529,6 +583,11 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         && !app.reports.books.form.page
     {
         open_book_page(app, &crate::reports::books::model::parse(&r.data));
+    }
+    #[cfg(feature = "pro")]
+    if tag == devices::TAG {
+        devices::reply(app, r);
+        return;
     }
     if !tag.starts_with("settings.") {
         return;
@@ -896,6 +955,19 @@ pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             t(&format!("settings:nav.section.{key}.description")),
         )
     };
+    #[cfg(feature = "pro")]
+    let (heading, description) =
+        if sec == SYNC && crate::reports::diag::activity::versions::settings_open(app) {
+            (t("review:versions.title"), t("review:versions.scope"))
+        } else {
+            (heading, description)
+        };
+    #[cfg(all(feature = "pro", feature = "tooling"))]
+    let description = if sec == SYNC && app.settings.preview_revision.is_some() {
+        t("settings:syncPreview.demo")
+    } else {
+        description
+    };
     let content = col()
         .w_full()
         .items_center()
@@ -962,6 +1034,14 @@ pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
 
 fn section_body(app: &App, tk: &Tk, sec: usize, layer: &mut Vec<El>) -> El {
     match sec {
+        #[cfg(feature = "pro")]
+        EXPERIMENTAL => experimental::view(app, tk),
+        #[cfg(all(feature = "pro", feature = "tooling"))]
+        SYNC if let Some(selected) = app.settings.preview_revision => {
+            sync_preview::view(app, tk, selected)
+        }
+        #[cfg(feature = "pro")]
+        SYNC => devices::view(app, tk),
         APPEARANCE => appearance::view(app, tk, layer),
         MARKET => market::view(app, tk, layer),
         BITCOIN => network::view(app, tk, layer, model::Layer::Bitcoin),
@@ -1340,6 +1420,62 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("settings-book", |a| {
         open_scene(a, BOOK);
         crate::wallets::common::pump_until(a, |a| a.reports.books.form.base.is_some());
+    }),
+    #[cfg(feature = "pro")]
+    ("settings-experimental", |a| open_scene(a, EXPERIMENTAL)),
+    #[cfg(feature = "pro")]
+    ("settings-sync", |a| {
+        a.prefs.experimental_sync = true;
+        open_scene(a, SYNC)
+    }),
+    #[cfg(all(feature = "pro", feature = "tooling"))]
+    ("settings-sync-queue", |a| {
+        a.prefs.experimental_pro = true;
+        a.prefs.experimental_sharing = true;
+        open_scene(a, SYNC);
+        devices::sample(a, "queue_preview");
+    }),
+    #[cfg(all(feature = "pro", feature = "tooling"))]
+    ("settings-sync-qr", |a| {
+        a.prefs.experimental_sync = true;
+        open_scene(a, SYNC);
+        devices::sample(a, "inviting");
+    }),
+    #[cfg(all(feature = "pro", feature = "tooling"))]
+    ("settings-sync-invite", |a| {
+        a.prefs.experimental_sync = true;
+        open_scene(a, SYNC);
+        devices::sample(a, "networks");
+    }),
+    #[cfg(all(feature = "pro", feature = "tooling"))]
+    ("settings-sync-options", |a| {
+        a.prefs.experimental_sync = true;
+        open_scene(a, SYNC);
+        devices::sample(a, "options");
+    }),
+    #[cfg(all(feature = "pro", feature = "tooling"))]
+    ("settings-sync-devices", |a| {
+        a.prefs.experimental_sync = true;
+        open_scene(a, SYNC);
+        crate::reports::diag::activity::versions::sample(a, true);
+    }),
+    #[cfg(all(feature = "pro", feature = "tooling"))]
+    ("settings-sync-versions", |a| {
+        a.prefs.experimental_sync = true;
+        open_scene(a, SYNC);
+        crate::reports::diag::activity::versions::sample(a, false);
+    }),
+    #[cfg(all(feature = "pro", feature = "tooling"))]
+    ("settings-sync-activity", |a| {
+        a.prefs.developer_tools = true;
+        crate::reports::diag::activity::transfer::sample(a);
+        open_scene(a, SYNC);
+    }),
+    #[cfg(all(feature = "pro", feature = "tooling"))]
+    ("settings-sync-history", |a| {
+        a.prefs.experimental_sync = true;
+        open_scene(a, SYNC);
+        a.settings.preview_revision = Some(1);
     }),
     ("settings-search", |a| {
         open_scene(a, BOOK);
@@ -2008,6 +2144,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn late_profile_snapshot_only_opens_the_waiting_book_page() {
+        for leave in [false, true] {
+            let mut a = crate::app::tests::quiet_app();
+            a.locked = false;
+            a.onboarding.identity = Some(Default::default());
+            a.reads.remove("ui.profiles.snapshot");
+            open_section(&mut a, "book");
+            step(&mut a);
+            assert!(!a.reports.books.form.page);
+            if leave {
+                open_section(&mut a, "appearance");
+            }
+            a.deliver_as(
+                "app.profiles",
+                "profiles",
+                Reply {
+                    kind: "ui.profiles.snapshot".into(),
+                    data: json!({"activeWorkspaceId":"w", "activeProfileId":"p",
+                    "workspaces":[{"id":"w", "profiles":[{"id":"p","name":"Demo"}]}]}),
+                    error: None,
+                    error_detail: Value::Null,
+                    elapsed: Default::default(),
+                },
+            );
+            assert_eq!(a.reports.books.form.page, !leave);
+        }
+    }
+
+    #[test]
     fn search_honours_section_guards_and_unsaved_form_changes() {
         let mut a = crate::app::tests::quiet_app();
         a.onboarding.identity = Some(Default::default());
@@ -2549,5 +2714,18 @@ mod tests {
         assert!(search::anchor_ready(&a, "bookCostBasis"));
         a.reports.books.submitting = true;
         assert!(!search::anchor_ready(&a, "bookCostBasis"));
+    }
+
+    #[test]
+    fn slugs_and_aliases_resolve() {
+        assert_eq!(section_for_slug("backends"), Some(BITCOIN));
+        assert_eq!(section_for_slug("#lock"), Some(SECURITY));
+        assert_eq!(section_for_slug("Storage"), Some(DATA));
+        assert_eq!(section_for_slug("logs"), Some(DEVELOPER));
+        assert_eq!(section_for_slug("rates"), Some(MARKET));
+        assert_eq!(section_for_slug("nope"), None);
+        for (i, s) in SECTIONS.iter().enumerate() {
+            assert_eq!(section_for_slug(s.slug), Some(i));
+        }
     }
 }

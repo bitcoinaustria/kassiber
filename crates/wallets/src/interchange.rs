@@ -149,6 +149,12 @@ fn account(encoded: &str, electrum: bool, multi: bool) -> Result<Xpub> {
     raw[..4].copy_from_slice(&if main { 0x0488b21eu32 } else { 0x043587cfu32 }.to_be_bytes());
     Xpub::decode(&raw).map_err(|_| bad())
 }
+fn slip(x: &Xpub, multi: bool) -> String {
+    let mut bytes = x.encode();
+    bytes[..4]
+        .copy_from_slice(&version(x.network == bitcoin::NetworkKind::Main, multi).to_be_bytes());
+    bitcoin::base58::encode_check(&bytes)
+}
 struct Inputs<'a> {
     needed: usize,
     count: usize,
@@ -337,10 +343,66 @@ pub(crate) fn json_wallet(v: &Value) -> Result<Value> {
     }
     .policy()
 }
+pub(crate) fn export(
+    out: &mut Value,
+    keys: Vec<DescriptorPublicKey>,
+    required: usize,
+    network: &str,
+) -> Result<()> {
+    let multi = keys.len() > 1;
+    let body = text(out, "multipath")?.to_owned();
+    let checked = parse(&body)?.to_string();
+    out["combined"] = json!(format!("{checked}\n"));
+    let desc = text(out, "descriptor")?.lines().collect::<Vec<_>>();
+    let [r, c] = desc.as_slice() else {
+        return Err(bad());
+    };
+    // Bitcoin Core importdescriptors expects the request array, not the
+    // listdescriptors response wrapper. Zero includes historical activity.
+    let core = json!([{"desc":r,"active":true,"timestamp":0,"internal":false},{"desc":c,"active":true,"timestamp":0,"internal":true}]);
+    let specter = json!({"label":"Kassiber","blockheight":0,"descriptor":r,"change_descriptor":c});
+    out["core"] = json!(core.to_string());
+    out["specter"] = json!(specter.to_string());
+    let count = keys.len();
+    let mut electrum = json!({"wallet_type":if multi{format!("{required}of{count}")}else{"standard".into()},"use_encryption":false});
+    let mut caravan = vec![];
+    let mut public = vec![];
+    for (index, key) in keys.into_iter().enumerate() {
+        let DescriptorPublicKey::XPub(x) = key else {
+            return Err(bad());
+        };
+        let mut item = json!({"type":"bip32","xpub":slip(&x.xkey,multi),"pw_hash_version":1});
+        if let Some((fp, path)) = x.origin {
+            let path = format!("m/{path}");
+            item["derivation"] = json!(path);
+            item["root_fingerprint"] = json!(fp.to_string());
+            caravan.push(json!({"name":format!("Key {}",index+1),"method":"text","bip32Path":path,"xpub":x.xkey.to_string(),"xfp":fp.to_string()}));
+            public.push(json!({"fingerprint":fp.to_string(),"account":format!("[{fp}/{}]{}",path.trim_start_matches("m/"),x.xkey)}));
+        }
+        electrum[if multi {
+            format!("x{}/", index + 1)
+        } else {
+            "keystore".into()
+        }] = item;
+    }
+    out["accounts"] = json!(public);
+    if json_wallet(&electrum).is_ok() {
+        out["electrum"] = json!(electrum.to_string())
+    }
+    if multi && caravan.len() == count {
+        let file = json!({"name":"Kassiber","addressType":"P2WSH","network":match network{"main"=>"mainnet","test"=>"testnet",other=>other},"client":{"type":"public"},"quorum":{"requiredSigners":required,"totalSigners":count},"extendedPublicKeys":caravan,"startingAddressIndex":0});
+        if json_wallet(&file).is_ok() {
+            out["caravan"] = json!(file.to_string())
+        }
+        out["diy"] = json!(format!("addwallet Kassiber&{}\n", body.replace('\'', "h")));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::material;
+    use crate::{descriptors, material};
     const SINGLE:&str="wpkh([3442193e/84'/1'/0']tpubDDNRbZGvdA33cgpY5uy2mmphT7sK4uciRjcQScSd64S5KRyZDxHcPuzs24or84Hywugb2JbEEt2jWH8fduiN9cmZzkSj8sSSx6txXkhXyZs/<0;1>/*)#hvc6s07u";
     const MULTI:&str="wsh(sortedmulti(2,[3442193e/48'/1'/0'/2']tpubDEC8p4skY4i7mNjxt9yF3u7my5T6KtGLcvEDcH5rKA6XVtJN4JV3SsHWoePTqsHNh47WBkQ79r77KsUYc2PAmaqqasBJMvidbxiupZpJexg/<0;1>/*,[f915f65b/48'/1'/0'/2']tpubDEQbasQqQjW5rdgdTeyX1fQSvHXKkT6rHATySU2Nu4txRzduM5ggAPjQ9i96Wu17p7QwS9ogHCBAELynpvJ577WHGfK1fPCRcdMRUbAMpnC/<0;1>/*,[0c327bcc/48'/1'/0'/2']tpubDFiDVXxqdYZYmtCKEqkMxAszYFF8JUKM6jBNnoAiguM9TxaSPKzzkL9SjFJ8WtqCqcs8r7dRPhJKWQV4oGjxHJ13twSFuxL5LprgEFSQB6f/<0;1>/*))#yppjxqpc";
     #[test]
@@ -379,6 +441,19 @@ mod tests {
         assert!(read(&caravan.to_string()).is_none());
     }
 
+    fn addresses(input: &str) -> Vec<String> {
+        let mut cfg = material::normalize(input, &json!({"network":"regtest"}))
+            .map_err(crate::descriptors::Error::into_app)
+            .unwrap_or_else(|e| panic!("{}: {input}", e.message));
+        cfg["network"] = json!("regtest");
+        let p = descriptors::load(&cfg).ok().unwrap().unwrap();
+        p.derive(None, 0, 5)
+            .ok()
+            .expect("derive")
+            .into_iter()
+            .map(|r| r["address"].as_str().unwrap().to_string())
+            .collect()
+    }
     #[test]
     fn origin_and_electrum_export_require_compatible_key_versions_and_paths() {
         let key = SINGLE.split(']').nth(1).unwrap().split('/').next().unwrap();
@@ -395,6 +470,52 @@ mod tests {
             &json!({"use_encryption":true,"wallet_type":"standard","keystore":electrum["keystore"]})
         )
         .is_err());
+    }
+
+    #[test]
+    fn public_formats_preserve_both_branches() {
+        for d in [SINGLE, MULTI] {
+            let multi = d == MULTI;
+            let expected = addresses(d);
+            assert_eq!(expected.len(), 10);
+            let pair = parse(d).ok().unwrap().into_single_descriptors().unwrap();
+            let text = format!("{}\n{}\n", pair[0], pair[1]);
+            assert_eq!(addresses(&format!("# Receive and change descriptor:\n{d}\n# Receive descriptor:\n{}\n# Change descriptor:\n{}",pair[0],pair[1])),expected);
+            assert!(
+                material::normalize(&format!("{d}\n{}\n{}", pair[1], pair[0]), &Value::Null)
+                    .is_err()
+            );
+            assert!(material::normalize(&format!("{d}x"), &Value::Null).is_err());
+            let mut out = json!({"multipath":d.split('#').next(),"descriptor":text});
+            let (k, keys) = crate::draft::policy(&pair[0].to_string(), 0).unwrap();
+            export(&mut out, keys, k, "regtest").ok().unwrap();
+            for key in [
+                "descriptor",
+                "combined",
+                "core",
+                "specter",
+                "electrum",
+                "caravan",
+                "diy",
+            ] {
+                if !multi && matches!(key, "caravan" | "diy") {
+                    continue;
+                }
+                let content = out[key].as_str().unwrap_or_else(|| panic!("{key}"));
+                assert_eq!(addresses(content), expected, "{key}");
+            }
+            let account = out["accounts"][0]["account"].as_str().unwrap();
+            if multi {
+                assert!(material::normalize(account, &Value::Null).is_err());
+            } else {
+                assert_eq!(addresses(account), expected);
+                assert!(material::normalize(&account.replace("/84", "/48"), &Value::Null).is_err());
+            }
+            let mut unsafe_file: Value =
+                serde_json::from_str(out["electrum"].as_str().unwrap()).unwrap();
+            unsafe_file["seed"] = json!("never accept private storage");
+            assert!(material::normalize(&unsafe_file.to_string(), &Value::Null).is_err());
+        }
     }
 
     #[test]

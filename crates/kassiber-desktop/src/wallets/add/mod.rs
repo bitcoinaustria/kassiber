@@ -1,10 +1,12 @@
 //! components/kb/AddConnectionDialog.tsx: the Add connection dialog, both steps.
 //!
+//! Use `showing` for the whole dialog, including the wallet setup in `app.wallets.pro`.
 //! Open state is `app.ov.add_open` (shared with the Overview, which mounts the dialog through
 //! `overview::add_connection`); the picker's search / category / selection are `app.ov.add_*`;
 //! everything else lives in `app.wallets.add`.
 //!
 //! - `picker`: the source step (catalog columns and summary).
+//! - `hardware`: the ways from here into the wallet setup.
 //! - `setup`: every setup form (`renderSetupFields`), the import summary and progress.
 //! - `submit`: validation (`validateSetupForm`) and the submit pipeline (`onSetupSubmit`) as
 //!   a small step machine over daemon replies.
@@ -19,6 +21,7 @@ pub mod btcpay;
 pub mod camera;
 pub mod coinos;
 pub mod exchange;
+pub(super) mod hardware;
 pub mod ledger_preview;
 pub mod libs;
 pub mod meta;
@@ -583,6 +586,16 @@ pub(super) fn open_public_export(app: &mut App, material: String) {
     public::preview(app);
 }
 
+/// Sparrow keeps its files to itself: Smart Import leads to the empty form for
+/// the descriptor the user copies there.
+pub(super) fn open_sparrow_export(app: &mut App) {
+    if app.locked || app.prefs.hide_sensitive() || app.ov.add_open || submitting(app) {
+        return;
+    }
+    open(app, Some("sparrow"));
+    continue_to_setup(app);
+}
+
 /// Whether [`open_addresses`] can take this address.
 pub(crate) fn takes_address(address: &str) -> bool {
     !libs::address_list::parse(address).valid.is_empty()
@@ -836,6 +849,22 @@ fn setup_back(a: &mut App) {
     stm(a).step = Step::Source;
 }
 
+/// The app's Back while the dialog is open: the innermost thing first.
+pub(super) fn back(a: &mut App) {
+    if submitting(a) {
+        return;
+    }
+    if scanner::is_open(a) {
+        scanner::close(a);
+    } else if stm(a).select.take().is_some() || stm(a).date_picker.take().is_some() {
+        // The open menu consumes Back.
+    } else if st(a).step == Step::Setup || st(a).hardware {
+        setup_back(a);
+    } else {
+        close(a);
+    }
+}
+
 /// Submits the setup step (the exchange panel's "Add key to …" offer).
 pub fn submit_setup(app: &mut App) {
     submit::submit(app);
@@ -873,15 +902,51 @@ fn clear_api_setup(app: &mut App) {
     }
 }
 
+pub(crate) fn showing(app: &App) -> bool {
+    app.ov.add_open || super::pro::in_dialog(app)
+}
+
 pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     // vertically centred, `sm:h-[740px] sm:max-w-[960px] lg:max-w-[1040px]`,
     // never past `--kb-dialog-max-h` (the window less the top and 1 rem).
-    let win_w = if app.shell.window_w > 0.0 {
-        app.shell.window_w
-    } else {
-        1440.0
-    };
+    let win_w = cx
+        .layout_size("sh-root")
+        .map(|[w, _]| w)
+        .filter(|w| *w > 0.)
+        .unwrap_or(if app.shell.window_w > 0. {
+            app.shell.window_w
+        } else {
+            1440.
+        });
     let win_h = crate::shell::window_h(app);
+    if super::pro::in_dialog(app) {
+        let mut menus = Vec::new();
+        let width = super::workspace::setup_width(tk, win_w);
+        // The catalog and the editor have different heights. Center the
+        // editor independently of the catalog's remembered opening position.
+        let max_h = crate::shell::dialog_max_h(tk, win_h);
+        let height = cx
+            .layout_size("add-connection-dialog")
+            .map_or(max_h, |s| s[1]);
+        let top = crate::shell::dialog_floor(tk) + (max_h - height).max(0.) * 0.5;
+        let panel = super::pro::page(app, cx, tk, &mut menus)
+            .key("add-connection-dialog")
+            .w(width)
+            .max_h(max_h)
+            .role("dialog")
+            .modal(true, super::pro::close);
+        layer.push(
+            crate::shell::window_backdrop(
+                "add-scrim",
+                tk.glass_backdrop.alpha(if tk.dark { 0.62 } else { 0.24 }),
+            )
+            .on_press(super::pro::close)
+            .role("none"),
+        );
+        layer.push(crate::shell::centered(panel, win_w, width, top));
+        layer.extend(menus);
+        return;
+    }
     let top = crate::shell::dialog_top_centered(tk, win_h, "add-connection-dialog");
     let importing = st(app).step == Step::Setup && selected(app).id == "descriptor";
     let reviewing = importing && public::review(app).is_some();
@@ -913,9 +978,13 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         if reviewing || !st(app).import.accounts.is_empty() {
             tk.r(41.)
         } else if usb::model(app).is_some() {
-            tk.r(43.)
+            tk.r(48.)
         } else if st(app).form.wallet_material.text.is_empty() && st(app).setup_error.is_none() {
-            tk.r(27.)
+            tk.r(if st(app).import.brand.is_some() {
+                32.
+            } else {
+                27.
+            })
         } else {
             tk.r(35.)
         }
@@ -1367,6 +1436,23 @@ pub fn settle(app: &mut App) {
     ledger_preview::prime(app);
 }
 
+#[cfg(feature = "tooling")]
+const DEMO_ACCOUNT: (&str, &str) = (
+    "aa00bb11",
+    "tpubDCdXCCt6F9BvmsPk8R6rmZLiFz6jYKcgSNEGvmV7U44XTBe46A6kHMCrRg45ZoiQ3aPCFWczELYvhq66vp2GXRLZEXaTTJ4XcZiT21Uvy92",
+);
+
+#[cfg(feature = "tooling")]
+fn scene_import(a: &mut App, checked: bool) {
+    scene_continue(a, "sparrow");
+    let (fp, key) = DEMO_ACCOUNT;
+    on_material_scanned(a, format!("wpkh([{fp}/84'/1'/0']{key}/<0;1>/*)"));
+    if checked {
+        public::preview(a);
+        settle(a);
+    }
+}
+
 // Synthetic public account, reviewed by the real offline daemon.
 const PUBLIC_SAMPLE: &str = "wpkh([4ba43603/84h/0h/0h]xpub6CFtfy4QXsEUW5CtgE7mZe1Lvs15Yw7ctjdyaDRy89JdhtyM1wFf8uY2BdyJ3JmAFfrHdw77hEit1ebVXxB2dytGAvq9mmQJ2c83G1q8P7A/<0;1>/*)";
 fn scene_wallet_review(a: &mut App) {
@@ -1396,7 +1482,7 @@ fn scene_pick(a: &mut App, id: &str) {
     submit::apply_default_backend(a);
 }
 
-/// As the web gets there: pick, then Continue (which also submits, see `continue_to_setup`).
+/// Open the selected source’s import form without starting an import.
 fn scene_continue(a: &mut App, id: &str) {
     scene_pick(a, id);
     continue_to_setup(a);
@@ -1511,7 +1597,15 @@ pub const SCENES: &[crate::app::Scene] = &[
         a.prefs.theme = crate::app::ThemeMode::Light;
         scene_scanner(a);
     }),
+    #[cfg(feature = "tooling")]
+    ("wallets-import-sparrow", |a| scene_import(a, false)),
+    #[cfg(feature = "tooling")]
+    ("wallets-import-review", |a| scene_import(a, true)),
     ("wallets-add", |a| scene_pick(a, "descriptor")),
+    ("wallets-add-search-ledger", |a| {
+        scene_pick(a, "descriptor");
+        a.ov.add_search = TextEdit::new("Ledger");
+    }),
     ("wallets-add-hardware", |a| {
         scene_pick(a, "descriptor");
         stm(a).hardware = true;
@@ -1757,6 +1851,62 @@ mod tests {
         assert_eq!(zone_name(""), "");
     }
 
+    #[test]
+    fn back_restores_the_brand_and_the_search() {
+        let mut a = crate::app::tests::quiet_app();
+        a.locked = false;
+        open(&mut a, None);
+        a.ov.add_search = TextEdit::new("sparrow");
+        a.ov.add_selected = Some("sparrow");
+        continue_to_setup(&mut a);
+        assert_eq!(st(&a).import.brand, Some("sparrow"));
+        assert_eq!(selected(&a).id, "descriptor");
+        back(&mut a);
+        assert_eq!(st(&a).step, Step::Source);
+        assert_eq!(a.ov.add_selected, Some("sparrow"));
+        assert_eq!(a.ov.add_search.text, "sparrow");
+        back(&mut a);
+        assert!(!a.ov.add_open);
+    }
+
+    #[test]
+    fn a_sparrow_hint_opens_an_empty_form_and_never_reads_the_wallet_file() {
+        let mut a = crate::app::tests::quiet_app();
+        a.locked = false;
+        open_sparrow_export(&mut a);
+        assert_eq!(st(&a).step, Step::Setup);
+        assert_eq!(st(&a).import.brand, Some("sparrow"));
+        assert!(st(&a).form.wallet_material.text.is_empty());
+        assert!(!st(&a).form.sync_after && !st(&a).preview_pending);
+    }
+
+    #[test]
+    fn continue_to_setup_does_not_submit_or_raise_validation_notice() {
+        for id in ["descriptor", "address-list", "electrum"] {
+            let mut app = crate::app::tests::quiet_app();
+            open(&mut app, None);
+            let src = source(id).expect("source");
+            app.ov.add_category = Some(src.category);
+            app.ov.add_selected = Some(src.id);
+            reset_form(&mut app, src);
+            continue_to_setup(&mut app);
+            assert!(app.ov.add_open, "{id}: dialog should remain open");
+            assert_eq!(st(&app).step, Step::Setup, "{id}: should enter setup step");
+            assert!(
+                st(&app).required_hint.is_none(),
+                "{id}: must not show required notice on untouched form"
+            );
+            assert!(
+                st(&app).errors.is_empty(),
+                "{id}: must not show validation errors on untouched form"
+            );
+            assert!(
+                !submitting(&app),
+                "{id}: must not start submit job on Continue"
+            );
+        }
+    }
+
     #[cfg(feature = "tooling")]
     fn headless_descriptor_runtime() -> rune::Runtime<App> {
         let spec = rune::App::new(rune::AppSpec::<App> {
@@ -1885,6 +2035,56 @@ mod tests {
         el_rect(&rt, "add-hardware-coldcard");
         click(&mut rt, "add-back");
         el_rect(&rt, "add-search");
+    }
+
+    #[cfg(feature = "tooling")]
+    #[test]
+    fn the_add_button_leads_to_the_import_form_and_to_the_wallet_setup() {
+        let mut rt = headless_descriptor_runtime();
+        close(&mut rt.state);
+        rt.state.locked = false;
+        rt.state.prefs.privacy = crate::app::Privacy::Normal;
+        rt.state.onboarding.identity = Some(Default::default());
+        let (_, scene) = crate::wallets::list::SCENES
+            .iter()
+            .find(|(k, _)| *k == "wallets-list-stores")
+            .unwrap();
+        scene(&mut rt.state);
+        let settle = |rt: &mut rune::Runtime<App>| {
+            for _ in 0..4 {
+                rt.frame(1.0 / 60.0);
+            }
+            rt.settle_all();
+            rt.frame(1.0 / 60.0);
+        };
+        let click = |rt: &mut rune::Runtime<App>, key| {
+            let [x, y, w, h] = el_rect(rt, key);
+            assert!(w > 0. && h > 0., "{key}");
+            click_point(rt, x + w / 2., y + h / 2.);
+            settle(rt);
+        };
+        settle(&mut rt);
+        click(&mut rt, "wallets-add");
+        assert!(rt.find("add-category-exchanges").is_some());
+        click(&mut rt, "add-hardware");
+        click(&mut rt, "add-hardware-trezor");
+        assert_eq!(st(&rt.state).step, Step::Setup);
+        assert!(rt.find("add-scan").is_some());
+        assert!(!submitting(&rt.state));
+        rt.update(|_, tx| tx.scroll_into_view("add-method-signers"));
+        settle(&mut rt);
+        click(&mut rt, "add-method-signers");
+        assert!(super::super::pro::in_dialog(&rt.state));
+        assert!(rt.find("add-connection-dialog").is_some());
+        assert!(!crate::wallets::focused(&rt.state));
+        super::super::pro::escape(&mut rt.state);
+        settle(&mut rt);
+        assert_eq!(st(&rt.state).import.brand, Some("trezor"));
+        click(&mut rt, "add-back");
+        click(&mut rt, "add-back");
+        click(&mut rt, "add-method-keys");
+        assert!(!rt.state.ov.add_open);
+        assert!(rt.state.wallets.pro.open);
     }
 
     #[cfg(feature = "tooling")]

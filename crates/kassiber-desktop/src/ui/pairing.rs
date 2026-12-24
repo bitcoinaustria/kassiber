@@ -6,6 +6,7 @@ use rune::{El, col, row};
 
 #[derive(Clone, Copy)]
 pub enum Size {
+    Detail,
     List,
 }
 
@@ -20,6 +21,7 @@ impl Size {
         note: Option<El>,
     ) -> El {
         let (gap, style) = match self {
+            Self::Detail => (0.7, tk.txl(600.)),
             Self::List => (0.5, tk.tsm(500.)),
         };
         row().min_w(0.).center_y().gap(tk.r(gap)).child(icon).child(
@@ -33,9 +35,44 @@ impl Size {
         )
     }
 
+    pub fn flow(self, tk: &Tk, from: El, to: El, horizontal: bool) -> El {
+        // Fill only the space left by the amount. Long values take priority.
+        let from = if horizontal {
+            from.child(
+                rune::el()
+                    .grow(1.)
+                    .h(1.)
+                    .fill(tk.muted_fg.alpha(0.35))
+                    .group_fill(tk.sky.solid)
+                    .a11y_hidden(),
+            )
+        } else {
+            from
+        };
+        self.slots(tk, from, to, horizontal)
+    }
+
+    /// Also used by editors whose legs include their own buttons and borders.
+    pub fn slots(self, tk: &Tk, from: El, to: El, horizontal: bool) -> El {
+        if !horizontal {
+            return col()
+                .w_full()
+                .gap(tk.r(0.375))
+                .child(from)
+                .child(
+                    ic(&I::ARROW_DOWN, tk.r(1.), tk.muted_fg)
+                        .group_color(tk.sky.text)
+                        .a11y_hidden(),
+                )
+                .child(to);
+        }
+        self.slots_with_minimum(tk, from, to, 0.)
+    }
+
     /// Side by side. A list lays its narrow pairs out itself, with the link between them.
     pub fn slots_with_minimum(self, tk: &Tk, from: El, to: El, minimum: f32) -> El {
         let (gap, arrow) = match self {
+            Self::Detail => (1., 1.25),
             Self::List => (0.65, 1.),
         };
         row()

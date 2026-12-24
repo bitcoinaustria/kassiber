@@ -278,6 +278,23 @@ fn open(path: &Path, pass: Option<&str>) -> Result<Connection> {
 /// The archive owner supplies a new private temporary destination. Keeping the
 /// codec and online-copy loop here prevents a service-specific SQLite policy.
 pub fn backup_encrypted(source: &Path, destination: &Path, passphrase: &str) -> Result<()> {
+    backup_encrypted_as(source, destination, passphrase, passphrase)
+}
+
+/// The source key never needs to leave the sending device. The new key
+/// applies only to a newly created destination in a private staging directory.
+pub fn backup_encrypted_as(
+    source: &Path,
+    destination: &Path,
+    passphrase: &str,
+    new_key: &str,
+) -> Result<()> {
+    if new_key.is_empty() || new_key.contains('\0') {
+        return Err(Error::new(
+            ErrorKind::InvalidPassphrase,
+            "invalid destination passphrase",
+        ));
+    }
     if kassiber_paths::looks_like_plaintext(source)? {
         return Err(Error::new(
             ErrorKind::PlaintextDatabase,
@@ -295,7 +312,7 @@ pub fn backup_encrypted(source: &Path, destination: &Path, passphrase: &str) -> 
     options.open(destination).map_err(Error::io)?;
     crate::seed_test_prng();
     let mut target = Connection::open(destination).map_err(map_sqlite_error)?;
-    apply_keying(&target, passphrase)?;
+    apply_keying(&target, new_key)?;
     crate::backup_connection(&source, &mut target)?;
     target.close().map_err(|(_, e)| map_sqlite_error(e))?;
     source.close().map_err(|(_, e)| map_sqlite_error(e))?;

@@ -68,6 +68,8 @@ stage_tree() { # $1: root (a deb root or an AppDir's usr parent)
   local root="$1"
   install -d "$root/usr/bin" "$root/usr/lib/Kassiber/binaries" "$root/usr/share/applications"
   install -m 0755 "$rune_bin" "$root/usr/bin/kassiber-ui"
+  install -m 0644 "$here/../licenses/ASYNC-HWI-LICENSE" "$root/usr/lib/Kassiber/ASYNC-HWI-LICENSE"
+  install -m 0644 "$here/../licenses/BC-LIFEHASH-LICENSE" "$root/usr/lib/Kassiber/BC-LIFEHASH-LICENSE"
   install -m 0755 "$here/kassiber" "$root/usr/bin/kassiber"
   install -m 0755 "$kassiber_bin" "$root/usr/lib/Kassiber/binaries/kassiber-cli-$triple"
   install -m 0644 "$build_info" "$root/usr/lib/Kassiber/binaries/BUILD_INFO.json"

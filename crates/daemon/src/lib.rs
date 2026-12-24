@@ -14,6 +14,54 @@
 //! Python. See docs/reference/rust-shell.md.
 
 mod agent_access;
+pub const WALLET_CONFIGURATION: &str = "ui.wallets.configuration";
+pub const WALLET_WATCH: &str = "ui.wallets.watch";
+pub const WALLET_INSPECTION: &str = "ui.wallets.inspection";
+#[cfg(feature = "pro")]
+pub const PRO_KINDS: &[&str] = &[
+    "ui.wallets.policy",
+    "ui.wallets.draft",
+    "ui.wallets.signatures",
+    "ui.wallets.signing",
+    "ui.wallets.broadcast",
+    "ui.wallets.peer",
+];
+#[cfg(not(feature = "pro"))]
+pub const PRO_KINDS: &[&str] = &[];
+// The desktop passes only the location of its private preference. Check it
+// for every request, including requests on already running daemon sessions.
+// A missing, malformed, redirected or oversized marker never opts in.
+#[cfg(feature = "pro")]
+mod receive;
+#[cfg(feature = "pro")]
+pub use receive::block_sink;
+const RECEIVE: &str = "ui.onboarding.receive";
+pub const BOOK_EXCHANGE: &str = "ui.books.exchange";
+fn enabled(kind: &str) -> bool {
+    if matches!(kind, BOOK_EXCHANGE | RECEIVE) {
+        return cfg!(feature = "pro") && marker(Some("experimental-sync"));
+    }
+    !PRO_KINDS.contains(&kind)
+        || (marker(None) && (kind != "ui.wallets.peer" || marker(Some("experimental-sharing"))))
+}
+fn marker(extension: Option<&str>) -> bool {
+    use std::{fs, io::Read as _, path::PathBuf};
+    let Some(path) = std::env::var_os("KASSIBER_EXPERIMENTAL_PRO_FILE").map(PathBuf::from) else {
+        return false;
+    };
+    let path = extension.map_or_else(|| path.clone(), |ext| path.with_extension(ext));
+    if !path.is_absolute()
+        || !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() == 5)
+    {
+        return false;
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|f| f.take(6).read_to_end(&mut bytes))
+        .is_ok()
+        && bytes == b"true\n"
+}
+
 mod ai_chat;
 mod ai_providers;
 mod ai_tools;
@@ -147,12 +195,14 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.documents.rollback_statement",
     "ui.source_funds.bank_lines.list",
     "ui.source_funds.bank_lines.suggest",
+    "ui.source_funds.bank_lines.p2p",
     "ui.source_funds.bank_lines.accept",
     "ui.source_funds.bank_lines.reject",
     "ui.source_funds.evidence.inspect",
     "ui.diagnostics.replay_bundle.export",
     "ui.wallets.import_preview",
     "ui.wallets.inbox_preview",
+    "ui.wallets.inbox_select",
     "ui.wallets.inbox_plan",
     "ui.wallets.inbox_apply",
     "ui.wallets.output_descriptor",
@@ -197,6 +247,9 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.checkpoints.check",
     "ui.connections.btcpay.attach",
     "ui.connections.btcpay.detach",
+    WALLET_CONFIGURATION,
+    WALLET_INSPECTION,
+    WALLET_WATCH,
     // Reading the Wasabi on this computer (docs/reference/imports.md).
     "ui.backends.wasabi.find",
     "ui.backends.wasabi.history",
@@ -404,6 +457,12 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.push("ui.wallets.addresses");
     kinds.push(kassiber_wallets::transaction_bytes::KIND);
     kinds.push(freshness::product::CHECKED_SYNC);
+    kinds.push(WALLET_INSPECTION);
+    kinds.push(WALLET_WATCH);
+    kinds.push(WALLET_CONFIGURATION);
+    kinds.extend(PRO_KINDS);
+    #[cfg(feature = "pro")]
+    kinds.extend([BOOK_EXCHANGE, RECEIVE]);
     kinds.extend(extensions::KINDS);
     kinds.extend(kassiber_node::KINDS);
     // Advertise in Python's order; test-only kinds Python lacks stay last.
@@ -429,7 +488,11 @@ pub fn serve(
     let output = Output::new(output);
     let mut input = Input::new(spawn_reader(input));
     let mut daemon = Daemon::new(store, config, output.clone());
-    let kinds = supported_kinds().into_iter().map(s).collect();
+    let kinds = supported_kinds()
+        .into_iter()
+        .filter(|kind| enabled(kind))
+        .map(s)
+        .collect();
     let ready = success(
         "daemon.ready",
         dict([
@@ -642,6 +705,8 @@ pub(crate) struct Daemon {
     ownership_generation: String,
     /// The passphrase that unlocked the book, for later background opens.
     unlocked_passphrase: Option<Secret>,
+    #[cfg(feature = "pro")]
+    receiver: receive::Receiver,
     backup_sessions: kassiber_backup::desktop::Sessions,
     /// Chain Analysis receipts and staged sources, cleared at book boundaries.
     analysis: Arc<kassiber_wallets::analysis_index::runtime::Runtime>,
@@ -687,6 +752,8 @@ impl Daemon {
             retired: Vec::new(),
             ownership_generation: format!("desktop-{}-{}", std::process::id(), token_hex8()),
             unlocked_passphrase: None,
+            #[cfg(feature = "pro")]
+            receiver: Default::default(),
             backup_sessions: Default::default(),
             analysis: Default::default(),
             watch_worker: None,
@@ -736,6 +803,12 @@ impl Daemon {
             self.drain_chat_tasks();
             self.absorb_failures();
             let timeout = self.backup_sessions.remaining();
+            #[cfg(feature = "pro")]
+            let timeout = timeout
+                .into_iter()
+                .chain(self.receiver.remaining())
+                .chain(self.book.as_mut().and_then(|book| book.device_remaining()))
+                .min();
             // The desktop agent lease's next check, expiry or lock retry.
             let timeout = match self.agent_access.due() {
                 Some(due) => {
@@ -1069,6 +1142,18 @@ impl Daemon {
             );
             return Ok((Some(record), false));
         }
+        if !enabled(&kind_text) {
+            if matches!(kind_text.as_str(), BOOK_EXCHANGE | RECEIVE)
+                || (kind_text == "ui.wallets.peer" && marker(None))
+            {
+                return Err(
+                    AppError::new("exchange_disabled", "Device exchange is disabled.").into(),
+                );
+            }
+            return Err(
+                AppError::new("pro_disabled", "Experimental Bitcoin wallet is disabled.").into(),
+            );
+        }
         let mut args = get(request, "args").cloned();
         let mut checked_scope = None;
         let guarded_undo = kind_text == "ui.transactions.history.revert"
@@ -1077,6 +1162,7 @@ impl Daemon {
             });
         if (guarded_undo
             || kassiber_wallets::signature_checks::KINDS.contains(&kind_text.as_str())
+            || PRO_KINDS.contains(&kind_text.as_str())
             || matches!(
                 kind_text.as_str(),
                 "ui.wallets.read_public_export"
@@ -1090,9 +1176,14 @@ impl Daemon {
                     | "ui.wallets.addresses"
                     | "ui.wallets.inbox_plan"
                     | "ui.wallets.inbox_apply"
+                    | "ui.wallets.inbox_select"
                     | "ui.reports.private_origins"
                     | kassiber_wallets::transaction_bytes::KIND
                     | freshness::product::CHECKED_SYNC
+                    | WALLET_INSPECTION
+                    | WALLET_WATCH
+                    | WALLET_CONFIGURATION
+                    | BOOK_EXCHANGE
             ))
             && args
                 .as_ref()
@@ -1275,6 +1366,16 @@ impl Daemon {
             || freshness::product::CONTROL_KINDS.contains(&kind_text.as_str())
         {
             return freshness::product::handle(self, &kind_text, args.as_ref(), &request_id);
+        }
+        #[cfg(feature = "pro")]
+        if kind_text == RECEIVE {
+            let payload = self
+                .receiver
+                .handle(args.as_ref().unwrap_or(&Value::Null))?;
+            return Ok((
+                Some(with_request_id(success(&kind_text, payload), &request_id)),
+                false,
+            ));
         }
         if backup::KINDS.contains(&kind_text.as_str()) {
             return backup::handle(self, &kind_text, args.as_ref(), &request_id);
@@ -1483,8 +1584,14 @@ impl Daemon {
         }
         if matches!(
             kind_text.as_str(),
-            "ui.wallets.addresses" | kassiber_wallets::transaction_bytes::KIND
+            "ui.wallets.addresses"
+                | kassiber_wallets::transaction_bytes::KIND
+                | WALLET_INSPECTION
+                | WALLET_WATCH
+                | WALLET_CONFIGURATION
+                | BOOK_EXCHANGE
         ) || checkpoints::KINDS.contains(&kind_text.as_str())
+            || PRO_KINDS.contains(&kind_text.as_str())
         {
             if let Some(locked) = self.open_lazily(&request_id)? {
                 return Ok((Some(locked), false));
@@ -1500,6 +1607,37 @@ impl Daemon {
                     ))
                 }
             };
+            #[cfg(feature = "pro")]
+            if kind_text == BOOK_EXCHANGE && get(args, "action") == Some(&s("preview_update")) {
+                use kassiber_backup::desktop::Host;
+                let id = get(args, "session")
+                    .and_then(|v| match v {
+                        Value::Str(v) => v.as_str(),
+                        _ => None,
+                    })
+                    .ok_or_else(|| AppError::new("exchange_failed", "Missing transfer"))?;
+                let expected = self.fingerprint()?;
+                let imported = self.book_mut()?.as_mut().device_update(id)?;
+                let mut sessions = std::mem::take(&mut self.backup_sessions);
+                let pass = self
+                    .unlocked_passphrase
+                    .as_ref()
+                    .map(Secret::expose)
+                    .ok_or_else(|| {
+                        AppError::new("plaintext_database", "Unlock encrypted book first")
+                    })?;
+                let preview = sessions.preview_update(self, imported, pass, expected);
+                self.backup_sessions = sessions;
+                let data = dict([
+                    ("state", s("update_preview")),
+                    ("session", s(id)),
+                    ("preview", preview?),
+                ]);
+                return Ok((
+                    Some(with_request_id(success(&kind_text, data), &request_id)),
+                    false,
+                ));
+            }
             let payload = self.book_mut()?.as_mut().service(&kind_text, args)?;
             return Ok((
                 Some(with_request_id(success(&kind_text, payload), &request_id)),
@@ -2172,6 +2310,10 @@ impl Daemon {
         }
         self.release_owner()?;
         self.unlocked_passphrase = None;
+        #[cfg(feature = "pro")]
+        {
+            self.receiver = Default::default();
+        }
         self.backup_sessions.clear();
         self.document_sessions.clear();
         lease_result
@@ -2267,6 +2409,10 @@ impl Daemon {
         let _ = self.stop_watch_worker(false);
         self.analysis.clear();
         let _ = self.agent_access.end_lease(false);
+        #[cfg(feature = "pro")]
+        {
+            self.receiver = Default::default();
+        }
         self.backup_sessions.clear();
         self.unlocked_passphrase = None;
         if self.reap_freshness(true).is_err() {

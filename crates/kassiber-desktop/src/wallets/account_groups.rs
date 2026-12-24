@@ -1,6 +1,6 @@
 //! A Bitcoin account group has a local activity page and no wallet identity.
 //! Only individual accounts participate in totals or expose source actions.
-use super::{add::exchange::model::format_msat_as_btc, conn, detail::ui};
+use super::{add::exchange::model::format_msat_as_btc, conn, detail::ui, pro};
 use crate::{
     app::{App, Reply, Ticket, ToastTone},
     i18n::{t, tc, tr},
@@ -15,22 +15,80 @@ use crate::{
 use rune::{El, TextEdit, col, row, text};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod editor;
 mod home;
+mod scenes;
+pub(super) use scenes::SCENES;
+#[cfg(feature = "pro")]
+pub(super) use scenes::scene_tree;
 
 #[derive(Deserialize)]
 pub(super) struct Account {
     pub wallet: String,
     utxos: Option<u64>,
     #[serde(default)]
-    stale: bool,
-    name: String,
-    available: bool,
+    pub stale: bool,
+    pub name: String,
+    pub available: bool,
     #[serde(default)]
     selected: bool,
-    balance_msat: Option<i64>,
+    pub balance_msat: Option<i64>,
+}
+
+/// What the wallet setup knows about an account: its script, path and index.
+/// The shared group list leaves them out, because agents read that one too.
+#[derive(Deserialize, Default)]
+pub(super) struct Details {
+    wallet: String,
+    #[serde(default)]
+    script: String,
+    path: Option<String>,
+    index: Option<u32>,
+    #[serde(default)]
+    required: usize,
+    #[serde(default)]
+    total: usize,
+    #[cfg(feature = "pro")]
+    #[serde(default)]
+    pending: bool,
+}
+
+impl Details {
+    pub(super) fn index(&self) -> Option<u32> {
+        self.index
+    }
+    pub(super) fn policy(&self) -> Option<String> {
+        Some(match self.script.as_str() {
+            "wpkh" => "P2WPKH".into(),
+            "wsh" => format!("P2WSH {}/{}", self.required, self.total),
+            "sh" => format!("P2SH {}/{}", self.required, self.total),
+            "sh-wsh" => format!("P2SH-P2WSH {}/{}", self.required, self.total),
+            "tr" => "P2TR".into(),
+            "pkh" => "P2PKH".into(),
+            "sh-wpkh" => "P2SH-P2WPKH".into(),
+            _ => return None,
+        })
+    }
+    pub(super) fn help(&self) -> Option<String> {
+        let policy = self.policy()?;
+        Some(match &self.path {
+            Some(path) => format!("{policy}   ·   {path}"),
+            None => policy,
+        })
+    }
+}
+
+fn read_details(data: &Value) -> BTreeMap<String, Details> {
+    data["groups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|g| serde_json::from_value::<Vec<Details>>(g["accounts"].clone()).ok())
+        .flatten()
+        .map(|d| (d.wallet.clone(), d))
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -54,6 +112,8 @@ pub(super) struct State {
     scope: Value,
     loading: Option<Ticket>,
     groups: Vec<Group>,
+    details: BTreeMap<String, Details>,
+    details_loading: Option<Ticket>,
     page: Option<Page>,
     failed: bool,
     editor: Option<editor::Editor>,
@@ -107,6 +167,59 @@ pub(super) fn parent<'a>(a: &'a App, id: &str) -> Option<&'a Group> {
     groups(a)
         .iter()
         .find(|g| g.accounts.iter().any(|c| c.wallet == id))
+}
+
+/// An account together with the group it belongs to.
+pub(super) fn member<'a>(a: &'a App, id: &str) -> Option<(&'a Group, &'a Account)> {
+    let group = parent(a, id)?;
+    Some((group, group.accounts.iter().find(|c| c.wallet == id)?))
+}
+
+pub(super) fn details<'a>(a: &'a App, id: &str) -> Option<&'a Details> {
+    let state = &a.wallets.account_groups;
+    state.current(a).then(|| state.details.get(id)).flatten()
+}
+
+pub(super) fn account_color(a: &App, tk: &Tk, id: &str) -> rune::Color {
+    let n = parent(a, id)
+        .and_then(|g| g.accounts.iter().position(|c| c.wallet == id))
+        .unwrap_or_default();
+    home::tone(tk, n)
+}
+
+/// Whether a wallet's own menu offers to organize its accounts.
+pub(super) fn eligible(a: &App, c: &conn::Conn) -> bool {
+    !a.locked
+        && !a.prefs.hide_sensitive()
+        && a.wallets.group_write.is_none()
+        && (parent(a, &c.id).is_some()
+            || (!c.deprecated
+                && matches!(c.kind.as_str(), "descriptor" | "xpub")
+                && c.chain.as_deref() != Some("liquid")
+                && !matches!(c.sync_mode.as_deref(), Some("btcpay" | "file_import"))
+                && c.sync_source.as_deref() != Some("btcpay")
+                && super::detail::wallet_detail(a, c).is_none_or(|w| {
+                    w["btcpay_provenance"].as_array().is_none_or(Vec::is_empty)
+                        && w["script_types"].as_array().is_none_or(|v| v.len() <= 1)
+                })))
+}
+
+/// Opens the editor from a wallet: its group, or a new one that starts with it.
+pub(super) fn manage_wallet(a: &mut App, id: &str) {
+    if a.locked || a.prefs.hide_sensitive() || a.wallets.group_write.is_some() {
+        return;
+    }
+    a.wallets.detail.menu = false;
+    if let Some(group) = parent(a, id).map(|g| g.group.clone()) {
+        open(a, &group);
+        manage(a, Some(group));
+    } else {
+        a.navigate("/connections");
+        manage(a, None);
+    }
+    if let Some(e) = &mut a.wallets.account_groups.editor {
+        e.anchor = Some(id.to_owned());
+    }
 }
 
 pub(super) fn open(a: &mut App, id: &str) {
@@ -325,7 +438,27 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
             let groups = serde_json::from_value(r.data["groups"].clone());
             state.failed = r.error.is_some() || groups.is_err();
             state.groups = groups.unwrap_or_default();
+            if !state.groups.is_empty() {
+                let ticket = a.send_ticket(
+                    pro::CONFIG,
+                    json!({"action":"group_list"}),
+                    "wallets.groups.details",
+                );
+                a.wallets.account_groups.details_loading = Some(ticket);
+            }
         }
+        // Without them the accounts keep their plain type label.
+        "wallets.groups.details"
+            if state.details_loading.as_ref().is_some_and(|t| t.answers(a)) =>
+        {
+            a.wallets.list.invalidate_accounts();
+            let state = &mut a.wallets.account_groups;
+            state.details_loading = None;
+            if r.error.is_none() {
+                state.details = read_details(&r.data);
+            }
+        }
+        "wallets.groups.add" => editor::add_reply(a, r),
         "wallets.groups.options"
             if state
                 .editor
@@ -378,6 +511,11 @@ pub(super) fn escape(a: &mut App) -> bool {
         a.wallets.account_groups.editor = None;
     }
     true
+}
+
+/// An account's exact observed balance, as the wallet pages write it.
+pub(super) fn value(msat: i64) -> String {
+    crate::custody::model::msat_btc(i128::from(msat)).replace('₿', "₿ ")
 }
 
 fn amount(msat: Option<i64>) -> String {
@@ -784,6 +922,68 @@ mod tests {
                 assert!(poll(&mut a));
                 assert!(a.wallets.account_groups.groups.is_empty());
             }
+        }
+    }
+
+    #[test]
+    fn setup_details_only_add_policy_and_path_to_known_accounts() {
+        let mut a = quiet_app();
+        grouped_book(&mut a);
+        let (id, ticket) = inject_ticket(&mut a, pro::CONFIG, "wallets.groups.details");
+        a.wallets.account_groups.details_loading = Some(ticket);
+        answer(
+            &mut a,
+            &id,
+            pro::CONFIG,
+            json!({"groups":[{"group":"g","accounts":[
+                {"wallet":"w","name":"Treasury","available":true,"script":"wsh","required":2,"total":3,
+                 "index":0,"path":"m/48'/1'/0'/2'"},
+                {"wallet":"b","name":"Savings","available":false}]}]}),
+        );
+        a.pump();
+        let known = details(&a, "w").unwrap();
+        assert_eq!(known.policy().as_deref(), Some("P2WSH 2/3"));
+        assert!(known.help().unwrap().contains("m/48'"));
+        assert!(details(&a, "b").unwrap().policy().is_none());
+        assert_eq!(member(&a, "b").unwrap().1.name, "Savings");
+        // Another book, or the privacy mode, forgets them with the group.
+        a.prefs.privacy = Privacy::HideAll;
+        assert!(details(&a, "w").is_none() && member(&a, "w").is_none());
+        assert_eq!(value(9_007_199_254_741_000), "₿ 90071.99254741");
+    }
+
+    #[test]
+    fn a_group_never_becomes_a_payment_or_source_route() {
+        let mut a = quiet_app();
+        grouped_book(&mut a);
+        open(&mut a, "g");
+        assert_eq!(route(&a), Some("g"));
+        assert!(crate::wallets::route_id(&a).is_none());
+        assert!(conn::find(&a, "g").is_none());
+        for path in [
+            "/connections/w",
+            "/connections?accounts=../../",
+            "/connections?accounts=secret&wallet=foo",
+        ] {
+            a.route = Route(path.into());
+            assert!(route(&a).is_none(), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_wallets_own_menu_opens_its_group_or_starts_a_new_one_with_it() {
+        for (wallet, route, group) in [
+            ("b", "/connections?accounts=g", Some("g")),
+            ("other", "/connections", None),
+        ] {
+            let mut a = quiet_app();
+            grouped_book(&mut a);
+            a.navigate(&format!("/connections/{wallet}"));
+            manage_wallet(&mut a, wallet);
+            assert_eq!(a.route.0, route);
+            let e = a.wallets.account_groups.editor.as_ref().unwrap();
+            assert_eq!(e.group.as_deref(), group);
+            assert_eq!(e.anchor.as_deref(), Some(wallet));
         }
     }
 }

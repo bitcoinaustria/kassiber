@@ -14,7 +14,6 @@
 //! the panel also asks its wallet's own backend for missing amounts (`lookup: "wallet_backend"`,
 //! see `auto`), which the daemon confines to that backend and refuses while offline.
 
-mod address;
 pub mod auto;
 mod bridge;
 mod data;
@@ -25,6 +24,10 @@ mod glass;
 pub mod gpu;
 mod list;
 mod model;
+#[cfg(feature = "pro")]
+mod proposal;
+#[cfg(feature = "pro")]
+pub(crate) use proposal::Proposal;
 mod receipt;
 pub mod route;
 mod route_strings;
@@ -56,11 +59,12 @@ pub enum Entry {
     Failed(String),
 }
 
-/// The panel and graph focus each have their own interaction state.
+/// The panel, graph focus and a local preview each have their own interaction state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
     Compact = 0,
     Expanded = 1,
+    Preview = 2,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -98,7 +102,7 @@ pub struct GraphUi {
     /// One clock shared by the swap selector and graphless receipts.
     pulse: Option<bridge::Pulse>,
     presented: Option<(u64, String)>,
-    pub views: [ViewState; 2],
+    pub views: [ViewState; 3],
     /// Graph focus is on (the dev harness page shows it in the page; the panel only while
     /// `focus_shown` holds).
     pub expanded: bool,

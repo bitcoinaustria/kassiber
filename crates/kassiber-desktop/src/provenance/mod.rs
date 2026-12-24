@@ -145,6 +145,17 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("provenance-chain-datasets", |a| {
         chain::scenes::open(a, "/chain-analysis?workspace=datasets")
     }),
+    // A staged file (synthetic): the manifest fields with More options open.
+    ("provenance-chain-datasets-staged", |a| {
+        chain::scenes::open(a, "/chain-analysis?workspace=datasets");
+        let d = &mut a.provenance.chain.datasets;
+        d.source = Some(serde_json::json!({
+            "source_token": "scene-token",
+            "filename": "labels.csv",
+            "size_bytes": 2048
+        }));
+        d.more = true;
+    }),
     ("provenance-chain-trace", |a| {
         chain::scenes::open(
             a,
@@ -161,6 +172,7 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     // Privacy Mirror (src/provenance/mirror/scenes.rs).
     ("provenance-mirror-default", mirror::scenes::open),
+    ("provenance-mirror-partial", mirror::scenes::partial),
     ("provenance-mirror-origins", mirror::scenes::origins),
     ("provenance-mirror-origins-hidden", |a| {
         mirror::scenes::origins(a);

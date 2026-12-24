@@ -12,12 +12,12 @@ fancy-regex
 flate2 rust_backend
 kassiber-ai
 kassiber-cli test-probe
-kassiber-chain
+kassiber-chain pro
 kassiber-credentials
 kassiber-custody timing
-kassiber-daemon test-kinds
+kassiber-daemon test-kinds pro
 kassiber-envelope
-kassiber-net test-observer test-support
+kassiber-net test-observer test-support peer
 kassiber-node
 kassiber-ownership
 kassiber-paths
@@ -27,7 +27,7 @@ kassiber-pyjson
 kassiber-pytext
 kassiber-rates
 kassiber-release
-kassiber-runtime fake
+kassiber-runtime fake pro
 kassiber-secrets native-keyring test-hooks
 kassiber-store test-hooks test-version
 kassiber-tax-core
@@ -54,6 +54,8 @@ serde derive
 serde_json arbitrary_precision float_roundtrip raw_value
 serde_yaml
 sha2
+# Book history signatures only. No transport features.
+ed25519-dalek std zeroize
 # Local Coinbase App JWT signing and key decoding. Test keys use alloc.
 # None of these features provides a transport.
 p256 ecdsa pkcs8 alloc
@@ -70,7 +72,7 @@ tauri-plugin-single-instance deep-link
 tauri-plugin-window-state
 tempfile
 # `rt` runs the desktop's USB reads on their own thread. `net` stays unreviewed.
-tokio io-util process time rt
+tokio io-util process time rt sync macros
 typst
 typst-layout
 typst-pdf
@@ -82,6 +84,8 @@ zeroize
 # kassiber-net-only transport/parser dependencies; the crate owns the connector.
 httparse
 idna_adapter compiled_data
+iroh tls-aws-lc-rs
+netdev
 rustls std ring tls12
 url
 webpki-roots
@@ -91,7 +95,8 @@ toml_edit parse
 age
 tar
 uuid
-bitcoin
+bitcoin base64 secp-recovery
+qr_code
 # Existing locked pure hash algorithms; transfer UUIDv5 uses SHA-1, no transport.
 bitcoin_hashes
 miniscript
@@ -101,7 +106,7 @@ kassiber-setup
 kassiber-transactions test-harness
 kassiber-transfers test-harness
 kassiber-imports
-kassiber-wallets test-harness
+kassiber-wallets test-harness pro
 kassiber-workspace
 # Stored-journal reports: SQLite/Decimal/JSON only; no transport or process API.
 # Historical export replay. Forwards only the wallet harness and store version override.
@@ -182,6 +187,18 @@ async-hwi bitbox coldcard ledger
 image png jpeg
 quircs
 dispatch2
+# Native USB account reads in both editions, signing in Pro only. No polling service, emulators or online PIN unlock.
+async-hwi bitbox coldcard jade rustls-no-provider ledger specter
+trezor-client bitcoin
+# Local signer fingerprint images. LifeHash v2 uses only sha2 and in-memory pixel buffers.
+bc-lifehash
+# Pro PSBT conversion. Both editions use UR transport, QR decoding and Linux camera.
+psbt-v2
+ur
+minicbor alloc
+image png jpeg
+quircs
+v4l
 
 # Offline WebAssembly extensions. No WASI or host imports.
 kassiber-extension-sdk

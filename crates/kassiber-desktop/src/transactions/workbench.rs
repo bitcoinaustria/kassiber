@@ -11,7 +11,7 @@ use crate::chart::axes::{nice_ticks, tick_decimals};
 use crate::format;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
-use crate::overview::grid::stat::{Stat, row_of};
+use crate::overview::grid::stat::{Stat, strip};
 use crate::theme::Tk;
 use crate::ui::popup::TriggerExt;
 use crate::ui::{sensitive, surface};
@@ -415,13 +415,18 @@ fn tiles(app: &App, tk: &Tk, d: &super::Dash) -> Vec<Stat> {
             )
             .ink(amber)
             .glyph_ink(amber)
-            .line(tr(
-                "transactions:workbench.meta.reviewAndPending",
-                &[
-                    ("review", &format::count(review)),
-                    ("pending", &format::count(pending)),
-                ],
-            ))
+            .line(
+                [
+                    (review, "transactions:workbench.meta.toReview"),
+                    (pending, "transactions:workbench.meta.pending"),
+                    (failed, "transactions:workbench.meta.failed"),
+                ]
+                .into_iter()
+                .filter(|(count, _)| *count > 0)
+                .map(|(count, key)| tc(key, count, &[]))
+                .collect::<Vec<_>>()
+                .join(" · "),
+            )
             .fade(fade)
             .link(
                 t("transactions:workbench.aria.showReviewQueue"),
@@ -487,9 +492,7 @@ fn flow_ticks(max_abs: f64, whole: bool) -> Vec<f64> {
 
 /// Plot geometry of the Recharts BarChart: margins `{top 18, right 42, bottom 0, left 0}`,
 /// a 56 pt Y axis, the default 30 pt X axis.
-const PLOT_H: f32 = 280.0;
 const PLOT_TOP: f32 = 18.0;
-const PLOT_BOTTOM: f32 = PLOT_H - 30.0;
 const PLOT_LEFT: f32 = 56.0;
 const PLOT_RIGHT_MARGIN: f32 = 42.0;
 
@@ -677,14 +680,18 @@ fn chart(app: &App, cx: &mut Cx<App>, tk: &Tk, d: &super::Dash, layer: &mut Vec<
         .map(|[w, _]| w)
         .unwrap_or(1135.0);
     let (x0, x1) = (PLOT_LEFT, (width - PLOT_RIGHT_MARGIN).max(PLOT_LEFT + 1.0));
+    // Leave room for transactions even on a laptop. Use the same height
+    // for the marks, axis labels and hit areas.
+    let plot_h = (app.shell.window_h * 0.22).clamp(155., 280.);
+    let plot_bottom = plot_h - 30.;
     let (min, max) = (-domain, domain);
-    let y_of = |v: f64| PLOT_BOTTOM - ((v - min) / (max - min)) as f32 * (PLOT_BOTTOM - PLOT_TOP);
+    let y_of = |v: f64| plot_bottom - ((v - min) / (max - min)) as f32 * (plot_bottom - PLOT_TOP);
     let tick_font = tk.px(10.0, 400.0);
     let tick_lh = tick_font.line_px();
     let mut plot = el()
         .key("txs-flow-plot")
         .w_full()
-        .h(PLOT_H)
+        .h(plot_h)
         .role("application");
     // CartesianGrid: horizontal lines at the ticks, `stroke-border/50`.
     for v in &ticks {
@@ -723,7 +730,7 @@ fn chart(app: &App, cx: &mut Cx<App>, tk: &Tk, d: &super::Dash, layer: &mut Vec<
     }
     let y_zero = y_of(0.0);
     let hovered = ui.hover_bar.as_ref().map(|(k, _)| k.as_str());
-    let mut plot_layer = el().absolute(0.0, 0.0).w_full().h(PLOT_H).a11y_hidden();
+    let mut plot_layer = el().absolute(0.0, 0.0).w_full().h(plot_h).a11y_hidden();
     for (j, b) in active.iter().enumerate() {
         let bx = x0 + band * j as f32;
         let key = b.key.clone();
@@ -732,7 +739,7 @@ fn chart(app: &App, cx: &mut Cx<App>, tk: &Tk, d: &super::Dash, layer: &mut Vec<
         if hovered == Some(b.key.as_str()) {
             plot_layer = plot_layer.child(
                 el().absolute(bx, PLOT_TOP)
-                    .size(band, PLOT_BOTTOM - PLOT_TOP)
+                    .size(band, plot_bottom - PLOT_TOP)
                     .fill(tk.muted.alpha(0.1))
                     .border(1.0, tk.primary.alpha(0.55))
                     .inert(),
@@ -747,7 +754,7 @@ fn chart(app: &App, cx: &mut Cx<App>, tk: &Tk, d: &super::Dash, layer: &mut Vec<
                 .focusable(false)
                 .a11y_hidden()
                 .absolute(bx, PLOT_TOP)
-                .size(band, PLOT_BOTTOM - PLOT_TOP)
+                .size(band, plot_bottom - PLOT_TOP)
                 .cursor(rune::Cursor::Pointer)
                 .on_hover_change(move |a: &mut App, on: bool, _tx: &mut rune::Tx| {
                     if on {
@@ -850,7 +857,7 @@ fn chart(app: &App, cx: &mut Cx<App>, tk: &Tk, d: &super::Dash, layer: &mut Vec<
         let w = band.max(60.0);
         plot = plot.child(
             row()
-                .absolute(c - w / 2.0, PLOT_BOTTOM + 19.6 - tick_lh / 2.0)
+                .absolute(c - w / 2.0, plot_bottom + 19.6 - tick_lh / 2.0)
                 .w(w)
                 .justify_center()
                 .a11y_hidden()
@@ -869,8 +876,7 @@ fn chart(app: &App, cx: &mut Cx<App>, tk: &Tk, d: &super::Dash, layer: &mut Vec<
     col()
         .key("txs-flow-chart")
         .w_full()
-        .min_h(360.0)
-        .padding(tk.r(1.0))
+        .padding(tk.r(0.875))
         .child(
             row()
                 .w_full()
@@ -1176,7 +1182,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             .w_full()
             .gap(tk.card_gap())
             .label(t("common:state.loading"))
-            .child(row_of(
+            .child(strip(
                 app,
                 cx,
                 tk,
@@ -1186,7 +1192,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             ))
             .child(card.child(bars));
     };
-    let tiles = row_of(
+    let tiles = strip(
         app,
         cx,
         tk,

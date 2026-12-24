@@ -104,6 +104,14 @@ fn python_catalog() -> Value {
         commands.insert(at + 1, kassiber_pytext::loads(entry).unwrap());
     }
     for command in commands.iter_mut() {
+        if get(command, "kind") == Some(&kassiber_envelope::s("reports.cross-check")) {
+            let Value::List(arguments) = field(command, "arguments") else {
+                panic!("arguments")
+            };
+            arguments.push(kassiber_pytext::loads(
+                r#"{"name":"include_other_assets","flags":["--include-other-assets"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Compare other historical crypto assets, including swaps and separate fees"}"#,
+            ).unwrap());
+        }
         let flags: &[(&str, &str)] = match get(command, "kind") {
             Some(Value::Str(kind)) if kind.is("wallets.identify") => &[
                 ("workbook", kassiber_cli::spec::WORKBOOK_HELP),
@@ -162,7 +170,16 @@ fn python_catalog() -> Value {
         let Value::List(arguments) = field(command, "arguments") else {
             panic!("arguments")
         };
-        if kind == "update" {
+        if matches!(
+            kind.as_str(),
+            "reports.export-austrian-e1kv-pdf" | "reports.export-austrian"
+        ) {
+            // Both names for the Austrian filing PDF expose the same opt-in appendix.
+            arguments.push(kassiber_pytext::loads(r#"{"name":"include_snapshot","flags":["--include-snapshot"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Append current holdings to the tax-year PDF"}"#).unwrap());
+        }
+        if kind == "review.cases" {
+            arguments.push(kassiber_pytext::loads(r#"{"name":"investigate","flags":["--investigate"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Group live review cases using a JSON object with optional asset, direction, reason, from_date, through_date and finding_id"}"#).unwrap());
+        } else if kind == "update" {
             let status = compact(arguments.last().expect("--status"));
             let once = status
                 .replace("\"status\"", "\"once\"")

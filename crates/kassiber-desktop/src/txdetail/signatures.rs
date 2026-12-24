@@ -19,6 +19,7 @@ use crate::{
 };
 use rune::{El, col, row, text};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 pub(super) const TAG: &str = "txd.signatures";
 const KIND: &str = "ui.transactions.signatures";
@@ -184,8 +185,9 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
     s.error = None;
     if asked == Some(Asked::Check) {
         s.expanded |= s.data["versions"] == true;
-        // The wallet's Signers card lists checked payments.
+        // The wallet's Signers card and its payment marks list checked payments.
         crate::wallets::detail::signers::reload(app, r.data["wallet"].as_str().unwrap_or_default());
+        crate::wallets::detail::refresh_proofs(app, &r.data["wallet"]);
     }
 }
 
@@ -290,6 +292,22 @@ fn check(tk: &Tk, check: &Value, stored: bool) -> El {
     })
 }
 
+/// Whether a key signed a checked PSBT but not the synced payment. A
+/// partly signed proposal, whose keys are a subset, agrees with it.
+fn proposal_differs(checks: &[Value]) -> bool {
+    fn keys(check: &Value) -> BTreeSet<&str> {
+        let keys = check["keys"].as_array().into_iter().flatten();
+        keys.filter_map(|key| key["fingerprint"].as_str()).collect()
+    }
+    let mut synced = checks.iter().filter(|c| c["source"] == "witness");
+    let Some(signed) = synced.next().map(keys) else {
+        return false;
+    };
+    checks
+        .iter()
+        .any(|c| c["source"] == "psbt" && !keys(c).is_subset(&signed))
+}
+
 pub(super) fn view(app: &App, tk: &Tk, o: &Open) -> Option<El> {
     let s = &o.signatures;
     if !o.visible_in_book(app)
@@ -301,7 +319,9 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open) -> Option<El> {
     }
     let checks = s.data["checks"].as_array()?;
     let count = s.data["count"].as_u64().unwrap_or(0) as usize;
-    let done = checks.first().is_some_and(|c| c["source"] == "witness");
+    // A PSBT checked again after the sync does not hide the payment's own signatures.
+    let synced = checks.iter().position(|c| c["source"] == "witness");
+    let done = synced.is_some();
     let head = row()
         .w_full()
         .center_y()
@@ -332,13 +352,27 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open) -> Option<El> {
             &t("transactions:signatures.versions"),
             Some(t("transactions:signatures.versionsBody")),
         ));
+    } else if proposal_differs(checks) {
+        body = body.child(widgets::callout(
+            tk,
+            &tk.warn,
+            &I::CIRCLE_ALERT,
+            &t("connections:proofs.differentProposal"),
+            None,
+        ));
     }
     if checks.is_empty() {
         body = body.child(small(tk, t("transactions:signatures.none")));
     }
-    let shown = if s.expanded { checks.len() } else { 1 };
-    for (i, item) in checks.iter().take(shown).enumerate() {
-        if i > 0 {
+    let shown = if s.expanded {
+        0..checks.len()
+    } else {
+        let first = synced.unwrap_or(0);
+        first..(first + 1).min(checks.len())
+    };
+    for i in shown {
+        let item = &checks[i];
+        if s.expanded && i > 0 {
             body = body.child(rune::el().w_full().h(1.).fill(tk.border));
         }
         let stored = s.data["versions"] == true
@@ -457,6 +491,20 @@ pub(super) fn scene(app: &mut App, versions: bool, empty: bool) {
             "unchecked": empty}),
         ..State::default()
     };
+}
+
+/// SYNTHETIC: the synced payment lacks a key that signed its proposal.
+pub(super) fn scene_proposal(app: &mut App) {
+    scene(app, false, false);
+    let Some(o) = app.detail.open.as_deref_mut() else {
+        return;
+    };
+    let keys = json!([{"fingerprint": "f129ca60", "name": "Backup"}]);
+    let proposal = json!({"source": "psbt", "time": "2026-11-03T16:19:29Z", "keys": keys});
+    if let Some(checks) = o.signatures.data["checks"].as_array_mut() {
+        checks.push(proposal);
+        o.signatures.data["count"] = json!(2);
+    }
 }
 
 #[cfg(test)]

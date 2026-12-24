@@ -2163,7 +2163,7 @@ $ daemon
 > #6
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [1263 bytes fnv128 d7d54a2aec034f00be4d701a9457fb3e]
 > #7
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [6531 bytes fnv128 e1d1362dd7ef0a8a3ca9dd64d2952cc7]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [6531 bytes fnv128 bafe9b1834e40d80f0042c79820de8b3]
 > #8
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [2511 bytes fnv128 065235f0419d3d991fa104a94f81cc4a]
 > #9
@@ -2191,9 +2191,9 @@ $ daemon
 + filed_report_snapshots: id=t:"<uuid#33>" | workspace_id=t:"ws" | profile_id=t:"p" | report_kind=t:… [774 bytes fnv128 38957569b524e8221ee44ddd6caff925]
 + filed_report_snapshots: id=t:"<uuid#29>" | workspace_id=t:"ws" | profile_id=t:"p" | report_kind=t:… [798 bytes fnv128 f50b35c75a218785a9b9c499f6768975]
 + filed_report_snapshots: id=t:"<uuid#31>" | workspace_id=t:"ws" | profile_id=t:"p" | report_kind=t:… [799 bytes fnv128 e35b0015b8fe3a84342fd9535955ac4f]
-+ filed_report_snapshots: id=t:"<uuid#32>" | workspace_id=t:"ws" | profile_id=t:"p" | report_kind=t:… [745 bytes fnv128 e4a290422f411278d27813c2e0924a09]
++ filed_report_snapshots: id=t:"<uuid#32>" | workspace_id=t:"ws" | profile_id=t:"p" | report_kind=t:… [745 bytes fnv128 640c050fd03d38ae0445a24df06b9e7b]
 + (117 tables, 98 empty)
-… [4675 bytes, 12 lines fnv128 d6e5442d5f20c4cad578bf8d08fb152e]
+… [4675 bytes, 12 lines fnv128 d0372d197343463d8d8f2dc2ab8a07a8]
 # fixture reports
 $ daemon
 > #0

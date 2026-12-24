@@ -1,6 +1,8 @@
 //! The native menu gets only generic labels and enablement flags. Recheck
 //! the active route and book on every selection, including accelerators.
-use super::Tab;
+use super::{Tab, addresses, descriptor, roster};
+#[cfg(feature = "pro")]
+use super::{draft, overview};
 use crate::{app::App, wallets};
 use rune::Tx;
 
@@ -12,6 +14,14 @@ pub(crate) enum Action {
     SyncAll,
     Sync,
     Page(Tab),
+    Signers,
+    Descriptor,
+    Qr,
+    Copy,
+    #[cfg(feature = "pro")]
+    Receive,
+    #[cfg(feature = "pro")]
+    Send,
 }
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +31,13 @@ pub(crate) struct Availability {
     wallet: bool,
     sync_all: bool,
     sync: bool,
+    addresses: bool,
+    keys: bool,
+    descriptor: bool,
+    #[cfg(feature = "pro")]
+    receive: bool,
+    #[cfg(feature = "pro")]
+    send: bool,
 }
 
 /// A Core probe can finish while a wallet dialog is open. Share the
@@ -58,7 +75,24 @@ impl Availability {
             || (setup_pending && a.route.path() == "/connections")
             || wallets::add::submitting(a)
             || !d.list_reads.is_empty()
+            // A payment, an address request or a wallet setup owns the page.
+            || wallets::focused(a)
+            || wallets::add::showing(a)
+            || a.wallets.mark.is_some()
+            || roster::editing(a)
         {
+            return state;
+        }
+        #[cfg(feature = "pro")]
+        if d.draft.is_some() || d.queue.busy() {
+            return state;
+        }
+        #[cfg(feature = "pro")]
+        if !d.selected.is_empty() {
+            // Picked coins wait for their payment. Nothing else may replace them.
+            state.send = !a.shell.settings_open
+                && !a.detail.maximized
+                && super::current(a).is_some_and(|c| overview::payment_inventory(a, &c).is_some());
             return state;
         }
         // A setup waiting for the list must not block other pages or be
@@ -93,6 +127,14 @@ impl Availability {
             && !super::backend_required(a, &c)
             && super::exchange_kind(a, &c).is_none()
             && super::sync_mode(a, &c) != "file_import";
+        state.addresses = addresses::available(a, &c);
+        state.keys = roster::available(a, &c);
+        state.descriptor = !a.prefs.hide_sensitive() && descriptor::available(a, &c);
+        #[cfg(feature = "pro")]
+        if let Some(inv) = overview::payment_inventory(a, &c) {
+            state.receive = true;
+            state.send = d.queue.can_send(inv);
+        }
         state
     }
 
@@ -104,7 +146,14 @@ impl Availability {
             Import => self.setup,
             SyncAll => self.sync_all,
             Sync => self.sync,
+            Page(Tab::Addresses) => self.addresses,
             Page(_) => self.wallet,
+            Signers => self.keys,
+            Descriptor | Qr | Copy => self.descriptor,
+            #[cfg(feature = "pro")]
+            Receive => self.receive,
+            #[cfg(feature = "pro")]
+            Send => self.send,
         }
     }
 }
@@ -131,8 +180,28 @@ pub(crate) fn run(a: &mut App, tx: &mut Tx, action: Action) {
         Sync => super::actions::sync_current(a),
         Page(tab) => {
             super::select_tab(a, tab);
+            super::restore_position(a, tx);
+        }
+        Signers => {
+            roster::manage(a);
             tx.scroll_to_instant("app-main", 0., 0.);
         }
+        Descriptor | Qr | Copy => {
+            // The descriptor is shown and copied from Details only.
+            super::select_tab(a, Tab::Details);
+            descriptor::open(
+                a,
+                match action {
+                    Qr => descriptor::Mode::Qr,
+                    Copy => descriptor::Mode::Copy,
+                    _ => descriptor::Mode::Text,
+                },
+            );
+        }
+        #[cfg(feature = "pro")]
+        Receive => draft::start_receive(a),
+        #[cfg(feature = "pro")]
+        Send => draft::start_payment(a),
     }
 }
 
@@ -150,7 +219,7 @@ pub(crate) fn test_wallet() -> App {
     a.route = Route("/connections/w".into());
     let wallet = json!({
         "id":"w", "label":"Test", "kind":"descriptor", "chain":"bitcoin",
-        "syncMode":"backend_descriptor", "backend":{"name":"local"},
+        "syncMode":"backend_descriptor", "backend":{"name":"local"}, "descriptor":true,
         "coverage":{"source_mode":"live"}
     });
     for (kind, data) in [
@@ -175,6 +244,10 @@ pub(crate) fn test_wallet() -> App {
     d.generation = a.book_generation;
     d.wallet = "w".into();
     d.wallets = super::Read::Ready(vec![wallet]);
+    d.policy = roster::Policy::Ready {
+        required: 1,
+        total: 1,
+    };
     a
 }
 
@@ -552,6 +625,9 @@ mod tests {
             Action::Page(Tab::Transactions),
             Action::Page(Tab::Coins),
             Action::Page(Tab::Details),
+            Action::Page(Tab::Addresses),
+            Action::Signers,
+            Action::Copy,
         ] {
             assert!(state.enabled(Gate::Wallet(action)), "{action:?}");
         }
@@ -559,9 +635,11 @@ mod tests {
         assert_eq!(a.wallets.detail.tab, Tab::Details);
         a.shell.settings_open = true;
         fire(&mut a, &mut tx, "kassiber:wallet:sync");
+        fire(&mut a, &mut tx, "kassiber:wallet:descriptor-copy");
         a.shell.settings_open = false;
         a.prefs.privacy = Privacy::HideAmounts;
         fire(&mut a, &mut tx, "kassiber:workflow:add-wallet");
+        fire(&mut a, &mut tx, "kassiber:wallet:descriptor-copy");
         assert!(a.wallets.add.deferred.is_none());
         a.prefs.privacy = Privacy::Normal;
         a.route = Route("/connections/other".into());
@@ -586,6 +664,7 @@ mod tests {
         fire(&mut a, &mut tx, "kassiber:workflow:sync-all");
         a.locked = true;
         fire(&mut a, &mut tx, "kassiber:wallet:sync");
+        fire(&mut a, &mut tx, "kassiber:wallet:descriptor-qr");
         fire(&mut a, &mut tx, "kassiber:workflow:connections-imports");
         assert!(a.sent.is_empty());
         assert!(!a.ov.add_open);
@@ -593,5 +672,33 @@ mod tests {
         fire(&mut a, &mut tx, "kassiber:workflow:connections-imports");
         assert!(a.ov.add_open);
         assert_eq!(a.ov.add_selected, Some("csv"));
+    }
+
+    #[cfg(feature = "pro")]
+    #[test]
+    fn payment_menu_reuses_the_draft_and_never_replaces_it() {
+        let mut a = test_wallet();
+        let mut tx = Tx::default();
+        a.prefs.experimental_pro = false;
+        a.wallets.detail.utxos = super::super::Read::Ready(json!({
+            "wallet":{"id":"w","kind":"descriptor","chain":"bitcoin","network":"signet","backend":{"kind":"electrum"}},
+            "freshness":{"status":"current"},
+            "utxos":[{"asset":"BTC","confirmation_status":"confirmed","outpoint":"op:1","amount_sat":10000}]
+        }));
+        fire(&mut a, &mut tx, "kassiber:wallet:send");
+        assert!(a.wallets.detail.draft.is_none());
+        a.prefs.experimental_pro = true;
+        assert!(Availability::of(&a).enabled(Action::Receive));
+        assert!(Availability::of(&a).enabled(Action::Send));
+        a.wallets.detail.selected.insert("op:1".into(), 10000);
+        fire(&mut a, &mut tx, "kassiber:wallet:overview");
+        assert_eq!(a.wallets.detail.selected.len(), 1);
+        fire(&mut a, &mut tx, "kassiber:wallet:send");
+        assert!(a.wallets.detail.draft.is_some());
+        assert!(!Availability::of(&a).enabled(Action::Receive));
+        fire(&mut a, &mut tx, "kassiber:wallet:receive");
+        fire(&mut a, &mut tx, "kassiber:wallet:descriptor");
+        fire(&mut a, &mut tx, "kassiber:wallet:sync");
+        assert!(a.sent.is_empty());
     }
 }

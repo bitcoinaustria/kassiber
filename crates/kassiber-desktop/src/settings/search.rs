@@ -50,6 +50,24 @@ pub const ENTRIES: &[(usize, &str, &str)] = &[
     ),
     (super::MARKET, "krakenHistory", "marketData.krakenHeading"),
     (super::MARKET, "bundledRates", "marketData.bundledHeading"),
+    #[cfg(feature = "pro")]
+    (
+        super::EXPERIMENTAL,
+        "experimentalPro",
+        "experimentalPro.title",
+    ),
+    #[cfg(feature = "pro")]
+    (
+        super::EXPERIMENTAL,
+        "experimentalSync",
+        "experimentalSync.title",
+    ),
+    #[cfg(feature = "pro")]
+    (
+        super::EXPERIMENTAL,
+        "experimentalSharing",
+        "experimentalSharing.title",
+    ),
     (super::BITCOIN, "bookNetwork", "bookNetwork.title"),
     (
         super::BITCOIN,

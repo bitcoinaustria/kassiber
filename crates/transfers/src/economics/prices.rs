@@ -66,6 +66,17 @@ fn quote(rate: &str, timestamp: &str, source: &str, granularity: &str) -> Option
         rate,
     })
 }
+pub(super) fn saved(benchmark: &Json) -> Option<Quote> {
+    let time = field(benchmark, "timestamp");
+    instant(time)?;
+    quote(
+        field(benchmark, "rate"),
+        time,
+        field(benchmark, "source"),
+        field(benchmark, "granularity"),
+    )
+}
+
 // Sort the events first so hundreds of trades share the same day window.
 // Keep a single active window per asset pair, even for long minute histories.
 #[derive(Default)]

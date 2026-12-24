@@ -489,6 +489,9 @@ pub(crate) fn call_label(c: &ToolCall, live: bool) -> String {
     if crate::assistant::stream::book_set_read(&c.name) && !live && c.status == ToolStatus::Done {
         return t("assistant:bookScope.included");
     }
+    if super::message::report_blocked(c) {
+        return t("assistant:insights.blocked");
+    }
     if c.name == super::visual::TOOL {
         return t(if live {
             "assistant:work.drawing"
@@ -828,6 +831,9 @@ fn step(
             _ if live => loader(app, tk, s.kind(), tk.r(1.0)),
             Step::Text { .. } => {
                 ic(&I::MESSAGE_SQUARE_TEXT, tk.r(0.875), tk.muted_fg).a11y_hidden()
+            }
+            Step::Call(c) if super::message::report_blocked(c) => {
+                ic(&I::TRIANGLE_ALERT, tk.r(0.875), tk.muted_fg).a11y_hidden()
             }
             Step::Call(c) if denied_by_user(c) => ic(&I::X, tk.r(0.875), tk.muted_fg).a11y_hidden(),
             _ => ic(&I::CHECK, tk.r(0.875), tk.muted_fg).a11y_hidden(),

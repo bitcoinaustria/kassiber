@@ -1531,7 +1531,10 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         )],
         Some("permissionMode"),
     );
-    let mut first = group().row(features).row(perm);
+    let mut first = group()
+        .title(t("settings:groups.chats"))
+        .row(features)
+        .row(perm);
     for r in chat_history(app, tk, layer) {
         first = first.row(r);
     }

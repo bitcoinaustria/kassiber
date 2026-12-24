@@ -85,10 +85,27 @@ pub(crate) fn notice(
 
 pub(crate) fn inbox(tk: &Tk, state: &CoreReadiness) -> Option<El> {
     let detail = match state {
-        CoreReadiness::Ready => return None,
-        CoreReadiness::Checking => "reports:readiness.checking.title",
+        // Review places progress according to whether there is work on screen.
+        CoreReadiness::Ready | CoreReadiness::Checking => return None,
         CoreReadiness::Unavailable => "reports:readiness.coreUnknown.detail",
         CoreReadiness::Blocked(items) if items.is_empty() => "reports:readiness.coreBlocked.detail",
+        // Keep the full set of reasons together. Transaction-specific fixes still
+        // get their own button beside the corresponding blocker below.
+        CoreReadiness::Blocked(items) if items.iter().all(|b| b.transaction_id.is_none()) => {
+            let reasons = items
+                .iter()
+                .map(|b| b.message())
+                .collect::<Vec<_>>()
+                .join(" ");
+            return Some(notice(
+                tk,
+                "rv-report",
+                &t("reports:readiness.coreBlocked.title"),
+                &reasons,
+                None,
+                None,
+            ));
+        }
         CoreReadiness::Blocked(items) => {
             return Some(
                 col()

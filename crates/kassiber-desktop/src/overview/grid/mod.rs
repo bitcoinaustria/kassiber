@@ -482,7 +482,7 @@ pub fn natural_h(
     let Some(s) = s else { return base };
     let content = match id {
         WidgetId::Stats => Some(super::stats::natural(tk)),
-        WidgetId::TaxYear => Some(super::widgets::tax_natural(tk, s, size)),
+        WidgetId::TaxYear => Some(super::widgets::tax_natural(app, tk, s, size)),
         WidgetId::Attention => Some(super::attention::natural(app, tk, s, size)),
         WidgetId::Age => Some(super::age::natural(app, tk, size)),
         WidgetId::Goal => Some(super::goal::natural(tk, size)),

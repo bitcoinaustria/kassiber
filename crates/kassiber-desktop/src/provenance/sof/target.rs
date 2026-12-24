@@ -471,8 +471,7 @@ fn picker(
             title.push_str(&format!(" ({}{more})", visible.len()));
         }
         list = list.child(
-            tb::head(tk)
-                .h(tk.r(tb::HEAD_H))
+            tb::transaction_head(tk)
                 .px(tk.r(0.75))
                 .gap(tk.r(0.75))
                 .center_y()

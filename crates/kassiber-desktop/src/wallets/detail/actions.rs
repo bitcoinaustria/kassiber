@@ -333,6 +333,11 @@ pub fn sync(app: &mut App, force_full: bool) {
 }
 
 fn request_sync(app: &mut App, mode: Sync) {
+    // A payment being edited keeps the coins it was built from, and a live update owns the
+    // wallet's connection until it finishes.
+    if crate::wallets::holds_draft(app) || crate::wallets::watch::running(app) {
+        return;
+    }
     let Some(c) = conn(app) else { return };
     if super::exchange_kind(app, &c).is_some() {
         // Exchange wallets sync from their exchange through the sync card's own request.
@@ -870,6 +875,26 @@ pub fn open_utxo_transaction(app: &mut App, reference: &str) {
     );
 }
 
+// An open wallet has a live notification and an explanation in Details.
+// Keep failures that arrive after navigation in this book's recent history.
+fn sync_failed(app: &mut App, label: String) {
+    let title = tr(
+        "chrome:notifications.condition.connectionSyncFailed.title_one",
+        &[("count", "1")],
+    );
+    if app.shell.book.is_some() {
+        app.shell
+            .note(&title, Some(label), ToastTone::Error, app.clock);
+    } else {
+        app.toast(
+            ToastTone::Error,
+            &title,
+            Some(label),
+            Some("connection-sync"),
+        );
+    }
+}
+
 // ---- Replies ---------------------------------------------------------------------------------
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
@@ -900,15 +925,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                             problem_from_code(r.error_detail.get("code").and_then(Value::as_str))
                                 .or_else(|| problem_from_text(Some(e)));
                     }
-                    app.toast(
-                        ToastTone::Error,
-                        &tr(
-                            "chrome:notifications.condition.connectionSyncFailed.title_one",
-                            &[("count", "1")],
-                        ),
-                        Some(label),
-                        Some("connection-sync"),
-                    );
+                    sync_failed(app, label);
                 }
                 None => {
                     let (ok, msg) = sync_result_message(&r.data, &label);
@@ -942,15 +959,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                                     .or_else(|| problem_from_text(s(x, "message")))
                             });
                         }
-                        app.toast(
-                            ToastTone::Error,
-                            &tr(
-                                "chrome:notifications.condition.connectionSyncFailed.title_one",
-                                &[("count", "1")],
-                            ),
-                            Some(label),
-                            Some("connection-sync"),
-                        );
+                        sync_failed(app, label);
                     }
                 }
             }

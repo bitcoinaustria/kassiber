@@ -7,7 +7,7 @@ persistence and privacy contracts that the replacement must preserve.
 
 > **Python removed.** The observers were first built in the Python backend on
 > the `bdkpython` 3.0.0 and `lwk` 0.18.0 bindings. The Rust backend
-> (`crates/wallets`) now runs them on the Rust crates (`bdk_wallet` 3.2.1 in
+> (`crates/wallets`) now runs them on the Rust crates (`bdk_wallet` 4.0.0-alpha.0 in
 > `bdk.rs` and `bdk_state.rs`, `lwk_wollet` 0.20.0 in `lwk.rs`) over Kassiber's
 > own transports (`kassiber-net`), with the named compatibility fetchers in
 > `fetch/`. It keeps the Python binding's stored values, so older books
@@ -17,6 +17,23 @@ persistence and privacy contracts that the replacement must preserve.
 > and exist only at the `archive/python-backend` tag. The capability
 > boundary, route reasons, persistence representation and privacy contracts
 > are current.
+
+### Optional desktop Electrum subscription
+
+The [desktop wallet controls](desktop.md#wallet-icons-and-automatic-updates)
+can start a separate read-only listener for a previously synced Bitcoin
+descriptor wallet. The listener checks the network genesis before sending
+script hashes. It derives both BDK branches through the used range plus
+the discovery gap, including already revealed addresses, with a ceiling
+of 250,000 scripts per branch. It checks the tip every 30 seconds. A
+60-second renewable lease limits sessions if the desktop goes away.
+
+Hints can schedule an ordinary wallet sync at most once every ten seconds.
+Only that sync updates the book. Notification contents never establish
+balances, confirmation or signature evidence. A failed subscription stops
+and requires a new user action.
+
+### Migration history
 
 The migration started from commit
 `5d232097506c6cab904bd02c5b5e2e94404c5ed4` on
@@ -666,7 +683,7 @@ Books processed before this rule are marked stale once when a file wallet
 shares a movement with another on-chain wallet (`same-wallet-history-v1`).
 
 Exchange accounts are matched when they are imported
-([imports](imports.md#import-runs)). Two wallets that both have keys are told
+([imports](imports.md#import-runs-and-rolling-one-back)). Two wallets that both have keys are told
 apart by their scripts, and BTCPay wallets by
 [their own rules](custody-resolution.md#btcpay-on-chain-wallet-history).
 Address lists, Samourai, Silent Payments and Liquid wallets are not compared.
@@ -764,6 +781,12 @@ or network access:
   must match the selected wallet, including when a network name such as
   `main` is shared. Only Bitcoin accepts `bitcoin_network`. A Liquid
   descriptor can contain a private view key in its blinding slot.
+- [Smart Import](smart-import.md#wallets-with-a-password-or-passphrase)
+  reconstructs a public policy from a plain export or, in the isolated
+  reader, from a mixed JSON wallet. Desktop setup reviews it again.
+- `ui.wallets.configuration` previews public accounts, including those an
+  explicit USB or QR read supplied, and rechecks the reviewed branches before
+  it creates a descriptor wallet.
 - Bare xpub/tpub plus explicit script types and SLIP-132 ypub/zpub/upub/vpub
   compatibility input. Desktop Bitcoin import requires an address type for a
   bare key. It never triggers `ui.wallets.detect_script_types`. Where detection

@@ -1,10 +1,10 @@
-//! The shadcn pieces the three screens share: page shell and header, Badge, Input, Select,
+//! The shadcn pieces the three screens share: page shell and header, Badge, Select,
 //! DropdownMenu, the confirm dialog (the web's `window.confirm`) and the section surfaces.
 
 use std::rc::Rc;
 
-use rune::{Color, El, Icon, Shadow, TextEdit, Tx, col, el, row, text};
-use rune_kit::{Placement, TextInput};
+use rune::{Color, El, Icon, Tx, col, el, row, text};
+use rune_kit::Placement;
 
 use super::Popup;
 use crate::app::App;
@@ -61,46 +61,6 @@ pub fn surface(tk: &Tk) -> El {
     crate::ui::surface(tk)
 }
 
-/// shadcn `Input` (`h-9 rounded-md border border-input px-3 text-sm shadow-xs`, `dark:bg-input/30`)
-/// over a rune-kit field. `mono` is `font-mono text-xs`; `height` overrides `h-9`.
-#[allow(clippy::too_many_arguments)]
-pub fn input(
-    tk: &Tk,
-    edit: &TextEdit,
-    key: &str,
-    name: String,
-    placeholder: String,
-    mono: bool,
-    height: f32,
-    on_edit: fn(&mut App) -> &mut TextEdit,
-) -> El {
-    let k = crate::txdetail::widgets::form_kit(tk);
-    let style = if mono {
-        tk.txs(400.0).mono()
-    } else {
-        tk.tsm(400.0)
-    };
-    let field = TextInput::new(edit)
-        .label(name)
-        .placeholder(placeholder)
-        .height(height)
-        .text_style(style)
-        .on_edit(move |a: &mut App| on_edit(a))
-        .build(&k)
-        .key(key.to_owned());
-    let field = field.radius(tk.r(0.375)).border(1.0, tk.input);
-    if tk.dark {
-        field
-    } else {
-        field.box_shadow(Shadow {
-            y: 1.0,
-            blur: 2.0,
-            color: Color::BLACK.alpha(0.05),
-            ..Shadow::default()
-        })
-    }
-}
-
 /// A toolbar select (the period): the shared `button::trigger` with the select's semantics (named
 /// `name`, valued `value`), opening `popup`.
 pub fn select(
@@ -148,38 +108,10 @@ pub fn select_menu(
     for (v, label) in options {
         let checked = v == current;
         let pick = choose.clone();
-        // `SelectItem`: `py-1.5 pr-8 pl-2 text-sm`, the check at `right-2`.
-        let r = row()
-            .w_full()
-            .h(tk.r(0.375) * 2.0 + tk.r(1.25))
-            .pl(tk.r(0.5))
-            .pr(tk.r(2.0))
-            .center_y()
-            .radius(tk.r(0.25))
-            .hover(tk.accent)
-            .focus_highlight(tk.accent)
-            .role("option")
-            .checked(checked)
-            .label(label.clone())
-            .on_press(move |a: &mut App| {
-                close(a);
-                pick(a, v);
-            })
-            .child(text(label.clone()).font(tk.tsm(400.0)).color(tk.fg))
-            .child(
-                row()
-                    .absolute(0.0, 0.0)
-                    .w_full()
-                    .h_full()
-                    .justify_end()
-                    .center_y()
-                    .pr(tk.r(0.5))
-                    .child(if checked {
-                        ic(&I::CHECK, tk.r(1.0), tk.fg)
-                    } else {
-                        el().size(1.0, 1.0)
-                    }),
-            );
+        let r = crate::ui::popup::option(tk, &label, checked).on_press(move |a: &mut App| {
+            close(a);
+            pick(a, v);
+        });
         p.item(r, format!("{anchor}-opt-{v}"), label, true, checked);
     }
     // Radix's item-aligned position: the current option sits over the trigger.
@@ -438,20 +370,6 @@ pub fn chevron(tk: &Tk, open: bool, size: f32) -> El {
     )
 }
 
-/// `kb-glass-popover rounded-md border bg-popover p-1` with the glass popover's drop shadow
-/// (transactions/menu.rs, copied: that module is private).
 pub fn menu_surface(tk: &Tk, content: El) -> El {
-    col()
-        .child(content)
-        .padding(tk.r(0.25) + 1.0)
-        .radius(tk.r(0.375))
-        .fill(tk.popover)
-        .border(1.0, tk.fg.alpha(0.10))
-        .box_shadow(Shadow {
-            y: if tk.dark { 18.0 } else { 16.0 },
-            blur: if tk.dark { 44.0 } else { 40.0 },
-            spread: -18.0,
-            color: Color::BLACK.alpha(if tk.dark { 0.8 } else { 0.55 }),
-            ..Shadow::default()
-        })
+    crate::ui::popup::padded_frame(tk, col().child(content))
 }

@@ -1,4 +1,50 @@
 {
+  "watch": {
+    "unsaved": "Einstellung konnte nicht gespeichert werden. Nach einem Neustart kann der bisherige automatische Abgleich wieder aktiv sein.",
+    "start": "Live-Abgleich starten",
+    "stop": "Live-Abgleich beenden",
+    "duration": "Endet beim Walletwechsel, Sperren oder Offlinegehen.",
+    "privacy": "{{backend}} sieht Onlinezeiten und zusammengehörige Adressen. Nur für diese Sitzung.",
+    "settings": "Beim Entsperren aktualisieren",
+    "about": "Die ausgewählten Wallets werden nach dem Entsperren einmal über ihren Electrum-Server aktualisiert. Der Server sieht Zeitpunkt und zusammen abgefragte Adressen. Offline entfällt der Abruf.",
+    "failed": "Wallet-Abgleich fehlgeschlagen. Prüfe den Server und aktualisiere manuell.",
+    "live": "Live",
+    "starting": "Verbindung wird aufgebaut …",
+    "paused": "Live · Abgleich pausiert"
+  },
+  "marks": {
+    "hardware": "Hardware",
+    "title": "Wallet-Symbol",
+    "reset": "Standard verwenden",
+    "safe": "Tresor",
+    "daily": "Alltag",
+    "savings": "Sparen",
+    "business": "Unternehmen",
+    "donations": "Spenden",
+    "mining": "Mining",
+    "multi": "Multisig",
+    "initials": "Initialen",
+    "amber": "Orange",
+    "mint": "Mint",
+    "blue": "Blau",
+    "violet": "Violett",
+    "rose": "Rosa",
+    "slate": "Grau"
+  },
+  "signing": {
+    "title": "Transaktionen",
+    "request": "Signatur anfragen",
+    "ready": "Alle Signaturen geprüft · Bereit zur Übertragung",
+    "verified": "Weitere Signatur geprüft",
+    "progress": "{{n}} von {{k}} Signaturen",
+    "observed": "TXID im Buch gefunden · Prüfen",
+    "conflict": "Eingang anderweitig ausgegeben · Prüfen",
+    "sent": "Übermittelt · Abgleich ausstehend",
+    "unconfirmed": "Wartet auf Bestätigung",
+    "confirmed": "Transaktion bestätigt",
+    "retry": "Warteschlange erneut laden"
+  },
+  "proEdition": "PRO",
   "errorBoundary": {
     "overview": "Zur Übersicht",
     "reload": "Neu laden",
@@ -23,13 +69,20 @@
     "forwardTitle": "Vorwärts ({{shortcut}})",
     "toggleSidebar": "Seitenleiste ein-/ausblenden",
     "toggleSidebarTitle": "Seitenleiste ein-/ausblenden ({{shortcut}})",
-    "refresh": "Bücher-Set aktualisieren",
-    "refreshTitle": "Bücher-Set aktualisieren ({{shortcut}})",
+    "showPanel": "Seitenbereich einblenden",
+    "hidePanel": "Seitenbereich ausblenden",
     "refreshMenu": {
+      "title": "Aktualisieren",
+      "wallet": "Nur diese Wallet",
+      "node": "Nur diesen Node",
+      "book": "Gesamtes Buch",
+      "rescanBook": "Buch neu scannen",
       "options": "Aktualisierungsoptionen",
-      "reprocessJournals": "Journale neu verarbeiten",
+      "reprocessJournals": "Journale neu berechnen",
       "fullRescan": "Vollständiger Rescan"
     },
+    "refresh": "Bücher-Set aktualisieren",
+    "refreshTitle": "Bücher-Set aktualisieren ({{shortcut}})",
     "switchBooksLabel": "Bücher wechseln. Aktuelle Bücher: {{book}}",
     "booksFallback": "Lokale Bücher",
     "fallbackTitle": "Kassiber",
@@ -37,6 +90,7 @@
       "label": "Kassiber durchsuchen",
       "placeholder": "Seiten, Aktionen, Transaktionen suchen…"
     },
+    "tools": "Weitere Aktionen",
     "searchLabel": "Suchen",
     "searchPrompt": "Suche Seiten, Aktionen, Einstellungen, Wallets und Transaktionen.",
     "searchNoMatches": "Keine Treffer",
@@ -217,6 +271,7 @@
       "loading": "Änderungen werden geladen",
       "failed": "Aktualisierung braucht Aufmerksamkeit",
       "needsJournals": "Journale müssen verarbeitet werden",
+      "idle": "Keine Aktualisierung aktiv",
       "current": "Aktuell",
       "newTransactions_one": "{{count}} neue Transaktion",
       "newTransactions_other": "{{count}} neue Transaktionen",
@@ -303,7 +358,7 @@
       "placeholder": "Adressen oder Transaktions-IDs einfügen…"
     },
     "swaps": {
-      "label": "Swaps und Übertragungen durchsuchen",
+      "label": "Zuordnungen durchsuchen",
       "placeholder": "Wallet, Asset-Paar, txid suchen…"
     },
     "custodyGaps": {
@@ -721,6 +776,9 @@
     "loadError": "Die konfigurierten Verbindungen konnten nicht geladen werden.",
     "noneConfigured": "Nichts ist verbunden.",
     "addConnection": "Verbindung hinzufügen",
+    "columnState": "Status",
+    "columnConnection": "Verbindung",
+    "columnEndpoint": "Endpunkt",
     "sample": {
       "tag": "Beispiel",
       "note": "Demo-Buch: Beispielverbindungen. Es wird nichts kontaktiert."
@@ -953,7 +1011,7 @@
     "error": "Braucht Aufmerksamkeit"
   },
   "connectionStatus": {
-    "synced": "Synced",
+    "synced": "Synchronisiert",
     "syncing": "Sync läuft",
     "idle": "Inaktiv",
     "behind": "Im Rückstand",
@@ -1049,6 +1107,8 @@
     "processJournals": "Journale verarbeiten",
     "reportsAndExport": "Berichte & Export…",
     "importFiles": "Aus Datei importieren…",
+    "receive": "Bitcoin empfangen…",
+    "send": "Bitcoin senden…",
     "localDataAndBackup": "Lokale Daten & Backup…",
     "syncBackends": "Sync-Backends",
     "localData": "Lokale Daten",

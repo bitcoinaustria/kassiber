@@ -2,18 +2,22 @@
 //! first, 25 more each time the page is scrolled to its bottom, opening in the docked detail), its
 //! loading skeleton and empty state.
 
-use rune::{Color, El, col, el, row, text};
+use rune::{El, col, el, row, text};
 use serde_json::Value;
 
-use super::ui::{self, h};
+use super::ui;
 use super::{Read, Tab, btc, count, f, s};
 use crate::app::App;
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::transactions::{amount_color, flow_tile, model::Flow};
 use crate::ui::button::{Size, Variant, button};
 use crate::ui::{ic, sensitive};
 use crate::wallets::conn::Conn;
+
+#[cfg(feature = "pro")]
+use super::draft::queue;
 
 /// `PAGE_SIZE`.
 pub const PAGE: usize = 25;
@@ -207,7 +211,8 @@ pub fn tabs(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
             used = 4.;
         }
         used += w;
-        let selected = d.tab.for_connection(c) == tab;
+        // Send and Receive keep the strip; none of the tabs is the page then.
+        let selected = !super::navigable(app) && d.tab.for_connection(c) == tab;
         let label = n.map_or_else(|| name.clone(), |v| format!("{name} {}", count(v)));
         let item = crate::ui::segment(tk, &format!("wd-tab-{}", tab.key()), name, selected)
             .gap(tk.r(0.375))
@@ -215,7 +220,10 @@ pub fn tabs(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
             .label(label)
             .a11y_selected(selected)
             .focus_selected(selected)
-            .on_press(move |a: &mut App| super::select_tab(a, tab))
+            .on_press(move |a: &mut App, tx: &mut rune::Tx| {
+                super::select_tab(a, tab);
+                super::restore_position(a, tx);
+            })
             .children(n.map(|v| tab_count(tk, v)));
         items.push(item);
     }
@@ -226,7 +234,7 @@ pub fn tabs(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
 struct RowData {
     id: String,
     date: String,
-    flow: &'static str,
+    flow: Flow,
     type_label: String,
     counterparty: String,
     amount: String,
@@ -236,7 +244,7 @@ struct RowData {
 }
 
 /// `fmtShortTxid`.
-fn short_txid(v: &str) -> String {
+pub(super) fn short_txid(v: &str) -> String {
     if v.is_empty() {
         return "no id".into();
     }
@@ -301,6 +309,10 @@ fn amount_text(units: Option<i128>, asset: &str) -> String {
     format!("{sign}{amount} {asset}")
 }
 
+fn flow_label(flow: Flow) -> String {
+    t(&format!("overview:txFlow.{}", flow.param()))
+}
+
 fn parse_row(tx: &Value) -> RowData {
     let ty = s(tx, "type").unwrap_or("");
     // For a cross-asset pair the daemon already chose this leg's amount,
@@ -317,13 +329,13 @@ fn parse_row(tx: &Value) -> RowData {
     let fiat = eur.or_else(|| amount.zip(rate).map(|(n, r)| n as f64 / 1e11 * r));
     let internal = tx.get("internal").and_then(Value::as_bool).unwrap_or(false);
     let flow = if internal || matches!(ty, "Transfer" | "Consolidation" | "Rebalance") {
-        "transfer"
+        Flow::Transfer
     } else if matches!(ty, "Swap" | "Mint" | "Melt") {
-        "swap"
+        Flow::Swap
     } else if amount.is_none_or(|n| n >= 0) {
-        "incoming"
+        Flow::Incoming
     } else {
-        "outgoing"
+        Flow::Outgoing
     };
     let tag = s(tx, "tag").unwrap_or("");
     // The daemon also puts a display fallback in "tag" when no metadata tags exist.
@@ -341,9 +353,9 @@ fn parse_row(tx: &Value) -> RowData {
         && s(tx, "reviewStatus").is_none_or(str::is_empty)
         && f(tx, "conf").unwrap_or(0.) == 0.;
     let type_label = match first {
-        "Review" if waiting && untagged => t(&format!("overview:txFlow.{flow}")),
-        "" => t(&format!("overview:txFlow.{flow}")),
-        "outbound" | "inbound" | "Unlabeled" if untagged => t(&format!("overview:txFlow.{flow}")),
+        "Review" if waiting && untagged => flow_label(flow),
+        "" => flow_label(flow),
+        "outbound" | "inbound" | "Unlabeled" if untagged => flow_label(flow),
         "Review" if untagged => t("transactions:classification.review"),
         _ => crate::overview::l10n::transaction_type(first),
     };
@@ -387,60 +399,32 @@ fn parse_row(tx: &Value) -> RowData {
     }
 }
 
-/// `overviewFlowStyles`: (fill, ink, ring).
-fn flow_chip(tk: &Tk, flow: &str) -> (Color, Color, Color) {
-    let (l50, l700, ring_l, d900, d_alpha, d300, ring_d) = match flow {
-        "incoming" => (
-            "#ecfdf5",
-            "#047857",
-            h("#059669").alpha(0.20),
-            "#064e3b",
-            0.25,
-            "#6ee7b7",
-            h("#34d399").alpha(0.2),
-        ),
-        "outgoing" => (
-            "#fef2f2",
-            "#b91c1c",
-            h("#dc2626").alpha(0.15),
-            "#7f1d1d",
-            0.25,
-            "#fca5a5",
-            h("#f87171").alpha(0.2),
-        ),
-        "transfer" => (
-            "#fafafa",
-            "#3f3f46",
-            h("#71717a").alpha(0.20),
-            "#27272a",
-            0.70,
-            "#d4d4d8",
-            h("#a1a1aa").alpha(0.2),
-        ),
-        _ => (
-            "#f0f9ff",
-            "#0369a1",
-            h("#0284c7").alpha(0.20),
-            "#0c4a6e",
-            0.25,
-            "#7dd3fc",
-            h("#38bdf8").alpha(0.2),
-        ),
-    };
-    if tk.dark {
-        (h(d900).alpha(d_alpha), h(d300), ring_d)
-    } else {
-        (h(l50), h(l700), ring_l)
+/// Keep space for the latest observations even with a full signing queue.
+#[cfg(feature = "pro")]
+const PREVIEW_DRAFTS: usize = 2;
+
+/// Whether the overview leaves out saved payments, or rows because of them.
+pub(super) fn more_drafts(app: &App, c: &Conn) -> bool {
+    #[cfg(feature = "pro")]
+    {
+        let n = queue::entries(app, c).take(PREVIEW_DRAFTS + 1).count();
+        n > PREVIEW_DRAFTS || n > 0 && n + latest(app).len() > PREVIEW
+    }
+    #[cfg(not(feature = "pro"))]
+    {
+        let _ = (app, c);
+        false
     }
 }
 
-fn amount_ink(tk: &Tk, flow: &str) -> Color {
-    match (flow, tk.dark) {
-        ("incoming", false) => h("#047857"),
-        ("incoming", true) => h("#6ee7b7"),
-        ("outgoing", false) => h("#b91c1c"),
-        ("outgoing", true) => h("#fca5a5"),
-        _ => tk.muted_fg,
+/// The wallet's newest rows, whichever page of the table is loaded.
+fn latest(app: &App) -> &[Value] {
+    let d = &app.wallets.detail;
+    if d.pages.recent.is_empty() {
+        let rows = d.txs.ready().map(Vec::as_slice).unwrap_or_default();
+        &rows[..rows.len().min(PREVIEW)]
+    } else {
+        &d.pages.recent
     }
 }
 
@@ -449,6 +433,26 @@ pub fn panel(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
     let d = &app.wallets.detail;
     let preview = d.tab.for_connection(c) == Tab::Overview;
     let rows = d.txs.ready().map(Vec::as_slice).unwrap_or_default();
+    #[cfg(feature = "pro")]
+    if queue::entries(app, c).next().is_some() {
+        // Saved payments stay reachable while the observations load or fail.
+        let list = if preview {
+            recent_with_drafts(app, tk, c, latest(app), width)
+        } else {
+            table(app, tk, c, rows, width)
+        };
+        return match &d.txs {
+            Read::Loading => col()
+                .w_full()
+                .child(list)
+                .child(ui::skeleton(tk, None, tk.r(2.))),
+            Read::Failed(_) => col().w_full().child(list).child(
+                ui::helper(tk, &t("connections:detail.recentTransactions.unavailable"))
+                    .key("wd-activity-failed"),
+            ),
+            Read::Ready(_) => list,
+        };
+    }
     if d.txs.loading() {
         return ui::card(tk).child(
             col()
@@ -490,12 +494,7 @@ pub fn panel(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
             );
     }
     if preview {
-        let latest = if d.pages.recent.is_empty() {
-            &rows[..rows.len().min(PREVIEW)]
-        } else {
-            &d.pages.recent
-        };
-        return recent(app, tk, latest, width);
+        return recent(app, tk, latest(app), width);
     }
     if rows.is_empty() {
         return empty(app, tk);
@@ -503,38 +502,88 @@ pub fn panel(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
     table(app, tk, c, rows, width)
 }
 
-/// `flow` is incoming, outgoing, transfer or swap.
-pub fn flow_tile(tk: &Tk, flow: &str) -> El {
-    use crate::ui::table as tb;
-    let (fb, ff, fr) = flow_chip(tk, flow);
-    // The direction tile in the leading slot, then the type.
-    let glyph = match flow {
-        "incoming" => &I::ARROW_DOWN_RIGHT,
-        "outgoing" => &I::ARROW_UP_RIGHT,
-        _ => &I::ARROW_LEFT_RIGHT,
-    };
-    row()
-        .size(tk.r(tb::LEAD), tk.r(tb::LEAD))
-        .center()
-        .radius(tk.r(0.375))
-        .fill(fb)
-        .border(1.0, fr)
-        .border_layout()
-        .a11y_hidden()
-        .child(ic(glyph, tk.r(0.875), ff))
-}
-
 /// The latest rows, straight on the page: a wallet's own and a Lightning node's.
 pub(in crate::wallets) fn recent(app: &App, tk: &Tk, rows: &[Value], width: f32) -> El {
+    observed(app, tk, col().key("wd-latest").w_full(), rows, width)
+}
+
+/// The latest rows below the payments waiting for signatures.
+#[cfg(feature = "pro")]
+fn recent_with_drafts(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
+    use crate::ui::table as tb;
+    let mut list = col().key("wd-latest").w_full();
+    let narrow = width < tk.r(37.);
+    let drafts = queue::entries(app, c)
+        .take(PREVIEW_DRAFTS)
+        .collect::<Vec<_>>();
+    let rows = &rows[..rows.len().min(PREVIEW - drafts.len())];
+    for (i, draft) in drafts.iter().enumerate() {
+        let warning = draft.warning();
+        let color = if warning { tk.alert.text } else { tk.muted_fg };
+        let sub = format!(
+            "{} · {}",
+            t("connections:workspace.savedProposal"),
+            draft.status
+        );
+        let item = draft
+            .row(app, tk, i, rows.is_empty() && i + 1 == drafts.len())
+            .gap(tk.r(if narrow { 0.6 } else { 0.85 }))
+            .py(tk.r(0.7))
+            .px(tk.r(0.65))
+            .child(
+                row()
+                    .size(tk.r(2.2), tk.r(2.2))
+                    .center()
+                    .radius(tk.r(1.1))
+                    .fill(tk.muted)
+                    .a11y_hidden()
+                    .child(ic(
+                        if warning {
+                            &I::TRIANGLE_ALERT
+                        } else {
+                            &I::SQUARE_PEN
+                        },
+                        tk.r(1.1),
+                        color,
+                    )),
+            )
+            .child(
+                col()
+                    .w(0.)
+                    .grow(1.)
+                    .min_w(0.)
+                    .gap(tk.r(0.19))
+                    .child(tb::cell_text(
+                        draft.destination.clone(),
+                        tk.tsm(540.),
+                        tk.fg,
+                    ))
+                    .child(tb::cell_text(sub, tk.txs(440.), color)),
+            )
+            .child(
+                text(draft.amount.clone())
+                    .font(tk.tsm(560.).features("'tnum' 1"))
+                    .color(tk.fg),
+            );
+        list = list.child(item).children(draft.details(app, tk));
+    }
+    observed(app, tk, list, rows, width)
+}
+
+fn observed(app: &App, tk: &Tk, mut list: El, rows: &[Value], width: f32) -> El {
     use crate::ui::table as tb;
     let hide = app.prefs.hide_sensitive();
     let (currency, _) = super::fiat(app);
-    let mut list = col().key("wd-latest").w_full();
     let narrow = width < tk.r(37.);
     for (index, tx) in rows.iter().enumerate() {
         let r = parse_row(tx);
         let id = r.id.clone();
-        let label = row_label(&r, hide, &currency);
+        let mut label = row_label(&r, hide, &currency);
+        let proof = super::proofs::marker(app, tk, tx).map(|(name, mark)| {
+            label.push_str(" · ");
+            label.push_str(&name);
+            mark
+        });
         let selected = !id.is_empty() && app.detail.open.as_ref().and_then(|o| o.id()) == Some(&id);
         let item = tb::interactive(tb::tr(tk, index + 1 == rows.len()), tk, selected)
             .key(format!("wd-tx-{id}"))
@@ -556,7 +605,8 @@ pub(in crate::wallets) fn recent(app: &App, tk: &Tk, rows: &[Value], width: f32)
             .min_w(0.)
             .gap(tk.r(0.45))
             .center_y()
-            .child(title.shrink());
+            .child(title.shrink())
+            .children(proof);
         let mut sub = row().w_full().min_w(0.).gap(tk.r(0.45)).center_y().child(
             tb::cell_text(
                 r.date.clone(),
@@ -580,7 +630,7 @@ pub(in crate::wallets) fn recent(app: &App, tk: &Tk, rows: &[Value], width: f32)
         let mut values = col().items_end().gap(tk.r(0.18)).child(sensitive(
             r.amount,
             tk.tsm(560.).features("'tnum' 1"),
-            amount_ink(tk, r.flow),
+            amount_color(tk, r.flow),
             hide,
         ));
         if let Some(v) = r.fiat {
@@ -692,10 +742,10 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
     let hide = app.prefs.hide_sensitive();
     let (cur, _) = super::fiat(app);
     let show_type = width >= tk.r(42.0);
-    let show_value = width >= tk.r(48.0);
+    let show_value = !rows.is_empty() && width >= tk.r(48.0);
     let paged = super::pages::windowed(app, c);
-    let show_status =
-        width >= tk.r(36.0) && rows.iter().any(|r| parse_row(r).status != "confirmed");
+    #[cfg(feature = "pro")]
+    let drafts = queue::entries(app, c).collect::<Vec<_>>();
     let total = d.pages.transaction_count(c, rows.len());
     let visible: Vec<RowData> = rows
         .iter()
@@ -703,23 +753,27 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
         .map(parse_row)
         .collect();
     let remaining = rows.len().saturating_sub(visible.len());
-    // Column widths: content-sized (the table's auto layout), the description takes the rest.
-    let w_date = tk.r(1.5) + 6.5 * 16.0;
-    // The other columns size to their widest cell (estimated from the text, as the table's auto
-    // layout measures it); the description takes the rest (`max-w-0 w-full`).
-    let chars = |s: &str| s.chars().count() as f32;
-    let hdr = |k: &str| chars(&t(k)) * 7.4;
+    let has_status = visible.iter().any(|r| r.status != "confirmed");
+    #[cfg(feature = "pro")]
+    let has_status = has_status || !drafts.is_empty();
+    let show_status = has_status && width >= tk.r(36.0);
+    use crate::ui::table::{self as tb, text_width};
+    // Every column sizes to its widest cell, measured in its own font and never cut; the
+    // description takes the rest.
+    let hdr = |key: &str| tb::header_width(tk, key);
     // Measure the actual rendered text, including privacy masks, so hidden
     // amounts and tags cannot affect column widths.
     let measure = |s: &str, style: rune::TextStyle| {
-        rune::text::measure(if hide { crate::theme::MASK } else { s }, &[], style, None).0 + 1.0
+        text_width(if hide { crate::theme::MASK } else { s }, style)
     };
+    let w_date = visible
+        .iter()
+        .map(|r| text_width(&r.date, tk.txs(400.).features("'tnum' 1")))
+        .fold(hdr("connections:detail.transactionsTable.date"), f32::max)
+        + tk.r(1.5);
     let w_type = visible
         .iter()
-        .map(|r| {
-            measure(&r.type_label, tk.tsm(400.0))
-                + tk.r(crate::ui::table::LEAD + crate::ui::table::LEAD_GAP)
-        })
+        .map(|r| measure(&r.type_label, tk.tsm(400.0)) + tk.r(tb::LEAD + tb::LEAD_GAP))
         .fold(hdr("connections:detail.transactionsTable.type"), f32::max)
         + tk.r(1.0);
     // Amounts and values are measured in their own font, never cut: a character estimate ran
@@ -729,6 +783,20 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
         .map(|r| measure(&r.amount, tk.tsm(500.0).features("'tnum' 1")))
         .fold(hdr("connections:detail.transactionsTable.amount"), f32::max)
         + tk.r(1.0);
+    #[cfg(feature = "pro")]
+    let w_amount = drafts
+        .iter()
+        .map(|r| text_width(&r.amount, tk.tsm(500.).features("'tnum' 1")) + tk.r(1.))
+        .fold(w_amount, f32::max);
+    #[cfg(feature = "pro")]
+    let w_type = if drafts.is_empty() {
+        w_type
+    } else {
+        w_type.max(
+            text_width(&t("overview:txFlow.outgoing"), tk.tsm(400.))
+                + tk.r(1. + tb::LEAD + tb::LEAD_GAP),
+        )
+    };
     let w_value = visible
         .iter()
         .map(|r| {
@@ -744,12 +812,30 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
     let w_status = visible
         .iter()
         .filter(|r| r.status != "confirmed")
-        .map(|r| chars(&t(&format!("overview:txStatus.{}", r.status))) * 5.6 + 12.8)
+        .map(|r| text_width(&t(&format!("overview:txStatus.{}", r.status)), tk.txs(500.)))
         .fold(hdr("connections:detail.transactionsTable.status"), f32::max)
         + tk.r(1.5);
-    use crate::ui::table as tb;
+    #[cfg(feature = "pro")]
+    let w_status = drafts
+        .iter()
+        .map(|r| text_width(&r.status, tk.txs(500.)) + tk.r(2.6))
+        .fold(w_status, f32::max);
+    #[cfg(feature = "pro")]
+    let w_date = if drafts.is_empty() {
+        w_date
+    } else {
+        // The disclosure chevron and, on narrow screens, the progress line share this column.
+        let label = text_width(&t("connections:workspace.savedProposal"), tk.txs(500.))
+            + tk.r(1.5 + 0.85 + 0.35);
+        w_date.max(label)
+    };
+    let w_date = if has_status && !show_status {
+        w_date.max(w_status)
+    } else {
+        w_date
+    };
     let head = |s: &str| tb::th_text(tk, s.to_owned());
-    let mut hr = tb::head(tk).h(tk.r(tb::HEAD_H)).center_y();
+    let mut hr = tb::transaction_head(tk);
     hr = hr.child(
         row()
             .w(w_date)
@@ -766,11 +852,12 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
         );
     }
     hr = hr.child(
-        row()
-            .grow(1.0)
-            .min_w(0.0)
-            .px(tk.r(0.5))
-            .child(head(&t("connections:detail.transactionsTable.description"))),
+        row().grow(1.0).w(0.0).min_w(0.0).px(tk.r(0.5)).child(
+            head(&t("connections:detail.transactionsTable.description"))
+                .truncate()
+                .min_w(0.0)
+                .shrink(),
+        ),
     );
     hr = hr.child(
         row()
@@ -809,13 +896,33 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
             };
             let r = parse_row(row_data);
             let id = r.id.clone();
+            let mut label = row_label(&r, hide, &cur);
+            #[cfg(feature = "pro")]
+            let local_note = (!hide)
+                .then(|| {
+                    s(row_data, "externalId")
+                        .and_then(|id| app.wallets.detail.queue.workspace["note"][id].as_str())
+                })
+                .flatten();
+            #[cfg(feature = "pro")]
+            if let Some(note) = local_note {
+                label.push_str(" · ");
+                label.push_str(note);
+            }
+            let marker = super::proofs::marker(app, tk, row_data).map(|(status, mark)| {
+                label.push_str(" · ");
+                label.push_str(&status);
+                mark
+            });
+            let selected =
+                !id.is_empty() && app.detail.open.as_ref().and_then(|o| o.id()) == Some(&id);
             let tr0 = tb::tr(tk, i + 1 == n)
                 .key(format!("wd-tx-{}", r.id))
                 .min_h(tk.r(2.75))
                 .role("button")
-                .label(row_label(&r, hide, &cur))
+                .label(label)
                 .focusable(true);
-            let mut tr_ = tb::interactive(tr0, tk, false)
+            let mut tr_ = tb::interactive(tr0, tk, selected)
                 .on_press(move |a: &mut App| crate::txdetail::open(a, &id, "details"));
             tr_ = tr_.child(
                 row().w(w_date).pl(tk.r(1.0)).pr(tk.r(0.5)).child(
@@ -849,7 +956,28 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
             } else {
                 tb::cell_text(r.counterparty.clone(), tk.tsm(400.0), tk.fg)
             };
-            tr_ = tr_.child(row().grow(1.0).w(0.0).min_w(0.0).px(tk.r(0.5)).child(desc));
+            #[cfg(feature = "pro")]
+            let desc = if let Some(note) = local_note {
+                col().grow(1.).min_w(0.).child(desc).child(
+                    text(note.to_owned())
+                        .font(tk.txs(440.))
+                        .color(tk.muted_fg)
+                        .truncate(),
+                )
+            } else {
+                desc
+            };
+            tr_ = tr_.child(
+                row()
+                    .grow(1.0)
+                    .w(0.0)
+                    .min_w(0.0)
+                    .center_y()
+                    .gap(tk.r(0.42))
+                    .px(tk.r(0.5))
+                    .child(desc.shrink())
+                    .children(marker),
+            );
             tr_ = tr_.child(
                 row()
                     .w(w_amount)
@@ -858,7 +986,7 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
                     .child(sensitive(
                         r.amount,
                         tk.tsm(500.0).features("'tnum' 1"),
-                        amount_ink(tk, r.flow),
+                        amount_color(tk, r.flow),
                         hide,
                     )),
             );
@@ -987,12 +1115,108 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
         .map(|(_, w)| w)
         .sum::<f32>();
     let (table_w, overflow) = crate::ui::table::fit(width - 2.0, least);
-    let grid = col().w(table_w).child(hr).child(body);
+    let grid = col().w(table_w).child(hr);
+    // Keep saved proposals outside the virtual observation index. Cursor
+    // ranges, scroll anchors, totals and the book ledger stay chain-only.
+    #[cfg(feature = "pro")]
+    let grid =
+        {
+            let mut grid = grid;
+            for (i, draft) in drafts.iter().enumerate() {
+                let status = tb::chip(
+                    tk,
+                    if draft.warning() {
+                        tb::Tone::Danger
+                    } else {
+                        tb::Tone::Neutral
+                    },
+                    Some(if draft.warning() {
+                        &I::TRIANGLE_ALERT
+                    } else {
+                        &I::PENCIL
+                    }),
+                    draft.status.clone(),
+                )
+                .help(draft.progress.clone());
+                let mut first = col().w(w_date).pl(tk.r(1.)).pr(tk.r(0.5)).child(
+                    row()
+                        .center_y()
+                        .gap(tk.r(0.35))
+                        .child(ic(
+                            if draft.expanded {
+                                &I::CHEVRON_DOWN
+                            } else {
+                                &I::CHEVRON_RIGHT
+                            },
+                            tk.r(0.85),
+                            tk.muted_fg,
+                        ))
+                        .child(
+                            text(t("connections:workspace.savedProposal"))
+                                .font(tk.txs(500.))
+                                .color(tk.muted_fg),
+                        ),
+                );
+                let status = if show_status {
+                    Some(status)
+                } else {
+                    first = first.child(status);
+                    None
+                };
+                let mut item = draft
+                    .row(app, tk, i, n == 0 && i + 1 == drafts.len())
+                    .min_h(tk.r(2.75))
+                    .child(first);
+                if show_type {
+                    item = item.child(
+                        row()
+                            .w(w_type)
+                            .px(tk.r(0.5))
+                            .gap(tk.r(tb::LEAD_GAP))
+                            .center_y()
+                            .child(
+                                row()
+                                    .size(tk.r(tb::LEAD), tk.r(tb::LEAD))
+                                    .center()
+                                    .radius(tk.r(0.375))
+                                    .fill(tk.muted)
+                                    .a11y_hidden()
+                                    .child(ic(&I::ARROW_UP_RIGHT, tk.r(0.875), tk.muted_fg)),
+                            )
+                            .child(tb::cell_text(
+                                t("overview:txFlow.outgoing"),
+                                tk.tsm(400.),
+                                tk.fg,
+                            )),
+                    );
+                }
+                item = item
+                    .child(row().grow(1.).w(0.).min_w(0.).px(tk.r(0.5)).child(
+                        tb::cell_text(draft.destination.clone(), tk.tsm(400.), tk.fg).shrink(),
+                    ))
+                    .child(
+                        row().w(w_amount).px(tk.r(0.5)).justify_end().child(
+                            text(draft.amount.clone())
+                                .font(tk.tsm(500.).features("'tnum' 1"))
+                                .color(tk.fg),
+                        ),
+                    );
+                if show_value {
+                    item = item.child(row().w(w_value));
+                }
+                if let Some(status) = status {
+                    item = item.child(row().w(w_status).pl(tk.r(0.5)).pr(tk.r(1.)).child(status));
+                }
+                grid = grid.child(item).children(draft.details(app, tk));
+            }
+            grid
+        };
+    let grid = grid.child(body);
     let grid = super::pages::viewport(app, tk, "wd-tx-scroll", overflow_label, overflow, grid);
     ui::card(tk)
         .child(grid)
         .children(super::pages::retry(app, tk, Tab::Transactions))
-        .child(footer)
+        .children((n > 0).then_some(footer))
 }
 
 /// The row's accessible name: its cells' text, as the web's `role="button"` row reads.
@@ -1169,6 +1393,133 @@ mod tests {
         );
         a.pump();
         assert!(matches!(a.wallets.detail.txs, Read::Failed(_)));
+    }
+
+    #[test]
+    fn dates_amounts_and_pending_state_fit_at_desktop_scales() {
+        use crate::i18n::{Lang, lang, set_lang};
+        let previous = lang();
+        for (locale, width, scale) in [
+            (Lang::En, 1120., 1.),
+            (Lang::De, 960., 1.2),
+            (Lang::De, 540., 1.2),
+        ] {
+            set_lang(locale);
+            let size = (width, 450.);
+            let mut rt = rune::App::new(rune::AppSpec::new(
+                "wallet-columns",
+                size,
+                crate::app::tests::quiet_app,
+                |a: &App, _: &mut rune::Cx<App>| {
+                    let c = Conn {
+                        kind: "descriptor".into(),
+                        id: "w1".into(),
+                        ..Default::default()
+                    };
+                    rune_kit::root(panel(a, &a.tk(), &c, a.shell.window_w), vec![])
+                },
+            ))
+            .headless_runtime(size, rune::Env::new(true, 1.));
+            rt.update(|a, _| {
+                a.prefs.scale = scale;
+                a.shell.window_w = width;
+                a.route = crate::app::Route("/connections/w1".into());
+                let d = &mut a.wallets.detail;
+                d.generation = a.book_generation;
+                d.wallet = "w1".into();
+                d.tab = Tab::Transactions;
+                d.txs = Read::Ready(vec![json!({"id":"row","date":"2026-11-03 18:25",
+                    "queueStatus":"pending","counter":"Sample","asset":"BTC",
+                    "amountSat":-123456789012_i64})]);
+                #[cfg(feature = "pro")]
+                {
+                    a.prefs.experimental_pro = true;
+                    d.policy = crate::wallets::detail::roster::Policy::Ready {
+                        required: 2,
+                        total: 2,
+                    };
+                    d.queue.set_saved(&json!({"revision":"r","amount_sat":10000,
+                        "recipient":"demo","required":2,"signed_count":1}));
+                }
+            });
+            for _ in 0..4 {
+                rt.frame(1. / 60.);
+            }
+            let elements = rt.elements();
+            let check = |label: &str| {
+                let cell = elements
+                    .iter()
+                    .find(|e| e.text.as_deref() == Some(label))
+                    .unwrap_or_else(|| panic!("missing {label} at {width}"));
+                assert!(
+                    !cell.text_cut && cell.text_size.is_none_or(|[w, _]| w <= cell.rect[2] + 1.5),
+                    "{label} clipped at {width}"
+                );
+            };
+            check(&t("overview:txStatus.pending"));
+            check(&crate::format::tx_date("2026-11-03 18:25", false));
+            check(&amount_text(Some(-123_456_789_012_000), "BTC"));
+            #[cfg(feature = "pro")]
+            {
+                check(&t("connections:workspace.savedProposal"));
+                check(&format!(
+                    "{} · 1/2",
+                    t("connections:workspace.continueSigning")
+                ));
+            }
+        }
+        set_lang(previous);
+    }
+
+    #[test]
+    fn wallet_scroll_requests_one_local_chunk_at_the_edge() {
+        let size = (1120., 620.);
+        let mut rt = rune::App::new(rune::AppSpec::new(
+            "wallet-transactions",
+            size,
+            crate::app::tests::quiet_app,
+            |a: &App, _: &mut rune::Cx<App>| {
+                let c = Conn {
+                    kind: "descriptor".into(),
+                    id: "w1".into(),
+                    ..Default::default()
+                };
+                rune_kit::root(
+                    col()
+                        .w_full()
+                        .h_full()
+                        .scroll(rune::ScrollSpec {
+                            stick_bottom: false,
+                        })
+                        .child(panel(a, &a.tk(), &c, 1120.)),
+                    vec![],
+                )
+            },
+        ))
+        .headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, _| {
+            a.route = crate::app::Route("/connections/w1".into());
+            a.wallets.detail.generation = a.book_generation;
+            a.wallets.detail.tab = Tab::Transactions;
+            page_of(a, 100, Some("c1"));
+        });
+        for _ in 0..4 {
+            rt.frame(1. / 60.);
+        }
+        assert!(fetches(&rt.state).is_empty());
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("wd-tx-t99"))
+        );
+        for _ in 0..40 {
+            rt.wheel(500., 300., -240.);
+            rt.frame(1. / 60.);
+        }
+        let sent = fetches(&rt.state);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["cursor"], "c1");
+        assert_eq!(sent[0]["wallet"], "w1");
     }
 
     fn fetches(app: &App) -> Vec<Value> {

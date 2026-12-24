@@ -8,7 +8,7 @@
     "privacyMirror": "Privacy Mirror",
     "keyExposure": "Key Exposure",
     "assistant": "Assistent",
-    "reconcile": "Adress-Abgleich",
+    "reconcile": "Abgleich",
     "egress": "Network Monitor",
     "sourceFunds": "Mittelherkunft",
     "custodyGaps": "Fehlende Wallets",
@@ -17,6 +17,7 @@
     "logs": "Logs",
     "exitTax": "Wegzugsbesteuerung",
     "settings": "Einstellungen",
+    "analysis": "Analyse",
     "chainAnalysis": "Chain-Analyse",
     "review": "Prüfen"
   },

@@ -319,7 +319,7 @@ fn header(
                 .truncate(),
         );
     if let Some(n) = node {
-        if !n.alias.is_empty() {
+        if !n.alias.is_empty() && n.alias != c.label {
             sub = sub.child(dot()).child(
                 text(n.alias.clone())
                     .font(tk.txs(400.0))
@@ -352,22 +352,14 @@ fn header(
         .grow(1.0)
         .gap(tk.r(0.75))
         .center_y()
-        .child(back);
+        .children((!crate::wallets::tree::allowed(app)).then_some(back));
     if sm {
         left = left.child(node_badge(app, cx, tk, c));
     }
-    left = left.child(
-        col()
-            .min_w(0.0)
-            .child(
-                text(c.label.clone())
-                    .font(title_font)
-                    .color(tk.fg)
-                    .truncate()
-                    .role("heading"),
-            )
-            .child(sub),
-    );
+    // The title bar already names the node.
+    let title = (!crate::wallets::named_in_title(app, c))
+        .then(|| crate::wallets::tree::title(tk, c.label.clone(), title_font));
+    left = left.child(col().min_w(0.0).children(title).child(sub));
     let refresh_label = if busy {
         t("connections:node.header.refreshing")
     } else {

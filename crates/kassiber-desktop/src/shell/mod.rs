@@ -90,6 +90,8 @@ pub struct Recent {
 pub const RECENT_PER_BOOK: usize = 20;
 
 pub struct ShellUi {
+    /// Temporary focus on the active page's main table. Never saved.
+    pub table_expanded: bool,
     pub popup: Option<Popup>,
     /// The sync card is in the foreground (not "Continue in background").
     pub sync_card_open: bool,
@@ -143,6 +145,7 @@ pub struct ShellUi {
 impl Default for ShellUi {
     fn default() -> Self {
         ShellUi {
+            table_expanded: false,
             popup: None,
             sync_card_open: false,
             sync_failed: false,
@@ -330,7 +333,8 @@ pub const PAGES: &[(&str, &str)] = &[
     ("/logs", "nav:book.logs"),
     ("/transfers", "nav:book.swaps"),
     ("/journals", "nav:book.ledger"),
-    ("/reconcile", "nav:book.reconcile"),
+    ("/review/address", "review:checks.address"),
+    ("/review/exports", "review:checks.exports"),
     ("/source-of-funds", "chrome:routeMeta.sourceOfFunds.title"),
     ("/exit-tax", "nav:book.exitTax"),
     ("/privacy-mirror", "nav:book.privacyMirror"),
@@ -377,6 +381,23 @@ pub fn redirect(app: &mut App, to: &str) -> Option<String> {
     }
     match path {
         "/quarantine" => Some(format!("/review{query}")),
+        "/reconcile" => Some(
+            match query {
+                "?mode=tools" => "/review/exports",
+                "?mode=payments" => crate::custody::route::PAYMENT,
+                "?mode=payments&source=file" => crate::custody::route::STATEMENT,
+                _ => "/review/address",
+            }
+            .into(),
+        ),
+        "/review/payments" => Some(
+            if query == "?source=file" {
+                crate::custody::route::STATEMENT
+            } else {
+                crate::custody::route::PAYMENT
+            }
+            .into(),
+        ),
         "/tax-events" => Some("/journals".into()),
         "/transfers" | "/swaps" | "/custody-gaps" => crate::custody::redirect(app, path, query),
         "/profiles" => Some("/books".into()),
@@ -410,6 +431,33 @@ pub const DEV_LOCKED: &[&str] = &["/activity", "/custody-gaps", "/exit-tax"];
 /// Routes whose rows disappear without developer tools.
 pub const DEV_HIDDEN: &[&str] = &["/egress", "/logs", "/settings/lightning"];
 
+/// In-app headings and main accessibility labels respect wallet privacy settings. Matches, its
+/// payments and its transfer tools share a sidebar entry but have distinct headings.
+fn navigation_title(app: &App) -> String {
+    match app.route.path() {
+        "/imports" => crate::wallets::imports::title(app),
+        path if crate::wallets::owns(path) => {
+            crate::wallets::navigation_title(app).unwrap_or_else(|| page_title(path).to_owned())
+        }
+        "/transfers" => match app.route.0.as_str() {
+            crate::custody::route::HOME => t("nav:book.swaps"),
+            crate::custody::route::PAYMENT | crate::custody::route::STATEMENT => {
+                t("review:payments.title")
+            }
+            _ if matches!(
+                crate::custody::current_view(app),
+                crate::custody::route::View::Advanced { .. }
+            ) =>
+            {
+                t("review:transfersPage.advanced.title")
+            }
+            _ => t("review:transfersPage.title"),
+        },
+        "/" => page_title("/overview").to_owned(),
+        path => page_title(path).to_owned(),
+    }
+}
+
 /// The translated title of a route, in the current language. Interned so callers keep the
 /// `&'static str` they had before localization (at most a few dozen strings per language).
 pub fn page_title(path: &str) -> &'static str {
@@ -428,15 +476,6 @@ pub fn page_title(path: &str) -> &'static str {
         })
         .unwrap_or("chrome:shell.fallbackTitle");
     intern(t(key))
-}
-
-/// Matches and its transfer tools share a sidebar entry but have distinct headings.
-fn current_page_title(app: &App) -> String {
-    if crate::custody::owns(app.route.path()) && app.route.0 != crate::custody::route::HOME {
-        t("review:transfersPage.title")
-    } else {
-        page_title(app.route.path()).to_owned()
-    }
 }
 
 fn intern(s: String) -> &'static str {
@@ -483,7 +522,11 @@ pub fn narrow_now(app: &App) -> bool {
 }
 
 fn dock_width(app: &App) -> f32 {
-    crate::assistant::docked_width(app) + crate::txdetail::docked_width(app)
+    if crate::wallets::focused(app) {
+        0.
+    } else {
+        crate::assistant::docked_width(app) + crate::txdetail::docked_width(app)
+    }
 }
 
 fn narrow_at(app: &App, w: f32) -> bool {
@@ -1049,6 +1092,41 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
     wordmark::observe(app, cx);
     let is_narrow = narrow(app, cx);
     let folded = folded_for(app, is_narrow);
+    let task = crate::wallets::focused(app);
+    // A payment that owns the whole content area leaves neither sidebar nor book actions.
+    if task && !crate::wallets::detail::navigable(app) {
+        let bar = titlebar::wallet_task(app, tk, cx.chrome_insets(), layer);
+        return frame(app, cx, tk, page, Some(bar), layer);
+    }
+    let column = if task {
+        crate::wallets::page_column(app, task)
+            .grow(1.)
+            .min_w(0.)
+            .h_full()
+            .w(0.)
+            .child(page)
+    } else {
+        page_column(app, cx, tk, page, layer)
+    };
+    let mut body = row().w_full().grow(1.0).min_h(0.0);
+    if !app.locked {
+        body = body.child(sidebar::view(app, cx, tk, folded, layer));
+    }
+    body = body.child(column);
+    if !task
+        && app.prefs.right_panel_open
+        && app.prefs.ai_features
+        && !app.locked
+        && app.route.path() != "/assistant"
+    {
+        body = body.child(crate::assistant::right_panel(app, cx, tk));
+    }
+    let bar = titlebar::view(app, tk, cx.chrome_insets(), folded, is_narrow, layer);
+    frame(app, cx, tk, body, Some(bar), layer)
+}
+
+/// The page panel in its column, right of the sidebar.
+fn page_column(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>) -> El {
     let entry_height = || (cx.window_size().1 - titlebar::ENTRY_INSET).max(tk.r(30.));
     let main_content = if app.onboarding.import_root_error.is_some() {
         overlays::import_root_screen(app, tk, entry_height())
@@ -1081,7 +1159,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
                 .label(if app.locked {
                     t("chrome:shell.lockKassiber")
                 } else {
-                    current_page_title(app)
+                    navigation_title(app)
                 })
                 .grow(1.0)
                 .min_w(0.0)
@@ -1109,6 +1187,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
             } else {
                 main
             };
+            let main = crate::wallets::detail::track_position(app, main);
             // A two-finger horizontal swipe over the page goes back or forward (`crate::nav`).
             let main = crate::nav::swipe_area(main);
             // The assistant's approval notice and closed bar sit under the page's scroll.
@@ -1163,26 +1242,16 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
     }
     // The books just opened: the sunrise over where the lock stood, then the page fades in.
     layer.extend(crate::art::sunrise_overlay(app, tk));
-    let mut body = row().w_full().grow(1.0).min_h(0.0);
-    if !app.locked {
-        body = body.child(sidebar::view(app, cx, tk, folded, layer));
-    }
-    let column = col().grow(1.).min_w(0.).h_full();
+    let column = crate::wallets::page_column(app, false)
+        .grow(1.)
+        .min_w(0.)
+        .h_full();
     let column = if app.locked {
         column
     } else {
         column.pr(tk.r(0.375)).pb(tk.r(0.375))
     };
-    body = body.child(column.child(panel));
-    if app.prefs.right_panel_open
-        && app.prefs.ai_features
-        && !app.locked
-        && app.route.path() != "/assistant"
-    {
-        body = body.child(crate::assistant::right_panel(app, cx, tk));
-    }
-    let bar = titlebar::view(app, tk, cx.chrome_insets(), folded, is_narrow, layer);
-    frame(app, cx, tk, body, Some(bar), layer)
+    column.child(panel)
 }
 
 fn frame(
@@ -1291,6 +1360,58 @@ pub fn skip_link_poll(app: &mut App, tx: &mut rune::Tx) -> bool {
     let changed = focused != app.shell.skip_focused;
     app.shell.skip_focused = focused;
     changed
+}
+
+#[cfg(test)]
+pub(crate) fn open_page_menu(
+    key: &str,
+    label: &str,
+    setup: impl FnOnce(&mut App),
+) -> rune::Runtime<App> {
+    let size = (960., 780.);
+    let spec = rune::AppSpec::new(
+        "page-menus",
+        size,
+        crate::app::tests::quiet_app,
+        crate::view,
+    );
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.state.onboarding.identity = Some(Default::default());
+    setup(&mut rt.state);
+    crate::assistant::hide_panel(&mut rt.state);
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    let (_, top) = rt.find("sh-page-title").unwrap();
+    let (_, menu) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+    assert!(menu > top);
+    assert!(
+        rt.elements().iter().any(|e| {
+            e.text.as_deref() == Some(label) && (e.rect[1]..=e.rect[1] + e.rect[3]).contains(&menu)
+        }),
+        "expected {label} on {key}"
+    );
+    rt.click(key);
+    rt.frame(1. / 60.);
+    rt.settle_all();
+    rt.frame(1. / 60.);
+    rt
+}
+
+#[test]
+fn history_opens_from_its_own_button_below_the_assistant_title() {
+    let rt = open_page_menu(
+        "asst-menu-history",
+        &t("assistant:history.trigger"),
+        |app| {
+            app.prefs.ai_features = true;
+            app.route = crate::app::Route("/assistant".into());
+        },
+    );
+    assert!(matches!(
+        rt.state.assistant.menu,
+        Some(crate::assistant::Menu::History)
+    ));
 }
 
 #[cfg(test)]

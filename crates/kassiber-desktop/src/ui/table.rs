@@ -162,6 +162,53 @@ use rune::{Color, El as Node, Icon, TextStyle, row as hrow, text};
 
 use crate::theme::Tk;
 
+/// A dashboard table owns a surface. An expanded one uses the page gutter.
+pub fn frame(tk: &Tk, expanded: bool) -> El {
+    if expanded {
+        col()
+    } else {
+        super::surface(tk).clip_rounded(tk.r(0.75))
+    }
+}
+
+pub fn expand_icon(tk: &Tk, key: &str, expanded: bool, label: String) -> El {
+    use crate::icons as I;
+    super::button::icon_button(
+        tk,
+        key,
+        super::button::Variant::Ghost,
+        tk.r(2.),
+        if expanded {
+            &I::MINIMIZE_2
+        } else {
+            &I::MAXIMIZE_2
+        },
+        tk.r(1.),
+        label,
+    )
+    .expanded(expanded)
+}
+
+pub fn expand_control(tk: &Tk, key: &str, expanded: bool) -> El {
+    let label = crate::i18n::t(if expanded {
+        "common:actions.restoreTable"
+    } else {
+        "common:actions.expandTable"
+    });
+    expand_icon(tk, key, expanded, label)
+}
+
+pub fn expand_button(app: &App, tk: &Tk, key: &str) -> El {
+    expand_control(tk, key, app.shell.table_expanded).on_press(toggle_expanded)
+}
+
+pub fn toggle_expanded(app: &mut App, tx: &mut Tx) {
+    // The toolbar and any open dock change width at the same time.
+    tx.instant();
+    app.shell.table_expanded = !app.shell.table_expanded;
+    tx.scroll_to_instant("app-main", 0., 0.);
+}
+
 /// Header band height.
 pub const HEAD_H: f32 = 2.5;
 /// The compact header (a table inside a small widget card, its cells `text-xs`).
@@ -190,6 +237,11 @@ pub fn head(tk: &Tk) -> Node {
         .role("row")
 }
 
+/// A quiet header within a card that already separates the table from its toolbar.
+pub fn transaction_head(tk: &Tk) -> Node {
+    head(tk).fill(tk.card).h(tk.r(HEAD_H)).center_y()
+}
+
 /// A header cell `w` wide (None: the flexible column), its label or control inside.
 pub fn th(tk: &Tk, w: Option<f32>, right: bool, content: Node) -> Node {
     let c = hrow()
@@ -203,6 +255,16 @@ pub fn th(tk: &Tk, w: Option<f32>, right: bool, content: Node) -> Node {
         None => c.grow(1.0).w(0.0),
     };
     if right { c.justify_end() } else { c }
+}
+
+/// Intrinsic text width in the same font and scale as the rendered cell.
+/// Leave one logical pixel for rounding at fractional scale factors.
+pub fn text_width(value: &str, style: rune::TextStyle) -> f32 {
+    rune::text::measure(value, &[], style, None).0.ceil() + 1.0
+}
+
+pub fn header_width(tk: &Tk, key: &str) -> f32 {
+    text_width(&crate::i18n::t(key), tk.tsm(500.0))
 }
 
 /// A header label: `text-sm font-medium text-muted-foreground`, cut with a tooltip.
@@ -564,8 +626,4 @@ pub fn empty_text(tk: &Tk, msg: impl Into<String>) -> Node {
             .wrap()
             .align(rune::Align::Center),
     )
-}
-
-pub fn text_width(value: &str, style: rune::TextStyle) -> f32 {
-    rune::text::measure(value, &[], style, None).0.ceil() + 1.0
 }

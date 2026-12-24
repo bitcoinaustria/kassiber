@@ -175,16 +175,27 @@ pub fn prime(app: &mut App) {
 
 fn go(a: &mut App, path: &str) {
     a.prefs.developer_tools = true;
-    // The web opens the sidebar group of the active route; the shell doesn't, so open it here.
-    if path == "/egress" {
-        a.shell.extras_open = true;
-    }
     a.navigate(path);
     prime(a);
 }
 
 pub const SCENES: &[super::Scene] = &[
     ("reports-activity", |a| go(a, "/activity")),
+    #[cfg(all(feature = "tooling", feature = "pro"))]
+    ("reports-activity-sync", |a| {
+        go(a, "/activity");
+        activity::inject_sample(a);
+        let s = &mut a.reports.diag.act;
+        s.expanded.clear();
+        for (event, key) in s.events.iter_mut().zip([
+            "review:activity.sampleLabel",
+            "review:activity.sampleRate",
+            "review:activity.sampleGift",
+        ]) {
+            event["summary"] = serde_json::json!(crate::i18n::t_in(key, a.prefs.lang));
+        }
+        activity::transfer::sample(a);
+    }),
     ("reports-activity-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
         go(a, "/activity");

@@ -10,8 +10,8 @@ use crate::app::{App, ToastTone};
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{field, form_kit};
 use crate::ui::button::{self, Size, Variant};
+use crate::ui::fields::{field, form_kit};
 use crate::ui::ic;
 
 pub(crate) mod sets;
@@ -456,9 +456,8 @@ fn passphrase_field(app: &App, tk: &Tk, busy: bool) -> El {
     .disabled(busy)
     .on_press(|a: &mut App| a.lock.revealed = !a.lock.revealed);
     let trailing = row().center_y().pr(tk.r(0.375)).child(reveal);
-    let mut k = form_kit(tk);
-    k.c.text_faint = tk.muted_fg;
-    let mut input = TextInput::new(&l.passphrase)
+    let k = form_kit(tk);
+    let input = TextInput::new(&l.passphrase)
         .label(t("chrome:lock.passphrase"))
         .placeholder(t("chrome:lock.passphrase"))
         .height(tk.r(2.75))
@@ -483,9 +482,6 @@ fn passphrase_field(app: &App, tk: &Tk, busy: bool) -> El {
         .on_submit(|a: &mut App, _tx: &mut rune::Tx| unlock(a))
         .build(&k)
         .key("sh-lock-passphrase");
-    if busy {
-        input = input.opacity(0.5);
-    }
     field(tk, input).w_full().on_key_preview(
         |a: &mut App, _ev: &rune::KeyEvent, tx: &mut rune::Tx| {
             a.lock.caps_lock = tx.key_modifier_state().caps_lock();
@@ -563,7 +559,7 @@ fn book_name(app: &App) -> Option<String> {
 /// indeterminate "opening" bar has no frame to show in.
 pub fn import_root_screen(app: &App, tk: &Tk, panel_h: f32) -> El {
     const MARK_CELL: f32 = 4.0;
-    const MARK_WIDTH: f32 = 80.0 * MARK_CELL;
+    let mark_width = super::wordmark::columns(app.prefs.experimental_pro) as f32 * MARK_CELL;
     let error = app.onboarding.import_root_error.clone().unwrap_or_default();
     let header = col()
         .items_center()
@@ -591,7 +587,7 @@ pub fn import_root_screen(app: &App, tk: &Tk, panel_h: f32) -> El {
     // `LockError`: `flex items-start justify-center gap-1.5 text-xs leading-5 text-destructive`.
     let alert = row()
         .key("sh-import-root-error")
-        .w(MARK_WIDTH)
+        .w(mark_width)
         .gap(tk.r(0.375))
         .justify_center()
         .role("alert")
@@ -602,7 +598,7 @@ pub fn import_root_screen(app: &App, tk: &Tk, panel_h: f32) -> El {
                 .font(tk.txs(400.0).lh(tk.r(1.25)))
                 .color(tk.destructive)
                 .wrap_anywhere()
-                .max_w(MARK_WIDTH - tk.r(1.5)),
+                .max_w(mark_width - tk.r(1.5)),
         );
     let center = col()
         .key("sh-import-root-center")
@@ -1130,7 +1126,14 @@ pub fn toasts(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     if let Some(card) = crate::custody::page::toast_card(app, tk) {
         stack = stack.child(glass(tk, card));
     }
-    layer.push(stack.pin(None, None, Some(tk.r(1.0)), Some(tk.r(1.0))));
+    // Export feedback must not cover the destination or confirmation
+    // control. The footer can wrap with large type and in narrow windows.
+    let footer = if crate::wallets::focused(app) {
+        rune::memo::layout_size("wallet-task-actions").map_or(0., |[_, h]| h)
+    } else {
+        0.
+    };
+    layer.push(stack.pin(None, None, Some(tk.r(1.0)), Some(footer + tk.r(1.0))));
 }
 
 #[cfg(test)]

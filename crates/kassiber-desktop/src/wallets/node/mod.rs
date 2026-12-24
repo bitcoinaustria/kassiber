@@ -81,7 +81,7 @@ pub struct State {
 }
 
 /// The connection with its live snapshot merged in (`resolvedConnection.node`).
-fn node_value<'a>(app: &'a App, c: &'a Conn) -> Option<&'a Value> {
+pub(super) fn node_value<'a>(app: &'a App, c: &'a Conn) -> Option<&'a Value> {
     app.wallets.node.live.as_ref().or(c.node.as_ref())
 }
 

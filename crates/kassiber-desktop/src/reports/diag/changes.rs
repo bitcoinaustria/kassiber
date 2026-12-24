@@ -452,7 +452,9 @@ pub fn change_row(tk: &Tk, ev: &Value, c: &RowCtx) -> El {
         if !c.reverting {
             undo = undo.on_press(move |a: &mut App| confirm(a, e2.clone(), None));
         }
-        body = body.child(row().child(undo));
+        if ev["revert_scope"] != "recompare" {
+            body = body.child(row().child(undo));
+        }
         li = li.child(body);
     }
     li
@@ -460,7 +462,18 @@ pub fn change_row(tk: &Tk, ev: &Value, c: &RowCtx) -> El {
 
 /// `FieldDiff`: one field as a two-line diff, or its added and removed tags.
 pub(super) fn field_diff(tk: &Tk, ev: &Value, f: &Value, c: &RowCtx) -> El {
-    let label = s(f, "label").to_owned();
+    let label = match s(f, "field") {
+        field @ ("tags" | "note" | "counterparty" | "label") => {
+            t(&format!("transactions:details.{field}"))
+        }
+        _ => s(f, "label").to_owned(),
+    };
+    let family = match s(f, "family") {
+        "metadata" => t("review:activity.fieldMetadata"),
+        "pricing" => t("review:activity.fieldPricing"),
+        "tax" => t("review:activity.fieldTax"),
+        other => other.to_owned(),
+    };
     let fid = format!("{}:{}", s(ev, "id"), s(f, "id"));
     let shown = c.hover_field.as_deref() == Some(fid.as_str());
     let (e2, f2) = (ev.clone(), f.clone());
@@ -505,12 +518,8 @@ pub(super) fn field_diff(tk: &Tk, ev: &Value, f: &Value, c: &RowCtx) -> El {
                 .grow(1.0)
                 .min_w(0.0),
         )
-        .child(
-            text(s(f, "family").to_owned())
-                .font(tk.txs(400.0))
-                .color(tk.muted_fg),
-        )
-        .child(revert);
+        .child(text(family).font(tk.txs(400.0)).color(tk.muted_fg))
+        .children(ev["revert_scope"].is_null().then_some(revert));
     let added: Vec<String> = f["diff"]["added"]
         .as_array()
         .map(|v| {

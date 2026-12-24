@@ -1,4 +1,50 @@
 {
+  "watch": {
+    "unsaved": "Could not save this setting. Previous automatic updates may resume after restarting.",
+    "start": "Start live updates",
+    "stop": "Stop live updates",
+    "duration": "Ends when you change wallets, lock or go offline.",
+    "privacy": "{{backend}} sees connection times and linked addresses. This session only.",
+    "settings": "Refresh on unlock",
+    "about": "After unlocking, each selected wallet refreshes once using its Electrum server. The server sees request times and addresses queried together. Skipped offline.",
+    "failed": "Wallet refresh failed. Check the server and refresh manually.",
+    "live": "Live",
+    "starting": "Connecting…",
+    "paused": "Live · Refresh paused"
+  },
+  "marks": {
+    "hardware": "Hardware",
+    "title": "Wallet icon",
+    "reset": "Use default",
+    "safe": "Vault",
+    "daily": "Everyday",
+    "savings": "Savings",
+    "business": "Company",
+    "donations": "Donations",
+    "mining": "Mining",
+    "multi": "Multisig",
+    "initials": "Initials",
+    "amber": "Amber",
+    "mint": "Mint",
+    "blue": "Blue",
+    "violet": "Violet",
+    "rose": "Rose",
+    "slate": "Slate"
+  },
+  "signing": {
+    "title": "Transactions",
+    "request": "Request signature",
+    "ready": "All signatures verified · Ready to broadcast",
+    "verified": "Additional signature verified",
+    "progress": "{{n}} of {{k}} signatures",
+    "observed": "Matching transaction ID · Review",
+    "conflict": "Conflicting spend detected · Review draft",
+    "sent": "Submitted · Awaiting sync",
+    "unconfirmed": "Awaiting confirmation",
+    "confirmed": "Transaction confirmed",
+    "retry": "Retry loading queue"
+  },
+  "proEdition": "PRO",
   "errorBoundary": {
     "overview": "Go to overview",
     "reload": "Reload",
@@ -23,13 +69,20 @@
     "forwardTitle": "Forward ({{shortcut}})",
     "toggleSidebar": "Toggle sidebar",
     "toggleSidebarTitle": "Toggle sidebar ({{shortcut}})",
-    "refresh": "Refresh book set",
-    "refreshTitle": "Refresh book set ({{shortcut}})",
+    "showPanel": "Show side panel",
+    "hidePanel": "Hide side panel",
     "refreshMenu": {
+      "title": "Refresh",
+      "wallet": "Just this wallet",
+      "node": "Just this node",
+      "book": "Entire book",
+      "rescanBook": "Rescan entire book",
       "options": "Refresh options",
       "reprocessJournals": "Reprocess journals",
       "fullRescan": "Full rescan"
     },
+    "refresh": "Refresh book set",
+    "refreshTitle": "Refresh book set ({{shortcut}})",
     "switchBooksLabel": "Switch books. Current books: {{book}}",
     "booksFallback": "Local books",
     "fallbackTitle": "Kassiber",
@@ -37,6 +90,7 @@
       "label": "Search Kassiber",
       "placeholder": "Search pages, actions, transactions…"
     },
+    "tools": "More actions",
     "searchLabel": "Search",
     "searchPrompt": "Search pages, actions, settings, wallets, and transactions.",
     "searchNoMatches": "No matches",
@@ -217,6 +271,7 @@
       "loading": "Loading changes",
       "failed": "Refresh needs attention",
       "needsJournals": "Journals need processing",
+      "idle": "No refresh running",
       "current": "Up to date",
       "newTransactions_one": "{{count}} new transaction",
       "newTransactions_other": "{{count}} new transactions",
@@ -303,7 +358,7 @@
       "placeholder": "Paste addresses or transaction ids…"
     },
     "swaps": {
-      "label": "Search swaps and transfers",
+      "label": "Search matches",
       "placeholder": "Search wallet, asset pair, txid…"
     },
     "custodyGaps": {
@@ -721,6 +776,9 @@
     "loadError": "Could not load configured connections.",
     "noneConfigured": "Nothing is connected.",
     "addConnection": "Add a connection",
+    "columnState": "State",
+    "columnConnection": "Connection",
+    "columnEndpoint": "Endpoint",
     "sample": {
       "tag": "Sample",
       "note": "Demo book: sample connections. Nothing is contacted."
@@ -1049,6 +1107,8 @@
     "processJournals": "Process Journals",
     "reportsAndExport": "Reports & Export...",
     "importFiles": "Import from File…",
+    "receive": "Receive Bitcoin…",
+    "send": "Send Bitcoin…",
     "localDataAndBackup": "Local Data & Backup...",
     "syncBackends": "Sync Backends",
     "localData": "Local Data",

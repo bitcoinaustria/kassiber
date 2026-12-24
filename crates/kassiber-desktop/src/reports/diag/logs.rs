@@ -662,16 +662,17 @@ fn header_controls(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .gap(tk.r(0.375))
         .center_y()
         .child(
-            widgets::input(
+            crate::ui::fields::search_input(
                 tk,
-                &s.query,
-                "logs-search",
-                t("review:logsControls.searchPlaceholder"),
-                t("review:logsControls.searchPlaceholder"),
-                true,
-                tk.r(2.0),
-                |a| &mut a.reports.diag.logs.query,
+                crate::ui::fields::clearable_search(
+                    &s.query,
+                    |a: &mut App| &mut a.reports.diag.logs.query,
+                    None,
+                )
+                .label(t("review:logsControls.searchPlaceholder"))
+                .placeholder(t("review:logsControls.searchPlaceholder")),
             )
+            .key("logs-search")
             .w(tk.r(13.0)),
         )
         .child(menu_button(
@@ -1055,17 +1056,18 @@ fn support_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                     ),
             )
     };
-    let k = crate::txdetail::widgets::form_kit(tk);
-    let area = TextArea::new(&s.support_issue)
-        .placeholder(t("review:logs.support.issuePlaceholder"))
-        .label(t("review:logs.support.issueDescription"))
-        .on_edit(|a: &mut App| &mut a.reports.diag.logs.support_issue)
-        .build(&k)
-        .key("logs-issue")
-        .w_full()
-        .min_h(tk.r(6.0))
-        .border(1.0, tk.input)
-        .radius(tk.r(0.375));
+    let k = crate::ui::fields::form_kit(tk);
+    let area = crate::ui::fields::field(
+        tk,
+        TextArea::new(&s.support_issue)
+            .placeholder(t("review:logs.support.issuePlaceholder"))
+            .label(t("review:logs.support.issueDescription"))
+            .on_edit(|a: &mut App| &mut a.reports.diag.logs.support_issue)
+            .build(&k)
+            .key("logs-issue")
+            .w_full()
+            .min_h(tk.r(6.0)),
+    );
     let win_h = if app.shell.window_h > 0.0 {
         app.shell.window_h
     } else {
@@ -1326,12 +1328,12 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .truncate(),
         )
         .child(export);
-    let mut card = widgets::surface(tk)
+    let mut card = col()
         .key("logs-card")
         .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .clip_rounded(tk.r(0.75));
+        .grow(1.)
+        .min_h(0.)
+        .border_sides([1., 0., 0., 0.], tk.border);
     if !s.redacted {
         let time = s
             .raw_until
@@ -1363,7 +1365,6 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .grow(1.0)
         .min_h(0.0)
         .py(tk.r(0.25))
-        .fill(tk.muted.alpha(0.2))
         .role("log")
         .label(t("nav:book.logs"))
         .scroll(ScrollSpec {

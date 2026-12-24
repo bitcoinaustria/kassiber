@@ -338,6 +338,11 @@ fn dissolve(
         [gone],
     )
     .map_err(database_error)?;
+    for (w, action) in [(&from.wallet, "remove"), (&into.wallet, "update")] {
+        let btcpay = super::btcpay(&w.config);
+        kassiber_store::revisions::connection(conn, profile, &w.id, action, btcpay)
+            .map_err(database_error)?;
+    }
     conn.execute("DELETE FROM wallets WHERE id=?", [gone])
         .map_err(database_error)?;
     for source in ["onchain_wallet", "btcpay_wallet", "btcpay_provenance"] {

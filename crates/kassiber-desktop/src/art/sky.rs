@@ -23,6 +23,10 @@ fn site(app: &App) -> Option<Site> {
     if !crate::onboarding::shows(app) || app.onboarding.import_selection.is_some() {
         return None;
     }
+    #[cfg(feature = "pro")]
+    if crate::settings::devices::welcome_open(app) {
+        return None;
+    }
     Some(if super::setup_step(app).is_some() {
         Site::Setup
     } else {

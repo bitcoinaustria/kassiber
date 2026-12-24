@@ -205,7 +205,7 @@
     "cost": "Basis",
     "overall": "Overall result",
     "details": "Proceeds, costs and transactions",
-    "atDetails": "All tax fields and transactions",
+    "atDetails": "Form fields and explanations",
     "e1kv": "E 1kv · Crypto assets",
     "bothForms": "E 1kv and E 1",
     "e1": "E 1",
@@ -463,6 +463,8 @@
     "scopeLost": "Select the wallets for this export again.",
     "scopeLoading": "Loading wallets…",
     "scopeError": "Could not load wallets. Reopen Reports.",
+    "currentAppendix": "Append current holdings",
+    "currentDetail": "As of today, even for an earlier tax year",
     "walletPicker": {
       "search": "Search wallets",
       "clear": "Clear selection",
@@ -522,7 +524,7 @@
     },
     "handoff": {
       "title": "Bookkeeping handoff",
-      "detail": "EA / Jahresabschluss {{year}} · XLSX"
+      "detail": "EA / Jahresabschluss {{year}} · XLSX"
     },
     "summary": {
       "title": "Portfolio performance",

@@ -16,7 +16,7 @@ struct Partition {
 }
 const SHARED: &[&str] = &["profiles", "workspaces", "accounts", "tags"];
 /// Opt-in tables whose rows belong to one wallet: schema group, table, order.
-const WALLET_RECORDS: [(&str, &str, &str); 2] = [
+const WALLET_RECORDS: [(&str, &str, &str); 3] = [
     (
         kassiber_store::optional::BITCOIN_ACCOUNTS,
         "bitcoin_account_memberships",
@@ -26,6 +26,11 @@ const WALLET_RECORDS: [(&str, &str, &str); 2] = [
         kassiber_store::optional::BITCOIN_SIGNERS,
         "bitcoin_signer_events",
         "id",
+    ),
+    (
+        kassiber_store::optional::BITCOIN_CHECKS,
+        "bitcoin_wallet_checks",
+        "wallet_id",
     ),
 ];
 fn string_set(v: &Value, message: &str) -> Result<BTreeSet<String>> {

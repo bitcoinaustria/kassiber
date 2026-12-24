@@ -1,10 +1,11 @@
 //! The search above the hardware catalog and the read card of a device's form.
 use super::{
     super::{
+        super::usb::prepare,
         btcpay::form::{input, setup_field, xs},
         picker, setup, st, stm,
     },
-    Account, Read, Search, cancel, find, model, pairing, prepare, ready,
+    Account, Read, Search, cancel, find, model, pairing, ready,
     search::State as Now,
     start,
 };
@@ -64,6 +65,8 @@ pub fn found(a: &App, cx: &Cx<App>, tk: &Tk) -> Option<El> {
             _ if !one => ("connections:usb.state.multiple", tk.warn.text),
             Now::Ready => ("connections:usb.state.ready", tk.good.text),
             Now::Connected => ("connections:usb.state.connected", tk.muted_fg),
+            Now::Locked => ("connections:usb.state.locked", tk.warn.text),
+            Now::NotSetUp => ("connections:usb.state.notSetUp", tk.warn.text),
             Now::App => ("connections:usb.state.app", tk.warn.text),
             Now::Busy => ("connections:usb.state.busy", tk.warn.text),
         };
@@ -182,7 +185,7 @@ pub fn panel(a: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option<El> 
         cx,
         tk,
         device.source(),
-        about(t("connections:usb.title"), prepare(device)),
+        about(t("connections:usb.title"), prepare(device, false)),
     );
     let name = t("connections:add.descriptor.scriptTypeLabel");
     let options = setup::script_options();

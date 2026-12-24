@@ -18,6 +18,9 @@ use std::time::{Duration, Instant};
 pub mod batch;
 #[path = "inbox/detect.rs"]
 mod detect;
+#[path = "inbox/reader.rs"]
+mod reader;
+pub use reader::{serve_wallet_reader, WORKER_FLAG};
 #[path = "inbox/overlap.rs"]
 mod overlap;
 #[path = "inbox/target.rs"]
@@ -39,6 +42,8 @@ struct Candidate {
     rows: Option<usize>,
     tax_table: Option<Vec<Vec<String>>>,
     parsed: Vec<csv::Row>,
+    /// The only thing a wallet file hands over: its canonical public policy.
+    public: Option<String>,
     table_hash: Option<[u8; 32]>,
 }
 impl Candidate {
@@ -50,6 +55,7 @@ impl Candidate {
             rows: None,
             tax_table: None,
             parsed: Vec::new(),
+            public: None,
             table_hash: None,
         }
     }
@@ -78,9 +84,19 @@ pub(super) struct SelectedFile {
     crypto: bool,
 }
 
+/// A source that opens its own review instead of joining the import plan.
+pub(crate) enum Handoff {
+    Public(String),
+    Statement {
+        format: &'static str,
+        bytes: Vec<u8>,
+    },
+}
+
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum Identity {
     File(String),
+    Public(String),
     Table(&'static str, [u8; 32]),
 }
 
@@ -104,11 +120,17 @@ struct Scan {
     entries: usize,
     truncated: bool,
     deadline: Instant,
+    review: Option<(usize, String)>,
+    handoff: Option<Handoff>,
     batch: Option<BTreeMap<usize, SelectedFile>>,
 }
 
 impl Scan {
     fn run(paths: &[PathBuf], batch: bool) -> Self {
+        Self::reviewing(paths, None, batch)
+    }
+
+    fn reviewing(paths: &[PathBuf], review: Option<(usize, String)>, batch: bool) -> Self {
         let mut scan = Self {
             files: vec![],
             seen: BTreeMap::new(),
@@ -117,6 +139,8 @@ impl Scan {
             entries: 0,
             truncated: false,
             deadline: Instant::now() + BUDGET,
+            review,
+            handoff: None,
             batch: batch.then(BTreeMap::new),
         };
         for path in paths {
@@ -139,12 +163,16 @@ impl Scan {
         }
         // Number overlap references only after the actual source for each
         // validated table is known. Each table consumes the row budget once.
-        for source in std::mem::take(&mut scan.seen).into_values() {
+        for (key, source) in std::mem::take(&mut scan.seen) {
+            let reason = match key {
+                Identity::Public(_) => "same_descriptor",
+                _ => "identical",
+            };
             for copy in source.copies {
                 let row = &mut scan.files[copy - 1];
                 row["status"] = json!("duplicate");
                 row["duplicate_of"] = json!(source.index);
-                row["reason"] = json!("identical");
+                row["reason"] = json!(reason);
             }
             if let Some((coverage, observations)) = source.inspected {
                 let row = &mut scan.files[source.index - 1];
@@ -255,7 +283,11 @@ impl Scan {
         if checked.verify().is_err() {
             return self.reject("unsafe_path");
         }
-        let item = detect::classify(&bytes);
+        let item = if detect::possible_sparrow_database(path, &bytes) {
+            Candidate::ask("sparrow_wallet", "check_sparrow")
+        } else {
+            detect::classify(&bytes)
+        };
         self.record(item, path, &bytes, depth == 0);
     }
 
@@ -271,10 +303,23 @@ impl Scan {
             return;
         }
         let digest = super::sha256_hex(bytes);
-        let key = match item.table_hash {
-            Some(table) => Identity::Table(item.format, table),
-            None => Identity::File(digest.clone()),
+        let key = match (&item.public, item.table_hash) {
+            // Never tell a wallet's exports apart by anything but the policy.
+            (Some(public), _) => Identity::Public(public.clone()),
+            (None, Some(table)) => Identity::Table(item.format, table),
+            (None, None) => Identity::File(digest.clone()),
         };
+        // A plain export replaced by a mixed file needs a fresh review, even
+        // if its public policy happens to match.
+        let review = match &item.public {
+            Some(public) if item.reason == "public_only" => {
+                Some(format!("public-only-v1:{public}"))
+            }
+            Some(public) => Some(format!("descriptor-v1:{public}")),
+            None => None,
+        }
+        .map(|policy| super::sha256_hex(policy.as_bytes()))
+        .or_else(|| matches!(item.format, "bank_csv" | "camt053").then(|| digest.clone()));
         use std::collections::btree_map::Entry;
         let mut checked = Vec::new();
         match self.seen.entry(key) {
@@ -323,6 +368,17 @@ impl Scan {
                     }
                 }
                 if entry.insert(source).inspected.is_none() {
+                    let Some(review) = review else { return };
+                    self.files[index - 1]["digest"] = json!(review);
+                    if self.review == Some((index, review)) {
+                        self.handoff = Some(match item.public {
+                            Some(public) => Handoff::Public(public),
+                            None => Handoff::Statement {
+                                format: item.format,
+                                bytes: bytes.to_vec(),
+                            },
+                        });
+                    }
                     return;
                 }
             }
@@ -351,6 +407,14 @@ pub fn preview(paths: &[PathBuf]) -> Value {
     let mut scan = Scan::run(paths, false);
     scan.truncated |= !scan.overlap.annotate(&mut scan.files, !scan.truncated);
     json!({"files":scan.files,"truncated":scan.truncated})
+}
+
+/// Read the selection again and hand over the reviewed statement or public
+/// policy. The digest identifies content, never permission to save it.
+pub(crate) fn handoff(paths: &[PathBuf], index: usize, digest: &str) -> Result<Handoff, AppError> {
+    Scan::reviewing(paths, Some((index, digest.to_owned())), false)
+        .handoff
+        .ok_or_else(|| super::preview_stale("selection"))
 }
 
 /// Registering an exchange alone cannot make its reader eligible for a batch.

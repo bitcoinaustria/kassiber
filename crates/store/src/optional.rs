@@ -35,22 +35,37 @@ pub const PROVIDER_TRADE_HOLDS: &str = "provider_trade_holds";
 pub const MERCHANT_EVIDENCE: &str = "merchant_evidence";
 /// The owner's shared-transaction answers (`shared_answers`).
 pub const SHARED_ANSWERS: &str = "shared_answers";
+/// Opt-in book history for cooperating replicas.
+pub(crate) const REVISION_LOOKUP: &str = "book_revision_lookup";
+pub const BOOK_REVISIONS: &str = "book_revisions";
 /// Explicit local Bitcoin account groups.
 pub const BITCOIN_ACCOUNTS: &str = "bitcoin_accounts";
 /// Signer names and saved signature checks.
 pub const BITCOIN_SIGNERS: &str = "bitcoin_signers";
+/// Concurrent offline proposals and wallet-local organization metadata.
+pub const BITCOIN_WORKSPACE: &str = "bitcoin_workspace";
+/// The original offline signing slot, kept for existing books.
+pub const BITCOIN_PROPOSALS: &str = "bitcoin_proposals";
 /// Indexes for the signer table. A book whose table predates them gets them
 /// on its next signer write.
 const BITCOIN_SIGNER_LOOKUP: &str = "bitcoin_signer_lookup";
-/// Every group and the object whose presence marks it started.
-const GROUPS: &[(&str, &str)] = &[
-    (BITCOIN_ACCOUNTS, "bitcoin_account_memberships"),
+/// Optional wallet checks, export history and key metadata.
+pub const BITCOIN_CHECKS: &str = "bitcoin_checks";
+/// Every group and the object whose presence marks it started. Append only:
+/// this order determines the bit assignments for device copies.
+pub(crate) const GROUPS: &[(&str, &str)] = &[
+    (BOOK_REVISIONS, "book_revisions"),
+    (BITCOIN_WORKSPACE, "bitcoin_pending"),
+    (BITCOIN_PROPOSALS, "bitcoin_proposals"),
     (BITCOIN_SIGNERS, "bitcoin_signer_events"),
     (BITCOIN_SIGNER_LOOKUP, "idx_bitcoin_signer_txid"),
+    (BITCOIN_ACCOUNTS, "bitcoin_account_memberships"),
     (BANK_STATEMENTS, "bank_statement_lines"),
     (PROVIDER_TRADE_HOLDS, "provider_trade_holds"),
     (MERCHANT_EVIDENCE, "merchant_evidence_records"),
+    (REVISION_LOOKUP, "idx_revision_by_device"),
     (SHARED_ANSWERS, "shared_transaction_answers"),
+    (BITCOIN_CHECKS, "bitcoin_wallet_checks"),
 ];
 
 fn fixture() -> &'static Value {
@@ -222,6 +237,58 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let book = crate::Book::create(root.path(), None).unwrap();
         (root, book)
+    }
+
+    #[test]
+    fn wallet_checks_follow_encrypted_book_backups_and_wallet_deletion() {
+        let root = tempfile::tempdir().unwrap();
+        let copy = tempfile::tempdir().unwrap();
+        let pass = Some("disposable test passphrase");
+        let source = crate::Book::create(root.path(), pass).unwrap();
+        let conn = source.connection();
+        assert!(!present(conn, BITCOIN_CHECKS).unwrap());
+        {
+            let tx = crate::write_transaction(conn).unwrap();
+            ensure(&tx, BITCOIN_CHECKS).unwrap();
+        }
+        assert!(!present(conn, BITCOIN_CHECKS).unwrap());
+        let tx = crate::write_transaction(conn).unwrap();
+        ensure(&tx, BITCOIN_CHECKS).unwrap();
+        tx.execute_batch(
+            "INSERT INTO workspaces(id,label,created_at) VALUES('ws','Test','2026');
+            INSERT INTO profiles(id,workspace_id,label,created_at) VALUES('p','ws','Test','2026');
+            INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+            VALUES('w','ws','p','Test','descriptor','{}','2026');
+            INSERT INTO bitcoin_wallet_checks VALUES('w','p','revision','test history')",
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        let mut target = crate::Book::create(copy.path(), pass).unwrap();
+        source.hot_backup(&mut target).unwrap();
+        drop(target);
+        assert!(crate::Book::open(copy.path(), Default::default()).is_err());
+        let restored = crate::Book::open(
+            copy.path(),
+            crate::OpenOptions {
+                passphrase: pass,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let db = restored.connection();
+        assert_eq!(
+            db.query_row("SELECT history FROM bitcoin_wallet_checks", [], |r| r
+                .get::<_, String>(0))
+                .unwrap(),
+            "test history"
+        );
+        db.execute("DELETE FROM wallets WHERE id='w'", []).unwrap();
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM bitcoin_wallet_checks", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
     }
 
     #[test]

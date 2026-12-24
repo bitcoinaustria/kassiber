@@ -116,6 +116,115 @@ the case and detailed layouts. The [Minimal PDF](source-of-funds-review.md#pdf-l
 shows only how many purchases have a matching bank entry. It omits individual
 lines even when the target transaction ID is included.
 
+## Compare a missing P2P trade
+
+Use one signed payment to investigate a missing trade export. A debit looks
+for receipts and a credit looks for sends. Choose one input per search.
+
+```sh
+kassiber --machine source-funds bank-lines p2p --amount -1000 --currency EUR --booking-date 2025-03-03 --days 3
+kassiber --machine source-funds bank-lines p2p --line LINE_ID
+kassiber --machine source-funds bank-lines p2p --file statement.csv --row 2
+kassiber --machine source-funds bank-lines p2p --estimate sell --currency EUR --booking-date 2025-03-08 --days 7
+kassiber --machine source-funds bank-lines p2p --payments '[{"line_id":"LINE_ID"},{"amount":"650","currency":"EUR","booking_date":"2025-03-04"}]'
+kassiber --machine source-funds bank-lines p2p --history
+```
+
+The file form reads an auto-detected CSV or CAMT.053 once. Choose the
+one-based CSV row (including headers) or CAMT entry. A CSV needs no account
+for this comparison. The preview keeps no file, statement lines, account,
+banking text, decision or payment in the book. Nothing enters a backup or
+undo history from this read. **Import statement** separately retains the
+entire file outside SQLCipher. Use manual entry to avoid providing a file.
+
+On the desktop open **Transactions → Matches → Match payment**. Enter a signed
+amount without grouping, currency and booking date, select a stored line or
+preview a statement locally. **Find payments** in Smart Import compares up to
+250 booked lines together, even for a CSV without an account label. Each
+comparison uses only the booking date, signed amount and currency. Select
+the group or leave individual payments out. This works without opening a
+source-of-funds case. The separate statement attachment in Source of Funds
+retains the file as evidence. Privacy mode hides the comparison.
+When the payment amount is lost, select **Search without a payment record**
+in **Match payment**. Search around an approximate date for sends (sale) or receipts
+(purchase). The desktop starts at ±7 days and offers the same day or a radius
+of 3, 7, 14 or 31 days. CLI and agent requests default to ±3 days.
+The daemon and AI read `ui.source_funds.bank_lines.p2p` accepts `line_id`,
+or `currency` and `booking_date` with exactly one of `amount` and
+`estimate` (`buy` or `sell`).
+Only the CLI accepts a file directly on this comparison operation.
+Each search reads the current book, decisions
+and local cache in a single snapshot. Run it again after changing inputs.
+
+- `days` is the radius around the booking day, from 0 to 31, default 3.
+  The comparison uses the UTC confirmation day when known, otherwise the
+  observation day. A bank value date does not establish settlement time.
+  Narrow a window with more than 200 movements. Rows without a usable date
+  cannot be placed in the window.
+- Inspect each entry in `movements`, including excluded alternatives.
+  Counts show competing movements and equal signed payments in the window.
+  Rejected pairs, used payments, existing allocations, classified trades,
+  platform rows, repeated payment hashes, shared identifiers, privacy
+  boundaries, Bisq holds and escrow returns need separate review. An
+  acceptance still reserves the payment if the linked transaction disappears
+  or returns with changed facts after a reset. Check `stale_support`.
+  An unknown or zero principal supplies no price. A hash or identifier
+  overlap is a warning and cannot establish an ownership edge.
+- Divide the absolute payment by principal BTC after separating any
+  identified network fee. No separate fiat fee is assumed. The preview
+  compares BTC and known LBTC amounts with the latest positive exact local
+  BTC quote in the same currency at or before that time, up to 24 hours old.
+  Check the source, timestamp, quality and granularity. Without a benchmark the
+  premium stays null. EUR 1,000 for 0.020 BTC implies EUR 50,000/BTC and
+  a 6.38% premium over EUR 47,000/BTC. The display rounds to two places,
+  half even. A price above five times or below one fifth of the benchmark
+  is shown as a counterexample to check for decimal errors.
+
+For an estimate, `estimate.around_date` is the search center. Each eligible
+movement's `estimated_market_value` uses its principal after separating
+network fees and the same local benchmark described above. For example,
+0.020 BTC at EUR 47,000/BTC gives a reference value of EUR 940.00.
+Excluded movements and missing quotes have a null estimate. The movement
+remains visible even without a quote. The actual payment, payment checks,
+implied rate and premium are null. No payment is invented or reserved.
+
+These are one-to-one hypotheses. Review the economic event and any fees
+in the book before linking evidence separately. For a possible own transfer
+inspect [missing wallets and allocations](custody-components.md#missing-historical-wallets).
+The preview creates no exact suggestion ID, trade, basis, ownership,
+identity verification or review override.
+
+### Confirm, estimate or undo
+
+The comparison supplies an `operation` for eligible movements in the book's
+currency. Choose a platform if known. Preview the selected operations with
+`review plan` at the returned `input_version`. Inspect the exact transactions
+and effects before confirming the unchanged artifact with `review apply`.
+
+- A confirmed payment sets the buy or sell classification and the total
+  fiat value together, including when a cached rate was already available.
+  The total prices the principal. Check any separate fiat fees independently.
+  The payment is reserved against reuse. Revert the whole booking through
+  transaction history. To restore it, check the payment again in Matches
+  because another trade may now use it.
+- With no amount, saving records the quoted estimate and its source in the
+  review receipt only. This supplies no journal price, trade classification,
+  tax basis or payment. Use the history row's `retract_operation` alone in
+  a review plan to withdraw it. A later confirmed payment supersedes it.
+- The batch read accepts 1–250 `payments` and a shared `days` window.
+  Only one compatible movement, no competing payment, a local quote and
+  a premium or discount within 20% qualify for automatic selection. Repeated
+  movements and repeated signed amounts on the same day in the same currency
+  require individual review. Existing manual prices and possible rivals
+  in an overfull search window also stay out of automatic selection.
+  This filter is a triage choice, never proof.
+  Other plausible cases remain available in single-payment search.
+- `--history` groups active decisions by booking year, platform, side and
+  currency. The arithmetic mean uses individual premiums before display
+  rounding. `priced_count` reports coverage within confirmed `count`.
+  Estimates count separately. Changed or missing observations and reverted
+  trades leave the totals. Prior receipts remain in the audit history.
+
 ## Privacy
 
 Outputs show bank free text (names, remittance, references, bank name) with

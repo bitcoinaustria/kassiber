@@ -271,6 +271,19 @@ they run, never from the list. Tool names are the catalog's wire names without
 the internal `ui_` prefix (for example `reports_balance_sheet`);
 `kassiber mcp tools` prints the exact definitions at the current grant.
 
+`transfers_list` accepts `{"economics":true,"limit":25,"offset":0}` under
+the `read` grant for local purchase, sale and swap analysis. Continue with
+`next_offset` until null, restarting if `input_version` or
+`wallet_search.graph_revision` changes. Select a
+group with its zero-based `annual_index` and keep that filter while paging.
+Use the annual summaries once across all pages. Keep estimates, price differences
+and recorded fees separate. An event's `route_index` selects a [possible
+sequence](daemon.md#transfer-pairs-and-exchange-economics) from this page's
+`routes`. Steps can repeat events from other pages. Preserve unresolved
+ends, branches and truncation. A `wallet_path` event describes a possible
+missing wallet. Check `wallet_search.limited` and `competing`. The hops
+and amounts establish no ownership or charges. The call leaves the book unchanged.
+
 Annotations are truthful so hosts can prompt appropriately: `readOnlyHint` is
 true exactly for read-only tools; `destructiveHint` marks writes Kassiber
 cannot undo (deleting a payout, rule, saved view, watch, case, or incomplete

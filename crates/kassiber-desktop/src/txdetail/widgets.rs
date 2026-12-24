@@ -93,105 +93,7 @@ pub fn value(tk: &Tk, s: impl Into<String>) -> El {
         .help_when_truncated(s)
 }
 
-use rune::Shadow;
-use rune_kit::{FieldMetrics, Kit, TextAreaMetrics};
-const FOCUS: f32 = 1.5;
-
-fn radius(tk: &Tk) -> f32 {
-    tk.r(0.5625)
-}
-fn surface(tk: &Tk) -> Color {
-    tk.fg.alpha(if tk.dark { 0.064 } else { 0.036 })
-}
-fn hover(tk: &Tk) -> Color {
-    tk.fg.alpha(if tk.dark { 0.036 } else { 0.025 })
-}
-fn stroke(tk: &Tk) -> Color {
-    tk.fg.alpha(if tk.dark { 0.135 } else { 0.16 })
-}
-fn focus(tk: &Tk) -> Color {
-    tk.fg.alpha(if tk.dark { 0.64 } else { 0.58 })
-}
-
-/// Native inputs use the kit's built-in focus, validation and disabled states.
-pub fn form_kit(tk: &Tk) -> Kit {
-    let mut k = tk.kit();
-    k.c.bg_base = surface(tk);
-    k.c.hover = hover(tk);
-    k.c.text_faint = tk.muted_fg;
-    k.c.icon_muted = tk.muted_fg;
-    k.c.border_focus = focus(tk);
-    k.c.danger.fg = tk.destructive;
-    k.invalid_text = false;
-    k.ty.ui = tk.tsm(400.);
-    k.ty.ui_compact = k.ty.ui;
-    k.metrics.field = Some(FieldMetrics {
-        height: tk.r(2.25),
-        large_height: tk.r(2.5),
-        padding_x: tk.r(0.75),
-        radius: radius(tk),
-        focus_width: FOCUS,
-        focus_offset: -FOCUS,
-    });
-    k.metrics.text_area = Some(area(tk, k.ty.ui));
-    // An empty layer list falls back to the kit's button shadows.
-    k.elevation = k.elevation.with_input(vec![Shadow {
-        color: Color::TRANSPARENT,
-        ..Default::default()
-    }]);
-    k
-}
-
-pub fn area(tk: &Tk, style: TextStyle) -> TextAreaMetrics {
-    TextAreaMetrics {
-        style: style.lh(tk.r(1.25)),
-        padding: tk.r(0.75),
-    }
-}
-
-/// Add the same resting edge to kit inputs and custom frames.
-pub fn field(tk: &Tk, e: El) -> El {
-    e.radius(radius(tk)).border(1., stroke(tk))
-}
-
-pub fn focused_frame(tk: &Tk, e: El) -> El {
-    e.focus_within_ring(FOCUS, -FOCUS, focus(tk))
-}
-
-pub fn frame(tk: &Tk, e: El) -> El {
-    focused_frame(tk, field(tk, e).fill(surface(tk)).hover(hover(tk)))
-}
-
-/// Keep the leading edge of each option aligned with its field. Reserve the
-/// same trailing space on every row so changing the selection never resizes it.
-fn option(tk: &Tk, label: &str, checked: bool) -> El {
-    use crate::ui::oneline::{Cut, revealed};
-    row()
-        .w_full()
-        .min_h(tk.r(2.))
-        .center_y()
-        .pl(tk.r(0.625))
-        .pr(tk.r(2.125))
-        .role("option")
-        .checked(checked)
-        .label(label.to_owned())
-        .child(
-            revealed(label.to_owned(), Cut::of(label))
-                .font(tk.tsm(if checked { 500. } else { 400. }))
-                .color(tk.fg),
-        )
-        .children(checked.then(|| {
-            row()
-                .absolute(0., 0.)
-                .w_full()
-                .h_full()
-                .center_y()
-                .justify_end()
-                .pr(tk.r(0.625))
-                .a11y_hidden()
-                .child(ic(&I::CHECK, tk.r(0.9375), tk.fg))
-        }))
-}
+pub use crate::ui::fields::{field, form_kit};
 
 /// A `Label` (`flex items-center gap-2 text-sm leading-none font-medium`; call sites use
 /// `gap-1.5`), then the hint and dirty dot.
@@ -266,10 +168,7 @@ pub fn muted_badge(tk: &Tk, label: &str) -> El {
 
 /// Form select with a trailing chevron.
 pub fn select_trigger(tk: &Tk, key: &str, label: &str, value: &str, enabled: bool) -> El {
-    frame(tk, row())
-        .px(tk.r(0.75))
-        .gap(tk.r(0.5))
-        .center_y()
+    crate::ui::fields::select(tk)
         .key(key.to_owned())
         .h(tk.r(2.25))
         .justify_between()
@@ -310,38 +209,40 @@ pub fn select_menu(
             format!("{anchor}-opt-{v}")
         };
         p.item(
-            option(tk, &label, checked).on_press(move |a: &mut App, tx: &mut rune::Tx| {
-                use super::Select;
-                let field = a.detail.open.as_ref().and_then(|o| o.select);
-                close_select(a);
-                pick(a, &v);
-                // After a changed choice, the next Return confirms the draft.
-                // Independent dialogs and unchanged values return to their trigger.
-                if !checked
-                    && matches!(
-                        field,
-                        Some(
-                            Select::Label
-                                | Select::Reason
-                                | Select::Review
-                                | Select::Category
-                                | Select::Kind
-                                | Select::Pricing
+            crate::ui::popup::option(tk, &label, checked).on_press(
+                move |a: &mut App, tx: &mut rune::Tx| {
+                    use super::Select;
+                    let field = a.detail.open.as_ref().and_then(|o| o.select);
+                    close_select(a);
+                    pick(a, &v);
+                    // After a changed choice, the next Return confirms the draft.
+                    // Independent dialogs and unchanged values return to their trigger.
+                    if !checked
+                        && matches!(
+                            field,
+                            Some(
+                                Select::Label
+                                    | Select::Reason
+                                    | Select::Review
+                                    | Select::Category
+                                    | Select::Kind
+                                    | Select::Pricing
+                            )
                         )
-                    )
-                    && a.detail
-                        .open
-                        .as_ref()
-                        .is_some_and(|o| !o.saving && o.dirty().count > 0)
-                {
-                    let target = if field == Some(Select::Pricing) && v == "manual_override" {
-                        "txd-manual-price"
-                    } else {
-                        "txd-save"
-                    };
-                    tx.focus(target, tx.by_keys());
-                }
-            }),
+                        && a.detail
+                            .open
+                            .as_ref()
+                            .is_some_and(|o| !o.saving && o.dirty().count > 0)
+                    {
+                        let target = if field == Some(Select::Pricing) && v == "manual_override" {
+                            "txd-manual-price"
+                        } else {
+                            "txd-save"
+                        };
+                        tx.focus(target, tx.by_keys());
+                    }
+                },
+            ),
             key,
             label,
             true,

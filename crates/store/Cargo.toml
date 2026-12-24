@@ -25,6 +25,9 @@ kassiber-credentials = { path = "../credentials" }
 kassiber-pydecimal = { path = "../pydecimal" }
 serde_json = "1"
 sha2 = "0.11"
+# Local revision attestations, separate from wallet keys and transport identities.
+ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std", "zeroize"] }
+getrandom = "=0.4.3"
 zeroize = "1"
 tempfile = "3"
 

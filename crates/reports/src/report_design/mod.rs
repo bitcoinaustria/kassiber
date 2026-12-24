@@ -27,10 +27,12 @@ mod strings;
 mod strings_es;
 mod strings_ja;
 mod summary;
+mod transaction;
 mod us;
 mod wealth;
 mod year_handoff;
 pub use austrian::austrian;
+pub(crate) use austrian::austrian_filing;
 pub use cross_check::cross_check;
 pub use exit::exit_tax;
 pub use full::full;
@@ -39,6 +41,7 @@ pub use source_funds::source_funds;
 pub use source_funds::{flow::Flow, journey::Sankey, line::Line};
 pub(crate) use summary::{pdf_document as summary_document, prepare as prepare_summary};
 pub use summary::{summary, summary_model};
+pub use transaction::transaction;
 pub use wealth::wealth;
 pub use year_handoff::year_handoff;
 
@@ -822,6 +825,18 @@ fn msat(cell: &Cell) -> Cell {
     match cell {
         Cell::Btc(d) => msat_of(d),
         _ => Cell::Empty,
+    }
+}
+/// In the per-asset tables the companion integer column is Bitcoin only.
+/// A textual decimal keeps sub-satoshi precision visible for other assets.
+fn asset_pair(row: &Value, cell: Cell) -> [Cell; 2] {
+    if kassiber_store::assets::is_bitcoin(&text(row, "asset")) {
+        let units = msat(&cell);
+        [cell, units]
+    } else if let Cell::Btc(amount) = cell {
+        [Cell::Text(plain(&amount)), Cell::Empty]
+    } else {
+        [cell, Cell::Empty]
     }
 }
 fn txt(v: &Value, key: &str) -> Cell {

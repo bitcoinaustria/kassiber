@@ -9,8 +9,7 @@ mod export;
 mod menu;
 pub mod model;
 mod style;
-pub(crate) use style::amount_color;
-pub(crate) use table::flow_tile;
+pub(crate) use style::{amount_color, flow_tile};
 mod table;
 mod timeline;
 mod workbench;
@@ -190,7 +189,7 @@ impl TxUi {
             && !self.refreshing
             && !self.has_more
             && self.rows.is_empty()
-            && !self.filters.any_chip()
+            && self.filters.active_count() == 0
             && self.dash.as_ref().is_some_and(|d| d.buckets.is_empty())
             && !self.dash_failed
     }
@@ -1089,7 +1088,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     if ui.export.open {
         export::dialog(app, tk, layer);
     }
-    if app.ov.add_open {
+    if crate::wallets::add::showing(app) {
         crate::overview::add_connection::dialog(app, cx, tk, layer);
     }
     // "My own wallet" on the timeline links here, without leaving the date.
@@ -1284,6 +1283,73 @@ mod switch_tests {
     }
 
     #[test]
+    fn chat_reflows_metrics_and_columns_without_changing_the_window() {
+        let size = (1600., 1050.);
+        let spec = rune::AppSpec::new(
+            "transactions",
+            size,
+            crate::app::tests::quiet_app,
+            crate::view,
+        );
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, _| {
+            a.onboarding.identity = Some(crate::onboarding::model::Identity {
+                name: "Test".into(),
+                ..Default::default()
+            });
+            a.prefs.ai_features = true;
+            a.prefs.lang = crate::i18n::Lang::En;
+            crate::assistant::hide_panel(a);
+            a.route = Route("/transactions".into());
+            page(
+                a,
+                false,
+                json!([{"id":"a","date":"2026-01-02","account":"Cold storage"}]),
+            );
+            a.txs.dash_queue.push_back(Some(a.txs.dash_key.clone()));
+            on_dash(
+                a,
+                &reply(json!({
+                    "summary": {
+                        "incoming": {"count": 1, "btc": 1234.12345678},
+                        "pending": 1,
+                        "failed": 2
+                    },
+                    "swapCandidateTotal": 0
+                })),
+            );
+        });
+        for open in [false, true, false] {
+            if crate::assistant::panel_shown(&rt.state) != open {
+                rt.click("sh-side-panel");
+            }
+            for _ in 0..4 {
+                rt.frame(1. / 60.);
+            }
+            let els = rt.elements();
+            let rect = |k: &str| {
+                els.iter()
+                    .find(|e| e.key.as_deref() == Some(k))
+                    .unwrap_or_else(|| panic!("missing {k}"))
+                    .rect
+            };
+            let [x, y, w, _] = rect("txs-tile-incoming");
+            let [rx, ry, rw, _] = rect("txs-tile-review");
+            let [left, _, width, _] = rect("txs-tiles");
+            assert!(
+                els.iter()
+                    .any(|e| e.text.as_deref() == Some("1 pending · 2 failed"))
+            );
+            assert_eq!(open, ry > y);
+            assert!((rw - w).abs() < 1.);
+            assert_eq!(crate::assistant::panel_shown(&rt.state), open);
+            assert!((x - left).abs() < 1. && (rx + rw - left - width).abs() < 1.);
+            assert_eq!(rt.find("txs-head-network").is_none(), open);
+            assert!(rt.find("txs-head-status").is_some());
+        }
+    }
+
+    #[test]
     fn transaction_columns_follow_chat_expansion_and_text_scale() {
         let size = (1600., 1050.);
         let spec = rune::AppSpec::new(
@@ -1407,6 +1473,57 @@ mod switch_tests {
             assert!(rt.find("txs-filters").is_some());
             assert_eq!(rt.find("txs-head-status").is_some(), expanded);
         }
+    }
+
+    #[test]
+    fn filter_actions_stay_together_in_both_table_views() {
+        let size = (1440., 1000.);
+        let spec = rune::AppSpec::new(
+            "transactions",
+            size,
+            crate::app::tests::quiet_app,
+            crate::view,
+        );
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, _| {
+            a.onboarding.identity = Some(crate::onboarding::model::Identity::default());
+            crate::assistant::hide_panel(a);
+            a.route = Route("/transactions".into());
+            page(a, false, json!([{"id":"a","date":"2024-06-11"}]));
+            a.txs.dash_queue.push_back(Some(a.txs.dash_key.clone()));
+            on_dash(
+                a,
+                &reply(json!({"history":{"years":[{"year":2024,"count":1}]}})),
+            );
+            a.txs.filters.chart = Some(ChartSel {
+                bucket_key: Some("2024-Q2".into()),
+                bucket_label: "Q2 24".into(),
+                segment: None,
+                external: false,
+            });
+        });
+        for expanded in [false, true] {
+            for multiple in [false, true] {
+                rt.update(|a, _| {
+                    a.txs.expanded = expanded;
+                    a.txs.filters.with_fees = multiple;
+                });
+                for _ in 0..4 {
+                    rt.frame(1. / 60.);
+                }
+                let (_, y) = rt.find("txs-filters").unwrap();
+                for key in ["txs-chip-chart", "txs-expand"] {
+                    let (_, cy) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+                    assert!((cy - y).abs() < 1., "{key} is on another line");
+                }
+                assert_eq!(rt.find("txs-clear-all").is_some(), multiple);
+                assert!(rt.find("txs-year-trigger").is_some());
+            }
+        }
+        rt.click("txs-year-trigger");
+        rt.frame(1. / 60.);
+        rt.click("txs-year-2024");
+        assert_eq!(rt.state.txs.period, Period::Year(2024));
     }
 
     #[test]

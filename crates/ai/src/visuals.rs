@@ -583,8 +583,22 @@ fn overview_visual(spec: &Value, payload: &Value, fiat_currency: &str) -> Built 
         ("portfolio_value", unless_missing(field(fiat, "eurBalance"))),
         ("btc_balance", number_value(field(balance, "totalBtc"))),
         ("cost_basis", number_value(field(fiat, "eurCostBasis"))),
-        ("unrealized", unless_missing(field(fiat, "eurUnrealized"))),
-        ("realized_ytd", number_value(field(fiat, "eurRealizedYTD"))),
+        (
+            "unrealized",
+            if basis_complete {
+                unless_missing(field(fiat, "eurUnrealized"))
+            } else {
+                Value::Null
+            },
+        ),
+        (
+            "realized_ytd",
+            if basis_complete {
+                number_value(field(fiat, "eurRealizedYTD"))
+            } else {
+                Value::Null
+            },
+        ),
         ("btc_price", unless_missing(field(price, "rate"))),
         ("price_at", field(price, "timestamp").clone()),
         ("basis_complete", Value::Bool(basis_complete)),
@@ -677,6 +691,11 @@ fn overview_visual(spec: &Value, payload: &Value, fiat_currency: &str) -> Built 
     let mut caveats = Vec::new();
     if reasons.iter().any(|reason| reason == "journals_stale") {
         caveats.push(caveat("journals_stale", None));
+    }
+    if kassiber_envelope::truthy(field(completeness, "bookedBasisOnly"))
+        && !kassiber_envelope::truthy(field(completeness, "quarantineCount"))
+    {
+        caveats.push(caveat("booked_basis_excludes_unconfirmed", None));
     }
     if kassiber_envelope::truthy(field(completeness, "quarantineCount")) {
         caveats.push(caveat(
@@ -1268,7 +1287,7 @@ fn cash_flow_visual(spec: &Value, payload: &Value, fiat_currency: &str) -> Built
         }
     }
     let summary = field(payload, "summary");
-    let totals = dict([
+    let mut totals = dict([
         ("incoming", flow_stats(field(summary, "incoming"))),
         ("outgoing", flow_stats(field(summary, "outgoing"))),
         ("transfers", flow_stats(field(summary, "transfers"))),
@@ -1290,7 +1309,13 @@ fn cash_flow_visual(spec: &Value, payload: &Value, fiat_currency: &str) -> Built
         vec![
             ("x_key", s("period")),
             ("period", field(spec, "period").clone()),
-            ("bucket", s(cash_flow_bucket(field(spec, "period")))),
+            (
+                "bucket",
+                or_value(
+                    field(payload, "bucketSize"),
+                    s(cash_flow_bucket(field(spec, "period"))),
+                ),
+            ),
             (
                 "window",
                 dict([
@@ -1308,6 +1333,9 @@ fn cash_flow_visual(spec: &Value, payload: &Value, fiat_currency: &str) -> Built
             ),
         ],
     );
+    if let Some(peak) = get(summary, "peakMonth") {
+        kassiber_envelope::set(&mut totals, "peak_month", peak.clone());
+    }
     (visual, rows, caveats, vec![("totals", totals)])
 }
 
@@ -2027,7 +2055,10 @@ pub fn render(book: &mut dyn Book, arguments: &Value) -> Result<Value, ToolError
         "cash_flow" => {
             // The Transactions page's dashboard read, with its own pairing.
             let period = field(&report_args, "period").clone();
-            let mut args = vec![("period", period.clone())];
+            let mut args = vec![
+                ("period", period.clone()),
+                ("monthlyBitcoin", Value::Bool(true)),
+            ];
             if period != s("all") {
                 // The dashboard reads a bounded period only between exact bounds.
                 let now = crate::clock::now_iso();
@@ -2119,7 +2150,8 @@ mod tests {
         );
         let stats = &extras.iter().find(|(key, _)| *key == "stats").unwrap().1;
         assert_eq!(field(stats, "basis_complete"), &Value::Bool(false));
-        assert_eq!(number(field(stats, "unrealized")), Some(20.0));
+        assert_eq!(number(field(stats, "unrealized")), None);
+        assert_eq!(number(field(stats, "realized_ytd")), None);
     }
 
     #[test]

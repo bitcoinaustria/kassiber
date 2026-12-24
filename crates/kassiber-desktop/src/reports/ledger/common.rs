@@ -8,16 +8,6 @@ use crate::theme::Tk;
 use crate::txdetail::widgets::{self as w, Variant};
 use crate::ui::{ic, surface};
 
-/// The window width the web's media queries test (`sm` 640, `lg` 1024, `xl` 1280, `2xl` 1536;
-/// CSS media queries take rem at the initial 16 px, not the scaled root).
-pub fn win_w(app: &App, cx: &Cx<App>) -> f32 {
-    let w = cx
-        .layout_size("sh-root")
-        .map(|[w, _]| w)
-        .unwrap_or(app.shell.window_w);
-    if w > 0.0 { w } else { 1440.0 }
-}
-
 /// `screenShellClassName` on the app's spacing scale (`Tk::page_pad`, `Tk::section_gap`).
 pub fn shell(tk: &Tk) -> El {
     col()
@@ -287,11 +277,10 @@ pub fn sens(s: impl Into<String>, style: TextStyle, color: Color, hidden: bool) 
 // 1.5 rem inset; and Review's centred empty state. Status colour only where something needs
 // the owner (no green "all good" figures).
 
-/// One segment of [`seg_tabs`].
+/// One address result filter.
 pub struct Seg {
     pub key: String,
     pub label: String,
-    pub glyph: Option<&'static Icon>,
     /// A status dot before the label (Reconcile's result filters).
     pub dot: Option<Color>,
     pub count: Option<String>,
@@ -309,16 +298,11 @@ impl Seg {
         Seg {
             key: key.into(),
             label: label.into(),
-            glyph: None,
             dot: None,
             count: None,
             active,
             on: std::rc::Rc::new(on),
         }
-    }
-    pub fn glyph(mut self, g: &'static Icon) -> Seg {
-        self.glyph = Some(g);
-        self
     }
     pub fn dot(mut self, c: Color) -> Seg {
         self.dot = Some(c);
@@ -330,42 +314,23 @@ impl Seg {
     }
 }
 
-/// A segmented track whose segments can carry a glyph, a status dot and a count (Reconcile's
-/// modes and result filters). `tabs` makes it a tab list (else a group of toggle
-/// buttons, as a filter is).
-pub fn seg_tabs(tk: &Tk, key: &str, label: String, tabs: bool, items: Vec<Seg>) -> El {
-    seg_track(tk, key, label, tabs, items, false)
-}
-
-/// [`seg_tabs`] whose segments wrap onto further rows when the track runs out of width (a
-/// filter in a card that can get narrow), instead of being cut off.
-pub fn seg_tabs_wrap(tk: &Tk, key: &str, label: String, tabs: bool, items: Vec<Seg>) -> El {
-    seg_track(tk, key, label, tabs, items, true)
-}
-
-fn seg_track(tk: &Tk, key: &str, label: String, tabs: bool, items: Vec<Seg>, wrap: bool) -> El {
-    // The shared `ui::segmented` look (soft pill track, the chosen segment raised), drawn here
-    // because the shared `segment` has no glyph, status dot or count.
+/// A wrapping group of filters with accessible labels, status dots and counts.
+pub fn filters(tk: &Tk, key: &str, label: String, items: Vec<Seg>) -> El {
     let h = tk.r(1.75);
     let sh = h - 4.0;
     let track = row().key(key.to_owned());
-    let track = if wrap {
-        track.min_h(h).flex_wrap().shrink()
-    } else {
-        track.h(h)
-    };
     let mut track = track
+        .min_h(h)
+        .flex_wrap()
+        .shrink()
         .padding(2.0)
         .gap(2.0)
         .center_y()
         .self_start()
         .radius(h / 2.0)
         .fill(crate::ui::button::soft_fill(tk))
-        .role(if tabs { "tablist" } else { "group" })
+        .role("group")
         .label(label);
-    if tabs {
-        track = track.focus_group();
-    }
     for s in items {
         let ink = if s.active { tk.fg } else { tk.muted_fg };
         let name = match &s.count {
@@ -380,15 +345,12 @@ fn seg_track(tk: &Tk, key: &str, label: String, tabs: bool, items: Vec<Seg>, wra
             .gap(tk.r(0.375))
             .center_y()
             .radius(sh / 2.0)
-            .role(if tabs { "tab" } else { "button" })
+            .role("button")
             .checked(s.active)
             .label(name)
             .focusable(true)
             .cursor(rune::Cursor::Pointer)
             .on_press(move |a: &mut App| on(a));
-        if tabs {
-            b = b.focus_selected(s.active);
-        }
         if s.active {
             b = b
                 .fill(if tk.dark { tk.muted } else { tk.card })
@@ -400,9 +362,6 @@ fn seg_track(tk: &Tk, key: &str, label: String, tabs: bool, items: Vec<Seg>, wra
                 });
         } else {
             b = b.hover(tk.fg.alpha(0.05));
-        }
-        if let Some(g) = s.glyph {
-            b = b.child(ic(g, tk.r(0.75), ink));
         }
         if let Some(d) = s.dot {
             b = b.child(crate::ui::dot(tk.r(0.375), d).a11y_hidden());

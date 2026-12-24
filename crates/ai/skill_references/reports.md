@@ -404,6 +404,10 @@ kassiber --format csv --output journal-entries.csv reports journal-entries
 
 ## Balance history
 
+For a nonzero holding in an asset other than Bitcoin, a null `market_value`
+means the book has no local quote for that period. Keep the quantity and
+cost basis separate from the missing valuation.
+
 ```bash
 kassiber --format plain reports balance-history --interval month
 kassiber --format csv --output balance-history.csv reports balance-history --interval week
@@ -641,8 +645,14 @@ files for the selected tax year. It calls the daemon kind
 kassiber --machine reports cross-check --tool blockpit --file blockpit.csv --year 2025
 ```
 
+The default comparison covers BTC and L-BTC. For other historical crypto,
+the user can select **Include other crypto assets** in Reconcile or add
+`--include-other-assets` to the CLI command. Counts then include each swap
+leg and separate fee, with the original file row repeated. Cite the asset
+and direction with the row number. An empty swap value is unknown.
+
 Reads the tool's transaction CSV without importing it and pairs its rows with
-the book's (transaction id first, then exact amount within a day). `counts`
+the book's (transaction ID first, then amount within 26 hours). `counts`
 splits rows into `different`, `only_tool`, `only_kassiber`,
 `excluded_in_kassiber`, `matched` and `not_comparable`; `tax_differences`
 counts differences that change a tax result (amount, value, type, tax year),
@@ -654,6 +664,26 @@ and uncompared assets. Quote rows by their `kassiber.ref` / `tool.row`. The
 **Reconcile** screen's CoinTracking & Blockpit mode shows the same result; `--xlsx` writes it.
 
 ## Source of funds (Mittelherkunftsnachweis)
+
+For a missing P2P trade, use `ui.source_funds.bank_lines.p2p` with a
+stored `line_id` or the owner's signed decimal `amount`, `currency`
+and `booking_date`. Negative means fiat paid. When the payment is lost,
+use `estimate` (`buy` or `sell`), `currency` and an approximate `booking_date`
+with a window of up to 31 days on each side. Report each candidate's
+`estimated_market_value` as a local benchmark only. Leave the actual payment,
+premium and tax basis unknown. Never request banking text,
+account numbers or a statement path. Show competing payments, exclusions,
+fees and benchmark coverage. A candidate is a question for the owner.
+Confirm the economics separately before considering a provenance link.
+Never pass a candidate to bank-line acceptance as an exact suggestion.
+
+Compare up to 250 known payments with `payments` and `days`. For confirmed
+economics, plan one `p2p_batch` with the same fields, `expected_fingerprint`
+from the response and optional `except_transaction_ids`. Only unique
+matches qualify. Alternatively copy a returned `p2p_trade` operation.
+Set the platform only if known. Show the exact proposal for one approval.
+A null payment saves only a market estimate. Use `history: true` for
+annual premium coverage and `retract_operation` for a saved estimate.
 
 Target-anchored proof-of-source workflow: pick the outgoing target
 transaction (e.g. a planned exchange sale), link upstream funding evidence,

@@ -1,5 +1,7 @@
 //! Native selections stay in this screen until navigation or dismissal.
 //! Show numbered files and confirm only the destinations proposed by the book.
+//! Two kinds of file are handed over one at a time, after the daemon checked the original
+//! bytes again: a bank statement to its comparison, a public wallet policy to its review.
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -14,12 +16,15 @@ use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::{
     button::{Size, Variant, button},
-    ic, tag,
+    ic,
+    reveal::Reveal,
+    tag,
 };
 
 mod batch;
 
 const KIND: &str = "ui.wallets.inbox_preview";
+const SELECT: &str = "ui.wallets.inbox_select";
 const TAG: &str = "wallets.inbox.preview";
 const PAGE: usize = 6;
 
@@ -28,6 +33,7 @@ pub(super) struct State {
     picker: Option<Arc<()>>,
     ticket: Option<Ticket>,
     paths: Vec<String>,
+    selecting: Option<usize>,
     preview: Option<Preview>,
     page: usize,
     show_alternatives: bool,
@@ -93,6 +99,18 @@ fn active(app: &App) -> bool {
 }
 
 impl State {
+    pub(super) fn reviewing(&self) -> bool {
+        self.plan.is_some()
+    }
+
+    pub(super) fn title(&self) -> String {
+        t(if self.reviewing() || self.applying.is_some() {
+            "connections:inbox.batch.plan"
+        } else {
+            "connections:inbox.title"
+        })
+    }
+
     pub(super) fn previewing(&self) -> bool {
         self.preview.is_some() || self.applying.is_some()
     }
@@ -180,6 +198,42 @@ fn pick(app: &mut App, tx: &mut Tx, folder: bool) {
     }
 }
 
+fn setup(app: &mut App, index: usize) {
+    let inbox = &app.wallets.imports.inbox;
+    if !active(app) || inbox.busy() || inbox.plan.is_some() || inbox.completed.contains(&index) {
+        return;
+    }
+    let Some(item) = inbox
+        .preview
+        .as_ref()
+        .and_then(|p| p.files.iter().find(|f| f.index == index))
+        .filter(|item| item.actionable(app))
+    else {
+        return;
+    };
+    if item.format == "sparrow_wallet" {
+        crate::wallets::add::open_sparrow_export(app);
+        return;
+    }
+    let Some(digest) = item.handoff() else {
+        // Manual setup starts empty. A detected heading never grants access
+        // to the original file or enables a connection.
+        if let Some(src) = source(app, &item.format) {
+            open_file_setup(app, src.id);
+        }
+        return;
+    };
+    if inbox.paths.is_empty() {
+        return;
+    }
+    let args = json!({"paths":inbox.paths,"index":index,"digest":digest,"expected_scope":app.expected_scope()});
+    let ticket = app.send_ticket(SELECT, args, TAG);
+    let inbox = &mut app.wallets.imports.inbox;
+    inbox.ticket = Some(ticket);
+    inbox.selecting = Some(index);
+    inbox.failed = false;
+}
+
 impl Item {
     fn binding(&self) -> Option<&str> {
         if matches!(
@@ -202,6 +256,36 @@ impl Item {
     }
 }
 
+fn selected(app: &mut App, index: usize, r: &Reply) -> Option<()> {
+    if r.error.is_some() || r.kind != SELECT {
+        return None;
+    }
+    let format = r.data["source_format"].as_str()?;
+    let item = app
+        .wallets
+        .imports
+        .inbox
+        .preview
+        .as_ref()?
+        .files
+        .iter()
+        .find(|f| f.index == index)?;
+    if item.handoff().is_none() || item.format != format || app.prefs.hide_sensitive() {
+        return None;
+    }
+    if item.bank() {
+        crate::review::open_statement(app, &r.data["payment_rows"]);
+    } else {
+        let public = r.data["wallet_material"]
+            .as_str()
+            .filter(|s| !s.is_empty())?
+            .to_owned();
+        // The import review checks the policy again in this book before any save.
+        crate::wallets::add::open_public_export(app, public);
+    }
+    Some(())
+}
+
 pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
     if batch::reply(app, tag, r) {
         return;
@@ -222,16 +306,20 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
         app.wallets.imports.inbox = State::default();
         return;
     }
+    if let Some(index) = app.wallets.imports.inbox.selecting.take() {
+        app.wallets.imports.inbox.failed = selected(app, index, r).is_none();
+        return;
+    }
     let inbox = &mut app.wallets.imports.inbox;
     if r.error.is_none() && r.kind == KIND {
         inbox.preview = Preview::deserialize(&r.data).ok();
     }
     inbox.failed = inbox.preview.is_none();
-    if !inbox
-        .preview
-        .as_ref()
-        .is_some_and(|p| p.files.iter().any(|f| f.binding().is_some()))
-    {
+    if !inbox.preview.as_ref().is_some_and(|p| {
+        p.files
+            .iter()
+            .any(|f| f.binding().is_some() || f.handoff().is_some())
+    }) {
         inbox.paths.clear();
     }
 }
@@ -242,6 +330,8 @@ fn source(app: &App, format: &str) -> Option<&'static crate::overview::add_conne
     items(app).into_iter().find(|src| {
         !src.planned
             && match format {
+                "wallet_material" => src.id == "descriptor",
+                "sparrow_wallet" => src.id == "sparrow",
                 "bip329" => src.id == "bip329",
                 "coinosv3_csv" => src.id == "coinos",
                 _ => meta(src.id).source_format == Some(format),
@@ -261,7 +351,11 @@ fn open_file_setup(app: &mut App, source_id: &'static str) {
 fn reason(item: &Item) -> String {
     if let ("duplicate", Some(first)) = (item.status.as_str(), item.duplicate_of) {
         return tr(
-            "connections:inbox.identical",
+            if item.reason == "same_descriptor" {
+                "connections:inbox.sameWallet"
+            } else {
+                "connections:inbox.identical"
+            },
             &[("index", &first.to_string())],
         );
     }
@@ -269,6 +363,11 @@ fn reason(item: &Item) -> String {
         "recognized" => "connections:inbox.recognized",
         "crypto_history" => "connections:inbox.assets",
         "review_rows" => "connections:inbox.reviewRows",
+        "public_only" => "connections:inbox.publicOnly",
+        "unlock_sparrow" => "connections:inbox.unlockSparrow",
+        "check_sparrow" => "connections:inbox.checkSparrow",
+        "setup_wallet" if item.public_export() => "connections:inbox.public",
+        "setup_wallet" => "connections:inbox.wallet",
         "match_labels" => "connections:inbox.labels",
         "review_evidence" if matches!(item.format.as_str(), "bank_csv" | "camt053") => {
             "connections:inbox.bank"
@@ -290,9 +389,80 @@ impl Item {
         matches!(self.status.as_str(), "ready" | "needs_input")
     }
 
+    fn public_export(&self) -> bool {
+        self.status == "needs_input"
+            && self.format == "wallet_material"
+            && matches!(self.reason.as_str(), "setup_wallet" | "public_only")
+            && self.digest.as_ref().is_some_and(|d| !d.is_empty())
+    }
+
+    /// The fingerprint a file is handed over with, to a comparison or a review.
+    fn handoff(&self) -> Option<&str> {
+        self.digest
+            .as_deref()
+            .filter(|d| !d.is_empty() && (self.bank() || self.public_export()))
+    }
+
+    fn proposed(&self) -> bool {
+        self.suggested_source == Some(self.index)
+            || self.suggested_sources.contains(&self.index)
+            || self.export_group.contains(&self.index)
+    }
+
+    /// Whether this file has an own next step beside the plan for the selection.
+    fn actionable(&self, app: &App) -> bool {
+        let hidden = app.prefs.hide_sensitive();
+        if self.bank() {
+            return !hidden && self.handoff().is_some();
+        }
+        let Some(src) = source(app, &self.format) else {
+            return false;
+        };
+        match self.format.as_str() {
+            "sparrow_wallet" => {
+                !hidden
+                    && self.status == "needs_input"
+                    && self.digest.is_none()
+                    && matches!(self.reason.as_str(), "unlock_sparrow" | "check_sparrow")
+            }
+            "wallet_material" => {
+                self.public_export() && !hidden
+                    || self.status == "needs_input"
+                        && self.reason == "setup_wallet"
+                        && self.digest.is_none()
+            }
+            _ => {
+                (src.id == "bip329" || meta(src.id).source_format.is_some())
+                    && (self.status == "needs_input"
+                        || (!hidden && !self.overlaps.is_empty() && !self.proposed()))
+            }
+        }
+    }
+
     fn alternative(&self) -> bool {
         self.suggested_source.is_some_and(|i| i != self.index)
             || (!self.suggested_sources.is_empty() && !self.suggested_sources.contains(&self.index))
+    }
+
+    // Link only the files in the same daemon suggestion, never files that
+    // merely share dates or have unresolved overlaps. Use no path or digest.
+    fn suggestion_group(&self, hidden: bool) -> Option<String> {
+        if hidden {
+            return None;
+        }
+        let mut sources = self.suggested_sources.clone();
+        if sources.is_empty() {
+            sources.push(self.suggested_source?);
+        }
+        sources.sort_unstable();
+        sources.dedup();
+        Some(format!("inbox-sources-{sources:?}"))
+    }
+
+    fn bank(&self) -> bool {
+        self.status == "needs_input"
+            && self.reason == "review_evidence"
+            && matches!(self.format.as_str(), "bank_csv" | "camt053")
     }
 }
 
@@ -326,20 +496,22 @@ impl Coverage {
 fn period(tk: &Tk, c: &Coverage, bounds: (i64, i64), color: rune::Color) -> El {
     let (a, b) = c.range().unwrap_or(bounds);
     let dates = c.dates();
+    let endpoint = || crate::ui::dot(tk.r(0.5), color).group_scale(1.35);
     let mut bar = row().w_full().center_y().a11y_hidden();
     for (n, active) in [(a - bounds.0, false), (b - a, true), (bounds.1 - b, false)] {
         if active {
-            bar = bar.child(crate::ui::dot(tk.r(0.5), color));
+            bar = bar.child(endpoint());
         }
         if n > 0 {
             bar = bar.child(
                 rune::el()
                     .grow(n as f32)
                     .h(if active { 3. } else { 1. })
-                    .fill(if active { color } else { tk.input }),
+                    .fill(if active { color.alpha(0.65) } else { tk.input })
+                    .group_fill(if active { color } else { tk.input }),
             );
             if active {
-                bar = bar.child(crate::ui::dot(tk.r(0.5), color));
+                bar = bar.child(endpoint());
             }
         }
     }
@@ -351,6 +523,7 @@ fn period(tk: &Tk, c: &Coverage, bounds: (i64, i64), color: rune::Color) -> El {
         ))
         .font(tk.txs(400.))
         .color(tk.muted_fg)
+        .group_color(tk.fg)
         .wrap(),
     )
 }
@@ -373,10 +546,7 @@ fn result_row(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item, bounds: Option<(i64
     let hidden = app.prefs.hide_sensitive();
     let done = inbox.completed.contains(&item.index);
     let alternative = !hidden && item.alternative();
-    let proposed = !hidden
-        && (item.suggested_source == Some(item.index)
-            || item.suggested_sources.contains(&item.index)
-            || item.export_group.contains(&item.index));
+    let proposed = !hidden && item.proposed();
     let (label, glyph, ink) = match item.status.as_str() {
         "ready" if done => ("connections:inbox.imported", &I::CIRCLE_CHECK, tk.good.text),
         "ready" if alternative => ("connections:inbox.alternative", &I::COPY, tk.muted_fg),
@@ -389,6 +559,7 @@ fn result_row(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item, bounds: Option<(i64
             ("connections:inbox.input", &I::CIRCLE_HELP, tk.warn.text)
         }
         "ready" => ("connections:inbox.ready", &I::CIRCLE_CHECK, tk.good.text),
+        _ if item.public_export() => ("connections:inbox.ready", &I::CIRCLE_CHECK, tk.good.text),
         _ => ("connections:inbox.input", &I::CIRCLE_HELP, tk.warn.text),
     };
     let src = source(app, &item.format);
@@ -506,22 +677,34 @@ fn result_row(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item, bounds: Option<(i64
         None
     };
     if let Some(message) = note {
-        info = info.child(text(message).font(tk.txs(400.)).color(tk.muted_fg).wrap());
+        info = info.child(
+            text(message)
+                .font(tk.txs(400.))
+                .color(tk.muted_fg)
+                .group_color(tk.fg)
+                .wrap(),
+        );
     }
     line = line.child(info);
-    // Manual setup starts empty. A detected heading never grants access
-    // to the original file or enables a connection.
-    if !done
-        && !inbox.busy()
-        && (item.status == "needs_input" || (!hidden && !item.overlaps.is_empty() && !proposed))
-        && let Some(src) = src
-        && meta(src.id).source_format.is_some()
-    {
-        let action = t("connections:inbox.setup");
+    if done || inbox.busy() {
+        if item.coverage.is_some() && !hidden {
+            line = line.child(rune::el().w(tk.r(5.75)).a11y_hidden());
+        }
+    } else if item.actionable(app) {
+        let index = item.index;
+        let action = t(if item.bank() {
+            "connections:inbox.compare"
+        } else if item.format == "sparrow_wallet" {
+            "connections:inbox.addDescriptor"
+        } else if item.handoff().is_some() {
+            "connections:inbox.review"
+        } else {
+            "connections:inbox.setup"
+        });
         line = line.child(
             button(
                 tk,
-                format!("imports-setup-{}", item.index),
+                format!("imports-setup-{index}"),
                 Variant::Outline,
                 Size::Sm,
                 Some(&I::ARROW_RIGHT),
@@ -529,12 +712,12 @@ fn result_row(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item, bounds: Option<(i64
                 true,
             )
             .label(format!("{action} · {number}"))
-            .on_press(move |a: &mut App| open_file_setup(a, src.id)),
+            .on_press(move |a: &mut App| setup(a, index)),
         );
     }
     let mut card = crate::ui::surface(tk)
-        .key(format!("inbox-file-{}", item.index))
         .w_full()
+        .group_border(tk.sky.solid.alpha(0.55))
         .padding(tk.r(1.))
         .gap(tk.r(0.5))
         .child(line);
@@ -583,7 +766,12 @@ fn result_row(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item, bounds: Option<(i64
             );
         }
     }
-    card
+    let host = col().key(format!("inbox-file-{}", item.index)).w_full();
+    match item.suggestion_group(hidden) {
+        Some(group) => host.reveal_shared(group),
+        None => host.reveal_group(),
+    }
+    .child(card)
 }
 
 fn completed(app: &mut App, index: usize) {
@@ -881,7 +1069,11 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
     })
     .key("inbox-drop")
     .w_full()
-    .padding(tk.r(if compact { 0.75 } else { 1.25 }))
+    .padding(if compact {
+        tk.card_gap()
+    } else {
+        tk.page_pad().max(tk.r(1.25))
+    })
     .gap(tk.r(0.625))
     .radius(tk.r(0.75))
     .border(1., if st.hover { tk.ring } else { tk.border })
@@ -929,7 +1121,11 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
                 a.wallets.imports.inbox.hover = hover && active(a);
             });
     }
-    let mut body = col().key("inbox-body").w_full().gap(tk.r(0.75)).child(drop);
+    let mut body = col()
+        .key("inbox-body")
+        .w_full()
+        .gap(tk.section_gap())
+        .child(drop);
     if let Some(receipt) = &st.receipt
         && !app.prefs.hide_sensitive()
     {
@@ -961,9 +1157,22 @@ pub(super) fn scene(app: &mut App) {
             {"index":4,"format":"unknown","status":"blocked","reason":"opaque_backup"},
             {"index":5,"format":"unknown","status":"unsupported","reason":"unknown"},
             {"index":6,"format":"cointracking_csv","status":"ready","reason":"crypto_history","rows":2,"digest":"fixture-3","coverage":{"first_date":"2021-03-08","last_date":"2022-10-12","asset_count":4}},
-            {"index":7,"format":"generic_ledger","status":"needs_input","reason":"map_columns"}
+            {"index":7,"format":"generic_ledger","status":"needs_input","reason":"map_columns"},
+            {"index":8,"format":"wallet_material","status":"needs_input","reason":"setup_wallet","digest":"fixture-4"}
         ],"truncated":false
     })).expect("synthetic inbox scene"));
+}
+
+pub(super) fn scene_hot(app: &mut App) {
+    crate::wallets::scene_route(app, "/imports");
+    app.wallets.imports.inbox.preview = Some(serde_json::from_value(json!({
+        "files":[
+            {"index":1,"format":"wallet_material","status":"needs_input","reason":"public_only","digest":"fixture-1"},
+            {"index":2,"format":"sparrow_wallet","status":"needs_input","reason":"unlock_sparrow"},
+            {"index":3,"format":"wallet_material","status":"duplicate","reason":"same_descriptor","duplicate_of":1},
+            {"index":4,"format":"bitstamp_csv","status":"ready","reason":"recognized","rows":518,"digest":"fixture-4"}
+        ],"truncated":false
+    })).expect("synthetic wallet preview"));
 }
 
 pub(super) fn scene_coverage(app: &mut App) {
@@ -986,6 +1195,11 @@ fn complementary_exports(app: &mut App) {
 pub(super) fn scene_plan(app: &mut App) {
     scene_coverage(app);
     batch::scene(app);
+}
+
+pub(super) fn scene_sparrow(app: &mut App) {
+    scene_hot(app);
+    setup(app, 2);
 }
 
 pub(super) fn scene_details(app: &mut App, empty: bool) {
@@ -1036,6 +1250,23 @@ mod tests {
         a.locked = false;
         a.sent.clear();
         a
+    }
+
+    #[test]
+    fn only_explicit_suggestions_link_coverage_in_visible_mode() {
+        let mut a = start();
+        complementary_exports(&mut a);
+        let files = &mut a.wallets.imports.inbox.preview.as_mut().unwrap().files;
+        files[2].suggested_sources.reverse();
+        let group = files[0].suggestion_group(false);
+        assert!(group.is_some());
+        assert_eq!(group, files[1].suggestion_group(false));
+        assert_eq!(group, files[2].suggestion_group(false));
+        assert!(files[3].suggestion_group(false).is_none());
+        assert!(files.iter().all(|i| i.suggestion_group(true).is_none()));
+        files[0].suggested_sources.clear();
+        files[0].suggested_source = Some(1);
+        assert_ne!(group, files[0].suggestion_group(false));
     }
 
     #[test]
@@ -1288,6 +1519,271 @@ mod tests {
     }
 
     #[test]
+    fn page_spacing_follows_the_available_area_and_aligns_the_title() {
+        for (size, inset, gap) in [
+            ((980., 700.), 16., 16.),
+            ((1250., 820.), 20., 16.),
+            ((2000., 1255.), 24., 16.),
+            ((1800., 680.), 16., 16.),
+        ] {
+            let spec = rune::App::new(rune::AppSpec::<App> {
+                fonts: crate::FONTS,
+                families: (crate::sans_stack(), crate::MONO),
+                ..rune::AppSpec::new("Kassiber", size, start, crate::view)
+            });
+            let mut rt = spec.headless_runtime(size, rune::Env::new(true, 1.));
+            rt.state.onboarding.identity = Some(Default::default());
+            rt.state.prefs.nav_collapsed = false;
+            for _ in 0..3 {
+                rt.frame(1. / 60.);
+            }
+            let rect = |key| rt.presented(key).unwrap().0;
+            let [x, y, w, _] = rect("app-main");
+            let [left, top, width, height] = rect("inbox-drop");
+            assert_eq!([left - x, top - y, x + w - left - width], [inset; 3]);
+            assert_eq!(rect("imports-manual")[1] - top - height, gap);
+            if size.0 >= 1100. {
+                assert_eq!(rect("sh-page-title")[0], left);
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "tooling")]
+    fn navigation_returns_to_the_same_sources_before_consuming_history() {
+        let spec = rune::App::new(rune::AppSpec::<App> {
+            fonts: crate::FONTS,
+            families: (crate::sans_stack(), crate::MONO),
+            setup: Some(crate::setup),
+            ..rune::AppSpec::new("Kassiber", (980., 700.), start, crate::view)
+        });
+        let mut rt = spec.headless_runtime((980., 700.), rune::Env::new(true, 1.));
+        rt.state.onboarding.identity = Some(Default::default());
+        rt.state.back = vec![Route("/connections".into())];
+        complementary_exports(&mut rt.state);
+        rt.state.wallets.imports.inbox.show_alternatives = true;
+        batch::scene(&mut rt.state);
+        let render = |rt: &mut rune::Runtime<App>| {
+            rt.invalidate();
+            for _ in 0..3 {
+                rt.frame(1. / 60.);
+            }
+            rt.accessibility_json().to_string()
+        };
+        let tree = render(&mut rt);
+        assert!(tree.contains(&t("connections:inbox.batch.plan")));
+        assert!(!tree.contains(&t("connections:inbox.title")));
+        rt.click("inbox-plan-all");
+        assert!(render(&mut rt).contains(&t("connections:inbox.batch.all")));
+        rt.click("sh-back");
+        assert!(render(&mut rt).contains(&t("connections:inbox.title")));
+        let inbox = &rt.state.wallets.imports.inbox;
+        assert!(inbox.plan.is_none() && inbox.preview.is_some() && inbox.show_alternatives);
+        rt.click("sh-back");
+        assert_eq!(rt.state.route.path(), "/connections");
+    }
+
+    #[test]
+    #[cfg(feature = "tooling")]
+    fn complementary_exports_can_be_expanded_and_masked() {
+        let spec = rune::App::new(rune::AppSpec::<App> {
+            fonts: crate::FONTS,
+            families: (crate::sans_stack(), crate::MONO),
+            setup: Some(crate::setup),
+            ..rune::AppSpec::new("Kassiber", (1250., 820.), start, crate::view)
+        });
+        let mut rt = spec.headless_runtime((1250., 820.), rune::Env::new(true, 1.));
+        complementary_exports(&mut rt.state);
+        let render = |rt: &mut rune::Runtime<App>| {
+            rt.invalidate();
+            for _ in 0..3 {
+                rt.frame(1. / 60.);
+            }
+            rt.accessibility_json().to_string()
+        };
+        let tree = render(&mut rt);
+        let note = tr("connections:inbox.useTogether", &[("indices", "1, 3")]);
+        let alternative = tr("connections:inbox.coveredTogether", &[("indices", "1, 3")]);
+        assert!(
+            tree.contains(&note) && !tree.contains(&alternative),
+            "{note} {tree}"
+        );
+        rt.click("inbox-alternatives");
+        assert!(render(&mut rt).contains(&alternative));
+        rt.state.prefs.privacy = Privacy::HideAmounts;
+        let tree = render(&mut rt);
+        assert!(
+            !tree.contains(&note) && !tree.contains(&alternative) && !tree.contains("2019-01-03")
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "tooling")]
+    fn preview_and_target_picker_hide_paths_and_respect_privacy() {
+        let spec = rune::App::new(rune::AppSpec::<App> {
+            fonts: crate::FONTS,
+            families: (crate::sans_stack(), crate::MONO),
+            setup: Some(crate::setup),
+            on_key: Some(crate::on_key),
+            ..rune::AppSpec::new("Kassiber", (1440., 900.), start, crate::view)
+        });
+        let mut rt = spec.headless_runtime((1440., 900.), rune::Env::new(true, 1.));
+        preview(&mut rt.state);
+        let render = |rt: &mut rune::Runtime<App>| {
+            rt.invalidate();
+            for _ in 0..3 {
+                rt.frame(1. / 60.);
+            }
+            let tree = rt.accessibility_json();
+            let findings = crate::checks::a11y_findings(rt, &rt.elements());
+            assert!(findings.is_empty(), "{findings:?}");
+            assert!(!tree.to_string().contains("chosen-directory"));
+            assert!(!tree.to_string().contains("synthetic-statement.csv"));
+        };
+        let has = |rt: &rune::Runtime<App>, k: &str| {
+            rt.elements().iter().any(|e| e.key.as_deref() == Some(k))
+        };
+        render(&mut rt);
+        assert!(has(&rt, "imports-setup-1"));
+        assert!(!has(&rt, "imports-setup-2"));
+        assert!(!has(&rt, "inbox-file-2") && !has(&rt, "inbox-file-4"));
+        assert!(has(&rt, "inbox-details") && !has(&rt, "imports-tabs"));
+        rt.click("inbox-details");
+        render(&mut rt);
+        assert!(rt.state.wallets.imports.inbox.show_details);
+        assert!(
+            rt.accessibility_json().to_string().contains(&reason(
+                &rt.state
+                    .wallets
+                    .imports
+                    .inbox
+                    .preview
+                    .as_ref()
+                    .unwrap()
+                    .files[1]
+            ))
+        );
+        assert!(!has(&rt, "inbox-file-2") && !has(&rt, "imports-setup-4"));
+        let visible = rt.accessibility_json().to_string();
+        assert!(visible.contains("2021-08-15"));
+        assert!(visible.contains(&t("connections:inbox.feeConflict")));
+        assert!(visible.contains(&t("connections:inbox.multipleConflict")));
+        rt.state.prefs.privacy = Privacy::HideAmounts;
+        render(&mut rt);
+        let masked = rt.accessibility_json().to_string();
+        assert!(!masked.contains("2021-08-15"));
+        assert!(!masked.contains(&t("connections:inbox.feeConflict")));
+        assert!(!masked.contains(&t("connections:inbox.multipleConflict")));
+        rt.state.prefs.privacy = Privacy::HideAll;
+        render(&mut rt);
+        assert!(!has(&rt, "inbox-drop"));
+        assert!(!has(&rt, "imports-setup-1"));
+        rt.state.prefs.privacy = Privacy::HideAmounts;
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Escape,
+            mods: rune::Mods::default(),
+        });
+        render(&mut rt);
+        assert!(rt.state.wallets.imports.inbox.paths.is_empty());
+    }
+
+    #[test]
+    fn bank_handoff_rechecks_the_selection_and_never_opens_a_retained_import() {
+        let mut a = start();
+        a.onboarding.identity = Some(Default::default());
+        a.reads.insert(
+            "ui.profiles.snapshot".into(),
+            Reply {
+                kind: "ui.profiles.snapshot".into(),
+                data: json!({"activeWorkspaceId":"w","activeProfileId":"p"}),
+                error: None,
+                error_detail: Value::Null,
+                elapsed: std::time::Duration::ZERO,
+            },
+        );
+        inspect(&mut a, &[PathBuf::from("chosen-directory")]);
+        deliver(
+            &mut a,
+            KIND,
+            json!({"files":[{"index":1,"format":"bank_csv","status":"needs_input","reason":"review_evidence","digest":"sample"}],"truncated":false}),
+        );
+        a.prefs.privacy = Privacy::HideAmounts;
+        setup(&mut a, 1);
+        assert_eq!(a.sent.len(), 1);
+        a.prefs.privacy = Privacy::Normal;
+        setup(&mut a, 1);
+        assert_eq!(a.sent.last().unwrap().1["digest"], "sample");
+        deliver(
+            &mut a,
+            SELECT,
+            json!({"source_format":"bank_csv","payment_rows":[
+                {"position":2,"booking_date":"2025-04-03","amount":"-395.00","currency":"EUR"},
+                {"position":3,"booking_date":"2025-04-04","amount":"200.00","currency":"EUR"}
+            ]}),
+        );
+        assert_eq!(a.route.0, crate::custody::route::STATEMENT);
+        let bank_calls = a
+            .sent
+            .iter()
+            .filter(|(k, _)| k.starts_with("ui.source_funds."))
+            .collect::<Vec<_>>();
+        assert_eq!(bank_calls.len(), 1);
+        assert_eq!(bank_calls[0].0, "ui.source_funds.bank_lines.p2p");
+        assert_eq!(
+            bank_calls[0].1,
+            json!({"expected_scope":a.expected_scope(),"days":3,"payments":[
+                {"booking_date":"2025-04-03","amount":"-395.00","currency":"EUR"},
+                {"booking_date":"2025-04-04","amount":"200.00","currency":"EUR"}
+            ]})
+        );
+    }
+
+    #[test]
+    fn manual_setup_never_receives_the_file_and_other_answers_fail_closed() {
+        let mut a = start();
+        preview(&mut a);
+        // A copy and a blocked file offer nothing.
+        setup(&mut a, 2);
+        setup(&mut a, 4);
+        assert!(!a.ov.add_open && a.sent.len() == 1);
+        for (index, source) in [(3, "cointracking"), (1, "bitstamp")] {
+            setup(&mut a, index);
+            assert!(a.ov.add_open);
+            assert_eq!(a.wallets.add.form_for, source);
+            assert!(a.wallets.add.form.source_file.text.is_empty());
+            crate::wallets::add::close(&mut a);
+        }
+        assert!(!a.sent.iter().any(|(k, _)| k == SELECT));
+
+        let mut a = start();
+        inspect(&mut a, &[PathBuf::from("chosen-directory")]);
+        deliver(
+            &mut a,
+            KIND,
+            json!({"files":[{"index":1,"format":"wallet_material","status":"needs_input","reason":"public_only","digest":"d"}],"truncated":false}),
+        );
+        setup(&mut a, 1);
+        deliver(
+            &mut a,
+            SELECT,
+            json!({"source_format":"bank_csv","payment_rows":[]}),
+        );
+        assert!(!a.ov.add_open && a.wallets.imports.inbox.failed);
+    }
+
+    #[test]
+    fn successful_handoff_is_not_offered_again_in_the_same_preview() {
+        let mut a = start();
+        preview(&mut a);
+        completed(&mut a, 3);
+        setup(&mut a, 3);
+        assert_eq!(a.sent.len(), 1);
+        assert!(!a.ov.add_open);
+        assert!(dismiss(&mut a));
+        assert!(a.wallets.imports.inbox.completed.is_empty());
+    }
+
+    #[test]
     fn discarded_files_do_not_consume_pages_or_reopen_the_catalog() {
         let mut a = start();
         inspect(&mut a, &[PathBuf::from("chosen-directory")]);
@@ -1301,5 +1797,116 @@ mod tests {
         let preview = st.preview.as_ref().unwrap();
         assert!(!preview.files.iter().any(Item::candidate));
         assert!(filtered_files(&a.tk(), preview, false, true).is_some());
+        setup(&mut a, 201);
+        assert_eq!(a.sent.len(), 1);
+    }
+
+    #[test]
+    fn public_selection_prefills_local_review_and_respects_privacy_at_delivery() {
+        for reason in ["setup_wallet", "public_only"] {
+            let mut a = start();
+            let public = "wpkh(xpub6CFtfy4QXsEUW5CtgE7mZe1Lvs15Yw7ctjdyaDRy89JdhtyM1wFf8uY2BdyJ3JmAFfrHdw77hEit1ebVXxB2dytGAvq9mmQJ2c83G1q8P7A/0/*)";
+            inspect(&mut a, &[PathBuf::from("chosen-directory")]);
+            deliver(
+                &mut a,
+                KIND,
+                json!({"files":[{"index":1,"format":"wallet_material","status":"needs_input","reason":reason,"digest":"test-hash"}],"truncated":false}),
+            );
+            a.prefs.privacy = Privacy::HideAmounts;
+            setup(&mut a, 1);
+            assert_eq!(a.sent.len(), 1);
+            a.prefs.privacy = Privacy::Normal;
+            setup(&mut a, 1);
+            assert_eq!(a.sent.last().unwrap().1["digest"], "test-hash");
+            let answer = json!({"source_format":"wallet_material","wallet_material":public});
+            a.prefs.privacy = Privacy::HideAmounts;
+            deliver(&mut a, SELECT, answer.clone());
+            assert!(!a.ov.add_open);
+            a.prefs.privacy = Privacy::Normal;
+            setup(&mut a, 1);
+            deliver(&mut a, SELECT, answer);
+            assert!(a.ov.add_open);
+            assert_eq!(a.wallets.add.form_for, "descriptor");
+            assert!(!a.wallets.add.form.sync_after);
+            assert_eq!(a.wallets.add.form.wallet_material.text, public);
+            assert!(a.wallets.add.form.source_file.text.is_empty());
+            assert!(
+                a.sent
+                    .iter()
+                    .any(|(k, args)| k == "ui.wallets.read_public_export"
+                        && args["wallet_material"] == public)
+            );
+            assert!(
+                !a.sent
+                    .iter()
+                    .any(|(k, _)| k.contains("sync") || k.contains("create"))
+            );
+        }
+    }
+
+    #[test]
+    fn sparrow_only_opens_empty_descriptor_setup_and_preserves_the_batch() {
+        let mut a = start();
+        inspect(&mut a, &[PathBuf::from("chosen-directory")]);
+        deliver(
+            &mut a,
+            KIND,
+            json!({"files":[
+            {"index":1,"format":"sparrow_wallet","status":"needs_input","reason":"unlock_sparrow"},
+            {"index":2,"format":"bitstamp_csv","status":"ready","reason":"recognized","digest":"other"},
+            {"index":3,"format":"wallet_material","status":"needs_input","reason":"public_only"},
+            {"index":4,"format":"sparrow_wallet","status":"needs_input","reason":"check_sparrow","digest":"unexpected"}
+        ],"truncated":false}),
+        );
+        setup(&mut a, 3);
+        setup(&mut a, 4);
+        a.prefs.privacy = Privacy::HideAmounts;
+        setup(&mut a, 1);
+        assert!(!a.ov.add_open);
+        a.prefs.privacy = Privacy::Normal;
+        setup(&mut a, 1);
+        assert!(a.ov.add_open);
+        assert_eq!(a.wallets.add.form_for, "descriptor");
+        assert!(!a.wallets.add.form.sync_after);
+        assert!(a.wallets.add.form.wallet_material.text.is_empty());
+        assert!(a.wallets.add.form.source_file.text.is_empty());
+        assert!(
+            !a.sent
+                .iter()
+                .any(|(k, _)| k == SELECT || k.contains("sync") || k.contains("create"))
+        );
+        crate::wallets::add::close(&mut a);
+        // A ready export has no step of its own: it goes through the plan.
+        let sent = a.sent.len();
+        setup(&mut a, 2);
+        assert!(!a.ov.add_open && a.sent.len() == sent);
+    }
+
+    #[test]
+    fn public_wallet_setup_does_not_opt_in_to_a_scan() {
+        let mut a = start();
+        inspect(&mut a, &[PathBuf::from("chosen-directory")]);
+        deliver(
+            &mut a,
+            KIND,
+            json!({"files":[{"index":1,"format":"wallet_material","status":"needs_input","reason":"setup_wallet"}],"truncated":false}),
+        );
+        assert!(a.wallets.imports.inbox.paths.is_empty());
+        setup(&mut a, 1);
+        assert!(a.ov.add_open);
+        assert_eq!(a.wallets.add.form_for, "descriptor");
+        assert!(!a.wallets.add.form.sync_after);
+        assert!(a.wallets.add.form.wallet_material.text.is_empty());
+    }
+
+    #[test]
+    fn format_and_reason_are_never_daemon_supplied_ui_or_arbitrary_actions() {
+        let a = start();
+        assert_eq!(source(&a, "wallet_material").unwrap().id, "descriptor");
+        assert_eq!(source(&a, "coinosv3_csv").unwrap().id, "coinos");
+        assert!(source(&a, "bitstamp-api").is_none());
+        let item:Item=serde_json::from_value(json!({"index":1,"format":"sensitive path","status":"unsupported","reason":"sensitive path"})).unwrap();
+        assert!(source(&a, &item.format).is_none());
+        assert_eq!(reason(&item), t("connections:inbox.unknown"));
     }
 }

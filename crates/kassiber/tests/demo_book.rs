@@ -171,6 +171,15 @@ fn the_demo_book_opens_with_nothing_to_contact() {
     let count = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
     assert_eq!(count("SELECT count(*) FROM backends"), 0);
     assert_eq!(count("SELECT count(*) FROM journal_quarantines"), 0);
+    // Sample wallet metadata says regtest, but it doesn't identify a live chain for setup.
+    let scope: String = conn
+        .query_row(
+            "SELECT json_object('workspace_id',workspace_id,'profile_id',id) FROM profiles
+             WHERE id=(SELECT value FROM settings WHERE key='context_profile')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
     assert_eq!(count("SELECT count(*) FROM profiles p WHERE id=(SELECT value FROM settings WHERE key='context_profile')
         AND last_processed_input_version=journal_input_version AND last_processed_tx_count=(
             SELECT count(*) FROM transactions t WHERE t.profile_id=p.id)"), 1);
@@ -216,6 +225,16 @@ fn the_demo_book_opens_with_nothing_to_contact() {
         )
         .unwrap();
     drop(conn);
+
+    let setup = desk.ask(
+        "ui.wallets.configuration",
+        &format!(r#"{{"action":"network","expected_scope":{scope}}}"#),
+    );
+    assert_eq!(
+        path(&setup, &["error", "code"]).and_then(text),
+        Some("book_network_unbound"),
+        "{setup:?}"
+    );
 
     let blockers = desk.ask("ui.report.blockers.snapshot", "{}");
     assert_eq!(

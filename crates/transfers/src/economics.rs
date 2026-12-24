@@ -6,12 +6,13 @@ mod missing;
 mod prices;
 mod routes;
 mod trades;
-use super::{get, records, rows, AppError, Connection, Result, Scope, Value};
+use super::{dict, get, records, rows, AppError, Connection, Result, Scope, Value};
 use crate::sql::error;
 use bitcoin_hashes::{sha256, Hash};
 use kassiber_custody::{codec, components::review};
 use kassiber_pydecimal::{finite_price, Decimal};
 use kassiber_store::rusqlite::params;
+use kassiber_transactions::bank_statements;
 use prices::{fixed, instant, number, units, Cache};
 use serde_json::{json, Value as Json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -55,36 +56,31 @@ pub(super) fn list(conn: &Connection, scope: &Scope<'_>, args: &Value) -> Result
     tx.rollback().map_err(error)?;
     result
 }
-fn escrow_ids(conn: &Connection, profile: &str) -> Result<BTreeSet<String>> {
-    let mut ids = BTreeSet::new();
-    for row in rows(
+fn history(conn: &Connection, scope: &Scope<'_>) -> Result<(BTreeMap<String, Json>, Json)> {
+    let request = bank_statements::p2p::Request::from_cli(&dict([("history", Value::Bool(true))]))?;
+    let result = bank_statements::execute(
         conn,
-        "SELECT json_extract(raw_json,'$.bisq_deposit_txid') AS deposit,
-        json_extract(raw_json,'$.bisq_payout_txid') AS payout FROM transactions
-        WHERE profile_id=? AND excluded=0 AND external_id LIKE 'bisq:%' AND json_valid(raw_json)",
-        [profile],
-    )? {
-        for k in ["deposit", "payout"] {
-            let txid = super::text(&row, k);
-            if !txid.is_empty() {
-                ids.insert(txid.to_ascii_lowercase());
-            }
-        }
-    }
-    use kassiber_store::optional;
-    if optional::present(conn, optional::PROVIDER_TRADE_HOLDS)
-        .map_err(|e| AppError::new(e.code, e.message).retryable(e.retryable))?
-    {
-        for row in rows(
-            conn,
-            "SELECT j.value AS txid FROM provider_trade_holds h JOIN json_each(h.txids_json) j
-            WHERE h.profile_id=? AND h.provider='bisq'",
-            [profile],
-        )? {
-            ids.insert(super::text(&row, "txid").to_ascii_lowercase());
-        }
-    }
-    Ok(ids)
+        &kassiber_transactions::Scope {
+            workspace_id: scope.workspace_id,
+            profile_id: scope.profile_id,
+        },
+        std::path::Path::new(""),
+        &bank_statements::Command::P2p(request),
+    )?;
+    let Some(Value::List(trades)) = get(&result, "trades") else {
+        return Err(AppError::new("internal_error", "Missing trade history"));
+    };
+    let inactive = codec::to_json(&super::value(&result, "inactive_count"));
+    Ok((
+        trades
+            .iter()
+            .map(|t| {
+                let trade = codec::to_json(t);
+                (field(&trade, "transaction_id").to_owned(), trade)
+            })
+            .collect(),
+        inactive,
+    ))
 }
 
 fn quote_currency(s: &str) -> bool {
@@ -251,7 +247,13 @@ fn read(
     if !paths_only && !quote_currency(&currency) {
         return Err(AppError::new("validation", "Invalid book currency"));
     }
-    let escrow = escrow_ids(conn, scope.profile_id)?;
+    // P2P payments never enter the local path search.
+    let (history, inactive) = if paths_only {
+        Default::default()
+    } else {
+        history(conn, scope)?
+    };
+    let escrow = bank_statements::p2p::escrow_ids(conn, scope.profile_id)?;
     let links = links::load(conn, scope, fresh)?;
     let linked = links
         .iter()
@@ -298,7 +300,9 @@ fn read(
         let row = codec::to_json(&tx);
         let id = field(&row, "id");
         let is_link = linked.contains(id);
+        let trade = history.get(id);
         let other = !is_link
+            && trade.is_none()
             && (!matches!(field(&row, "kind"), "buy" | "sell")
                 || !row["component_id"].is_null()
                 || row["pricing_method"] == "p2p_payment");
@@ -323,7 +327,8 @@ fn read(
             unlinked.insert(id.to_owned());
         }
         if !paths_only && !is_link && !other {
-            if let Some(event) = trades::trade(conn, &mut cache, &currency, &obs, &row, &tx)? {
+            if let Some(event) = trades::trade(conn, &mut cache, &currency, &obs, &row, &tx, trade)?
+            {
                 events.push(event)
             } else {
                 skipped += 1
@@ -446,6 +451,6 @@ fn read(
     }
     let snapshot = sha256::Hash::from_engine(digest).to_string();
     codec::from_json(&json!({"input_version":version,"snapshot":snapshot,"currency":currency,"journal_current":fresh,
-        "events":page,"routes":routes,"wallet_search":coverage,"annual":annual,"total":total,"skipped":skipped,"next_offset":(next<total).then_some(next)}))
+        "events":page,"routes":routes,"wallet_search":coverage,"annual":annual,"total":total,"skipped":skipped,"inactive_count":inactive,"next_offset":(next<total).then_some(next)}))
         .map_err(|_|AppError::new("internal_error","Invalid economic projection"))
 }

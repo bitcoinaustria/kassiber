@@ -316,3 +316,38 @@ fn the_check_date_follows_the_language() {
     }
     set_lang(previous);
 }
+
+#[test]
+fn only_a_proposal_key_missing_from_the_synced_payment_is_a_difference() {
+    let signed = |source: &str, keys: &[&str]| {
+        let keys: Vec<Value> = keys.iter().map(|k| json!({"fingerprint": k})).collect();
+        json!({"source": source, "keys": keys})
+    };
+    let synced = signed("witness", &["a", "b"]);
+    let partial = signed("psbt", &["a"]);
+    let other = signed("psbt", &["a", "c"]);
+    assert!(!proposal_differs(&[]));
+    assert!(!proposal_differs(std::slice::from_ref(&other)));
+    assert!(!proposal_differs(&[synced.clone(), partial.clone()]));
+    assert!(proposal_differs(&[synced.clone(), other.clone()]));
+    assert!(proposal_differs(&[other, partial, synced]));
+}
+
+#[test]
+fn a_later_proposal_check_does_not_hide_the_synced_signatures() {
+    let mut a = app();
+    open_read(&mut a);
+    let mut proposal = check(2, "Draft key");
+    proposal["source"] = json!("psbt");
+    proposal["wtxid"] = Value::Null;
+    respond(
+        &mut a,
+        KIND,
+        data(vec![proposal, check(1, "Alice")], 2, Value::Null),
+    );
+    let els = crate::ui::oneline::probe::elements(420., move || {
+        view(&a, &a.tk(), a.detail.open.as_ref().unwrap()).unwrap()
+    });
+    let has = |s: &str| els.iter().any(|e| e.text.as_deref() == Some(s));
+    assert!(has("Alice") && !has("Draft key"));
+}

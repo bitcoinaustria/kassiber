@@ -153,11 +153,12 @@ fn a_part_that_came_back_is_never_joined_as_the_whole() {
     press(&mut rt, "history-follow-add-sent");
     assert!(rt.state.ov.add_open && !rt.state.txs.answers.showing());
     assert_eq!(rt.state.ov.add_selected, Some("address-list"));
+    // The form shows addresses in groups of four, so the gaps do not count.
     assert!(rt.elements().into_iter().any(|e| {
-        [e.text, e.label]
-            .into_iter()
-            .flatten()
-            .any(|s| s.contains(address) && s.contains("1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2"))
+        [e.text, e.label].into_iter().flatten().any(|s| {
+            let s: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+            s.contains(address) && s.contains("1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2")
+        })
     }));
 }
 

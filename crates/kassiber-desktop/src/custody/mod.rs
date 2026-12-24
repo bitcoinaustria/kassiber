@@ -1,4 +1,5 @@
 //! Matches (`/transfers`): purchases, sales, transfers and swaps in one list.
+//! Payment comparison and review reuse the exact operations in `review::payments`.
 //! Existing tools handle moves between the owner's wallets and missing custody.
 //!
 //! Registered in `main.rs` (view, poll, keys, scenes) and `app.rs` (state, replies) through the
@@ -68,6 +69,14 @@ pub fn owns(path: &str) -> bool {
     path == route::HOME
 }
 
+pub fn open_payment(app: &mut App) {
+    app.navigate(route::PAYMENT);
+}
+
+pub fn open_estimate(app: &mut App, tx_id: &str, retract: bool, input_version: u64) {
+    crate::review::payments::open_estimate(app, tx_id, retract, input_version);
+}
+
 pub fn open_tools(app: &mut App) {
     open_transfer_tab(app, Some(page::StatusTab::Linked));
 }
@@ -105,6 +114,7 @@ pub fn current_view(app: &App) -> route::View {
 pub fn on_leave(app: &mut App) {
     app.custody.seen.clear();
     app.custody.economics = Default::default();
+    crate::review::payments::close(app);
     page::leave(app);
     if !app.custody.link.preview.applying {
         link::close(app);
@@ -138,6 +148,7 @@ pub fn select(app: &mut App, s: route::Search) {
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     match app.route.0.as_str() {
         route::HOME => economics::view(app, cx, tk),
+        route::PAYMENT | route::STATEMENT => crate::review::payments::view(app, cx, tk),
         _ => page::view(app, cx, tk, layer),
     }
 }
@@ -255,6 +266,9 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if !owns(app.route.path()) {
         return false;
     }
+    if crate::review::payments::active(app) {
+        return ev.key == Key::Escape && crate::review::payments::escape(app);
+    }
     if ev.key == Key::Escape {
         // The innermost overlay first: menus, then sheets and dialogs, then panels.
         return page::escape_menu(app)
@@ -278,6 +292,9 @@ pub fn prime(app: &mut App) {
     match app.route.0.as_str() {
         route::HOME => {
             economics::poll(app);
+        }
+        route::PAYMENT | route::STATEMENT => {
+            crate::review::payments::poll(app);
         }
         _ => page::mount(app, true),
     }

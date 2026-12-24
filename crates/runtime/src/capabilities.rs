@@ -58,7 +58,7 @@ const CLI_READ_PATHS: &str = "
     transfers.components.list transfers.components.show transfers.components.plan
     transfers.payouts.list transfers.suggest transfers.rules.list views.list
     btcpay.provenance.list btcpay.provenance.links btcpay.key-url documents.list
-    documents.statement-imports source-funds.bank-lines.list source-funds.bank-lines.suggest
+    documents.statement-imports source-funds.bank-lines.list source-funds.bank-lines.suggest source-funds.bank-lines.p2p
     source-funds.sources.list source-funds.links.list source-funds.cases.list
     source-funds.review-context source-funds.request-input
     source-funds.coverage source-funds.recipients.list reports.summary
@@ -186,7 +186,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.reports.psbt_privacy ui.reports.private_origins ui.reports.explain_capital_gain
     ui.source_funds.preview ui.source_funds.review_context ui.source_funds.request_input ui.source_funds.cases.list
     ui.source_funds.sources.list ui.source_funds.links.list
-    ui.documents.statement_imports ui.source_funds.bank_lines.list ui.source_funds.bank_lines.suggest
+    ui.documents.statement_imports ui.source_funds.bank_lines.list ui.source_funds.bank_lines.suggest ui.source_funds.bank_lines.p2p
     ui.source_funds.evidence.list ui.source_funds.evidence.inspect ui.source_funds.coverage
     ui.source_funds.recipients.list ui.btcpay.provenance.list
     ui.btcpay.provenance.links ui.transactions.commercial_context
@@ -205,7 +205,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.review.cases ui.review.request_input ui.review.plan ui.review.receipt
     ui.freshness.status
     ui.workspace.health ui.projects.list ui.next_actions ui.review.badges
-    ui.wallets.inbox_preview ui.wallets.inbox_plan
+    ui.wallets.inbox_preview ui.wallets.inbox_plan ui.wallets.inbox_select
     ui.wallets.ledger_preview ui.wallets.import_preview ui.wallets.analyze_file ui.wallets.preview_descriptor
     ui.imports.list
     ui.wallets.detect_script_types ui.connections.sources ui.connections.btcpay.key_guide
@@ -311,7 +311,9 @@ const DAEMON_ADMIN_KINDS: &str = "
     wallets.reveal_descriptor backends.reveal_token daemon.shutdown
 ";
 
-fn registry(groups: [(Capability, &'static str); 4]) -> HashMap<&'static str, Capability> {
+fn registry<const N: usize>(
+    groups: [(Capability, &'static str); N],
+) -> HashMap<&'static str, Capability> {
     let mut registry = HashMap::new();
     for (capability, paths) in groups {
         for path in paths.split_whitespace() {
@@ -349,6 +351,12 @@ fn daemon_registry() -> &'static HashMap<&'static str, Capability> {
                 DAEMON_ACCOUNTING_DECISION_KINDS,
             ),
             (Capability::Admin, DAEMON_ADMIN_KINDS),
+            (Capability::Admin, "ui.wallets.inspection ui.wallets.configuration ui.wallets.watch"),
+            #[cfg(feature = "pro")]
+            (
+                Capability::Admin,
+                "ui.wallets.draft ui.wallets.policy ui.wallets.signatures ui.wallets.signing ui.wallets.broadcast ui.wallets.peer ui.books.exchange ui.onboarding.receive",
+            ),
         ])
     })
 }

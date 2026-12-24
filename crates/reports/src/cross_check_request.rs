@@ -65,6 +65,7 @@ fn upload(kind: &str, args: &Value) -> Result<(Value, Vec<u8>, String)> {
         "year",
         "tool_sources",
         "include_tool_wallets",
+        "include_other_assets",
     ];
     let fields = match args {
         Value::Dict(fields) => fields,
@@ -129,23 +130,25 @@ fn upload(kind: &str, args: &Value) -> Result<(Value, Vec<u8>, String)> {
             .with_hint("Choose the file again and retry.")
     })?;
     let wallets = super::export_request::wallet_args(kind, args)?;
-    if !matches!(
-        get(args, "include_tool_wallets"),
-        None | Some(Value::Bool(_))
-    ) {
-        return Err(
-            validation("include_tool_wallets must be a boolean").with_details(dict([(
-                "type",
-                s(kassiber_envelope::type_name(value(
-                    args,
-                    "include_tool_wallets",
-                ))),
-            )])),
-        );
+    for key in ["include_tool_wallets", "include_other_assets"] {
+        if !matches!(get(args, key), None | Some(Value::Bool(_))) {
+            return Err(
+                validation(format!("{key} must be a boolean")).with_details(dict([(
+                    "type",
+                    s(kassiber_envelope::type_name(value(args, key))),
+                )])),
+            );
+        }
     }
     let mut normalized = dict(
-        ["tool", "year", "tool_sources", "include_tool_wallets"]
-            .map(|k| (k, value(args, k).clone())),
+        [
+            "tool",
+            "year",
+            "tool_sources",
+            "include_tool_wallets",
+            "include_other_assets",
+        ]
+        .map(|k| (k, value(args, k).clone())),
     );
     replace(&mut normalized, "wallets", wallets);
     Ok((normalized, bytes, filename))
@@ -267,12 +270,14 @@ mod tests {
             ("tool", s("cointracking")),
             ("filename", s("../history.CSV")),
             ("source_bytes_base64", s("YSwgYg0K")),
+            ("include_other_assets", Value::Bool(true)),
             ("wallets", Value::List(vec![s("cold")])),
             ("year", Value::Int(2024.into())),
         ]);
         let (args, bytes, name) = upload("ui.reports.cross_check", &valid).unwrap();
         assert_eq!(bytes, b"a, b\r\n");
         assert_eq!(name, "history.CSV");
+        assert_eq!(value(&args, "include_other_assets"), &Value::Bool(true));
         assert_eq!(value(&args, "wallets"), &Value::List(vec![s("cold")]));
         assert!(get(&args, "file").is_none());
         for (key, v, message) in [
@@ -305,6 +310,16 @@ mod tests {
                 "include_tool_wallets",
                 Value::Null,
                 "include_tool_wallets must be a boolean",
+            ),
+            (
+                "include_other_assets",
+                s("true"),
+                "include_other_assets must be a boolean",
+            ),
+            (
+                "include_other_assets",
+                Value::Null,
+                "include_other_assets must be a boolean",
             ),
         ] {
             let mut input = valid.clone();

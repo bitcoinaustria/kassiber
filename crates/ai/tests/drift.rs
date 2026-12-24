@@ -132,7 +132,7 @@ fn constants_match_python() {
 
 #[test]
 fn embedded_catalog_has_every_definition() {
-    // Python's 176, ui.journals.verify, the three bank-line tools, the two
+    // Python's 176, ui.journals.verify, the four bank-line tools, the two
     // source coverage tools, ui.reports.wealth_preview, the three balance
     // checkpoint tools, ui.diagnostics.recent_failures,
     // ui.journals.quarantine_explain, ui.wallets.balance_trace,
@@ -140,13 +140,14 @@ fn embedded_catalog_has_every_definition() {
     // ui.wallets.checkpoints.check, ui.wallets.spend_cost, ui.profiles.settings
     // and ui.source_funds.evidence.inspect.
     // Plus five Bitcoin account group tools, the address range read, the
-    // price history download, the two signature reads and ui.reports.plan_sale.
-    assert_eq!(tools().len(), 214);
+    // price history download, the two signature reads, ui.reports.plan_sale
+    // and the P2P payment preview.
+    assert_eq!(tools().len(), 215);
     let reads = tools()
         .iter()
         .filter(|tool| tool.kind_class == KindClass::ReadOnly)
         .count();
-    // Python's 110, ui.journals.verify, the bank-line suggestions,
+    // Python's 110, ui.journals.verify, the bank-line suggestions and P2P preview,
     // ui.sources.coverage, ui.reports.wealth_preview,
     // ui.wallets.checkpoints.list, ui.diagnostics.recent_failures,
     // ui.journals.quarantine_explain, ui.wallets.balance_trace,
@@ -154,7 +155,7 @@ fn embedded_catalog_has_every_definition() {
     // ui.wallets.spend_cost, ui.profiles.settings and ui.source_funds.evidence.inspect.
     // Plus group listing, activity, membership options, address ranges, signatures
     // and planned sales.
-    assert_eq!(reads, 137);
+    assert_eq!(reads, 138);
     let egressing: Vec<&str> = tools()
         .iter()
         .filter(|tool| tool.egresses)

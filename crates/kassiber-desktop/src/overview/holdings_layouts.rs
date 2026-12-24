@@ -17,7 +17,7 @@ use crate::icons as I;
 use crate::model::Rail;
 use crate::theme::Tk;
 use crate::ui::oneline::{Cut, revealed};
-use crate::ui::{hairline, ic, sensitive};
+use crate::ui::{hairline, ic, reveal::Reveal, sensitive};
 
 fn row_key(c: &Ctx, item: &Item) -> String {
     match &item.connection_id {
@@ -57,6 +57,7 @@ fn source_link(c: &Ctx, item: &Item, body: El) -> El {
     };
     let href = format!("/connections/{id}");
     let body = body
+        .reveal_group()
         .role("link")
         .label(tr("overview:holdings.openSource", &[("name", &item.name)]))
         .focusable(true)
@@ -118,7 +119,11 @@ fn source_name(c: &Ctx, item: &Item, show_sync: bool) -> El {
             tk.fg
         })
         .min_w(0.0);
-    let mut r = row().min_w(0.0).gap(tk.r(0.375)).center_y().child(n);
+    let mut r = row()
+        .min_w(0.0)
+        .gap(tk.r(0.375))
+        .center_y()
+        .child(n.group_color(tk.sky.text));
     if let Some(state) = item.sync_state {
         let label = t(&format!("overview:holdings.syncState.{state}"));
         let color = if state == "error" {
@@ -185,11 +190,12 @@ fn share_cell(c: &Ctx, item: &Item) -> El {
         c.hide,
     )
     .w(tk.r(2.5))
+    .group_color(tk.fg)
     .align(rune::Align::End)
 }
 
 /// `HoldingsListLayout`: icon, name, latest activity (from 56 rem), value, share. No "last
-/// synced" note: the widget is a glance, the wallet page has it.
+/// synced" note: on wide rows the activity date appears on hover or focus.
 pub fn list(c: &Ctx, cx: &Cx<App>, rows: &[Item]) -> El {
     let tk = c.tk;
     let wide = c.inner >= tk.r(56.0);
@@ -207,9 +213,10 @@ pub fn list(c: &Ctx, cx: &Cx<App>, rows: &[Item]) -> El {
                 .radius(tk.r(0.375))
                 .child(icon_cell(c, cx, item))
                 .child(source_name(c, item, false).grow(1.0).w(0.0));
-            if wide {
+            if wide && item.connection_id.is_some() {
                 r = r.child(
                     text(date10(item))
+                        .on_reveal()
                         .font(tk.txs(400.0).features("'tnum' 1"))
                         .color(tk.muted_fg)
                         .w(tk.r(5.5))
@@ -302,6 +309,7 @@ fn tile(c: &Ctx, cx: &Cx<App>, item: &Item) -> El {
         // `mt-auto`: the footer sits at the tile's bottom when a row of tiles stretches it.
         body = body.child(
             col()
+                .on_reveal()
                 .w_full()
                 .grow(1.0)
                 .justify_end()
@@ -522,7 +530,10 @@ pub fn trend(c: &Ctx, cx: &Cx<App>, rows: &[Item]) -> El {
             } else {
                 el()
             };
-            let spark_cell = row().w(tk.r(6.0)).center_y().child(spark.privacy(c.hide));
+            let spark_cell = row()
+                .w(tk.r(6.0))
+                .center_y()
+                .child(spark.privacy(c.hide).group_opacity(0.75, 1.));
             let change_text = if trend.len() < 2 {
                 String::new()
             } else if direction == 0 {

@@ -58,6 +58,9 @@ fn main() -> ExitCode {
         if flag == kassiber_wallets::public_reader::WORKER_FLAG {
             return kassiber_wallets::public_reader::serve_wallet_reader();
         }
+        if flag == kassiber_wallets::inbox::WORKER_FLAG {
+            return kassiber_wallets::inbox::serve_wallet_reader();
+        }
         if flag == kassiber_extensions::worker::FLAG {
             return kassiber_extensions::worker::serve();
         }

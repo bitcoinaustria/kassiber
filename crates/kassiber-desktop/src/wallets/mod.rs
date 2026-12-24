@@ -12,6 +12,9 @@
 //!   `behind`: the `sources.behind` Needs attention read.
 //! - `checks`: the Balance checks card and the book-wide balance check read.
 //! - `node`: routes/NodeConnectionDetail.tsx (+ ConnectionDetail's NodeConnectionContainer).
+//! - `account_groups`: named groups of Bitcoin accounts, their page and their editor.
+//! - `pro`: the wallet setup from public keys (one or more signers), `usb`: the one place that
+//!   talks to a hardware wallet, `watch`: the opt-in live wallet updates.
 //! - `add`: components/kb/AddConnectionDialog.tsx (both steps, every setup form);
 //!   `add::btcpay` and `add::exchange` the BTCPay / exchange setup panels and ExchangeSyncCard.
 //! - `assets`: components/kb/assets/* (the asset scope notice of the exchange card and of an
@@ -22,6 +25,8 @@
 
 mod account_groups;
 pub mod add;
+mod address_text;
+mod airgap;
 pub mod asset_choice;
 pub mod assets;
 pub mod behind;
@@ -31,15 +36,35 @@ pub mod common;
 pub mod conn;
 pub mod coverage;
 pub mod detail;
+mod frames;
+#[cfg(feature = "pro")]
+pub(crate) use airgap::{Purpose as ScanPurpose, Scan as DeviceScanner};
+#[cfg(feature = "pro")]
+pub(crate) fn device_qr(tk: &crate::theme::Tk, ticket: &str) -> Option<rune::El> {
+    frames::Frames::address(tk, ticket)
+}
 pub mod groups;
 pub mod imports;
+#[cfg(feature = "pro")]
+pub(crate) mod inbox;
 pub mod list;
 pub mod node;
+mod pro;
 pub mod reimport;
+#[path = "../../../wallets/src/draft/script.rs"]
+mod script;
+mod signer_view;
+#[cfg(feature = "pro")]
+pub(crate) use signer_view::bitcoin_identity;
+pub(crate) use signer_view::{payment_identity, signing_rule};
+mod marks;
 pub mod sources;
 pub mod store_link;
 pub mod store_methods;
 pub(crate) mod tree;
+mod usb;
+pub(crate) mod watch;
+mod workspace;
 
 use rune::{Cx, El, KeyEvent, Tx};
 
@@ -50,6 +75,11 @@ use crate::theme::Tk;
 #[derive(Default)]
 pub struct Ui {
     tree: tree::State,
+    pub(crate) watch: watch::State,
+    mark: Option<marks::Editor>,
+    #[cfg(feature = "pro")]
+    pub(crate) inbox: inbox::State,
+    pro: pro::Setup,
     pub list: list::State,
     account_groups: account_groups::State,
     // A submitted edit can commit after the editor or the entire list closes.
@@ -88,6 +118,42 @@ pub fn owns(path: &str) -> bool {
     path == "/connections" || path.starts_with("/connections/") || path == "/imports"
 }
 
+/// The title bar identifies the connection even when its sidebar is folded, and
+/// keeps doing so on Send and Receive, which stay among the wallet's views.
+fn named_in_title(app: &App, c: &conn::Conn) -> bool {
+    tree::allowed(app) && !c.is_backend() && (!focused(app) || detail::navigable(app))
+}
+
+/// This title belongs to the in-app toolbar. Keep the native window title generic.
+pub(crate) fn navigation_title(app: &App) -> Option<String> {
+    if account_groups::route(app).is_some() {
+        if tree::allowed(app)
+            && let Some(group) = account_groups::current(app)
+        {
+            return Some(group.label.clone());
+        }
+        return Some(crate::i18n::t("connections:accountGroups.accounts"));
+    }
+    let id = route_id(app)?;
+    let rows = conn::cached_all(app);
+    let c = rows.iter().find(|c| c.id == id)?;
+    if named_in_title(app, c) {
+        return Some(c.label.clone());
+    }
+    if c.is_node() {
+        return node::node_value(app, c).map(|_| {
+            crate::i18n::t(&format!(
+                "connections:node.tabs.{}",
+                app.wallets.node.tab.key()
+            ))
+        });
+    }
+    if c.is_backend() {
+        return None;
+    }
+    detail::navigation_title(app, c)
+}
+
 /// The connection id of a `/connections/<id>` route.
 pub fn route_id(app: &App) -> Option<String> {
     app.route
@@ -97,8 +163,73 @@ pub fn route_id(app: &App) -> Option<String> {
         .map(|s| s.trim_end_matches('/').to_owned())
 }
 
+/// A menu entry is bound to the displayed connection and book. Opening
+/// the menu reads only the local snapshot, including for Lightning nodes.
+#[derive(PartialEq, Eq)]
+pub(crate) struct RefreshTarget {
+    id: String,
+    generation: u64,
+    pub node: bool,
+    pub busy: bool,
+}
+
+impl RefreshTarget {
+    pub fn current(a: &App) -> Option<Self> {
+        if a.locked || holds_draft(a) || focused(a) || a.onboarding.import_root_error.is_some() {
+            return None;
+        }
+        let id = route_id(a)?;
+        let c = conn::find(a, &id)?;
+        let node = c.is_node();
+        let d = &a.wallets.detail;
+        let busy = if node {
+            node::node_value(a, &c)?;
+            a.wallets.node.fetching
+        } else {
+            // The exchange card owns exchange sync. File imports have no server.
+            if c.is_backend()
+                || d.wallet != id
+                || d.generation != a.book_generation
+                || detail::exchange_kind(a, &c).is_some()
+                || detail::sync_mode(a, &c) == "file_import"
+            {
+                return None;
+            }
+            detail::sync_running(a) || d.core_testing
+        };
+        Some(Self {
+            id,
+            generation: a.book_generation,
+            node,
+            busy,
+        })
+    }
+
+    pub fn run(&self, a: &mut App) {
+        if self.busy || Self::current(a).as_ref() != Some(self) {
+            return;
+        }
+        if self.node {
+            node::sync(a, &self.id);
+        } else {
+            detail::sync_now(a);
+        }
+    }
+}
+
 /// The page for a route this area owns. Overlays (menus, dialogs, sheets) go into `layer`.
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
+    // Replace the page itself. There is no interactive wallet, add dialog or
+    // transaction behind the setup and payment screens.
+    if pro::visible(app) && !pro::in_dialog(app) {
+        return pro::page(app, cx, tk, layer);
+    }
+    #[cfg(feature = "pro")]
+    if let Some(page) =
+        detail::receive_page(app, cx, tk).or_else(|| detail::payment_page(app, cx, tk, layer))
+    {
+        return page;
+    }
     let path = app.route.path();
     let page = if path == "/imports" {
         imports::view(app, cx, tk, layer)
@@ -119,10 +250,77 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         list::view(app, cx, tk, layer)
     };
     // The Add connection dialog mounts over every Wallets route (the Overview mounts its own).
-    if app.ov.add_open {
+    if add::showing(app) {
         add::dialog(app, cx, tk, layer);
     }
     page
+}
+
+/// Replace just the content column so that the previous page, including any
+/// address QR, disappears immediately when moving between payment tools.
+pub(crate) fn page_column(app: &App, task: bool) -> El {
+    let column = rune::col().key("sh-page-column");
+    if !tree::area(app) {
+        return column;
+    }
+
+    #[cfg(feature = "pro")]
+    if task {
+        return column.key(if detail::receive_active(app) {
+            "sh-receive-column"
+        } else {
+            "sh-send-column"
+        });
+    }
+    #[cfg(not(feature = "pro"))]
+    let _ = task;
+    column
+}
+
+pub(crate) fn holds_draft(a: &App) -> bool {
+    #[cfg(feature = "pro")]
+    if a.prefs.experimental_pro
+        && !a.locked
+        && !a.prefs.hide_sensitive()
+        && route_id(a).as_deref() == Some(&a.wallets.detail.wallet)
+    {
+        return detail::draft_open(a);
+    }
+    #[cfg(not(feature = "pro"))]
+    let _ = a;
+    false
+}
+
+/// Tasks own their page and scrolling. Only Receive and unsigned edits keep navigation.
+pub(crate) fn focused(app: &App) -> bool {
+    if !owns(app.route.path()) || app.locked || app.onboarding.import_root_error.is_some() {
+        return false;
+    }
+    #[cfg(feature = "pro")]
+    if detail::payment_active(app) || detail::receive_active(app) {
+        return true;
+    }
+    pro::visible(app) && !pro::in_dialog(app)
+}
+
+/// Wallet tasks are transient pages, not routes. Keep route history intact
+/// for keyboard, mouse and trackpad navigation.
+pub(crate) fn task_back(app: &mut App) -> bool {
+    if !focused(app) && !add::showing(app) {
+        return imports::back_from_plan(app);
+    }
+    if app.shell.popup.is_some() || app.shell.settings_open {
+        app.shell.close_popups();
+        app.shell.settings_open = false;
+    } else if app.ov.add_open {
+        add::back(app);
+    } else if pro::visible(app) {
+        pro::escape(app);
+    } else {
+        #[cfg(feature = "pro")]
+        detail::payment_back(app);
+    }
+    true
 }
 
 /// Every frame: start the reads the current route needs (local reads only), advance timers.
@@ -130,11 +328,20 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     tree::poll(app);
     let mut changed = add::poll(app, tx);
+    changed |= watch::poll(app, tx);
+    #[cfg(feature = "pro")]
+    {
+        changed |= inbox::poll(app, tx);
+    }
+    {
+        changed |= pro::poll(app, tx);
+    }
     if !owns(app.route.path()) {
         return changed;
     }
     changed |= account_groups::poll(app);
     changed |= list::poll(app, tx);
+    tree::poll(app);
     changed |= imports::poll(app, tx);
     changed |= detail::poll(app, tx);
     changed |= node::poll(app, tx);
@@ -145,10 +352,16 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 /// in `useState` starts over; the reads (React Query's cache), the remembered sort and the
 /// Add connection dialog (mounted over every Wallets route, closed by its own controls) stay.
 pub fn on_leave(app: &mut App, from: &str) {
+    app.wallets.mark = None;
+    watch::leave(app, from);
+    if !tree::area(app) {
+        app.wallets.tree = Default::default();
+    }
     if from == "/imports" {
         // `selectedId`, the dialog's source.
         imports::leave(app);
     } else if from == "/connections" {
+        pro::close(app);
         account_groups::leave(app);
         // `kindFilter`, `statusFilter`, open menus.
         let l = &mut app.wallets.list;
@@ -162,6 +375,7 @@ pub fn on_leave(app: &mut App, from: &str) {
         app.wallets.detail.wallet.clear();
         l.popup = None;
     } else if from.starts_with("/connections/") {
+        pro::close(app);
         account_groups::leave(app);
         if route_id(app).is_none() && account_groups::route(app).is_none() {
             app.wallets.tree = Default::default();
@@ -190,11 +404,23 @@ pub fn on_leave(app: &mut App, from: &str) {
 
 /// Every daemon reply; act only on this area's own request tags (`"wallets.…"`).
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
+    if tag.starts_with("wallets.watch.") {
+        watch::reply(app, tag, r);
+        return;
+    }
+    #[cfg(feature = "pro")]
+    if tag == "wallets.pro.inbox" {
+        inbox::reply(app, r);
+        return;
+    }
     if !tag.starts_with("wallets.") {
         return;
     }
     account_groups::on_reply(app, tag, r);
     list::on_reply(app, tag, r);
+    if tag.starts_with("wallets.pro.") {
+        pro::on_reply(app, tag, r);
+    }
     bulk::on_reply(app, tag, r);
     store_link::on_reply(app, tag, r);
     store_methods::on_reply(app, tag, r);
@@ -221,6 +447,22 @@ pub(crate) fn private_dialog_open(app: &App) -> bool {
 }
 
 pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if focused(app) && (app.shell.popup.is_some() || app.shell.settings_open) {
+        return false;
+    }
+    if app.shell.popup == Some(crate::shell::Popup::Wallets) {
+        return false;
+    }
+    if pro::in_dialog(app) {
+        if matches!(ev.key, rune::Key::Escape) {
+            pro::escape(app);
+            return true;
+        }
+        return false;
+    }
+    if focused(app) {
+        return matches!(ev.key, rune::Key::Escape) && task_back(app);
+    }
     // The dialog is the innermost overlay wherever it is open (the Overview routes its own
     // keys through `overview::add_connection::on_key`, which lands in `add::on_key` too).
     if app.ov.add_open && app.route.path() != "/overview" && app.route.path() != "/" {
@@ -265,6 +507,7 @@ use crate::app::Scene;
 /// Named states for `--scene` (headless snapshots and the parity harness); prefix names with
 /// `wallets-`. Each submodule lists its own; they are joined at compile time.
 pub const SCENES: &[Scene] = &join(&[
+    account_groups::SCENES,
     list::SCENES,
     imports::SCENES,
     detail::SCENES,
@@ -275,7 +518,8 @@ pub const SCENES: &[Scene] = &join(&[
     add::exchange::SCENES,
 ]);
 
-const N_SCENES: usize = list::SCENES.len()
+const N_SCENES: usize = account_groups::SCENES.len()
+    + list::SCENES.len()
     + imports::SCENES.len()
     + detail::SCENES.len()
     + node::SCENES.len()
@@ -417,7 +661,7 @@ pub fn scene_id_by_label(app: &mut App, label: &str) -> Option<String> {
         .map(|c| c.id)
 }
 
-/// The page a long-value wallet scene exists to draw, for the scene check: a render counts
+/// The page a wallet scene requires for the scene check: a render counts
 /// only when the app shows that page afterwards, not Welcome or the page it was on.
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -428,7 +672,7 @@ pub enum ScenePage {
     Wallet(&'static str),
 }
 
-/// The page scene `scene` must draw, if it is a long-value wallet scene.
+/// The page `scene` must draw when it requires a demo book.
 #[cfg(test)]
 pub fn scene_page(scene: &str) -> Option<ScenePage> {
     if let Some(label) = detail::scene_wallet(scene) {

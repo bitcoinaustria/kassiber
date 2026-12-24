@@ -913,6 +913,10 @@ fn body(
     if let Some(sp) = super::dialogs::split_card(app, tk, o, r, layer) {
         left = left.child(sp);
     }
+    #[cfg(feature = "pro")]
+    {
+        left = left.children(super::bump::view(app, tk, o));
+    }
     let mut section = super::graph::section(app, cx, tk, r, layer);
     let graph = section
         .graph

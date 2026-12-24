@@ -140,6 +140,19 @@ fn general_float(n: f64) -> String {
     }
 }
 
+// Keep the event's offered actions in sync with the write boundary.
+fn revert_scope(fields: &[Value]) -> Option<&'static str> {
+    let method = fields
+        .iter()
+        .find(|row| text(row, "field") == "pricing_method")?;
+    if load(&value(method, "before_value")) == s("p2p_payment")
+        && fields.iter().any(|row| text(row, "field") == "kind")
+    {
+        return Some("recompare");
+    }
+    (load(&value(method, "after_value")) == s("p2p_payment")).then_some("whole")
+}
+
 pub(super) fn undo_exclusion(
     lock: &kassiber_store::WriteLock<'_>,
     scope: &Scope<'_>,
@@ -257,6 +270,24 @@ pub(super) fn revert(
         "SELECT * FROM transaction_edit_fields WHERE event_id=? ORDER BY field ASC,id ASC",
         [event],
     )?;
+    // The trade and its payment reservation were confirmed together. A
+    // field-only undo could release a still-booked payment. Replaying a
+    // withdrawn booking must also recheck whether it has since been reused.
+    match revert_scope(&fields) {
+        Some("recompare") => {
+            return Err(AppError::new(
+                "conflict",
+                "Compare the payment again before restoring a P2P trade",
+            ));
+        }
+        Some("whole") if field.is_some_and(|s| !s.is_empty()) => {
+            return Err(AppError::new(
+                "conflict",
+                "Revert the entire P2P booking to release its payment",
+            ));
+        }
+        _ => {}
+    }
     if let Some(field) = field.filter(|s| !s.is_empty()) {
         if !FIELDS.iter().any(|f| f.0 == field) {
             return Err(
@@ -272,6 +303,10 @@ pub(super) fn revert(
             );
         }
     }
+    let tracked = kassiber_store::revisions::tracked(conn, scope.profile_id).map_err(error)?;
+    if tracked {
+        kassiber_store::revisions::verify_undo(conn, scope.profile_id, event).map_err(error)?;
+    }
     let mut changes = Vec::new();
     let mut updates = Vec::new();
     let mut next_tags = None;
@@ -279,6 +314,12 @@ pub(super) fn revert(
     for row in &fields {
         let field = text(row, "field");
         let before = state(conn, &tx, field)?;
+        if tracked && json(&before)? != json(&load(&value(row, "after_value")))? {
+            return Err(AppError::new(
+                "stale_context",
+                "This field changed after that edit. Review the latest edit first.",
+            ));
+        }
         let old = load(&value(row, "before_value"));
         let old = if field == "tags" {
             let labels = match old {
@@ -412,7 +453,7 @@ pub(super) fn revert(
             changes.sort_by_key(|(field, _, _)| {
                 FIELDS.iter().position(|f| f.0 == *field).unwrap_or(999)
             });
-            append_fields(conn, scope, &tx, &changes, &source, reason)
+            append_fields(conn, scope, &tx, &changes, &source, reason, true)
         })?)
     } else {
         Value::Null
@@ -561,6 +602,15 @@ fn summary(fields: &[Value]) -> String {
     )
 }
 
+/// Scoped lookup used by the desktop version timeline. Reuse the normal diff and redaction.
+pub fn revision_event(conn: &Connection, profile: &str, id: &str) -> Result<Value> {
+    let found=rows(conn,"SELECT e.*,p.last_processed_input_version AS current_version,w.label AS wallet_label,t.direction,t.asset,t.amount,t.fee,t.counterparty FROM transaction_edit_events e JOIN profiles p ON p.id=e.profile_id LEFT JOIN wallets w ON w.id=e.wallet_id LEFT JOIN transactions t ON t.id=e.transaction_id WHERE e.profile_id=? AND e.id=?",params![profile,id])?;
+    let row = found
+        .first()
+        .ok_or_else(|| AppError::new("not_found", "Edit no longer available"))?;
+    event_payload(conn, row, int(row, "current_version"))
+}
+
 fn event_payload(conn: &Connection, row: &Value, version: i64) -> Result<Value> {
     let field_rows = rows(
         conn,
@@ -617,7 +667,7 @@ fn event_payload(conn: &Connection, row: &Value, version: i64) -> Result<Value> 
         ("fee_msat", value(row, "fee")),
         ("counterparty", s(text(row, "counterparty"))),
     ]);
-    Ok(dict([
+    let mut event = dict([
         ("id", value(row, "id")),
         ("transaction_id", value(row, "transaction_id")),
         (
@@ -650,7 +700,11 @@ fn event_payload(conn: &Connection, row: &Value, version: i64) -> Result<Value> 
         ("fields", Value::List(fields)),
         ("report_anchor", anchor),
         ("transaction", tx),
-    ]))
+    ]);
+    if let Some(scope) = revert_scope(&field_rows) {
+        kassiber_envelope::set(&mut event, "revert_scope", s(scope));
+    }
+    Ok(event)
 }
 
 /// `history_for_transaction_ids`: every edit event of the selected

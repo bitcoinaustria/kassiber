@@ -30,7 +30,7 @@ full-chain capacity or production throughput estimate. It drove the Python
 implementation and went with Python
 ([plan 22](../plan/22-python-removal.md)); no Rust benchmark replaces it yet.
 
-Open **Extras → Chain analysis** (`/chain-analysis`). The investigation workspace
+Open **Extras → Chain Analysis** (`/chain-analysis`). The investigation workspace
 is available without developer mode. It reads the active book and its local
 reference observations. Opening the graph runs one bounded local overview; a
 transaction or Privacy Mirror investigation link runs its selected local query.
@@ -453,6 +453,10 @@ they are the importer's declarations, not a verification of the source's claim.
 In particular, historical common-input clustering is a heuristic methodology.
 Dataset licenses are independent of adapter code licenses; no external data is
 bundled or automatically downloaded.
+
+In the desktop, choose a local file to show the manifest. Check the chain,
+network, visibility and file format. **More options** contains the adapter
+and replacement ID. Starting a replacement opens these fields automatically.
 
 Preview streams and validates the entire source and returns its SHA-256,
 counts and bounded sample. Import requires that hash. Records stage invisibly

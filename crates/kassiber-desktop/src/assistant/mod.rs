@@ -425,26 +425,27 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     page::view(app, cx, tk, layer)
 }
 
-/// The panel exists at all (`AssistantLayout` mounts only with AI features on); otherwise
-/// `txdetail` keeps drawing its details on its own, as before.
+/// Welcome has no shell. A saved panel or composer must not read providers there:
+/// a locked launch book's challenge would invalidate the pending demo session.
 pub fn hosts_panel(app: &App) -> bool {
-    app.prefs.ai_features && !app.locked
+    app.prefs.ai_features && !app.locked && !crate::onboarding::shows(app)
 }
 
 fn on_assistant_page(app: &App) -> bool {
     owns(app.route.path())
 }
 
-/// `assistantColumnClaimed`: the expanded Transactions table holds the whole column
+/// An expanded table holds the whole column
 /// (useAssistantColumnClaim), so the panel and the closed bar step aside until the user asks
 /// for the assistant, a turn fails or a tool waits for approval.
 pub fn column_claimed(app: &App) -> bool {
-    app.route.path() == "/transactions" && app.txs.expanded
+    app.shell.table_expanded || (app.route.path() == "/transactions" && app.txs.expanded)
 }
 
 /// The page holding the column gives it back (`release` on a reveal request).
 fn release_column(app: &mut App) {
-    if column_claimed(app) {
+    app.shell.table_expanded = false;
+    if app.route.path() == "/transactions" {
         app.txs.expanded = false;
     }
 }
@@ -554,7 +555,9 @@ pub fn hide_panel(app: &mut App) {
 /// except on the full assistant page while the panel has nothing but the assistant to offer
 /// (the web hides the toggle there; it returns once a transaction or a surface is a tab).
 pub fn toggle_available(app: &App) -> bool {
-    hosts_panel(app) && (!on_assistant_page(app) || !tabs(app).is_empty())
+    hosts_panel(app)
+        && !crate::wallets::focused(app)
+        && (!on_assistant_page(app) || !tabs(app).is_empty())
 }
 
 /// ⌘I / Ctrl+I and the title-bar side-panel button (owner's request, replacing the web's
@@ -562,10 +565,11 @@ pub fn toggle_available(app: &App) -> bool {
 /// the tab that was in front. With no tab to come back to it opens on the Assistant. On the full
 /// assistant page the panel holds only other tabs, so there it shows them or does nothing.
 pub fn toggle_side_panel(app: &mut App, tx: &mut Tx) {
-    if !hosts_panel(app) {
+    if !toggle_available(app) {
         return;
     }
-    // Reflow the dock and page together. Sheets keep their entrance animation.
+    // Reflow the dock and page in one step. Interpolating the old and new
+    // columns independently causes overlaps. Sheets keep their animation.
     if app.shell.window_w >= crate::txdetail::SHEET_BELOW {
         tx.instant();
     }
@@ -981,7 +985,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     evidence::on_reply(app, tag, r);
 }
 
-/// Opens the History submenu: its list reads only while it is open (`enabled: open`).
+/// Opens the History menu: its list reads only while it is open (`enabled: open`).
 pub fn open_history(app: &mut App) {
     app.assistant.menu = Some(Menu::History);
     app.assistant.resume_error = None;
@@ -1219,7 +1223,7 @@ pub fn hand_off_captured(app: &mut App, prompt: &str, captured: Option<chat::Par
     chat::send_prompt(app, prompt, Some(parked));
 }
 
-/// The quarantine fix's prompt (`review.seedPrompt`), naming the causes that need the user.
+/// The quarantine fix's prompt (`review.seedPrompt`), counting the transactions needing attention.
 pub fn fix_quarantine(app: &mut App, attention_count: usize) {
     let prompt = crate::i18n::tr(
         "assistant:review.seedPrompt",
@@ -1687,6 +1691,11 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_model(a);
         scene_page(a);
         synthetic::load_long_cash_flow(a);
+    }),
+    ("assistant-thread-insights", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_insights(a);
     }),
     ("assistant-panel-books", |a| {
         scene_model(a);

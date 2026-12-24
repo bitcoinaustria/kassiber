@@ -151,7 +151,7 @@ fn decode_base32(v: &str) -> Result<Vec<u8>, String> {
 }
 
 /// `decodeBbqrBytes`: the frames joined in index order, then decoded per the first's encoding.
-fn decode_bytes(parts: &[&str]) -> Result<(char, Vec<u8>), String> {
+pub(in crate::wallets) fn decode_bytes(parts: &[&str]) -> Result<(char, Vec<u8>), String> {
     let mut frames = Vec::with_capacity(parts.len());
     for p in parts {
         frames.push(parse_frame(p).ok_or("Could not decode malformed BBQR frames.")?);

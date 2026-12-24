@@ -1004,8 +1004,9 @@
     "configureTechnical": "Anhang einrichten"
   },
   "bank": {
-    "title": "Kontoauszüge",
-    "description": "Importiere Kontoauszüge, die du bei deiner eigenen Bank heruntergeladen hast (CAMT.053 oder CSV). Kassiber schlägt eine Überweisung für einen Bitcoin-Kauf nur vor, wenn der Betrag exakt passt und nichts anderes in Frage kommt; bestätigte Buchungen werden zum Nachweis der Fiat-Quelle des Kaufs. Kassiber verbindet sich nicht mit deiner Bank, und Kontobuchungen werden nie zu Transaktionen oder Salden.",
+    "retention": "Beim Import wird der vollständige Kontoauszug außerhalb der verschlüsselten Datenbank gespeichert. Für eine lokale Vorschau öffne „Transaktionen → Zuordnungen → Zahlung zuordnen“.",
+    "title": "Bankbelege",
+    "description": "Belege einen Kauf mit einer Kontobuchung. Nur eindeutige, exakte Treffer werden vorgeschlagen.",
     "import": "Kontoauszug importieren",
     "pickTitle": "Kontoauszug auswählen",
     "fileFilter": "Kontoauszüge",

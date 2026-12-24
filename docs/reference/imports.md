@@ -1,5 +1,11 @@
 # Imports Reference
 
+For a mix of files, begin with [Smart Import](smart-import.md). It checks
+local exports and flags possible overlap before you choose a connection.
+Smart Import also accepts simple single-sheet XLSX transaction tables with
+the documented CoinTracking or Blockpit columns. Use that same entry point
+for repeat workbook imports. Dedicated tax-tool commands still expect CSV.
+
 Kassiber can ingest transactions and metadata from several sources. Imported data lands in the local SQLite store and then participates in the normal journal and report workflow.
 
 To add a provider that is **not** in this list, start from
@@ -606,6 +612,11 @@ token: when the file changed after the check, the create asks again, and an
 import after the create refuses and says so. Existing wallets keep the import
 result's notice and its **Also track these assets** confirmation.
 
+For a new wallet from [Smart Import](smart-import.md), a validated mixed
+history already selects **Bitcoin and other crypto**. This includes Binance
+transaction history, Bitvavo, Bitstamp, Ledger Live, CoinTracking and Blockpit.
+An existing wallet keeps its configured scope.
+
 ### Reconciliation with descriptor wallets
 
 Descriptor/xpub wallets remain the authoritative, watch-only source for the
@@ -671,20 +682,38 @@ Formats live in `core/transaction_formats.py`; another tool is one new entry.
 ## Checking CoinTracking or Blockpit against the book
 
 `kassiber reports cross-check --tool cointracking|blockpit --file <export.csv>`
-compares a tool's own transaction CSV with the book without importing it. The
-file is read with the same parser as `wallets import-cointracking` /
-`import-blockpit`, but one unreadable row does not stop the rest: it is listed
-as unreadable with the importer's message.
-Non-finite tool value cells also mark only their own row unreadable; healthy
-rows continue through matching and totals.
+compares a tool's own transaction CSV with the book without importing it.
+By default the comparison covers BTC and L-BTC. It counts other assets
+separately. An unreadable row, including a non-finite value in a column
+the comparison uses, appears with a reason while the other rows continue.
+
+Use `--include-other-assets` or select **Include other crypto assets** in
+**Review → Tools → Compare a tax export** to compare historical crypto tickers too. This uses the
+same transaction normalization as a CoinTracking or Blockpit import into
+a wallet with `asset_scope=crypto`. The choice applies to this comparison
+and its workbook only. It never changes a wallet's import scope.
+
+- A swap counts as two legs. A fee paid in a third asset counts separately.
+  Each leg keeps its original `tool.row`, source and provider ID when present.
+  The `crypto_legs` insight counts file rows with no crypto leg.
+- Other crypto quantities and fees must fit the book's exact 11-decimal
+  representation. An invalid leg leaves the entire export row unreadable.
+  Workbook cells for these quantities use text to preserve every digit.
+- Only explicit cash legs in the book currency provide values in this mode.
+  For a matched row in another currency the report names both currencies
+  and leaves the tool's book-currency value blank.
+  Swaps stay unpriced. An account-currency column or a stablecoin ticker
+  cannot supply an implied exchange rate. Ticker matches can help review a
+  file but cannot establish a token's network, ownership or tax treatment.
 
 Rows are paired by transaction id and direction first (Kassiber's own tool
 exports carry the txid, or the Kassiber row id for rows without one), then by
 id against transactions excluded in Kassiber. Only then is a row without an id
 match paired with a transaction of the same direction and asset whose amount
-matches to the satoshi, with or without the fee folded in, within a day; these
-show as matched "by amount and time", and two different on-chain txids are
-never paired this way. A whole-hour clock offset that most id matches share (a
+matches within 26 hours, with or without the fee folded in. BTC and L-BTC
+keep their tolerance of less than one satoshi. Other assets must match
+exactly. These show as matched "by amount and time", and two different
+on-chain txids are never paired this way. A whole-hour clock offset that most id matches share (a
 tool account kept in local time) is applied and reported once; ordinary drift
 is not mistaken for one.
 
@@ -705,13 +734,12 @@ most), and every row carries its `pair`. A wallet only one side has is one
 `kassiber_only` or `tool_only` pair rather than a list of missing rows. `--year` uses the book's calendar; `--wallet` and `--source` are
 repeatable filters. With every wallet in scope, wallets imported from the same
 tool are skipped, since they would only match themselves
-(`--include-tool-wallets` keeps them). Only BTC and L-BTC rows are compared;
-other assets are counted. `--xlsx <path>` writes the comparison as a workbook
+(`--include-tool-wallets` keeps them). `--xlsx <path>` writes the comparison as a workbook
 with Summary, Differences, Only in tool, Only in Kassiber, Excluded in
 Kassiber, Matched and Not comparable sheets.
 
-The desktop **Reconcile** screen's **CoinTracking & Blockpit** mode runs the same comparison on a
-file picked there. It recognizes which tool wrote the file from its header,
+On the desktop, **Review → Tools → Compare a tax export** runs the
+same comparison on a file you select. It recognizes which tool wrote the file from its header,
 lists the wallet pairs, and shows each transaction with the tool's and
 Kassiber's side next to each other.
 

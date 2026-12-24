@@ -26,6 +26,7 @@ enum Act {
     Coverage,
     /// The connection whose reported balance differs (the list when several do).
     BalanceChecks,
+    WalletDetails,
 }
 
 struct Condition {
@@ -471,6 +472,17 @@ fn conditions(app: &App) -> Vec<Condition> {
             )),
         });
     }
+    let details = crate::wallets::detail::wallet_issues(app);
+    if !details.is_empty() {
+        out.push(Condition {
+            blocking: false,
+            error: false,
+            title: t("connections:workspace.walletAttention"),
+            body: details.join(" · "),
+            details: vec![],
+            action: Some((t("connections:detail.tabs.details"), Act::WalletDetails)),
+        });
+    }
     // App-level conditions about saved unlock methods (unlockNotifications.ts).
     for (_, title, body, details, action) in crate::secrets::conditions(app) {
         out.push(Condition {
@@ -485,7 +497,7 @@ fn conditions(app: &App) -> Vec<Condition> {
     out
 }
 
-fn act(s: &mut App, a: Act) {
+fn act(s: &mut App, a: Act, tx: &mut rune::Tx) {
     s.shell.popup = None;
     match a {
         Act::ProcessJournals => s.process_journals(),
@@ -503,6 +515,11 @@ fn act(s: &mut App, a: Act) {
                 true,
                 period.as_deref(),
             ))
+        }
+        Act::WalletDetails => {
+            if !crate::wallets::detail::wallet_issues(s).is_empty() {
+                crate::wallets::detail::open_status(s, tx);
+            }
         }
         Act::BalanceChecks => {
             let to =
@@ -625,19 +642,25 @@ fn card_with(
 
 pub fn button(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let conds = conditions(app);
+    let count = conds.len();
+    #[cfg(feature = "pro")]
+    let count = count + crate::wallets::inbox::count(app);
     let blocking = conds.iter().any(|c| c.blocking);
     let open = app.shell.popup == Some(Popup::Notifications);
-    let label = if conds.is_empty() {
+    let running = app.busy.syncing
+        || app.busy.processing
+        || crate::wallets::add::exchange::refresh::refresh_running(app).is_some();
+    let label = if count == 0 {
         t("chrome:notifications.label")
     } else {
-        tc("chrome:notifications.labelActive", conds.len(), &[])
+        tc("chrome:notifications.labelActive", count, &[])
     };
     let mut b = bar_button(tk, "sh-bell", &I::BELL, &label, open)
         .expanded(open)
         .on_press(|s: &mut App| s.shell.toggle(Popup::Notifications));
     // The tone sits on the count badge only (red while something blocks, else amber); the
     // button itself stays a plain ghost icon button.
-    if !conds.is_empty() {
+    if count > 0 {
         b = b.child(
             row()
                 // Over the bell only: the next button starts right beside it.
@@ -652,9 +675,13 @@ pub fn button(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 })
                 .a11y_hidden()
                 .child(
-                    text(format!("{}", conds.len()))
-                        .font(tk.t3xs(600.0))
-                        .color(Color::WHITE),
+                    text(if count > 9 {
+                        "9+".to_owned()
+                    } else {
+                        count.to_string()
+                    })
+                    .font(tk.t3xs(600.0))
+                    .color(Color::WHITE),
                 ),
         );
     }
@@ -665,14 +692,14 @@ pub fn button(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             "sh-notifications",
             "sh-bell",
             Placement::BottomEnd,
-            panel(app, tk, conds),
+            panel(app, tk, conds, running),
             false,
         );
     }
     b
 }
 
-fn panel(app: &App, tk: &Tk, conds: Vec<Condition>) -> El {
+fn panel(app: &App, tk: &Tk, conds: Vec<Condition>, running: bool) -> El {
     // The glass header (`h2` and a ghost `xs` "Clear recent", disabled while there's nothing
     // recent), then the list; rows line up with the header's 1 rem inset.
     let can_clear = app.shell.recent_here().next().is_some();
@@ -695,14 +722,20 @@ fn panel(app: &App, tk: &Tk, conds: Vec<Condition>) -> El {
     let mut body = col()
         .key("sh-notes-body")
         .w_full()
-        .max_h(tk.r(44.0).min(app.shell.window_h - 4.0 * tk.rem))
+        .max_h(if app.shell.window_h > tk.r(8.) {
+            tk.r(44.0).min(app.shell.window_h - 5.0 * tk.rem)
+        } else {
+            tk.r(29.)
+        })
         .padding(super::menu_pad(tk))
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         });
-    let exchange = crate::wallets::add::exchange::refresh::refresh_running(app);
-    let running = app.busy.syncing || app.busy.processing || exchange.is_some();
-    if conds.is_empty() && !running && app.shell.recent_here().next().is_none() {
+    #[cfg(feature = "pro")]
+    let tasks = crate::wallets::inbox::panel(app, tk);
+    #[cfg(not(feature = "pro"))]
+    let tasks: Option<El> = None;
+    if tasks.is_none() && conds.is_empty() && !running && app.shell.recent_here().next().is_none() {
         // `px-3 py-4 text-center text-xs text-muted-foreground`, in place of the list.
         body = col()
             .key("sh-notes-body")
@@ -739,7 +772,7 @@ fn panel(app: &App, tk: &Tk, conds: Vec<Condition>) -> El {
                     &label,
                     true,
                 )
-                .on_press(move |s: &mut App| act(s, a))
+                .on_press(move |s: &mut App, tx: &mut rune::Tx| act(s, a, tx))
             });
             body = body.child(card_with(
                 tk,
@@ -753,6 +786,7 @@ fn panel(app: &App, tk: &Tk, conds: Vec<Condition>) -> El {
             ));
         }
     }
+    body = body.children(tasks);
     if running {
         body = body.child(section(tk, &t("chrome:notifications.sections.running")));
         body = body.child(job_row(app, tk));

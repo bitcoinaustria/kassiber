@@ -81,6 +81,7 @@ pub fn on_leave(app: &mut App) -> bool {
 }
 
 fn leave_page(app: &mut App, from: &str) {
+    app.shell.table_expanded = false;
     match page_of(from) {
         Page::Transactions => crate::transactions::on_leave(app),
         Page::Reports => crate::reports::on_leave(app, from),

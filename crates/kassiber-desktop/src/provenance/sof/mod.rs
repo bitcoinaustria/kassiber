@@ -78,8 +78,9 @@ impl Stage {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Popup {
-    Filters(Option<&'static str>),
     Select(&'static str),
+    /// The picker's Filters menu; `Some(name)` while one of its submenus is open.
+    Filters(Option<&'static str>),
 }
 
 /// One local read the case keeps (a `useDaemon` query): replies cached by their argument key,

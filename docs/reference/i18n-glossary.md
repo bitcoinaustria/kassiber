@@ -67,10 +67,9 @@ decision), used consistently:
   (`AI-Provider`, „Provider wählen", `Provider-Marktpreis`); **not** „Anbieter".
   Compound data-field labels (`Provider-Order-id`, `Provider-Payment-id`…) keep
   Provider too. `Drittanbieter` (= third-party) is a different word — leave it.
-- **Reconcile screen** — the German nav label must say *what* it reconciles, so
-  it is **„Adress-Abgleich"** (not a bare „Abgleich"): the side-nav label alone
-  should tell the user the screen matches addresses/txids to their wallets.
-  (Contextual „Abgleichlücken" elsewhere is fine.)
+- **Review checks** — use **„Prüfen → Abgleich starten“**. Name the task in
+  each menu entry, e.g. **„Adresse oder Transaktions-ID prüfen“**. Keep
+  „Abgleich“ searchable for people familiar with the old screen.
 - **Sync** — `der Sync` for nouns, labels, buttons, progress, and compounds (`Sync`,
   `Sync starten`, `Sync läuft…`, `Sync-Backend`, `Wallet-Sync`, `Lightning-Node-Sync`;
   **not** „Synchronisierung"). In German prose verbs and status participles, use natural

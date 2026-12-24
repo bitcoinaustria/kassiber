@@ -1,26 +1,19 @@
-//! Reconcile (`routes/Reconcile.tsx`): which pasted addresses and txids belong to a wallet in
-//! this book (`ui.wallets.identify`, local), with an explicit, owner-pressed on-chain verify
-//! (`ui.wallets.identify_onchain`, network egress) and a CSV import; and, in `?mode=tools`,
-//! another tax tool's export checked against the book (`tools.rs`).
-//!
-//! Both modes stay in state while the other shows, so switching keeps a pasted list, a loaded
-//! CSV and their results.
-
+//! Focused checks under Review. Only explicit verification can request a backend.
 use std::collections::HashSet;
 
 use rune::{Color, Cx, El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
-use rune_kit::{Placement, TextArea, TextInput};
+use rune_kit::{Placement, TextArea};
 use serde_json::{Value, json};
 
 use super::kit;
 use super::model::{num, s, strs};
 use super::{Popup, toggle};
-use crate::app::{App, Reply, Route};
+use crate::app::{App, Reply};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::button::{self as btn, Size, Variant};
-use crate::ui::{ic, sensitive, surface};
+use crate::ui::{ic, reveal::Reveal, sensitive, surface};
 
 #[derive(Default)]
 pub struct State {
@@ -55,19 +48,6 @@ fn st(app: &mut App) -> &mut State {
 pub fn mount(app: &mut App) {
     // Nothing is read on mount: the backend options load once a result needs Verify.
     let _ = app;
-}
-
-fn mode_tools(app: &App) -> bool {
-    app.route.0.contains("mode=tools")
-}
-
-/// `setMode`: the mode lives in the URL, replacing the entry.
-fn set_mode(app: &mut App, tools: bool) {
-    app.route = Route(if tools {
-        "/reconcile?mode=tools".into()
-    } else {
-        "/reconcile".into()
-    });
 }
 
 const STATUSES: [&str; 5] = ["owned", "external", "unknown", "invalid", "unsupported"];
@@ -476,62 +456,31 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     use crate::reports::ledger::common as c;
-    let tools = mode_tools(app);
-    // The page header (as Transfers and Journals): the modes on the left, the checked list's
-    // on-chain verify on the right.
-    let modes = c::seg_tabs(
-        tk,
-        "rc-modes",
-        t("review:reconcile.modes.label"),
-        true,
-        vec![
-            c::Seg::new(
-                "rc-mode-addresses",
-                t("review:reconcile.modes.addresses"),
-                !tools,
-                |a: &mut App| set_mode(a, false),
-            )
-            .glyph(&I::SEARCH),
-            c::Seg::new(
-                "rc-mode-tools",
-                t("review:reconcile.modes.tools"),
-                tools,
-                |a: &mut App| set_mode(a, true),
-            )
-            .glyph(&I::ARROW_LEFT_RIGHT),
-        ],
-    );
+    let tools = app.route.path() == "/review/exports";
     let actions = if tools {
         None
     } else {
         verify_actions(app, tk, layer)
-    };
-    let header = c::page_header(tk, modes, actions);
-    let lede = |key: &str| {
-        text(t(key))
-            .font(tk.tsm(400.0))
-            .color(tk.muted_fg)
-            .max_w(tk.r(48.0))
-            .wrap()
     };
     let content = if tools {
         col()
             .key("rc-tools-panel")
             .w_full()
             .gap(tk.r(0.75))
-            .role("tabpanel")
-            .child(lede("review:reconcile.tools.toolsDescription"))
+            .role("region")
             .child(super::tools::view(app, cx, tk, layer))
     } else {
         col()
             .key("rc-addresses")
             .w_full()
             .gap(tk.r(0.75))
-            .role("tabpanel")
-            .child(lede("review:reconcile.description"))
+            .role("region")
             .child(addresses(app, cx, tk))
     };
-    c::shell(tk).key("reconcile").child(header).child(content)
+    c::shell(tk)
+        .key("reconcile")
+        .children(actions.map(|buttons| row().w_full().justify_end().child(buttons)))
+        .child(content)
 }
 
 /// Verify on chain (with its backend menu) and Stop, once a check left something unsettled.
@@ -645,6 +594,12 @@ fn addresses(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
         .layout_size("reconcile")
         .map(|[w, _]| w)
         .unwrap_or(1100.0);
+    if summary.is_none() && rc.error.is_none() {
+        return row()
+            .w_full()
+            .justify_center()
+            .child(input_section(app, tk, hidden, busy, false).max_w(tk.r(51.)));
+    }
     // Side by side while the page itself has room for both (the side panel narrows it as much
     // as a smaller window does): the entries' 33 rem and ~34 rem of results.
     let xl = width >= tk.r(33.0 + 34.0) + tk.card_gap() + 2.0 * tk.page_pad();
@@ -657,16 +612,8 @@ fn addresses(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
         .map(|[w, _]| w - 2.0)
         .filter(|w| *w > 0.0)
         .unwrap_or(fallback);
-    // The empty results card matches the entries card's height beside it.
-    let input_h = if xl {
-        cx.layout_size("rc-input-section")
-            .map(|[_, h]| h)
-            .unwrap_or(0.0)
-    } else {
-        0.0
-    };
     let input = input_section(app, tk, hidden, busy, xl);
-    let right = results_column(app, tk, hidden, summary.as_ref(), results_w, input_h);
+    let right = results_column(app, tk, hidden, summary.as_ref(), results_w);
     if xl {
         row()
             .w_full()
@@ -774,29 +721,30 @@ fn input_section(app: &App, tk: &Tk, hidden: bool, busy: bool, side_by_side: boo
     });
     let head = crate::reports::ledger::common::card_head(tk, title.clone(), None, count)
         .border_sides([0.0, 0.0, 1.0, 0.0], tk.border);
-    let mut k = crate::txdetail::widgets::form_kit(tk);
-    k.c.bg_base = Color::TRANSPARENT;
-    k.c.hover = Color::TRANSPARENT;
-    k.ty.ui = tk.txs(400.0).mono();
-    let area = TextArea::new(&crate::ui::editor_view(&rc.input, hidden))
-        .label(title.clone())
-        .placeholder(t("review:reconcile.placeholder"))
-        .rows(if side_by_side { 16 } else { 8 })
-        .width(None)
-        .spellcheck(false)
-        .on_edit(crate::ui::editor_lens(hidden, |a: &mut App| {
-            &mut a.review.rc.input
-        }))
-        .on_key(|a: &mut App, ev: &KeyEvent, _tx: &mut Tx| {
-            if ev.key == Key::Enter && (ev.mods.cmd || ev.mods.ctrl) {
-                on_check(a);
-                return true;
-            }
-            false
-        })
-        .build(&k)
-        .key("rc-input")
-        .min_h(tk.r(if side_by_side { 18.0 } else { 10.0 }));
+    let mut k = crate::ui::fields::form_kit(tk);
+    k.metrics.text_area = Some(crate::ui::fields::area(tk, tk.txs(400.).mono()));
+    let area = crate::ui::fields::field(
+        tk,
+        TextArea::new(&rc.input)
+            .replace_ranges(crate::ui::address::list_ranges(&rc.input.text))
+            .on_change(|a: &mut App, _| crate::ui::address::normalize_list(&mut a.review.rc.input))
+            .label(title.clone())
+            .placeholder(t("review:reconcile.placeholder"))
+            .rows(if side_by_side { 16 } else { 8 })
+            .width(None)
+            .spellcheck(false)
+            .on_edit(|a: &mut App| &mut a.review.rc.input)
+            .on_key(|a: &mut App, ev: &KeyEvent, _tx: &mut Tx| {
+                if ev.key == Key::Enter && (ev.mods.cmd || ev.mods.ctrl) {
+                    on_check(a);
+                    return true;
+                }
+                false
+            })
+            .build(&k)
+            .key("rc-input"),
+    )
+    .min_h(tk.r(if side_by_side { 18.0 } else { 10.0 }));
     let area = crate::ui::private_editor(tk, area, &rc.input, hidden);
     let mut sec = surface(tk)
         .key("rc-input-section")
@@ -804,7 +752,7 @@ fn input_section(app: &App, tk: &Tk, hidden: bool, busy: bool, side_by_side: boo
         .label(title)
         .clip_rounded(tk.r(0.75))
         .child(head)
-        .child(col().w_full().px(tk.r(0.75)).py(tk.r(0.25)).child(area));
+        .child(col().w_full().padding(tk.r(0.75)).child(area));
     if let Some(name) = &rc.csv_name {
         sec = sec.child(
             row().w_full().px(tk.card_pad()).pb(tk.r(0.75)).child(
@@ -832,7 +780,7 @@ fn input_section(app: &App, tk: &Tk, hidden: bool, busy: bool, side_by_side: boo
                             .role("button")
                             .label(t("review:reconcile.removeCsvAria"))
                             .focusable(true)
-                            .hover_group()
+                            .reveal_group()
                             .on_press(|a: &mut App| {
                                 a.review.rc.csv_text = None;
                                 a.review.rc.csv_name = None;
@@ -953,70 +901,7 @@ fn status_label_el(tk: &Tk, status: &str) -> El {
         .child(text(status_label(status)).font(tk.tsm(400.0)).color(tk.fg))
 }
 
-/// No results yet: Review's centred state in a card as tall as the entries beside it, the
-/// three statuses as its legend.
-fn empty_results(tk: &Tk, min_h: f32) -> El {
-    let mut dl = col().w_full().mt(tk.r(0.75)).gap(tk.r(0.5)).role("list");
-    for st in ["owned", "external", "unknown"] {
-        dl = dl.child(
-            row()
-                .w_full()
-                .gap(tk.r(0.75))
-                .items_start()
-                .role("listitem")
-                .child(row().w(tk.r(6.5)).child(status_label_el(tk, st)))
-                .child(
-                    text(t(&format!("review:reconcile.empty.{st}")))
-                        .font(tk.tsm(400.0))
-                        .color(tk.muted_fg)
-                        .wrap()
-                        .grow(1.0)
-                        .w(0.0)
-                        .min_w(0.0),
-                ),
-        );
-    }
-    let body = col()
-        .w_full()
-        .max_w(tk.r(30.0))
-        .items_center()
-        .gap(tk.r(0.5))
-        .child(
-            row()
-                .size(tk.r(3.0), tk.r(3.0))
-                .radius(tk.r(1.5))
-                .center()
-                .fill(tk.muted)
-                .mb(tk.r(0.5))
-                .a11y_hidden()
-                .child(ic(&I::SEARCH, tk.r(1.5), tk.muted_fg)),
-        )
-        .child(
-            text(t("review:reconcile.empty.title"))
-                .font(tk.tbase(600.0))
-                .color(tk.fg)
-                .align(rune::Align::Center)
-                .role("heading")
-                .level(2),
-        )
-        .child(dl);
-    surface(tk)
-        .key("rc-empty")
-        .w_full()
-        .min_h(min_h.max(tk.r(16.0)))
-        .padding(tk.r(1.5))
-        .center()
-        .child(body)
-}
-
-fn results_column(
-    app: &App,
-    tk: &Tk,
-    hidden: bool,
-    summary: Option<&Value>,
-    avail: f32,
-    empty_h: f32,
-) -> El {
+fn results_column(app: &App, tk: &Tk, hidden: bool, summary: Option<&Value>, avail: f32) -> El {
     let rc = &app.review.rc;
     let mut c = col().w_full().gap(tk.r(0.75));
     if let Some(e) = &rc.error {
@@ -1038,7 +923,7 @@ fn results_column(
         );
     }
     let Some(sum) = summary else {
-        return c.child(empty_results(tk, empty_h));
+        return c;
     };
     let rs = results(app);
     let n = |k: &str| num(sum, k) as usize;
@@ -1079,26 +964,16 @@ fn results_column(
             }
         })
         .collect();
-    let group = lc::seg_tabs_wrap(tk, "rc-filters", t("common:actions.filter"), false, segs);
-    let fk = {
-        let mut k = crate::txdetail::widgets::form_kit(tk);
-        k.ty.ui = tk.tsm(400.0);
-        k
-    };
-    let search = crate::txdetail::widgets::field(
+    let group = lc::filters(tk, "rc-filters", t("common:actions.filter"), segs);
+
+    let search = crate::ui::fields::search_input(
         tk,
-        TextInput::new(&rc.query)
+        crate::ui::fields::clearable_search(&rc.query, |a: &mut App| &mut a.review.rc.query, None)
             .label(t("review:reconcile.filterPlaceholder"))
             .placeholder(t("review:reconcile.filterPlaceholder"))
-            .height(tk.r(2.0))
-            .width(None)
-            .leading_icon(&I::SEARCH)
-            .leading_icon_size(tk.r(0.875))
-            .text_style(tk.tsm(400.0))
-            .on_edit(|a: &mut App| &mut a.review.rc.query)
-            .build(&fk)
-            .key("rc-filter-query"),
-    );
+            .width(None),
+    )
+    .key("rc-filter-query");
     let copied = app.clock < rc.copied_until;
     let mut copy = btn::button(
         tk,
@@ -1161,8 +1036,10 @@ fn results_column(
             .child(a.w(lead_w))
             .child(b.w(tk.r(16.0)).shrink().min_w(tk.r(8.0)))
             .child(c2.w(tk.r(7.5)))
-            .child(d.grow(1.0).w(0.0).min_w(tk.r(7.0)))
-            .child(e.grow(1.0).w(0.0).min_w(tk.r(7.0)).pr(tk.r(tb::EDGE)))
+            // The match is a wallet name or a dash; the classification is two lines of words
+            // ("External address", "Not derived from …"), so it gets the larger share.
+            .child(d.grow(1.0).w(0.0).min_w(tk.r(5.0)))
+            .child(e.grow(2.0).w(0.0).min_w(tk.r(9.0)).pr(tk.r(tb::EDGE)))
     };
     let th = |s: String| {
         row()
@@ -1237,6 +1114,11 @@ fn results_column(
             }
         );
         let copy_value = input.clone();
+        let input = if matches!(s(r, "type").as_str(), "address" | "silent_payment_address") {
+            crate::ui::address::grouped(&input)
+        } else {
+            input
+        };
         let input_cell = col()
             .p_cell(tk)
             .child(
@@ -1244,7 +1126,7 @@ fn results_column(
                     .w_full()
                     .gap(tk.r(0.25))
                     .center_y()
-                    .hover_group()
+                    .reveal_group()
                     .child(if hidden {
                         sensitive(input.clone(), tk.txs(400.0).mono(), tk.fg, true)
                             .single_line()
@@ -1263,7 +1145,7 @@ fn results_column(
                             tk.r(0.75),
                             t("review:reconcile.copyInputAria"),
                         )
-                        .group_opacity(0.0, 1.0)
+                        .on_reveal()
                         .on_press(move |a: &mut App, tx: &mut Tx| {
                             crate::settings::effects::copy(a, tx, copy_value.clone())
                         }),

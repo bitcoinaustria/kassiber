@@ -315,6 +315,7 @@
     "replaces": "Replaces active dataset ID (optional)",
     "visibilityHelp": "Public makes the claims visible to the public observer model. Nothing is uploaded.",
     "formatHelp": "Generic rows: subject, label, optional category. Preview validates the whole file.",
+    "moreOptions": "More options",
     "validating": "Validating entire file…",
     "preview": "Validate and preview",
     "previewChanged": "Source or manifest changed. Validate a fresh preview before importing.",

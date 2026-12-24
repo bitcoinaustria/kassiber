@@ -3,12 +3,12 @@
 //! natively.
 //!
 //! - **macOS**: AVFoundation capture (`AVCaptureSession`, a device input, an
-//!   `AVCaptureVideoDataOutput` delivering BGRA frames on a serial queue). Every frame goes to the
-//!   dialog's `NativeSurface` without a copy; at most eight a second, the centre square (72 % of
-//!   the short side, `calculateScanRegion`) is decoded with Core Image's QR detector
-//!   (`CIDetector`), and each decoded text is handed to the dialog. Nothing leaves the machine.
+//!   `AVCaptureVideoDataOutput` delivering BGRA frames on a serial queue). The preview and local QR
+//!   decoder use the same bounded centre square, copied while Core Video holds a read lock.
+//!   Nothing leaves the machine.
 //! - **Permission**: asked only when the dialog opens (the user pressed Scan), as the web's
 //!   camera start does. A refusal, a missing camera or a failed start ends in the web's messages.
+//! - **Linux Pro** uses the local V4L capture path shared with air-gapped signers.
 //! - **Other platforms** and every headless run (snapshots, scripts, tests): no camera, the web's
 //!   "Camera not found." state. That also keeps agent tooling from ever prompting for a camera.
 //!
@@ -62,6 +62,8 @@ impl Inbox {
 
 /// A running camera; dropping it stops the capture.
 pub struct Camera {
+    #[cfg(target_os = "linux")]
+    _capture: Option<crate::wallets::airgap::linux::CaptureGuard>,
     #[cfg(target_os = "macos")]
     _session: Option<mac::Session>,
 }
@@ -71,6 +73,8 @@ pub fn start(device: Option<String>, surface: rune::NativeSurface, inbox: Inbox)
     if rune::is_headless() || cfg!(test) {
         inbox.push(Event::Failed(NOT_FOUND.into()));
         return Camera {
+            #[cfg(target_os = "linux")]
+            _capture: None,
             #[cfg(target_os = "macos")]
             _session: None,
         };
@@ -81,7 +85,14 @@ pub fn start(device: Option<String>, surface: rune::NativeSurface, inbox: Inbox)
             _session: mac::Session::start(device, surface, inbox),
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        let _ = device;
+        Camera {
+            _capture: Some(crate::wallets::airgap::linux::start(surface, inbox)),
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = (device, surface);
         inbox.push(Event::Failed(NOT_FOUND.into()));
@@ -109,6 +120,50 @@ pub fn mirrored(label: &str) -> bool {
     ["front", "user", "face"].iter().any(|w| l.contains(w))
 }
 
+#[cfg(any(test, target_os = "macos"))]
+fn scan_square(bytes: &[u8], w: usize, h: usize, stride: usize) -> Option<(usize, Vec<u8>)> {
+    if w == 0
+        || h == 0
+        || w > 8192
+        || h > 8192
+        || stride < w * 4
+        || bytes.len() < stride.checked_mul(h)?
+    {
+        return None;
+    }
+    let (x, y, size, _) = scan_region(w as f64, h as f64);
+    let size = size as usize;
+    let step = size.div_ceil(1024);
+    let side = size.div_ceil(step);
+    let mut gray = Vec::with_capacity(side * side);
+    for row in (0..size).step_by(step) {
+        let start = (y as usize + row) * stride + x as usize * 4;
+        for pixel in bytes
+            .get(start..start + size * 4)?
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .step_by(step)
+        {
+            let [b, g, r] = [pixel[0] as u32, pixel[1] as u32, pixel[2] as u32];
+            gray.push(((29 * b + 150 * g + 77 * r) >> 8) as u8);
+        }
+    }
+    Some((side, gray))
+}
+
+#[test]
+fn scan_square_skips_padding_and_rejects_truncated_frames() {
+    let mut bytes = vec![255; 4 * 24];
+    for row in 0..4 {
+        bytes[row * 24 + 16..(row + 1) * 24].fill(0);
+    }
+    assert_eq!(scan_square(&bytes, 4, 4, 24), Some((3, vec![255; 9])));
+    assert!(scan_square(&bytes[..95], 4, 4, 24).is_none());
+    assert!(scan_square(&bytes, 5, 4, 16).is_none());
+    assert!(scan_square(&bytes, 0, 0, 0).is_none());
+}
+
 #[cfg(target_os = "macos")]
 mod mac {
     use std::ffi::c_void;
@@ -119,24 +174,27 @@ mod mac {
     use objc2::rc::{Retained, autoreleasepool};
     use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject};
     use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
-    use objc2_foundation::{NSRect, NSString};
+    use objc2_foundation::NSString;
 
-    use super::{DENIED, Device, Event, Inbox, NOT_FOUND, mirrored, scan_region};
+    use super::{DENIED, Device, Event, Inbox, NOT_FOUND, mirrored, scan_square};
 
     // One `#[link]` per framework is how Rust links several; clippy reads the repeated
     // `kind = "framework"` as a duplicate, but removing any of them drops that framework.
     #[allow(clippy::duplicated_attributes)]
     #[link(name = "AVFoundation", kind = "framework")]
     #[link(name = "CoreMedia", kind = "framework")]
-    #[link(name = "CoreImage", kind = "framework")]
     #[link(name = "CoreVideo", kind = "framework")]
     unsafe extern "C" {
         static AVMediaTypeVideo: &'static NSString;
-        static CIDetectorTypeQRCode: &'static NSString;
-        static CIDetectorAccuracy: &'static NSString;
-        static CIDetectorAccuracyHigh: &'static NSString;
         static kCVPixelBufferPixelFormatTypeKey: &'static NSString;
-        static kCVPixelBufferMetalCompatibilityKey: &'static NSString;
+        fn CVPixelBufferLockBaseAddress(p: *mut c_void, flags: usize) -> i32;
+        fn CVPixelBufferUnlockBaseAddress(p: *mut c_void, flags: usize) -> i32;
+        fn CVPixelBufferGetPixelFormatType(p: *mut c_void) -> u32;
+        fn CVPixelBufferGetWidth(p: *mut c_void) -> usize;
+        fn CVPixelBufferGetHeight(p: *mut c_void) -> usize;
+        fn CVPixelBufferGetBytesPerRow(p: *mut c_void) -> usize;
+        fn CVPixelBufferGetDataSize(p: *mut c_void) -> usize;
+        fn CVPixelBufferGetBaseAddress(p: *mut c_void) -> *const u8;
         fn CMSampleBufferGetImageBuffer(sbuf: *const c_void) -> *mut c_void;
     }
 
@@ -148,14 +206,13 @@ mod mac {
 
     /// Objective-C objects used from the capture queue and the starting thread only.
     struct Objc(Retained<AnyObject>);
-    // SAFETY: AVCaptureSession and CIDetector are used from one thread at a time here (the start
-    // thread, then the serial capture queue); Retained is only moved, never shared mutably.
+    // SAFETY: the retained session moves from the start thread to the stop thread.
     unsafe impl Send for Objc {}
 
     pub struct Shared {
         surface: rune::NativeSurface,
         inbox: Inbox,
-        detector: Mutex<Option<Objc>>,
+        decoder: Mutex<quircs::Quirc>,
         last_scan: Mutex<Option<Instant>>,
         frame: AtomicU64,
     }
@@ -169,7 +226,11 @@ mod mac {
         impl Frames {
             #[unsafe(method(captureOutput:didOutputSampleBuffer:fromConnection:))]
             fn did_output(&self, _output: *const AnyObject, sample: *const c_void, _connection: *const AnyObject) {
-                self.ivars().frame(sample);
+                let shared = self.ivars();
+                // Never unwind Rust through AVFoundation's callback.
+                if !matches!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| shared.frame(sample))), Ok(Some(()))) {
+                    shared.inbox.push(Event::Failed(NOT_FOUND.into()));
+                }
             }
         }
     );
@@ -181,76 +242,83 @@ mod mac {
         }
     }
 
-    impl Shared {
-        /// One captured frame: shown, and every 125 ms decoded.
-        fn frame(&self, sample: *const c_void) {
-            autoreleasepool(|_| {
-                if sample.is_null() {
-                    return;
-                }
-                let pixels = unsafe { CMSampleBufferGetImageBuffer(sample) };
-                if pixels.is_null() {
-                    return;
-                }
-                let id = self.frame.fetch_add(1, Ordering::Relaxed);
-                if let Ok(buf) =
-                    unsafe { rune::native_surface::macos::PixelBuffer::from_raw(pixels) }
-                {
-                    let _ = self.surface.push(buf, id);
-                }
-                let now = Instant::now();
-                {
-                    let mut last = self.last_scan.lock().unwrap();
-                    if last.is_some_and(|l| now.duration_since(l) < SCAN_EVERY) {
-                        return;
-                    }
-                    *last = Some(now);
-                }
-                for text in self.decode(pixels) {
-                    self.inbox.push(Event::Decoded(text));
-                }
-            });
-        }
-
-        /// The QR texts in the frame's scan region.
-        fn decode(&self, pixels: *mut c_void) -> Vec<String> {
-            let Some(ci_image) = AnyClass::get(c"CIImage") else {
-                return vec![];
-            };
-            let guard = self.detector.lock().unwrap();
-            let Some(detector) = guard.as_ref() else {
-                return vec![];
-            };
+    struct ReadLock(*mut c_void);
+    impl Drop for ReadLock {
+        fn drop(&mut self) {
+            // SAFETY: created only after a successful read-only lock in capture().
             unsafe {
-                let image: *mut AnyObject = msg_send![ci_image, imageWithCVPixelBuffer: pixels];
-                if image.is_null() {
-                    return vec![];
-                }
-                let extent: NSRect = msg_send![image, extent];
-                let (x, y, w, h) = scan_region(extent.size.width, extent.size.height);
-                let rect = NSRect::new(
-                    objc2_foundation::NSPoint::new(extent.origin.x + x, extent.origin.y + y),
-                    objc2_foundation::NSSize::new(w, h),
-                );
-                let cropped: *mut AnyObject = msg_send![image, imageByCroppingToRect: rect];
-                if cropped.is_null() {
-                    return vec![];
-                }
-                let features: *mut AnyObject = msg_send![&*detector.0, featuresInImage: cropped];
-                if features.is_null() {
-                    return vec![];
-                }
-                let count: usize = msg_send![features, count];
-                let mut out = Vec::new();
-                for i in 0..count {
-                    let f: *mut AnyObject = msg_send![features, objectAtIndex: i];
-                    let s: *mut NSString = msg_send![f, messageString];
-                    if let Some(s) = s.as_ref() {
-                        out.push(s.to_string());
-                    }
-                }
-                out
+                CVPixelBufferUnlockBaseAddress(self.0, 1);
             }
+        }
+    }
+
+    fn capture(p: *mut c_void) -> Option<(usize, Vec<u8>)> {
+        // SAFETY: the sample owns this non-null pixel buffer for the callback.
+        // BGRA is packed. Check its allocation and copy before releasing the lock.
+        unsafe {
+            if CVPixelBufferGetPixelFormatType(p) != BGRA || CVPixelBufferLockBaseAddress(p, 1) != 0
+            {
+                return None;
+            }
+            let _guard = ReadLock(p);
+            let base = CVPixelBufferGetBaseAddress(p);
+            let len = CVPixelBufferGetDataSize(p);
+            if base.is_null() || len > isize::MAX as usize {
+                return None;
+            }
+            scan_square(
+                std::slice::from_raw_parts(base, len),
+                CVPixelBufferGetWidth(p),
+                CVPixelBufferGetHeight(p),
+                CVPixelBufferGetBytesPerRow(p),
+            )
+        }
+    }
+
+    impl Shared {
+        fn frame(&self, sample: *const c_void) -> Option<()> {
+            use rune::native_surface::{ByteFrame, Format};
+            if sample.is_null() {
+                return Some(());
+            }
+            let now = Instant::now();
+            {
+                let mut last = self.last_scan.lock().ok()?;
+                if last.is_some_and(|l| now.duration_since(l) < SCAN_EVERY) {
+                    return Some(());
+                }
+                *last = Some(now);
+            }
+            // SAFETY: AVFoundation supplies a live sample during this callback.
+            let p = unsafe { CMSampleBufferGetImageBuffer(sample) };
+            if p.is_null() {
+                return Some(());
+            }
+            let (side, gray) = capture(p)?;
+            let id = self.frame.fetch_add(1, Ordering::Relaxed) + 1;
+            let pixels = gray.iter().flat_map(|&v| [v, v, v, 255]).collect();
+            self.surface
+                .push_bytes(
+                    ByteFrame {
+                        width: side as u32,
+                        height: side as u32,
+                        format: Format::Bgra,
+                        color: Default::default(),
+                        planes: [pixels, Vec::new()],
+                    },
+                    id,
+                )
+                .ok()?;
+            let mut decoder = self.decoder.lock().ok()?;
+            let mut found = decoder.identify(side, side, &gray);
+            if let Some(Ok(code)) = found.next()
+                && found.next().is_none()
+                && let Ok(data) = code.decode()
+                && let Ok(text) = String::from_utf8(data.payload)
+            {
+                self.inbox.push(Event::Decoded(text));
+            }
+            Some(())
         }
     }
 
@@ -331,7 +399,7 @@ mod mac {
             let shared = Arc::new(Shared {
                 surface,
                 inbox: inbox.clone(),
-                detector: Mutex::new(None),
+                decoder: Mutex::default(),
                 last_scan: Mutex::new(None),
                 frame: AtomicU64::new(0),
             });
@@ -392,7 +460,7 @@ mod mac {
         }
     }
 
-    /// The session: input, BGRA output on a serial queue, the QR detector, then running.
+    /// The session: input, BGRA output on a serial queue, then running.
     fn configure(
         device: Option<String>,
         shared: &Arc<Shared>,
@@ -429,13 +497,9 @@ mod mac {
             let _: () = msg_send![&*session, addInput: input];
             let output: Retained<AnyObject> = msg_send![cls(c"AVCaptureVideoDataOutput")?, new];
             let number: *mut AnyObject = msg_send![cls(c"NSNumber")?, numberWithUnsignedInt: BGRA];
-            let yes: *mut AnyObject = msg_send![cls(c"NSNumber")?, numberWithBool: true];
-            let objects = [number, yes];
-            let keys = [
-                kCVPixelBufferPixelFormatTypeKey as *const NSString as *mut AnyObject,
-                kCVPixelBufferMetalCompatibilityKey as *const NSString as *mut AnyObject,
-            ];
-            let settings: *mut AnyObject = msg_send![cls(c"NSDictionary")?, dictionaryWithObjects: objects.as_ptr(), forKeys: keys.as_ptr(), count: 2usize];
+            // AVFoundation accepts only video output settings here. Do not pass
+            // Core Video texture allocation hints to setVideoSettings:.
+            let settings: *mut AnyObject = msg_send![cls(c"NSDictionary")?, dictionaryWithObject: number, forKey: kCVPixelBufferPixelFormatTypeKey];
             let _: () = msg_send![&*output, setVideoSettings: settings];
             let _: () = msg_send![&*output, setAlwaysDiscardsLateVideoFrames: true];
             let queue = dispatch2::DispatchQueue::new("at.bitcoinaustria.kassiber.scanner", None);
@@ -446,12 +510,6 @@ mod mac {
                 return Err("Could not start the camera.".into());
             }
             let _: () = msg_send![&*session, addOutput: &*output];
-            // The QR detector, high accuracy (qr-scanner's worker reads every frame it gets).
-            let options: *mut AnyObject = msg_send![cls(c"NSDictionary")?, dictionaryWithObject: CIDetectorAccuracyHigh, forKey: CIDetectorAccuracy];
-            let detector: *mut AnyObject = msg_send![cls(c"CIDetector")?, detectorOfType: CIDetectorTypeQRCode, context: std::ptr::null::<AnyObject>(), options: options];
-            if let Some(d) = Retained::retain(detector) {
-                *shared.detector.lock().unwrap() = Some(Objc(d));
-            }
             let _: () = msg_send![&*session, startRunning];
             let running: Bool = msg_send![&*session, isRunning];
             if !running.as_bool() {

@@ -34,7 +34,7 @@ const ARGUMENTLESS: [&str; 12] = [
 ];
 
 /// `_SOURCE_FUNDS_READ_AI_DAEMON_KINDS`.
-const SOURCE_FUNDS_READS: [&str; 10] = [
+const SOURCE_FUNDS_READS: [&str; 11] = [
     "ui.source_funds.preview",
     "ui.source_funds.review_context",
     "ui.source_funds.request_input",
@@ -45,6 +45,7 @@ const SOURCE_FUNDS_READS: [&str; 10] = [
     "ui.source_funds.coverage",
     "ui.source_funds.cases.list",
     "ui.source_funds.bank_lines.suggest",
+    "ui.source_funds.bank_lines.p2p",
 ];
 
 /// The commercial reads whose payloads pass the evidence filter.
@@ -1347,6 +1348,11 @@ pub fn read_for_ai(
             }
             book.read(kind, &empty, "gui")
         }
+        "ui.transactions.extremes" if get(state, crate::failures::STATE_CHAT_TURN).is_some() => {
+            let mut args = arguments.clone();
+            set(&mut args, "byMagnitude", Value::Bool(true));
+            book.read(kind, &args, "gui")
+        }
         "ui.transactions.graph" => {
             refuse_unknown(arguments, &["transaction"], "AI transaction graph")?;
             let transaction = match get(arguments, "transaction") {
@@ -1823,6 +1829,12 @@ fn marked(mut marker: Vec<(Key, Value)>, rest: Vec<(&str, Value)>) -> Value {
 /// itself, the book-set overview once per book.
 pub fn partial_basis_for_ai(kind: &str, mut payload: Value) -> Value {
     fn assets(book: &mut Value) {
+        if let Some(mut fiat @ Value::Dict(_)) = get(book, "fiat").cloned() {
+            if !flag(&field(&fiat, "completeness"), "costBasisComplete") {
+                fiat = nulled(fiat, &["eurUnrealized", "eurRealizedYTD"]);
+                set(book, "fiat", fiat);
+            }
+        }
         let Some(Value::List(mut items)) = get(book, "otherAssets").cloned() else {
             return;
         };

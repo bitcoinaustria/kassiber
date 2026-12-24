@@ -29,9 +29,17 @@ fn desktop_list(name: &str) -> BTreeSet<String> {
         .unwrap_or_else(|| panic!("{name} not found in the desktop kinds.rs"));
     let body = &text[start..];
     let end = body.find("\n];").expect("list end");
+    let mut pro_only = false;
     body[..end]
         .lines()
         .skip(1)
+        .filter(|line| {
+            if line.trim() == "#[cfg(feature = \"pro\")]" {
+                pro_only = true;
+                return false;
+            }
+            !std::mem::take(&mut pro_only) || cfg!(feature = "pro")
+        })
         .map(|line| line.split("//").next().unwrap_or(""))
         .flat_map(|line| {
             line.split('"')
@@ -239,11 +247,39 @@ fn private_wallet_reads_use_only_the_gated_agent_projection() {
 }
 
 #[test]
+fn draft_is_pro_desktop_only() {
+    for kind in [
+        "ui.wallets.configuration",
+        "ui.wallets.inspection",
+        "ui.wallets.watch",
+        "ui.wallets.draft",
+        "ui.wallets.policy",
+        "ui.wallets.signatures",
+        "ui.wallets.signing",
+        "ui.wallets.broadcast",
+        "ui.wallets.peer",
+        "ui.books.exchange",
+        "ui.onboarding.receive",
+    ] {
+        let enabled = matches!(
+            kind,
+            "ui.wallets.inspection" | "ui.wallets.configuration" | "ui.wallets.watch"
+        ) || cfg!(feature = "pro");
+        assert_eq!(supported().contains(kind), enabled);
+        assert_eq!(desktop_allowlist().contains(kind), enabled);
+        assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
+        assert!(!read("crates/ai/src/data/catalog.json").contains(kind));
+        assert!(!read("crates/daemon/src/ai_tools.rs").contains(kind));
+    }
+}
+
+#[test]
 fn smart_import_paths_stay_out_of_agent_tools() {
     for (kind, name) in [
         ("ui.wallets.inbox_preview", "wallets_inbox_preview"),
         ("ui.wallets.inbox_plan", "wallets_inbox_plan"),
         ("ui.wallets.inbox_apply", "wallets_inbox_apply"),
+        ("ui.wallets.inbox_select", "wallets_inbox_select"),
     ] {
         assert!(desktop_allowlist().contains(kind));
         assert!(supported().contains(kind));

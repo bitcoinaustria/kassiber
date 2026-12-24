@@ -81,6 +81,7 @@ fn tables_match_python() {
         ("wallets.sync-coinos", "wallets.sync-binance"),
         // Merchant evidence (docs/reference/coinos.md#merchant-invoices).
         ("wallets.merchant-evidence", "btcpay.provenance.list"),
+        ("wallets.inbox-preview", "wallets.analyze-file"),
         // Source coverage (docs/reference/desktop.md#sources-live-sync-and-file-snapshots).
         ("wallets.coverage", "wallets.list"),
         ("wallets.attest-coverage", "loans.mark"),
@@ -106,6 +107,7 @@ fn tables_match_python() {
         ("documents.statement-imports", "documents.list"),
         ("documents.rollback-statement", "imports.rollback"),
         ("source-funds.bank-lines.list", "source-funds.links.list"),
+        ("source-funds.bank-lines.p2p", "source-funds.links.list"),
         ("source-funds.bank-lines.suggest", "source-funds.links.list"),
         (
             "source-funds.bank-lines.accept",
@@ -151,6 +153,25 @@ fn tables_match_python() {
     // capabilities, a read for the status and operator for the rest. So is
     // the Transfers screen's pair-options read.
     let rust_only_kinds = [
+        ("ui.wallets.inspection", "wallets.reveal_descriptor"),
+        ("ui.wallets.watch", "wallets.reveal_descriptor"),
+        ("ui.wallets.configuration", "wallets.reveal_descriptor"),
+        #[cfg(feature = "pro")]
+        ("ui.wallets.draft", "wallets.reveal_descriptor"),
+        #[cfg(feature = "pro")]
+        ("ui.wallets.policy", "wallets.reveal_descriptor"),
+        #[cfg(feature = "pro")]
+        ("ui.wallets.signatures", "wallets.reveal_descriptor"),
+        #[cfg(feature = "pro")]
+        ("ui.wallets.signing", "wallets.reveal_descriptor"),
+        #[cfg(feature = "pro")]
+        ("ui.wallets.broadcast", "wallets.reveal_descriptor"),
+        #[cfg(feature = "pro")]
+        ("ui.books.exchange", "wallets.reveal_descriptor"),
+        #[cfg(feature = "pro")]
+        ("ui.onboarding.receive", "wallets.reveal_descriptor"),
+        #[cfg(feature = "pro")]
+        ("ui.wallets.peer", "wallets.reveal_descriptor"),
         ("ui.extensions.inspect", "ui.wallets.ledger_preview"),
         ("ui.extensions.run", "ui.wallets.ledger_preview"),
         ("ui.extensions.preview", "ui.wallets.ledger_preview"),
@@ -212,6 +233,7 @@ fn tables_match_python() {
         ("ui.rates.history.fetch", "ui.rates.kraken_csv.import"),
         ("ui.wallets.inbox_preview", "ui.wallets.ledger_preview"),
         ("ui.wallets.inbox_plan", "ui.wallets.ledger_preview"),
+        ("ui.wallets.inbox_select", "ui.wallets.ledger_preview"),
         ("ui.wallets.inbox_apply", "ui.wallets.import_file"),
         ("ui.sources.coverage", "ui.wallets.list"),
         ("ui.sources.groups", "ui.wallets.list"),
@@ -268,6 +290,10 @@ fn tables_match_python() {
         ("ui.documents.rollback_statement", "ui.imports.rollback"),
         (
             "ui.source_funds.bank_lines.list",
+            "ui.source_funds.links.list",
+        ),
+        (
+            "ui.source_funds.bank_lines.p2p",
             "ui.source_funds.links.list",
         ),
         (

@@ -140,15 +140,17 @@ pub fn format_size(bytes: u64) -> String {
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, o: Opts, layer: &mut Vec<El>) -> El {
     let a = &app.assistant;
     let trimmed = a.draft.text.trim();
-    let mut surface = glass(
+    let mut surface = crate::ui::fields::focused_frame(
         tk,
-        col()
-            .key(format!("asst-composer-{}", o.host))
-            .w_full()
-            .radius(tk.r(1.0))
-            .min_h(if o.hero { 96.0 } else { 72.0 }),
+        glass(
+            tk,
+            col()
+                .key(format!("asst-composer-{}", o.host))
+                .w_full()
+                .radius(tk.r(1.0))
+                .min_h(if o.hero { 96.0 } else { 72.0 }),
+        ),
     )
-    .focus_within_ring(2.0, 2.0, tk.ring.alpha(0.55))
     .on_drop_files(|s: &mut App, files: &[std::path::PathBuf], _tx: &mut Tx| {
         s.assistant.thread_drop = false;
         attach_paths(s, files);
@@ -640,7 +642,7 @@ fn field(app: &App, tk: &Tk, o: Opts) -> El {
         .key(format!("asst-input-{host}"))
         .w_full()
         .color(tk.fg)
-        .placeholder(t("assistant:composer.placeholder"), tk.muted_fg.alpha(0.45))
+        .placeholder(t("assistant:composer.placeholder"), tk.muted_fg)
         .caret(tk.fg, tk.primary.alpha(0.3))
         .label(t("assistant:composer.placeholder"))
         .on_edit(|s: &mut App| &mut s.assistant.draft)

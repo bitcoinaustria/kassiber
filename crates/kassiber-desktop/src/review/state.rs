@@ -143,6 +143,9 @@ struct UndoRun {
 /// The transfer list (`ReviewTransfers`).
 #[derive(Default)]
 pub struct Transfers {
+    /// Order only for this visit. Skipping a question never records a dismissal.
+    later: Vec<String>,
+    pub page: usize,
     pub live: Option<Vec<Value>>,
     pub loading: bool,
     pub failed: bool,
@@ -161,7 +164,7 @@ pub struct Transfers {
     sq: VecDeque<(u64, Option<u64>)>,
     pending: VecDeque<Pending>,
     undo_run: Option<UndoRun>,
-    /// Suggestions ticked to set aside together, by key.
+    /// Suggestions ticked for a preview or dismissal, across all pages.
     pub selected: HashSet<String>,
     /// "Set N aside": the ticked suggestions still to send, one at a time.
     dismiss_run: Option<DismissRun>,
@@ -190,7 +193,45 @@ impl Transfers {
                 out.push(c.clone());
             }
         }
+        // Put exceptions in front of the question queue. Exact matches have a
+        // separate one-step preview, even while the list is folded.
+        out.sort_by_key(model::exact_candidate);
+        if !self.later.is_empty() {
+            let later: HashMap<_, _> = self
+                .later
+                .iter()
+                .enumerate()
+                .map(|(i, k)| (k, i + 1))
+                .collect();
+            out.sort_by_cached_key(|c| {
+                later
+                    .get(&model::candidate_key(c))
+                    .copied()
+                    .unwrap_or_default()
+            });
+        }
         out
+    }
+    pub fn postpone(&mut self, key: &str) {
+        let cands = self.candidates();
+        let mut queue = cands.iter();
+        let grouped = model::bulk_pairable(&cands).len() > 1;
+        let mut visible = queue
+            .by_ref()
+            .filter(|c| !grouped || !model::exact_candidate(c));
+        if visible
+            .next()
+            .is_none_or(|c| model::candidate_key(c) != key)
+            || visible.next().is_none()
+        {
+            return;
+        }
+        self.later.retain(|k| k != key);
+        self.later.push(key.to_owned());
+        self.focus_row = self
+            .candidates()
+            .iter()
+            .position(|c| !grouped || !model::exact_candidate(c));
     }
 }
 
@@ -273,6 +314,7 @@ pub struct Review {
     pub tr: Transfers,
     pub cards: HashMap<String, Card>,
     pub all_causes: bool,
+    pub report_details: bool,
     pub locked_gap: Option<String>,
     pub fix: Option<Fix>,
     /// The detail panel's "Save & next" waiting for the re-read: (saved row, the queue it was
@@ -632,11 +674,16 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     if app.route.path() != "/review" {
         return changed;
     }
-    // Focus goes to the row now in the decided one's place (its first button, not its tick).
+    // In selection mode the checkbox stays mounted across changes to the selection.
     if let Some(i) = rv(app).tr.focus_row.take() {
         let cands = app.review.rv.tr.candidates();
         if let Some(c) = cands.get(i.min(cands.len().saturating_sub(1))) {
-            tx.focus(super::inbox::primary_key(c), true);
+            let key = if app.review.rv.tr.expanded {
+                format!("rv-select-{}", model::candidate_key(c))
+            } else {
+                super::inbox::primary_key(c)
+            };
+            tx.focus(key, true);
         }
         changed = true;
     }
@@ -938,6 +985,7 @@ fn hide(app: &mut App, keys: &[String], on: bool) {
             }
         }
         for k in keys {
+            tr.selected.remove(k);
             tr.hidden.insert(k.clone());
         }
     } else {
@@ -945,6 +993,7 @@ fn hide(app: &mut App, keys: &[String], on: bool) {
             .iter()
             .filter_map(|k| tr.decided.get(k).cloned())
             .collect();
+        tr.later.retain(|key| !keys.contains(key));
         tr.restored.extend(back);
         for k in keys {
             tr.hidden.remove(k);
@@ -1289,16 +1338,51 @@ fn finish_undo(app: &mut App, error: Option<String>) {
 
 // ---- Bulk pairing of exact matches ------------------------------------------------------------------
 
-/// `prepareBulk`: capture the exact matches, then preview pairing them.
+pub fn select_exact(app: &mut App) {
+    let tr = &mut rv(app).tr;
+    tr.selected = model::bulk_pairable(&tr.candidates())
+        .into_iter()
+        .map(model::candidate_key)
+        .collect();
+    tr.expanded = true;
+    tr.page = 0;
+}
+
+/// A selection is all-or-nothing. Never drop changed, ineligible or excess
+/// rows from it, or fall back from an empty explicit choice to all matches.
+pub fn exact_selection<'a>(tr: &Transfers, candidates: &'a [Value]) -> Vec<&'a Value> {
+    if !tr.expanded {
+        return model::bulk_pairable(candidates);
+    }
+    let chosen: Vec<_> = candidates
+        .iter()
+        .filter(|c| tr.selected.contains(&model::candidate_key(c)))
+        .collect();
+    if chosen.len() != tr.selected.len()
+        || chosen.len() > model::MAX_EXACT_PAIRS
+        || chosen.iter().any(|c| !model::exact_candidate(c))
+    {
+        return vec![];
+    }
+    chosen
+}
+
+/// Capture the exact matches, then preview pairing them.
 pub fn prepare_bulk(app: &mut App) {
     rv(app).tr.error = None;
-    let exact = model::bulk_pairable(&app.review.rv.tr.candidates());
+    let tr = &app.review.rv.tr;
+    let cands = tr.candidates();
+    let exact = exact_selection(tr, &cands);
+    if exact.is_empty() || Review::refreshing(app) || tr.saving != 0 || app.review.rv.bulk.is_some()
+    {
+        return;
+    }
     let reason = t("review:inbox.transfers.bulk.reason");
     let ops: Vec<Value> = exact
         .iter()
         .map(|c| {
             let (kind, policy) = model::candidate_terms(c);
-            json!({ "type": "pair", "out_transaction_id": s(c, "out_id"), "in_transaction_id": s(c, "in_id"), "pair_kind": kind, "policy": policy, "reason": reason })
+            json!({ "type": "pair", "exact_match": true, "out_transaction_id": s(c, "out_id"), "in_transaction_id": s(c, "in_id"), "pair_kind": kind, "policy": policy, "reason": reason })
         })
         .collect();
     let scope = app.expected_scope();
@@ -1320,13 +1404,16 @@ pub fn prepare_bulk(app: &mut App) {
         rv(app).tr.error = Some(t("review:inbox.transfers.bulk.none"));
         return;
     }
-    send_tok(
+    if !send_tok(
         app,
         "ui.review.cases",
         json!({ "limit": 1, "expected_scope": scope }),
         "review.bulk.cases",
         token,
-    );
+    ) {
+        rv(app).bulk = None;
+        rv(app).tr.error = Some(t("review:inbox.transfers.failed"));
+    }
 }
 
 /// `pairAllExact`.
@@ -1334,6 +1421,9 @@ pub fn pair_all_exact(app: &mut App) {
     let Some(b) = rv(app).bulk.as_mut() else {
         return;
     };
+    if b.busy {
+        return;
+    }
     let Some((artifact, key)) = b.preview.clone() else {
         return;
     };
@@ -1343,13 +1433,19 @@ pub fn pair_all_exact(app: &mut App) {
     rv(app).tr.error = None;
     let scope =
         json!({ "workspace_id": artifact["workspace_id"], "profile_id": artifact["profile_id"] });
-    send_tok(
+    if !send_tok(
         app,
         "ui.review.apply",
         json!({ "artifact": artifact, "idempotency_key": key, "expected_scope": scope }),
         "review.bulk.apply",
         token,
-    );
+    ) {
+        if let Some(b) = rv(app).bulk.as_mut() {
+            b.busy = false;
+            b.applying = false;
+        }
+        rv(app).tr.error = Some(t("review:inbox.transfers.failed"));
+    }
 }
 
 pub fn close_bulk(app: &mut App) {
@@ -1397,19 +1493,31 @@ fn on_bulk_reply(app: &mut App, tag: &str, r: &Reply) {
                 .as_ref()
                 .map(|b| b.ops.clone())
                 .unwrap_or_default();
-            send_tok(
+            if !send_tok(
                 app,
                 "ui.review.plan",
-                json!({ "operations": ops, "expected_input_version": r.data["input_version"], "expected_scope": scope }),
+                json!({ "operations": ops, "expected_input_version": r.data["input_version"], "expected_scope": scope, "preview": true }),
                 "review.bulk.plan",
                 token,
-            );
+            ) {
+                fail(app, t("review:inbox.transfers.failed"), true);
+            }
         }
         "review.bulk.plan" => {
             if r.error.is_some() {
+                if is_stale(r) {
+                    refetch_all(app);
+                }
                 return fail(app, msg(r), true);
             }
-            if !model::artifact_ok(&r.data) {
+            if !model::artifact_ok(&r.data)
+                || !app
+                    .review
+                    .rv
+                    .bulk
+                    .as_ref()
+                    .is_some_and(|b| r.data["operations"].as_array() == Some(&b.ops))
+            {
                 return fail(app, t("review:inbox.transfers.bulk.none"), true);
             }
             if let Some(b) = rv(app).bulk.as_mut() {
@@ -1419,6 +1527,10 @@ fn on_bulk_reply(app: &mut App, tag: &str, r: &Reply) {
         }
         _ => {
             if r.error.is_some() {
+                if is_stale(r) {
+                    refetch_all(app);
+                    return fail(app, msg(r), true);
+                }
                 // Keep the same artifact and idempotency key if the answer was lost.
                 return fail(app, msg(r), false);
             }
@@ -1441,13 +1553,17 @@ fn on_bulk_reply(app: &mut App, tag: &str, r: &Reply) {
                 .collect();
             let keys: Vec<String> = decisions.iter().flat_map(|d| d.keys().to_vec()).collect();
             hide(app, &keys, true);
+            rv(app).tr.expanded = false;
+            rv(app).tr.page = 0;
             let deadline = app.clock + UNDO_SECS;
             rv(app).tr.undo = Some(Undo {
                 label: tc("review:inbox.transfers.pairedMany", applied.len(), &[]),
                 decisions,
                 deadline,
             });
-            request_refresh(app);
+            // Apply already stored the rebuilt journals in the same transaction.
+            app.refresh_reads();
+            refetch_all(app);
         }
     }
 }
@@ -1564,6 +1680,56 @@ pub fn scopes_match(a: Option<&Value>, b: Option<&Value>) -> bool {
 #[cfg(test)]
 mod remount_tests {
     use super::*;
+
+    #[test]
+    fn exact_selection_spans_pages_without_silently_substituting_entries() {
+        let mut a = crate::app::tests::quiet_app();
+        a.review.rv.tr.live = Some(
+            (0..270)
+                .map(|i| {
+                    json!({
+                        "out_id":format!("s{i}"), "in_id":format!("r{i}"),
+                        "confidence":"exact","conflict_size":1,"default_policy":"carrying-value",
+                        "method":"provider_swap_id","default_kind":"chain-swap"
+                    })
+                })
+                .collect(),
+        );
+        select_exact(&mut a);
+        let mut rows = a.review.rv.tr.candidates();
+        assert_eq!(exact_selection(&a.review.rv.tr, &rows).len(), 250);
+        a.review.rv.tr.page = 3;
+        toggle_selected(&mut a, &model::candidate_key(&rows[65]));
+        let tr = &mut a.review.rv.tr;
+        let selection = exact_selection(tr, &rows);
+        assert_eq!(selection.len(), 249);
+        assert!(!selection.contains(&&rows[65]));
+        assert!(!selection.contains(&&rows[250]));
+        rows[70]["conflict_size"] = json!(2);
+        assert!(exact_selection(tr, &rows).is_empty());
+        rows.remove(70);
+        assert!(exact_selection(tr, &rows).is_empty());
+        tr.selected.clear();
+        assert!(exact_selection(tr, &rows).is_empty());
+    }
+
+    #[test]
+    fn later_changes_only_this_visits_order_and_undo_returns_the_question() {
+        let mut a = crate::app::tests::quiet_app();
+        let first = json!({"out_id":"o","in_id":"i"});
+        let second = json!({"out_id":"other","in_id":"next"});
+        let tr = &mut a.review.rv.tr;
+        tr.live = Some(vec![first.clone(), second.clone()]);
+        tr.postpone("o->i");
+        assert_eq!(tr.candidates(), vec![second.clone(), first.clone()]);
+        tr.postpone("o->i");
+        assert_eq!(tr.candidates()[0], second);
+        assert!(tr.hidden.is_empty() && tr.decided.is_empty() && tr.undo.is_none());
+        let keys = vec!["o->i".to_owned()];
+        hide(&mut a, &keys, true);
+        hide(&mut a, &keys, false);
+        assert_eq!(a.review.rv.tr.candidates(), vec![first, second]);
+    }
 
     fn reply(data: Value) -> Reply {
         Reply {

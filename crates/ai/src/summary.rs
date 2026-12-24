@@ -569,6 +569,7 @@ pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr,
                 .py(&map_text(report, |report| report.replace('_', " ")))
                 .push(" as ")
                 .py(&map_text(format, kassiber_pytext::upper))
+                .push(if boolean(arguments,"include_snapshot")==Some(true) && format.is("pdf") && (report.is("austrian_e1kv") || report.is("summary")) {" including current holdings"}else{""})
                 .done(),
             _ => text("Export report artifact"),
         },

@@ -234,7 +234,9 @@ pub fn context_for(pathname: &str, search: &str) -> Value {
             entity(&mut m, "custody_gap", first_safe(&ps, &["gap", "gap_id"]));
             m
         }
-        "/reconcile" => ctx("/reconcile", &["wallets", "transactions"]),
+        "/reconcile" | "/review/address" | "/review/payments" | "/review/exports" => {
+            ctx("/reconcile", &["wallets", "transactions"])
+        }
         "/connections" => ctx("/connections", &["wallets", "operations"]),
         p if p.starts_with("/connections/") && !p["/connections/".len()..].contains('/') => {
             let mut m = ctx("/connections", &["wallets", "operations"]);

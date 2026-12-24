@@ -485,13 +485,24 @@ fn account_groups_and_signer_checks_survive_reset_but_are_removed_by_wipe() {
     let tx = kassiber_store::write_transaction(conn).unwrap();
     kassiber_store::optional::ensure(&tx, kassiber_store::optional::BITCOIN_ACCOUNTS).unwrap();
     kassiber_store::optional::ensure(&tx, kassiber_store::optional::BITCOIN_SIGNERS).unwrap();
+    kassiber_store::optional::ensure(&tx, kassiber_store::optional::BITCOIN_CHECKS).unwrap();
+    kassiber_store::optional::ensure(&tx, kassiber_store::optional::BITCOIN_PROPOSALS).unwrap();
+    kassiber_store::optional::ensure(&tx, kassiber_store::optional::BITCOIN_WORKSPACE).unwrap();
     tx.execute_batch(
         "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
         SELECT 'vault',workspace_id,id,'Vault','descriptor','{}','2026' FROM profiles LIMIT 1;
         INSERT INTO bitcoin_account_memberships(wallet_id,profile_id,group_id,label,binding,revision)
         SELECT id,profile_id,'g','Test','binding','v' FROM wallets WHERE id='vault';
+        INSERT INTO bitcoin_wallet_checks(profile_id,wallet_id,revision,history)
+        SELECT profile_id,id,'v','{}' FROM wallets WHERE id='vault';
         INSERT INTO bitcoin_signer_events(profile_id,wallet_id,policy,kind,names_json,recorded_at)
-        SELECT profile_id,id,'policy','names','{}','2026' FROM wallets WHERE id='vault';",
+        SELECT profile_id,id,'policy','names','{}','2026' FROM wallets WHERE id='vault';
+        INSERT INTO bitcoin_pending(wallet_id,profile_id,review_id,revision,proposal,progress)
+        SELECT id,profile_id,'r2','v2','{}','{}' FROM wallets WHERE id='vault';
+        INSERT INTO bitcoin_workspace_events(wallet_id,profile_id,revision,kind,subject,detail)
+        SELECT id,profile_id,1,'collection','reserve','{\"locked\":false,\"color\":1}' FROM wallets WHERE id='vault';
+        INSERT INTO bitcoin_proposals(wallet_id,profile_id,review_id,revision,proposal,progress)
+        SELECT id,profile_id,'r','v','{}','{}' FROM wallets WHERE id='vault';",
     )
     .unwrap();
     tx.commit().unwrap();
@@ -503,7 +514,14 @@ fn account_groups_and_signer_checks_survive_reset_but_are_removed_by_wipe() {
             &f.sources,
         )
         .unwrap();
-        for table in ["bitcoin_account_memberships", "bitcoin_signer_events"] {
+        for table in [
+            "bitcoin_account_memberships",
+            "bitcoin_signer_events",
+            "bitcoin_pending",
+            "bitcoin_workspace_events",
+            "bitcoin_wallet_checks",
+            "bitcoin_proposals",
+        ] {
             let sql = format!("SELECT COUNT(*) FROM {table}");
             let rows: i64 = conn.query_row(&sql, [], |r| r.get(0)).unwrap();
             assert_eq!(rows, i64::from(!wipe), "{table}");

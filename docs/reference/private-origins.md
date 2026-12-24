@@ -4,11 +4,12 @@ Use this local, watch-only read to ask whether combining specific unspent
 outputs could expose a connection between histories. It reads stored wallet
 inventory and uses the same public observer as PSBT privacy. It never syncs
 or fetches a parent, chooses inputs, changes locks, constructs a transaction,
-signs or broadcasts.
+signs or broadcasts. For an actual proposal use the separate
+[PSBT preflight](local-chain-analysis.md#psbt-preflight-and-payjoin-proposals).
 
 ## Compare two outputs on desktop
 
-Open **Privacy Mirror → Show local outputs**. Select two unspent
+Open **Extras → Privacy Mirror → Show local outputs**. Select two unspent
 Bitcoin outputs, even across different pages, then choose **Compare selected
 outputs**. The panel shows what an observer could infer above the two
 selected coins. Expand a coin to inspect its wallet ID and outpoint.

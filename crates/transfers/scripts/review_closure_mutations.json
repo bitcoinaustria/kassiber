@@ -54,13 +54,23 @@
   {
     "id": "RVC-pricing-quantity",
     "file": "crates/transactions/src/metadata/grouped.rs",
-    "find": "msat(&value(tx, \"amount\"))?",
-    "replace": "Decimal::from(int(tx, \"amount\"))",
+    "find": "PricingBasis::Observed => value(tx, \"amount\"),",
+    "replace": "PricingBasis::Observed => s(py_str(&value(tx, \"amount\"))),",
     "expect_failing": [
       "review_plans_preserve_raw_loader_scalars_and_downstream_serialization_refusals",
       "review_apply_preserves_raw_loader_storage_classes_and_receipts"
     ],
-    "rule": "Reviewed pricing derives value and rate from Python-compatible exact integer quantities."
+    "rule": "Reviewed pricing converts raw quantities with integer semantics before formatting them."
+  },
+  {
+    "id": "RVC-pricing-quantity-zero",
+    "file": "crates/transactions/src/metadata/grouped.rs",
+    "find": "PricingBasis::Observed => value(tx, \"amount\"),",
+    "replace": "PricingBasis::Observed => Value::from(int(tx, \"amount\")),",
+    "expect_failing": [
+      "review_apply_preserves_raw_loader_storage_classes_and_receipts"
+    ],
+    "rule": "The stored rate and value must use the observed quantity even when the journal can recover a missing price from the other field."
   },
   {
     "id": "RVC-currency-precedence",

@@ -453,6 +453,26 @@ impl Plan {
         })
     }
 
+    /// Check the exact plan that will execute. No other wallet, linked
+    /// source, market request or direct fallback may share this grant.
+    pub fn matches_watch(&self, token: &str) -> bool {
+        let ([action], [specs], [rows], Some(id)) = (
+            self.actions.as_slice(),
+            self.captured.specs.as_slice(),
+            self.captured.wallets.as_slice(),
+            self.request.wallet.as_deref(),
+        ) else {
+            return false;
+        };
+        self.request.wallets_sync
+            && self.request.journals == Some(false)
+            && self.request.rates == Some(false)
+            && rows.len() == 1
+            && specs.len() == 1
+            && field(&specs[0], "job_type") == &s("onchain_wallet_history")
+            && field(field(&specs[0], "payload"), "wallet_id") == &s(id)
+            && action.watch_matches(id, token)
+    }
     pub fn supports_wallets_sync(&self) -> bool {
         self.wallet_sync_compatible
     }

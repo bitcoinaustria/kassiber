@@ -40,10 +40,19 @@ fn visible(app: &App) -> Vec<&'static Source> {
                 format!("{} {} {}", s.title(), s.description(), s.id)
                     .to_lowercase()
                     .contains(&query)
+                || format_matches(s, &query)
                 || (s.id=="descriptor" && "wallet import qr bbqr xpub ypub zpub bsms output descriptor bitcoin core electrum caravan multisig".contains(&query))
             }
         })
         .collect()
+}
+
+/// A search also finds a source by the export it reads, such as `ledgerlive_csv`.
+fn format_matches(src: &Source, query: &str) -> bool {
+    [src.format_label(), src.path_label()]
+        .into_iter()
+        .flatten()
+        .any(|label| label.to_lowercase().contains(query))
 }
 
 /// Continue only with a visible source. In particular a search must not
@@ -144,7 +153,7 @@ fn hardware(app: &App, cx: &Cx<App>, tk: &Tk, query: &str) -> El {
         for &src in group {
             let id = src.id;
             let name = src.title();
-            let label = t(if super::usb::Device::of(id).is_some() {
+            let label = t(if crate::wallets::usb::Device::of(id).is_some() {
                 "connections:usb.tile"
             } else {
                 "connections:usb.tileExport"
@@ -397,7 +406,7 @@ pub fn summary_of(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source) -> El 
     let sub = match (src.path_label(), src.format_label()) {
         (Some(p), Some(f)) => format!("{p} · {f}"),
         (Some(p), None) => p,
-        (None, Some(f)) => format!(" · {f}"),
+        (None, Some(f)) => f,
         (None, None) => String::new(),
     };
     let mut head = col().w_full().gap(tk.r(0.5)).child(
@@ -501,6 +510,64 @@ pub fn summary_of(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source) -> El 
         )
 }
 
+/// A step into another part of the dialog, above the sources.
+pub(super) fn action_row(tk: &Tk, key: &str, icon: &'static rune::Icon, label: String) -> El {
+    row()
+        .w_full()
+        .key(key.to_owned())
+        .role("button")
+        .label(label.clone())
+        .focusable(true)
+        .center_y()
+        .gap(tk.r(0.75))
+        .padding(tk.r(0.65))
+        .radius(tk.r(0.5))
+        .hover(tk.row_hover)
+        .child(ic(icon, tk.r(1.3), tk.fg))
+        .child(text(label).font(tk.tsm(600.)).color(tk.fg).grow(1.).wrap())
+        .child(ic(&I::CHEVRON_RIGHT, tk.r(1.), tk.muted_fg))
+}
+
+/// One way to add a signer in the wallet setup, with what it needs.
+pub(in crate::wallets) fn method_row(
+    tk: &Tk,
+    key: &str,
+    icon: &'static rune::Icon,
+    title: String,
+    hint: String,
+) -> El {
+    row()
+        .key(key.to_owned())
+        .w_full()
+        .center_y()
+        .gap(tk.r(0.8))
+        .px(tk.r(0.7))
+        .py(tk.r(0.65))
+        .radius(tk.r(0.5))
+        .role("button")
+        .focusable(true)
+        .hover(tk.row_hover)
+        .focus_highlight(tk.accent)
+        .label(format!("{title} · {hint}"))
+        .child(
+            row()
+                .size(tk.r(2.), tk.r(2.))
+                .center()
+                .a11y_hidden()
+                .child(ic(icon, tk.r(1.25), tk.fg)),
+        )
+        .child(
+            col()
+                .grow(1.)
+                .w(0.)
+                .min_w(0.)
+                .gap(tk.r(0.12))
+                .child(text(title).font(tk.tsm(550.)).color(tk.fg).wrap())
+                .child(text(hint).font(tk.txs(400.)).color(tk.muted_fg).wrap()),
+        )
+        .child(ic(&I::CHEVRON_RIGHT, tk.r(1.), tk.muted_fg))
+}
+
 /// The source step's body (`renderSourceStep`): categories, the searchable source list, and the
 /// selected source's summary.
 pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
@@ -522,7 +589,8 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
                     .gap(tk.r(0.85))
                     .child(row().w_full().child(super::usb::search_button(app, tk)))
                     .children(super::usb::found(app, cx, tk))
-                    .child(hardware(app, cx, tk, "")),
+                    .child(hardware(app, cx, tk, ""))
+                    .child(row().w_full().child(super::hardware::offline(tk))),
             );
     }
     let mut cats = col().w_full().padding(tk.r(0.5)).gap(tk.r(0.125));
@@ -571,31 +639,26 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
     if hardware_entry {
         let label = t("connections:walletImport.hardware");
         list = list.child(
-            row()
-                .w_full()
-                .key("add-hardware")
-                .role("button")
-                .label(label.clone())
-                .focusable(true)
-                .center_y()
-                .gap(tk.r(0.75))
-                .padding(tk.r(0.65))
-                .radius(tk.r(0.5))
-                .hover(tk.row_hover)
-                .child(ic(&I::SCAN_LINE, tk.r(1.3), tk.fg))
-                .child(text(label).font(tk.tsm(600.)).color(tk.fg).grow(1.).wrap())
-                .child(ic(&I::CHEVRON_RIGHT, tk.r(1.), tk.muted_fg))
-                .on_press(|a: &mut App| {
-                    if available(a) {
-                        super::stm(a).hardware = true;
-                    }
-                }),
+            action_row(tk, "add-hardware", &I::SCAN_LINE, label).on_press(|a: &mut App| {
+                if available(a) {
+                    super::stm(a).hardware = true;
+                }
+            }),
         );
     }
+    let keys = super::hardware::keys(app, tk).filter(|_| {
+        if query.is_empty() {
+            app.ov.add_category.unwrap_or("wallets") == "wallets"
+        } else {
+            super::hardware::keys_match(&query)
+        }
+    });
+    let keys_entry = keys.is_some();
+    list = list.children(keys);
     if brands {
         list = list.child(hardware(app, cx, tk, &query));
     }
-    if shown.is_empty() && !hardware_entry && !brands {
+    if shown.is_empty() && !hardware_entry && !keys_entry && !brands {
         let msg = if app.ov.add_search.text.trim().is_empty() {
             "connections:add.noFilterMatch"
         } else {
@@ -668,4 +731,45 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
         )
         .child(middle)
         .children((!narrow && !shown.is_empty()).then_some(right))
+}
+
+#[cfg(all(test, feature = "tooling"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_search_finds_exports_by_format_and_never_opens_a_hidden_source() {
+        let mut a = crate::app::tests::quiet_app();
+        a.locked = false;
+        super::super::open(&mut a, None);
+        let mut search = |q: &str| {
+            a.ov.add_search = rune::TextEdit::new(q);
+            visible(&a).iter().map(|s| s.id).collect::<Vec<_>>()
+        };
+        assert!(search("ledgerlive_csv").contains(&"ledger"));
+        assert!(search("sparrow").contains(&"sparrow"));
+        assert!(search("bitcoin core").contains(&"descriptor"));
+        assert!(search("no-such-wallet-321").is_empty());
+        a.ov.add_search = rune::TextEdit::new("no-such-wallet-321");
+        assert!(choice(&a).is_none());
+        a.ov.add_search = rune::TextEdit::new("address-list");
+        assert_eq!(choice(&a).unwrap().id, "address-list");
+    }
+
+    #[test]
+    fn devices_stay_grouped_and_hide_with_the_privacy_mode() {
+        let mut a = crate::app::tests::quiet_app();
+        a.locked = false;
+        super::super::open(&mut a, None);
+        assert_eq!(selected(&a).id, "descriptor");
+        assert!(!visible(&a).iter().any(|s| s.id == "trezor"));
+        super::super::stm(&mut a).hardware = true;
+        a.prefs.privacy = crate::app::Privacy::HideAmounts;
+        assert!(!available(&a));
+        open_device(&mut a, "trezor");
+        assert_eq!(super::super::st(&a).step, super::super::Step::Source);
+        a.prefs.privacy = crate::app::Privacy::Normal;
+        open_device(&mut a, "trezor");
+        assert_eq!(super::super::st(&a).import.brand, Some("trezor"));
+    }
 }

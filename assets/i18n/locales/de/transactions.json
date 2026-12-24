@@ -255,6 +255,7 @@
     "showOriginal": "Ursprüngliche Beträge anzeigen",
     "analyze": "Analysieren",
     "previewPdf": "Bestätigung als PDF",
+    "viewHex": "Transaktion als Hex",
     "openChainAnalysis": "In der Chain-Analyse öffnen",
     "back": "Zurück zur vorherigen Transaktion",
     "valueThen": "Marktwert damals",
@@ -486,12 +487,12 @@
         "done": "Labels exportiert"
       },
       "blocked": {
-        "title_one": "{{count}} Transaktion in Quarantäne blockiert diesen Export",
-        "title_other": "{{count}} Transaktionen in Quarantäne blockieren diesen Export",
-        "body": "Transaktionen in Quarantäne sind noch nicht gebucht. Kläre sie oder nimm sie aus, verarbeite das Journal erneut und exportiere dann.",
+        "title_one": "{{count}} Transaktion ist noch offen",
+        "title_other": "{{count}} Transaktionen sind noch offen",
+        "body": "Für den vollständigen Export kläre die offenen Buchungen und verarbeite die Journale erneut.",
         "more_one": "und {{count}} weitere",
         "more_other": "und {{count}} weitere",
-        "review": "In Quarantäne prüfen"
+        "review": "Buchungen prüfen"
       },
       "summary": {
         "transactions": "{{wallet}} · {{format}}",
@@ -569,10 +570,13 @@
       "moveCount_other": "{{count}} Bewegungen",
       "inflow": "Zufluss",
       "outflow": "Abfluss",
-      "unpairedUnknown": "unverknüpft unbekannt",
+      "unpairedUnknown": "Anzahl offener Zuordnungen unbekannt",
       "unpairedAndPaired": "{{unpaired}} unverknüpft · {{paired}} verknüpft",
       "unpaired": "{{count}} unverknüpft",
       "paired": "{{count}} verknüpft",
+      "toReview": "{{count}} zu prüfen",
+      "pending": "{{count}} ausstehend",
+      "failed": "{{count}} fehlgeschlagen",
       "reviewAndPending": "{{review}} Prüfung · {{pending}} ausstehend"
     },
     "aria": {
@@ -867,6 +871,8 @@
     "priceAtTime": "Damaliger Kurs",
     "priceAtTimeHint": "Fiat-Preis pro Einheit, mit dem diese Transaktion zum damaligen Zeitpunkt bewertet wurde.",
     "priceMissing": "Fehlt",
+    "perBtc": "{{value}} / BTC",
+    "manualPerBtc": "{{price}} {{currency}}/BTC",
     "perAsset": "{{value}} / {{asset}}",
     "manualPerAsset": "{{price}} {{currency}}/{{asset}}",
     "fee": "Gebühr",
@@ -1067,7 +1073,7 @@
     "autoSetting": {
       "heading": "Transaktionsdetails",
       "label": "Transaktionsdetails vom Backend der Wallet ergänzen",
-      "on": "Beim Öffnen einer Transaktion wird nur das eigene Backend der Wallet nach fehlenden Beträgen gefragt, per Transaktions-ID.",
+      "on": "Beim Öffnen fragt Kassiber das Wallet-Backend nach fehlenden Beträgen. Beim Aufklappen der Hex-Ansicht kann Kassiber fehlende Rohdaten per Transaktions-ID von deinem eigenen Electrum-Server laden.",
       "off": "Aus: Beim Öffnen einer Transaktion wird nichts gesendet. „On-Chain nachschlagen“ funktioniert weiterhin auf Klick.",
       "fixed": "Aktiviert. Ohne Einstellungsdatei lässt sich diese Einstellung hier nicht ändern.",
       "failed": "Die Einstellung konnte nicht gespeichert werden."
@@ -1279,8 +1285,11 @@
     "sourceAria": "Bewertungsquelle",
     "manualOverride": "Manuelle Bewertung",
     "manualOverrideHint": "Überschreibt den automatischen Marktkurs für diese Transaktion. Verarbeite die Journale nach dem Speichern erneut.",
+    "manualBasis": "Kurs oder Gesamtwert eingeben. Die Netzwerkgebühr zählt beim Verkauf separat.",
+    "automatic": "Automatisch",
     "calculatedFromAmount": "Berechnet aus dem festen Betrag: {{amount}}.",
     "currency": "Währung",
+    "pricePerBtc": "Preis / BTC",
     "pricePerAsset": "Preis / {{asset}}",
     "unitPrice": "Preis pro Einheit",
     "totalValue": "Gesamtwert",
@@ -1291,6 +1300,7 @@
     "importedPrice": "Importierter Preis",
     "importedPriceHint": "Der Preis, der mit dem Import kam. Bleibt hier als Prüfreferenz, auch wenn du ihn überschreibst.",
     "importedPriceNone": "Keiner",
+    "perBtc": "{{value}} / BTC",
     "rateCacheSource": "Quelle des Kurs-Caches",
     "priceSource": "Preisquelle",
     "provider": "Provider",

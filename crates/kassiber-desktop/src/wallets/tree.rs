@@ -31,8 +31,13 @@ pub(super) struct State {
     popup_search: bool,
 }
 
-fn allowed(a: &App) -> bool {
-    !a.locked
+/// The wallets pages, whatever the privacy mode shows of them.
+pub(crate) fn area(a: &App) -> bool {
+    !a.locked && (a.route.path() == "/connections" || a.route.path().starts_with("/connections/"))
+}
+
+pub(crate) fn allowed(a: &App) -> bool {
+    area(a)
         && !detail::switching_book(a)
         && !a.prefs.hide_sensitive()
         && a.onboarding.identity.is_some()
@@ -50,7 +55,16 @@ pub(super) fn visible(a: &App) -> bool {
     allowed(a) && (account_groups::current(a).is_some() || current(a).is_some())
 }
 
-fn toggle(a: &mut App) {
+pub(super) fn title(tk: &Tk, name: String, font: rune::TextStyle) -> El {
+    crate::ui::oneline::revealed(name, crate::ui::oneline::Cut::Middle)
+        .font(font)
+        .color(tk.fg)
+        .role("heading")
+        .level(2)
+        .shrink()
+}
+
+pub(crate) fn toggle(a: &mut App) {
     if visible(a) {
         a.wallets.tree.search = TextEdit::default();
         a.wallets.tree.search.focused = true;
@@ -60,7 +74,7 @@ fn toggle(a: &mut App) {
     }
 }
 
-fn dismiss(a: &mut App) {
+pub(super) fn dismiss(a: &mut App) {
     if a.shell.popup == Some(crate::shell::Popup::Wallets) {
         a.shell.popup = None;
     }
@@ -86,8 +100,17 @@ pub(super) fn poll(a: &mut App) {
     }
 }
 
+/// A row of the full list. It also opens in the privacy mode, where no tree is shown.
+pub(super) fn open_row(a: &mut App, id: &str, parent: Option<&str>) {
+    if allowed(a) {
+        open(a, id, parent, None);
+    } else {
+        a.navigate(&format!("/connections/{id}"));
+    }
+}
+
 pub(super) fn open(a: &mut App, id: &str, parent: Option<&str>, keep_open: Option<String>) {
-    if !visible(a) || a.wallets.account_groups.editing() {
+    if !allowed(a) || a.wallets.account_groups.editing() {
         return;
     }
     let from = current(a);
@@ -286,6 +309,9 @@ impl FirstMatch {
 
 fn logo(a: &App, cx: &Cx<App>, tk: &Tk, c: &Conn) -> El {
     let size = tk.r(1.1);
+    if let Some(mark) = super::marks::badge(a, tk, c, size) {
+        return mark;
+    }
     let bytes = match c.asset_label() {
         "LN-BTC" => logos::LIGHTNING,
         "LBTC" => logos::LIQUID,
@@ -299,6 +325,7 @@ fn logo(a: &App, cx: &Cx<App>, tk: &Tk, c: &Conn) -> El {
 }
 
 fn leaf(
+    a: &App,
     tk: &Tk,
     badge: El,
     key: String,
@@ -328,11 +355,15 @@ fn leaf(
     if let Some(network) = &c.network {
         help.push_str(&format!(" · {network}"));
     }
-    let help = if c.deprecated {
-        format!("{help} · {}", t("connections:detail.deprecatedBadge"))
-    } else {
-        help
-    };
+    if detail::watch_only(a, c) {
+        help.push_str(&format!(" · {}", t("connections:workspace.readOnly")));
+    }
+    if c.deprecated {
+        help.push_str(&format!(" · {}", t("connections:detail.deprecatedBadge")));
+    }
+    if let Some(amount) = detail::picker_balance(a, c) {
+        help.push_str(&format!(" · {amount}"));
+    }
     item.label(help.clone())
         .help(help)
         .help_side(rune::Side::Right)
@@ -572,6 +603,7 @@ fn wallet_list(a: &App, cx: &Cx<App>, tk: &Tk, popup: bool) -> El {
                 let active = selected && c.id == id;
                 if count <= limit || active {
                     items = items.child(leaf(
+                        a,
                         tk,
                         logo(a, cx, tk, c),
                         format!("wt-child-{}:{key}-{}", key.len(), c.id),
@@ -644,6 +676,7 @@ fn wallet_list(a: &App, cx: &Cx<App>, tk: &Tk, popup: bool) -> El {
                 count += 1;
                 if count <= limit || c.id == id {
                     items = items.child(leaf(
+                        a,
                         tk,
                         logo(a, cx, tk, c),
                         format!("wt-account-{}", c.id),
@@ -668,6 +701,7 @@ fn wallet_list(a: &App, cx: &Cx<App>, tk: &Tk, popup: bool) -> El {
                 singles_title = false;
             }
             wallets = wallets.child(leaf(
+                a,
                 tk,
                 logo(a, cx, tk, c),
                 format!("wt-single-{}", c.id),
@@ -819,6 +853,40 @@ fn wallet_list(a: &App, cx: &Cx<App>, tk: &Tk, popup: bool) -> El {
     pane.child(body)
 }
 
+#[cfg(feature = "pro")]
+pub(super) fn scene(a: &mut App) {
+    use serde_json::json;
+    let id = a.wallets.detail.wallet.clone();
+    if let Some(rows) = a
+        .reads
+        .get_mut("ui.overview.snapshot")
+        .and_then(|r| r.data["connections"].as_array_mut())
+    {
+        rows.retain(|c| c["id"] == id);
+        for (id, label, kind) in [
+            ("ln", "Zitadelle LND", "lnd"),
+            ("shop", "Webshop BTC", "custom"),
+            ("shop-ln", "Webshop Lightning", "custom"),
+            ("ops", "Operations", "descriptor"),
+            ("reserve", "Reserve", "descriptor"),
+            ("donations", "Spenden", "descriptor"),
+        ] {
+            rows.push(json!({"id":id,"label":label,"kind":kind,"chain":"bitcoin","network":"signet","status":"synced"}));
+        }
+    }
+    a.wallets.list.groups_generation = Some(a.book_generation);
+    *a.wallets.list.groups_mut() = Some(json!({"groups":[
+        {"key":"z","label":"Zitadelle","wallets":[{"wallet_id":id,"role":"mapped"},{"wallet_id":"ln","role":"mapped"}]},
+        {"key":"web","label":"Webshop","wallets":[{"wallet_id":"shop","role":"payment_ledger"},{"wallet_id":"shop-ln","role":"payment_ledger"}]}
+    ]}));
+    account_groups::scene_tree(a);
+}
+
+#[cfg(feature = "pro")]
+pub(super) fn expand_demo(a: &mut App) {
+    a.wallets.tree.expanded.insert("web".to_owned());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -826,6 +894,7 @@ mod tests {
         Privacy, Reply, Route,
         tests::{answer, drop_answers, quiet_app},
     };
+    use crate::wallets::node;
     use serde_json::json;
 
     fn book() -> App {
@@ -948,9 +1017,10 @@ mod tests {
         press(&mut rt, "wt-account-b");
         assert_eq!(rt.state.wallets.detail.wallet, "b");
         assert_eq!(rt.state.wallets.detail.tab, detail::Tab::Coins);
-        press(&mut rt, "wd-back");
+        // The sidebar leads back to the group and to the full list.
+        press(&mut rt, "wt-accounts-g");
         assert_eq!(account_groups::route(&rt.state), Some("g"));
-        press(&mut rt, "accounts-back");
+        press(&mut rt, "wt-back");
         assert_eq!(rt.state.route.0, "/connections");
         for (kind, args) in &rt.state.sent {
             assert_ne!(args["wallet"], "g");
@@ -1041,7 +1111,10 @@ mod tests {
         assert!(a.wallets.list.group_by_store);
         assert_eq!(a.wallets.list.server, "east");
         super::super::list::poll(&mut a, &mut rune::Tx::default());
-        detail::poll(&mut a, &mut rune::Tx::default());
+        // The key workspace drops its own reads first, the page follows on the next poll.
+        for _ in 0..2 {
+            detail::poll(&mut a, &mut rune::Tx::default());
+        }
         assert_eq!(pending(&a).len(), 8);
     }
 
@@ -1109,7 +1182,11 @@ mod tests {
         let found =
             matches(&wallet, &[], "spenden adressliste") && matches(&wallet, &[], "address");
         set_lang(previous);
-        assert_eq!(row.label.as_deref(), Some("Spenden · Adressliste"));
+        // Name, kind, that Pro cannot send from it, and the balance the row shows.
+        assert_eq!(
+            row.label.as_deref(),
+            Some("Spenden · Adressliste · Nur lesen · ₿ 0.00000000")
+        );
         assert_eq!(row.help, row.label);
         assert!(found);
     }
@@ -1359,5 +1436,667 @@ mod tests {
         rt.update(|a, _| a.wallets.tree.search = TextEdit::new("account 900"));
         rt.frame(1. / 60.);
         assert!(rt.find("wt-single-w900").is_some() && rt.find("wt-more").is_none());
+    }
+
+    fn shell(a: &App, cx: &mut Cx<App>) -> El {
+        let root = row()
+            .key("sh-root")
+            .w_full()
+            .h_full()
+            .child(crate::shell::sidebar::view(
+                a,
+                cx,
+                &a.tk(),
+                false,
+                &mut Vec::new(),
+            ));
+        rune_kit::root(root, Vec::new())
+    }
+
+    fn runtime() -> rune::Runtime<App> {
+        let size = (1440., 960.);
+        let mut rt = rune::App::new(rune::AppSpec::new("wallet-tree", size, book, shell))
+            .headless_runtime(size, rune::Env::new(true, 1.));
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        rt
+    }
+
+    fn rect(rt: &rune::Runtime<App>, key: &str) -> [f32; 4] {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"))
+            .rect
+    }
+
+    #[test]
+    fn details_align_and_stack_without_a_second_header() {
+        for size in [(1440., 900.), (860., 730.)] {
+            let mut rt = navigation(size);
+            press(&mut rt, "wd-tab-details");
+            let left = rect(&rt, "wd-connection-column");
+            let right = rect(&rt, "wd-checks-column");
+            if size.0 > 1100. {
+                assert!((left[1] - right[1]).abs() <= 1.);
+                assert!(left[0] + left[2] < right[0]);
+            } else {
+                assert!(left[1] + left[3] < right[1]);
+            }
+            press(&mut rt, "wd-more");
+            assert!(rt.find("wd-menu-archive").is_some());
+        }
+    }
+
+    #[test]
+    fn folded_sidebar_keeps_the_connection_name_only_in_the_title_bar() {
+        let mut rt = navigation((960., 780.));
+        let check = |rt: &rune::Runtime<App>, name: &str| {
+            let elements = rt.elements();
+            let mut names = elements.iter().filter(|e| {
+                !e.exiting
+                    && e.text
+                        .as_deref()
+                        .is_some_and(|s| s == name || s.starts_with(&format!("{name} · ")))
+            });
+            assert_eq!(
+                names.next().and_then(|e| e.key.as_deref()),
+                Some("sh-page-title")
+            );
+            assert!(names.next().is_none(), "duplicate heading for {name}");
+        };
+        rt.update(|a, _| a.navigate("/connections/node"));
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        press(&mut rt, "node-tab-channels");
+        check(&rt, "Lightning");
+
+        #[cfg(feature = "pro")]
+        {
+            rt.update(|a, _| {
+                a.reads.insert(
+                    "ui.profiles.snapshot".into(),
+                    crate::scene_reply(
+                        json!({"activeProfileId":"p","activeWorkspaceId":"b"}),
+                        None,
+                    ),
+                );
+                account_groups::scene_tree(a);
+                let id = account_groups::groups(a)[0].group.clone();
+                account_groups::open(a, &id);
+            });
+            rt.settle_all();
+            rt.frame(1. / 60.);
+            check(&rt, "BitBox");
+        }
+    }
+
+    #[test]
+    fn wallet_views_replace_main_links_and_back_keeps_the_same_sidebar_width() {
+        for size in [(1440., 900.), (960., 780.)] {
+            let mut rt = navigation(size);
+            assert!(rt.find("sh-nav/transactions").is_none());
+            assert!(rt.find("wt-fold").is_none());
+            let book = rect(&rt, "sh-book-crumb");
+            assert!(
+                book[0] + book[2] <= rect(&rt, "sh-sidebar")[2] + 1. && book[1] > size.1 * 0.75
+            );
+            let check_title = |rt: &rune::Runtime<App>| {
+                let x = rect(rt, "sh-page-title")[0];
+                let forward = rect(rt, "sh-forward");
+                let after_arrows = forward[0] + forward[2] + rt.state.tk().r(0.5);
+                let content = rect(rt, "wd-tabs")[0];
+                assert!(
+                    (x - content.max(after_arrows)).abs() <= 1.,
+                    "{x} {content} {after_arrows}"
+                );
+            };
+            check_title(&rt);
+            assert_eq!(
+                rect(&rt, "wd-tab-overview")[1],
+                rect(&rt, "wd-tab-details")[1]
+            );
+            let initial = rect(&rt, "sh-sidebar")[2];
+            let compact = initial < 60.;
+            assert_eq!(compact, size.0 < 1100.);
+            assert_eq!(rt.find("sh-search-row").is_some(), compact);
+            assert_eq!(rt.find("wt-query-field").is_some(), !compact);
+            assert_eq!(rt.find("wt-toggle").is_some(), compact);
+            press(&mut rt, "wd-tab-transactions");
+            assert_eq!(rt.state.wallets.detail.tab, detail::Tab::Transactions);
+            press(&mut rt, "wd-tab-details");
+            assert_eq!(rt.state.wallets.detail.tab, detail::Tab::Details);
+            press(&mut rt, "sh-toggle-nav");
+            check_title(&rt);
+            assert_eq!(rect(&rt, "sh-sidebar")[2] > 200., compact);
+            assert_eq!(rt.find("wt-query-field").is_some(), compact);
+            assert_eq!(rt.find("sh-search-row").is_some(), !compact);
+            press(&mut rt, "sh-toggle-nav");
+            assert_eq!(rect(&rt, "sh-sidebar")[2], initial);
+            let left = rect(&rt, "app-main")[0];
+            press(&mut rt, "wt-back");
+            assert_eq!(rect(&rt, "app-main")[0], left);
+            assert_eq!(rt.state.route.path(), "/connections");
+            assert!(rt.find("wt-nav").is_none() && rt.find("wallets-search").is_some());
+            assert!(rt.find("sh-search-row").is_some());
+            press(&mut rt, "sh-nav/transactions");
+            assert!(rt.find("wt-nav").is_none());
+        }
+    }
+
+    #[test]
+    fn book_switcher_stays_in_the_sidebar_and_includes_other_sets() {
+        let mut rt = navigation((1440., 900.));
+        rt.update(|a, _| {
+            let projects = Reply {
+                kind: "ui.projects.list".into(),
+                data: json!({"projects":[
+                    {"id":"one","name":"First","selected":true},
+                    {"id":"two","name":"Second","selected":false}
+                ]}),
+                error: None,
+                error_detail: Default::default(),
+                elapsed: Default::default(),
+            };
+            a.reads.insert(projects.kind.clone(), projects);
+        });
+        for _ in 0..2 {
+            press(&mut rt, "sh-book-crumb");
+            assert!(rt.find("sh-books-manage").is_some() && rt.find("sh-project-two").is_some());
+            let [x, y, w, h] = rect(&rt, "sh-books-surface");
+            assert!(x >= 0. && y >= 0. && x + w <= 1440. && y + h <= 900.);
+            press(&mut rt, "sh-book-crumb");
+            assert!(rt.find("sh-books-surface").is_none());
+            press(&mut rt, "sh-toggle-nav");
+        }
+    }
+
+    #[test]
+    fn app_shortcut_still_works_with_only_the_wallet_filter_visible() {
+        let mut rt = navigation((1120., 800.));
+        assert!(rt.find("sh-search-row").is_none());
+        assert_eq!(rect(&rt, "wt-query-field")[3], rect(&rt, "wt-back")[3]);
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Command('k'),
+            mods: Default::default(),
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.find("sh-search-input").is_some());
+    }
+
+    #[test]
+    fn search_filters_wallets_without_hiding_views_and_preserves_privacy() {
+        let mut rt = navigation((1120., 800.));
+        let type_key = |rt: &mut rune::Runtime<App>, key| {
+            rt.key(rune::KeyEvent {
+                key,
+                mods: Default::default(),
+            });
+            rt.frame(1. / 60.);
+            rt.settle_all();
+            rt.frame(1. / 60.);
+        };
+        press(&mut rt, "wt-query-field");
+        type_key(&mut rt, rune::Key::Text("spenden".into()));
+        assert!(rt.find("wt-single-single").is_some() && rt.find("wd-tab-details").is_some());
+        type_key(&mut rt, rune::Key::Enter);
+        assert_eq!(rt.state.route.path(), "/connections/single");
+        rt.update(|a, _| a.prefs.privacy = Privacy::HideAmounts);
+        rt.frame(1. / 60.);
+        assert!(rt.find("wt-toggle").is_none());
+        assert!(rt.find("wt-nav").is_none());
+    }
+
+    #[test]
+    fn expanding_the_sidebar_dismisses_the_compact_wallet_picker() {
+        let mut a = book();
+        a.prefs.nav_collapsed = true;
+        toggle(&mut a);
+        poll(&mut a);
+        assert_eq!(a.shell.popup, Some(crate::shell::Popup::Wallets));
+        crate::shell::toggle_nav(&mut a, false);
+        poll(&mut a);
+        assert!(a.shell.popup.is_none() && !a.wallets.tree.popup_search);
+    }
+
+    #[test]
+    fn docked_chat_and_wallet_keep_their_space_while_switching() {
+        let mut rt = navigation((1120., 780.));
+        rt.update(|a, _| {
+            a.prefs.ai_features = true;
+            a.prefs.nav_collapsed = true;
+            a.detail.width = 600.;
+            crate::assistant::open_panel(a);
+        });
+        rt.frame(1. / 60.);
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        let page = rect(&rt, "app-main");
+        let chat = rect(&rt, "asst-panel");
+        assert!(rt.find("wd-switch").is_none());
+        assert!(rt.find("wd-view").is_none());
+        let book = rect(&rt, "sh-book-crumb");
+        assert!(rect(&rt, "wt-nav")[2] < 60.);
+        assert!(rt.find("wt-fold").is_none() && rt.find("wt-back").is_some());
+        press(&mut rt, "wd-tab-transactions");
+        assert_eq!(rt.state.wallets.detail.tab, detail::Tab::Transactions);
+        press(&mut rt, "wt-toggle");
+        assert_eq!(rect(&rt, "app-main"), page);
+        assert_eq!(rect(&rt, "asst-panel"), chat);
+        let [x, y, w, h] = rect(&rt, "wt-picker");
+        assert!(x + w <= chat[0] + 1. && y + h <= 780.);
+        press(&mut rt, "wt-close");
+        assert!(rt.find("wt-picker").is_none());
+        assert_eq!(rect(&rt, "sh-book-crumb"), book);
+        press(&mut rt, "wt-toggle");
+        press(&mut rt, "wt-single-single");
+        assert!(rt.find("wt-picker").is_none());
+        assert_eq!(rt.state.route.path(), "/connections/single");
+        assert!(crate::assistant::assistant_in_view(&rt.state));
+    }
+
+    #[cfg(feature = "pro")]
+    #[test]
+    fn counts_align_and_an_account_group_opens_its_page() {
+        let mut rt = runtime();
+        rt.update(|a, _| {
+            a.reads.insert(
+                "ui.profiles.snapshot".into(),
+                crate::scene_reply(json!({"activeProfileId":"p","activeWorkspaceId":"b"}), None),
+            );
+            scene(a);
+            expand_demo(a);
+        });
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        let right = |key: &str| {
+            let r = rect(&rt, key);
+            r[0] + r[2]
+        };
+        assert!((right("wt-count-z") - right("wt-count-web")).abs() < 1.);
+        assert!(rt.find("wt-child-3:web-shop").is_some());
+        let id = account_groups::groups(&rt.state)[0].group.clone();
+        assert!(account_groups::route(&rt.state).is_none());
+        press(&mut rt, &format!("wt-accounts-{id}"));
+        assert_eq!(account_groups::route(&rt.state), Some(id.as_str()));
+        assert!(rt.find("wt-account-ops").is_some());
+    }
+
+    fn refresh_shell(a: &App, cx: &mut Cx<App>) -> El {
+        let mut layer = Vec::new();
+        let bar =
+            crate::shell::titlebar::view(a, &a.tk(), cx.chrome_insets(), false, false, &mut layer);
+        rune_kit::root(col().w_full().h_full().child(bar), layer)
+    }
+
+    fn bar_runtime() -> rune::Runtime<App> {
+        let size = (1440., 950.);
+        let mut rt = rune::App::new(rune::AppSpec::new(
+            "wallet-refresh",
+            size,
+            book,
+            refresh_shell,
+        ))
+        .headless_runtime(size, rune::Env::new(true, 1.));
+        rt.state.shell.window_h = size.1;
+        rt.state.prefs.ai_features = true;
+        rt.state.daemon_ready = Some(json!({"supported_kinds":["ui.wallets.sync_checked"]}));
+        rt.state.sent.clear();
+        rt.frame(1. / 60.);
+        rt
+    }
+
+    #[test]
+    fn title_bar_tracks_the_route_without_disclosing_detail_ids_while_navigating() {
+        let mut rt = bar_runtime();
+        for (route, key) in [
+            ("/", "nav:book.overview"),
+            ("/transactions?year=2024", "nav:book.transactions"),
+            (crate::custody::route::HOME, "nav:book.swaps"),
+            (crate::custody::route::PAYMENT, "review:payments.title"),
+            (crate::custody::route::STATEMENT, "review:payments.title"),
+            (crate::custody::route::TOOLS, "review:transfersPage.title"),
+            (
+                "/transfers?section=advanced",
+                "review:transfersPage.advanced.title",
+            ),
+            (
+                "/connections/private-id",
+                "chrome:routeMeta.walletDetail.title",
+            ),
+            ("/books/private-id", "chrome:routeMeta.booksOverview.title"),
+        ] {
+            rt.update(|a, _| {
+                a.prefs.developer_tools = true;
+                a.route = Route(route.into());
+            });
+            rt.frame(1. / 60.);
+            let tree = rt.accessibility_json().to_string();
+            assert!(rt.find("sh-page-title").is_some());
+            assert!(tree.contains(&t(key)), "{route}");
+            assert!(!tree.contains("private-id"));
+        }
+        rt.update(|a, _| a.locked = true);
+        rt.frame(1. / 60.);
+        assert!(rt.find("sh-page-title").is_none());
+    }
+
+    #[test]
+    fn title_bar_toggles_the_panel_directly_and_keeps_currency_in_the_menu() {
+        let mut rt = bar_runtime();
+        assert!(rt.find("sh-currency").is_none());
+        let shown = crate::assistant::panel_shown(&rt.state);
+        press(&mut rt, "sh-side-panel");
+        assert_ne!(crate::assistant::panel_shown(&rt.state), shown);
+        press(&mut rt, "sh-side-panel");
+        assert_eq!(crate::assistant::panel_shown(&rt.state), shown);
+        let currency = rt.state.prefs.currency;
+        press(&mut rt, "sh-more");
+        press(&mut rt, "sh-currency");
+        assert_ne!(rt.state.prefs.currency, currency);
+        assert!(rt.state.sent.is_empty());
+        rt.update(|a, _| a.prefs.ai_features = false);
+        rt.frame(1. / 60.);
+        assert!(rt.find("sh-side-panel").is_none());
+    }
+
+    #[test]
+    fn clearing_recent_keeps_the_bell() {
+        let mut rt = bar_runtime();
+        rt.update(|a, _| {
+            a.shell.book = Some("book".into());
+            a.shell
+                .note("Done", None, crate::app::ToastTone::Success, 0.);
+        });
+        rt.frame(1. / 60.);
+        press(&mut rt, "sh-bell");
+        press(&mut rt, "sh-notes-clear");
+        assert!(rt.state.shell.recent_here().next().is_none());
+        press(&mut rt, "sh-bell");
+        assert!(rt.find("sh-bell").is_some());
+    }
+
+    #[test]
+    fn refresh_outside_wallets_needs_a_choice_and_keeps_offline_and_errors_distinct() {
+        use crate::shell::titlebar::{Freshness, freshness_state};
+        let mut rt = bar_runtime();
+        rt.update(|a, _| {
+            a.route = Route("/transactions".into());
+            let mut network = a.reads.get("ui.overview.snapshot").unwrap().clone();
+            network.kind = "ui.network.offline".into();
+            network.data = json!({"environment_blocked":true});
+            a.reads.insert(network.kind.clone(), network);
+        });
+        rt.frame(1. / 60.);
+        press(&mut rt, "sh-refresh-caret");
+        assert_eq!(freshness_state(&rt.state), Freshness::Offline);
+        assert!(rt.find("sh-refresh-current").is_none());
+        assert!(rt.find("sh-refresh-all").is_some());
+        assert!(rt.state.sent.is_empty());
+        rt.update(|a, _| a.shell.sync_failed = true);
+        assert_eq!(freshness_state(&rt.state), Freshness::Failed);
+    }
+
+    #[test]
+    fn opening_refresh_is_local_and_each_choice_dispatches_only_its_scope() {
+        for (choice, kind) in [
+            ("sh-refresh-current", "ui.wallets.sync_checked"),
+            ("sh-refresh-all", "ui.freshness.run"),
+        ] {
+            let mut rt = bar_runtime();
+            press(&mut rt, "sh-refresh-caret");
+            assert!(rt.state.sent.is_empty());
+            press(&mut rt, choice);
+            assert!(rt.state.shell.popup.is_none());
+            assert_eq!(rt.state.sent.len(), 1);
+            let request = &rt.state.sent[0];
+            assert_eq!(request.0, kind);
+            if choice == "sh-refresh-current" {
+                assert_eq!(request.1["wallet"], "Treasury");
+                assert_eq!(request.1["force_full"], false);
+            } else {
+                assert_eq!(request.1["all"], true);
+            }
+        }
+    }
+
+    #[test]
+    fn stale_refresh_never_targets_another_wallet_or_book() {
+        use crate::wallets::RefreshTarget;
+        let mut a = book();
+        a.sent.clear();
+        let wallet = RefreshTarget::current(&a).unwrap();
+        a.book_generation += 1;
+        wallet.run(&mut a);
+        assert!(a.sent.is_empty());
+        a.book_generation -= 1;
+        a.navigate("/connections/node");
+        wallet.run(&mut a);
+        assert!(a.sent.is_empty());
+        let target = RefreshTarget::current(&a).unwrap();
+        target.run(&mut a);
+        target.run(&mut a);
+        assert_eq!(a.sent.len(), 1);
+        assert_eq!(a.sent[0].0, "ui.wallets.sync_checked");
+        assert_eq!(a.sent[0].1["expected_wallet_id"], "node");
+    }
+
+    #[test]
+    fn archived_wallet_stays_quiet_with_restore_in_the_wallet_menu() {
+        for size in [(1440., 900.), (920., 740.)] {
+            let mut rt = navigation(size);
+            rt.update(|a, _| {
+                let wallet =
+                    &mut a.reads.get_mut("ui.overview.snapshot").unwrap().data["connections"][0];
+                wallet["deprecated"] = json!(true);
+                wallet["balance"] = json!(0.025);
+                a.reads.insert(
+                    "ui.network.offline".into(),
+                    crate::scene_reply(json!({"offline":true}), None),
+                );
+            });
+            rt.settle_all();
+            rt.frame(1. / 60.);
+            assert!(rt.find("wd-archive-flag").is_some());
+            assert!(rt.find("wd-status").is_none());
+            assert!(detail::wallet_issues(&rt.state).is_empty());
+            press(&mut rt, "wd-more");
+            assert!(rt.find("wd-menu-archive").is_some());
+            rt.update(|a, _| {
+                a.wallets.detail.menu = false;
+                a.prefs.privacy = Privacy::HideAll;
+            });
+            rt.settle_all();
+            rt.frame(1. / 60.);
+            assert!(rt.find("wd-archive-flag").is_none());
+        }
+    }
+
+    #[test]
+    fn wallet_alerts_open_details_and_never_repeat_the_error_in_the_bell() {
+        let mut rt = navigation((1440., 900.));
+        rt.update(|a, _| {
+            a.wallets.detail.sync_error = Some("test-only failure detail".into());
+            a.wallets.detail.utxos =
+                detail::Read::Ready(json!({"totals":[{"asset":"BTC","amount_sat":3500}]}));
+        });
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        assert!(rt.find("wd-status").is_some() && rt.find("wd-status-link").is_some());
+        assert_eq!(detail::wallet_issues(&rt.state).len(), 2);
+        // The page's own status card says what failed. The bell only points there.
+        let told = |rt: &rune::Runtime<App>| {
+            rt.accessibility_json()
+                .to_string()
+                .matches("test-only failure detail")
+                .count()
+        };
+        let before = told(&rt);
+        press(&mut rt, "sh-bell");
+        assert_eq!(told(&rt), before);
+        press(&mut rt, "sh-note-act0");
+        assert_eq!(rt.state.wallets.detail.tab, detail::Tab::Details);
+        assert!(rt.find("wd-status-sync-error").is_some());
+        press(&mut rt, "wt-single-single");
+        assert!(detail::wallet_issues(&rt.state).is_empty());
+    }
+
+    #[test]
+    fn local_wallet_notifications_respect_privacy_and_existing_book_conditions() {
+        let mut a = book();
+        a.wallets.detail.utxos =
+            detail::Read::Ready(json!({"totals":[{"asset":"BTC","amount_sat":300}]}));
+        a.wallets.detail.sync_error = Some("test error".into());
+        a.wallets.checks.book = Some(json!({"checkpoints":[{"wallet_id":"w","status":"differs"}]}));
+        a.reads.insert(
+            "ui.freshness.status".into(),
+            crate::scene_reply(
+                json!({"sources":[{"source_label":"Treasury","status":"failed"}]}),
+                None,
+            ),
+        );
+        assert!(detail::wallet_issues(&a).is_empty());
+        a.wallets.detail.dash =
+            detail::Read::Ready(json!({"summary":{"incoming":{"missingPrice":1}}}));
+        assert_eq!(detail::wallet_issues(&a).len(), 1);
+        a.prefs.privacy = Privacy::HideAmounts;
+        assert!(detail::wallet_issues(&a).is_empty());
+        a.prefs.privacy = Privacy::Normal;
+        a.book_generation += 1;
+        assert!(detail::wallet_issues(&a).is_empty());
+    }
+
+    #[test]
+    fn switching_keeps_rows_and_tab_and_updates_the_private_title() {
+        let mut rt = navigation((1440., 960.));
+        assert_eq!(
+            super::super::navigation_title(&rt.state).as_deref(),
+            Some("Treasury")
+        );
+        let before = rect(&rt, "wt-single-single");
+        press(&mut rt, "wd-tab-coins");
+        press(&mut rt, "wt-single-single");
+        assert_eq!(rt.state.wallets.detail.tab, detail::Tab::Coins);
+        assert_eq!(rect(&rt, "wt-single-single"), before);
+        assert_eq!(
+            super::super::navigation_title(&rt.state).as_deref(),
+            Some("Spenden")
+        );
+        press(&mut rt, "wt-child-1:A-w");
+        assert_eq!(rect(&rt, "wt-single-single"), before);
+        rt.update(|a, _| a.prefs.privacy = Privacy::HideAll);
+        assert_ne!(
+            super::super::navigation_title(&rt.state).as_deref(),
+            Some("Treasury")
+        );
+    }
+
+    #[test]
+    fn shared_leaf_has_one_local_menu_and_the_clicked_parent() {
+        let mut rt = navigation((1440., 960.));
+        assert!(rt.find("sh-nav/transactions").is_none());
+        assert!(rt.find("wt-group-C").is_none());
+        assert!(rt.find("wt-single-single").is_some() && rt.find("wt-single-backend").is_none());
+        assert!(rt.find("wd-tab-addresses").is_some() && rt.find("wd-tab-send").is_none());
+        press(&mut rt, "wt-group-B");
+        press(&mut rt, "wt-child-1:B-w");
+        assert_eq!(rt.state.wallets.tree.preferred["w"], "B");
+        assert_eq!(
+            rt.elements()
+                .iter()
+                .filter(|e| e.key.as_deref() == Some("wd-tab-transactions"))
+                .count(),
+            1
+        );
+        assert!(rect(&rt, "wd-tab-overview")[0] > rect(&rt, "sh-sidebar")[2]);
+        press(&mut rt, "wd-tab-transactions");
+        assert_eq!(rt.state.wallets.detail.tab, detail::Tab::Transactions);
+        press(&mut rt, "wt-child-1:B-ledger");
+        assert_eq!(rt.state.route.path(), "/connections/ledger");
+        assert_eq!(rt.state.wallets.detail.tab, detail::Tab::Transactions);
+        press(&mut rt, "wt-child-1:A-node");
+        assert!(rt.find("wd-tab-overview").is_none());
+        press(&mut rt, "node-tab-channels");
+        assert_eq!(rt.state.wallets.node.tab, node::Tab::Channels);
+        press(&mut rt, "wt-back");
+        assert_eq!(rt.state.route.path(), "/connections");
+        assert!(rt.find("wt-active").is_none());
+    }
+
+    #[test]
+    fn a_wallets_balance_in_the_picker_follows_the_privacy_mode() {
+        let mut a = book();
+        let c = Conn {
+            label: "Treasury".into(),
+            kind: "descriptor".into(),
+            balance: 0.125,
+            ..Default::default()
+        };
+        assert_eq!(
+            detail::picker_balance(&a, &c).as_deref(),
+            Some("₿ 0.12500000")
+        );
+        for privacy in [Privacy::HideAmounts, Privacy::HideAll] {
+            a.prefs.privacy = privacy;
+            assert!(detail::picker_balance(&a, &c).is_none());
+        }
+    }
+
+    #[test]
+    fn a_list_row_opens_in_the_privacy_mode_and_remembers_its_store_otherwise() {
+        for hidden in [false, true] {
+            let mut a = book();
+            a.navigate("/connections");
+            if hidden {
+                a.prefs.privacy = Privacy::HideAmounts;
+            }
+            open_row(&mut a, "w", Some("B"));
+            assert_eq!(a.route.path(), "/connections/w");
+            let store = a.wallets.tree.preferred.get("w").map(String::as_str);
+            assert_eq!(store, (!hidden).then_some("B"));
+        }
+    }
+
+    #[test]
+    fn small_wallet_list_keeps_the_app_search() {
+        let mut rt = runtime();
+        rt.update(|a, _| {
+            a.reads.get_mut("ui.overview.snapshot").unwrap().data["connections"]
+                .as_array_mut()
+                .unwrap()
+                .truncate(2);
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.find("wt-nav").is_some() && rt.find("wt-query-field").is_none());
+        press(&mut rt, "sh-search-row");
+        assert_eq!(rt.state.shell.popup, Some(crate::shell::Popup::Search));
+    }
+
+    #[test]
+    fn local_search_finds_collapsed_members_and_hides_with_privacy() {
+        let mut rt = runtime();
+        assert!(rt.find("wt-query-field").is_some());
+        assert!(rt.find("sh-search-row").is_none());
+        rt.update(|a, _| a.wallets.tree.search = TextEdit::new("  LEDGER  "));
+        rt.frame(1. / 60.);
+        assert!(rt.find("wt-child-1:B-ledger").is_some() && rt.find("wt-group-A").is_none());
+        press(&mut rt, "wt-group-B");
+        assert!(rt.find("wt-child-1:B-ledger").is_none());
+        press(&mut rt, "wt-group-B");
+        press(&mut rt, "wt-child-1:B-ledger");
+        assert_eq!(rt.state.route.path(), "/connections/ledger");
+        assert_eq!(rt.state.wallets.tree.search.text, "  LEDGER  ");
+        for privacy in [Privacy::HideAmounts, Privacy::HideAll] {
+            rt.update(|a, _| a.prefs.privacy = privacy);
+            rt.frame(1. / 60.);
+            assert!(rt.find("wt-nav").is_none());
+            assert!(rt.find("sh-search-row").is_some());
+            assert!(
+                !rt.elements()
+                    .iter()
+                    .any(|e| e.text.as_deref() == Some("Store A"))
+            );
+        }
     }
 }

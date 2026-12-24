@@ -50,6 +50,8 @@ mod star;
 mod tax_calendar;
 mod theme;
 mod toastopen;
+#[cfg(feature = "pro")]
+mod transaction_hex;
 mod transactions;
 mod txdetail;
 mod ui;
@@ -778,6 +780,7 @@ static SCENES: &[crate::app::Scene] = &[
     }),
     // `--scene demo-route --route <path>`: the same inside an open demo (`KASSIBER_DEMO_ROOT`).
     ("demo-route", |a| {
+        i18n::set_lang(a.prefs.lang);
         demo::live(a);
         let args = rune::extra_args();
         if let Some(r) = app::flag(args, "--route").map(|r| fixtures::expand(&r)) {

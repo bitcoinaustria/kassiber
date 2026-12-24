@@ -560,6 +560,23 @@ fn zoom_stays_beside_the_scale_and_only_reveals_in_that_group() {
 }
 
 #[test]
+fn timeline_can_clear_multiple_filters_without_leaving_the_view() {
+    let mut rt = scene(520., Lang::De);
+    rt.update(|a, _| {
+        a.txs.filters.payment = Some("Lightning".into());
+        a.txs.filters.with_fees = true;
+        transactions::changed(a);
+    });
+    settle(&mut rt);
+    assert!(rt.state.txs.filtered.is_empty());
+    press(&mut rt, "txs-clear-all");
+    assert_eq!(rt.state.txs.filters.active_count(), 0);
+    assert_eq!(rt.state.txs.filtered.len(), 200);
+    assert!(rt.find("history-toolbar").is_some());
+    assert!(rt.find("txs-clear-all").is_none());
+}
+
+#[test]
 fn timeline_has_one_toolbar_and_shares_the_period_with_the_table() {
     let mut rt = scene(870., Lang::De);
     rt.update(|a, _| {

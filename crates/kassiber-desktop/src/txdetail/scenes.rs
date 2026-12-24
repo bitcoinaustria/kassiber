@@ -269,6 +269,17 @@ pub const SCENES: &[Scene] = &[
         open(a, fx("full"));
         super::signatures::scene(a, false, true);
     }),
+    ("txd-signatures-proposal", |a| {
+        open(a, fx("full"));
+        super::signatures::scene_proposal(a);
+    }),
+    // SYNTHETIC: the same outgoing payment before its first confirmation.
+    #[cfg(feature = "pro")]
+    ("txd-accelerate", |a| {
+        open(a, fx("full"));
+        super::signatures::scene(a, false, false);
+        super::bump::scene(a);
+    }),
     // SYNTHETIC: the raw bytes with an amount selected, and an input with its witness.
     ("txd-raw", |a| {
         open(a, fx("full"));

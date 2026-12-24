@@ -255,6 +255,7 @@
     "showOriginal": "Show original amounts",
     "analyze": "Analyze",
     "previewPdf": "Confirmation PDF",
+    "viewHex": "Transaction hex",
     "openChainAnalysis": "Open in Chain Analysis",
     "back": "Back to previous transaction",
     "valueThen": "FMV then",
@@ -486,12 +487,12 @@
         "done": "Labels exported"
       },
       "blocked": {
-        "title_one": "{{count}} quarantined transaction blocks this export",
-        "title_other": "{{count}} quarantined transactions block this export",
-        "body": "A quarantined row has no booking yet. Resolve or exclude it, process journals again, then export.",
+        "title_one": "{{count}} transaction needs review",
+        "title_other": "{{count}} transactions need review",
+        "body": "Resolve the open bookings and process journals again for a complete export.",
         "more_one": "and {{count}} more",
         "more_other": "and {{count}} more",
-        "review": "Review in Quarantine"
+        "review": "Review bookings"
       },
       "summary": {
         "transactions": "{{wallet}} · {{format}}",
@@ -569,10 +570,13 @@
       "moveCount_other": "{{count}} moves",
       "inflow": "inflow",
       "outflow": "outflow",
-      "unpairedUnknown": "unpaired unknown",
+      "unpairedUnknown": "Unpaired count unavailable",
       "unpairedAndPaired": "{{unpaired}} unpaired · {{paired}} paired",
       "unpaired": "{{count}} unpaired",
       "paired": "{{count}} paired",
+      "toReview": "{{count}} to review",
+      "pending": "{{count}} pending",
+      "failed": "{{count}} failed",
       "reviewAndPending": "{{review}} review · {{pending}} pending"
     },
     "aria": {
@@ -847,6 +851,8 @@
     "priceAtTime": "Price at time",
     "priceAtTimeHint": "Fiat price per unit used to value this transaction at the time it occurred.",
     "priceMissing": "Missing",
+    "perBtc": "{{value}} / BTC",
+    "manualPerBtc": "{{price}} {{currency}}/BTC",
     "perAsset": "{{value}} / {{asset}}",
     "manualPerAsset": "{{price}} {{currency}}/{{asset}}",
     "fee": "Fee",
@@ -1047,7 +1053,7 @@
     "autoSetting": {
       "heading": "Transaction details",
       "label": "Fill in transaction details from the wallet's backend",
-      "on": "Opening a transaction asks only the wallet's own backend for missing spent amounts, by transaction id.",
+      "on": "Opening a transaction asks the wallet’s backend for missing spent amounts. Expanding the hex view can also retrieve missing bytes from your own Electrum server by transaction ID.",
       "off": "Off: opening a transaction sends nothing. “Look up on-chain” still asks on request.",
       "fixed": "On. Without a preference file it cannot be changed here.",
       "failed": "The setting could not be saved."
@@ -1259,8 +1265,11 @@
     "sourceAria": "Pricing source",
     "manualOverride": "Manual price override",
     "manualOverrideHint": "Saves a reviewed price source and exact manual rate/value to the transaction row. Reprocess journals after saving.",
+    "manualBasis": "Enter a rate or a total. Network fees are separate from sale proceeds.",
+    "automatic": "Automatic",
     "calculatedFromAmount": "Calculated from the fixed amount: {{amount}}.",
     "currency": "Currency",
+    "pricePerBtc": "Price / BTC",
     "pricePerAsset": "Price / {{asset}}",
     "unitPrice": "Unit price",
     "totalValue": "Total value",
@@ -1271,6 +1280,7 @@
     "importedPrice": "Imported price",
     "importedPriceHint": "The price that came in with the import. Kept here as audit reference even if you override it.",
     "importedPriceNone": "None",
+    "perBtc": "{{value}} / BTC",
     "rateCacheSource": "Rate cache source",
     "priceSource": "Price source",
     "provider": "Provider",

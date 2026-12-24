@@ -538,7 +538,11 @@ fn queue_items(
             conditions.push(time::predicate(conn, "t.occurred_at", op)?);
         }
     }
-    Ok(format!("SELECT leg.id,leg.item_key,MAX(leg.rank) OVER (PARTITION BY leg.item_key) AS item_rank FROM (SELECT t.id,{} AS item_key,CASE ({}) WHEN 'review' THEN 3 WHEN 'failed' THEN 2 WHEN 'pending' THEN 1 ELSE 0 END AS rank {FROM} WHERE {}) leg", group(current),sql::STATUS,conditions.join(" AND ")))
+    Ok(format!("SELECT leg.id,leg.item_key,MAX(leg.rank) OVER (PARTITION BY leg.item_key) AS item_rank,
+        MIN(leg.waiting) OVER (PARTITION BY leg.item_key) AS waiting
+        FROM (SELECT t.id,{} AS item_key,
+        CASE WHEN jq.reason='pending_onchain_confirmation' AND COALESCE(t.review_status,'')='' AND t.confirmed_at IS NULL THEN 1 ELSE 0 END AS waiting,
+        CASE ({}) WHEN 'review' THEN 3 WHEN 'failed' THEN 2 WHEN 'pending' THEN 1 ELSE 0 END AS rank {FROM} WHERE {}) leg", group(current),sql::STATUS,conditions.join(" AND ")))
 }
 fn queue_args(scope: &Scope<'_>, wallet: &str, since: &str, until: &str) -> Vec<SqlValue> {
     let mut args = vec![SqlValue::Text(scope.profile_id.into())];
@@ -666,16 +670,34 @@ pub fn execute(
         unknown(
             args,
             kind,
-            &["limit", "direction", "asset", "wallet", "since"],
+            &[
+                "limit",
+                "direction",
+                "asset",
+                "wallet",
+                "since",
+                "byMagnitude",
+            ],
         )?;
         let limit = limit(args, 3, 20)?;
+        let by_magnitude = dashboard::bool_arg(args, "byMagnitude")?;
         let mut base = args.clone();
+        if let Value::Dict(fields) = &mut base {
+            fields.retain(|(key, _)| *key != Key::from("byMagnitude"));
+        }
+        let ranked = |args: &Value| {
+            if by_magnitude && !scope.profile_id.is_empty() && !scope.workspace_id.is_empty() {
+                page(conn, scope, "ui.transactions.list", args, true)
+            } else {
+                execute(conn, scope, Projection::List, Some(args), pair_reading)
+            }
+        };
         set(&mut base, "limit", Value::Int(limit.into()));
         set(&mut base, "sort", s("amount"));
         set(&mut base, "order", s("desc"));
-        let largest = execute(conn, scope, Projection::List, Some(&base), pair_reading)?;
+        let largest = ranked(&base)?;
         set(&mut base, "order", s("asc"));
-        let smallest = execute(conn, scope, Projection::List, Some(&base), pair_reading)?;
+        let smallest = ranked(&base)?;
         let filters = val(&largest, "filters");
         return Ok(dict([
             ("largest", val(&largest, "txs")),
@@ -698,12 +720,20 @@ pub fn execute(
         // Pin freshness, snapshot identity, grouped IDs and their display rows
         // together even if another connection imports while the page is read.
         let tx = conn.unchecked_transaction().map_err(crate::sql::error)?;
-        let result = page(&tx, scope, kind, args);
+        let result = page(&tx, scope, kind, args, false);
         kassiber_store::debug_assert_no_write(&tx, true, "transaction timeline");
         tx.rollback().map_err(crate::sql::error)?;
         return result;
     }
-    page(conn, scope, kind, args)
+    page(conn, scope, kind, args, false)
+}
+
+/// Whole-coin quantities are comparable across BTC and Liquid BTC only.
+fn bitcoin_filter() -> String {
+    format!(
+        "upper(trim(t.asset)) IN ('{}')",
+        kassiber_store::assets::BITCOIN.join("','")
+    )
 }
 
 /// SQLite lower() is ASCII-only. Match the desktop snapshot's Unicode
@@ -736,9 +766,15 @@ fn install_palette_match(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Result<Value> {
+fn page(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    kind: &str,
+    args: &Value,
+    extremes: bool,
+) -> Result<Value> {
     let calendar = get(args, "timeline").is_some();
-    if calendar && kind != "ui.transactions.list" {
+    if calendar && (kind != "ui.transactions.list" || extremes) {
         return Err(invalid(
             "timeline is available only on the transaction list",
         ));
@@ -894,6 +930,8 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
     let sort = get(args, "sort").cloned().unwrap_or(s("occurred-at"));
     let column = match crate::sql::string(&sort) {
         Some("occurred-at") => "t.occurred_at",
+        // Rank movements by magnitude. A regular list retains signed sorting.
+        Some("amount") if extremes => dashboard::DISPLAY_AMOUNT,
         Some("amount") => sql::AMOUNT,
         Some("fee") => sql::FEE,
         Some("fiat-value") => sql::FIAT_VALUE,
@@ -1033,6 +1071,12 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
     if all_terms {
         set(&mut filters, "match_all_terms", Value::Bool(true));
     }
+    if extremes {
+        if asset.is_empty() {
+            conditions.push(bitcoin_filter());
+        }
+        conditions.push(format!("({column}) > 0"));
+    }
     if calendar {
         return timeline::read(
             conn,
@@ -1125,6 +1169,10 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
             seen.insert(id, pair.unwrap());
         }
         let mut payload = render::questioned(conn, row, pair)?;
+        if extremes {
+            // A transfer's displayed amountSat may be just its fee.
+            set(&mut payload, "movementMsat", val(row, "_sort_value"));
+        }
         if pair.is_some_and(|p| text(p, "kind") != "journal-derived") {
             if let Some(rank) = ranks.get(text(row, "id")) {
                 set(

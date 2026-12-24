@@ -884,6 +884,8 @@ fn transaction_menu_stays_above_the_assistant_sheet() {
 #[test]
 fn resizing_and_resetting_chat_preserves_the_transaction_width() {
     let mut a = crate::app::tests::quiet_app();
+    a.onboarding.identity = Some(Default::default());
+    a.navigate("/overview");
     a.locked = false;
     a.prefs.ai_features = true;
     a.shell.window_w = 1600.;

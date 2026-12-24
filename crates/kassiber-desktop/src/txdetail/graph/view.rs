@@ -51,7 +51,7 @@ fn wide_graph_uses_more_height_but_leaves_space_for_the_list() {
     assert_eq!(inline_limit(1364., 800., 16.), 320.);
 }
 
-/// The inline and expanded views share one renderer, compositor and hit tester.
+/// One renderer, compositor and hit tester for local previews and the detail panel.
 pub(super) fn drawing(c: &Ctx, cx: &Cx<App>, scene: Rc<glass::Scene>, v: View) -> El {
     let tk = c.tk;
     let app = c.app;
@@ -64,6 +64,7 @@ pub(super) fn drawing(c: &Ctx, cx: &Cx<App>, scene: Rc<glass::Scene>, v: View) -
         ..frame
     };
     let h = match v {
+        View::Preview => frame.fit_height(w, tk.r(0.75)).clamp(tk.r(8.5), tk.r(12.5)),
         View::Compact => frame
             .fit_height(w, tk.r(0.75))
             .clamp(tk.r(10.), inline_limit(w, app.shell.window_h, tk.rem)),
@@ -87,10 +88,13 @@ pub(super) fn drawing(c: &Ctx, cx: &Cx<App>, scene: Rc<glass::Scene>, v: View) -
     let vs = app.graph.view(v);
     let cam = Cam::new(frame, REST.0, REST.1, w, h);
     // A row lit in the list whose leg is folded lights its side's "+N more" strand.
-    let lit = vs
-        .hover
-        .clone()
-        .or_else(|| app.graph.active.as_deref().map(|p| scene.drawn_part(p)));
+    let lit = vs.hover.clone().or_else(|| {
+        app.graph
+            .active
+            .as_deref()
+            .filter(|_| v != View::Preview)
+            .map(|p| scene.drawn_part(p))
+    });
     // The GPU renders the scene through the compositor at an effect slot; without it, the 2.5D
     // drawing (the web's 2D fallback stands in when WebGL fails).
     let gpu_on = gpu::available();
@@ -104,6 +108,7 @@ pub(super) fn drawing(c: &Ctx, cx: &Cx<App>, scene: Rc<glass::Scene>, v: View) -
     let mark = gpu::MARK_BASE + v as u32;
     // The scroll viewports the drawing sits in (the 3D view is cut to them; see `Job::clip_keys`).
     let clip_keys: &'static [&'static str] = match v {
+        View::Preview => &["wallet-task-viewport"],
         View::Expanded if app.route.path() == "/dev/graph" => &[super::FOCUS_SCROLL, "app-main"],
         View::Expanded => &[super::FOCUS_SCROLL],
         View::Compact if app.route.path() == "/dev/graph" => &["app-main"],
@@ -170,12 +175,16 @@ pub(super) fn drawing(c: &Ctx, cx: &Cx<App>, scene: Rc<glass::Scene>, v: View) -
                 return;
             }
             st.hover = part.clone();
-            s.graph.active = part;
+            if v != View::Preview {
+                s.graph.active = part;
+            }
         })
         .on_hover_change(move |s: &mut App, on, _tx: &mut Tx| {
             if !on {
                 s.graph.view_mut(v).hover = None;
-                s.graph.active = None;
+                if v != View::Preview {
+                    s.graph.active = None;
+                }
             }
         })
         // A click picks where it lands (the web's `onClick`): only an input or output leg with a
@@ -184,7 +193,31 @@ pub(super) fn drawing(c: &Ctx, cx: &Cx<App>, scene: Rc<glass::Scene>, v: View) -
             if d.phase == Phase::Up
                 && let Some(part) = picks.pick([d.x, d.y]).filter(|part| ps.selectable(part))
             {
-                reveal(s, v, &part, tx);
+                if v == View::Preview {
+                    // A preview owns no transaction record. Reveal the corresponding
+                    // payment field without opening a detail panel or requesting data.
+                    #[cfg(feature = "pro")]
+                    if let Some(index) = part
+                        .strip_prefix("output:payee-")
+                        .and_then(|v| v.parse().ok())
+                    {
+                        crate::wallets::detail::reveal_output(s, index);
+                    } else if let Some(target) = part
+                        .strip_prefix("input:coin-")
+                        .and_then(|v| v.parse().ok())
+                        .and_then(|i| crate::wallets::detail::reveal_input(s, i))
+                    {
+                        tx.scroll_into_view(target);
+                        return;
+                    }
+                    tx.scroll_into_view(if part.starts_with("input:") {
+                        "payment-inputs".to_owned()
+                    } else {
+                        part
+                    });
+                } else {
+                    reveal(s, v, &part, tx);
+                }
             }
         })
         .child(match shape {
@@ -192,7 +225,7 @@ pub(super) fn drawing(c: &Ctx, cx: &Cx<App>, scene: Rc<glass::Scene>, v: View) -
             None => rune::effect(mark).absolute(0.0, 0.0).size(w, h).inert(),
         });
     if let Some(r) = hovered_row {
-        drawing = drawing.child(leg_card(c, &r, w));
+        drawing = drawing.child(leg_card(c, &r, w, v));
     }
     col()
         .w_full()
@@ -324,7 +357,7 @@ pub fn flat_view(c: &Ctx, cx: &mut Cx<App>, p: &Rc<Payload>, v: View) -> El {
                 .child(inner),
         );
     if let Some(r) = hovered_row {
-        viewport = viewport.child(leg_card(c, &r, w));
+        viewport = viewport.child(leg_card(c, &r, w, v));
     }
     viewport
 }
@@ -345,7 +378,7 @@ fn strand_label(r: &Row, hide: bool) -> String {
 }
 
 /// `GraphLegCard`: the dark card at the drawing's bottom left (the same in both themes).
-fn leg_card(c: &Ctx, r: &Row, w: f32) -> El {
+fn leg_card(c: &Ctx, r: &Row, w: f32, v: View) -> El {
     let tk = c.tk;
     let n = &r.node;
     let hidden_label = t("transactions:graph.hidden");
@@ -355,7 +388,12 @@ fn leg_card(c: &Ctx, r: &Row, w: f32) -> El {
         model::title(n)
     };
     let mut parts = vec![];
-    let amount = model::amount(n, c.hide, c.fiat);
+    let amount = if v == View::Preview && !c.hide {
+        n.value_sats
+            .map_or_else(String::new, |s| format!("{s:.0} sat"))
+    } else {
+        model::amount(n, c.hide, c.fiat)
+    };
     if !amount.is_empty() {
         parts.push(amount);
     }
@@ -366,7 +404,7 @@ fn leg_card(c: &Ctx, r: &Row, w: f32) -> El {
             if c.hide {
                 hidden_label.clone()
             } else if n.address.as_deref() == Some(r.as_str()) {
-                super::address::short(&r)
+                crate::ui::address::short(&r)
             } else {
                 model::short(&r)
             }
@@ -462,7 +500,15 @@ fn legend(c: &Ctx, keys: &[&'static str], v: View) -> El {
         .gap(tk.r(1.0))
         .center_y();
     for k in keys {
-        let label = t(&format!("transactions:graph.legend.{k}"));
+        if v == View::Preview && *k == "known" {
+            continue;
+        }
+        let label = if v == View::Preview && *k == "other" {
+            // A payee outside this descriptor may still be under the user's control.
+            t("connections:draft.payTo")
+        } else {
+            t(&format!("transactions:graph.legend.{k}"))
+        };
         let (fill, ring) = swatch(k);
         let mut sw = el().size(10.0, 10.0).radius(2.0).fill(fill);
         if let Some(ring) = ring {

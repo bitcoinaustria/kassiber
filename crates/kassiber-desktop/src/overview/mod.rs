@@ -222,6 +222,8 @@ fn an_empty_book_asks_for_its_first_source_until_it_is_skipped() {
             assert!(x >= 0. && y >= 0. && x + w <= size.0 && y + h <= size.1);
             let findings = crate::checks::a11y_findings(&rt, &rt.elements());
             assert!(findings.is_empty(), "{findings:?}");
+            let missing = crate::i18n::missing();
+            assert!(missing.is_empty(), "{missing:?}");
             rt.click(key);
             assert!(rt.state.ov.add_open);
             assert_eq!(rt.state.ov.add_category, Some(category));
@@ -375,7 +377,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     };
     grid::mount_menu(app, tk, layer);
     goal::mount_sheet(app, tk, layer);
-    if app.ov.add_open {
+    if crate::wallets::add::showing(app) {
         add_connection::dialog(app, cx, tk, layer);
     }
     page

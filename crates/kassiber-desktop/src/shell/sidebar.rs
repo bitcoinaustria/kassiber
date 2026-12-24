@@ -32,7 +32,7 @@ pub const DONATE_URL: &str = "https://pay.bitcoin-austria.at/apps/2tg3auteqZ4Cmb
 /// Extras rows: (i18n key of the label, icon, route); `None` is the separator.
 pub const EXTRAS: &[Option<(&str, &Icon, &str)>] = &[
     Some(("nav:book.ledger", &I::BOOK_OPEN, "/journals")),
-    Some(("nav:book.reconcile", &I::FINGERPRINT, "/reconcile")),
+    Some(("nav:book.reconcile", &I::FINGERPRINT, "/review/address")),
     Some(("nav:book.sourceFunds", &I::BADGE_CHECK, "/source-of-funds")),
     None,
     Some((
@@ -879,4 +879,22 @@ pub fn donate_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         }),
         close,
     );
+}
+
+#[cfg(test)]
+#[test]
+fn extras_follow_deep_links_and_keep_developer_pages_guarded() {
+    let mut app = crate::app::tests::quiet_app();
+    app.onboarding.identity = Some(Default::default());
+    app.prefs.developer_tools = true;
+    for &(_, _, href) in EXTRAS.iter().flatten() {
+        app.shell.extras_open = false;
+        app.navigate(href);
+        assert_eq!(app.route.path(), href);
+        assert!(app.shell.extras_open, "{href}");
+    }
+    app.prefs.developer_tools = false;
+    for url in ["/egress", "/exit-tax"] {
+        assert!(super::route_guard(&app, url).is_some());
+    }
 }

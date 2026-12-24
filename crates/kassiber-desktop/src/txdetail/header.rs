@@ -247,13 +247,7 @@ fn rate_change(app: &App, tk: &Tk, r: &Value) -> Option<El> {
     if !change.is_finite() {
         return None;
     }
-    let mut num = format!("{change:+.1}");
-    if matches!(
-        crate::i18n::lang(),
-        crate::i18n::Lang::De | crate::i18n::Lang::DeDe
-    ) {
-        num = num.replace('.', ",");
-    }
+    let num = format::decimal_input(&format!("{change:+.1}"));
     let pct = if crate::i18n::lang().is_german() {
         format!("{num} %")
     } else {

@@ -86,7 +86,7 @@ ov("txdetail-select", TX + ["--tab", "classify"], [("wheel", 1100, 600, -400), (
 ov("txdetail-add-menu", S("detail-details"), [("tap", "txd-add-surface")], "txd-add-menu", "menu")
 # ---- assistant ----
 ov("assistant-more-menu", R("/assistant"), [("tap", "asst-more")], "asst-more-menu", "menu")
-ov("assistant-history-menu", R("/assistant"), [("tap", "asst-more"), ("tap", "asst-menu-history")], "asst-history-menu", "submenu")
+ov("assistant-history-menu", R("/assistant"), [("tap", "asst-menu-history")], "asst-history-menu", "menu")
 ov("assistant-panel-add-menu", [], [("key", "i", "cmd"), ("tap", "asst-add-surface")], "asst-add-menu", "menu")
 ov("assistant-panel-more-menu", S("assistant-thread-panel"), [("tap", "asst-panel-more")], "asst-panel-more-menu", "menu")
 ov("assistant-picker", R("/assistant"), [("tap", "asst-picker-page")], "asst-pick-pop-page", "popover (cached reads only)")
@@ -102,7 +102,7 @@ ov("wallets-detail-menu", S("wallets-detail-spending"), [("tap", "wd-more")], "w
 ov("wallets-detail-dialog", S("wallets-detail-spending"), [("tap", "wd-more"), ("tap", "wd-menu-edit")], "wd-edit", "dialog (never saved)")
 ov("wallets-detail-select", S("wallets-detail-spending"), [("tap", "wd-more"), ("tap", "wd-menu-edit"), ("tap", "wd-edit-backend")], "wd-edit-backend-menu", "select")
 ov("wallets-add-scanner", [], [("tap", "sh-more"), ("tap", "add-connection"), ("tap", "add-continue"), ("tap", "add-scan")], "scanner-dialog", "dialog (no camera)")
-ov("wallets-add-select", [], [("tap", "sh-more"), ("tap", "add-connection"), ("tap", "add-continue"), ("tap", "connection-backend")], "connection-backend-menu", "select")
+ov("wallets-add-select", S("wallets-import-review"), [("tap", "connection-backend")], "connection-backend-menu", "select")
 ov("wallets-node-sheet", S("wallets-node-channels"), [("tap", "node-channel-row-ch-alpha")], "node-sheet-overlay", "root-level blur overlay; the sheet slides in", needs="a Lightning node connection")
 # ---- reports ----
 ov("reports-activity-select", S("reports-activity"), [("tap", "act-date")], "act-date-menu", "select")

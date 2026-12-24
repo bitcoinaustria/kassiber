@@ -89,6 +89,8 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
             Select::Export,
         ));
     }
+    #[cfg(feature = "pro")]
+    actions.extend(super::bump::action(app, tk, o));
     if more_available(app, o, r) {
         actions.push(trigger(
             icon_button(

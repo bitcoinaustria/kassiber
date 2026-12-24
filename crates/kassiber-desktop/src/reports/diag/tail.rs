@@ -17,7 +17,6 @@ use crate::app::App;
 use crate::i18n::t;
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::ic;
 
 /// The tail it keeps on screen; the Logs page pages through the rest.
 pub const TAIL: usize = 500;
@@ -206,40 +205,17 @@ pub fn level_filter(tk: &Tk, key: &str, current: Level, pick: fn(&mut App, Level
     )
 }
 
-/// The line filter (`h-6 rounded-md border border-border/70 bg-background px-2`, a `size-3`
-/// search glyph, `text-xs`).
+/// Compact line filter with an integrated search glyph.
 pub fn search(tk: &Tk, key: &str, edit: &TextEdit, on_edit: fn(&mut App) -> &mut TextEdit) -> El {
-    let k = crate::txdetail::widgets::form_kit(tk);
     let field = TextInput::new(edit)
         .label(t("assistant:panel.logs.search"))
         .placeholder(t("assistant:panel.logs.search"))
-        .plain()
         .width(None)
-        .height(tk.r(1.5) - 2.0)
-        .text_style(tk.txs(400.0))
-        .on_edit(move |a: &mut App| on_edit(a))
-        .build(&k)
+        .on_edit(on_edit);
+    crate::ui::fields::search_input(tk, field)
         .key(key.to_owned())
-        .grow(1.0)
-        .min_w(0.0);
-    let ring = if edit.focused {
-        tk.ring
-    } else {
-        tk.border.alpha(tk.border.a * 0.7)
-    };
-    row()
-        .h(tk.r(1.5))
-        .grow(1.0)
-        .min_w(0.0)
-        .pl(tk.r(0.5))
-        .gap(tk.r(0.125))
-        .center_y()
-        .radius(tk.r(0.375))
-        .border(1.0, ring)
-        .border_layout()
-        .fill(tk.background)
-        .child(ic(&I::SEARCH, tk.r(0.75), tk.muted_fg).a11y_hidden())
-        .child(field)
+        .grow(1.)
+        .min_w(0.)
 }
 
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {

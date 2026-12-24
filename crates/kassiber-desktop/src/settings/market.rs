@@ -6,7 +6,7 @@ use rune::{El, FileDialogOptions, TextEdit, Tx, col, row, text};
 use serde_json::{Value, json};
 
 use super::controls::{
-    PressIf, amber, desc, emerald, group, input, opt, select, srow, srow_a, switch,
+    PressIf, amber, desc, emerald, group, input, link, opt, select, srow, srow_a, switch,
 };
 use super::model;
 use super::send;
@@ -581,22 +581,6 @@ fn rebuild_result(tk: &Tk, res: &Value, pair: &str) -> El {
             .color(tk.muted_fg)
             .wrap_anywhere(),
     )
-}
-
-/// Opens a market-data link in the browser (an explicit press; the web opens it externally).
-fn link(tk: &Tk, key: &str, label: String, url: &'static str) -> El {
-    button(tk, key, Variant::Link, Size::Xs, None, &label, true)
-        .role("link")
-        .on_press(move |a: &mut App, tx: &mut Tx| {
-            if tx.open_url(url).is_err() {
-                a.toast(
-                    ToastTone::Warning,
-                    &t("settings:marketData.openLinkErrorTitle"),
-                    Some(t("settings:marketData.openLinkErrorBody")),
-                    Some("open-link"),
-                );
-            }
-        })
 }
 
 fn kraken(app: &App, tk: &Tk) -> El {

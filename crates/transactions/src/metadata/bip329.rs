@@ -644,6 +644,7 @@ fn import(
                         "Imported BIP329 label for {}",
                         text(&row.record, "ref")
                     )),
+                    false,
                 )?;
                 added += 1;
             }

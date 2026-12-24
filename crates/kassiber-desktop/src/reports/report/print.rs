@@ -2706,13 +2706,7 @@ mod tests {
         assert!(app.reports.print.is_none());
         app.reports.report.dialog = Some(Fmt::Pdf);
         assert!(sync_dialog(&mut app));
-        assert!(
-            embedded(&app)
-                .unwrap()
-                .options
-                .get("include_snapshot")
-                .is_none()
-        );
+        assert_eq!(embedded(&app).unwrap().options["include_snapshot"], false);
         app.reports.report.dialog = Some(Fmt::Csv);
         assert!(sync_dialog(&mut app));
         assert!(app.reports.print.is_none());

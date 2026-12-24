@@ -367,7 +367,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 }
                 if !facts.is_empty() {
                     items.push(
-                        text(facts.join(" · "))
+                        text(facts.join("\u{a0}· "))
                             .font(tk.tsm(500.0))
                             .color(tk.fg)
                             .wrap(),

@@ -270,6 +270,36 @@ pub fn status_rows(app: &App, tk: &Tk, c: &Conn) -> Vec<El> {
     rows
 }
 
+/// The title bar's flag beside an archived wallet's name. It only informs.
+pub(crate) fn flag(app: &App, tk: &Tk, narrow: bool) -> Option<El> {
+    if !super::super::tree::allowed(app) || super::super::focused(app) {
+        return None;
+    }
+    let c = super::current(app)?;
+    if c.is_backend() || !super::actions::is_deprecated(app, &c) {
+        return None;
+    }
+    let label = t("connections:detail.archive.rowTitle");
+    let status = if c.balance > 0. {
+        t("connections:workspace.archivedWithFunds")
+    } else {
+        label.clone()
+    };
+    let help = format!("{status} · {}", t("connections:detail.archive.rowBody"));
+    Some(
+        rune::row()
+            .key("wd-archive-flag")
+            .ml(tk.r(0.55))
+            .center_y()
+            .gap(tk.r(0.28))
+            .role("status")
+            .label(help.clone())
+            .help(help)
+            .child(crate::ui::ic(&I::FILE_ARCHIVE, tk.r(0.9), tk.muted_fg).a11y_hidden())
+            .children((!narrow).then(|| text(label).font(tk.txs(450.)).color(tk.muted_fg))),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

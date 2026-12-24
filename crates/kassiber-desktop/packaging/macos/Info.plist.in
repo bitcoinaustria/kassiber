@@ -51,7 +51,9 @@
 	<key>LSMinimumSystemVersion</key>
 	<string>@@MIN_OS@@</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Kassiber uses the camera only when you choose to scan a wallet descriptor or BBQR export.</string>
+	<string>Kassiber uses the camera when you choose to scan a wallet, address, transaction or device invitation.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Kassiber uses the local network to reach your configured Bitcoin services or exchange a transaction or encrypted book set with a device you choose.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSPrincipalClass</key>

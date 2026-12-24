@@ -11,6 +11,7 @@ pub const KINDS: &[&str] = &[
     "ui.wallets.inbox_preview",
     "ui.wallets.inbox_plan",
     "ui.wallets.inbox_apply",
+    "ui.wallets.inbox_select",
     "ui.imports.list",
     "ui.imports.rollback",
 ];
@@ -102,7 +103,9 @@ pub(super) fn handle(
             apply,
         ));
     }
-    let payload = if kind == "ui.imports.list" {
+    let payload = if kind == "ui.wallets.inbox_select" {
+        kassiber_wallets::smart_import::select(args)?
+    } else if kind == "ui.imports.list" {
         list(book.as_mut(), args)?
     } else {
         let (_, profile_id) = book.resolve_scope(None, None)?;

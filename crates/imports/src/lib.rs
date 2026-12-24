@@ -633,6 +633,7 @@ fn rollback(
             .map_err(database_error)?;
             Ok((staged, scope))
         })?;
+        kassiber_store::revisions::file(conn, profile, &row.id, true).map_err(database_error)?;
         conn.execute("DELETE FROM import_batches WHERE id=?", [&row.id])
             .map_err(database_error)?;
         if staged != 0 {

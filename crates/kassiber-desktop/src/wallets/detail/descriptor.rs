@@ -1,7 +1,7 @@
 //! Explicit public output descriptor handoff. No descriptor on page load,
 //! and no raw configuration or authentication response on this path.
 mod qr;
-use super::{Tab, ui};
+use super::{Tab, local, ui};
 use crate::new_export::{SaveError, write_new};
 use crate::{
     app::{App, Reply, Ticket, ToastTone},
@@ -22,7 +22,7 @@ const KIND: &str = "ui.wallets.output_descriptor";
 const COPY: &str = "wd-reveal-inline";
 
 #[derive(Clone, Copy, PartialEq)]
-enum Mode {
+pub(super) enum Mode {
     Copy,
     Text,
     Qr,
@@ -36,6 +36,8 @@ pub(super) struct Output {
     copy: Option<(rune::SecretCopy, f64)>,
     value: Option<Rc<Zeroizing<String>>>,
     qr: Option<qr::Frames>,
+    /// The account and policy the daemon named, while the wallet keeps an export history.
+    pub(super) binding: Option<(String, String)>,
 }
 
 impl Drop for Output {
@@ -67,7 +69,7 @@ fn visible(a: &App) -> bool {
         && super::current(a).is_some_and(|c| c.id == d.wallet && available(a, &c))
 }
 
-fn open(a: &mut App, mode: Mode) {
+pub(super) fn open(a: &mut App, mode: Mode) {
     if !visible(a) || a.wallets.detail.output.is_some() {
         return;
     }
@@ -85,6 +87,7 @@ fn open(a: &mut App, mode: Mode) {
         copy: None,
         value: None,
         qr: None,
+        binding: None,
     }));
 }
 
@@ -121,8 +124,14 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
         );
         return;
     };
+    a.wallets.detail.local.bind_descriptor(&r.data);
     let o = a.wallets.detail.output.as_mut().unwrap();
     o.pending = None;
+    o.binding = r.data["account_id"]
+        .as_str()
+        .zip(r.data["policy_id"].as_str())
+        .filter(|_| r.data["record_exports"] == true)
+        .map(|(account, policy)| (account.to_owned(), policy.to_owned()));
     o.value = Some(Rc::new(Zeroizing::new(value.to_owned())));
     if o.mode == Mode::Qr {
         switch(a);
@@ -139,7 +148,14 @@ fn switch(a: &mut App) {
         && let Some(v) = &o.value
     {
         o.qr = qr::Frames::new(v);
-        if o.qr.is_none() {
+        if let Some(qr) = &o.qr {
+            let channel = if qr.animated() {
+                local::Channel::Bbqr
+            } else {
+                local::Channel::Qr
+            };
+            local::export(a, local::Format::Descriptor, channel);
+        } else {
             a.toast(
                 ToastTone::Error,
                 &t("connections:detail.reveal.qrTooLarge"),
@@ -177,6 +193,13 @@ fn track_copy(a: &mut App, tx: &mut Tx, publication: Publication) {
 }
 
 fn copy_result(a: &mut App, tx: &mut Tx, copied: bool) {
+    if copied {
+        local::export(
+            a,
+            local::Format::Descriptor,
+            local::Channel::ClipboardRequested,
+        );
+    }
     if let Some(o) = a.wallets.detail.output.as_mut() {
         o.copy = None;
         if o.mode == Mode::Copy {
@@ -271,7 +294,10 @@ fn finish_save(
                 .is_some_and(|e| e.eq_ignore_ascii_case("txt")) =>
         {
             match write_new(&path, value.as_bytes()) {
-                Ok(()) => (ToastTone::Success, "connections:detail.reveal.saved"),
+                Ok(()) => {
+                    local::export(a, local::Format::Descriptor, local::Channel::File);
+                    (ToastTone::Success, "connections:detail.reveal.saved")
+                }
                 Err(SaveError::DirectorySync) => {
                     (ToastTone::Error, "connections:detail.reveal.syncFailed")
                 }
@@ -289,8 +315,7 @@ pub(super) fn controls(a: &App, tk: &Tk) -> El {
             .font(tk.txs(500.))
             .color(tk.muted_fg)
             .wrap()
-            .grow(1.)
-            .min_w(0.),
+            .w(tk.r(8.5)),
     );
     if !visible(a) {
         return line.child(ui::label(tk, &t("common:state.hidden")));
@@ -645,6 +670,30 @@ mod tests {
         a.prefs.privacy = Privacy::HideAmounts;
         finish_save(&mut a, &live, Ok(Some(path.clone())));
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn only_a_handoff_of_the_bound_descriptor_creates_a_history_entry() {
+        let mut a = test_wallet();
+        local::fixture(&mut a);
+        open(&mut a, Mode::Text);
+        deliver(
+            &mut a,
+            json!({"wallet":"w","descriptor":"public material","account_id":"c".repeat(64),
+                "policy_id":"a".repeat(64),"record_exports":true}),
+        );
+        assert!(local::sent(&a).is_empty());
+        switch(&mut a);
+        assert_eq!(local::sent(&a)[0]["edit"]["Export"]["channel"], "Qr");
+        switch(&mut a);
+        a.wallets
+            .detail
+            .local
+            .load(&"c".repeat(64), &"b".repeat(64), &Value::Null);
+        switch(&mut a);
+        let edits = local::sent(&a);
+        assert_eq!(edits.len(), 1);
+        assert!(!json!(edits).to_string().contains("public material"));
     }
 
     #[test]

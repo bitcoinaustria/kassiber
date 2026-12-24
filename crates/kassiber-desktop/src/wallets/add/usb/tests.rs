@@ -4,9 +4,14 @@ use crate::app::{
     Privacy,
     tests::{answer, answer_error, drop_answers, quiet_app},
 };
-use device::Event;
+use crate::wallets::usb::Answer;
 
-const KEY: &str = "wpkh([4ba43603/84h/0h/0h]xpub6CFtfy4QXsEUW5CtgE7mZe1Lvs15Yw7ctjdyaDRy89JdhtyM1wFf8uY2BdyJ3JmAFfrHdw77hEit1ebVXxB2dytGAvq9mmQJ2c83G1q8P7A/<0;1>/*)";
+const KEY: &str = "xpub6CFtfy4QXsEUW5CtgE7mZe1Lvs15Yw7ctjdyaDRy89JdhtyM1wFf8uY2BdyJ3JmAFfrHdw77hEit1ebVXxB2dytGAvq9mmQJ2c83G1q8P7A";
+const FINGERPRINT: &str = "4ba43603";
+
+fn accounts() -> Output {
+    Output::Accounts(FINGERPRINT.parse().unwrap(), vec![KEY.parse().unwrap()])
+}
 
 fn form(device: &'static str) -> App {
     let mut a = quiet_app();
@@ -43,10 +48,11 @@ fn network(a: &mut App, result: Result<Value, &str>) {
 }
 
 /// Puts a device that has not answered yet behind the open form.
-fn waiting(a: &mut App) -> mpsc::Sender<Event> {
+fn waiting(a: &mut App) -> Answer {
     let bound = bound(a).unwrap();
     let (job, send) = Job::waiting(bound.model, None);
-    stm(a).usb.read = Read::Device(job, bound);
+    let account = Account::new("p2wpkh", "main", "0").unwrap();
+    stm(a).usb.read = Read::Device(job, account, bound);
     send
 }
 
@@ -66,9 +72,9 @@ fn opening_a_device_form_reads_nothing_and_exports_stay_available() {
         ("coldcard", true),
         ("ledger", true),
         ("bitbox", true),
-        ("specter-diy", false),
-        ("trezor", false),
-        ("jade", false),
+        ("specter-diy", true),
+        ("trezor", true),
+        ("jade", true),
         ("foundation-passport", false),
     ] {
         let a = form(device);
@@ -104,14 +110,32 @@ fn the_key_goes_through_the_import_review_and_saves_nothing() {
     let mut rt = runtime(a);
     rt.frame(1. / 60.);
     assert!(busy(&rt.state));
-    send.send(Event::Done(Ok(KEY.into()))).unwrap();
+    assert!(send.send(accounts()));
     rt.frame(1. / 60.);
     let a = &rt.state;
     assert!(!busy(a) && st(a).preview_pending);
     let review = sent(a, "ui.wallets.read_public_export");
     assert_eq!(review.len(), 1);
-    assert_eq!(review[0]["wallet_material"], KEY);
+    assert_eq!(
+        review[0]["wallet_material"],
+        format!("wpkh([{FINGERPRINT}/84'/0'/0']{KEY}/<0;1>/*)")
+    );
     assert!(sent(a, "ui.wallets.create").is_empty());
+}
+
+#[test]
+fn a_key_of_another_account_never_reaches_the_review() {
+    let mut a = form("trezor");
+    let send = waiting(&mut a);
+    let Output::Accounts(fingerprint, mut keys) = accounts() else {
+        unreachable!()
+    };
+    keys[0].depth = 4;
+    let mut rt = runtime(a);
+    assert!(send.send(Output::Accounts(fingerprint, keys)));
+    rt.frame(1. / 60.);
+    assert!(!busy(&rt.state) && st(&rt.state).usb.error.is_some());
+    assert!(sent(&rt.state, "ui.wallets.read_public_export").is_empty());
 }
 
 #[test]
@@ -129,11 +153,11 @@ fn cancel_back_and_a_device_error_keep_the_form() {
         assert!(st(&a).usb.note.as_ref().unwrap().contains("Ledger"));
         assert_eq!(st(&a).usb.account.text, "3");
         // The late answer has nowhere to go.
-        assert!(send.send(Event::Done(Ok(KEY.into()))).is_err());
+        assert!(!send.send(accounts()));
     }
     let send = waiting(&mut a);
     let mut rt = runtime(a);
-    send.send(Event::Done(Err(Problem::App))).unwrap();
+    assert!(send.send(Output::Failed(Problem::App)));
     rt.frame(1. / 60.);
     assert!(!busy(&rt.state));
     assert!(st(&rt.state).usb.error.as_ref().unwrap().contains("Ledger"));
@@ -155,7 +179,7 @@ fn locking_privacy_mode_closing_and_another_book_end_a_read() {
         let mut rt = runtime(a);
         rt.frame(1. / 60.);
         assert!(!busy(&rt.state));
-        assert!(send.send(Event::Done(Ok(KEY.into()))).is_err());
+        assert!(!send.send(accounts()));
         assert!(sent(&rt.state, "ui.wallets.read_public_export").is_empty());
     }
 }

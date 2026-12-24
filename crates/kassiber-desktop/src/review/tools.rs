@@ -2,16 +2,16 @@
 //! Blockpit export checked against the book, wallet by wallet, the tool and Kassiber side by
 //! side. `ui.reports.cross_check` reads the file's bytes locally; nothing is imported.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 
 use rune::{Color, Cx, El, TextEdit, Tx, col, el, row, text};
-use rune_kit::{Placement, TextInput};
+use rune_kit::Placement;
 use serde_json::{Value, json};
 
 use super::kit;
 use super::model::{num, s};
 use super::{Popup, toggle};
-use crate::app::{App, Reply, ToastTone};
+use crate::app::{App, Reply, Ticket, ToastTone};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
@@ -29,6 +29,7 @@ pub struct State {
     pub tool: Option<&'static str>,
     pub file_error: Option<String>,
     pub year: Option<i64>,
+    pub include_other_assets: bool,
     pub pair_key: String,
     pub view: &'static str,
     pub query: TextEdit,
@@ -41,22 +42,20 @@ pub struct State {
     /// The last result shown, kept while another year's (or a refreshed book's) loads
     /// (`keepPreviousData`).
     shown: Option<Value>,
-    /// The comparisons in flight: their args and the book refresh cycle they read.
-    queue: VecDeque<(String, u64)>,
+    /// Only the current file, year and scope may deliver a comparison.
+    pending: Option<(String, Ticket)>,
     /// The book refresh cycle (`app.book_generation`) the cache belongs to: a refresh (an
     /// exclusion, a journal run, a sync) changes what the comparison reads, so it reads again.
     generation: u64,
     pub years: Vec<i64>,
-    pub exporting: bool,
+    exporting: Option<Ticket>,
     /// An exported workbook waiting for the save dialog.
     save: Option<String>,
 }
 
-/// Another book: the tools start over. Comparisons still out stay listed under a refresh cycle
-/// no read has, so each answer pops its own entry and is dropped.
+/// Another book drops the tickets for both the comparison and its workbook.
 pub fn restart(app: &mut App) {
-    let old = std::mem::take(&mut app.review.tools);
-    st(app).queue = old.queue.into_iter().map(|(k, _)| (k, u64::MAX)).collect();
+    app.review.tools = State::default();
 }
 
 fn st(app: &mut App) -> &mut State {
@@ -124,15 +123,20 @@ fn args(s: &State) -> Option<Value> {
     if let Some(y) = s.year {
         a["year"] = json!(y);
     }
+    if s.include_other_assets {
+        a["include_other_assets"] = json!(true);
+    }
     Some(a)
 }
 
 fn key_of(a: &Value) -> String {
-    format!("{}|{}|{}", a["tool"], a["filename"], a["year"])
-        + &a["source_bytes_base64"]
-            .as_str()
-            .map(|b| b.len().to_string())
-            .unwrap_or_default()
+    format!(
+        "{}|{}|{}|{}|",
+        a["tool"], a["filename"], a["year"], a["include_other_assets"]
+    ) + &a["source_bytes_base64"]
+        .as_str()
+        .map(|b| b.len().to_string())
+        .unwrap_or_default()
 }
 
 fn take_file(app: &mut App, name: String, bytes: Vec<u8>) {
@@ -144,6 +148,8 @@ fn take_file(app: &mut App, name: String, bytes: Vec<u8>) {
     s.view = "attention";
     s.cache.clear();
     s.errors.clear();
+    // Discard pending replies for a replaced file, even one of identical size.
+    s.pending = None;
     s.shown = None;
     s.limit = PAGE;
 }
@@ -169,6 +175,13 @@ fn choose_file(app: &mut App, tx: &mut Tx) {
         Ok(None) => {}
         Err(e) => st(a).file_error = Some(e.to_string()),
     });
+}
+
+fn compare(app: &mut App, a: Value, k: String) -> String {
+    let (id, ticket) = app.send_ticket_id("ui.reports.cross_check", a, "review.tools.compare");
+    st(app).generation = app.book_generation;
+    st(app).pending = Some((k, ticket));
+    id
 }
 
 /// Reads the comparison its args name, once per args (local; no network).
@@ -233,7 +246,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         });
         changed = true;
     }
-    if app.route.path() != "/reconcile" {
+    if app.route.path() != "/review/exports" {
         return changed;
     }
     let Some(a) = args(&app.review.tools) else {
@@ -244,6 +257,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     if app.review.tools.generation != generation {
         let s = st(app);
         s.generation = generation;
+        s.pending = None;
         s.cache.clear();
         s.errors.clear();
         changed = true;
@@ -251,12 +265,9 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let s = &app.review.tools;
     if !s.cache.contains_key(&k)
         && !s.errors.contains_key(&k)
-        && !s.queue.contains(&(k.clone(), generation))
-        && app
-            .send("ui.reports.cross_check", a, "review.tools.compare")
-            .is_some()
+        && s.pending.as_ref().is_none_or(|(key, _)| key != &k)
     {
-        st(app).queue.push_back((k, generation));
+        compare(app, a, k);
         changed = true;
     }
     changed
@@ -265,10 +276,17 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
         "review.tools.compare" => {
-            let Some((k, generation)) = st(app).queue.pop_front() else {
+            if !app
+                .review
+                .tools
+                .pending
+                .as_ref()
+                .is_some_and(|(_, ticket)| ticket.answers(app))
+            {
                 return;
-            };
-            if generation != app.book_generation {
+            }
+            let (k, _) = st(app).pending.take().unwrap();
+            if app.review.tools.generation != app.book_generation {
                 // Read before a book refresh: the next poll compares again.
                 return;
             }
@@ -278,17 +296,28 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     s.errors.insert(k, e.clone());
                 }
                 None => {
-                    if let Some(ys) = r.data["years"].as_array() {
-                        s.years = ys.iter().filter_map(Value::as_i64).collect();
+                    if args(s).is_some_and(|a| key_of(&a) == k) {
+                        if let Some(ys) = r.data["years"].as_array() {
+                            s.years = ys.iter().filter_map(Value::as_i64).collect();
+                        }
+                        s.shown = Some(r.data.clone());
+                        s.limit = PAGE;
                     }
                     s.cache.insert(k, r.data.clone());
-                    s.shown = Some(r.data.clone());
-                    s.limit = PAGE;
                 }
             }
         }
         "review.tools.export" => {
-            st(app).exporting = false;
+            if !app
+                .review
+                .tools
+                .exporting
+                .as_ref()
+                .is_some_and(|ticket| ticket.answers(app))
+            {
+                return;
+            }
+            st(app).exporting = None;
             match &r.error {
                 Some(e) => app.toast(
                     ToastTone::Error,
@@ -307,12 +336,8 @@ fn run_export(app: &mut App) {
     let Some(a) = args(&app.review.tools) else {
         return;
     };
-    if app
-        .send("ui.reports.export_cross_check", a, "review.tools.export")
-        .is_some()
-    {
-        st(app).exporting = true;
-    }
+    let ticket = app.send_ticket("ui.reports.export_cross_check", a, "review.tools.export");
+    st(app).exporting = Some(ticket);
 }
 
 /// `ExportFormatMark`: the tool's logo in a white bordered tile, its artwork (not its canvas)
@@ -419,7 +444,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let error = k.as_ref().and_then(|k| s.errors.get(k));
     let fetching = k
         .as_ref()
-        .is_some_and(|k| s.queue.iter().any(|(q, _)| q == k));
+        .is_some_and(|k| s.pending.as_ref().is_some_and(|(q, _)| q == k));
     let tool_label = s.tool.map(tool_name).unwrap_or("");
     // The file bar: a secondary `Sm` button drawn by hand only because it shows the tool's logo
     // and the file name with a muted "change" after it.
@@ -457,14 +482,14 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg),
         );
-    let export_enabled = result.is_some() && !fetching && !s.exporting && error.is_none();
+    let export_enabled = result.is_some() && !fetching && s.exporting.is_none() && error.is_none();
     let mut export = btn::button(
         tk,
         "rc-tools-export",
         Variant::Outline,
         Size::Sm,
         Some(&I::DOWNLOAD),
-        &if s.exporting {
+        &if s.exporting.is_some() {
             t("review:reconcile.tools.exporting")
         } else {
             t("review:reconcile.tools.export")
@@ -474,6 +499,28 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     if export_enabled {
         export = export.on_press(run_export);
     }
+    let asset_label = t("review:reconcile.tools.includeOtherAssets");
+    let assets = row()
+        .center_y()
+        .gap(tk.r(0.375))
+        .child(
+            kit::checkbox(
+                tk,
+                "rc-tools-assets",
+                s.include_other_assets,
+                true,
+                asset_label.clone(),
+            )
+            .on_press(|a: &mut App| {
+                let state = st(a);
+                state.include_other_assets = !state.include_other_assets;
+                state.pending = None;
+                state.shown = None;
+                state.pair_key = ALL.into();
+                state.limit = PAGE;
+            }),
+        )
+        .child(text(asset_label).font(tk.tsm(400.0)).color(tk.fg));
     let bar = row()
         .w_full()
         .px(tk.r(crate::ui::table::EDGE))
@@ -483,6 +530,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .flex_wrap()
         .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
         .child(file_btn)
+        .child(assets)
         .child(el().grow(1.0))
         .child(year_picker(app, tk, layer))
         .child(export);
@@ -889,22 +937,19 @@ fn comparison(
     let views = crate::ui::segmented(tk, items)
         .role("radiogroup")
         .label(t("review:reconcile.tools.views.label"));
-    let fk = crate::txdetail::widgets::form_kit(tk);
-    let search = crate::txdetail::widgets::field(
+
+    let search = crate::ui::fields::search_input(
         tk,
-        TextInput::new(&s.query)
-            .label(t("review:reconcile.tools.search"))
-            .placeholder(t("review:reconcile.tools.search"))
-            .height(tk.r(2.0))
-            .width(None)
-            .leading_icon(&I::SEARCH)
-            .leading_icon_size(tk.r(0.875))
-            .text_style(tk.tsm(400.0))
-            .on_edit(|a: &mut App| &mut a.review.tools.query)
-            .on_change(|a: &mut App, _tx: &mut Tx| a.review.tools.limit = PAGE)
-            .build(&fk)
-            .key("rc-tools-search"),
-    );
+        crate::ui::fields::clearable_search(
+            &s.query,
+            |a: &mut App| &mut a.review.tools.query,
+            Some(|a: &mut App| a.review.tools.limit = PAGE),
+        )
+        .label(t("review:reconcile.tools.search"))
+        .placeholder(t("review:reconcile.tools.search"))
+        .width(None),
+    )
+    .key("rc-tools-search");
     top = top.child(
         row()
             .w_full()
@@ -916,7 +961,9 @@ fn comparison(
     );
     let mut main = col().min_w(0.0).grow(1.0).w(0.0).child(top);
     let limit = if s.limit == 0 { PAGE } else { s.limit };
-    let empty = if view == "attention" && needle.is_empty() {
+    let empty = if selected.is_none() && scoped.is_empty() && !rows.is_empty() {
+        t("review:reconcile.tools.selectWallet")
+    } else if view == "attention" && needle.is_empty() {
         t("review:reconcile.tools.nothingToReview")
     } else {
         t("review:reconcile.tools.noRows")
@@ -986,7 +1033,16 @@ fn wallet_list(app: &App, tk: &Tk, pairs: &[Value], selected: &str, tool: &str, 
         None,
         issues,
     )];
-    for p in pairs {
+    // Paired wallets first, then each unpaired group under one heading (wide), instead of the
+    // same "Not in the … file" line and info mark on every row.
+    let rank = |p: &&Value| match s(p, "state").as_str() {
+        "paired" => 0,
+        "kassiber_only" => 1,
+        _ => 2,
+    };
+    let mut ordered: Vec<&Value> = pairs.iter().collect();
+    ordered.sort_by_key(rank);
+    for p in ordered {
         let names = p["tool_names"]
             .as_array()
             .map(|a| {
@@ -1018,11 +1074,33 @@ fn wallet_list(app: &App, tk: &Tk, pairs: &[Value], selected: &str, tool: &str, 
     } else {
         row().gap(tk.r(0.25))
     };
+    let group_size = |state: &str| pairs.iter().filter(|p| s(p, "state") == state).count();
+    let mut group = String::new();
     for (key, title, detail, pair, count) in entries {
         let on = key == selected;
-        let unpaired = pair.is_some_and(|p| s(p, "state") != "paired");
-        let badge = if unpaired {
+        let state = pair.map(|p| s(p, "state")).unwrap_or_default();
+        let unpaired = pair.is_some() && state != "paired";
+        if wide && unpaired && state != group {
+            group = state.clone();
+            ul = ul.child(
+                text(format!("{} ({})", detail, group_size(&state)))
+                    .font(tk.txs(500.0))
+                    .color(tk.muted_fg)
+                    .wrap()
+                    .px(tk.r(0.625))
+                    .pt(tk.r(0.75))
+                    .pb(tk.r(0.25)),
+            );
+        }
+        let detail = if wide && unpaired {
+            String::new()
+        } else {
+            detail
+        };
+        let badge = if unpaired && !wide {
             ic(&I::INFO, tk.r(1.0), tk.muted_fg)
+        } else if unpaired {
+            el()
         } else if count > 0 {
             amber(count)
         } else {
@@ -1154,17 +1232,8 @@ fn headline(
         .collect();
     let unpaired = pair.filter(|p| s(p, "state") != "paired");
     let nothing = result["rows"].as_array().is_none_or(Vec::is_empty);
-    let tone = if nothing || unpaired.is_some() {
-        "gap"
-    } else if !attention.is_empty() {
-        "attention"
-    } else if !detail.is_empty() {
-        "gap"
-    } else {
-        "agrees"
-    };
-    let title = if nothing {
-        t("review:reconcile.tools.headline.nothingCompared")
+    let message = if nothing {
+        t("review:reconcile.tools.headline.nothingComparedDetail")
     } else if let Some(p) = unpaired {
         if s(p, "state") == "kassiber_only" {
             tr(
@@ -1186,88 +1255,46 @@ fn headline(
                 &[("wallet", &names), ("tool", tool)],
             )
         }
-    } else if !attention.is_empty() {
-        tc(
-            "review:reconcile.tools.headline.attention",
-            attention.len(),
-            &[],
-        )
     } else if !detail.is_empty() {
-        t("review:reconcile.tools.headline.rowsAgree")
+        detail.join(" · ")
+    } else if !attention.is_empty() {
+        t("review:reconcile.tools.views.attention")
     } else {
         tr("review:reconcile.tools.headline.agrees", &[("tool", tool)])
     };
-    let sub = if nothing {
-        tr(
-            "review:reconcile.tools.headline.nothingComparedDetail",
-            &[("tool", tool)],
-        )
-    } else if let Some(p) = unpaired {
-        tc(
-            "review:reconcile.tools.headline.walletRows",
-            num(p, "rows") as usize,
-            &[],
-        )
-    } else if !detail.is_empty() {
-        detail.join(" · ")
+    let (glyph, ink) = if nothing || unpaired.is_some() {
+        (&I::INFO, tk.muted_fg)
+    } else if !attention.is_empty() || !detail.is_empty() {
+        (&I::TRIANGLE_ALERT, tk.warn.text)
     } else {
-        tc(
-            "review:reconcile.tools.headline.compared",
-            num(&result["counts"], "matched") as usize,
-            &[],
-        )
+        (&I::CIRCLE_CHECK, tk.good.text)
     };
-    let amber = rune::color::hex("#f59e0b").unwrap();
-    let (border, fill, glyph, ink): (Color, Color, &'static rune::Icon, Color) = match tone {
-        "agrees" => (
-            tk.border,
-            tk.muted.alpha(0.4),
-            &I::CIRCLE_CHECK,
-            tk.muted_fg,
-        ),
-        "attention" => (
-            amber.alpha(0.4),
-            amber.alpha(0.1),
-            &I::TRIANGLE_ALERT,
-            rune::color::hex("#d97706").unwrap(),
-        ),
-        _ => (tk.border, tk.muted.alpha(0.4), &I::INFO, tk.muted_fg),
-    };
-    let mut box_ = row()
-        .key("rc-tools-headline")
+    let mut status = row()
+        .key("rc-tools-status")
         .w_full()
-        .px(tk.r(1.0))
-        .py(tk.r(0.75))
-        .gap(tk.r(0.75))
-        .items_start()
-        .radius(tk.r(0.5))
-        .border(1.0, border)
-        .fill(fill)
+        .center_y()
+        .gap(tk.r(0.5))
         .role("status")
-        .child(ic(glyph, tk.r(1.25), ink).mt(tk.r(0.125)))
+        .child(ic(glyph, tk.r(1.), ink).a11y_hidden())
         .child(
-            col()
-                .min_w(0.0)
-                .grow(1.0)
-                .child(text(title).font(tk.tsm(500.0)).color(tk.fg).wrap())
-                .child(
-                    text(sub)
-                        .font(tk.txs(400.0).lh(tk.r(1.25)))
-                        .color(tk.muted_fg)
-                        .wrap(),
-                ),
+            text(message)
+                .font(tk.tsm(500.))
+                .color(tk.fg)
+                .wrap()
+                .min_w(0.)
+                .grow(1.),
         );
     if loading {
-        box_ = box_.child(kit::spinner(tk, tk.r(1.0)));
+        status = status.child(kit::spinner(tk, tk.r(1.)));
     }
-    let mut c = col().w_full().gap(tk.r(0.375)).child(box_);
+    let mut c = col().w_full().gap(tk.r(0.375)).child(status);
     if pair.is_none() {
         for ins in result["insights"].as_array().into_iter().flatten() {
             let code = s(ins, "code");
             let glyph: &'static rune::Icon = match code.as_str() {
                 "clock_offset" => &I::CLOCK,
                 "journals_stale" => &I::TRIANGLE_ALERT,
-                "tool_other_assets" | "kassiber_other_assets" => &I::INFO,
+                "tool_other_assets" | "kassiber_other_assets" | "crypto_legs" => &I::INFO,
                 _ => continue,
             };
             let p = &ins["params"];
@@ -1539,6 +1566,7 @@ fn row_el(
         &s(tl, "type"),
         flagged.iter().any(|f| f == "type"),
         &s(tl, "amount"),
+        &s(tl, "fee"),
         &s(tl, "asset"),
         &s(tl, "direction"),
         flagged.iter().any(|f| f == "amount" || f == "fee"),
@@ -1568,6 +1596,7 @@ fn row_el(
         },
         flagged.iter().any(|f| f == "type"),
         &s(k, "amount"),
+        &s(k, "fee"),
         &s(k, "asset"),
         &s(k, "direction"),
         flagged.iter().any(|f| f == "amount" || f == "fee"),
@@ -1619,6 +1648,7 @@ fn side(
     ty: &str,
     type_differs: bool,
     amount: &str,
+    fee: &str,
     asset: &str,
     direction: &str,
     amount_differs: bool,
@@ -1657,6 +1687,14 @@ fn side(
             );
         }
         top = top.child(amt);
+        if !fee.is_empty() {
+            let label = t("review:reconcile.tools.diff.fee");
+            top = top.child(
+                text(format!("{label} {fee} {asset}"))
+                    .font(tk.txs(400.0).features("'tnum' 1"))
+                    .color(if amount_differs { differs } else { tk.muted_fg }),
+            );
+        }
         if !ty.is_empty() {
             top = top.child(
                 text(ty.to_owned())
@@ -1782,6 +1820,8 @@ fn issue(tk: &Tk, r: &Value, currency: &str, tool: &str) -> El {
                             )
                         )
                     }
+                } else if field == "currency" {
+                    format!("{label} {} / {}", s(d, "tool"), s(d, "kassiber"))
                 } else if field == "value" && !delta.is_empty() {
                     let v: f64 = delta.parse().unwrap_or(0.0);
                     let m = if currency.is_empty() {
@@ -1819,20 +1859,33 @@ pub fn scene_load(app: &mut App, name: &str, bytes: &[u8]) {
     take_file(app, name.to_owned(), bytes.to_vec());
     if let Some(a) = args(&app.review.tools) {
         let k = key_of(&a);
-        if app
-            .send("ui.reports.cross_check", a, "review.tools.compare")
-            .is_some()
-        {
-            let generation = app.book_generation;
-            st(app).generation = generation;
-            st(app).queue.push_back((k, generation));
-        }
+        compare(app, a, k);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn comparisons_keep_scope_and_replaced_files_separate() {
+        let mut app = crate::app::tests::quiet_app();
+        let bytes = b"Buy Currency,Sell Currency\nETH,EUR";
+        take_file(&mut app, "export.csv".into(), bytes.to_vec());
+        let narrow = args(st(&mut app)).unwrap();
+        assert!(narrow.get("include_other_assets").is_none());
+        let old = compare(&mut app, narrow.clone(), key_of(&narrow));
+        st(&mut app).include_other_assets = true;
+        let wide = args(st(&mut app)).unwrap();
+        assert_eq!(wide["include_other_assets"], true);
+        assert_ne!(key_of(&narrow), key_of(&wide));
+        let new = compare(&mut app, wide.clone(), key_of(&wide));
+        app.deliver_as("review.tools.compare", &old, reply(1));
+        assert!(st(&mut app).shown.is_none());
+        take_file(&mut app, "export.csv".into(), bytes.to_vec());
+        app.deliver_as("review.tools.compare", &new, reply(2));
+        assert!(st(&mut app).cache.is_empty());
+    }
 
     fn reply(matched: u64) -> Reply {
         Reply {
@@ -1849,17 +1902,16 @@ mod tests {
     #[test]
     fn a_comparison_from_before_a_book_switch_is_dropped() {
         let mut app = crate::app::tests::quiet_app();
-        let generation = app.book_generation;
         let k = "k".to_owned();
-        st(&mut app).queue.push_back((k.clone(), generation));
+        let old = compare(&mut app, json!({}), k.clone());
         restart(&mut app);
-        st(&mut app).queue.push_back((k.clone(), generation));
-        on_reply(&mut app, "review.tools.compare", &reply(1));
+        let new = compare(&mut app, json!({}), k.clone());
+        app.deliver_as("review.tools.compare", &old, reply(1));
         assert!(
             !app.review.tools.cache.contains_key(&k),
             "the old book's result"
         );
-        on_reply(&mut app, "review.tools.compare", &reply(2));
+        app.deliver_as("review.tools.compare", &new, reply(2));
         assert_eq!(app.review.tools.cache[&k]["matched"], 2);
     }
 }

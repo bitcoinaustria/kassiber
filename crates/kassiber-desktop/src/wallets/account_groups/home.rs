@@ -162,10 +162,13 @@ fn accounts(a: &App, tk: &Tk, g: &Group, wide: bool) -> El {
     }
     for (i, c) in g.accounts.iter().enumerate() {
         let id = c.wallet.clone();
+        let details = details(a, &id);
         let mut info = if c.available {
-            conn::find(a, &id)
-                .map(|w| w.type_label())
-                .unwrap_or_default()
+            details.and_then(Details::policy).unwrap_or_else(|| {
+                conn::find(a, &id)
+                    .map(|w| w.type_label())
+                    .unwrap_or_default()
+            })
         } else {
             key("unavailable")
         };
@@ -175,12 +178,21 @@ fn accounts(a: &App, tk: &Tk, g: &Group, wide: bool) -> El {
         {
             info.push_str(&format!("   ·   {}", coins(n)));
         }
-        let name = row().w_full().center_y().gap(tk.r(0.36)).child(
-            revealed(c.name.clone(), Cut::Middle)
-                .font(tk.tsm(600.))
-                .color(tk.fg)
-                .shrink(),
-        );
+        let name = row()
+            .w_full()
+            .center_y()
+            .gap(tk.r(0.36))
+            .child(
+                revealed(c.name.clone(), Cut::Middle)
+                    .font(tk.tsm(600.))
+                    .color(tk.fg)
+                    .shrink(),
+            )
+            .children(
+                details
+                    .and_then(|d| d.index)
+                    .map(|n| text(format!("#{n}")).font(tk.txs(450.)).color(tk.muted_fg)),
+            );
         let mut entry = line(
             tk,
             format!("accounts-child-{id}"),
@@ -208,6 +220,14 @@ fn accounts(a: &App, tk: &Tk, g: &Group, wide: bool) -> El {
             if c.stale {
                 entry = entry.child(ic(&I::CIRCLE_ALERT, tk.r(0.9), tk.warn.text));
             }
+            #[cfg(feature = "pro")]
+            if a.prefs.experimental_pro && details.is_some_and(|d| d.pending) {
+                right = right.child(
+                    text(t("connections:workspace.savedProposal"))
+                        .font(tk.txs(500.))
+                        .color(tk.warn.text),
+                );
+            }
             if wide && let Some(n) = c.utxos {
                 let mut summary = coins(n);
                 if let (Some(b), Some(total)) = (c.balance_msat, g.balance_msat.filter(|n| *n > 0))
@@ -221,6 +241,9 @@ fn accounts(a: &App, tk: &Tk, g: &Group, wide: bool) -> El {
                 }
                 right = right.child(text(summary).font(tk.txs(400.)).color(tk.muted_fg));
             }
+        }
+        if let Some(help) = details.and_then(Details::help) {
+            entry = entry.help(help);
         }
         list = list.child(
             entry
@@ -579,7 +602,7 @@ pub(super) fn view(a: &App, cx: &mut rune::Cx<App>, tk: &Tk) -> El {
         .w_full()
         .gap(tk.r(0.75))
         .center_y()
-        .child(back)
+        .children((!crate::wallets::tree::allowed(a)).then_some(back))
         .child(mark(tk, &I::WALLET_CARDS, tk.chart_btc, 2.55))
         .child(
             col()
@@ -587,10 +610,18 @@ pub(super) fn view(a: &App, cx: &mut rune::Cx<App>, tk: &Tk) -> El {
                 .w(0.)
                 .gap(tk.r(0.1))
                 .child(
-                    revealed(g.label.clone(), Cut::Middle)
-                        .font(tk.txl(600.))
-                        .color(tk.fg)
-                        .role("heading"),
+                    // The title bar names the group while the sidebar shows it.
+                    revealed(
+                        if crate::wallets::tree::allowed(a) {
+                            t("connections:accounts.all")
+                        } else {
+                            g.label.clone()
+                        },
+                        Cut::Middle,
+                    )
+                    .font(tk.txl(600.))
+                    .color(tk.fg)
+                    .role("heading"),
                 )
                 .child(
                     text(format!(

@@ -9,9 +9,27 @@ use crate::app::App;
 use crate::i18n::t;
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant, field, form_kit};
+use crate::txdetail::widgets::{Size, Variant};
+use crate::ui::fields::{field, form_kit};
 use crate::ui::ic;
 use crate::ui::oneline::{Cut, revealed};
+use crate::ui::reveal::Reveal;
+
+/// Only an explicit press hands the fixed URL to the system browser.
+pub(super) fn link(tk: &Tk, key: &str, label: String, url: &'static str) -> El {
+    crate::ui::button::button(tk, key, Variant::Link, Size::Xs, None, &label, true)
+        .role("link")
+        .on_press(move |a: &mut App, tx: &mut rune::Tx| {
+            if tx.open_url(url).is_err() {
+                a.toast(
+                    crate::app::ToastTone::Warning,
+                    &t("settings:marketData.openLinkErrorTitle"),
+                    Some(t("settings:marketData.openLinkErrorBody")),
+                    Some("open-link"),
+                );
+            }
+        })
+}
 
 /// One option of a `select`.
 #[derive(Clone)]
@@ -190,6 +208,27 @@ impl Group {
     }
 }
 
+/// Framed lists in the device history preview.
+#[cfg(all(feature = "pro", feature = "tooling"))]
+pub fn boxed(tk: &Tk, rows: Vec<El>) -> El {
+    let mut b = col()
+        .w_full()
+        .radius(tk.r(0.75))
+        .fill(tk.background)
+        .border(1.0, tk.border)
+        .border_layout()
+        .clip_rounded(tk.r(0.75));
+    for (i, r) in rows.into_iter().enumerate() {
+        b = b.child(if i == 0 {
+            r
+        } else {
+            r.border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
+                .border_layout()
+        });
+    }
+    b
+}
+
 /// A label above its description on the left, controls aligned to the right.
 pub fn srow(
     app: &App,
@@ -233,6 +272,7 @@ pub fn srow_a(
         row().center_y()
     }
     .w_full()
+    .reveal_group()
     .py(tk.r(0.9375))
     .gap(tk.r(if stacked { 0.625 } else { 1.5 }))
     .child(left);
@@ -257,7 +297,11 @@ pub fn srow_a(
 
 /// A description line (`text-sm text-muted-foreground`).
 pub fn desc(tk: &Tk, s: impl Into<String>) -> Option<El> {
-    Some(muted(tk, s).font(tk.txs(400.0).lh(tk.r(1.125))))
+    Some(
+        muted(tk, s)
+            .font(tk.txs(400.0).lh(tk.r(1.125)))
+            .group_color(tk.fg),
+    )
 }
 
 /// A press handler only while enabled.
@@ -316,31 +360,17 @@ pub fn select(
         .find(|o| o.value == current)
         .map(|o| o.label.clone());
     let open = app.settings.select.as_deref() == Some(key);
-    let (fill, hover) = if tk.dark {
-        (
-            tk.input.alpha(tk.input.a * 0.3),
-            tk.input.alpha(tk.input.a * 0.5),
-        )
-    } else {
-        (Color::TRANSPARENT, tk.accent)
-    };
     let value_text = shown
         .clone()
         .unwrap_or_else(|| placeholder.unwrap_or("").to_owned());
     let k = key.to_owned();
-    let mut trigger = row()
+    let mut trigger = crate::ui::fields::select(tk)
         .key(key.to_owned())
         .min_w(tk.r(12.0))
         .max_w(tk.r(SELECT_MAX_REM))
         .h(tk.r(2.0))
-        .px(tk.r(0.75))
-        .gap(tk.r(0.5))
-        .center_y()
         .justify_between()
-        .radius(tk.r(0.375))
-        .border(1.0, tk.input)
         .border_layout()
-        .fill(fill)
         .role("combobox")
         .label(label.to_owned())
         .a11y_value(value_text.clone())
@@ -355,7 +385,7 @@ pub fn select(
         .child(ic(&I::CHEVRON_DOWN, tk.r(1.0), tk.muted_fg.alpha(0.5)));
     if enabled {
         trigger = crate::ui::popup::trigger(
-            trigger.hover(hover),
+            trigger,
             crate::ui::popup::Kind::Listbox,
             open,
             move |a: &mut App| {
@@ -461,7 +491,7 @@ pub fn copy_row(
         .color(tk.muted_fg)
         .wrap_anywhere();
     let controls = value
-        .map(|v| vec![copy_button(app, tk, key, v, copy_label)])
+        .map(|v| vec![copy_button(app, tk, key, v, copy_label).reveal_hint()])
         .unwrap_or_default();
     srow_a(app, tk, label, Some(d), controls, anchor)
 }
@@ -469,6 +499,7 @@ pub fn copy_row(
 /// A mono snippet (a command or a config file) in a muted box, wrapped, with its copy button.
 pub fn code_block(app: &App, tk: &Tk, key: &str, code: &str, copy_label: String) -> El {
     row()
+        .reveal_group()
         .w_full()
         .gap(tk.r(0.5))
         .radius(tk.r(0.375))
@@ -488,7 +519,7 @@ pub fn code_block(app: &App, tk: &Tk, key: &str, code: &str, copy_label: String)
                 .grow(1.0)
                 .min_w(0.0),
         )
-        .child(copy_button(app, tk, key, code.to_owned(), copy_label))
+        .child(copy_button(app, tk, key, code.to_owned(), copy_label).reveal_hint())
 }
 
 /// `SettingsDisclosure`: a folded group box (`<details>`), chevron rotating when open.
@@ -504,6 +535,7 @@ pub fn disclosure(
     let open = crate::settings::is_open(app, key, default_open);
     let k = key.to_owned();
     let summary = row()
+        .reveal_group()
         .key(format!("{key}-summary"))
         .w_full()
         .px(tk.r(1.0))
@@ -515,15 +547,18 @@ pub fn disclosure(
         .expanded(open)
         .focusable(true)
         .on_press(move |a: &mut App| crate::settings::toggle_open(a, &k, default_open))
-        .child(ic(
-            if open {
-                &I::CHEVRON_DOWN
-            } else {
-                &I::CHEVRON_RIGHT
-            },
-            tk.r(1.0),
-            tk.muted_fg,
-        ))
+        .child(
+            ic(
+                if open {
+                    &I::CHEVRON_DOWN
+                } else {
+                    &I::CHEVRON_RIGHT
+                },
+                tk.r(1.0),
+                tk.muted_fg,
+            )
+            .group_color(tk.sky.text),
+        )
         .child(title.grow(1.0).min_w(0.0));
     let mut b = col()
         .key(key.to_owned())
@@ -611,10 +646,7 @@ pub fn input<F>(
 where
     F: for<'a> Fn(&'a mut App) -> &'a mut TextEdit + 'static,
 {
-    let mut k = form_kit(tk);
-    if mono {
-        k.ty.ui = tk.txs(400.0).mono();
-    }
+    let k = form_kit(tk);
     let style = if mono {
         tk.txs(400.0).mono()
     } else {
@@ -631,8 +663,7 @@ where
     if secure {
         i = i.secure();
     }
-    let e = field(tk, i.build(&k).key(key.to_owned()));
-    if enabled { e } else { e.opacity(0.5) }
+    field(tk, i.build(&k).key(key.to_owned()))
 }
 
 /// A shadcn `Label` above a field (`text-sm font-medium leading-none`, `space-y-2`).

@@ -902,7 +902,7 @@ pub fn split_card(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) 
     if !reason.to_lowercase().contains("transfer_fee_implausible") {
         return None;
     }
-    let k = super::widgets::form_kit(tk);
+    let k = crate::ui::fields::form_kit(tk);
     let asset = opt_s(r, "asset").unwrap_or_else(|| "BTC".into());
     let outbound = draft::amount_btc(r);
     let (out_err, pay_err) = super::actions::split_errors(app, outbound);
@@ -923,7 +923,7 @@ pub fn split_card(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) 
             .grow(1.0)
             .min_w(0.0)
             .child(text(label).font(tk.txs(500.0)).color(tk.fg))
-            .child(super::widgets::field(tk, i.build(&k).key(key)))
+            .child(crate::ui::fields::field(tk, i.build(&k).key(key)))
     };
     let mut out_field = input(
         &app.detail.split_out,

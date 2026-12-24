@@ -703,7 +703,7 @@ pub fn chooser(app: &App, tk: &Tk, layer: &mut Vec<El>, blocked: bool, locked: b
             if locked {
                 rune_kit::Placement::TopEnd
             } else {
-                rune_kit::Placement::BottomStart
+                rune_kit::Placement::Bottom
             },
             tk.r(0.25),
         );
@@ -1171,7 +1171,7 @@ mod tests {
                 Exit::OpenOtherBooks => crate::onboarding::reset_local_session(&mut app),
                 Exit::SelectProject => crate::shell::books::select_project(&mut app, "other-set"),
             }
-            // Something set up right away (Welcome's "Create new books") waits for the restored
+            // Something set up right away (Welcome's "Get started") waits for the restored
             // daemon: it never reaches the copy.
             if matches!(exit, Exit::ResetWelcome | Exit::OpenOtherBooks) {
                 assert!(crate::onboarding::shows(&app));

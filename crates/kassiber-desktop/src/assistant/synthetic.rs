@@ -779,6 +779,61 @@ pub fn load_books(a: &mut App) {
     a.assistant.book = super::chat::book_now(a);
 }
 
+pub fn load_insights(a: &mut App) {
+    let mut m = assistant("insights", &format!("TXID `{DIGEST}`"));
+    let done = |id, name: &str, data| {
+        call(
+            id,
+            name,
+            ToolStatus::Done,
+            json!({}),
+            Some(json!({"kind":name,"data":data})),
+        )
+    };
+    let mut report = call(
+        "history",
+        "ui.reports.balance_history",
+        ToolStatus::Error,
+        json!({}),
+        None,
+    );
+    report.reason = Some("custody_quantity_unresolved".into());
+    let mut flow = visuals()
+        .pop()
+        .unwrap()
+        .tool_calls
+        .into_iter()
+        .find(|c| c.call_id == "v5")
+        .unwrap();
+    let data = &mut flow.result.as_mut().unwrap()["data"];
+    data["totals"]["peak_month"] = json!({"month":"2025-12","volume_msat":175000000000_i64});
+    data["rows"][5]["bucket"] = json!("2025-12");
+    m.tool_calls = vec![
+        report,
+        done(
+            "case",
+            "ui.review.worklist",
+            json!({"sections":{"quarantine":{"summary":{"count":843,"attention_count":4,"waiting_count":839,"group_count":1,"groups":[{"root_count":4,"reason":"privacy_hop_unresolved","category":"missing_wallet_history","root_occurred_at":"2021-07-11T09:55:00Z"}]}}}}),
+        ),
+        done(
+            "amounts",
+            "ui.transactions.extremes",
+            json!({"largest":[{"id":"a","asset":"BTC","movementMsat":1022835025000_i64,"type":"Transfer","account":"Cold Storage → Treasury","date":"2024-06-01"}],
+            "smallest":[{"id":"b","asset":"BTC","movementMsat":600000,"amountSat":600,"account":"Shop","date":"2021-08-07"}]}),
+        ),
+        flow,
+    ];
+    a.assistant.messages = vec![
+        Msg::new(
+            "ask-insights",
+            Role::User,
+            "Largest and smallest movements, busiest month, any blockers?",
+        ),
+        m,
+    ];
+    a.assistant.synthetic = true;
+}
+
 /// Only the visuals turn: every visual source.
 pub fn load_visuals(a: &mut App) {
     a.assistant.messages = visuals();

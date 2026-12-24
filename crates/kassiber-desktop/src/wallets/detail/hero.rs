@@ -14,27 +14,101 @@ use crate::ui::button::{Size, Variant, button_busy, icon_button};
 use crate::ui::oneline::{Cut, revealed};
 use crate::ui::popup::TriggerExt;
 use crate::ui::sensitive;
-use crate::wallets::conn::{Conn, kind_label};
+use crate::wallets::conn::Conn;
 
-pub fn header(
+/// The script of a Bitcoin wallet whose signing rule was read, as BIP names it.
+pub(super) fn script(app: &App, c: &Conn) -> Option<String> {
+    if super::roster::available(app, c)
+        && let super::roster::Policy::Ready { total, .. } = app.wallets.detail.policy
+    {
+        Some(
+            app.wallets
+                .detail
+                .watch_script
+                .as_deref()
+                .unwrap_or(if app.wallets.detail.taproot {
+                    "P2TR"
+                } else if total == 1 {
+                    "P2WPKH"
+                } else {
+                    "P2WSH"
+                })
+                .to_owned(),
+        )
+    } else {
+        None
+    }
+}
+
+pub fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn, width: f32) -> El {
+    let running = super::sync_running(app);
+    let refresh_label = tr(
+        "connections:detail.refreshAction",
+        &[
+            (
+                "action",
+                &t(if running {
+                    "connections:detail.refreshing"
+                } else {
+                    "connections:detail.refresh"
+                }),
+            ),
+            ("label", &c.label),
+        ],
+    );
+    let mut refresh = button_busy(
+        tk,
+        "wd-refresh",
+        Variant::Outline,
+        Size::Sm,
+        running,
+        Some(&I::REFRESH_CW),
+        &t("connections:detail.refresh"),
+        !running,
+    )
+    .label(refresh_label);
+    if !running {
+        refresh = refresh.on_press(|a: &mut App| super::actions::sync(a, false));
+    }
+    let more = icon_button(
+        tk,
+        "wd-more",
+        Variant::Ghost,
+        tk.r(2.0),
+        &I::ELLIPSIS,
+        tk.r(1.0),
+        t("connections:detail.moreActions"),
+    )
+    .menu_trigger(app.wallets.detail.menu, |a: &mut App| {
+        a.wallets.detail.menu = !a.wallets.detail.menu
+    });
+    if app.wallets.detail.menu {
+        super::dialogs::menu(app, tk, layer, c);
+    }
+    let actions = row().gap(tk.r(0.75)).center_y().child(refresh).child(more);
+    identity(app, cx, tk, c, width, Some(actions))
+}
+
+/// Back, the wallet and its balance. Send and Receive show it without the page's own actions,
+/// so the tabs below keep their place.
+pub(super) fn identity(
     app: &App,
-    cx: &mut Cx<App>,
+    cx: &Cx<App>,
     tk: &Tk,
-    layer: &mut Vec<El>,
     c: &Conn,
     width: f32,
+    actions: Option<El>,
 ) -> El {
     let detail = super::wallet_detail(app, c);
-    let network = [
-        detail.and_then(|w| s(w, "chain")),
-        detail.and_then(|w| s(w, "network")),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" ");
+    let network = crate::wallets::common::network_name(
+        detail.and_then(|w| s(w, "chain")).or(c.chain.as_deref()),
+        detail
+            .and_then(|w| s(w, "network"))
+            .or(c.network.as_deref()),
+    );
+    let kind = script(app, c).unwrap_or_else(|| super::overview::kind(&c.kind));
     let sub = [
-        Some(kind_label(&c.kind)),
+        Some(kind.as_str()),
         Some(network.as_str()).filter(|x| !x.is_empty()),
     ]
     .into_iter()
@@ -49,10 +123,14 @@ pub fn header(
         .child(text(sub).font(tk.txs(400.0)).color(tk.muted_fg).truncate());
     let archived = super::actions::is_deprecated(app, c);
     // An archived wallet is not expected to keep up: no Behind beside its name.
-    if !archived && let Some(p) = crate::wallets::common::status_pill(tk, &c.status, false) {
+    if let Some(live) = crate::wallets::watch::status(app, tk) {
+        meta = meta.child(live);
+    } else if !archived && let Some(p) = crate::wallets::common::status_pill(tk, &c.status, false) {
         meta = meta.child(p);
     }
-    if archived {
+    let named_in_title = crate::wallets::named_in_title(app, c);
+    // The title bar flags an archived wallet beside the name it shows (`archive::flag`).
+    if archived && !named_in_title {
         meta = meta.child(
             row()
                 .h(tk.r(1.25))
@@ -118,64 +196,27 @@ pub fn header(
         .gap(tk.r(0.75))
         .center_y()
         .child(back)
-        .child(crate::wallets::common::asset_badge(
-            app, cx, tk, c, None, true,
-        ))
-        .child(
+        .children(
+            (!named_in_title)
+                .then(|| crate::wallets::common::asset_badge(app, cx, tk, c, None, true)),
+        )
+        .child(if named_in_title {
+            meta.shrink()
+        } else {
+            let title = crate::wallets::account_groups::member(app, &c.id).map_or_else(
+                || c.label.clone(),
+                |(group, _)| format!("{}  /  {}", group.label, c.label),
+            );
             col()
                 .shrink()
                 .child(
-                    revealed(c.label.clone(), Cut::Middle)
+                    revealed(title, Cut::Middle)
                         .font(tk.tlg(600.0).lh(tk.r(1.4)))
                         .color(tk.fg)
                         .role("heading"),
                 )
-                .child(meta.mt(tk.r(0.25))),
-        );
-    let running = super::sync_running(app);
-    let refresh_label = tr(
-        "connections:detail.refreshAction",
-        &[
-            (
-                "action",
-                &t(if running {
-                    "connections:detail.refreshing"
-                } else {
-                    "connections:detail.refresh"
-                }),
-            ),
-            ("label", &c.label),
-        ],
-    );
-    let mut refresh = button_busy(
-        tk,
-        "wd-refresh",
-        Variant::Outline,
-        Size::Sm,
-        running,
-        Some(&I::REFRESH_CW),
-        &t("connections:detail.refresh"),
-        !running,
-    )
-    .label(refresh_label);
-    if !running {
-        refresh = refresh.on_press(|a: &mut App| super::actions::sync(a, false));
-    }
-    let more = icon_button(
-        tk,
-        "wd-more",
-        Variant::Ghost,
-        tk.r(2.0),
-        &I::ELLIPSIS,
-        tk.r(1.0),
-        t("connections:detail.moreActions"),
-    )
-    .menu_trigger(app.wallets.detail.menu, |a: &mut App| {
-        a.wallets.detail.menu = !a.wallets.detail.menu
-    });
-    if app.wallets.detail.menu {
-        super::dialogs::menu(app, tk, layer, c);
-    }
+                .child(meta.mt(tk.r(0.25)))
+        });
     let narrow = width < tk.r(45.);
     let heading = row()
         .w_full()
@@ -187,7 +228,7 @@ pub fn header(
                 .0
                 .key("wd-header-balance")
         }))
-        .child(row().gap(tk.r(0.75)).center_y().child(refresh).child(more));
+        .children(actions);
     col()
         .key("wd-header")
         .w_full()
@@ -337,7 +378,17 @@ pub(in crate::wallets) enum BalanceLayout {
 }
 
 pub(super) fn balance(app: &App, tk: &Tk, c: &Conn, layout: BalanceLayout) -> (El, f32) {
-    amount(app, tk, c.balance, layout)
+    figure(app, tk, c.balance, asset_amount(c), layout)
+}
+
+/// The wallet's balance in its own asset: bitcoin, or bitcoin on Liquid.
+pub(super) fn asset_amount(c: &Conn) -> String {
+    let amount = btc(c.balance, 8, c.balance < 0.0);
+    if c.chain.as_deref() == Some("liquid") {
+        amount.replace('₿', "L-BTC")
+    } else {
+        amount
+    }
 }
 
 /// `held` bitcoin with its value; a press swaps which of the two is the large one.
@@ -347,13 +398,16 @@ pub(in crate::wallets) fn amount(
     held: f64,
     layout: BalanceLayout,
 ) -> (El, f32) {
+    figure(app, tk, held, btc(held, 8, held < 0.0), layout)
+}
+
+fn figure(app: &App, tk: &Tk, held: f64, btc_text: String, layout: BalanceLayout) -> (El, f32) {
     let compact = !matches!(layout, BalanceLayout::Hero | BalanceLayout::Summary);
     let hide = app.prefs.hide_sensitive();
     let (cur, rate) = super::fiat(app);
     let missing = super::rate_missing(app);
     let show_fiat = app.prefs.currency == Currency::Fiat && !missing;
     let fiat_text = crate::format::fiat(held * rate, &cur);
-    let btc_text = btc(held, 8, held < 0.0);
     let (big, small) = if show_fiat {
         (fiat_text.clone(), btc_text.clone())
     } else {

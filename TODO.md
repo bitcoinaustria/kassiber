@@ -6,6 +6,163 @@ working rules and verification live in [AGENTS.md](AGENTS.md) and
 [CONTRIBUTING.md](CONTRIBUTING.md). Remove completed tasks after preserving any
 lasting contract in its owning reference. Git history retains prior checkpoints.
 
+## Kassiber Pro
+
+- [ ] Deferred — revisit a payment address book, recipient templates and
+  reminders only after defining address rotation and identity verification.
+- [ ] Exercise simultaneous proposals across a real reorg and hardware
+  signing interruption. Verify recovery with competing external spends.
+- [ ] Deferred — revisit Miniscript spending paths, Taproot multisig and
+  MuSig2 when stable library and hardware workflows are available.
+- [ ] Verify signing queue exchange between two physical devices with
+  complementary partial signatures, differing local observations and an
+  interrupted transfer. Exercise LAN, direct Internet and both relay modes.
+- [ ] Verify LAN PSBT and encrypted book-set transfers on two physical devices including
+  macOS local network permission, camera scan, disconnect and book switch.
+  Verify new-device setup across separate networks using automatic Iroh
+  connectivity, a direct public UDP socket and a dedicated HTTPS relay.
+  Test selective updates and interrupted transfers on multi-GiB projects.
+  Evaluate per-book selection, two-way conflict handling, shared approvals
+  and revocation before considering durable pairings. Keep file and QR
+  exchange independent and offline by default.
+- [ ] Verify cross-wallet files, PSBT v2, BSMS, animated BBQr, BC-UR and USB exchange with physical single-sig and multisig
+  devices on test funds. Check at least two account indices from each
+  device and match the receive and change paths after grouping and
+  restoration. Document models, firmware, network support, policy
+  registration, receive and change address display, BitBox02 and Trezor
+  BIP137 proofs, individual signer tests at BIP84 and external BIP48 paths,
+  rejection and disconnect behavior. Review the signing and
+  broadcast path independently before recommending it for real funds.
+- [ ] Verify Trezor WebUSB BIP48 signing and address display on physical
+  devices, including rejection, interrupted signing and firmware limits
+  on large batches. The Rust client has an offline protocol replay test.
+- [ ] Unlock a Jade over USB. A locked Jade needs its PIN server for this, so
+  the request must be opt-in, show the server, allow a self-hosted one and
+  respect offline mode, with a regression proving no traffic before consent.
+  Until then setup asks the user to unlock it first or use QR or a file.
+- [ ] Verify the search status and the error for a locked, closed-app, in-use
+  and declined Ledger, Trezor, Jade, BitBox02 and COLDCARD on physical devices.
+  On macOS, plug one in between two searches.
+- [ ] Evaluate native Rust support for KeepKey, OneKey, additional device
+  address display paths, encrypted BSMS and direct USB BIP322 signing.
+  Verify external BIP322 Simple PSBT exchange and the ten-account USB
+  discovery flow across supported hardware and firmware. Test wallet
+  recovery and fee replacement before adding those actions.
+- [ ] Revisit [Greenhold](https://github.com/benknab/greenhold) later for
+  private proofs of Bitcoin holdings and independent verification.
+
+## Smart Import and history
+
+[Plan 25](docs/plan/25-smart-import.md) defines the shared example, interfaces
+and delivery checks for plans 25–32. Each issue below can span focused PRs.
+Keep the issue open until the complete acceptance cases pass. Test current
+behavior against the [mixed exports](crates/kassiber/tests/fixtures/smart_import)
+and the [investigation benchmark](docs/reference/investigation-benchmark.md).
+
+| Issue | Package | Outcome |
+| --- | --- | --- |
+| [#1056](https://github.com/bitcoinaustria/kassiber/issues/1056) | A0–A2 | Preview a mixed folder of financial exports safely and offline |
+| [#1057](https://github.com/bitcoinaustria/kassiber/issues/1057) | A desktop | Offer Smart Import during setup and from an existing book |
+| [#1058](https://github.com/bitcoinaustria/kassiber/issues/1058) | A3–A4 | Review and resume multi-source imports without duplicate activity |
+| [#1059](https://github.com/bitcoinaustria/kassiber/issues/1059) | B0 | Verify CoinTracking and Blockpit fee conventions against representative exports |
+| [#1060](https://github.com/bitcoinaustria/kassiber/issues/1060) | B1–B2 | Compare and combine tax-platform histories across assets |
+| [#1061](https://github.com/bitcoinaustria/kassiber/issues/1061) | B3 | Import a verified Koinly transaction export |
+| [#1062](https://github.com/bitcoinaustria/kassiber/issues/1062) | B4 | Compare prior tax reports and inventory with a reconstructed year |
+| [#1063](https://github.com/bitcoinaustria/kassiber/issues/1063) | C0–C2 | Import static multi-asset wallet histories with exact quantities |
+| [#1064](https://github.com/bitcoinaustria/kassiber/issues/1064) | C3–C4 | Show historical asset valuations and incomplete coverage accurately |
+| [#1065](https://github.com/bitcoinaustria/kassiber/issues/1065) | D0–D1 | Benchmark book investigations and close demonstrated AI query gaps |
+| [#1066](https://github.com/bitcoinaustria/kassiber/issues/1066) | D2–D4 | Resume investigations and review evidence-backed suggestions in groups |
+| [#1067](https://github.com/bitcoinaustria/kassiber/issues/1067) | E0–E3 | Track private acquisition origins and explain the first identity link |
+| [#1068](https://github.com/bitcoinaustria/kassiber/issues/1068) | F0–F2 | Reconstruct missing P2P trades from selected bank payments |
+| [#1069](https://github.com/bitcoinaustria/kassiber/issues/1069) | F3–F4 | Investigate missing wallets and movements across payment rails |
+| [#1070](https://github.com/bitcoinaustria/kassiber/issues/1070) | G0–G3 | Review unresolved history in a chronological wallet timeline |
+| [#1071](https://github.com/bitcoinaustria/kassiber/issues/1071) | H0–H2 | Explain privacy links before combining selected Bitcoin outputs |
+| [#278](https://github.com/bitcoinaustria/kassiber/issues/278) | E4 | BIP-329 interoperability |
+| [#279](https://github.com/bitcoinaustria/kassiber/issues/279) | B2 | Provider reconciliation |
+| [#292](https://github.com/bitcoinaustria/kassiber/issues/292) | E2 | Reviewed source proximity |
+
+### Import and history
+
+- [x] **A0–A2 and desktop** — Validate eight provider formats through
+  [Smart Import](docs/reference/smart-import.md), including five additional
+  CSV handoffs and single-sheet tax workbooks. Open watch-only review for
+  supported public policies and public export setup for Sparrow hints.
+- [ ] **A2 follow-up** — Extend setup to other verified public formats and
+  paired files. Preserve network checks, privacy modes and local file access.
+- [x] **A3–A4** — Suggest one covering export or complementary whole files,
+  infer mixed crypto scope and preselect an unambiguous returning wallet.
+  Exercise all six file orders, conflicting terms and repeated ID-less rows.
+- [x] **A3** — Simulate eligible whole exports against the active book,
+  select across pages and confirm once. Recheck sources and book state,
+  commit wallets and imports together and retain individual run IDs.
+- [ ] **A3–A4 + B2** — Add explicit row-group decisions across sources,
+  revision-bound row selection, persistent group receipts, resumable interruption and
+  supported undo. Preserve source references across confirmed overlaps.
+- [ ] **B0–B1** — Verify the [tax export fee task](#rust-backend-r5-wallets-and-imports)
+  per format. Extend [multi-asset comparison](docs/plan/26-tax-platform-migration.md)
+  with account suggestions, time and tax-year differences, and references
+  that expire when the corresponding observations or source rows change.
+- [ ] **B3–B4** — Verify a permitted full Koinly transaction export before
+  adding a reader. Compare prior-year inventory and summaries only when
+  period, methods and jurisdiction agree. Preserve the filing boundary.
+- [ ] **C0–C2** — Extend [static history](docs/plan/27-historical-assets.md)
+  to additional dated self-custody exports. Preserve provider IDs, check
+  aliases and refuse ambiguous networks, unsupported amounts or partial
+  swaps. Keep scale changes behind the separate owner decision below.
+- [ ] **C3–C4** — Support additional confirmed historical quotes offline,
+  show missing values and partial basis by asset and add historical filters.
+  Verify ETH → USDT → BTC with a missing wallet and unpriced leg under both
+  Austrian and German rules. Keep live holdings separate from history.
+
+### Investigation, private history and review
+
+- [x] Group exact transfers into one preview and approval. Support a
+  selection across pages, a plan-only selector for AI and revalidation
+  under the writer lock. Exercise 120 pairs on 240 synthetic observations.
+
+- [x] **D2** — Turn a current investigation group into a single exact
+  transfer or coarse-price review plan with named exceptions. Revalidate
+  the concrete selection at apply. Exercise 120 prices across CLI, AI and
+  daemon and reject stale findings.
+- [ ] **D0–D1** — Use the [offline benchmark](docs/reference/investigation-benchmark.md)
+  for further query gaps. Run comparable model trials only with an explicitly
+  selected provider and approval of the projected synthetic data.
+- [ ] **D2–D4** — Extend the [grouped review read](docs/plan/28-ai-investigation.md)
+  with persistent findings, owner rejection or supersession and user-started
+  budgeted investigation. Recheck scope and consent on resume and prove
+  cancellation or restart cannot replay writes.
+- [ ] **E0–E3** — Extend [private origins](docs/reference/private-origins.md)
+  with book-protected append-only claims, off-chain transfers and supported
+  economic contributions. Keep reviewed linkage, inferred history and
+  allocation separate. Provide reduced, permission-bound agent reads.
+- [ ] **E4 + H0–H2** — Add a reviewed opt-in BIP-329 round trip for selected
+  labels. Expand [watch-only comparison](docs/plan/32-privacy-coin-control.md)
+  scenarios with omitted and unknown inputs. Preserve the no-spending boundary.
+- [x] **F0** — Search around an approximate P2P trade date without payment
+  evidence and estimate eligible movements from local historical quotes.
+- [x] **F1–F2** — Save selected facts, confirm eligible trades in a batch,
+  retract estimates and show annual premiums with coverage after the
+  [payment comparison](docs/reference/bank-statements.md#compare-a-missing-p2p-trade).
+- [x] **F2** — Unify exchange trades, payment matches, estimates, swaps and
+  transfers under **Transactions → Matches**. Share [economic comparisons](docs/reference/daemon.md#transfer-pairs-and-exchange-economics)
+  across desktop, CLI and agent reads. Separate recorded fees, unexplained
+  differences, local quotes and current journal results.
+- [x] **F3–F4** — Reconstruct [possible sequences](docs/reference/daemon.md#transfer-pairs-and-exchange-economics)
+  of existing purchases, swaps, transfers and sales. Include exact isolated
+  splits and merges, competing matches and overall rates in Matches and agent reads.
+- [x] **F3** — Trace [one to three observed Bitcoin spends](docs/reference/local-chain-analysis.md#missing-wallets-in-matches)
+  between known endpoints of open one-to-one gaps. Show possible missing
+  wallets inline in Matches and in the same local CLI and agent reads.
+- [ ] **F3–F4** — Extend [missing-wallet and cross-rail candidates](docs/plan/30-history-reconstruction.md)
+  with branched intermediary discovery, mediated Bisq exceptions, explicit allocation
+  review and dismissal. Preserve unresolved legs when evidence is missing.
+- [x] **G1** — Read filtered [timeline](docs/plan/31-history-timeline.md)
+  counts and documented gaps across the local book. Jump to older periods,
+  load wallet previews around the viewport and scroll dense event slices.
+- [ ] **G0–G3** — Measure dense navigation, rendering and memory. Add
+  coverage evidence and per-asset totals, inline answers for unknowns and
+  undo. Test matching totals across zoom levels and privacy modes.
+
 ## Python removal
 
 Since the stack's B8 layer the Rust binary has production authority, and
@@ -2547,6 +2704,18 @@ See [tax countries](docs/reference/tax-countries.md) and
   "Recalculate", "Process ledger"), and a book with any quarantine shows the
   first-sync card on every refresh. Done when the bell carries events only and
   one verb is used everywhere.
+- [x] Prototype a smaller Pro sidebar. Group Transfers under Transactions,
+  accounting under Reports and privacy and chain tools under Analysis.
+  Open payment, address and export checks from Review → Tools or Search.
+  Show exact transfers as one wallet route. Keep bulk selection, pagination
+  and preview in one toolbar. Show dependent counts on the issue card and
+  open routine report blockers from the clock.
+- [x] Apply the Transactions expand control to wallets, linked transfers,
+  ledger entries, key exposure and Network Monitor. Keep summary cards
+  on the regular page, keep filters during expansion and restore with Escape.
+- [ ] Test discovery with new and returning users. Evaluate moving paired
+  history into a Transactions filter and matching rules into book settings.
+  Transfers still opens its own page.
 - [ ] Finish folding the old review pages into Review and its neighbours: the
   sidebar's Tools group is gone (its pages sit under Extras), but paired-transfer
   history still lives on Transfers rather than as a Transactions
@@ -2653,6 +2822,7 @@ See [tax countries](docs/reference/tax-countries.md) and
   checkpoint. Reading one (Kraken `Balance` needs the Query funds key
   permission) is new egress and needs its own consent review.
 - [ ] Other crypto assets per [plan 24](docs/plan/24-crypto-assets.md).
+  Coordinate static files and views with [C0–C4](docs/plan/27-historical-assets.md).
   Done: the foundation (`asset_scope`, the skip tally, exact units, swap
   pairing), Bitpanda, Kraken, Binance (without spot trades, which Binance
   serves only per market; the sync result says so), Coinbase, CoinTracking
@@ -2728,7 +2898,7 @@ See [tax countries](docs/reference/tax-countries.md) and
   R1-STD-07); index the re-sync's stored-id lookup (`json_extract(raw_json,
   '$.id')` per movement scans the wallet's rows; benchmark a large wallet,
   R1-BUG-03).
-- [ ] Price provider-reported crypto-to-crypto swaps without a Bitcoin leg.
+- [ ] **C3** · Price provider-reported crypto-to-crypto swaps without a Bitcoin leg.
   Bitpanda, Kraken, CoinTracking and Blockpit state no fiat value for a swap;
   a swap with a Bitcoin leg is now valued from the cached BTC rate
   (counter-leg pricing, [plan 24](docs/plan/24-crypto-assets.md)), and
@@ -2736,13 +2906,10 @@ See [tax countries](docs/reference/tax-countries.md) and
   `missing_spot_price` elsewhere) until the user prices both legs. Options:
   per-asset rate sources (the rates crate is BTC-only) or a provider value
   with a confirmed meaning (Bitpanda's `trade.to_eur_rate`).
-- [ ] Per-asset scale for large-supply tokens (SHIB, PEPE, BONK, BTTC): a
+- [ ] **C1** · Per-asset scale for large-supply tokens (SHIB, PEPE, BONK, BTTC): a
   row holds at most about 92 million units at 10^-11, so one such row stops a
   sync. Designed, not built, in [plan 24](docs/plan/24-crypto-assets.md#per-asset-scale-design-not-implemented);
   needs the owner's decision on the released-Python exception.
-- [ ] Keep historical valuations of an unpriced asset unknown: the balance
-  history (`crates/reports/src/history.rs`) still falls back to a zero rate
-  where the portfolio and summary now report `null`.
 - [ ] Describe per-asset quantities in the AI catalog's amount fields
   (`crates/ai/src/data/catalog.json`), keeping sat/msat labels to Bitcoin.
 
@@ -2902,7 +3069,7 @@ See [tax countries](docs/reference/tax-countries.md) and
   (R1-BUG-1). Describe `fee_reading_needs_reimport` in the AI reference
   `crates/ai/skill_references/journal-processing.md`.
 
-- [ ] Confirm the [Bisq](docs/exchanges/bisq.md) formats against a real
+- [ ] **F4** · Confirm the [Bisq](docs/exchanges/bisq.md) formats against a real
   Portfolio > History and Funds > Transactions export, then add Bisq Easy
   (Bisq 2) closed trades as order evidence and a reviewed flow for mediated
   and arbitrated trades, whose payouts Funds > Transactions names. The
@@ -2915,7 +3082,7 @@ See [tax countries](docs/reference/tax-countries.md) and
   provider-stated miner fee; fiat markets outside the shared fiat list;
   altcoin-market trades as crypto-scope swap legs once the multi-asset
   foundation lands.
-- [ ] Offer a stored import run's `column_map` as the default for a repeat
+- [ ] **A4** · Offer a stored import run's `column_map` as the default for a repeat
   platform export, with review before reuse. Generic mapping already exists;
   this task is persistence/reuse in the next import flow.
 - [ ] Extend the assistant's plan-bound attachment import
@@ -3143,7 +3310,7 @@ Remaining:
   the mempool backend labels (`settings/model.rs`), "No imported rows"
   (`settings/market.rs`) and the overview's no-data message (`app.rs`). Route
   each surface through `i18n.rs` with en + de together.
-- [ ] Desktop file picks read the whole file: the Reconcile comparison CSV
+- [ ] Desktop file picks read the whole file: the tax export comparison CSV
   (`review/tools.rs`) and the generic-ledger import preview
   (`wallets/add/setup.rs`) load a picked file into memory on the UI thread with
   no size cap. The assistant's attachments are bounded (`read_bounded`); these

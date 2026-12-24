@@ -10,7 +10,6 @@ use crate::app::App;
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets as w;
 use crate::ui::button::{self, Size, Variant, button};
 use crate::ui::ic;
 use crate::ui::oneline::{Cut, revealed};
@@ -103,7 +102,7 @@ pub fn field(tk: &Tk, label: &str, control: El) -> El {
         .child(control)
 }
 
-/// `.ca-input` (32 px, 1 px border, 6 px radius, 12 px text) over a rune-kit field keyed `k`.
+/// Compact field keyed by the chain analysis editor.
 /// `on_change` runs after each edit.
 #[allow(clippy::too_many_arguments)]
 pub fn input(
@@ -119,9 +118,8 @@ pub fn input(
 ) -> El {
     let empty = TextEdit::new("");
     let edit = app.provenance.chain.edits.get(k).unwrap_or(&empty);
-    let mut kit = w::form_kit(tk);
-    kit.c.bg_base = tk.background;
-    kit.c.hover = tk.background;
+    let mut kit = crate::ui::fields::form_kit(tk);
+
     let style = if mono {
         tk.px(12.0, 400.0).mono()
     } else {
@@ -158,7 +156,7 @@ pub fn input(
     let e = if sensitive {
         crate::ui::private_editor(tk, control, edit, hide)
     } else {
-        control.radius(6.0).border(1.0, tk.border)
+        crate::ui::fields::field(tk, control)
     };
     if enabled { e } else { e.opacity(0.5) }
 }
@@ -200,19 +198,12 @@ pub fn select(
         .unwrap_or_default();
     let open = app.provenance.chain.popup.as_deref() == Some(k);
     let key = k.to_owned();
-    let mut trigger = row()
+    let mut trigger = crate::ui::fields::select(tk)
         .key(k.to_owned())
         .h(h)
-        .min_w(0.0)
-        .pl(8.0)
-        .pr(6.0)
-        .gap(6.0)
-        .center_y()
+        .min_w(0.)
         .justify_between()
-        .radius(6.0)
-        .border(1.0, tk.border)
         .border_layout()
-        .fill(tk.background)
         .role("combobox")
         .label(label.to_owned())
         .a11y_value(shown.clone())

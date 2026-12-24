@@ -44,7 +44,8 @@ use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::settings::controls::{desc, srow};
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant, button, field, form_kit, spinner};
+use crate::txdetail::widgets::{Size, Variant, button, spinner};
+use crate::ui::fields::{field, form_kit};
 use crate::ui::ic;
 
 /// The custom-date choice's option value in the tax-year select.

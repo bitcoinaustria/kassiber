@@ -15,6 +15,7 @@
 //! - Welcome creates a separate project when the managed folder is already in use.
 //!   An explicit --data-root stays confined to that folder and its encryption.
 //!   Once the books exist, Finish after a failed later step continues from that step.
+//!   Connecting another device requires its own explicit invitation.
 //! - The regtest demo tile is the web's dev-build feature: it shows only when the app was
 //!   launched on an explicit data root (`--data-root` / `KASSIBER_DEMO_DATA_ROOT`, the dev
 //!   bridge's `KASSIBER_DEV_DATA_ROOT` here) whose `status` names the regtest demo, and then it
@@ -146,8 +147,11 @@ pub struct Ui {
     /// `firstSyncDone`, by book identity key (persisted).
     pub first_sync_done: BTreeMap<String, bool>,
     pub flow: Flow,
+    /// Welcome's import choice only selects the landing page. No files are read during setup.
+    pub start_with_files: bool,
     pub step: usize,
     pub form: Form,
+    pub tax_expanded: bool,
     pub submitting: bool,
     pub finish_error: Option<String>,
     finishing: Option<Finished>,
@@ -400,6 +404,7 @@ pub fn enter_welcome(app: &mut App) {
 }
 
 pub fn enter_welcome_with(app: &mut App, probe: bool) {
+    app.demo.error = None;
     let keep_identity = app.onboarding.identity.take();
     let ui = std::mem::take(&mut *app.onboarding);
     *app.onboarding = Ui {
@@ -533,7 +538,9 @@ pub fn begin_new_set(app: &mut App) {
 }
 
 fn prepare_setup(app: &mut App) {
+    app.demo.error = None;
     let ui = &mut app.onboarding;
+    ui.start_with_files = false;
     cancel_folder_request(ui);
     ui.finish_error = None;
     ui.import_error = None;
@@ -817,7 +824,7 @@ fn finish(app: &mut App) -> Result<(), String> {
     } else {
         model::parse_long_term_days(&f.long_term_days.text).unwrap_or(365)
     };
-    let updates = !offline && f.update_checks;
+    let updates = f.checks_enabled();
     // `setAppUpdateChecksEnabled` first, before any book state; it fails closed. Only a tooling
     // run without a named consent file skips saving an "off", which is what "off" asks for.
     if updates || crate::settings::effects::update_preference_writable() {
@@ -1072,7 +1079,7 @@ fn finish_failed(app: &mut App, msg: String) {
     app.onboarding.finish_error = Some(msg);
 }
 
-/// The last step of `finish`: the identity, and Overview.
+/// The last step of `finish`: the identity and the landing page chosen at Welcome.
 fn finish_done(app: &mut App) {
     let Some(fin) = app.onboarding.finishing.take() else {
         return;
@@ -1139,6 +1146,10 @@ fn finish_done(app: &mut App) {
     app.onboarding.submitting = false;
     app.onboarding.celebrate = true;
     enter_app(app, identity);
+    if std::mem::take(&mut app.onboarding.start_with_files) {
+        app.navigate("/imports");
+        app.back.clear();
+    }
     // Setup ends as an unlock does: the sun breaks over the limb into the app, the wordmark
     // centred (no lock screen placed it).
     app.dawn.mark = None;
@@ -1157,6 +1168,7 @@ pub fn begin_import(app: &mut App, tx: &mut Tx) {
     if ui.importing || ui.submitting || ui.loading_profiles || ui.opening_profile.is_some() {
         return;
     }
+    app.demo.error = None;
     ui.finish_error = None;
     // Keep the current list until another folder is accepted. Cancel is a no-op.
     ui.importing = true;
@@ -2579,6 +2591,21 @@ mod folder_tests {
     }
 
     #[test]
+    fn update_checks_follow_offline_without_forgetting_an_opt_out() {
+        let mut f = Form::default();
+        assert!(f.checks_enabled());
+        for enabled in [true, false] {
+            f.update_checks = enabled;
+            f.backend_mode = Some(BackendMode::Skip);
+            assert!(!f.checks_enabled());
+            for mode in [BackendMode::Default, BackendMode::Custom] {
+                f.backend_mode = Some(mode);
+                assert_eq!(f.checks_enabled(), enabled);
+            }
+        }
+    }
+
+    #[test]
     fn offline_requires_confirmation_before_creating_books_and_preserves_existing_providers() {
         for books in [false, true] {
             let mut app = at_review(
@@ -3259,6 +3286,30 @@ mod folder_tests {
         deliver(&mut app, TAG_COMPLETE, data, None);
         assert_eq!(sent(&app, "ai.providers.create"), 0);
         assert!(app.onboarding.identity.is_none() && app.onboarding.created.is_none());
+    }
+
+    #[test]
+    fn start_with_files_opens_imports_only_after_setup_without_inspecting_anything() {
+        let mut app = at_review(
+            Folder::Known {
+                books: false,
+                encrypted: false,
+            },
+            DbMode::Plaintext,
+        );
+        app.onboarding.start_with_files = true;
+        submit(&mut app);
+        assert_ne!(app.route.path(), "/imports");
+        deliver(
+            &mut app,
+            TAG_COMPLETE,
+            json!({"workspace":{"name":"Books"},"profile":{"name":"Private"}}),
+            None,
+        );
+        assert_eq!(app.route.path(), "/imports");
+        assert!(!app.onboarding.start_with_files);
+        assert!(app.back.is_empty());
+        assert_eq!(sent(&app, "ui.wallets.inbox_preview"), 0);
     }
 
     #[test]

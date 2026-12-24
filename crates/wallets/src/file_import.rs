@@ -43,6 +43,7 @@ mod synthetic;
 pub use changed::{ChangedRows, HINT as CHANGED_ROWS_HINT};
 pub use synthetic::synthetic_csv_identity;
 mod tax_platform;
+pub use tax_platform::{platform_booked_fees, platform_comparison_legs, ComparisonLeg};
 mod twentyone;
 mod unclassified;
 pub use unclassified::{
@@ -3923,6 +3924,7 @@ fn apply_records(
         };
         let run = RunCoverage::of(records, snapshot);
         conn.execute("INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,column_map_json,imported_at,rows_inserted,rows_updated,rows_skipped,first_row_at,last_row_at,rows_read,file_sha256,file_size) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",params![batch,workspace,profile,wallet.id,format,std::path::Path::new(&request.file).file_name().unwrap_or_default().to_string_lossy(),column_map_json,ids.time(conn)?,inserted_ids.len() as i64,if request.format.evidence() || request.format.active() { updated_count } else { 0 },skipped,run.first_row_at,run.last_row_at,run.rows_read,run.file_sha256,run.file_size]).map_err(database_error)?;
+        kassiber_store::revisions::file(conn, profile, &batch, false).map_err(database_error)?;
         // Each row's place among the run's created rows is its source
         // position among same-time rows (`kassiber_store::transaction_order`).
         if !inserted_ids.is_empty() {

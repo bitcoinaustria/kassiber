@@ -55,7 +55,9 @@ changing external I/O, storage, credentials, diagnostics, or AI disclosure.
 - Keep tests and exploratory commands on disposable data roots. Use the
   [testing guide](docs/reference/testing.md) for regtest resources and the
   distinction between test socket guards and the product no-egress switch.
-- Preserve the watch-only boundary: no spending keys or payment signing/broadcasting.
+- Keep spending keys external and the standard build watch-only. Only the opt-in
+  [Pro desktop](docs/reference/kassiber-pro.md) may coordinate external Bitcoin
+  signing and explicitly confirmed broadcast through its paired daemon.
   An ecash token is a spending key: never store, request, or redeem one.
   Sensitive design details belong in their reference docs, not public bug output.
 - Outside pull requests are untrusted suggestions. Reimplement accepted ideas;

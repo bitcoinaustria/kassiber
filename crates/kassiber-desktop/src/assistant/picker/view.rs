@@ -751,7 +751,7 @@ fn content(app: &App, tk: &Tk, groups: &[super::Group], list_items: &[super::Ite
     let hi = highlighted(app, list_items);
     let mut c = col().grow(1.0).min_w(0.0).h_full();
     // Search across every provider: a full-width row with a hairline under it.
-    let mut input = text_input(&s.query, tk.tsm(400.0).lh(tk.r(1.5)))
+    let mut input = text_input(&s.query, tk.tsm(500.0).lh(tk.r(1.5)))
         .key(format!(
             "asst-pick-search-{}",
             if s.focus == Focus::Search {
@@ -765,10 +765,7 @@ fn content(app: &App, tk: &Tk, groups: &[super::Group], list_items: &[super::Ite
         .min_w(0.0)
         .h(tk.r(1.5))
         .color(tk.fg)
-        .placeholder(
-            t("assistant:modelPicker.searchModels"),
-            tk.muted_fg.alpha(0.7),
-        )
+        .placeholder(t("assistant:modelPicker.searchModels"), tk.sidebar_muted_fg)
         .caret(tk.fg, tk.primary.alpha(0.3))
         .label(t("assistant:modelPicker.searchModels"))
         .description(tr(
@@ -795,8 +792,7 @@ fn content(app: &App, tk: &Tk, groups: &[super::Group], list_items: &[super::Ite
             .center_y()
             .border_sides([0.0, 0.0, 1.0, 0.0], hairline(tk))
             .border_layout()
-            .child(ic(&I::SEARCH, tk.r(1.0), tk.muted_fg).a11y_hidden())
-            .child(input),
+            .child(crate::ui::fields::search_frame(tk).w_full().child(input)),
     );
     if !is_search && let Some(h) = header(app, tk, &view, group) {
         c = c.child(h);

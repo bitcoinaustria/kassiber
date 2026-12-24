@@ -260,7 +260,7 @@ Run on 2026-11-07, commit `dc9b62a48`, glibc floor overridden to the host's
 | `dpkg-deb` (`dpkg`) | CLI `.deb`; desktop `.rpm` (repacked from the deb) | Arch `dpkg` package / Ubuntu base |
 | `rpmbuild`, `rpm2cpio` (`rpm-tools`) | CLI and desktop `.rpm` | Arch `rpm-tools` |
 | `appimagetool` and the AppImage type-2 runtime | AppImage | the GitHub releases the prerelease workflow pins by SHA-256 (`APPIMAGETOOL_*`, `APPIMAGE_RUNTIME_*`) |
-| Ubuntu 22.04 build environment (docker group membership or an `ubuntu:22.04` image with Rust 1.99.1 and `pkg-config libfontconfig1-dev libwayland-dev libxkbcommon-dev libudev-dev`) | a floor-compliant local build | CI's `ubuntu-22.04` runner already provides it |
+| Ubuntu 22.04 build environment (docker group membership or an `ubuntu:22.04` image with Rust 1.99.1 and `pkg-config libfontconfig1-dev libwayland-dev libxkbcommon-dev libudev-dev libusb-1.0-0-dev libclang-dev linux-libc-dev`) | a floor-compliant local build | CI's `ubuntu-22.04` runner already provides it |
 
 ## Signing
 

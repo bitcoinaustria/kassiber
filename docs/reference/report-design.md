@@ -205,6 +205,11 @@ Sections Kassiber does not calculate read "not included" and have no figure.
 The transaction list keeps notes, descriptions and tags in their own `note`
 column, which a report without names leaves out in every format.
 
+The PDF retains movements in the filing year and omits current holdings by default.
+Use `kassiber reports export-austrian-e1kv-pdf --year 2025 --include-snapshot --file report.pdf`
+to append a separately dated inventory. Portfolio PDFs omit the book-wide
+filing table even when the selection covers the full year.
+
 Today's Austrian report numbers its sections (1.1 Veräußerungen Altvermögen …
 4.5). The shared report keeps one Disposals and one Income table; each row
 carries a `section` column with today's Austrian section number (`1.2`), so an

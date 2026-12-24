@@ -259,6 +259,8 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
                         .is_some_and(|v| !v.is_empty() && ids.insert(v))
                 })
             {
+                // Coins picked from another inventory must not reach a payment.
+                d.selected.clear();
                 return;
             }
             d.pages.inventory += 1;
@@ -329,10 +331,32 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
             if let Some(total) = r.data["total"].as_u64() {
                 pages.transaction_total = Some(total);
             }
+            d.proofs
+                .shift(rows, if forward { rows.len() - chunk.len() } else { 0 });
         }
         Tab::Overview | Tab::Details | Tab::Addresses => return,
     }
     d.pages.failed = None;
+}
+
+/// Only after a palette jump, continue through the local inventory until
+/// the matching display row is loaded. Never add anything to coin selection.
+pub(super) fn seek_coin(a: &mut App) {
+    let d = &a.wallets.detail;
+    if d.tab != Tab::Coins || a.locked || a.prefs.hide_sensitive() {
+        return;
+    }
+    let Some(point) = &d.focused_coin else { return };
+    let Some(inv) = d.utxos.ready() else { return };
+    if !inv["utxos"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(&d.pages.extra)
+        .any(|row| row["outpoint"] == *point)
+    {
+        more_coins(a);
+    }
 }
 
 pub(super) fn more_coins(a: &mut App) -> bool {
@@ -421,6 +445,81 @@ mod tests {
         assert_eq!(d.tx_cursor.as_deref(), Some("c99"));
         deliver(&mut a, true, chunk(100));
         assert_eq!(a.wallets.detail.txs.ready().unwrap()[0]["id"], "tx-9800");
+    }
+
+    #[test]
+    fn next_page_replaces_the_pending_signature_read_before_a_late_answer() {
+        use super::super::{INSPECTION, proofs, roster};
+        use crate::app::Privacy;
+        let mut a = quiet_app();
+        a.route = Route("/connections/w".into());
+        a.prefs.privacy = Privacy::Normal;
+        let c = Conn {
+            kind: "descriptor".into(),
+            id: "w".into(),
+            chain: Some("bitcoin".into()),
+            ..Default::default()
+        };
+        let row = |i: usize| json!({"id":i.to_string(),"chain":"bitcoin","asset":"BTC","amountSat":-199,"externalId":format!("{i:064x}")});
+        let d = &mut a.wallets.detail;
+        d.wallet = "w".into();
+        d.tab = Tab::Transactions;
+        d.generation = a.book_generation;
+        d.policy = roster::Policy::Ready {
+            required: 2,
+            total: 3,
+        };
+        d.txs = Read::Ready((0..100).map(row).collect());
+        d.tx_cursor = Some("p1".into());
+        assert!(proofs::poll(&mut a, &c));
+        let old = a
+            .pending
+            .iter()
+            .find(|(_, (tag, _, _))| *tag == proofs::TAG)
+            .unwrap()
+            .0
+            .clone();
+        drop_answers(&mut a);
+        let (page, ticket) = inject_ticket(&mut a, "ui.transactions.list", "wallets.detail.page");
+        a.wallets.detail.pages.pending = Some((ticket, Tab::Transactions, true));
+        answer(
+            &mut a,
+            &page,
+            "ui.transactions.list",
+            json!({"filters":{"wallet":"w"},"txs":(100..145).map(row).collect::<Vec<_>>(),"hasMore":false}),
+        );
+        a.pump();
+        assert!(proofs::poll(&mut a, &c));
+        assert!(!proofs::poll(&mut a, &c));
+        let current = a
+            .pending
+            .iter()
+            .find(|(id, (tag, _, _))| *tag == proofs::TAG && **id != old)
+            .unwrap()
+            .0
+            .clone();
+        drop_answers(&mut a);
+        let status = |i: usize| json!({"txid":format!("{i:064x}"),"source":"witness","verified":2,"required":2});
+        answer(
+            &mut a,
+            &old,
+            INSPECTION,
+            json!({"wallet":"w","rows":{"0":status(0)}}),
+        );
+        a.pump();
+        assert!(proofs::marker(&a, &a.tk(), &row(0)).is_none());
+        answer(
+            &mut a,
+            &current,
+            INSPECTION,
+            json!({"wallet":"w","rows":{"0":status(0),"144":status(144)}}),
+        );
+        a.pump();
+        assert!(proofs::marker(&a, &a.tk(), &row(0)).is_none());
+        assert!(proofs::marker(&a, &a.tk(), &row(144)).is_some());
+        // The surviving rows whose earlier request was cancelled are retried.
+        assert!(proofs::poll(&mut a, &c));
+        assert!(!proofs::poll(&mut a, &c));
     }
 
     #[test]
@@ -537,5 +636,26 @@ mod tests {
         deliver(&mut a, true, next);
         assert_eq!(a.wallets.detail.pages.extra[0]["outpoint"], "c");
         assert_eq!(a.wallets.detail.utxos.ready(), Some(&initial));
+    }
+
+    #[test]
+    fn coin_paging_retains_selection_only_for_the_same_inventory() {
+        for changed in [false, true] {
+            let mut a = book(Tab::Coins);
+            let initial = json!({"wallet":{"id":"w"},"freshness":{"active_count":3},
+                "summary":{"count":3,"row_limit":2},"totals":[1],
+                "utxos":[{"outpoint":"a:0"},{"outpoint":"b:0"}]});
+            a.wallets.detail.utxos = Read::Ready(initial.clone());
+            a.wallets.detail.selected.insert("a:0".into(), 123);
+            let mut next = initial;
+            next["inventory_page"] = json!(1);
+            next["utxos"] = json!([{"outpoint":"c:0"}]);
+            if changed {
+                next["freshness"]["active_count"] = json!(2);
+            }
+            deliver(&mut a, true, next);
+            assert_eq!(a.wallets.detail.selected.is_empty(), changed);
+            assert_eq!(a.wallets.detail.pages.extra.is_empty(), changed);
+        }
     }
 }

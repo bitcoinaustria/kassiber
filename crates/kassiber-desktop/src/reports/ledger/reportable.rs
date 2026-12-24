@@ -1,9 +1,8 @@
 //! The Ledger entries tab (components/kb/JournalReportableEntries.tsx over the "journal-events"
 //! `ReviewDataTable`): the description and Process journals, five metric filters, then the
-//! processed entries worklist with search, a date sort, the active-filter strip and pages of 8.
+//! processed entries worklist with search, a date sort, the active-filter strip and pagination.
 
 use rune::{Color, Cx, El, TextEdit, col, row, text};
-use rune_kit::TextInput;
 use serde_json::Value;
 
 use super::common::{self as c, Tone, sens, tnum};
@@ -13,8 +12,8 @@ use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::{MASK, Tk};
 use crate::txdetail::widgets::{self as w, Variant};
+use crate::ui::ic;
 use crate::ui::oneline::{Cut, revealed_sensitive};
-use crate::ui::{ic, surface};
 
 pub const LIMIT: usize = 500;
 const PAGE: usize = 8;
@@ -25,7 +24,8 @@ pub struct TableUi {
     pub metric: Option<String>,
     /// Date order: descending (the remembered default) or ascending.
     pub desc: bool,
-    pub page: usize,
+    /// Keep this entry on screen when the expanded page fits more rows.
+    pub anchor: usize,
 }
 
 impl Default for TableUi {
@@ -34,7 +34,7 @@ impl Default for TableUi {
             search: TextEdit::new(""),
             metric: None,
             desc: true,
-            page: 0,
+            anchor: 0,
         }
     }
 }
@@ -381,7 +381,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let _ = layer;
     let data = match &app.reports.ledger.journals.events {
         Load::Idle | Load::Loading => {
-            return c::screen_skeleton(tk, tk.r(13.0), c::win_w(app, cx) >= 1536.0).padding(0.0);
+            return c::screen_skeleton(tk, tk.r(13.0), c::page_w(app, cx, tk) >= tk.r(78.))
+                .padding(0.0);
         }
         Load::Failed(e) => {
             let msg = if e.is_empty() {
@@ -415,15 +416,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .unwrap_or_default();
     let ui = &app.reports.ledger.journals.table;
     let shown = filtered(&rows, ui, &owner);
-    let wide = c::win_w(app, cx) >= 1024.0;
+    let wide = c::page_w(app, cx, tk) >= tk.r(54.);
     let needs = summary["needsJournals"].as_bool().unwrap_or(false);
-
-    // What the tab lists (Process journals sits in the page header, on both tabs).
-    let lede = text(t("journals:reportable.description"))
-        .font(tk.tsm(400.0))
-        .color(tk.muted_fg)
-        .wrap()
-        .max_w(tk.r(48.0));
 
     // Metric filters on the stat strip: a press filters the list; the chosen one stays raised.
     let ms = metrics(summary);
@@ -442,8 +436,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             .w(0.0)
             .grow(1.0)
             .min_w(0.0)
-            .padding(tk.r(1.0))
-            .gap(tk.r(0.5))
+            .padding(tk.r(0.5))
+            .gap(tk.r(0.25))
             .role("button")
             .checked(active)
             .label(tr("journals:review.metricAria.filter", &[("label", label)]))
@@ -452,7 +446,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             .on_press(move |a: &mut App| {
                 let t = &mut a.reports.ledger.journals.table;
                 t.metric = Some(id_s.clone());
-                t.page = 0;
+                t.anchor = 0;
             })
             .child(
                 row()
@@ -495,57 +489,61 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         tiles,
     );
 
-    // Card header: title and its line, the search on the right (below it when narrow).
-    let k = w::form_kit(tk);
-    let search = w::field(
+    // Keep freshness and active filters beside the search, even in the expanded view.
+
+    let search = crate::ui::fields::search_input(
         tk,
-        TextInput::new(&ui.search)
-            .placeholder(t("journals:reportable.searchPlaceholder"))
-            .label(t("journals:reportable.searchPlaceholder"))
-            .leading_icon(&I::SEARCH)
-            .leading_icon_size(tk.r(0.875))
-            .height(tk.r(2.0))
-            .text_style(tk.tsm(400.0))
-            .on_edit(|a: &mut App| &mut a.reports.ledger.journals.table.search)
-            .on_change(|a: &mut App, _| a.reports.ledger.journals.table.page = 0)
-            .build(&k)
-            .key("lg-rep-search"),
+        crate::ui::fields::clearable_search(
+            &ui.search,
+            |a: &mut App| &mut a.reports.ledger.journals.table.search,
+            Some(|a: &mut App| a.reports.ledger.journals.table.anchor = 0),
+        )
+        .placeholder(t("journals:reportable.searchPlaceholder"))
+        .label(t("journals:reportable.searchPlaceholder")),
     )
-    .radius(tk.r(0.375));
+    .key("lg-rep-search");
     let detail = summary["freshnessReason"].as_str().unwrap_or("");
     let desc = tr(
         "journals:review.tableDescription.detail",
         &[("rows", &shown.len().to_string()), ("detail", detail)],
     );
-    let mut card = surface(tk)
+    let expanded = app.shell.table_expanded;
+    let has_metrics = !rows.is_empty() || ms.iter().any(|m| m.1 > 0.) || ui.metric.is_some();
+    let mut card = tb::frame(tk, expanded)
         .key("lg-rep-card")
         .w_full()
         .role("region")
-        .label(t("journals:reportable.tableTitle"))
-        .clip_rounded(tk.r(0.75));
-    if wide {
-        card = card.child(c::card_head(
-            tk,
-            t("journals:reportable.tableTitle"),
-            Some(desc),
-            Some(search.w(tk.r(20.0))),
-        ));
+        .label(t("journals:reportable.tableTitle"));
+    let status = text(desc)
+        .help(t("journals:reportable.description"))
+        .font(tk.txs(400.))
+        .color(tk.muted_fg)
+        .wrap()
+        .min_w(0.);
+    let controls = row()
+        .center_y()
+        .gap(tk.r(0.5))
+        .child(search.grow(1.).min_w(0.))
+        .children((has_metrics || expanded).then(|| tb::expand_button(app, tk, "lg-rep-expand")));
+    let header = if wide {
+        row()
+            .w_full()
+            .center_y()
+            .gap(tk.r(0.75))
+            .child(status.grow(1.))
+            .child(controls.w(tk.r(22.5)))
     } else {
-        card = card
-            .child(c::card_head(
-                tk,
-                t("journals:reportable.tableTitle"),
-                Some(desc),
-                None,
-            ))
-            .child(
-                row()
-                    .w_full()
-                    .px(tk.r(tb::EDGE))
-                    .pb(tk.r(0.75))
-                    .child(search.w_full()),
-            );
-    }
+        col()
+            .w_full()
+            .gap(tk.r(0.375))
+            .child(status)
+            .child(controls.w_full())
+    };
+    card = card.child(if expanded {
+        header.pb(tk.r(0.5))
+    } else {
+        header.px(tk.card_pad()).py(tk.r(0.75))
+    });
 
     // Active filters.
     let search_on = !ui.search.text.is_empty();
@@ -572,7 +570,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 crate::ui::filter_chip(tk, "lg-rep-clear-metric", &label, name).on_press(
                     |a: &mut App| {
                         a.reports.ledger.journals.table.metric = None;
-                        a.reports.ledger.journals.table.page = 0;
+                        a.reports.ledger.journals.table.anchor = 0;
                     },
                 ),
             );
@@ -591,7 +589,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 let t = &mut a.reports.ledger.journals.table;
                 t.metric = None;
                 t.search = TextEdit::new("");
-                t.page = 0;
+                t.anchor = 0;
             }),
         );
         card = card.child(strip);
@@ -599,9 +597,18 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
 
     // The table, on the kit: Event and Evidence share what the figures and the date leave.
     let hidden = app.prefs.hide_sensitive();
-    let pages = shown.len().div_ceil(PAGE).max(1);
-    let page = ui.page.min(pages - 1);
-    let slice = &shown[(page * PAGE).min(shown.len())..((page + 1) * PAGE).min(shown.len())];
+    // Allow room for the column headings, controls and pager. The ordinary
+    // card keeps its eight rows. In either mode the current entry stays in range.
+    let per_page = if expanded {
+        (((c::free_h(app, tk) - tk.r(5.)) / tk.r(3.5)) as usize).clamp(PAGE, LIMIT)
+    } else {
+        PAGE
+    };
+    let pages = shown.len().div_ceil(per_page).max(1);
+    let page = (ui.anchor / per_page).min(pages - 1);
+    let start = page * per_page;
+    let end = (start + per_page).min(shown.len());
+    let slice = &shown[start..end];
     let (sm5, xs, mono) = (tb::num_style(tk), tk.txs(400.0), tk.txs(400.0).mono());
     let masked = |s: &str| {
         if hidden {
@@ -639,7 +646,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     widths[4] += edge;
     let fixed: f32 = widths.iter().sum::<f32>() + edge;
     let (event_min, evidence_min) = (tk.r(16.0), tk.r(11.0));
-    let avail = c::avail(cx, "lg-rep-table", c::page_w(app, cx, tk) - 2.0);
+    let avail = c::avail(cx, "lg-rep-table", c::page_w(app, cx, tk));
     let (table_w, overflow) = tb::fit(avail, fixed + event_min + evidence_min);
     let rest = table_w - fixed;
     widths[0] = (rest * 0.58).max(event_min) + edge;
@@ -737,15 +744,15 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         );
     }
     if rows_el.is_empty() {
-        rows_el.push(tb::empty_text(tk, t("journals:reportable.empty")));
+        card = card.child(tb::empty_text(tk, t("journals:reportable.empty")));
+    } else {
+        card = card.child(tb::hscroll_if(
+            "lg-rep-table",
+            t("journals:reportable.tableTitle"),
+            overflow,
+            col().w(table_w).child(header).children(rows_el),
+        ));
     }
-    card = card.child(tb::hscroll_if(
-        "lg-rep-table",
-        t("journals:reportable.tableTitle"),
-        overflow,
-        col().w(table_w).child(header).children(rows_el),
-    ));
-
     // Pagination footer.
     let range = if shown.is_empty() {
         t("journals:review.pagination.noRows")
@@ -753,8 +760,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         tr(
             "journals:review.pagination.range",
             &[
-                ("from", &(page * PAGE + 1).to_string()),
-                ("to", &((page + 1) * PAGE).min(shown.len()).to_string()),
+                ("from", &(start + 1).to_string()),
+                ("to", &end.to_string()),
                 ("total", &shown.len().to_string()),
             ],
         )
@@ -775,7 +782,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         if enabled {
             b.on_press(move |a: &mut App| {
                 let t = &mut a.reports.ledger.journals.table;
-                t.page = (t.page.min(pages - 1) as i32 + delta).clamp(0, pages as i32 - 1) as usize;
+                t.anchor = page.saturating_add_signed(delta as isize).min(pages - 1) * per_page;
             })
         } else {
             b
@@ -820,13 +827,14 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                     1,
                 )),
         );
-    card = card.child(footer);
+    if pages > 1 {
+        card = card.child(footer);
+    }
 
     col()
         .w_full()
         .gap(tk.r(0.75))
-        .child(lede)
-        .child(strip)
+        .children((!expanded && has_metrics).then_some(strip))
         .child(card)
         .fill(Color::TRANSPARENT)
 }

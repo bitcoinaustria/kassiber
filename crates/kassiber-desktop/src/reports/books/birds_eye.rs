@@ -689,12 +689,11 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, ws: &str, layer: &mut Vec<El>)
     }
     out = out.child(list);
     if s.refreshing || !s.progress.is_empty() || s.summary.is_some() {
-        let win = if app.shell.window_w > 0.0 {
-            app.shell.window_w
-        } else {
-            1440.0
-        };
-        out = out.child(refresh_panel(tk, s, win));
+        out = out.child(refresh_panel(
+            tk,
+            s,
+            crate::shell::content_width(app, cx, tk),
+        ));
     }
     // The shared chart and the recent activity, once there is any.
     if let Some(snap) = s.chart.as_deref()

@@ -1,8 +1,14 @@
 use super::*;
+use crate::wallets::script::Script;
 
 #[derive(Default)]
 pub(super) struct Editor {
     pub(super) group: Option<String>,
+    /// The wallet the editor was opened from. A new group starts with it, and
+    /// an account with new keys is added next to it.
+    pub(super) anchor: Option<String>,
+    /// The setup details of the account a new one is added next to.
+    adding: Option<(String, Ticket)>,
     pub loading: Option<Ticket>,
     pub saving: bool,
     pub confirm: bool,
@@ -30,6 +36,7 @@ impl Editor {
         self.options = Value::Null;
         self.choices.clear();
         self.confirm = false;
+        self.adding = None;
         if !self.saving {
             self.loading = None;
             self.error = Some("changed");
@@ -68,6 +75,14 @@ impl Editor {
                 .filter(|c| c.selected && c.available)
                 .map(|c| c.wallet.clone())
                 .collect();
+            if self.group.is_none()
+                && let Some(first) = choices
+                    .iter()
+                    .find(|c| c.available && Some(&c.wallet) == self.anchor.as_ref())
+            {
+                self.name = TextEdit::new(&first.name);
+                self.selected.insert(first.wallet.clone());
+            }
             self.has_draft = true;
         }
         self.error = None;
@@ -95,7 +110,34 @@ impl Editor {
                     .any(|c| c.selected != self.selected.contains(&c.wallet)))
     }
 
+    /// The account a new one with its own keys is set up next to. Only an
+    /// unchanged selection qualifies, so no edit is lost on the way.
+    fn add_next_to(&self) -> Option<&str> {
+        let unchanged = if self.group.is_some() {
+            self.choices
+                .iter()
+                .all(|c| c.selected == self.selected.contains(&c.wallet))
+        } else {
+            self.selected.iter().eq(self.anchor.iter())
+        };
+        if self.loading.is_some()
+            || self.adding.is_some()
+            || !self.options["revision"].is_string()
+            || !self.valid()
+            || !unchanged
+            || self.selected.len() >= 256
+        {
+            return None;
+        }
+        self.anchor
+            .as_ref()
+            .and_then(|id| self.selected.get(id))
+            .or_else(|| self.selected.first())
+            .map(String::as_str)
+    }
+
     fn toggle(&mut self, id: &str) {
+        self.adding = None;
         if self.loading.is_some() || !self.choices.iter().any(|c| c.wallet == id && c.available) {
             return;
         }
@@ -157,9 +199,109 @@ fn save(a: &mut App) {
             group: e.group.clone(),
         });
         e.loading = Some(ticket);
+        e.adding = None;
         e.error = None;
         e.saving = true;
     }
+}
+
+/// Asks the wallet setup for the account the new one follows: its script,
+/// its signers' count and the next free index. No key is copied.
+fn add(a: &mut App) {
+    let state = &a.wallets.account_groups;
+    if a.wallets.group_write.is_some() || !state.current(a) || !state.editor_on_route(a) {
+        return;
+    }
+    let Some(wallet) = state
+        .editor
+        .as_ref()
+        .and_then(Editor::add_next_to)
+        .map(str::to_owned)
+    else {
+        return;
+    };
+    let ticket = a.send_ticket(
+        pro::CONFIG,
+        json!({"action":"group_options","wallet":wallet}),
+        "wallets.groups.add",
+    );
+    if let Some(e) = &mut a.wallets.account_groups.editor {
+        e.error = None;
+        e.adding = Some((wallet, ticket));
+    }
+}
+
+pub(super) fn add_reply(a: &mut App, r: &Reply) {
+    let state = &a.wallets.account_groups;
+    if !state.editor_on_route(a) {
+        return;
+    }
+    let Some(e) = &state.editor else { return };
+    let Some((wallet, _)) = e.adding.as_ref().filter(|(_, t)| t.answers(a)) else {
+        return;
+    };
+    let next = r
+        .error
+        .is_none()
+        .then(|| next_account(e.name.text.trim(), wallet, &r.data))
+        .flatten();
+    let Some(next) = next else {
+        if let Some(e) = &mut a.wallets.account_groups.editor {
+            e.adding = None;
+            e.error = Some("unsupported");
+        }
+        return;
+    };
+    a.wallets.account_groups.editor = None;
+    pro::from_parent(a, next);
+}
+
+fn next_account(label: &str, wallet: &str, data: &Value) -> Option<pro::Parent> {
+    if data["wallet"] != wallet {
+        return None;
+    }
+    let revision = data["revision"].as_str()?.to_owned();
+    let first: Details = data["accounts"]
+        .as_array()?
+        .iter()
+        .find(|c| c["wallet"] == wallet && c["available"] == true)
+        .and_then(|c| serde_json::from_value(c.clone()).ok())?;
+    let count = |n: usize| n.clamp(1, Script::MAX_COSIGNERS);
+    Some(pro::Parent {
+        wallet: wallet.to_owned(),
+        label: label.to_owned(),
+        revision,
+        script: match first.script.as_str() {
+            "pkh" => Script::Pkh,
+            "sh-wpkh" => Script::ShWpkh,
+            "tr" => Script::Tr,
+            "wsh" => Script::Wsh,
+            "sh-wsh" => Script::ShWsh,
+            "sh" => Script::Sh,
+            _ => Script::Wpkh,
+        },
+        total: count(first.total),
+        required: count(first.required),
+        index: data["next_index"].as_u64().and_then(|n| n.try_into().ok()),
+    })
+}
+
+#[cfg(feature = "tooling")]
+pub(super) fn scene_add(a: &mut App, wallet: &str, data: &Value) {
+    a.wallets.account_groups.editor = None;
+    if let Some(next) = next_account("Treasury", wallet, data) {
+        pro::from_parent(a, next);
+    }
+}
+
+#[cfg(feature = "tooling")]
+pub(super) fn scene_edit(a: &mut App, group: &str, data: &Value) {
+    let mut e = Editor {
+        group: Some(group.to_owned()),
+        ..Default::default()
+    };
+    e.load(data);
+    a.wallets.account_groups.editor = Some(e);
 }
 
 pub(super) fn reply(a: &mut App, tag: &str, r: &Reply) {
@@ -400,7 +542,32 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
         for c in rows {
             list = list.child(row_for(e, c, tk));
         }
-        body = body.child(ui::card(tk).child(list));
+        let mut card = ui::card(tk).child(list);
+        if e.add_next_to().is_some() || e.adding.is_some() {
+            let ready = e.adding.is_none();
+            let mut more = button(
+                tk,
+                "group-add-account",
+                Variant::Ghost,
+                Size::Sm,
+                Some(&I::PLUS),
+                &t("connections:accounts.add"),
+                ready,
+            );
+            if ready {
+                more = more.on_press(add);
+            }
+            card = card.child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .border_sides([1., 0., 0., 0.], tk.border)
+                    .px(tk.r(0.35))
+                    .py(tk.r(0.35))
+                    .child(more),
+            );
+        }
+        body = body.child(card);
         if e.choices.iter().any(|c| !c.available) {
             body = body.child(ui::helper(tk, &key("removed")));
         }
@@ -830,5 +997,94 @@ mod tests {
         assert_eq!(kind, "ui.wallets.groups.dissolve");
         assert_eq!(args["group"], "g");
         assert!(args.get("members").is_none());
+    }
+
+    #[test]
+    fn a_new_account_follows_an_unchanged_selection_and_carries_no_key() {
+        let choices = json!([
+            {"wallet":"w","name":"First","available":true},
+            {"wallet":"b","name":"Second","available":true},
+            {"wallet":"c","name":"Third","available":false}
+        ]);
+        let mut e = Editor {
+            anchor: Some("w".into()),
+            ..Default::default()
+        };
+        e.load(&json!({"group":null,"revision":"r","input_version":1,"accounts":choices}));
+        // A new group starts with the wallet it was opened from.
+        assert_eq!(e.name.text, "First");
+        assert_eq!(e.add_next_to(), Some("w"));
+        e.toggle("c");
+        assert!(!e.can_save() && !e.selected.contains("c"));
+        e.toggle("b");
+        assert!(e.add_next_to().is_none() && e.can_save());
+        e.toggle("b");
+        e.name = TextEdit::new("   ");
+        assert!(e.add_next_to().is_none() && !e.can_save());
+
+        let options = json!({"wallet":"w","revision":"setup","next_index":3,"accounts":[
+            {"wallet":"w","name":"First","available":true,"selected":true,"script":"wsh",
+             "required":2,"total":3,"index":2,"path":"m/48'/1'/2'/2'"}]});
+        let next = next_account("Treasury", "w", &options).unwrap();
+        assert_eq!(
+            (next.wallet.as_str(), next.revision.as_str()),
+            ("w", "setup")
+        );
+        assert_eq!((next.required, next.total, next.index), (2, 3, Some(3)));
+        assert_eq!(next.script, Script::Wsh);
+        assert!(next_account("Treasury", "b", &options).is_none());
+    }
+
+    #[test]
+    fn only_the_current_request_opens_the_setup_for_a_new_account() {
+        for case in ["ok", "edited", "refused"] {
+            let mut a = editing();
+            let e = a.wallets.account_groups.editor.as_mut().unwrap();
+            e.toggle("b");
+            e.toggle("c");
+            a.sent.clear();
+            add(&mut a);
+            assert_eq!(a.sent.len(), 1);
+            assert_eq!(a.sent[0].0, pro::CONFIG);
+            assert_eq!(
+                a.sent[0].1,
+                json!({"action":"group_options","wallet":"a",
+                    "expected_scope":{"workspace_id":"w","profile_id":"p"}})
+            );
+            let id = a
+                .pending
+                .iter()
+                .find(|(_, (tag, _, _))| *tag == "wallets.groups.add")
+                .unwrap()
+                .0
+                .clone();
+            drop_answers(&mut a);
+            if case == "edited" {
+                a.wallets
+                    .account_groups
+                    .editor
+                    .as_mut()
+                    .unwrap()
+                    .toggle("c");
+            }
+            if case == "refused" {
+                answer_error(
+                    &mut a,
+                    &id,
+                    json!({"code":"wallet_accounts","message":"No"}),
+                );
+            } else {
+                answer(
+                    &mut a,
+                    &id,
+                    pro::CONFIG,
+                    json!({"wallet":"a","revision":"setup","accounts":[
+                        {"wallet":"a","name":"First","available":true,"script":"wpkh","required":1,"total":1}]}),
+                );
+            }
+            a.pump();
+            assert_eq!(a.wallets.pro.open, case == "ok", "{case}");
+            assert_eq!(a.wallets.account_groups.editing(), case != "ok", "{case}");
+        }
     }
 }

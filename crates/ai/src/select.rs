@@ -460,6 +460,8 @@ const KEYWORD_GROUPS: [(&str, &[&str]); 10] = [
             "quarantaene",
             "transfer",
             "swap",
+            "p2p",
+            "peer-to-peer",
             "premium",
             "price paid",
             "execution price",

@@ -451,12 +451,22 @@ pub(crate) fn handle(
             ));
         }
     }
-    // Forward only the wallet identity check, never test-only worker controls.
+    // Forward only the wallet identity check and the Pro watch binding, never
+    // test-only worker controls.
     let wallet_guard;
-    let execution_args = match (kind, get(args, "expected_wallet_id")) {
-        ("ui.journals.process", _) => args,
-        ("ui.wallets.sync" | CHECKED_SYNC, Some(expected)) => {
-            wallet_guard = dict([("expected_wallet_id", expected.clone())]);
+    let execution_args = match kind {
+        "ui.journals.process" => args,
+        "ui.wallets.sync" | CHECKED_SYNC => {
+            // Only the daemon's own wallet watch binds an automatic refresh.
+            let keys: &[&str] = if kind == CHECKED_SYNC {
+                &["expected_wallet_id"]
+            } else {
+                &["expected_wallet_id", "watch_binding"]
+            };
+            wallet_guard = dict(
+                keys.iter()
+                    .filter_map(|key| Some((*key, get(args, key)?.clone()))),
+            );
             &wallet_guard
         }
         _ => &empty,

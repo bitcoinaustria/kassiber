@@ -52,6 +52,15 @@ const INDIRECT: &[(&str, &str, &str)] = &[
 const OPTIONS: &[(&str, &[&str])] = &[
     (groups::BITCOIN_ACCOUNTS, &["bitcoin_account_memberships"]),
     (groups::BITCOIN_SIGNERS, &["bitcoin_signer_events"]),
+    (groups::BITCOIN_CHECKS, &["bitcoin_wallet_checks"]),
+    // Unsigned proposals and local coin locks. A proposal is checked against
+    // its wallet again before any later use.
+    (groups::BITCOIN_PROPOSALS, &["bitcoin_proposals"]),
+    (
+        groups::BITCOIN_WORKSPACE,
+        &["bitcoin_pending", "bitcoin_workspace_events"],
+    ),
+    (groups::BOOK_REVISIONS, &["book_revisions"]),
     (groups::PROVIDER_TRADE_HOLDS, &["provider_trade_holds"]),
     (groups::SHARED_ANSWERS, &["shared_transaction_answers"]),
     (groups::MERCHANT_EVIDENCE, &["merchant_evidence_records"]),

@@ -211,7 +211,6 @@ pub(in crate::wallets::detail) struct History {
 }
 
 impl History {
-    #[cfg(test)]
     pub(in crate::wallets::detail) fn scene(data: Value) -> Self {
         let at = Day::parse("2026-12-13").unwrap().epoch_days() * 86_400;
         Self {

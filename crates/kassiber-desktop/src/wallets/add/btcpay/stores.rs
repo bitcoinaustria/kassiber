@@ -545,16 +545,18 @@ pub(super) fn list(
 fn selection_controls(tk: &Tk, selection: &Selection, rows: &[StoreRow], page: usize) -> El {
     let mut out = col().w_full().gap(tk.r(0.5));
     let search = t("connections:add.btcpay.search");
-    out = out.child(input(
-        tk,
-        "btcpay-search",
+    let input = crate::ui::fields::clearable_search(
         &selection.query,
-        |a| &mut stm(a).stores.query,
-        &search,
-        Some(&search),
-        false,
-        |a| stm(a).stores.page = 0,
-    ));
+        |a: &mut App| &mut stm(a).stores.query,
+        Some(|a: &mut App| stm(a).stores.page = 0),
+    )
+    .label(search.clone())
+    .placeholder(search);
+    out = out.child(
+        crate::ui::fields::search_input(tk, input)
+            .key("btcpay-search")
+            .w_full(),
+    );
 
     let mut bar = row()
         .key("btcpay-selection-actions")

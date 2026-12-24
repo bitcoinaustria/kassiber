@@ -13,6 +13,25 @@
 use crate::daemon::DaemonError;
 
 pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
+    "ui.wallets.configuration",
+    "ui.wallets.inspection",
+    "ui.wallets.watch",
+    #[cfg(feature = "pro")]
+    "ui.wallets.draft",
+    #[cfg(feature = "pro")]
+    "ui.wallets.policy",
+    #[cfg(feature = "pro")]
+    "ui.wallets.signatures",
+    #[cfg(feature = "pro")]
+    "ui.wallets.signing",
+    #[cfg(feature = "pro")]
+    "ui.wallets.broadcast",
+    #[cfg(feature = "pro")]
+    "ui.wallets.peer",
+    #[cfg(feature = "pro")]
+    "ui.books.exchange",
+    #[cfg(feature = "pro")]
+    "ui.onboarding.receive",
     "ui.chain_analysis.ai_context",
     "ui.chain_analysis.query",
     "ui.chain_analysis.entropy",
@@ -273,6 +292,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.extensions.recover",
     "ui.wallets.import_preview",
     "ui.wallets.inbox_preview",
+    "ui.wallets.inbox_select",
     "ui.wallets.inbox_plan",
     "ui.wallets.inbox_apply",
     "ui.imports.list",
@@ -393,6 +413,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.documents.import_statement",
     "ui.source_funds.bank_lines.list",
     "ui.source_funds.bank_lines.suggest",
+    "ui.source_funds.bank_lines.p2p",
     "ui.source_funds.bank_lines.accept",
     "ui.source_funds.bank_lines.reject",
     "ui.logs.snapshot",
@@ -455,6 +476,41 @@ pub const ALLOWED_WHILE_LOCKED: &[&str] = &[
     "ui.network.offline.set",
 ];
 
+pub fn check_request(
+    kind: &str,
+    ai: bool,
+    pro: bool,
+    sync: bool,
+    sharing: bool,
+) -> Result<(), DaemonError> {
+    check(kind, ai)?;
+    if (matches!(kind, "ui.books.exchange" | "ui.onboarding.receive") && !sync)
+        || (kind == "ui.wallets.peer" && !sharing)
+    {
+        return Err(DaemonError::new(
+            "exchange_disabled",
+            "Device exchange is disabled.",
+        ));
+    }
+    if !pro
+        && matches!(
+            kind,
+            "ui.wallets.policy"
+                | "ui.wallets.draft"
+                | "ui.wallets.signatures"
+                | "ui.wallets.signing"
+                | "ui.wallets.broadcast"
+                | "ui.wallets.peer"
+        )
+    {
+        return Err(DaemonError::new(
+            "pro_disabled",
+            "Experimental Bitcoin wallet is disabled.",
+        ));
+    }
+    Ok(())
+}
+
 /// `daemon_invoke`'s two refusals, in its order.
 pub fn check(kind: &str, ai_features: bool) -> Result<(), DaemonError> {
     if !ALLOWED_DAEMON_KINDS.contains(&kind) {
@@ -478,6 +534,19 @@ pub fn check(kind: &str, ai_features: bool) -> Result<(), DaemonError> {
 
 pub fn is_streaming(kind: &str) -> bool {
     STREAMING_DAEMON_KINDS.contains(&kind)
+}
+
+/// Explicit local reads tied to one owner action. Never cache the returned
+/// data or repeat their arguments during a book refresh.
+pub fn is_private_read(kind: &str) -> bool {
+    matches!(
+        kind,
+        "ui.wallets.inbox_preview"
+            | "ui.wallets.inbox_select"
+            | "ui.wallets.inbox_plan"
+            | "ui.reports.private_origins"
+            | "ui.source_funds.bank_lines.p2p"
+    )
 }
 
 pub(crate) fn exchange_stream(kind: &str) -> bool {
@@ -560,7 +629,8 @@ const NOT_BOOK_BOUND: &[&str] = &[
 pub fn is_book_mutation(kind: &str) -> bool {
     !is_read(kind)
         // Explicit and ticket-bound. Never retry these private reads on a refresh.
-        && !matches!(kind, "ui.reports.private_origins" | "ui.transactions.raw")
+        && !is_private_read(kind)
+        && kind != "ui.transactions.raw"
         && !ALLOWED_WHILE_LOCKED.contains(&kind)
         && !NOT_BOOK_BOUND.iter().any(|p| kind.starts_with(p))
         && !kind.ends_with(".cancel")

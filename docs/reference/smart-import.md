@@ -1,9 +1,10 @@
 # Smart Import
 
-Open **Wallets & sources → Smart Import** in an existing book. Choose local
-transaction exports with **Choose files** or **Choose folder**, or drop them
-on the page. Put only exports in the folder. Leave out wallet backups, keys,
-recovery words and unrelated private files.
+Open **Wallets & sources → Smart Import** in an existing book, or choose
+**Start with files** on the Welcome screen and finish creating the book first.
+Choose local transaction exports with **Choose files** or **Choose folder**,
+or drop them on the page. Put only exports in the folder. Leave out wallet
+backups, keys, recovery words and unrelated private files.
 
 Inspection reads the files locally. It never uploads them, runs OCR, calls
 an AI provider, fetches prices or starts a sync. It saves no attachment,
@@ -45,6 +46,50 @@ Each file has its own [import run](imports.md#import-runs-and-rolling-one-back).
 Check those runs before retrying an interrupted confirmation. A rollback of
 one run can remove eligible new rows but cannot reverse all updates to
 earlier records.
+
+## Statements and public wallet files
+
+Bank statements and public wallet policies never join the import plan. Each
+opens its own review after Kassiber reads the file again and compares its
+content with the preview.
+
+- **Find payments** compares up to 250 rows of a recognized statement with
+  Bitcoin activity in **Transactions → Matches**. This saves nothing until a
+  separate [confirmation](bank-statements.md#confirm-estimate-or-undo).
+- A public descriptor or supported public wallet export fills in the
+  watch-only setup. Check the policy, [network](book-networks.md) and first
+  receiving address before saving. Sync is off.
+
+## Wallets with a password or passphrase
+
+For **Sparrow**, open the wallet in Sparrow. Its file password unlocks the
+file. A BIP39 passphrase selects a wallet, and a typo can produce another
+valid wallet. Enter both only in Sparrow. Choose the intended account and
+copy **Settings → Output Descriptor**. In Kassiber choose **Add descriptor**
+to paste it, scan a QR code or open a public export. Compare the first
+receiving address at index 0 with Sparrow before saving. Repeat for each
+account or passphrase you use.
+
+Encrypted Sparrow headers, legacy wallet JSON and possible `.mv.db`
+databases lead to this empty form. Other applications also use that database
+format. The hint never selects or decrypts a database.
+Sparrow [omits the public key for hot keystores](https://github.com/sparrowwallet/sparrow/blob/master/src/main/java/com/sparrowwallet/sparrow/io/db/KeystoreDao.java#L72-L74)
+and [derives it when opening the wallet](https://github.com/sparrowwallet/sparrow/blob/master/src/main/java/com/sparrowwallet/sparrow/io/Storage.java#L156-L201).
+
+If a selected JSON file contains private fields alongside a readable public
+account, Smart Import can recover the public part in two cases.
+
+- A standard Electrum wallet with a single BIP32 keystore and a supported
+  extended public key. The key prefix determines the script. Individually
+  encrypted private fields can stay encrypted.
+- A single public `descriptor` with an optional matching `change_descriptor`
+  and separate seed, mnemonic or private-key fields. Unrecognized fields
+  in this format block the handoff.
+
+The isolated reader skips private fields. It cannot verify that a public
+key belongs to a seed. Check the first receiving address in the original
+wallet. A fully encrypted file or a seed alone cannot supply an account.
+The original file stays unchanged.
 
 ## CLI
 
@@ -88,7 +133,7 @@ parser messages. It returns a format and a reason for each status.
 | --- | --- |
 | `ready` | A provider reader validated the export. Check the destination and overlap findings before confirming. |
 | `needs_input` | A heading or format suggests a source that needs setup, mapping, evidence review or additional checks. |
-| `duplicate` | See `duplicate_of` for the chosen copy, which may have a later file number. The same bytes or identical validated tables count once. |
+| `duplicate` | See `duplicate_of` for the chosen copy, which may have a later file number. The same bytes, identical validated tables or the same public wallet policy (`same_descriptor`) count once. |
 | `unsupported` | The content could not be identified. |
 | `blocked` | The file was unsafe, unreadable, opaque, over a limit or flagged by secret screening. |
 
@@ -158,9 +203,9 @@ Mixed exports include the supported crypto assets, swap legs and fees.
 Existing wallets keep their asset scope. Missing prices stay unresolved.
 No blockchain observer is created.
 
-Other recognizable headings, BIP329 labels, bank statements, generic tables,
-PDFs and photos can lead to manual review only. No signing material or
-wallet database is imported. Screening cannot prove an arbitrary file safe.
+Other recognizable headings, BIP329 labels, generic tables, PDFs and photos
+can lead to manual review only. No signing material or wallet database is
+imported. Screening cannot prove an arbitrary file safe.
 
 Try the [synthetic exports](../../crates/kassiber/tests/fixtures/smart_import)
 in a disposable EUR book. Blockpit covers the two purchases found separately

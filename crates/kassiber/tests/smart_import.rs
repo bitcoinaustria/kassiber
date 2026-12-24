@@ -12,6 +12,7 @@ const BITSTAMP: &str = include_str!("fixtures/smart_import/bitstamp.csv");
 const BLOCKPIT: &str = include_str!("fixtures/smart_import/blockpit.csv");
 const COINTRACKING: &str = include_str!("fixtures/smart_import/cointracking.csv");
 const PREVIEW: &str = "ui.wallets.inbox_preview";
+const SELECT: &str = "ui.wallets.inbox_select";
 const PLAN: &str = "ui.wallets.inbox_plan";
 const APPLY: &str = "ui.wallets.inbox_apply";
 
@@ -1042,4 +1043,126 @@ fn ledger_live_smart_import_preserves_equal_outputs_to_two_accounts() {
             assert_eq!(desk.tables()["transactions"].len(), 2);
         }
     }
+}
+
+#[test]
+fn public_wallet_selection_returns_only_a_rechecked_watch_only_policy() {
+    let desk = fresh_book();
+    let before = desk.tables();
+    let file = desk.base_path().join("private-path.txt");
+    let policy = "wpkh(xpub6CFtfy4QXsEUW5CtgE7mZe1Lvs15Yw7ctjdyaDRy89JdhtyM1wFf8uY2BdyJ3JmAFfrHdw77hEit1ebVXxB2dytGAvq9mmQJ2c83G1q8P7A/0/*)";
+    fs::write(&file, format!("# password: private-comment\n{policy}")).unwrap();
+    let result = ask(&desk, PREVIEW, &json!({"paths":[file]}));
+    let item = &result["data"]["files"][0];
+    assert_eq!(item["format"], "wallet_material", "{result}");
+    assert!(!result.to_string().contains("xpub"));
+    assert!(!result.to_string().contains("private-"));
+    let args = json!({"paths":[file],"index":1,"digest":item["digest"],"expected_scope":{"workspace_id":"w","profile_id":"p"}});
+    let selected = ask(&desk, SELECT, &args);
+    assert_eq!(selected["data"]["source_format"], "wallet_material");
+    assert!(selected["data"]["wallet_material"]
+        .as_str()
+        .unwrap()
+        .starts_with("wpkh(xpub"));
+    assert_eq!(selected["data"].as_object().unwrap().len(), 2);
+    assert!(!selected.to_string().contains("private-"));
+    fs::write(&file, format!("{policy}\nseed: private-new")).unwrap();
+    assert_eq!(
+        ask(&desk, SELECT, &args)["error"]["code"],
+        "import_preview_stale"
+    );
+    assert_eq!(before, desk.tables());
+}
+
+#[test]
+fn statement_selection_returns_only_transient_payments_and_rechecks_bytes() {
+    let desk = fresh_book();
+    let before = desk.tables();
+    let file = desk.base_path().join("private-path.csv");
+    let csv = "Booking Date;Amount;Currency;Reference\n2025-04-03;-395.00;EUR;private-text\n";
+    fs::write(&file, csv).unwrap();
+    let result = ask(&desk, PREVIEW, &json!({"paths":[file]}));
+    let item = &result["data"]["files"][0];
+    assert_eq!(item["format"], "bank_csv", "{result}");
+    assert_eq!(item["status"], "needs_input");
+    assert!(!result.to_string().contains("private-"));
+    let args = json!({"paths":[file],"index":1,"digest":item["digest"],"expected_scope":{"workspace_id":"w","profile_id":"p"}});
+    let selected = ask(&desk, SELECT, &args);
+    assert_eq!(
+        selected["data"],
+        json!({"source_format":"bank_csv","payment_rows":[
+            {"position":2,"booking_date":"2025-04-03","amount":"-395.00","currency":"EUR"}
+        ]}),
+        "{selected}"
+    );
+    fs::write(&file, csv.replace("395", "396")).unwrap();
+    assert_eq!(
+        ask(&desk, SELECT, &args)["error"]["code"],
+        "import_preview_stale"
+    );
+    assert_eq!(before, desk.tables());
+}
+
+#[test]
+fn isolated_reader_returns_only_public_policy_and_never_opens_sparrow_secrets() {
+    let desk = fresh_book();
+    let before = desk.tables();
+    let root = desk.base_path();
+    let hot = root.join("private-marker");
+    let other = root.join("encrypted.mv.db");
+    let xpub = "xpub6CFtfy4QXsEUW5CtgE7mZe1Lvs15Yw7ctjdyaDRy89JdhtyM1wFf8uY2BdyJ3JmAFfrHdw77hEit1ebVXxB2dytGAvq9mmQJ2c83G1q8P7A";
+    let payload = json!({"wallet_type":"standard","use_encryption":true,
+        "keystore":{"type":"bip32","xpub":xpub,"seed":"private-seed","xprv":"private-key","passphrase":"private-phrase"},
+        "labels":{"addr":"private-label"}});
+    fs::write(&hot, payload.to_string()).unwrap();
+    fs::write(
+        &other,
+        b"H2encrypt\n12345678SPRW1\n0123456789abcdefprivate-marker",
+    )
+    .unwrap();
+    let files = json!({"paths":[hot,other]});
+    let result = ask(&desk, PREVIEW, &files);
+    let cli = desk
+        .command(&[
+            "wallets",
+            "inbox-preview",
+            "--path",
+            hot.to_str().unwrap(),
+            "--path",
+            other.to_str().unwrap(),
+        ])
+        .env("KASSIBER_NO_EGRESS", "1")
+        .output()
+        .unwrap();
+    assert!(cli.status.success());
+    for bytes in [&cli.stdout, &cli.stderr] {
+        let text = String::from_utf8_lossy(bytes);
+        assert!(!text.contains("private-") && !text.contains("xpub"));
+    }
+    assert_eq!(
+        serde_json::from_slice::<Value>(&cli.stdout).unwrap()["data"],
+        result["data"]
+    );
+    assert!(!result.to_string().contains("private-"));
+    assert!(!result.to_string().contains("xpub"));
+    let items = &result["data"]["files"];
+    assert_eq!(items[0]["reason"], "public_only", "{result}");
+    assert_eq!(items[1]["reason"], "unlock_sparrow");
+    assert!(items[1].get("digest").is_none());
+    let args = json!({"paths":[hot,other],"index":1,"digest":items[0]["digest"],"expected_scope":{"workspace_id":"w","profile_id":"p"}});
+    let selected = ask(&desk, SELECT, &args);
+    assert!(!selected.to_string().contains("private-"));
+    let data = &selected["data"];
+    assert_eq!(data.as_object().unwrap().len(), 2);
+    assert_eq!(data["source_format"], "wallet_material");
+    assert!(data["wallet_material"]
+        .as_str()
+        .unwrap()
+        .starts_with(&format!("pkh({xpub}/<0;1>/*)#")));
+    assert_eq!(fs::read_to_string(&hot).unwrap(), payload.to_string());
+    fs::write(&hot, json!({"seed":"private-seed"}).to_string()).unwrap();
+    let stale = ask(&desk, SELECT, &args);
+    assert_eq!(stale["error"]["code"], "import_preview_stale");
+    assert!(!stale.to_string().contains("private-"));
+    assert_eq!(before, desk.tables());
 }

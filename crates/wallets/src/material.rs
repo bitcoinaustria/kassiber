@@ -599,10 +599,13 @@ pub(crate) fn public_accounts(input: &str, options: &Value) -> Result<Vec<Value>
     }
     if material.starts_with('{')
         || material.starts_with('[')
-            && !material.split_once(']').is_some_and(|(_, key)| {
-                ["xpub", "tpub", "zpub", "vpub"]
-                    .iter()
-                    .any(|prefix| key.starts_with(prefix))
+            // A quoted value means a JSON list whose first descriptor has an
+            // origin, never an `[origin]xpub` line.
+            && !material.split_once(']').is_some_and(|(origin, key)| {
+                !origin.contains('"')
+                    && ["xpub", "tpub", "zpub", "vpub"]
+                        .iter()
+                        .any(|prefix| key.starts_with(prefix))
             })
     {
         let payload = public_json(material)?;
