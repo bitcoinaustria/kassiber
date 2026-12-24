@@ -85,7 +85,9 @@ jobs:
     name: Rebuild the proof programs the release signs
     permissions:
       contents: read
-    runs-on: ubuntu-22.04
+    # The pinned RISC-V tools need glibc 2.38. What they build runs only inside
+    # a proof, so the age of this system does not matter.
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     if: github.event_name != 'pull_request' || github.event.label.name == 'ci-full'
     steps:
