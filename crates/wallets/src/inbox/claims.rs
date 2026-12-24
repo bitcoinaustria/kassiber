@@ -237,14 +237,17 @@ pub(super) fn names_shared(
 }
 
 /// Half a swap is a sale or purchase that never happened: its legs and its
-/// fee stay together. All of it is held if one leg is, else all of it stays
-/// out if one leg does.
+/// fee stay together, out if one leg does. A swap is never held: excluded legs
+/// cannot be paired, and once taken they would count as a sale and a purchase.
+/// One whose legs are all in the book by time and amount (`told`) stays out;
+/// `false` leaves another one to the user.
 pub(super) fn whole_swaps(
     rows: &[csv::Row],
     records: &[Normal],
     out: &mut BTreeMap<usize, String>,
     held: &mut BTreeSet<usize>,
-) {
+    told: &BTreeMap<usize, String>,
+) -> bool {
     let mut swaps = BTreeMap::<String, Vec<usize>>::new();
     // A fee in a third asset is a row of its own, named after its swap.
     let mut stems = BTreeMap::<String, String>::new();
@@ -271,13 +274,18 @@ pub(super) fn whole_swaps(
         }
     }
     for legs in swaps.into_values() {
-        if legs.iter().any(|at| held.contains(at)) {
-            out.retain(|at, _| !legs.contains(at));
-            held.extend(legs);
-        } else if let Some(holder) = legs.iter().find_map(|at| out.get(at)).cloned() {
+        let known = |at: &usize| out.get(at).or_else(|| told.get(at));
+        // The two assets come first, the fee after them.
+        let whole = legs.iter().take(2).all(|at| known(at).is_some());
+        if !whole && legs.iter().any(|at| held.contains(at)) {
+            return false;
+        }
+        if let Some(holder) = legs.iter().find_map(known).cloned() {
             for at in legs {
+                held.remove(&at);
                 out.entry(at).or_insert_with(|| holder.clone());
             }
         }
     }
+    true
 }

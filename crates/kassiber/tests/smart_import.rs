@@ -2395,3 +2395,204 @@ fn a_wallet_waiting_for_its_first_export_receives_it() {
     let (plan, _) = folder_plan(&desk, &path);
     assert_eq!(plan["decisions"][0]["need"], "wallet", "{plan}");
 }
+
+/// Everything the book says after its journals: entries, holdings, open
+/// questions and the reports, without the random ids.
+fn books(desk: &Desk) -> Vec<String> {
+    let run = |args: &[&str]| {
+        let output = desk
+            .command(args)
+            .env("KASSIBER_NO_EGRESS", "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?} {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    run(&["journals", "process"]);
+    let conn = desk.connection();
+    let mut found = Vec::new();
+    for query in [
+        "SELECT occurred_at||'|'||entry_type||'|'||asset||'|'||quantity||'|'||COALESCE(cost_basis_exact,'')
+           ||'|'||COALESCE(proceeds_exact,'')||'|'||COALESCE(gain_loss_exact,'') FROM journal_entries",
+        "SELECT wallet_label||'|'||asset||'|'||quantity||'|'||cost_basis FROM journal_wallet_holdings",
+        "SELECT asset||'|'||quantity||'|'||cost_basis FROM journal_account_holdings",
+        "SELECT q.reason||'|'||t.occurred_at||'|'||t.asset||'|'||t.amount FROM journal_quarantines q
+           JOIN transactions t ON t.id=q.transaction_id",
+        "SELECT occurred_at||'|'||asset||'|'||location_kind||'|'||amount_msat||'|'||state
+           FROM journal_quantity_postings",
+        "SELECT last_processed_tx_count FROM profiles",
+    ] {
+        let mut rows: Vec<String> = conn
+            .prepare(query)
+            .unwrap()
+            .query_map([], |r| {
+                Ok(match r.get_ref(0)? {
+                    kassiber_store::rusqlite::types::ValueRef::Integer(n) => n.to_string(),
+                    other => other.as_str().unwrap_or_default().to_owned(),
+                })
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        rows.sort();
+        found.push(format!("{query}: {rows:#?}"));
+    }
+    for report in ["balance-sheet", "capital-gains"] {
+        let output: Value = serde_json::from_str(&run(&["reports", report])).unwrap();
+        found.push(format!("{report}: {}", mask_ids(&output["data"])));
+    }
+    found
+}
+
+fn mask_ids(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => map
+            .iter()
+            .filter(|(key, _)| !key.ends_with("id") && !key.ends_with("_at"))
+            .map(|(key, value)| (key.clone(), mask_ids(value)))
+            .collect(),
+        Value::Array(rows) => rows.iter().map(mask_ids).collect(),
+        other => other.clone(),
+    }
+}
+
+fn include(desk: &Desk, ids: &[String], counts: bool) {
+    for id in ids {
+        let args = json!({"transaction":id,"excluded":!counts});
+        let done = ask(desk, "ui.transactions.metadata.update", &args);
+        assert_eq!(done["kind"], "ui.transactions.metadata.update", "{done}");
+    }
+}
+
+/// The rows waiting for review, by the tag the review lists them under.
+fn waiting(desk: &Desk) -> Vec<String> {
+    desk.connection()
+        .prepare(
+            "SELECT t.id FROM transactions t JOIN transaction_tags tt ON tt.transaction_id=t.id
+             JOIN tags g ON g.id=tt.tag_id WHERE g.code='import-review' AND t.excluded=1
+             ORDER BY t.occurred_at,t.id",
+        )
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+#[test]
+fn a_held_row_counts_nothing_until_it_is_taken_and_then_once() {
+    let head = "Operation Date,Currency Ticker,Operation Type,Operation Amount,Operation Fees,Operation Hash\n";
+    // Another amount at the second of a stored purchase, and a row of its own.
+    let differs = "2024-01-01T10:00:00Z,BTC,IN,0.03,0,\n";
+    let own = "2024-01-05T10:00:00Z,BTC,IN,0.05,0,\n";
+    let book = |rows: &[&str]| {
+        let desk = fresh_book();
+        let ledger = format!("{head}{}", rows.concat());
+        let path = folder(&desk, &[&stamp_history(&[1, 2]), &ledger]);
+        let receipt = import(&desk, json!([path]), json!([]));
+        (desk, path, receipt)
+    };
+    let (without, ..) = book(&[own]);
+    let (desk, path, receipt) = book(&[differs, own]);
+    let item = &receipt["items"][1];
+    assert_eq!((&item["imported"], &item["held"]), (&json!(2), &json!(1)));
+    assert_eq!(waiting(&desk).len(), 1);
+    assert_eq!(books(&without), books(&desk));
+
+    // Left alone it stays out of every later import, also of a newer export.
+    let again = |added: u64| {
+        let receipt = import(&desk, json!([path]), json!([]));
+        assert_eq!(receipt["imported"], added, "{receipt}");
+        for item in receipt["items"].as_array().unwrap() {
+            assert_eq!(item["held"], Value::Null, "{receipt}");
+        }
+    };
+    let before = balance(&desk);
+    again(0);
+    let newer = "2024-01-06T10:00:00Z,BTC,IN,0.01,0,\n";
+    fs::write(path.join("2"), format!("{head}{newer}{differs}{own}")).unwrap();
+    again(1);
+    assert_eq!(balance(&desk), before + 1_000_000_000);
+    // Taken, it counts once, and an import never takes that back.
+    include(&desk, &waiting(&desk), true);
+    assert_eq!(balance(&desk), before + 4_000_000_000);
+    again(0);
+    books(&desk);
+    assert_eq!(balance(&desk), before + 4_000_000_000);
+    // Excluded again, no later import brings it back.
+    let taken: Vec<String> = desk
+        .connection()
+        .prepare("SELECT id FROM transactions WHERE amount=3000000000")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    include(&desk, &taken, false);
+    again(0);
+    assert_eq!(balance(&desk), before + 1_000_000_000);
+}
+
+#[test]
+fn a_swap_stays_whole_and_is_never_held() {
+    let tool = include_str!("fixtures/smart_import/mixed.csv");
+    let desk = fresh_book();
+    let path = folder(&desk, &[tool]);
+    import(&desk, json!([path]), json!([]));
+    // The exchange tells the same trades by a clock of its own, and one more
+    // deposit. Both assets of each swap are in the book, so both stay out
+    // with their fee.
+    let header = "User_ID,UTC_Time,Account,Operation,Coin,Change,Remark\n";
+    let swaps = "100,2021-02-02 01:00:00,Spot,Transaction Spend,ETH,-2,\n100,2021-02-02 01:00:00,Spot,Transaction Buy,USDT,2100,\n100,2021-02-02 01:00:00,Spot,Transaction Fee,BNB,-0.01,\n100,2021-02-25 01:00:00,Spot,Transaction Spend,USDT,-2100,\n100,2021-02-25 01:00:00,Spot,Transaction Buy,BTC,0.05,\n";
+    let deposit = "100,2021-03-01 01:00:00,Spot,Deposit,BTC,0.07,\n";
+    fs::write(path.join("1"), format!("{header}{swaps}{deposit}")).unwrap();
+    let receipt = import(&desk, json!([path]), json!([]));
+    let item = &receipt["items"][0];
+    assert_eq!(item["imported"], 1, "{receipt}");
+    assert_eq!((&item["in_book"], &item["held"]), (&json!(5), &Value::Null));
+    assert_eq!(item["skipped"], 5, "{receipt}");
+    let control = fresh_book();
+    let path = folder(&control, &[tool]);
+    import(&control, json!([path]), json!([]));
+    fs::write(path.join("1"), format!("{header}{deposit}")).unwrap();
+    import(&control, json!([path]), json!([]));
+    assert_eq!(books(&desk), books(&control));
+
+    // Only one asset agrees: a held swap could not be paired once taken, so
+    // this stays a question, and its answer never books the leg twice.
+    let desk = fresh_book();
+    let path = folder(&desk, &[tool]);
+    import(&desk, json!([path]), json!([]));
+    let other = swaps.replace(",2100,", ",2200,");
+    fs::write(path.join("1"), format!("{header}{other}{deposit}")).unwrap();
+    let (plan, _) = folder_plan(&desk, &path);
+    assert_eq!(
+        plan["decisions"][0]["detail"]["reason"], "partly_booked",
+        "{plan}"
+    );
+    let answer = json!([{"index":1,"overlap":"import"}]);
+    let receipt = import(&desk, json!([path]), answer);
+    assert_eq!(receipt["imported"], 1, "{receipt}");
+}
+
+#[test]
+fn an_order_taken_from_the_review_stays_taken() {
+    let desk = fresh_book();
+    let path = folder(&desk, &[COINFINITY]);
+    import(&desk, json!([path]), json!([]));
+    assert_eq!(counted(&desk).0, 0);
+    let ids: Vec<String> = desk
+        .connection()
+        .prepare("SELECT id FROM transactions")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    include(&desk, &ids, true);
+    let more = format!("{COINFINITY}later,sell,2025-02-02T10:00:00Z,100,0.003,BTC,,0,0,other\n");
+    fs::write(path.join("1"), more).unwrap();
+    let receipt = import(&desk, json!([path]), json!([]));
+    assert_eq!(receipt["imported"], 1, "{receipt}");
+    assert_eq!(counted(&desk), (1, 200_000_000));
+}

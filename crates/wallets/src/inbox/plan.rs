@@ -554,19 +554,38 @@ impl Planner<'_> {
         }
         held.extend(repeats.partly);
         // A tax tool told this account's movements first, by its own clock.
-        let mut told = BTreeSet::new();
-        if !file.format.migration() && !decided {
+        let mut told = BTreeMap::new();
+        let mut touched = BTreeSet::new();
+        if !file.format.migration() {
             let (_, kind) = provider(file.format);
-            for (at, holder) in gaps::told(self.conn, self.profile, kind, records)? {
-                if !out.contains_key(&at) {
-                    held.insert(at);
-                    links.extend(self.sources(&[holder.clone()].into()));
+            told = gaps::told(self.conn, self.profile, kind, records)?;
+            for (&at, holder) in &told {
+                touched.insert(holder.clone());
+                if out.contains_key(&at) {
+                    continue;
                 }
-                told.insert(holder);
+                // Taking the file anyway never books them twice either.
+                if decided {
+                    out.insert(at, holder.clone());
+                } else {
+                    held.insert(at);
+                }
             }
         }
         held.retain(|at| !out.contains_key(at));
-        whole_swaps(&reading.rows, records, &mut out, &mut held);
+        links.extend(self.sources(&touched));
+        if !whole_swaps(&reading.rows, records, &mut out, &mut held, &told) {
+            let mut wallets = holders.clone();
+            wallets.extend(touched);
+            let files = self.sources(&wallets);
+            return Err(ask("partly_booked", self.known(wallets), files));
+        }
+        for (at, holder) in &told {
+            if out.get(at) == Some(holder) {
+                elsewhere.insert(*at, holder.clone());
+                holders.insert(holder.clone());
+            }
+        }
         // Bull Bitcoin's and Wasabi's readers route rows by what the book
         // holds, so a position names no stored row there.
         let mut unsafe_to_hold = matches!(file.format, Format::BullWallet | Format::Wasabi);
@@ -604,7 +623,7 @@ impl Planner<'_> {
         }
         // A later refresh of the tool's file would read it whole.
         if known.is_some() && !elsewhere.is_empty() {
-            told.insert(wallet.clone());
+            touched.insert(wallet.clone());
         }
         let labels = holders
             .iter()
@@ -629,7 +648,7 @@ impl Planner<'_> {
             enrich: false,
             nothing,
             in_book: (elsewhere.len(), labels.into_iter().collect()),
-            stop_sync: self.synced(told)?,
+            stop_sync: self.synced(touched)?,
             prices,
             left_out: reading.left_out.clone(),
             save_sync_path,
