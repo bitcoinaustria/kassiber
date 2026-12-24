@@ -3010,6 +3010,7 @@
     "problem": {
       "notFound": "{{device}} nicht gefunden. Schließe das Gerät an, entsperre es und versuche es erneut.",
       "multiple": "Mehrere Geräte vom Typ {{device}} sind angeschlossen. Lass nur eines angeschlossen.",
+      "multipleJade": "Mehrere angeschlossene USB-Geräte könnten dein {{device}} sein. Trenne die anderen.",
       "busy": "{{device}} lässt sich nicht öffnen. Schließe andere Wallet-Apps und prüfe die USB-Berechtigungen.",
       "app": "Entsperre deinen {{device}} und öffne die Bitcoin-App, im Testnetzwerk „Bitcoin Test“.",
       "locked": "{{device}} ist gesperrt. Entsperre das Gerät und versuche es erneut.",
@@ -3020,6 +3021,7 @@
       "refused": "Die Anfrage wurde auf {{device}} abgelehnt.",
       "network": "{{device}} oder dieses Buch verwendet ein anderes Bitcoin-Netzwerk. Prüfe beide und versuche es erneut.",
       "timeout": "{{device}} antwortet nicht. Schließe das Gerät neu an und versuche es erneut.",
+      "unsupported": "Kassiber kann dieses {{device}}-Modell nicht über USB lesen. Verwende einen Export.",
       "other": "Dieses Konto lässt sich nicht von {{device}} lesen. Prüfe den Adresstyp oder verwende einen Export."
     },
     "state": {

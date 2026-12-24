@@ -171,7 +171,7 @@ fn read_account(
             Ok((FEATURES, body)) => break body,
             // A Safe 7 speaks only its newer protocol, and says so.
             Ok((FAILURE, body)) if failure_code(&body) == Some(INVALID_PROTOCOL) => {
-                return Err(Problem::Other);
+                return Err(Problem::Unsupported);
             }
             // An answer to an earlier, abandoned request.
             Ok(_) => {}
@@ -539,7 +539,7 @@ mod tests {
         assert_eq!(empty.sent.len(), 1);
         // Code 17, from a model with the newer protocol. It is not asked again.
         let mut newer = device(&[(FAILURE, "0811")]);
-        assert_eq!(read_from(&mut newer), Err(Problem::Other));
+        assert_eq!(read_from(&mut newer), Err(Problem::Unsupported));
         assert_eq!(newer.sent.len(), 1);
         let private = format!("{}2a0100", &NODE[..4]);
         for (kind, body, problem) in [

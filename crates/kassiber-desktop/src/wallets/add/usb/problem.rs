@@ -19,6 +19,8 @@ pub enum Problem {
     Refused,
     Network,
     Timeout,
+    /// Trezor Safe 7 only: it speaks a protocol this app does not.
+    Unsupported,
     Other,
 }
 
@@ -26,6 +28,7 @@ impl Problem {
     pub fn text(self, model: Device) -> String {
         let key = match self {
             Self::NotFound => "notFound",
+            Self::Multiple if model == Device::Jade => "multipleJade",
             Self::Multiple => "multiple",
             Self::Busy => "busy",
             Self::App => "app",
@@ -37,6 +40,7 @@ impl Problem {
             Self::Refused => "refused",
             Self::Network => "network",
             Self::Timeout => "timeout",
+            Self::Unsupported => "unsupported",
             Self::Other => "other",
         };
         tr(

@@ -60,10 +60,10 @@ pub(super) fn ports(model: Device) -> Vec<String> {
 pub(super) fn read(model: Device, account: &Account, wait: &Wait) -> Result<String, Problem> {
     let name = single(ports(model).into_iter())?;
     let jade = model == Device::Jade;
-    // A raised DTR or RTS restarts a Jade. Specter answers only with DTR raised.
+    // DTR low while RTS is high restarts a Jade, and Linux raises both on opening. So RTS
+    // goes down first, and `dtr_on_open` stays unset. Specter answers only with DTR raised.
     let mut port = serialport::new(name, if jade { 115_200 } else { 9_600 })
         .timeout(TICK)
-        .dtr_on_open(!jade)
         .open()
         .map_err(|_| Problem::Busy)?;
     port.write_request_to_send(false)
@@ -94,10 +94,9 @@ fn receive(port: &mut impl Read, buffer: &mut Vec<u8>) -> Result<(), Problem> {
     Ok(())
 }
 
+/// Without a flush: that waits for the device without a time limit.
 fn send(port: &mut impl Write, bytes: &[u8]) -> Result<(), Problem> {
-    port.write_all(bytes)
-        .and_then(|()| port.flush())
-        .map_err(|_| Problem::NotFound)
+    port.write_all(bytes).map_err(|_| Problem::NotFound)
 }
 
 /// Jade's CBOR messages: `{id, method, params}` out, `{id, result | error}` back.

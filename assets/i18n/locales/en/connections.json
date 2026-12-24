@@ -3010,6 +3010,7 @@
     "problem": {
       "notFound": "{{device}} not found. Connect it, unlock it and try again.",
       "multiple": "More than one {{device}} is connected. Leave only one connected.",
+      "multipleJade": "More than one connected USB device could be your {{device}}. Disconnect the others.",
       "busy": "Could not open {{device}}. Close other wallet apps and check the USB permissions.",
       "app": "Unlock your {{device}} and open the Bitcoin app. Use Bitcoin Test for a test network.",
       "locked": "{{device}} is locked. Unlock it and try again.",
@@ -3020,6 +3021,7 @@
       "refused": "The request was declined on your {{device}}.",
       "network": "{{device}} or this book uses another Bitcoin network. Check both and try again.",
       "timeout": "No answer from {{device}}. Reconnect it and try again.",
+      "unsupported": "Kassiber cannot read this {{device}} model over USB. Use an export.",
       "other": "Could not read this account from {{device}}. Check the address type or use an export."
     },
     "state": {
