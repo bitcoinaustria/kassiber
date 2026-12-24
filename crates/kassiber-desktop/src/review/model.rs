@@ -65,7 +65,6 @@ pub struct Item {
     pub is_downstream: bool,
     pub blocks_reports: bool,
     pub group_key: Option<String>,
-    pub created_at: String,
 }
 
 impl Item {
@@ -84,7 +83,6 @@ impl Item {
             is_downstream: v["is_downstream"].as_bool().unwrap_or(false),
             blocks_reports: v["blocks_reports"].as_bool().unwrap_or(false),
             group_key: opt(v, "group_key"),
-            created_at: s(v, "created_at"),
             v: v.clone(),
         }
     }
@@ -1345,18 +1343,37 @@ pub fn suggestion_reason(c: &Value) -> String {
     }
 }
 
-/// `bulkPairable`.
-pub fn bulk_pairable(cs: &[Value]) -> Vec<Value> {
+/// The core verifies these criteria against the current matcher at plan and apply.
+pub const MAX_EXACT_PAIRS: usize = 250;
+
+pub fn exact_candidate(c: &Value) -> bool {
+    c["confidence"] == "exact"
+        && c["conflict_size"] == 1
+        && c["method"] != "ownership_graph"
+        && candidate_terms(c).1 == "carrying-value"
+}
+
+pub fn bulk_pairable(cs: &[Value]) -> Vec<&Value> {
     cs.iter()
-        .filter(|c| {
-            s(c, "confidence") == "exact"
-                && num(c, "conflict_size") <= 1.0
-                && s(c, "method") != "ownership_graph"
-                && candidate_terms(c).1 == "carrying-value"
-        })
-        .take(50)
-        .cloned()
+        .filter(|c| exact_candidate(c))
+        .take(MAX_EXACT_PAIRS)
         .collect()
+}
+
+pub fn bounded_review(ops: &[Value]) -> bool {
+    !ops.is_empty()
+        && (ops.len() <= MAX_FIX_OPERATIONS
+            || (ops.len() <= MAX_EXACT_PAIRS
+                && ops.iter().all(|op| {
+                    op["type"] == "pair"
+                        && op["exact_match"] == true
+                        && op["policy"] == "carrying-value"
+                        && op["pair_kind"].is_string()
+                        && op["out_transaction_id"].is_string()
+                        && op["in_transaction_id"].is_string()
+                        && op.get("out_amount_msat").is_none()
+                        && op.get("residual").is_none()
+                })))
 }
 
 const BITCOIN_SWAP_KINDS: [&str; 6] = [
@@ -1379,24 +1396,6 @@ pub fn move_type(c: &Value) -> &'static str {
         return "bitcoinSwap";
     }
     "swap"
-}
-
-pub const BITCOIN_ASSETS: [&str; 5] = ["BTC", "XBT", "XXBT", "LBTC", "L-BTC"];
-
-pub fn is_bitcoin(asset: &str) -> bool {
-    BITCOIN_ASSETS.contains(&asset.trim().to_uppercase().as_str())
-}
-
-/// `legAmount`: ₿ for bitcoin on any rail, the asset's own unit otherwise (msat scale).
-pub fn leg_amount(msat: f64, asset: &str) -> String {
-    let q = msat.abs() / 100_000_000_000.0;
-    if is_bitcoin(asset) {
-        crate::format::btc(q, 8, false)
-    } else {
-        let s = format!("{q:.8}");
-        let s = s.trim_end_matches('0').trim_end_matches('.').to_owned();
-        format!("{s} {asset}")
-    }
 }
 
 // ---- Review artifacts (reviewWorkflow.ts) -------------------------------------------------------
@@ -1443,9 +1442,7 @@ pub fn artifact_ok(v: &Value) -> bool {
             .chars()
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
         && v["operations"].as_array().is_some_and(|o| {
-            !o.is_empty()
-                && o.len() <= 50
-                && o.iter().all(|x| x.is_object() && x["type"].is_string())
+            bounded_review(o) && o.iter().all(|x| x.is_object() && x["type"].is_string())
         })
         && effects_ok(&v["before"])
         && effects_ok(&v["after"])

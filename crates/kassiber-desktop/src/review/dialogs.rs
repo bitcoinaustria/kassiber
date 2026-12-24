@@ -406,6 +406,14 @@ pub fn tax_delta(tk: &Tk, artifact: &Value, hidden: bool) -> Option<El> {
             )
         }
     };
+    if years.is_empty() {
+        return Some(
+            text(t("assistant:review.tax.unchanged"))
+                .font(tk.tsm(400.))
+                .color(tk.muted_fg)
+                .wrap(),
+        );
+    }
     let mut c = col()
         .w_full()
         .gap(tk.r(0.25))
@@ -415,15 +423,6 @@ pub fn tax_delta(tk: &Tk, artifact: &Value, hidden: bool) -> Option<El> {
                 .font(tk.txs(500.0))
                 .color(tk.muted_fg),
         );
-    if years.is_empty() {
-        return Some(
-            c.child(
-                text(t("assistant:review.tax.unchanged"))
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg),
-            ),
-        );
-    }
     let at = s(&tax, "jurisdiction") == "AT";
     for y in &years {
         let num = |k: &str| s(y, k).parse::<f64>().unwrap_or(0.0);
@@ -954,13 +953,40 @@ fn bulk_view(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     }
     match &b.preview {
         Some((a, _)) => {
-            if let Some(d) = tax_delta(tk, a, hidden) {
-                c = c.child(d);
+            let mut effects = kit::inset(tk).padding(tk.r(0.85)).gap(tk.r(0.35));
+            let holds = a["before"]["quarantine_count"]
+                .as_u64()
+                .zip(a["after"]["quarantine_count"].as_u64());
+            let tax = tax_delta(tk, a, hidden);
+            let visible = tax.is_some() || (!hidden && holds.is_some());
+            if !hidden && let Some((before, after)) = holds {
+                let message = if before == after {
+                    tc("review:checks.held", after as usize, &[])
+                } else {
+                    tr(
+                        "review:checks.effects",
+                        &[
+                            ("before", &before.to_string()),
+                            ("after", &after.to_string()),
+                        ],
+                    )
+                };
+                effects = effects.child(
+                    text(message)
+                        .key("rv-bulk-effects")
+                        .font(tk.tsm(500.))
+                        .color(tk.fg)
+                        .wrap(),
+                );
+            }
+            if visible {
+                c = c.child(effects.children(tax));
             }
         }
         None => {
             c = c.child(
-                text(t("review:inbox.transfers.saving"))
+                text(t("review:checks.preparing"))
+                    .key("rv-bulk-preparing")
                     .font(tk.tsm(400.0))
                     .color(tk.fg)
                     .role("status"),
@@ -995,6 +1021,7 @@ fn bulk_view(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     }
     c = c.child(
         kit::dialog_footer(tk)
+            .key("rv-bulk-footer")
             .child(
                 btn::button(
                     tk,

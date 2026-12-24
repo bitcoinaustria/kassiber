@@ -366,7 +366,7 @@ pub struct App {
     // stack before the first frame (#1009). `app_stays_small` holds the budget.
     pub settings: Box<crate::settings::Ui>,
     pub wallets: Box<crate::wallets::Ui>,
-    pub review: crate::review::Ui,
+    pub review: Box<crate::review::Ui>,
     pub reports: Box<crate::reports::Ui>,
     pub assistant: Box<crate::assistant::Ui>,
     pub custody: Box<crate::custody::Ui>,
@@ -1790,7 +1790,7 @@ impl App {
             (None, None, None)
         };
         *self.wallets = Default::default();
-        self.review = Default::default();
+        *self.review = Default::default();
         *self.custody = Default::default();
         // Registries outside the app state go with it: plans still running and revealed wallet
         // material waiting for the clipboard.

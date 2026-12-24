@@ -1069,11 +1069,11 @@ value) stay `missing_chain_evidence` with `sync_wallet`. The category and
 actions are hints only: the hold, its reason and `blocks_reports` do not
 change.
 
-The desktop's Review screen lists these first, under **Can't be booked yet**.
-The section leads with how many rows need the
-user, how many only wait on a cause (listed on request, one line each with the
-cause it waits on), whether reports are blocked, and **Fix with assistant**,
-which hands the causes to the assistant. Below, one card per cause says what
+Review shows these holds below suggested transfers. It groups shared issues
+and counts affected transactions separately from those waiting on a cause.
+Show the waiting list to see which cause each transaction depends on.
+**Review with AI** asks the assistant to investigate related cases together.
+Below, one card per cause says what
 was seen and what to do and lists its own transactions. A suspense left by
 pairs lists each pair side by side, each with its own Unpair; several go in
 one step only as the owner ticks them, and different txids show as a hint
@@ -1198,7 +1198,7 @@ conversion amounts unless the user edits them.
 The agent investigates through typed tools; Kassiber computes and validates the
 accounting consequences. On Quarantine, unpairing the pairs the owner picked
 is previewed and applied as one reviewed proposal; Kassiber picks none by
-itself. **Fix with assistant** hands the causes to the same workflow
+itself. **Review with AI** hands the causes to the same workflow
 available to external agents through the CLI. Either way the UI displays the proposed changes and their computed effects,
 then asks for one approval of that exact proposal. Manual component editing
 remains available.
