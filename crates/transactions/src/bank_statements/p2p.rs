@@ -20,6 +20,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// `pricing_method` of a price that a booked payment wrote.
 pub const BOOKED: &str = "p2p_payment";
+/// Days between a payment and its trade, unless the request says otherwise.
+const DAYS: i64 = 3;
 /// Payments one request may name.
 const MAX_PAYMENTS: usize = 250;
 /// Movements one window may hold before it says nothing useful any more.
@@ -48,21 +50,23 @@ impl Payment {
         })
     }
 
+    fn line(conn: &Connection, scope: &Scope<'_>, id: &str) -> Result<Option<Value>> {
+        if !store::tables_present(conn)? {
+            return Ok(None);
+        }
+        let found = rows(
+            conn,
+            "SELECT amount,currency,booking_date FROM bank_statement_lines
+             WHERE profile_id=? AND id=?",
+            [scope.profile_id, id],
+        )?;
+        Ok(found.into_iter().next())
+    }
+
     fn stored(conn: &Connection, scope: &Scope<'_>, id: &str) -> Result<Self> {
-        let found = if store::tables_present(conn)? {
-            rows(
-                conn,
-                "SELECT amount,currency,booking_date FROM bank_statement_lines
-                 WHERE profile_id=? AND id=?",
-                [scope.profile_id, id],
-            )?
-        } else {
-            Vec::new()
-        };
-        let line = found
-            .first()
+        let line = Self::line(conn, scope, id)?
             .ok_or_else(|| AppError::new("not_found", "Bank line not found in this book"))?;
-        Self::parse(line, Some(id.to_owned()))
+        Self::parse(&line, Some(id.to_owned()))
     }
 
     fn buys(&self) -> bool {
@@ -75,44 +79,66 @@ impl Payment {
             && self.currency == other.currency
             && matching::day_number(&self.booking_date)
                 .zip(matching::day_number(&other.booking_date))
-                .is_none_or(|(a, b)| (a - b).abs() <= days)
+                .is_some_and(|(a, b)| (a - b).abs() <= days)
     }
 
-    /// The evidence reference a booking writes beside its price.
-    fn reference(&self) -> String {
-        match &self.line_id {
-            Some(line) => format!("Bank payment {} line {line}", self.booking_date),
-            None => format!("Bank payment {}", self.booking_date),
+    /// Whether both may be one payment. Two stored lines are two payments.
+    fn may_be(&self, other: &Payment, days: i64) -> bool {
+        match (&self.line_id, &other.line_id) {
+            (Some(own), Some(other)) => own == other,
+            _ => self.resembles(other, days),
         }
     }
 
-    /// The payments whose bookings are in effect, read back from their prices.
-    fn booked(conn: &Connection, scope: &Scope<'_>) -> Result<Vec<Self>> {
-        Ok(rows(
+    /// The evidence reference a booking writes beside its price. It names the
+    /// whole payment, because the value and the rate can change on their own.
+    fn reference(&self) -> String {
+        let line = self.line_id.as_ref().map(|line| format!(" line {line}"));
+        format!(
+            "Bank payment {} {} {}{}",
+            self.booking_date,
+            self.amount.canonical(),
+            self.currency,
+            line.unwrap_or_default()
+        )
+    }
+
+    /// The payment such a reference names. Its line is an identity only while
+    /// it is stored: the same file gets new lines after a rollback.
+    fn referenced(conn: &Connection, scope: &Scope<'_>, raw: &str) -> Result<Option<Self>> {
+        let words: Vec<_> = raw.split(' ').collect();
+        let ["Bank", "payment", date, amount, currency, line @ ..] = &words[..] else {
+            return Ok(None);
+        };
+        let Some(amount) = Money::parse(amount) else {
+            return Ok(None);
+        };
+        let line_id = match line {
+            ["line", id] if Self::line(conn, scope, id)?.is_some() => Some((*id).to_owned()),
+            _ => None,
+        };
+        Ok(Some(Self {
+            amount,
+            currency: (*currency).to_owned(),
+            booking_date: (*date).to_owned(),
+            line_id,
+        }))
+    }
+
+    /// The payments whose bookings are in effect, except the one on `without`.
+    fn booked(conn: &Connection, scope: &Scope<'_>, without: &str) -> Result<Vec<Self>> {
+        // A wallet that exists twice can state one booking on both copies.
+        let found = rows(
             conn,
-            "SELECT direction,fiat_value_exact,upper(fiat_currency) AS currency,
-                 pricing_external_ref AS reference
-             FROM transactions WHERE profile_id=? AND pricing_method=?",
-            [scope.profile_id, BOOKED],
-        )?
-        .iter()
-        .filter_map(|row| {
-            let paid = text(row, "fiat_value_exact");
-            let sign = if text(row, "direction") == "inbound" {
-                "-"
-            } else {
-                ""
-            };
-            let mut words = text(row, "reference").split(' ').skip(2);
-            Some(Self {
-                amount: Money::parse(&format!("{sign}{paid}"))?,
-                currency: text(row, "currency").to_owned(),
-                // Without a date the payment resembles every equal amount.
-                booking_date: words.next().unwrap_or_default().to_owned(),
-                line_id: words.nth(1).map(str::to_owned),
-            })
-        })
-        .collect())
+            "SELECT pricing_external_ref AS reference FROM transactions
+             WHERE profile_id=? AND pricing_method=? AND id<>?
+             GROUP BY coalesce(nullif(external_id,''),id),pricing_external_ref",
+            [scope.profile_id, BOOKED, without],
+        )?;
+        let named = found
+            .iter()
+            .map(|row| Self::referenced(conn, scope, text(row, "reference")));
+        named.filter_map(Result::transpose).collect()
     }
 
     /// A request names a stored line by its ID alone.
@@ -155,7 +181,7 @@ pub struct Request {
 impl Request {
     pub(super) fn from_args(args: &Value) -> Result<Self> {
         let days = match get(args, "days") {
-            None | Some(Value::Null) => 3,
+            None | Some(Value::Null) => DAYS,
             Some(Value::Int(n)) if (0.into()..=31.into()).contains(n) => {
                 i64::try_from(n.clone()).expect("bounded days")
             }
@@ -190,6 +216,38 @@ impl Request {
     }
 }
 
+/// A booking in effect, and the stored bank line it uses up.
+struct Booked {
+    payment: Payment,
+    line: Option<String>,
+}
+
+/// Which listed payment each booking is: the same stored line, otherwise one
+/// payment of the same day, amount and currency. Each counts once, and none
+/// of the `taken` ones.
+fn used_up(
+    booked: &[Booked],
+    listed: &[Payment],
+    mut taken: BTreeSet<usize>,
+) -> Vec<Option<usize>> {
+    let same_line = |b: &Booked| {
+        let at = || listed.iter().position(|p| p.line_id == b.line);
+        b.line.as_ref().and_then(|_| at())
+    };
+    let mut found: Vec<_> = booked.iter().map(same_line).collect();
+    taken.extend(found.iter().flatten());
+    for (b, found) in booked.iter().zip(&mut found) {
+        if found.is_none() {
+            *found = (0..listed.len()).find(|i| {
+                let two_lines = b.line.is_some() && listed[*i].line_id.is_some();
+                !taken.contains(i) && !two_lines && b.payment.resembles(&listed[*i], 0)
+            });
+            taken.extend(*found);
+        }
+    }
+    found
+}
+
 /// What the whole request shares, read once.
 struct Book {
     version: i64,
@@ -198,7 +256,7 @@ struct Book {
     /// Lines an accepted decision uses, also when its transaction changed or
     /// left the book since, and lines of booked payments.
     used_lines: BTreeSet<String>,
-    booked: Vec<Payment>,
+    booked: Vec<Booked>,
     escrow: BTreeSet<String>,
     prices: local_price::Cache,
 }
@@ -213,8 +271,14 @@ impl Book {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .map_err(error)?;
-        let booked = Payment::booked(conn, scope)?;
-        let mut used_lines: BTreeSet<_> = booked.iter().filter_map(|p| p.line_id.clone()).collect();
+        let mut booked: Vec<_> = Payment::booked(conn, scope, "")?
+            .into_iter()
+            .map(|payment| Booked {
+                line: payment.line_id.clone(),
+                payment,
+            })
+            .collect();
+        let mut used_lines: BTreeSet<_> = booked.iter().filter_map(|b| b.line.clone()).collect();
         if store::tables_present(conn)? {
             for row in rows(
                 conn,
@@ -223,6 +287,35 @@ impl Book {
                 [scope.profile_id],
             )? {
                 used_lines.insert(text(&row, "line_id").to_owned());
+            }
+            // Bookings of a typed payment, or of a line that was stored anew.
+            let loose = booked.iter().filter(|b| b.line.is_none());
+            let days: BTreeSet<_> = loose.map(|b| b.payment.booking_date.clone()).collect();
+            let mut stored = Vec::new();
+            for day in days {
+                for line in rows(
+                    conn,
+                    "SELECT id,amount,currency,booking_date FROM bank_statement_lines
+                     WHERE profile_id=? AND booking_date=? ORDER BY id",
+                    [scope.profile_id, &day],
+                )? {
+                    // A line over zero is no payment.
+                    stored.extend(Payment::parse(&line, Some(text(&line, "id").to_owned())).ok());
+                }
+            }
+            let taken = (0..stored.len())
+                .filter(|i| {
+                    stored[*i]
+                        .line_id
+                        .as_ref()
+                        .is_some_and(|l| used_lines.contains(l))
+                })
+                .collect();
+            for (b, at) in used_up(&booked, &stored, taken).into_iter().enumerate() {
+                if let Some(at) = at {
+                    booked[b].line = stored[at].line_id.clone();
+                    used_lines.extend(stored[at].line_id.clone());
+                }
             }
         }
         Ok(Self {
@@ -281,7 +374,7 @@ fn answer(conn: &Connection, scope: &Scope<'_>, request: &Request) -> Result<Val
         let candidates = found.iter().filter(|m| m.reasons.is_empty());
         let contested = candidates.clone().flat_map(|m| fits[&m.id].iter().copied());
         let open = candidates.clone().count();
-        let rivals = rivals(
+        let (known, rivals) = rivals(
             conn,
             scope,
             &book,
@@ -307,7 +400,8 @@ fn answer(conn: &Connection, scope: &Scope<'_>, request: &Request) -> Result<Val
                             let mut shown = m.to_value();
                             if m.reasons.is_empty() {
                                 let alone = rivals > 0 || open > 1 || m.replaces.is_some();
-                                let operation = operation(payment, request.days, m, alone);
+                                let doubts = (known, open, alone);
+                                let operation = operation(payment, request.days, m, doubts);
                                 set(&mut shown, "operation", operation);
                             }
                             shown
@@ -326,8 +420,8 @@ fn answer(conn: &Connection, scope: &Scope<'_>, request: &Request) -> Result<Val
 
 /// How many other payments could be meant instead: the ones in this request
 /// that want the same movement, and every one that looks the same, whether in
-/// this request, already booked or a stored bank line. Two different bank
-/// lines are two payments, so a booked line is no rival of another line.
+/// this request, already booked or a stored bank line. The first number
+/// leaves out what only this request knows.
 fn rivals(
     conn: &Connection,
     scope: &Scope<'_>,
@@ -336,18 +430,13 @@ fn rivals(
     index: usize,
     contested: impl Iterator<Item = usize>,
     days: i64,
-) -> Result<usize> {
+) -> Result<(usize, usize)> {
     let own = &payments[index];
     let mut others = BTreeSet::new();
-    let alike = (0..payments.len()).filter(|i| own.resembles(&payments[*i], days));
-    for i in contested.chain(alike).filter(|i| *i != index) {
-        let line = payments[i].line_id.clone();
-        others.insert(line.unwrap_or(format!("listed {i}")));
-    }
     for (i, other) in book.booked.iter().enumerate() {
-        let settled = own.line_id.is_some() && other.line_id.is_some();
-        if !settled && own.resembles(other, days) {
-            others.insert(other.line_id.clone().unwrap_or(format!("booked {i}")));
+        let itself = own.line_id.is_some() && own.line_id == other.line;
+        if !itself && own.may_be(&other.payment, days) {
+            others.insert(other.line.clone().unwrap_or(format!("booked {i}")));
         }
     }
     if store::tables_present(conn)? {
@@ -367,7 +456,13 @@ fn rivals(
             }
         }
     }
-    Ok(others.len())
+    let known = others.len();
+    let alike = (0..payments.len()).filter(|i| own.resembles(&payments[*i], days));
+    for i in contested.chain(alike).filter(|i| *i != index) {
+        let line = payments[i].line_id.clone();
+        others.insert(line.unwrap_or(format!("listed {i}")));
+    }
+    Ok((known, others.len()))
 }
 
 /// A receipt or send in the window, with everything that speaks against it.
@@ -648,9 +743,15 @@ fn field(value: &Value, key: &str) -> Value {
 }
 
 /// What a review would book, complete enough to be rebuilt and compared.
-/// Times stay out: a confirmation may still move them. `alone` marks a trade
-/// that the owner has to confirm by itself.
-fn operation(payment: &Payment, days: i64, movement: &Movement, alone: bool) -> Value {
+/// Times stay out: a confirmation may still move them. The doubts are the
+/// rivals in the book, the movements that fit, and `alone`: whether the owner
+/// has to confirm the trade by itself.
+fn operation(
+    payment: &Payment,
+    days: i64,
+    movement: &Movement,
+    (rivals, candidates, alone): (usize, usize, bool),
+) -> Value {
     let msat = |n: Option<i64>| s(n.unwrap_or_default().to_string());
     dict([
         ("type", s("p2p_trade")),
@@ -664,10 +765,34 @@ fn operation(payment: &Payment, days: i64, movement: &Movement, alone: bool) -> 
                 ("principal_msat", msat(movement.principal)),
                 ("fee_msat", msat(movement.fee)),
                 ("replaces", movement.replaces.clone().unwrap_or(Value::Null)),
+                ("rivals", rivals.into()),
+                ("candidates", candidates.into()),
                 ("alone", Value::Bool(alone)),
             ]),
         ),
     ])
+}
+
+/// An undo may bring a booked price back, unless its payment is booked for
+/// another transaction by now.
+pub(crate) fn can_return(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    transaction: &str,
+    reference: &str,
+) -> Result<()> {
+    let Some(payment) = Payment::referenced(conn, scope, reference)? else {
+        return Ok(());
+    };
+    let booked = Payment::booked(conn, scope, transaction)?;
+    if booked.iter().any(|other| payment.may_be(other, DAYS)) {
+        return Err(AppError::new(
+            "conflict",
+            "The bank payment behind this price may be booked for another transaction by now",
+        )
+        .with_hint("Compare the payment again to book it here."));
+    }
+    Ok(())
 }
 
 /// Record one compared payment as the purchase or sale it paid for, through
