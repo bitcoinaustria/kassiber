@@ -2,8 +2,12 @@
 //! the taxpayer, so most of it can be in the book from the accounts' own
 //! exports. An account is taken whole or not at all: one shared movement, or
 //! a wallet of its name, keeps all its rows out. Nothing is merged by guess.
-use super::super::{database_error, integer_or_zero, query_fields, reviewed, string, Fields};
-use super::Normal;
+use super::super::{
+    csv, database_error, fingerprint, integer_or_zero, lookup, query_fields, reviewed, string,
+    Fields, Record,
+};
+use super::claims::whole_swaps;
+use super::{Normal, REVIEW_TAG};
 use kassiber_envelope::AppError;
 use kassiber_store::rusqlite::Connection;
 use std::collections::{BTreeMap, BTreeSet};
@@ -56,17 +60,12 @@ impl Movement {
         (self.asset.clone(), self.direction.clone(), whole)
     }
 
-    /// Bitcoin to under one satoshi, any other asset exactly.
+    /// To under the eighth decimal, the last one a tax tool writes.
     fn fits(&self, other: &Self) -> bool {
-        let tolerance = if matches!(self.asset.as_str(), "BTC" | "LBTC") {
-            1000
-        } else {
-            1
-        };
         (self.at - other.at).abs() <= WINDOW
             && self.amounts.iter().any(|a| {
                 let mut others = other.amounts.iter();
-                *a > 0 && others.any(|b| *b > 0 && (a - b).abs() < tolerance)
+                *a > 0 && others.any(|b| *b > 0 && (a - b).abs() < 1000)
             })
     }
 }
@@ -416,15 +415,31 @@ impl Known {
     }
 }
 
-/// The rows of an account's own export that a tax tool told before, by their
-/// time and amount: exports disagree on clocks, fees and ids. Each row of the
-/// tool answers for one. Returns the row and the tool's wallet.
+/// The tax tool wallets of a book, with their kind.
+fn tools(conn: &Connection, profile: &str) -> Result<BTreeMap<String, String>, AppError> {
+    conn.prepare_cached(
+        "SELECT id,kind FROM wallets WHERE profile_id=? AND kind IN ('cointracking','blockpit')",
+    )
+    .and_then(|mut found| {
+        found
+            .query_map([profile], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect()
+    })
+    .map_err(database_error)
+}
+
+/// The rows of an account's own export or sync that a tax tool told before, by
+/// their time and amount: sources disagree on clocks, fees and ids. Each row of
+/// the tool answers for one. Returns the row and the tool's wallet.
 pub(super) fn told(
     conn: &Connection,
     profile: &str,
     kind: &str,
-    records: &[Normal],
+    records: &[(usize, &Fields)],
 ) -> Result<BTreeMap<usize, String>, AppError> {
+    if tools(conn, profile)?.is_empty() {
+        return Ok(BTreeMap::new());
+    }
     let rows = query_fields(
         conn,
         "SELECT t.wallet_id,t.occurred_at,t.direction,t.asset,t.amount,t.fee,
@@ -440,12 +455,13 @@ pub(super) fn told(
     let mut tool = Vec::new();
     let mut amounts = Lookup::default();
     for fields in &rows {
-        if apart(exchange(&string(fields, "counterparty")), own) {
+        let account = string(fields, "counterparty");
+        if apart(exchange(&account), own) {
             continue;
         }
         if let Some(movement) = Movement::of(fields)? {
             amounts.add(tool.len(), &movement);
-            tool.push((movement, string(fields, "wallet_id")));
+            tool.push((movement, string(fields, "wallet_id"), account));
         }
     }
     let mut found = BTreeMap::new();
@@ -453,17 +469,32 @@ pub(super) fn told(
         return Ok(found);
     }
     let mut open: Vec<(usize, Movement)> = Vec::new();
-    for row in records {
-        if let Some(movement) = Movement::of(&row.record.fields)? {
-            open.push((row.at, movement));
+    for (at, fields) in records {
+        if let Some(movement) = Movement::of(fields)? {
+            open.push((*at, movement));
         }
     }
+    // Coins that arrived in another account of the tool and left it the same
+    // day only passed through it, unless they did so here as well.
+    let mut here = Lookup::default();
+    for (index, (_, movement)) in open.iter().enumerate() {
+        here.add(index, movement);
+    }
+    let passed_on = |movement: &Movement, other: usize| {
+        let back = opposite(&movement.direction);
+        let returns = |other: &Movement| other.transfer && other.fits(movement);
+        movement.transfer
+            && tool[other].0.transfer
+            && (amounts.near(movement, back).into_iter())
+                .any(|i| tool[i].2 == tool[other].2 && returns(&tool[i].0))
+            && !(here.near(movement, back).into_iter()).any(|i| returns(&open[i].1))
+    };
     // The closest pairs first, so that a repeated amount meets its own row.
     let mut pairs = Vec::new();
     for (index, (_, movement)) in open.iter().enumerate() {
         for other in amounts.near(movement, &movement.direction) {
             let apart = (movement.at - tool[other].0.at).abs();
-            if movement.fits(&tool[other].0) {
+            if movement.fits(&tool[other].0) && !passed_on(movement, other) {
                 pairs.push((apart, index, other));
             }
         }
@@ -477,6 +508,109 @@ pub(super) fn told(
         }
     }
     Ok(found)
+}
+
+/// Stops these wallets, if a tax tool's, from reading their saved file again:
+/// it would bring the told rows whole.
+pub(super) fn stop_reading(conn: &Connection, wallet: &str) -> Result<(), AppError> {
+    conn.execute(
+        "UPDATE wallets SET config_json=json_remove(config_json,'$.source_file','$.source_format')
+         WHERE id=? AND kind IN ('cointracking','blockpit') AND json_valid(config_json)
+           AND COALESCE(json_extract(config_json,'$.source_file'),'')<>''",
+        [wallet],
+    )
+    .map_err(database_error)?;
+    Ok(())
+}
+
+/// What a tax tool told of an exchange's API history.
+#[derive(Default)]
+pub(in crate::file_import) struct Synced {
+    /// Rows stored for review.
+    pub held: i64,
+    /// Rows of whole swaps that stay out.
+    pub out: i64,
+}
+
+/// The same rule for an exchange's API sync into `wallet`. Rows the wallet has
+/// already are left alone, whatever the user said of them.
+pub(in crate::file_import) fn settle_sync(
+    conn: &Connection,
+    profile: &str,
+    wallet: &str,
+    kind: &str,
+    rows: &mut Vec<csv::Row>,
+    records: &mut Vec<Record>,
+) -> Result<Synced, AppError> {
+    let fields: Vec<_> = records
+        .iter()
+        .map(|record| &record.fields)
+        .enumerate()
+        .collect();
+    let mut told = told(conn, profile, kind, &fields)?;
+    for at in told.keys().copied().collect::<Vec<_>>() {
+        let record = &records[at];
+        if lookup(conn, wallet, record, &fingerprint(wallet, record))?.is_some() {
+            told.remove(&at);
+        }
+    }
+    if told.is_empty() {
+        return Ok(Synced::default());
+    }
+    let tools = tools(conn, profile)?;
+    let mut out = BTreeMap::new();
+    let mut held: BTreeSet<usize> = told.keys().copied().collect();
+    if !whole_swaps(rows, &fields, &mut out, &mut held, &told) {
+        let kinds: BTreeSet<_> = told.values().filter_map(|id| tools.get(id)).collect();
+        let tool = kinds.first().map_or("tax tool", |kind| tool_name(kind));
+        return Err(AppError::new(
+            "tax_tool_swap_differs",
+            format!("{tool} has one side of a swap in this history with the other side different"),
+        )
+        .with_hint("Nothing was stored. Remove the swap from the tax tool's source, or roll back its import, then sync again."));
+    }
+    for wallet in told.values().collect::<BTreeSet<_>>() {
+        stop_reading(conn, wallet)?;
+    }
+    for at in &held {
+        let kind = told.get(at).and_then(|id| tools.get(id));
+        records[*at].hold = kind.map(|kind| match kind.as_str() {
+            "blockpit" => "blockpit",
+            _ => "cointracking",
+        });
+    }
+    let kept = |at: &mut usize| {
+        *at += 1;
+        !out.contains_key(&(*at - 1))
+    };
+    let (mut row, mut record) = (0, 0);
+    rows.retain(|_| kept(&mut row));
+    records.retain(|_| kept(&mut record));
+    Ok(Synced {
+        held: held.len() as i64,
+        out: out.len() as i64,
+    })
+}
+
+fn tool_name(kind: &str) -> &'static str {
+    if kind == "blockpit" {
+        "Blockpit"
+    } else {
+        "CoinTracking"
+    }
+}
+
+/// The tags of a row a sync holds because a tax tool has it too.
+pub(in crate::file_import) fn tool_tags(hold: &str) -> Option<[(String, String); 2]> {
+    ["blockpit", "cointracking"].contains(&hold).then(|| {
+        [
+            (REVIEW_TAG.into(), "Import review".into()),
+            (
+                format!("{REVIEW_TAG}-{hold}"),
+                format!("Also in {}", tool_name(hold)),
+            ),
+        ]
+    })
 }
 
 #[test]

@@ -78,6 +78,21 @@ pairs both legs), and a `Fee` in a third asset as a fee-only `fee` row. A
 sync's envelope always carries `assets` and `swap_pairs`, and `skipped` where
 the exchange reports it.
 
+### After a tax tool
+
+A sync compares its new rows with those a CoinTracking or Blockpit wallet
+counts, by Smart Import's [rule and code](smart-import.md#tax-tools) and in one
+place for every exchange. A row with the same asset, direction and amount
+within 26 hours is stored for review: excluded, in the review queue and tagged
+with the tool that has it (`held_for_review`). Each row of the tool answers for
+one. Both legs of a swap the tool has stay out (`in_tax_tool`). If only one leg
+agrees, the sync stores nothing and stops with `tax_tool_swap_differs`.
+
+A row the wallet already has is never touched, so an answer stands. Rows the
+tool files under another exchange are not compared. An account name Kassiber
+does not know may be this exchange, so its rows are. Without a tax tool's
+wallet in the book the step reads nothing but that.
+
 ## Payment hash
 
 An event may name the Lightning payment it settled (`Event::payment_hash`:

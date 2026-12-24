@@ -2654,8 +2654,10 @@ See [tax countries](docs/reference/tax-countries.md) and
   matching rows are held for review, tax tools fill gaps account by account, and
   one Undo takes back the whole drop
   ([rules](docs/reference/smart-import.md#what-kassiber-decides)).
-- [ ] Tax tool first, exchange API later: a sync compares ids only, so it can
-  book the tool's trades again. Smart Import holds such rows from a file.
+- [x] Tax tool first, exchange API later: a sync holds the rows the tool told
+  ([rule](docs/reference/exchange-contract.md#after-a-tax-tool)).
+- [ ] Hold them in an exchange's own file import too (`wallets import-*` and the
+  source's setup), which still compares ids only.
 - [ ] Hold a partly matching swap for review instead of asking, which needs a
   pair that can wait for its legs to be included.
 - [ ] When the exchange's own data matches a tax tool's rows one to one, exclude

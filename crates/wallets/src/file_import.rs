@@ -686,8 +686,9 @@ struct Record {
     /// (`import_records` with a `btcpay:` label).
     btcpay_sync: bool,
     /// A row held for review: stored excluded and tagged with this reason,
-    /// set only by the coinos v3 import (`coinosv3::SPENT_ELSEWHERE`) and by
-    /// Smart Import (`inbox::PARTLY_BOOKED`).
+    /// set only by the coinos v3 import (`coinosv3::SPENT_ELSEWHERE`), by
+    /// Smart Import (`inbox::PARTLY_BOOKED`) and by an exchange's sync
+    /// (`inbox::tool_tags`).
     hold: Option<&'static str>,
     /// The ledger row that books this provider movement back, set only by
     /// the Kraken API sync (`exchange_api::reversed`); the marker of any
@@ -3698,19 +3699,18 @@ fn insert_settled_records(
             if review.is_some() || r.hold.is_some() || booked_back {
                 fields.insert("excluded".into(), Sql::Integer(1));
             }
+            let in_tool = r.hold.and_then(inbox::tool_tags);
+            if in_tool.is_some() {
+                fields.insert("review_status".into(), Sql::Text("review".into()));
+            }
             insert(conn, "transactions", &fields)?;
             if let Some(reason) = review {
                 bull_review_tag(conn, (profile, workspace), &id, reason, ids)?;
             }
             // Smart Import tags its own held rows once the run is stored.
             if let Some(reason) = r.hold.filter(|hold| *hold != inbox::PARTLY_BOOKED) {
-                tag_transaction(
-                    conn,
-                    (profile, workspace),
-                    &id,
-                    &coinosv3::tags(reason),
-                    ids,
-                )?;
+                let tags = in_tool.unwrap_or_else(|| coinosv3::tags(reason));
+                tag_transaction(conn, (profile, workspace), &id, &tags, ids)?;
             }
             let review = review.or(r.hold);
             if booked_back {

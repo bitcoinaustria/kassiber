@@ -227,12 +227,7 @@ impl Step {
             crate::invalidate_journals(conn, profile)?;
         }
         for id in &self.stop_sync {
-            conn.execute(
-                "UPDATE wallets SET config_json=json_remove(config_json,'$.source_file','$.source_format')
-                 WHERE id=?",
-                [id],
-            )
-            .map_err(database_error)?;
+            super::gaps::stop_reading(conn, id)?;
         }
         if self.nothing {
             return self.stays_out(conn, created, priced);

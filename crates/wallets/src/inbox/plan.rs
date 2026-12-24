@@ -500,6 +500,10 @@ impl Planner<'_> {
             mut how,
         } = prepared;
         let records = &reading.records;
+        let fields: Vec<_> = records
+            .iter()
+            .map(|row| (row.at, &row.record.fields))
+            .collect();
         let decided = choice.overlap == Some(true);
         let wallet = self.wallet_id(&destination).unwrap_or_default();
         let ask = |reason, wallets: Vec<String>, files: BTreeSet<usize>| -> Hold {
@@ -575,7 +579,7 @@ impl Planner<'_> {
         let mut touched = BTreeSet::new();
         if !file.format.migration() {
             let (_, kind) = provider(file.format);
-            told = gaps::told(self.conn, self.profile, kind, records)?;
+            told = gaps::told(self.conn, self.profile, kind, &fields)?;
             for (&at, holder) in &told {
                 touched.insert(holder.clone());
                 if out.contains_key(&at) {
@@ -591,7 +595,7 @@ impl Planner<'_> {
         }
         held.retain(|at| !out.contains_key(at));
         links.extend(self.sources(&touched));
-        if !whole_swaps(&reading.rows, records, &mut out, &mut held, &told) {
+        if !whole_swaps(&reading.rows, &fields, &mut out, &mut held, &told) {
             let mut wallets = holders.clone();
             wallets.extend(touched);
             let files = self.sources(&wallets);

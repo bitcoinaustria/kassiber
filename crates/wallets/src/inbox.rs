@@ -121,6 +121,8 @@ pub(super) const PARTLY_BOOKED: &str = "partly_booked";
 /// The tag of every row a Smart Import stored for review, whatever held it.
 const REVIEW_TAG: &str = kassiber_transactions::metadata::HELD_TAG;
 
+pub(super) use gaps::{settle_sync, tool_tags};
+
 /// What a provider's reader is handed: the screened text, and for a tax tool
 /// its checked table. Never a path.
 #[derive(Clone, Copy)]

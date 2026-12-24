@@ -6,7 +6,7 @@
 //! that agrees with it only partly is stored for review and counts nothing
 //! until the user takes it.
 use super::super::{
-    csv, database_error, exchange_api, query_fields, string, text, Connection, Format,
+    csv, database_error, exchange_api, query_fields, string, text, Connection, Fields, Format,
 };
 use super::overlap::{slot, Reference, Slot, Terms};
 use super::Normal;
@@ -243,7 +243,7 @@ pub(super) fn names_shared(
 /// `false` leaves another one to the user.
 pub(super) fn whole_swaps(
     rows: &[csv::Row],
-    records: &[Normal],
+    records: &[(usize, &Fields)],
     out: &mut BTreeMap<usize, String>,
     held: &mut BTreeSet<usize>,
     told: &BTreeMap<usize, String>,
@@ -251,23 +251,23 @@ pub(super) fn whole_swaps(
     let mut swaps = BTreeMap::<String, Vec<usize>>::new();
     // A fee in a third asset is a row of its own, named after its swap.
     let mut stems = BTreeMap::<String, String>::new();
-    for Normal { at, record, .. } in records {
+    for (at, fields) in records {
         let reference = text(&rows[*at].data, "swap_ref");
         if reference.is_empty() {
             continue;
         }
-        let id = string(&record.fields, "external_id");
+        let id = string(fields, "external_id");
         let stem = id.strip_suffix(":in").or(id.strip_suffix(":out"));
         for stem in [stem.unwrap_or(&id), &reference] {
             stems.insert(stem.to_owned(), reference.clone());
         }
         swaps.entry(reference).or_default().push(*at);
     }
-    for Normal { at, record, .. } in records {
-        if string(&record.fields, "kind") != "fee" || swaps.is_empty() {
+    for (at, fields) in records {
+        if string(fields, "kind") != "fee" || swaps.is_empty() {
             continue;
         }
-        let id = string(&record.fields, "external_id");
+        let id = string(fields, "external_id");
         let swap = (id.rfind(":fee")).and_then(|end| stems.get(&id[..end]));
         if let Some(legs) = swap.and_then(|swap| swaps.get_mut(swap)) {
             legs.push(*at);

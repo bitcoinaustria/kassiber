@@ -86,7 +86,8 @@ An account the book has only in part stays out too. Compare the file under
 If the tool came first and the exchange's own export comes later, each row that
 fits one of the tool's within 26 hours is held for review. A tool's wallet that
 read its file again by itself stops doing so once either happens
-(`sync_stopped`), because a refresh would read the file whole.
+(`sync_stopped`), because a refresh would read the file whole. The exchange's
+[API sync](exchange-contract.md#after-a-tax-tool) follows the same rule.
 
 ### Decisions
 
