@@ -6292,10 +6292,30 @@
     "rule": "Reviewed non-taxable income stays out of income totals."
   },
   {
+    "id": "cross-other-assets-exact",
+    "file": "crates/reports/src/cross_check.rs",
+    "find": "a == b || bitcoin(asset) && abs(a - b) < 1000.into()",
+    "replace": "abs(a - b) < 1000.into()",
+    "expect_failing": [
+      "historical_legs_compare_exactly_and_leave_the_book_untouched"
+    ],
+    "rule": "Only Bitcoin has the sub-satoshi tolerance; other assets compare exactly."
+  },
+  {
+    "id": "cross-offset-votes-per-row",
+    "file": "crates/reports/src/cross_check.rs",
+    "find": "by_row.entry(tool[*t].index)",
+    "replace": "by_row.entry(*t)",
+    "expect_failing": [
+      "one_three_leg_trade_cannot_shift_a_payment_into_another_year"
+    ],
+    "rule": "One file row gives one clock observation, however many legs it has."
+  },
+  {
     "id": "cross-stale-types",
     "file": "crates/reports/src/cross_check.rs",
-    "find": "let diffs = differences(t, b, offset, zone, types)?;",
-    "replace": "let diffs = differences(t, b, offset, zone, !types)?;",
+    "find": "let diffs = differences(t, b, offset, zone, types, &currency)?;",
+    "replace": "let diffs = differences(t, b, offset, zone, !types, &currency)?;",
     "expect_failing": [
       "cross_check_vectors_pin_parsing_matching_totals_and_workbooks"
     ],

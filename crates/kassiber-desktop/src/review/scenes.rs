@@ -296,6 +296,7 @@ pub const SCENES: &[crate::app::Scene] = &[
             format!("{CT_SAMPLE}{swap}").as_bytes(),
         );
         super::settle(a);
+        super::tools::scene_pick_tool_wallet(a);
     }),
     // A file the tool cannot read (its columns are not CoinTracking's): the failed state.
     ("review-reconcile-tools-failed", |a| {

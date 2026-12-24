@@ -1697,7 +1697,8 @@ fn side(
                 rune::color::hex("#e11d48").unwrap(),
             ));
         }
-        if !amount.is_empty() {
+        let fee_only = !fee.is_empty() && amount.chars().all(|c| matches!(c, '0' | '.'));
+        if !amount.is_empty() && !fee_only {
             amt = amt.child(
                 text(format!("{amount} {asset}"))
                     .font(
@@ -1888,6 +1889,18 @@ pub fn scene_load(app: &mut App, name: &str, bytes: &[u8]) {
             st(app).generation = generation;
             st(app).queue.push_back((k, generation));
         }
+    }
+}
+
+/// Scenes: the file's fullest wallet that the book does not have, so its rows are on screen.
+pub fn scene_pick_tool_wallet(app: &mut App) {
+    let key = st(app).shown.as_ref().and_then(|r| {
+        let pairs = r["pairs"].as_array().into_iter().flatten();
+        let own = pairs.filter(|p| s(p, "state") == "tool_only");
+        Some(s(own.max_by_key(|p| num(p, "rows") as i64)?, "key"))
+    });
+    if let Some(key) = key {
+        st(app).pair_key = key;
     }
 }
 
