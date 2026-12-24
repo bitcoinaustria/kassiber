@@ -891,6 +891,44 @@ mod tests {
         rt
     }
 
+    /// From the menu to the sidebar: initials are the only picture with a text to look for.
+    #[test]
+    fn a_picture_chosen_on_the_wallet_page_shows_there_and_in_the_sidebar() {
+        let mut rt = navigation((1440., 900.));
+        rt.update(|a, _| a.shell.book = Some("root|w|p".into()));
+        let shown = |rt: &rune::Runtime<App>| {
+            let initial = |e: &rune::ElementInfo| !e.exiting && e.text.as_deref() == Some("T");
+            rt.elements().into_iter().filter(initial).count()
+        };
+        assert_eq!(shown(&rt), 0);
+        for key in [
+            "wd-more",
+            "wd-menu-icon",
+            "wd-icon-initials",
+            "wd-icon-rose",
+        ] {
+            press(&mut rt, key);
+        }
+        press(&mut rt, "wd-icon-save");
+        assert!(rt.find("wd-icon-save").is_none());
+        assert!(shown(&rt) >= 2, "the page and the sidebar");
+
+        press(&mut rt, "wd-more");
+        press(&mut rt, "wd-menu-icon");
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Escape,
+            mods: Default::default(),
+        });
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        assert!(rt.find("wd-icon-save").is_none());
+
+        rt.update(|a, _| a.prefs.privacy = Privacy::HideAmounts);
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        assert_eq!(shown(&rt), 0);
+    }
+
     #[test]
     fn repeated_group_observations_stay_inline_and_never_search_by_account_name() {
         let mut rt = navigation((1440., 900.));
