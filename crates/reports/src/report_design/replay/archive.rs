@@ -22,6 +22,12 @@ pub(super) fn check(bytes: &[u8], totals: &Totals, lang: Lang, country: &str) ->
     if archive.len() > 1024 {
         return Err(BAD);
     }
+    // The writer stamps all members with the exporting OS, which may
+    // differ from the verifier's. Only replay the two native variants.
+    let system = archive.by_index(0).map_err(|_| BAD)?.system();
+    if !matches!(system, zip::System::Dos | zip::System::Unix) {
+        return Err(BAD);
+    }
     let mut left = 32 * 1024 * 1024u64;
     let mut members = Members::new();
     for i in 0..archive.len() {
@@ -43,7 +49,7 @@ pub(super) fn check(bytes: &[u8], totals: &Totals, lang: Lang, country: &str) ->
     }
     // Require one canonical interpretation, including local headers, member
     // order, central directory, CRCs and the end of the archive.
-    if kassiber_xlsx::archive(&members).map_err(|_| BAD)? != bytes {
+    if kassiber_xlsx::archive_for_system(&members, system).map_err(|_| BAD)? != bytes {
         return Err(BAD);
     }
     let file = |name: &str| {

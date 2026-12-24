@@ -315,6 +315,28 @@ mod tests {
     }
 
     #[test]
+    fn archive_replay_accepts_windows_and_unix_but_not_mixed_or_unknown_origins() {
+        let doc = document("de", "-1.25");
+        let totals = totals();
+        for mut bytes in [design::csv_zip(&doc).unwrap(), design::xlsx(&doc).unwrap()] {
+            let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+            // High byte of "version made by" in each central directory header.
+            let origins: Vec<_> = (0..zip.len())
+                .map(|i| zip.by_index(i).unwrap().central_header_start() as usize + 5)
+                .collect();
+            let check = |bytes: &[u8]| archive::check(bytes, &totals, doc.lang, "de").is_ok();
+            for system in [zip::System::Amiga, zip::System::Dos, zip::System::Unix] {
+                for &offset in &origins {
+                    bytes[offset] = system as u8;
+                }
+                assert_eq!(check(&bytes), system != zip::System::Amiga);
+            }
+            bytes[origins[0]] = zip::System::Dos as u8;
+            assert!(!check(&bytes));
+        }
+    }
+
+    #[test]
     fn a_fresh_comparison_code_cannot_replace_the_rendered_page() {
         let doc = document("de", "-1.25");
         let input = check_page::check_document(&doc, false).unwrap();

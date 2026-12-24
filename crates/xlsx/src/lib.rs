@@ -6,7 +6,7 @@ use rust_xlsxwriter::{
 };
 use serde::{Deserialize, Serialize};
 mod package;
-pub use package::archive;
+pub use package::{archive, archive_for_system};
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

@@ -69,6 +69,8 @@ figures to match to two decimal places, with ties rounded to even.
 This check applies across countries. It uses the report summary in the
 PDF, stored numeric summary cells in XLSX, or `summary.csv` in the CSV ZIP.
 The archive reader checks the ZIP structure and the CSV manifest hashes.
+It reconstructs the archive byte for byte using the exporter’s Windows
+or Unix ZIP marker. All entries must use the same marker.
 Excel styles or overlays may change what a spreadsheet application shows.
 The reader reports the unit label from the document. Its currency and the
 other report fields remain unverified. The exporter runs the same checks
