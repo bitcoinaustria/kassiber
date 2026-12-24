@@ -1215,6 +1215,9 @@ original wallet before choosing **Save wallet**. A new unbound book defaults
 to mainnet. Select the correct book network before importing test-family
 keys. Checking an export is local. Sync after saving is opt-in.
 
+A new Bitcoin or Liquid wallet starts on the server that most of the book's
+active wallets use, or on the default server. Choosing a server contacts none.
+
 For a Bitcoin descriptor wallet, **Details → Output descriptor** lets you
 show the checksummed public descriptor as text or QR, copy it for 30 seconds,
 or save it to a new `.txt` file. Large descriptors use rotating BBQr frames
