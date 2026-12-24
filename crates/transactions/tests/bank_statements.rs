@@ -1165,6 +1165,41 @@ fn p2p_rechecks_changed_support_and_never_resurrects_a_payment() {
 }
 
 #[test]
+fn p2p_keeps_a_movement_with_an_open_custody_review_out() {
+    let (_dir, book) = book();
+    let conn = book.connection();
+    conn.execute_batch("UPDATE wallets SET kind='custom'; UPDATE transactions SET kind='deposit',fiat_value_exact=NULL WHERE id='buy1'").unwrap();
+    let compare = || {
+        p2p(
+            conn,
+            dict([
+                ("estimate", s("buy")),
+                ("currency", s("EUR")),
+                ("booking_date", s("2025-03-05")),
+            ]),
+        )
+        .unwrap()
+    };
+    assert_eq!(int(&compare(), "candidate_count"), 1);
+    // An authored component can be active without an effective membership
+    // or a journal decision, for example while its legs still disagree.
+    conn.execute_batch(
+        "INSERT INTO custody_components(id,lineage_id,workspace_id,profile_id,revision,component_type,state,created_at)
+         VALUES('c','c','w','p',1,'transfer','active','2025');
+         INSERT INTO custody_component_legs(id,component_id,workspace_id,profile_id,ordinal,role,rail,asset,exposure,conservation_unit,amount_msat,anchor_transaction_id,created_at)
+         VALUES('l','c','w','p',0,'destination','bitcoin','BTC','asset','BTC',1,'buy1','2025')",
+    )
+    .unwrap();
+    let result = compare();
+    assert_eq!(int(&result, "candidate_count"), 0);
+    let row = &list(get(&result, "movements").unwrap())[0];
+    assert!(list(get(row, "reasons").unwrap()).contains(&s("custody_link")));
+    conn.execute_batch("UPDATE custody_components SET state='superseded'")
+        .unwrap();
+    assert_eq!(int(&compare(), "candidate_count"), 1);
+}
+
+#[test]
 fn p2p_stops_at_escrow_holds_and_linked_round_trips() {
     let (_dir, book) = book();
     let conn = book.connection();

@@ -326,6 +326,9 @@ SELECT t.id,t.fingerprint,t.wallet_id,t.direction,t.amount,t.amount_includes_fee
         AND p.deleted_at IS NULL AND p.out_transaction_id=t.id)
     OR EXISTS(SELECT 1 FROM custody_component_transaction_memberships m
         WHERE m.profile_id=t.profile_id AND m.transaction_id=t.id)
+    OR EXISTS(SELECT 1 FROM custody_component_legs l JOIN custody_components c ON c.id=l.component_id
+        WHERE l.profile_id=t.profile_id AND c.state='active'
+        AND COALESCE(l.anchor_transaction_id,l.transaction_id)=t.id)
     OR EXISTS(SELECT 1 FROM journal_custody_decisions j WHERE j.profile_id=t.profile_id
         AND (j.target_transaction_id=t.id OR j.source_transaction_id=t.id)) AS custody,
     EXISTS(SELECT 1 FROM source_funds_links l WHERE l.profile_id=t.profile_id
