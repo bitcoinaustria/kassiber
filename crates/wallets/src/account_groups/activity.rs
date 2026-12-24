@@ -1,7 +1,6 @@
 //! Page Bitcoin activity by native transaction identity. No transfer or
 //! ownership inference, even when an account recorded the same txid twice.
 use super::*;
-use kassiber_custody::components::review::boundary_amounts;
 use kassiber_store::rusqlite::Row;
 
 const PAGE: i64 = 25;
@@ -52,10 +51,14 @@ impl Activity {
         let fee: i64 = row.get(8).map_err(database_error)?;
         let includes: i64 = row.get(9).map_err(database_error)?;
         let outbound = direction == "outbound";
-        let amounts = boundary_amounts(&json!({"amount":amount,"fee":fee,"amount_includes_fee":includes,"direction":direction})).ok();
-        let delta = amounts
-            .as_ref()
-            .and_then(|v| v["wallet_movement_msat"].as_i64())
+        let amounts = kassiber_pydecimal::RowAmounts::from_row(
+            &direction,
+            i128::from(amount),
+            i128::from(fee),
+            includes != 0,
+        );
+        let delta = i64::try_from(amounts.wallet_movement)
+            .ok()
             .filter(|n| {
                 (0..=max_msat()).contains(n)
                     && matches!(direction.as_str(), "outbound" | "inbound")

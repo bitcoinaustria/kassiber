@@ -871,7 +871,9 @@ mod tests {
             )
             .unwrap();
             let got: (i64, i64, i64, i64) = conn
-                .query_row(&sql, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                .query_row(&sql, [], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })
                 .unwrap();
             let expected = kassiber_pydecimal::RowAmounts::from_row(
                 direction,

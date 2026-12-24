@@ -2551,12 +2551,11 @@ fn other_assets(
     let mut observed: BTreeMap<String, AssetHolding> = BTreeMap::new();
     for row in rows(
         conn,
-        // The wallet delta of `boundary_amounts`: an outbound row whose amount
-        // includes its fee moves that amount, any other moves amount plus fee.
-        "SELECT wallet_id, asset, SUM(CASE WHEN direction = 'inbound' THEN amount \
-         WHEN direction = 'outbound' THEN -amount - CASE WHEN COALESCE(amount_includes_fee, 0) != 0 \
-         THEN 0 ELSE COALESCE(fee, 0) END ELSE 0 END) AS quantity \
-         FROM transactions WHERE profile_id = ? AND excluded = 0 GROUP BY wallet_id, asset",
+        &format!(
+            "SELECT wallet_id, asset, SUM({}) AS quantity \
+             FROM transactions WHERE profile_id = ? AND excluded = 0 GROUP BY wallet_id, asset",
+            kassiber_pydecimal::wallet_delta_msat_sql("")
+        ),
         [&id],
     )? {
         let units = msat(&val(&row, "quantity"))?;

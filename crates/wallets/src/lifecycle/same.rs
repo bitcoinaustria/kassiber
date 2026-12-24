@@ -298,11 +298,10 @@ fn internal(field: &str, value: &str) -> (String, String) {
 
 fn read(conn: &Connection, member: &mut Member, stated: &Stated) -> Result<(), AppError> {
     let wallet = &member.wallet.id;
+    let debit = kassiber_pydecimal::wallet_debit_msat_sql("");
     let sql = format!(
         "SELECT id,plain,CASE WHEN named THEN lower(external_id) END,upper(asset),
-           CASE WHEN direction='outbound'
-             THEN -(amount+CASE WHEN coalesce(amount_includes_fee,0) THEN 0 ELSE coalesce(fee,0) END)
-             ELSE amount END,
+           CASE WHEN direction='outbound' THEN -{debit} ELSE amount END,
            coalesce(raw_json LIKE '%\"wasabi_gethistory\"%',0),
            CASE WHEN excluded=0 THEN 0 WHEN {EXCLUDED_BY}=?2 THEN 1 ELSE 2 END,
            kind_override,taxability_override,at_regime_override,at_category_override,

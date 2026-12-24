@@ -183,40 +183,39 @@ const EXCHANGE_RECORDED_COUNTERPART: &str = "exchange-recorded-counterpart-v1";
 /// principal once per partition. Subtract the same direction and the same
 /// wallet, adding their intersection back since we subtracted it twice.
 /// Keep all rows until after the windows, including non-platform receipts.
-const EXCHANGE_RECORDED_COUNTERPART_ROW_SQL: &str = concat!(
-    "(EXISTS (SELECT 1 FROM wallets w WHERE lower(trim(coalesce(w.kind, ''))) IN ",
-    platform_kinds!(),
-    ") AND EXISTS (WITH active AS (\
-       SELECT t.wallet_id, lower(trim(coalesce(t.direction, ''))) AS direction, \
-              CASE WHEN lower(trim(coalesce(t.direction, ''))) = 'outbound' \
-                  AND coalesce(t.amount_includes_fee, 0) != 0 \
-                THEN t.amount - coalesce(t.fee, 0) ELSE t.amount END AS principal, \
-              lower(trim(coalesce(w.kind, ''))) IN ",
-    platform_kinds!(),
-    " AND lower(trim(coalesce(t.kind, ''))) IN ",
-    movement_kinds!(),
-    " AS movement, \
-       CASE WHEN lower(trim(coalesce(w.kind, ''))) NOT IN ('cointracking', 'blockpit') \
-         AND (lower(trim(coalesce(w.kind, ''))) IN ",
-    platform_kinds!(),
-    " OR lower(trim(coalesce(t.external_id_kind, ''))) = 'txid' \
-           OR instr(lower(coalesce(t.raw_json, '')), 'tx') > 0 \
-           OR instr(lower(coalesce(t.raw_json, '')), 'transaction') > 0 \
-           OR instr(lower(coalesce(t.raw_json, '')), 'hash') > 0) \
-         AND NOT EXISTS (SELECT 1 FROM chain_observation_provenance c \
-           WHERE c.transaction_id = t.id) THEN 1 ELSE 0 END AS candidate \
-       FROM transactions t JOIN wallets w ON w.id = t.wallet_id \
-       WHERE t.profile_id = ?1 AND t.excluded = 0 \
-         AND upper(trim(coalesce(t.asset, ''))) = 'BTC'\
-     ), paired AS (\
-       SELECT movement, \
-           sum(candidate) OVER (PARTITION BY principal) \
-         - sum(candidate) OVER (PARTITION BY principal, direction) \
-         - sum(candidate) OVER (PARTITION BY principal, wallet_id) \
-         + sum(candidate) OVER (PARTITION BY principal, direction, wallet_id) AS others \
-       FROM active WHERE principal IS NOT NULL\
-     ) SELECT 1 FROM paired WHERE movement AND others > 0))"
-);
+static EXCHANGE_RECORDED_COUNTERPART_ROW_SQL: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| {
+        format!(
+            "(EXISTS (SELECT 1 FROM wallets w WHERE lower(trim(coalesce(w.kind, ''))) IN {platforms}) \
+             AND EXISTS (WITH active AS (\
+               SELECT t.wallet_id, lower(trim(coalesce(t.direction, ''))) AS direction, \
+                      CASE WHEN t.amount IS NULL THEN NULL ELSE {principal} END AS principal, \
+                      lower(trim(coalesce(w.kind, ''))) IN {platforms} \
+                        AND lower(trim(coalesce(t.kind, ''))) IN {movements} AS movement, \
+                      CASE WHEN lower(trim(coalesce(w.kind, ''))) NOT IN ('cointracking', 'blockpit') \
+                        AND (lower(trim(coalesce(w.kind, ''))) IN {platforms} \
+                          OR lower(trim(coalesce(t.external_id_kind, ''))) = 'txid' \
+                          OR instr(lower(coalesce(t.raw_json, '')), 'tx') > 0 \
+                          OR instr(lower(coalesce(t.raw_json, '')), 'transaction') > 0 \
+                          OR instr(lower(coalesce(t.raw_json, '')), 'hash') > 0) \
+                        AND NOT EXISTS (SELECT 1 FROM chain_observation_provenance c \
+                          WHERE c.transaction_id = t.id) THEN 1 ELSE 0 END AS candidate \
+               FROM transactions t JOIN wallets w ON w.id = t.wallet_id \
+               WHERE t.profile_id = ?1 AND t.excluded = 0 \
+                 AND upper(trim(coalesce(t.asset, ''))) = 'BTC'\
+             ), paired AS (\
+               SELECT movement, \
+                   sum(candidate) OVER (PARTITION BY principal) \
+                 - sum(candidate) OVER (PARTITION BY principal, direction) \
+                 - sum(candidate) OVER (PARTITION BY principal, wallet_id) \
+                 + sum(candidate) OVER (PARTITION BY principal, direction, wallet_id) AS others \
+               FROM active WHERE principal IS NOT NULL\
+             ) SELECT 1 FROM paired WHERE movement AND others > 0))",
+            platforms = platform_kinds!(),
+            movements = movement_kinds!(),
+            principal = kassiber_pydecimal::principal_msat_sql("t"),
+        )
+    });
 const EXCHANGE_LIGHTNING_HASH: &str = "exchange-lightning-hash-v1";
 /// Since 2026-12-05 the Bark sync's on-chain rows link under the exchange
 /// rules (`kassiber_custody::interpretation::bark`, `counterpart`): an own
@@ -627,12 +626,13 @@ pub(crate) fn partial_payout(
         for row in rows {
             let (profile, review, reviewed, amount, fee, direction, included) =
                 row.map_err(map_sqlite_error)?;
-            let principal = i128::from(amount)
-                - if included && direction.trim().eq_ignore_ascii_case("outbound") {
-                    i128::from(fee)
-                } else {
-                    0
-                };
+            let principal = kassiber_pydecimal::RowAmounts::from_row(
+                &direction,
+                i128::from(amount),
+                i128::from(fee),
+                included,
+            )
+            .principal;
             let reviewed = i128::from(reviewed.unwrap_or(amount));
             reviews.insert((profile, review), reviewed > 0 && reviewed < principal);
         }
@@ -963,13 +963,17 @@ const EXCHANGE_LINK_HARDENING_LINKS: OneTime = OneTime {
     current_explanation: "Recorded after rebuilding journals with the hardened exchange links.",
 };
 
-const EXCHANGE_RECORDED_COUNTERPART_LINKS: OneTime = OneTime {
-    name: EXCHANGE_RECORDED_COUNTERPART,
-    requires: Some("chain_observation_provenance"),
-    row_sql: EXCHANGE_RECORDED_COUNTERPART_ROW_SQL,
-    explanation: "Marks previously processed books with active platform BTC movement rows beside another wallet's unobserved BTC rows stale so journals rebuild with recorded counterparts: a file-imported own-wallet row naming its txid, or another platform's row, that matches exactly by txid or by unique amount and time becomes a transfer, several candidates a hold.",
-    current_explanation: "Recorded after rebuilding journals with recorded exchange counterparts.",
-};
+static EXCHANGE_RECORDED_COUNTERPART_LINKS: std::sync::LazyLock<OneTime> = std::sync::LazyLock::new(
+    || {
+        OneTime {
+        name: EXCHANGE_RECORDED_COUNTERPART,
+        requires: Some("chain_observation_provenance"),
+        row_sql: &EXCHANGE_RECORDED_COUNTERPART_ROW_SQL,
+        explanation: "Marks previously processed books with active platform BTC movement rows beside another wallet's unobserved BTC rows stale so journals rebuild with recorded counterparts: a file-imported own-wallet row naming its txid, or another platform's row, that matches exactly by txid or by unique amount and time becomes a transfer, several candidates a hold.",
+        current_explanation: "Recorded after rebuilding journals with recorded exchange counterparts.",
+    }
+    },
+);
 
 // SQLite's Julian dates have millisecond resolution. Include both edges
 // conservatively. Journal pricing checks exact instants on rebuild.
@@ -2725,7 +2729,10 @@ mod tests {
             };
             let at_open = EXCHANGE_RECORDED_COUNTERPART_ROW_SQL.replace("?1", "profiles.id");
             [
-                probe(format!("SELECT {EXCHANGE_RECORDED_COUNTERPART_ROW_SQL}")),
+                probe(format!(
+                    "SELECT {}",
+                    &*EXCHANGE_RECORDED_COUNTERPART_ROW_SQL
+                )),
                 probe(format!("SELECT {at_open} FROM profiles WHERE id=?1")),
             ]
         };
