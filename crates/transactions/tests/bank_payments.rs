@@ -209,6 +209,13 @@ fn a_movement_another_record_explains_stays_out_and_says_why() {
             "DELETE FROM transactions WHERE id='other'",
             "repeated",
         ),
+        (
+            "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,payment_hash,asset,direction,amount,occurred_at,created_at)
+             VALUES('other','w','p','own','other','hash','BTC','outbound',2000000000,'2025-03-03T10:00:00Z','2025');
+             UPDATE transactions SET payment_hash='hash'",
+            "DELETE FROM transactions WHERE id='other'",
+            "repeated",
+        ),
         // A fee bump can still replace it.
         (
             r#"UPDATE transactions SET raw_json='{"tx":{"status":{"confirmed":false}}}'"#,
