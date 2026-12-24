@@ -33,9 +33,8 @@ pub struct Consent {
     grants: Mutex<Vec<Arc<FetchConsent>>>,
     graph_grants: Mutex<Vec<super::graph::Grant>>,
     pub(super) report_read: bool,
-    /// The one wallet and server a live update may contact
-    /// ([`crate::live`]).
-    live: Option<String>,
+    /// A live update asked for it, not the user ([`crate::live`]).
+    pub(super) unattended: bool,
 }
 
 impl Consent {
@@ -47,24 +46,27 @@ impl Consent {
             grants: Mutex::new(vec![]),
             graph_grants: Mutex::new(vec![]),
             report_read: false,
-            live: None,
+            unattended: false,
         }
     }
-    /// A sync that a live update's notice starts: this wallet on this server,
-    /// for which the switch was turned on, and nothing else.
-    pub fn live_update(plan: &Plan, binding: &str) -> Result<Self> {
+    /// A sync that a live update asks for: one wallet from the one server its
+    /// switch was turned on for, and nothing beside it.
+    pub fn live_update(plan: &Plan) -> Result<Self> {
         if !plan.only_onchain_wallet() {
-            return Err(crate::live::changed());
+            return Err(AppError::new(
+                "validation",
+                "A live update syncs one wallet's on-chain history",
+            ));
         }
         Ok(Self {
-            live: Some(binding.to_owned()),
+            unattended: true,
             ..Self::explicit_trigger(plan)
         })
     }
     /// Started by a feature the user turned on, not by this very action: its
     /// grants stay narrow and it leads to no further request.
     fn automatic(&self) -> bool {
-        self.report_read || self.live.is_some()
+        self.report_read || self.unattended
     }
     /// A report read under a book whose freshness policy enables report-read
     /// refresh. Each fetch re-checks that policy and its source class, and no
@@ -368,14 +370,6 @@ impl<'a, B: FnMut(&Connection, &str) -> Result<Json>> Native<'a, B> {
         }
         let backend = selected.backend.as_ref().map_err(Clone::clone)?;
         let wallet_id = or_text(field(&selected.wallet, "id"));
-        if let Some(granted) = &self.proof.live {
-            let config = sources::stored_wallet_config(&selected.wallet)?;
-            let current =
-                crate::live::binding_of(conn, &selected.profile, &wallet_id, &config, backend)?;
-            if current.as_ref() != Some(granted) {
-                return Err(crate::live::changed());
-            }
-        }
         let label = field(&selected.wallet, "label");
         emit(&dict([
             ("phase", s("discovery")),

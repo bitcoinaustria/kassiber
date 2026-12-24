@@ -1028,6 +1028,13 @@ impl Plan {
             return Err(fallback("freshness_journal_refresh"));
         }
         let proof = super::native::Consent::consume(consent, &self)?;
+        if proof.unattended {
+            for spec in self.captured.specs.iter_mut().flatten() {
+                let mut payload = field(spec, "payload").clone();
+                put(&mut payload, super::UNATTENDED, Value::Bool(true));
+                put(spec, "payload", payload);
+            }
+        }
         let mut prepared_fetches = std::collections::HashMap::new();
         // When `wallets_sync` is false, `direct_sync` can never run; reuse the
         // `Fetch` actions already prepared by `Plan::new` in `Native::discover`.

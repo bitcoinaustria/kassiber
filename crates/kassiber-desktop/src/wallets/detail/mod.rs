@@ -433,7 +433,6 @@ pub(super) fn sync_running_for(app: &App, wallet: &str) -> bool {
     app.wallets.detail.syncing
         || app.wallets.detail.reconnect.is_some()
         || app.busy.syncing
-        || crate::wallets::live::syncing(app)
         || crate::wallets::add::exchange::pending_for(app, wallet)
 }
 

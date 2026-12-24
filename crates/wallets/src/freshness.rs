@@ -270,6 +270,13 @@ pub struct Queue<'a> {
     sources: &'a mut dyn Sources,
 }
 
+/// Marks a job of a sync the user did not start (`Queue::note`).
+const UNATTENDED: &str = "unattended";
+
+fn unattended(job: &Value) -> bool {
+    truthy(field(field(job, "payload"), UNATTENDED))
+}
+
 impl<'a> Queue<'a> {
     pub fn new(conn: &'a Connection, sources: &'a mut dyn Sources) -> Self {
         Self { conn, sources }
@@ -477,6 +484,16 @@ impl<'a> Queue<'a> {
         ])
     }
 
+    /// A sync the user did not start tells its source only what it achieved.
+    /// Until it succeeds, the source keeps the state it had: cancelled or
+    /// without an answer it leaves the book exactly as it was.
+    fn note(&mut self, job: &Value, state: &Value) -> Result<()> {
+        if !unattended(job) {
+            self.upsert(state)?;
+        }
+        Ok(())
+    }
+
     pub fn job(&self, id: &str) -> Result<Value> {
         first(self.conn, "SELECT * FROM freshness_jobs WHERE id=?", [id])?
             .map(payload)
@@ -506,7 +523,7 @@ impl<'a> Queue<'a> {
             Value::Bool(or_text(field(job, "job_type")) != "wallet_graph_references"),
         );
         put(&mut state, "last_phase", field(job, "phase").clone());
-        self.upsert(&state)?;
+        self.note(job, &state)?;
         self.job(&or_text(field(job, "id")))
     }
 
@@ -529,7 +546,10 @@ impl<'a> Queue<'a> {
         }
         if let Some(existing) = first(self.conn,"SELECT * FROM freshness_jobs WHERE profile_id=? AND source_key=? AND job_type=? AND status IN ('queued','running','rate_limited') ORDER BY created_at ASC LIMIT 1",params![profile,key,kind])? {
             let mut existing = payload(existing);
-            if get(input,"single_flight").is_none_or(truthy) || field(&existing,"status") == &s("running") {
+            // The user's own sync takes the place of one that keeps quiet.
+            if unattended(&existing) && !unattended(input) {
+                self.cancelled(&existing)?;
+            } else if get(input,"single_flight").is_none_or(truthy) || field(&existing,"status") == &s("running") {
                 if field(&existing,"status") != &s("running") && kind == "journal_refresh" {
                     let current = field(&existing,"payload");
                     let incoming = field(input,"payload");
@@ -542,8 +562,9 @@ impl<'a> Queue<'a> {
                     }
                 }
                 return Ok(existing);
+            } else {
+                self.cancelled(&existing)?;
             }
-            self.cancelled(&existing)?;
         }
         let id = self.sources.id();
         let now = self.sources.now();
@@ -561,7 +582,7 @@ impl<'a> Queue<'a> {
         let mut update = Self::state_input(input, "queued");
         put(&mut update, "stale_reason", s("queued"));
         put(&mut update, "progress", dict([("phase", s("discovery"))]));
-        self.upsert(&update)?;
+        self.note(input, &update)?;
         self.job(&id)
     }
 
@@ -589,7 +610,7 @@ impl<'a> Queue<'a> {
         put(&mut state, "stale_reason", s("syncing"));
         put(&mut state, "last_phase", s(phase));
         put(&mut state, "progress", redacted);
-        self.upsert(&state)?;
+        self.note(job, &state)?;
         Ok(())
     }
 
@@ -658,6 +679,10 @@ impl<'a> Queue<'a> {
         let mut recovered = Vec::new();
         for job in jobs.into_iter().map(payload) {
             if field(&job, "job_type") == &s("wallet_graph_references") {
+                continue;
+            }
+            if unattended(&job) {
+                self.cancelled(&job)?;
                 continue;
             }
             let error = dict([("code",s("worker_interrupted")),("message",s("Previous daemon worker stopped before this job finished; the job was requeued.")),("retryable",Value::Bool(true))]);

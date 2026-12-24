@@ -1001,7 +1001,7 @@ impl App {
         match &mut self.root_switch {
             // The daemon that answers is decided when the switch is: wait for it.
             Some(sw) => sw.deferred.push((id.clone(), kind.to_owned(), args)),
-            None => self.write_after_live_sync(id.clone(), kind, args),
+            None => self.write(&id, kind, &args),
         }
         Some(id)
     }
@@ -1067,37 +1067,6 @@ impl App {
     }
 
     /// Hands a registered request to the daemon.
-    /// The daemon refuses most requests while it syncs. The user did not start a live sync, so
-    /// what they do meanwhile waits for it ([`crate::wallets::live`] gives way soon).
-    fn write_after_live_sync(&mut self, id: String, kind: &str, args: Value) {
-        if crate::wallets::live::holds(self, kind) {
-            self.wallets.live.hold(id, kind, args, self.clock);
-            return;
-        }
-        // The daemon cannot stop a request it has not seen, so one that still waits ends here.
-        if kind.ends_with(".cancel")
-            && let Some(target) = args["target_request_id"].as_str()
-            && self.wallets.live.drop_held(target)
-        {
-            let e = DaemonError::new("cancelled", "Cancelled before it started");
-            self.local.push_back((
-                0,
-                Incoming::Record {
-                    request_id: target.to_owned(),
-                    envelope: e.envelope(target),
-                },
-            ));
-        }
-        self.write(&id, kind, &args);
-    }
-
-    /// Sends what waited for a live sync, in order.
-    pub(crate) fn release_live_sync(&mut self) {
-        for (id, kind, args) in self.wallets.live.take_held() {
-            self.write(&id, &kind, &args);
-        }
-    }
-
     fn write(&mut self, id: &str, kind: &str, args: &Value) {
         match self.daemon.request(id, kind, args) {
             Ok(pgen) => {
@@ -1469,7 +1438,7 @@ impl App {
         }
         match &mut self.root_switch {
             Some(sw) => sw.deferred.push((id, kind.to_owned(), args)),
-            None => self.write_after_live_sync(id, kind, args),
+            None => self.write(&id, kind, &args),
         }
         true
     }
@@ -1768,8 +1737,6 @@ impl App {
     }
 
     fn reset_book_state_with(&mut self, retire_async: bool) {
-        // Some callers outlive the reset and still need their answer.
-        self.release_live_sync();
         // A scene's sample-connections preview belongs to the book it was set on.
         self.demo.preview = false;
         let ids: Vec<String> = self
@@ -2232,11 +2199,7 @@ impl App {
     fn refresh_book_with(&mut self, force_full: bool, exchanges: bool) {
         // During a root switch the visible book still selects the refresh mode, but
         // deferred commands would run on whichever daemon wins the switch.
-        if self.switching()
-            || self.busy.syncing
-            || self.busy.processing
-            || crate::wallets::live::syncing(self)
-        {
+        if self.switching() || self.busy.syncing || self.busy.processing {
             return;
         }
         // The business sample has no live sources. A full freshness run would record
@@ -2282,7 +2245,7 @@ impl App {
     }
 
     fn start_journal_processing(&mut self, auto_pair: bool, automatic: bool) -> bool {
-        if self.busy.processing || self.busy.syncing || crate::wallets::live::syncing(self) {
+        if self.busy.processing || self.busy.syncing {
             return false;
         }
         let mut args = json!({"expected_scope": self.expected_scope()});

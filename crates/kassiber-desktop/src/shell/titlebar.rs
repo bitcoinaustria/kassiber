@@ -153,7 +153,7 @@ pub(crate) fn freshness_state(app: &App) -> Freshness {
         .as_ref()
         .is_some_and(|b| b.journals_needs_processing)
         || app.snapshot().is_some_and(|s| s.needs_journals());
-    if app.busy.syncing || crate::wallets::live::syncing(app) {
+    if app.busy.syncing {
         Freshness::Syncing
     } else if app.busy.processing || app.automatic_journals() {
         Freshness::Processing
@@ -244,7 +244,7 @@ fn refresh_split(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let open = app.shell.popup == Some(Popup::RefreshMenu);
     let h = tk.r(2.0);
     // Busy while either job runs: a refresh waits for both (`refresh_book_with`).
-    let working = app.busy.syncing || app.busy.processing || crate::wallets::live::syncing(app);
+    let working = app.busy.syncing || app.busy.processing;
     let spin = if working {
         crate::ui::loading(tk.r(1.0), tk.muted_fg)
     } else {

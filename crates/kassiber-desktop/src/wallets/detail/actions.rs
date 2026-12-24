@@ -346,7 +346,6 @@ fn request_sync(app: &mut App, mode: Sync) {
     if app.wallets.detail.syncing
         || app.wallets.detail.core_testing
         || app.busy.syncing
-        || crate::wallets::live::syncing(app)
         || app.wallets.detail.reconnect.is_some()
     {
         return;

@@ -94,6 +94,13 @@ const MAINTAINED_READS: &[&str] = &[
     "ui.report.blockers",
 ];
 
+/// A request that only reads the book, without the refresh a report may bring.
+fn is_plain_read(kind: &str) -> bool {
+    kassiber_runtime::capabilities::daemon_capability(kind)
+        == Some(kassiber_runtime::capabilities::Capability::Read)
+        && !MAINTAINED_READS.contains(&kind)
+}
+
 /// The audit package's evidence surface; its PDF/package export stays unported.
 const EVIDENCE_SUMMARY: &str = "ui.audit.evidence.summary";
 // A distinct kind makes older daemons refuse this read instead of silently
@@ -989,6 +996,10 @@ impl Daemon {
                 }
             };
             self.remember_egress_backends();
+            if !matches!(get(&request, "kind"), Some(Value::Str(kind)) if kind.as_str().is_some_and(is_plain_read))
+            {
+                self.recheck_live_updates();
+            }
             if let Some(response) = response {
                 if self.write(&response).is_err() {
                     return 1;
@@ -1234,9 +1245,6 @@ impl Daemon {
                 Some(with_request_id(success(&kind_text, payload), &request_id)),
                 false,
             ));
-        }
-        if live_updates::ends(&kind_text) {
-            live_updates::stop(self);
         }
         self.freshness_before_request(&kind_text)?;
         if kind_text == live_updates::KIND {
@@ -1640,6 +1648,7 @@ impl Daemon {
                     && kassiber_setup::offline::state_from_env() != Some(false)
                 {
                     self.interrupt_offline_reads();
+                    self.end_live_updates();
                     self.node.stop();
                 }
                 Ok((
@@ -1724,6 +1733,7 @@ impl Daemon {
                     // book after a switch succeeds.
                     self.agent_access.end_lease(true)?;
                     self.finish_connections(FinishRead::Cancel)?;
+                    self.end_live_updates();
                 }
                 if kind_text == connections::CANCEL {
                     let result = self.cancel_setup_read(args.as_ref())?;
@@ -2173,7 +2183,7 @@ impl Daemon {
     /// `daemon.lock`: close the book, release ownership, forget the
     /// passphrase.
     fn lock(&mut self) -> Result<(), AppError> {
-        self.live_updates.stop();
+        self.end_live_updates();
         // Confirm broker revocation before claiming a locked desktop session;
         // still close the local book and wipe the passphrase even if broker
         // confirmation fails so the local desktop never stays unlocked.
@@ -2283,7 +2293,7 @@ impl Daemon {
     fn shutdown_resources(&mut self) {
         let _ = self.finish_connections(FinishRead::Cancel);
         self.previews.stop();
-        self.live_updates.stop();
+        self.end_live_updates();
         let _ = self.stop_watch_worker(false);
         self.analysis.clear();
         let _ = self.agent_access.end_lease(false);

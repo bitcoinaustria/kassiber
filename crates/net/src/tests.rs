@@ -186,6 +186,64 @@ fn gate_rechecks_offline_and_revocation_before_connect() {
     assert!(gate.attempts().records.is_empty());
 }
 
+/// A server that never answers, and a system call std cannot interrupt: a
+/// revoked consent ends the wait long before the timeout.
+#[test]
+fn a_revoked_consent_ends_a_wait_at_once() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let gate = gate(Offline::Online, Observer::Disabled);
+    let mut silent = request("127.0.0.1");
+    silent.endpoint = Endpoint::new("127.0.0.1", listener.local_addr().unwrap().port()).unwrap();
+    let long = Duration::from_secs(30);
+    let revoked_soon = |wait: &dyn Fn(Consent)| {
+        let proof = Consent::explicit_trigger(&silent);
+        let started = Instant::now();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                thread::sleep(Duration::from_millis(50));
+                proof.revoke();
+            });
+            wait(proof.clone());
+        });
+        assert!(started.elapsed() < Duration::from_secs(5));
+    };
+    revoked_soon(&|proof| {
+        let route = gate.authorize(silent.clone(), Some(proof)).unwrap();
+        let mut connection = route.connect(long).unwrap();
+        assert!(connection.read(&mut [0; 8]).is_err());
+    });
+    revoked_soon(&|proof| {
+        let route = gate.authorize(silent.clone(), Some(proof)).unwrap();
+        let call = move || {
+            thread::sleep(long);
+            Ok(())
+        };
+        assert!(matches!(
+            route.interruptible(call),
+            Err(Error::ConsentRevoked)
+        ));
+    });
+}
+
+/// Waiting in slices changes no timeout.
+#[test]
+fn a_silent_server_still_times_out_when_it_should() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let gate = gate(Offline::Online, Observer::Disabled);
+    let mut silent = request("127.0.0.1");
+    silent.endpoint = Endpoint::new("127.0.0.1", listener.local_addr().unwrap().port()).unwrap();
+    let mut connection = authorize(&gate, silent)
+        .connect(Duration::from_millis(600))
+        .unwrap();
+    let started = Instant::now();
+    let error = connection.read(&mut [0; 8]).unwrap_err();
+    assert!(matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+    ));
+    assert!(started.elapsed() >= Duration::from_millis(600));
+}
+
 #[test]
 fn observer_records_dns_connect_and_strict_loopback_before_refusal() {
     for (host, operation) in [

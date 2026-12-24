@@ -172,7 +172,7 @@ pub(super) fn handle(
     ))
 }
 
-fn json_args(args: &Value) -> Result<Json, AppError> {
+pub(crate) fn json_args(args: &Value) -> Result<Json, AppError> {
     serde_json::from_str(
         &dumps(args, &Default::default())
             .map_err(|_| AppError::new("validation", "Invalid wallet arguments"))?,

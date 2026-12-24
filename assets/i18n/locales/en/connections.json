@@ -621,6 +621,7 @@
       "title": "Live updates",
       "about": "Syncs this wallet as soon as {{server}} reports a change. While Kassiber is unlocked, the server sees that it is connected and which addresses it watches.",
       "connected": "Connected. Changes sync by themselves.",
+      "again": "The last update did not finish. Kassiber tries again.",
       "connecting": "Connecting…",
       "offline": "Paused while offline"
     },

@@ -18,8 +18,8 @@ fn on_server(url: &str) -> Connection {
     )
     .unwrap();
     conn.execute(
-        "INSERT INTO backends(name,kind,url,config_json,created_at,updated_at)
-         VALUES('own','electrum',?,'{\"infrastructure_owner\":\"self\"}','2026','2026')",
+        "INSERT INTO backends(name,kind,network,url,config_json,created_at,updated_at)
+         VALUES('own','electrum','signet',?,'{\"infrastructure_owner\":\"self\"}','2026','2026')",
         [url],
     )
     .unwrap();
@@ -80,19 +80,19 @@ fn only_a_switched_on_wallet_connects_and_every_notice_names_it() {
     // Listing, an empty selection and an outdated consent open nothing.
     let outdated = BTreeMap::from([("w".to_owned(), "0".repeat(64))]);
     for none in [BTreeMap::new(), outdated] {
-        sessions.apply(&offer, &none, &sink).unwrap();
-        assert_eq!(sessions.state("w"), "off");
+        sessions.apply(&offer, &none, &sink);
+        assert_eq!(sessions.state(target), "off");
     }
     assert!(server.requests().is_empty());
 
-    sessions.apply(&offer, &wanted(&offer), &sink).unwrap();
-    let changed = Event::Changed(vec!["w".into()]);
+    sessions.apply(&offer, &wanted(&offer), &sink);
+    let changed = Event::Changed(["w".into()].into());
     assert_eq!(events.recv_timeout(LONG).unwrap(), changed);
-    assert_eq!(sessions.state("w"), "live");
+    assert_eq!(sessions.state(target), "live");
     // The unknown script in between named no wallet.
     assert_eq!(events.recv_timeout(LONG).unwrap(), changed);
     // Asking again for the same wallets keeps the one connection.
-    sessions.apply(&offer, &wanted(&offer), &sink).unwrap();
+    sessions.apply(&offer, &wanted(&offer), &sink);
     let requests = server.requests();
     assert_eq!(requests.len(), count + 1);
     for (request, script) in requests[1..].iter().zip(&scripts) {
@@ -100,15 +100,15 @@ fn only_a_switched_on_wallet_connects_and_every_notice_names_it() {
         assert!(request.contains(script.as_str()));
     }
 
-    // Pausing the wallet ends its connection for good.
-    conn.execute("UPDATE freshness_source_states SET paused=1", [])
-        .unwrap();
-    let paused = super::offer(&conn, &config, gate(Offline::Online)).unwrap();
-    assert!(paused.targets.is_empty());
+    // Once the wallet moves to another server, the consent is gone.
     let shared = sessions.0[0].shared.clone();
-    sessions.apply(&paused, &wanted(&offer), &sink).unwrap();
-    assert_eq!(sessions.state("w"), "off");
-    assert!(shared.check().is_err());
+    assert!(sessions.recheck(Some(&offer)).is_empty());
+    conn.execute("UPDATE backends SET url='tcp://127.0.0.1:2'", [])
+        .unwrap();
+    let moved = super::offer(&conn, &config, gate(Offline::Online)).unwrap();
+    assert_eq!(sessions.state(&moved.targets[0]), "off");
+    assert_eq!(sessions.recheck(Some(&moved)), ["w".into()].into());
+    assert!(sessions.is_empty() && shared.check().is_err());
 }
 
 #[test]
@@ -118,24 +118,10 @@ fn offline_mode_blocks_a_switched_on_wallet() {
     let config = config();
     for state in [Offline::Offline, Offline::Unavailable] {
         let offer = offer(&conn, &config, gate(state)).unwrap();
-        let session = start(
-            &offer.targets[0].backend,
-            wanted(&offer),
-            BTreeMap::from([("w".into(), offer.scripts("w").unwrap())]),
-            &offer.gate,
-            sink().0,
-        )
-        .unwrap();
-        let backend = Backend::new(&session.backend, true).unwrap();
+        let backend = Backend::new(&offer.targets[0].backend, true).unwrap();
+        let consent = Consent::narrowly_scoped(backend.request());
         let shared = Shared::default();
-        assert!(listen(
-            &backend,
-            &Consent::narrowly_scoped(backend.request()),
-            &offer.gate,
-            &shared,
-            &sink().0
-        )
-        .is_err());
+        assert!(listen(&backend, &consent, &offer.gate, &shared, &sink().0).is_err());
         assert!(!shared.live.load(Ordering::SeqCst));
     }
     assert!(server.requests().is_empty());
@@ -143,65 +129,47 @@ fn offline_mode_blocks_a_switched_on_wallet() {
 
 #[test]
 fn consent_covers_one_wallet_on_one_server_of_the_users_own() {
-    let wallet = json!({"descriptor":"wpkh(tpub/0/*)","network":"signet"});
-    let server = json!({"kind":"electrum","url":"tcp://127.0.0.1:1","network":"signet",
-        "infrastructure_owner":"self"});
-    let with = |base: &Value, key: &str, value: Value| {
-        let mut changed = base.clone();
-        changed[key] = value;
-        changed
+    let config = config();
+    let binding = |change: &str| {
+        let conn = on_server("tcp://127.0.0.1:1");
+        conn.execute_batch(change).unwrap();
+        let offer = offer(&conn, &config, gate(Offline::Online)).unwrap();
+        offer.targets.first().map(|target| target.binding.clone())
     };
-    let of = |wallet: &Value, server: &Value| binding("b", "p", "w", wallet, server);
-    let granted = of(&wallet, &server).unwrap();
+    let server = |key: &str, value: &str| {
+        format!("UPDATE backends SET config_json=json_set(config_json,'$.{key}',{value})")
+    };
+    let wallet = |key: &str, value: &str| {
+        format!("UPDATE wallets SET config_json=json_set(config_json,'$.{key}',{value})")
+    };
+    let granted = binding("").unwrap();
     assert_eq!(
-        of(&wallet, &with(&server, "notes", json!("mine"))).as_ref(),
+        binding(&server("display_name", "'Home'")).as_ref(),
         Some(&granted)
     );
-    for (wallet, server) in [
-        (
-            wallet.clone(),
-            with(&server, "url", json!("tcp://127.0.0.1:2")),
-        ),
-        (
-            wallet.clone(),
-            with(&server, "tor_proxy", json!("127.0.0.1:9050")),
-        ),
-        (
-            wallet.clone(),
-            with(&server, "proxy", json!("127.0.0.1:9050")),
-        ),
-        (wallet.clone(), with(&server, "insecure", json!(true))),
-        (
-            with(&wallet, "descriptor", json!("wpkh(tpub/2/*)")),
-            server.clone(),
-        ),
+    for change in [
+        "UPDATE backends SET url='tcp://127.0.0.1:2'".into(),
+        "UPDATE backends SET tor_proxy='127.0.0.1:9050'".into(),
+        server("proxy", "'127.0.0.1:9050'"),
+        server("insecure", "json('true')"),
+        "UPDATE settings SET value='book-2' WHERE key='database_instance_id'".into(),
     ] {
-        let other = of(&wallet, &server);
-        assert!(other.is_some() && other.as_ref() != Some(&granted));
-    }
-    for (book, profile, id) in [("x", "p", "w"), ("b", "x", "w"), ("b", "p", "x")] {
-        assert_ne!(
-            binding(book, profile, id, &wallet, &server),
-            Some(granted.clone())
+        let other = binding(&change);
+        assert!(
+            other.is_some() && other != Some(granted.clone()),
+            "{change}"
         );
     }
-    for (wallet, server) in [
-        (
-            wallet.clone(),
-            with(&server, "infrastructure_owner", json!("third_party")),
-        ),
-        (
-            wallet.clone(),
-            with(&server, "infrastructure_owner", Value::Null),
-        ),
-        (wallet.clone(), with(&server, "kind", json!("esplora"))),
-        (
-            with(&wallet, "btcpay_provenance", json!([{"store_id":"s"}])),
-            server.clone(),
-        ),
-        (with(&wallet, "chain", json!("liquid")), server.clone()),
-        (with(&wallet, "deprecated", json!(true)), server.clone()),
+    for change in [
+        server("infrastructure_owner", "'third_party'"),
+        server("infrastructure_owner", "NULL"),
+        "UPDATE backends SET kind='esplora'".into(),
+        wallet("btcpay_provenance", "json('[{\"store_id\":\"s\"}]')"),
+        wallet("chain", "'liquid'"),
+        wallet("deprecated", "json('true')"),
+        "UPDATE freshness_source_states SET paused=1".into(),
+        "UPDATE freshness_source_states SET last_success_at=NULL".into(),
     ] {
-        assert_eq!(of(&wallet, &server), None);
+        assert_eq!(binding(&change), None, "{change}");
     }
 }

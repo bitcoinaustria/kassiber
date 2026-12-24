@@ -1950,7 +1950,8 @@ grant cannot authorize graph work. See the
 
 Within the daemon, refresh execution is serialized across recovery, queueing,
 batch fetch and apply. A background tick skips an occupied execution slot; an
-explicit competing refresh returns retryable `project_operation_in_progress`.
+explicit competing refresh returns retryable `project_operation_in_progress`,
+unless the running one is a [live update](#freshness-jobs), which ends for it.
 While [offline mode](privacy-and-security.md#offline-mode) is on, the
 background tick returns before reading the book and resumes once it is off.
 The local-evidence watch worker likewise skips authorized acquisition while it
@@ -2052,20 +2053,29 @@ locally which wallets of the book can have them, as rows of `wallet`,
 `binding`, `backend` and `state` (`off`, `connecting` or `live`): Bitcoin
 descriptor wallets that synced before, are not paused, have no second source
 and use an Electrum server marked as operated by the user. The opaque
-`binding` covers the wallet's keys, its server and its route. With `on`, a
-list of `wallet` and `binding`, the daemon's connections cover exactly the
-rows that still match, so `"on": []` ends them all. It holds one connection
-per server and ends it with the lock, a book, wallet or server change, and
-offline mode; the desktop names its wallets again afterwards.
+`binding` covers the wallet's keys, its server and its route. With `on`, an
+object of wallet and binding, the daemon's connections cover exactly the rows
+that still match, so `"on": {}` ends them all. It holds one connection per
+server. Lock, a book switch, a restore and offline mode end it. After every
+other request that is not a read the daemon compares its connections with the
+rows again and ends those whose binding is gone, for example because the
+default server changed. The desktop then names its wallets again.
 
 A `ui.wallets.live_updates.changed` event carries `wallets` and `state`.
 `live` means a sync is due, because the server reports a change or the
-connection just opened. `connecting` means the connection was lost and is
-tried again. The desktop then sends `ui.wallets.sync_checked` with the
-wallet's `live_binding` and `process_journals: false`. The daemon refuses a
-binding that no longer matches with `stale_context` before queueing work, uses
-a narrowly scoped grant for that one source and follows up with no graph
-lookup. A notice is never wallet data: the sync verifies everything.
+connection just opened. `connecting` means the connection is gone. The desktop
+then sends `ui.wallets.sync_checked` with the wallet's `live_binding` and
+`process_journals: false`. The daemon refuses a binding that no longer matches
+with `stale_context`, uses a narrowly scoped grant for that one source and
+follows up with no graph lookup. A notice is never wallet data: the sync
+verifies everything.
+
+Nobody waits for such a sync, so it stays out of the way. Reads are answered
+beside it. Any other request ends it first, and the desktop asks again later.
+Until it succeeds it does not touch the source's freshness state: cancelled,
+failed or left behind by a daemon that stopped, it leaves the book as it was,
+and reports stay as ready as before. Its job row records the outcome. A sync
+the user starts takes its place and reports failures as always.
 
 Every user-triggered `ui.wallets.sync` or `ui.wallets.sync_checked`
 (unless `process_journals: false`),

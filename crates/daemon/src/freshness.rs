@@ -26,6 +26,8 @@ struct Active {
     id: String,
     cancel: Cancellation,
     consent: Option<Arc<Consent>>,
+    /// A live update asked for it, not the user.
+    unattended: bool,
     worker: JoinHandle<Finished>,
     /// The worker already wrote its response (a journal refresh replies
     /// before its deferred checkpoint and close). A client may answer that
@@ -92,6 +94,10 @@ impl Requests {
 
     pub(crate) fn running(&self) -> bool {
         self.active.is_some()
+    }
+
+    fn unattended(&self) -> bool {
+        self.active.as_ref().is_some_and(|active| active.unattended)
     }
 
     pub(crate) fn polling(&self) -> bool {
@@ -319,6 +325,10 @@ impl Daemon {
 
     pub(crate) fn reap_freshness(&mut self, stop: bool) -> Result<(), AppError> {
         self.reap_graph(stop)?;
+        self.reap_active(stop)
+    }
+
+    fn reap_active(&mut self, stop: bool) -> Result<(), AppError> {
         if let Some(book) = self.freshness_requests.closing.as_mut() {
             book.close()?;
             self.freshness_requests.closing = None;
@@ -400,7 +410,23 @@ impl Daemon {
                     | "test.freshness.graph.pending"
             )
         {
-            return Err(busy());
+            if !self.freshness_requests.unattended() {
+                return Err(busy());
+            }
+            // Nobody waits for this sync. It has its own connection to the
+            // book, so reads go on beside it; for anything else it ends.
+            if !crate::is_plain_read(kind) {
+                return self.end_unattended_sync();
+            }
+        }
+        Ok(())
+    }
+
+    /// Ends the sync a live update asked for. It comes back later: one that
+    /// did not finish leaves no trace.
+    pub(crate) fn end_unattended_sync(&mut self) -> Result<(), AppError> {
+        if self.freshness_requests.unattended() {
+            return self.reap_active(true);
         }
         Ok(())
     }
@@ -485,21 +511,16 @@ impl Daemon {
                 "Wallet sync requires its direct-sync reference path",
             ));
         }
-        // Refused before anything is queued: a job that fails would mark the
-        // wallet's source as failed although nothing is wrong with it.
-        let live = match get(args, "live_binding") {
-            Some(binding) => Some(crate::live_updates::granted(
-                book.as_mut(),
-                get(args, "expected_wallet_id"),
-                binding,
-            )?),
-            None => None,
-        };
+        let live = get(args, "live_binding");
+        if let Some(binding) = live {
+            let wallet = get(args, "expected_wallet_id");
+            crate::live_updates::granted(book.as_mut(), wallet, binding)?;
+        }
         let consent = plan
             .as_ref()
-            .map(|plan| match &live {
+            .map(|plan| match live {
                 None => Ok(Consent::explicit_trigger(plan)),
-                Some(binding) => Consent::live_update(plan, binding),
+                Some(_) => Consent::live_update(plan),
             })
             .transpose()?
             .map(Arc::new);
@@ -618,6 +639,7 @@ impl Daemon {
             id: id.into(),
             cancel,
             consent,
+            unattended: live.is_some(),
             worker,
             replied,
         });
@@ -637,6 +659,7 @@ mod tests {
             id: "process".into(),
             cancel: Cancellation::default(),
             consent: None,
+            unattended: false,
             worker: std::thread::spawn(move || {
                 // The worker's tail: still running until released.
                 let _ = hold.recv();

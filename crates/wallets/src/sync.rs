@@ -191,6 +191,37 @@ pub fn resolve_backend(
     current.resolve_configured(conn, Some(name))
 }
 
+/// The Electrum server a Bitcoin wallet of the user's syncs from, if they marked
+/// it as their own and the wallet has no other source.
+pub(crate) fn own_electrum(
+    conn: &Connection,
+    backends: &kassiber_setup::backends::Config,
+    kind: &str,
+    config_json: &str,
+    config: &Json,
+    network: &str,
+) -> Option<Json> {
+    if !matches!(kind, "address" | "descriptor" | "xpub")
+        || [
+            "sync_source",
+            "deprecated",
+            "source_file",
+            "btcpay_provenance",
+        ]
+        .iter()
+        .any(|key| config.get(*key).is_some_and(crate::descriptors::truthy))
+    {
+        return None;
+    }
+    let name = crate::freshness::sources::onchain_backend_selection(kind, config_json)?;
+    let backend = resolve_backend(conn, backends, &name).ok()?;
+    (backend["kind"] == "electrum"
+        && backend["infrastructure_owner"] == "self"
+        && backend["chain"].as_str().unwrap_or("bitcoin") == "bitcoin"
+        && kassiber_custody::evidence::network("bitcoin", &backend["network"]).ok()? == network)
+        .then_some(backend)
+}
+
 impl Sync {
     pub fn new(
         conn: &Connection,

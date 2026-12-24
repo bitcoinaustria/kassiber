@@ -70,7 +70,6 @@ impl App {
             && self.cycle.phase == Phase::Idle
             && !self.busy.processing
             && !self.busy.syncing
-            && !crate::wallets::live::syncing(self)
             && !self.busy.rate_refresh
             && !crate::custody::updating(self)
             && !self.review.rv.refresh_pending

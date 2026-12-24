@@ -4,10 +4,7 @@
 //!
 //! Nothing connects until [`Sessions::apply`] names a wallet and its binding,
 //! which the desktop does only while that wallet's switch is on.
-use crate::{
-    addresses, database_error, descriptors, freshness::sources::onchain_backend_selection,
-    publication::row::or_text, scan::script_hash_bytes,
-};
+use crate::{addresses, database_error, publication::row::or_text, scan::script_hash_bytes, sync};
 use kassiber_chain::{Backend, Consent, ElectrumClient};
 use kassiber_envelope::{get, py_str, AppError};
 use kassiber_net::Gate;
@@ -19,14 +16,14 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, MutexGuard,
     },
     time::{Duration, Instant},
 };
 
 type Result<T> = std::result::Result<T, AppError>;
 
-/// How soon a switched-off or revoked connection is noticed while it waits.
+/// How soon a waiting connection notices new scripts.
 const SLICE: Duration = Duration::from_secs(1);
 const REPLY: Duration = Duration::from_secs(15);
 const PING: Duration = Duration::from_secs(60);
@@ -57,87 +54,20 @@ const ROUTE: [&str; 7] = [
     "insecure",
 ];
 
-fn stopped() -> AppError {
-    AppError::new("cancelled", "Live updates were switched off")
-}
-
-/// The consent no longer covers what a sync would contact.
-pub fn changed() -> AppError {
-    AppError::new(
-        "stale_context",
-        "The wallet or its server changed since live updates were switched on",
-    )
-}
-
 /// A wallet that can have live updates, and what the consent covers: this
 /// wallet's keys on this server. Any change to either gives another binding.
 pub struct Target {
     pub wallet: String,
     pub backend_name: String,
     pub binding: String,
+    route: Value,
     backend: Value,
 }
 
-/// `None` unless the wallet is a plain Bitcoin descriptor wallet on an Electrum
-/// server marked as the user's own, with no other source an update would
-/// contact. Public servers should not carry standing connections.
-fn binding(
-    book: &str,
-    profile: &str,
-    wallet: &str,
-    config: &Value,
-    backend: &Value,
-) -> Option<String> {
-    let other_source = [
-        "btcpay_provenance",
-        "deprecated",
-        "samourai",
-        "source_file",
-        "sync_source",
-    ];
-    if !matches!(config["chain"].as_str(), None | Some("" | "bitcoin"))
-        || other_source
-            .iter()
-            .any(|key| config.get(*key).is_some_and(descriptors::truthy))
-        || backend["kind"] != "electrum"
-        || !matches!(backend["chain"].as_str(), None | Some("" | "bitcoin"))
-        || backend["infrastructure_owner"] != "self"
-    {
-        return None;
-    }
-    // The book's own random identity keeps the saved value from confirming a
-    // guess at the wallet's keys.
-    let covered = json!([
-        "live-updates-v1",
-        book,
-        profile,
-        wallet,
-        KEYS.map(|key| &config[key]),
-        ROUTE.map(|key| &backend[key]),
-    ]);
-    Some(
-        Sha256::digest(covered.to_string())
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect(),
-    )
-}
-
-/// The binding of one wallet and server, for the sync that a notice starts.
-pub(crate) fn binding_of(
-    conn: &Connection,
-    profile: &str,
-    wallet: &str,
-    config: &Value,
-    backend: &Value,
-) -> Result<Option<String>> {
-    Ok(crate::sync::database_identity(conn)?
-        .map(|id| or_text(&id))
-        .and_then(|book| binding(&book, profile, wallet, config, backend)))
-}
-
-/// The active book's wallets that can have live updates: synced once and not
-/// paused. Local reads only.
+/// The active book's wallets that can have live updates: plain Bitcoin
+/// descriptor wallets on a server of the user's own, synced once and not
+/// paused. Public servers should not carry standing connections. Local reads
+/// only.
 pub struct Offer<'a> {
     conn: &'a Connection,
     scope: Value,
@@ -155,13 +85,12 @@ pub fn offer<'a>(conn: &'a Connection, config: &Config, gate: Gate) -> Result<Of
         gate,
         targets: Vec::new(),
     };
-    let Some(book) = crate::sync::database_identity(conn)?.map(|id| or_text(&id)) else {
+    let (Some(book), Some((network, instance))) = (
+        sync::database_identity(conn)?,
+        crate::network::binding(conn, &profile)?,
+    ) else {
         return Ok(offer);
     };
-    let Some((network, instance)) = crate::network::binding(conn, &profile)? else {
-        return Ok(offer);
-    };
-    let mut servers = BTreeMap::new();
     let mut statement = conn
         .prepare(
             "SELECT w.id,w.config_json FROM wallets w JOIN freshness_source_states f
@@ -177,31 +106,48 @@ pub fn offer<'a>(conn: &'a Connection, config: &Config, gate: Gate) -> Result<Of
         let Ok(settings) = serde_json::from_str::<Value>(&raw) else {
             continue;
         };
-        if addresses::policy(conn, &profile, &network, instance.as_deref(), &raw).is_err() {
-            continue;
-        }
-        let Some(name) = onchain_backend_selection("descriptor", &raw) else {
-            continue;
-        };
-        let Some(backend) = servers
-            .entry(name.clone())
-            .or_insert_with(|| crate::sync::resolve_backend(conn, config, &name).ok())
+        let Some(backend) =
+            sync::own_electrum(conn, config, "descriptor", &raw, &settings, &network)
         else {
             continue;
         };
-        if let Some(binding) = binding(&book, &profile, &wallet, &settings, backend) {
-            offer.targets.push(Target {
-                wallet,
-                backend_name: backend["name"].as_str().unwrap_or(&name).to_owned(),
-                binding,
-                backend: backend.clone(),
-            });
+        if addresses::policy(conn, &profile, &network, instance.as_deref(), &raw).is_err() {
+            continue;
         }
+        let route = json!(ROUTE.map(|key| &backend[key]));
+        // The book's own random identity keeps the saved value from confirming
+        // a guess at the wallet's keys.
+        let covered = json!([
+            "live-updates-v1",
+            or_text(&book),
+            profile,
+            wallet,
+            KEYS.map(|key| &settings[key]),
+            route,
+        ]);
+        offer.targets.push(Target {
+            wallet,
+            backend_name: backend["name"].as_str().unwrap_or_default().to_owned(),
+            binding: Sha256::digest(covered.to_string())
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect(),
+            route,
+            backend,
+        });
     }
     Ok(offer)
 }
 
 impl Offer<'_> {
+    /// Whether a switch that was turned on for `binding` still covers what a
+    /// sync of `wallet` would contact.
+    pub fn covers(&self, wallet: &str, binding: &str) -> bool {
+        self.targets
+            .iter()
+            .any(|target| target.wallet == wallet && target.binding == binding)
+    }
+
     /// The scripts the last sync covered: every revealed address and the
     /// wallet's own lookahead, which that sync already asked the server about.
     fn scripts(&self, wallet: &str) -> Result<BTreeSet<String>> {
@@ -223,31 +169,39 @@ impl Offer<'_> {
 pub enum Event {
     /// The server reports a change, or the connection just opened and missed
     /// what came before: a sync should look now.
-    Changed(Vec<String>),
-    /// The connection is gone; another attempt follows.
-    Lost(Vec<String>),
+    Changed(BTreeSet<String>),
+    /// The connection is gone. Unless something ended it, another attempt
+    /// follows.
+    Lost(BTreeSet<String>),
 }
 /// Takes an event; `false` once nobody listens any more.
 pub type Sink = Arc<dyn Fn(Event) -> bool + Send + Sync>;
+
+struct Watched {
+    binding: String,
+    scripts: BTreeSet<String>,
+}
 
 #[derive(Default)]
 struct Shared {
     cancelled: AtomicBool,
     live: AtomicBool,
-    /// Counts replacements of `wallets`.
+    /// Counts changes to `wallets`.
     revision: AtomicU64,
-    /// The script hashes watched for each wallet.
-    wallets: Mutex<BTreeMap<String, BTreeSet<String>>>,
+    wallets: Mutex<BTreeMap<String, Watched>>,
 }
 
 impl Shared {
-    fn wallets(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, BTreeSet<String>>> {
+    fn wallets(&self) -> MutexGuard<'_, BTreeMap<String, Watched>> {
         self.wallets.lock().unwrap_or_else(|e| e.into_inner())
     }
-    fn watching(&self, changed: &HashSet<String>) -> Vec<String> {
+    fn names(&self) -> BTreeSet<String> {
+        self.wallets().keys().cloned().collect()
+    }
+    fn watching(&self, changed: &HashSet<String>) -> BTreeSet<String> {
         self.wallets()
             .iter()
-            .filter(|(_, scripts)| changed.iter().any(|hash| scripts.contains(hash)))
+            .filter(|(_, watched)| changed.iter().any(|hash| watched.scripts.contains(hash)))
             .map(|(wallet, _)| wallet.clone())
             .collect()
     }
@@ -259,13 +213,44 @@ impl Shared {
     }
 }
 
+fn stopped() -> AppError {
+    AppError::new("cancelled", "Live updates were switched off")
+}
+
 /// One connection per server, however many of its wallets have the switch on:
 /// servers limit the connections of one address.
 struct Session {
-    backend: Value,
-    bindings: BTreeMap<String, String>,
+    route: Value,
     consent: Consent,
     shared: Arc<Shared>,
+}
+
+impl Session {
+    fn start(target: &Target, gate: &Gate, sink: &Sink) -> Result<Self> {
+        let backend = Backend::new(&target.backend, true)?;
+        let consent = Consent::narrowly_scoped(backend.request());
+        let shared = Arc::new(Shared::default());
+        let (grant, state, gate, sink) =
+            (consent.clone(), shared.clone(), gate.clone(), sink.clone());
+        std::thread::Builder::new()
+            .name("wallet-live-updates".into())
+            .spawn(move || run(&backend, &grant, &gate, &state, &sink))
+            .map_err(|_| AppError::new("internal_error", "Could not start live updates"))?;
+        Ok(Self {
+            route: target.route.clone(),
+            consent,
+            shared,
+        })
+    }
+
+    fn watch(&self, target: &Target, scripts: BTreeSet<String>) {
+        let watched = Watched {
+            binding: target.binding.clone(),
+            scripts,
+        };
+        self.shared.wallets().insert(target.wallet.clone(), watched);
+        self.shared.revision.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 impl Drop for Session {
@@ -280,17 +265,39 @@ impl Drop for Session {
 pub struct Sessions(Vec<Session>);
 
 impl Sessions {
-    /// Ends every connection and names the wallets that had one.
-    pub fn stop(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.0)
-            .iter()
-            .flat_map(|session| session.bindings.keys().cloned())
-            .collect()
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Ends every connection with a wallet that `offer` no longer lists under
+    /// the binding it was switched on for, or all of them without a book.
+    /// Names the wallets that lost theirs.
+    pub fn recheck(&mut self, offer: Option<&Offer<'_>>) -> BTreeSet<String> {
+        self.keep(|wallet, binding| offer.is_some_and(|offer| offer.covers(wallet, binding)))
+    }
+
+    /// The server forgets a wallet's scripts only with the socket, so a wallet
+    /// that has to go takes its connection along.
+    fn keep(&mut self, covered: impl Fn(&str, &str) -> bool) -> BTreeSet<String> {
+        let mut lost = BTreeSet::new();
+        self.0.retain(|session| {
+            let wallets = session.shared.wallets();
+            let keep = wallets.iter().all(|(id, w)| covered(id, &w.binding));
+            if !keep {
+                lost.extend(wallets.keys().cloned());
+            }
+            keep
+        });
+        lost
     }
 
     /// `"live"`, `"connecting"` (also between attempts), or `"off"`.
-    pub fn state(&self, wallet: &str) -> &'static str {
-        match self.0.iter().find(|s| s.bindings.contains_key(wallet)) {
+    pub fn state(&self, target: &Target) -> &'static str {
+        let session = self.0.iter().find(|session| {
+            (session.shared.wallets().get(&target.wallet))
+                .is_some_and(|watched| watched.binding == target.binding)
+        });
+        match session {
             Some(session) if session.shared.live.load(Ordering::SeqCst) => "live",
             Some(_) => "connecting",
             None => "off",
@@ -299,104 +306,29 @@ impl Sessions {
 
     /// Makes the running connections cover exactly the `wanted` wallets
     /// (wallet to binding) that `offer` still offers under that binding.
-    pub fn apply(
-        &mut self,
-        offer: &Offer<'_>,
-        wanted: &BTreeMap<String, String>,
-        sink: &Sink,
-    ) -> Result<()> {
-        let mut servers: Vec<(&Value, BTreeMap<String, String>)> = Vec::new();
+    pub fn apply(&mut self, offer: &Offer<'_>, wanted: &BTreeMap<String, String>, sink: &Sink) {
+        let wants = |wallet: &str, binding: &str| {
+            wanted.get(wallet).is_some_and(|b| b == binding) && offer.covers(wallet, binding)
+        };
+        self.keep(wants);
         for target in &offer.targets {
-            if wanted.get(&target.wallet) != Some(&target.binding) {
+            // After a sync that failed there are no addresses to watch. A
+            // connection that has them goes on.
+            let Some(scripts) = wants(&target.wallet, &target.binding)
+                .then(|| offer.scripts(&target.wallet).ok())
+                .flatten()
+            else {
                 continue;
-            }
-            let at = match servers.iter().position(|(b, _)| *b == &target.backend) {
-                Some(at) => at,
-                None => {
-                    servers.push((&target.backend, BTreeMap::new()));
-                    servers.len() - 1
-                }
             };
-            servers[at]
-                .1
-                .insert(target.wallet.clone(), target.binding.clone());
-        }
-        // A wallet that left takes its connection along: the server forgets
-        // its scripts only with the socket. The others connect again below.
-        self.0.retain(|session| {
-            servers.iter().any(|(backend, bindings)| {
-                **backend == session.backend
-                    && session
-                        .bindings
-                        .iter()
-                        .all(|(wallet, binding)| bindings.get(wallet) == Some(binding))
-            })
-        });
-        for (backend, bindings) in servers {
-            let running = self.0.iter().position(|s| s.backend == *backend);
-            let mut scripts = BTreeMap::new();
-            for wallet in bindings.keys() {
-                match offer.scripts(wallet) {
-                    Ok(found) => {
-                        scripts.insert(wallet.clone(), found);
-                    }
-                    // A failed sync hides the addresses until the next good
-                    // one; a connection that watches them already goes on.
-                    Err(_) => {
-                        if let Some(kept) =
-                            running.and_then(|at| self.0[at].shared.wallets().get(wallet).cloned())
-                        {
-                            scripts.insert(wallet.clone(), kept);
-                        }
-                    }
-                }
-            }
-            let bindings = bindings
-                .into_iter()
-                .filter(|(wallet, _)| scripts.contains_key(wallet))
-                .collect::<BTreeMap<_, _>>();
-            if let Some(at) = running {
-                let session = &mut self.0[at];
-                session.bindings = bindings;
-                let mut current = session.shared.wallets();
-                if *current != scripts {
-                    *current = scripts;
-                    session.shared.revision.fetch_add(1, Ordering::SeqCst);
-                }
-            } else if !bindings.is_empty() {
+            if let Some(session) = self.0.iter().find(|s| s.route == target.route) {
+                session.watch(target, scripts);
+            } else if let Ok(session) = Session::start(target, &offer.gate, sink) {
                 // A server setting that cannot be used leaves the wallet `off`.
-                self.0
-                    .extend(start(backend, bindings, scripts, &offer.gate, sink.clone()));
+                session.watch(target, scripts);
+                self.0.push(session);
             }
         }
-        Ok(())
     }
-}
-
-fn start(
-    settings: &Value,
-    bindings: BTreeMap<String, String>,
-    scripts: BTreeMap<String, BTreeSet<String>>,
-    gate: &Gate,
-    sink: Sink,
-) -> Result<Session> {
-    let backend = Backend::new(settings, true)?;
-    let consent = Consent::narrowly_scoped(backend.request());
-    let shared = Arc::new(Shared {
-        wallets: Mutex::new(scripts),
-        ..Shared::default()
-    });
-    let (grant, state, gate) = (consent.clone(), shared.clone(), gate.clone());
-    std::thread::Builder::new()
-        .name("wallet-live-updates".into())
-        .spawn(move || run(&backend, &grant, &gate, &state, &sink))
-        .map_err(|_| AppError::new("internal_error", "Could not start live updates"))?;
-    Ok(Session {
-        backend: settings.clone(),
-        bindings,
-        consent,
-        shared,
-    })
 }
 
 fn run(backend: &Backend, grant: &Consent, gate: &Gate, shared: &Shared, sink: &Sink) {
@@ -405,9 +337,7 @@ fn run(backend: &Backend, grant: &Consent, gate: &Gate, shared: &Shared, sink: &
         let started = Instant::now();
         let _ = listen(backend, grant, gate, shared, sink);
         let was_live = shared.live.swap(false, Ordering::SeqCst);
-        if shared.check().is_err()
-            || was_live && !sink(Event::Lost(shared.wallets().keys().cloned().collect()))
-        {
+        if shared.check().is_err() || was_live && !sink(Event::Lost(shared.names())) {
             return;
         }
         if was_live && started.elapsed() >= STEADY {
@@ -438,62 +368,55 @@ fn listen(
         &check,
     )?;
     let mut subscribed = HashSet::new();
+    let mut known = BTreeSet::new();
     let mut covered = None;
     let mut heard = Instant::now();
     loop {
         check()?;
+        let mut changed = BTreeSet::new();
         let revision = shared.revision.load(Ordering::SeqCst);
         if covered != Some(revision) {
+            let names = shared.names();
             let missing = shared
                 .wallets()
                 .values()
-                .flatten()
+                .flat_map(|watched| &watched.scripts)
                 .filter(|hash| !subscribed.contains(*hash))
                 .cloned()
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect::<Vec<_>>();
             let statuses = client.subscribe_scripts(&missing, REPLY, &check)?;
-            let first = covered.replace(revision).is_none();
-            let changed = if first {
-                // What happened while no connection was open is unknown.
-                shared.live.store(true, Ordering::SeqCst);
-                shared.wallets().keys().cloned().collect()
-            } else {
-                // Addresses the last sync added; it saw them unused.
-                let used = missing
-                    .iter()
-                    .zip(&statuses)
-                    .filter(|(_, status)| !status.is_null())
-                    .map(|(hash, _)| hash.clone())
-                    .collect();
-                shared.watching(&used)
-            };
+            covered = Some(revision);
+            shared.live.store(true, Ordering::SeqCst);
+            // The last sync saw the addresses it added as unused. What a wallet
+            // missed before this connection had it is unknown.
+            let used = missing
+                .iter()
+                .zip(&statuses)
+                .filter(|(_, status)| !status.is_null())
+                .map(|(hash, _)| hash.clone())
+                .collect();
+            changed = shared.watching(&used);
+            changed.extend(names.difference(&known).cloned());
+            known = names;
             subscribed.extend(missing);
-            if !changed.is_empty() && !sink(Event::Changed(changed)) {
-                return Err(stopped());
+        } else if let Some(hash) = client.next_change(Instant::now() + SLICE)? {
+            heard = Instant::now();
+            let mut hashes = HashSet::from([hash]);
+            // One payment often touches several scripts.
+            let together = Instant::now() + Duration::from_millis(200);
+            while let Some(hash) = client.next_change(together)? {
+                hashes.insert(hash);
             }
+            changed = shared.watching(&hashes);
+        } else if heard.elapsed() >= PING {
+            client.ping(REPLY)?;
+            heard = Instant::now();
         }
-        match client.next_change(Instant::now() + SLICE)? {
-            Some(hash) => {
-                heard = Instant::now();
-                let mut hashes = HashSet::from([hash]);
-                // One payment often touches several scripts.
-                let together = Instant::now() + Duration::from_millis(200);
-                while let Some(hash) = client.next_change(together)? {
-                    hashes.insert(hash);
-                }
-                let changed = shared.watching(&hashes);
-                check()?;
-                if !changed.is_empty() && !sink(Event::Changed(changed)) {
-                    return Err(stopped());
-                }
-            }
-            None if heard.elapsed() >= PING => {
-                client.ping(REPLY)?;
-                heard = Instant::now();
-            }
-            None => {}
+        check()?;
+        if !changed.is_empty() && !sink(Event::Changed(changed)) {
+            return Err(stopped());
         }
     }
 }
