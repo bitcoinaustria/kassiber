@@ -19,7 +19,8 @@ if [[ "$record" != $'KLEDGER1\n'"$pin" ]]; then
     printf 'Pinned image: %s\nBuilt record: %s\n' "$pin" "$record" >&2
     exit 1
 fi
-"$CARGO_TARGET_DIR/release/kassiber-ledger-prover" verify crates/kassiber-verify/testdata/export.kproof crates/kassiber-verify/testdata/export.csv >/dev/null
+verified=$("$CARGO_TARGET_DIR/release/kassiber-ledger-prover" verify crates/kassiber-verify/testdata/export-current.kproof crates/kassiber-verify/testdata/export.csv)
+[[ "$verified" == *"\"image\":\"$pin\""* ]] || { echo "Test receipt is for a different program" >&2; exit 1; }
 mkdir -p "$output"
 printf '%s\n' "$record" >"$output/kassiber-ledger-v1-$commit.txt"
 cp "$guest" "$output/kassiber-calculation.elf"

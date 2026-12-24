@@ -10,6 +10,8 @@ use ssh_key::{PublicKey, SshSig};
 pub const MAGIC: &[u8] = b"KPROOF1\n";
 pub const MAX_BYTES: usize = 1024 * 1024;
 pub const LOCAL_IMAGE: &str = include_str!("ledger-image.txt");
+// Keep existing unsigned exports readable after the exact-division optimization.
+const FIRST_EXPORT_IMAGE: &str = "2b18c92cc8d8cbbd9ffdde04d37bfdd3d1e2c4e3fe357054162ca5828780a6cf";
 // Original, calculation-only development image. It cannot issue export proofs.
 const LEGACY_IMAGE: &str = "7ff1811ca8b184fcbe7ebf0bc02cff4f878bf3a739fbcecad1329fe432bfc53e";
 const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILAm3bbSbPI3QCjLFDrMPP1vGhqt3O3BieWJhTGToVBy kassiber-release";
@@ -102,7 +104,9 @@ fn verify_with_key(bytes: &[u8], key: &str, export: bool) -> Result<String> {
     let signature = field(&mut rest, 4096)?;
     let release = if manifest.is_empty()
         && signature.is_empty()
-        && (id.to_string() == LOCAL_IMAGE.trim() || (!export && id.to_string() == LEGACY_IMAGE))
+        && (id.to_string() == LOCAL_IMAGE.trim()
+            || id.to_string() == FIRST_EXPORT_IMAGE
+            || (!export && id.to_string() == LEGACY_IMAGE))
     {
         Value::Null
     } else {

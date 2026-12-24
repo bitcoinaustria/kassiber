@@ -20,8 +20,9 @@ KEXPORT1 proves processing of the matching bytes. An optional
 with the figures visible in the report. Legacy calculation-only files use
 `ledger::verify_ledger` or `ledger_pdf::verify_ledger_pdf`. The APIs return
 JSON with the verified journal, program image ID and an optional release.
-A null release means the pinned development image only. For a signed
-result require a non-null release. Never use a QR comparison as a fallback
+A null release means an unsigned development image. The verifier retains
+the previous export image and the original calculation-only image for
+older files. For a signed result require a non-null release. Never use a QR comparison as a fallback
 for a failed calculation. See [the precise claim and build steps](../../docs/reference/calculation-proofs.md).
 
 KPROOF1 starts with ASCII KPROOF1 and LF. Each of the next four fields has

@@ -129,6 +129,18 @@ mod tests {
     }
 
     #[test]
+    fn current_and_previous_export_images_remain_distinct_and_unsigned() {
+        let current =
+            ledger::verify_export(include_bytes!("../testdata/export-current.kproof")).unwrap();
+        let data: Value = serde_json::from_str(&current).unwrap();
+        assert_eq!(data["image"], ledger::LOCAL_IMAGE.trim());
+        assert!(data["release"].is_null());
+        let old: Value = serde_json::from_str(&ledger::verify_export(RECEIPT).unwrap()).unwrap();
+        assert_ne!(old["image"], data["image"]);
+        assert_eq!(old["report"], data["report"]);
+    }
+
+    #[test]
     fn png_chunk_rejects_truncation_and_changes() {
         let mut png = PNG.to_vec();
         png.resize(33, 0);

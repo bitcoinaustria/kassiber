@@ -134,6 +134,32 @@ fn show(result: &Result<Decimal, DecimalError>) -> String {
 }
 
 #[test]
+fn exact_division_preserves_preferred_exponents_and_rounding() {
+    for (a, b) in [
+        ("1000000000000", "100000000000"),
+        ("-1234567890", "100000000000"),
+        ("123456789", "100000000000"),
+        ("125", "8"),
+        ("21.00", "-7.0"),
+        ("128", "625"),
+        ("1", "1e-999999"),
+        ("-125e-999999", "1000"),
+        ("340282366920938463463374607431768211455", "1"),
+    ] {
+        let a = a.parse::<Decimal>().unwrap();
+        let b = b.parse::<Decimal>().unwrap();
+        for mode in ROUNDINGS {
+            for prec in PRECISIONS {
+                let ctx = Context::new(prec, mode);
+                let fast = a.div(&b, &ctx);
+                let slow = forced(&a).div(&forced(&b), &ctx);
+                assert!(same(&fast, &slow), "{a} / {b} at {prec}:{mode:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn fast_paths_match_the_bignum_paths() {
     let cases: usize = std::env::var("KASSIBER_DECIMAL_DIFFERENTIAL_CASES")
         .ok()
