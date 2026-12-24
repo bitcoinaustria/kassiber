@@ -67,8 +67,7 @@ windows-native-keyring-store = "1.0.0"
 zbus-secret-service-keyring-store = { version = "1.0.0", features = ["rt-tokio-crypto-rust"] }
 
 [dev-dependencies]
-# BBQR and BC-UR test frames (src/wallets/add).
-miniz_oxide = "0.8.9"
+# BC-UR test frames (src/wallets/add/scanner.rs).
 ur = "=0.5.2"
 # Test harnesses render headless frames and inspect the accessibility tree even without tooling.
 rune = { git = "https://github.com/anomalyco/rune", rev = "974a6c17c2a99c0d04e817ebe3fb7d29394bd37b", default-features = false, features = ["devtools"] }

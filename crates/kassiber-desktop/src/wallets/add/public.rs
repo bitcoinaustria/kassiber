@@ -5,7 +5,7 @@ use crate::{
     app::{App, Reply},
     i18n::{Lang, t_in},
 };
-use kassiber_qr_frames::Refusal;
+use kassiber_qr_frames::{Refusal, is_frame};
 use rune::{TextEdit, Tx};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -92,10 +92,18 @@ pub(super) fn editable(a: &App) -> bool {
         && review(a).is_none()
 }
 
+/// Whether the field holds captured QR code frames, which only this import can read.
+pub(super) fn frames(a: &App) -> bool {
+    available(a) && is_frame(&st(a).form.wallet_material.text)
+}
+
 pub(super) fn ready(a: &App) -> bool {
     let f = &st(a).form;
     if !editable(a) || !st(a).import.accounts.is_empty() {
         return false;
+    }
+    if frames(a) {
+        return true;
     }
     match wallet_material::detect(&f.wallet_material.text).kind {
         wallet_material::Kind::Empty | wallet_material::Kind::Unknown => false,
@@ -246,7 +254,12 @@ pub(super) fn answer(a: &mut App, r: &Reply) {
     }
     let why = r.error_detail["details"]["reason"].as_str();
     match why.and_then(Refusal::from_code) {
-        Some(why) => stm(a).setup_error = Some(refusal(why, a.prefs.lang)),
+        Some(why) => {
+            if why == Refusal::PrivateKey {
+                stm(a).form.wallet_material = TextEdit::default();
+            }
+            stm(a).setup_error = Some(refusal(why, a.prefs.lang));
+        }
         None => refuse(a),
     }
 }
@@ -365,6 +378,20 @@ mod tests {
         );
     }
 
+    fn refused(a: &mut App, id: &str, reason: &str) {
+        a.deliver_as(
+            "wallets.add.public",
+            id,
+            Reply {
+                kind: "ui.wallets.read_public_export".into(),
+                data: Value::Null,
+                error: Some("refused".into()),
+                error_detail: json!({"code":"validation","details":{"reason":reason}}),
+                elapsed: std::time::Duration::ZERO,
+            },
+        );
+    }
+
     #[test]
     fn a_refused_qr_capture_says_why() {
         let mut a = start();
@@ -374,20 +401,39 @@ mod tests {
         ] {
             file(&mut a, Some(Path::new("/synthetic")));
             let id = request_id(&a);
-            a.deliver_as(
-                "wallets.add.public",
-                &id,
-                Reply {
-                    kind: "ui.wallets.read_public_export".into(),
-                    data: Value::Null,
-                    error: Some("refused".into()),
-                    error_detail: json!({"code":"validation","details":{"reason":reason}}),
-                    elapsed: std::time::Duration::ZERO,
-                },
-            );
+            refused(&mut a, &id, reason);
             let expected = t_in(&format!("connections:{key}"), a.prefs.lang);
             assert_eq!(st(&a).setup_error, Some(expected));
         }
+    }
+
+    #[test]
+    fn a_pasted_private_code_leaves_the_field_and_a_damaged_one_stays() {
+        for (reason, kept) in [("private_key", false), ("unreadable", true)] {
+            let mut a = start();
+            stm(&mut a).form.wallet_material = TextEdit::new("ur:crypto-seed/oeadgd");
+            assert!(frames(&a) && ready(&a));
+            preview(&mut a);
+            let id = request_id(&a);
+            refused(&mut a, &id, reason);
+            assert_eq!(!st(&a).form.wallet_material.text.is_empty(), kept);
+            assert!(st(&a).setup_error.is_some());
+        }
+    }
+
+    #[test]
+    fn frames_count_only_where_the_public_import_reads_them() {
+        let text = "ur:crypto-account/1-3/oead";
+        let mut a = start();
+        stm(&mut a).form.wallet_material = TextEdit::new(text);
+        assert!(frames(&a));
+        // A source without that import, and the edit form's detector.
+        a.ov.add_selected = Some("liquid-descriptor");
+        assert!(!frames(&a) && !ready(&a));
+        assert_eq!(
+            wallet_material::detect(text).kind,
+            wallet_material::Kind::Unknown
+        );
     }
 
     #[test]

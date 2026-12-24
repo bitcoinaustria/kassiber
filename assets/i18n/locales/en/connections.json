@@ -1028,18 +1028,8 @@
     "couldNotSwitch": "Could not switch camera.",
     "useScannedText": "Use scanned text",
     "messages": {
-      "emptyFrame": "Empty QR frame ignored.",
       "waitingFrames": "Waiting for an animated QR code.",
       "framesInSingle": "This is an animated QR code. Switch to Auto to collect it.",
-      "hex": "Could not decode BBQR HEX payload.",
-      "base32": "Could not decode BBQR Base32 payload.",
-      "base32Padding": "Could not decode BBQR Base32 padding bits.",
-      "malformed": "Could not decode malformed BBQR frames.",
-      "empty": "The scanned BBQR payload was empty.",
-      "inflate": "Could not decompress the BBQR payload.",
-      "notUtf8": "The scanned BBQR payload is not valid UTF-8 text.",
-      "unsupportedEncoding": "BBQR encoding {{encoding}} is not supported.",
-      "notWalletMaterial": "BBQR type {{type}} is not a wallet export or descriptor.",
       "cameraNotFound": "Camera not found.",
       "cameraDenied": "Camera access was denied. Allow Kassiber to use the camera in System Settings."
     }
@@ -1067,6 +1057,7 @@
     "save": "Save wallet",
     "choose": "Choose an account by its script and first address.",
     "invalid": "Could not read this export. Check the book network and use a public descriptor, BSMS record, account key or a single QR image.",
+    "frames": "QR code content",
     "refused": {
       "not_a_wallet": "This QR code does not hold a public Bitcoin wallet Kassiber can read.",
       "private_key": "This QR code holds a private key. Kassiber did not keep it. Export the public account instead.",
@@ -1166,7 +1157,6 @@
         "descriptorJson": "Descriptor JSON export",
         "bsms": "BSMS descriptor record",
         "outputDescriptor": "Output descriptor",
-        "qrFrames": "QR code content",
         "ypub": "P2SH-wrapped SegWit (BIP49)",
         "zpub": "Native SegWit (BIP84)",
         "upub": "Testnet P2SH-wrapped SegWit",

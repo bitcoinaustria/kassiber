@@ -1028,18 +1028,8 @@
     "couldNotSwitch": "Die Kamera konnte nicht gewechselt werden.",
     "useScannedText": "Gescannten Text verwenden",
     "messages": {
-      "emptyFrame": "Leerer QR-Frame ignoriert.",
       "waitingFrames": "Warte auf einen animierten QR-Code.",
       "framesInSingle": "Das ist ein animierter QR-Code. Wechsle zu Auto, um ihn zu sammeln.",
-      "hex": "BBQR-HEX-Inhalt konnte nicht dekodiert werden.",
-      "base32": "BBQR-Base32-Inhalt konnte nicht dekodiert werden.",
-      "base32Padding": "BBQR-Base32-Füllbits konnten nicht dekodiert werden.",
-      "malformed": "Fehlerhafte BBQR-Frames konnten nicht dekodiert werden.",
-      "empty": "Der gescannte BBQR-Inhalt war leer.",
-      "inflate": "Der BBQR-Inhalt konnte nicht entpackt werden.",
-      "notUtf8": "Der gescannte BBQR-Inhalt ist kein gültiger UTF-8-Text.",
-      "unsupportedEncoding": "Die BBQR-Kodierung {{encoding}} wird nicht unterstützt.",
-      "notWalletMaterial": "BBQR-Typ {{type}} ist kein Wallet-Export und kein Descriptor.",
       "cameraNotFound": "Keine Kamera gefunden.",
       "cameraDenied": "Erlaube Kassiber in den Systemeinstellungen den Zugriff auf die Kamera."
     }
@@ -1067,6 +1057,7 @@
     "save": "Wallet speichern",
     "choose": "Wähle anhand des Skripts und der ersten Adresse ein Konto aus.",
     "invalid": "Export konnte nicht gelesen werden. Prüfe das Netzwerk des Buchs und verwende einen öffentlichen Deskriptor, einen BSMS-Datensatz, einen Kontoschlüssel oder ein einzelnes QR-Bild.",
+    "frames": "Inhalt eines QR-Codes",
     "refused": {
       "not_a_wallet": "Dieser QR-Code enthält keine öffentliche Bitcoin-Wallet, die Kassiber lesen kann.",
       "private_key": "Dieser QR-Code enthält einen privaten Schlüssel. Kassiber hat ihn nicht behalten. Exportiere stattdessen das öffentliche Konto.",
@@ -1166,7 +1157,6 @@
         "descriptorJson": "Descriptor-JSON-Export",
         "bsms": "BSMS-Descriptor-Eintrag",
         "outputDescriptor": "Output-Descriptor",
-        "qrFrames": "Inhalt eines QR-Codes",
         "ypub": "P2SH-wrapped SegWit (BIP49)",
         "zpub": "Native SegWit (BIP84)",
         "upub": "Testnet · P2SH-wrapped SegWit",

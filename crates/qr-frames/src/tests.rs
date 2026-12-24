@@ -40,7 +40,7 @@ fn published_registry_examples_decode_to_their_descriptors() {
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .collect();
     let (pairs, rest) = vectors.as_chunks::<2>();
-    assert!(rest.is_empty() && pairs.len() == 10);
+    assert!(rest.is_empty() && pairs.len() == 12);
     for [code, expected] in pairs {
         let expected = match Refusal::from_code(expected) {
             Some(refusal) => Err(refusal),
@@ -56,7 +56,7 @@ fn frames_count_up_in_any_order_and_repeats_change_nothing() {
     let frames = animation(8);
     let count = frames.iter().filter(|f| f.contains("-7/")).count();
     assert_eq!(count, 8, "{:?}", frames[0]);
-    let mut collector = ur::Collector::default();
+    let mut collector = Collector::default();
     assert_eq!(collector.progress(), None);
     for (known, i) in [6, 2, 0, 5, 3, 1].into_iter().enumerate() {
         assert_eq!(collector.push(&frames[i]), Ok(None));
@@ -74,7 +74,7 @@ fn frames_count_up_in_any_order_and_repeats_change_nothing() {
 
 #[test]
 fn a_missed_frame_is_recovered_from_mixed_ones() {
-    let mut collector = ur::Collector::default();
+    let mut collector = Collector::default();
     let frames = animation(60);
     let done = frames
         .iter()
@@ -105,15 +105,15 @@ fn two_animations_never_mix() {
         &other[1],
         &other[2],
         &bytes(b"text"),
-        "B$HU010161",
+        "B$HU010061",
         "wpkh(key)",
     ] {
-        let mut collector = ur::Collector::default();
+        let mut collector = Collector::default();
         assert_eq!(collector.push(&frames[0]), Ok(None));
         assert_eq!(collector.push(second), Err(Refusal::Mixed), "{second}");
     }
     // The same frame number again, from the other animation.
-    let mut collector = ur::Collector::default();
+    let mut collector = Collector::default();
     assert_eq!(collector.push(&frames[0]), Ok(None));
     assert_eq!(collector.push(&other[0]), Err(Refusal::Mixed));
     let finished = format!("{}\n{}", bytes(b"one"), bytes(b"two"));
@@ -142,7 +142,7 @@ fn a_broken_checksum_is_unreadable() {
 fn sizes_are_bounded_before_decoding() {
     let mut encoder = ::ur::Encoder::bytes(&vec![b'a'; EXPORT_LIMIT * 2], 1000).unwrap();
     assert_eq!(
-        ur::Collector::default().push(&encoder.next_part().unwrap()),
+        Collector::default().push(&encoder.next_part().unwrap()),
         Err(Refusal::TooLarge)
     );
     let long = format!("ur:bytes/{}", "ae".repeat(EXPORT_LIMIT + 64));
@@ -155,23 +155,26 @@ fn sizes_are_bounded_before_decoding() {
     );
 }
 
-/// An account key with the given script tags; `edit` adds or replaces a field.
+/// An account key with the given script tags. `field` adds one, or changes the coin of the
+/// path (field 6).
 fn key(e: &mut Encoder<&mut Vec<u8>>, tags: &[u64], field: Option<(u8, u32)>) {
     for tag in tags {
         e.tag(Tag::new(*tag)).unwrap();
     }
     let mut point = vec![2];
     point.extend(bitcoin::secp256k1::constants::GENERATOR_X);
-    e.map(3 + u64::from(field.is_some())).unwrap();
+    let coin = field.filter(|(f, _)| *f == 6).map(|(_, coin)| coin);
+    let added = field.filter(|(f, _)| *f != 6);
+    e.map(3 + u64::from(added.is_some())).unwrap();
     e.u8(3).unwrap().bytes(&point).unwrap();
     e.u8(4).unwrap().bytes(&[7; 32]).unwrap();
     e.u8(6).unwrap().tag(Tag::new(304)).unwrap().map(2).unwrap();
     e.u8(1).unwrap().array(6).unwrap();
-    for n in [84, 1, 3] {
+    for n in [84, coin.unwrap_or(1), 3] {
         e.u32(n).unwrap().bool(true).unwrap();
     }
     e.u8(2).unwrap().u32(0x0123_4567).unwrap();
-    match field {
+    match added {
         Some((2, _)) => e.u8(2).unwrap().bool(true).unwrap(),
         Some((5, coin)) => {
             e.u8(5).unwrap().tag(Tag::new(305)).unwrap().map(1).unwrap();
@@ -206,21 +209,36 @@ fn private_foreign_and_partial_keys_are_named() {
     for (field, refusal) in [
         ((2, 0), Refusal::PrivateKey),
         ((5, 145), Refusal::NotAWallet),
+        // Ethereum, with the coin only in the path.
+        ((6, 60), Refusal::NotAWallet),
         ((3, 0), Refusal::Unreadable),
         ((11, 0), Refusal::Unreadable),
     ] {
         let code = wrapped("crypto-output", |e| key(e, &[404, 303], Some(field)));
         assert_eq!(read(&code), Err(refusal), "{field:?}");
     }
-    let cosigner = wrapped("crypto-output", |e| key(e, &[401, 410, 303], None));
-    assert_eq!(read(&cosigner), Err(Refusal::Cosigner));
+    for tags in [
+        &[401, 410, 303][..],
+        &[401, 303],
+        &[400, 303],
+        &[400, 401, 303],
+    ] {
+        let cosigner = wrapped("crypto-output", |e| key(e, tags, None));
+        assert_eq!(read(&cosigner), Err(Refusal::Cosigner), "{tags:?}");
+    }
+    let other = wrapped("crypto-hdkey", |e| key(e, &[404], None));
+    assert_eq!(
+        read(&other),
+        Err(Refusal::Unreadable),
+        "a tag that is no key's"
+    );
     let trailing = wrapped("crypto-output", |e| {
         key(e, &[404, 303], None);
         e.u8(0).unwrap();
     });
     assert_eq!(read(&trailing), Err(Refusal::Unreadable));
     // Nesting is fixed by the grammar, not by the input.
-    let deep = wrapped("crypto-output", |e| key(e, &[400; 2000], None));
+    let deep = wrapped("crypto-output", |e| key(e, &[400; 500], None));
     assert_eq!(read(&deep), Err(Refusal::NotAWallet));
 }
 
@@ -251,7 +269,47 @@ fn a_file_of_bbqr_frames_reads_like_the_camera() {
         (format!("{one}\n{}", bytes(b"text")), Refusal::Mixed),
         ("B$HP010061".into(), Refusal::NotAWallet),
         ("B$HU0100ZZ".into(), Refusal::Unreadable),
+        ("B$HU01000".into(), Refusal::Unreadable),
+        ("B$XU010061".into(), Refusal::Unreadable),
+        ("B$HU0+0061".into(), Refusal::Unreadable),
     ] {
         assert_eq!(read(&text), Err(refusal), "{text}");
     }
+}
+
+#[test]
+fn bbqr_reads_base32_and_deflate_up_to_the_same_limit() {
+    let base32 = |bytes: &[u8]| {
+        let bits: String = bytes.iter().map(|b| format!("{b:08b}")).collect();
+        let five = bits.as_bytes().chunks(5);
+        five.map(|c| {
+            let digit = format!("{:0<5}", std::str::from_utf8(c).unwrap());
+            char::from(
+                b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"[usize::from_str_radix(&digit, 2).unwrap()],
+            )
+        })
+        .collect::<String>()
+    };
+    let deflate = |text: &str| miniz_oxide::deflate::compress_to_vec(text.as_bytes(), 6);
+    let plain = base32(DESCRIPTOR.as_bytes());
+    assert_eq!(read(&format!("b$2b0100{plain}")), Ok(DESCRIPTOR.into()));
+    let packed = base32(&deflate(DESCRIPTOR));
+    let (a, b) = packed.split_at(80);
+    let two = format!("B$ZJ0200{a}\nB$ZJ0201{b}");
+    assert_eq!(read(&two), Ok(DESCRIPTOR.into()));
+    let bomb = base32(&deflate(&"a".repeat(EXPORT_LIMIT + 1)));
+    assert_eq!(read(&format!("B$ZU0100{bomb}")), Err(Refusal::TooLarge));
+    // Leftover bits are padding, and padding is zero.
+    assert_eq!(read("B$2U0100AB"), Err(Refusal::Unreadable));
+}
+
+#[test]
+fn a_refusal_starts_over() {
+    let mut collector = Collector::default();
+    assert_eq!(collector.push("B$HU020061"), Ok(None));
+    assert_eq!(collector.progress(), Some((1, 2)));
+    assert_eq!(collector.push("B$HU030062"), Err(Refusal::Mixed));
+    assert_eq!(collector.progress(), None);
+    assert_eq!(collector.push("B$HU030062"), Ok(None));
+    assert_eq!(collector.progress(), Some((1, 3)));
 }

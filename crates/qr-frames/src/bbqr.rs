@@ -1,109 +1,87 @@
-//! BBQR frames (`B$` + encoding + file type + base-36 total and index + payload): HEX, Base32,
-//! or Base32 + raw DEFLATE with a 1 KB window.
+//! BBQR: `B$`, the encoding, the file type, the total and the index in base 36, the payload.
 
-const BBQR_PREFIX: &str = "B$";
-const BBQR_HEADER_LENGTH: usize = 8;
-const BASE32_ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+use crate::{Format, Frame, Refusal, EXPORT_LIMIT};
 
-/// One frame, taken apart.
-pub struct Frame {
-    pub total: u32,
-    pub index: u32,
-    pub encoding: char,
-    pub file_type: char,
-    payload: String,
+const HEADER: usize = 8;
+const BASE32: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Encoding {
+    Hex,
+    Base32,
+    /// Base32 of raw DEFLATE.
+    Deflate,
 }
 
-fn base36_pair(v: &str) -> Option<u32> {
-    (v.len() == 2
-        && v.bytes()
-            .all(|b| b.is_ascii_digit() || b.is_ascii_uppercase()))
-    .then(|| u32::from_str_radix(v, 36).ok())
-    .flatten()
+pub(crate) fn matches(text: &str) -> bool {
+    text.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("B$"))
 }
 
-pub fn parse(value: &str) -> Option<Frame> {
-    let t = value.trim().to_uppercase();
-    if !t.starts_with(BBQR_PREFIX)
-        || t.chars().count() < BBQR_HEADER_LENGTH
-        || !t.is_char_boundary(BBQR_HEADER_LENGTH)
-    {
-        return None;
+pub(crate) fn parse(text: String) -> Result<Frame, Refusal> {
+    let Some([b'B', b'$', encoding, kind, numbers @ ..]) = text.as_bytes().first_chunk::<HEADER>()
+    else {
+        return Err(Refusal::Unreadable);
+    };
+    // Text and JSON name themselves. Coordinators also send descriptors as binary, which then
+    // has to read as text.
+    if !matches!(kind, b'U' | b'J' | b'B') {
+        return Err(Refusal::NotAWallet);
     }
-    let total = base36_pair(t.get(4..6)?)?;
-    let index = base36_pair(t.get(6..8)?)?;
-    if total < 1 || index >= total {
-        return None;
+    let encoding = match encoding {
+        b'H' => Encoding::Hex,
+        b'2' => Encoding::Base32,
+        b'Z' => Encoding::Deflate,
+        _ => return Err(Refusal::Unreadable),
+    };
+    let digit = |b: u8| char::from(b).to_digit(36).ok_or(Refusal::Unreadable);
+    let pair = |a, b| Ok((digit(a)? * 36 + digit(b)?) as usize);
+    let total = pair(numbers[0], numbers[1])?;
+    let number = pair(numbers[2], numbers[3])?;
+    if number >= total {
+        return Err(Refusal::Unreadable);
     }
-    let mut c = t.chars();
-    let encoding = c.nth(2)?;
-    let file_type = c.next()?;
-    Some(Frame {
+    Ok(Frame {
+        format: Format::Bbqr(encoding),
+        number,
         total,
-        index,
-        encoding,
-        file_type,
-        payload: t[BBQR_HEADER_LENGTH..].to_owned(),
+        text,
     })
 }
 
-fn decode_hex(v: &str) -> Result<Vec<u8>, String> {
-    let err = || "Could not decode BBQR HEX payload.".to_owned();
-    if !v.len().is_multiple_of(2)
-        || !v
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b))
-    {
-        return Err(err());
+/// The bytes of a complete set, given in order.
+pub(crate) fn decode<'a>(
+    encoding: Encoding,
+    frames: impl Iterator<Item = &'a str>,
+) -> Result<Vec<u8>, Refusal> {
+    let payload: String = frames.map(|f| &f[HEADER..]).collect();
+    let bytes = match encoding {
+        Encoding::Hex => digits(&payload, b"0123456789ABCDEF", 4),
+        Encoding::Base32 | Encoding::Deflate => digits(&payload, BASE32, 5),
     }
-    (0..v.len() / 2)
-        .map(|i| u8::from_str_radix(&v[i * 2..i * 2 + 2], 16).map_err(|_| err()))
-        .collect()
+    .ok_or(Refusal::Unreadable)?;
+    if encoding != Encoding::Deflate {
+        return Ok(bytes);
+    }
+    use miniz_oxide::inflate::{decompress_to_vec_with_limit, TINFLStatus};
+    decompress_to_vec_with_limit(&bytes, EXPORT_LIMIT).map_err(|e| match e.status {
+        TINFLStatus::HasMoreOutput => Refusal::TooLarge,
+        _ => Refusal::Unreadable,
+    })
 }
 
-fn decode_base32(v: &str) -> Result<Vec<u8>, String> {
-    let err = || "Could not decode BBQR Base32 payload.".to_owned();
-    let mut out = Vec::with_capacity(v.len() * 5 / 8);
-    let (mut buffer, mut bits) = (0u32, 0u32);
-    for ch in v.bytes() {
-        let n = BASE32_ALPHABET
-            .iter()
-            .position(|&a| a == ch)
-            .ok_or_else(err)? as u32;
-        buffer = ((buffer << 5) | n) & 0xffff;
-        bits += 5;
-        while bits >= 8 {
-            bits -= 8;
-            out.push(((buffer >> bits) & 0xff) as u8);
+/// Packs digits of `bits` bits each. What is left over at the end has to be zero padding.
+fn digits(text: &str, alphabet: &[u8], bits: u32) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() * bits as usize / 8);
+    let (mut buffer, mut held) = (0u32, 0);
+    for byte in text.bytes() {
+        let digit = alphabet.iter().position(|a| *a == byte)?;
+        buffer = buffer << bits | digit as u32;
+        held += bits;
+        if held >= 8 {
+            held -= 8;
+            out.push((buffer >> held) as u8);
+            buffer &= (1 << held) - 1;
         }
     }
-    if bits > 0 && buffer & ((1 << bits) - 1) != 0 {
-        return Err("Could not decode BBQR Base32 padding bits.".into());
-    }
-    Ok(out)
-}
-
-/// The file type and bytes of a complete set: the frames joined in index order, then decoded per the first's encoding.
-pub fn decode(parts: &[&str]) -> Result<(char, Vec<u8>), String> {
-    let mut frames = Vec::with_capacity(parts.len());
-    for p in parts {
-        frames.push(parse(p).ok_or("Could not decode malformed BBQR frames.")?);
-    }
-    let first = frames
-        .first()
-        .ok_or("The scanned BBQR payload was empty.")?;
-    let (encoding, file_type) = (first.encoding, first.file_type);
-    frames.sort_by_key(|f| f.index);
-    let payload: String = frames.iter().map(|f| f.payload.as_str()).collect();
-    let raw = match encoding {
-        'H' => decode_hex(&payload)?,
-        '2' => decode_base32(&payload)?,
-        'Z' => miniz_oxide::inflate::decompress_to_vec_with_limit(
-            &decode_base32(&payload)?,
-            1024 * 1024,
-        )
-        .map_err(|_| "invalid stored block lengths".to_owned())?,
-        other => return Err(format!("BBQR encoding {other} is not supported.")),
-    };
-    Ok((file_type, raw))
+    (held < bits && buffer == 0).then_some(out)
 }

@@ -57,7 +57,6 @@ pub fn detect_material(value: &str) -> (&'static str, String, Option<String>) {
         Kind::Descriptor => "descriptor",
         Kind::Slip132 => "slip132",
         Kind::BareXpub => "bare-xpub",
-        Kind::QrFrames => "qr-frames",
         Kind::Unknown => "unknown",
     };
     (kind, d.label, d.hint)

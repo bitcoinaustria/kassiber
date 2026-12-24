@@ -11,6 +11,9 @@ use crate::Refusal;
 type Result<T> = std::result::Result<T, Refusal>;
 
 const HARDENED: u32 = 1 << 31;
+/// The tags of `crypto-hdkey` and of its later name, `hdkey`.
+const HD_KEY: u64 = 303;
+const HD_KEY_V2: u64 = 40303;
 /// Bitcoin Core's limit for one multisig script.
 const MAX_COSIGNERS: u64 = 20;
 
@@ -46,6 +49,11 @@ fn fields(d: &mut Decoder, mut field: impl FnMut(&mut Decoder, u8) -> Result<()>
     Ok(())
 }
 
+/// `ur:bytes`: one byte string.
+pub(crate) fn bytes(cbor: &[u8]) -> Result<Vec<u8>> {
+    whole(cbor, |d| d.bytes().map(<[u8]>::to_vec).map_err(bad))
+}
+
 pub(crate) fn output(cbor: &[u8]) -> Result<String> {
     whole(cbor, |d| script(d, None))?.ok_or(Refusal::Cosigner)
 }
@@ -53,8 +61,8 @@ pub(crate) fn output(cbor: &[u8]) -> Result<String> {
 /// One key on its own. Its path names the script; without a standard path the import asks.
 pub(crate) fn key(cbor: &[u8]) -> Result<String> {
     let key = whole(cbor, |d| {
-        if d.datatype().ok() == Some(Type::Tag) {
-            tag(d)?;
+        if d.datatype().ok() == Some(Type::Tag) && !matches!(tag(d)?, HD_KEY | HD_KEY_V2) {
+            return Err(Refusal::Unreadable);
         }
         hd_key(d, None)
     })?;
@@ -149,6 +157,11 @@ fn multisig(d: &mut Decoder, kind: u64, root: Option<u32>) -> Result<Option<Stri
             any_key(d, root)?;
             return Ok(None);
         }
+        // The same, from devices that do not write the `cosigner` tag.
+        HD_KEY | HD_KEY_V2 => {
+            hd_key(d, root)?;
+            return Ok(None);
+        }
         _ => return Err(Refusal::NotAWallet),
     };
     let (mut threshold, mut keys) = (0, Vec::new());
@@ -177,7 +190,7 @@ fn multisig(d: &mut Decoder, kind: u64, root: Option<u32>) -> Result<Option<Stri
 
 fn any_key(d: &mut Decoder, root: Option<u32>) -> Result<String> {
     match tag(d)? {
-        303 | 40303 => Ok(hd_key(d, root)?.text()),
+        HD_KEY | HD_KEY_V2 => Ok(hd_key(d, root)?.text()),
         306 | 40306 => plain_key(d),
         _ => Err(Refusal::Unreadable),
     }
@@ -280,7 +293,14 @@ fn hd_key(d: &mut Decoder, root: Option<u32>) -> Result<HdKey> {
                 })?;
             }
             6 => origin = keypath(d)?,
-            7 => children = Some(keypath(d)?),
+            7 => {
+                // An account names whole accounts. Some devices still add `0/*` here, which
+                // would drop the change addresses.
+                let path = keypath(d)?;
+                if root.is_none() {
+                    children = Some(path);
+                }
+            }
             8 => parent = Some(d.u32().map_err(bad)?),
             9 | 10 => {
                 d.str().map_err(bad)?;
@@ -291,6 +311,13 @@ fn hd_key(d: &mut Decoder, root: Option<u32>) -> Result<HdKey> {
     })?;
     let public_key = key.ok_or(Refusal::Unreadable)?;
     let path = origin.fixed()?;
+    // The second step of a standard path is the coin, and `use-info` may leave it out.
+    const STANDARD: [u32; 5] = [44, 48, 49, 84, 86];
+    if let [purpose, coin, ..] = path[..] {
+        if STANDARD.contains(&(purpose ^ HARDENED)) && !matches!(coin ^ HARDENED, 0 | 1) {
+            return Err(Refusal::NotAWallet);
+        }
+    }
     let children = children.map(|c: Keypath| c.derivation()).transpose()?;
     let xpub = match chain {
         None if children.is_some() => return Err(Refusal::Unreadable),

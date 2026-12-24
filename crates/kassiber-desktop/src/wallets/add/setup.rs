@@ -1050,6 +1050,16 @@ fn endpoint_text(endpoint: &str) -> String {
 
 /// `renderWalletMaterialFeedback`.
 fn material_feedback(app: &App, tk: &Tk) -> Option<El> {
+    if public::frames(app) {
+        return Some(xs(
+            tk,
+            tr(
+                "connections:add.descriptor.detected",
+                &[("label", &t("connections:walletImport.frames"))],
+            ),
+            emerald_ink(tk),
+        ));
+    }
     let f = &st(app).form;
     let d = wallet_material::detect(&f.wallet_material.text);
     match d.kind {

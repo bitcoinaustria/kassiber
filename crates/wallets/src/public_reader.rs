@@ -72,6 +72,12 @@ fn policies(text: &str, network: &str) -> Option<Vec<String>> {
         .collect()
 }
 
+/// Whether the import's own validator refuses this text as spending material.
+fn holds_private_key(text: &str, network: &str) -> bool {
+    crate::material::public_accounts(text, &json!({"network":network}))
+        .is_err_and(|e| e.into_app().code == crate::descriptors::spending_error().code)
+}
+
 /// The worker's reply: a list of policies, or the reason a QR code capture was refused.
 fn project(bytes: &[u8], network: &str) -> Option<String> {
     let image;
@@ -89,6 +95,9 @@ fn project(bytes: &[u8], network: &str) -> Option<String> {
             Err(refusal) => return serde_json::to_string(refusal.code()).ok(),
         }
         text = &export;
+        if holds_private_key(text, network) {
+            return serde_json::to_string(Refusal::PrivateKey.code()).ok();
+        }
     }
     serde_json::to_string(&policies(text, network)?).ok()
 }
@@ -266,9 +275,13 @@ mod tests {
             assert_eq!(policies(account, "main").unwrap(), [account.as_str()]);
         }
         assert!(project(code.as_bytes(), "signet").is_none());
+        let words = "abandon ".repeat(12);
+        let seed: String = words.bytes().map(|b| format!("{b:02X}")).collect();
+        let seed = format!("B$HU0100{seed}");
         for (frames, reason) in [
             ("B$HU020061", Refusal::Incomplete),
             ("ur:crypto-psbt/1-2/ae", Refusal::NotAWallet),
+            (&seed, Refusal::PrivateKey),
         ] {
             let reply = project(frames.as_bytes(), "main").unwrap();
             assert_eq!(reply, format!("\"{}\"", reason.code()));

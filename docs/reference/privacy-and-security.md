@@ -1500,7 +1500,7 @@ An inherited `OTEL_EXPORTER_OTLP_ENDPOINT` alone cannot start loopback requests.
   regular files up to 8 MiB. A one-shot sandboxed child receives the bytes
   and network through stdin, with no book handle, filename or inherited
   environment. It limits text to 1 MiB and QR images to 4096 × 4096 pixels.
-  Captured QR frames (BBQR, BC-UR) are decoded in the same child, up to 1024
+  Captured QR frames (BBQR, BC-UR) are decoded in the same child, up to 1295
   frames and 64 KiB. The scanner decodes camera frames in memory, keeps no
   picture, and stops the camera with the last frame or when the dialog closes.
   The parent enforces a five-second timeout, revalidates at most 16 public

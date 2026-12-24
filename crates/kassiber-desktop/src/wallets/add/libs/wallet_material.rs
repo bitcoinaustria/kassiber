@@ -12,8 +12,6 @@ pub enum Kind {
     Descriptor,
     Slip132,
     BareXpub,
-    /// One or more captured BBQR or BC-UR frames.
-    QrFrames,
     Empty,
     Unknown,
 }
@@ -126,9 +124,6 @@ pub fn detect(value: &str) -> Detection {
     if trimmed.is_empty() {
         return d(Kind::Empty, "empty", None);
     }
-    if kassiber_qr_frames::is_frame(trimmed) {
-        return d(Kind::QrFrames, "qrFrames", None);
-    }
     if trimmed.starts_with('[')
         && trimmed.split_once(']').is_some_and(|(_, key)| {
             ["xpub", "tpub", "zpub", "vpub"]
@@ -217,7 +212,6 @@ mod tests {
         assert_eq!(detect("xpub6C...").kind, Kind::BareXpub);
         assert_eq!(detect("tpub5...").kind, Kind::BareXpub);
         assert!(detect("xpub6C...").hint.is_some());
-        assert_eq!(detect("UR:CRYPTO-ACCOUNT/1-3/OEAD").kind, Kind::QrFrames);
         assert_eq!(detect("hello world").kind, Kind::Unknown);
     }
 
