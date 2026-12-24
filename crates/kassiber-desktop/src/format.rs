@@ -236,6 +236,20 @@ pub fn btc(value: f64, precision: usize, sign: bool) -> String {
     format!("{lead}₿ {:.*}", precision, value.abs())
 }
 
+/// An amount of `asset`: bitcoin as [`btc`], any other coin with its own name and without
+/// padding zeros (`+ 0.071 ETH`).
+pub fn coin(value: f64, asset: &str, precision: usize, sign: bool) -> String {
+    if matches!(asset, "" | "BTC" | "LBTC") {
+        return btc(value, precision, sign);
+    }
+    let text = btc(value, precision, sign).replacen("₿ ", "", 1);
+    let text = match text.contains('.') {
+        true => text.trim_end_matches('0').trim_end_matches('.'),
+        false => &text,
+    };
+    format!("{text} {asset}")
+}
+
 /// Signed fiat with a spaced sign: `+ € 1.234,56`.
 pub fn signed_fiat(value: f64, cur: &str) -> String {
     let lead = if value >= 0.0 { "+ " } else { "\u{2212} " };
@@ -620,6 +634,20 @@ pub fn compact_id(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_bitcoin_carries_the_bitcoin_sign() {
+        for (value, asset, sign, text) in [
+            (0.071, "BTC", true, "+ ₿ 0.07100000"),
+            (0.071, "LBTC", false, "₿ 0.07100000"),
+            (0.071, "ETH", true, "+ 0.071 ETH"),
+            (-2100., "USDT", true, "\u{2212} 2100 USDT"),
+            (0., "ETH", false, "0 ETH"),
+        ] {
+            assert_eq!(coin(value, asset, 8, sign), text);
+        }
+        assert_eq!(coin(2100., "USDT", 0, false), "2100 USDT");
+    }
 
     /// The book's own currency wins; before a book is open the formatter falls back to EUR.
     #[test]

@@ -321,6 +321,27 @@ fn execute(
     )
 }
 
+fn dashboard(conn: &kassiber_store::rusqlite::Connection) -> Value {
+    let display = |key: &str| Ok(kassiber_pytext::zone::Zone::utc(key));
+    let book_zone = |_: Option<&str>| {
+        Ok::<_, kassiber_envelope::AppError>(kassiber_pytext::zone::Zone::utc("UTC"))
+    };
+    desktop::dashboard(
+        conn,
+        &Scope {
+            workspace_id: "w",
+            profile_id: "p",
+        },
+        &kassiber_envelope::dict([("period", s("all"))]),
+        &[],
+        &desktop::Zones {
+            display: &display,
+            book: &book_zone,
+        },
+    )
+    .unwrap()
+}
+
 /// A reviewed same-asset move of 600,000 sat whose send paid a 420 sat
 /// network fee, alone in the book so every total is the pair's.
 fn reviewed_move(conn: &kassiber_store::rusqlite::Connection) {
@@ -539,29 +560,34 @@ fn dashboard_cross_asset_swap_renders_the_shown_legs_quantity() {
         [kassiber_store::semantics::JOURNAL_CALCULATION_SEMANTICS_VERSION],
     )
     .unwrap();
-    let display = |key: &str| Ok(kassiber_pytext::zone::Zone::utc(key));
-    let book_zone = |_: Option<&str>| {
-        Ok::<_, kassiber_envelope::AppError>(kassiber_pytext::zone::Zone::utc("UTC"))
-    };
-    let snapshot = desktop::dashboard(
-        conn,
-        &Scope {
-            workspace_id: "w",
-            profile_id: "p",
-        },
-        &kassiber_envelope::dict([("period", s("all"))]),
-        &[],
-        &desktop::Zones {
-            display: &display,
-            book: &book_zone,
-        },
-    )
-    .unwrap();
+    let snapshot = dashboard(conn);
     let swaps = get(get(&snapshot, "summary").unwrap(), "swaps").unwrap();
     assert_eq!(get(swaps, "count"), Some(&Value::Int(1.into())));
     // 0.05 BTC at the BTC leg's 60,000, not 1 ETH's units.
     assert_eq!(get(swaps, "btc"), Some(&Value::Float(0.05)));
     assert_eq!(get(swaps, "eur"), Some(&Value::Float(3000.0)));
+    // The same swap shown by its ETH leg moved the same bitcoin, and a plain
+    // receipt of another coin is no bitcoin at all.
+    conn.execute_batch(
+        "UPDATE transactions SET occurred_at='2024-01-01T00:00:00Z' WHERE id='b';
+         UPDATE transactions SET occurred_at='2025-01-01T00:00:00Z' WHERE id='g';",
+    )
+    .unwrap();
+    let shown = dashboard(conn);
+    let swaps = get(get(&shown, "summary").unwrap(), "swaps").unwrap();
+    assert_eq!(get(swaps, "btc"), Some(&Value::Float(0.05)));
+    conn.execute_batch("DELETE FROM journal_custody_economic_relations")
+        .unwrap();
+    let alone = dashboard(conn);
+    let summary = get(&alone, "summary").unwrap();
+    let total: f64 = ["incoming", "outgoing"]
+        .iter()
+        .map(|key| match get(get(summary, key).unwrap(), "btc") {
+            Some(Value::Float(n)) => *n,
+            other => panic!("{other:?}"),
+        })
+        .sum();
+    assert_eq!(total, 0.05, "{summary:?}");
 }
 
 fn timeline_read(
