@@ -194,6 +194,15 @@ pub fn read(bytes: &[u8], network: &str) -> Option<Vec<String>> {
     Some(result)
 }
 
+/// One hash per set of public accounts, whatever the file's layout or
+/// comments, on the first Bitcoin network that reads it. `None` for anything
+/// [`read`] would refuse, so files with private keys have none.
+pub(crate) fn fingerprint(text: &str) -> Option<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    let accounts = NETWORKS.iter().find_map(|n| policies(text, n))?;
+    Some(Sha256::digest(accounts.join("\n")).into())
+}
+
 pub fn read_file(path: &std::path::Path, network: &str) -> Option<Vec<String>> {
     if !kassiber_paths::core_storage::local_path(path) {
         return None;

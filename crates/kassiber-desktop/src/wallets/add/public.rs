@@ -161,6 +161,13 @@ pub(super) fn from_device(a: &mut App, descriptor: String) {
     request(a, json!({"wallet_material":descriptor}));
 }
 
+/// A file of a Smart Import preview, by its paths, index and digest.
+pub(super) fn from_inbox(a: &mut App, selection: Value) {
+    if editable(a) {
+        request(a, json!({"inbox":selection}));
+    }
+}
+
 pub(super) fn pick(a: &mut App, tx: &mut Tx) {
     if !editable(a) {
         return;

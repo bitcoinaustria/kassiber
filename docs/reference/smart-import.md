@@ -46,6 +46,26 @@ Check those runs before retrying an interrupted confirmation. A rollback of
 one run can remove eligible new rows but cannot reverse all updates to
 earlier records.
 
+## Statements and wallet files
+
+Some files never join the import plan. **Review** opens the place that
+already handles them. Kassiber reads the file again first and refuses it if
+it changed since the preview.
+
+- A **bank statement** is imported as
+  [source-of-funds evidence](bank-statements.md). A CSV asks for the account it
+  is from.
+- A **public wallet export** (a descriptor, an account key or another format the
+  [wallet setup](daemon.md) reads) opens the setup's review with the first
+  addresses. Two files with the same accounts count as one. A file that also
+  holds a seed or private key stays blocked.
+- **Sparrow's own wallet file** is recognized by its header or field names and
+  never opened, since it can hold a seed. Export the output descriptor in
+  Sparrow and paste it into the form.
+
+On the command line, use `documents import-statement` and `wallets create`
+with the file itself.
+
 ## CLI
 
 Use the same paths in the same order for planning and confirmation. Repeat
@@ -88,7 +108,7 @@ parser messages. It returns a format and a reason for each status.
 | --- | --- |
 | `ready` | A provider reader validated the export. Check the destination and overlap findings before confirming. |
 | `needs_input` | A heading or format suggests a source that needs setup, mapping, evidence review or additional checks. |
-| `duplicate` | See `duplicate_of` for the chosen copy, which may have a later file number. The same bytes or identical validated tables count once. |
+| `duplicate` | See `duplicate_of` for the chosen copy, which may have a later file number. The same bytes or identical validated tables or wallet accounts count once. |
 | `unsupported` | The content could not be identified. |
 | `blocked` | The file was unsafe, unreadable, opaque, over a limit or flagged by secret screening. |
 
@@ -158,8 +178,8 @@ Mixed exports include the supported crypto assets, swap legs and fees.
 Existing wallets keep their asset scope. Missing prices stay unresolved.
 No blockchain observer is created.
 
-Other recognizable headings, BIP329 labels, bank statements, generic tables,
-PDFs and photos can lead to manual review only. No signing material or
+Other recognizable headings, BIP329 labels, generic tables, PDFs and photos
+can lead to manual review only. No signing material or
 wallet database is imported. Screening cannot prove an arbitrary file safe.
 
 Try the [synthetic exports](../../crates/kassiber/tests/fixtures/smart_import)

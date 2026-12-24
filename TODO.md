@@ -2604,6 +2604,9 @@ See [tax countries](docs/reference/tax-countries.md) and
   turns off `existing_wallet` with the balance imports: that action only
   attaches provenance, so it could stay open once the store's chain is checked
   (its node's genesis block), while the balance imports stay refused.
+- [x] Lead a bank statement or public wallet export found by Smart Import to its
+  own review, and name Sparrow's own wallet file without opening it
+  ([Smart Import](docs/reference/smart-import.md#statements-and-wallet-files)).
 - [x] Import bank statements (CAMT.053, bank CSV) as source-of-funds evidence:
   exact amounts, masked IBANs, deduped re-imports, rollback, exact unique
   purchase suggestions, accept into a reviewed `fiat_purchase` source, report

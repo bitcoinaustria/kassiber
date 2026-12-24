@@ -240,12 +240,90 @@ fn signing_material_is_never_an_import_candidate() {
     folder.put("secret", format!("{PUBLIC}\n{WORDS}"));
     let paths = std::slice::from_ref(&folder.0);
     let result = preview(paths);
-    assert_eq!(result["files"][0]["status"], "blocked");
+    // Only public keys: it opens its own review and never joins a plan.
+    assert_eq!(result["files"][0]["reason"], "wallet_export");
     assert_eq!(result["files"][1]["status"], "blocked");
     assert!(result["files"][1].get("digest").is_none());
     for marker in ["xpub", "abandon"] {
         assert!(!result.to_string().contains(marker));
     }
+}
+
+#[test]
+fn a_wallet_export_opens_its_review_once_and_never_with_private_keys() {
+    let folder = Folder::new();
+    let export = folder.put("a", format!("# Receive and change\n{PUBLIC}\n"));
+    folder.put(
+        "b",
+        json!({"descriptor":PUBLIC,"label":"private-label"}).to_string(),
+    );
+    folder.put("c", json!({"descriptor":PUBLIC,"seed":WORDS}).to_string());
+    folder.put("d", PUBLIC.replace("xpub", "xprv"));
+    folder.put("e", format!("{PUBLIC}\nnot a wallet line"));
+    let paths = std::slice::from_ref(&folder.0);
+    let result = preview(paths);
+    let files = &result["files"];
+    assert_eq!(files[0]["format"], "wallet_export", "{result}");
+    assert_eq!(files[0]["status"], "needs_input");
+    // The same accounts in another layout are the same wallet.
+    assert_eq!(files[1]["duplicate_of"], 1);
+    assert!(files[1].get("digest").is_none());
+    for i in 2..5 {
+        assert_eq!(files[i]["reason"], "private_material", "{i}");
+        assert!(files[i].get("digest").is_none());
+    }
+    for marker in ["xpub", "xprv", "abandon", "private-label"] {
+        assert!(!result.to_string().contains(marker));
+    }
+    let digest = files[0]["digest"].as_str().unwrap();
+    let source = reviewed_source(paths, 1, digest).ok().unwrap();
+    assert_eq!((source.format, &source.path), ("wallet_export", &export));
+    assert!(reviewed_source(paths, 2, digest).is_err());
+    fs::write(&export, format!("{PUBLIC}\n")).unwrap();
+    assert!(reviewed_source(paths, 1, digest).is_err());
+}
+
+#[test]
+fn a_statement_is_handed_over_as_reviewed_and_an_export_for_the_plan_never_is() {
+    let folder = Folder::new();
+    let statement = "Booking Date;Amount;Currency;Description\n2024-01-01;-50.00;EUR;example\n";
+    folder.put("bank.csv", statement);
+    folder.put("trades.csv", STAMP);
+    let paths = std::slice::from_ref(&folder.0);
+    let result = preview(paths);
+    let digest = |i: usize| result["files"][i]["digest"].as_str().unwrap();
+    let source = reviewed_source(paths, 1, digest(0)).ok().unwrap();
+    assert_eq!(source.format, "bank_csv");
+    assert_eq!(&source.bytes[..], statement.as_bytes());
+    assert_eq!(result["files"][1]["status"], "ready");
+    assert!(reviewed_source(paths, 2, digest(1)).is_err());
+}
+
+#[test]
+fn sparrows_own_wallet_files_only_lead_to_an_export() {
+    use bitcoin::base64::{engine::general_purpose::STANDARD, Engine};
+    let folder = Folder::new();
+    let old = json!({"policyType":"SINGLE","scriptType":"P2WPKH","keystores":[{"seed":WORDS}]});
+    for (name, bytes) in [
+        ("a", b"H2encrypt\n12345678SPRW1\n0123456789abcdef".to_vec()),
+        ("b.mv.db", b"H:2,block:2,blockSize:1000,format:3\0".to_vec()),
+        ("c", STANDARD.encode(b"SPRW10123456789abcdef").into_bytes()),
+        ("d.json", old.to_string().into_bytes()),
+        // Another program's database.
+        ("e.db", b"H:2,block:2,blockSize:1000,format:3\0".to_vec()),
+    ] {
+        folder.put(name, bytes);
+    }
+    let paths = std::slice::from_ref(&folder.0);
+    let result = preview(paths);
+    for i in 0..4 {
+        let row = &result["files"][i];
+        assert_eq!(row["format"], "sparrow_wallet", "{i}");
+        assert_eq!(row["reason"], "own_wallet_file");
+        assert!(row.get("digest").is_none());
+    }
+    assert_ne!(result["files"][4]["format"], "sparrow_wallet");
+    assert!(!result.to_string().contains("abandon"));
 }
 
 #[test]

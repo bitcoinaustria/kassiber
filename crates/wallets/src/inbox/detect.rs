@@ -6,6 +6,28 @@ fn unknown() -> Candidate {
     Candidate::new("unknown", "unsupported", "unknown")
 }
 
+/// Sparrow's own wallet file, recognized by its header or JSON field names.
+/// Nothing in it is decoded: it may hold a seed. The owner exports the
+/// descriptor in Sparrow instead.
+pub(super) fn sparrow_wallet(path: &Path, bytes: &[u8]) -> bool {
+    let has = |part: &[u8], within: usize| {
+        bytes[..bytes.len().min(within)]
+            .windows(part.len())
+            .any(|w| w == part)
+    };
+    // Encrypted database; plain database (H2 is not Sparrow's alone, so its
+    // file ending counts too); encrypted and plain files of older versions.
+    bytes.starts_with(b"H2encrypt\n") && bytes.get(18..24) == Some(b"SPRW1\n")
+        || bytes.starts_with(b"H:2,")
+            && has(b"blockSize:", 256)
+            && path.to_string_lossy().ends_with(".mv.db")
+        || bytes.starts_with(b"U1BSVz") && !has(b",", 256)
+        || bytes.trim_ascii_start().starts_with(b"{")
+            && ["\"keystores\"", "\"scriptType\"", "\"policyType\""]
+                .iter()
+                .all(|key| has(key.as_bytes(), usize::MAX))
+}
+
 fn private_marker(text: &str) -> bool {
     static PRIVATE: OnceLock<regex::Regex> = OnceLock::new();
     PRIVATE
@@ -138,7 +160,15 @@ pub(super) fn classify(bytes: &[u8]) -> Candidate {
     }
     let masked = workbook::keys::masked(text);
     if masked != text {
-        return Candidate::blocked("private_material");
+        // Keys Kassiber can watch and nothing else: the same check as when
+        // the owner opens this export in the wallet setup.
+        return match crate::public_reader::fingerprint(trimmed) {
+            Some(hash) => Candidate {
+                table_hash: Some(hash),
+                ..Candidate::ask(WALLET_EXPORT, "wallet_export")
+            },
+            None => Candidate::blocked("private_material"),
+        };
     }
     if trimmed.starts_with(['{', '[']) && trimmed.contains("\"datetime\"") {
         if let Some(count) = super::super::wasabi::history_count(trimmed) {

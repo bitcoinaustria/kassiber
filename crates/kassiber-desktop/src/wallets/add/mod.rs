@@ -583,6 +583,16 @@ pub(super) fn open_public_export(app: &mut App, material: String) {
     public::preview(app);
 }
 
+/// Smart Import found a public wallet export: the setup's own review of that
+/// file, read again by the daemon. The path stays with the preview.
+pub(super) fn open_inbox_export(app: &mut App, selection: Value) {
+    if app.locked || app.prefs.hide_sensitive() || app.ov.add_open || submitting(app) {
+        return;
+    }
+    open(app, Some("descriptor"));
+    public::from_inbox(app, selection);
+}
+
 /// Whether [`open_addresses`] can take this address.
 pub(crate) fn takes_address(address: &str) -> bool {
     !libs::address_list::parse(address).valid.is_empty()
