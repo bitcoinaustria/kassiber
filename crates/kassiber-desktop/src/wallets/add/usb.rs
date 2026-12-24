@@ -239,7 +239,7 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
     };
     stm(a).usb.read = Read::Idle;
     match result {
-        Ok(descriptor) => public::from_device(a, descriptor),
+        Ok(descriptor) => public::from_reader(a, descriptor),
         Err(problem) => stm(a).usb.error = Some(problem.text(model)),
     }
     true

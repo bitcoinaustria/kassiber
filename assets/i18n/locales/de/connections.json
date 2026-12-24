@@ -1023,7 +1023,7 @@
     },
     "frames": "Gescannte Frames",
     "cameraFallback": "Kamera {{index}}",
-    "scannedNote": "Wallet-Material gescannt. Prüfe das eingefügte Feld, nachdem du es übernommen hast.",
+    "scannedNote": "Wallet-Code gescannt. Vergleiche die Adressen vor dem Speichern.",
     "couldNotStart": "Die Kamera konnte nicht gestartet werden.",
     "couldNotSwitch": "Die Kamera konnte nicht gewechselt werden.",
     "useScannedText": "Gescannten Text verwenden",
@@ -1060,7 +1060,7 @@
     "frames": "Inhalt eines QR-Codes",
     "refused": {
       "not_a_wallet": "Dieser QR-Code enthält keine öffentliche Bitcoin-Wallet, die Kassiber lesen kann.",
-      "private_key": "Dieser QR-Code enthält einen privaten Schlüssel. Kassiber hat ihn nicht behalten. Exportiere stattdessen das öffentliche Konto.",
+      "private_key": "Das enthält einen privaten Schlüssel oder Wiederherstellungswörter. Kassiber hat es nicht behalten. Exportiere stattdessen das öffentliche Konto.",
       "cosigner_key": "Dieser QR-Code enthält einen einzelnen Schlüssel einer Multisig-Wallet. Exportiere die ganze Wallet aus der App, die sie erstellt hat.",
       "mixed_frames": "Diese Frames gehören zu verschiedenen QR-Codes. Beginne mit einem einzigen Export von vorne.",
       "too_large": "Dieser Export ist zu groß.",

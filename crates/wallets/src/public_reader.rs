@@ -78,7 +78,7 @@ fn holds_private_key(text: &str, network: &str) -> bool {
         .is_err_and(|e| e.into_app().code == crate::descriptors::spending_error().code)
 }
 
-/// The worker's reply: a list of policies, or the reason a QR code capture was refused.
+/// The worker's reply: a list of policies, or the reason for a refusal it can name.
 fn project(bytes: &[u8], network: &str) -> Option<String> {
     let image;
     let bytes = if bytes.starts_with(b"\x89PNG") || bytes.starts_with(b"\xff\xd8") {
@@ -95,9 +95,9 @@ fn project(bytes: &[u8], network: &str) -> Option<String> {
             Err(refusal) => return serde_json::to_string(refusal.code()).ok(),
         }
         text = &export;
-        if holds_private_key(text, network) {
-            return serde_json::to_string(Refusal::PrivateKey.code()).ok();
-        }
+    }
+    if holds_private_key(text, network) {
+        return serde_json::to_string(Refusal::PrivateKey.code()).ok();
     }
     serde_json::to_string(&policies(text, network)?).ok()
 }
@@ -195,7 +195,7 @@ fn isolated(bytes: &[u8], network: u8) -> Option<Vec<u8>> {
 
 /// Reparse every worker output and require an exact canonical round trip.
 /// The Smart Import handoff can use this on explicitly selected bytes.
-/// The error names a reason only for captured QR code frames.
+/// The error names a private key, and what is wrong with captured QR code frames.
 pub fn read(bytes: &[u8], network: &str) -> Result<Vec<String>, Option<Refusal>> {
     if !(1..=MAX_FILE).contains(&bytes.len()) {
         return Err(None);
@@ -282,6 +282,7 @@ mod tests {
             ("B$HU020061", Refusal::Incomplete),
             ("ur:crypto-psbt/1-2/ae", Refusal::NotAWallet),
             (&seed, Refusal::PrivateKey),
+            (&words, Refusal::PrivateKey),
         ] {
             let reply = project(frames.as_bytes(), "main").unwrap();
             assert_eq!(reply, format!("\"{}\"", reason.code()));
