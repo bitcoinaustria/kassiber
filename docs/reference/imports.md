@@ -2068,8 +2068,8 @@ responses into the same sanitized bundle shape internally. A prebuilt local
 bundle file is still accepted for advanced/import-script workflows.
 A file may also contain a bare history list or a successful RPC `result`
 with nonempty Wasabi history rows (`tx`, `datetime`, `amount`). For an empty
-history use `{"gethistory":[]}`. Smart Import recognizes native history rows
-and opens manual file setup. Select the destination wallet and file there.
+history use `{"gethistory":[]}`. Smart Import plans a file with native history
+rows, into the wallet that already has its transactions if there is one.
 Native Wallet.json backups and RPC errors are refused. A failed optional
 `getwalletinfo` alongside usable history sets `wasabi_wallet_info_unavailable`
 in the result. A bundle needs at least one recognized section. Omit

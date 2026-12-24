@@ -818,7 +818,9 @@ chosen by the user in the native desktop or named on the CLI. Keep backups,
 signing material and unrelated private data out of the selection. Inspection
 is bounded and offline. It never runs OCR, calls a model, starts a sync or
 attaches the file. The result uses file numbers and omits paths, file names
-and raw rows. Treat the returned content digests as sensitive.
+and raw rows. Only the desktop's own preview adds the base name of each
+file, for the person who chose it. The CLI, MCP and AI never return one.
+Treat the returned content digests as sensitive.
 
 Planning uses a temporary in-memory copy of the active book. The desktop
 keeps paths, wallet labels and the plan token in the import screen and

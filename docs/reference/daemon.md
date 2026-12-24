@@ -1562,18 +1562,40 @@ It does not open a database, move files, select a set or change credentials.
 
 [Smart Import](smart-import.md) has three native desktop operations.
 `ui.wallets.inbox_preview` accepts `paths`, a list of selected files and
-folders, and returns numbered `files` and `truncated`. Ready files, bank
-statements and public wallet exports include a SHA-256 `digest`. The latter two
-open their own review: `ui.documents.import_statement` and
-`ui.wallets.read_public_export` accept `inbox` with the preview's `paths` and
-the file's `index` and `digest` instead of a path. The selection is read again
-and other bytes are refused with `import_preview_stale`. The two book operations require `expected_scope`, the
-same `paths` and `files` containing the reviewed `{index, digest}` pairs.
+folders, and returns numbered `files` and `truncated`. Each file has its base
+`name`, which the CLI omits, and every readable one a SHA-256 `digest`. A file
+of the preview can open its own review or setup without a path:
+`ui.documents.import_statement`, `ui.wallets.read_public_export`,
+`ui.wallets.create`, `ui.wallets.import_file`, `ui.wallets.import_preview`,
+`ui.wallets.ledger_preview`, `ui.metadata.bip329.preview`,
+`ui.metadata.bip329.import` and the shell's document staging accept `inbox`
+with the preview's `paths` and the file's `index` and `digest` in place of
+their file argument. The selection is read again and other bytes are refused
+with `import_preview_stale`. Only direct desktop requests resolve `inbox`.
+
+The two book operations require `expected_scope`, the same `paths` and `files`
+containing the reviewed `{index, digest}` pairs, ready or not. Both take
+optional `choices`, one object per file: `index` and any of `wallet` (an ID or
+`"new"`), `label`, `timezone` and `overlap` (`"import"` or `"skip"`).
 `ui.wallets.inbox_plan` simulates the imports locally and returns the fresh
-scan, a `token`, proposed `items` with destinations, asset scope and counts,
-and `review` indices withheld from the batch. `ui.wallets.inbox_apply` also
+scan, a `token` and
+
+- `wallets`: `id`, `label`, `formats` and `format_match` for each wallet an
+  import may go to. `formats` are the selected files' formats that already fed
+  it.
+- `items`: per planned file its `format`, `label`, `wallet_id` (null for a new
+  wallet and for orders that only price existing transactions), `new_wallet`,
+  `destination` (`matched`, `suggested`, `new` or `chosen`), `save_sync_path`,
+  `crypto`, `imported`, `updated`, `skipped`, `left_out` (`{reason, count}`),
+  and where they apply `held` and `export_group`.
+- `decisions`: per undecided file its `index`, `need`, `detail` (`reason` and
+  for a row its number) and where known the `wallets` and `files` involved.
+- `review`: the same files as a plain list, and `truncated`.
+
+See [what each answer means](smart-import.md#decisions).
+`ui.wallets.inbox_apply` takes the same arguments and also
 requires that token, a nonempty `selected` list of unique proposed indices
-and `confirm: true`. The server recomputes the plan and verifies the active
+and `confirm: true`. A refusal carries `details.cause`. The server recomputes the plan and verifies the active
 book and input revision under the write lock. It commits all selected
 imports together and returns per-file run IDs, counts and journal status.
 A successful apply closes the daemon session like a desktop file import.

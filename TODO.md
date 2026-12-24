@@ -2641,6 +2641,12 @@ See [tax countries](docs/reference/tax-countries.md) and
 - [x] Lead a bank statement or public wallet export found by Smart Import to its
   own review, and name Sparrow's own wallet file without opening it
   ([Smart Import](docs/reference/smart-import.md#statements-and-wallet-files)).
+- [x] Let Smart Import ask instead of refusing: every recognized export joins the
+  plan, known skipped rows are counted, and each undecided file names what it
+  needs ([decisions](docs/reference/smart-import.md#decisions)).
+- [ ] Smart Import, still separate: exports inside a `.zip`, Bitfinex's trades,
+  movements and ledgers as one import, and exports priced in another currency
+  than the book's.
 - [x] Import bank statements (CAMT.053, bank CSV) as source-of-funds evidence:
   exact amounts, masked IBANs, deduped re-imports, rollback, exact unique
   purchase suggestions, accept into a reviewed `fiat_purchase` source, report

@@ -18313,7 +18313,7 @@ name them.
 
 | Difference | Why | Pinned by |
 | --- | --- | --- |
-| `wallets inbox-preview`, `wallets inbox-plan`, `wallets inbox-apply` | [Smart Import](smart-import.md) inspects local files without a book, then plans and confirms a selection in the active book | `crates/kassiber/tests/smart_import.rs`, `crates/runtime/tests/capabilities.rs` |
+| `wallets inbox-preview`, `wallets inbox-plan`, `wallets inbox-apply` | [Smart Import](smart-import.md) inspects local files without a book, then plans and confirms a selection in the active book. `--wallet`, `--label`, `--timezone` and `--overlap` answer one file each as `INDEX=VALUE` | `crates/kassiber/tests/smart_import.rs`, `crates/runtime/tests/capabilities.rs` |
 | `ext` commands | [WebAssembly SDK](extensions.md) with file actions, encrypted extension histories and explicit wallet reports | `crates/kassiber/tests/extensions.rs`, `crates/extensions/src/tests.rs`, `crates/runtime/tests/capabilities.rs` |
 | `node status`, `node start`, `node stop`, `node sign-in on\|off` control the [managed Bitcoin Core](backends.md#managed-bitcoin-core); `status` has capability `read`, the others `operator`, and none is routed through the broker | the desktop's node needs a terminal counterpart | `crates/kassiber/tests/managed_node.rs`, `crates/runtime/tests/capabilities.rs` |
 | `wallets sync-bitpanda --backend B [--wallet W]` runs the [Bitpanda](bitpanda.md) API sync; Python refuses it as an invalid choice (usage error, exit 2) | Bitpanda is Rust only | `exchange_api/tests/bitpanda_api.rs`, `tests/test_rust_bitpanda_api.py`, `tests/test_python_rust_only_bitpanda.py` |
