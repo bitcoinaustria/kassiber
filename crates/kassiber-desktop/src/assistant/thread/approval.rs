@@ -49,7 +49,7 @@ fn effects_ok(v: &Value) -> bool {
         && v["quarantines"].is_array()
 }
 
-const OPERATION_TYPES: [&str; 14] = [
+const OPERATION_TYPES: [&str; 15] = [
     "shared_residual_classification",
     "undo_shared_residual",
     "price_override",
@@ -64,6 +64,7 @@ const OPERATION_TYPES: [&str; 14] = [
     "accept_coarse_prices",
     "classify_pair_residual",
     "channel_close",
+    "p2p_trade",
 ];
 
 /// `reviewArtifact`: a well-formed plan, or `None`.
@@ -645,6 +646,45 @@ fn shared_split(answer: &Value) -> Option<String> {
     ))
 }
 
+/// What a booked payment sets: the trade, the money and the coins.
+fn p2p_lines(trade: &Value) -> [String; 2] {
+    let payment = &trade["payment"];
+    let paid: f64 = text_of(&payment["amount"]).parse().unwrap_or(f64::NAN);
+    let side = t(if paid < 0.0 {
+        "assistant:review.op.p2pBuy"
+    } else {
+        "assistant:review.op.p2pSell"
+    });
+    let asset = text_of(&trade["asset"]);
+    let mut coins = custody_msat(&trade["principal_msat"], &asset);
+    if text_of(&trade["fee_msat"]) != "0" {
+        let fee = custody_msat(&trade["fee_msat"], &asset);
+        coins = format!(
+            "{coins} · {}",
+            tr("assistant:review.op.p2pFee", &[("fee", &fee)])
+        );
+    }
+    [
+        format!(
+            "{side} · {} · {}",
+            crate::format::fiat(paid.abs(), &text_of(&payment["currency"])),
+            crate::format::short_date(payment["booking_date"].as_str())
+        ),
+        coins,
+    ]
+}
+
+/// The price the owner typed that this trade replaces.
+fn p2p_replaced(trade: &Value) -> Option<String> {
+    let old = trade["replaces"].as_object()?;
+    let currency = text_of(&old["currency"]);
+    let price = match old["value"].as_str() {
+        Some(total) => format!("{total} {currency}"),
+        None => format!("{} {currency}/BTC", text_of(&old["rate"])),
+    };
+    Some(tr("assistant:review.op.p2pReplaces", &[("price", &price)]))
+}
+
 fn operation_view(
     tk: &Tk,
     op: &Value,
@@ -749,6 +789,16 @@ fn operation_view(
         }],
         "classify_pair_residual" => vec![],
         "channel_close" => vec![],
+        "p2p_trade" => {
+            for line in p2p_lines(&op["trade"]) {
+                li = li.child(crate::ui::sensitive(line, tk.txs(400.0), tk.fg, hide).wrap());
+            }
+            if let Some(price) = p2p_replaced(&op["trade"]) {
+                li =
+                    li.child(crate::ui::sensitive(price, tk.tsm(500.0), tk.warn.text, hide).wrap());
+            }
+            vec![]
+        }
         _ => vec![
             text_of(&op["pair_kind"]),
             text_of(&op["policy"]),
@@ -1936,6 +1986,33 @@ mod tests {
         // A close with no shortfall is listed without an amount: no fee is shown.
         assert!(attested_fee(&a, 2).unwrap()["network_fee_msat"].is_null());
         assert_eq!(custody_msat(&json!(359_000), "BTC"), "0.00000359 BTC");
+    }
+
+    #[test]
+    fn a_booked_payment_can_be_approved_and_names_what_it_sets_and_replaces() {
+        let effects =
+            json!({"entries_count":0,"quarantine_count":0,"report_ready":true,"quarantines":[]});
+        let trade = |amount: &str, replaces: Value| {
+            json!({"payment":{"amount":amount,"currency":"EUR","booking_date":"2025-03-03","line_id":null},
+                "asset":"BTC","principal_msat":"1000000000","fee_msat":"10000000","replaces":replaces,"alone":true})
+        };
+        let plan = json!({"schema_version":1,"workspace_id":"w","profile_id":"p","base_input_version":1,
+            "digest":"a".repeat(64),"before":effects,"after":effects,
+            "operations":[{"type":"p2p_trade","transaction_id":"t","trade":trade("700.00", Value::Null)}]});
+        assert!(review_artifact(&plan).is_some());
+        let [sold, coins] = p2p_lines(&plan["operations"][0]["trade"]);
+        assert!(sold.starts_with(&t("assistant:review.op.p2pSell")) && sold.contains("700"));
+        assert!(
+            coins.contains("0.01") && coins.contains("0.0001"),
+            "{coins}"
+        );
+        assert_eq!(p2p_replaced(&plan["operations"][0]["trade"]), None);
+        let replacing = trade(
+            "-1000.00",
+            json!({"currency":"EUR","value":"940","rate":"47000"}),
+        );
+        assert!(p2p_lines(&replacing)[0].starts_with(&t("assistant:review.op.p2pBuy")));
+        assert!(p2p_replaced(&replacing).unwrap().contains("940 EUR"));
     }
 
     #[test]

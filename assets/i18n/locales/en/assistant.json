@@ -629,7 +629,12 @@
       "undo_shared_residual": "Reopen a shared transaction",
       "residualNetworkFee": "Network fee you attest",
       "channel_close": "Book channel close to own wallet",
-      "closeFee": "Close fee you stated"
+      "closeFee": "Close fee you stated",
+      "p2p_trade": "Book a bank payment",
+      "p2pBuy": "Purchase",
+      "p2pSell": "Sale",
+      "p2pFee": "network fee {{fee}}",
+      "p2pReplaces": "Replaces your price {{price}}"
     },
     "tax": {
       "title": "Tax change by year",

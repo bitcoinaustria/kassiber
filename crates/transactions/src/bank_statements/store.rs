@@ -242,7 +242,7 @@ fn import_payload(row: &Value) -> Value {
     )
 }
 
-fn sorted_json(value: &Value) -> Result<String> {
+pub(super) fn sorted_json(value: &Value) -> Result<String> {
     let options = kassiber_pyjson::Options {
         sort_keys: true,
         ..Default::default()

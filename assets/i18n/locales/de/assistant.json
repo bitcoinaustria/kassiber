@@ -629,7 +629,12 @@
       "undo_shared_residual": "Gemeinsame Transaktion erneut prüfen",
       "residualNetworkFee": "Von dir bestätigte Netzwerkgebühr",
       "channel_close": "Kanalschließung ins eigene Wallet verbuchen",
-      "closeFee": "Von dir angegebene Schließungsgebühr"
+      "closeFee": "Von dir angegebene Schließungsgebühr",
+      "p2p_trade": "Bankzahlung buchen",
+      "p2pBuy": "Kauf",
+      "p2pSell": "Verkauf",
+      "p2pFee": "Netzwerkgebühr {{fee}}",
+      "p2pReplaces": "Ersetzt deinen Preis {{price}}"
     },
     "tax": {
       "title": "Steuerliche Änderung je Jahr",

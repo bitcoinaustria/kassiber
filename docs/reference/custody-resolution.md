@@ -1220,6 +1220,7 @@ Supported operations:
 | `pair` | `out_transaction_id`, `in_transaction_id`, optional `pair_kind`, `policy`, `out_amount_msat`, `residual` (`network_fee`), `reason` (stored as the pair's note) | `transfers pair` |
 | `channel_close` | `out_transaction_id` (the Lightning wallet's closing row), `in_transaction_id` (the owned on-chain receipt), optional `close_fee_msat`, `reason` | a carrying-value `pair` with `residual` `network_fee`, refusing rows that do not fit ([channel close](custody-components.md#a-channel-close-to-your-own-wallet)) |
 | `classify_pair_residual` | `pair_id`, `expected_fingerprint`, `residual` (`network_fee`), `reason` | `transfers update --residual`, for a pair that still holds its suspense |
+| `p2p_trade` | `transaction_id` and `trade`, unchanged from a [payment comparison](bank-statements.md#book-a-trade) | the ordinary kind and price edit, after comparing again |
 | `dismiss_pair` | both legs, `reason`, `expires_in_days` 1 to 3650 (default 90) | `transfers dismiss`; journals are invalidated because dismissals also stop native transitions |
 | `undismiss_pair` | both legs, `reason` | `transfers dismissals delete`; removes that dismissal and invalidates journals; a missing dismissal fails with `not_found` |
 | `custody_component` | `request` with `action` `create`, `revise`, `undo`, `activate` or `supersede` | `transfers components plan/apply` |

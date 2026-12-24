@@ -6022,8 +6022,13 @@
           "classify_pair_residual",
           "shared_residual_classification",
           "undo_shared_residual",
-          "channel_close"
+          "channel_close",
+          "p2p_trade"
          ]
+        },
+        "trade": {
+         "type": "object",
+         "description": "p2p_trade only: the trade of the operation that ui_source_funds_bank_lines_p2p returned, unchanged, once the user said which movement the payment belongs to. It books a purchase or sale at the total paid. A trade with alone=true goes into a plan of its own."
         },
         "transaction_id": {
          "type": "string",
@@ -9131,7 +9136,7 @@
   {
    "name": "ui.source_funds.bank_lines.p2p",
    "wire_name": "ui_source_funds_bank_lines_p2p",
-   "description": "For a trade between two people that left no export: compare bank payments with the Bitcoin receipts or sends around their date. Read only and local. Each row gives candidates (movements that fit), rivals (other payments that could be meant) and, when nothing can be compared, a reason. Name one payment alone to see why the other movements do not fit. A candidate is a question for the user and proves neither a trade nor an owner.",
+   "description": "For a trade between two people that left no export: compare bank payments with the Bitcoin receipts or sends around their date. Read only and local. Each row gives candidates (movements that fit), rivals (other payments that could be meant) and, when nothing can be compared, a reason. Name one payment alone to see why the other movements do not fit. A candidate is a question for the user and proves neither a trade nor an owner. After the user named the trade, pass its operation unchanged to ui_review_plan.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,

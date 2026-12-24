@@ -133,13 +133,15 @@ or an `amount`, `currency` and `booking_date`. Every payment gets one row:
 
 - `candidates`: how many movements could belong to it.
 - `rivals`: how many other payments could be meant instead. They have the same
-  signed amount within the window, or fit the same movement.
-- `reason`, when nothing was compared: `payment_used` (an accepted bank line),
+  signed amount within the window, or fit the same movement. A booked payment
+  counts too, unless both are bank lines: two lines are two payments.
+- `reason`, when nothing was compared: `payment_used` (an accepted or booked bank line),
   `other_currency` (not the book's), or `too_many_movements` (over 200 in the
   window; choose fewer days).
 - `movements`: wallet, date, amount without the network fee, the resulting
   rate, the local market price at most a day before, and the premium. The
-  price rules are the ones of [Matches](desktop.md#matches-and-transfers).
+  price rules are the ones of [Matches](desktop.md#matches-and-transfers). A
+  movement that fits carries the `operation` that would [book it](#book-a-trade).
 
 Name one payment alone to see the movements that do not fit, with `reasons`:
 
@@ -156,8 +158,40 @@ Name one payment alone to see the movements that do not fit, with `reasons`:
 | `rejected` | The owner said that this line and this movement do not belong together. |
 
 One payment is compared with one movement. Split and combined payments are not
-recognized. The read saves nothing, asks no server, and proves neither a trade
+recognized. The comparison saves nothing, asks no server, and proves neither a trade
 nor an owner. Outputs name no counterparty and no bank text.
+
+## Book a trade
+
+Pass the `operation` of a movement unchanged to `review plan`, look at the
+effects, and confirm with `review apply`. Several trades fit into one plan.
+
+```json
+[{"type": "p2p_trade", "transaction_id": "...", "trade": {"payment": {"amount": "700.00", "...": "..."}, "alone": false}}]
+```
+
+Booking sets two things on the transaction, through the ordinary price edit:
+it is a purchase or a sale, and its price is the whole payment for the amount
+without the network fee. A sale of 0.0101 BTC with a network fee of 0.0001 BTC
+for 700 EUR has proceeds of 700 EUR for 0.01 BTC, whether the wallet reports
+the fee inside the debit or beside it. The date for tax stays the
+transaction's. The trade appears in [Matches](desktop.md#matches-and-transfers)
+under the provider `P2P`.
+
+- **Checked twice.** The preview and the write both compare the payment again.
+  If the amount, the fee, the price or another record changed, nothing is
+  booked (`review_case_changed`). Times are not checked, because a
+  confirmation may still move them.
+- **Confirmed alone.** `alone` is true if another payment or another movement
+  could be meant, or if the trade `replaces` a price typed by the owner. Such a
+  trade is refused in a plan with others.
+- **One payment, one trade.** The price on the transaction is the only record
+  of a booking (`pricing_method` `p2p_payment`, with the booking day and the
+  bank line in `pricing_external_ref`). While it stands, its bank line is used
+  and the payment is a rival of every equal payment typed or dated differently.
+- **Undo** is the undo of that edit in the transaction's history. The payment
+  is free again once its price is undone, replaced or deleted with the
+  transaction, also after a confirmation, a reset or a new link.
 
 ## Privacy
 

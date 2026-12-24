@@ -657,11 +657,22 @@ pub(crate) fn apply(
             baseline.confirmed(operation)?;
         }
     }
+    let several = operations.len() > 1;
     let mut changed = false;
     let mut results = Vec::new();
     for (index, operation) in operations.iter_mut().enumerate() {
         let kind = text(operation, "type");
         let result = match kind.as_str() {
+            "p2p_trade" => kassiber_transactions::bank_statements::p2p::book(
+                conn,
+                &kassiber_transactions::Scope {
+                    workspace_id: scope.workspace_id,
+                    profile_id: scope.profile_id,
+                },
+                operation,
+                source,
+                several,
+            )?,
             "shared_residual_classification" | "undo_shared_residual" => {
                 let cases = if index > 0 {
                     &*rebuilt.insert(rebuild(conn)?)

@@ -12,6 +12,7 @@ use bitcoin_hashes::{sha256, Hash};
 use kassiber_custody::{codec, components::review};
 use kassiber_pydecimal::{finite_price, Decimal};
 use kassiber_store::rusqlite::params;
+use kassiber_transactions::bank_statements::p2p;
 use prices::{fixed, instant, number, units, Cache};
 use serde_json::{json, Value as Json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -72,6 +73,9 @@ const ARK_WALLET: &str =
     AND replace(upper(coalesce(json_extract(w.config_json,'$.payment_method_id'),'')),'_','-')
         IN ('BTC-ARK','BARK','BARK-CHAIN'))";
 fn provider(row: &Json) -> &'static str {
+    if row["pricing_method"] == p2p::BOOKED {
+        return "P2P";
+    }
     for name in ["pricing_provider", "wallet_kind"] {
         match field(row, name).to_ascii_lowercase().as_str() {
             "kraken" => return "Kraken",
@@ -267,9 +271,7 @@ fn read(
         let id = field(&row, "id");
         let is_link = linked.contains(id);
         let other = !is_link
-            && (!matches!(field(&row, "kind"), "buy" | "sell")
-                || !row["component_id"].is_null()
-                || row["pricing_method"] == "p2p_payment");
+            && (!matches!(field(&row, "kind"), "buy" | "sell") || !row["component_id"].is_null());
         let Some(mut obs) = Observation::new(&row) else {
             skipped += usize::from(!other && !is_link);
             continue;
@@ -280,7 +282,6 @@ fn read(
             && obs.asset == "BTC"
             && obs.rail == "bitcoin"
             && row["component_id"].is_null()
-            && row["pricing_method"] != "p2p_payment"
             && row["has_reference"] == 1
             && !obs.at.is_empty()
             && matches!(
