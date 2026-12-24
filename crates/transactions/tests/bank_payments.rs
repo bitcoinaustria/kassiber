@@ -487,6 +487,41 @@ fn a_file_line_that_was_imported_before_is_the_same_payment() {
 }
 
 #[test]
+fn equal_lines_of_two_accounts_are_told_apart_only_by_a_file_that_names_its_account() {
+    let (dir, book) = book(&[("receipt", "deposit", 2_000_000_000)]);
+    let conn = book.connection();
+    let file = dir.path().join("statement.xml");
+    // The name contains an account number.
+    let write = |account: &str| {
+        let own = match account {
+            "" => String::new(),
+            iban => format!("<Acct><Id><IBAN>{iban}</IBAN></Id></Acct>"),
+        };
+        let line = r#"<Ntry><Amt Ccy="EUR">1000.00</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts>BOOK</Sts><BookgDt><Dt>2025-03-03</Dt></BookgDt><NtryDtls><TxDtls><RltdPties><Cdtr><Nm>Alice AT611904300234573201</Nm></Cdtr></RltdPties></TxDtls></NtryDtls></Ntry>"#;
+        let name = "urn:iso:std:iso:20022:tech:xsd:camt.053.001.02";
+        std::fs::write(&file, format!(r#"<Document xmlns="{name}"><BkToCstmrStmt><Stmt>{own}{line}</Stmt></BkToCstmrStmt></Document>"#)).unwrap();
+    };
+    let accounts = ["AT611904300234573201", "DE89370400440532013000"];
+    for account in accounts {
+        write(account);
+        let import = kassiber_envelope::dict([("file_path", Value::from(file.to_str().unwrap()))]);
+        let command = Command::from_args("ui.documents.import_statement", &import).unwrap();
+        execute(conn, &SCOPE, &dir.path().join("attachments"), &command).unwrap();
+    }
+    let line = |answer: &Value| text(get(&list(answer, "rows")[0], "payment").unwrap(), "line_id");
+    for account in accounts {
+        write(account);
+        let sql = "SELECT id FROM bank_statement_lines WHERE account_id=?";
+        let id: String = conn.query_row(sql, [account], |r| r.get(0)).unwrap();
+        assert_eq!(line(&statement(conn, Some(&file), 0)), id);
+    }
+    write("");
+    let open = statement(conn, Some(&file), 0);
+    assert_eq!(line(&open), "None");
+    assert!(!format!("{open:?}").contains(accounts[0]));
+}
+
+#[test]
 fn a_long_statement_goes_on_after_a_page_and_knows_rivals_of_the_next_one() {
     let ids: Vec<_> = (0..60).map(|i| format!("t{i}")).collect();
     let movements: Vec<_> = ids

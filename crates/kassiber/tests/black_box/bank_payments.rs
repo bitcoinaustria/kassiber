@@ -263,6 +263,50 @@ fn a_statement_picked_in_the_desktop_is_read_and_its_trade_booked_without_an_imp
 }
 
 #[test]
+fn a_booked_payment_leaves_its_file_and_an_equal_one_stays() {
+    let book = book(&[RECEIPT, NEAR]);
+    let file = book.path("picked.csv");
+    let head = "Buchungsdatum;Empfänger;Betrag;Währung";
+    let line = "03.03.2025;Alice;-1.000,00;EUR";
+    let kind = "ui.source_funds.bank_lines.p2p_statement";
+    let read = || daemon(&book, kind, json!({"file_path": file}))["data"].clone();
+    std::fs::write(&file, format!("{head}\n{line}\n")).unwrap();
+    let one = read();
+    assert_eq!(one["rows"][0]["candidates"], 2);
+    let booked = plan(&book, &[operation(&book, &one, 0, "aa01")]);
+    assert_eq!(apply(&book, &booked)["data"]["status"], "verified");
+    assert_eq!(read()["rows"], json!([]));
+    // Two equal payments: one of them is the booked one.
+    std::fs::write(&file, format!("{head}\n{line}\n{line}\n")).unwrap();
+    let two = read();
+    assert_eq!(
+        (&two["total"], two["rows"].as_array().unwrap().len()),
+        (&json!(1), 1)
+    );
+    let other = operation(&book, &two, 0, "aa02");
+    assert_eq!(other["trade"]["alone"], true);
+    // Imported later, the file and the saved lines still know that.
+    let args = [
+        "documents",
+        "import-statement",
+        "--file",
+        file.to_str().unwrap(),
+    ];
+    book.machine(&[&args[..], &["--account", "Giro"]].concat());
+    assert_eq!(
+        book.query_strings("SELECT id FROM bank_statement_lines")
+            .len(),
+        2
+    );
+    for source in [json!({"file_path": file}), json!({})] {
+        let left = daemon(&book, kind, source)["data"].clone();
+        assert_eq!(left["total"], 1, "{left}");
+        let other = operation(&book, &left, 0, "aa02");
+        assert_eq!(other["trade"]["alone"], true);
+    }
+}
+
+#[test]
 fn one_payment_never_prices_two_trades() {
     let book = book(&[RECEIPT, NEAR]);
     let event = trade(&book, paid("-1000", "2025-03-03"), "aa01");

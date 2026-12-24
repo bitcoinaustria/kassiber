@@ -2638,6 +2638,9 @@ See [tax countries](docs/reference/tax-countries.md) and
 - [x] Compare a bank payment with the Bitcoin movements around its date, for
   trades between two people without an export, and book it through a review or
   from a statement in the desktop.
+- [ ] Trades from bank payments (desktop): 1,000 payments that fit nothing take
+  19 s against 8,000 receipts in a release build, again after every refresh.
+- [ ] The desktop shows error texts of the core in English, also in German.
 - [ ] Booked bank payments follow-ups: `bank-lines accept` still takes a booked
   line as evidence for another purchase; and a sync that corrects the stored
   amount recalculates the total from the rate, which changes a total that was

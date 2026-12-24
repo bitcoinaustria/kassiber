@@ -8,6 +8,8 @@ use rune::TextEdit;
 const STATEMENT: &str = "ui.source_funds.bank_lines.p2p_statement";
 const PAYMENT: &str = "ui.source_funds.bank_lines.p2p";
 const DATE: &str = "payments-date";
+/// More movements than this for one payment help nobody to find the right one.
+const MANY: u64 = 10;
 const PICKER: dates::Access = dates::Access {
     get: |a| a.custody.payments.picker.as_ref(),
     get_mut: |a| &mut a.custody.payments.picker,
@@ -37,6 +39,9 @@ pub struct State {
     asked: Option<(&'static str, Value)>,
     reading: Option<Ticket>,
     data: Option<Value>,
+    /// Why the last question got no answer.
+    unread: Option<String>,
+    /// Why the last review was not finished.
     error: Option<String>,
     /// The book changed since. Ask again, and keep what was entered and picked.
     stale: bool,
@@ -49,6 +54,8 @@ pub struct State {
 /// Trades waiting for the owner's approval, as they were listed.
 struct Plan {
     trades: Vec<Trade>,
+    /// The version of the book they were listed from.
+    version: Value,
     artifact: Option<Value>,
     /// A lost answer is asked again under the same key and books only once.
     key: String,
@@ -71,9 +78,15 @@ impl Trade {
     }
 }
 
+/// Whether too many movements fit this payment to list them.
+fn crowded(row: &Value) -> bool {
+    row["candidates"].as_u64().is_some_and(|n| n > MANY)
+}
+
 fn trades(data: &Value) -> Vec<Trade> {
     arr(data, "rows")
         .iter()
+        .filter(|row| !crowded(row))
         .flat_map(|row| arr(row, "movements").iter().map(move |m| (row, m)))
         .filter(|(_, m)| m["operation"].is_object())
         .map(|(row, m)| Trade {
@@ -135,6 +148,7 @@ pub fn poll(a: &mut App) -> bool {
     p.reading = None;
     if new {
         p.data = None;
+        p.unread = None;
         p.error = None;
         p.picked.clear();
         p.plan = None;
@@ -195,24 +209,19 @@ pub fn on_reply(a: &mut App, tag: &str, r: &Reply) {
 
 fn read(p: &mut State, r: &Reply) {
     p.reading = None;
-    // A refresh that works says nothing about a review that failed before it.
-    if r.error.is_some() || p.data.is_none() {
-        p.error = r.error.clone();
+    p.unread = r.error.clone();
+    if p.unread.is_some() {
+        // The list and the ticks stay. The core refuses what is out of date.
+        return;
     }
-    p.data = r.error.is_none().then(|| r.data.clone());
-    let listed = p.data.as_ref().map(trades).unwrap_or_default();
+    let listed = trades(&r.data);
     let still = |op: &Value| listed.iter().any(|t| !t.alone() && t.operation() == op);
     p.picked.retain(still);
     let version = &r.data["input_version"];
-    if let Some(plan) = &p.plan
-        && plan
-            .artifact
-            .as_ref()
-            .is_none_or(|a| a["base_input_version"] != *version)
-    {
-        p.plan = None;
-        p.error = p.error.take().or_else(|| Some(txt("changed")));
+    if p.plan.take_if(|plan| plan.version != *version).is_some() {
+        p.error = Some(txt("changed"));
     }
+    p.data = Some(r.data.clone());
 }
 
 /// Lets the core rebuild the trades and show what they change.
@@ -228,6 +237,7 @@ fn prepare(a: &mut App, trades: Vec<Trade>) {
     (p.error, p.booked) = (None, 0);
     p.plan = Some(Plan {
         trades,
+        version,
         artifact: None,
         key: review::model::uuid(),
         pending: Some(ticket),
@@ -266,11 +276,17 @@ fn choose(_: &mut App, tx: &mut Tx) {
     .filter(t("sourceFunds:bank.fileFilter"), &["xml", "csv"]);
     tx.open_file(opts, |a: &mut App, result, _: &mut Tx| match result {
         Ok(Some(file)) if visible(a) => {
-            change(a, |p| p.file = Some(file.to_string_lossy().into_owned()));
+            picked(a, file.to_string_lossy().into_owned());
         }
         Err(e) if visible(a) => a.custody.payments.error = Some(e.0),
         _ => {}
     });
+}
+
+fn picked(a: &mut App, file: String) {
+    change(a, |p| p.file = Some(file));
+    // The same file may have been repaired since.
+    invalidate(a);
 }
 
 /// A new question starts on its first page.
@@ -331,24 +347,47 @@ fn doubts(trade: &Trade) -> Vec<String> {
     doubts
 }
 
-fn entry(tk: &Tk, marks: AssetMarks<'_>, trade: &Trade, width: f32, tail: Option<El>) -> El {
-    let wide = width >= tk.r(43.);
-    let (payment, m) = (&trade.row["payment"], &trade.movement);
-    let name = match s(&trade.row, "counterparty_name") {
-        "" => l(s(&event(trade), "kind")),
+/// The counterparty, or what the payment would be.
+fn payer(row: &Value) -> String {
+    match s(row, "counterparty_name") {
+        "" if s(&row["payment"], "amount").starts_with('-') => l("buy"),
+        "" => l("sell"),
         name => name.to_owned(),
-    };
-    let paid = tr(
-        "review:payments.paid",
-        &[("date", &date(s(payment, "booking_date")))],
-    );
-    let moved = format!("{} · {}", s(m, "wallet"), date(s(m, "occurred_at")));
-    let meta = col()
+    }
+}
+
+fn paid_amount(row: &Value) -> String {
+    let payment = &row["payment"];
+    let paid = s(payment, "amount").trim_start_matches('-');
+    amount(paid, s(payment, "currency"))
+}
+
+fn moved(movement: &Value) -> String {
+    let day = date(s(movement, "occurred_at"));
+    format!("{} · {day}", s(movement, "wallet"))
+}
+
+fn payment(tk: &Tk, row: &Value) -> El {
+    let day = date(s(&row["payment"], "booking_date"));
+    col()
         .min_w(0.)
         .gap(tk.r(0.125))
-        .child(strong(tk, name).font(tk.tsm(500.)))
-        .child(hint(tk, paid))
-        .child(hint(tk, moved));
+        .child(strong(tk, payer(row)).font(tk.tsm(500.)))
+        .child(hint(tk, tr("review:payments.paid", &[("date", &day)])))
+}
+
+fn boxed(tk: &Tk) -> El {
+    col()
+        .w_full()
+        .px(tk.r(0.65))
+        .py(tk.r(0.625))
+        .gap(tk.r(0.25))
+        .border_sides([0., 0., 1., 0.], tk.fg.alpha(0.055))
+}
+
+fn entry(tk: &Tk, marks: AssetMarks<'_>, trade: &Trade, width: f32, tail: Option<El>) -> El {
+    let wide = width >= tk.r(43.);
+    let meta = payment(tk, &trade.row).child(hint(tk, moved(&trade.movement)));
     let event = event(trade);
     let end = row()
         .center_y()
@@ -364,12 +403,7 @@ fn entry(tk: &Tk, marks: AssetMarks<'_>, trade: &Trade, width: f32, tail: Option
         if wide { end.w(tk.r(13.)) } else { end },
         wide,
     );
-    col()
-        .w_full()
-        .px(tk.r(0.65))
-        .py(tk.r(0.625))
-        .gap(tk.r(0.25))
-        .border_sides([0., 0., 1., 0.], tk.fg.alpha(0.055))
+    boxed(tk)
         .child(line.w_full())
         .children(doubts(trade).into_iter().map(|d| hint(tk, d)))
 }
@@ -377,6 +411,11 @@ fn entry(tk: &Tk, marks: AssetMarks<'_>, trade: &Trade, width: f32, tail: Option
 fn listed(tk: &Tk, marks: AssetMarks<'_>, p: &State, trades: Vec<Trade>, width: f32) -> El {
     let rows = trades.into_iter().enumerate().map(|(i, trade)| {
         let shown = trade.clone();
+        let named = |action: &str| {
+            let (payer, paid) = (payer(&trade.row), paid_amount(&trade.row));
+            let moved = moved(&trade.movement);
+            format!("{}: {payer}, {paid}, {moved}", txt(action))
+        };
         let tail = if trade.alone() {
             action(
                 tk,
@@ -386,24 +425,35 @@ fn listed(tk: &Tk, marks: AssetMarks<'_>, p: &State, trades: Vec<Trade>, width: 
                 &txt("check"),
                 true,
             )
+            .label(named("check"))
             .on_press(move |a: &mut App| prepare(a, vec![trade.clone()]))
         } else {
             let op = trade.operation().clone();
             let on = p.picked.contains(&op);
-            let name = format!("{} {}", txt("pick"), s(&trade.row, "counterparty_name"));
-            review::kit::checkbox(tk, format!("payments-pick-{i}"), on, true, name).on_press(
-                move |a: &mut App| {
+            review::kit::checkbox(tk, format!("payments-pick-{i}"), on, true, named("pick"))
+                .on_press(move |a: &mut App| {
                     let picked = &mut a.custody.payments.picked;
                     match picked.iter().position(|o| *o == op) {
                         Some(at) => drop(picked.remove(at)),
                         None => picked.push(op.clone()),
                     }
-                },
-            )
+                })
         };
         entry(tk, marks, &shown, width, Some(tail)).key(format!("payments-row-{i}"))
     });
-    col().key("payments-rows").w_full().children(rows)
+    let many = arr(p.data.as_ref().unwrap_or(&Value::Null), "rows").iter();
+    let many = many.filter(|row| crowded(row)).map(|row| {
+        let n = row["candidates"].as_u64().unwrap_or(0);
+        let head = line(tk)
+            .child(payment(tk, row))
+            .child(strong(tk, paid_amount(row)));
+        boxed(tk).child(head).child(hint(tk, count("crowded", n)))
+    });
+    col()
+        .key("payments-rows")
+        .w_full()
+        .children(rows)
+        .children(many)
 }
 
 fn action(
@@ -524,8 +574,9 @@ fn file_button(tk: &Tk, variant: Variant) -> El {
     .on_press(choose)
 }
 
-/// Moves through a long statement. Ticks belong to the page they were made on.
-fn pager(tk: &Tk, p: &State, data: &Value) -> El {
+/// Moves through a long statement. Ticks belong to the page they were made
+/// on, so they come first.
+fn pages(tk: &Tk, p: &State, data: &Value) -> El {
     let next = data["next_offset"].as_u64();
     let start = p.starts.last().copied().unwrap_or(0);
     let total = data["total"].as_u64().unwrap_or(0);
@@ -537,37 +588,23 @@ fn pager(tk: &Tk, p: &State, data: &Value) -> El {
             ("total", &format::count(total as usize)),
         ],
     );
-    let step = |key: &str, glyph, label, on: bool| {
-        ui::icon_button(tk, key, glyph, &pay(label))
-            .disabled(!on)
-            .focusable(on)
-            .opacity(if on { 1. } else { 0.4 })
-    };
-    let more = start > 0 || next.is_some();
-    row()
-        .center_y()
-        .gap(tk.r(0.25))
-        .child(hint(tk, range))
-        .children(
-            more.then(|| {
-                [
-                    step("payments-prev", &I::CHEVRON_LEFT, "prevPage", start > 0).on_press(
-                        |a: &mut App| {
-                            a.custody.payments.starts.pop();
-                        },
-                    ),
-                    step(
-                        "payments-next",
-                        &I::CHEVRON_RIGHT,
-                        "nextPage",
-                        next.is_some(),
-                    )
-                    .on_press(move |a: &mut App| a.custody.payments.starts.extend(next)),
-                ]
-            })
-            .into_iter()
-            .flatten(),
-        )
+    if start == 0 && next.is_none() {
+        return hint(tk, range);
+    }
+    let free = p.picked.is_empty();
+    let on = [free && start > 0, free && next.is_some()];
+    let steps = pager(tk, "payments-page", Some(range), on, |a, next| {
+        let p = &mut a.custody.payments;
+        if next {
+            let following = p.data.as_ref().and_then(|d| d["next_offset"].as_u64());
+            p.starts.extend(following);
+        } else {
+            p.starts.pop();
+        }
+    });
+    col()
+        .child(steps)
+        .children((!free).then(|| hint(tk, txt("ticksFirst"))))
 }
 
 /// What the trades change, before anything is saved.
@@ -619,7 +656,7 @@ fn approval(tk: &Tk, marks: AssetMarks<'_>, p: &State, plan: &Plan, width: f32) 
 }
 
 fn failure(tk: &Tk, p: &State) -> Option<El> {
-    let error = p.error.clone()?;
+    let error = p.error.clone().or_else(|| p.unread.clone())?;
     Some(ui::feedback::field_error(tk, error, true))
 }
 
@@ -708,12 +745,12 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     .on_press(move |a: &mut App| prepare(a, picked.clone()));
     let notes = col()
         .gap(tk.r(0.25))
-        .children(data["total"].is_u64().then(|| pager(tk, p, data)))
+        .children(data["total"].is_u64().then(|| pages(tk, p, data)))
         .children(skipped);
     let head = line(tk)
         .child(notes)
         .children(trades.iter().any(|t| !t.alone()).then_some(review));
-    let body = if trades.is_empty() {
+    let body = if trades.is_empty() && !arr(data, "rows").iter().any(crowded) {
         note(
             "payments-empty",
             &I::ARROW_RIGHT_LEFT,
@@ -743,6 +780,7 @@ pub(super) fn sample(a: &mut App, step: &str) {
         p.picked = vec![trades[0].operation().clone()];
         p.plan = (step == "approval").then(|| Plan {
             trades,
+            version: Value::Null,
             artifact: Some(Value::Null),
             key: String::new(),
             pending: None,

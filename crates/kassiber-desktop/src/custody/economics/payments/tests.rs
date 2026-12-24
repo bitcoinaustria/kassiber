@@ -48,6 +48,13 @@ fn respond(a: &mut App, kind: &str, data: Value) {
     a.pump();
 }
 
+fn fail(a: &mut App, kind: &str, code: &str) {
+    let id = waiting(a, kind);
+    drop_answers(a);
+    answer_error(a, &id, json!({"code":code,"message":"No answer"}));
+    a.pump();
+}
+
 fn all(a: &App) -> Vec<Trade> {
     trades(a.custody.payments.data.as_ref().unwrap())
 }
@@ -114,6 +121,12 @@ fn nothing_is_ticked_and_every_trade_names_its_payer_wallet_and_both_days() {
             let named = items.iter().filter_map(|e| e.key.as_deref());
             named.filter(|k| k.starts_with(prefix)).count()
         };
+        let named = |e: &&rune::ElementInfo| {
+            e.label
+                .as_deref()
+                .is_some_and(|l| l.contains("Alice Example, "))
+        };
+        assert_eq!(items.iter().filter(named).count(), usize::from(!approval));
         let expected = if approval { (0, 0) } else { (2, 1) };
         assert_eq!((keys("payments-pick-"), keys("payments-check-")), expected);
     }
@@ -132,12 +145,18 @@ fn a_refresh_reads_again_and_keeps_the_file_the_page_and_the_ticks() {
     assert!(a.custody.payments.data.is_some());
     respond(&mut a, STATEMENT, super::super::scenes::statement());
     assert_eq!(a.custody.payments.picked, [op]);
+    // One failed refresh takes nothing away.
+    refresh(&mut a);
+    fail(&mut a, STATEMENT, "daemon_timeout");
+    let p = &a.custody.payments;
+    assert!(p.data.is_some() && p.picked.len() == 1 && p.unread.is_some());
     // A trade that is gone cannot stay ticked.
     refresh(&mut a);
     let mut fewer = super::super::scenes::statement();
     fewer["rows"].as_array_mut().unwrap().remove(0);
     respond(&mut a, STATEMENT, fewer);
-    assert!(a.custody.payments.picked.is_empty());
+    let p = &a.custody.payments;
+    assert!(p.picked.is_empty() && p.unread.is_none());
 }
 
 #[test]
@@ -198,10 +217,7 @@ fn a_booking_that_ends_after_leaving_refreshes_the_book_and_keeps_nothing() {
 fn a_failed_booking_is_repeated_under_the_same_key_unless_the_book_moved_on() {
     for (code, again) in [("daemon_timeout", true), ("review_plan_stale", false)] {
         let mut a = booking();
-        let id = waiting(&a, "ui.review.apply");
-        drop_answers(&mut a);
-        answer_error(&mut a, &id, json!({"code":code,"message":"No answer"}));
-        a.pump();
+        fail(&mut a, "ui.review.apply", code);
         assert!(a.custody.payments.error.is_some());
         book(&mut a);
         let sent = asked(&a, "ui.review.apply");
@@ -223,8 +239,12 @@ fn an_approval_closes_when_the_book_changed_and_the_ticks_stay() {
     a.custody.payments.picked = vec![trade.operation().clone()];
     prepare(&mut a, vec![trade]);
     let plan = artifact(&a);
-    respond(&mut a, "ui.review.plan", plan);
+    // A refresh may also arrive before the preview does.
     let same = super::super::scenes::statement();
+    refresh(&mut a);
+    respond(&mut a, STATEMENT, same.clone());
+    respond(&mut a, "ui.review.plan", plan);
+    assert!(a.custody.payments.plan.as_ref().unwrap().artifact.is_some());
     refresh(&mut a);
     respond(&mut a, STATEMENT, same.clone());
     assert!(a.custody.payments.plan.is_some());
@@ -235,6 +255,51 @@ fn an_approval_closes_when_the_book_changed_and_the_ticks_stay() {
     let p = &a.custody.payments;
     assert!(p.plan.is_none() && p.error.is_some());
     assert_eq!(p.picked.len(), 1);
+}
+
+#[test]
+fn a_repaired_file_of_the_same_name_is_read_again() {
+    let mut a = app();
+    for read in 1..=2 {
+        // What the file dialog does with its answer.
+        picked(&mut a, "/private/statement.csv".into());
+        poll(&mut a);
+        assert_eq!(asked(&a, STATEMENT).len(), read);
+        fail(&mut a, STATEMENT, "validation");
+        assert!(a.custody.payments.unread.is_some());
+    }
+}
+
+#[test]
+fn a_payment_that_many_movements_fit_shows_their_number_instead() {
+    let mut a = listed();
+    let row = &mut a.custody.payments.data.as_mut().unwrap()["rows"][2];
+    row["candidates"] = json!(11);
+    row["movements"] = Value::Array(vec![row["movements"][0].clone(); 11]);
+    assert_eq!(all(&a).len(), 2);
+    let items = page(a, 1100.);
+    let has = |want: String| items.iter().any(|e| e.text.as_ref() == Some(&want));
+    assert!(has(count("crowded", 11)) && has(amount("500", "EUR")));
+}
+
+#[test]
+fn ticks_come_before_the_next_page() {
+    for ticked in [false, true] {
+        let mut a = listed();
+        if ticked {
+            a.custody.payments.picked = vec![all(&a)[0].operation().clone()];
+        }
+        let items = crate::ui::oneline::probe::elements(700., move || {
+            let p = &a.custody.payments;
+            pages(&Tk::new(true, 1.), p, p.data.as_ref().unwrap())
+        });
+        let next = items
+            .iter()
+            .find(|e| e.key.as_deref() == Some("payments-page-true"));
+        assert_eq!(next.unwrap().focusable, !ticked);
+        let told = items.iter().any(|e| e.text == Some(txt("ticksFirst")));
+        assert_eq!(told, ticked);
+    }
 }
 
 #[test]

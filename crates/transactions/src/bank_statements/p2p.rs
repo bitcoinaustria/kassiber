@@ -473,29 +473,36 @@ impl Statement {
 
     /// Every payment with its counterparty, newest first.
     fn payments(&self, conn: &Connection, scope: &Scope<'_>) -> Result<Vec<(Payment, String)>> {
-        const TOLD: [&str; 3] = ["counterparty_name", "remittance", "bank_reference"];
+        const TOLD: [&str; 6] = [
+            "counterparty_name",
+            "counterparty_iban_masked",
+            "remittance",
+            "value_date",
+            "bank_reference",
+            "end_to_end_id",
+        ];
         let saved = if store::tables_present(conn)? {
             rows(
                 conn,
-                "SELECT id,amount,currency,booking_date,counterparty_name,remittance,bank_reference
-                 FROM bank_statement_lines WHERE profile_id=? ORDER BY booking_date DESC,id",
+                "SELECT * FROM bank_statement_lines WHERE profile_id=? ORDER BY booking_date DESC,id",
                 [scope.profile_id],
             )?
         } else {
             Vec::new()
         };
-        let mut known = BTreeMap::<_, Vec<String>>::new();
+        let mut known = BTreeMap::<_, Vec<(String, String)>>::new();
         let mut listed = Vec::new();
         for line in &saved {
-            let payment = Payment::parse(line, Some(text(line, "id").to_owned()));
+            let id = text(line, "id").to_owned();
             // A line over zero is no payment.
-            let Ok(payment) = payment else { continue };
+            let Ok(payment) = Payment::parse(line, Some(id.clone())) else {
+                continue;
+            };
             let told = TOLD.map(|key| text(line, key).to_owned());
-            listed.push((payment.clone(), told[0].clone()));
-            known
-                .entry((payment.facts(), told))
-                .or_default()
-                .extend(payment.line_id);
+            listed.push((payment.clone(), super::mask_ibans(&told[0])));
+            let account = text(line, "account_id").to_owned();
+            let same = known.entry((payment.facts(), told)).or_default();
+            same.push((account, id));
         }
         let Some(file) = &self.file else {
             return Ok(listed);
@@ -509,21 +516,58 @@ impl Statement {
                 booking_date: line.booking_date,
                 line_id: None,
             };
-            let told = [line.counterparty_name, line.remittance, line.bank_reference]
-                .map(Option::unwrap_or_default);
-            let name = told[0].clone();
+            let told = [
+                line.counterparty_name,
+                line.counterparty_iban.as_deref().map(super::mask_account),
+                line.remittance,
+                line.value_date,
+                line.bank_reference,
+                line.end_to_end_id,
+            ]
+            .map(Option::unwrap_or_default);
+            let name = super::mask_ibans(&told[0]);
             // A line imported before keeps its identity, and each only once.
-            payment.line_id = known.get_mut(&(payment.facts(), told)).and_then(Vec::pop);
+            // Equal lines of two accounts stay open unless the file names one.
+            if let Some(same) = known.get_mut(&(payment.facts(), told)) {
+                let own = |saved: &str| line.account.as_deref().is_none_or(|a| a == saved);
+                let accounts = same.iter().map(|(a, _)| a.clone()).filter(|a| own(a));
+                if accounts.collect::<BTreeSet<_>>().len() == 1 {
+                    let at = same.iter().position(|(a, _)| own(a));
+                    payment.line_id = at.map(|at| same.remove(at).1);
+                }
+            }
             listed.push((payment, name));
         }
         listed.sort_by(|(a, _), (b, _)| b.booking_date.cmp(&a.booking_date));
         Ok(listed)
     }
 
+    /// The payments that no booking and no accepted purchase uses up.
+    fn open(
+        &self,
+        conn: &Connection,
+        scope: &Scope<'_>,
+        book: &Book,
+    ) -> Result<Vec<(Payment, String)>> {
+        let mut listed = self.payments(conn, scope)?;
+        let payments: Vec<_> = listed.iter().map(|(payment, _)| payment.clone()).collect();
+        let lines = (0..payments.len()).filter(|i| book.used(&payments[*i]));
+        let mut used: BTreeSet<_> = lines.collect();
+        used.extend(
+            used_up(&book.booked, &payments, used.clone())
+                .into_iter()
+                .flatten(),
+        );
+        let mut at = 0..;
+        listed.retain(|_| at.next().is_some_and(|i| !used.contains(&i)));
+        Ok(listed)
+    }
+
     /// The payments from the offset on that a movement fits, up to a page.
     fn answer(&self, conn: &Connection, scope: &Scope<'_>) -> Result<Value> {
-        let (payments, names): (Vec<_>, Vec<_>) = self.payments(conn, scope)?.into_iter().unzip();
         let mut book = Book::load(conn, scope)?;
+        let listed = self.open(conn, scope, &book)?;
+        let (payments, names): (Vec<_>, Vec<_>) = listed.into_iter().unzip();
         let mut listed = Vec::new();
         let mut skipped = BTreeMap::from([("other_currency", 0), ("too_many_movements", 0)]);
         let mut next = self.offset.min(payments.len());
