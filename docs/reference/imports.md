@@ -231,6 +231,13 @@ Provider fields have their own units. Wasabi history uses seconds and
 Binance dividend `divTime` uses milliseconds. Both reject epoch conversions
 before 3 January 2009, including seconds supplied as Binance milliseconds.
 
+Binance supplemental, Bull Bitcoin, Coinfinity, Ledger Live, Pocket Bitcoin,
+River, Strike and 21bitcoin files write amounts with a decimal point. A comma
+counts only as a thousands separator, as in `1,234.50`. `0,01`, and a lone
+`1,234` that could mean either, stop the import. This happens when a
+spreadsheet saves the export with its own number format. Import the
+provider's original file. Bull Bitcoin's whole-satoshi columns accept `1,234`.
+
 ## Generic transaction imports
 
 The [extension SDK](extensions.md#produce-a-crypto-draft) can prepare generic
