@@ -1049,7 +1049,7 @@
     },
     "frames": "Frames scanned",
     "cameraFallback": "Camera {{index}}",
-    "scannedNote": "Wallet material scanned. Review the pasted field after applying it.",
+    "scannedNote": "Wallet code scanned. Compare its addresses before you save.",
     "couldNotStart": "Could not start the camera.",
     "couldNotSwitch": "Could not switch camera.",
     "useScannedText": "Use scanned text",
@@ -1086,7 +1086,7 @@
     "frames": "QR code content",
     "refused": {
       "not_a_wallet": "This QR code does not hold a public Bitcoin wallet Kassiber can read.",
-      "private_key": "This QR code holds a private key. Kassiber did not keep it. Export the public account instead.",
+      "private_key": "This holds a private key or recovery words. Kassiber did not keep it. Export the public account instead.",
       "cosigner_key": "This QR code holds one key of a multisig wallet. Export the whole wallet from the app that created it.",
       "mixed_frames": "These frames belong to different QR codes. Start again with one export.",
       "too_large": "This export is too large.",

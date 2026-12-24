@@ -1097,7 +1097,8 @@ supported watch-only Electrum files, existing native P2WSH policies
 in Caravan or Coldcard format, and the BBQR or BC-UR frames of such an
 export, one per line. A refused QR capture sets `details.reason`:
 `not_a_wallet`, `private_key`, `cosigner_key`, `mixed_frames`, `too_large`,
-`missing_frames` or `unreadable`. Plaintext BSMS records must match their
+`missing_frames` or `unreadable`. Any other export with a private key or
+recovery words sets `private_key` too. Plaintext BSMS records must match their
 first address and any explicit change branch. The result contains the
 network and one or more accounts with canonical public material, script,
 optional threshold, key origins and first addresses. The user selects
