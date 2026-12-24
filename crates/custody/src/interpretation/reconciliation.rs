@@ -15,11 +15,15 @@ type Pool = (String, String, String, String);
 type Credits = Vec<(String, BigInt)>;
 
 pub(super) fn principal(observation: &Value) -> Result<BigInt, String> {
-    let mut result = amount(&observation["amount_msat"])?;
-    if observation["direction"] == "outbound" && codec::truth(&observation["amount_includes_fee"]) {
-        result -= amount(&observation["fee_msat"])?;
-    }
-    Ok(result)
+    let amt = amount(&observation["amount_msat"])?;
+    let fee = amount(&observation["fee_msat"])?;
+    Ok(kassiber_pydecimal::RowAmounts::from_row(
+        observation["direction"].as_str().unwrap_or(""),
+        amt,
+        fee,
+        codec::truth(&observation["amount_includes_fee"]),
+    )
+    .principal)
 }
 fn pool(observation: &Value) -> Pool {
     (
