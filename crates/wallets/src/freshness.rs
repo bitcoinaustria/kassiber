@@ -547,9 +547,8 @@ impl<'a> Queue<'a> {
         if let Some(existing) = first(self.conn,"SELECT * FROM freshness_jobs WHERE profile_id=? AND source_key=? AND job_type=? AND status IN ('queued','running','rate_limited') ORDER BY created_at ASC LIMIT 1",params![profile,key,kind])? {
             let mut existing = payload(existing);
             // The user's own sync takes the place of one that keeps quiet.
-            if unattended(&existing) && !unattended(input) {
-                self.cancelled(&existing)?;
-            } else if get(input,"single_flight").is_none_or(truthy) || field(&existing,"status") == &s("running") {
+            let replaces = unattended(&existing) && !unattended(input);
+            if !replaces && (get(input,"single_flight").is_none_or(truthy) || field(&existing,"status") == &s("running")) {
                 if field(&existing,"status") != &s("running") && kind == "journal_refresh" {
                     let current = field(&existing,"payload");
                     let incoming = field(input,"payload");
@@ -562,9 +561,8 @@ impl<'a> Queue<'a> {
                     }
                 }
                 return Ok(existing);
-            } else {
-                self.cancelled(&existing)?;
             }
+            self.cancelled(&existing)?;
         }
         let id = self.sources.id();
         let now = self.sources.now();
