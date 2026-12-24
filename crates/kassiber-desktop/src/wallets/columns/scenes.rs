@@ -331,6 +331,10 @@ pub const SCENES: &[Scene] = &[
     ("wallets-columns-wide", |a| {
         show(a, "broker-export-2025.xlsx", export())
     }),
+    ("wallets-columns-wide-all", |a| {
+        show(a, "broker-export-2025.xlsx", export());
+        stm(a).all_columns = true;
+    }),
     ("wallets-columns-menu", |a| {
         scene(a);
         stm(a).menu = Some(Menu::Column(2));

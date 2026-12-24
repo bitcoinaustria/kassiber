@@ -109,6 +109,8 @@ impl Booked {
     }
 }
 
+const MEANINGS: [&str; 3] = ["Deposit", "Withdrawal", "Transfer"];
+
 #[derive(Clone, Debug, Default, Deserialize)]
 pub(super) struct Question {
     pub id: String,
@@ -136,6 +138,16 @@ impl Question {
                 .to_vec(),
             ..Question::default()
         }
+    }
+
+    /// What a word mostly means, first: coins came in, went out, or moved between the user's own
+    /// wallets. Then the rest. Only what the daemon offers.
+    pub fn meanings(&self) -> (Vec<&Value>, Vec<&Value>) {
+        let offered = |kind: &&str| self.options.iter().find(|o| o.as_str() == Some(*kind));
+        let first: Vec<&Value> = MEANINGS.iter().filter_map(offered).collect();
+        let rest = self.options.iter().filter(|o| !first.contains(o));
+        let rest = rest.collect();
+        (first, rest)
     }
 
     pub fn is_about(&self, word: &str) -> bool {
@@ -346,6 +358,25 @@ pub(super) fn answered(plan: &Value, q: &Question) -> Option<Value> {
         kind => &plan[kind],
     };
     (!found.is_null()).then(|| found.clone())
+}
+
+/// Columns nobody needs before they fold into one.
+const SPARE: usize = 2;
+
+/// The columns the table leaves out for now: those that are ignored, unless there are few, one of
+/// them was just changed, or what the table needs is still to be found among them.
+pub(super) fn folded(
+    answer: &Answer,
+    plan: &Value,
+    touched: &std::collections::BTreeSet<usize>,
+) -> Vec<usize> {
+    let spare = |c: &&Column| shown(plan, c).field == "ignore" && !touched.contains(&c.index);
+    let spare = answer.columns.iter().filter(spare).map(|c| c.index);
+    let spare: Vec<usize> = spare.collect();
+    if answer.blocked.is_some() || spare.len() <= SPARE {
+        return Vec::new();
+    }
+    spare
 }
 
 /// The part of a booked row a field ends up in, for the highlight under the pointer.

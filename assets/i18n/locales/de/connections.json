@@ -42,7 +42,6 @@
     "destination": "{{file}} geht an {{wallet}}",
     "rename": "Name der neuen Wallet",
     "pickWallet": "Wallet auswählen",
-    "companion": "Braucht beide Bisq-Exporte: Verlauf und Transaktionen",
     "held_one": "{{count}} zu prüfen",
     "held_other": "{{count}} zu prüfen",
     "prices": "Deine Transaktionen",
@@ -109,7 +108,41 @@
     "newAccount": "Neues Konto",
     "pickAccount": "Konto auswählen",
     "renameAccount": "Name des neuen Kontos",
-    "syncStopped": "Kassiber liest die gespeicherte Datei beim Aktualisieren nicht mehr ein, damit nichts doppelt gebucht wird."
+    "syncStopped": "Kassiber liest die gespeicherte Datei beim Aktualisieren nicht mehr ein, damit nichts doppelt gebucht wird.",
+    "addTrades": "Füge auch den Handelsverlauf hinzu",
+    "addTransactions": "Füge auch die Transaktionen hinzu",
+    "addOther": "Füge auch den anderen Bisq-Export hinzu",
+    "addFile": "Datei auswählen",
+    "with": "Gehört zu {{name}}",
+    "skipRows": "Die anderen importieren",
+    "why": "Warum",
+    "badRowDetail": "Zeile {{row}}: {{why}}",
+    "badRowWhy": {
+      "date": "das Datum ist nicht lesbar",
+      "amount": "der Betrag ist nicht lesbar",
+      "fee": "die Gebühr ist nicht lesbar",
+      "price": "der Preis ist nicht lesbar",
+      "asset": "der Coin ist unbekannt",
+      "type": "Kassiber kennt diese Art von Eintrag nicht",
+      "columns": "sie hat zu wenige oder zu viele Zellen",
+      "decimal_comma": "der Betrag hat ein Dezimalkomma",
+      "other": "Kassiber versteht sie nicht"
+    },
+    "leftUnreadable_one": "{{count}} nicht lesbare Zeile ausgelassen",
+    "leftUnreadable_other": "{{count}} nicht lesbare Zeilen ausgelassen",
+    "undone": "Rückgängig gemacht",
+    "undoneFiles_one": "{{count}} Datei rückgängig gemacht",
+    "undoneFiles_other": "{{count}} Dateien rückgängig gemacht",
+    "leaveOut": "Weglassen",
+    "countIt": "Zählen",
+    "heldLike": "Wohl dasselbe wie in {{label}}: {{date}}, {{amount}}",
+    "heldWhy": {
+      "other": "Kassiber weiß nicht, ob dein Buch das schon hat"
+    },
+    "settleFailed": "Die Antwort wurde nicht gespeichert.",
+    "more_one": "{{count}} weitere",
+    "more_other": "{{count}} weitere",
+    "showAll": "Alle anzeigen"
   },
   "accountGroups": {
     "accounts": "Konten",
@@ -3152,7 +3185,10 @@
       "thousands": "Tausender",
       "sign": "Plus ist Eingang, Minus ist Ausgang",
       "yes": "Ja",
-      "no": "Nein"
+      "no": "Nein",
+      "in": "Eingang",
+      "out": "Ausgang",
+      "own": "Zwischen meinen eigenen"
     },
     "rest": "Weitere",
     "kind": {
@@ -3196,7 +3232,8 @@
       "note": "Notiz",
       "counterparty": "Gegenpartei",
       "ignore": "Ignorieren"
-    }
+    },
+    "fewer": "Weniger"
   },
   "icon": {
     "title": "Wallet-Symbol",

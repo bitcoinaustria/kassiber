@@ -3,7 +3,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::model::{self, Choice, Question};
+use super::model::{self, Answer, Choice, Column, Question};
 use super::*;
 use crate::app::Privacy;
 use crate::app::tests::{drop_answers, quiet_app};
@@ -434,4 +434,51 @@ fn a_table_that_is_not_the_template_opens_the_matcher_for_the_chosen_wallet() {
     let args = sent(&app, KIND)[0];
     assert_eq!(args["source_file"], path.to_string_lossy().as_ref());
     std::fs::remove_file(path).unwrap();
+}
+
+/// Columns nobody needs fold into one, unless one was just changed or the table still lacks one.
+#[test]
+fn unused_columns_fold_until_they_are_wanted() {
+    let column = |index: usize, field: &str| Column {
+        index,
+        field: field.into(),
+        ..Column::default()
+    };
+    let mut answer = Answer {
+        columns: vec![
+            column(0, "ignore"),
+            column(1, "date"),
+            column(2, "ignore"),
+            column(3, "ignore"),
+        ],
+        ..Answer::default()
+    };
+    let mut touched = std::collections::BTreeSet::new();
+    let folded = |answer: &Answer, touched: &_| model::folded(answer, &Value::Null, touched);
+    assert_eq!(folded(&answer, &touched), [0, 2, 3]);
+    touched.insert(2);
+    assert!(folded(&answer, &touched).is_empty());
+    touched.clear();
+    answer.blocked = Some("amount".into());
+    assert!(folded(&answer, &touched).is_empty());
+}
+
+/// In, out and between the user's own wallets come first; the daemon says which it knows.
+#[test]
+fn a_word_is_first_asked_for_its_plain_meaning() {
+    let options = ["Buy", "Deposit", "Withdrawal", "Mining", "skip"];
+    let mut q = Question {
+        options: options.map(Value::from).to_vec(),
+        ..Question::default()
+    };
+    let names = |v: Vec<&Value>| -> Vec<String> {
+        v.iter()
+            .filter_map(|o| Some(o.as_str()?.to_owned()))
+            .collect()
+    };
+    let (first, rest) = q.meanings();
+    assert_eq!(names(first), ["Deposit", "Withdrawal"]);
+    assert_eq!(names(rest), ["Buy", "Mining", "skip"]);
+    q.options.push("Transfer".into());
+    assert_eq!(names(q.meanings().0), ["Deposit", "Withdrawal", "Transfer"]);
 }

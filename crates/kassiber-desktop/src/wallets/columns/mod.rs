@@ -28,6 +28,7 @@ mod tests;
 mod view;
 
 pub use scenes::SCENES;
+pub(crate) use table::unit_label;
 pub use view::view;
 
 pub const ROUTE: &str = "/imports/columns";
@@ -121,6 +122,10 @@ pub struct State {
     all_questions: bool,
     /// The user opened or closed the file's table; otherwise it hides when nothing changed.
     show_table: Option<bool>,
+    /// Columns nobody needs are shown too.
+    all_columns: bool,
+    /// Columns the user changed: they stay in view, also when ignored.
+    touched: std::collections::BTreeSet<usize>,
     hover: Option<usize>,
     applying: Option<Applying>,
     refused: Option<(Refusal, Value, String)>,
@@ -202,6 +207,7 @@ fn set_column(app: &mut App, index: usize, to: &model::Choice) {
     s.menu = None;
     let Some(a) = &s.answer else { return };
     let plan = model::set_column(&s.plan, &a.columns, index, to);
+    s.touched.insert(index);
     // The user is at work in the table: it stays.
     s.show_table = Some(true);
     change(app, plan);

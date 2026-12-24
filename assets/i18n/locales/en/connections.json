@@ -42,7 +42,6 @@
     "destination": "{{file}} goes to {{wallet}}",
     "rename": "Name of the new wallet",
     "pickWallet": "Choose a wallet",
-    "companion": "Needs both Bisq exports: history and transactions",
     "held_one": "{{count}} for review",
     "held_other": "{{count}} for review",
     "prices": "Your transactions",
@@ -109,7 +108,41 @@
     "newAccount": "New account",
     "pickAccount": "Choose an account",
     "renameAccount": "Name of the new account",
-    "syncStopped": "Kassiber no longer reads the saved file on refresh, so nothing is booked twice."
+    "syncStopped": "Kassiber no longer reads the saved file on refresh, so nothing is booked twice.",
+    "addTrades": "Add the trade history too",
+    "addTransactions": "Add the transactions too",
+    "addOther": "Add Bisq’s other export too",
+    "addFile": "Choose file",
+    "with": "Goes with {{name}}",
+    "skipRows": "Import the others",
+    "why": "Why",
+    "badRowDetail": "Row {{row}}: {{why}}",
+    "badRowWhy": {
+      "date": "the date cannot be read",
+      "amount": "the amount cannot be read",
+      "fee": "the fee cannot be read",
+      "price": "the price cannot be read",
+      "asset": "the coin is unknown",
+      "type": "Kassiber does not know this kind of entry",
+      "columns": "it has too few or too many cells",
+      "decimal_comma": "the amount has a decimal comma",
+      "other": "Kassiber does not understand it"
+    },
+    "leftUnreadable_one": "{{count}} unreadable row left out",
+    "leftUnreadable_other": "{{count}} unreadable rows left out",
+    "undone": "Undone",
+    "undoneFiles_one": "{{count}} file undone",
+    "undoneFiles_other": "{{count}} files undone",
+    "leaveOut": "Leave out",
+    "countIt": "Count it",
+    "heldLike": "Probably the same as in {{label}}: {{date}}, {{amount}}",
+    "heldWhy": {
+      "other": "Kassiber cannot tell whether your book has it already"
+    },
+    "settleFailed": "The answer was not saved.",
+    "more_one": "{{count}} more",
+    "more_other": "{{count}} more",
+    "showAll": "Show all"
   },
   "accountGroups": {
     "accounts": "Accounts",
@@ -3152,7 +3185,10 @@
       "thousands": "Thousands",
       "sign": "Plus is in, minus is out",
       "yes": "Yes",
-      "no": "No"
+      "no": "No",
+      "in": "In",
+      "out": "Out",
+      "own": "Between my own"
     },
     "rest": "More",
     "kind": {
@@ -3196,7 +3232,8 @@
       "note": "Note",
       "counterparty": "Counterparty",
       "ignore": "Ignore"
-    }
+    },
+    "fewer": "Fewer"
   },
   "icon": {
     "title": "Wallet icon",
