@@ -461,14 +461,15 @@ jobs:
           dmg_stage="$(mktemp -d)"
           ditto "$out/Kassiber.app" "$dmg_stage/Kassiber.app"
           ln -s /Applications "$dmg_stage/Applications"
-          # On hosted runners hdiutil fails now and then with the same input, so
+          # On hosted runners a background scan can hold the new image, and
+          # hdiutil fails with "Resource busy" (actions/runner-images#7522), so
           # try again. Its output stays visible: -quiet hides the reason.
-          for attempt in 1 2 3; do
+          for attempt in 1 2 3 4 5; do
             if hdiutil create -volname Kassiber -srcfolder "$dmg_stage" -ov -format UDZO \
               release/kassiber-macos-arm64.dmg; then
               break
             fi
-            if [ "$attempt" = 3 ]; then
+            if [ "$attempt" = 5 ]; then
               echo "hdiutil could not create the disk image" >&2
               exit 1
             fi

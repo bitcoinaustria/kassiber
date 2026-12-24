@@ -651,6 +651,24 @@ fn resume_retries_failed_read_without_submitting_and_submit_never_retries() {
     ));
 }
 
+#[test]
+fn a_busy_disk_image_is_created_again_but_not_forever() {
+    let dir = scratch();
+    let (stage, image) = (dir.path().join("payload"), dir.path().join("signed.dmg"));
+    let mut replies: VecDeque<Result<String>> =
+        VecDeque::from([Err(Error::Process), Err(Error::Process), Ok(String::new())]);
+    install(move |_| replies.pop_front().unwrap());
+    create_image(&stage, &image).unwrap();
+    let made = calls();
+    assert_eq!(made.len(), 3);
+    assert!(made
+        .iter()
+        .all(|call| call[1] == "create" && call.contains(&"-ov".to_owned())));
+    install(|_| Err(Error::Process));
+    assert!(matches!(create_image(&stage, &image), Err(Error::Process)));
+    assert_eq!(calls().len(), 5);
+}
+
 fn prepare_args(dir: &Path, submit: bool) -> PrepareArgs {
     PrepareArgs {
         tag: "v1.2.3".into(),
