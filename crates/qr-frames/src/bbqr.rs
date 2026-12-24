@@ -41,7 +41,7 @@ pub(crate) fn parse(text: String) -> Result<Frame, Refusal> {
         return Err(Refusal::Unreadable);
     }
     Ok(Frame {
-        format: Format::Bbqr(encoding),
+        format: Format::Bbqr(encoding, *kind),
         number,
         total,
         text,

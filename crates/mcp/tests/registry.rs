@@ -376,9 +376,11 @@ fn frozen_residuals(definition: &mut Value) {
                 drop_choice(items, "type", "channel_close");
                 drop_choice(items, "type", "shared_residual_classification");
                 drop_choice(items, "type", "undo_shared_residual");
+                // Booking a compared bank payment came after Python.
+                drop_choice(items, "type", "p2p_trade");
                 if let Value::Dict(fields) = items {
                     fields.retain(|(k, _)| {
-                        !["close_fee_msat", "txids", "amount_msat"]
+                        !["close_fee_msat", "txids", "amount_msat", "trade"]
                             .iter()
                             .any(|key| *k == Key::from(*key))
                     });
@@ -635,9 +637,10 @@ fn rust_only_source_funds_evidence_tools_follow_the_grant() {
         .iter()
         .filter(|tool| source_funds_evidence_tool(tool.entry.name.as_str()))
         .collect();
-    assert_eq!(tools.len(), 4);
+    assert_eq!(tools.len(), 5);
     for tool in &tools {
         let read = tool.entry.name.ends_with(".suggest")
+            || tool.entry.name == "ui.source_funds.bank_lines.p2p"
             || tool.entry.name == "ui.source_funds.evidence.inspect";
         assert_eq!(
             tool.required.as_str(),

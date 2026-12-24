@@ -106,6 +106,7 @@ fn tables_match_python() {
         ("documents.statement-imports", "documents.list"),
         ("documents.rollback-statement", "imports.rollback"),
         ("source-funds.bank-lines.list", "source-funds.links.list"),
+        ("source-funds.bank-lines.p2p", "source-funds.links.list"),
         ("source-funds.bank-lines.suggest", "source-funds.links.list"),
         (
             "source-funds.bank-lines.accept",
@@ -214,6 +215,10 @@ fn tables_match_python() {
         ("ui.rates.history.fetch", "ui.rates.kraken_csv.import"),
         ("ui.wallets.inbox_preview", "ui.wallets.ledger_preview"),
         ("ui.wallets.inbox_plan", "ui.wallets.ledger_preview"),
+        (
+            "ui.source_funds.bank_lines.p2p_statement",
+            "ui.wallets.ledger_preview",
+        ),
         ("ui.wallets.inbox_apply", "ui.wallets.import_file"),
         ("ui.sources.coverage", "ui.wallets.list"),
         ("ui.sources.groups", "ui.wallets.list"),
@@ -273,6 +278,10 @@ fn tables_match_python() {
             "ui.source_funds.links.list",
         ),
         (
+            "ui.source_funds.bank_lines.p2p",
+            "ui.source_funds.links.list",
+        ),
+        (
             "ui.source_funds.bank_lines.suggest",
             "ui.source_funds.links.list",
         ),
@@ -319,6 +328,8 @@ fn tables_match_python() {
         ),
         ("ui.wallets.signers", "ui.wallets.addresses"),
         ("ui.wallets.signers.rename", "wallets.reveal_descriptor"),
+        // A standing connection starts only from a switch in the desktop.
+        ("ui.wallets.live_updates", "wallets.reveal_descriptor"),
         ("ui.wallets.verify_message", "wallets.reveal_descriptor"),
         ("ui.wallets.checkpoints.list", "ui.wallets.list"),
         ("ui.wallets.addresses", "ui.wallets.utxos"),

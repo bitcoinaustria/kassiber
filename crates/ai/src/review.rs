@@ -107,6 +107,14 @@ pub fn validate_operations(
         if !matches!(kind, Some(Value::Str(_))) {
             return Err(AppError::new("validation", "Review operation type is unsupported").into());
         }
+        // One consent never links a whole queue, whoever made the plan.
+        if get(operation, "exact_match").is_some() {
+            return Err(AppError::new(
+                "validation",
+                "A batch of exact matches is only for the user to apply, in the app or the CLI",
+            )
+            .into());
+        }
         let request = get(operation, "request").filter(|request| matches!(request, Value::Dict(_)));
         let action = request.map(|request| get(request, "action").unwrap_or(&create));
         let component = kind.is_some_and(|kind| py_eq(kind, &s("custody_component")));

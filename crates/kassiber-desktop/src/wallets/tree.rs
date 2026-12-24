@@ -286,6 +286,9 @@ impl FirstMatch {
 
 fn logo(a: &App, cx: &Cx<App>, tk: &Tk, c: &Conn) -> El {
     let size = tk.r(1.1);
+    if let Some(icon) = super::icon::badge(a, c, size) {
+        return icon;
+    }
     let bytes = match c.asset_label() {
         "LN-BTC" => logos::LIGHTNING,
         "LBTC" => logos::LIQUID,
@@ -886,6 +889,42 @@ mod tests {
         rt.settle_all();
         rt.frame(1. / 60.);
         rt
+    }
+
+    /// From the menu to the sidebar.
+    #[test]
+    fn a_picture_chosen_on_the_wallet_page_shows_there_and_in_the_sidebar() {
+        let mut rt = navigation((1440., 900.));
+        rt.update(|a, _| a.shell.book = Some("root|w|p".into()));
+        let rose = 4;
+        let shown = |rt: &rune::Runtime<App>| super::super::icon::tests::shown(rt, rose);
+        assert_eq!(shown(&rt), 0);
+        for key in [
+            "wd-more",
+            "wd-menu-icon",
+            "wd-icon-hardware",
+            "wd-icon-rose",
+        ] {
+            press(&mut rt, key);
+        }
+        press(&mut rt, "wd-icon-save");
+        assert!(rt.find("wd-icon-save").is_none());
+        assert!(shown(&rt) >= 2, "the page and the sidebar");
+
+        press(&mut rt, "wd-more");
+        press(&mut rt, "wd-menu-icon");
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Escape,
+            mods: Default::default(),
+        });
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        assert!(rt.find("wd-icon-save").is_none());
+
+        rt.update(|a, _| a.prefs.privacy = Privacy::HideAmounts);
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        assert_eq!(shown(&rt), 0);
     }
 
     #[test]

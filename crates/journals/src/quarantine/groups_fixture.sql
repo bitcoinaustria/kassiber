@@ -2,6 +2,7 @@
 -- two rows wait on, a root of its own (t), a downstream row with no nameable
 -- root (i), a downstream row naming a transaction that is not held (u), and
 -- an unheld transaction (n) a test quarantines later.
+CREATE TABLE profiles(id TEXT);
 CREATE TABLE wallets(id TEXT, label TEXT);
 CREATE TABLE transactions(id TEXT, profile_id TEXT, wallet_id TEXT, occurred_at TEXT,
     asset TEXT, direction TEXT, amount INTEGER, fee INTEGER, external_id TEXT,

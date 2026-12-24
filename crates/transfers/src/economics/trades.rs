@@ -30,7 +30,12 @@ pub(super) fn trade(
     let mut total = None;
     let mut consideration = None;
     let quantity = units(obs.principal);
-    if row["pricing_source_kind"] == "exchange_execution" && row["fiat_currency"] == currency {
+    if row["pricing_method"] == p2p::BOOKED {
+        // The booked payment is the whole price; no fee in fiat is known.
+        consideration = number(field(row, "fiat_value_exact"));
+        total = consideration.clone();
+    } else if row["pricing_source_kind"] == "exchange_execution" && row["fiat_currency"] == currency
+    {
         if let Some(ev) = fees::evidence(raw).filter(|v| v.currency == currency) {
             consideration = ev.consideration;
             total = ev.total;
@@ -77,7 +82,7 @@ pub(super) fn trade(
         "market_rate":market.map(fixed),"market_value":market_value.as_ref().map(fixed),
         "execution_rate":execution.as_ref().map(fixed),"effective_rate":effective.as_ref().map(fixed),
         "premium_pct":pct.as_ref().map(rounded),"effective_premium_pct":effective_pct.as_ref().map(rounded),
-        "execution_delta":execution_delta,"effective_delta":effective_delta,"benchmark":quote.map(|q|q.detail)});
+        "execution_delta":execution_delta,"effective_delta":effective_delta,"benchmark":quote.as_ref().map(prices::benchmark)});
     Ok(Some(Event {
         body,
         premium: effective_pct,

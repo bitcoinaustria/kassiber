@@ -331,7 +331,15 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
                 )
                 .child(edit.my(-tk.r(0.25))),
         )
-        .child(col().w_full().px(tk.r(1.0)).py(tk.r(0.75)).child(grid))
+        .child(
+            col()
+                .w_full()
+                .px(tk.r(1.0))
+                .py(tk.r(0.75))
+                .gap(tk.r(1.0))
+                .child(grid)
+                .children(crate::wallets::live::control(app, tk, &c.id)),
+        )
 }
 
 pub(super) fn import_warning(batch: &Value, tk: &Tk) -> Option<El> {

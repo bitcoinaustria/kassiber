@@ -1044,16 +1044,7 @@ pub fn resolve(conn: &Connection, scope: Scope<'_>, request: &Resolution<'_>) ->
         if request.fiat_rate.is_none() && request.fiat_value.is_none() {
             return Err(AppError::new("validation", "Provide a fiat rate or value"));
         }
-        let amount: i64 = match kassiber_envelope::get(&row, "amount") {
-            Some(Py::Int(n)) => i64::try_from(n.clone()).ok(),
-            _ => None,
-        }
-        .ok_or_else(|| {
-            AppError::new(
-                "internal_error",
-                "stored transaction amount is not an integer",
-            )
-        })?;
+        let amount = kassiber_transactions::metadata::priced_msat(&row)?;
         let (rate, total) =
             crate::views::override_prices(request.fiat_rate, request.fiat_value, amount)?;
         // A reviewed price is in the book's currency, which the journals read

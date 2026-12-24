@@ -148,8 +148,8 @@ pub(super) fn event(
             .and_then(|(i, o)| prices::delta(i, o)));
         body["effective_premium_pct"] = json!(pct.as_ref().map(rounded));
         body["effective_rate"] = json!(ratio(&units(received), &units(debit)).as_ref().map(fixed));
-        body["benchmark"] = json!(out.map(|q| q.detail));
-        body["in_benchmark"] = json!(incoming.map(|q| q.detail));
+        body["benchmark"] = json!(out.as_ref().map(prices::benchmark));
+        body["in_benchmark"] = json!(incoming.as_ref().map(prices::benchmark));
     }
     let mut event = Event::new(body);
     event.boundary = matches!(

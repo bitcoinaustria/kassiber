@@ -15,6 +15,8 @@ pub struct PairingOptions {
     pub authored_source: Option<String>,
     /// Uncoerced transport filters retain Python's non-text split refusals.
     pub raw_pair_filters: Option<Value>,
+    /// Name the suggestions one batch may link (`batch_kind`), a full batch at most.
+    pub batch: bool,
 }
 #[derive(Default, Clone)]
 pub struct ProjectionGuards {
@@ -267,8 +269,70 @@ fn fee_ratio(fee: i128, amount: i128) -> f64 {
     }
     significand.to_u64_digits().1[0] as f64 * 2.0_f64.powi(exponent - 52)
 }
+/// No other match wants one of its legs, and it is no mere ownership hint.
+fn uncontested(candidate: &Candidate) -> bool {
+    candidate.conflict_size() <= 1 && candidate.str("method") != "ownership_graph"
+}
+/// Certain enough to link as one of many, which the automatic run and every
+/// batch decide by: exact, uncontested and never unlinked by the owner.
+/// (A dismissed match is no candidate in the first place.)
+fn certain(candidate: &Candidate, unpaired: &HashSet<(String, String)>) -> bool {
+    candidate.exact() && uncontested(candidate) && !unpaired.contains(&candidate.edge())
+}
+/// The kind a batch links a certain match with. `None` leaves it to the owner
+/// one at a time, as every taxable swap is.
+fn batch_kind(
+    candidate: &Candidate,
+    rules: &[Value],
+    unpaired: &HashSet<(String, String)>,
+) -> Option<String> {
+    let rule = matching_rule(candidate, rules);
+    let term = |of_rule: &str, default: &str| {
+        rule.map_or_else(|| candidate.text(default), |rule| text(rule, of_rule))
+    };
+    (certain(candidate, unpaired) && term("policy", "default_policy") == "carrying-value")
+        .then(|| term("kind", "default_kind"))
+}
+/// Links a plan's exact matches in one step. Every one must still be a match a
+/// batch takes, on this very snapshot, so no two of them share a transaction.
+pub fn link_exact_batch(
+    c: &Connection,
+    scope: &Scope<'_>,
+    operations: &[Value],
+    source: &str,
+    sources: &dyn Sources,
+) -> Result<Vec<Value>> {
+    let mut o = PairingOptions::default();
+    o.matching.now = sources.now_precise(c)?;
+    let guards = ProjectionGuards::load(c, scope)?;
+    let (rules, unpaired) = (load_rules(c, scope)?, unpaired(c, scope)?);
+    let mut open: HashMap<_, _> = candidates(c, scope, &load(c, scope)?, &o, &guards)?
+        .iter()
+        .filter_map(|match_| Some((match_.edge(), batch_kind(match_, &rules, &unpaired)?)))
+        .collect();
+    let mut batch = Vec::new();
+    for op in operations {
+        let [out, inbound] = ["out_transaction_id", "in_transaction_id"].map(|k| value(op, k));
+        let kind = open.remove(&(py_str(&out), py_str(&inbound)));
+        if kind != Some(text(op, "pair_kind")) {
+            return Err(AppError::new(
+                "review_case_changed",
+                "An exact match changed. Read the suggestions again and preview a new batch.",
+            ));
+        }
+        batch.push(dict([
+            ("tx_out", out),
+            ("tx_in", inbound),
+            ("kind", value(op, "pair_kind")),
+            ("policy", value(op, "policy")),
+            ("notes", value(op, "reason")),
+            ("authored_source", s(source)),
+        ]));
+    }
+    pair_authoring::create_batch(c, scope, &batch, sources)
+}
 fn matching_rule<'a>(candidate: &Candidate, rules: &'a [Value]) -> Option<&'a Value> {
-    if candidate.conflict_size() > 1 || candidate.str("method") == "ownership_graph" {
+    if !uncontested(candidate) {
         return None;
     }
     rules.iter().find(|rule| {
@@ -458,6 +522,16 @@ fn suggestions_from(
     sort(&mut candidates, true);
     let candidates = filter(candidates, o, true)?;
     let rules = load_rules(c, scope)?;
+    let unpaired = if o.batch {
+        unpaired(c, scope)?
+    } else {
+        HashSet::new()
+    };
+    let mut room = if o.batch {
+        review_operations::MAX_EXACT_PAIRS
+    } else {
+        0
+    };
     let result = candidates
         .iter()
         .map(|c| {
@@ -473,6 +547,12 @@ fn suggestions_from(
                         ("policy", value(rule, "policy")),
                     ]),
                 );
+            }
+            if room > 0 {
+                if let Some(kind) = batch_kind(c, &rules, &unpaired) {
+                    set(&mut data, "batch_kind", s(kind));
+                    room -= 1;
+                }
             }
             data
         })
@@ -577,10 +657,12 @@ fn mutate(
     if rules_pass {
         candidates.retain(|c| c.str("method") != "ownership_graph");
     }
-    if o.skip_user_unpaired {
-        let unpaired = unpaired(c, scope)?;
-        candidates.retain(|c| !unpaired.contains(&c.edge()));
-    }
+    let unpaired = if o.skip_user_unpaired {
+        unpaired(c, scope)?
+    } else {
+        HashSet::new()
+    };
+    candidates.retain(|c| !unpaired.contains(&c.edge()));
     let rules = if rules_pass {
         load_rules(c, scope)?
     } else {
@@ -597,9 +679,7 @@ fn mutate(
             }
             rule
         } else {
-            if candidate.conflict_size() > 1
-                || candidate.str("method") == "ownership_graph"
-                || (confidence == "exact" && !candidate.exact())
+            if !(certain(candidate, &unpaired) || confidence == "strong" && uncontested(candidate))
             {
                 continue;
             }

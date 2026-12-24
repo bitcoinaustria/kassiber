@@ -11,6 +11,7 @@
 
 mod cards;
 mod dialogs;
+pub(crate) use dialogs::tax_delta;
 mod inbox;
 pub(crate) mod kit;
 mod links;
@@ -19,6 +20,7 @@ pub mod model;
 mod reconcile;
 mod scenes;
 mod state;
+pub(crate) use state::stale;
 mod tools;
 
 use rune::{Cx, El, Key, KeyEvent, Tx};
@@ -223,6 +225,30 @@ pub fn sheet_unpairing(app: &App) -> bool {
 /// The Review page's "Open pairing review" from its sheet.
 pub fn open_pairing_review(app: &mut App) {
     links::open_pairing_review(app)
+}
+
+// ---- Seams with Transfers (custody/suggestions) ------------------------------------------------
+
+/// How many of these suggestions one press links.
+pub fn batch_size(candidates: &[serde_json::Value]) -> usize {
+    state::batch(candidates).len()
+}
+
+/// Previews linking the exact matches of the page's list.
+pub fn link_exact(app: &mut App) {
+    state::link_exact(app)
+}
+
+/// The preview, over the page that opened it.
+pub fn mount_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
+    if dialogs::over_transfers(app) {
+        dialogs::mount(app, tk, layer);
+    }
+}
+
+/// Closes the preview unless it is being applied; true when one was open.
+pub fn close_dialog(app: &mut App) -> bool {
+    dialogs::over_transfers(app) && dialogs::escape(app)
 }
 
 /// Toggles a popover of this area.

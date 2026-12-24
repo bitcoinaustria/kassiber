@@ -3,6 +3,20 @@ use super::*;
 use kassiber_envelope::s;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Transactions of book ?1 that a pair, a payout, a custody component or a
+/// loan already accounts for.
+pub const LINKED_TRANSACTIONS: &str = "
+    SELECT in_transaction_id AS transaction_id FROM transaction_pairs
+      WHERE profile_id=?1 AND deleted_at IS NULL
+    UNION ALL SELECT out_transaction_id FROM transaction_pairs
+      WHERE profile_id=?1 AND deleted_at IS NULL
+    UNION ALL SELECT out_transaction_id FROM direct_swap_payouts
+      WHERE profile_id=?1 AND deleted_at IS NULL
+    UNION ALL SELECT transaction_id FROM custody_component_transaction_memberships
+      WHERE profile_id=?1
+    UNION ALL SELECT transaction_id FROM loan_legs
+      WHERE profile_id=?1 AND deleted_at IS NULL";
+
 /// The columns every authored-term list reads: the term, when its component
 /// was superseded, both legs' transactions and the allocated amounts.
 const TERM_SELECT: &str = "SELECT term.*, c.superseded_at,
@@ -209,7 +223,7 @@ pub(super) fn payout_records(conn: &Connection, scope: &Scope<'_>) -> Result<Vec
     }
 }
 fn contexts(conn: &Connection, scope: &Scope<'_>) -> Result<BTreeMap<String, Value>> {
-    Ok(rows(conn, "SELECT t.id,t.external_id,t.asset,t.amount,t.occurred_at,w.label AS wallet,w.kind AS wallet_kind FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE t.profile_id=?", [scope.profile_id])?.into_iter().map(|r| (text(&r,"id"),r)).collect())
+    Ok(rows(conn, &format!("SELECT t.id,t.external_id,t.asset,t.amount,t.occurred_at,w.label AS wallet,w.kind AS wallet_kind FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE t.profile_id=?1 AND t.id IN ({})", component_store::ANCHORS), [scope.profile_id])?.into_iter().map(|r| (text(&r,"id"),r)).collect())
 }
 fn integer(v: &Value) -> f64 {
     match v {

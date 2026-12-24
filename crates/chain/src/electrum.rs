@@ -12,6 +12,11 @@ pub struct ElectrumClient {
     consent: Option<Consent>,
     reader: BufReader<Connection>,
     next_id: u64,
+    /// Script hashes reported as changed, kept only by a live connection
+    /// ([`ElectrumClient::subscribe_scripts`]); every other read drops them.
+    notices: Option<Vec<String>>,
+    /// The start of a message whose rest has not arrived yet.
+    partial: Vec<u8>,
     pub server_version: Value,
 }
 impl ElectrumClient {
@@ -90,6 +95,8 @@ impl ElectrumClient {
             consent,
             reader: BufReader::with_capacity(64 * 1024, connection),
             next_id: 0,
+            notices: None,
+            partial: Vec::new(),
             server_version: Value::Null,
         };
         client.server_version = client.call(
@@ -230,10 +237,7 @@ impl ElectrumClient {
                 return Ok(None);
             }
             if count == 0 {
-                return Err(app(format!(
-                    "Electrum backend '{}' closed the connection",
-                    self.backend.name
-                )));
+                return Err(self.closed_error());
             }
             let mut message =
                 serde_json::from_slice::<Value>(&line).map_err(|_| self.format_error())?;
@@ -241,6 +245,9 @@ impl ElectrumClient {
                 return Err(self.format_error());
             }
             let Some(id) = message.get("id").and_then(Value::as_u64) else {
+                if let Some(notices) = &mut self.notices {
+                    notices.extend(changed_script(&message));
+                }
                 continue;
             };
             let Some((index, method)) = pending.remove(&id) else {
@@ -275,10 +282,115 @@ impl ElectrumClient {
         }
         Ok(Some(results))
     }
+
+    /// Subscribes on this connection and keeps its change notices from here
+    /// on. A subscription lives only on its socket, so unlike `batch_call` this
+    /// never reconnects to split an oversized batch.
+    pub fn subscribe_scripts(
+        &mut self,
+        hashes: &[String],
+        timeout: Duration,
+        check: &dyn Fn() -> Result<()>,
+    ) -> Result<Vec<Value>> {
+        self.notices.get_or_insert_default();
+        let mut statuses = Vec::with_capacity(hashes.len());
+        for chunk in hashes.chunks(self.backend.batch_size.max(1)) {
+            check()?;
+            let calls = chunk
+                .iter()
+                .map(|hash| ("blockchain.scripthash.subscribe".to_owned(), json!([hash])))
+                .collect::<Vec<_>>();
+            statuses.extend(self.on_this_socket(&calls, timeout)?);
+        }
+        Ok(statuses)
+    }
+
+    /// Waits until `deadline` for the next script a subscription reports as
+    /// changed. The notice is a hint to look: its status is not wallet data.
+    pub fn next_change(&mut self, deadline: Instant) -> Result<Option<String>> {
+        loop {
+            if let Some(hash) = self.notices.as_mut().and_then(Vec::pop) {
+                return Ok(Some(hash));
+            }
+            if !self.read_notice(deadline)? {
+                return Ok(None);
+            }
+        }
+    }
+
+    /// Notices a dead connection while no script changes.
+    pub fn ping(&mut self, timeout: Duration) -> Result<()> {
+        self.on_this_socket(&[("server.ping".to_owned(), json!([]))], timeout)?;
+        Ok(())
+    }
+
+    /// Reads one message sent without a request; `false` when it has not
+    /// arrived completely by `deadline`. The next call reads the rest.
+    fn read_notice(&mut self, deadline: Instant) -> Result<bool> {
+        use std::io::ErrorKind::{TimedOut, WouldBlock};
+        self.reader.get_mut().set_deadline(Some(deadline));
+        let room = NOTICE_LIMIT.saturating_sub(self.partial.len()) as u64;
+        match self
+            .reader
+            .by_ref()
+            .take(room)
+            .read_until(b'\n', &mut self.partial)
+        {
+            Ok(_) if self.partial.ends_with(b"\n") => {}
+            Ok(0) if room > 0 => return Err(self.closed_error()),
+            Ok(_) => return Err(self.format_error()),
+            Err(error)
+                if Instant::now() >= deadline || matches!(error.kind(), TimedOut | WouldBlock) =>
+            {
+                return Ok(false)
+            }
+            Err(error) => return Err(io_error(error)),
+        }
+        let line = std::mem::take(&mut self.partial);
+        let message = serde_json::from_slice::<Value>(&line).map_err(|_| self.format_error())?;
+        if let Some(notices) = &mut self.notices {
+            notices.extend(changed_script(&message));
+        }
+        Ok(true)
+    }
+
+    fn on_this_socket(
+        &mut self,
+        calls: &[(String, Value)],
+        timeout: Duration,
+    ) -> Result<Vec<Value>> {
+        let deadline = Instant::now() + timeout;
+        // The rest of a message still on its way would be read as an answer.
+        while !self.partial.is_empty() {
+            if !self.read_notice(deadline)? {
+                return Err(self.format_error());
+            }
+        }
+        self.batch_chunk(calls, deadline)?
+            .ok_or_else(|| self.format_error())
+    }
+
+    fn closed_error(&self) -> AppError {
+        app(format!(
+            "Electrum backend '{}' closed the connection",
+            self.backend.name
+        ))
+    }
     fn format_error(&self) -> AppError {
         app(format!("Backend '{}' did not respond with Electrum-format JSON",self.backend.name))
             .with_hint("Check that the backend URL points to an Electrum server and uses the correct tcp/ssl port.").retryable(true)
     }
+}
+/// Longer than any script or header notice.
+const NOTICE_LIMIT: usize = 4096;
+
+/// The script a `blockchain.scripthash.subscribe` notice names.
+fn changed_script(message: &Value) -> Option<String> {
+    (message["method"] == "blockchain.scripthash.subscribe")
+        .then(|| message["params"][0].as_str())
+        .flatten()
+        .filter(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(str::to_owned)
 }
 fn kassiber_value(value: &Value) -> String {
     kassiber_envelope::py_str(&details(value.clone()))

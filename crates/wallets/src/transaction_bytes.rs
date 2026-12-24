@@ -5,7 +5,7 @@
 //! stored BDK history. They are never rebuilt from the graph. When both are
 //! missing, the desktop can ask the wallet's own Electrum server by
 //! transaction ID; the caller supplies that permission.
-use crate::{bdk_state, database_error, descriptors, network};
+use crate::{bdk_state, database_error, network};
 use bitcoin::{consensus::encode, Address, Network, Transaction, Txid, VarInt};
 use kassiber_chain::{genesis, Backend, ElectrumClient};
 use kassiber_envelope::{get, py_str, AppError};
@@ -250,8 +250,7 @@ pub(crate) fn historical(
     Ok(found)
 }
 
-/// The Electrum server this wallet last synced from, if it is still the
-/// wallet's configured one and the user marked it as their own. A default
+/// The wallet's own Electrum server, if it last synced from it. A default
 /// changed since that sync has never seen this wallet and is not asked.
 fn own_server(
     conn: &Connection,
@@ -262,27 +261,7 @@ fn own_server(
     config: &Value,
     network: &str,
 ) -> Option<Value> {
-    if !matches!(kind, "address" | "descriptor" | "xpub")
-        || [
-            "sync_source",
-            "deprecated",
-            "source_file",
-            "btcpay_provenance",
-        ]
-        .iter()
-        .any(|key| config.get(*key).is_some_and(descriptors::truthy))
-    {
-        return None;
-    }
-    let name = crate::freshness::sources::onchain_backend_selection(kind, config_json)?;
-    let backend = crate::sync::resolve_backend(conn, backends, &name).ok()?;
-    if backend["kind"] != "electrum"
-        || backend["infrastructure_owner"] != "self"
-        || backend["chain"].as_str().unwrap_or("bitcoin") != "bitcoin"
-        || kassiber_custody::evidence::network("bitcoin", &backend["network"]).ok()? != network
-    {
-        return None;
-    }
+    let backend = crate::sync::own_electrum(conn, backends, kind, config_json, config, network)?;
     let synced: bool = conn
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM wallet_utxo_refreshes WHERE wallet_id=?1

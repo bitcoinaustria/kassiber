@@ -27,12 +27,13 @@ that trust root requires a reviewed code change in the release tool
    **Developer ID distribution provisioning profile**,
    authorizing the selected certificate and app Keychain group. No additional
    portal capabilities were needed for the validated production profile;
-   the helper sets the narrow Keychain entitlements during signing.
+   the helper sets the narrow Keychain and camera entitlements during signing.
    The helper requires this profile;
    certificate-only signing would leave Data-Protection-Keychain / operator
    Touch ID unavailable. Only the outer app gets the exact app identifier,
-   team identifier and app-local Keychain group; sidecars/libraries get no
-   entitlements. No debug, library-validation or executable-memory exemptions
+   team identifier, app-local Keychain group and camera entitlement (the QR
+   scanner; without it macOS refuses the camera without asking);
+   sidecars/libraries get no entitlements. No debug, library-validation or executable-memory exemptions
    are inherited from previews. The profile is embedded as public authorization
    material; it does not contain the private signing key. Profile expiry also
    matters for future launches, so record and renew it separately.
@@ -236,6 +237,9 @@ the draft may contain mixed intermediate files: never sign its manifest until
 a successful full rerun completes and local verification passes. Once a
 `.sig` exists, notarization refuses mutations. A published release is immutable
 to these helpers: corrections require a new version/tag, not replacement.
+If finalization reports that the draft no longer carries its tag, set the
+release's `tag_name` back while it is still a draft, check that the asset
+digests are unchanged, and rerun `finalize-signed-release`.
 If publication succeeds but the subsequent Homebrew push fails, rerun
 `finalize-signed-release` with the same inputs. It re-verifies the complete
 published release, skips publication, and retries the tap update without

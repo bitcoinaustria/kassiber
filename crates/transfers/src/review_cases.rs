@@ -7,6 +7,8 @@ use kassiber_envelope::{s, set, truthy};
 use kassiber_pyjson::{dumps, Options, PyStr};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod missing_price;
+
 fn validation(message: &str) -> AppError {
     AppError::new("validation", message)
 }
@@ -171,8 +173,33 @@ fn group_key(value: &Value) -> Option<GroupKey> {
 type Groups = BTreeMap<GroupKey, Vec<String>>;
 type RootTimes = BTreeMap<(PyStr, PyStr), Vec<String>>;
 
+/// Every held row that waits on another one, with the row it waits on: what
+/// the Review badge, the cause groups and the case list all count by. `rows`
+/// carry each hold's reason, occurred_at and asset. `live` says they come from
+/// a build on this read; stored holds name a price only while still current.
+pub fn waiting_roots(
+    conn: &Connection,
+    profile_id: &str,
+    rows: &Rows,
+    details: &Rows,
+    live: bool,
+) -> Result<BTreeMap<String, String>> {
+    let mut waiting = named_roots(rows, details);
+    let priced = missing_price::sales(conn, profile_id, rows, details, live)?;
+    for root in waiting.values_mut() {
+        if let Some(receipt) = priced.get(root) {
+            *root = receipt.clone();
+        }
+    }
+    waiting.extend(priced);
+    Ok(waiting)
+}
+
+/// Longest chain of holds followed to its root; a longer one needs the user.
+const ROOT_DEPTH_LIMIT: usize = 900;
+
 /// Only a named, unambiguous root removes a downstream row from attention.
-pub fn waiting_roots(rows: &Rows, details: &Rows) -> BTreeMap<String, String> {
+pub fn named_roots(rows: &Rows, details: &Rows) -> BTreeMap<String, String> {
     let mut groups = Groups::new();
     for (id, detail) in details {
         if let Some(group) = group_key(&value(detail, "transfer_group_id")) {
@@ -197,6 +224,9 @@ pub fn waiting_roots(rows: &Rows, details: &Rows) -> BTreeMap<String, String> {
         times: &RootTimes,
         visited: &BTreeSet<String>,
     ) -> Option<String> {
+        if visited.len() > ROOT_DEPTH_LIMIT {
+            return None;
+        }
         let mut visited = visited.clone();
         visited.insert(id.into());
         let row = rows.get(id)?;
@@ -570,7 +600,7 @@ pub fn inspect_with_error<E: From<AppError>>(
                 })
             })
             .collect();
-        let mut waiting = waiting_roots(&held, &details);
+        let mut waiting = waiting_roots(conn, scope.profile_id, &held, &details, true)?;
         // A shared transaction may have a held row in every involved wallet.
         // Coalesce before paging, so one question never spans several pages.
         let mut representatives = BTreeMap::new();

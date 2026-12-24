@@ -1017,6 +1017,17 @@ Review count (`review`: `quarantine_attention` plus transfer candidates)
 counts what needs the user. An ownership-graph candidate is proposed for a
 held transaction that already counts as a root, so it counts once, there.
 
+A receipt without a price leaves every later sale from its wallet with
+`insufficient_lots`. Those sales wait on the receipt when it alone covers all
+of them: same wallet and asset, received before the first one, at least as
+large as their sum in msat including fees, and each one classified as `sell`.
+A second receipt, another hold on that wallet and asset, a pair, payout,
+custody component, loan, tax override or outdated stored journals keep every
+sale in `attention`. The sales keep their reason and still block what they
+blocked; entering the price and processing again decides what clears.
+`review cases`, the badge, `ui.journals.quarantine` and its groups all read
+this from one function (`review_cases::waiting_roots`).
+
 A `reviewed_residual_suspense` hold most often comes from a pair whose legs
 are not one movement: a pair review splits whatever the source sent beyond
 the destination and fee into a suspense leg. When the held transaction is one
@@ -1220,6 +1231,7 @@ Supported operations:
 | `pair` | `out_transaction_id`, `in_transaction_id`, optional `pair_kind`, `policy`, `out_amount_msat`, `residual` (`network_fee`), `reason` (stored as the pair's note) | `transfers pair` |
 | `channel_close` | `out_transaction_id` (the Lightning wallet's closing row), `in_transaction_id` (the owned on-chain receipt), optional `close_fee_msat`, `reason` | a carrying-value `pair` with `residual` `network_fee`, refusing rows that do not fit ([channel close](custody-components.md#a-channel-close-to-your-own-wallet)) |
 | `classify_pair_residual` | `pair_id`, `expected_fingerprint`, `residual` (`network_fee`), `reason` | `transfers update --residual`, for a pair that still holds its suspense |
+| `p2p_trade` | `transaction_id` and `trade`, unchanged from a [payment comparison](bank-statements.md#book-a-trade) | the ordinary kind and price edit, after comparing again |
 | `dismiss_pair` | both legs, `reason`, `expires_in_days` 1 to 3650 (default 90) | `transfers dismiss`; journals are invalidated because dismissals also stop native transitions |
 | `undismiss_pair` | both legs, `reason` | `transfers dismissals delete`; removes that dismissal and invalidates journals; a missing dismissal fails with `not_found` |
 | `custody_component` | `request` with `action` `create`, `revise`, `undo`, `activate` or `supersede` | `transfers components plan/apply` |
@@ -1228,6 +1240,20 @@ Supported operations:
 | `accept_coarse_prices` | `reason`, optional `transaction_ids` (1 to 5000) | coarse-price acceptance (below) |
 | `repair_legacy_pair` | `pair_id`, `expected_fingerprint`, `reason` | legacy fee-pair revision (below) |
 | `confirm_distinct_import_rows` | `transaction_id`, `expected_fingerprint`, `reason` | held ID-less import rows confirmed as distinct trades, see [identity compatibility](database-compatibility.md#id-less-csv-identity-compatibility) |
+
+#### A batch of exact matches
+
+A plan holds at most 50 operations. Up to 250 `pair` operations fit when every
+one carries `exact_match: true`, the `carrying-value` policy and the kind the
+matcher suggests, and nothing else is in the plan. Plan and apply each ask the
+matcher again on their own snapshot and refuse the whole batch with
+`review_case_changed` unless every pair is still exact, without a competing
+match and without an earlier unlink by the owner. The automatic pairing before
+a journal run decides by the same rule. The pairs are drafted first and then
+activated on one reading of the book, so a full batch takes seconds. `ui.transfers.unpair` takes the linked
+`pair_ids` and removes them in one step. The owner unlinked these pairs then,
+so no batch and no automatic run links them again. The assistant's and MCP's
+tools accept neither field, nor a finished plan that carries `exact_match`.
 
 When a component's interpretation was wrong, supersede it and create the
 corrected component on the same anchors in one batch, or revise it. Leg and

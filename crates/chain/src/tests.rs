@@ -1107,6 +1107,50 @@ fn detect_drops_candidates_whose_node_follows_another_chain() {
     assert_eq!(server.requests().len(), 10);
 }
 
+/// Notices arrive between answers, split over reads, and beside notices this
+/// client did not ask for. Each names its script once and none is lost.
+#[test]
+fn a_live_connection_reports_every_changed_script_and_only_those() {
+    let hash = |n: u8| format!("{n:02x}").repeat(32);
+    let notice = |hash: &str| {
+        json!({"method":"blockchain.scripthash.subscribe","params":[hash,"x"]}).to_string()
+    };
+    let late = notice(&hash(3));
+    let (head, tail) = late.split_at(40);
+    let server = FakeElectrum::script(vec![
+        (
+            1,
+            format!("{}\n", json!({"id":1,"result":["fixture","1.4"]})),
+        ),
+        (
+            2,
+            format!(
+                "{}\n{}\n{}\n{}\n{head}",
+                json!({"id":2,"result":null}),
+                notice(&hash(2)),
+                json!({"id":3,"result":"s"}),
+                json!({"method":"blockchain.headers.subscribe","params":[{"height":42}]}),
+            ),
+        ),
+        (0, format!("{tail}\n")),
+        (1, format!("{}\n", json!({"id":4,"result":null}))),
+        (0, "not json\n".into()),
+    ])
+    .unwrap();
+    let config = backend(server.url(), true);
+    let grant = Consent::narrowly_scoped(config.request());
+    let mut client =
+        ElectrumClient::connect(config, &gate(Offline::Online), Some(grant), deadline()).unwrap();
+    let statuses = client
+        .subscribe_scripts(&[hash(1), hash(2)], Duration::from_secs(5), &|| Ok(()))
+        .unwrap();
+    assert_eq!(statuses, [Value::Null, json!("s")]);
+    assert_eq!(client.next_change(deadline()).unwrap(), Some(hash(2)));
+    client.ping(Duration::from_secs(5)).unwrap();
+    assert_eq!(client.next_change(deadline()).unwrap(), Some(hash(3)));
+    assert!(client.next_change(deadline()).is_err());
+}
+
 #[test]
 fn core_batch_call_packs_read_only_rpcs_preserves_order_and_isolates_item_errors() {
     let calls_seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));

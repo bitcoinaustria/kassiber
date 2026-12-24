@@ -7,6 +7,7 @@ use kassiber_envelope::{dict, get, s, set, truthy, AppError};
 use kassiber_pyjson::Value;
 use kassiber_store::rusqlite::Connection;
 use kassiber_transactions::Scope;
+use kassiber_transfers::review_cases;
 
 use crate::{count, rows, sql_error, text, val, Result};
 
@@ -489,194 +490,6 @@ fn detail(raw: &Value) -> Value {
     }
 }
 
-/// `catalog.reason_info(reason, detail).downstream`. Quantity blockers are
-/// never downstream, so the detail does not change the answer.
-fn downstream(reason: &str) -> bool {
-    matches!(
-        reason,
-        "custody_basis_barrier"
-            | "transfer_pair_dependency_blocked"
-            | "basis_provenance_incomplete"
-            | "derived_transfer_group_blocked"
-            | "at_swap_basis_carry_unresolved"
-            | "bitcoin_rail_carry_basis_unresolved"
-    )
-}
-
-/// A transfer group id as a Python dict key: `True == 1`, `"1" != 1`.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum GroupKey {
-    Text(String),
-    Integer(kassiber_pyjson::BigInt),
-}
-fn group_key(value: &Value) -> Option<GroupKey> {
-    if !truthy(value) {
-        return None;
-    }
-    match value {
-        Value::Str(text) => Some(GroupKey::Text(kassiber_envelope::py_str(&Value::Str(
-            text.clone(),
-        )))),
-        Value::Int(n) => Some(GroupKey::Integer(n.clone())),
-        Value::Bool(b) => Some(GroupKey::Integer(u8::from(*b).into())),
-        _ => None,
-    }
-}
-
-/// `[str(item) for item in value or []]`, including Python's iteration of
-/// strings (characters) and objects (keys).
-fn id_list(value: Option<&Value>) -> Result<Vec<String>> {
-    let Some(value) = value.filter(|value| truthy(value)) else {
-        return Ok(Vec::new());
-    };
-    Ok(match value {
-        Value::List(items) => items.iter().map(kassiber_envelope::py_str).collect(),
-        Value::Str(text) => text
-            .code_points()
-            .map(|point| {
-                kassiber_envelope::py_str(&Value::Str(
-                    kassiber_pyjson::PyStr::from_code_points([point]).expect("code point"),
-                ))
-            })
-            .collect(),
-        Value::Dict(items) => items
-            .iter()
-            .map(|(key, _)| {
-                // Parsed JSON object keys are always strings.
-                kassiber_envelope::py_str(&match key {
-                    kassiber_pyjson::Key::Str(key) => Value::Str(key.clone()),
-                    kassiber_pyjson::Key::Int(n) => Value::Int(n.clone()),
-                    kassiber_pyjson::Key::Bool(b) => Value::Bool(*b),
-                    kassiber_pyjson::Key::Float(f) => Value::Float(*f),
-                    kassiber_pyjson::Key::Null => Value::Null,
-                })
-            })
-            .collect(),
-        other => {
-            return Err(AppError::new(
-                "internal_error",
-                format!(
-                    "'{}' object is not iterable",
-                    kassiber_envelope::type_name(other)
-                ),
-            ))
-        }
-    })
-}
-
-/// Bound the Rust stack where Python would raise RecursionError.
-const ROOT_DEPTH_LIMIT: usize = 900;
-
-/// `quarantine_review.waiting_roots(rows, details)`: downstream rows that
-/// follow a named root. A row whose root cannot be named needs the user.
-fn waiting_roots(
-    rows: &BTreeMap<String, Value>,
-    details: &BTreeMap<String, Value>,
-) -> Result<BTreeMap<String, String>> {
-    let mut groups: BTreeMap<GroupKey, Vec<String>> = BTreeMap::new();
-    for (id, detail) in details {
-        if let Some(key) = group_key(&val(detail, "transfer_group_id")) {
-            groups.entry(key).or_default().push(id.clone());
-        }
-    }
-    struct Context<'a> {
-        rows: &'a BTreeMap<String, Value>,
-        details: &'a BTreeMap<String, Value>,
-        groups: BTreeMap<GroupKey, Vec<String>>,
-    }
-    fn resolve(
-        context: &Context<'_>,
-        id: &str,
-        visited: &std::collections::BTreeSet<String>,
-    ) -> Result<Option<String>> {
-        if visited.len() > ROOT_DEPTH_LIMIT {
-            return Err(AppError::new(
-                "internal_error",
-                "maximum recursion depth exceeded",
-            ));
-        }
-        let is_root = |id: &str| {
-            context
-                .rows
-                .get(id)
-                .is_some_and(|row| !downstream(&text(row, "reason")))
-        };
-        let mut visited = visited.clone();
-        visited.insert(id.to_owned());
-        let row = &context.rows[id];
-        let empty = dict::<&str>([]);
-        let detail = context.details.get(id).unwrap_or(&empty);
-        let candidates = match text(row, "reason").as_str() {
-            "custody_basis_barrier" => id_list(get(detail, "root_transaction_ids"))?,
-            "transfer_pair_dependency_blocked" => {
-                id_list(get(detail, "blocked_by_transaction_ids"))?
-            }
-            "derived_transfer_group_blocked" => group_key(&val(detail, "transfer_group_id"))
-                .and_then(|key| context.groups.get(&key).cloned())
-                .unwrap_or_default(),
-            "basis_provenance_incomplete" => {
-                let since = val(detail, "lot_state_uncertain_since");
-                let matches: Vec<String> = if truthy(&since) && matches!(since, Value::Str(_)) {
-                    context
-                        .rows
-                        .iter()
-                        .filter(|(other, row)| {
-                            is_root(other)
-                                && val(row, "occurred_at") == since
-                                && val(row, "asset") == val(&context.rows[id], "asset")
-                        })
-                        .map(|(other, _)| other.clone())
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                if matches.len() == 1 {
-                    matches
-                } else {
-                    Vec::new()
-                }
-            }
-            _ => Vec::new(),
-        };
-        let mut roots: Vec<String> = candidates
-            .iter()
-            .filter(|candidate| !visited.contains(*candidate) && is_root(candidate))
-            .cloned()
-            .collect();
-        if roots.is_empty() {
-            for candidate in &candidates {
-                if visited.contains(candidate) || !context.rows.contains_key(candidate) {
-                    continue;
-                }
-                if let Some(nested) = resolve(context, candidate, &visited)? {
-                    if !visited.contains(&nested) {
-                        roots.push(nested);
-                    }
-                }
-            }
-        }
-        Ok(roots.into_iter().min_by(|left, right| {
-            let key = |id: &String| (text(&context.rows[id], "occurred_at"), id.clone());
-            key(left).cmp(&key(right))
-        }))
-    }
-    let context = Context {
-        rows,
-        details,
-        groups,
-    };
-    let mut waiting = BTreeMap::new();
-    for (id, row) in rows {
-        if !downstream(&text(row, "reason")) {
-            continue;
-        }
-        if let Some(root) = resolve(&context, id, &std::collections::BTreeSet::new())? {
-            waiting.insert(id.clone(), root);
-        }
-    }
-    Ok(waiting)
-}
-
 /// `build_review_badges_snapshot`: the active book's cached counts. The swap
 /// count is the matcher's cached column; the matcher never runs here.
 pub fn badges(conn: &Connection, profile: Option<&Value>) -> Result<Value> {
@@ -698,7 +511,9 @@ pub fn badges(conn: &Connection, profile: Option<&Value>) -> Result<Value> {
             details.insert(id.clone(), detail(&val(&row, "detail_json")));
             by_id.insert(id, row);
         }
-        attention = by_id.len() - waiting_roots(&by_id, &details)?.len();
+        attention = by_id.len()
+            - review_cases::waiting_roots(conn, &text(profile, "id"), &by_id, &details, false)?
+                .len();
         if let Some(raw) = get(profile, "swap_candidate_count") {
             swaps = match raw {
                 Value::Null => Value::Null,

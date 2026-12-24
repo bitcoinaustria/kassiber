@@ -557,6 +557,18 @@ fn profile_contract() {
 }
 
 #[test]
+fn signed_entitlements_match_the_verified_set_and_allow_the_camera() {
+    let signed = parse_plist(ENTITLEMENTS_PLIST.as_bytes()).unwrap();
+    assert_eq!(signed, app_entitlements());
+    // Without it the hardened runtime refuses the QR scanner's camera without asking.
+    let camera = signed
+        .as_dictionary()
+        .unwrap()
+        .get("com.apple.security.device.camera");
+    assert_eq!(camera, Some(&plist::Value::Boolean(true)));
+}
+
+#[test]
 fn sha1_vectors() {
     assert_eq!(hex(&sha1(b"")), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
     assert_eq!(
@@ -649,6 +661,24 @@ fn resume_retries_failed_read_without_submitting_and_submit_never_retries() {
         ),
         Err(Error::Value(_))
     ));
+}
+
+#[test]
+fn a_busy_disk_image_is_created_again_but_not_forever() {
+    let dir = scratch();
+    let (stage, image) = (dir.path().join("payload"), dir.path().join("signed.dmg"));
+    let mut replies: VecDeque<Result<String>> =
+        VecDeque::from([Err(Error::Process), Err(Error::Process), Ok(String::new())]);
+    install(move |_| replies.pop_front().unwrap());
+    create_image(&stage, &image).unwrap();
+    let made = calls();
+    assert_eq!(made.len(), 3);
+    assert!(made
+        .iter()
+        .all(|call| call[1] == "create" && call.contains(&"-ov".to_owned())));
+    install(|_| Err(Error::Process));
+    assert!(matches!(create_image(&stage, &image), Err(Error::Process)));
+    assert_eq!(calls().len(), 5);
 }
 
 fn prepare_args(dir: &Path, submit: bool) -> PrepareArgs {

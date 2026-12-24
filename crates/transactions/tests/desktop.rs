@@ -201,6 +201,45 @@ fn desktop_resolve_preserves_alias_precedence_focused_principal_and_queue_status
 }
 
 #[test]
+fn desktop_resolve_names_the_priced_quantity_only_on_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    conn.execute_batch(include_str!("data/desktop.sql"))
+        .unwrap();
+    let id: String = conn
+        .query_row("SELECT min(id) FROM transactions", [], |r| r.get(0))
+        .unwrap();
+    let priced = |ask: bool| {
+        let mut args = vec![("query", s(id.as_str()))];
+        if ask {
+            args.push(("include_priced_amount", Value::Bool(true)));
+        }
+        let scope = Scope {
+            workspace_id: "w",
+            profile_id: "p",
+        };
+        let args = kassiber_envelope::dict(args);
+        let reply = execute(conn, &scope, "ui.transactions.resolve", Some(&args)).unwrap();
+        get(get(&reply, "transaction").unwrap(), "pricedAmountSat").cloned()
+    };
+    for (amount, fee, included, sat) in [
+        (1_010_000, 10_000, 1, 1_000),
+        (1_000_000, 10_000, 0, 1_000),
+        (1_010_000, 0, 1, 1_010),
+        (0, 10_000, 0, 10),
+    ] {
+        conn.execute(
+            "UPDATE transactions SET direction='outbound',amount=?,fee=?,amount_includes_fee=? WHERE id=?",
+            kassiber_store::rusqlite::params![amount, fee, included, id],
+        )
+        .unwrap();
+        assert_eq!(priced(true), Some(Value::Int(sat.into())));
+        assert_eq!(priced(false), None);
+    }
+}
+
+#[test]
 fn desktop_relative_periods_use_midnight_and_alias_precedence() {
     let tmp = tempfile::tempdir().unwrap();
     let book = Book::create(tmp.path(), None).unwrap();

@@ -70,6 +70,8 @@ pub struct Prefs {
     pub hide_on_unlock: bool,
     pub nav_collapsed: bool,
     pub wallet_key_exposure: bool,
+    /// The wallets with live updates switched on, on this computer ([`crate::wallets::live`]).
+    pub live_updates: crate::wallets::live::Switches,
     pub developer_tools: bool,
     pub ai_features: bool,
     pub alpha_visible: bool,
@@ -77,6 +79,9 @@ pub struct Prefs {
     /// owner's choice over the web's 0.9.
     pub scale: f32,
     pub right_panel_open: bool,
+    /// The pictures chosen for wallets (`wallets::icon`).
+    pub wallet_icons:
+        std::sync::Arc<std::collections::BTreeMap<String, crate::wallets::icon::Choice>>,
     pub lang: crate::i18n::Lang,
 }
 
@@ -93,11 +98,13 @@ impl Default for Prefs {
             hide_on_unlock: false,
             nav_collapsed: false,
             wallet_key_exposure: false,
+            live_updates: Default::default(),
             developer_tools: false,
             ai_features: true,
             alpha_visible: true,
             scale: DEFAULT_SCALE,
             right_panel_open: false,
+            wallet_icons: Default::default(),
             lang: crate::i18n::Lang::En,
         }
     }
@@ -1198,6 +1205,7 @@ impl App {
                     }
                 }
                 crate::shell::on_event(self, &env);
+                crate::wallets::live::on_event(self, &env);
             }
             Incoming::Record {
                 request_id,
@@ -1504,6 +1512,8 @@ impl App {
                 tag,
                 "app.revision"
                     | "custody.economics.list"
+                    | "custody.payments.read"
+                    | "custody.payments.plan"
                     | "txs.timeline"
                     | "txs.timeline.paths"
                     | "shell.resolve"
@@ -1519,6 +1529,7 @@ impl App {
             && kind != "ui.wallets.output_descriptor"
             && kind != "wallets.reveal_descriptor"
             && kind != "ui.wallets.addresses"
+            && kind != "ui.wallets.live_updates"
             && kind != "ui.wallets.verify_message"
             && kind != "ui.wallets.labels"
             && !kind.starts_with("ui.transactions.signatures")

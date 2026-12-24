@@ -52,6 +52,7 @@ crates/wallets/src/coverage/tests.rs|a_fifo_in_place_of_the_remembered_file_neve
 # test in its scratch tree, killing its own timed-out child), the repository
 # contract test's git ls-files.
 # The notarization workflow step under local git/gh mocks only; no network.
+crates/repo-checks/tests/finalize_draft_tag.rs|run_step|let mut command = Command::new("/bin/bash");
 crates/repo-checks/tests/macos_candidate_workflow.rs|run|let mut command = Command::new("/bin/bash");
 crates/mutation-check/src/runner.rs|worktree_files|let output = Command::new("git")
 crates/mutation-check/src/runner.rs|run_command|let _ = Command::new("kill").arg("-9").arg(id.to_string()).status();
@@ -115,7 +116,7 @@ crates/kassiber/tests/btcpay_cashu.rs|output|let mut child = Command::new(env!("
 crates/kassiber-desktop/src/daemon.rs|migrate_default_state_root|let mut c = Command::new(&cmd.program);
 crates/kassiber-desktop/src/daemon.rs|spawn|let mut c = Command::new(&cmd.program);
 crates/kassiber-desktop/src/demo/mod.rs|run_create|let mut c = Command::new(&cmd.program);
-crates/kassiber-desktop/src/native/cli.rs|run_cli|let mut process = Command::new(&cmd.program);
+crates/kassiber-desktop/src/native/cli.rs|forwarded|let mut process = Command::new(&cmd.program);
 crates/kassiber-desktop/src/native/update.rs|run_cli_json|let mut cmd = Command::new(program);
 crates/kassiber-desktop/src/fixtures.rs|build_book|let out = Command::new(&bin)
 # Fixed local OS programs: explicit file/browser opens and reveals (open, explorer, xdg-open,

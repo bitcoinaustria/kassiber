@@ -12,6 +12,7 @@ use bitcoin_hashes::{sha256, Hash};
 use kassiber_custody::{codec, components::review};
 use kassiber_pydecimal::{finite_price, Decimal};
 use kassiber_store::rusqlite::params;
+use kassiber_transactions::bank_statements::p2p;
 use prices::{fixed, instant, number, units, Cache};
 use serde_json::{json, Value as Json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -55,38 +56,6 @@ pub(super) fn list(conn: &Connection, scope: &Scope<'_>, args: &Value) -> Result
     tx.rollback().map_err(error)?;
     result
 }
-fn escrow_ids(conn: &Connection, profile: &str) -> Result<BTreeSet<String>> {
-    let mut ids = BTreeSet::new();
-    for row in rows(
-        conn,
-        "SELECT json_extract(raw_json,'$.bisq_deposit_txid') AS deposit,
-        json_extract(raw_json,'$.bisq_payout_txid') AS payout FROM transactions
-        WHERE profile_id=? AND excluded=0 AND external_id LIKE 'bisq:%' AND json_valid(raw_json)",
-        [profile],
-    )? {
-        for k in ["deposit", "payout"] {
-            let txid = super::text(&row, k);
-            if !txid.is_empty() {
-                ids.insert(txid.to_ascii_lowercase());
-            }
-        }
-    }
-    use kassiber_store::optional;
-    if optional::present(conn, optional::PROVIDER_TRADE_HOLDS)
-        .map_err(|e| AppError::new(e.code, e.message).retryable(e.retryable))?
-    {
-        for row in rows(
-            conn,
-            "SELECT j.value AS txid FROM provider_trade_holds h JOIN json_each(h.txids_json) j
-            WHERE h.profile_id=? AND h.provider='bisq'",
-            [profile],
-        )? {
-            ids.insert(super::text(&row, "txid").to_ascii_lowercase());
-        }
-    }
-    Ok(ids)
-}
-
 fn quote_currency(s: &str) -> bool {
     kassiber_transactions::FIAT_CODES.contains(&s)
 }
@@ -104,6 +73,9 @@ const ARK_WALLET: &str =
     AND replace(upper(coalesce(json_extract(w.config_json,'$.payment_method_id'),'')),'_','-')
         IN ('BTC-ARK','BARK','BARK-CHAIN'))";
 fn provider(row: &Json) -> &'static str {
+    if row["pricing_method"] == p2p::BOOKED {
+        return "P2P";
+    }
     for name in ["pricing_provider", "wallet_kind"] {
         match field(row, name).to_ascii_lowercase().as_str() {
             "kraken" => return "Kraken",
@@ -251,7 +223,7 @@ fn read(
     if !paths_only && !quote_currency(&currency) {
         return Err(AppError::new("validation", "Invalid book currency"));
     }
-    let escrow = escrow_ids(conn, scope.profile_id)?;
+    let escrow = kassiber_transactions::escrow::bisq_transactions(conn, scope.profile_id)?;
     let links = links::load(conn, scope, fresh)?;
     let linked = links
         .iter()
@@ -299,9 +271,7 @@ fn read(
         let id = field(&row, "id");
         let is_link = linked.contains(id);
         let other = !is_link
-            && (!matches!(field(&row, "kind"), "buy" | "sell")
-                || !row["component_id"].is_null()
-                || row["pricing_method"] == "p2p_payment");
+            && (!matches!(field(&row, "kind"), "buy" | "sell") || !row["component_id"].is_null());
         let Some(mut obs) = Observation::new(&row) else {
             skipped += usize::from(!other && !is_link);
             continue;
@@ -312,7 +282,6 @@ fn read(
             && obs.asset == "BTC"
             && obs.rail == "bitcoin"
             && row["component_id"].is_null()
-            && row["pricing_method"] != "p2p_payment"
             && row["has_reference"] == 1
             && !obs.at.is_empty()
             && matches!(

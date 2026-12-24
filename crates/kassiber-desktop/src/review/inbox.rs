@@ -140,9 +140,8 @@ fn transfers(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Optio
         return None;
     }
     let hidden = app.prefs.hide_sensitive();
-    let exact = model::bulk_pairable(&cands);
+    let exact = state::batch(&cands).len();
     let refreshing = Review::refreshing(app);
-    let bulk_busy = app.review.rv.bulk.as_ref().is_some_and(|b| b.busy);
     let mut heading = row()
         .gap(tk.r(0.5))
         .items_end()
@@ -180,7 +179,7 @@ fn transfers(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Optio
     // Several ticked suggestions are set aside in one step.
     let chosen = state::chosen(trs).len();
     if chosen > 0 {
-        let enabled = trs.saving == 0 && !bulk_busy;
+        let enabled = trs.saving == 0;
         let mut b = btn::button(
             tk,
             "rv-dismiss-selected",
@@ -197,19 +196,19 @@ fn transfers(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Optio
     }
     // While the journals recalculate the daemon could link more than the list shows, so the bulk
     // step waits for the fresh list.
-    if !exact.is_empty() {
-        let enabled = !refreshing && trs.saving == 0 && !bulk_busy;
+    if exact > 0 {
+        let enabled = !refreshing && trs.saving == 0;
         let mut b = btn::button(
             tk,
             "rv-pair-exact",
             Variant::Default,
             Size::Sm,
             None,
-            &tc("review:inbox.transfers.pairExact", exact.len(), &[]),
+            &tc("review:inbox.transfers.pairExact", exact, &[]),
             enabled,
         );
         if enabled {
-            b = b.on_press(state::prepare_bulk);
+            b = b.on_press(state::link_exact);
         }
         right = right.child(b);
     }

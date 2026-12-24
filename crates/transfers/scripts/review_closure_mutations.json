@@ -54,8 +54,8 @@
   {
     "id": "RVC-pricing-quantity",
     "file": "crates/transactions/src/metadata/grouped.rs",
-    "find": "msat(&value(tx, \"amount\"))?",
-    "replace": "Decimal::from(int(tx, \"amount\"))",
+    "find": "integer(&value(tx, \"amount\"))?",
+    "replace": "kassiber_pyjson::BigInt::from(int(tx, \"amount\"))",
     "expect_failing": [
       "review_plans_preserve_raw_loader_scalars_and_downstream_serialization_refusals",
       "review_apply_preserves_raw_loader_storage_classes_and_receipts"

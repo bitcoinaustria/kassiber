@@ -50,7 +50,8 @@ const MACHO: [[u8; 4]; 8] = [
     [0xca, 0xfe, 0xba, 0xbf],
     [0xbf, 0xba, 0xfe, 0xca],
 ];
-/// `plistlib.dumps(APP_ENTITLEMENTS)`, byte for byte.
+/// What the outer app is signed with; `app_entitlements` is the same set. Under the hardened
+/// runtime macOS refuses the camera without asking unless the camera entitlement is here.
 pub const ENTITLEMENTS_PLIST: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <plist version=\"1.0\">
@@ -59,6 +60,8 @@ pub const ENTITLEMENTS_PLIST: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 \t<string>6Q4R2C3GJK.at.bitcoinaustria.kassiber</string>
 \t<key>com.apple.developer.team-identifier</key>
 \t<string>6Q4R2C3GJK</string>
+\t<key>com.apple.security.device.camera</key>
+\t<true/>
 \t<key>keychain-access-groups</key>
 \t<array>
 \t\t<string>6Q4R2C3GJK.at.bitcoinaustria.kassiber</string>
@@ -100,6 +103,10 @@ fn app_entitlements() -> plist::Value {
         plist::Value::String(TEAM.into()),
     );
     map.insert(
+        "com.apple.security.device.camera".into(),
+        plist::Value::Boolean(true),
+    );
+    map.insert(
         "keychain-access-groups".into(),
         plist::Value::Array(vec![plist::Value::String(group)]),
     );
@@ -124,6 +131,9 @@ fn capture(args: &[std::ffi::OsString]) -> Result<(String, String)> {
         .output()
         .map_err(os)?;
     if !output.status.success() {
+        // The tool's name only: its arguments may name an identity or a path.
+        let tool = Path::new(&args[0]).file_name().unwrap_or_default();
+        eprintln!("{} failed ({})", tool.to_string_lossy(), output.status);
         return Err(Error::Process);
     }
     Ok((
@@ -1139,17 +1149,7 @@ pub fn sign(args: &SignArgs) -> Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::symlink("/Applications", stage.join("Applications")).map_err(os)?;
     let image = resolve(&args.output).join(INPUT_DMG);
-    run(&[
-        "/usr/bin/hdiutil".into(),
-        "create".into(),
-        "-volname".into(),
-        "Kassiber".into(),
-        "-srcfolder".into(),
-        arg(&stage),
-        "-format".into(),
-        "UDZO".into(),
-        arg(&image),
-    ])?;
+    create_image(&stage, &image)?;
     run(&[
         "/usr/bin/codesign".into(),
         "--sign".into(),
@@ -1166,6 +1166,35 @@ pub fn sign(args: &SignArgs) -> Result<()> {
     ]);
     println!("{}", dumps_indent(&printed, false));
     Ok(())
+}
+
+/// The compressed disk image of `stage`. On hosted runners a background scan
+/// can hold the new image, and `hdiutil create` then fails with "Resource
+/// busy" (actions/runner-images#7522), so try again; `-ov` replaces what a
+/// failed attempt left. No other signing step is repeated.
+fn create_image(stage: &Path, image: &Path) -> Result<()> {
+    const ATTEMPTS: u64 = 5;
+    for attempt in 1..=ATTEMPTS {
+        let created = run(&[
+            "/usr/bin/hdiutil".into(),
+            "create".into(),
+            "-volname".into(),
+            "Kassiber".into(),
+            "-srcfolder".into(),
+            arg(stage),
+            "-ov".into(),
+            "-format".into(),
+            "UDZO".into(),
+            arg(image),
+        ]);
+        match created {
+            Err(Error::Process) if attempt < ATTEMPTS => {
+                pause(Duration::from_secs(10 * attempt));
+            }
+            other => return other.map(drop),
+        }
+    }
+    unreachable!("the last attempt returns")
 }
 
 fn app_from_image(image: &Path, stage: &Path) -> Result<PathBuf> {

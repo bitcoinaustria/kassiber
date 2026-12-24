@@ -1720,6 +1720,46 @@ mod tests {
         }
     }
 
+    /// The panel shows what a typed figure comes to and sends only what was typed: rounded to
+    /// cents, the shown price of 650 for 0.03 BTC would book 650.0001.
+    #[test]
+    fn a_typed_sale_figure_shows_the_other_one_and_is_sent_alone() {
+        use crate::txdetail::draft::{self, Figure};
+        let mut rt = detail_window();
+        rt.update(|a, _| {
+            let o = a.detail.open.as_mut().unwrap();
+            o.record = Some(
+                serde_json::json!({"id": "row", "chain": "bitcoin", "type": "Sell",
+                "amountSat": -3010000, "pricedAmountSat": 3000000}),
+            );
+            crate::txdetail::tabs::set_manual_exact(a);
+        });
+        for (figure, typed, shown, sent) in [
+            (Figure::Value, "650", "21666.67", ["", "650"]),
+            (Figure::Price, "70000,6", "2100.02", ["70000.6", ""]),
+        ] {
+            rt.update(|a, _| {
+                match figure {
+                    Figure::Price => a.detail.price = rune::TextEdit::new(typed),
+                    Figure::Value => a.detail.value = rune::TextEdit::new(typed),
+                }
+                crate::txdetail::tabs::on_figure(a, figure);
+            });
+            rt.frame(1. / 60.);
+            let visible = rt.accessibility_json().to_string();
+            for text in [typed, shown, "without the network fee: 0.03000000 BTC"] {
+                assert!(visible.contains(text), "{text}");
+            }
+            let o = rt.state.detail.open.as_ref().unwrap();
+            let args = draft::save_args("row", &o.draft, &o.base, &[], Default::default());
+            let figures = ["fiat_rate", "fiat_value"].map(|k| args[k].as_str().unwrap_or(""));
+            assert_eq!(figures, sent);
+            // The next read replaces both figures together.
+            let read = draft::rebase(&o.draft, &o.base, &o.draft);
+            assert_eq!(read.typed_figure, None);
+        }
+    }
+
     #[test]
     fn manual_price_fields_stay_in_their_columns() {
         let mut rt = detail_window();

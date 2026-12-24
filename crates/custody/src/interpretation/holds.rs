@@ -152,6 +152,11 @@ fn explicit(payload: &Py) -> Option<bool> {
     }
 }
 
+/// Whether the row's own chain status says that no block holds it yet.
+pub fn unconfirmed(row: &Value) -> bool {
+    explicit(&payload(row, true)) == Some(false)
+}
+
 fn positive_integer(value: &Py) -> bool {
     matches!(value, Py::Int(n) if positive_sign(n.cmp(&BigInt::from(0))))
 }

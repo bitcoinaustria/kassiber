@@ -21,7 +21,7 @@ pub(crate) mod time;
 // The journal CLI reads page and bound their lists with the same helpers
 // (`_encode_event_cursor`, `_parse_iso_datetime`, `timestamp_predicate`).
 pub use cursor::{bind as cursor_bind, decode as decode_cursor, encode as encode_cursor};
-pub use grouped::{GroupedUpdate, PricingUpdate};
+pub use grouped::{priced_msat, GroupedUpdate, PricingUpdate};
 pub use history::HistoryOptions;
 pub use records::RecordOptions;
 pub use time::{predicate as timestamp_predicate, timestamp as timestamp_bound};
@@ -514,15 +514,20 @@ pub fn execute(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Resul
             field,
             source,
             reason,
-        } => history::revert(
-            conn,
-            scope,
-            transaction,
-            event,
-            field.as_deref(),
-            source,
-            reason.as_deref(),
-        ),
+        } => {
+            let lock = kassiber_store::WriteLock::begin(conn, "revert_edit").map_err(error)?;
+            let result = history::revert(
+                &lock,
+                scope,
+                transaction,
+                event,
+                field.as_deref(),
+                source,
+                reason.as_deref(),
+            )?;
+            lock.commit().map_err(error)?;
+            Ok(result)
+        }
         _ => edit(conn, scope, command),
     }
 }

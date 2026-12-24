@@ -1345,20 +1345,6 @@ pub fn suggestion_reason(c: &Value) -> String {
     }
 }
 
-/// `bulkPairable`.
-pub fn bulk_pairable(cs: &[Value]) -> Vec<Value> {
-    cs.iter()
-        .filter(|c| {
-            s(c, "confidence") == "exact"
-                && num(c, "conflict_size") <= 1.0
-                && s(c, "method") != "ownership_graph"
-                && candidate_terms(c).1 == "carrying-value"
-        })
-        .take(50)
-        .cloned()
-        .collect()
-}
-
 const BITCOIN_SWAP_KINDS: [&str; 6] = [
     "chain-swap",
     "peg-in",
@@ -1443,9 +1429,7 @@ pub fn artifact_ok(v: &Value) -> bool {
             .chars()
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
         && v["operations"].as_array().is_some_and(|o| {
-            !o.is_empty()
-                && o.len() <= 50
-                && o.iter().all(|x| x.is_object() && x["type"].is_string())
+            !o.is_empty() && o.iter().all(|x| x.is_object() && x["type"].is_string())
         })
         && effects_ok(&v["before"])
         && effects_ok(&v["after"])
@@ -1714,8 +1698,6 @@ mod tests {
             "out_occurred_at": "2026-01-01T10:00:00Z", "in_occurred_at": "2026-01-01T10:12:00Z",
             "rule_match": {"rule_id": "r1", "rule_name": "Pegs", "kind": "peg-out", "policy": "taxable"}});
         assert_eq!(candidate_terms(&c), ("peg-out".into(), "taxable".into()));
-        // A rule that makes it taxable keeps it out of the bulk step.
-        assert!(bulk_pairable(std::slice::from_ref(&c)).is_empty());
         assert!(!needs_review(&c));
         assert!(needs_review(
             &json!({"confidence": "strong", "conflict_size": 1})

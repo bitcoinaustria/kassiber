@@ -286,7 +286,7 @@ fn review_waiting_roots_match_python_chains_cycles_groups_and_ambiguous_timestam
     };
     for case in list(field(&fixture, "waiting")) {
         let actual =
-            review_cases::waiting_roots(&rows(field(case, "rows")), &rows(field(case, "details")));
+            review_cases::named_roots(&rows(field(case, "rows")), &rows(field(case, "details")));
         let actual = dict(actual.into_iter().map(|(key, value)| (key, s(value))));
         let options = Options::new().sort_keys(true);
         assert_eq!(

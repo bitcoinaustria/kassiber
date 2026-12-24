@@ -13,7 +13,7 @@ use kassiber_envelope::{dict, py_str, s, AppError};
 use kassiber_pyjson::{BigInt, Key, Value as Py};
 use kassiber_store::rusqlite::{types::Value as Sql, Connection};
 
-use super::{parse_detail, reason, reason_info, waiting_roots, Held};
+use super::{parse_detail, reason, reason_info, waiting_roots};
 use crate::views::{int_or_zero, py, query};
 
 const GROUP_ROOT: &str = "root:";
@@ -101,7 +101,7 @@ impl Member {
 /// row replaces an earlier one in place) and the root each waiting row names.
 pub struct Membership {
     members: Vec<Member>,
-    waiting: HashMap<String, String>,
+    waiting: BTreeMap<String, String>,
 }
 
 impl Membership {
@@ -132,30 +132,18 @@ pub fn membership(conn: &Connection, profile_id: &str) -> Result<Membership, App
     )?;
     let mut order: Vec<String> = Vec::new();
     let mut by_id: HashMap<String, &crate::views::Row> = HashMap::new();
-    let mut details: HashMap<String, Py> = HashMap::new();
+    let mut held = BTreeMap::new();
+    let mut details = BTreeMap::new();
     for row in &rows {
         let id = py_str(&py(row.get("transaction_id")));
         if !by_id.contains_key(&id) {
             order.push(id.clone());
         }
         by_id.insert(id.clone(), row);
+        held.insert(id.clone(), row.to_py());
         details.insert(id, parse_detail(row.get("detail_json")));
     }
-    let held: Vec<(String, Held)> = order
-        .iter()
-        .map(|id| {
-            let row = by_id[id];
-            (
-                id.clone(),
-                Held {
-                    reason: py_str(&py(row.get("reason"))),
-                    occurred_at: py(row.get("occurred_at")),
-                    asset: py(row.get("asset")),
-                },
-            )
-        })
-        .collect();
-    let waiting = waiting_roots(&held, &details);
+    let waiting = waiting_roots(conn, profile_id, &held, &details, false)?;
     let mut members = Vec::with_capacity(order.len());
     for id in &order {
         let row = by_id[id];

@@ -298,7 +298,7 @@ mod macos {
         })
     }
 
-    /// The release's `keychain-access-groups` entry (packaging/macos/Kassiber.entitlements).
+    /// The release's `keychain-access-groups` entry (`kassiber-release`).
     const KASSIBER_KEYCHAIN_GROUP: &str = "6Q4R2C3GJK.at.bitcoinaustria.kassiber";
 
     fn protected_password_options(

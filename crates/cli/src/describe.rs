@@ -169,6 +169,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "documents.rollback-statement",
     "source-funds.bank-lines.list",
     "source-funds.bank-lines.suggest",
+    "source-funds.bank-lines.p2p",
     "source-funds.bank-lines.accept",
     "source-funds.bank-lines.reject",
     "btcpay.key-url",

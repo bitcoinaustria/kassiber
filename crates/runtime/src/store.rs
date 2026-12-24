@@ -316,6 +316,11 @@ pub trait Book: Send {
         Ok(None)
     }
 
+    /// The active book's wallets that can have live updates, read locally.
+    fn live_updates(&mut self) -> Result<kassiber_wallets::live::Offer<'_>, AppError> {
+        Err(not_implemented("wallets", "live updates"))
+    }
+
     /// Daemon dataset import over a staged token, and the `.start` job forms
     /// on the shared analysis runtime (`daemon_chain_analysis.job_starter`).
     fn chain_analysis_datasets(

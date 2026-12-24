@@ -26,10 +26,6 @@ pub fn escape(app: &mut App) -> bool {
         prop_close(app);
         return true;
     }
-    if app.review.rv.bulk.is_some() {
-        state::close_bulk(app);
-        return true;
-    }
     false
 }
 
@@ -263,6 +259,12 @@ pub fn on_prop_reply(app: &mut App, tag: &str, r: &Reply) {
         return;
     }
     let stale = state::stale(r);
+    if stale
+        && let Some(PropKind::Links { from, .. }) = app.review.rv.prop.as_ref().map(|p| &p.kind)
+    {
+        let from = *from;
+        state::reload_matches(app, from);
+    }
     let p = app.review.rv.prop.as_mut().unwrap();
     match tag {
         "review.prop.cases" => {
@@ -305,6 +307,9 @@ pub fn on_prop_reply(app: &mut App, tag: &str, r: &Reply) {
             }
             let kind = p.kind.clone();
             app.review.rv.prop = None;
+            if let PropKind::Links { from, .. } = &kind {
+                return state::batch_linked(app, from, &r.data);
+            }
             let remaining = artifact["after"]["quarantine_count"].to_string();
             let (title, key) = match &kind {
                 PropKind::Accept => (
@@ -319,6 +324,7 @@ pub fn on_prop_reply(app: &mut App, tag: &str, r: &Reply) {
                     tc("journals:quarantine.price.doneTitle", lines.len(), &[]),
                     "quarantine-enter-prices",
                 ),
+                PropKind::Links { .. } => unreachable!("answered above"),
             };
             app.toast(
                 ToastTone::Success,
@@ -369,8 +375,12 @@ pub fn prop_confirm(app: &mut App) {
 }
 
 pub fn prop_retry(app: &mut App) {
+    let prop = app.review.rv.prop.as_ref();
+    let links = prop.is_some_and(|p| matches!(p.kind, PropKind::Links { .. }));
     match app.review.rv.prop.as_ref().map(|p| p.phase.clone()) {
         Some(Phase::Uncertain(..)) => prop_confirm(app),
+        // A batch starts over from the list, without the matches that changed.
+        Some(Phase::Stale) if links => state::link_exact(app),
         Some(Phase::Stale | Phase::Failed(_)) => prop_check(app),
         _ => {}
     }
@@ -469,8 +479,7 @@ pub fn tax_delta(tk: &Tk, artifact: &Value, hidden: bool) -> Option<El> {
             row()
                 .w_full()
                 .gap(tk.r(0.75))
-                .items_end()
-                .flex_wrap()
+                .items_start()
                 .child(
                     text(y["year"].to_string())
                         .font(tk.txs(500.0).features("'tnum' 1"))
@@ -480,7 +489,9 @@ pub fn tax_delta(tk: &Tk, artifact: &Value, hidden: bool) -> Option<El> {
                     text(parts.join(" · "))
                         .font(tk.txs(400.0).features("'tnum' 1"))
                         .color(tk.fg)
-                        .wrap(),
+                        .wrap()
+                        .min_w(0.0)
+                        .grow(1.0),
                 ),
         );
     }
@@ -577,15 +588,18 @@ fn effect_box(
     b
 }
 
+/// A batch's preview opened from Transfers, which shows no other dialog of this module.
+pub fn over_transfers(app: &App) -> bool {
+    let prop = app.review.rv.prop.as_ref();
+    prop.is_some_and(|p| matches!(p.kind, PropKind::Links { from, .. } if from != "/review"))
+}
+
 pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     if app.review.rv.fix.is_some() {
         fix_view(app, tk, layer);
     }
     if app.review.rv.prop.is_some() {
         prop_view(app, tk, layer);
-    }
-    if app.review.rv.bulk.is_some() {
-        bulk_view(app, tk, layer);
     }
 }
 
@@ -809,6 +823,13 @@ fn prop_view(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             tc("journals:quarantine.price.confirm", lines.len(), &[]),
             t("journals:quarantine.price.applying"),
         ),
+        PropKind::Links { matches, .. } => (
+            tc("review:inbox.transfers.bulk.title", matches.len(), &[]),
+            t("review:inbox.transfers.bulk.body"),
+            t("review:inbox.transfers.bulk.undo"),
+            tc("review:inbox.transfers.bulk.confirm", matches.len(), &[]),
+            t("review:inbox.transfers.saving"),
+        ),
     };
     let mut c = col()
         .w_full()
@@ -819,34 +840,43 @@ fn prop_view(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             title,
             Some(kit::dialog_desc(tk, body)),
         ));
-    if let PropKind::Prices {
-        lines,
-        rate,
-        currency,
-        ..
-    } = &p.kind
-    {
+    let lines: Vec<(String, String)> = match &p.kind {
+        PropKind::Accept => vec![],
+        PropKind::Links { matches, .. } => state::routes(matches),
+        PropKind::Prices {
+            lines,
+            rate,
+            currency,
+            ..
+        } => {
+            let line = if *rate {
+                "journals:quarantine.price.lineRate"
+            } else {
+                "journals:quarantine.price.lineValue"
+            };
+            let currency = currency.as_deref().unwrap_or("");
+            let shown = lines.iter().map(|(label, value, asset)| {
+                let value = model::format_exact_decimal(value);
+                let words = [("value", &*value), ("currency", currency), ("asset", asset)];
+                (label.clone(), tr(line, &words).trim().to_owned())
+            });
+            shown.collect()
+        }
+    };
+    if !lines.is_empty() {
+        let label = match &p.kind {
+            PropKind::Links { .. } => t("review:inbox.transfers.title"),
+            _ => t("journals:quarantine.price.listLabel"),
+        };
         let mut list = col()
             .w_full()
             .max_h(tk.r(12.0))
             .role("list")
-            .label(t("journals:quarantine.price.listLabel"))
+            .label(label)
             .scroll(rune::ScrollSpec {
                 stick_bottom: false,
             });
-        for (i, (label, value, asset)) in lines.iter().enumerate() {
-            let v = tr(
-                if *rate {
-                    "journals:quarantine.price.lineRate"
-                } else {
-                    "journals:quarantine.price.lineValue"
-                },
-                &[
-                    ("value", &model::format_exact_decimal(value)),
-                    ("currency", currency.as_deref().unwrap_or("")),
-                    ("asset", asset),
-                ],
-            );
+        for (i, (label, value)) in lines.into_iter().enumerate() {
             let mut li = row()
                 .w_full()
                 .py(tk.r(0.375))
@@ -854,13 +884,13 @@ fn prop_view(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 .items_end()
                 .justify_between()
                 .child(
-                    crate::ui::sensitive(label.clone(), tk.tsm(400.0), tk.muted_fg, hidden)
+                    crate::ui::sensitive(label, tk.tsm(400.0), tk.muted_fg, hidden)
                         .truncate()
                         .min_w(0.0)
                         .grow(1.0),
                 )
                 .child(crate::ui::sensitive(
-                    v.trim().to_owned(),
+                    value,
                     tk.tsm(500.0).features("'tnum' 1"),
                     tk.fg,
                     hidden,
@@ -923,91 +953,4 @@ fn prop_view(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     }
     c = c.child(footer);
     kit::dialog(app, tk, layer, "rv-prop-dialog", 36.0, c, prop_close);
-}
-
-fn bulk_view(app: &App, tk: &Tk, layer: &mut Vec<El>) {
-    let b = app.review.rv.bulk.as_ref().unwrap();
-    let hidden = app.prefs.hide_sensitive();
-    let count = b
-        .preview
-        .as_ref()
-        .and_then(|(a, _)| a["operations"].as_array().map(Vec::len))
-        .unwrap_or(b.count);
-    let title = tc("review:inbox.transfers.bulk.title", count, &[]);
-    let mut c = col()
-        .w_full()
-        .gap(tk.r(1.0))
-        .label(title.clone())
-        .child(kit::dialog_header(
-            tk,
-            title,
-            Some(kit::dialog_desc(tk, t("review:inbox.transfers.bulk.body"))),
-        ));
-    if let Some(e) = &app.review.rv.tr.error {
-        c = c.child(
-            text(e.clone())
-                .font(tk.tsm(400.0))
-                .color(tk.destructive)
-                .role("alert")
-                .wrap(),
-        );
-    }
-    match &b.preview {
-        Some((a, _)) => {
-            if let Some(d) = tax_delta(tk, a, hidden) {
-                c = c.child(d);
-            }
-        }
-        None => {
-            c = c.child(
-                text(t("review:inbox.transfers.saving"))
-                    .font(tk.tsm(400.0))
-                    .color(tk.fg)
-                    .role("status"),
-            )
-        }
-    }
-    let enabled = !b.busy && b.preview.is_some();
-    let mut confirm = if b.applying {
-        btn::button_busy(
-            tk,
-            "rv-bulk-confirm",
-            Variant::Default,
-            Size::Sm,
-            true,
-            None,
-            &tc("review:inbox.transfers.bulk.confirm", count, &[]),
-            false,
-        )
-    } else {
-        btn::button(
-            tk,
-            "rv-bulk-confirm",
-            Variant::Default,
-            Size::Sm,
-            None,
-            &tc("review:inbox.transfers.bulk.confirm", count, &[]),
-            enabled,
-        )
-    };
-    if enabled {
-        confirm = confirm.on_press(state::pair_all_exact);
-    }
-    c = c.child(
-        kit::dialog_footer(tk)
-            .child(
-                btn::button(
-                    tk,
-                    "rv-bulk-cancel",
-                    Variant::Outline,
-                    Size::Sm,
-                    None,
-                    &t("review:inbox.transfers.bulk.cancel"),
-                    !b.busy,
-                )
-                .on_press(state::close_bulk),
-            )
-            .child(confirm),
-    );
-    kit::dialog(app, tk, layer, "rv-bulk-dialog", 32.0, c, state::close_bulk);
 }

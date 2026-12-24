@@ -176,7 +176,8 @@ fn close(app: &mut App) {
     app.wallets.add.scanner = State::default();
 }
 
-/// `useScannedMaterial`: hands the material to the form and closes.
+/// `useScannedMaterial`: closes and hands the material to the import's check, or to the form of
+/// a source without one.
 fn use_scanned(app: &mut App) {
     let Some(m) = app.wallets.add.scanner.scanned.take() else {
         return;
@@ -185,7 +186,11 @@ fn use_scanned(app: &mut App) {
     if app.locked || app.prefs.hide_sensitive() {
         return;
     }
-    crate::wallets::add::on_material_scanned(app, m);
+    if super::public::editable(app) {
+        super::public::from_reader(app, m);
+    } else {
+        super::on_material_scanned(app, m);
+    }
 }
 
 /// A mode button: the collection starts over and the status says what it looks for (a scan
@@ -206,6 +211,7 @@ fn set_device(app: &mut App, id: &str) {
     }
     s.device = id.to_owned();
     s.scanned = None;
+    s.frames = Collector::default();
     start_camera(app);
 }
 
@@ -255,15 +261,18 @@ fn on_scan(app: &mut App, raw: &str) {
     if s.scanned.is_some() || text.is_empty() {
         return;
     }
+    if s.mode == Mode::Animated && !is_frame(text) {
+        if s.frames.progress().is_none() {
+            s.status = Status::Waiting;
+        }
+        return;
+    }
     let read = if is_frame(text) || s.frames.progress().is_some() {
         if s.mode == Mode::Single && is_animated(text) {
             s.status = Status::NotSingle;
             return;
         }
         s.frames.push(text)
-    } else if s.mode == Mode::Animated {
-        s.status = Status::Waiting;
-        return;
     } else {
         Ok(Some(text.to_owned()))
     };
@@ -881,8 +890,12 @@ mod tests {
         assert_eq!(a.wallets.add.scanner.scanned.as_deref(), Some(KEY));
         assert!(a.wallets.add.scanner.camera.is_none());
         use_scanned(&mut a);
-        assert_eq!(a.wallets.add.form.wallet_material.text, KEY);
         assert!(!is_open(&a));
+        // The check gets the text, whatever it is. The field gets only what the check returns.
+        let (kind, args) = a.sent.last().unwrap();
+        assert_eq!(kind, "ui.wallets.read_public_export");
+        assert_eq!(args["wallet_material"], KEY);
+        assert!(a.wallets.add.form.wallet_material.text.is_empty());
     }
 
     #[test]
@@ -929,6 +942,27 @@ mod tests {
             set_mode(&mut a, mode);
             on_scan(&mut a, code);
             assert_eq!(a.wallets.add.scanner.status, status, "{mode:?} {code}");
+        }
+    }
+
+    #[test]
+    fn a_plain_code_in_view_does_not_disturb_an_animated_scan() {
+        let mut a = scanning();
+        set_mode(&mut a, Mode::Animated);
+        for code in ["B$HU020061", KEY, "B$HU020162"] {
+            on_scan(&mut a, code);
+        }
+        assert_eq!(a.wallets.add.scanner.scanned.as_deref(), Some("ab"));
+    }
+
+    #[test]
+    fn another_camera_reads_the_same_animation_again() {
+        let mut a = scanning();
+        for camera in ["first", "second"] {
+            set_device(&mut a, camera);
+            assert!(a.wallets.add.scanner.scanned.is_none());
+            feed(&mut a, &frames(KEY));
+            assert_eq!(a.wallets.add.scanner.scanned.as_deref(), Some(KEY));
         }
     }
 

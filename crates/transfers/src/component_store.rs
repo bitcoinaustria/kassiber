@@ -52,15 +52,22 @@ fn convert_error(e: kassiber_custody::components::Error) -> AppError {
         e.message,
     )
 }
-#[allow(clippy::field_reassign_with_default)] // StageSnapshot owns a private shared-row cache.
+/// Transactions the components of book ?1 name.
+pub(super) const ANCHORS: &str = "SELECT transaction_id FROM custody_component_legs
+    WHERE profile_id=?1 UNION SELECT anchor_transaction_id FROM custody_component_legs
+    WHERE profile_id=?1";
 pub(super) fn snapshot(c: &Connection, scope: &Scope<'_>) -> Result<Snapshot> {
+    load(c, scope, "")
+}
+#[allow(clippy::field_reassign_with_default)] // StageSnapshot owns a private shared-row cache.
+fn load(c: &Connection, scope: &Scope<'_>, only: &str) -> Result<Snapshot> {
     let profile = records(c, "SELECT * FROM profiles WHERE id=?", [scope.profile_id])?.remove(0);
     let wallets = records(
         c,
         "SELECT *,kind AS wallet_kind FROM wallets WHERE profile_id=?",
         [scope.profile_id],
     )?;
-    let transactions=records(c,"SELECT t.*, w.kind AS wallet_kind,w.config_json,observation.authority_version AS observation_authority_version,observation.graph_hash AS observation_graph_hash,observation.quantity_hash AS observation_quantity_hash,observation.fee_attribution AS observation_fee_attribution,observation.application_revision AS observation_application_revision FROM transactions t JOIN wallets w ON w.id=t.wallet_id LEFT JOIN chain_observation_provenance observation ON observation.transaction_id=t.id WHERE t.profile_id=? ORDER BY t.occurred_at,t.created_at,t.id",[scope.profile_id])?;
+    let transactions=records(c,&format!("SELECT t.*, w.kind AS wallet_kind,w.config_json,observation.authority_version AS observation_authority_version,observation.graph_hash AS observation_graph_hash,observation.quantity_hash AS observation_quantity_hash,observation.fee_attribution AS observation_fee_attribution,observation.application_revision AS observation_application_revision FROM transactions t JOIN wallets w ON w.id=t.wallet_id LEFT JOIN chain_observation_provenance observation ON observation.transaction_id=t.id WHERE t.profile_id=?1 {only} ORDER BY t.occurred_at,t.created_at,t.id"),[scope.profile_id])?;
     let headers = records(
         c,
         "SELECT * FROM custody_components WHERE profile_id=?",
@@ -180,6 +187,26 @@ pub(super) fn activate(
     source: &str,
     reason: Option<String>,
 ) -> Result<String> {
+    let draft = draft(c, scope, base, spec, source, reason)?;
+    let id = draft.id.clone();
+    confirm(c, scope, vec![draft])?;
+    Ok(id)
+}
+/// A stored component that is not active yet.
+pub(super) struct Draft {
+    pub(super) id: String,
+    lineage: String,
+    now: Value,
+    prior: Option<Value>,
+}
+pub(super) fn draft(
+    c: &Connection,
+    scope: &Scope<'_>,
+    base: &Value,
+    spec: &mut Value,
+    source: &str,
+    reason: Option<String>,
+) -> Result<Draft> {
     let lineage = text(spec, "lineage_id");
     let prior=rows(c,"SELECT * FROM custody_components WHERE profile_id=? AND lineage_id=? AND state='active' ORDER BY revision DESC LIMIT 1",[scope.profile_id,&lineage])?.into_iter().next();
     if let Some(prior) = &prior {
@@ -236,7 +263,7 @@ pub(super) fn activate(
     ]);
     let mut header = dict([
         ("id", s(&id)),
-        ("lineage_id", s(lineage)),
+        ("lineage_id", s(&lineage)),
         ("workspace_id", s(scope.workspace_id)),
         ("profile_id", s(scope.profile_id)),
         ("revision", value(&revision, "revision")),
@@ -332,13 +359,45 @@ pub(super) fn activate(
             insert(c, table, &row)?;
         }
     }
-    let snap = snapshot(c, scope)?;
+    Ok(Draft {
+        id,
+        lineage,
+        now,
+        prior,
+    })
+}
+/// Activates drafts that share no transaction, all on one reading of the book.
+pub(super) fn confirm(c: &Connection, scope: &Scope<'_>, drafts: Vec<Draft>) -> Result<()> {
+    // Activation looks transactions up only by the legs that name them.
+    let snap = load(c, scope, &format!("AND t.id IN ({ANCHORS})"))?;
+    if let [first, _, ..] = drafts.as_slice() {
+        let ids = drafts.iter().map(|draft| draft.id.clone()).collect();
+        let issues = review::draft_batch_routes(&snap, &ids).map_err(convert_error)?;
+        if !issues.is_empty() {
+            let refused = serde_json::json!({"activatable": false, "issues": issues});
+            let refused = review::validation_projection(&refused)
+                .map_err(|e| AppError::new("internal_error", e))?;
+            return Err(super::component_rows::activation_error(&first.id, refused));
+        }
+    }
+    for draft in drafts {
+        activate_draft(c, scope, &snap, draft)?;
+    }
+    invalidate(c, scope.profile_id)
+}
+fn activate_draft(c: &Connection, scope: &Scope<'_>, snap: &Snapshot, draft: Draft) -> Result<()> {
+    let Draft {
+        id,
+        lineage,
+        now,
+        prior,
+    } = draft;
     let component = snap
         .components
         .iter()
         .find(|c| c.header["id"] == id)
         .unwrap();
-    let validation = review::validate_activation(&snap, component).map_err(convert_error)?;
+    let validation = review::validate_activation(snap, component).map_err(convert_error)?;
     if validation["activatable"] != true {
         return Err(super::component_rows::activation_error(
             &id,
@@ -349,8 +408,8 @@ pub(super) fn activate(
     let review::ActivationEvidence {
         snapshots,
         commitments: pairs,
-    } = review::activation_evidence(&snap, component).map_err(convert_error)?;
-    c.execute("UPDATE custody_components SET state='superseded',superseded_at=?,superseded_by_component_id=? WHERE profile_id=? AND lineage_id=? AND state='active' AND id!=?",params![py_str(&now),id,scope.profile_id,text(spec,"lineage_id"),id]).map_err(error)?;
+    } = review::activation_evidence(snap, component).map_err(convert_error)?;
+    c.execute("UPDATE custody_components SET state='superseded',superseded_at=?,superseded_by_component_id=? WHERE profile_id=? AND lineage_id=? AND state='active' AND id!=?",params![py_str(&now),id,scope.profile_id,lineage,id]).map_err(error)?;
     let txids: BTreeSet<_> = component
         .legs
         .iter()
@@ -411,8 +470,7 @@ pub(super) fn activate(
     if let Some(prior) = prior {
         c.execute("UPDATE custody_components SET superseded_by_component_id=? WHERE id=? AND state='superseded'",[&id,&text(&prior,"id")]).map_err(error)?;
     }
-    invalidate(c, scope.profile_id)?;
-    Ok(id)
+    Ok(())
 }
 pub(super) fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
     match get(v, key) {

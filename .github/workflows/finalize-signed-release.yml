@@ -216,6 +216,7 @@ jobs:
         # to the release ID read and checked above, not to a fresh tag lookup.
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG_NAME: ${{ inputs.tag_name }}
           RELEASE_ID: ${{ steps.release.outputs.release_id }}
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
           RELEASE_MANIFEST: ${{ steps.release.outputs.manifest }}
@@ -237,7 +238,9 @@ jobs:
             > "$RUNNER_TEMP/notes.md"
           announce "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/notes-signed.md"
           if ! cmp -s "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/notes-signed.md"; then
-            jq -n --rawfile body "$RUNNER_TEMP/notes-signed.md" '{body: $body}' \
+            # Name the tag: without it GitHub turns the draft into an untagged one.
+            jq -n --rawfile body "$RUNNER_TEMP/notes-signed.md" \
+              --arg tag "$RELEASE_TAG_NAME" '{tag_name: $tag, body: $body}' \
               | gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
                   --input - > /dev/null
           fi
@@ -261,10 +264,13 @@ jobs:
         # its ID, not a fresh tag lookup.
         run: |
           set -euo pipefail
-          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq .tag_name)" = \
-            "$RELEASE_TAG_NAME"
+          actual_tag="$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq .tag_name)"
+          if [ "$actual_tag" != "$RELEASE_TAG_NAME" ]; then
+            echo "The draft no longer carries $RELEASE_TAG_NAME (found $actual_tag); not publishing." >&2
+            exit 1
+          fi
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
-            -F draft=false -F prerelease="$RELEASE_IS_PRERELEASE" > /dev/null
+            -f tag_name="$RELEASE_TAG_NAME" -F draft=false -F prerelease="$RELEASE_IS_PRERELEASE" > /dev/null
       - name: Commit Homebrew tap update
         if: inputs.publish_homebrew == true
         working-directory: homebrew-tap

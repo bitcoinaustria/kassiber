@@ -61,7 +61,8 @@ impl Refusal {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Format {
-    Bbqr(bbqr::Encoding),
+    /// With the file type, so that a text and a JSON export never join.
+    Bbqr(bbqr::Encoding, u8),
     Ur(ur::Kind),
 }
 
@@ -121,7 +122,7 @@ impl Collector {
     pub fn progress(&self) -> Option<(usize, usize)> {
         let (format, total) = self.shared.filter(|(_, total)| *total > 1)?;
         let known = match format {
-            Format::Bbqr(_) => self.frames.len(),
+            Format::Bbqr(..) => self.frames.len(),
             Format::Ur(_) => self.fountain.resolved_fragment_count().unwrap_or_default(),
         };
         Some((known, total))
@@ -154,17 +155,22 @@ impl Collector {
                 Err(Refusal::Mixed)
             };
         }
-        // BC-UR numbers its frames without end. One that needs this many will not finish.
+        // BC-UR numbers its frames without end. Keep only so many: a finished export needs no
+        // more, and one that needs more will not finish.
         if self.frames.len() >= 4 * frame.total + 64 {
-            return Err(Refusal::Unreadable);
+            return if self.fountain.complete() {
+                Ok(None)
+            } else {
+                Err(Refusal::Unreadable)
+            };
         }
         self.frames.insert(frame.number, frame.text);
         match frame.format {
             Format::Ur(kind) => ur::receive(&mut self.fountain, &self.frames[&frame.number])?
                 .map(|cbor| kind.decode(&cbor))
                 .transpose(),
-            Format::Bbqr(_) if self.frames.len() < frame.total => Ok(None),
-            Format::Bbqr(encoding) => {
+            Format::Bbqr(..) if self.frames.len() < frame.total => Ok(None),
+            Format::Bbqr(encoding, _) => {
                 let frames = self.frames.values().map(String::as_str);
                 bbqr::decode(encoding, frames).and_then(export).map(Some)
             }

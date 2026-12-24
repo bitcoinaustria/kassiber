@@ -190,6 +190,7 @@ connection can reach). Each row lists the opener as it now stands.
 | `transfers/src/legacy_refresh.rs` | `atomic` | `begin_write_savepoint` (was `SAVEPOINT`) | write |
 | `transfers/src/pairing_commands.rs` | `execute` | `begin_write_savepoint` (was `SAVEPOINT`; dry run) | write |
 | `transfers/src/pairing/service.rs` | `pending` | `BEGIN IMMEDIATE` (was `BEGIN`) | write |
+| `transactions/src/bank_statements/p2p.rs` | `read` | `unchecked_transaction` | read |
 | `transfers/src/economics.rs` | `list` | `unchecked_transaction` for transfers, trade history and cached prices, rolled back | read |
 | `transfers/src/review_cases.rs` | `inspect_with_error` | `unchecked_transaction` | read |
 | `wallets/src/analysis_index/reads.rs` | `atomic` | `begin_write_savepoint` (was `SAVEPOINT`; the durable index may publish) | write |

@@ -518,7 +518,8 @@
       "title": "Steuerbericht",
       "everyYear": "Alle Jahre des Buchs",
       "noKennzahlen": "Keine Krypto-Kennzahlen vor {{year}} · die Buchhaltungsübergabe listet jede Zeile",
-      "e1kv": "E 1kv {{year}} mit allen Zeilen"
+      "e1kv": "E 1kv {{year}} mit allen Zeilen",
+      "holdingsDetail": "Stand heute, nicht Teil des Steuerjahres"
     },
     "handoff": {
       "title": "Buchhaltungsübergabe",

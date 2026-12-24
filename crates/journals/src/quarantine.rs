@@ -10,6 +10,7 @@ use kassiber_envelope::{dict, get, py_str, s, AppError};
 use kassiber_pydecimal::{Context, Decimal, Rounding};
 use kassiber_pyjson::{BigInt, Key, Value as Py};
 use kassiber_store::rusqlite::{types::Value as Sql, Connection};
+use kassiber_transfers::review_cases::waiting_roots;
 
 use crate::views::{
     active, args_object, btc, int_or_zero, int_py, label, limit, py, py_truthy, query, truthy,
@@ -47,32 +48,6 @@ const CATEGORIES: [&str; 7] = [
     "unsupported",
     DOWNSTREAM,
 ];
-const GENERIC_OUTBOUND_KINDS: [&str; 8] = [
-    "",
-    "withdrawal",
-    "withdraw",
-    "send",
-    "sent",
-    "transfer",
-    "transfer_out",
-    "unknown",
-];
-/// `transaction_kinds.INBOUND_KIND_TO_RP2_TYPE` keys.
-const INBOUND_KINDS: [&str; 12] = [
-    "buy",
-    "airdrop",
-    "hardfork",
-    "hard_fork",
-    "income",
-    "interest",
-    "lending_interest",
-    "mining",
-    "mining_reward",
-    "routing_income",
-    "staking",
-    "wages",
-];
-
 #[derive(Clone, Copy)]
 struct Info {
     category: &'static str,
@@ -1129,158 +1104,6 @@ fn actions(
     Py::List(actions)
 }
 
-type Lookups<'a> = (
-    &'a HashMap<&'a str, &'a Held>,
-    &'a HashMap<String, Py>,
-    &'a Vec<(Py, Vec<String>)>,
-    &'a Vec<((Py, Py), Vec<String>)>,
-);
-
-struct Held {
-    reason: String,
-    occurred_at: Py,
-    asset: Py,
-}
-
-/// `quarantine_review.waiting_roots`.
-fn waiting_roots(
-    rows: &[(String, Held)],
-    details: &HashMap<String, Py>,
-) -> HashMap<String, String> {
-    let by_id: HashMap<&str, &Held> = rows.iter().map(|(id, held)| (id.as_str(), held)).collect();
-    let is_root = |id: &str| {
-        by_id
-            .get(id)
-            .is_some_and(|held| !reason(&held.reason).downstream())
-    };
-    let mut by_group: Vec<(Py, Vec<String>)> = Vec::new();
-    for (id, _) in rows {
-        if let Some(group) = details.get(id).and_then(|d| field(d, "transfer_group_id")) {
-            if py_truthy(group) && matches!(group, Py::Str(_) | Py::Int(_) | Py::Bool(_)) {
-                match by_group.iter_mut().find(|(g, _)| g == group) {
-                    Some((_, ids)) => ids.push(id.clone()),
-                    None => by_group.push((group.clone(), vec![id.clone()])),
-                }
-            }
-        }
-    }
-    let mut roots_at: Vec<((Py, Py), Vec<String>)> = Vec::new();
-    for (id, held) in rows {
-        if is_root(id) {
-            let key = (held.occurred_at.clone(), held.asset.clone());
-            match roots_at.iter_mut().find(|(k, _)| *k == key) {
-                Some((_, ids)) => ids.push(id.clone()),
-                None => roots_at.push((key, vec![id.clone()])),
-            }
-        }
-    }
-    fn resolve(
-        id: &str,
-        reason_name: &str,
-        detail: &Py,
-        visited: &BTreeSet<String>,
-        ctx: &Lookups<'_>,
-    ) -> Option<String> {
-        let (by_id, details, by_group, roots_at) = *ctx;
-        let mut visited = visited.clone();
-        visited.insert(id.to_owned());
-        let list = |key: &str| -> Vec<String> {
-            match field(detail, key) {
-                Some(Py::List(items)) => items.iter().map(py_str).collect(),
-                Some(value) if py_truthy(value) => match value {
-                    Py::Str(text) => text
-                        .code_points()
-                        .filter_map(char::from_u32)
-                        .map(String::from)
-                        .collect(),
-                    _ => vec![],
-                },
-                _ => vec![],
-            }
-        };
-        let candidates: Vec<String> = match reason_name {
-            "custody_basis_barrier" => list("root_transaction_ids"),
-            "transfer_pair_dependency_blocked" => list("blocked_by_transaction_ids"),
-            "derived_transfer_group_blocked" => match field(detail, "transfer_group_id") {
-                Some(group)
-                    if py_truthy(group)
-                        && matches!(group, Py::Str(_) | Py::Int(_) | Py::Bool(_)) =>
-                {
-                    by_group
-                        .iter()
-                        .find(|(g, _)| g == group)
-                        .map(|(_, ids)| ids.clone())
-                        .unwrap_or_default()
-                }
-                _ => vec![],
-            },
-            "basis_provenance_incomplete" => match field(detail, "lot_state_uncertain_since") {
-                Some(since @ Py::Str(_)) if py_truthy(since) => {
-                    let asset = by_id.get(id).map(|h| h.asset.clone()).unwrap_or(Py::Null);
-                    let matches = roots_at
-                        .iter()
-                        .find(|((at, a), _)| at == since && *a == asset)
-                        .map(|(_, ids)| ids.clone())
-                        .unwrap_or_default();
-                    if matches.len() == 1 {
-                        matches
-                    } else {
-                        vec![]
-                    }
-                }
-                _ => vec![],
-            },
-            _ => vec![],
-        };
-        let is_root = |candidate: &str| {
-            by_id
-                .get(candidate)
-                .is_some_and(|held| !reason(&held.reason).downstream())
-        };
-        let mut roots: Vec<String> = candidates
-            .iter()
-            .filter(|c| !visited.contains(*c) && is_root(c))
-            .cloned()
-            .collect();
-        if roots.is_empty() {
-            for candidate in &candidates {
-                if visited.contains(candidate) || !by_id.contains_key(candidate.as_str()) {
-                    continue;
-                }
-                let held = by_id[candidate.as_str()];
-                let empty = dict::<&str>([]);
-                let nested = resolve(
-                    candidate,
-                    &held.reason,
-                    details.get(candidate).unwrap_or(&empty),
-                    &visited,
-                    ctx,
-                );
-                if let Some(nested) = nested.filter(|n| !visited.contains(n)) {
-                    roots.push(nested);
-                }
-            }
-        }
-        roots.into_iter().min_by(|a, b| {
-            let at = |id: &str| text_or_empty(by_id.get(id).map(|h| &h.occurred_at));
-            (at(a), a.clone()).cmp(&(at(b), b.clone()))
-        })
-    }
-    let ctx = (&by_id, details, &by_group, &roots_at);
-    let mut waiting = HashMap::new();
-    let empty = dict::<&str>([]);
-    for (id, held) in rows {
-        let detail = details.get(id).unwrap_or(&empty);
-        if !reason_info(&held.reason, detail).downstream() {
-            continue;
-        }
-        if let Some(root) = resolve(id, &held.reason, detail, &BTreeSet::new(), &ctx) {
-            waiting.insert(id.clone(), root);
-        }
-    }
-    waiting
-}
-
 fn normalized_kind(row: &Row) -> String {
     let kind = match row.get("kind_override") {
         Sql::Null => row.get("kind"),
@@ -1320,11 +1143,7 @@ fn assumptions(
             .filter(|row| {
                 let kind = normalized_kind(row);
                 !held.contains(&py_str(&py(row.get("transaction_id"))))
-                    && if outbound {
-                        GENERIC_OUTBOUND_KINDS.contains(&kind.as_str())
-                    } else {
-                        !INBOUND_KINDS.contains(&kind.as_str())
-                    }
+                    && kassiber_transactions::kinds::unclassified(!outbound, &kind)
             })
             .collect();
         let mut total = BigInt::from(0);
@@ -1512,24 +1331,16 @@ fn review_scoped(
         WHERE q.profile_id = ?",
         std::slice::from_ref(&id_param),
     )?;
-    let mut held: Vec<(String, Held)> = Vec::new();
-    let mut details: HashMap<String, Py> = HashMap::new();
+    let mut held = BTreeMap::new();
+    let mut details = BTreeMap::new();
     let mut by_id: HashMap<String, &Row> = HashMap::new();
     for row in &rows {
         let id = py_str(&py(row.get("transaction_id")));
-        let entry = Held {
-            reason: py_str(&py(row.get("reason"))),
-            occurred_at: py(row.get("occurred_at")),
-            asset: py(row.get("asset")),
-        };
-        match held.iter_mut().find(|(existing, _)| *existing == id) {
-            Some(slot) => slot.1 = entry,
-            None => held.push((id.clone(), entry)),
-        }
+        held.insert(id.clone(), row.to_py());
         details.insert(id.clone(), parse_detail(row.get("detail_json")));
         by_id.insert(id, row);
     }
-    let roots = waiting_roots(&held, &details);
+    let roots = waiting_roots(conn, &profile_id, &held, &details, false)?;
     let mut items = Vec::new();
     for row in &rows {
         let transaction_id = py_str(&py(row.get("transaction_id")));
@@ -1542,7 +1353,11 @@ fn review_scoped(
         }
         let reason_name = py_str(&py(row.get("reason")));
         let detail = details[&transaction_id].clone();
-        let info = reason_info(&reason_name, &detail);
+        let info = if roots.contains_key(&transaction_id) {
+            info(DOWNSTREAM, &["resolve_root"])
+        } else {
+            reason_info(&reason_name, &detail)
+        };
         let root = match roots.get(&transaction_id) {
             Some(root_id) => {
                 let root_row = by_id[root_id];
@@ -1873,7 +1688,7 @@ fn review_scoped(
         .saturating_add(usize::try_from(limit).unwrap_or(0))
         .min(listed.len());
     let page = listed[start..end].to_vec();
-    let held_ids: BTreeSet<String> = held.iter().map(|(id, _)| id.clone()).collect();
+    let held_ids: BTreeSet<String> = held.into_keys().collect();
     let summary = vec![
         (
             Key::from("freshness"),

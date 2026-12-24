@@ -89,6 +89,9 @@ pub struct UiPrefs {
     pub alpha_visible: bool,
     pub nav_collapsed: bool,
     pub wallet_key_exposure: bool,
+    /// Rune only (`walletLiveUpdates`): wallet id → the consent its live updates were switched on
+    /// for. Both are opaque.
+    pub live_updates: BTreeMap<String, String>,
     /// `assistantModelSelection`: (provider row name, model id).
     pub model_selection: Option<(String, String)>,
     /// Rune only (`assistantModelSelection.kind` / `.baseUrl`): the kind and endpoint of the
@@ -116,6 +119,8 @@ pub struct UiPrefs {
     pub book_periods: BTreeMap<String, String>,
     /// Local display order only. Each entry hashes the data root and profile ID together.
     pub pinned_books: Arc<BTreeSet<String>>,
+    /// Rune only (`walletIcons`): [`wallet_key`] → the picture chosen for the wallet.
+    pub wallet_icons: Arc<BTreeMap<String, crate::wallets::icon::Choice>>,
     /// `tableSorts`: table → remembered sort (`None` = deliberately unsorted). Absent tables
     /// keep their own default.
     pub table_sorts: BTreeMap<&'static str, Option<Sort>>,
@@ -173,6 +178,7 @@ impl Default for UiPrefs {
             alpha_visible: true,
             nav_collapsed: false,
             wallet_key_exposure: false,
+            live_updates: BTreeMap::new(),
             model_selection: None,
             model_selection_row: None,
             model_favorites: vec![],
@@ -189,6 +195,7 @@ impl Default for UiPrefs {
             chart_series: crate::chart::Lens::ALL.map(crate::chart::Visible::of),
             book_periods: BTreeMap::new(),
             pinned_books: Default::default(),
+            wallet_icons: Default::default(),
             table_sorts: BTreeMap::new(),
             holdings_view: HoldingsView::default(),
             overview_layout: Default::default(),
@@ -378,6 +385,15 @@ impl UiPrefs {
             alpha_visible: bool_or("preAlphaBannerVisible", d.alpha_visible),
             nav_collapsed: ui["navCollapsed"].as_bool() == Some(true),
             wallet_key_exposure: ui["walletKeyExposure"].as_bool() == Some(true),
+            live_updates: ui["walletLiveUpdates"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(id, _)| !id.is_empty() && id.chars().count() <= MAX_NAME)
+                .filter_map(|(id, v)| Some((id.clone(), v.as_str()?.to_owned())))
+                .filter(|(_, v)| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+                .take(MAX_PROFILES)
+                .collect(),
             model_selection: pair(&ui["assistantModelSelection"]),
             model_selection_row: selection_row(&ui["assistantModelSelection"]),
             model_favorites: favorites,
@@ -436,6 +452,18 @@ impl UiPrefs {
                     .filter_map(Value::as_str)
                     .filter(|k| is_book_key(k))
                     .map(str::to_owned)
+                    .collect(),
+            ),
+            wallet_icons: Arc::new(
+                ui["walletIcons"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .filter(|(k, _)| is_book_key(k))
+                    .filter_map(|(k, v)| {
+                        let icon = serde_json::from_value(v.clone()).ok()?;
+                        crate::wallets::icon::valid(icon).then(|| (k.clone(), icon))
+                    })
                     .collect(),
             ),
             table_sorts,
@@ -523,6 +551,7 @@ impl UiPrefs {
         ui.insert("preAlphaBannerVisible".into(), self.alpha_visible.into());
         ui.insert("navCollapsed".into(), self.nav_collapsed.into());
         ui.insert("walletKeyExposure".into(), self.wallet_key_exposure.into());
+        ui.insert("walletLiveUpdates".into(), json!(self.live_updates));
         ui.insert(
             "assistantModelSelection".into(),
             self.model_selection.as_ref().map_or(Value::Null, |(p, m)| {
@@ -576,6 +605,7 @@ impl UiPrefs {
         ui.insert("chartSeries".into(), Value::Object(series));
         ui.insert("bookChartPeriods".into(), json!(self.book_periods));
         ui.insert("pinnedBooks".into(), json!(&*self.pinned_books));
+        ui.insert("walletIcons".into(), json!(&*self.wallet_icons));
         let mut sorts = Map::new();
         for (table, sort) in &self.table_sorts {
             let v = sort.as_ref().map_or(
@@ -647,6 +677,11 @@ pub(super) fn pin_key(root: Option<&Path>, profile: &str) -> String {
         .unwrap_or_default()
         .as_encoded_bytes();
     preference_key(path.iter().chain([&0]).chain(profile.as_bytes()))
+}
+
+/// A wallet of a book (`Shell::book`), without either's name.
+pub fn wallet_key(book: &str, wallet: &str) -> String {
+    preference_key(book.as_bytes().iter().chain([&0]).chain(wallet.as_bytes()))
 }
 
 fn preference_key<'a>(bytes: impl IntoIterator<Item = &'a u8>) -> String {
@@ -852,6 +887,7 @@ mod tests {
             alpha_visible: false,
             nav_collapsed: true,
             wallet_key_exposure: true,
+            live_updates: [("wallet-1".to_owned(), "a1".repeat(32))].into(),
             model_selection: Some(("ollama".into(), "qwen3.6:35b".into())),
             model_selection_row: Some(("local".into(), "http://localhost:11434/v1".into())),
             model_favorites: vec![("claude".into(), "default".into())],
@@ -913,6 +949,7 @@ mod tests {
             ),
             first_sync_done: [(book_key(None), true)].into(),
             pinned_books: Arc::new([pin_key(Some(Path::new("/b")), "private-id")].into()),
+            wallet_icons: Arc::new([(wallet_key("/b|w|p", "private-id"), [6, 5])].into()),
             touch_id_asked: [book_key(Some(std::path::Path::new("/books/a/data")))].into(),
             touch_id_saved: [book_key(Some(std::path::Path::new("/books/b/data")))].into(),
             star_prompt: crate::star::Prompt {
@@ -952,6 +989,16 @@ mod tests {
         prefs.write(&mut doc);
         assert_eq!(doc["ui"]["pinnedBooks"], json!([key]));
         assert_eq!(roundtrip(&prefs), prefs);
+    }
+
+    /// A position outside the lists would have no picture to draw.
+    #[test]
+    fn a_wallet_icon_is_read_only_with_a_private_key_and_a_known_picture() {
+        let key = wallet_key("/private-set|w|p", "savings");
+        let icons = json!({&key: [6, 5], "savings": [0, 0], (wallet_key("b", "x")): [7, 0],
+            (wallet_key("b", "y")): [0, 6], (wallet_key("b", "z")): "vault"});
+        let prefs = UiPrefs::read(&json!({"ui": {"walletIcons": icons}}));
+        assert_eq!(*prefs.wallet_icons, [(key, [6, 5])].into());
     }
 
     /// The model choice's row (kind and endpoint) is read only whole and only beside a valid

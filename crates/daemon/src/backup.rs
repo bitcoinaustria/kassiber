@@ -85,6 +85,7 @@ impl Host for Daemon {
         Ok(Box::new((lease, quiesced)))
     }
     fn close_database(&mut self, expected: &Fingerprint) -> Result<(), AppError> {
+        self.end_live_updates();
         self.stop_watch_worker(true)?;
         self.finish_connections(kassiber_runtime::store::FinishRead::Cancel)?;
         self.previews.stop();

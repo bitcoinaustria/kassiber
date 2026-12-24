@@ -5,6 +5,8 @@ mod device;
 mod hid;
 mod problem;
 mod search;
+mod serial;
+mod trezor;
 mod view;
 
 pub use device::{DEVICES, Device};
@@ -239,7 +241,7 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
     };
     stm(a).usb.read = Read::Idle;
     match result {
-        Ok(descriptor) => public::from_device(a, descriptor),
+        Ok(descriptor) => public::from_reader(a, descriptor),
         Err(problem) => stm(a).usb.error = Some(problem.text(model)),
     }
     true
@@ -255,6 +257,7 @@ pub(super) fn scene_found(a: &mut App) {
     };
     stm(a).usb.search = Search::Done(vec![
         found(Device::Coldcard, Now::Connected),
+        found(Device::Jade, Now::Possible),
         found(Device::Ledger, Now::App),
     ]);
 }

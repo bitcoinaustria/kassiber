@@ -1,7 +1,6 @@
 //! The suggestions card's view (`ReviewTransfers` with `framed`): the titled header with its
 //! count, the info note, the saved view's chip and the bulk actions; the live status line; one
-//! row per candidate laid out by the list's width (`@min-[60rem]/moves`); "Show more"; the bulk
-//! confirmation with the core's plan.
+//! row per candidate laid out by the list's width (`@min-[60rem]/moves`); "Show more".
 
 use rune::{Color, Cx, El, Shadow, col, el, row, text};
 use rune_kit::Placement;
@@ -158,18 +157,17 @@ pub fn card(
     if cands.is_empty() && st.undo.is_none() && st.error.is_none() && filter_label.is_none() {
         return el();
     }
-    let exact = model::bulk_pairable(&cands);
+    let exact = crate::review::batch_size(&cands);
     let chosen = cands
         .iter()
         .filter(|c| st.selected.contains(&candidate_key(c)))
         .count();
-    let bulk_busy = st.bulk.as_ref().is_some_and(|b| b.busy);
     let refreshing = crate::custody::updating(app);
 
     // Header actions.
     let mut actions = row().gap(tk.r(0.5)).center_y().flex_wrap();
     if chosen > 0 {
-        let enabled = st.saving == 0 && !bulk_busy;
+        let enabled = st.saving == 0;
         let mut b = btn::button(
             tk,
             "tp-sugg-dismiss-selected",
@@ -184,19 +182,19 @@ pub fn card(
         }
         actions = actions.child(b);
     }
-    if !exact.is_empty() {
-        let enabled = !refreshing && st.saving == 0 && !bulk_busy;
+    if exact > 0 {
+        let enabled = !refreshing && st.saving == 0;
         let mut b = btn::button(
             tk,
             "tp-sugg-pair-exact",
             Variant::Default,
             Size::Sm,
             None,
-            &tc("review:inbox.transfers.pairExact", exact.len(), &[]),
+            &tc("review:inbox.transfers.pairExact", exact, &[]),
             enabled,
         );
         if enabled {
-            b = b.on_press(super::prepare_bulk);
+            b = b.on_press(crate::review::link_exact);
         }
         actions = actions.child(b);
     }
@@ -224,7 +222,7 @@ pub fn card(
         );
     }
     let count = (!cands.is_empty()).then(|| cands.len().to_string());
-    let has_actions = chosen > 0 || !exact.is_empty();
+    let has_actions = chosen > 0 || exact > 0;
     let mut c = kit::surface(tk)
         .key("review-transfers")
         .w_full()
@@ -355,9 +353,7 @@ pub fn card(
             );
         }
     }
-    if st.bulk.is_some() {
-        bulk_dialog(app, tk, layer, exact.len());
-    }
+    crate::review::mount_dialog(app, tk, layer);
     c
 }
 
@@ -773,187 +769,6 @@ fn candidate_row(
     }
 }
 
-/// `ReviewTaxDeltaView`: the previewed tax change by year.
-fn tax_delta(tk: &Tk, artifact: &Value, hidden: bool) -> Option<El> {
-    let (tax, years) = model::tax_delta(artifact)?;
-    let cur = s(&tax, "fiat_currency");
-    let money = |v: f64| {
-        if hidden {
-            MASK.to_owned()
-        } else {
-            format!(
-                "{}{}",
-                if v > 0.0 { "+" } else { "" },
-                crate::format::fiat(v, &cur)
-            )
-        }
-    };
-    let mut c = col()
-        .w_full()
-        .gap(tk.r(0.25))
-        .label(t("assistant:review.tax.title"))
-        .child(
-            text(t("assistant:review.tax.title"))
-                .font(tk.txs(500.0))
-                .color(tk.muted_fg),
-        );
-    if years.is_empty() {
-        return Some(
-            c.child(
-                text(t("assistant:review.tax.unchanged"))
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg),
-            ),
-        );
-    }
-    let at = s(&tax, "jurisdiction") == "AT";
-    for y in &years {
-        let num = |k: &str| s(y, k).parse::<f64>().unwrap_or(0.0);
-        let mut parts = vec![
-            format!(
-                "{} {}",
-                t("assistant:review.tax.realized"),
-                money(num("realized_gain_loss"))
-            ),
-            format!(
-                "{} {}",
-                t("assistant:review.tax.income"),
-                money(num("income"))
-            ),
-        ];
-        if at {
-            let year = y["year"].as_i64().unwrap_or(0);
-            parts.push(if let Some(cents) = y["estimated_tax_eur_cents"].as_f64() {
-                format!(
-                    "{} {}",
-                    t("assistant:review.tax.indicative"),
-                    money(cents / 100.0)
-                )
-            } else if let Some(after) = tax["years"]
-                .as_array()
-                .and_then(|a| a.iter().find(|r| r["year"].as_i64() == Some(year)))
-                .and_then(|r| r["indicative_tax"]["estimated_tax_eur_cents"].as_f64())
-            {
-                let amount = if hidden {
-                    MASK.to_owned()
-                } else {
-                    crate::format::fiat(after / 100.0, &cur)
-                };
-                tr(
-                    "assistant:review.tax.indicativeAfter",
-                    &[("amount", &amount)],
-                )
-            } else {
-                t("assistant:review.tax.withheld")
-            });
-        }
-        c = c.child(
-            row()
-                .w_full()
-                .gap(tk.r(0.75))
-                .items_end()
-                .flex_wrap()
-                .child(
-                    text(y["year"].to_string())
-                        .font(tk.txs(500.0).features("'tnum' 1"))
-                        .color(tk.fg),
-                )
-                .child(
-                    text(parts.join(" · "))
-                        .font(tk.txs(400.0).features("'tnum' 1"))
-                        .color(tk.fg)
-                        .wrap(),
-                ),
-        );
-    }
-    Some(c)
-}
-
-/// The bulk confirmation: the core's plan, then one confirmation that applies exactly it.
-fn bulk_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>, exact: usize) {
-    let st = &app.custody.sugg;
-    let b = st.bulk.as_ref().unwrap();
-    let hidden = app.prefs.hide_sensitive();
-    let count = b
-        .preview
-        .as_ref()
-        .and_then(|(a, _)| a["operations"].as_array().map(Vec::len))
-        .unwrap_or(if b.count > 0 { b.count } else { exact });
-    let title = tc("review:inbox.transfers.bulk.title", count, &[]);
-    let mut c = col()
-        .w_full()
-        .gap(tk.r(1.0))
-        .label(title.clone())
-        .child(kit::dialog_header(
-            tk,
-            title,
-            Some(t("review:inbox.transfers.bulk.body")),
-        ));
-    if let Some(e) = &st.error {
-        c = c.child(
-            text(e.clone())
-                .font(tk.tsm(400.0))
-                .color(tk.destructive)
-                .role("alert")
-                .wrap(),
-        );
-    }
-    match &b.preview {
-        Some((a, _)) => {
-            if let Some(d) = tax_delta(tk, a, hidden) {
-                c = c.child(d);
-            }
-        }
-        None => {
-            c = c.child(
-                text(t("review:inbox.transfers.saving"))
-                    .font(tk.tsm(400.0))
-                    .color(tk.fg)
-                    .role("status"),
-            )
-        }
-    }
-    let enabled = !b.busy && b.preview.is_some();
-    let label = tc("review:inbox.transfers.bulk.confirm", count, &[]);
-    let mut confirm = if b.applying {
-        btn::button_busy(
-            tk,
-            "tp-sugg-bulk-confirm",
-            Variant::Default,
-            Size::Sm,
-            true,
-            None,
-            &label,
-            false,
-        )
-    } else {
-        btn::button(
-            tk,
-            "tp-sugg-bulk-confirm",
-            Variant::Default,
-            Size::Sm,
-            None,
-            &label,
-            enabled,
-        )
-    };
-    if enabled {
-        confirm = confirm.on_press(super::pair_all_exact);
-    }
-    let cancel = btn::button(
-        tk,
-        "tp-sugg-bulk-cancel",
-        Variant::Outline,
-        Size::Sm,
-        None,
-        &t("review:inbox.transfers.bulk.cancel"),
-        !b.busy,
-    )
-    .on_press(super::close_bulk);
-    c = c.child(kit::dialog_footer(tk).child(cancel).child(confirm));
-    kit::dialog(app, tk, layer, "tp-sugg-bulk", 32.0, c, super::close_bulk);
-}
-
 // ---- Scenes ------------------------------------------------------------------------------------
 
 /// The page on its Needs-you list with the suggestions read.
@@ -1096,8 +911,8 @@ pub const SCENES: &[crate::app::Scene] = &[
     // The bulk confirmation with the core's plan (cases + plan: reads, nothing applied).
     ("custody-sugg-bulk", |a| {
         needs(a);
-        super::prepare_bulk(a);
-        crate::custody::settle(a);
+        crate::review::link_exact(a);
+        crate::review::settle(a);
     }),
     // The undo offer after setting one aside (shown as the reply leaves it; nothing is sent).
     ("custody-sugg-undo", |a| {

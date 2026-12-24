@@ -38,6 +38,7 @@ pub(super) fn wallet_dialog_open(a: &App) -> bool {
         || d.delete.is_some()
         || d.rollback.is_some()
         || d.archive.is_some()
+        || d.icon.is_some()
         || d.cert.open
         || d.reveal.is_some()
         || super::export_open(a)

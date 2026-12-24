@@ -534,7 +534,15 @@ pub fn austrian(model: &Value) -> Document {
         }],
     });
 
-    // 6. Holdings now and the tax year's movements per wallet and asset
+    // 6. The tax year's movements per wallet and asset, after the holdings
+    // now if the model carries them
+    let holdings = !matches!(value(model, "portfolio"), Value::Null);
+    let (title, lead, movements_title) = if holdings {
+        let lead = t("at.holdings.lead");
+        (t("holdings.title"), lead, t("at.movements.title"))
+    } else {
+        (t("at.movements.title"), "", "")
+    };
     let portfolio = table(
         "holdings_by_wallet",
         t("holdings.by_wallet").into(),
@@ -612,7 +620,7 @@ pub fn austrian(model: &Value) -> Document {
     flows.sort_by(|a, b| a.0.cmp(&b.0));
     let movements = table(
         "movements",
-        t("at.movements.title").into(),
+        movements_title.into(),
         vec![
             col("wallet", t("col.wallet"), Kind::Text, 1.1),
             col("asset", t("col.asset"), Kind::Text, 0.5),
@@ -640,11 +648,14 @@ pub fn austrian(model: &Value) -> Document {
             })
             .collect(),
     );
-    let mut blocks = vec![if portfolio.rows.is_empty() {
-        note(t("holdings.none"))
-    } else {
-        Block::Table(portfolio)
-    }];
+    let mut blocks = Vec::new();
+    if holdings {
+        blocks.push(if portfolio.rows.is_empty() {
+            note(t("holdings.none"))
+        } else {
+            Block::Table(portfolio)
+        });
+    }
     blocks.push(if movements.rows.is_empty() {
         note(t("at.movements.none"))
     } else {
@@ -652,8 +663,8 @@ pub fn austrian(model: &Value) -> Document {
     });
     sections.push(Section {
         id: "holdings",
-        title: t("holdings.title").into(),
-        lead: t("at.holdings.lead").into(),
+        title: title.into(),
+        lead: lead.into(),
         page_break: false,
         landscape: false,
         blocks,

@@ -51,6 +51,16 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("matches-open", super::economics::sample_open),
     ("matches-wallet-path", super::economics::sample_missing),
     ("matches-estimate", |a| super::economics::sample(a, Some(4))),
+    ("payments", |a| super::economics::sample_payments(a, "")),
+    ("payments-typed", |a| {
+        super::economics::sample_payments(a, "typed")
+    }),
+    ("payments-list", |a| {
+        super::economics::sample_payments(a, "list")
+    }),
+    ("payments-approval", |a| {
+        super::economics::sample_payments(a, "approval")
+    }),
     ("custody", |a| go(a, super::route::TOOLS)),
     ("custody-light", |a| {
         a.prefs.theme = ThemeMode::Light;

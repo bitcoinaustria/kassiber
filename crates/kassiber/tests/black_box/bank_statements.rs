@@ -209,5 +209,88 @@ fn every_tool_that_can_carry_bank_evidence_projects_it() {
     }
 }
 
+#[test]
+fn a_payment_comparison_answers_alike_everywhere_and_saves_nothing() {
+    let mut sandbox = Sandbox::book(&format!(
+        "{BOOK}
+        INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('ln','w','p','Node','lnd','{{\"macaroon\":\"SENTINEL-REMIT\"}}','2025');
+        INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,amount_includes_fee,occurred_at,kind,created_at)
+        VALUES('receipt','w','p','ln','fr','BTC','inbound',2000000000,0,0,'2025-03-03T11:00:00Z','lnd_invoice','2025');"
+    ));
+    mcp_ready(&mut sandbox);
+    let file = sandbox.path("statement.csv");
+    std::fs::write(&file, STATEMENT).unwrap();
+    sandbox
+        .machine(&[
+            "documents",
+            "import-statement",
+            "--file",
+            file.to_str().unwrap(),
+            "--account",
+            "Giro",
+        ])
+        .json();
+    let line = sandbox
+        .query_strings("SELECT id FROM bank_statement_lines WHERE amount='-1000.00'")
+        .remove(0);
+    let before = sandbox.dump();
+    let cli = sandbox
+        .machine(&["source-funds", "bank-lines", "p2p", "--line", &line])
+        .json();
+    assert_eq!(cli["kind"], "source-funds.bank-lines.p2p", "{cli}");
+    let row = &cli["data"]["rows"][0];
+    assert_eq!((&row["candidates"], &row["rivals"]), (&json!(1), &json!(0)));
+    let movement = &row["movements"][0];
+    assert_eq!(movement["transaction_id"], "receipt");
+    assert_eq!(movement["rate"], "50000.00");
+    let typed = sandbox
+        .machine(&[
+            "source-funds",
+            "bank-lines",
+            "p2p",
+            "--amount",
+            "-1000",
+            "--currency",
+            "EUR",
+            "--booking-date",
+            "2025-03-04",
+            "--days",
+            "1",
+        ])
+        .json();
+    // The stored line may be the same payment, typed with another date.
+    assert_eq!(typed["data"]["rows"][0]["rivals"], 1, "{typed}");
+    let args = json!({"payments": [{"line_id": line}]});
+    let daemon = sandbox.daemon(&[
+        json!({"request_id": "p", "kind": "ui.source_funds.bank_lines.p2p", "args": args}),
+    ]);
+    let daemon: Value = serde_json::from_str(&daemon[0]).unwrap();
+    assert_eq!(daemon["data"], cli["data"]);
+    let meta = json!({"io.modelcontextprotocol/clientCapabilities": {}, "io.modelcontextprotocol/protocolVersion": "2026-07-28"});
+    let call = |id: &str, args: Value| json!({"id": id, "jsonrpc": "2.0", "method": "tools/call", "params": {"_meta": meta, "name": "source_funds_bank_lines_p2p", "arguments": args}});
+    let answers = serve(
+        &sandbox,
+        &[
+            json!({"id": "init", "jsonrpc": "2.0", "method": "initialize", "params": {"capabilities": {}, "protocolVersion": "2025-06-18"}}),
+            json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            call("line", args),
+            call("file", json!({"payments": [{"file_path": file}]})),
+        ],
+    );
+    let answer = |id: &str| {
+        answers
+            .iter()
+            .find(|l| l.contains(&format!("\"id\":\"{id}\"")))
+            .unwrap()
+    };
+    assert!(answer("line").contains("50000.00"), "{answers:?}");
+    assert!(!answer("file").contains("rivals"), "{answers:?}");
+    for sentinel in SENTINELS {
+        assert!(!answers.concat().contains(sentinel), "{sentinel}");
+        assert!(!cli.to_string().contains(sentinel), "{sentinel}");
+    }
+    assert_eq!(sandbox.dump(), before);
+}
+
 #[path = "bank_statements/history.rs"]
 mod history;

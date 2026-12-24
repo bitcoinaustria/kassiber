@@ -12,11 +12,12 @@
 #     Resources/binaries/kassiber-cli/kassiber-cli-aarch64-apple-darwin   the `kassiber` daemon/CLI
 #     Resources/binaries/kassiber-cli/BUILD_INFO.json                     build provenance
 #
-# Signing here is ad hoc only (`codesign -s -`, hardened runtime, no entitlements: the
-# Keychain group needs the Developer ID provisioning profile, and an ad-hoc binary that claims it
-# is killed at launch). Release signing stays in `kassiber-release macos sign`, which takes the
-# `--zip` output, embeds the profile, applies packaging/macos/Kassiber.entitlements to the outer
-# app only and signs inside out with the team identity (docs/reference/macos-release.md).
+# Signing here is ad hoc only (`codesign -s -`, hardened runtime). The app gets the camera
+# entitlement alone (adhoc.entitlements): the Keychain group needs the Developer ID provisioning
+# profile, and an ad-hoc binary that claims it is killed at launch. Release signing stays in
+# `kassiber-release macos sign`, which takes the `--zip` output, embeds the profile, applies its
+# own entitlements to the outer app only and signs inside out with the team identity
+# (docs/reference/macos-release.md).
 #
 # Usage: packaging/macos/build-app.sh --kassiber-bin PATH [options]
 #   --kassiber-bin PATH       the `kassiber` binary to bundle (default: $KASSIBER_BIN). Release
@@ -190,9 +191,11 @@ codesign --force --sign - --options runtime --identifier "$sidecar_name" "$sidec
 if [ -n "$proof_bin" ]; then
   codesign --force --sign - --options runtime --identifier kassiber-proof "$proof"
 fi
-codesign --force --sign - --options runtime --identifier "$bundle_id" "$contents/MacOS/kassiber-ui"
+codesign --force --sign - --options runtime --identifier "$bundle_id" \
+  --entitlements "$here/adhoc.entitlements" "$contents/MacOS/kassiber-ui"
 if [ "$sign" -eq 1 ]; then
-  codesign --force --sign - --options runtime --identifier "$bundle_id" "$app"
+  codesign --force --sign - --options runtime --identifier "$bundle_id" \
+    --entitlements "$here/adhoc.entitlements" "$app"
   codesign --verify --deep --strict "$app"
   ident="$(codesign -d --verbose=2 "$sidecar" 2>&1 | sed -n 's/^Identifier=//p')"
   [ "$ident" = "$sidecar_name" ] || die "sidecar signed as '$ident'"

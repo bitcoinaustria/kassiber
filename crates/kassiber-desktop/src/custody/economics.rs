@@ -1,6 +1,7 @@
 //! One read-only activity list. Existing review workspaces own all decisions.
 mod detail;
 mod missing;
+pub mod payments;
 mod route;
 mod scenes;
 mod track;
@@ -24,7 +25,7 @@ use crate::{
 use rune::{Cx, El, Tx, col, row, text};
 pub(super) use scenes::{
     sample, sample_annual_sale, sample_ark, sample_comparison, sample_fees, sample_missing,
-    sample_move, sample_open, sample_route,
+    sample_move, sample_open, sample_payments, sample_route,
 };
 use serde_json::{Value, json};
 const PAGE: usize = 25;
@@ -623,6 +624,15 @@ fn actions(app: &App, tk: &Tk) -> Option<El> {
     Some(
         actions
             .children(chart)
+            .child(
+                ui::icon_button(
+                    tk,
+                    "economics-payments",
+                    &I::LANDMARK,
+                    &t("review:payments.title"),
+                )
+                .on_press(|a: &mut App| a.navigate(super::route::PAYMENTS)),
+            )
             .child(transfers("economics-tools").on_press(super::open_transfers)),
     )
 }
@@ -631,49 +641,61 @@ fn pagination(tk: &Tk, p: &State, data: &Value, total: usize) -> Option<El> {
     if total <= PAGE && p.offset == 0 {
         return None;
     }
-    let mut nav = row().center_y().gap(tk.r(0.25));
     let n = arr(data, "events").len();
-    if n > 0 {
-        let count = format!(
+    let count = (n > 0).then(|| {
+        format!(
             "{}–{} / {}",
             format::count(p.offset + 1),
             format::count(p.offset + n),
             format::count(total)
-        );
-        nav = nav.child(hint(tk, count));
-    }
-    for next in [false, true] {
+        )
+    });
+    let on = [p.offset >= PAGE, data["next_offset"].is_u64()];
+    Some(pager(tk, "economics-more", count, on, |a, next| {
+        let p = &a.custody.economics;
+        let following = || p.data.as_ref()?["next_offset"].as_u64();
         let offset = if next {
-            data["next_offset"].as_u64().map(|n| n as usize)
+            following().map(|n| n as usize)
         } else {
             p.offset.checked_sub(PAGE)
         };
-        let group = p.group;
-        nav = nav.child(
-            icon_button(
-                tk,
-                format!("economics-more-{next}"),
-                Variant::Ghost,
-                tk.r(1.75),
-                if next {
-                    &I::CHEVRON_RIGHT
-                } else {
-                    &I::CHEVRON_LEFT
-                },
-                tk.r(1.),
-                pay(if next { "nextPage" } else { "prevPage" }),
-            )
-            .disabled(offset.is_none())
-            .focusable(offset.is_some())
-            .opacity(if offset.is_some() { 1. } else { 0.4 })
-            .on_press(move |a: &mut App| {
-                if let Some(offset) = offset {
-                    move_to(a, offset, group)
-                }
-            }),
-        );
-    }
-    Some(nav)
+        if let Some(offset) = offset {
+            move_to(a, offset, p.group)
+        }
+    }))
+}
+
+/// Where a long list stands, with a step back and one forward.
+fn pager(tk: &Tk, key: &str, count: Option<String>, on: [bool; 2], go: fn(&mut App, bool)) -> El {
+    let steps = [false, true].map(|next| {
+        let on = on[usize::from(next)];
+        icon_button(
+            tk,
+            format!("{key}-{next}"),
+            Variant::Ghost,
+            tk.r(1.75),
+            if next {
+                &I::CHEVRON_RIGHT
+            } else {
+                &I::CHEVRON_LEFT
+            },
+            tk.r(1.),
+            pay(if next { "nextPage" } else { "prevPage" }),
+        )
+        .disabled(!on)
+        .focusable(on)
+        .opacity(if on { 1. } else { 0.4 })
+        .on_press(move |a: &mut App| {
+            if on {
+                go(a, next)
+            }
+        })
+    });
+    row()
+        .center_y()
+        .gap(tk.r(0.25))
+        .children(count.map(|count| hint(tk, count)))
+        .children(steps)
 }
 
 pub(super) fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
@@ -1164,6 +1186,7 @@ mod tests {
             });
             let has = |key| items.iter().any(|e| e.key.as_deref() == Some(key));
             assert_eq!(has("economic-chart"), mode == Privacy::Normal);
+            assert_eq!(has("economics-payments"), mode == Privacy::Normal);
             assert_eq!(has("economics-private-tools"), mode != Privacy::Normal);
         }
         let mut a = book();

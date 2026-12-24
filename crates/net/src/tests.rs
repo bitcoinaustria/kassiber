@@ -186,6 +186,112 @@ fn gate_rechecks_offline_and_revocation_before_connect() {
     assert!(gate.attempts().records.is_empty());
 }
 
+/// A server that never answers, and a system call std cannot interrupt: a
+/// revoked consent ends the wait long before the timeout.
+#[test]
+fn a_revoked_consent_ends_a_wait_at_once() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let gate = gate(Offline::Online, Observer::Disabled);
+    let mut silent = request("127.0.0.1");
+    silent.endpoint = Endpoint::new("127.0.0.1", listener.local_addr().unwrap().port()).unwrap();
+    let long = Duration::from_secs(30);
+    let revoked_soon = |wait: &dyn Fn(Consent)| {
+        let proof = Consent::explicit_trigger(&silent);
+        let started = Instant::now();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                thread::sleep(Duration::from_millis(50));
+                proof.revoke();
+            });
+            wait(proof.clone());
+        });
+        assert!(started.elapsed() < Duration::from_secs(5));
+    };
+    revoked_soon(&|proof| {
+        let route = gate.authorize(silent.clone(), Some(proof)).unwrap();
+        let mut connection = route.connect(long).unwrap();
+        assert!(connection.read(&mut [0; 8]).is_err());
+    });
+    revoked_soon(&|proof| {
+        let route = gate.authorize(silent.clone(), Some(proof)).unwrap();
+        let call = move || {
+            thread::sleep(long);
+            Ok(())
+        };
+        assert!(matches!(
+            route.interruptible(call),
+            Err(Error::ConsentRevoked)
+        ));
+    });
+}
+
+/// An answer that comes after several slices of the wait arrives whole.
+#[test]
+fn a_late_answer_arrives_whole() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let gate = gate(Offline::Online, Observer::Disabled);
+    let mut late = request("127.0.0.1");
+    late.endpoint = Endpoint::new("127.0.0.1", listener.local_addr().unwrap().port()).unwrap();
+    let mut connection = authorize(&gate, late)
+        .connect(Duration::from_secs(20))
+        .unwrap();
+    let answer = [7; 5000];
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        for part in answer.chunks(2500) {
+            thread::sleep(NOTICE * 2 + Duration::from_millis(20));
+            stream.write_all(part).unwrap();
+        }
+    });
+    let mut got = Vec::new();
+    connection.read_to_end(&mut got).unwrap();
+    assert_eq!(got, answer);
+    server.join().unwrap();
+}
+
+/// The wait that Windows uses: it ends in time, leaves the connection usable,
+/// and finds the answer and the end.
+#[test]
+fn a_patient_read_times_out_and_goes_on() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (mut server, _) = listener.accept().unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
+    let mut bytes = [0; 8];
+    let started = Instant::now();
+    let error = receive_patiently(&mut stream, &mut bytes).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+    assert!(started.elapsed() >= Duration::from_millis(100));
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    server.write_all(b"late").unwrap();
+    assert_eq!(receive_patiently(&mut stream, &mut bytes).unwrap(), 4);
+    drop(server);
+    assert_eq!(receive_patiently(&mut stream, &mut bytes).unwrap(), 0);
+}
+
+/// Waiting in slices changes no timeout.
+#[test]
+fn a_silent_server_still_times_out_when_it_should() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let gate = gate(Offline::Online, Observer::Disabled);
+    let mut silent = request("127.0.0.1");
+    silent.endpoint = Endpoint::new("127.0.0.1", listener.local_addr().unwrap().port()).unwrap();
+    let mut connection = authorize(&gate, silent)
+        .connect(Duration::from_millis(600))
+        .unwrap();
+    let started = Instant::now();
+    let error = connection.read(&mut [0; 8]).unwrap_err();
+    assert!(matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+    ));
+    assert!(started.elapsed() >= Duration::from_millis(600));
+}
+
 #[test]
 fn observer_records_dns_connect_and_strict_loopback_before_refusal() {
     for (host, operation) in [
