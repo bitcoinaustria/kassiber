@@ -75,6 +75,7 @@ fn final_document(doc: &Document, args: &Value) -> Result<kassiber_pdf::engine::
         let deposit = get(args, "_proof_facts").and_then(|facts| get(facts, "deposit"));
         if let Some(deposit) = deposit {
             replace(&mut copy, "deposit", deposit.clone());
+            replace(&mut copy, "txid", s(doc.lang.t("proof.funds.txid")));
         }
         let facts = get(args, "_proof_facts")
             .map(|facts| path(doc, facts))

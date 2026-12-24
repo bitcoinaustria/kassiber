@@ -67,7 +67,7 @@ fn digest(mut check: ExportCheck, bytes: &[u8], at: usize) -> Result<String> {
 // Fixed placements in points from the lower left of the portrait A4 page: the
 // file check and the Kassiber Proof page. The exact QR encoder, padding and
 // PDF syntax are part of KPDF1.
-const PLACES: [&str; 2] = ["180 0 0 180 207.64 398", "120 0 0 120 43.6 62"];
+const PLACES: [&str; 2] = ["180 0 0 180 207.64 398", "180 0 0 180 207.64 333"];
 
 fn stream(code: &str, place: &str) -> Result<Vec<u8>> {
     let modules = qr_modules(code)?;

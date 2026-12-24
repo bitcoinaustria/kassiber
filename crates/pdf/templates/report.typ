@@ -981,19 +981,22 @@
       }
       if "deposit" in c {
         v(6pt)
+        text(size:8.5pt,fill:muted,c.txid + "  ")
         text(size:8pt,font:mono,fill:muted,c.deposit)
       }
-      // The artwork fades out inside the margins, because this page gets printed.
-      place(top + left,dy:236pt,pdf.artifact(image("horizon.png",width:100%,scaling:"pixelated")))
-      // KPDF1 reserves 120 pt at (51, 62) from the bottom left of the sheet.
-      let rise = 62pt - 20mm
-      place(bottom + left,dy:-rise - 138pt,line(length:100%,stroke:0.5pt+hairline))
-      place(bottom + left,dx:140pt,dy:-rise,block(width:100% - 140pt,height:120pt,align(horizon,{
-        text(size:11pt,c.verify + " ")
-        text(size:11pt,link("https://"+address+"/",linked(address)))
+      // KPDF1 reserves 180 pt centred at (297.64, 423) from the bottom left of
+      // the sheet for this page.
+      let top-edge = 22mm
+      place(top + center,dy:319pt - top-edge,box(width:200pt,height:200pt,radius:8pt,stroke:0.65pt+hairline))
+      place(top + center,dy:533pt - top-edge,block(width:86%,align(center,{
+        text(size:12pt,link("https://"+address+"/",linked(address)))
         v(9pt,weak:true)
+        text(size:10pt,fill:muted,c.verify)
+        v(7pt,weak:true)
         text(size:10pt,fill:muted,c.limit)
       })))
+      // Small, and fading out inside the margins, because this page gets printed.
+      place(top + center,dx:4.5pt,dy:592pt - top-edge,pdf.artifact(image("horizon.png",width:290pt,scaling:"pixelated")))
     }) } else { page(header:none,margin:(x:18mm,top:22mm,bottom:20mm),{
       image("kassiber.svg",width:108pt,alt:"Kassiber")
       v(14pt)

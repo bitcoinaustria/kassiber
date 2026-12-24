@@ -255,6 +255,7 @@ sha256sums=('{license_sha256}'
 
 package() {{
   install -Dpm755 "${{srcdir}}/kassiber-cli-linux-x64/kassiber"     "${{pkgdir}}/usr/bin/kassiber"
+  install -Dpm755 "${{srcdir}}/kassiber-cli-linux-x64/kassiber-proof"     "${{pkgdir}}/usr/bin/kassiber-proof"
   install -Dpm644 "${{srcdir}}/LICENSE"     "${{pkgdir}}/usr/share/licenses/${{pkgname}}/LICENSE"
 }}
 "#
