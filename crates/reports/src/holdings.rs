@@ -20,7 +20,7 @@ fn rates(
     assets: &[Value],
 ) -> Result<BTreeMap<String, Decimal>> {
     let mut rates = BTreeMap::new();
-    sql::visit_rows(conn,&format!("SELECT asset,fiat_rate,fiat_value,fiat_rate_exact,fiat_value_exact,amount FROM transactions WHERE profile_id=? AND excluded=0 AND {} ORDER BY {}", kassiber_store::price_currency::price_in_book_currency_sql("transactions"), kassiber_store::transaction_order::transaction_order_sql("transactions", true)),[text(profile,"id")], |row| {
+    sql::visit_rows(conn,&format!("SELECT asset,fiat_rate,fiat_value,fiat_rate_exact,fiat_value_exact,{} AS amount FROM transactions WHERE profile_id=? AND excluded=0 AND {} ORDER BY {}", kassiber_pydecimal::priced_msat_sql("transactions"), kassiber_store::price_currency::price_in_book_currency_sql("transactions"), kassiber_store::transaction_order::transaction_order_sql("transactions", true)),[text(profile,"id")], |row| {
         let asset = text(row,"asset");
         if rates.contains_key(&asset) { return Ok(()); }
         if let Some(rate) = exact(row,"fiat_rate")? { rates.insert(asset,rate); }

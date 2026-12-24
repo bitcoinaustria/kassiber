@@ -78,7 +78,7 @@ fn document(
 }
 
 // Match the transaction report's stored rate precedence. A stored total
-// covers the original amount, which can include the outgoing fee.
+// values the principal (or the fee on a fee-only row).
 fn euro_equivalent(entry: &Value, principal: i64) -> Option<Decimal> {
     if kassiber_store::price_currency::currency_code(&text(entry, "fiat_currency")) != "EUR" {
         return None;
@@ -86,20 +86,7 @@ fn euro_equivalent(entry: &Value, principal: i64) -> Option<Decimal> {
     let units = crate::btc(principal).ok()?;
     let equivalent = match transaction_csv::optional(entry, "fiat_rate_exact", "fiat_rate").ok()? {
         Some(rate) => units.mul(&rate, &DECIMAL).ok()?,
-        None => {
-            let total =
-                transaction_csv::optional(entry, "fiat_value_exact", "fiat_value").ok()??;
-            let amount = int(entry, "amount");
-            if amount == principal {
-                total
-            } else {
-                total
-                    .mul(&units, &DECIMAL)
-                    .ok()?
-                    .div(&crate::btc(amount).ok()?, &DECIMAL)
-                    .ok()?
-            }
-        }
+        None => transaction_csv::optional(entry, "fiat_value_exact", "fiat_value").ok()??,
     };
     equivalent.is_positive().then_some(equivalent)
 }
@@ -552,18 +539,21 @@ mod tests {
             Some(&Cell::Text("76.000,12 EUR".into()))
         );
 
-        let mut total = payment("outbound", 2, true);
-        kassiber_envelope::set(&mut total, "fiat_currency", s("EUR"));
-        kassiber_envelope::set(&mut total, "fiat_value_exact", s("21.50"));
-        let (priced, _) = build(&total, Lang::En, None, String::new(), Amounts::Both).unwrap();
-        assert_eq!(
-            detail(&priced, "eur"),
-            Some(&Cell::Text("10.75 EUR".into()))
-        );
-        for currency in ["USD", ""] {
-            kassiber_envelope::set(&mut total, "fiat_currency", s(currency));
-            for mode in [Amounts::Both, Amounts::EuroOnly] {
-                assert!(build(&total, Lang::En, None, String::new(), mode).is_err());
+        for (amount_msat, inclusive) in [(1, false), (2, true)] {
+            let mut total = payment("outbound", amount_msat, inclusive);
+            kassiber_envelope::set(&mut total, "fiat_currency", s("EUR"));
+            kassiber_envelope::set(&mut total, "fiat_value_exact", s("21.50"));
+            let (priced, _) =
+                build(&total, Lang::En, None, String::new(), Amounts::Both).unwrap();
+            assert_eq!(
+                detail(&priced, "eur"),
+                Some(&Cell::Text("21.50 EUR".into()))
+            );
+            for currency in ["USD", ""] {
+                kassiber_envelope::set(&mut total, "fiat_currency", s(currency));
+                for mode in [Amounts::Both, Amounts::EuroOnly] {
+                    assert!(build(&total, Lang::En, None, String::new(), mode).is_err());
+                }
             }
         }
     }

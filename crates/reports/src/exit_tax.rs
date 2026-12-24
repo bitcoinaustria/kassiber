@@ -159,7 +159,7 @@ pub(crate) fn fallback_rates(
 ) -> Result<BTreeMap<String, (Decimal, i64)>> {
     // Same-time rows keep their reverse source order through the stable
     // sort by instant, as `transaction_rate_quotes_for_profile` reads them.
-    let mut candidates = rows(conn,&format!("SELECT asset,occurred_at,fiat_rate,fiat_value,fiat_rate_exact,fiat_value_exact,amount,created_at,id FROM transactions WHERE profile_id=? AND excluded=0 AND {} ORDER BY {}", kassiber_store::price_currency::price_in_book_currency_sql("transactions"), kassiber_store::transaction_order::same_time_order_sql("transactions", true)),[text(profile,"id")])?;
+    let mut candidates = rows(conn,&format!("SELECT asset,occurred_at,fiat_rate,fiat_value,fiat_rate_exact,fiat_value_exact,{} AS amount,created_at,id FROM transactions WHERE profile_id=? AND excluded=0 AND {} ORDER BY {}", kassiber_pydecimal::priced_msat_sql("transactions"), kassiber_store::price_currency::price_in_book_currency_sql("transactions"), kassiber_store::transaction_order::same_time_order_sql("transactions", true)),[text(profile,"id")])?;
     candidates.retain(|row| {
         kassiber_rates::time::parse(&text(row, "occurred_at")).is_some_and(|at| at < cutoff)
     });
