@@ -1358,7 +1358,7 @@ pub fn routes(batch: &[Value]) -> Vec<(String, String)> {
         route.1 += sent.unwrap_or(0i128);
     }
     let line = |((route, asset), (count, sent)): ((String, String), (usize, i128))| {
-        let amount = model::leg_amount(sent as f64, &asset);
+        let amount = crate::custody::model::msat_in(sent, &asset);
         let line = tc(
             "review:inbox.transfers.bulk.line",
             count,

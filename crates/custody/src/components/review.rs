@@ -5,16 +5,8 @@ use super::*;
 /// Validate a stored draft, including raw anchors, routes and revision links.
 /// External raw-active overlaps are checked even when stored memberships are absent.
 pub fn validate_activation(snapshot: &Snapshot, component: &Component) -> Result<Value, Error> {
-    let mut quantity_legs = Vec::new();
-    let mut quantity_allocations = Vec::new();
-    for c in &snapshot.components {
-        if (c.header["state"] == "active" || c.header["id"] == component.header["id"])
-            && c.header["conservation_mode"] == "quantity"
-        {
-            quantity_legs.extend(legs(c)?);
-            quantity_allocations.extend(allocations(c)?);
-        }
-    }
+    let (quantity_legs, quantity_allocations) =
+        quantity_rows(snapshot, |c| c.header["id"] == component.header["id"])?;
     let routes = scope::profile_routes(snapshot, &quantity_legs, &quantity_allocations)?;
     let shared = Shared::new(snapshot);
     let native = commitments::Native::new(Vec::new());
@@ -38,6 +30,23 @@ pub fn validate_activation(snapshot: &Snapshot, component: &Component) -> Result
         );
     }
     Ok(result["validation"].clone())
+}
+
+/// Legs and allocations of the active quantity components and the drafts taken.
+fn quantity_rows(
+    snapshot: &Snapshot,
+    draft: impl Fn(&Component) -> bool,
+) -> Result<(Vec<Value>, Vec<Value>), Error> {
+    let (mut rows, mut splits) = (Vec::new(), Vec::new());
+    for c in &snapshot.components {
+        if (c.header["state"] == "active" || draft(c))
+            && c.header["conservation_mode"] == "quantity"
+        {
+            rows.extend(legs(c)?);
+            splits.extend(allocations(c)?);
+        }
+    }
+    Ok((rows, splits))
 }
 
 pub struct ActivationEvidence {
@@ -393,6 +402,17 @@ pub fn planned_batch_routes(
             ids.is_empty() || ids.iter().any(|id| planned.contains(&pystr(id)))
         })
         .collect())
+}
+
+/// [`planned_batch_routes`] of stored drafts about to become active together:
+/// [`validate_activation`] sees each of them without the others.
+pub fn draft_batch_routes(
+    snapshot: &Snapshot,
+    drafts: &BTreeSet<String>,
+) -> Result<Vec<Value>, Error> {
+    let (legs, allocations) =
+        quantity_rows(snapshot, |c| drafts.contains(&pystr(&c.header["id"])))?;
+    planned_batch_routes(snapshot, &legs, &allocations, drafts)
 }
 
 /// One stored component as Python's `get_component` materializes it, without

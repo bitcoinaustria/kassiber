@@ -370,6 +370,16 @@ pub(super) fn draft(
 pub(super) fn confirm(c: &Connection, scope: &Scope<'_>, drafts: Vec<Draft>) -> Result<()> {
     // Activation looks transactions up only by the legs that name them.
     let snap = load(c, scope, &format!("AND t.id IN ({ANCHORS})"))?;
+    if let [first, _, ..] = drafts.as_slice() {
+        let ids = drafts.iter().map(|draft| draft.id.clone()).collect();
+        let issues = review::draft_batch_routes(&snap, &ids).map_err(convert_error)?;
+        if !issues.is_empty() {
+            let refused = serde_json::json!({"activatable": false, "issues": issues});
+            let refused = review::validation_projection(&refused)
+                .map_err(|e| AppError::new("internal_error", e))?;
+            return Err(super::component_rows::activation_error(&first.id, refused));
+        }
+    }
     for draft in drafts {
         activate_draft(c, scope, &snap, draft)?;
     }
