@@ -182,7 +182,7 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
         vec![
             button(
                 tk,
-                "message-check-close",
+                "message-check-cancel",
                 Variant::Outline,
                 Size::Sm,
                 None,
