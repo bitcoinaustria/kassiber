@@ -1301,6 +1301,9 @@ impl Daemon {
             if let Some(locked) = self.open_lazily(&request_id)? {
                 return Ok((Some(locked), false));
             }
+            if kind_text == "ui.documents.import_statement" {
+                args = bank_statements::resolve_inbox(args)?;
+            }
             let payload =
                 bank_statements::execute(self.book_mut()?.as_mut(), &kind_text, args.as_ref())?;
             return Ok((

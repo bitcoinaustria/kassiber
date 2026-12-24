@@ -221,4 +221,6 @@ kassiber source-funds bank-lines accept|reject --line LINE [--line ...] --transa
 Daemon kinds of the same names (`ui.documents.import_statement`,
 `.statement_imports`, `.rollback_statement`, `ui.source_funds.bank_lines.list`,
 `.suggest`, `.p2p`, `.accept`, `.reject`) take the same arguments through one parser
-(`Command::from_args`).
+(`Command::from_args`). On the desktop a statement found by
+[Smart Import](smart-import.md#statements-and-wallet-files) goes through the
+same import, bound to the bytes of the preview.

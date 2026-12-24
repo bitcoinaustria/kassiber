@@ -452,9 +452,11 @@ SELECT t.id,t.direction,t.amount,t.amount_includes_fee,t.fee,upper(t.asset) AS a
         AND l.state='reviewed' AND l.transaction_id=t.id)
     OR EXISTS(SELECT 1 FROM loan_legs l WHERE l.profile_id=t.profile_id
         AND l.transaction_id=t.id AND l.deleted_at IS NULL) AS linked,
+    -- Two lookups, so that each uses its own index.
     EXISTS(SELECT 1 FROM transactions u WHERE u.profile_id=t.profile_id AND u.id<>t.id
-        AND u.excluded=0 AND (u.external_id=t.external_id AND t.external_id<>''
-            OR u.payment_hash=t.payment_hash AND t.payment_hash<>'')) AS repeated
+        AND u.excluded=0 AND u.external_id=t.external_id AND t.external_id<>'')
+    OR EXISTS(SELECT 1 FROM transactions u WHERE u.profile_id=t.profile_id AND u.id<>t.id
+        AND u.excluded=0 AND u.payment_hash=t.payment_hash AND t.payment_hash<>'') AS repeated
 FROM transactions t JOIN wallets w ON w.id=t.wallet_id AND w.profile_id=t.profile_id
 WHERE t.profile_id=?1 AND t.workspace_id=?2 AND t.excluded=0 AND t.direction=?3
   AND upper(t.asset) IN ('BTC','LBTC')

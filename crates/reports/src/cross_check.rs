@@ -29,7 +29,22 @@ pub(super) struct Tool {
     pub fee: BigInt,
     pub kind: Option<String>,
     pub cash: Option<Number>,
+    /// The currency paid, when the row has no value in the book currency.
+    pub uncompared_currency: Option<String>,
     pub error: String,
+}
+impl Tool {
+    fn movement(&self) -> BigInt {
+        movement(&self.direction, &self.amount, &self.fee)
+    }
+}
+/// What left or reached the wallet: a send takes its fee along.
+fn movement(direction: &str, amount: &BigInt, fee: &BigInt) -> BigInt {
+    if direction == "outbound" {
+        amount + fee
+    } else {
+        amount.clone()
+    }
 }
 struct BookRow {
     id: String,
@@ -48,12 +63,7 @@ struct BookRow {
 }
 impl BookRow {
     fn movement(&self) -> BigInt {
-        &self.amount
-            + if self.direction == "outbound" {
-                self.fee.clone()
-            } else {
-                0.into()
-            }
+        movement(&self.direction, &self.amount, &self.fee)
     }
 }
 pub(super) fn utc(raw: &str) -> Result<Option<i64>> {
@@ -106,8 +116,11 @@ fn abs(n: BigInt) -> BigInt {
         n
     }
 }
-fn same(a: &BigInt, b: &BigInt) -> bool {
-    abs(a - b) < 1000.into()
+fn bitcoin(asset: &str) -> bool {
+    matches!(asset, "bitcoin:btc" | "liquid:lbtc")
+}
+fn same(asset: &str, a: &BigInt, b: &BigInt) -> bool {
+    a == b || bitcoin(asset) && abs(a - b) < 1000.into()
 }
 fn exact(n: &BigInt) -> Result<Value> {
     let d: Decimal = n
@@ -132,13 +145,13 @@ fn money(n: Option<&Number>) -> Result<Value> {
         .map(|s| s.unwrap_or_else(|| super::s("")))
 }
 fn display(asset: &str) -> &str {
-    if asset == "liquid:lbtc" {
-        "L-BTC"
-    } else {
-        "BTC"
+    match asset {
+        "liquid:lbtc" => "L-BTC",
+        "bitcoin:btc" => "BTC",
+        _ => asset,
     }
 }
-fn asset(raw: &str) -> (String, String) {
+pub(super) fn asset(raw: &str) -> (String, String) {
     let upper = kassiber_pytext::upper(kassiber_pytext::strip(raw));
     match upper.as_str() {
         "BTC" => ("bitcoin:btc".into(), "BTC".into()),
@@ -163,7 +176,7 @@ fn asset(raw: &str) -> (String, String) {
     }
 }
 fn tool_payload(t: &Tool) -> Result<Value> {
-    Ok(dict([
+    let mut payload = dict([
         ("row", Value::Int(t.index.into())),
         ("source", s(&t.source)),
         ("type", s(&t.label)),
@@ -195,7 +208,11 @@ fn tool_payload(t: &Tool) -> Result<Value> {
         ),
         ("value", money(t.cash.as_ref())?),
         ("txid", s(&t.txid)),
-    ]))
+    ]);
+    if let Some(currency) = &t.uncompared_currency {
+        replace(&mut payload, "source_currency", s(currency));
+    }
+    Ok(payload)
 }
 fn book_payload(b: &BookRow) -> Result<Value> {
     Ok(dict([
@@ -237,6 +254,7 @@ fn book_rows(
     profile: &Value,
     wallets: Option<&BTreeSet<String>>,
     currency: &str,
+    include_other_assets: bool,
 ) -> Result<(Vec<BookRow>, BTreeMap<String, usize>)> {
     let id = text(profile, "id");
     let tx=rows(conn,"SELECT t.id,t.wallet_id,w.label AS wallet,t.occurred_at,t.direction,t.asset,t.amount,t.fee,t.amount_includes_fee,t.excluded,COALESCE(t.external_id,'') AS external_id,COALESCE(t.fiat_value_exact,t.fiat_value) AS fiat_value,COALESCE(t.fiat_currency,'') AS fiat_currency,t.taxability_override FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE t.profile_id=? ORDER BY t.occurred_at,t.id",[&id])?;
@@ -309,7 +327,10 @@ fn book_rows(
             continue;
         }
         let (asset, label) = asset(&text(&r, "asset"));
-        if !["bitcoin:btc", "liquid:lbtc"].contains(&asset.as_str()) {
+        if !(bitcoin(&asset)
+            || include_other_assets
+                && kassiber_wallets::file_import::assets::accepts_crypto_ticker(&asset))
+        {
             if !truthy(value(&r, "excluded")) {
                 *other.entry(label).or_default() += 1;
             }
@@ -413,9 +434,15 @@ fn book_rows(
     Ok((result, other))
 }
 fn fits(t: &Tool, b: &BookRow) -> bool {
-    same(&t.amount, &b.amount)
-        || (b.direction == "outbound"
-            && (same(&(&t.amount + &t.fee), &b.movement()) || same(&t.amount, &b.movement())))
+    // A fee alone may be written as the amount or as the fee; two of them are
+    // the same only by the whole, never by their equal zero.
+    let whole = same(&t.asset, &t.movement(), &b.movement());
+    if !bitcoin(&t.asset) && (t.amount == 0.into() || b.amount == 0.into()) {
+        return whole;
+    }
+    whole
+        || same(&t.asset, &t.amount, &b.amount)
+        || b.direction == "outbound" && same(&t.asset, &t.amount, &b.movement())
 }
 fn chain_id(raw: &str) -> bool {
     raw.len() == 64 && raw.bytes().all(|b| b.is_ascii_hexdigit())
@@ -460,21 +487,24 @@ fn probable(t: &Tool, book: &[BookRow], excluded: bool, offset: i64) -> Result<O
         .map(|(i, _)| i))
 }
 fn offset(pairs: &[(usize, usize, &str)], tool: &[Tool], book: &[BookRow]) -> i64 {
-    let mut votes: Vec<(i64, usize)> = Vec::new();
-    let mut total = 0;
+    // A swap and a fee may expand one timestamp into three movements. They
+    // supply one clock observation. Disagreement invalidates that row's vote.
+    let mut by_row = BTreeMap::new();
     for (t, b, _) in pairs {
         if let Some(at) = tool[*t].at {
-            total += 1;
             let seconds = (at - book[*b].at) as f64 / 1_000_000.0;
             let hour = (seconds / 3600.0).round_ties_even() as i64;
-            if (seconds - hour as f64 * 3600.0).abs() <= 600.0 {
-                if let Some((_, n)) = votes.iter_mut().find(|(h, _)| *h == hour) {
-                    *n += 1
-                } else {
-                    votes.push((hour, 1));
-                }
+            let vote = ((seconds - hour as f64 * 3600.0).abs() <= 600.0).then_some(hour);
+            let previous = by_row.entry(tool[*t].index).or_insert(vote);
+            if *previous != vote {
+                *previous = None;
             }
         }
+    }
+    let total = by_row.len();
+    let mut votes = BTreeMap::<i64, usize>::new();
+    for hour in by_row.into_values().flatten() {
+        *votes.entry(hour).or_default() += 1;
     }
     let best = votes
         .into_iter()
@@ -512,6 +542,7 @@ fn differences(
     offset: i64,
     zone: crate::tax_years::Cut<'_>,
     types: bool,
+    book_currency: &str,
 ) -> Result<Vec<Value>> {
     let mut result = Vec::new();
     if types {
@@ -560,7 +591,8 @@ fn differences(
             && ["dispose", "dispose_free", "income"]
                 .iter()
                 .any(|c| classes.contains(c));
-        let compatible = classes.contains(tc) && !mixed
+        let compatible = t.kind.as_deref() == Some("swap") && parts == ["swap"]
+            || classes.contains(tc) && !mixed
             || tc == "transfer" && (classes == BTreeSet::from(["acquire"]) || parts == ["fee"]);
         if !parts.is_empty() && !compatible {
             let label = if !t.label.is_empty() {
@@ -583,9 +615,8 @@ fn differences(
         }
     }
     let out = b.direction == "outbound";
-    let movement = &t.amount + if out { t.fee.clone() } else { 0.into() };
-    if out && !same(&movement, &b.movement()) {
-        if same(&t.amount, &b.movement()) && t.fee == 0.into() {
+    if out && !same(&t.asset, &t.movement(), &b.movement()) {
+        if same(&t.asset, &t.amount, &b.movement()) && t.fee == 0.into() {
             result.push(diff(
                 "fee",
                 "info",
@@ -594,10 +625,10 @@ fn differences(
                 "The tool folds the network fee into the amount".into(),
                 None,
             ));
-        } else if same(&t.amount, &b.amount) {
+        } else if same(&t.asset, &t.amount, &b.amount) {
             result.push(diff(
                 "fee",
-                if b.classification.contains("disposal") {
+                if b.classification.contains("disposal") || !bitcoin(&t.asset) {
                     "tax"
                 } else {
                     "info"
@@ -614,10 +645,10 @@ fn differences(
                 exact(&t.amount)?,
                 exact(&b.amount)?,
                 "Amounts differ".into(),
-                Some(exact(&(movement - b.movement()))?),
+                Some(exact(&(t.movement() - b.movement()))?),
             ));
         }
-    } else if !out && !same(&t.amount, &b.amount) {
+    } else if !out && !same(&t.asset, &t.amount, &b.amount) {
         result.push(diff(
             "amount",
             "tax",
@@ -626,13 +657,23 @@ fn differences(
             "Amounts differ".into(),
             Some(exact(&(&t.amount - &b.amount))?),
         ));
-    } else if out && !same(&t.amount, &b.amount) {
+    } else if out && !same(&t.asset, &t.amount, &b.amount) {
         result.push(diff(
             "fee",
             "info",
             exact(&t.fee)?,
             exact(&b.fee)?,
             "Same total, but the fee is split differently".into(),
+            None,
+        ));
+    }
+    if let Some(currency) = &t.uncompared_currency {
+        result.push(diff(
+            "currency",
+            "tax",
+            s(currency),
+            s(book_currency),
+            format!("The file uses {currency} and the book uses {book_currency}. Values could not be compared."),
             None,
         ));
     }
@@ -714,6 +755,8 @@ fn add_book(b: &BookRow, totals: &mut BTreeMap<String, Total>) -> Result<()> {
         if b.classification.split('+').any(|c| c == "income") && !b.non_taxable {
             if let Some(v) = &b.cash {
                 bucket.income = bucket.income.add(v)?;
+            } else {
+                bucket.unvalued += 1;
             }
         }
     } else {
@@ -976,9 +1019,16 @@ pub(super) fn report(
             )
         }
     };
+    let include_other_assets = matches!(value(args, "include_other_assets"), Value::Bool(true));
     let (mut tool_rows, tool_other) =
-        super::cross_check_csv::tool_rows(bytes, &tool, label, &currency)?;
-    let (mut book, book_other) = book_rows(conn, &profile, wallet_ids.as_ref(), &currency)?;
+        super::cross_check_csv::tool_rows(bytes, &tool, label, &currency, include_other_assets)?;
+    let (mut book, book_other) = book_rows(
+        conn,
+        &profile,
+        wallet_ids.as_ref(),
+        &currency,
+        include_other_assets,
+    )?;
     let active: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM transactions WHERE profile_id=? AND excluded=0",
@@ -1082,7 +1132,7 @@ pub(super) fn report(
         if !in_period(shifted)? && !in_period(Some(b.at))? {
             continue;
         }
-        let diffs = differences(t, b, offset, zone, types)?;
+        let diffs = differences(t, b, offset, zone, types, &currency)?;
         let status = if diffs.iter().any(|d| text(d, "severity") == "tax") {
             "different"
         } else {
@@ -1183,24 +1233,35 @@ pub(super) fn report(
                 ("tool", exact(t)?),
                 ("kassiber", exact(b)?),
                 ("delta", exact(&(t - b))?),
-                ("agrees", Value::Bool(same(t, b))),
+                ("agrees", Value::Bool(same(&asset, t, b))),
             ]));
         }
-        if !t.income.is_zero() || !b.income.is_zero() {
+        if !t.income.is_zero()
+            || !b.income.is_zero()
+            || include_other_assets && (t.unvalued > 0 || b.unvalued > 0)
+        {
             let delta = t.income.sub(&b.income)?;
-            let known = t.unvalued == 0;
+            let book_known = !include_other_assets || b.unvalued == 0 && types;
+            let known = t.unvalued == 0 && book_known;
             totals.push(dict([
                 ("asset", s(display(&asset))),
                 ("metric", s("income_value")),
                 (
                     "tool",
-                    if known {
+                    if t.unvalued == 0 {
                         money(Some(&t.income))?
                     } else {
                         s("")
                     },
                 ),
-                ("kassiber", money(Some(&b.income))?),
+                (
+                    "kassiber",
+                    if book_known {
+                        money(Some(&b.income))?
+                    } else {
+                        s("")
+                    },
+                ),
                 ("delta", if known { money(Some(&delta))? } else { s("") }),
                 (
                     "agrees",
@@ -1231,11 +1292,16 @@ pub(super) fn report(
         insights.push(insight("skipped_tool_wallets",dict([("count",Value::Int(skipped.len().into())),("wallets",Value::List(skipped.iter().map(s).collect()))]),format!("Skipped {} {} imported from {label} ({}); comparing them would check {label} against itself.",skipped.len(),if skipped.len()==1{"wallet"}else{"wallets"},skipped.join(", "))));
     }
     if tool_other > 0 {
+        let (code, leg) = if include_other_assets {
+            ("tool_without_crypto", "crypto")
+        } else {
+            ("tool_other_assets", "Bitcoin")
+        };
         insights.push(insight(
-            "tool_other_assets",
+            code,
             dict([("count", Value::Int(tool_other.into()))]),
             format!(
-                "{label}: {} without a Bitcoin leg not compared.",
+                "{label}: {} without a {leg} leg not compared.",
                 rows_label(tool_other)
             ),
         ));
@@ -1411,6 +1477,7 @@ mod tests {
             fee: BigInt::from(0),
             kind: None,
             cash: None,
+            uncompared_currency: None,
             error: String::new(),
         };
         let row = |delta: i64| BookRow {
@@ -1439,6 +1506,242 @@ mod tests {
         }
     }
     #[test]
+    fn one_three_leg_trade_cannot_shift_a_payment_into_another_year() {
+        let csv = b"Type,Buy Amount,Buy Currency,Sell Amount,Sell Currency,Fee,Fee Currency,Exchange,Date,Tx-ID\n\
+            Trade,2000,USDT,1,ETH,0.01,BNB,Venue,2023-02-01,trade-1\n\
+            Deposit,1,ETH,,,,,Venue,2024-01-01T00:15:00Z,\n";
+        let (mut tools, _) = super::super::cross_check_csv::tool_rows(
+            csv,
+            "cointracking",
+            "CoinTracking",
+            "EUR",
+            true,
+        )
+        .unwrap();
+        assert_eq!(tools.len(), 4);
+        let mut book = tools[..3]
+            .iter()
+            .map(|t| BookRow {
+                id: t.asset.clone(),
+                wallet: "w".into(),
+                txid: t.txid.clone(),
+                at: t.at.unwrap() - 3_600_000_000,
+                direction: t.direction.clone(),
+                asset: t.asset.clone(),
+                amount: t.amount.clone(),
+                fee: t.fee.clone(),
+                classification: String::new(),
+                cash: None,
+                excluded: false,
+                non_taxable: false,
+                matched: false,
+            })
+            .collect::<Vec<_>>();
+        let pairs = [(0, 0, "txid"), (1, 1, "txid"), (2, 2, "txid")];
+        let drift = offset(&pairs, &tools, &book);
+        assert_eq!(shifted(tools[3].at, drift).unwrap(), tools[3].at);
+        // Three independent export rows can still establish a shared drift.
+        tools[1].index = 3;
+        tools[2].index = 4;
+        assert_eq!(offset(&pairs, &tools, &book), 3_600_000_000);
+        book[2].at += 3_600_000_000;
+        let inconsistent = [
+            (0, 0, "txid"),
+            (1, 1, "txid"),
+            (2, 2, "txid"),
+            (2, 1, "txid"),
+        ];
+        assert_eq!(offset(&inconsistent, &tools, &book), 0);
+    }
+
+    #[test]
+    fn historical_legs_compare_exactly_and_leave_the_book_untouched() {
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
+        let conn = book.connection();
+        conn.execute_batch(include_str!("../tests/data/book.sql"))
+            .unwrap();
+        conn.execute_batch("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,occurred_at,created_at,external_id) VALUES
+            ('eth','ws','p','cold','eth','ETH','outbound',100000000001,0,'2023-02-01T00:00:00Z','a','trade-1'),
+            ('usdt','ws','p','cold','usdt','USDT','inbound',1234567890123456,0,'2023-02-01T00:00:00Z','b','trade-1'),
+            ('bnb','ws','p','cold','bnb','BNB','outbound',0,1,'2023-02-01T00:00:00Z','c','trade-1'),
+            ('other-id','ws','p','cold','other-id','ADA','outbound',0,1,'2023-02-01T00:00:00Z','d','trade-1'),
+            ('foreign','ws','p','cold','foreign','SOL','inbound',100000000000,0,'2023-02-05T00:00:00Z','e','foreign');").unwrap();
+        let before = conn.total_changes();
+        let fixtures = [
+            ("cointracking", concat!(
+                "Type,Buy Amount,Buy Currency,Sell Amount,Sell Currency,Fee,Fee Currency,Exchange,Date,Tx-ID\n",
+                "Trade,12345.67890123456,USDT,1,ETH,0.00000000002,BNB,Venue,2023-02-01,trade-1\n",
+                "Trade,3,ETH,0.000000000001,DOT,,,Venue,2023-02-01,bad\n",
+                "Trade,2,ETH,100,EUR,0.1,ETH,Venue,2023-02-02,buy\n",
+                "Trade,100,EUR,1,ETH,0.1,ETH,Venue,2023-02-03,sell\n",
+                "Deposit,50,EUR,,,,,Venue,2023-02-04,fiat\n",
+                "Trade,1,SOL,5,USD,,,Venue,2023-02-05,foreign\n",
+                "Staking,1,DOT,,,,,Venue,2023-02-06,staking\n"
+            )),
+            ("blockpit", concat!(
+                "Date (UTC),Integration Name,Label,Outgoing Asset,Outgoing Amount,Incoming Asset,Incoming Amount,Fee Asset,Fee Amount,Trx. ID\n",
+                "2023-02-01,Venue,Trade,ETH,1,USDT,12345.67890123456,BNB,0.00000000002,trade-1\n",
+                "2023-02-01,Venue,Trade,DOT,0.000000000001,ETH,3,,,bad\n",
+                "2023-02-02,Venue,Trade,EUR,100,ETH,2,ETH,0.1,buy\n",
+                "2023-02-03,Venue,Trade,ETH,1,EUR,100,ETH,0.1,sell\n",
+                "2023-02-04,Venue,Deposit,,,EUR,50,,,fiat\n",
+                "2023-02-05,Venue,Trade,USD,5,SOL,1,,,foreign\n",
+                "2023-02-06,Venue,Staking,,,DOT,1,,,staking\n"
+            )),
+        ];
+        for (tool, csv) in fixtures {
+            let mut args = dict([("tool", s(tool)), ("year", Value::Int(2023.into()))]);
+            let narrow = report(conn, &args, csv.as_bytes(), "export.csv").unwrap();
+            assert!(artifact_csv::list(value(&narrow, "rows")).is_empty());
+            replace(&mut args, "include_other_assets", Value::Bool(true));
+            let overflow = if tool == "cointracking" {
+                "Deposit,100000000,BTC,,,,,Venue,2023-02-07,overflow\n"
+            } else {
+                "2023-02-07,Venue,Deposit,,,BTC,100000000,,,overflow\n"
+            };
+            let csv = format!("{csv}{overflow}");
+            let wide = report(conn, &args, csv.as_bytes(), "export.csv").unwrap();
+            let result: serde_json::Value = serde_json::from_str(&canonical(&wide)).unwrap();
+            let rows = result["rows"].as_array().unwrap();
+            assert_eq!(rows.len(), 10, "{result}");
+            for (asset, status) in [
+                ("ETH", "different"),
+                ("BNB", "different"),
+                ("USDT", "matched"),
+            ] {
+                let leg = rows
+                    .iter()
+                    .find(|r| r["tool"]["row"] == 1 && r["tool"]["asset"] == asset)
+                    .unwrap();
+                assert_eq!(leg["kassiber"]["asset"], asset);
+                assert_eq!(leg["match"], "txid");
+                assert_eq!(leg["status"], status);
+                assert_eq!(leg["tool"]["value"], "");
+            }
+            assert_eq!(result["counts"]["only_kassiber"], 1);
+            assert_eq!(result["counts"]["not_comparable"], 2);
+            assert!(rows.iter().any(|r| r["reason"]
+                .as_str()
+                .is_some_and(|v| v.contains("11 decimal places"))));
+            let by_id = |id: &str| &rows.iter().find(|r| r["tool"]["txid"] == id).unwrap()["tool"];
+            // The importer's conventions: CoinTracking states the wallet's gain
+            // and debit with the fee inside, Blockpit states the fee beside.
+            let (bought, sold) = if tool == "cointracking" {
+                ("2.00000000", "0.90000000")
+            } else {
+                ("1.90000000", "1.00000000")
+            };
+            assert_eq!(by_id("buy")["amount"], bought);
+            assert_eq!(by_id("buy")["fee"], "");
+            assert_eq!(by_id("sell")["amount"], sold);
+            assert_eq!(by_id("sell")["fee"], "0.10000000");
+            assert_eq!(by_id("foreign")["value"], "");
+            assert_eq!(by_id("foreign")["source_currency"], "USD");
+            assert!(rows.iter().any(|r| r["tool"]["txid"] == "foreign"
+                && r["status"] == "different"
+                && r["differences"][0]["field"] == "currency"));
+            assert!(result["totals"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["asset"] == "DOT"
+                    && r["metric"] == "income_value"
+                    && r["tool"] == ""
+                    && r["agrees"].is_null()));
+            assert!(result["totals"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["asset"] == "BNB"
+                    && r["metric"] == "fees"
+                    && r["agrees"] == false
+                    && r["delta"] == "0.00000000001"));
+            assert!(result["insights"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["code"] == "tool_without_crypto" && r["params"]["count"] == 1));
+            let doc = cross_check_xlsx::document(
+                &wide,
+                "2026-01-02T03:04:05Z".into(),
+                report_design::Lang::En,
+            )
+            .unwrap();
+            assert!(doc.sheets.iter().flat_map(|sheet| &sheet.operations).any(|op| matches!(op, kassiber_xlsx::Operation::Cell{value:kassiber_xlsx::Cell::String(v),..} if v == "12345.67890123456")));
+            assert!(kassiber_xlsx::render(&doc).is_ok());
+            assert_eq!(conn.total_changes(), before);
+        }
+    }
+    /// One report on the book fixture plus `sql`, as JSON.
+    fn compared(sql: &str, tool: &str, csv: &str, wide: bool) -> serde_json::Value {
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
+        let conn = book.connection();
+        conn.execute_batch(include_str!("../tests/data/book.sql"))
+            .unwrap();
+        conn.execute_batch(&format!("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,occurred_at,created_at,external_id,fiat_value) VALUES {sql}")).unwrap();
+        let args = dict([
+            ("tool", s(tool)),
+            ("year", Value::Int(2023.into())),
+            ("include_other_assets", Value::Bool(wide)),
+        ]);
+        let report = report(conn, &args, csv.as_bytes(), "export.csv").unwrap();
+        serde_json::from_str(&canonical(&report)).unwrap()
+    }
+
+    #[test]
+    fn the_files_own_values_count_the_same_in_both_scopes_and_never_for_a_fee() {
+        let sql = "('stake','ws','p','cold','stake','BTC','inbound',100000000000,0,'2023-03-01T00:00:00Z','a','stake',30000),
+            ('usd','ws','p','cold','usd','BTC','inbound',200000000000,0,'2023-03-02T00:00:00Z','b','usd',40000)";
+        let csv = "Type,Buy Amount,Buy Currency,Sell Amount,Sell Currency,Fee,Fee Currency,Exchange,Date,Tx-ID,Buy Value in EUR,Sell Value in EUR\n\
+            Staking,1,BTC,,,,,Venue,2023-03-01,stake,20000,\n\
+            Trade,2,BTC,50000,USD,,,Venue,2023-03-02,usd,40000,40000\n\
+            Trade,2000,USDT,1,ETH,0.01,BNB,Venue,2023-03-03,swap,1800,1810\n\
+            Trade,300,CHF,1,ETH,0.001,BTC,Venue,2023-03-04,fee,310,320\n\
+            Deposit,1,ETH,,,,,Venue,2023-03-05,nan,NaN,\n";
+        for wide in [false, true] {
+            let result = compared(sql, "cointracking", csv, wide);
+            let row = |id: &str, asset: &str| {
+                let rows = result["rows"].as_array().unwrap().iter();
+                rows.clone()
+                    .find(|r| r["tool"]["txid"] == id && r["tool"]["asset"] == asset)
+                    .unwrap_or_else(|| panic!("{id} {asset}: {result}"))
+            };
+            let stake = row("stake", "BTC");
+            assert_eq!(stake["status"], "different", "{wide}");
+            assert_eq!(stake["differences"][0]["field"], "value");
+            assert_eq!(stake["differences"][0]["delta"], "-10000.00");
+            // Paid in dollars, valued by the file: nothing left to report.
+            assert_eq!(row("usd", "BTC")["status"], "matched", "{wide}");
+            if wide {
+                for (id, asset, value) in [
+                    ("swap", "USDT", "1800.00"),
+                    ("swap", "ETH", "1810.00"),
+                    ("swap", "BNB", ""),
+                    ("fee", "ETH", "320.00"),
+                    ("fee", "BTC", ""),
+                ] {
+                    assert_eq!(row(id, asset)["tool"]["value"], value, "{id} {asset}");
+                }
+                assert_eq!(row("nan", "ETH")["status"], "not_comparable");
+            }
+        }
+    }
+
+    #[test]
+    fn a_fee_alone_pairs_whichever_column_the_file_puts_it_in() {
+        let sql = "('fee','ws','p','cold','fee','ETH','outbound',0,1000000000,'2023-03-01T00:00:00Z','a',NULL,NULL)";
+        let csv = "Date (UTC),Integration Name,Label,Outgoing Asset,Outgoing Amount,Incoming Asset,Incoming Amount,Fee Asset,Fee Amount,Trx. ID\n\
+            2023-03-01,Venue,Fee,ETH,0.01,,,,,\n";
+        for (csv, matched) in [(csv.to_owned(), 1), (csv.replace("0.01", "0.02"), 0)] {
+            let result = compared(sql, "blockpit", &csv, true);
+            assert_eq!(result["counts"]["matched"], matched, "{result}");
+            assert_eq!(result["counts"]["only_tool"], 1 - matched);
+        }
+    }
+
+    #[test]
     fn cross_check_vectors_pin_parsing_matching_totals_and_workbooks() {
         let cases: Vec<serde_json::Value> =
             serde_json::from_str(include_str!("../tests/data/cross_check.json")).unwrap();
@@ -1460,7 +1763,9 @@ mod tests {
             conn.execute_batch(case["sql"].as_str().unwrap()).unwrap();
             let before = conn.total_changes();
             let mut workbook_differs = false;
-            let args = kassiber_pytext::loads(case["args_json"].as_str().unwrap()).unwrap();
+            let mut args = kassiber_pytext::loads(case["args_json"].as_str().unwrap()).unwrap();
+            // Bitcoin only is the default: naming it changes no value of any case.
+            replace(&mut args, "include_other_assets", Value::Bool(false));
             let actual = match report(
                 conn,
                 &args,

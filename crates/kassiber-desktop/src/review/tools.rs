@@ -29,6 +29,8 @@ pub struct State {
     pub tool: Option<&'static str>,
     pub file_error: Option<String>,
     pub year: Option<i64>,
+    /// Also compare assets other than Bitcoin (off: the Bitcoin comparison).
+    pub other_assets: bool,
     pub pair_key: String,
     pub view: &'static str,
     pub query: TextEdit,
@@ -124,15 +126,20 @@ fn args(s: &State) -> Option<Value> {
     if let Some(y) = s.year {
         a["year"] = json!(y);
     }
+    if s.other_assets {
+        a["include_other_assets"] = json!(true);
+    }
     Some(a)
 }
 
 fn key_of(a: &Value) -> String {
-    format!("{}|{}|{}", a["tool"], a["filename"], a["year"])
-        + &a["source_bytes_base64"]
-            .as_str()
-            .map(|b| b.len().to_string())
-            .unwrap_or_default()
+    format!(
+        "{}|{}|{}|{}|",
+        a["tool"], a["filename"], a["year"], a["include_other_assets"]
+    ) + &a["source_bytes_base64"]
+        .as_str()
+        .map(|b| b.len().to_string())
+        .unwrap_or_default()
 }
 
 fn take_file(app: &mut App, name: String, bytes: Vec<u8>) {
@@ -145,6 +152,15 @@ fn take_file(app: &mut App, name: String, bytes: Vec<u8>) {
     s.cache.clear();
     s.errors.clear();
     s.shown = None;
+    s.limit = PAGE;
+}
+
+/// The other asset scope is another comparison: the shown one leaves with its wallet choice.
+fn set_other_assets(app: &mut App) {
+    let s = st(app);
+    s.other_assets = !s.other_assets;
+    s.shown = None;
+    s.pair_key = ALL.into();
     s.limit = PAGE;
 }
 
@@ -281,8 +297,11 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     if let Some(ys) = r.data["years"].as_array() {
                         s.years = ys.iter().filter_map(Value::as_i64).collect();
                     }
+                    // An answer for a scope no longer chosen must not show under the current one.
+                    if args(s).is_none_or(|a| key_of(&a) == k) {
+                        s.shown = Some(r.data.clone());
+                    }
                     s.cache.insert(k, r.data.clone());
-                    s.shown = Some(r.data.clone());
                     s.limit = PAGE;
                 }
             }
@@ -474,6 +493,26 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     if export_enabled {
         export = export.on_press(run_export);
     }
+    let assets_label = t("review:reconcile.tools.otherAssets");
+    let assets = row()
+        .center_y()
+        .gap(tk.r(0.375))
+        .child(
+            kit::checkbox(
+                tk,
+                "rc-tools-other-assets",
+                s.other_assets,
+                true,
+                assets_label.clone(),
+            )
+            .on_press(set_other_assets),
+        )
+        .child(
+            text(assets_label)
+                .font(tk.tsm(400.0))
+                .color(tk.fg)
+                .on_press(set_other_assets),
+        );
     let bar = row()
         .w_full()
         .px(tk.r(crate::ui::table::EDGE))
@@ -483,6 +522,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .flex_wrap()
         .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
         .child(file_btn)
+        .child(assets)
         .child(el().grow(1.0))
         .child(year_picker(app, tk, layer))
         .child(export);
@@ -1267,7 +1307,7 @@ fn headline(
             let glyph: &'static rune::Icon = match code.as_str() {
                 "clock_offset" => &I::CLOCK,
                 "journals_stale" => &I::TRIANGLE_ALERT,
-                "tool_other_assets" | "kassiber_other_assets" => &I::INFO,
+                "tool_other_assets" | "tool_without_crypto" | "kassiber_other_assets" => &I::INFO,
                 _ => continue,
             };
             let p = &ins["params"];
@@ -1465,7 +1505,6 @@ fn row_el(
     wide: bool,
     grid: &dyn Fn(El, El, El, El, El) -> El,
 ) -> El {
-    let _ = app;
     let flagged: Vec<String> = r["differences"]
         .as_array()
         .into_iter()
@@ -1532,6 +1571,15 @@ fn row_el(
                 .on_press(move |a: &mut App| a.navigate(&format!("/transactions?tx={rf}"))),
             );
     }
+    // A leg in another asset can be a fee alone, so its fee has to show.
+    let other_assets = app.review.tools.other_assets;
+    let fee = |v: &Value| {
+        if other_assets {
+            s(v, "fee")
+        } else {
+            String::new()
+        }
+    };
     let tool_side = side(
         tk,
         tool,
@@ -1539,6 +1587,7 @@ fn row_el(
         &s(tl, "type"),
         flagged.iter().any(|f| f == "type"),
         &s(tl, "amount"),
+        &fee(tl),
         &s(tl, "asset"),
         &s(tl, "direction"),
         flagged.iter().any(|f| f == "amount" || f == "fee"),
@@ -1568,6 +1617,7 @@ fn row_el(
         },
         flagged.iter().any(|f| f == "type"),
         &s(k, "amount"),
+        &fee(k),
         &s(k, "asset"),
         &s(k, "direction"),
         flagged.iter().any(|f| f == "amount" || f == "fee"),
@@ -1619,6 +1669,7 @@ fn side(
     ty: &str,
     type_differs: bool,
     amount: &str,
+    fee: &str,
     asset: &str,
     direction: &str,
     amount_differs: bool,
@@ -1646,7 +1697,8 @@ fn side(
                 rune::color::hex("#e11d48").unwrap(),
             ));
         }
-        if !amount.is_empty() {
+        let fee_only = !fee.is_empty() && amount.chars().all(|c| matches!(c, '0' | '.'));
+        if !amount.is_empty() && !fee_only {
             amt = amt.child(
                 text(format!("{amount} {asset}"))
                     .font(
@@ -1657,6 +1709,14 @@ fn side(
             );
         }
         top = top.child(amt);
+        if !fee.is_empty() {
+            let label = t("review:reconcile.tools.diff.fee");
+            top = top.child(
+                text(format!("{label} {fee} {asset}"))
+                    .font(tk.txs(400.0).features("'tnum' 1"))
+                    .color(if amount_differs { differs } else { tk.muted_fg }),
+            );
+        }
         if !ty.is_empty() {
             top = top.child(
                 text(ty.to_owned())
@@ -1782,6 +1842,8 @@ fn issue(tk: &Tk, r: &Value, currency: &str, tool: &str) -> El {
                             )
                         )
                     }
+                } else if field == "currency" {
+                    format!("{label} {} / {}", s(d, "tool"), s(d, "kassiber"))
                 } else if field == "value" && !delta.is_empty() {
                     let v: f64 = delta.parse().unwrap_or(0.0);
                     let m = if currency.is_empty() {
@@ -1830,6 +1892,18 @@ pub fn scene_load(app: &mut App, name: &str, bytes: &[u8]) {
     }
 }
 
+/// Scenes: the file's fullest wallet that the book does not have, so its rows are on screen.
+pub fn scene_pick_tool_wallet(app: &mut App) {
+    let key = st(app).shown.as_ref().and_then(|r| {
+        let pairs = r["pairs"].as_array().into_iter().flatten();
+        let own = pairs.filter(|p| s(p, "state") == "tool_only");
+        Some(s(own.max_by_key(|p| num(p, "rows") as i64)?, "key"))
+    });
+    if let Some(key) = key {
+        st(app).pair_key = key;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1842,6 +1916,32 @@ mod tests {
             error_detail: Value::Null,
             elapsed: Default::default(),
         }
+    }
+
+    /// The asset scope is part of the request, and an answer for the other scope never shows
+    /// under the one chosen now.
+    #[test]
+    fn a_comparison_keeps_to_its_asset_scope() {
+        let mut app = crate::app::tests::quiet_app();
+        take_file(
+            &mut app,
+            "export.csv".into(),
+            b"Buy Currency,Sell Currency".to_vec(),
+        );
+        let bitcoin = args(st(&mut app)).unwrap();
+        assert!(bitcoin.get("include_other_assets").is_none());
+        set_other_assets(&mut app);
+        let all = args(st(&mut app)).unwrap();
+        assert_eq!(all["include_other_assets"], true);
+        assert_ne!(key_of(&bitcoin), key_of(&all));
+        let generation = app.book_generation;
+        for a in [&bitcoin, &all] {
+            st(&mut app).queue.push_back((key_of(a), generation));
+        }
+        on_reply(&mut app, "review.tools.compare", &reply(1));
+        assert!(st(&mut app).shown.is_none());
+        on_reply(&mut app, "review.tools.compare", &reply(2));
+        assert_eq!(st(&mut app).shown.as_ref().unwrap()["matched"], 2);
     }
 
     /// Another book while a comparison is out: its answer is dropped, and the new book's own

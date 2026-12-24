@@ -664,6 +664,7 @@ impl Command {
         Ok(match kind {
             "ui.documents.import_statement" => Command::Import(store::ImportRequest {
                 file: required("file_path")?,
+                expected_sha256: text("expected_sha256"),
                 options: ParseOptions {
                     format: Format::choose(text("format").as_deref())?,
                     column_map: match kassiber_envelope::get(args, "column_map") {

@@ -941,6 +941,17 @@ projections stay Python. Progress and remaining work for this slice:
 - [x] Read CoinTracking's and Blockpit's fees as each tool's help defines them
   ([fees in these exports](docs/reference/imports.md#fees-in-these-exports)), in
   the importers, the comparison and the exports.
+- [x] Compare a CoinTracking or Blockpit export with the book in every crypto
+  asset ([opt-in](docs/reference/imports.md#other-crypto-assets-in-the-comparison),
+  #1060).
+- [ ] Confirm with a real CoinTracking export whether it writes the site's
+  numbered codes (`SOL2`, `DOT2`, `UNI2`). Then map them once in the
+  CoinTracking reader, so import and comparison agree.
+- [ ] Read the Bitcoin comparison through the importer in its `bitcoin` scope
+  and delete the second reader (`normalize` in `cross_check_csv.rs`, about 350
+  lines). It changes messages in frozen goldens, so it needs owner approval.
+  It also ends a wrong value there: a Bitcoin fee on another coin's trade
+  takes that coin's Sell Value.
 - [ ] Confirm both fee readings with a real CoinTracking and a real Blockpit
   export, and decide whether opening a book should repair or hold earlier
   CoinTracking imports, as it does for Ledger Live and Phoenix sends. Today
@@ -2616,6 +2627,9 @@ See [tax countries](docs/reference/tax-countries.md) and
   turns off `existing_wallet` with the balance imports: that action only
   attaches provenance, so it could stay open once the store's chain is checked
   (its node's genesis block), while the balance imports stay refused.
+- [x] Lead a bank statement or public wallet export found by Smart Import to its
+  own review, and name Sparrow's own wallet file without opening it
+  ([Smart Import](docs/reference/smart-import.md#statements-and-wallet-files)).
 - [x] Import bank statements (CAMT.053, bank CSV) as source-of-funds evidence:
   exact amounts, masked IBANs, deduped re-imports, rollback, exact unique
   purchase suggestions, accept into a reviewed `fiat_purchase` source, report

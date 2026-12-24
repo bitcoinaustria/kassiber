@@ -105,11 +105,39 @@ struct Scan {
     truncated: bool,
     deadline: Instant,
     batch: Option<BTreeMap<usize, SelectedFile>>,
+    /// The file wanted for its own review, and that file once read.
+    wanted: Option<usize>,
+    source: Option<ReviewedSource>,
 }
+
+/// A bank statement or public wallet export, read again for its own review.
+pub struct ReviewedSource {
+    pub format: &'static str,
+    pub path: PathBuf,
+    pub bytes: zeroize::Zeroizing<Vec<u8>>,
+}
+
+impl ReviewedSource {
+    pub fn is_statement(&self) -> bool {
+        is_statement(self.format)
+    }
+}
+
+fn is_statement(format: &str) -> bool {
+    matches!(format, "bank_csv" | "camt053")
+}
+
+const WALLET_EXPORT: &str = "wallet_export";
 
 impl Scan {
     fn run(paths: &[PathBuf], batch: bool) -> Self {
-        let mut scan = Self {
+        let mut scan = Self::new(batch);
+        scan.read(paths);
+        scan
+    }
+
+    fn new(batch: bool) -> Self {
+        Self {
             files: vec![],
             seen: BTreeMap::new(),
             overlap: overlap::Index::default(),
@@ -118,7 +146,13 @@ impl Scan {
             truncated: false,
             deadline: Instant::now() + BUDGET,
             batch: batch.then(BTreeMap::new),
-        };
+            wanted: None,
+            source: None,
+        }
+    }
+
+    fn read(&mut self, paths: &[PathBuf]) {
+        let scan = &mut *self;
         for path in paths {
             if !scan.reserve_entry() {
                 break;
@@ -153,7 +187,6 @@ impl Scan {
                 scan.overlap.include(source.index, observations);
             }
         }
-        scan
     }
 
     fn reserve_entry(&mut self) -> bool {
@@ -255,7 +288,11 @@ impl Scan {
         if checked.verify().is_err() {
             return self.reject("unsafe_path");
         }
-        let item = detect::classify(&bytes);
+        let item = if detect::sparrow_wallet(path, &bytes) {
+            Candidate::ask("sparrow_wallet", "own_wallet_file")
+        } else {
+            detect::classify(&bytes)
+        };
         self.record(item, path, &bytes, depth == 0);
     }
 
@@ -322,7 +359,19 @@ impl Scan {
                         self.truncated |= self.overlap.limited(self.deadline);
                     }
                 }
-                if entry.insert(source).inspected.is_none() {
+                let source = entry.insert(source);
+                if source.inspected.is_none() {
+                    // These never join the plan and open their own review.
+                    if is_statement(item.format) || item.format == WALLET_EXPORT {
+                        self.files[index - 1]["digest"] = json!(source.digest);
+                        if self.wanted == Some(index) {
+                            self.source = Some(ReviewedSource {
+                                format: item.format,
+                                path: path.to_path_buf(),
+                                bytes: bytes.to_vec().into(),
+                            });
+                        }
+                    }
                     return;
                 }
             }
@@ -351,6 +400,21 @@ pub fn preview(paths: &[PathBuf]) -> Value {
     let mut scan = Scan::run(paths, false);
     scan.truncated |= !scan.overlap.annotate(&mut scan.files, !scan.truncated);
     json!({"files":scan.files,"truncated":scan.truncated})
+}
+
+/// Reads the selection again and hands over one statement or wallet export,
+/// if it still holds the bytes the preview named.
+pub(crate) fn reviewed_source(
+    paths: &[PathBuf],
+    index: usize,
+    digest: &str,
+) -> Result<ReviewedSource, AppError> {
+    let mut scan = Scan::new(false);
+    scan.wanted = Some(index);
+    scan.read(paths);
+    scan.source
+        .filter(|source| super::sha256_hex(&source.bytes) == digest)
+        .ok_or_else(|| super::preview_stale("selection"))
 }
 
 /// Registering an exchange alone cannot make its reader eligible for a batch.

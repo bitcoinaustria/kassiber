@@ -14,6 +14,8 @@ use std::{collections::BTreeMap, fs, path::Path};
 
 pub struct ImportRequest {
     pub file: String,
+    /// Refuse any other bytes than the ones the owner reviewed.
+    pub expected_sha256: Option<String>,
     pub options: ParseOptions,
     pub label: Option<String>,
     pub dry_run: bool,
@@ -274,6 +276,20 @@ pub fn import_statement(
     }
     let bytes = fs::read(&path).map_err(|_| missing())?;
     let file_sha256 = hex(Sha256::digest(&bytes));
+    let changed = || {
+        AppError::new(
+            "conflict",
+            "The statement file changed while it was being imported",
+        )
+        .with_hint("Import it again.")
+    };
+    if request
+        .expected_sha256
+        .as_ref()
+        .is_some_and(|expected| *expected != file_sha256)
+    {
+        return Err(changed());
+    }
     let statement = parse(&bytes, &request.options)?;
     let mut accounts: Vec<&str> = statement
         .lines
@@ -443,11 +459,7 @@ pub fn import_statement(
             )
             .map_err(crate::sql::error)?;
         if stored_sha.as_deref() != Some(file_sha256.as_str()) {
-            return Err(AppError::new(
-                "conflict",
-                "The statement file changed while it was being imported",
-            )
-            .with_hint("Import it again."));
+            return Err(changed());
         }
         conn.execute(
             "INSERT INTO bank_statement_imports(id,workspace_id,profile_id,document_id,attachment_id,source_format,file_sha256,file_key,account_keys,account_id,account_masked,bank_name,bank_bic,statement_ref,column_map_json,period_start,period_end,lines_total,lines_new,lines_existing,lines_skipped,imported_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
