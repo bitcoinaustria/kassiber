@@ -558,17 +558,14 @@ fn wallet_holdings(
     Ok(results)
 }
 
-fn total(rows: &[Value], key: &str) -> Result<Value> {
+/// The portfolio rows of the Bitcoin column. Other assets have amounts of their own.
+fn bitcoin(rows: &[Value]) -> impl Iterator<Item = &Value> {
+    (rows.iter()).filter(|row| kassiber_store::assets::is_bitcoin(&text(row, "asset")))
+}
+
+fn total<'a>(rows: impl IntoIterator<Item = &'a Value>, key: &str) -> Result<Value> {
     let mut sum = Decimal::zero();
     for row in rows {
-        // A wallet subtotal already counts only BTC/L-BTC. A portfolio
-        // row also names its asset, so filter the Bitcoin column here.
-        if key == "quantity"
-            && get(row, "asset").is_some()
-            && !kassiber_store::assets::is_bitcoin(&text(row, "asset"))
-        {
-            continue;
-        }
         if key == "market_value" && matches!(value(row, key), Value::Null) {
             return Ok(Value::Null);
         }
@@ -1159,10 +1156,10 @@ pub fn model(
     // with nothing held, so they are not the bounds.
     let opening_rows = portfolio(conn, profile, &wallets, Some(start - 1_000_000))?;
     let start_value = total(&opening_rows, "market_value")?;
-    let start_quantity = total(&opening_rows, "quantity")?;
+    let start_quantity = total(bitcoin(&opening_rows), "quantity")?;
     let end_value = total(&portfolio_rows, "market_value")?;
     let end_basis = total(&portfolio_rows, "cost_basis")?;
-    let end_quantity = total(&portfolio_rows, "quantity")?;
+    let end_quantity = total(bitcoin(&portfolio_rows), "quantity")?;
     let unrealized = if matches!(end_value, Value::Null) {
         Value::Null
     } else {

@@ -38,20 +38,7 @@ fn msat_pair(row: &Value, key: &str) -> [Cell; 2] {
                 .parse::<Decimal>()
                 .ok()
                 .and_then(|d| d.div(&Decimal::from(100_000_000_000_i64), &DECIMAL).ok());
-            if kassiber_store::assets::is_bitcoin(&text(row, "asset")) {
-                [
-                    amount.map(Cell::Btc).unwrap_or(Cell::Empty),
-                    Cell::Msat(n.clone()),
-                ]
-            } else {
-                [
-                    amount.map_or(Cell::Empty, |amount| Cell::Fraction {
-                        amount,
-                        sats: false,
-                    }),
-                    Cell::Empty,
-                ]
-            }
+            asset_pair(row, amount.map_or(Cell::Empty, Cell::Btc))
         }
         _ => [Cell::Empty, Cell::Empty],
     }
