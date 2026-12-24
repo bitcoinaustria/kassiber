@@ -10,6 +10,9 @@ use zeroize::Zeroizing;
 pub const WORKER_FLAG: &str = "--wallet-public-reader";
 const LIMIT: usize = 65536;
 const MAX_FILE: usize = 8 * 1024 * 1024;
+/// Far above any export, including a watch-only wallet with its history, and
+/// small enough to read once per network while a folder is previewed.
+const FINGERPRINT_LIMIT: usize = 256 * 1024;
 const NETWORKS: [&str; 5] = ["main", "test", "testnet4", "regtest", "signet"];
 
 fn qr(bytes: &[u8]) -> Option<Vec<u8>> {
@@ -197,9 +200,13 @@ pub fn read(bytes: &[u8], network: &str) -> Option<Vec<String>> {
 /// One hash per set of public accounts, whatever the file's layout or
 /// comments, and the Bitcoin networks that read it: an export for another
 /// network is not a copy, since a book may only read one of the two. `None`
-/// for anything [`read`] would refuse, so files with private keys have none.
+/// for a file over the limit and for anything [`read`] would refuse, so files
+/// with private keys have none. Unlike `read` this runs in this process.
 pub(crate) fn fingerprint(text: &str) -> Option<[u8; 32]> {
     use sha2::{Digest, Sha256};
+    if text.len() > FINGERPRINT_LIMIT {
+        return None;
+    }
     let read: Vec<_> = NETWORKS
         .iter()
         .filter_map(|n| Some((n, policies(text, n)?)))

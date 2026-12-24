@@ -54,7 +54,7 @@ it changed since the preview.
 
 - A **bank statement** is imported as
   [source-of-funds evidence](bank-statements.md). A CSV asks for the account it
-  is from.
+  is from. UTF-8 and Latin-1 files work.
 - A **public wallet export** (a descriptor, an account key or another format the
   [wallet setup](daemon.md) reads) opens the setup's review with the first
   addresses. Two files with the same accounts for the same networks count as

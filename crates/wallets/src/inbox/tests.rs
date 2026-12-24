@@ -284,6 +284,57 @@ fn a_wallet_export_opens_its_review_once_and_never_with_private_keys() {
 }
 
 #[test]
+fn an_empty_private_field_is_no_key_and_any_value_in_it_still_blocks() {
+    let export = |field: &str, value: &str| {
+        let text = format!(r#"{{"descriptor":"{PUBLIC}","{field}" : {value},"label":"x"}}"#);
+        detect::classify(text.as_bytes())
+    };
+    for field in ["xprv", "seed", "passphrase", "private_key", "mnemonic"] {
+        for empty in ["null", r#""""#] {
+            assert_eq!(export(field, empty).reason, "wallet_export", "{field}");
+        }
+        let words = format!(r#""{WORDS}""#);
+        for value in [
+            words.as_str(),
+            r#"" ""#,
+            r#""x""#,
+            "0",
+            "false",
+            "[]",
+            "{}",
+            // A later empty copy of the field does not take the value back.
+            r#""x","seed":null"#,
+            r#""" "x""#,
+        ] {
+            let item = export(field, value);
+            assert_eq!(item.reason, "private_material", "{field}: {value}");
+        }
+    }
+    // A CSV cell holding quoted JSON keeps its password.
+    let cell = CT.replace("private-comment", r#""{""password"":""hunter2""}""#);
+    assert_eq!(detect::classify(cell.as_bytes()).reason, "private_material");
+    let huge = json!({"descriptor":PUBLIC,"label":"x ".repeat(200_000)}).to_string();
+    assert_eq!(detect::classify(huge.as_bytes()).status, "blocked");
+}
+
+#[test]
+fn a_latin1_file_is_only_ever_a_screened_bank_statement() {
+    let latin1 = |text: &str| -> Vec<u8> { text.chars().map(|c| c as u8).collect() };
+    let statement = "Buchungstag;Betrag;Währung;Verwendungszweck\n01.02.2024;-50,00;EUR;Kauf\n";
+    let item = detect::classify(&latin1(statement));
+    assert_eq!((item.format, item.status), ("bank_csv", "needs_input"));
+    for text in [
+        statement.replace("Kauf", WORDS),
+        statement.replace("Kauf", "Passwort password: x"),
+        statement.replace("Kauf", "\0"),
+        STAMP.replace("private-account", "Börse"),
+        format!("# für mich\n{PUBLIC}"),
+    ] {
+        assert_eq!(detect::classify(&latin1(&text)).status, "blocked", "{text}");
+    }
+}
+
+#[test]
 fn an_export_for_another_test_network_never_hides_the_one_this_book_can_read() {
     let mut key = bitcoin::base58::decode_check(&PUBLIC[5..116]).unwrap();
     key[..4].copy_from_slice(&0x043587cfu32.to_be_bytes());

@@ -1101,15 +1101,17 @@ fn a_statement_from_a_folder_imports_only_as_reviewed_and_never_as_transactions(
     let folder = desk.base_path().join("path-marker");
     fs::create_dir(&folder).unwrap();
     let file = folder.join("statement.csv");
-    let csv = "Booking Date;Amount;Currency;Reference\n2025-04-03;-395.00;EUR;text-marker\n";
-    fs::write(&file, csv).unwrap();
+    // Latin-1, as many banks export it.
+    let csv = "Buchungstag;Betrag;Währung;Verwendungszweck\n03.04.2025;-395,00;EUR;text-marker\n";
+    let csv: Vec<u8> = csv.chars().map(|c| c as u8).collect();
+    fs::write(&file, &csv).unwrap();
     let selection = picked(&desk, &json!([folder]), 1);
     let args = json!({"inbox":selection,"account":"Giro"});
     // Changed after the review, or a second source beside it: nothing is written.
-    fs::write(&file, csv.replace("395", "396")).unwrap();
+    fs::write(&file, [&csv[..], b"\n"].concat()).unwrap();
     let stale = ask(&desk, IMPORT, &args);
     assert_eq!(stale["error"]["code"], "import_preview_stale", "{stale}");
-    fs::write(&file, csv).unwrap();
+    fs::write(&file, &csv).unwrap();
     let mut both = args.clone();
     both["file_path"] = json!(file);
     assert_eq!(ask(&desk, IMPORT, &both)["error"]["code"], "validation");
@@ -1119,7 +1121,7 @@ fn a_statement_from_a_folder_imports_only_as_reviewed_and_never_as_transactions(
     assert!(!done.to_string().contains("path-marker"));
     let again = ask(&desk, IMPORT, &args);
     assert_eq!(again["data"]["already_imported"], true);
-    assert_eq!(fs::read_to_string(&file).unwrap(), csv);
+    assert_eq!(fs::read(&file).unwrap(), csv);
     let lines = ask(&desk, "ui.source_funds.bank_lines.list", &json!({}));
     assert_eq!(lines["data"]["lines"].as_array().unwrap().len(), 1);
     let rows = ask(&desk, "ui.transactions.list", &json!({}));

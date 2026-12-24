@@ -28,8 +28,14 @@ pub(super) fn sparrow_wallet(path: &Path, bytes: &[u8]) -> bool {
                 .all(|key| has(key.as_bytes(), usize::MAX))
 }
 
+/// A name or prefix of signing material. A JSON field holding nothing
+/// (`"xprv": null`, as a watch-only wallet writes it) is no such name.
 fn private_marker(text: &str) -> bool {
+    static EMPTY: OnceLock<regex::Regex> = OnceLock::new();
     static PRIVATE: OnceLock<regex::Regex> = OnceLock::new();
+    let text = EMPTY
+        .get_or_init(|| regex::Regex::new(r#""[^"\\]*"\s*:\s*(?:null|"")\s*([,}])"#).unwrap())
+        .replace_all(text, "$1");
     PRIVATE
         .get_or_init(|| {
             regex::Regex::new(concat!(
@@ -38,7 +44,7 @@ fn private_marker(text: &str) -> bool {
             ))
             .unwrap()
         })
-        .is_match(text)
+        .is_match(&text)
 }
 
 /// Only a single, complete table can use the same tax reader as a delimited
@@ -148,9 +154,26 @@ pub(super) fn classify(bytes: &[u8]) -> Candidate {
     {
         return Candidate::ask("document", "review_evidence");
     }
-    let Ok(text) = csv::utf8(bytes) else {
-        return Candidate::blocked("opaque_backup");
-    };
+    match csv::utf8(bytes) {
+        Ok(text) => classify_text(text),
+        Err(_) => latin1_statement(bytes),
+    }
+}
+
+/// Banks also export Latin-1, which the statement importer reads. It is no
+/// other source's encoding here, so anything else stays opaque.
+fn latin1_statement(bytes: &[u8]) -> Candidate {
+    if !bytes.contains(&0) {
+        let text: String = bytes.iter().map(|&b| char::from(b)).collect();
+        let item = classify_text(&zeroize::Zeroizing::new(text));
+        if is_statement(item.format) {
+            return item;
+        }
+    }
+    Candidate::blocked("opaque_backup")
+}
+
+fn classify_text(text: &str) -> Candidate {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return unknown();
@@ -160,8 +183,8 @@ pub(super) fn classify(bytes: &[u8]) -> Candidate {
     }
     let masked = workbook::keys::masked(text);
     if masked != text {
-        // Keys Kassiber can watch and nothing else: the same check as when
-        // the owner opens this export in the wallet setup.
+        // Keys Kassiber can watch and nothing else, by the wallet setup's
+        // rules. Its isolated reader checks the file again before use.
         return match crate::public_reader::fingerprint(trimmed) {
             Some(hash) => Candidate {
                 table_hash: Some(hash),

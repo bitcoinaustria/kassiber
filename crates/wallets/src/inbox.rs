@@ -117,8 +117,16 @@ pub struct ReviewedSource {
     pub bytes: zeroize::Zeroizing<Vec<u8>>,
 }
 
-/// Formats that never join the import plan and open their own review.
-const REVIEWED_APART: [&str; 3] = ["bank_csv", "camt053", WALLET_EXPORT];
+impl ReviewedSource {
+    pub fn is_statement(&self) -> bool {
+        is_statement(self.format)
+    }
+}
+
+fn is_statement(format: &str) -> bool {
+    matches!(format, "bank_csv" | "camt053")
+}
+
 const WALLET_EXPORT: &str = "wallet_export";
 
 impl Scan {
@@ -353,7 +361,8 @@ impl Scan {
                 }
                 let source = entry.insert(source);
                 if source.inspected.is_none() {
-                    if REVIEWED_APART.contains(&item.format) {
+                    // These never join the plan and open their own review.
+                    if is_statement(item.format) || item.format == WALLET_EXPORT {
                         self.files[index - 1]["digest"] = json!(source.digest);
                         if self.wanted == Some(index) {
                             self.source = Some(ReviewedSource {

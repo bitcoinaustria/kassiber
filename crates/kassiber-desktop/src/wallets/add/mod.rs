@@ -572,17 +572,6 @@ pub fn open(app: &mut App, initial_source: Option<&str>) {
     open_dialog(app, initial_source, None);
 }
 
-/// Entry for a public policy selected in Imports. The caller retains its
-/// route and selection. Recheck the policy in this book before allowing save.
-pub(super) fn open_public_export(app: &mut App, material: String) {
-    if app.locked || app.prefs.hide_sensitive() || app.ov.add_open || submitting(app) {
-        return;
-    }
-    open(app, Some("descriptor"));
-    on_material_scanned(app, material);
-    public::preview(app);
-}
-
 /// Smart Import found a public wallet export: the setup's own review of that
 /// file, read again by the daemon. The path stays with the preview.
 pub(super) fn open_inbox_export(app: &mut App, selection: Value) {
@@ -1544,7 +1533,9 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("wallets-add-key", |a| {
         crate::wallets::scene_route(a, "/connections");
-        open_public_export(a,"xpub6CFtfy4QXsEUW5CtgE7mZe1Lvs15Yw7ctjdyaDRy89JdhtyM1wFf8uY2BdyJ3JmAFfrHdw77hEit1ebVXxB2dytGAvq9mmQJ2c83G1q8P7A".into());
+        open(a, Some("descriptor"));
+        on_material_scanned(a, "xpub6CFtfy4QXsEUW5CtgE7mZe1Lvs15Yw7ctjdyaDRy89JdhtyM1wFf8uY2BdyJ3JmAFfrHdw77hEit1ebVXxB2dytGAvq9mmQJ2c83G1q8P7A".into());
+        public::preview(a);
         settle(a);
     }),
     ("wallets-add-review", scene_wallet_review),

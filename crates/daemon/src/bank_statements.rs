@@ -27,9 +27,7 @@ pub fn resolve_inbox(args: Option<Value>) -> Result<Option<Value>, AppError> {
     };
     let invalid = || AppError::new("validation", "Select one bank statement to import");
     let source = kassiber_wallets::smart_import::reviewed_source(selection)?;
-    if !matches!(source.format, "bank_csv" | "camt053")
-        || pairs.iter().any(|(key, _)| *key == Key::from("file_path"))
-    {
+    if !source.is_statement() || pairs.iter().any(|(key, _)| *key == Key::from("file_path")) {
         return Err(invalid());
     }
     let mut args: Vec<_> = pairs

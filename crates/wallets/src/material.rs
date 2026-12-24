@@ -495,7 +495,9 @@ fn check_json_secrets(value: &Value, liquid: bool) -> Result<()> {
                     return check_tokens(rest);
                 }
             }
+            // An empty field holds no key.
             if !v.is_null()
+                && v.as_str() != Some("")
                 && matches!(
                     k.to_ascii_lowercase().replace(['-', '_', ' '], "").as_str(),
                     "xprv"
