@@ -108,7 +108,7 @@ pub fn unsigned_note(app: &App, tk: &crate::theme::Tk, key: &str) -> Option<rune
     app.shell.proof_unsigned.then(|| {
         rune::col()
             .items_start()
-            .gap(tk.r(0.25))
+            .gap(tk.r(0.5))
             .child(
                 rune::text(t("chrome:notifications.feedback.proofNoRelease"))
                     .font(tk.txs(400.))
@@ -119,7 +119,7 @@ pub fn unsigned_note(app: &App, tk: &crate::theme::Tk, key: &str) -> Option<rune
                 button(
                     tk,
                     format!("{key}-updates"),
-                    Variant::Link,
+                    Variant::Outline,
                     Size::Xs,
                     None,
                     &t("chrome:nativeMenu.checkUpdates"),
