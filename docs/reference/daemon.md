@@ -58,6 +58,14 @@ callers can re-render the same narrative outside the PDF. The export is
 portfolio-shaped and deliberately omits tax tables; Austrian tax PDFs remain
 the authoritative tax handoff.
 
+In `ui.reports.balance_history` and `reports balance-history`, a holding of an
+asset other than Bitcoin has `market_value: null` until the book has a price
+for it in its own currency. The summary report then leaves that period's total
+value and the unrealized gain unknown. Its Bitcoin quantity and holding age
+count BTC and L-BTC only; every asset's own quantity is in `asset_quantities`.
+Full and summary reports leave out a balance chart with unknown values, keep
+the table, and fill the msat column for Bitcoin only.
+
 `ui.reports.export_year_handoff` writes the bookkeeping year handoff workbook
 (`kassiber reports export-year-handoff`) into the managed exports directory. It
 accepts an integer `year`, plus optional `draft` (explicit watermarked draft
@@ -145,7 +153,8 @@ book (`kassiber reports cross-check`). The renderer sends `tool`, `filename`
 and `source_bytes_base64` from the native picker, never a path; the daemon
 writes the bytes to a private temporary directory that is removed after the
 read. Optional `wallets`/`wallet`, integer `year`, `tool_sources` (a list) and
-`include_tool_wallets` narrow it. It is a read: stale journals and
+`include_tool_wallets` narrow it; `include_other_assets: true` also compares
+[other crypto assets](imports.md#other-crypto-assets-in-the-comparison). It is a read: stale journals and
 quarantines do not block it, and nothing is stored or sent anywhere.
 `ui.reports.export_cross_check` takes the same arguments and writes the
 comparison workbook into the managed exports directory.
@@ -361,6 +370,35 @@ List and timeline rows keep the original `occurredAt`. When present,
   chronological positions to `txs`. Use a zero-based `timeline.offset` to
   jump directly. `nextGap` and `nextReview` locate subsequent affected
   events in that lane and period.
+
+Pass the top-level `questions: true` on a list or timeline request to have the
+core mark unexplained payments: an included, unquarantined deposit or
+withdrawal with no name, note, tag, tax or kind classification, loan mark,
+commercial link or reviewed movement. Rows then carry `question: true`,
+the overview the labels of all matching `wallets`, buckets a `questions` count, cells a `firstQuestion` position and events a
+`nextQuestion`. Two such payments that fit only each other as a move between
+own wallets (same asset, received between two hours before and 72 hours after
+the send, at most 1% or 2,500 sats missing beside the recorded fee, not
+declined) also carry a `match` with the whole move: `sent`, the `received`
+list, `missingSat` (what was sent but neither arrived nor recorded as the
+fee) and `late`. Each side has `id`, `account`, `occurredAt`, `amountSat` and
+`feeSat`, inside the filter or not. Payments
+without such a match can still have a late one: received up to 30 days after
+the send with at most 1% and at most 2,500 sats missing, `late: true`. A send that no
+single payment fits can have arrived in two or three parts: `received` lists
+them when they add up to exactly what was sent (without its fee) within 72
+hours, in one way only, and no other send could use one of them. A match counts once, where the payment left,
+as `matches`, `firstMatch` and `nextMatch` instead of as questions. An exchange withdrawal
+without any arrival, note, tag or classification carries `missing: true` as
+well and is counted as `missing`, `firstMissing` and `nextMissing` instead,
+whatever text the importer gave it. `timeline.detours` can name up to 500
+payments that `timeline_paths` found to have come back; those of them that ask
+and match the filters count as `missing` too, and still as questions. Repeat it
+with the snapshot. A period's preview shows a history gap
+first, then such a payment. A match
+is a display hint and never changes the books. With this flag, links from the last journal run stay visible
+while only transaction edits or declined matches wait for the next run. After an import, link
+change or upgrade the response behaves as without them and marks no questions.
 
 All modes honor the top-level `limit` (maximum 500). For further records
 pass `nextCursor` as `cursor` on the same request, omitting `timeline.offset`.
@@ -626,9 +664,42 @@ may return no paths even when other economic activity is available.
 For the desktop timeline, `ui.transfers.list` accepts `economics: true`
 with `timeline_paths: true` and no paging, grouping or annual filter.
 This read returns `input_version`, `limited` and a bounded `paths` array
-with only `out_id`, `in_id`, `hops` and `competing`. It reuses the same
+with `out_id`, `in_id`, `hops`, `competing`, `gap_id`, `difference_msat` and
+the times `out_at` and `in_at`. `asks` is `question` or `missing` while the
+outgoing payment is unexplained (see `questions` below), otherwise null. It reuses the same
 local search and skips price comparisons and journal projections. The
 assistant continues to use the ordinary economics read.
+
+`ui.chain_analysis.follow.plan` (`transaction`, optional `max_hops` 1 to 6,
+default 3; Rust only, desktop allowlisted, capability `read`) prepares
+following a sent Bitcoin payment forward. It is local and returns `plan_id`,
+the `server` it would ask (`name`, `kind`, `host` without credentials, and
+`wallet_syncs_here`) and the bounds as `effects`. `last` is what the latest
+lookup that went at least as far found, with `looked_up_at`, or null. It is
+worked out again from the stored observations and today's book, so a wallet
+added since counts. The wallet's own sync server
+is the only choice for a wallet that has one. `follow_unavailable` carries a
+`reason`: `no_transaction_id`, `unclear_amount`, `no_server` or `network`.
+`ui.chain_analysis.follow.start` (the same arguments and `plan_id`; capability
+`operator`) checks that the plan is unchanged and returns the receipt of a
+background job, which alone contacts that server. Read it with
+`ui.chain_analysis.jobs.get` and stop it before its next request with
+`ui.chain_analysis.jobs.cancel`. A stopped lookup stores nothing. Its receipt has
+`local_only: false`. A `result` with `status: "refused"` has a `code` and
+`reason` instead of findings: `follow_unavailable` with `unclear_output` when the transaction does not say
+which output is the payment, and with `spender_index` for a Bitcoin Core
+without `txospenderindex`; `follow_unreachable` when the server is silent.
+Otherwise the result has a `status` of `returned`, `resting`, `moved_on` or `unknown`,
+the lists `returned` (`id`, `account`, `occurredAt`, `amountSat`, `hops`,
+`mixed`) and `resting` (`address`, `amountSat`, `hops`, `mixed`), the sums
+`returned_sat`, `resting_sat` and `moved_on_sat`, and why a branch ended in
+`stopped` (`hops`, `many_people`, `busy_address`, `unclear`, `budget`,
+`unavailable`).
+`addresses` lists every stop on a way that led back or to coins that still sit
+there, for adding the missing wallet. `mixed` marks amounts that other coins joined, which are upper limits.
+`fee_sat` is null in that case. `whole` is true only when one receipt is the
+entire payment less the fees on the way. The transactions read are kept as
+reference observations. Nothing is linked or booked.
 
 `ui.transfers.pair_options` (`tx_out`, `tx_in`; Rust only,
 desktop allowlisted, capability `read`) says which ways the book lets two
@@ -753,6 +824,9 @@ order. A superseded exclusion returns `conflict` without a write. Edits to
 other fields do not invalidate the action. Older daemons reject the extra
 argument. Never retry a failed notification action as an unguarded revert.
 Explicit history restores, including CLI and assistant restores, omit this flag.
+To undo any other announced edit as a whole, pass `require_current=true`
+without `field`, again with `expected_scope`. It returns `conflict` once any
+field of that edit has been written again. The assistant cannot send it.
 
 `ai.providers.set_api_key` accepts
 `{"name":"provider","api_key":"..."}` or `{"name":"provider","api_key":null}`.
@@ -1014,13 +1088,16 @@ three is an AI tool.
 
 `ui.wallets.read_public_export` is a local, desktop-only read requiring
 the unlocked book and matching `expected_scope`. Supply exactly one of
-`source_file` or `wallet_material`. For a bare extended key, resubmit
+`source_file`, `wallet_material` or a Smart Import `inbox` selection. For a bare extended key, resubmit
 the returned `bare_key` as text with an explicit `script_type`.
 The book selects the Bitcoin environment, with mainnet for an unbound
 book. Supported inputs include public Core descriptor lists, Sparrow
 descriptor text, Specter DIY exports, BIP84 account keys with origins,
-supported watch-only Electrum files and existing native P2WSH policies
-in Caravan or Coldcard format. Plaintext BSMS records must match their
+supported watch-only Electrum files, existing native P2WSH policies
+in Caravan or Coldcard format, and the BBQR or BC-UR frames of such an
+export, one per line. A refused QR capture sets `details.reason`:
+`not_a_wallet`, `private_key`, `cosigner_key`, `mixed_frames`, `too_large`,
+`missing_frames` or `unreadable`. Plaintext BSMS records must match their
 first address and any explicit change branch. The result contains the
 network and one or more accounts with canonical public material, script,
 optional threshold, key origins and first addresses. The user selects
@@ -1478,8 +1555,12 @@ It does not open a database, move files, select a set or change credentials.
 
 [Smart Import](smart-import.md) has three native desktop operations.
 `ui.wallets.inbox_preview` accepts `paths`, a list of selected files and
-folders, and returns numbered `files` and `truncated`. Ready files include
-a SHA-256 `digest`. The two book operations require `expected_scope`, the
+folders, and returns numbered `files` and `truncated`. Ready files, bank
+statements and public wallet exports include a SHA-256 `digest`. The latter two
+open their own review: `ui.documents.import_statement` and
+`ui.wallets.read_public_export` accept `inbox` with the preview's `paths` and
+the file's `index` and `digest` instead of a path. The selection is read again
+and other bytes are refused with `import_preview_stale`. The two book operations require `expected_scope`, the
 same `paths` and `files` containing the reviewed `{index, digest}` pairs.
 `ui.wallets.inbox_plan` simulates the imports locally and returns the fresh
 scan, a `token`, proposed `items` with destinations, asset scope and counts,
@@ -1547,6 +1628,23 @@ and book and takes only `wallet`, `branch`, `index` and `count` (1–20).
 It fixes `export` to false and returns the wallet, network, branch, starting
 index, tip height and rows with index, address, output count, unspent coin
 count and integer `balance_msat`. The observer epoch stays local.
+
+`ui.wallets.labels` is a desktop-only, admin-class read of the address and
+coin labels stored by `ui.metadata.bip329.import`. It requires
+`expected_scope` and exactly one other field:
+
+- `refs`: 1 to 1,000 addresses or `txid:vout` outpoints. The result's `labels`
+  holds `ref` and `label` for each one that has a label. Nothing is derived.
+- `query`: up to 160 bytes of text. `matches` holds up to eight labels that
+  contain every word, newest first, each with `ref`, `label`, the owning
+  `wallet`, the address `index` if `ui.wallets.addresses` lists the address
+  there today and, for a coin, the local `transaction` row that created it. Labels of addresses no wallet of the book
+  owns are left out. Ownership comes from the same local index as
+  `ui.wallets.identify`.
+
+Labels are returned on one line of up to 200 characters without control or
+text-direction characters. The read contacts no server and writes nothing. It
+is not an AI or MCP tool, and the desktop keeps the reply out of its shared cache.
 
 `ui.reports.preview_layout` is a scoped, read-only desktop request. It
 takes a report kind, its typed export options and a one-based page number.
@@ -2376,6 +2474,31 @@ the names of its time; a key named only later shows its current name with
 stored transaction, not who held them, when they signed or in what order, and
 anyone who can write to the book can alter it. The kinds change no balance,
 journal, tax or ownership data.
+
+## Signed messages
+
+`ui.wallets.verify_message` (admin, desktop only) takes exactly `address`,
+`message` and `signature` and returns the `address` and a `result`. It opens no
+book, contacts nothing and stores nothing, so it neither needs `expected_scope`
+nor changes ownership evidence. The message counts byte for byte; spaces and
+line breaks in the address and the signature are ignored. The desktop's message
+field turns CR LF into LF, and some signers normalize Unicode first; such a
+message ends as `invalid`.
+
+| `result` | Meaning |
+| --- | --- |
+| `valid` | the signature was made for this message with the key of this address |
+| `invalid` | it was not, or it is damaged |
+| `unsupported` | an address or kind of signature this check does not cover; it may be good |
+
+Covered are [BIP322](https://github.com/bitcoin/bips/blob/master/bip-0322.mediawiki)
+"simple" signatures for P2WPKH and key-path P2TR addresses, with or without the
+`smp` prefix, and the older Bitcoin signed message format for P2PKH, P2WPKH and
+P2SH-P2WPKH addresses with the header conventions of both BIP137 and Electrum.
+Multisig, script paths, timelocks and BIP322's "full" and "proof of funds"
+formats are `unsupported`: they need a script interpreter. An address that
+cannot be read is refused with `invalid_address`. Kassiber creates no request
+to sign and never signs.
 
 ## Raw transaction bytes
 

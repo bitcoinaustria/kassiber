@@ -490,10 +490,10 @@ pub(in crate::wallets::detail) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
             .gap(tk.r(0.75))
             .child(ui::card_title(tk, &title))
             .child(
-                text(r["address"].as_str().unwrap_or_default().to_owned())
+                crate::ui::address::text(r["address"].as_str().unwrap_or_default())
                     .font(tk.tsm(500.).mono())
                     .color(tk.fg)
-                    .wrap_anywhere(),
+                    .wrap(),
             )
             .child(ui::helper(
                 tk,

@@ -137,6 +137,8 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.loans.review",
     "ui.loans.apply",
     "ui.transfers.pair_options",
+    "ui.chain_analysis.follow.plan",
+    "ui.chain_analysis.follow.start",
     "ui.backends.certificate.fetch",
     "ui.backends.certificate.trust",
     "ui.profiles.settings",
@@ -156,6 +158,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.output_descriptor",
     "ui.wallets.read_public_export",
     kassiber_wallets::transaction_bytes::KIND,
+    kassiber_wallets::labels::KIND,
     "ui.connections.exchange.preview",
     connections::CANCEL,
     "ui.connections.coinos.key_guide",
@@ -195,6 +198,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.checkpoints.check",
     "ui.connections.btcpay.attach",
     "ui.connections.btcpay.detach",
+    kassiber_wallets::message_proof::KIND,
     // Reading the Wasabi on this computer (docs/reference/imports.md).
     "ui.backends.wasabi.find",
     "ui.backends.wasabi.history",
@@ -401,7 +405,9 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.extend(checkpoints::KINDS);
     kinds.push("ui.wallets.addresses");
     kinds.push(kassiber_wallets::transaction_bytes::KIND);
+    kinds.push(kassiber_wallets::labels::KIND);
     kinds.push(freshness::product::CHECKED_SYNC);
+    kinds.push(kassiber_wallets::message_proof::KIND);
     kinds.extend(extensions::KINDS);
     kinds.extend(kassiber_node::KINDS);
     // Advertise in Python's order; test-only kinds Python lacks stay last.
@@ -1069,12 +1075,11 @@ impl Daemon {
         }
         let mut args = get(request, "args").cloned();
         let mut checked_scope = None;
-        let exclusion_undo = kind_text == "ui.transactions.history.revert"
-            && args
-                .as_ref()
-                .and_then(|a| get(a, "require_current_exclusion"))
-                .is_some();
-        if (exclusion_undo
+        let guarded_undo = kind_text == "ui.transactions.history.revert"
+            && args.as_ref().is_some_and(|a| {
+                get(a, "require_current").is_some() || get(a, "require_current_exclusion").is_some()
+            });
+        if (guarded_undo
             || kassiber_wallets::signature_checks::KINDS.contains(&kind_text.as_str())
             || matches!(
                 kind_text.as_str(),
@@ -1091,6 +1096,7 @@ impl Daemon {
                     | "ui.wallets.inbox_apply"
                     | "ui.reports.private_origins"
                     | kassiber_wallets::transaction_bytes::KIND
+                    | kassiber_wallets::labels::KIND
                     | freshness::product::CHECKED_SYNC
             ))
             && args
@@ -1157,6 +1163,22 @@ impl Daemon {
             ));
         }
         self.backup_sessions.expire();
+        if kind_text == kassiber_wallets::message_proof::KIND {
+            // Reads only the three texts, so it needs no open book.
+            let args = wallets::json_args(args.as_ref().unwrap_or(&Value::Null))?;
+            let payload = kassiber_wallets::message_proof::execute(&args)?;
+            let payload = dict([
+                (
+                    "address",
+                    s(payload["address"].as_str().unwrap_or_default()),
+                ),
+                ("result", s(payload["result"].as_str().unwrap_or_default())),
+            ]);
+            return Ok((
+                Some(with_request_id(success(&kind_text, payload), &request_id)),
+                false,
+            ));
+        }
         if extensions::KINDS.contains(&kind_text.as_str()) {
             let payload = extensions::handle(&kind_text, args.as_ref())?;
             return Ok((
@@ -1295,6 +1317,9 @@ impl Daemon {
         if bank_statements::handles(&kind_text) {
             if let Some(locked) = self.open_lazily(&request_id)? {
                 return Ok((Some(locked), false));
+            }
+            if kind_text == "ui.documents.import_statement" {
+                args = bank_statements::resolve_inbox(args)?;
             }
             let payload =
                 bank_statements::execute(self.book_mut()?.as_mut(), &kind_text, args.as_ref())?;
@@ -1482,7 +1507,9 @@ impl Daemon {
         }
         if matches!(
             kind_text.as_str(),
-            "ui.wallets.addresses" | kassiber_wallets::transaction_bytes::KIND
+            "ui.wallets.addresses"
+                | kassiber_wallets::transaction_bytes::KIND
+                | kassiber_wallets::labels::KIND
         ) || checkpoints::KINDS.contains(&kind_text.as_str())
         {
             if let Some(locked) = self.open_lazily(&request_id)? {

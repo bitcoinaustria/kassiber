@@ -32,6 +32,18 @@ December 2026. Items that only fixed or compared Python were removed.
   tax-country end-to-end modules, the Bitpanda importer tests and the AI tool
   schema budget test.
 
+## Wallet import by QR code
+
+- [ ] Open a camera on Linux and Windows too. The scanner has one on macOS only;
+  elsewhere animated codes are read from a text file with their frames.
+- [ ] Scan the animated account codes of physical devices. The decoder follows
+  the published BC-UR examples, hummingbird's and Keystone's own test data, and
+  has not met a real display yet.
+- [ ] Read the remaining record types if a device needs them: `output-descriptor`
+  and `account-descriptor` (BCR-2023-010, -019), Keystone's `crypto-multi-accounts`,
+  and the JSON with `bip44`, `bip49` and `bip84` accounts that Passport shows for
+  Sparrow. They are refused today.
+
 ## Hardware wallets over USB
 
 - [ ] Read a Ledger and a BitBox02 on physical devices on macOS, Linux and
@@ -929,6 +941,17 @@ projections stay Python. Progress and remaining work for this slice:
 - [x] Read CoinTracking's and Blockpit's fees as each tool's help defines them
   ([fees in these exports](docs/reference/imports.md#fees-in-these-exports)), in
   the importers, the comparison and the exports.
+- [x] Compare a CoinTracking or Blockpit export with the book in every crypto
+  asset ([opt-in](docs/reference/imports.md#other-crypto-assets-in-the-comparison),
+  #1060).
+- [ ] Confirm with a real CoinTracking export whether it writes the site's
+  numbered codes (`SOL2`, `DOT2`, `UNI2`). Then map them once in the
+  CoinTracking reader, so import and comparison agree.
+- [ ] Read the Bitcoin comparison through the importer in its `bitcoin` scope
+  and delete the second reader (`normalize` in `cross_check_csv.rs`, about 350
+  lines). It changes messages in frozen goldens, so it needs owner approval.
+  It also ends a wrong value there: a Bitcoin fee on another coin's trade
+  takes that coin's Sell Value.
 - [ ] Confirm both fee readings with a real CoinTracking and a real Blockpit
   export, and decide whether opening a book should repair or hold earlier
   CoinTracking imports, as it does for Ledger Live and Phoenix sends. Today
@@ -2623,6 +2646,9 @@ See [tax countries](docs/reference/tax-countries.md) and
   turns off `existing_wallet` with the balance imports: that action only
   attaches provenance, so it could stay open once the store's chain is checked
   (its node's genesis block), while the balance imports stay refused.
+- [x] Lead a bank statement or public wallet export found by Smart Import to its
+  own review, and name Sparrow's own wallet file without opening it
+  ([Smart Import](docs/reference/smart-import.md#statements-and-wallet-files)).
 - [x] Import bank statements (CAMT.053, bank CSV) as source-of-funds evidence:
   exact amounts, masked IBANs, deduped re-imports, rollback, exact unique
   purchase suggestions, accept into a reviewed `fiat_purchase` source, report
@@ -2997,6 +3023,32 @@ Remaining:
 
 ## Desktop and handoffs
 
+- [x] Confirm likely own transfers on the timeline with reasons and tax effect,
+  and answer other unexplained payments one at a time, with undo.
+- [x] Show likely missing wallets, proven detours and the end of imported data
+  on the timeline.
+- [x] Follow the coins of a sent payment through unknown wallets on request, and
+  say whether they came back, still sit there or moved on.
+- [ ] Follow a received payment backwards the same way, and let the assistant ask
+  for either behind its usual consent.
+- [ ] Pick the other side of an own transfer directly on the timeline instead of
+  in the Link manually dialog.
+- [ ] Answer several alike payments at once from the timeline.
+- [ ] Color timeline payments by reviewed origin (KYC, no KYC, mixed).
+- [ ] Bind a timeline Undo to exactly what it saved. A joined detour, a declined
+  match and "nothing happened after this date" are taken back by their current
+  record, so an Undo pressed after somebody else changed it takes that back too.
+- [ ] Decline or undo a transfer in parts as one request. The desktop sends one
+  request per part, so closing it in between leaves only some of them changed.
+- [ ] Match timeline payments by Bitcoin network as well. In a book without a
+  network binding, a mainnet send can be suggested with a regtest receipt.
+  Confirming it is already refused.
+- [ ] Keep a followed payment's answer when another chain lookup reads the same
+  transaction again. That replaces the status it is stored in, and the owner
+  has to look it up once more.
+- [ ] Keep the timeline's questions while the undo of a declined match waits for
+  the next journal run, and count a match confirmed from its receiving side in
+  the month it was sent before the list is read again.
 - [ ] Reports from the command line show names by default; only the wealth
   exports have `--privacy-mode`. Hide names in every report export unless
   `--include-names` is given, as the desktop does. Done when the CLI, desktop

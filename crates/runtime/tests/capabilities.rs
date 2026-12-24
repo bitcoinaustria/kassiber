@@ -187,6 +187,8 @@ fn tables_match_python() {
         ("ui.wallets.output_descriptor", "wallets.reveal_descriptor"),
         // A desktop-only read that can ask the wallet's own server.
         ("ui.transactions.raw", "wallets.reveal_descriptor"),
+        // The user's private names for addresses, for the desktop only.
+        ("ui.wallets.labels", "wallets.reveal_descriptor"),
         ("ui.wallets.sync_checked", "ui.wallets.sync"),
         (
             "ui.connections.exchange.create",
@@ -243,6 +245,14 @@ fn tables_match_python() {
         ("ui.backends.certificate.trust", "ui.backends.delete"),
         // Which ways two transactions may be linked: a read beside the pair list.
         ("ui.transfers.pair_options", "ui.transfers.list"),
+        (
+            "ui.chain_analysis.follow.plan",
+            "ui.chain_analysis.acquire.plan",
+        ),
+        (
+            "ui.chain_analysis.follow.start",
+            "ui.chain_analysis.acquire.apply",
+        ),
         // Any book's settings and choices: a read beside the books snapshot.
         ("ui.profiles.settings", "ui.profiles.snapshot"),
         ("ui.projects.rename", "ui.projects.create"),
@@ -309,6 +319,7 @@ fn tables_match_python() {
         ),
         ("ui.wallets.signers", "ui.wallets.addresses"),
         ("ui.wallets.signers.rename", "wallets.reveal_descriptor"),
+        ("ui.wallets.verify_message", "wallets.reveal_descriptor"),
         ("ui.wallets.checkpoints.list", "ui.wallets.list"),
         ("ui.wallets.addresses", "ui.wallets.utxos"),
         ("ui.wallets.checkpoints.add", "ui.attachments.add"),

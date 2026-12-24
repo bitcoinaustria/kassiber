@@ -210,6 +210,7 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
             "field",
             "source",
             "reason",
+            "require_current",
             "require_current_exclusion",
         ],
         "ui.transactions.history" => &[
@@ -314,6 +315,20 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
                 ));
             }
             Command::UndoExclusion {
+                transaction: required(args, "transaction", "transaction id")?,
+                event: required(args, "event", "event id")?,
+                source: optional(args, "source")?.unwrap_or_else(|| "gui".into()),
+                reason: optional(args, "reason")?,
+            }
+        }
+        "ui.transactions.history.revert" if get(args, "require_current").is_some() => {
+            if !flag(args, "require_current", false)? || get(args, "field").is_some() {
+                return Err(AppError::new(
+                    "validation",
+                    "A guarded undo requires require_current=true and reverts the whole edit.",
+                ));
+            }
+            Command::UndoEdit {
                 transaction: required(args, "transaction", "transaction id")?,
                 event: required(args, "event", "event id")?,
                 source: optional(args, "source")?.unwrap_or_else(|| "gui".into()),

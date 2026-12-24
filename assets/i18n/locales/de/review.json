@@ -796,6 +796,7 @@
     "tools": {
       "chooseFile": "Exportdatei (CSV) auswählen…",
       "changeFile": "Ändern",
+      "otherAssets": "Andere Kryptowährungen einbeziehen",
       "whichTool": "Aus welchem Tool stammt diese Datei?",
       "readAs": "Als {{tool}}-Export lesen",
       "empty": {
@@ -820,7 +821,7 @@
         "walletRows_one": "{{count}} Transaktion, unten aufgelistet",
         "walletRows_other": "{{count}} Transaktionen, unten aufgelistet",
         "nothingCompared": "Nichts zu vergleichen",
-        "nothingComparedDetail": "Datei und Buch haben im gewählten Umfang keine gemeinsamen Bitcoin- oder L-BTC-Transaktionen."
+        "nothingComparedDetail": "Datei und Buch haben für diesen Vergleich keine Transaktionen."
       },
       "parts": {
         "differ_one": "{{count}} weicht ab",
@@ -844,7 +845,9 @@
         "tool_other_assets_one": "{{count}} {{tool}}-Zeile in einem anderen Asset wurde nicht verglichen.",
         "tool_other_assets_other": "{{count}} {{tool}}-Zeilen in anderen Assets wurden nicht verglichen.",
         "kassiber_other_assets_one": "{{count}} Kassiber-Transaktion in {{assets}} wurde nicht verglichen.",
-        "kassiber_other_assets_other": "{{count}} Kassiber-Transaktionen in {{assets}} wurden nicht verglichen."
+        "kassiber_other_assets_other": "{{count}} Kassiber-Transaktionen in {{assets}} wurden nicht verglichen.",
+        "tool_without_crypto_one": "{{count}} {{tool}}-Zeile ohne Kryptowährung wurde nicht verglichen.",
+        "tool_without_crypto_other": "{{count}} {{tool}}-Zeilen ohne Kryptowährung wurden nicht verglichen."
       },
       "views": {
         "label": "Anzeigen",
@@ -882,7 +885,8 @@
         "value": "Wert",
         "time": "Zeit",
         "minutes": "{{minutes}} min",
-        "taxYear": "Anderes Steuerjahr"
+        "taxYear": "Anderes Steuerjahr",
+        "currency": "Währung"
       },
       "probable": "Über Betrag & Zeit zugeordnet",
       "excludedBadge": "ausgeschlossen",

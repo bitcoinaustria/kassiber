@@ -87,7 +87,8 @@ pub enum Cell {
     Fiat(Decimal),
     /// A BTC-denominated amount, exact.
     Btc(Decimal),
-    /// A proportional allocation that includes a fraction of a satoshi.
+    /// An amount with more digits than a satoshi: a proportional allocation,
+    /// or a quantity of another asset (`sats: false`).
     Fraction {
         amount: Decimal,
         sats: bool,
@@ -836,6 +837,24 @@ fn msat(cell: &Cell) -> Cell {
     match cell {
         Cell::Btc(d) => msat_of(d),
         _ => Cell::Empty,
+    }
+}
+/// In the per-asset tables the companion integer column is Bitcoin only.
+/// Amounts of other assets keep the digits below a satoshi.
+fn asset_pair(row: &Value, cell: Cell) -> [Cell; 2] {
+    if kassiber_store::assets::is_bitcoin(&text(row, "asset")) {
+        let units = msat(&cell);
+        [cell, units]
+    } else if let Cell::Btc(amount) = cell {
+        [
+            Cell::Fraction {
+                amount,
+                sats: false,
+            },
+            Cell::Empty,
+        ]
+    } else {
+        [cell, Cell::Empty]
     }
 }
 fn txt(v: &Value, key: &str) -> Cell {
@@ -1782,6 +1801,19 @@ pub fn xlsx_document(doc: &Document) -> kassiber_xlsx::Document {
         }
         row += 1;
     }
+    // The formats for longer amounts exist only where a table needs them.
+    let long_amounts = doc
+        .sections
+        .iter()
+        .flat_map(|section| &section.blocks)
+        .any(|block| match block {
+            Block::Table(table) => table
+                .rows
+                .iter()
+                .flatten()
+                .any(|cell| matches!(cell, Cell::Fraction { .. })),
+            _ => false,
+        });
     let mut all = vec![Sheet {
         name: "summary".into(),
         operations: summary,
@@ -1795,7 +1827,7 @@ pub fn xlsx_document(doc: &Document) -> kassiber_xlsx::Document {
             .lang
             .tf("doc.input_version", &[("version", &doc.version_text())]),
         created: doc.generated_at.clone(),
-        formats: styles(doc.lang, doc.kind == "source_funds"),
+        formats: styles(doc.lang, doc.kind == "source_funds" || long_amounts),
         sheets: all,
         names: vec![],
     }

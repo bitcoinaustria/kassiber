@@ -439,7 +439,8 @@ first with the facts and headline figures, then one sheet per table with the
 table id as its name (`holdings_by_wallet`, `disposals`, …), the same in
 every language. Headers are frozen and autofiltered and read in the book's
 language; amounts are numbers with formats (`#,##0.00` fiat, `0.00000000`
-BTC, `0` msat), dates are dates with the language's date format, never text.
+BTC, up to 11 decimals for other crypto assets, `0` msat), dates are dates
+with the language's date format, never text.
 Widths account for the column type, translated heading and text values.
 The summary spans titles and notes across both columns. Long labels wrap.
 

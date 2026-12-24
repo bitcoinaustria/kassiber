@@ -667,7 +667,9 @@ splits rows into `different`, `only_tool`, `only_kassiber`,
 counts differences that change a tax result (amount, value, type, tax year),
 while fee splits and time drift are informational. `pairs` maps each Kassiber
 wallet to the tool's name for it and names wallets only one side has. `totals` compares received,
-sent, fees and income value per asset; `insights` names a clock offset, stale
+sent, fees and income value per asset. Only BTC and L-BTC are compared unless
+`--include-other-assets` is given; then each side of a swap and each separate
+fee is a row, so one `tool.row` can appear several times: name the asset too; `insights` names a clock offset, stale
 journals (types not compared), skipped wallets imported from the same tool,
 and uncompared assets. Quote rows by their `kassiber.ref` / `tool.row`. The
 **Reconcile** screen's CoinTracking & Blockpit mode shows the same result; `--xlsx` writes it.

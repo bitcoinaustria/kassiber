@@ -632,6 +632,21 @@ pub const SCENES: &[crate::app::Scene] = &[
         super::timeline::scene(a, false)
     }),
     ("transactions-timeline-links", super::timeline::paths::scene),
+    ("transactions-timeline-answer", |a| {
+        super::timeline::answer::scene(a)
+    }),
+    ("transactions-timeline-follow", |a| {
+        super::timeline::answer::follow::scene(a, "ask")
+    }),
+    ("transactions-timeline-follow-returned", |a| {
+        super::timeline::answer::follow::scene(a, "returned")
+    }),
+    ("transactions-timeline-follow-resting", |a| {
+        super::timeline::answer::follow::scene(a, "resting")
+    }),
+    ("transactions-timeline-follow-away", |a| {
+        super::timeline::answer::follow::scene(a, "moved_on")
+    }),
     ("transactions-timeline-gap", |a| {
         super::timeline::scene(a, true)
     }),

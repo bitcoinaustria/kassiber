@@ -78,7 +78,10 @@
     "assets": "Enthält weitere Kryptowerte und Gebühren.",
     "reviewRows": "Wähle die Datei in der Einrichtung aus, um die Zeilen und Importoptionen zu prüfen.",
     "labels": "Wähle die passende Wallet und prüfe die Labels in der Einrichtung.",
-    "bank": "Zahlungen mit Bitcoin-Bewegungen abgleichen.",
+    "bank": "Als Beleg für deine Bitcoin-Käufe importieren.",
+    "walletExport": "Öffentlicher Wallet-Export. Prüfe die ersten Adressen, bevor du die Wallet speicherst.",
+    "sparrow": "Sieht nach Sparrows eigener Wallet-Datei aus. Kassiber liest sie nicht. Kopiere in Sparrow unter Settings den Output Descriptor und füge ihn hier ein.",
+    "statementNote": "Die Zeilen werden Belege für die Mittelherkunft, nie Transaktionen.",
     "evidence": "Prüfe den Beleg vor dem Anhängen separat. Anhänge speichern eine Kopie der gesamten Datei außerhalb der verschlüsselten Datenbank.",
     "columns": "Wähle die Datei in der Einrichtung aus und prüfe die Spaltenzuordnung.",
     "timezone": "Wähle den Export und seine Zeitzone in der Einrichtung aus.",
@@ -145,6 +148,29 @@
     "search": "Konto suchen",
     "removed": "Beim Speichern entfernst du nicht verfügbare Konten aus der Gruppe.",
     "noMatches": "Keine passenden Konten."
+  },
+  "message": {
+    "open": "Signatur prüfen",
+    "title": "Signierte Nachricht prüfen",
+    "about": "Die Prüfung läuft auf diesem Computer. Nichts wird gesendet oder gespeichert.",
+    "address": "Bitcoin-Adresse",
+    "text": "Nachricht",
+    "signature": "Signatur",
+    "check": "Prüfen",
+    "valid": {
+      "title": "Die Signatur ist gültig",
+      "detail": "Wer sie erstellt hat, konnte den Schlüssel dieser Adresse für diese Nachricht verwenden. Wer das war, wann es war und wem Coins gehören, zeigt sie nicht."
+    },
+    "invalid": {
+      "title": "Die Signatur passt nicht",
+      "detail": "Sie wurde nicht für genau diese Adresse und Nachricht erstellt. Jedes Zeichen der Nachricht zählt, auch Leerzeichen und Zeilenumbrüche."
+    },
+    "unsupported": {
+      "title": "Kassiber kann diese Signatur nicht prüfen",
+      "detail": "Geprüft werden Adressen mit einem einzelnen Schlüssel: BIP322 (Simple) für SegWit und Taproot sowie das ältere Bitcoin-Nachrichtenformat. Die Signatur kann trotzdem in Ordnung sein."
+    },
+    "wrongAddress": "Das ist keine Bitcoin-Adresse.",
+    "failed": "Die Signatur konnte nicht geprüft werden."
   },
   "explorer": {
     "deposit": "Empfang",
@@ -993,11 +1019,11 @@
   "scanner": {
     "title": "Wallet-Export scannen",
     "scanTitle": "{{title}} scannen",
-    "description": "Scanne einen Output-Descriptor, einen xpub-Familien-Export oder eine BBQR-Sequenz von einem Wallet-Display.",
+    "description": "Scanne einen Descriptor, einen erweiterten öffentlichen Schlüssel oder einen animierten QR-Code von einem Wallet-Display.",
     "mode": {
       "auto": "Auto",
       "single": "Einzel-QR",
-      "bbqr": "BBQR"
+      "animated": "Animiert"
     },
     "status": {
       "startingCamera": "Kamera wird gestartet.",
@@ -1006,9 +1032,9 @@
       "cameraUnavailable": "Kamera nicht verfügbar.",
       "walletScanned": "Wallet-QR gescannt.",
       "scanFailed": "Scan fehlgeschlagen.",
-      "bbqrFrames": "BBQR {{received}} / {{total}} Frames gescannt.",
-      "bbqrComplete": "BBQR vollständig: {{received}} / {{total}} Frames gescannt.",
-      "lookingBbqr": "Suche nach BBQR-Frames.",
+      "frames": "{{received}} / {{total}} Frames gescannt.",
+      "complete": "Vollständig: {{received}} / {{total}} Frames gescannt.",
+      "lookingAnimated": "Suche nach einem animierten QR-Code.",
       "lookingSingle": "Suche nach einem einzelnen QR.",
       "lookingWallet": "Suche nach einem Wallet-QR."
     },
@@ -1016,30 +1042,20 @@
       "ready": "Bereit zur Verwendung",
       "cameraBlocked": "Kamera blockiert",
       "startingCamera": "Kamera wird gestartet",
-      "bbqrProgress": "BBQR {{received}}/{{total}}",
-      "collectingBbqr": "BBQR wird gesammelt",
+      "progress": "Frames {{received}}/{{total}}",
+      "collectingFrames": "Frames werden gesammelt",
       "scanningQr": "QR wird gescannt",
       "scanningWallet": "Wallet-QR wird gescannt"
     },
-    "bbqrType": "BBQR-Typ {{type}}",
+    "frames": "Gescannte Frames",
     "cameraFallback": "Kamera {{index}}",
     "scannedNote": "Wallet-Material gescannt. Prüfe das eingefügte Feld, nachdem du es übernommen hast.",
     "couldNotStart": "Die Kamera konnte nicht gestartet werden.",
     "couldNotSwitch": "Die Kamera konnte nicht gewechselt werden.",
     "useScannedText": "Gescannten Text verwenden",
     "messages": {
-      "emptyFrame": "Leerer QR-Frame ignoriert.",
-      "waitingBbqr": "Warte auf einen BBQR-Frame.",
-      "bbqrInSingle": "BBQR-Frame erkannt; wechsle zu Auto oder BBQR, um ihn zu sammeln.",
-      "hex": "BBQR-HEX-Inhalt konnte nicht dekodiert werden.",
-      "base32": "BBQR-Base32-Inhalt konnte nicht dekodiert werden.",
-      "base32Padding": "BBQR-Base32-Füllbits konnten nicht dekodiert werden.",
-      "malformed": "Fehlerhafte BBQR-Frames konnten nicht dekodiert werden.",
-      "empty": "Der gescannte BBQR-Inhalt war leer.",
-      "inflate": "Der BBQR-Inhalt konnte nicht entpackt werden.",
-      "notUtf8": "Der gescannte BBQR-Inhalt ist kein gültiger UTF-8-Text.",
-      "unsupportedEncoding": "Die BBQR-Kodierung {{encoding}} wird nicht unterstützt.",
-      "notWalletMaterial": "BBQR-Typ {{type}} ist kein Wallet-Export und kein Descriptor.",
+      "waitingFrames": "Warte auf einen animierten QR-Code.",
+      "framesInSingle": "Das ist ein animierter QR-Code. Wechsle zu Auto, um ihn zu sammeln.",
       "cameraNotFound": "Keine Kamera gefunden.",
       "cameraDenied": "Erlaube Kassiber in den Systemeinstellungen den Zugriff auf die Kamera."
     }
@@ -1067,6 +1083,16 @@
     "save": "Wallet speichern",
     "choose": "Wähle anhand des Skripts und der ersten Adresse ein Konto aus.",
     "invalid": "Export konnte nicht gelesen werden. Prüfe das Netzwerk des Buchs und verwende einen öffentlichen Deskriptor, einen BSMS-Datensatz, einen Kontoschlüssel oder ein einzelnes QR-Bild.",
+    "frames": "Inhalt eines QR-Codes",
+    "refused": {
+      "not_a_wallet": "Dieser QR-Code enthält keine öffentliche Bitcoin-Wallet, die Kassiber lesen kann.",
+      "private_key": "Dieser QR-Code enthält einen privaten Schlüssel. Kassiber hat ihn nicht behalten. Exportiere stattdessen das öffentliche Konto.",
+      "cosigner_key": "Dieser QR-Code enthält einen einzelnen Schlüssel einer Multisig-Wallet. Exportiere die ganze Wallet aus der App, die sie erstellt hat.",
+      "mixed_frames": "Diese Frames gehören zu verschiedenen QR-Codes. Beginne mit einem einzigen Export von vorne.",
+      "too_large": "Dieser Export ist zu groß.",
+      "missing_frames": "Einige Frames fehlen. Scanne den animierten QR-Code oder lege alle Frames in eine Textdatei.",
+      "unreadable": "Dieser QR-Code ist beschädigt oder hat ein unbekanntes Format. Zeige den Export erneut an."
+    },
     "hidden": "Deaktiviere den Datenschutzmodus, um eine Wallet zu importieren."
   },
   "add": {
@@ -3008,6 +3034,7 @@
       "notFound": "{{device}} nicht gefunden. Schließe das Gerät an, entsperre es und versuche es erneut.",
       "multiple": "Mehrere Geräte vom Typ {{device}} sind angeschlossen. Lass nur eines angeschlossen.",
       "busy": "{{device}} lässt sich nicht öffnen. Schließe andere Wallet-Apps und prüfe die USB-Berechtigungen.",
+      "pending": "Auf {{device}} ist noch eine frühere Anfrage offen. Beantworte sie dort oder schließe das Gerät neu an und versuche es dann erneut.",
       "app": "Entsperre deinen {{device}} und öffne die Bitcoin-App, im Testnetzwerk „Bitcoin Test“.",
       "refused": "Die Anfrage wurde auf {{device}} abgelehnt.",
       "network": "{{device}} oder dieses Buch verwendet ein anderes Bitcoin-Netzwerk. Prüfe beide und versuche es erneut.",

@@ -306,6 +306,7 @@ pub fn prime(_app: &mut App) {}
 pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-smart-import", inbox::scene),
     ("wallets-smart-import-plan", inbox::scene_plan),
+    ("wallets-smart-import-reviews", inbox::scene_reviews),
     ("wallets-smart-import-coverage", inbox::scene_coverage),
     ("wallets-smart-import-details", |a| {
         inbox::scene_details(a, false)

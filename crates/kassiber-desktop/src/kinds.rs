@@ -42,12 +42,14 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.chain_analysis.cases.compare",
     "ui.chain_analysis.labels.list",
     "ui.chain_analysis.acquire.plan",
+    "ui.chain_analysis.follow.plan",
     "ui.chain_analysis.cases.save",
     "ui.chain_analysis.cases.delete",
     "ui.chain_analysis.labels.upsert",
     "ui.chain_analysis.labels.delete",
     "ui.chain_analysis.labels.import",
     "ui.chain_analysis.acquire.apply",
+    "ui.chain_analysis.follow.start",
     "ui.chain_analysis.sources.plan",
     "ui.chain_analysis.sources.authorize",
     "ui.chain_analysis.sources.list",
@@ -245,6 +247,8 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.wallets.signers",
     "ui.wallets.signers.rename",
     "ui.wallets.addresses",
+    "ui.wallets.verify_message",
+    "ui.wallets.labels",
     "ui.wallets.checkpoints.list",
     "ui.wallets.checkpoints.add",
     "ui.wallets.checkpoints.remove",
@@ -523,6 +527,7 @@ pub fn is_read(kind: &str) -> bool {
             | "ui.wallets.groups.activity"
             | "ui.wallets.groups.options"
             | "ui.wallets.addresses"
+            | "ui.wallets.labels"
     ) || kind.ends_with(".list")
         || kind.ends_with(".snapshot")
         || kind.ends_with(".summary")
@@ -558,7 +563,10 @@ const NOT_BOOK_BOUND: &[&str] = &[
 pub fn is_book_mutation(kind: &str) -> bool {
     !is_read(kind)
         // Explicit and ticket-bound. Never retry these private reads on a refresh.
-        && !matches!(kind, "ui.reports.private_origins" | "ui.transactions.raw")
+        && !matches!(
+            kind,
+            "ui.reports.private_origins" | "ui.transactions.raw" | "ui.wallets.verify_message"
+        )
         && !ALLOWED_WHILE_LOCKED.contains(&kind)
         && !NOT_BOOK_BOUND.iter().any(|p| kind.starts_with(p))
         && !kind.ends_with(".cancel")

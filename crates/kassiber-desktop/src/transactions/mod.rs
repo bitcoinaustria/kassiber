@@ -65,6 +65,8 @@ pub struct Dash {
 
 pub struct TxUi {
     timeline: timeline::Timeline,
+    answers: timeline::answer::Answers,
+    tails: timeline::tail::Tails,
     pub period: Period,
     pub filters: Filters,
     pub rows: Vec<Row>,
@@ -79,6 +81,8 @@ pub struct TxUi {
     more_failed: bool,
     /// The args (JSON) of the rows on screen; a change starts a fresh load.
     pub list_key: String,
+    /// The args the rows on screen answered.
+    shown_key: String,
     /// In-flight list requests in send order: (args key, is a next-page load). None: asked
     /// before a book switch, dropped when it answers.
     pub queue: VecDeque<(Option<String>, bool)>,
@@ -125,6 +129,8 @@ impl Default for TxUi {
     fn default() -> Self {
         TxUi {
             timeline: Default::default(),
+            answers: Default::default(),
+            tails: Default::default(),
             period: Period::Auto,
             filters: Filters::default(),
             rows: vec![],
@@ -137,6 +143,7 @@ impl Default for TxUi {
             loading_more: false,
             more_failed: false,
             list_key: String::new(),
+            shown_key: String::new(),
             queue: VecDeque::new(),
             dash: None,
             dash_key: String::new(),
@@ -541,6 +548,7 @@ fn dash_args(ui: &TxUi) -> Value {
 /// in the URL, the sort in `kb.ui`, the reads in React Query's cache: kept. A running export
 /// keeps its dialog until it answers.
 pub fn on_leave(app: &mut App) {
+    timeline::answer::leave(app);
     let ui = &mut app.txs;
     ui.timeline = Default::default();
     ui.popup = None;
@@ -574,7 +582,9 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let changed = step(app);
     let prefetched = timeline::poll(app);
     let paths = timeline::paths::poll(app);
+    let answers = timeline::answer::poll(app, tx) | timeline::tail::poll(app);
     let folded = if app.txs.timeline.open
+        && !app.txs.answers.showing()
         && !app.txs.expanded
         && !app.prefs.hide_sensitive()
         && !app.locked
@@ -587,7 +597,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     } else {
         app.txs.timeline.fold.clear()
     };
-    export::poll(app, tx) || changed || prefetched || paths || folded
+    export::poll(app, tx) || changed || prefetched || paths || answers || folded
 }
 
 /// Headless runs render on a virtual clock: load the screen's reads before frame 0 (scenes).
@@ -703,8 +713,11 @@ fn step(app: &mut App) -> bool {
     if !waiting_auto {
         let fiat = fiat_mode(app);
         let ui = &app.txs;
-        let args =
-            list_args(&ui.filters, ui.resolved(), ui.years(), fiat, &ui.candidates).to_string();
+        let mut args = list_args(&ui.filters, ui.resolved(), ui.years(), fiat, &ui.candidates);
+        if ui.timeline.open {
+            args["questions"] = json!(true);
+        }
+        let args = args.to_string();
         if args != app.txs.list_key {
             app.txs.list_key = args.clone();
             app.txs.queue.push_back((Some(args.clone()), false));
@@ -763,6 +776,8 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         "txs.list" => on_list(app, r),
         "txs.timeline" => timeline::reply(app, r),
         "txs.timeline.paths" => timeline::paths::reply(app, r),
+        other if other.starts_with(timeline::tail::TAG) => timeline::tail::reply(app, other, r),
+        other if other.starts_with(timeline::answer::TAG) => timeline::answer::reply(app, other, r),
         "txs.dash" => on_dash(app, r),
         "txs.loans" if r.error.is_none() => {
             app.txs.loans = r.data["marks"]
@@ -982,6 +997,7 @@ fn on_list(app: &mut App, r: &Reply) {
         ui.row_ids = new_rows.iter().map(|r| r.id.clone()).collect();
         ui.rows = new_rows;
         ui.generation = next_version();
+        ui.shown_key = ui.list_key.clone();
         ui.refilter(fiat);
     }
     ui.total = d["total"]
@@ -1021,7 +1037,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
         app.txs.export.open = false;
         return true;
     }
-    if app.txs.timeline.fold.clear() {
+    if app.txs.answers.close() || app.txs.tails.close() || app.txs.timeline.fold.clear() {
         return true;
     }
     if app.txs.expanded {
@@ -1075,6 +1091,10 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
     if app.ov.add_open {
         crate::overview::add_connection::dialog(app, cx, tk, layer);
+    }
+    // "My own wallet" on the timeline links here, without leaving the date.
+    if crate::custody::link::is_open(app) {
+        crate::custody::link::dialog(app, cx, tk, layer);
     }
     let timeline = ui.timeline.open && !ui.expanded;
     if !timeline

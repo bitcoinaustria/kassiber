@@ -121,6 +121,7 @@ pub fn execute_with_sources(
         // `projection.index_revision`: publishes a stale index first.
         "index.revision" => watches::revision_for(conn, scope.profile_id, sources),
         "acquire.plan" => acquisition::plan(conn, scope.profile_id, &args, sources),
+        "follow.plan" => acquisition::plan_follow(conn, scope.profile_id, &args),
         "acquire.apply" => acquisition::apply(conn, scope.profile_id, &args, sources, runtime),
         "sources.plan" | "sources.authorize" | "sources.list" | "sources.revoke"
         | "sources.run" => {
@@ -372,6 +373,7 @@ pub fn is_write(operation: &str) -> bool {
             | "sources.plan"
             | "sources.list"
             | "acquire.plan"
+            | "follow.plan"
     )
 }
 

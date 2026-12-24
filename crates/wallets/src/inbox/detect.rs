@@ -6,8 +6,36 @@ fn unknown() -> Candidate {
     Candidate::new("unknown", "unsupported", "unknown")
 }
 
+/// Sparrow's own wallet file, recognized by its header or JSON field names.
+/// Nothing in it is decoded: it may hold a seed. The owner exports the
+/// descriptor in Sparrow instead.
+pub(super) fn sparrow_wallet(path: &Path, bytes: &[u8]) -> bool {
+    let has = |part: &[u8], within: usize| {
+        bytes[..bytes.len().min(within)]
+            .windows(part.len())
+            .any(|w| w == part)
+    };
+    // Encrypted database; plain database (H2 is not Sparrow's alone, so its
+    // file ending counts too); encrypted and plain files of older versions.
+    bytes.starts_with(b"H2encrypt\n") && bytes.get(18..24) == Some(b"SPRW1\n")
+        || bytes.starts_with(b"H:2,")
+            && has(b"blockSize:", 256)
+            && path.to_string_lossy().ends_with(".mv.db")
+        || bytes.starts_with(b"U1BSVz") && !has(b",", 256)
+        || bytes.trim_ascii_start().starts_with(b"{")
+            && ["\"keystores\"", "\"scriptType\"", "\"policyType\""]
+                .iter()
+                .all(|key| has(key.as_bytes(), usize::MAX))
+}
+
+/// A name or prefix of signing material. A JSON field holding nothing
+/// (`"xprv": null`, as a watch-only wallet writes it) is no such name.
 fn private_marker(text: &str) -> bool {
+    static EMPTY: OnceLock<regex::Regex> = OnceLock::new();
     static PRIVATE: OnceLock<regex::Regex> = OnceLock::new();
+    let text = EMPTY
+        .get_or_init(|| regex::Regex::new(r#""[^"\\]*"\s*:\s*(?:null|"")\s*([,}])"#).unwrap())
+        .replace_all(text, "$1");
     PRIVATE
         .get_or_init(|| {
             regex::Regex::new(concat!(
@@ -16,7 +44,7 @@ fn private_marker(text: &str) -> bool {
             ))
             .unwrap()
         })
-        .is_match(text)
+        .is_match(&text)
 }
 
 /// Only a single, complete table can use the same tax reader as a delimited
@@ -126,9 +154,26 @@ pub(super) fn classify(bytes: &[u8]) -> Candidate {
     {
         return Candidate::ask("document", "review_evidence");
     }
-    let Ok(text) = csv::utf8(bytes) else {
-        return Candidate::blocked("opaque_backup");
-    };
+    match csv::utf8(bytes) {
+        Ok(text) => classify_text(text),
+        Err(_) => latin1_statement(bytes),
+    }
+}
+
+/// Banks also export Latin-1, which the statement importer reads. It is no
+/// other source's encoding here, so anything else stays opaque.
+fn latin1_statement(bytes: &[u8]) -> Candidate {
+    if !bytes.contains(&0) {
+        let text: String = bytes.iter().map(|&b| char::from(b)).collect();
+        let item = classify_text(&zeroize::Zeroizing::new(text));
+        if is_statement(item.format) {
+            return item;
+        }
+    }
+    Candidate::blocked("opaque_backup")
+}
+
+fn classify_text(text: &str) -> Candidate {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return unknown();
@@ -138,7 +183,15 @@ pub(super) fn classify(bytes: &[u8]) -> Candidate {
     }
     let masked = workbook::keys::masked(text);
     if masked != text {
-        return Candidate::blocked("private_material");
+        // Keys Kassiber can watch and nothing else, by the wallet setup's
+        // rules. Its isolated reader checks the file again before use.
+        return match crate::public_reader::fingerprint(trimmed) {
+            Some(hash) => Candidate {
+                table_hash: Some(hash),
+                ..Candidate::ask(WALLET_EXPORT, "wallet_export")
+            },
+            None => Candidate::blocked("private_material"),
+        };
     }
     if trimmed.starts_with(['{', '[']) && trimmed.contains("\"datetime\"") {
         if let Some(count) = super::super::wasabi::history_count(trimmed) {

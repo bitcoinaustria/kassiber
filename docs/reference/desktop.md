@@ -592,6 +592,13 @@ edited previews open, including unfinished tags, attachment labels and
 links, acquisition classifications and BTCPay review choices. A link draft
 stays with its transaction. Cancelling the link dialog clears the draft.
 
+Address and coin labels imported from a BIP329 file match too, as long as a
+wallet of the book owns the address or coin. A labelled address opens its
+wallet's **Addresses** tab at that index. If the address is not in that list,
+for example because it belongs to a retired key, **Coins** opens instead. A labelled coin opens the
+transaction that created it. `wallet` followed by a word searches labels
+as well. Up to eight appear, newest import first.
+
 Search uses the current snapshot and local reads only. After typing pauses,
 the palette checks full transaction records for older notes and tags or
 resolves a transaction ID. If the full-record search fails, for example
@@ -770,6 +777,18 @@ or the page. With the diagram focused, use Left and Right for one period,
 Shift with an arrow for half a window, or Home and End for the first and
 last active periods. Use + and − to zoom and 0 to restore the default zoom.
 
+Both scales can be dragged, as on a price chart. Drag the dates above the
+diagram to squeeze or stretch time: the date under the pointer follows it and
+the last one stays. Drag the wallet names to squeeze or stretch the rows, down
+to one line for each wallet. A double-click on either restores its usual size.
+The diagram follows the hand smoothly and comes to rest on whole periods.
+A pinch or the mouse wheel over the wallet names changes the row height too,
+and so do Alt+Up and Alt+Down with the diagram focused. When the rows need to
+scroll, dragging the diagram moves through them and through time at once.
+Keep pinching or turning the wheel past the last zoom step and days become
+months, or months days, at the date under the pointer. The end of a pinch or
+one step of the wheel does not cross that limit.
+
 For large selections, the timeline first reads counts for all matching
 periods from the book. Scroll or jump directly to an old date without
 loading the intervening transactions. The app reads wallet previews around
@@ -783,21 +802,111 @@ An ellipsis skips periods without matching transactions. Undated rows,
 including placeholder timestamps, have a separate column. Neither an
 empty interval nor the end of the list establishes wallet coverage.
 
-When dates extend beyond the window, drag the highlighted range in the
-navigator below the wallet lanes. Select a year to jump to it. A dot marks
-a group with a history gap. Selecting it opens the first affected transaction.
-For a single year or when year labels would not fit, the navigator groups
-active periods into smaller intervals. Undated rows keep their own target.
-The bars show transaction counts on a square-root scale. Hover or focus a
-group for its exact count across all filtered wallets.
+Every wallet of the selection keeps its row at all dates as long as all of
+them fit. With more wallets the diagram shows those active in the visible
+dates and scrolls. Its height never changes under a drag.
 
-The **history gaps** count covers matching transactions with a journal
-reason for missing wallet or acquisition history. It skips excluded rows
+A navigator below the wallet lanes shows the whole filtered history. It has
+the look and controls of the one under the Overview chart. Its bars count
+transactions on a square-root scale. Drag the window to move through time and
+the handles at its edges to choose how much the diagram shows. Press anywhere
+else to bring the window there, and double-click to return to the default
+zoom at the latest dates. If you pull a handle past what fits, days become
+months and months become years. A very short window changes to shorter
+periods. With a handle or the window focused, use the arrow keys, Shift with
+an arrow, Home and End. Hover over the navigator to read the dates of the
+window. A dot marks a stretch with a history gap. For a single year or when
+year labels would not fit, the bars group active periods into smaller
+intervals.
+
+History gaps are part of the **gaps** count. They cover matching transactions with a journal
+reason for missing wallet or acquisition history. They skip excluded rows
 and reasons that need more evidence to interpret. Use the count to step
 through affected transactions. The explanation offers **Import history** or
 **Connect wallet**. Choose the source and target in setup. Closing setup
 keeps your place. **Next review** appears when it reaches additional
 transactions to review or when gap details are hidden.
+
+A payment is **unexplained** without a name, note, tag, classification,
+commercial match or link to another own wallet. Among these the core looks
+for likely transfers between own wallets: the same asset, at most 72 hours
+apart, a plausible fee, and no second payment that fits either side. An
+arrival up to 30 days later still counts if next to nothing is missing beside
+the recorded fee. The card then asks more carefully whether the
+payment arrived here. A payment nothing fits on its own can also have arrived
+in two or three parts, if they add up to exactly what was sent within 72 hours
+and in no second way. The
+timeline draws such a match as a dashed arrow without waiting for the
+pointer, and a button counts them, because without the link the payment
+books as a sale.
+
+Select either end or use the button to open a card beside the payment. It
+names the wallets and amounts, every part of a split arrival included, gives the reasons for the match and shows
+what a link would change in the estimated tax or gain, calculated on a copy
+of the book. **That's right** links them all. **No** declines the match for
+good, and each payment asks on its own again. For two payments **Details**
+opens **Link manually** with every figure. A match is never booked without an answer.
+
+**May be missing** is an extra lane for coins that seem to have gone to a
+wallet Kassiber does not know. It appears for two findings. An exchange paid
+out Bitcoin and no matching receipt was found in any wallet. Or coins left for an unknown
+address and came back, and observed spends prove the way there and back. The
+dashed box then spans the time in between. The card asks **Is a wallet
+missing here?** and offers to add that wallet, to find the receipt yourself
+or to record a payment. For a proven way back you can also join both ends if
+you no longer have the wallet. The card names the difference that then
+counts as network fees and shows the effect before you confirm.
+
+**Follow the coins** looks up what happened to a sent Bitcoin payment
+afterwards, without a time limit. The card first names the server it would
+ask and says what that server learns. Only **Look it up** sends anything. The
+lookup runs in the background and can be cancelled. Its answer is kept, also
+when the card is closed, and shown with its date until you **Look again**.
+Kassiber follows just the outputs that make up the payment, three spends
+deep, and six with **Look further**:
+
+| Finding | What the card offers |
+| --- | --- |
+| **All of it came back** | Join both ends. The fees on the way and the effect are shown first |
+| **Part of it came back** | How much is still elsewhere, and adding the missing wallet |
+| **The coins are still there** | Adding that wallet, or recording a payment |
+| **Nothing came back** | Recording a payment, or looking further |
+
+A new wallet starts with every address on the way filled in. Remove the ones
+that are not yours. After its first sync the two ends link by themselves.
+
+It stops at payments to many people and at coinjoins, because from there the
+coins could be anybody's. Once other coins join on the way, an amount is only
+an upper limit and nothing can be joined. The way proves where coins went,
+not whose wallet held them, so Kassiber never books it by itself.
+
+A lane is hatched after the last row of an imported file. An empty stretch
+there means that nobody knows, not that nothing happened. Select it to
+import a newer file or to note that nothing has happened since. Live
+connections and wallets sharing a name are not hatched.
+
+The **gaps** button counts and steps through likely own transfers first,
+then missing wallets, then missing history. Hatched stretches are not
+counted.
+
+Other unexplained payments ask quietly beside their arrow, **From?** or
+**To?**. The tag button goes through them one after another. The card shows
+the payment's value at the time, says how it is booked now and what each
+answer would change:
+
+| Answer | What happens |
+| --- | --- |
+| **Bought**, **Paid**, **Sold** | Saved at once as the recorded kind |
+| **Earned** | The core previews it first. Changed yearly figures are shown for confirmation. Without a change it applies directly |
+| **From / To my other wallet** | Search for the other payment, or add the missing wallet |
+| **I don't remember** | Leaves a remark so the payment stops asking. The books stay as they are |
+
+The notification after an answer offers **Undo** as long as nobody has
+changed the same fields again. Undoing a link removes it, including any
+change made to it since. Until the journals have been recalculated,
+the timeline keeps the links of the last run. A quarantined payment is not
+part of this because Review already explains it. The timeline asks nothing
+before the first journal run, and nothing in either privacy mode.
 
 Select a card or an individual incoming or outgoing label to inspect
 events in chronological order. A card previews the first gap if present,
@@ -1124,6 +1233,10 @@ says whether its Bitcoin app is ready. Choose the device, its address type and
 account number, then **Read from device** and confirm on the device if it asks.
 A BitBox02 shows a pairing code to compare first. Close other wallet apps, since
 only one can use a device. **Stop reading**, Back or Escape keep the form. The
+device itself may still show the request. Answer it there or reconnect the
+device before the next read of that model. A read uses the device of that model
+connected at that moment, so compare the fingerprint and the first addresses in
+the review. With two devices of one model connected, only an export works. The
 key then goes through the same review as an export, and nothing is saved before
 **Save wallet**. The path is the standard one for the address type
 (`m/84'`, `m/49'`, `m/44'` or `m/86'`) in the book's network. Use an export for
@@ -1131,9 +1244,15 @@ other paths, for multisig and for Trezor, Jade, Passport and Specter DIY.
 Kassiber cannot sign, collect a PIN or a passphrase, or change the device.
 
 For an export, paste a public descriptor, a supported plaintext BSMS coordinator record or an
-account key, scan a QR code, or choose or drop a public file. A PNG or
-JPEG must contain a single QR code. Keep backups and recovery words out
-of the form. Anyone with an account key can follow the wallet's activity.
+account key, scan a QR code, or choose or drop a public file. Animated QR
+codes work in both common formats, BBQR and BC-UR (`ur:crypto-account`,
+`ur:crypto-hdkey`, `ur:crypto-output` and `ur:bytes`): hold the camera on the
+display until every frame is in. The camera scanner needs macOS. Elsewhere, put
+the text of all frames into one file, one frame per line, or use a PNG or JPEG
+with a single QR code. A transaction, a private key, one key of a multisig
+wallet, frames of two exports and exports over 64 KiB are refused with the
+reason. An account code usually offers several address types; select one as with
+a Bitcoin Core export. Keep backups and recovery words out of the form. Anyone with an account key can follow the wallet's activity.
 
 Choose the address type from the original wallet for a bare xpub or tpub.
 A Bitcoin Core export can contain several accounts. Select one and compare
@@ -1141,6 +1260,9 @@ its network, policy, key origins when available, and first addresses on the
 original wallet before choosing **Save wallet**. A new unbound book defaults
 to mainnet. Select the correct book network before importing test-family
 keys. Checking an export is local. Sync after saving is opt-in.
+
+A new Bitcoin or Liquid wallet starts on the server that most of the book's
+active wallets use, or on the default server. Choosing a server contacts none.
 
 For a Bitcoin descriptor wallet, **Details → Output descriptor** lets you
 show the checksummed public descriptor as text or QR, copy it for 30 seconds,
@@ -1163,6 +1285,8 @@ totals and outpoints before appending them. A failed request offers **Retry**.
 If an older daemon omits the page number, the loaded rows stay visible.
 Update the daemon or use the bundled version to load further pages.
 Sort the loaded rows by size, chain date or outpoint.
+A label imported for the coin, or else for its address, stands in front of
+the branch and index.
 The breakdown above the table describes the first page and indicates when
 that sample is partial. Selecting a coin looks up its transaction locally.
 Hiding values masks labels and identifiers and removes the copy controls.
@@ -1175,11 +1299,26 @@ receive and change branches independently. This requires a bound book, matching
 account branches and a fresh local BDK observation from an Electrum sync.
 The tab is hidden while sensitive details are hidden. Enter an index such as
 `42` or `#42` to jump both lists to that row. Clear the field to start at zero.
-Scrolling loads 50 more entries on that branch. The display groups characters
-in fours. Selection, Copy and CSV export keep the full address without spaces.
+Scrolling loads 50 more entries on that branch. Bitcoin addresses are shown in
+groups of four characters, here and wherever the app lists them: coins, key
+exposure, the transaction graph, Chain Analysis, address checks and wallet
+setup. Selection, Copy and CSV export keep the full address without spaces.
+An address pasted in groups into an address check, a wallet's address list or
+the search is read as the address.
+A label imported for an address stands above it, whether or not the address
+was ever used. Labels are names only and stay out of the CSV.
 **Not observed** means the local snapshot has no output for that address.
 An address beyond the scan horizon may already have been used. Browsing
 neither reserves addresses nor changes the sync range.
+
+**Check signature** in the same tab, or **Check a signed message** in the
+search from any page, checks a message someone signed elsewhere. Enter any
+Bitcoin address, the message and the signature. Kassiber answers on
+this computer whether they fit, and saves nothing
+([what it covers](daemon.md#signed-messages)). A valid signature means that
+whoever made it could use the address's key for this message. It does not show
+who that was, when, or who owns coins, and it never changes ownership evidence
+or source-of-funds facts.
 
 Turn on **Key exposure** to check both branches against the wallet's
 [local report](key-exposure.md). The switch starts off and the desktop
