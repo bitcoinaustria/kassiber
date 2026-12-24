@@ -1270,6 +1270,7 @@
       "rebuildPricing": "Preis-Cache, Kurse aktualisieren, neu bewerten",
       "coarsePricingReview": "Tageskurse, grobe Preise, Prüfung",
       "bitcoinRails": "Lightning, Liquid, L-BTC, Layer-Wechsel, Ebenenwechsel, Buchwertfortführung, Buchwert, Anschaffungskosten",
+      "priceHistory": "fehlende Kurse, historische Kurse, Kurse laden, Kraken, DefiLlama",
       "krakenHistory": "OHLCVT, Offline-Preise, historische Kurse, Import",
       "bundledRates": "Stundenpreise, integrierte Kurse, mitgelieferte Kurse, offline",
       "bookNetwork": "Mainnet, Testnet, Signet, Regtest, Umgebung",
