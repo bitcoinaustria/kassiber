@@ -228,7 +228,7 @@ pub fn asset_badge_at(
     } else {
         provider(c)
     };
-    let icon = super::icon::badge(app, tk, c, side);
+    let icon = super::icon::badge(app, c, side);
     // A picture or a provider tile marks its rail in the corner where the rail is not plain
     // bitcoin.
     let marks_rail = icon.is_some() || brand.is_some();

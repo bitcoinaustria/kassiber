@@ -980,7 +980,7 @@ mod tests {
     #[test]
     fn a_wallet_icon_is_read_only_with_a_private_key_and_a_known_picture() {
         let key = wallet_key("/private-set|w|p", "savings");
-        let icons = json!({&key: [6, 5], "savings": [0, 0], (wallet_key("b", "x")): [8, 0],
+        let icons = json!({&key: [6, 5], "savings": [0, 0], (wallet_key("b", "x")): [7, 0],
             (wallet_key("b", "y")): [0, 6], (wallet_key("b", "z")): "vault"});
         let prefs = UiPrefs::read(&json!({"ui": {"walletIcons": icons}}));
         assert_eq!(*prefs.wallet_icons, [(key, [6, 5])].into());

@@ -286,7 +286,7 @@ impl FirstMatch {
 
 fn logo(a: &App, cx: &Cx<App>, tk: &Tk, c: &Conn) -> El {
     let size = tk.r(1.1);
-    if let Some(icon) = super::icon::badge(a, tk, c, size) {
+    if let Some(icon) = super::icon::badge(a, c, size) {
         return icon;
     }
     let bytes = match c.asset_label() {
@@ -891,20 +891,18 @@ mod tests {
         rt
     }
 
-    /// From the menu to the sidebar: initials are the only picture with a text to look for.
+    /// From the menu to the sidebar.
     #[test]
     fn a_picture_chosen_on_the_wallet_page_shows_there_and_in_the_sidebar() {
         let mut rt = navigation((1440., 900.));
         rt.update(|a, _| a.shell.book = Some("root|w|p".into()));
-        let shown = |rt: &rune::Runtime<App>| {
-            let initial = |e: &rune::ElementInfo| !e.exiting && e.text.as_deref() == Some("T");
-            rt.elements().into_iter().filter(initial).count()
-        };
+        let rose = 4;
+        let shown = |rt: &rune::Runtime<App>| super::super::icon::tests::shown(rt, rose);
         assert_eq!(shown(&rt), 0);
         for key in [
             "wd-more",
             "wd-menu-icon",
-            "wd-icon-initials",
+            "wd-icon-hardware",
             "wd-icon-rose",
         ] {
             press(&mut rt, key);

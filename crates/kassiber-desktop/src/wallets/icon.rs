@@ -12,11 +12,11 @@ use crate::{
         dot, ic,
     },
 };
-use rune::{Color, El, Icon, col, row, text};
+use rune::{Color, El, Icon, col, row};
 use std::sync::Arc;
 
 /// Stored by position: append only.
-const PICTURES: [(&Icon, &str); 8] = [
+const PICTURES: [(&Icon, &str); 7] = [
     (&I::LOCK_KEYHOLE, "vault"),
     (&I::WALLET, "everyday"),
     (&I::TRENDING_UP, "savings"),
@@ -24,9 +24,7 @@ const PICTURES: [(&Icon, &str); 8] = [
     (&I::HEART, "donations"),
     (&I::SHIELD_CHECK, "multisig"),
     (&I::HARD_DRIVE, "hardware"),
-    (&I::USER, "initials"),
 ];
-const INITIALS: u8 = 7;
 /// Stored by position: append only.
 const COLORS: [(&str, &str); 6] = [
     ("#f59e0b", "amber"),
@@ -62,33 +60,27 @@ fn ink(color: u8) -> Color {
     ui::h(COLORS[usize::from(color)].0)
 }
 
-fn picture(tk: &Tk, label: &str, [picture, color]: Choice, side: f32) -> El {
-    let ink = ink(color);
-    let tile = row()
+fn tint(color: u8) -> Color {
+    ink(color).alpha(0.16)
+}
+
+fn picture([picture, color]: Choice, side: f32) -> El {
+    row()
         .size(side, side)
         .radius(side * 0.29)
         .center()
-        .fill(ink.alpha(0.16))
-        .a11y_hidden();
-    if picture != INITIALS {
-        return tile.child(ic(PICTURES[usize::from(picture)].0, side * 0.62, ink));
-    }
-    let initials: String = label
-        .split_whitespace()
-        .filter_map(|word| word.chars().next())
-        .take(2)
-        .flat_map(char::to_uppercase)
-        .collect();
-    let style = rune::TextStyle {
-        size: side * 0.41,
-        ..tk.tsm(650.)
-    };
-    tile.child(text(initials).font(style).color(ink))
+        .fill(tint(color))
+        .a11y_hidden()
+        .child(ic(
+            PICTURES[usize::from(picture)].0,
+            side * 0.62,
+            ink(color),
+        ))
 }
 
 /// The wallet's own picture, if the user chose one.
-pub(super) fn badge(a: &App, tk: &Tk, c: &Conn, side: f32) -> Option<El> {
-    Some(picture(tk, &c.label, chosen(a, &c.id)?, side))
+pub(super) fn badge(a: &App, c: &Conn, side: f32) -> Option<El> {
+    Some(picture(chosen(a, &c.id)?, side))
 }
 
 pub(super) fn open(a: &mut App) {
@@ -126,6 +118,7 @@ fn choices(tk: &Tk, title: &str, options: impl Iterator<Item = El>) -> El {
                 .flex_wrap()
                 .role("radiogroup")
                 .label(title.to_owned())
+                .focus_group()
                 .children(options),
         )
 }
@@ -157,7 +150,7 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
             })
     };
     let pictures = (0u8..).zip(PICTURES).map(|(i, (_, name))| {
-        option(name, i == now[0], 0, i).child(picture(tk, &c.label, [i, now[1]], tk.r(2.)))
+        option(name, i == now[0], 0, i).child(picture([i, now[1]], tk.r(2.)))
     });
     let colors = (0u8..)
         .zip(COLORS)
@@ -199,9 +192,15 @@ pub(super) fn scene(a: &mut App) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::app::Privacy;
+
+    /// The tiles of this colour on screen.
+    pub(in crate::wallets) fn shown(rt: &rune::Runtime<App>, color: u8) -> usize {
+        let tile = |e: &rune::ElementInfo| !e.exiting && e.fill == tint(color);
+        rt.elements().into_iter().filter(tile).count()
+    }
 
     #[test]
     fn a_picture_belongs_to_one_wallet_of_one_book_and_hides_with_amounts() {
