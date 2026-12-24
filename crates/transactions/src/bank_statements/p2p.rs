@@ -20,6 +20,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// `pricing_method` of a price that a booked payment wrote.
 pub const BOOKED: &str = "p2p_payment";
+/// Payments with a possible trade on one page of a statement: as many as one
+/// review books. Payments read for a page that finds fewer.
+const MAX_LISTED: usize = 50;
+const MAX_READ: usize = 1000;
 /// Payments one request may name.
 const MAX_PAYMENTS: usize = 250;
 /// Movements one window may hold before it says nothing useful any more.
@@ -73,9 +77,12 @@ impl Payment {
     fn resembles(&self, other: &Payment, days: i64) -> bool {
         self.amount == other.amount
             && self.currency == other.currency
-            && matching::day_number(&self.booking_date)
-                .zip(matching::day_number(&other.booking_date))
-                .is_none_or(|(a, b)| (a - b).abs() <= days)
+            && near(&self.booking_date, &other.booking_date, days)
+    }
+
+    fn facts(&self) -> (String, String, String) {
+        let day = self.booking_date.clone();
+        (day, self.amount.canonical(), self.currency.clone())
     }
 
     /// The evidence reference a booking writes beside its price.
@@ -134,6 +141,24 @@ impl Payment {
     }
 }
 
+/// An unknown day is near every other one.
+fn near(a: &str, b: &str, days: i64) -> bool {
+    matching::day_number(a)
+        .zip(matching::day_number(b))
+        .is_none_or(|(a, b)| (a - b).abs() <= days)
+}
+
+/// Days between the booking and the movement, either way.
+fn days(args: &Value) -> Result<i64> {
+    match get(args, "days") {
+        None | Some(Value::Null) => Ok(3),
+        Some(Value::Int(n)) if (0.into()..=31.into()).contains(n) => {
+            Ok(i64::try_from(n.clone()).expect("bounded days"))
+        }
+        _ => Err(invalid("days must be a whole number from 0 to 31")),
+    }
+}
+
 fn day(raw: &str) -> Option<String> {
     let (year, rest) = raw.split_once('-')?;
     let (month, day) = rest.split_once('-')?;
@@ -148,19 +173,12 @@ enum Named {
 
 pub struct Request {
     payments: Vec<Named>,
-    /// Days between the booking and the movement, either way.
     days: i64,
 }
 
 impl Request {
     pub(super) fn from_args(args: &Value) -> Result<Self> {
-        let days = match get(args, "days") {
-            None | Some(Value::Null) => 3,
-            Some(Value::Int(n)) if (0.into()..=31.into()).contains(n) => {
-                i64::try_from(n.clone()).expect("bounded days")
-            }
-            _ => return Err(invalid("days must be a whole number from 0 to 31")),
-        };
+        let days = days(args)?;
         let Some(Value::List(items)) = get(args, "payments") else {
             return Err(invalid("Name the payments to compare"));
         };
@@ -235,15 +253,35 @@ impl Book {
             prices: local_price::Cache::default(),
         })
     }
+
+    fn used(&self, payment: &Payment) -> bool {
+        let line = payment.line_id.as_ref();
+        line.is_some_and(|line| self.used_lines.contains(line))
+    }
+
+    /// The payment belongs elsewhere, or the owner said not to this movement.
+    fn refuses(&self, payment: &Payment, movement: &str) -> bool {
+        let named = |line: &String| (line.clone(), movement.to_owned());
+        let line = payment.line_id.as_ref().map(named);
+        self.used(payment) || line.is_some_and(|pair| self.decisions.rejected.contains(&pair))
+    }
 }
 
 /// Compare on one snapshot, or on the caller's own transaction.
 pub(super) fn compare(conn: &Connection, scope: &Scope<'_>, request: &Request) -> Result<Value> {
+    read(conn, |conn| answer(conn, scope, request))
+}
+
+pub(super) fn statement(conn: &Connection, scope: &Scope<'_>, asked: &Statement) -> Result<Value> {
+    read(conn, |conn| asked.answer(conn, scope))
+}
+
+fn read(conn: &Connection, answer: impl Fn(&Connection) -> Result<Value>) -> Result<Value> {
     if !conn.is_autocommit() {
-        return answer(conn, scope, request);
+        return answer(conn);
     }
     let tx = conn.unchecked_transaction().map_err(error)?;
-    let result = answer(&tx, scope, request);
+    let result = answer(&tx);
     kassiber_store::debug_assert_no_write(&tx, true, "bank payment comparison");
     tx.rollback().map_err(error)?;
     result
@@ -259,69 +297,177 @@ fn answer(conn: &Connection, scope: &Scope<'_>, request: &Request) -> Result<Val
         })
         .collect::<Result<Vec<_>>>()?;
     let mut book = Book::load(conn, scope)?;
-    let mut compared = Vec::new();
-    // Which of these payments each movement could belong to.
-    let mut fits = BTreeMap::<String, Vec<usize>>::new();
-    for (index, payment) in payments.iter().enumerate() {
-        let found = movements(conn, scope, &mut book, payment, request.days)?;
-        if let Ok(found) = &found {
-            for movement in found.iter().filter(|m| m.reasons.is_empty()) {
-                fits.entry(movement.id.clone()).or_default().push(index);
-            }
-        }
-        compared.push(found);
-    }
-    let alone = payments.len() == 1;
-    let mut listed = Vec::new();
-    for (index, (payment, found)) in payments.iter().zip(compared).enumerate() {
-        let (reason, found) = match found {
-            Ok(found) => (Value::Null, found),
-            Err(reason) => (s(reason), Vec::new()),
-        };
-        let candidates = found.iter().filter(|m| m.reasons.is_empty());
-        let contested = candidates.clone().flat_map(|m| fits[&m.id].iter().copied());
-        let open = candidates.clone().count();
-        let rivals = rivals(
-            conn,
-            scope,
-            &book,
-            &payments,
-            index,
-            contested,
-            request.days,
-        )?;
-        listed.push(dict([
-            ("payment", payment.to_value()),
-            ("reason", reason),
-            ("rivals", rivals.into()),
-            ("candidates", open.into()),
-            (
-                "movements",
-                // Movements that do not fit explain a single payment. In a
-                // longer list they would only hide the ones that do.
-                Value::List(
-                    found
-                        .iter()
-                        .filter(|m| alone || m.reasons.is_empty())
-                        .map(|m| {
-                            let mut shown = m.to_value();
-                            if m.reasons.is_empty() {
-                                let alone = rivals > 0 || open > 1 || m.replaces.is_some();
-                                let operation = operation(payment, request.days, m, alone);
-                                set(&mut shown, "operation", operation);
-                            }
-                            shown
-                        })
-                        .collect(),
-                ),
-            ),
-        ]));
-    }
+    let listed = (0..payments.len())
+        .map(|index| row(conn, scope, &mut book, &payments, index, request.days))
+        .collect::<Result<_>>()?;
     Ok(dict([
         ("input_version", book.version.into()),
         ("days", request.days.into()),
         ("rows", Value::List(listed)),
     ]))
+}
+
+/// One payment of the list, compared with the movements around it.
+fn row(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    book: &mut Book,
+    payments: &[Payment],
+    index: usize,
+    days: i64,
+) -> Result<Value> {
+    let payment = &payments[index];
+    let (reason, found) = match movements(conn, scope, book, payment, days)? {
+        Ok(found) => (Value::Null, found),
+        Err(reason) => (s(reason), Vec::new()),
+    };
+    let candidates: Vec<_> = found.iter().filter(|m| m.reasons.is_empty()).collect();
+    let contested = (0..payments.len()).filter(|i| {
+        candidates
+            .iter()
+            .any(|m| m.could_belong(book, payment, &payments[*i], days))
+    });
+    let rivals = rivals(conn, scope, book, payments, index, contested, days)?;
+    let alone = |m: &Movement| rivals > 0 || candidates.len() > 1 || m.replaces.is_some();
+    Ok(dict([
+        ("payment", payment.to_value()),
+        ("reason", reason),
+        ("rivals", rivals.into()),
+        ("candidates", candidates.len().into()),
+        (
+            "movements",
+            // Movements that do not fit explain a single payment. In a
+            // longer list they would only hide the ones that do.
+            Value::List(
+                found
+                    .iter()
+                    .filter(|m| payments.len() == 1 || m.reasons.is_empty())
+                    .map(|m| {
+                        let mut shown = m.to_value();
+                        if m.reasons.is_empty() {
+                            set(
+                                &mut shown,
+                                "operation",
+                                operation(payment, days, m, alone(m)),
+                            );
+                        }
+                        shown
+                    })
+                    .collect(),
+            ),
+        ),
+    ]))
+}
+
+/// A whole statement for the desktop: a file the owner picked, which is only
+/// read, or the lines saved in this book. It needs no account and imports
+/// nothing. The answer names the counterparty, so it is not for the assistant.
+pub struct Statement {
+    file: Option<String>,
+    days: i64,
+    offset: usize,
+}
+
+impl Statement {
+    pub(super) fn from_args(args: &Value) -> Result<Self> {
+        Ok(Self {
+            file: Some(text(args, "file_path").to_owned()).filter(|file| !file.is_empty()),
+            days: days(args)?,
+            offset: match get(args, "offset") {
+                None | Some(Value::Null) => 0,
+                Some(Value::Int(n)) => usize::try_from(n.clone())
+                    .map_err(|_| invalid("offset must be a whole number"))?,
+                _ => return Err(invalid("offset must be a whole number")),
+            },
+        })
+    }
+
+    /// Every payment with its counterparty, newest first.
+    fn payments(&self, conn: &Connection, scope: &Scope<'_>) -> Result<Vec<(Payment, String)>> {
+        const TOLD: [&str; 3] = ["counterparty_name", "remittance", "bank_reference"];
+        let saved = if store::tables_present(conn)? {
+            rows(
+                conn,
+                "SELECT id,amount,currency,booking_date,counterparty_name,remittance,bank_reference
+                 FROM bank_statement_lines WHERE profile_id=? ORDER BY booking_date DESC,id",
+                [scope.profile_id],
+            )?
+        } else {
+            Vec::new()
+        };
+        let mut known = BTreeMap::<_, Vec<String>>::new();
+        let mut listed = Vec::new();
+        for line in &saved {
+            let payment = Payment::parse(line, Some(text(line, "id").to_owned()));
+            // A line over zero is no payment.
+            let Ok(payment) = payment else { continue };
+            let told = TOLD.map(|key| text(line, key).to_owned());
+            listed.push((payment.clone(), told[0].clone()));
+            known
+                .entry((payment.facts(), told))
+                .or_default()
+                .extend(payment.line_id);
+        }
+        let Some(file) = &self.file else {
+            return Ok(listed);
+        };
+        let statement = super::read(&store::read_file(file)?, &super::ParseOptions::default())?;
+        let mut listed = Vec::new();
+        for line in statement.lines.into_iter().filter(|l| !l.amount.is_zero()) {
+            let mut payment = Payment {
+                amount: line.amount,
+                currency: line.currency,
+                booking_date: line.booking_date,
+                line_id: None,
+            };
+            let told = [line.counterparty_name, line.remittance, line.bank_reference]
+                .map(Option::unwrap_or_default);
+            let name = told[0].clone();
+            // A line imported before keeps its identity, and each only once.
+            payment.line_id = known.get_mut(&(payment.facts(), told)).and_then(Vec::pop);
+            listed.push((payment, name));
+        }
+        listed.sort_by(|(a, _), (b, _)| b.booking_date.cmp(&a.booking_date));
+        Ok(listed)
+    }
+
+    /// The payments from the offset on that a movement fits, up to a page.
+    fn answer(&self, conn: &Connection, scope: &Scope<'_>) -> Result<Value> {
+        let (payments, names): (Vec<_>, Vec<_>) = self.payments(conn, scope)?.into_iter().unzip();
+        let mut book = Book::load(conn, scope)?;
+        let mut listed = Vec::new();
+        let mut skipped = BTreeMap::from([("other_currency", 0), ("too_many_movements", 0)]);
+        let mut next = self.offset.min(payments.len());
+        let end = payments.len().min(next + MAX_READ);
+        while next < end && listed.len() < MAX_LISTED {
+            let mut row = row(conn, scope, &mut book, &payments, next, self.days)?;
+            if let Some(count) = skipped.get_mut(text(&row, "reason")) {
+                *count += 1;
+            }
+            if get(&row, "candidates") != Some(&0.into()) {
+                set(&mut row, "counterparty_name", s(names[next].as_str()));
+                listed.push(row);
+            }
+            next += 1;
+        }
+        Ok(dict([
+            ("input_version", book.version.into()),
+            ("total", payments.len().into()),
+            (
+                "next_offset",
+                if next < payments.len() {
+                    next.into()
+                } else {
+                    Value::Null
+                },
+            ),
+            (
+                "skipped",
+                dict(skipped.into_iter().map(|(why, n)| (why, n.into()))),
+            ),
+            ("rows", Value::List(listed)),
+        ]))
+    }
 }
 
 /// How many other payments could be meant instead: the ones in this request
@@ -376,6 +522,8 @@ struct Movement {
     wallet: String,
     asset: String,
     occurred_at: String,
+    /// `occurred_at` as the UTC day the window counts in.
+    day: String,
     principal: Option<i64>,
     fee: Option<i64>,
     price: Option<Price>,
@@ -385,6 +533,21 @@ struct Movement {
 }
 
 impl Movement {
+    /// Whether another payment in the list wants this movement of `own` too.
+    fn could_belong(&self, book: &Book, own: &Payment, other: &Payment, days: i64) -> bool {
+        other.buys() == own.buys()
+            && other.currency == own.currency
+            && near(&other.booking_date, &self.day, days)
+            && !book.refuses(other, &self.id)
+            && self
+                .price
+                .as_ref()
+                .zip(self.principal)
+                .is_none_or(|(p, n)| {
+                    price(other.amount, n, p.market.clone()).is_none_or(|p| !p.extreme)
+                })
+    }
+
     fn to_value(&self) -> Value {
         let msat = |n: Option<i64>| n.map_or(Value::Null, |n| s(n.to_string()));
         let price = self.price.as_ref();
@@ -429,6 +592,7 @@ impl Movement {
 const MOVEMENTS: &str = "
 SELECT t.id,t.direction,t.amount,t.amount_includes_fee,t.fee,upper(t.asset) AS asset,
     coalesce(nullif(t.confirmed_at,''),t.occurred_at) AS at,
+    date(coalesce(nullif(t.confirmed_at,''),t.occurred_at)) AS day,
     t.raw_json,t.external_id,w.label AS wallet,w.kind AS wallet_kind,w.config_json,
     (SELECT fee_attribution FROM chain_observation_provenance WHERE transaction_id=t.id)
         AS observation_fee_attribution,
@@ -472,8 +636,7 @@ fn movements(
     payment: &Payment,
     days: i64,
 ) -> Result<std::result::Result<Vec<Movement>, &'static str>> {
-    let line = payment.line_id.as_deref();
-    if line.is_some_and(|id| book.used_lines.contains(id)) {
+    if book.used(payment) {
         return Ok(Err("payment_used"));
     }
     if payment.currency != book.currency {
@@ -508,11 +671,7 @@ fn movements(
             if book.decisions.accepted_buys.contains(id) {
                 reasons.push("linked");
             }
-            if line.is_some_and(|l| {
-                book.decisions
-                    .rejected
-                    .contains(&(l.to_owned(), id.to_owned()))
-            }) {
+            if book.refuses(payment, id) {
                 reasons.push("rejected");
             }
             let (principal, fee) = amounts(tx).unzip();
@@ -531,6 +690,7 @@ fn movements(
                 wallet: text(tx, "wallet").to_owned(),
                 asset: text(tx, "asset").to_owned(),
                 occurred_at: at.to_owned(),
+                day: text(tx, "day").to_owned(),
                 principal,
                 fee,
                 price,

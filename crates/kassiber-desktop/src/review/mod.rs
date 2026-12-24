@@ -11,6 +11,7 @@
 
 mod cards;
 mod dialogs;
+pub(crate) use dialogs::tax_delta;
 mod inbox;
 pub(crate) mod kit;
 mod links;
@@ -19,6 +20,7 @@ pub mod model;
 mod reconcile;
 mod scenes;
 mod state;
+pub(crate) use state::stale;
 mod tools;
 
 use rune::{Cx, El, Key, KeyEvent, Tx};

@@ -2636,7 +2636,8 @@ See [tax countries](docs/reference/tax-countries.md) and
   disclosure, CLI/daemon/desktop/assistant surfaces. See
   [bank statements](docs/reference/bank-statements.md).
 - [x] Compare a bank payment with the Bitcoin movements around its date, for
-  trades between two people without an export, and book it through a review.
+  trades between two people without an export, and book it through a review or
+  from a statement in the desktop.
 - [ ] Bank statements follow-ups: a desktop rollback action, and Windows-1252 decoding beyond the Latin-1
   fallback; the CAMT `EndToEndId` as line identity when `AcctSvcrRef` is
   absent (two such transfers on one day and amount refuse today as

@@ -186,3 +186,42 @@ pub(in crate::custody) fn sample_missing(a: &mut App) {
     data["total"] = json!(events.len());
     data["wallet_search"] = json!({"found":1,"limited":false,"max_hops":3});
 }
+
+/// Two ordinary payments and one that another payment could be meant by.
+pub(super) fn statement() -> Value {
+    let trade = |id: &str,
+                 name: &str,
+                 day: &str,
+                 paid: &str,
+                 asset: &str,
+                 msat: &str,
+                 premium: &str,
+                 rivals: u64| {
+        let payment = json!({"amount":paid,"currency":"EUR","booking_date":day,"line_id":null});
+        let sold = !paid.starts_with('-');
+        let fee = if sold { "200000" } else { "0" };
+        let replaces = if rivals > 0 {
+            json!({"currency":"EUR","value":"490","rate":null})
+        } else {
+            Value::Null
+        };
+        json!({"payment":payment,"counterparty_name":name,"reason":null,"rivals":rivals,"candidates":1,"movements":[{
+            "transaction_id":id,"wallet":"Savings","asset":asset,"occurred_at":"2026-03-02T18:00:00Z","reasons":[],
+            "principal_msat":msat,"fee_msat":fee,"premium_percent":premium,"operation":{"type":"p2p_trade","transaction_id":id,
+                "trade":{"payment":payment,"days":3,"asset":asset,"principal_msat":msat,"fee_msat":fee,"replaces":replaces,"alone":rivals>0}}}]})
+    };
+    json!({"input_version":7,"total":1240,"next_offset":1000,"skipped":{"other_currency":2,"too_many_movements":1},"rows":[
+        trade("one","Alice Example","2026-03-03","-1020","BTC","1000000000","2.00",0),
+        trade("two","Bob Example","2026-03-04","985","BTC","1000000000","-1.50",0),
+        trade("three","","2026-03-03","-500","LBTC","500000000","0.00",1),
+    ]})
+}
+
+/// The payments page with a listed statement, its approval, or nothing yet.
+pub(in crate::custody) fn sample_payments(a: &mut App, step: &str) {
+    a.navigate(super::super::route::PAYMENTS);
+    let scope = a.expected_scope().to_string();
+    let (route, generation) = (a.route.0.clone(), a.book_generation);
+    (a.custody.scope, a.custody.seen, a.custody.generation) = (scope, route, generation);
+    payments::sample(a, step);
+}

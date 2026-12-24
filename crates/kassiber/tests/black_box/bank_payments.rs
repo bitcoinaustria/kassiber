@@ -231,6 +231,30 @@ fn a_booked_purchase_and_sale_set_basis_and_proceeds_without_the_network_fee() {
 }
 
 #[test]
+fn a_statement_picked_in_the_desktop_is_read_and_its_trade_booked_without_an_import() {
+    let book = book(&[RECEIPT]);
+    let file = book.path("picked.csv");
+    std::fs::write(
+        &file,
+        "Buchungsdatum;Empfänger;Betrag;Währung\n03.03.2025;Alice;-1.000,00;EUR\n",
+    )
+    .unwrap();
+    let kind = "ui.source_funds.bank_lines.p2p_statement";
+    let read = || daemon(&book, kind, json!({"file_path": file}))["data"].clone();
+    let listed = read();
+    assert_eq!(listed["rows"][0]["counterparty_name"], "Alice", "{listed}");
+    let operation = operation(&book, &listed, 0, "aa01");
+    apply(&book, &plan(&book, &[operation]));
+    assert_eq!(
+        book.query_strings("SELECT kind_override||' '||fiat_value_exact FROM transactions"),
+        ["buy 1000.00"]
+    );
+    assert_eq!(read()["rows"], json!([]));
+    let tables = "SELECT name FROM sqlite_master WHERE name LIKE 'bank_statement%'";
+    assert!(book.query_strings(tables).is_empty());
+}
+
+#[test]
 fn one_payment_never_prices_two_trades() {
     let near = "aa02,2025-03-03T18:00:00Z,2025-03-03T18:20:00Z,inbound,BTC,0.0202,0,";
     let book = book(&[RECEIPT, near]);

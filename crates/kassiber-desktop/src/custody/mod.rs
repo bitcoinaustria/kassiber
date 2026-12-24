@@ -5,7 +5,8 @@
 //! functions below. The parts:
 //!
 //! - `route`: the URL state (`routeSearch.ts`) and the router's redirects.
-//! - `economics`: read-only comparisons of matched movements and prices.
+//! - `economics`: read-only comparisons of matched movements and prices, and
+//!   `economics::payments`, which books trades from bank payments.
 //! - `model` / `link_model`: the pure model (`linkedMovesModel.ts`, `satsFormat.ts`, `linkModel.ts`).
 //! - `kit`: shared building blocks (buttons, card header, stat tile, rails, menus, dialogs).
 //! - `page`: `TransfersPage` / `TransfersOverview` — header, tabs, stats, the lists, notes.
@@ -44,6 +45,7 @@ use crate::theme::Tk;
 #[derive(Default)]
 pub struct Ui {
     pub economics: economics::State,
+    pub payments: economics::payments::State,
     pub page: page::State,
     pub sugg: suggestions::State,
     pub link: link::State,
@@ -105,6 +107,7 @@ pub fn current_view(app: &App) -> route::View {
 pub fn on_leave(app: &mut App) {
     app.custody.seen.clear();
     app.custody.economics = Default::default();
+    economics::payments::forget(app);
     page::leave(app);
     if !app.custody.link.preview.applying {
         link::close(app);
@@ -138,6 +141,7 @@ pub fn select(app: &mut App, s: route::Search) {
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     match app.route.0.as_str() {
         route::HOME => economics::view(app, cx, tk),
+        route::PAYMENTS => economics::payments::view(app, cx, tk, layer),
         _ => page::view(app, cx, tk, layer),
     }
 }
@@ -204,6 +208,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     if app.route.0 == route::HOME {
         changed |= economics::poll(app) | economics::animate(app, tx);
     }
+    changed |= economics::payments::poll(app);
     if route::task(&app.route.0) == route::TOOLS {
         changed |= page::poll(app, tx);
         changed |= suggestions::poll(app, tx);
@@ -239,6 +244,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
     match tag.split('.').nth(1).unwrap_or("") {
         "economics" => economics::on_reply(app, tag, r),
+        "payments" => economics::payments::on_reply(app, tag, r),
         "page" => page::on_reply(app, tag, r),
         "sugg" => suggestions::on_reply(app, tag, r),
         "link" => link::on_reply(app, tag, r),
@@ -257,7 +263,8 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if ev.key == Key::Escape {
         // The innermost overlay first: menus, then sheets and dialogs, then panels.
-        return page::escape_menu(app)
+        return economics::payments::back(app)
+            || page::escape_menu(app)
             || suggestions::escape(app)
             || rules::escape(app)
             || gaps::escape(app)
@@ -278,6 +285,9 @@ pub fn prime(app: &mut App) {
     match app.route.0.as_str() {
         route::HOME => {
             economics::poll(app);
+        }
+        route::PAYMENTS => {
+            economics::payments::poll(app);
         }
         _ => page::mount(app, true),
     }
@@ -344,6 +354,7 @@ pub fn invalidate(app: &mut App) {
     }
     if route::task(&app.route.0) != route::TOOLS {
         app.custody.economics = Default::default();
+        economics::payments::invalidate(app);
         return;
     }
     page::reload(app);

@@ -252,14 +252,9 @@ pub(super) fn sorted_json(value: &Value) -> Result<String> {
     kassiber_pyjson::dumps(value, &options).map_err(|e| invalid(e.to_string()))
 }
 
-/// Import (or preview) one statement file.
-pub fn import_statement(
-    conn: &Connection,
-    scope: &Scope<'_>,
-    attachments_root: &Path,
-    request: &ImportRequest,
-) -> Result<Value> {
-    let path = crate::documents::expanded(&request.file)?;
+/// The bytes of a statement file the owner named.
+pub(super) fn read_file(raw: &str) -> Result<Vec<u8>> {
+    let path = crate::documents::expanded(raw)?;
     // The path often carries the account number: never echoed.
     let missing = || {
         AppError::new("not_found", "The statement file was not found")
@@ -274,7 +269,18 @@ pub fn import_statement(
             super::MAX_FILE_BYTES / 1024 / 1024
         )));
     }
-    let bytes = fs::read(&path).map_err(|_| missing())?;
+    fs::read(&path).map_err(|_| missing())
+}
+
+/// Import (or preview) one statement file.
+pub fn import_statement(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    attachments_root: &Path,
+    request: &ImportRequest,
+) -> Result<Value> {
+    let path = crate::documents::expanded(&request.file)?;
+    let bytes = read_file(&request.file)?;
     let file_sha256 = hex(Sha256::digest(&bytes));
     let changed = || {
         AppError::new(

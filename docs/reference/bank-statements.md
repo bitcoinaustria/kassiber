@@ -193,6 +193,25 @@ under the provider `P2P`.
   is free again once its price is undone, replaced or deleted with the
   transaction, also after a confirmation, a reset or a new link.
 
+## In the desktop
+
+Matches has a button "Trades from bank payments". It takes a statement file, the
+saved bank lines, or one typed payment, and lists only the payments that a
+movement fits. Nothing is ticked at first. Every row shows the counterparty,
+both dates and the wallet, in the list and in the approval. A trade that has to
+be confirmed alone has its own button instead of a tick.
+
+The daemon kind `ui.source_funds.bank_lines.p2p_statement` (`file_path` or
+nothing for the saved lines, `offset`, `days`) reads the file without importing
+it and without asking for the account. A page ends after 50 payments with a
+possible trade or 1,000 payments read, and `next_offset` continues. Payments of
+the other pages still count as rivals, and a line that was imported before
+keeps its identity. The answer names counterparties, so the kind is for the
+desktop only: there is no CLI command and no assistant or MCP tool, and the
+desktop keeps the answer out of its read cache. Hiding amounts, locking or
+leaving the page forgets file, payments and ticks; a refresh of the book keeps
+them.
+
 ## Privacy
 
 Outputs show bank free text (names, remittance, references, bank name) with

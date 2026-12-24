@@ -1,6 +1,7 @@
 //! One read-only activity list. Existing review workspaces own all decisions.
 mod detail;
 mod missing;
+pub mod payments;
 mod route;
 mod scenes;
 mod track;
@@ -24,7 +25,7 @@ use crate::{
 use rune::{Cx, El, Tx, col, row, text};
 pub(super) use scenes::{
     sample, sample_annual_sale, sample_ark, sample_comparison, sample_fees, sample_missing,
-    sample_move, sample_open, sample_route,
+    sample_move, sample_open, sample_payments, sample_route,
 };
 use serde_json::{Value, json};
 const PAGE: usize = 25;
@@ -623,6 +624,15 @@ fn actions(app: &App, tk: &Tk) -> Option<El> {
     Some(
         actions
             .children(chart)
+            .child(
+                ui::icon_button(
+                    tk,
+                    "economics-payments",
+                    &I::LANDMARK,
+                    &t("review:payments.title"),
+                )
+                .on_press(|a: &mut App| a.navigate(super::route::PAYMENTS)),
+            )
             .child(transfers("economics-tools").on_press(super::open_transfers)),
     )
 }
@@ -1164,6 +1174,7 @@ mod tests {
             });
             let has = |key| items.iter().any(|e| e.key.as_deref() == Some(key));
             assert_eq!(has("economic-chart"), mode == Privacy::Normal);
+            assert_eq!(has("economics-payments"), mode == Privacy::Normal);
             assert_eq!(has("economics-private-tools"), mode != Privacy::Normal);
         }
         let mut a = book();

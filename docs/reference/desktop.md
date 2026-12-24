@@ -1417,7 +1417,8 @@ The list and annual comparison keep the original asset symbol.
 The execution rate, the effective rate including known costs, and the
 market rate can differ. A difference from market price can include spread or
 timing and does not establish a fee. The toolbar above the list opens
-**Transfers**. Its **Market comparison** chart icon
+**Transfers**, and **Trades from bank payments** for trades without an export
+(see [bank statements](bank-statements.md#in-the-desktop)). Its **Market comparison** chart icon
 shows the average deviation of effective rates from market prices for
 purchases and sales by year, provider, side, asset and currency. Select a
 group to filter the history. The filter remains visible when you close the

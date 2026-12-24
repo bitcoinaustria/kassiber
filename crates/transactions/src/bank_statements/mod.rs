@@ -105,8 +105,8 @@ pub(crate) fn invalid(message: impl Into<String>) -> AppError {
     AppError::new("validation", message)
 }
 
-/// Parse one statement file. Fails closed on anything ambiguous.
-pub fn parse(bytes: &[u8], options: &ParseOptions) -> Result<ParsedStatement> {
+/// The booked lines of a statement file, without asking whose account it is.
+pub(crate) fn read(bytes: &[u8], options: &ParseOptions) -> Result<ParsedStatement> {
     if bytes.len() > MAX_FILE_BYTES {
         return Err(invalid(format!(
             "Statement file is larger than {} MiB",
@@ -132,6 +132,21 @@ pub fn parse(bytes: &[u8], options: &ParseOptions) -> Result<ParsedStatement> {
         Format::Csv => csv::parse(&text, options.column_map.as_ref(), default_currency)?,
     };
     parsed.format = Some(format);
+    if parsed.lines.len() > MAX_LINES {
+        return Err(invalid(format!(
+            "Statement has more than {MAX_LINES} lines; split it into smaller files"
+        )));
+    }
+    if parsed.lines.is_empty() {
+        return Err(invalid("The statement contains no booked lines")
+            .with_details(dict([("skipped", Value::Int(parsed.skipped.len().into()))])));
+    }
+    Ok(parsed)
+}
+
+/// Parse one statement file. Fails closed on anything ambiguous.
+pub fn parse(bytes: &[u8], options: &ParseOptions) -> Result<ParsedStatement> {
+    let mut parsed = read(bytes, options)?;
     // Every line belongs to one of the user's own accounts: the file names
     // it, or the user states it. Never guessed.
     let stated = options
@@ -172,15 +187,6 @@ pub fn parse(bytes: &[u8], options: &ParseOptions) -> Result<ParsedStatement> {
         [one] => Some((*one).clone()),
         _ => None,
     };
-    if parsed.lines.len() > MAX_LINES {
-        return Err(invalid(format!(
-            "Statement has more than {MAX_LINES} lines; split it into smaller files"
-        )));
-    }
-    if parsed.lines.is_empty() {
-        return Err(invalid("The statement contains no booked lines")
-            .with_details(dict([("skipped", Value::Int(parsed.skipped.len().into()))])));
-    }
     Ok(parsed)
 }
 
@@ -424,6 +430,7 @@ pub enum Command {
     },
     Lines(store::LineFilter),
     P2p(p2p::Request),
+    P2pStatement(p2p::Statement),
     Suggest {
         transaction: Option<String>,
     },
@@ -485,6 +492,7 @@ pub fn execute(
         }
         Command::Lines(filter) => Ok(dict([("lines", store::list_lines(conn, scope, filter)?)])),
         Command::P2p(request) => p2p::compare(conn, scope, request),
+        Command::P2pStatement(asked) => p2p::statement(conn, scope, asked),
         Command::Suggest { transaction } => {
             matching::suggest_for_book(conn, scope, transaction.as_deref())
         }
@@ -583,6 +591,10 @@ pub fn ai_project_bank_evidence(value: &Value) -> Value {
         other => other.clone(),
     }
 }
+
+/// For the desktop alone: it reads a file the owner picked there, and its
+/// answer names counterparties. No CLI command, no assistant tool.
+pub const P2P_STATEMENT: &str = "ui.source_funds.bank_lines.p2p_statement";
 
 /// The daemon kinds; each CLI command is the same operation.
 pub const KINDS: &[(&str, &str)] = &[
@@ -697,6 +709,7 @@ impl Command {
                 transaction: text("transaction"),
             },
             "ui.source_funds.bank_lines.p2p" => Command::P2p(p2p::Request::from_args(args)?),
+            P2P_STATEMENT => Command::P2pStatement(p2p::Statement::from_args(args)?),
             "ui.source_funds.bank_lines.accept" => Command::Accept {
                 lines: ids("line_ids")?,
                 transactions: ids("transaction_ids")?,

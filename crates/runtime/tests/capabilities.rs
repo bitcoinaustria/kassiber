@@ -215,6 +215,10 @@ fn tables_match_python() {
         ("ui.rates.history.fetch", "ui.rates.kraken_csv.import"),
         ("ui.wallets.inbox_preview", "ui.wallets.ledger_preview"),
         ("ui.wallets.inbox_plan", "ui.wallets.ledger_preview"),
+        (
+            "ui.source_funds.bank_lines.p2p_statement",
+            "ui.wallets.ledger_preview",
+        ),
         ("ui.wallets.inbox_apply", "ui.wallets.import_file"),
         ("ui.sources.coverage", "ui.wallets.list"),
         ("ui.sources.groups", "ui.wallets.list"),

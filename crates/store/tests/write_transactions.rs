@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 const DEFERRED_ALLOWED: &[(&str, &str, &str)] = &[
     (
         "crates/transactions/src/bank_statements/p2p.rs",
-        "compare",
+        "read",
         "read-only: payments, decisions, movements and cached prices share one snapshot",
     ),
     (
