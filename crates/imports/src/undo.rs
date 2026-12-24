@@ -257,6 +257,15 @@ fn apply(undos: &[Undo], conn: &Connection, profile: &str) -> Result<Value, AppE
     // remove.
     let purge = |sql: &str| lock.execute(sql, [profile]).map_err(database_error);
     let mut counts = BTreeMap::<&str, i64>::new();
+    // The journals are built again below. Without these, which name their
+    // transactions without an index, each deleted row would search them all.
+    for table in [
+        "journal_quantity_postings",
+        "journal_custody_decisions",
+        "journal_custody_economic_relations",
+    ] {
+        purge(&format!("DELETE FROM {table} WHERE profile_id=?"))?;
+    }
     for undo in undos.iter().rev() {
         if undo.book != here {
             return Err(expired());
