@@ -649,8 +649,8 @@ fn table(text: Option<&str>, mut records: Vec<Vec<String>>) -> Candidate {
     let total = records.len();
     records.retain(|r| r.iter().any(|cell| !cell.trim().is_empty()));
     // Its other reader does not know those names, so no path is saved for it.
-    let mut trimmed = (records.iter_mut().take(MAX_TITLE_ROWS))
-        .fold(false, |renamed, row| cointracking_names(row) || renamed);
+    let headings = records.iter_mut().take(MAX_TITLE_ROWS);
+    let mut trimmed = { headings }.any(|row| cointracking_names(row));
     // A title or note above the table is no part of it.
     if let Some(start) = records
         .iter()
