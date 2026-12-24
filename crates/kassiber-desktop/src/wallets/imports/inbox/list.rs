@@ -1056,7 +1056,7 @@ pub(super) fn review_route(wallet: Option<&str>) -> String {
         format!("&wallet={label}")
     });
     let wallet = wallet.unwrap_or_default();
-    format!("/transactions?period=all&quick=review_queue{wallet}")
+    format!("/transactions?period=all&quick=review_queue{wallet}#transactions-table")
 }
 
 fn review(tk: &Tk, key: String, label: &str, wallet: Option<&str>) -> El {

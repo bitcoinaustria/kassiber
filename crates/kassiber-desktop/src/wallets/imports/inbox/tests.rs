@@ -273,7 +273,7 @@ fn held_rows_lead_to_the_review_queue() {
     let route = list::review_route(Some("A & B"));
     assert_eq!(
         route,
-        "/transactions?period=all&quick=review_queue&wallet=A%20%26%20B"
+        "/transactions?period=all&quick=review_queue&wallet=A%20%26%20B#transactions-table"
     );
     assert_eq!(Quick::ReviewQueue.param(), "review_queue");
 }
