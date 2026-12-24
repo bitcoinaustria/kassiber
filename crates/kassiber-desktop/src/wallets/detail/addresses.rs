@@ -20,7 +20,6 @@ pub(super) struct State {
     input: TextEdit,
     due: Option<Instant>,
     pub(super) export: Option<Box<export::State>>,
-    pub(super) message: Option<Box<message::State>>,
 }
 
 #[derive(Default)]

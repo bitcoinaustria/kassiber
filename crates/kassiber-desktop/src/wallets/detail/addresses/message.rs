@@ -31,30 +31,40 @@ impl State {
     }
 }
 
+/// It holds nothing of the book, so unlike the address lists it stays through a refresh, on
+/// whatever tab the page then shows.
+fn shown(a: &App) -> bool {
+    !a.locked
+        && !a.prefs.hide_sensitive()
+        && !a.shell.settings_open
+        && !a.ov.add_open
+        && !crate::wallets::detail::switching_book(a)
+        && crate::wallets::route_id(a).as_deref() == Some(&a.wallets.detail.wallet)
+}
+
 pub(in crate::wallets::detail) fn open(a: &mut App) {
-    if active(a) && a.wallets.detail.addresses.message.is_none() {
-        a.wallets.detail.addresses.message = Some(Default::default());
+    if active(a) && a.wallets.detail.message.is_none() {
+        a.wallets.detail.message = Some(Default::default());
     }
 }
 
 fn close(a: &mut App) {
-    a.wallets.detail.addresses.message = None;
+    a.wallets.detail.message = None;
 }
 
 fn state(a: &mut App) -> &mut State {
     a.wallets
         .detail
-        .addresses
         .message
         .get_or_insert_with(Default::default)
 }
 
 fn check(a: &mut App) {
-    let Some(s) = a.wallets.detail.addresses.message.as_ref() else {
+    let Some(s) = a.wallets.detail.message.as_ref() else {
         return;
     };
     let texts = s.texts();
-    if !active(a) || s.ticket.is_some() || !complete(&texts) {
+    if !shown(a) || s.ticket.is_some() || !complete(&texts) {
         return;
     }
     let [address, message, signature] = &texts;
@@ -72,7 +82,7 @@ fn complete([address, _, signature]: &Texts) -> bool {
 }
 
 pub(in crate::wallets::detail) fn reply(a: &mut App, r: &Reply) {
-    let answers = (a.wallets.detail.addresses.message.as_ref())
+    let answers = (a.wallets.detail.message.as_ref())
         .and_then(|s| s.ticket.as_ref())
         .is_some_and(|ticket| ticket.answers(a));
     if !answers {
@@ -117,10 +127,10 @@ fn outcome(tk: &Tk, result: &str) -> El {
 }
 
 pub(in crate::wallets::detail) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
-    let Some(s) = &a.wallets.detail.addresses.message else {
+    let Some(s) = &a.wallets.detail.message else {
         return;
     };
-    if !active(a) {
+    if !shown(a) {
         return;
     }
     let title = t("connections:message.title");
@@ -249,7 +259,7 @@ mod tests {
         a
     }
     fn result(a: &App) -> Option<Result<String, String>> {
-        let s = a.wallets.detail.addresses.message.as_ref()?;
+        let s = a.wallets.detail.message.as_ref()?;
         s.answer().cloned()
     }
     fn respond(a: &mut App, data: Value) {
@@ -284,10 +294,25 @@ mod tests {
         state(&mut a).address = TextEdit::new("other");
         respond(&mut a, json!({"address": "address", "result": "valid"}));
         assert_eq!(result(&a), None);
+        // A refresh of the book keeps the texts and the answer to come.
+        check(&mut a);
+        a.book_generation += 1;
+        crate::wallets::detail::reload(&mut a);
+        assert!(shown(&a));
+        drop_answers(&mut a);
+        let id = (a.pending.iter())
+            .find(|(_, (tag, _, _))| *tag == TAG)
+            .map(|(id, _)| id.clone())
+            .unwrap();
+        answer(&mut a, &id, KIND, json!({"result": "invalid"}));
+        a.pump();
+        assert_eq!(result(&a), Some(Ok("invalid".into())));
         // Closed and opened again.
+        a.pending.clear();
+        state(&mut a).asked = None;
         check(&mut a);
         close(&mut a);
-        open(&mut a);
+        a.wallets.detail.message = Some(Default::default());
         respond(&mut a, json!({"address": "other", "result": "valid"}));
         assert!(result(&a).is_none());
     }

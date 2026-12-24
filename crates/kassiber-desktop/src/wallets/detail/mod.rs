@@ -328,6 +328,8 @@ pub struct State {
     pub delete: Option<DeleteForm>,
     pub reveal: Option<RevealForm>,
     output: Option<Box<descriptor::Output>>,
+    /// The signed message check, opened from the address lists.
+    message: Option<Box<addresses::message::State>>,
     pub archive: Option<archive::ArchiveForm>,
     /// Archive and restore requests in flight, each with its ticket.
     pub archives: Vec<archive::InFlight>,
@@ -613,7 +615,7 @@ pub(super) fn export_open(app: &App) -> bool {
     let d = &app.wallets.detail;
     d.output.is_some()
         || d.addresses.export.is_some()
-        || d.addresses.message.is_some()
+        || d.message.is_some()
         || addresses::exposure::modal(&d.addresses)
 }
 
@@ -1296,8 +1298,11 @@ pub fn scene_wallet(scene: &str) -> Option<&'static str> {
     (scene.starts_with("wallets-detail-long")
         || scene.starts_with("wallets-detail-signers")
         || scene.starts_with("wallets-detail-sources")
-        || scene == "wallets-detail-spending-exposure")
-        .then_some(SPENDING)
+        || matches!(
+            scene,
+            "wallets-detail-spending-exposure" | "wallets-detail-spending-message-check"
+        ))
+    .then_some(SPENDING)
 }
 
 /// [`open_by_label`] for the long-value scenes, which only mean something on a wallet's
