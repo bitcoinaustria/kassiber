@@ -193,6 +193,51 @@ fn refuse(trade: &str, reason: impl std::fmt::Display, hint: &str) -> AppError {
     AppError::new("validation", format!("Bisq trade {trade} {reason}")).with_hint(hint.to_owned())
 }
 
+/// The zone an earlier import of the same trades was given, if the export
+/// still shows every one of them at the moment the book has. A chain
+/// transaction proves no zone: Bisq shows when it first saw it, the book when
+/// a block took it, and an hour's wait looks like another zone.
+pub(super) fn known_zone(
+    conn: &Connection,
+    profile: &str,
+    trades: &str,
+) -> Result<Option<String>, AppError> {
+    let mut found: Option<Zone> = None;
+    for row in &csv::rows(trades)? {
+        let row = Row {
+            columns: Columns::new(row),
+            table: TRADES,
+            id: "",
+        };
+        let (Some(id), Some(date)) = (row.get("trade_id"), row.get("date")) else {
+            continue;
+        };
+        let stored: Option<(Option<String>, Option<String>)> = conn
+            .query_row(
+                "SELECT json_extract(raw_json,'$.bisq_timezone'),json_extract(raw_json,'$.bisq_contract_time')
+                 FROM transactions WHERE profile_id=?1 AND external_id='bisq:'||?2||':deposit'",
+                [profile, &id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(database_error)?;
+        let Some((Some(zone), Some(contract))) = stored else {
+            continue;
+        };
+        if found.as_ref().is_some_and(|known| known.key != zone) {
+            return Ok(None);
+        }
+        if found.is_none() {
+            found = load_zone(Some(&zone)).ok();
+        }
+        let same = (found.as_ref()).and_then(|zone| utc(zone, &id, &date).ok());
+        if same.map(crate::time::iso_seconds) != Some(contract) {
+            return Ok(None);
+        }
+    }
+    Ok(found.map(|zone| zone.key))
+}
+
 /// The exporting computer's IANA zone: from the system tzdata or, where a
 /// computer has none (Windows), the tax-country calendar's rule for it.
 pub(super) fn load_zone(name: Option<&str>) -> Result<Zone, AppError> {

@@ -757,6 +757,9 @@ impl Planner<'_> {
         choice.wallet = choice.wallet.or(second.wallet);
         choice.label = choice.label.or(second.label);
         if choice.timezone.is_none() {
+            choice.timezone = import::bisq::known_zone(self.conn, self.profile, file.text()?)?;
+        }
+        if choice.timezone.is_none() {
             ask(self, "timezone", "choose_timezone");
             return Ok(());
         }

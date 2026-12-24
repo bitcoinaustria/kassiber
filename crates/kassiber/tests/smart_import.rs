@@ -1383,6 +1383,19 @@ fn bisq_asks_for_its_second_export_and_the_time_zone() {
         .unwrap();
     // An escrow returns everything it took.
     assert_eq!(balance, 0);
+    // The book knows that trade's moment now, so the zone is no question any
+    // more, unless the export shows it at another one.
+    let before = desk.tables();
+    let receipt = import(&desk, json!([path]), json!([]));
+    assert_eq!(receipt["imported"], 0, "{receipt}");
+    assert_eq!(desk.tables()["transactions"], before["transactions"]);
+    fs::write(
+        path.join("1"),
+        BISQ_TRADES.replace("2:30:45 PM", "1:30:45 PM"),
+    )
+    .unwrap();
+    let (plan, _) = folder_plan(&desk, &path);
+    assert_eq!(plan["decisions"][0]["need"], "timezone", "{plan}");
 }
 
 #[test]
@@ -2933,6 +2946,45 @@ fn a_decimal_comma_never_multiplies_an_amount() {
                         "{name} {delimiter:?}: {stored} > {right}"
                     );
                 }
+            });
+        }
+    });
+}
+
+#[test]
+fn overlapping_exports_give_the_same_holdings_in_any_order() {
+    let own = stamp_history(&[1, 2, 3]);
+    let ledger = "Operation Date,Currency Ticker,Operation Type,Operation Amount,Operation Fees,Operation Hash\n2024-01-02T10:00:00Z,BTC,IN,0.02,0,\n2024-01-07T10:00:00Z,BTC,IN,0.05,0,\n";
+    let row =
+        |day: usize| format!("2024-01-0{day}T10:00:00Z,Bitstamp,Trade,EUR,600,BTC,0.02,,,,{day}");
+    let tool = blockpit(&[&row(1), &row(2), &row(3), BUY]);
+    let files = [&own[..], ledger, &tool];
+    std::thread::scope(|scope| {
+        for order in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            scope.spawn(move || {
+                // One after the other, and in one drop.
+                let desk = fresh_book();
+                for index in order {
+                    let path = desk.base_path().join(index.to_string());
+                    fs::write(&path, files[index]).unwrap();
+                    import(&desk, json!([path]), json!([]));
+                }
+                assert_eq!(balance(&desk), 12_000_000_000, "{order:?}");
+                let desk = fresh_book();
+                let path = folder(&desk, &order.map(|index| files[index]));
+                import(&desk, json!([path]), json!([]));
+                assert_eq!(balance(&desk), 12_000_000_000, "{order:?} in one drop");
+                let before = desk.tables();
+                let again = import(&desk, json!([path]), json!([]));
+                assert_eq!(again["imported"], 0, "{order:?} {again}");
+                assert_eq!(desk.tables()["transactions"], before["transactions"]);
             });
         }
     });
