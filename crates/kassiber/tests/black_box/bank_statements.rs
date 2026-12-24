@@ -211,3 +211,204 @@ fn every_tool_that_can_carry_bank_evidence_projects_it() {
 
 #[path = "bank_statements/history.rs"]
 mod history;
+
+const P2P_BOOK: &str = r#"
+INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+ VALUES('btc','w','p','PRIVATE-WALLET','custom','{"private":"SENTINEL-CONFIG"}','2025'),
+       ('ln','w','p','LN','lnd','{}','2025');
+INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,amount_includes_fee,occurred_at,kind,created_at) VALUES
+ ('receipt','w','p','btc','fa','BTC','inbound',2000000000,0,0,'2025-03-03T11:00:00Z','deposit','2025'),
+ ('decoy','w','p','ln','fb','BTC','inbound',2010000000,0,0,'2025-03-03T11:01:00Z',NULL,'2025'),
+ ('typo','w','p','btc','fc','BTC','inbound',200000000,0,0,'2025-03-03T11:02:00Z','deposit','2025'),
+ ('hidden','w','p','btc','fd','LBTC','inbound',0,0,0,'2025-03-03T11:03:00Z','deposit','2025'),
+ ('sale','w','p','btc','fe','BTC','outbound',2000001000,1000,1,'2025-03-03T11:04:00Z','withdrawal','2025');
+INSERT INTO rates_cache(pair,timestamp,rate,rate_exact,source,fetched_at,granularity) VALUES
+ ('BTC-EUR','2025-03-03T10:59:00Z',47001,'47000','manual','2025','minute'),
+ ('BTC-EUR','2025-03-03T11:59:00Z',60000,'60000','manual','2025','minute');"#;
+
+fn movement<'a>(data: &'a Value, id: &str) -> &'a Value {
+    data["movements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["transaction_id"] == id)
+        .unwrap()
+}
+
+#[test]
+fn p2p_is_a_transient_scoped_comparison_across_cli_daemon_and_mcp() {
+    let mut sandbox = Sandbox::book(&format!("{BOOK}{P2P_BOOK}"));
+    mcp_ready(&mut sandbox);
+    let args = [
+        "source-funds",
+        "bank-lines",
+        "p2p",
+        "--amount",
+        "-1000",
+        "--booking-date",
+        "2025-03-03",
+        "--currency",
+        "EUR",
+        "--days",
+        "0",
+    ];
+    let result = sandbox.machine(&args).json();
+    assert_eq!(result["kind"], "source-funds.bank-lines.p2p", "{result}");
+    let data = &result["data"];
+    assert_eq!(data["candidate_count"], 2, "{result}");
+    let receipt = movement(data, "receipt");
+    assert_eq!(receipt["implied_rate"], "50000.00");
+    assert_eq!(receipt["premium_percent"], "6.38");
+    assert_eq!(receipt["benchmark"]["source"], "manual");
+    assert_eq!(receipt["benchmark"]["quality"], "manual");
+    assert_eq!(movement(data, "decoy")["rail"], "lightning");
+    assert_eq!(movement(data, "typo")["reasons"], json!(["extreme_price"]));
+    assert_eq!(movement(data, "hidden")["principal_msat"], Value::Null);
+    assert_eq!(movement(data, "hidden")["candidate"], false);
+    let input = json!({"amount":"-1000","booking_date":"2025-03-03","currency":"EUR","days":0});
+    let daemon = sandbox.daemon(&[
+        json!({"request_id":"compare","kind":"ui.source_funds.bank_lines.p2p","args":input}),
+    ]);
+    let response: Value = serde_json::from_str(&daemon[0]).unwrap();
+    assert_eq!(&response["data"], data, "{daemon:?}");
+
+    let estimate = json!({"estimate":"sell","booking_date":"2025-03-08","currency":"EUR","days":7});
+    let result = sandbox
+        .machine(&[
+            "source-funds",
+            "bank-lines",
+            "p2p",
+            "--estimate",
+            "sell",
+            "--booking-date",
+            "2025-03-08",
+            "--currency",
+            "EUR",
+            "--days",
+            "7",
+        ])
+        .json();
+    let daemon = sandbox.daemon(&[
+        json!({"request_id":"estimate","kind":"ui.source_funds.bank_lines.p2p","args":estimate}),
+    ]);
+    let response: Value = serde_json::from_str(&daemon[0]).unwrap();
+    assert_eq!(response["data"], result["data"]);
+    assert_eq!(response["data"]["candidate_count"], 1, "{result}");
+    assert_eq!(response["data"]["payment"], Value::Null);
+    let sale = movement(&response["data"], "sale");
+    assert_eq!(sale["estimated_market_value"], "940.00");
+    assert_eq!(sale["fee_msat"], "1000");
+    assert_eq!(sale["premium_percent"], Value::Null);
+    assert_eq!(sale["implied_rate"], Value::Null);
+
+    let file = sandbox.path("SENTINEL-FILE.csv");
+    std::fs::write(
+        &file,
+        STATEMENT
+            .replace("-500,00", "-1.000,00")
+            .replace("10.03.", "03.03."),
+    )
+    .unwrap();
+    let selected = sandbox
+        .machine(&[
+            "source-funds",
+            "bank-lines",
+            "p2p",
+            "--file",
+            file.to_str().unwrap(),
+            "--row",
+            "2",
+            "--days",
+            "0",
+        ])
+        .json();
+    assert_eq!(selected["data"]["competing_payments"], 1, "{selected}");
+    assert_eq!(selected["data"]["movements"], data["movements"]);
+    assert!(!selected.to_string().contains("SENTINEL"));
+    assert!(sandbox
+        .query_strings("SELECT id FROM attachments")
+        .is_empty());
+    assert!(sandbox
+        .query_strings("SELECT name FROM sqlite_master WHERE name LIKE 'bank_statement%'")
+        .is_empty());
+
+    let meta = json!({"io.modelcontextprotocol/clientCapabilities": {}, "io.modelcontextprotocol/protocolVersion": "2026-07-28"});
+    let call = |id: &str, arguments: Value| json!({"id":id,"jsonrpc":"2.0","method":"tools/call","params":{"_meta":meta,"name":"source_funds_bank_lines_p2p","arguments":arguments}});
+    let answers = serve(
+        &sandbox,
+        &[
+            json!({"id":"init","jsonrpc":"2.0","method":"initialize","params":{"capabilities":{},"protocolVersion":"2025-06-18"}}),
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+            call("ok", input),
+            call("estimate", estimate),
+            call("bad", json!({"file_path":file,"row":2})),
+        ],
+    );
+    assert!(
+        answers
+            .iter()
+            .any(|a| a.contains("estimated_market_value") && a.contains("940.00")),
+        "{answers:?}"
+    );
+    assert!(
+        answers
+            .iter()
+            .any(|a| a.contains("6.38") && a.contains("extreme_price")),
+        "{answers:?}"
+    );
+    assert!(
+        answers
+            .iter()
+            .any(|a| a.contains("\"bad\"")
+                && (a.contains("error") || a.contains("\"isError\":true"))),
+        "{answers:?}"
+    );
+    assert!(!answers.concat().contains("SENTINEL"));
+    assert!(!answers.concat().contains("PRIVATE-WALLET"));
+
+    sandbox.sql("DELETE FROM rates_cache");
+    let mut sale = args;
+    sale[4] = "1000";
+    let result = sandbox.machine(&sale).json();
+    let row = movement(&result["data"], "sale");
+    assert_eq!(row["principal_msat"], "2000000000");
+    assert_eq!(row["fee_msat"], "1000");
+    assert_eq!(row["implied_rate"], "50000.00");
+    assert_eq!(row["premium_percent"], Value::Null);
+    assert_eq!(row["reasons"], json!(["no_benchmark"]));
+}
+
+fn request(book: &Sandbox, kind: &str, args: Value) -> Value {
+    let output = book.daemon(&[json!({"request_id":"p2p","kind":kind,"args":args})]);
+    serde_json::from_str(&output[0]).unwrap()
+}
+
+#[test]
+fn p2p_unsplit_debits_give_no_price_or_estimate() {
+    for evidence in [
+        r#"UPDATE transactions SET raw_json='{"_kassiber_fee_included":true}' WHERE id='sale'"#,
+        r#"UPDATE transactions SET raw_json='{"component":{"fee_attribution":"implicit_wallet_delta"}}' WHERE id='sale'"#,
+        "INSERT INTO chain_observation_provenance(transaction_id,workspace_id,profile_id,wallet_id,
+         authority_version,observer_ids_json,observer_kinds_json,chain,network,application_revision,
+         graph_hash,quantity_hash,fee_attribution,observed_at,updated_at)
+         VALUES('sale','w','p','btc',1,'[]','[]','bitcoin','main','test','graph','amount','implicit_wallet_delta','fixed','fixed')",
+    ] {
+        let book = Sandbox::book(&format!("{BOOK}{P2P_BOOK}"));
+        book.sql("UPDATE transactions SET amount_includes_fee=0,fee=0 WHERE id='sale'");
+        book.sql(evidence);
+        let payment = json!({"amount":"1000","currency":"EUR","booking_date":"2025-03-03"});
+        let compare = |args| request(&book, "ui.source_funds.bank_lines.p2p", args)["data"].clone();
+        for args in [
+            payment.clone(),
+            json!({"estimate":"sell","currency":"EUR","booking_date":"2025-03-03"}),
+        ] {
+            let data = compare(args);
+            let sale = movement(&data, "sale");
+            assert_eq!(sale["candidate"], false);
+            assert!(sale["reasons"].as_array().unwrap().contains(&json!("unknown_amount")));
+            for field in ["principal_msat","fee_msat","implied_rate","estimated_market_value"] {
+                assert!(sale[field].is_null(), "{field}");
+            }
+        }
+    }
+}

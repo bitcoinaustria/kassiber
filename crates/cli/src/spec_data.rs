@@ -12,7 +12,7 @@ macro_rules! ext_parser {
 }
 
 /// Every parser `build_parser()` builds, depth first; index 0 is `kassiber`.
-pub(crate) static PARSERS: [Parser; 459] = [
+pub(crate) static PARSERS: [Parser; 460] = [
     Parser {
         prog: "kassiber",
         description: Some("Open-source, local-first Bitcoin accounting with wallet buckets and multi-wallet support. CLI surface of the Kassiber suite; a desktop GUI is also available."),
@@ -6031,7 +6031,7 @@ pub(crate) static PARSERS: [Parser; 459] = [
         description: None,
         actions: &[
         Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
-        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("source_funds_bank_lines_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("list", 397), ("suggest", 398), ("accept", 399), ("reject", 400)], choice_help: &[] }) },
+        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("source_funds_bank_lines_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("list", 397), ("suggest", 398), ("accept", 399), ("reject", 400), ("p2p", 459)], choice_help: &[] }) },
         ],
         options: &[("-h", 0), ("--help", 0)],
         mutex_groups: &[],
@@ -6771,6 +6771,27 @@ pub(crate) static PARSERS: [Parser; 459] = [
         options: &[("-h",0),("--help",0)],
         mutex_groups: &[],
         sections: &[Section{title:"positional arguments",description:None,actions:&[1]},Section{title:"options",description:None,actions:&[0]}],
+        defaults: &[],
+    },
+    Parser {
+        prog: "kassiber source-funds bank-lines p2p",
+        description: Some("Compare a payment with Bitcoin movements or estimate their market value without a payment. Read only. No statement is saved."),
+        actions: &[
+            EXT_HELP,
+            ext_option(&["--workspace"], "workspace", "Workspace", false),
+            ext_option(&["--profile"], "profile", "Book", false),
+            ext_option(&["--line"], "line_id", "Stored bank line ID", false),
+            ext_option(&["--amount"], "amount", "Signed exact fiat amount (negative for a purchase)", false),
+            Action { choices: Some(&["buy", "sell"]), ..ext_option(&["--estimate"], "estimate", "No payment amount known. Estimate local market value for a possible buy or sell.", false) },
+            ext_option(&["--currency"], "currency", "Fiat currency of the payment or estimate", false),
+            ext_option(&["--booking-date"], "booking_date", "Booking day or approximate trade day for an estimate (YYYY-MM-DD)", false),
+            Action { value_type: ValueType::Int, ..ext_option(&["--days"], "days", "Days either side of booking (0–31, default 3)", false) },
+            ext_option(&["--file"], "file", "Local CSV or CAMT.053 statement to read once", false),
+            Action { value_type: ValueType::Int, ..ext_option(&["--row"], "row", "Booked CSV row or CAMT entry number, starting at 1", false) },
+        ],
+        options: &[("-h",0),("--help",0),("--workspace",1),("--profile",2),("--line",3),("--amount",4),("--estimate",5),("--currency",6),("--booking-date",7),("--days",8),("--file",9),("--row",10)],
+        mutex_groups: &[],
+        sections: &[Section { title: "options", description: None, actions: &[0,1,2,3,4,5,6,7,8,9,10] }],
         defaults: &[],
     },
 ];

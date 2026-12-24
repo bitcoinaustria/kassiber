@@ -34,7 +34,7 @@ const ARGUMENTLESS: [&str; 12] = [
 ];
 
 /// `_SOURCE_FUNDS_READ_AI_DAEMON_KINDS`.
-const SOURCE_FUNDS_READS: [&str; 10] = [
+const SOURCE_FUNDS_READS: [&str; 11] = [
     "ui.source_funds.preview",
     "ui.source_funds.review_context",
     "ui.source_funds.request_input",
@@ -45,6 +45,7 @@ const SOURCE_FUNDS_READS: [&str; 10] = [
     "ui.source_funds.coverage",
     "ui.source_funds.cases.list",
     "ui.source_funds.bank_lines.suggest",
+    "ui.source_funds.bank_lines.p2p",
 ];
 
 /// The commercial reads whose payloads pass the evidence filter.

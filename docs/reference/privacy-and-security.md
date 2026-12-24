@@ -1133,6 +1133,11 @@ personal financial data:
 - The statement file is a managed attachment in the attachments directory,
   outside SQLCipher like every attachment; protect it as you would the
   statements. Its original file name is never stored or echoed.
+- The [P2P comparison](bank-statements.md#compare-a-missing-p2p-trade)
+  reads a signed manual payment, an existing bank line or a selected
+  local row without saving a payment or attachment. The agent tool accepts
+  no file and returns only normalized payment facts, local movement
+  references, amounts, dates, comparison prices and review warnings.
 - Counterparty IBANs are stored masked only; the own account is stored in
   full, like addresses. Outputs show bank free text with every IBAN in it
   masked; other account numbers inside free text are not recognized.

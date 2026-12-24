@@ -652,6 +652,23 @@ fn decisions_wait_for_review_when_a_reset_brings_their_transaction_back_changed(
     conn.execute_batch("INSERT INTO book_reset_transactions(transaction_id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,fee,amount_includes_fee,state,changed_fields_json,created_at) VALUES('buy1','w','p','kraken','f0','2025-03-05T10:00:00Z','inbound','BTC',1000000000,0,0,'changed','[\"amount\"]','2025-05-01T00:00:00Z')").unwrap();
     assert!(store::accepted_lines(conn, "src").unwrap().is_empty());
     assert_eq!(decided(conn), 0);
+    // Withheld evidence does not free the payment for another P2P trade.
+    let line: String = conn
+        .query_row("SELECT id FROM bank_statement_lines", [], |r| r.get(0))
+        .unwrap();
+    for selection in [
+        dict([("line_id", s(line.as_str()))]),
+        dict([
+            ("amount", s("-1000")),
+            ("currency", s("EUR")),
+            ("booking_date", s("2025-03-03")),
+        ]),
+    ] {
+        let preview = p2p(conn, selection).unwrap();
+        assert_eq!(get(&preview, "stale_support"), Some(&Value::Bool(true)));
+        assert_eq!(get(&preview, "payment_used"), Some(&Value::Bool(true)));
+        assert_eq!(int(&preview, "candidate_count"), 0);
+    }
     // A review after the reset counts again.
     conn.execute(
         "UPDATE bank_statement_line_decisions SET updated_at='2025-05-02T00:00:00Z'",
@@ -660,6 +677,9 @@ fn decisions_wait_for_review_when_a_reset_brings_their_transaction_back_changed(
     .unwrap();
     assert_eq!(store::accepted_lines(conn, "src").unwrap().len(), 1);
     assert_eq!(decided(conn), 1);
+    let reviewed = p2p(conn, dict([("line_id", s(line.as_str()))])).unwrap();
+    assert_eq!(get(&reviewed, "stale_support"), Some(&Value::Bool(false)));
+    assert_eq!(get(&reviewed, "payment_used"), Some(&Value::Bool(true)));
 }
 
 /// A booking that carries the bank's reference is one line whether it comes
@@ -1039,4 +1059,146 @@ fn a_positional_map_refuses_an_ambiguous_delimiter() {
     let plain =
         "Date,Amount,Description\n2025-01-01 12:00,10,payment\n2025-01-02 12:00,20,payment\n";
     assert_eq!(amounts(&read(plain, &options)), ["10.00", "20.00"]);
+}
+
+fn p2p(conn: &Connection, args: Value) -> kassiber_transactions::bank_statements::Result<Value> {
+    use kassiber_transactions::bank_statements::{execute, Command};
+    let cmd = Command::from_args("ui.source_funds.bank_lines.p2p", &args)?;
+    execute(conn, &scope(), Path::new("unused"), &cmd)
+}
+
+#[test]
+fn p2p_estimate_without_a_payment_preserves_unknowns_and_exclusions() {
+    let (_dir, book) = book();
+    let conn = book.connection();
+    let args = || {
+        dict([
+            ("estimate", s("buy")),
+            ("currency", s("EUR")),
+            ("booking_date", s("2025-03-08")),
+        ])
+    };
+    let first = |data: &Value| list(get(data, "movements").unwrap())[0].clone();
+    conn.execute_batch(
+        "INSERT INTO rates_cache(pair,timestamp,rate,rate_exact,source,fetched_at,granularity)
+        VALUES('BTC-EUR','2025-03-05T09:00:00Z',47001,'47000','manual','2025','minute')",
+    )
+    .unwrap();
+    let excluded = first(&p2p(conn, args()).unwrap());
+    assert_eq!(get(&excluded, "estimated_market_value"), Some(&Value::Null));
+    conn.execute_batch("UPDATE wallets SET kind='custom'; UPDATE transactions SET kind='deposit',fiat_value_exact=NULL,amount_includes_fee=0").unwrap();
+    let result = p2p(conn, args()).unwrap();
+    assert_eq!(int(&result, "candidate_count"), 1);
+    for k in [
+        "payment",
+        "competing_payments",
+        "payment_used",
+        "stale_support",
+    ] {
+        assert_eq!(get(&result, k), Some(&Value::Null));
+    }
+    let projected = ai_projection(&result);
+    assert_eq!(text(&first(&projected), "estimated_market_value"), "940.00");
+    assert_eq!(get(&first(&projected), "implied_rate"), Some(&Value::Null));
+    conn.execute_batch("UPDATE rates_cache SET timestamp='2025-03-05T10:01:00Z'")
+        .unwrap();
+    let unpriced = first(&p2p(conn, args()).unwrap());
+    assert_eq!(get(&unpriced, "candidate"), Some(&Value::Bool(true)));
+    assert_eq!(get(&unpriced, "estimated_market_value"), Some(&Value::Null));
+    assert!(list(get(&unpriced, "reasons").unwrap()).contains(&s("no_benchmark")));
+    for (field, v) in [
+        ("estimate", "unknown"),
+        ("amount", "-900"),
+        ("line_id", "line"),
+        ("booking_date", "2025-02-29"),
+    ] {
+        let mut bad = args();
+        kassiber_envelope::set(&mut bad, field, s(v));
+        assert_eq!(p2p(conn, bad).unwrap_err().code, "validation");
+    }
+}
+
+#[test]
+fn p2p_rechecks_changed_support_and_never_resurrects_a_payment() {
+    let (dir, book) = book();
+    let conn = book.connection();
+    let root = dir.path().join("attachments");
+    let file = dir.path().join("s.csv");
+    fs::write(&file, csv_ref(&[MARCH])).unwrap();
+    let imported = import_file(conn, &root, &file, own(), false).unwrap();
+    let import = text(get(&imported, "import").unwrap(), "id");
+    let line: String = conn
+        .query_row("SELECT id FROM bank_statement_lines", [], |r| r.get(0))
+        .unwrap();
+    let compare = || p2p(conn, dict([("line_id", s(line.as_str()))]));
+    let preview = compare().unwrap();
+    let row = &list(get(&preview, "movements").unwrap())[0];
+    assert!(list(get(row, "reasons").unwrap()).contains(&s("platform")));
+    assert!(!format!("{preview:?}").contains("Payward"));
+    conn.execute_batch("UPDATE wallets SET kind='custom'; UPDATE transactions SET kind='deposit',fiat_value_exact=NULL WHERE id='buy1'").unwrap();
+    assert_eq!(int(&compare().unwrap(), "candidate_count"), 1);
+    conn.execute_batch("INSERT INTO bank_statement_line_decisions(line_id,transaction_id,profile_id,state,created_at,updated_at) SELECT id,'buy1','p','rejected','2025','2025' FROM bank_statement_lines").unwrap();
+    let rejected = compare().unwrap();
+    let row = &list(get(&rejected, "movements").unwrap())[0];
+    assert!(list(get(row, "reasons").unwrap()).contains(&s("rejected")));
+    assert_eq!(get(row, "implied_rate"), Some(&Value::Null));
+    conn.execute_batch(
+        "UPDATE bank_statement_line_decisions SET state='accepted', transaction_id='gone'",
+    )
+    .unwrap();
+    assert_eq!(
+        get(&compare().unwrap(), "payment_used"),
+        Some(&Value::Bool(true))
+    );
+    matching::reject(
+        conn,
+        &scope(),
+        std::slice::from_ref(&line),
+        &["gone".to_owned()],
+    )
+    .unwrap();
+    store::rollback(conn, &scope(), &root, &import, true).unwrap();
+    assert_eq!(compare().unwrap_err().code, "not_found");
+    import_file(conn, &root, &file, own(), false).unwrap();
+    assert_eq!(compare().unwrap_err().code, "not_found");
+    assert_eq!(count(conn, "SELECT count(*) FROM transactions"), 2);
+}
+
+#[test]
+fn p2p_stops_at_escrow_holds_and_linked_round_trips() {
+    let (_dir, book) = book();
+    let conn = book.connection();
+    conn.execute_batch("UPDATE wallets SET kind='custom'; UPDATE transactions SET kind='deposit',external_id='payout',fiat_value_exact=NULL WHERE id='buy1'").unwrap();
+    let args = || {
+        dict([
+            ("amount", s("-1000")),
+            ("currency", s("EUR")),
+            ("booking_date", s("2025-03-05")),
+        ])
+    };
+    let reasons = || {
+        let result = p2p(conn, args()).unwrap();
+        let row = &list(get(&result, "movements").unwrap())[0];
+        list(get(row, "reasons").unwrap()).to_vec()
+    };
+    kassiber_store::optional::ensure(conn, kassiber_store::optional::PROVIDER_TRADE_HOLDS).unwrap();
+    conn.execute_batch(r#"INSERT INTO provider_trade_holds(id,workspace_id,profile_id,provider,trade_id,trade_status,reason,state,txids_json,created_at,updated_at)
+      VALUES('h','w','p','bisq','trade','Mediated','not_completed','held','["payout"]','2025','2025')"#).unwrap();
+    assert!(reasons().contains(&s("bisq_escrow")));
+    conn.execute_batch("UPDATE transactions SET external_id='other',payment_hash='same'; UPDATE transactions SET direction='outbound' WHERE id='buy2'").unwrap();
+    assert!(reasons().contains(&s("possible_own_transfer")));
+    assert!(reasons().contains(&s("repeated_payment_hash")));
+    conn.execute_batch("UPDATE transactions SET direction='inbound' WHERE id='buy2'")
+        .unwrap();
+    assert!(reasons().contains(&s("shared_or_private")));
+    for (field, val) in [
+        ("days", Value::Int(32.into())),
+        ("days", Value::Float(1.0)),
+        ("line_id", s("line")),
+        ("file_path", s("private")),
+    ] {
+        let mut bad = args();
+        kassiber_envelope::set(&mut bad, field, val);
+        assert_eq!(p2p(conn, bad).unwrap_err().code, "validation");
+    }
 }

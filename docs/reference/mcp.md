@@ -226,6 +226,11 @@ payment path before saving.
 The existing case-save and export grants still apply. See
 [records and holder statements](source-of-funds-review.md#records-and-holder-statements).
 
+Use `ui_source_funds_bank_lines_p2p` to compare a signed amount or saved
+line against local wallet movements, or to estimate a missing payment from a
+local quote. The tool accepts no file path. A comparison or an estimate
+records nothing and grants no basis.
+
 ## Extension authoring
 
 Choose the `build_extension` prompt in a client that supports MCP prompts.

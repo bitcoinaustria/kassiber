@@ -9171,6 +9171,45 @@
    "reversible": false
   },
   {
+   "name": "ui.source_funds.bank_lines.p2p",
+   "wire_name": "ui_source_funds_bank_lines_p2p",
+   "description": "Read only. Compare a stored line_id or signed amount, currency and booking_date (YYYY-MM-DD) with local Bitcoin movements. Negative for a buy. Without payment use estimate, currency and approximate date. Market value alone establishes no payment, ownership, basis or premium. Explain conflicts. A candidate is a question for the owner.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "line_id": {
+      "type": "string"
+     },
+     "amount": {
+      "type": "string"
+     },
+     "estimate": {
+      "type": "string",
+      "enum": ["buy", "sell"],
+      "description": "Only when the payment is missing. Do not combine with amount or line_id."
+     },
+     "currency": {
+      "type": "string"
+     },
+     "booking_date": {
+      "type": "string"
+     },
+     "days": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 31,
+      "description": "Days either side of booking, default 3."
+     }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.source_funds.bank_lines.p2p",
+   "summary_template": "Compare a payment with local Bitcoin movements",
+   "egresses": false,
+   "reversible": false
+  },
+  {
    "name": "ui.source_funds.bank_lines.accept",
    "wire_name": "ui_source_funds_bank_lines_accept",
    "description": "After explicit consent, accept bank-statement lines as the fiat source of Bitcoin purchases: reuses or creates a reviewed fiat_purchase source per purchase and links it. Evidence only; grants no basis or ownership. Pass the line_ids and transaction_ids of a suggestion.",
