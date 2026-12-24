@@ -24,6 +24,9 @@ pub(super) struct Entry {
     pub wallet_id: Option<String>,
     pub new_wallet: bool,
     pub save_sync_path: bool,
+    /// Its wallet stopped reading its saved file: a refresh would book rows twice.
+    #[serde(default)]
+    pub sync_stopped: bool,
     /// Files imported only together with this one.
     #[serde(default)]
     pub export_group: Vec<usize>,

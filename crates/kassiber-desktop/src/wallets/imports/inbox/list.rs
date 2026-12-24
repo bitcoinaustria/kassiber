@@ -973,8 +973,10 @@ fn details(app: &App, tk: &Tk, layer: &mut Vec<El>, item: &Item, entry: &Entry, 
             .color(tk.fg),
     )];
     facts.extend(item.rows.map(|n| fact("rows", number(n))));
-    if entry.counts.skipped > 0 {
-        facts.push(fact("known", number(entry.counts.skipped)));
+    // Those in another wallet have a line of their own.
+    let known = entry.counts.skipped.saturating_sub(entry.in_book);
+    if known > 0 {
+        facts.push(fact("known", number(known)));
     }
     if entry.in_book > 0 {
         let wallets = entry.in_book_wallets.join(", ");
@@ -991,7 +993,7 @@ fn details(app: &App, tk: &Tk, layer: &mut Vec<El>, item: &Item, entry: &Entry, 
         let n = crate::wallets::detail::count(entry.held as f64);
         let value = if st.done(item) {
             let label = tc("connections:inbox.held", entry.held, &[]);
-            review(tk, format!("inbox-held-{index}"), &n).label(label)
+            review(tk, format!("inbox-held-{index}"), &n, Some(&entry.label)).label(label)
         } else {
             number(entry.held)
         };
@@ -1023,6 +1025,9 @@ fn details(app: &App, tk: &Tk, layer: &mut Vec<El>, item: &Item, entry: &Entry, 
     if entry.save_sync_path {
         notes.push(t("connections:inbox.kept"));
     }
+    if entry.sync_stopped {
+        notes.push(t("connections:inbox.syncStopped"));
+    }
     let layout = if wide {
         row().gap(tk.r(2.25))
     } else {
@@ -1044,7 +1049,18 @@ fn details(app: &App, tk: &Tk, layer: &mut Vec<El>, item: &Item, entry: &Entry, 
         }))
 }
 
-fn review(tk: &Tk, key: String, label: &str) -> El {
+/// Where held rows are taken: the review queue of the transactions, of `wallet` or of all.
+pub(super) fn review_route(wallet: Option<&str>) -> String {
+    let wallet = wallet.map(|label| {
+        let label = crate::wallets::detail::notices_enc(label);
+        format!("&wallet={label}")
+    });
+    let wallet = wallet.unwrap_or_default();
+    format!("/transactions?period=all&quick=review_queue{wallet}")
+}
+
+fn review(tk: &Tk, key: String, label: &str, wallet: Option<&str>) -> El {
+    let to = review_route(wallet);
     button_trailing(
         tk,
         key,
@@ -1057,7 +1073,7 @@ fn review(tk: &Tk, key: String, label: &str) -> El {
     )
     .role("link")
     .px(0.)
-    .on_press(|a: &mut App| a.navigate("/review"))
+    .on_press(move |a: &mut App| a.navigate(&to))
 }
 
 /// From the user's go to its result, statements aside: those have their own dialog.
@@ -1122,7 +1138,7 @@ fn summary(app: &App, tk: &Tk) -> El {
             .children((imported && left > 0).then(|| muted(tk, waiting).key("inbox-left")))
             .children((held > 0).then(|| {
                 let label = tc("connections:inbox.held", held, &[]);
-                review(tk, "inbox-review".into(), &label)
+                review(tk, "inbox-review".into(), &label, None)
             })),
     );
     let mut actions = row().key("inbox-actions").center_y().gap(tk.r(0.75));

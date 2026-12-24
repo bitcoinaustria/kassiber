@@ -108,7 +108,8 @@
     "nothing": "Nichts Neues",
     "newAccount": "Neues Konto",
     "pickAccount": "Konto auswählen",
-    "renameAccount": "Name des neuen Kontos"
+    "renameAccount": "Name des neuen Kontos",
+    "syncStopped": "Kassiber liest die gespeicherte Datei beim Aktualisieren nicht mehr ein, damit nichts doppelt gebucht wird."
   },
   "accountGroups": {
     "accounts": "Konten",

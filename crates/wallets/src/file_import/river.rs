@@ -534,17 +534,18 @@ fn no_reader_turns_a_cent_of_a_bitcoin_into_one() {
     let river = "Date,Sent Amount,Sent Currency,Received Amount,Received Currency,Fee Amount,Fee Currency,Tag\n2024-05-01 10:00:00,100,EUR,AMOUNT,BTC,1,EUR,Buy\n";
     let strike = "Reference,Date & Time (UTC),Transaction Type,Amount EUR,Fee EUR,Amount BTC,Fee BTC,BTC Price,Destination,Description,Transaction Hash,Note\ns,8/22/2024 9:40,Purchase,-101,1,AMOUNT,,10000,,,,\n";
     let twentyone = "id,transaction_date,buy_asset,buy_amount,sell_asset,sell_amount,fee_asset,fee_amount,transaction_type,note\none,01.01.2022 01:02:03,BTC,AMOUNT,EUR,100,EUR,1,trade,purchase\n";
-    type Read = fn(Vec<csv::Row>) -> Result<Vec<csv::Row>, AppError>;
-    for (text, read) in [
+    type Read = fn(Vec<csv::Row>, &mut assets::Tally) -> Result<Vec<csv::Row>, AppError>;
+    for (text, parse) in [
         (river, parse as Read),
         (strike, super::strike::parse),
         (twentyone, super::twentyone::parse),
     ] {
-        assert_eq!(
-            read(rows(&text.replace("AMOUNT", "0.01"))).unwrap().len(),
-            1
-        );
-        let error = read(rows(&text.replace("AMOUNT", "\"0,01\""))).unwrap_err();
+        let read = |amount: &str| {
+            let rows = rows(&text.replace("AMOUNT", amount));
+            parse(rows, &mut Default::default())
+        };
+        assert_eq!(read("0.01").unwrap().len(), 1);
+        let error = read("\"0,01\"").unwrap_err();
         assert!(error.message.contains("decimal comma"), "{}", error.message);
     }
 }

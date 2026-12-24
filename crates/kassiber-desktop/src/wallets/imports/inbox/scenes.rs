@@ -174,7 +174,7 @@ fn mixed(app: &mut App) {
     let items = vec![
         with(
             item(5, "cointracking_csv", "CoinTracking", None, 362),
-            json!({"in_book":179,"in_book_wallets":["Bitstamp","Cold Storage 2024"],
+            json!({"skipped":179,"in_book":179,"in_book_wallets":["Bitstamp","Cold Storage 2024"],
                 "left_out":[{"reason":"cancelled","count":3}]}),
         ),
         with(
@@ -256,7 +256,7 @@ fn few(app: &mut App) {
     let items = vec![
         with(
             item(1, "cointracking_csv", "CoinTracking", None, 362),
-            json!({"in_book":179,"in_book_wallets":["Bitstamp","Cold Storage 2024"],
+            json!({"skipped":179,"in_book":179,"in_book_wallets":["Bitstamp","Cold Storage 2024"],
                 "left_out":[{"reason":"cancelled","count":3}]}),
         ),
         with(

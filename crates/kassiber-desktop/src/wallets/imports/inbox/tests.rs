@@ -266,6 +266,18 @@ fn the_column_page_ends_the_go_and_keeps_the_list() {
     writes_nothing(&mut a);
 }
 
+/// Held rows are excluded transactions: the review queue lists them, the Review page does not.
+#[test]
+fn held_rows_lead_to_the_review_queue() {
+    use crate::transactions::model::Quick;
+    let route = list::review_route(Some("A & B"));
+    assert_eq!(
+        route,
+        "/transactions?period=all&quick=review_queue&wallet=A%20%26%20B"
+    );
+    assert_eq!(Quick::ReviewQueue.param(), "review_queue");
+}
+
 /// Neither an opened setup nor one closed undone keeps the other files from their import.
 #[test]
 fn a_setup_neither_blocks_nor_clears_the_list() {

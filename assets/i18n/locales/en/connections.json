@@ -108,7 +108,8 @@
     "nothing": "Nothing new",
     "newAccount": "New account",
     "pickAccount": "Choose an account",
-    "renameAccount": "Name of the new account"
+    "renameAccount": "Name of the new account",
+    "syncStopped": "Kassiber no longer reads the saved file on refresh, so nothing is booked twice."
   },
   "accountGroups": {
     "accounts": "Accounts",
