@@ -44,11 +44,11 @@ fn msat_pair(row: &Value, key: &str) -> [Cell; 2] {
                     Cell::Msat(n.clone()),
                 ]
             } else {
-                // Preserve all eleven digits even in spreadsheets and PDF.
                 [
-                    amount
-                        .map(|d| Cell::Text(crate::report_design::plain(&d)))
-                        .unwrap_or(Cell::Empty),
+                    amount.map_or(Cell::Empty, |amount| Cell::Fraction {
+                        amount,
+                        sats: false,
+                    }),
                     Cell::Empty,
                 ]
             }
@@ -62,7 +62,9 @@ fn non_bitcoin_units_retain_their_precision_without_an_msat_label() {
     let row = kassiber_pytext::loads(r#"{"asset":"ETH","amount_msat":1}"#).unwrap();
     let [amount, msat] = msat_pair(&row, "amount_msat");
     assert_eq!(amount.csv(), "0.00000000001");
-    assert!(matches!(amount, Cell::Text(_)));
+    assert_eq!(amount.display(Lang::De), "0,00000000001");
+    let xlsx = crate::report_design::xlsx_cell(&amount, false).0;
+    assert!(matches!(xlsx, kassiber_xlsx::Cell::Number(n) if n == 1e-11));
     assert!(matches!(msat, Cell::Empty));
     let row = kassiber_pytext::loads(r#"{"asset":"BTC","amount_msat":1}"#).unwrap();
     assert_eq!(msat_pair(&row, "amount_msat")[1].csv(), "1");

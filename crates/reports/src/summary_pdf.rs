@@ -1557,6 +1557,26 @@ mod unpriced_asset_tests {
         let lang = report_design::Lang::for_country(&text(&profile, "tax_country"));
         assert_eq!(charts, [lang.t("activity.flow_chart")]);
 
+        // A workbook has the format its amounts of other assets refer to.
+        let mut doc = doc;
+        let table = doc
+            .sections
+            .iter_mut()
+            .flat_map(|section| &mut section.blocks)
+            .find_map(|block| match block {
+                report_design::Block::Table(table) if !table.rows.is_empty() => Some(table),
+                _ => None,
+            })
+            .unwrap();
+        table.rows[0][0] = report_design::Cell::Fraction {
+            amount: "1.25".parse().unwrap(),
+            sats: false,
+        };
+        let formats = report_design::xlsx_document(&doc).formats;
+        assert!(formats
+            .iter()
+            .any(|f| f.num_format.as_deref() == Some("#,##0.00000000###")));
+
         // A later quote cannot backfill June. A zero holding needs no quote.
         conn.execute_batch("UPDATE transactions SET asset='ETH',occurred_at='2024-07-02T00:00:00Z',fiat_rate=150 WHERE id='y'").unwrap();
         let mut eth_args = args;
