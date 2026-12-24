@@ -170,9 +170,9 @@ pub enum Event {
     /// The server reports a change, or the connection just opened and missed
     /// what came before: a sync should look now.
     Changed(BTreeSet<String>),
-    /// The connection is gone. Unless something ended it, another attempt
-    /// follows.
-    Lost(BTreeSet<String>),
+    /// The connection is gone, or could not be made and why. Unless something
+    /// ended it, another attempt follows.
+    Lost(BTreeSet<String>, Option<String>),
 }
 /// Takes an event; `false` once nobody listens any more.
 pub type Sink = Arc<dyn Fn(Event) -> bool + Send + Sync>;
@@ -335,9 +335,10 @@ fn run(backend: &Backend, grant: &Consent, gate: &Gate, shared: &Shared, sink: &
     let mut attempt = 0;
     while shared.check().is_ok() {
         let started = Instant::now();
-        let _ = listen(backend, grant, gate, shared, sink);
+        let failed = listen(backend, grant, gate, shared, sink).err();
         let was_live = shared.live.swap(false, Ordering::SeqCst);
-        if shared.check().is_err() || was_live && !sink(Event::Lost(shared.names())) {
+        let why = failed.filter(|_| !was_live).map(|error| error.message);
+        if shared.check().is_err() || !sink(Event::Lost(shared.names(), why)) {
             return;
         }
         if was_live && started.elapsed() >= STEADY {

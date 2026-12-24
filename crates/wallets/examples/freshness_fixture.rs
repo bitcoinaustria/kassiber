@@ -301,6 +301,7 @@ pub fn run(raw: &str) -> String {
                             .filter(|v| !matches!(v, Value::Null))
                             .map(py_str)
                             .as_deref(),
+                        None,
                     )?,
                 ),
                 "due" => Value::List(

@@ -783,6 +783,38 @@ fn remaining(deadline: Instant) -> Result<Duration, Error> {
 /// How soon a wait notices that its consent is gone.
 const NOTICE: Duration = Duration::from_millis(250);
 
+/// Reads within the socket's read timeout.
+fn receive(stream: &mut TcpStream, bytes: &mut [u8]) -> io::Result<usize> {
+    if cfg!(windows) {
+        receive_patiently(stream, bytes)
+    } else {
+        stream.read(bytes)
+    }
+}
+
+/// Without a receive that times out: Windows leaves a connection "in an
+/// indeterminate state" after one (`SO_RCVTIMEO` in the Winsock reference),
+/// and a transport goes on waiting on it.
+fn receive_patiently(stream: &mut TcpStream, bytes: &mut [u8]) -> io::Result<usize> {
+    let timeout = stream.read_timeout()?.unwrap_or(Duration::MAX);
+    stream.set_nonblocking(true)?;
+    let started = Instant::now();
+    let result = loop {
+        match stream.read(bytes) {
+            Err(error)
+                if error.kind() == io::ErrorKind::WouldBlock && started.elapsed() < timeout =>
+            {
+                // Short at first, so that a quick answer is not held up.
+                let pause = started.elapsed() / 4;
+                std::thread::sleep(pause.max(Duration::from_millis(1)));
+            }
+            result => break result,
+        }
+    };
+    stream.set_nonblocking(false)?;
+    result
+}
+
 /// Guarded stream. All writes (including SOCKS negotiation) recheck policy.
 /// There is deliberately no AsRawFd, IntoRawSocket, try_clone or TcpStream getter.
 struct Transport {
@@ -853,7 +885,11 @@ impl Read for Transport {
             if count != 0 {
                 return Ok(count);
             }
-            match self.stream.read(bytes) {
+            #[cfg(not(feature = "test-observer"))]
+            let received = receive(&mut self.stream, bytes);
+            #[cfg(feature = "test-observer")]
+            let received = self.stream.read(bytes);
+            match received {
                 Err(error)
                     if matches!(
                         error.kind(),

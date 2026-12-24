@@ -603,7 +603,7 @@ impl Stream {
 impl Read for Stream {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
         match self {
-            Stream::Tcp(stream) => stream.read(bytes),
+            Stream::Tcp(stream) => crate::receive(stream, bytes),
             Stream::Replay(tape) => {
                 let mut tape = tape.lock().unwrap_or_else(|e| e.into_inner());
                 let recorded = tape.bound(None);
