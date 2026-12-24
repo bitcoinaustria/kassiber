@@ -49,10 +49,11 @@ fn final_document(doc: &Document, args: &Value) -> Result<kassiber_pdf::engine::
     let mut input = check_document(doc, false)?;
     if truthy(value(args, "_proof")) {
         let mut copy = value(&input.data, "check").clone();
-        let (claim, limit) = match doc.kind {
-            "source_funds" => ("proof.funds.claim", "proof.funds.limit"),
-            _ if doc.privacy_mode => ("proof.report.private", "proof.report.limit"),
-            _ => ("proof.report.claim", "proof.report.limit"),
+        let funds = doc.kind == "source_funds";
+        let (claim, limit) = if funds {
+            ("proof.funds.claim", "proof.funds.limit")
+        } else {
+            ("proof.report.claim", "proof.report.limit")
         };
         for (name, key) in [
             ("claim", claim),
@@ -62,9 +63,14 @@ fn final_document(doc: &Document, args: &Value) -> Result<kassiber_pdf::engine::
             replace(&mut copy, name, s(doc.lang.t(key)));
         }
         // A payment's own label may name a wallet. The page leaves it out.
-        let funds = doc.kind == "source_funds";
-        let period = if funds { "" } else { doc.period.as_str() };
-        replace(&mut copy, "period", s(period));
+        let below = if funds {
+            doc.lang.t("proof.funds.private").to_owned()
+        } else if doc.privacy_mode {
+            doc.lang.t("proof.report.private").to_owned()
+        } else {
+            doc.period.clone()
+        };
+        replace(&mut copy, "below", s(below));
         replace(&mut copy, "proof", Value::Bool(true));
         let deposit = get(args, "_proof_facts").and_then(|facts| get(facts, "deposit"));
         if let Some(deposit) = deposit {
@@ -248,17 +254,14 @@ mod tests {
             let pdf = String::from_utf8_lossy(&bytes);
             assert!(pdf.contains("/URI(https://kassiber.app/verify/)"));
             assert!(pdf.contains("/URI(https://github.com/bitcoinaustria/kassiber)"));
-            for (hidden, key) in [
-                (false, "proof.report.claim"),
-                (true, "proof.report.private"),
-            ] {
+            for (hidden, below) in [(false, "2025"), (true, doc.lang.t("proof.report.private"))] {
                 doc.privacy_mode = hidden;
                 let args = dict([
                     ("_proof", Value::Bool(true)),
                     ("_comparison_page", Value::Bool(true)),
                 ]);
                 let input = final_document(&doc, &args).unwrap();
-                assert_eq!(text(value(&input.data, "check"), "claim"), doc.lang.t(key));
+                assert_eq!(text(value(&input.data, "check"), "below"), below);
                 let rendered = kassiber_pdf::engine::render(input).unwrap();
                 assert!(rendered.off_page.is_empty());
                 assert_eq!(rendered.pages.len(), count);

@@ -961,46 +961,38 @@
     let address = "kassiber.app/verify"
     let step(n, body) = grid(columns:(28pt,1fr),align:left+horizon,
       section-marker(n), text(size:11pt,body))
-    if "proof" in c { page(header:none,footer:none,margin:0pt,{
-      let edge = 51pt
-      let width = 100% - 2*edge
-      // One pixel pitch for the two parts of the wordmark.
-      let pixel = 2.4pt
-      place(top + left,dx:edge,dy:150pt,block(width:width,{
-        grid(columns:(auto,auto),column-gutter:7*pixel,
-          image("kassiber.svg",width:80*pixel,alt:"Kassiber"),
-          image("proof.svg",width:53*pixel,alt:"Proof"))
-        v(26pt,weak:true)
-        text(size:17pt,c.claim)
-        if c.period != "" {
-          v(9pt,weak:true)
-          text(size:10.5pt,fill:muted,c.period)
-        }
-        if c.facts.len() > 0 {
-          v(34pt,weak:true)
-          line(length:100%,stroke:0.5pt+hairline)
-          v(14pt,weak:true)
-          grid(columns:c.facts.map(_ => 1fr),column-gutter:12pt,row-gutter:7pt,
-            ..c.facts.map(f => text(size:9.5pt,fill:muted,f.label)),
-            ..c.facts.map(f => text(size:19pt,weight:500,f.value)))
-          v(14pt,weak:true)
-          line(length:100%,stroke:0.5pt+hairline)
-        }
-        if "deposit" in c {
-          v(10pt,weak:true)
-          text(size:8pt,font:mono,fill:muted,c.deposit)
-        }
-      }))
-      // Small and fading out inside the margins, because this page gets printed.
-      place(top + center,dy:372pt,pdf.artifact(image("horizon.png",width:420pt,scaling:"pixelated")))
-      // KPDF1 reserves 120 pt at (51, 62) from the bottom left for this page.
-      place(bottom + left,dx:edge + 120pt + 20pt,dy:-62pt,block(width:width - 140pt,height:120pt,align(horizon,{
-        text(size:10.5pt,c.verify + " ")
-        text(size:10.5pt,link("https://"+address+"/",linked(address)))
+    if "proof" in c { page(header:none,{
+      // The head of the first page, with both parts of the wordmark on one
+      // pixel pitch.
+      let pixel = 1.2pt
+      box(height:36pt,align(horizon,grid(columns:(auto,auto),column-gutter:7*pixel,
+        image("kassiber.svg",width:80*pixel,alt:"Kassiber"),
+        image("proof.svg",width:53*pixel,alt:"Proof"))))
+      v(10pt)
+      text(size:21pt,weight:500,fill:ink,c.claim)
+      v(4pt)
+      text(size:10pt,fill:muted,breakable(c.below))
+      if c.facts.len() > 0 {
+        v(14pt)
+        block(width:100%,fill:tint,inset:(x:15pt,y:17pt),radius:2pt,
+          grid(columns:c.facts.map(_ => 1fr),column-gutter:12pt,row-gutter:9pt,align:bottom,
+            ..c.facts.map(f => text(size:9pt,fill:muted,f.label)),
+            ..c.facts.map(f => text(size:17pt,weight:500,fill:ink,f.value))))
+      }
+      if "deposit" in c {
+        v(6pt)
+        text(size:8pt,font:mono,fill:muted,c.deposit)
+      }
+      // The artwork fades out inside the margins, because this page gets printed.
+      place(top + left,dy:236pt,pdf.artifact(image("horizon.png",width:100%,scaling:"pixelated")))
+      // KPDF1 reserves 120 pt at (51, 62) from the bottom left of the sheet.
+      let rise = 62pt - 20mm
+      place(bottom + left,dy:-rise - 138pt,line(length:100%,stroke:0.5pt+hairline))
+      place(bottom + left,dx:140pt,dy:-rise,block(width:100% - 140pt,height:120pt,align(horizon,{
+        text(size:11pt,c.verify + " ")
+        text(size:11pt,link("https://"+address+"/",linked(address)))
         v(9pt,weak:true)
-        text(size:10.5pt,fill:muted,c.limit)
-        v(16pt,weak:true)
-        text(size:8.5pt,fill:muted,"Kassiber " + m.kassiber_version + if "kassiber_commit" in m {" · " + m.kassiber_commit} else {""})
+        text(size:10pt,fill:muted,c.limit)
       })))
     }) } else { page(header:none,margin:(x:18mm,top:22mm,bottom:20mm),{
       image("kassiber.svg",width:108pt,alt:"Kassiber")
