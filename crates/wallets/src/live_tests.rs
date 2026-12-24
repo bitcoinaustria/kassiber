@@ -166,6 +166,10 @@ fn consent_covers_one_wallet_on_one_server_of_the_users_own() {
             wallet.clone(),
             with(&server, "tor_proxy", json!("127.0.0.1:9050")),
         ),
+        (
+            wallet.clone(),
+            with(&server, "proxy", json!("127.0.0.1:9050")),
+        ),
         (wallet.clone(), with(&server, "insecure", json!(true))),
         (
             with(&wallet, "descriptor", json!("wpkh(tpub/2/*)")),

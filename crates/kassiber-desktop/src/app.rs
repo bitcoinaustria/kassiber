@@ -1072,9 +1072,23 @@ impl App {
     fn write_after_live_sync(&mut self, id: String, kind: &str, args: Value) {
         if crate::wallets::live::holds(self, kind) {
             self.wallets.live.hold(id, kind, args, self.clock);
-        } else {
-            self.write(&id, kind, &args);
+            return;
         }
+        // The daemon cannot stop a request it has not seen, so one that still waits ends here.
+        if kind.ends_with(".cancel")
+            && let Some(target) = args["target_request_id"].as_str()
+            && self.wallets.live.drop_held(target)
+        {
+            let e = DaemonError::new("cancelled", "Cancelled before it started");
+            self.local.push_back((
+                0,
+                Incoming::Record {
+                    request_id: target.to_owned(),
+                    envelope: e.envelope(target),
+                },
+            ));
+        }
+        self.write(&id, kind, &args);
     }
 
     /// Sends what waited for a live sync, in order.

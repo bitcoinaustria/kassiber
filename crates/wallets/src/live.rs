@@ -46,11 +46,13 @@ const KEYS: [&str; 6] = [
 ];
 /// What makes a server setting the same server over the same route. A new name
 /// or note keeps the switch on.
-const ROUTE: [&str; 6] = [
+const ROUTE: [&str; 7] = [
     "url",
     "chain",
     "network",
     "tor_proxy",
+    // The other name `kassiber_chain::Backend` reads a proxy from.
+    "proxy",
     "certificate",
     "insecure",
 ];

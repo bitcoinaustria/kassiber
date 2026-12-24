@@ -5,7 +5,7 @@
 //! mode. The switches are this computer's preference, never part of the book, so a restored or
 //! copied book connects nowhere until its switch is turned on there.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use rune::{El, Tx, col, row, text};
@@ -37,8 +37,10 @@ pub struct State {
     rows: Vec<Value>,
     asked: Option<Asked>,
     request: Option<Ticket>,
-    /// Wallets a notice named since their last sync.
-    due: BTreeSet<String>,
+    /// Wallets a notice named since their last sync, and from when each may have its turn: one
+    /// that failed waits longer, without holding up the others.
+    due: BTreeMap<String, f64>,
+    /// No sync before this, whoever is next.
     after: f64,
     sync: Option<Sync>,
     /// The app's requests waiting for the sync, and since when.
@@ -52,6 +54,12 @@ impl State {
             self.held_since = now;
         }
         self.held.push((id, kind.to_owned(), args));
+    }
+    /// Forgets a waiting request; whether it was one.
+    pub(crate) fn drop_held(&mut self, id: &str) -> bool {
+        let before = self.held.len();
+        self.held.retain(|(held, _, _)| held != id);
+        self.held.len() < before
     }
     pub(crate) fn take_held(&mut self) -> Vec<(String, String, Value)> {
         std::mem::take(&mut self.held)
@@ -180,17 +188,21 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
     if a.wallets.live.due.is_empty() || !now.online {
         return false;
     }
-    if a.clock < a.wallets.live.after {
-        tx.wake_after(Duration::from_secs_f64(a.wallets.live.after - a.clock));
+    let next = (a.wallets.live.due.iter())
+        .min_by(|x, y| x.1.total_cmp(y.1))
+        .map(|(wallet, from)| (wallet.clone(), from.max(a.wallets.live.after)));
+    let Some((wallet, from)) = next else {
+        return false;
+    };
+    if a.clock < from {
+        tx.wake_after(Duration::from_secs_f64(from - a.clock));
         return false;
     }
     // Its turn comes when nothing else is under way; every answer polls again.
     if !a.pending.is_empty() || super::detail::sync_running(a) {
         return false;
     }
-    let Some(wallet) = a.wallets.live.due.pop_first() else {
-        return false;
-    };
+    a.wallets.live.due.remove(&wallet);
     let Some(binding) = a.prefs.live_updates.get(&wallet).cloned() else {
         return true;
     };
@@ -220,7 +232,8 @@ pub(crate) fn on_event(a: &mut App, env: &Value) {
         if data["state"] == "live"
             && let Some(id) = id.as_str()
         {
-            live.due.insert(id.to_owned());
+            // A wallet that is waiting after a failure keeps its later turn.
+            live.due.entry(id.to_owned()).or_default();
         }
     }
     if data["state"] != "live" {
@@ -268,21 +281,22 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
             let wanted = a.prefs.live_updates.contains_key(&wallet);
             let live = &mut a.wallets.live;
             live.after = a.clock + PAUSE;
-            if stopped || r.error_detail["code"] == "project_operation_in_progress" {
+            let mut again = |wait: f64| {
                 if wanted {
-                    live.after = a.clock + LATER;
-                    live.due.insert(wallet);
+                    live.due.insert(wallet.clone(), a.clock + wait);
                 }
+            };
+            if stopped || r.error_detail["code"] == "project_operation_in_progress" {
+                again(LATER);
                 return;
             }
             let failed = r.error.is_some()
                 || r.data["results"]
                     .as_array()
                     .is_none_or(|rows| rows.iter().any(|row| row["status"] == "error"));
-            if failed && wanted && r.error_detail["code"] != "stale_context" {
+            if failed && r.error_detail["code"] != "stale_context" {
                 // What went wrong shows where every failed sync does, once the page re-reads.
-                live.after = a.clock + RETRY;
-                live.due.insert(wallet);
+                again(RETRY);
             }
             a.refresh_reads();
         }
@@ -459,6 +473,36 @@ mod tests {
     }
 
     #[test]
+    fn a_wallet_that_fails_does_not_hold_up_the_others() {
+        let mut a = wallet();
+        for id in ["a", "w"] {
+            a.prefs.live_updates.insert(id.into(), "b1".into());
+        }
+        step(&mut a);
+        respond(&mut a, KIND, json!({"wallets": []}));
+        let mut changed = notice("live");
+        changed["data"]["wallets"] = json!(["a", "w"]);
+        on_event(&mut a, &changed);
+        // Forget the page's own reads, as if they were answered, and let time pass.
+        let turn = |a: &mut App, wait: f64| {
+            a.pending.clear();
+            a.clock += wait;
+            a.wallets.live.request = None;
+            a.wallets.live.asked = Some(asked(a));
+            step(a);
+            a.wallets.live.sync.as_ref().map(|sync| sync.wallet.clone())
+        };
+        assert_eq!(turn(&mut a, 0.0).as_deref(), Some("a"));
+        respond(&mut a, SYNC, json!({"results": [{"status": "error"}]}));
+        // Another notice for it changes nothing about its wait.
+        on_event(&mut a, &changed);
+        assert_eq!(turn(&mut a, PAUSE).as_deref(), Some("w"));
+        respond(&mut a, SYNC, json!({"results": [{"status": "synced"}]}));
+        assert_eq!(turn(&mut a, PAUSE), None);
+        assert_eq!(turn(&mut a, RETRY).as_deref(), Some("a"));
+    }
+
+    #[test]
     fn what_the_user_does_waits_for_a_live_sync_and_soon_stops_it() {
         let mut a = wallet();
         a.prefs.live_updates.insert("w".into(), "b1".into());
@@ -491,13 +535,27 @@ mod tests {
         assert_eq!(cancels(&a), 1);
         respond(&mut a, SYNC, json!({"results": [{"status": "cancelled"}]}));
         assert!(!syncing(&a) && a.wallets.live.held.is_empty());
-        assert!(a.wallets.live.due.contains("w"), "it tries again later");
-        assert!(a.wallets.live.after > a.clock + PAUSE);
+        assert_eq!(a.wallets.live.due["w"], a.clock + LATER);
         // A lock or book switch lets go of what waits too.
         a.pending.clear();
         a.clock += LATER;
         step(&mut a);
         assert!(syncing(&a));
+        // What the user gives up while it waits never reaches the daemon, and is answered.
+        const TEST: &str = "ui.connections.exchange.test";
+        let (id, _test) = a.send_ticket_id(TEST, json!({}), "wallets.add.exchange.test");
+        assert_eq!(a.wallets.live.held.len(), 1);
+        drop_answers(&mut a);
+        let args = json!({"target_request_id": id});
+        a.send(
+            "ui.connections.exchange.cancel",
+            args,
+            "wallets.add.exchange.cancel",
+        );
+        assert!(a.wallets.live.held.is_empty());
+        a.pump();
+        assert!(!a.pending.contains_key(&id));
+
         a.send("ui.loans.list", json!({}), "loans.list");
         assert_eq!(a.wallets.live.held.len(), 1);
         a.reset_book_state();
