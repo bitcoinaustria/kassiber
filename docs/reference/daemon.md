@@ -58,6 +58,10 @@ callers can re-render the same narrative outside the PDF. The export is
 portfolio-shaped and deliberately omits tax tables; Austrian tax PDFs remain
 the authoritative tax handoff.
 
+`ui.reports.export_austrian_e1kv_pdf` and its print preview take
+`include_snapshot` too. It adds today's holdings to the PDF, which otherwise
+covers the tax year alone; `sections` then lists `bestandsuebersicht`.
+
 In `ui.reports.balance_history` and `reports balance-history`, a holding of an
 asset other than Bitcoin has `market_value: null` until the book has a price
 for it in its own currency. The summary report then leaves that period's total
