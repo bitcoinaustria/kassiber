@@ -532,6 +532,19 @@ pub fn execute(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Resul
     }
 }
 
+/// The tag of a row Smart Import stored for review. It is excluded and in the
+/// review queue until the user says whether it counts.
+pub const HELD_TAG: &str = "import-review";
+
+/// Whether the row waits for that answer.
+fn held_by_import(conn: &Connection, tx: &Value) -> Result<bool> {
+    if text(tx, "review_status") != "review" {
+        return Ok(false);
+    }
+    let tags = tags(conn, text(tx, "id"))?;
+    Ok(tags.iter().any(|tag| text(tag, "code") == HELD_TAG))
+}
+
 fn edit(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Result<Value> {
     let (reference, reason) = match command {
         Command::Note {
@@ -557,6 +570,25 @@ fn edit(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Result<Value
         _ => unreachable!("edit command"),
     };
     let tx = transaction(conn, scope.profile_id, reference)?;
+    if let Command::Excluded { excluded, .. } = command {
+        if held_by_import(conn, &tx)? {
+            // The answer to a review is one edit of two fields.
+            let input = GroupedUpdate {
+                transaction: reference.clone(),
+                excluded: Some(Value::Bool(*excluded)),
+                source: "cli".into(),
+                reason: reason.as_deref().map(Into::into),
+                ..GroupedUpdate::default()
+            };
+            let saved = grouped::update(conn, scope, &input)?;
+            return Ok(dict([
+                ("transaction_id", value(&tx, "id")),
+                ("excluded", Value::Bool(*excluded)),
+                ("updated", value(&saved, "updated")),
+                ("history_event_id", value(&saved, "history_event_id")),
+            ]));
+        }
+    }
     let mut next_tags = None;
     let mut selected_tag = String::new();
     let (field, column, before, after) = match command {

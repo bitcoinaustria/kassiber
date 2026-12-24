@@ -118,9 +118,8 @@ impl Candidate {
 /// nothing until the user takes it.
 pub(super) const PARTLY_BOOKED: &str = "partly_booked";
 
-pub(super) fn review_tags() -> Vec<(String, String)> {
-    vec![("import-review".into(), "Import review".into())]
-}
+/// The tag of every row a Smart Import stored for review, whatever held it.
+const REVIEW_TAG: &str = kassiber_transactions::metadata::HELD_TAG;
 
 /// What a provider's reader is handed: the screened text, and for a tax tool
 /// its checked table. Never a path.

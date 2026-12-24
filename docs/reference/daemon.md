@@ -1604,11 +1604,13 @@ status and `undo`, an opaque id or null if nothing changed. The session goes
 on, because it alone remembers how to take the import back.
 
 `ui.wallets.inbox_undo` takes `undo`, `expected_scope` and `confirm: true`. It
-[takes the last import back](smart-import.md#undo) in one transaction, runs the
+[takes that import back](smart-import.md#undo) in one transaction, runs the
 journal step and returns `removed` and `restored` transactions,
-`wallets_removed` and `journals`. A refusal is `inbox_undo_unavailable` with
-`details.cause`: `changed_since` when anything rests on the import, or `expired`
-when this process does not know the id (another import, a lock or a restart).
+`wallets_removed` and `journals`. The session keeps its last 32 imports; undo
+several newest first. A refusal is `inbox_undo_unavailable` with
+`details.cause`: `changed_since` when anything rests on the import, including a
+newer one still in the book, or `expired` when this process does not know the
+id (undone already, a lock or a restart).
 None of these operations is a chat or MCP tool.
 
 `ui.reports.private_origins` requires `expected_scope` with the open workspace

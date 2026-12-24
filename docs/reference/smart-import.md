@@ -49,9 +49,12 @@ you answer for that file, and the rest goes on without it.
 - **Rows that agree only partly are held for review**: another amount at the
   same moment, one of several equal rows, or a purchase of a tax export that
   left one date and appeared on another. They are stored in their wallet,
-  excluded and tagged `import-review`, and count nothing in journals, holdings
-  or reports. Include one in its transaction to count it once. Leave it and it
-  stays out of every later import.
+  excluded, tagged `import-review` and in the transactions' review queue, and
+  count nothing in journals, holdings or reports. Include one to count it once,
+  or exclude it (`metadata include` and `metadata exclude`, or complete its
+  review status) to leave it out. Either answer takes it off the queue, and no
+  later import changes it. Orders and rows a provider's reader holds wait there
+  too.
 - **A swap is never held.** Its two legs and its fee stay together: out if the
   book has both assets, otherwise a question. Excluded legs cannot be paired,
   and would count as a sale and a purchase once included.
@@ -144,19 +147,20 @@ saved. Check journal status before reporting.
 
 ### Undo
 
-One **Undo** takes back the last import whole, in one transaction: the new
-transactions and wallets, the runs, prices and labels given to earlier
-transactions, and the links the journals made. The book is then as it was,
-and the journals run again.
+**Undo** takes back a drop whole: the new transactions and wallets, the runs,
+prices and labels given to earlier transactions, and the links the journals
+made. Answering a question about a file is an import of its own. Each is undone
+in one transaction, newest first. The book is then as it was, and the journals
+run again.
 
 It is refused, and changes nothing, once anything rests on that import: a note,
 a tag or another decision on one of its transactions, a link, an attachment or
-a checkpoint, a renamed wallet, another transaction in a new wallet, a later
-file import, or a later sync of a wallet it wrote to. Prices the rates cache
-filled in and rebuilt journals are no reason.
+a checkpoint, another transaction in a new wallet, a later file import that
+brought something, or a later sync of a wallet it wrote to. A new name for a
+source, prices the rates cache filled in and rebuilt journals are no reason.
 
-Kassiber keeps what it needs for this in memory only, for the last import. It is
-gone after another import, a lock or a restart, and the command line has none.
+Kassiber keeps what it needs for this in memory only, for the last 32 imports of
+the session. It is gone after a lock or a restart, and the command line has none.
 Each file still has its own
 [import run](imports.md#import-runs-and-rolling-one-back) to roll back. That
 removes the run's rows but does not reverse updates to earlier records, such as

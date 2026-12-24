@@ -825,9 +825,9 @@ Treat the returned content digests as sensitive.
 Planning uses a temporary in-memory copy of the active book. The desktop
 keeps paths, wallet labels and the plan token in the import screen and
 discards the selection on navigation. No path-based inbox operation is
-available to chat or MCP. For its one Undo, the daemon keeps the last import's
-changes in memory: row numbers, and the earlier values of rows it updated.
-They are never stored or logged and go with the next import, a lock or the
+available to chat or MCP. For Undo, the daemon keeps the changes of the
+session's last 32 imports in memory: row numbers, and the earlier values of
+rows they updated. They are never stored or logged and go with a lock or the
 process. The `undo` id says nothing about them. Confirmation scans the selection again and checks
 it against the plan. The provider rows, file size and hash all come from
 the same in-memory copy of each confirmed file. The writer never reopens

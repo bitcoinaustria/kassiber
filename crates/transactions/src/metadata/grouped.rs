@@ -470,6 +470,13 @@ pub(super) fn update(conn: &Connection, scope: &Scope<'_>, input: &GroupedUpdate
         updates.insert("note".into(), note.clone());
     }
     let labels = clean_tags(input.tags.as_ref())?;
+    // Counting a row an import held, or leaving it out, answers its review.
+    if input.review_status.is_none()
+        && matches!(&input.excluded, Some(excluded) if !matches!(excluded, Value::Null))
+        && held_by_import(conn, &tx)?
+    {
+        updates.insert("review_status".into(), s("completed"));
+    }
     if let Some(excluded) = &input.excluded {
         let excluded = boolean(excluded, "excluded")?;
         if excluded == Value::Bool(true) {

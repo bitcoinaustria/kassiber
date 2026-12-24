@@ -2767,8 +2767,8 @@ fn undo_is_refused_once_anything_rests_on_the_import() {
             let done = session.ask("ui.transactions.metadata.update", &args);
             assert_eq!(done["kind"], "ui.transactions.metadata.update", "{done}");
         }),
-        ("a renamed wallet", |desk, _| {
-            desk.change("UPDATE wallets SET label='Company' WHERE kind='bitstamp'");
+        ("a wallet in another account", |desk, _| {
+            desk.change("UPDATE wallets SET account_id=NULL WHERE kind='bitstamp'");
         }),
         ("a row of another source in the wallet", |desk, _| {
             let id: String = desk
@@ -2804,7 +2804,7 @@ fn undo_is_refused_once_anything_rests_on_the_import() {
     }
 
     // What the book does by itself is no reason: prices from the cache, and
-    // the journals.
+    // the journals. Nor is another name for the new source.
     let desk = fresh_book();
     add_wallet(&desk, "cold", "Cold", "address");
     books(&desk);
@@ -2816,34 +2816,36 @@ fn undo_is_refused_once_anything_rests_on_the_import() {
         "UPDATE transactions SET fiat_rate=1,fiat_value=1,fiat_rate_exact='1',fiat_value_exact='1',
            fiat_price_source='rates_cache',pricing_method='x',pricing_quality='exact'",
     );
+    desk.change("UPDATE wallets SET label='Company' WHERE label='BTCPay'");
     books(&desk);
     let done = session.undo(&receipt["undo"]);
     assert_eq!(done["data"]["removed"], 1, "{done}");
+    assert_eq!(done["data"]["wallets_removed"], 1, "{done}");
     assert_restored(&desk, &before);
     session.daemon.exit_cleanly();
 }
 
 #[test]
-fn only_the_session_that_imported_can_undo_and_only_its_last_import() {
+fn a_session_undoes_its_imports_newest_first() {
     let desk = fresh_book();
+    books(&desk);
+    let empty = stored(&desk);
     let path = folder(&desk, &[&stamp_history(&[1])]);
     let mut session = Session::new(&desk);
     let first = session.import(json!([path]));
-    // Nothing new: nothing to undo.
-    let same = session.import(json!([path]));
-    assert_eq!(
-        (&same["imported"], &same["undo"]),
-        (&json!(0), &Value::Null)
-    );
-    fs::write(
-        path.join("1"),
-        include_str!("fixtures/smart_providers/ledger.csv"),
-    )
-    .unwrap();
+    let after_first = stored(&desk);
+    // One more file with something new, and twice a drop without anything.
+    let ledger = include_str!("fixtures/smart_providers/ledger.csv");
+    fs::write(path.join("1"), ledger).unwrap();
     let second = session.import(json!([path]));
+    for _ in 0..2 {
+        let nothing = session.import(json!([path]));
+        assert_eq!(
+            (&nothing["imported"], &nothing["undo"]),
+            (&json!(0), &Value::Null)
+        );
+    }
     let scope = json!({"workspace_id":"w","profile_id":"p"});
-    let expired = session.undo(&first["undo"]);
-    assert_eq!(expired["error"]["details"]["cause"], "expired", "{expired}");
     for bad in [
         json!({"undo":second["undo"],"expected_scope":scope}),
         json!({"undo":second["undo"],"confirm":"yes","expected_scope":scope}),
@@ -2855,16 +2857,83 @@ fn only_the_session_that_imported_can_undo_and_only_its_last_import() {
     let other = json!({"workspace_id":"w","profile_id":"other"});
     let args = json!({"undo":second["undo"],"confirm":true,"expected_scope":other});
     assert_eq!(session.ask(UNDO, &args)["kind"], "error");
+    // The older one waits for the newer one.
+    let early = session.undo(&first["undo"]);
+    assert_eq!(
+        early["error"]["details"]["cause"], "changed_since",
+        "{early}"
+    );
     let done = session.undo(&second["undo"]);
     assert_eq!(done["data"]["removed"], 2, "{done}");
-    assert_eq!(counted(&desk).0, 1);
-    // Nothing is stored, so the next session knows nothing of it.
-    let third = session.import(json!([path]));
+    assert_restored(&desk, &after_first);
+    let again = session.undo(&second["undo"]);
+    assert_eq!(again["error"]["details"]["cause"], "expired", "{again}");
+    let done = session.undo(&first["undo"]);
+    assert_eq!(done["data"]["removed"], 1, "{done}");
+    assert_restored(&desk, &empty);
+    // Nothing is stored, so the next session knows nothing of an import.
+    let last = session.import(json!([path]));
     session.daemon.exit_cleanly();
     let mut another = Session::new(&desk);
-    let refused = another.undo(&third["undo"]);
+    let refused = another.undo(&last["undo"]);
     assert_eq!(refused["error"]["details"]["cause"], "expired", "{refused}");
     another.daemon.exit_cleanly();
+}
+
+#[test]
+fn a_held_row_waits_in_the_review_queue_until_it_is_answered() {
+    let ledger = "Operation Date,Currency Ticker,Operation Type,Operation Amount,Operation Fees,Operation Hash\n2024-01-01T10:00:00Z,BTC,IN,0.03,0,\n2024-01-02T10:00:00Z,BTC,IN,0.04,0,\n2024-01-03T10:00:00Z,BTC,IN,0.05,0,\n";
+    let desk = fresh_book();
+    let path = folder(&desk, &[&stamp_history(&[1, 2, 3]), ledger, COINFINITY]);
+    let receipt = import(&desk, json!([path]), json!([]));
+    let held: u64 = (receipt["items"].as_array().unwrap().iter())
+        .map(|item| item["held"].as_u64().unwrap_or(0))
+        .sum();
+    assert_eq!(held, 4, "{receipt}");
+    let queue = || {
+        let args = json!({"quick":"review_queue","limit":50});
+        let listed = ask(&desk, "ui.transactions.list", &args);
+        let mut rows: Vec<String> = listed["data"]["txs"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{listed}"))
+            .iter()
+            .filter(|row| row["reviewStatus"] == "review")
+            .inspect(|row| assert_eq!(row["excluded"], true, "{row}"))
+            .map(|row| row["id"].as_str().unwrap().to_owned())
+            .collect();
+        rows.sort();
+        rows
+    };
+    let mut open = waiting(&desk);
+    open.sort();
+    assert_eq!(queue(), open);
+    assert_eq!(open.len(), 4);
+    // Taken or left out, in the app or on the command line, it is answered.
+    include(&desk, &open[..1], true);
+    include(&desk, &open[1..2], false);
+    for (command, id) in [("include", &open[2]), ("exclude", &open[3])] {
+        let done = desk
+            .command(&["metadata", command, "--transaction", id])
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{done:?}");
+    }
+    assert_eq!(queue(), Vec::<String>::new());
+    let counts: i64 = desk
+        .connection()
+        .query_row(
+            &format!(
+                "SELECT group_concat(excluded,'') FROM (SELECT excluded FROM transactions
+                 WHERE id IN ('{}') ORDER BY id)",
+                open.join("','")
+            ),
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(counts, 101);
 }
 
 #[test]
@@ -3004,27 +3073,45 @@ fn overlapping_exports_give_the_same_holdings_in_any_order() {
 #[test]
 fn undo_also_takes_back_the_transfer_the_journals_linked() {
     let desk = fresh_book();
-    let txid = "ab".repeat(32);
-    let path = folder(&desk, &[&btcpay(&txid, "0.002")]);
-    import(&desk, json!([path]), json!([]));
+    let hash = "ab".repeat(32);
+    add_wallet(&desk, "node", "Node", "custom");
+    received(&desk, "in", "node", "2024-05-01T10:00:05Z", 100_000_000);
+    desk.change(&format!(
+        "UPDATE transactions SET asset='LBTC',payment_hash='{hash}',payment_hash_source='importer'"
+    ));
+    // The owner lets the journals link such payments by themselves.
+    let rule = [
+        "transfers",
+        "rules",
+        "create",
+        "--name",
+        "Swaps",
+        "--predicate",
+    ];
+    let done = desk
+        .command(&[&rule[..], &["{\"min_confidence\":\"strong\"}"]].concat())
+        .output()
+        .unwrap();
+    assert!(done.status.success(), "{done:?}");
     books(&desk);
     let before = stored(&desk);
-    // The other end of that payment, from another wallet of the owner's.
-    let ledger = format!(
-        "Operation Date,Currency Ticker,Operation Type,Operation Amount,Operation Fees,Operation Hash\n2024-04-01T10:00:00Z,BTC,IN,0.01,0,{}\n2024-05-01T09:58:00Z,BTC,OUT,0.00201,0.00001,{txid}\n",
-        "cd".repeat(32)
-    );
-    fs::write(path.join("1"), ledger).unwrap();
+    // The other end of that swap, from the wallet that paid it.
+    let sent = PHOENIX
+        .replace("lightning_received,100000000", "lightning_sent,-100000000")
+        .replace(",,,,\n", &format!(",{hash},,,\n"));
+    let path = folder(&desk, &[&sent]);
     let mut session = Session::new(&desk);
     let receipt = session.import(json!([path]));
-    assert_eq!(receipt["imported"], 2, "{receipt}");
-    let linked: i64 = desk
-        .connection()
-        .query_row("SELECT count(*) FROM transaction_pairs", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(linked, 1, "{receipt}");
+    assert_eq!(receipt["imported"], 1, "{receipt}");
+    let count = |table: &str| -> i64 {
+        let sql = format!("SELECT count(*) FROM {table}");
+        desk.connection().query_row(&sql, [], |r| r.get(0)).unwrap()
+    };
+    assert_eq!(receipt["journals"]["auto_pair_applied"], 1, "{receipt}");
+    assert_eq!(count("custody_components"), 1);
     let done = session.undo(&receipt["undo"]);
-    assert_eq!(done["data"]["removed"], 2, "{done}");
+    assert_eq!(done["data"]["removed"], 1, "{done}");
+    assert_eq!(count("custody_components"), 0);
     assert_restored(&desk, &before);
     session.daemon.exit_cleanly();
 }

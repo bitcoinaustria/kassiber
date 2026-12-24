@@ -3702,12 +3702,15 @@ fn insert_settled_records(
             if let Some(reason) = review {
                 bull_review_tag(conn, (profile, workspace), &id, reason, ids)?;
             }
-            if let Some(reason) = r.hold {
-                let tags = match reason {
-                    inbox::PARTLY_BOOKED => inbox::review_tags(),
-                    reason => coinosv3::tags(reason).to_vec(),
-                };
-                tag_transaction(conn, (profile, workspace), &id, &tags, ids)?;
+            // Smart Import tags its own held rows once the run is stored.
+            if let Some(reason) = r.hold.filter(|hold| *hold != inbox::PARTLY_BOOKED) {
+                tag_transaction(
+                    conn,
+                    (profile, workspace),
+                    &id,
+                    &coinosv3::tags(reason),
+                    ids,
+                )?;
             }
             let review = review.or(r.hold);
             if booked_back {

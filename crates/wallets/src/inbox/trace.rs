@@ -5,7 +5,7 @@
 use super::super::{database_error, Connection};
 use kassiber_envelope::AppError;
 use kassiber_store::rusqlite::{hooks::Action, types::Value as Sql, OptionalExtension};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 /// Tables that only repeat what the others say, or count changes. They are
@@ -65,6 +65,7 @@ impl Trace {
         }
         let rows = self.rows.lock().map(|rows| rows.clone());
         let mut seen = BTreeSet::new();
+        let mut names = BTreeMap::<String, Arc<str>>::new();
         let mut changes = Vec::new();
         for (table, rowid) in rows.unwrap_or_default() {
             if !seen.insert((table.clone(), rowid)) {
@@ -85,7 +86,14 @@ impl Trace {
                     Kind::Updated(was)
                 }
             };
-            changes.push(Change { table, rowid, kind });
+            let name = names
+                .entry(table)
+                .or_insert_with_key(|name| name[..].into());
+            changes.push(Change {
+                table: name.clone(),
+                rowid,
+                kind,
+            });
         }
         Ok(Some(changes))
     }
@@ -101,7 +109,7 @@ pub enum Kind {
 }
 
 pub struct Change {
-    pub table: String,
+    pub table: Arc<str>,
     pub rowid: i64,
     pub kind: Kind,
 }

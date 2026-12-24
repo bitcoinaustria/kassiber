@@ -22,7 +22,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kassiber_envelope::{dict, s, set, AppError};
-use kassiber_imports::undo::{expired, Undo};
+use kassiber_imports::undo::{Undo, Undos};
 use kassiber_ownership::{OwnerLease, OwnerNamespace};
 use kassiber_paths::{Context, ResolveOptions};
 use kassiber_pyjson::Value;
@@ -856,7 +856,7 @@ impl BookStore for RealStore {
             exchange_syncs: Default::default(),
             connection_reads: Default::default(),
             wasabi_read: None,
-            inbox_undo: None,
+            inbox_undos: Undos::default(),
             sale_plan: None,
             opened: OPENED_BOOKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }))
@@ -1126,9 +1126,9 @@ struct RealBook {
     /// The last history read from Wasabi, until it is imported, another one
     /// is read or the book closes. Never stored.
     wasabi_read: Option<WasabiRead>,
-    /// The last Smart Import, until another one, its undo or the book closes.
-    /// It holds values of the rows that import changed. Never stored.
-    inbox_undo: Option<Undo>,
+    /// This session's Smart Imports, until their undo or the book closes. They
+    /// hold earlier values of the rows those imports changed. Never stored.
+    inbox_undos: Undos,
     /// The book a planned sale loaded, for the next question about it. It holds
     /// transactions, so it goes when the book closes or locks. Never stored.
     sale_plan: Option<kassiber_journals::comparison::Prepared>,
@@ -3940,34 +3940,22 @@ impl Book for RealBook {
             .and_then(|(result, before)| Ok((self.finish_import(result, &profile)?, before)));
         Trace::stop(self.conn_mut()?)?;
         let (mut result, before) = result?;
-        // Only the last import can be taken back. It is in the book by now:
-        // without this record, the undo of its single runs remains.
+        // The import is in the book by now. Without this record, the undo of
+        // its single runs remains.
         let conn = self.conn()?;
         let changes = trace.changes(conn, &before).unwrap_or_default();
-        self.inbox_undo =
+        let undo =
             changes.and_then(|changes| Undo::settle(conn, &profile, changes).unwrap_or_default());
-        let id = self
-            .inbox_undo
-            .as_ref()
-            .map_or(Value::Null, |undo| s(undo.id.as_str()));
-        set(&mut result, "undo", id);
+        let id = self.inbox_undos.push(undo);
+        set(&mut result, "undo", id.map_or(Value::Null, s));
         Ok(result)
     }
     fn inbox_undo(&mut self, id: &str) -> Result<Value, AppError> {
         let (_, profile) = self.resolve_scope(None, None)?;
-        let undo = self.inbox_undo.take().ok_or_else(expired)?;
-        if undo.id != id {
-            self.inbox_undo = Some(undo);
-            return Err(expired());
-        }
-        let result = undo.apply(self.conn()?, &profile);
-        match result {
-            Ok(result) => self.finish_import(result, &profile),
-            Err(error) => {
-                self.inbox_undo = Some(undo);
-                Err(error)
-            }
-        }
+        let mut undos = std::mem::take(&mut self.inbox_undos);
+        let result = (self.conn()).and_then(|conn| undos.undo(conn, &profile, id));
+        self.inbox_undos = undos;
+        self.finish_import(result?, &profile)
     }
     fn desktop_import(
         &mut self,
@@ -4367,7 +4355,7 @@ impl Book for RealBook {
     }
     fn close(&mut self) -> Result<(), AppError> {
         self.sale_plan = None;
-        self.inbox_undo = None;
+        self.inbox_undos = Undos::default();
         if let Some(book) = self.book.take() {
             if let Err(failure) = book.close() {
                 self.book = Some(*failure.resource);

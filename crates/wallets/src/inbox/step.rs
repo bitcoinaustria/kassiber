@@ -2,7 +2,7 @@
 //! copy of the book, the confirmation on the book itself.
 use super::super::{self as import, database_error, Connection, Py};
 use super::batch::stale;
-use super::{assets::Scope, Format, Record, SelectedFile};
+use super::{assets::Scope, Format, Record, SelectedFile, REVIEW_TAG};
 use kassiber_custody::codec::to_json;
 use kassiber_envelope::{dict, get, s, AppError};
 use kassiber_store::rusqlite::OptionalExtension;
@@ -297,17 +297,8 @@ impl Step {
         if cancelled > 0 {
             *left_out.entry("cancelled").or_default() += cancelled as i64;
         }
-        // Rows stored for review only: they are in the book and count nothing.
-        let stored: i64 = match get(&outcome, "import_batch_id").map(to_json) {
-            Some(Value::String(batch)) => conn
-                .query_row(
-                    "SELECT count(*) FROM import_batch_transactions bt
-                     JOIN transactions t ON t.id=bt.transaction_id
-                     WHERE bt.batch_id=? AND COALESCE(t.excluded,0)!=0",
-                    [batch],
-                    |r| r.get(0),
-                )
-                .map_err(database_error)?,
+        let stored = match get(&outcome, "import_batch_id").map(to_json) {
+            Some(Value::String(batch)) => queue_for_review(conn, scope, &batch)?,
             _ => 0,
         };
         let escrow = match get(&outcome, "bisq_review_required") {
@@ -408,6 +399,41 @@ impl Step {
         }
         item
     }
+}
+
+/// Puts the rows a run stored for review into the review queue: they are in
+/// the book and count nothing until the user includes them. An order whose
+/// transaction the book has is no question, and stays excluded as its proof.
+fn queue_for_review(
+    conn: &Connection,
+    (workspace, profile): (&str, &str),
+    batch: &str,
+) -> Result<i64, AppError> {
+    let rows: Vec<String> = conn
+        .prepare(
+            "SELECT t.id FROM import_batch_transactions bt JOIN transactions t ON t.id=bt.transaction_id
+             WHERE bt.batch_id=? AND COALESCE(t.excluded,0)!=0 AND NOT EXISTS (
+               SELECT 1 FROM transaction_tags tt JOIN tags g ON g.id=tt.tag_id
+               WHERE tt.transaction_id=t.id AND g.code LIKE '%-matched')
+             ORDER BY bt.source_position,t.id",
+        )
+        .and_then(|mut found| found.query_map([batch], |r| r.get(0))?.collect())
+        .map_err(database_error)?;
+    let mut ids = import::Ids {
+        identity: None,
+        at: 0,
+    };
+    let tag = [(REVIEW_TAG.to_owned(), "Import review".to_owned())];
+    let scope = (&profile.to_owned(), &workspace.to_owned());
+    for id in &rows {
+        import::tag_transaction(conn, scope, id, &tag, &mut ids)?;
+        conn.execute(
+            "UPDATE transactions SET review_status='review' WHERE id=? AND COALESCE(review_status,'')=''",
+            [id],
+        )
+        .map_err(database_error)?;
+    }
+    Ok(rows.len() as i64)
 }
 
 /// Whether the export has other quantities for a stored row.
