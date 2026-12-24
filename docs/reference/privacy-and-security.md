@@ -53,7 +53,7 @@ amounts go to notification history.
 The preview draws static artwork. The links to the verification guide and
 the GitHub repository are ordinary PDF links. Rendering the report makes
 no network requests.
-Opening a QR link visits the static site at `https://kassiber.app/verify/1/`.
+Opening a QR link visits the static site at `https://kassiber.app/verify/`.
 The host can see the visit. The fragment after `#` stays out of the HTTP
 request. The page reads it locally and attempts to remove it from the
 address bar. QR readers, browser history, extensions and site scripts

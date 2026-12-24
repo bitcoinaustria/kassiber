@@ -1,5 +1,5 @@
 //! The check code an export leaves beside its file: a PNG whose QR lets a
-//! recipient compare the exact bytes at https://kassiber.app/verify/1/
+//! recipient compare the exact bytes at https://kassiber.app/verify/
 //! or offline. It is made from the published file, after admission, readiness
 //! and draft checks have passed, and never changes that file. The comparison
 //! is unsigned: it proves neither origin nor readiness nor tax accuracy.
@@ -67,7 +67,7 @@ pub fn verification(command: &str, args: &Value) -> Result<Verification> {
 const NOTE: &str =
     "Unsigned comparison of the exact files. It does not prove origin, readiness or tax accuracy.";
 const PROVED: &str =
-    "Kassiber Proof 1. It proves the calculation, not the entries behind it. Keep the original file: a printout or a converted copy loses the proof.";
+    "Kassiber Proof. It proves the calculation, not the entries behind it. Keep the original file: a printout or a converted copy loses the proof.";
 const MAX_DEPTH: usize = 64;
 
 /// The public report type of an export command, and whether its content

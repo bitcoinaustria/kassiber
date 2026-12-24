@@ -65,11 +65,9 @@ pub(super) fn funds(
 
 /// Only the whole book adds up to the totals in the report. Hidden names do
 /// not matter: the proof contains none.
-const FILTERS: [&str; 15] = [
+const FILTERS: [&str; 13] = [
     "wallet",
     "wallets",
-    "profile",
-    "workspace",
     "year",
     "tax_year",
     "history_limit",
@@ -90,11 +88,13 @@ pub(super) fn report(
     root: &Path,
     stop: &dyn Fn() -> bool,
 ) -> Result<Value, AppError> {
-    if FILTERS
+    // Naming the active book is no filter. Another one is.
+    let active = kassiber_setup::references::scope(conn, &Value::Dict(vec![]))?;
+    let filtered = FILTERS
         .iter()
         .chain(&["to"])
-        .any(|k| get(args, k).is_some_and(truthy))
-    {
+        .any(|k| get(args, k).is_some_and(truthy));
+    if filtered || kassiber_setup::references::scope(conn, args)? != active {
         return Err(AppError::new(
             "validation",
             "A Kassiber Proof covers the full report of the active book, without filters",

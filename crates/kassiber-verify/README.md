@@ -29,7 +29,7 @@ as a fallback for a failed proof.
 
 ## Universal file comparison
 
-The public transport is `https://kassiber.app/verify/1/#` followed by the
+The public transport is `https://kassiber.app/verify/#` followed by the
 offline payload. HTTP requests omit the fragment. Only accept this exact
 prefix or bare data. Never navigate to an address from a decoded image.
 Scanner software, extensions, page scripts and browser history may see

@@ -520,8 +520,9 @@ column names except the unit suffixes and the added `status` above, and every
 ## Export proofs
 
 The default save creates only a comparison code. When the sender asks for a
-[Kassiber Proof](kassiber-proof.md), the PDF ends with a page that names
-Kassiber Proof 1, shows the proven figures and carries the QR code. The proof
+[Kassiber Proof](kassiber-proof.md), the PDF ends with a page under the Kassiber
+Proof wordmark that shows the proven figures and carries the QR code. It has no
+other artwork, so it prints well. The proof
 itself sits after the last trailer dictionary. Workbooks and ZIPs carry it in
 the QR image. The page of a source of funds shows the deposit, its amount, the
 number of linked transactions, the oldest year and, if there are any, the
@@ -533,7 +534,7 @@ starts the prover.
 
 Every report or transaction export, for every tax country and format, leaves
 a PNG beside it, named `<file or folder>.verify-qr.png`. Its QR opens
-<https://kassiber.app/verify/1/> with a salted checksum in the link's fragment,
+<https://kassiber.app/verify/> with a salted checksum in the link's fragment,
 and the page compares the original file in the browser.
 The CLI, the desktop daemon and the AI tools share one path
 (`crates/reports/src/verify_qr.rs`, called by the store after any writer).

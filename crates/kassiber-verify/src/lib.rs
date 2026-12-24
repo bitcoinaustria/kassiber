@@ -17,9 +17,9 @@ pub mod pdf;
 pub mod proof;
 
 pub type Result<T> = std::result::Result<T, &'static str>;
-/// The number is the version of Kassiber Proof. Each version keeps its own
-/// page, and everything after the # stays in the browser.
-pub const VERIFY_LINK: &str = "https://kassiber.app/verify/1/#";
+/// Everything after the # stays in the browser. The link has no version: the
+/// code and the proof in the file each start with theirs.
+pub const VERIFY_LINK: &str = "https://kassiber.app/verify/#";
 
 /// Never navigate or resolve a scanned URL. Only the canonical transport
 /// and the original offline payloads are supported.

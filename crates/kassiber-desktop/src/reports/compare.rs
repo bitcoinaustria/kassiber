@@ -384,6 +384,19 @@ pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
     true
 }
 
+/// SYNTHETIC: the result of a checked report, for the scenes.
+pub(super) fn scene(app: &mut App, claim: serde_json::Value, result: serde_json::Value) {
+    let answer = serde_json::json!({"claim": claim, "result": result,
+        "release": {"version": "1.0.0", "commit": "0".repeat(40), "key": "SHA256:example"},
+        "checked": {"file": true, "decimal_places": 2, "source": {"unit_label": "EUR"},
+            "amounts": ["28,932.19", "13,633.43", "15,298.76"],
+            "calculated_fields": ["realized_proceeds", "realized_cost_basis", "realized_gain"]}});
+    let outcome = proven(&answer).map_or(Outcome::InvalidProof, |proven| {
+        Outcome::Proven(Box::new(proven))
+    });
+    notify(app, outcome);
+}
+
 fn scope(app: &App) -> (u64, u64, Option<String>) {
     (
         app.session,

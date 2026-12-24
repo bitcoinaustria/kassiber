@@ -119,7 +119,7 @@ clean files inside the sealed app or rewrite library install names after
 signing.
 The release helper prepares and checks compatible Mach-O linkage before the
 app is sealed, and verifies that invariant again on the sealed artifacts.
-Linux continues to use `bin.install "kassiber"` directly.
+Linux continues to use `bin.install "kassiber", "kassiber-proof"` directly.
 
 Users install the desktop app and terminal command with a scoped-trust command:
 

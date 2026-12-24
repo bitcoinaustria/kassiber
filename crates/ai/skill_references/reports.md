@@ -450,7 +450,7 @@ inputs or treat a file match as a proof.
 
 Every report and transaction export also saves a check code beside it,
 `<file or folder>.verify-qr.png`. Scanned, it opens
-https://kassiber.app/verify/1/ and compares the original file locally in the
+https://kassiber.app/verify/ and compares the original file locally in the
 browser. The result's `verify_qr` reports `created`, `skipped` or `failed`; the
 export itself is complete either way. The code is unsigned. Never call it proof
 of origin, of a final report, or of correct tax figures. For a folder, pass on

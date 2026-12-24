@@ -1557,6 +1557,18 @@ pub const SCENES: &[super::Scene] = &[
         a.reports.report.dialog = Some(Fmt::Pdf);
     }),
     ("reports-reports", |a| open(a, "/reports")),
+    ("reports-proof-report", |a| {
+        open(a, "/reports");
+        super::compare::scene(a, json!({"kind": "report"}), json!({}));
+    }),
+    ("reports-proof-funds", |a| {
+        open(a, "/reports");
+        super::compare::scene(
+            a,
+            json!({"kind": "funds", "deposit": "5a".repeat(32), "chain": {"network": "mainnet"}}),
+            json!({"sats": 1_000_000_000_u64, "transactions": 12, "stated": 1, "open": 0, "since": 2019}),
+        );
+    }),
     ("reports-pdf-tax", |a| {
         open(a, "/reports");
         print::prime(a, Fmt::Pdf);

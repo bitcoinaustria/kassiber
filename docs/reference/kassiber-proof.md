@@ -35,7 +35,7 @@ blockchain first and only counts the link as stated if it finds none.
 ## Checking one
 
 - **Kassiber:** Reports → Verify, then choose the file.
-- **Browser:** <https://kassiber.app/verify/1/>. The page works offline once it
+- **Browser:** <https://kassiber.app/verify/>. The page works offline once it
   has loaded, and it offers a copy to keep.
 - **Command line:** `kassiber-proof verify < Report.pdf` prints the claims as
   JSON. Each package carries the program beside `kassiber`.
@@ -52,7 +52,7 @@ The result is one of these:
 | Proven, development build | The mathematics hold. No release has signed this program yet |
 | Changed | The file differs from the one the proof was made for |
 | Invalid | The proof is wrong or its program unknown |
-| Newer | The proof has a higher version. Update Kassiber or use its own page |
+| Newer | The proof has a higher version. Update Kassiber or use the page |
 
 Kassiber also compares proceeds, cost basis and gain in a tax report with the
 proven totals (PDF, XLSX and CSV ZIP). The browser shows the proven totals and
@@ -123,10 +123,12 @@ a private PNG chunk. Reading rejects any second encoding of the same proof.
 
 ### Version
 
-The number in the format, the link and the page (`/verify/1/`) is the version
-of Kassiber Proof. It rises when a proof covers something new or its
-mathematics change, not with every release. Old pages stay, so old reports
-stay checkable. An older checker answers that the proof is newer than itself.
+The number in the first line of a proof is the version of Kassiber Proof. It
+rises when a proof covers something new or its mathematics change, not with
+every release. Users never see it. The link has no version either: the page and
+the app read it from the file and take the checker that fits, so they must keep
+the checker of every released version. An older checker answers that the proof
+is newer than itself.
 
 ## Which release approved it
 
@@ -174,9 +176,16 @@ turns on overflow checks, so a length that still does not fit fails the check.
 
 ### Changing a program
 
-A changed tax engine or guest changes the program's hash. Rebuild, update
-`programs-v1.txt`, and the next release signs it. Proofs already made keep
-their own program and signature.
+A changed tax engine or guest changes the program's hash, and the packaging
+workflow then stops at its job `proof-programs`. Rebuild the programs as above
+and pin them:
+
+```bash
+crates/kassiber-proof/guests/check.sh /tmp/proof-programs --write
+```
+
+The next release signs that list. Proofs already made keep their own program
+and signature.
 
 The tables in `schedules/v1` depend on the size of the programs only. If a
 program outgrows its size, generate them again with `kassiber-proof tables`

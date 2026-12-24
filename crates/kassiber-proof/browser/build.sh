@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the checker for the page kassiber.app/verify/1 into the folder $1.
+# Builds the checker for the page kassiber.app/verify into the folder $1.
 # It is the program `kassiber-proof` without the prover, as WebAssembly.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)

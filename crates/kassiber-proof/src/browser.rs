@@ -1,4 +1,4 @@
-//! What the page kassiber.app/verify/1 asks of its module besides `verify`.
+//! What the page kassiber.app/verify asks of its module besides `verify`.
 //! It handles codes without a proof the same way the desktop does.
 use kassiber_verify::{export::ExportCheck, pdf};
 use serde_json::{json, Value};

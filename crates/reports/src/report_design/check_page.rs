@@ -65,7 +65,7 @@ fn final_document(doc: &Document, args: &Value) -> Result<kassiber_pdf::engine::
         let funds = doc.kind == "source_funds";
         let period = if funds { "" } else { doc.period.as_str() };
         replace(&mut copy, "period", s(period));
-        replace(&mut copy, "proof", s("Kassiber Proof 1"));
+        replace(&mut copy, "proof", Value::Bool(true));
         let deposit = get(args, "_proof_facts").and_then(|facts| get(facts, "deposit"));
         if let Some(deposit) = deposit {
             replace(&mut copy, "deposit", deposit.clone());
@@ -246,7 +246,7 @@ mod tests {
                 export_pdf(&doc, &dict([("_comparison_page", Value::Bool(true))])).unwrap();
             assert_eq!(count, plain.1 + 1);
             let pdf = String::from_utf8_lossy(&bytes);
-            assert!(pdf.contains("/URI(https://kassiber.app/verify/1/)"));
+            assert!(pdf.contains("/URI(https://kassiber.app/verify/)"));
             assert!(pdf.contains("/URI(https://kassiber.app/docs/verify)"));
             assert!(pdf.contains("/URI(https://github.com/bitcoinaustria/kassiber)"));
             for (hidden, key) in [

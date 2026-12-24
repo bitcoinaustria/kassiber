@@ -958,21 +958,27 @@
   if appendix != [] { wide(appendix) }
   if "check" in data {
     let c = data.check
-    let address = "kassiber.app/verify/1"
+    let address = "kassiber.app/verify"
     let step(n, body) = grid(columns:(28pt,1fr),align:left+horizon,
       section-marker(n), text(size:11pt,body))
     if "proof" in c { page(header:none,footer:none,margin:0pt,{
       let edge = 51pt
       let width = 100% - 2*edge
-      place(top + left,dx:edge,dy:42pt,image("kassiber.svg",width:108pt,alt:"Kassiber"))
-      place(top + right,dx:-edge,dy:47pt,text(size:10.5pt,fill:muted,c.period))
-      place(top + left,dy:64pt,pdf.artifact(image("horizon.png",width:100%,scaling:"pixelated")))
-      place(top + left,dx:edge,dy:438pt,block(width:width,{
-        text(size:34pt,weight:500,"Kassiber Proof")
-        v(12pt,weak:true)
-        text(size:15pt,c.claim)
+      // One pixel pitch for the two parts of the wordmark. No other artwork:
+      // this page gets printed.
+      let pixel = 2.4pt
+      place(top + left,dx:edge,dy:150pt,block(width:width,{
+        grid(columns:(auto,auto),column-gutter:7*pixel,
+          image("kassiber.svg",width:80*pixel,alt:"Kassiber"),
+          image("proof.svg",width:53*pixel,alt:"Proof"))
+        v(26pt,weak:true)
+        text(size:17pt,c.claim)
+        if c.period != "" {
+          v(9pt,weak:true)
+          text(size:10.5pt,fill:muted,c.period)
+        }
         if c.facts.len() > 0 {
-          v(24pt,weak:true)
+          v(34pt,weak:true)
           line(length:100%,stroke:0.5pt+hairline)
           v(14pt,weak:true)
           grid(columns:c.facts.map(_ => 1fr),column-gutter:12pt,row-gutter:7pt,
@@ -993,15 +999,10 @@
         v(9pt,weak:true)
         text(size:10.5pt,fill:muted,c.limit)
         v(16pt,weak:true)
-        text(size:8.5pt,fill:muted,c.proof + " · Kassiber " + m.kassiber_version + if "kassiber_commit" in m {" · " + m.kassiber_commit} else {""})
+        text(size:8.5pt,fill:muted,"Kassiber " + m.kassiber_version + if "kassiber_commit" in m {" · " + m.kassiber_commit} else {""})
       })))
     }) } else { page(header:none,margin:(x:18mm,top:22mm,bottom:20mm),{
-      // One shared pixel pitch for the two parts of the wordmark.
-      let pixel = 1.35pt
-      grid(columns:(auto,auto,1fr),column-gutter:7*pixel,align:horizon,
-        image("kassiber.svg",width:80*pixel,alt:"Kassiber"),
-        image("proof.svg",width:53*pixel,alt:"Proof"),
-        align(right,image("dawn.svg",width:168pt)))
+      image("kassiber.svg",width:108pt,alt:"Kassiber")
       v(14pt)
       line(length:100%,stroke:0.5pt+hairline)
       place(top + center,dy:91pt,block(width:94%,align(center,text(size:14pt,weight:500,c.intro))))
@@ -1026,8 +1027,6 @@
         v(5pt)
         text(size:9pt,fill:muted,c.limits)
         v(11pt)
-        text(size:9pt,link("https://kassiber.app/docs/verify",linked("kassiber.app/docs/verify ↗")))
-        h(14pt)
         text(size:9pt,link("https://github.com/bitcoinaustria/kassiber",linked("GitHub ↗")))
         v(12pt)
         text(size:8pt,fill:muted,c.version + "   ")

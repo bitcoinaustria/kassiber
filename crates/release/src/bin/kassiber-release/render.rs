@@ -411,7 +411,7 @@ pub fn cli_formula(
       (bin/"kassiber").write_env_script libexec/"Kassiber.app/Contents/Resources/bin/kassiber",
                                        KASSIBER_HOMEBREW_PACKAGE: "formula"
     else
-      bin.install "kassiber"
+      bin.install "kassiber", "kassiber-proof"
     end
   end
 

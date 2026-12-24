@@ -94,11 +94,6 @@ fn cli_exports_carry_a_code_and_refused_ones_leave_nothing() {
         let output = book.machine(&[argv, &["--file", file.to_str().unwrap()]].concat());
         if output.code != 0 {
             assert!(!file.exists(), "{}", output.text());
-            eprintln!(
-                "DEBUG {name} {} {:?}",
-                String::from_utf8_lossy(&output.stderr),
-                output.code
-            );
             continue;
         }
         if name.ends_with(".pdf") {
@@ -338,15 +333,28 @@ fn a_proven_report_opens_again_and_a_changed_one_does_not() {
         let claims = || serde_json::from_slice::<Value>(&answer.stdout).unwrap();
         answer.status.success().then(claims)
     };
-    for (command, name) in [("export-pdf", "full.pdf"), ("export-xlsx", "full.xlsx")] {
+    // Naming the active book is no filter.
+    let named = book.with_book(false, |conn| {
+        ["context_workspace", "context_profile"].map(|key| {
+            let sql = "SELECT value FROM settings WHERE key=?1";
+            conn.query_row(sql, [key], |row| row.get::<_, String>(0))
+                .unwrap()
+        })
+    });
+    let named = ["--workspace", &named[0], "--profile", &named[1]];
+    for (command, name, scope) in [
+        ("export-pdf", "full.pdf", &named[..]),
+        ("export-xlsx", "full.xlsx", &[]),
+    ] {
         let path = out.join(name);
-        let made = book.machine(&[
+        let args = [
             "reports",
             command,
             "--file",
             path.to_str().unwrap(),
             "--proof",
-        ]);
+        ];
+        let made = book.machine(&[&args[..], scope].concat());
         assert_eq!(made.code, 0, "{}", made.text());
         let answer = made.json()["data"].clone();
         assert_eq!(answer["proof"], true);
