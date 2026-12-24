@@ -1859,13 +1859,10 @@ pub(super) fn proof_options(
                     crate::verify_qr::look_for_release(a);
                 },
             ))
-            .child(hint(if !ui.include_proof {
-                "chrome:notifications.feedback.withoutProof"
-            } else if pdf {
-                "chrome:notifications.feedback.embedProof"
-            } else {
-                "chrome:notifications.feedback.companionProof"
-            }));
+            .children(
+                (ui.include_proof && !pdf)
+                    .then(|| hint("chrome:notifications.feedback.companionProof")),
+            );
     }
     if ui.include_proof || totals && ui.include_calculation {
         panel = panel.children(crate::verify_qr::unsigned_note(app, tk, "rep-proof"));

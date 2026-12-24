@@ -449,10 +449,14 @@ pub(super) fn dialog(app: &App, tk: &crate::theme::Tk, layer: &mut Vec<El>) {
             );
         }
     }
-    if let Outcome::FileProof(FileProof { approval, .. }) | Outcome::Verified(approval) = outcome {
-        content = content.child(line(
-            approval.clone().unwrap_or_else(|| label("proofUnsigned")),
-        ));
+    // The heading already says so when no signed release stands behind the proof.
+    if let Outcome::FileProof(FileProof {
+        approval: Some(release),
+        ..
+    })
+    | Outcome::Verified(Some(release)) = outcome
+    {
+        content = content.child(line(release.clone()));
     }
     kit::dialog_scroll(
         app,
