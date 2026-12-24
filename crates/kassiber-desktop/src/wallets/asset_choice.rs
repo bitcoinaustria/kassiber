@@ -1,14 +1,13 @@
-//! The asset question the Add connection dialog asks before a new provider wallet's one import
-//! (docs/reference/imports.md#choosing-the-assets-before-the-first-import): read from an import
-//! or exchange preview, **Bitcoin and other crypto** (preselected) or **Bitcoin only**, naming
-//! the tickers and entry count. The daemon reads the source and hands out a token bound to what
-//! it read; the create and import refuse a source that changed since. This module only draws
-//! the answer.
+//! The check the Add connection dialog runs before a new source's one import
+//! (docs/reference/imports.md#choosing-the-assets-before-the-first-import): an import or exchange
+//! preview says which crypto assets the source holds, and the source is created keeping every one
+//! Kassiber can read. The daemon reads the source and hands out a token bound to what it read;
+//! the create and import refuse a source that changed since. This module only draws the reason
+//! when the other assets cannot be kept.
 
-use rune::{El, col, el, row, text};
+use rune::{El, col};
 use serde_json::Value;
 
-use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::theme::Tk;
 use crate::wallets::add::btcpay::form::xs;
@@ -25,40 +24,6 @@ fn other_assets(preview: &Value) -> TickerSummary {
         })
         .unwrap_or_default();
     ticker_summary(&map)
-}
-
-/// The asset question for a new provider wallet, from an import or exchange preview.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Choice {
-    /// Crypto assets other than Bitcoin, by ticker.
-    pub other: TickerSummary,
-    /// Bitcoin only cannot import the source.
-    pub bitcoin_refused: bool,
-}
-
-impl Choice {
-    /// `None` when the preview asks nothing (no other crypto asset, or a source that reads only
-    /// Bitcoin).
-    pub fn of(preview: &Value) -> Option<Choice> {
-        if preview["choice"].as_bool() != Some(true) {
-            return None;
-        }
-        let other = other_assets(preview);
-        (other.rows > 0).then(|| Choice {
-            other,
-            bitcoin_refused: preview["bitcoin_only"].as_bool() == Some(false),
-        })
-    }
-
-    /// The scope a new wallet gets for the answer (`crypto` unless the user picked Bitcoin
-    /// only, which a source Bitcoin only cannot import never keeps).
-    pub fn scope(&self, bitcoin_only: bool) -> &'static str {
-        if bitcoin_only && !self.bitcoin_refused {
-            "bitcoin"
-        } else {
-            "crypto"
-        }
-    }
 }
 
 /// Other crypto assets the `crypto` scope cannot read from the source, and the daemon's reason:
@@ -79,8 +44,10 @@ impl CannotKeep {
 
 /// File formats whose provider wallet may hold other crypto assets (Bitfinex and Bitcoin.de
 /// read only Bitcoin; the exchange-evidence formats import into the book's provider wallet).
-pub const FILE_FORMATS: [&str; 5] = [
+pub const FILE_FORMATS: [&str; 7] = [
+    "binance_history_csv",
     "ledgerlive_csv",
+    "bitpanda_csv",
     "bitvavo_csv",
     "bitstamp_csv",
     "cointracking_csv",
@@ -113,10 +80,8 @@ impl Source {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ask {
     pub source: Source,
-    /// `None`: nothing to ask, the wallet keeps the default scope.
-    pub choice: Option<Choice>,
-    /// The user picked Bitcoin only (the default is Bitcoin and other crypto).
-    pub bitcoin_only: bool,
+    /// The source holds other crypto assets that can be kept.
+    pub keeps_other: bool,
     /// The preview's `preview_token`: the create and import refuse a changed source with it.
     pub token: Option<String>,
     /// Other assets the source holds that cannot be kept, and why.
@@ -128,151 +93,17 @@ impl Ask {
     pub fn of(source: Source, preview: &Value) -> Ask {
         Ask {
             source,
-            choice: Choice::of(preview),
-            bitcoin_only: false,
+            keeps_other: preview["choice"].as_bool() == Some(true)
+                && other_assets(preview).rows > 0,
             token: preview["preview_token"].as_str().map(str::to_owned),
             cannot_keep: CannotKeep::of(preview),
         }
     }
 
-    /// The `asset_scope` the new wallet is created with, when the user was asked.
+    /// The `asset_scope` the new source is created with: everything it holds, or the default.
     pub fn scope(&self) -> Option<&'static str> {
-        self.choice.as_ref().map(|c| c.scope(self.bitcoin_only))
+        self.keeps_other.then_some("crypto")
     }
-}
-
-/// One answer of the question (the custody link question's radio pattern).
-fn option(
-    tk: &Tk,
-    key: &'static str,
-    title: String,
-    hint: String,
-    checked: bool,
-    enabled: bool,
-    pick: impl Fn(&mut App) + 'static,
-) -> El {
-    let dot = row()
-        .size(tk.r(0.875), tk.r(0.875))
-        .mt(tk.r(0.25))
-        .center()
-        .radius(tk.r(0.4375))
-        .border(1.0, if checked { tk.primary } else { tk.input })
-        .child(if checked {
-            crate::ui::dot(tk.r(0.4375), tk.primary)
-        } else {
-            el()
-        });
-    let mut opt = row()
-        .key(key)
-        .w_full()
-        .min_w(0.0)
-        .gap(tk.r(0.5))
-        .items_start()
-        .px(tk.r(0.75))
-        .py(tk.r(0.5))
-        .radius(tk.r(0.5))
-        .border(1.0, if checked { tk.primary } else { tk.border })
-        .role("radio")
-        .checked(checked)
-        .label(format!("{title}. {hint}"))
-        .focusable(enabled)
-        .disabled(!enabled)
-        .child(dot.a11y_hidden())
-        .child(
-            col()
-                .min_w(0.0)
-                .grow(1.0)
-                .gap(tk.r(0.125))
-                .child(text(title).font(tk.tsm(500.0)).color(tk.fg).wrap())
-                .child(text(hint).font(tk.txs(400.0)).color(tk.muted_fg).wrap()),
-        );
-    if checked {
-        opt = opt.fill(tk.primary.alpha(0.05));
-    }
-    if enabled {
-        opt.hover(tk.muted.alpha(0.4)).on_press(pick)
-    } else {
-        opt.opacity(0.6)
-    }
-}
-
-/// The key of the answer that takes focus when the question appears.
-pub const FIRST_ANSWER: &str = "asset-choice-crypto";
-
-/// The question: **Bitcoin and other crypto** (the default) or **Bitcoin only**, naming the
-/// tickers and entry count of the export, or of the account's history.
-pub fn choice_view(
-    tk: &Tk,
-    c: &Choice,
-    history: bool,
-    bitcoin_only: bool,
-    pick: impl Fn(&mut App, bool) + Clone + 'static,
-) -> El {
-    let tickers = crate::wallets::assets::ticker_text(&c.other.tickers);
-    let found = tc(
-        if history {
-            "connections:reimport.choice.foundHistory"
-        } else {
-            "connections:reimport.choice.found"
-        },
-        c.other.rows as usize,
-        &[
-            ("tickers", &tickers),
-            ("rows", &crate::format::count(c.other.rows as usize)),
-        ],
-    );
-    let bitcoin_on = bitcoin_only && !c.bitcoin_refused;
-    let (crypto_pick, bitcoin_pick) = (pick.clone(), pick);
-    let bitcoin_hint = match (c.bitcoin_refused, history) {
-        (true, true) => t("connections:reimport.choice.bitcoinRefusedHistory"),
-        (true, false) => t("connections:reimport.choice.bitcoinRefused"),
-        _ => t("connections:reimport.choice.bitcoinBody"),
-    };
-    col()
-        .key("asset-choice")
-        .w_full()
-        .padding(tk.r(0.75))
-        .gap(tk.r(0.5))
-        .radius(tk.r(0.375))
-        .border(1.0, tk.border.alpha(tk.border.a * 0.6))
-        .border_layout()
-        .child(
-            text(t("connections:reimport.choice.title"))
-                .font(tk.tsm(500.0))
-                .color(tk.fg)
-                .role("heading"),
-        )
-        .child(xs(tk, found.clone(), tk.fg))
-        .child(
-            col()
-                .w_full()
-                .gap(tk.r(0.5))
-                .role("radiogroup")
-                .label(format!(
-                    "{} {found}",
-                    t("connections:reimport.choice.title")
-                ))
-                .focus_group()
-                .child(option(
-                    tk,
-                    FIRST_ANSWER,
-                    t("connections:reimport.choice.crypto"),
-                    t("connections:reimport.choice.cryptoBody"),
-                    !bitcoin_on,
-                    true,
-                    move |a| crypto_pick(a, false),
-                ))
-                .child(option(
-                    tk,
-                    "asset-choice-bitcoin",
-                    t("connections:reimport.choice.bitcoin"),
-                    bitcoin_hint,
-                    bitcoin_on,
-                    !c.bitcoin_refused,
-                    move |a| bitcoin_pick(a, true),
-                )),
-        )
-        .child(xs(tk, t("connections:reimport.choice.stocks"), tk.muted_fg))
 }
 
 /// Other assets a source holds that only Bitcoin is imported without, and the daemon's reason.
@@ -339,25 +170,20 @@ mod tests {
     }
 
     #[test]
-    fn the_choice_needs_other_crypto_and_defaults_to_keeping_it() {
-        let p =
-            json!({"choice": true, "bitcoin_only": true, "other_assets": {"ETH": 30, "SOL": 9}});
-        let c = Choice::of(&p).unwrap();
-        assert_eq!(c.other.tickers, ["ETH", "SOL"]);
-        assert_eq!(c.other.rows, 39);
-        assert_eq!((c.scope(false), c.scope(true)), ("crypto", "bitcoin"));
-        // A source Bitcoin only cannot import keeps the other assets whatever was picked.
-        let refused =
-            Choice::of(&json!({"choice": true, "bitcoin_only": false, "other_assets": {"SOL": 1}}))
-                .unwrap();
-        assert_eq!(refused.scope(true), "crypto");
-        // Nothing to ask: a Bitcoin-only history, or a source that reads only Bitcoin.
+    fn other_crypto_is_kept_whenever_it_can_be_read() {
+        let scope = |p: Value| {
+            let source = Source::Exchange(Default::default());
+            Ask::of(source, &p).scope()
+        };
+        for bitcoin_only in [true, false] {
+            let p =
+                json!({"choice": true, "bitcoin_only": bitcoin_only, "other_assets": {"ETH": 30}});
+            assert_eq!(scope(p), Some("crypto"));
+        }
+        // A Bitcoin-only history, or a source that reads only Bitcoin.
+        assert_eq!(scope(json!({"choice": true, "other_assets": {}})), None);
         assert_eq!(
-            Choice::of(&json!({"choice": false, "other_assets": {"ETH": 1}})),
-            None
-        );
-        assert_eq!(
-            Choice::of(&json!({"choice": true, "other_assets": {}})),
+            scope(json!({"choice": false, "other_assets": {"ETH": 1}})),
             None
         );
     }
@@ -370,7 +196,6 @@ mod tests {
         };
         let p = json!({"choice": false, "other_assets": {"SOL": 2}, "crypto_error": "csv row 1 has a fiat fee", "preview_token": "abc"});
         let ask = Ask::of(source, &p);
-        assert_eq!(ask.choice, None);
         assert_eq!(ask.scope(), None);
         assert_eq!(ask.token.as_deref(), Some("abc"));
         let c = ask.cannot_keep.unwrap();

@@ -38,6 +38,10 @@ pub(in crate::file_import) struct Descriptor {
     /// record identity, so both may feed one wallet. Where it does not
     /// (Binance's export has no ids), a wallet takes one source only.
     pub shared_ids: bool,
+    /// Whether each source's ids are the exchange's own, so a row another
+    /// wallet holds under the same id is the same account's. Binance builds
+    /// ids from row content, which two accounts can share.
+    pub provider_ids: bool,
     /// Whether an import tags rows that land in a second already holding an
     /// order-sensitive row (the other direction, or another unit cost) of an
     /// earlier import: the exchange orders within a second, the book's

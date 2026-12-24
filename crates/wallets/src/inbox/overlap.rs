@@ -29,6 +29,7 @@ fn bitfinex_prefix(kind: &str) -> Option<&'static str> {
 // can themselves contain colons, prefixes and text like ":fee".
 fn native_reference(format: &str, kind: &str, direction: &str, external: String) -> String {
     let prefix = match (format, kind) {
+        ("bitpanda_csv", _) => Some("bitpanda:csv:"),
         ("bitvavo_csv", _) => Some("bitvavo:"),
         ("bitstamp_csv", _) => Some("bitstamp:"),
         ("bitcoinde_csv", "buy" | "sell") => Some("bitcoinde:"),
@@ -37,6 +38,8 @@ fn native_reference(format: &str, kind: &str, direction: &str, external: String)
         _ => None,
     };
     let suffix = match (kind, direction) {
+        // Each Bitpanda leg is a row with its own ID.
+        ("swap", _) if format == "bitpanda_csv" => "",
         ("swap", "inbound") => ":in",
         ("swap", "outbound") => ":out",
         ("fee", "outbound") => ":fee",

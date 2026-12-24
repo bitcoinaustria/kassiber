@@ -72,7 +72,8 @@ exchange refuses the event, because that crypto leg is a disposal.
 
 `Mapper::push` turns each admitted event into its record through the shared
 record builder: a `Movement` as its kind, a `Trade` as a buy or sell, a
-`Swap(reference)` leg as an unpriced `swap` row carrying `swap_ref` (the import
+`Swap(reference)` leg as a `swap` row (priced only where the provider states
+each leg's fiat value) carrying `swap_ref` (the import
 pairs both legs), and a `Fee` in a third asset as a fee-only `fee` row. A
 sync's envelope always carries `assets` and `swap_pairs`, and `skipped` where
 the exchange reports it.
@@ -123,8 +124,8 @@ the API reads only BTC, as Binance's Transaction History does) and the
 parser, which hands its events to the same `Mapper`. A file import reads the
 wallet's scope and label like a sync. Where the API and an export give one
 transaction different identities (`shared_ids: false`; Binance's export has
-no ids), a wallet takes one source only: an export is refused in a wallet
-with a backend, and a sync in a wallet that holds `<kind>:csv:` rows.
+no ids, and Bitpanda's are not known to match the API's), a wallet takes one
+source only: an export is refused in a wallet with a backend, and a sync in a wallet that holds `<kind>:csv:` rows.
 
 ## Stored identities
 

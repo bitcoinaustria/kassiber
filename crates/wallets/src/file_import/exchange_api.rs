@@ -21,7 +21,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 mod binance;
 pub(super) mod bitcoinde;
 pub(super) mod bitfinex;
-mod bitpanda;
+pub(super) mod bitpanda;
 pub(super) mod bitstamp;
 pub(super) mod bitvavo;
 mod coinbase;
@@ -882,11 +882,11 @@ pub(super) fn account(format: Format, api_source: Option<&str>) -> Option<Exchan
                     .flatten()
             }),
     };
-    // An exchange whose sources do not share one id scheme (Binance: its
-    // history CSV, supplemental CSV hashes and API fallbacks build ids from
-    // row content) cannot tell one account's row from another's.
+    // An exchange whose ids are built from row content (Binance: its history
+    // CSV, supplemental CSV hashes and API fallbacks) cannot tell one
+    // account's row from another's.
     exchange
-        .filter(|exchange| exchange.shared_ids)
+        .filter(|exchange| exchange.provider_ids)
         .map(Exchange)
 }
 
@@ -1217,7 +1217,7 @@ pub(super) fn guard_voided(
     let conn = lock.conn();
     let exchange = source
         .map(|Exchange(descriptor)| descriptor)
-        .filter(|e| e.shared_ids);
+        .filter(|e| e.provider_ids);
     let mut held = BTreeSet::new();
     let mut platforms = BTreeMap::new();
     let mut consider =
