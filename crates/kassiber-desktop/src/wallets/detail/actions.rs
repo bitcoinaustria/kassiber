@@ -11,7 +11,7 @@ use crate::i18n::{t, tr};
 use crate::settings::certtrust::{problem_from_code, problem_from_text};
 use crate::wallets::conn::Conn;
 
-fn conn(app: &App) -> Option<Conn> {
+pub(super) fn conn(app: &App) -> Option<Conn> {
     crate::wallets::conn::find(app, &app.wallets.detail.wallet)
 }
 

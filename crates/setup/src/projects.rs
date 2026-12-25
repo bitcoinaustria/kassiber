@@ -1,5 +1,6 @@
 //! Local project catalog services, including verified creation of encrypted sets.
 use super::*;
+pub mod delete;
 pub mod separate;
 use kassiber_paths::{Catalog, Context, ProjectEntry, DB_FILENAME};
 use std::path::{Path, PathBuf};

@@ -114,7 +114,7 @@ pub struct GraphUi {
     pub dev_record: Option<String>,
     /// What the GPU compositor draws at each graph slot this frame (filled by the views).
     pub gpu_jobs: std::cell::RefCell<HashMap<u32, gpu::Job>>,
-    /// "Fill in transaction details from the wallet's backend" (Settings → Privacy), as the
+    /// "Load transaction details automatically" (Settings → Privacy), as the
     /// preference file the daemon reads says.
     pub auto_enabled: bool,
     /// The launch's override the preference was last read for (None: not read since a reset).
@@ -256,7 +256,37 @@ pub(super) fn ensure_lookups(app: &mut App, transaction_id: &str) {
     if app.graph.public_for(transaction_id) {
         request(app, transaction_id, true);
     }
+    // An earlier failure is not the last word: opening the transaction asks once more.
+    forget_failed(app, transaction_id);
     maybe_auto(app, transaction_id);
+}
+
+fn forget_failed(app: &mut App, transaction_id: &str) {
+    if app
+        .graph
+        .entry_auto(transaction_id)
+        .is_some_and(auto::failed)
+    {
+        app.graph.cache.remove(&format!("{transaction_id}|wallet"));
+    }
+}
+
+/// "Try again" on the open transaction: its stored graph if that failed, and its server.
+pub(super) fn retry(app: &mut App) {
+    let Some(id) = open_id(app).map(str::to_owned) else {
+        return;
+    };
+    // `request` repeats a failed read only; its answer starts the lookup.
+    request(app, &id, false);
+    forget_failed(app, &id);
+    maybe_auto(app, &id);
+}
+
+/// What the automatic lookup did for the open transaction, and whether its stored graph failed.
+pub(super) fn own_auto(app: &App) -> Option<(auto::AutoState, bool)> {
+    let id = open_id(app)?;
+    let failed = matches!(app.graph.entry(id, false), Some(Entry::Failed(_)));
+    Some((auto::classify(app.graph.entry_auto(id)), failed))
 }
 
 fn open_record(app: &App) -> Option<&Value> {
@@ -316,6 +346,13 @@ fn approve_lookup(app: &mut App, id: &str) {
     }
     app.graph.approved = Some(id.to_owned());
     request(app, id, true);
+}
+
+/// Where the open transaction's own references stand, for a document that needs them.
+pub(super) fn own_lookup(app: &App) -> Option<sources::Lookup> {
+    let record = open_record(app)?;
+    let sh = shown(app, record["id"].as_str()?);
+    Some(sources::lookup(app, record, &sh))
 }
 
 /// Scenes only: the user approved the lookup for `id` and its reply is `entry` (nothing is sent).
@@ -758,28 +795,25 @@ fn ctx<'a>(app: &'a App, tk: &'a Tk, record: &'a Value, sh: &Shown, sfx: &'stati
     }
 }
 
-/// "Look up on-chain" (`Button variant="outline" size="sm"`: h-8, px-3, text-xs); disabled while
-/// offline mode is on. The click is the consent, for this transaction id alone.
-fn lookup_button(tk: &Tk, key: &str, record_id: String, off: bool) -> El {
-    let b = crate::ui::button::button(
+/// "Look up on-chain", in the technical details only: a transaction loads by itself, and this
+/// is for whoever turned that off or wants to try again. The click is the consent, for this
+/// transaction id alone.
+fn lookup_button(tk: &Tk, key: &str, record_id: String) -> El {
+    crate::ui::button::button(
         tk,
         key,
         crate::ui::button::Variant::Outline,
         crate::ui::button::Size::Sm,
         None,
         &t("transactions:graph.lookupOnChain"),
-        !off,
-    );
-    if off {
-        b.help(sources::offline_help())
-    } else {
-        b.on_press(move |a: &mut App| {
-            // Offline mode can have turned on since this frame.
-            if !sources::offline(a) {
-                approve_lookup(a, &record_id);
-            }
-        })
-    }
+        true,
+    )
+    .on_press(move |a: &mut App| {
+        // Offline mode can have turned on since this frame.
+        if !sources::offline(a) {
+            approve_lookup(a, &record_id);
+        }
+    })
 }
 
 /// The header actions apply to the open transaction, even when the graph shows another swap leg.
@@ -899,25 +933,19 @@ pub(super) fn section(
     };
     let drawn = payload.as_ref().is_some_and(|p| p.drawable());
     let state = sources::lookup(app, record, &sh);
-    // Offered (and, as an improvement, shown disabled while offline mode switches it off).
-    let can_lookup = matches!(
-        state,
-        sources::Lookup::Offer { .. } | sources::Lookup::Offline { .. }
-    );
     let off = matches!(state, sources::Lookup::Offline { .. });
     // A failed lookup keeps the empty state and the sources fold that explain it.
     let lookup_failed = matches!(
         state,
         sources::Lookup::Failed(_) | sources::Lookup::WalletFailed(_)
     );
-    let lookup = || lookup_button(tk, "graph-lookup", record_id.clone(), off);
     // `KB_TXD_PLAIN=1` leaves out this round's additions (the notice and the sources fold), only
     // to measure the tabs' parity against the web on the same layout.
     let plain = std::env::var_os("KB_TXD_PLAIN").is_some();
     let notice = if plain {
         None
     } else {
-        sources::notice(&c, record, &sh, &state).or_else(|| sources::quiet(&c, &state))
+        sources::notice(&c, &state).or_else(|| sources::quiet(&c, &state, &sh.auto))
     };
 
     let mut panel = col().key("graph-panel").w_full().gap(tk.r(0.5));
@@ -952,7 +980,7 @@ pub(super) fn section(
             swap = Some(summary);
         }
     }
-    let mut card = surface(tk)
+    let card = surface(tk)
         .key("graph-card")
         .w_full()
         .padding(tk.r(0.75))
@@ -963,9 +991,6 @@ pub(super) fn section(
             let has_legend = !app.graph.flat && app.detail.open.is_some();
             let compact = has_legend && !app.detail.open.as_ref().is_some_and(|o| o.legend_open);
             let mut actions = row().gap(tk.r(0.5)).center_y();
-            if can_lookup {
-                actions = actions.child(lookup());
-            }
             if has_legend {
                 actions = actions.child(view::legend_toggle(&c, caption.as_deref()));
             }
@@ -1017,12 +1042,10 @@ pub(super) fn section(
                 && !lookup_failed
                 && warnings::nothing_to_show(payload.as_deref(), loading, error.as_deref());
             if quiet {
-                // A graphless row needs no graph card. Keep the lookup targets inspectable
-                // before the user authorizes an offered request. An on-chain row whose
-                // graph the wallet's backend fills in on open shows nothing either; only when
-                // that can't happen does one line say why: offline mode (no button: it would be
-                // disabled), or no backend of the wallet's own (what "Look up on-chain" would
-                // ask, and the button).
+                // A graphless row needs no graph card. An on-chain row whose graph loads on
+                // open shows nothing either; only when that can't happen does one line say why
+                // (offline mode, or no server chosen). The technical details keep the manual
+                // lookup.
                 let offline_now = off || matches!(state, sources::Lookup::WalletOffline);
                 let offer = matches!(state, sources::Lookup::Offer { .. });
                 let notice = if offline_now { None } else { notice };
@@ -1041,7 +1064,7 @@ pub(super) fn section(
                 if inline.is_some() {
                     out = out.child(card.child(panel));
                 }
-                if offer || notice.is_some() || note.is_some() {
+                if notice.is_some() || note.is_some() {
                     out = out.child(
                         row()
                             .key("graph-lookup-line")
@@ -1051,7 +1074,10 @@ pub(super) fn section(
                             .justify_end()
                             .children(notice.map(|n| n.grow(1.0).min_w(0.0)))
                             .children(note)
-                            .children(offer.then(lookup)),
+                            .children(
+                                offline_now
+                                    .then(|| sources::step_button(&c, sources::Step::Connection)),
+                            ),
                     );
                 }
                 if offer && !plain {
@@ -1061,9 +1087,6 @@ pub(super) fn section(
                     swap,
                     graph: Some(out),
                 };
-            }
-            if can_lookup {
-                card = card.child(row().w_full().justify_end().child(lookup()));
             }
             panel = match receipt {
                 Some(r) => panel
@@ -1132,12 +1155,6 @@ pub fn focus_view(
         Some(Entry::Failed(e)) => Some(e.clone()),
         _ => None,
     };
-    let state = sources::lookup(app, record, &sh);
-    let can_lookup = matches!(
-        state,
-        sources::Lookup::Offer { .. } | sources::Lookup::Offline { .. }
-    );
-    let off = matches!(state, sources::Lookup::Offline { .. });
     // `p-4 sm:p-6`, as the panel body.
     let pad = if app.shell.window_w <= 0.0 || app.shell.window_w >= 640.0 {
         tk.r(1.5)
@@ -1187,9 +1204,6 @@ pub fn focus_view(
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
         .child(heading);
-    if can_lookup {
-        header = header.child(lookup_button(tk, "graph-lookup-x", record_id.clone(), off));
-    }
 
     if standalone {
         header = header.child(

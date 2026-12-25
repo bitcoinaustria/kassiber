@@ -16,6 +16,7 @@
 pub(super) mod actions;
 mod addresses;
 mod archive;
+mod coin_help;
 mod coins;
 mod descriptor;
 mod dialogs;
@@ -97,6 +98,14 @@ impl Tab {
             Tab::Addresses => "addresses",
             Tab::Details => "details",
         }
+    }
+}
+
+/// The tab on screen: the chosen one, or the transactions where the wallet has no such tab.
+pub(super) fn shown_tab(app: &App, c: &Conn) -> Tab {
+    match app.wallets.detail.tab.for_connection(c) {
+        Tab::Coins if !coin_help::offered(app, c) => Tab::Transactions,
+        tab => tab,
     }
 }
 
@@ -1014,7 +1023,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
         .padding(tk.page_pad())
         .gap(tk.section_gap())
         .fill(tk.background);
-    let tab = app.wallets.detail.tab.for_connection(c);
+    let tab = shown_tab(app, c);
     let workspace = overview::active(c);
     page = page.child(hero::header(app, cx, tk, layer, c, width));
     // Status: how far the source reaches and the one action that fixes it, then each item that
@@ -1447,6 +1456,27 @@ fn with_tab(a: &mut App, label: &str, tab: Tab) {
     a.wallets.detail.tab = tab;
 }
 
+/// The Coins tab of a BTCPay wallet: before the first list (`None`), or after one the key may not
+/// read, without or with older coins.
+fn btcpay_coins(a: &mut App, older: Option<bool>) {
+    with_tab(a, SPENDING, Tab::Coins);
+    long_utxos(a);
+    if let Read::Ready(inv) = &mut a.wallets.detail.utxos {
+        inv["wallet"] = json!({"sync_mode": "btcpay", "backend": {"name": "shop"}});
+        inv["support"] = json!({"supported": true, "status": "supported", "reason": "btcpay"});
+        inv["freshness"] = match older {
+            None => json!({"status": "never_refreshed", "stale": true}),
+            Some(_) => json!({"status": "stale", "stale": true, "failure": "permission",
+                              "last_seen_at": (older == Some(true)).then_some("2026-08-14T09:30:00Z")}),
+        };
+        if older != Some(true) {
+            inv["utxos"] = json!([]);
+            inv["totals"] = json!([]);
+            inv["summary"]["count"] = json!(0);
+        }
+    }
+}
+
 /// A sync that failed on the wallet's backend certificate (synthetic: the daemon's fixed text,
 /// nothing was contacted).
 fn cert_failure(a: &mut App, problem: crate::settings::certtrust::Problem) {
@@ -1618,6 +1648,16 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-detail-liquid", |a| open_by_label(a, LIQUID)),
     ("wallets-detail-liquid-coins", |a| {
         with_tab(a, LIQUID, Tab::Coins)
+    }),
+    // SYNTHETIC: the coins of a BTCPay store's wallet, never read, refused and listed long ago.
+    ("wallets-detail-btcpay-coins", |a| btcpay_coins(a, None)),
+    ("wallets-detail-btcpay-coins-key-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        btcpay_coins(a, Some(false));
+    }),
+    ("wallets-detail-btcpay-coins-old-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        btcpay_coins(a, Some(true));
     }),
     ("wallets-detail-liquid-details", |a| {
         with_tab(a, LIQUID, Tab::Details)

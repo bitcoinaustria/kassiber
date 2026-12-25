@@ -28,6 +28,24 @@ pub(super) struct Form {
     review: bool,
     confirmed: bool,
     encrypted: bool,
+    /// The book whose saved chats keep it from moving.
+    chats_of: Option<String>,
+}
+
+/// Chats can quote other books, so they never move along. The user can let them go instead.
+fn drop_chats(a: &mut App) {
+    if a.reports.books.submitting || a.reports.books.separate.ticket.is_some() {
+        return;
+    }
+    let ticket = a.send_ticket(
+        "ui.chat.sessions.clear",
+        // The daemon clears the open book's chats: only while that is this book.
+        json!({"expected_scope": a.expected_scope()}),
+        "reports.books.move_chats",
+    );
+    let b = &mut a.reports.books;
+    b.error = None;
+    b.separate.ticket = Some(ticket);
 }
 
 pub(super) fn request(a: &mut App, id: &str) {
@@ -74,6 +92,14 @@ pub(super) fn reply(a: &mut App, tag: &str, r: &Reply) {
     let b = &mut a.reports.books;
     b.separate.ticket = None;
     b.submitting = false;
+    if tag == "reports.books.move_chats" && r.error.is_none() {
+        crate::assistant::forget_all_sessions(a);
+        let b = &mut a.reports.books;
+        if let Some(id) = b.separate.chats_of.take() {
+            request(a, &id);
+        }
+        return;
+    }
     if r.error.is_some() {
         let key = match r.error_detail["code"].as_str().unwrap_or_default() {
             "move_chats" => "chats",
@@ -96,9 +122,20 @@ pub(super) fn reply(a: &mut App, tag: &str, r: &Reply) {
         });
         b.separate.touch = false;
         b.separate.auth = TextEdit::new("");
+        // The chats are still there, and so is the offer to let them go.
+        if tag == "reports.books.move_chats" {
+            return;
+        }
         match key {
             "authFailed" | "retryLater" => {}
             "exists" => b.separate.review = false,
+            "chats" => {
+                let id = b.separate.scope["profile_id"].as_str().map(str::to_owned);
+                b.separate = Form {
+                    chats_of: id,
+                    ..Default::default()
+                };
+            }
             _ => b.separate = Default::default(),
         }
     } else if tag == "reports.books.move_plan" {
@@ -543,7 +580,12 @@ pub(super) fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         }
     }
     if let Some(err) = &b.error {
-        body = body.child(kit::error_box(tk, err));
+        // The one refusal the user can settle right here is a question, not a failure.
+        body = body.child(if f.chats_of.is_some() {
+            kit::note(tk, err)
+        } else {
+            kit::error_box(tk, err)
+        });
     }
     let mut actions = row()
         .w_full()
@@ -567,6 +609,20 @@ pub(super) fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             )
             .on_press(back),
         );
+    if f.chats_of.is_some() && f.ticket.is_none() {
+        actions = actions.child(
+            button(
+                tk,
+                "move-drop-chats",
+                Variant::Destructive,
+                Size::Sm,
+                None,
+                &t("onboarding:books.move.dropChats"),
+                true,
+            )
+            .on_press(drop_chats),
+        );
+    }
     if ready {
         let label = t(if b.submitting {
             "onboarding:books.move.running"
@@ -622,6 +678,55 @@ pub(super) fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
 pub(crate) mod tests {
     use super::*;
     use crate::app::tests::{answer, inject, quiet_app};
+
+    #[test]
+    fn saved_chats_go_only_on_request_and_the_move_is_planned_again() {
+        let mut a = draft(false);
+        a.reports.books.dialog = None;
+        a.reports.books.separate = Form::default();
+        request(&mut a, "p");
+        let sent = |a: &App, kind: &str| a.sent.iter().filter(|(k, _)| k == kind).count();
+        let pending = |a: &App, tag: &str| {
+            a.pending
+                .iter()
+                .find(|(_, (t, _, _))| *t == tag)
+                .map(|(id, _)| id.clone())
+                .unwrap()
+        };
+        let id = pending(&a, "reports.books.move_plan");
+        crate::app::tests::drop_answers(&mut a);
+        crate::app::tests::refuse(&mut a, &id, "move_chats");
+        a.pump();
+        assert_eq!(a.reports.books.separate.chats_of.as_deref(), Some("p"));
+        assert_eq!(sent(&a, "ui.chat.sessions.clear"), 0);
+
+        drop_chats(&mut a);
+        drop_chats(&mut a);
+        assert_eq!(sent(&a, "ui.chat.sessions.clear"), 1);
+        // Bound to the reviewed book: another one opened meanwhile keeps its chats.
+        assert_eq!(
+            a.sent.last().unwrap().1["expected_scope"]["profile_id"],
+            "p"
+        );
+        // A refusal changes nothing and the offer stays.
+        a.assistant.session_id = Some("chat".into());
+        let id = pending(&a, "reports.books.move_chats");
+        crate::app::tests::drop_answers(&mut a);
+        crate::app::tests::refuse(&mut a, &id, "stale_context");
+        a.pump();
+        assert!(a.reports.books.error.is_some());
+        assert_eq!(a.reports.books.separate.chats_of.as_deref(), Some("p"));
+        assert_eq!(a.assistant.session_id.as_deref(), Some("chat"));
+
+        drop_chats(&mut a);
+        let id = pending(&a, "reports.books.move_chats");
+        crate::app::tests::drop_answers(&mut a);
+        answer(&mut a, &id, "ui.chat.sessions.clear", json!({}));
+        a.pump();
+        assert_eq!(sent(&a, "ui.profiles.separate_plan"), 2);
+        assert!(a.reports.books.separate.chats_of.is_none());
+        assert!(a.assistant.session_id.is_none());
+    }
 
     fn draft(encrypted: bool) -> App {
         let mut a = quiet_app();

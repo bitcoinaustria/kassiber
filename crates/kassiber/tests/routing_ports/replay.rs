@@ -367,6 +367,13 @@ fn without_disposal_order(
     }
 }
 
+/// The opt-in coin tables exactly as the store creates them.
+fn btcpay_coin_schema() -> Vec<Value> {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../store/fixtures/optional-schema.json")).unwrap();
+    fixture["btcpay_coins"].as_array().unwrap().clone()
+}
+
 fn without_added(mut book: Book) -> Book {
     let empty = ADDED_TABLES
         .iter()
@@ -382,6 +389,10 @@ fn without_added(mut book: Book) -> Book {
         book.schema
             .retain(|object| !ADDED_OBJECTS.iter().any(|name| object[1] == *name));
     }
+    // A BTCPay wallet sync creates the coin tables; what it writes there
+    // still shows. A definition other than the store's shows as well.
+    let coins = btcpay_coin_schema();
+    book.schema.retain(|object| !coins.contains(object));
     book
 }
 

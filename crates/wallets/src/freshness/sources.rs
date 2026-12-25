@@ -131,6 +131,14 @@ fn wallet_spec(
 /// synced, so nothing here grants contact with a backend the wallet does not
 /// already use. Reads the stored row only.
 pub fn onchain_backend_selection(kind: &str, config_json: &str) -> Option<String> {
+    onchain_backend(kind, config_json)
+        .filter(|(_, synced)| *synced)
+        .map(|(name, _)| name)
+}
+
+/// [`onchain_backend_selection`] before the wallet's first sync too, with
+/// whether it has synced.
+pub fn onchain_backend(kind: &str, config_json: &str) -> Option<(String, bool)> {
     let mut config: Json = serde_json::from_str(if config_json.is_empty() {
         "{}"
     } else {
@@ -152,8 +160,37 @@ pub fn onchain_backend_selection(kind: &str, config_json: &str) -> Option<String
     if !descriptor && addresses.is_empty() {
         return None;
     }
-    config::optional_text(config.get("last_synced_at"))?;
-    Some(config::optional_text(config.get("backend")).unwrap_or_default())
+    Some((
+        config::optional_text(config.get("backend")).unwrap_or_default(),
+        config::optional_text(config.get("last_synced_at")).is_some(),
+    ))
+}
+
+/// Whether BTCPay's history of a store's on-chain wallet is this wallet's
+/// source, not its Bark wallet or a payment ledger: its sends state only the
+/// net debit, the miner fee inside it. Reads the stored row only.
+pub fn btcpay_chain_history(kind: &str, config_json: &str) -> bool {
+    kind == "custom"
+        && serde_json::from_str::<Json>(config_json)
+            .is_ok_and(|mut config| btcpay_onchain(&mut config))
+}
+
+/// Whether a stored configuration, which it normalizes, names a BTCPay
+/// store's on-chain wallet: not its Bark wallet or a payment ledger.
+pub(crate) fn btcpay_onchain(config: &mut Json) -> bool {
+    use kassiber_custody::interpretation::btcpay_chain::{BARK_METHODS, LEDGER_MODES};
+    let text =
+        |config: &Json, key: &str| config::optional_text(config.get(key)).unwrap_or_default();
+    config.is_object()
+        && config::normalize_btcpay(config).is_ok()
+        && text(config, "sync_source") == "btcpay"
+        && !LEDGER_MODES.contains(&text(config, "source_mode").to_lowercase().as_str())
+        && !BARK_METHODS.contains(
+            &text(config, "payment_method_id")
+                .to_uppercase()
+                .replace('_', "-")
+                .as_str(),
+        )
 }
 
 pub fn build(conn: &Connection, profile: &str, options: &Options) -> Result<Vec<Value>> {

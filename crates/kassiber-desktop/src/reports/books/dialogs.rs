@@ -140,6 +140,7 @@ pub fn close(app: &mut App) {
     }
     b.dialog = None;
     b.separate = Default::default();
+    b.delete_pass = TextEdit::new("");
     b.popup = None;
     b.error = None;
     b.name = TextEdit::new("");
@@ -252,6 +253,7 @@ pub fn submit(app: &mut App) {
             b.rename_ticket = Some(ticket);
             b.submitting = true;
         }
+        Dialog::DeleteBook { id, label: book } => super::delete::submit(app, &id, &book),
         Dialog::RenameSet { id, previous } => {
             if label == previous {
                 close(app);
@@ -608,6 +610,7 @@ pub fn mount(app: &App, tk: &Tk, profiles: &model::Profiles, layer: &mut Vec<El>
     let mut inner: Vec<El> = Vec::new();
     let (key, title, desc, body) = match d {
         Dialog::Separate => return super::separate::mount(app, tk, layer),
+        Dialog::DeleteBook { label, .. } => return super::delete::mount(app, tk, label, layer),
         Dialog::CreateProfile {
             ws,
             source,

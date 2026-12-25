@@ -43,6 +43,51 @@ fn set_read(a: &mut App, kind: &str, data: Value) {
     );
 }
 
+/// The Tax tab with a disposal's cost unfolded (a local read).
+fn explain(a: &mut App) {
+    super::pump_until(a, shell_reads_ready);
+    super::open(a, fx("full"), "tax");
+    super::settle(a);
+    super::actions::toggle_explanation(a, "cost");
+    super::pump_until(a, |a| {
+        a.detail.open.as_ref().is_some_and(|o| {
+            o.explain
+                .iter()
+                .all(|(_, l)| !matches!(l, crate::app::Load::Loading))
+        })
+    });
+}
+
+/// SYNTHETIC: the same disposal drawn from 230 acquisitions over eight months.
+fn explain_many(a: &mut App) {
+    explain(a);
+    let Some(o) = a.detail.open.as_mut() else {
+        return;
+    };
+    for (_, load) in &mut o.explain {
+        if let crate::app::Load::Ready(d) = load {
+            let one = d["calculation"]["fragments"][0].clone();
+            let each = 749_000;
+            let many: Vec<Value> = (0..230)
+                .map(|i| {
+                    let mut f = one.clone();
+                    f["quantity_msat_exact"] = json!(each.to_string());
+                    f["lot"]["occurred_at"] = json!(format!(
+                        "2024-{:02}-{:02}T12:00:00Z",
+                        1 + i / 30,
+                        1 + i % 28
+                    ));
+                    f["lot"]["spot_price_exact"] = json!((40_000 + i * 97).to_string());
+                    f["lot"]["inherited_basis"] = Value::Null;
+                    f
+                })
+                .collect();
+            d["calculation"]["fragments"] = json!(many);
+        }
+    }
+    o.explain_open.push("2024-03".into());
+}
+
 /// SYNTHETIC: offline mode off (the preview's isolated preference keeps it on).
 fn online(a: &mut App) {
     set_read(
@@ -395,6 +440,25 @@ pub const SCENES: &[Scene] = &[
         open(a, fx("graphless"));
         online(a);
     }),
+    ("txd-src-graphless-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        open(a, fx("graphless"));
+        online(a);
+    }),
+    // SYNTHETIC: a graphless mainnet row whose first server is a public one.
+    ("txd-src-graphless-mainnet", |a| {
+        open(a, fx("graphless"));
+        online(a);
+        mainnet(a);
+        a.graph.details_open = false;
+    }),
+    // SYNTHETIC: a BTCPay send whose transaction no chosen server can load: no confirmation.
+    ("txd-confirmation-needs-graph", |a| {
+        open(a, fx("graphless"));
+        online(a);
+        mainnet(a);
+        super::confirmation::scene_needs_graph(a);
+    }),
     // Liquid: a local graph is never replaced; confidential amounts.
     ("txd-src-liquid", |a| open(a, fx("liquid"))),
     // SYNTHETIC: a Lightning debit with a sub-sat fee. The list supplies a
@@ -495,35 +559,14 @@ pub const SCENES: &[Scene] = &[
         }
         a.settings.prefs.explorer_fallbacks_allowed = false;
     }),
-    // The Tax tab's "Explain" dialog for a disposal's calculation (a local read).
-    ("txd-explain", |a| {
-        super::pump_until(a, shell_reads_ready);
-        super::open(a, fx("full"), "tax");
-        super::settle(a);
-        let reference = a
-            .detail
-            .open
-            .as_ref()
-            .and_then(|o| o.events.as_ref())
-            .and_then(|e| {
-                e["events"].as_array().and_then(|l| {
-                    l.iter().find_map(|x| {
-                        x.get("explanationReference")
-                            .filter(|r| !r.is_null())
-                            .cloned()
-                    })
-                })
-            });
-        if let Some(r) = reference {
-            super::actions::open_explanation(a, r);
-            super::pump_until(a, |a| {
-                a.detail
-                    .open
-                    .as_ref()
-                    .and_then(|o| o.explain.as_ref())
-                    .is_some_and(|(_, l)| !matches!(l, crate::app::Load::Loading))
-            });
-        }
+    ("txd-explain", explain),
+    ("txd-explain-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        explain(a);
+    }),
+    ("txd-explain-many-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        explain_many(a);
     }),
     // Transfer and swap rows (xfer): the demo book's paired rows next to its longest wallet name.
     ("xfer-table", |a| xfer_table(a, false)),

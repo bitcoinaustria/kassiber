@@ -659,6 +659,15 @@ fn update(conn: &Connection, args: &Value, sources: &dyn Sources) -> Result<Valu
         )
         .map_err(sql_error)?;
     }
+    if kassiber_store::optional::present(conn, kassiber_store::optional::BTCPAY_COINS)
+        .map_err(|e| AppError::new(e.code, e.message))?
+    {
+        conn.execute(
+            "DELETE FROM btcpay_coin_reads WHERE backend_name=?",
+            [&name],
+        )
+        .map_err(sql_error)?;
+    }
     db_backend(conn, &name, "")
 }
 fn wallet_refs(conn: &Connection, name: &str) -> Result<Value> {
@@ -780,6 +789,11 @@ fn set_default(conn: &Connection, args: &Value, config: &mut Config) -> Result<V
         return Err(AppError::new("conflict",format!("Backend '{name}' only exists as an environment override and cannot be stored as the canonical default")).with_hint("Create or import that backend into SQLite first, then run `kassiber backends set-default` again."));
     }
     set_setting(conn, "default_backend", &name)?;
+    // The seeded default looks the same whether or not the user picked it, so
+    // picking it is recorded.
+    if setting(conn, "bootstrap_default_backend")?.is_some_and(|b| b.to_lowercase() == name) {
+        set_setting(conn, "default_backend_chosen", &name)?;
+    }
     config.default_backend = name.clone();
     Ok(dict([("default_backend", s(name))]))
 }

@@ -988,12 +988,14 @@
     },
     "couldNotLoadTitle": "UTXO-Bestand konnte nicht geladen werden",
     "unavailableTitle": "UTXO-Bestand nicht verfügbar",
-    "liquidNeedsUnblinding": "Liquid-UTXOs erfordern Unblinding",
     "unsupportedFallback": "Diese Wallet-Quelle stellt keinen Watch-only-UTXO-Bestand bereit.",
     "noneTitle": "Keine UTXOs bekannt",
     "noneBody": "Aktualisiere diese Quelle, um den UTXO-Bestand von Kassiber zu aktualisieren.",
+    "emptyTitle": "Keine Coins in dieser Wallet",
+    "emptyBody": "Beim letzten Sync war diese Wallet leer.",
     "staleWithDate": "Zuletzt aktualisiert {{date}}. Aktualisiere diese Quelle, um den UTXO-Bestand zu aktualisieren.",
     "stale": "Aktualisiere diese Quelle, um den UTXO-Bestand zu aktualisieren.",
+    "failedWithDate": "{{title}}. Diese Coins sind vom {{date}}.",
     "column": {
       "outpoint": "Outpoint",
       "amount": "Betrag",
@@ -1015,6 +1017,47 @@
     "loadedRows": "{{loaded}} von {{total}} aktiven UTXOs geladen.",
     "refresh": "Aktualisieren",
     "refreshing": "Wird aktualisiert",
+    "help": {
+      "key": "Key ersetzen",
+      "choose": "Server wählen",
+      "edit": "Wallet bearbeiten",
+      "btcpayNew": {
+        "title": "Coins noch nicht geladen",
+        "body": "Der nächste Sync holt die Coins dieses Stores von deinem BTCPay Server."
+      },
+      "btcpayPermission": {
+        "title": "Der BTCPay-Key darf keine Coins lesen",
+        "body": "Erstelle in BTCPay einen Key mit „View wallets“ und trage ihn auf der Seite dieses Servers ein."
+      },
+      "btcpayNoWallet": {
+        "title": "BTCPay hat für diesen Store keine Wallet",
+        "body": "Prüfe in BTCPay, ob der Store seine Bitcoin-Wallet noch hat, und aktualisiere dann."
+      },
+      "btcpayUnreadable": {
+        "title": "Die Coin-Liste von BTCPay ist nicht lesbar",
+        "body": "Ein Eintrag passt nicht, deshalb zeigt Kassiber keinen davon. Aktualisiere, oder bring BTCPay Server auf den neuesten Stand, wenn es so bleibt."
+      },
+      "btcpayUnreachable": {
+        "title": "BTCPay hat keine Coin-Liste geschickt",
+        "body": "Deine Transaktionen sind synchronisiert, nur die Coins fehlen. Aktualisiere, um es noch einmal zu versuchen."
+      },
+      "server": {
+        "title": "Wähle einen Server für die Coins",
+        "body": "Kassiber liest Coins von deinem eigenen Node, einem Electrum-Server oder einem Esplora-Explorer. Diese Wallet nutzt noch keinen davon."
+      },
+      "silentPayments": {
+        "title": "Dieser Server findet keine Silent Payments",
+        "body": "Wähle einen Server, der danach sucht."
+      },
+      "liquid": {
+        "title": "Liquid-Coins brauchen den Blinding Key",
+        "body": "Füge den Descriptor der Wallet samt Blinding Key hinzu, dann kann Kassiber die Beträge lesen."
+      },
+      "targets": {
+        "title": "Noch nichts zu beobachten",
+        "body": "Füge dieser Wallet einen Descriptor, einen xpub oder eine Adresse hinzu."
+      }
+    },
     "dialog": {
       "title": "UTXO-Transaktion im Browser öffnen?",
       "description": "Das öffnet {{explorer}} außerhalb von Kassiber. Der Explorer kann deine IP-Adresse und die angefragte Transaktions-ID sehen.",

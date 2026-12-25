@@ -233,12 +233,20 @@ fn implicit_builtin(runtime: &GraphRuntime<'_>, name: &str, backend: &Value) -> 
         && *g(backend, "source") == s("built-in default")
 }
 
-/// `_explicitly_chosen_default_backend_name(conn, runtime_config)`.
+/// `_explicitly_chosen_default_backend_name(conn, runtime_config)`, and the
+/// seeded default once the user picked it: in setup's public servers, or with
+/// `set_default`.
 fn explicit_default(conn: &Connection, runtime: &GraphRuntime<'_>) -> Result<Option<String>> {
     let stored = string_or_none(&setting(conn, "default_backend")?);
     let bootstrap = string_or_none(&setting(conn, "bootstrap_default_backend")?);
     if let Some(stored) = stored {
         if bootstrap.is_none_or(|b| lower(&stored) != lower(&b)) {
+            return Ok(Some(lower(&stored)));
+        }
+        let picked = string_or_none(&setting(conn, "default_backend_chosen")?);
+        if picked.is_some_and(|p| lower(&p) == lower(&stored))
+            || setting(conn, "backend_bootstrap_mode")? == s("public")
+        {
             return Ok(Some(lower(&stored)));
         }
     }
@@ -1019,11 +1027,102 @@ fn wallet_refusal(raw: &Value, code: &str, message: &str) -> Value {
     output
 }
 
+/// Whether the row itself names the Bitcoin transaction `txid`: a typed
+/// on-chain id without an off-chain marker or payment hash, or a Bark movement
+/// naming its transaction. A Lightning payment hash, a VTXO or an exchange's
+/// own reference never leaves the book.
+fn names_transaction(row: &Value, txid: &str) -> bool {
+    if truthy(g(row, "payment_hash")) {
+        return false;
+    }
+    let raw = json_obj(g(row, "raw_json"));
+    if lower(&text_or(g(&raw, "source"))) == "btcpay_bark_wallet" {
+        return lower(&text_or(g(&raw, "transaction_hash"))) == txid
+            && txid_from_row(row).as_deref() == Some(txid);
+    }
+    let row = serde(row);
+    let named = kassiber_custody::interpretation::confirmation_txid(&row)
+        .is_some_and(|id| id.eq_ignore_ascii_case(txid));
+    kassiber_custody::journal_support::clear_memos();
+    named
+}
+
+/// The backends the user marked as their own (`infrastructure_owner` is
+/// `self`) that can answer for this chain and network: the book's default
+/// first, then explorers before Electrum before Bitcoin Core.
+fn own_backends(
+    conn: &Connection,
+    public: &Public<'_>,
+    resolve: &ResolveBackend<'_>,
+    chain: &str,
+    network: &str,
+) -> Vec<Value> {
+    let default = lower(&strip(public.runtime.default_backend));
+    let mut own: Vec<(bool, u8, String, Value)> = Vec::new();
+    for name in public.runtime.backends.keys() {
+        let Some(mapping) = resolve(conn, name)
+            .ok()
+            .and_then(|backend| kassiber_pytext::loads(&backend.to_string()).ok())
+        else {
+            continue;
+        };
+        let candidate = from_mapping(name, &mapping);
+        if *g(&mapping, "infrastructure_owner") != s("self") || !matches(&candidate, chain, network)
+        {
+            continue;
+        }
+        let rank = match backend_kind(g(&candidate, "kind")).as_str() {
+            "electrum" => 1,
+            "bitcoinrpc" => 2,
+            _ => 0,
+        };
+        own.push((lower(name) != default, rank, name.clone(), candidate));
+    }
+    own.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
+    own.into_iter()
+        .map(|(.., backend)| normalized(backend))
+        .collect()
+}
+
+/// The one server the user chose for this chain and network, whoever runs it:
+/// the book's default, else the only server they added. A shipped default
+/// counts only once chosen, and several added servers without a default are no
+/// choice between them.
+fn chosen_backend(
+    conn: &Connection,
+    public: &Public<'_>,
+    resolve: &ResolveBackend<'_>,
+    chain: &str,
+    network: &str,
+) -> Result<Option<Value>> {
+    let runtime = &public.runtime;
+    let default = lower(&strip(runtime.default_backend));
+    let chosen: Vec<String> = explicit_default(conn, runtime)?.into_iter().collect();
+    let mut usable: Vec<(bool, Value)> = Vec::new();
+    for name in runtime.backends.keys() {
+        let Some(mapping) = resolve(conn, name)
+            .ok()
+            .and_then(|backend| kassiber_pytext::loads(&backend.to_string()).ok())
+        else {
+            continue;
+        };
+        let candidate = from_mapping(name, &mapping);
+        if matches(&candidate, chain, network) && user_provided(&candidate, runtime, &chosen) {
+            usable.push((lower(name) == default, normalized(candidate)));
+        }
+    }
+    if let Some(at) = usable.iter().position(|(is_default, _)| *is_default) {
+        return Ok(Some(usable.swap_remove(at).1));
+    }
+    Ok((usable.len() == 1).then(|| usable.remove(0).1))
+}
+
 /// The desktop's automatic lookup (`lookup: "wallet_backend"`): only the
 /// backend the transaction's wallet syncs from, never another configured
-/// backend, and only for a Bitcoin on-chain wallet that has synced. Offline
-/// mode, `KASSIBER_NO_EGRESS` and a disabled setting refuse it before any
-/// request, as does a wallet without such a backend.
+/// backend. A wallet without one (BTCPay, a file import, an exchange) asks the
+/// servers the user marked as their own, else the one they chose
+/// ([`chosen_backend`]): never a second server of someone else's. Offline mode, `KASSIBER_NO_EGRESS` and a
+/// disabled setting refuse it before any request.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn lookup_wallet_backend(
     conn: &Connection,
@@ -1039,17 +1138,21 @@ pub(super) fn lookup_wallet_backend(
         Ok(wallet_refusal(
             raw,
             "wallet_backend_lookup_unavailable",
-            "This wallet does not sync from a backend that can look up transaction references.",
+            "This wallet's own backend cannot look up this transaction, or it names no Bitcoin transaction.",
         ))
     };
     if liquid || chain != "bitcoin" {
         return unavailable();
     }
-    let Some(selection) = kassiber_wallets::freshness::sources::onchain_backend_selection(
+    // A wallet that has a server but never synced from it asks no other one.
+    let selection = match kassiber_wallets::freshness::sources::onchain_backend(
         &text_or(g(row, "wallet_kind")),
         &text_or(g(row, "wallet_config_json")),
-    ) else {
-        return unavailable();
+    ) {
+        Some((_, false)) => return unavailable(),
+        Some((name, true)) => Some(name),
+        None if names_transaction(row, txid) => None,
+        None => return unavailable(),
     };
     let resolve = match &public.wallet_backend {
         WalletBackend::Offline => {
@@ -1067,6 +1170,36 @@ pub(super) fn lookup_wallet_backend(
             ))
         }
         WalletBackend::Allowed(resolve) => resolve,
+    };
+    let Some(selection) = selection else {
+        let mut servers = own_backends(conn, public, resolve, chain, network);
+        if servers.is_empty() {
+            servers.extend(chosen_backend(conn, public, resolve, chain, network)?);
+        }
+        let deadline = Instant::now() + WALLET_BACKEND_BUDGET;
+        let mut stopped = None;
+        for backend in &servers {
+            if stopped.is_some() && Instant::now() >= deadline {
+                break;
+            }
+            let fetched = from_backend(
+                conn, public, backend, chain, network, txid, raw, false, deadline,
+            )?;
+            if !truthy(g(&fetched, "_graphLookupWarning")) {
+                return Ok(fetched);
+            }
+            stopped = Some(fetched);
+        }
+        return stopped.map_or_else(
+            || {
+                Ok(wallet_refusal(
+                    raw,
+                    "wallet_backend_lookup_no_server",
+                    "No Bitcoin server is chosen that can look up transaction references.",
+                ))
+            },
+            Ok,
+        );
     };
     let Ok(resolved) = resolve(conn, &selection) else {
         return unavailable();

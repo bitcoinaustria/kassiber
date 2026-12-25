@@ -187,8 +187,8 @@ is a symlink, exceeds 64 KiB or cannot be read safely, creation stops with
 returned `preference_environment` to the demo daemon and uses it for its
 own writes of these files. The user's offline choice carries into the demo,
 while turning offline mode off, enabling external
-agents, or turning on Privacy's "Fill in transaction details from the
-wallet's backend" inside the demo never changes the user's own settings. Window
+agents, or turning on Privacy's "Load transaction details automatically"
+inside the demo never changes the user's own settings. Window
 and UI preferences (theme, language) stay shared. The desktop never stores
 the demo as the open book or remembers a demo route. Preferences keep the
 previous launch target and page without saving the workspace name, profile
