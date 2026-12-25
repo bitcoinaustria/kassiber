@@ -856,7 +856,52 @@ fn selected_pairs(pair: Option<&str>) -> Result<Vec<String>> {
 pub fn missing_price_sql(prefix: &str) -> String {
     format!("(({prefix}fiat_rate IS NULL OR {prefix}fiat_rate<=0) AND ({prefix}fiat_rate_exact IS NULL OR CAST({prefix}fiat_rate_exact AS REAL)<=0) AND ({prefix}fiat_value IS NULL OR {prefix}fiat_value<=0) AND ({prefix}fiat_value_exact IS NULL OR CAST({prefix}fiat_value_exact AS REAL)<=0))")
 }
-fn needed_minutes(
+/// SQL predicate matching an inbound transaction that is fully the receipt of a
+/// linked own transfer (and therefore carries basis from its source without
+/// needing a spot price for tax or report readiness). Rate sync / history fetch
+/// still inspects plain `missing_price_sql` so market prices are fetched when
+/// the user syncs rates.
+pub fn own_transfer_receipt_sql(alias: &str) -> String {
+    let p = if alias.is_empty() {
+        String::new()
+    } else {
+        format!("{alias}.")
+    };
+    format!(
+        "({p}direction='inbound' AND {p}amount>0 AND (\
+            COALESCE((SELECT SUM(dst.amount_msat) FROM custody_component_legs dst \
+                JOIN custody_components c ON c.id=dst.component_id \
+                WHERE c.profile_id={p}profile_id AND c.state='active' \
+                    AND c.conservation_mode='quantity' \
+                    AND dst.role='destination' AND dst.transaction_id={p}id \
+                    AND EXISTS (SELECT 1 FROM custody_component_legs src \
+                        JOIN transactions src_tx ON src_tx.id=src.transaction_id \
+                        WHERE src.component_id=c.id AND src.role='source' \
+                            AND src_tx.profile_id={p}profile_id AND src_tx.excluded=0)), 0) >= {p}amount \
+            OR EXISTS (SELECT 1 FROM transaction_pairs tp \
+                JOIN transactions out_tx ON out_tx.id=tp.out_transaction_id \
+                WHERE tp.profile_id={p}profile_id AND tp.deleted_at IS NULL \
+                    AND tp.component_id IS NULL AND tp.in_transaction_id={p}id \
+                    AND out_tx.profile_id={p}profile_id AND out_tx.excluded=0 \
+                    AND (UPPER(TRIM(out_tx.asset))=UPPER(TRIM({p}asset)) \
+                        OR (UPPER(TRIM(out_tx.asset)) IN ('BTC','LBTC','L-BTC') \
+                            AND UPPER(TRIM({p}asset)) IN ('BTC','LBTC','L-BTC'))) \
+                    AND {p}amount <= COALESCE(tp.out_amount, out_tx.amount)) \
+            OR (EXISTS (SELECT 1 FROM profiles pr WHERE pr.id={p}profile_id \
+                    AND pr.last_processed_at IS NOT NULL \
+                    AND pr.last_processed_input_version=pr.journal_input_version) \
+                AND COALESCE((SELECT SUM(d.target_end_msat - d.target_start_msat) \
+                    FROM journal_custody_decisions d \
+                    WHERE d.profile_id={p}profile_id AND d.target_transaction_id={p}id \
+                        AND d.state IN ('internal_verified','internal_reviewed') \
+                        AND (UPPER(TRIM(d.source_asset))=UPPER(TRIM(d.target_asset)) \
+                            OR (UPPER(TRIM(d.source_asset)) IN ('BTC','LBTC','L-BTC') \
+                                AND UPPER(TRIM(d.target_asset)) IN ('BTC','LBTC','L-BTC')))), 0) >= {p}amount \
+                AND NOT EXISTS (SELECT 1 FROM journal_quarantines q \
+                    WHERE q.profile_id={p}profile_id AND q.transaction_id={p}id))))"
+    )
+}
+pub(crate) fn needed_minutes(
     conn: &Connection,
     pairs: &[String],
 ) -> Result<std::collections::BTreeMap<String, std::collections::BTreeSet<String>>> {

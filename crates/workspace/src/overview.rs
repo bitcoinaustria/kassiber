@@ -1274,11 +1274,12 @@ fn completeness(
         conn,
         &format!(
             "SELECT COUNT(*) AS count, MIN(t.occurred_at) AS earliest_at FROM transactions t WHERE t.profile_id = ? \
-             AND t.excluded = 0 AND (t.amount > 0 OR t.fee > 0) AND {} \
+             AND t.excluded = 0 AND (t.amount > 0 OR t.fee > 0) AND {} AND NOT {} \
              AND NOT EXISTS (SELECT 1 FROM journal_quarantines q WHERE q.profile_id = t.profile_id \
              AND q.transaction_id = t.id AND q.reason = 'pending_onchain_confirmation' \
              AND t.confirmed_at IS NULL AND t.asset IN ('BTC', 'LBTC') AND COALESCE(t.review_status,'') = '')",
-            kassiber_rates::missing_price_sql("t.")
+            kassiber_rates::missing_price_sql("t."),
+            kassiber_rates::own_transfer_receipt_sql("t")
         ),
         [profile],
     )?;
@@ -3727,5 +3728,31 @@ mod other_asset_tests {
         assert_eq!(val(eth, "marketValue"), Value::Float(6_000.0));
         // A partial basis gives no unrealized result.
         assert_eq!(val(eth, "unrealized"), Value::Null);
+    }
+
+    #[test]
+    fn linked_own_transfer_receipt_does_not_mark_completeness_missing_prices() {
+        let (_root, book) = book();
+        let conn = book.connection();
+        conn.execute_batch(
+            "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,fee,fiat_currency,fiat_rate,fiat_value,created_at) VALUES
+                 ('buy','ws','p','w','buy','2024-01-01T10:00:00Z','inbound','BTC',100000000000,0,'EUR',50000,50000,'t'),
+                 ('send','ws','p','w','send','2024-02-01T10:00:00Z','outbound','BTC',40000000000,10000000,'EUR',58000,23200,'t'),
+                 ('recv','ws','p','v','recv','2024-02-01T10:00:00Z','inbound','BTC',40000000000,0,NULL,NULL,NULL,'t');
+             INSERT INTO custody_components(id,lineage_id,workspace_id,profile_id,revision,component_type,conservation_mode,state,created_at) VALUES
+                 ('comp','lin','ws','p',1,'transfer','quantity','active','t');
+             INSERT INTO custody_component_legs(id,component_id,workspace_id,profile_id,ordinal,role,rail,asset,exposure,conservation_unit,amount_msat,transaction_id,anchor_transaction_id,wallet_id,created_at) VALUES
+                 ('src','comp','ws','p',0,'source','onchain','BTC','BTC','msat',40000000000,'send','send','w','t'),
+                 ('dst','comp','ws','p',1,'destination','onchain','BTC','BTC','msat',40000000000,'recv','recv','v','t');",
+        )
+        .unwrap();
+        let freshness = dict([
+            ("quarantine_count", 0.into()),
+            ("needs_processing", Value::Bool(false)),
+        ]);
+        let comp = completeness(conn, "p", &freshness, 0.9999, false).unwrap();
+        assert_eq!(val(&comp, "missingPriceCount"), Value::Int(0.into()));
+        assert_eq!(val(&comp, "state"), s("complete"));
+        assert_eq!(val(&comp, "reasons"), Value::List(vec![]));
     }
 }
