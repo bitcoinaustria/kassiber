@@ -178,7 +178,7 @@ pub fn screen_skeleton(tk: &Tk, title_w: f32, wide: bool) -> El {
     };
     let metrics = surface(tk)
         .w_full()
-        .clip_rounded(tk.r(0.75))
+        .clip_rounded(tk.card_radius())
         .child(row().w_full().children((0..4).map(|i| metric(i == 3))));
     let list = surface(tk)
         .w_full()
@@ -510,7 +510,7 @@ pub fn stat_strip(tk: &Tk, key: &str, label: String, tiles: Vec<El>) -> El {
         .w_full()
         .role("region")
         .label(label)
-        .clip_rounded(tk.r(0.75))
+        .clip_rounded(tk.card_radius())
         .child(r.items_stretch())
 }
 

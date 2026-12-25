@@ -700,7 +700,7 @@ fn aside_card(tk: &Tk, key: &str, glyph: &'static rune::Icon, title: String, bod
     widgets::surface(tk)
         .key(key.to_owned())
         .w_full()
-        .clip_rounded(tk.r(0.75))
+        .clip_rounded(tk.card_radius())
         .role("region")
         .label(title.clone())
         .child(
@@ -925,7 +925,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
         .grow(1.0)
         .w(0.0)
         .min_w(0.0)
-        .clip_rounded(tk.r(0.75))
+        .clip_rounded(tk.card_radius())
         .child(crate::ui::table::hscroll_if(
             "eg-table-scroll",
             t("chrome:shell.extras.egress"),

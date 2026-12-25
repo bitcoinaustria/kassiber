@@ -44,18 +44,26 @@ pub(crate) fn search_input(tk: &Tk, input: rune_kit::TextInput) -> El {
         .focus_within_ring(1.5, -1.5, tk.sidebar_fg)
 }
 
-/// `.kb-surface`: 0.75 rem radius, 1 px border at 70 %, card fill, soft two-layer shadow.
+/// The one card (docs/design.md): the card tone, a continuous corner, a soft lift, and in the
+/// light theme a hairline edge. Panels, stat tiles and Overview widgets all start here. A card
+/// whose children reach its edges adds `.clip_rounded(tk.card_radius())`.
 pub fn surface(tk: &Tk) -> El {
-    let (a, b) = if tk.dark {
-        (0.35, 0.20)
+    carded(tk, col())
+}
+
+/// `surface` on an element of another shape (a row).
+pub fn carded(tk: &Tk, e: El) -> El {
+    let (a, b) = if tk.dark { (0.30, 0.22) } else { (0.04, 0.035) };
+    // White on near-white needs an edge, and a clipped card loses its shadow to its own clip.
+    let edge = if tk.dark {
+        Color::TRANSPARENT
     } else {
-        (0.035, 0.035)
+        tk.border.alpha(tk.border.a * 0.7)
     };
-    col()
-        .radius(tk.r(0.75))
+    e.border(1.0, edge)
+        .radius(tk.card_radius())
+        .continuous_corners()
         .fill(tk.card)
-        .border(1.0, tk.border.alpha(tk.border.a * 0.7))
-        .border_layout()
         .box_shadow(Shadow {
             y: 1.0,
             blur: 2.0,
@@ -63,8 +71,9 @@ pub fn surface(tk: &Tk) -> El {
             ..Shadow::default()
         })
         .box_shadow(Shadow {
-            y: 10.0,
-            blur: 30.0,
+            y: 8.0,
+            blur: 24.0,
+            spread: -4.0,
             color: Color::BLACK.alpha(b),
             ..Shadow::default()
         })

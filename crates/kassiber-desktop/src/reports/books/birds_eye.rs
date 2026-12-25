@@ -665,7 +665,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, ws: &str, layer: &mut Vec<El>)
         .key("be-books-card")
         .w_full()
         .min_w(0.0)
-        .clip_rounded(tk.r(0.75))
+        .clip_rounded(tk.card_radius())
         .role("list")
         .label(t("overview:birdsEye.booksCard.title"));
     if books.is_empty() {
@@ -1242,7 +1242,7 @@ fn recent_table(app: &App, tk: &Tk, d: &Value, s: &Snapshot) -> Option<El> {
             .border_layout()
             .key("be-recent")
             .w_full()
-            .clip_rounded(tk.r(0.75))
+            .clip_rounded(tk.card_radius())
             .child(header)
             .child(hairline(tk.border))
             .child(body),

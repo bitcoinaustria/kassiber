@@ -1635,7 +1635,7 @@ fn card(tk: &Tk, key: &str, title: String, desc: Option<String>) -> El {
         .key(key.to_owned())
         .w_full()
         .min_w(0.0)
-        .clip_rounded(tk.r(0.75))
+        .clip_rounded(tk.card_radius())
         .role("region")
         .label(title.clone())
         .child(c::card_head(tk, title, desc, None))

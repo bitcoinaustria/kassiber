@@ -1735,7 +1735,7 @@ fn queue(app: &App, tk: &Tk, att: &Snap) -> El {
         .w_full()
         .role("region")
         .label(title.clone())
-        .clip_rounded(tk.r(0.75))
+        .clip_rounded(tk.card_radius())
         .child(
             row()
                 .w_full()

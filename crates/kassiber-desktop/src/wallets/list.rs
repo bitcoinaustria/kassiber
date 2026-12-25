@@ -980,7 +980,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .child(
             surface(tk)
                 .w_full()
-                .clip_rounded(tk.r(0.75))
+                .clip_rounded(tk.card_radius())
                 .child(filter_header)
                 .child(table(app, cx, tk, &prepared, layer)),
         )

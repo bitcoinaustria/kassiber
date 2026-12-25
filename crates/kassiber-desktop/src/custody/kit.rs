@@ -195,7 +195,7 @@ pub fn row_hint(
 
 /// `.kb-surface overflow-hidden`.
 pub fn surface(tk: &Tk) -> El {
-    crate::ui::surface(tk).clip_rounded(tk.r(0.75))
+    crate::ui::surface(tk).clip_rounded(tk.card_radius())
 }
 
 /// `SurfaceCardHeader`: `sm:py-3.5` and the card padding at the sides (for `sm:px-6`), the title (`text-sm font-medium

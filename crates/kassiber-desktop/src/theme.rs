@@ -222,6 +222,10 @@ impl Tk {
             self.r(1.)
         }
     }
+    /// Every card's corner (`ui::surface`).
+    pub fn card_radius(&self) -> f32 {
+        self.r(1.375)
+    }
     /// The space between sibling cards and tiles, across and down.
     pub fn card_gap(&self) -> f32 {
         self.r(0.75)

@@ -860,7 +860,7 @@ fn entry_mix(app: &App, tk: &Tk, snap: &Snapshot, card_w: f32, beside: bool) -> 
         .min_w(0.0)
         .role("region")
         .label(t("journals:ledger.entryMix.title"))
-        .clip_rounded(tk.r(0.75))
+        .clip_rounded(tk.card_radius())
         .child(c::card_head(
             tk,
             t("journals:ledger.entryMix.title"),
@@ -1105,7 +1105,7 @@ fn entries(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snapshot, fallback_w: f3
         .min_w(0.0)
         .role("region")
         .label(t("journals:ledger.entries.title"))
-        .clip_rounded(tk.r(0.75))
+        .clip_rounded(tk.card_radius())
         .child(head)
         .child(table)
 }

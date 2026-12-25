@@ -1602,7 +1602,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let mut card = if ui.expanded {
         col()
     } else {
-        surface(tk).padding(1.0).clip_rounded(tk.r(0.75))
+        surface(tk).clip_rounded(tk.card_radius())
     }
     .key("transactions-table")
     .w_full()
@@ -1817,7 +1817,7 @@ pub fn confirm_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         .w(420.0)
         .padding(tk.r(1.25))
         .gap(tk.r(1.0))
-        .radius(tk.r(0.75))
+        .radius(tk.r(1.0))
         .fill(tk.popover)
         .border(1.0, tk.border)
         .role("alertdialog")

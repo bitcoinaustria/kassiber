@@ -193,7 +193,7 @@ pub(super) fn summary(app: &App, tk: &Tk, rows: &[Value], head: &str) -> El {
                     .wrap(),
             );
     }
-    card.clip_rounded(tk.r(0.75)).child(chart)
+    card.clip_rounded(tk.card_radius()).child(chart)
 }
 
 pub(super) fn list(
@@ -204,7 +204,7 @@ pub(super) fn list(
     own: bool,
     compact: bool,
 ) -> El {
-    let mut card = surface(tk).w_full().clip_rounded(tk.r(0.75));
+    let mut card = surface(tk).w_full().clip_rounded(tk.card_radius());
     let filter = app.provenance.mirror.authority.as_deref();
     if own {
         let title = t("privacyMirror:groups.attention");

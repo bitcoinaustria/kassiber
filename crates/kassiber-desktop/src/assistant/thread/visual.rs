@@ -1032,33 +1032,14 @@ fn ask(app: &mut App, prompt: &str) {
 
 // ---- The card ---------------------------------------------------------------------------------
 
-/// The Overview widget's tile (`overview::grid::frame::shell`): no border, the card tone, its
-/// two soft shadows and large continuous corner, the card padding.
+/// The app's card with its padding.
 fn tile(tk: &Tk) -> El {
-    let (a, b) = if tk.dark { (0.30, 0.22) } else { (0.06, 0.07) };
-    let radius = crate::overview::grid::frame::radius(tk);
-    col()
+    crate::ui::surface(tk)
         .w_full()
         .min_w(0.0)
         .my(tk.r(0.75))
         .padding(tk.card_pad())
-        .radius(radius)
-        .continuous_corners()
-        .fill(tk.card)
-        .box_shadow(rune::Shadow {
-            y: 1.0,
-            blur: 2.0,
-            color: Color::BLACK.alpha(a),
-            ..rune::Shadow::default()
-        })
-        .box_shadow(rune::Shadow {
-            y: 8.0,
-            blur: 24.0,
-            spread: -4.0,
-            color: Color::BLACK.alpha(b),
-            ..rune::Shadow::default()
-        })
-        .clip_rounded(radius)
+        .clip_rounded(tk.card_radius())
 }
 
 /// `ChatVisual`: the figure card.

@@ -804,7 +804,7 @@ fn input_section(app: &App, tk: &Tk, hidden: bool, busy: bool, side_by_side: boo
         .key("rc-input-section")
         .role("region")
         .label(title)
-        .clip_rounded(tk.r(0.75))
+        .clip_rounded(tk.card_radius())
         .child(head)
         .child(col().w_full().px(tk.r(0.75)).py(tk.r(0.25)).child(area));
     if let Some(name) = &rc.csv_name {
@@ -1421,7 +1421,7 @@ fn results_column(
             .w_full()
             .role("region")
             .label(t("review:reconcile.resultsTitle"))
-            .clip_rounded(tk.r(0.75))
+            .clip_rounded(tk.card_radius())
             .child(toolbar)
             .child(table)
             .child(foot),

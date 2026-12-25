@@ -289,5 +289,5 @@ pub fn card(tk: &Tk, key: &str) -> El {
         .key(key.to_owned())
         .w_full()
         .min_w(0.0)
-        .clip_rounded(tk.r(0.75))
+        .clip_rounded(tk.card_radius())
 }
