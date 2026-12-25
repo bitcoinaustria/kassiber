@@ -359,8 +359,10 @@ const RESIDUAL_NETWORK_FEE_ROW_SQL: &str = "EXISTS (SELECT 1 FROM custody_compon
 const STORED_TOTAL_PRICES: &str = "stored-total-prices-v1";
 /// Profile `?1` holds an active row whose stored total sets another price than
 /// earlier builds took. Since 2026-12-25 a total alone is the value of what a
-/// send moved, where they divided it by the whole debit; and an exchange's execution takes its total, which holds the fee,
-/// where they took the market rate stored beside it.
+/// send moved, where they divided it by the whole debit; and an exchange's
+/// execution takes its total, which holds the fee, where they took the market
+/// rate stored beside it. Both price the amount without the fee, or the fee of
+/// a row that is only a fee.
 const STORED_TOTAL_PRICES_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
     WHERE t.profile_id = ?1 \
       AND t.excluded = 0 \
@@ -373,7 +375,12 @@ const STORED_TOTAL_PRICES_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t 
           AND coalesce(t.fiat_rate_exact, '') = '') \
         OR (t.pricing_source_kind = 'exchange_execution' \
           AND t.fiat_rate IS NOT NULL \
-          AND abs(t.fiat_value - t.fiat_rate * t.amount / 100000000000.0) >= 0.005)))";
+          AND abs(t.fiat_value - t.fiat_rate * (CASE \
+            WHEN lower(trim(coalesce(t.direction, ''))) != 'outbound' THEN t.amount \
+            WHEN t.amount = 0 THEN coalesce(t.fee, 0) \
+            WHEN coalesce(t.amount_includes_fee, 0) != 0 AND t.amount != coalesce(t.fee, 0) \
+              THEN t.amount - coalesce(t.fee, 0) \
+            ELSE t.amount END) / 100000000000.0) >= 0.005)))";
 const EXCHANGE_TXID_DECISION_SQL: &str = "EXISTS (SELECT 1 FROM journal_custody_decisions d \
     WHERE d.profile_id = ?1 \
       AND d.state = 'internal_verified' \
@@ -2635,7 +2642,10 @@ mod tests {
         for (profile, direction, amount, fee, inside, rate, value, source, excluded) in [
             ("affected", "outbound", 51, 1, 1, none, "30000", none, 0),
             ("feeonly", "outbound", 1, 1, 1, none, "600", none, 0),
+            ("sold", "outbound", 51, 1, 1, "60000", "30600", trade, 0),
             ("traded", "inbound", 100, 0, 0, "50000", "50010", trade, 0),
+            ("agreed", "outbound", 51, 1, 1, "60000", "30000", trade, 0),
+            ("charged", "outbound", 1, 1, 1, "60000", "600", trade, 0),
             ("excluded", "outbound", 51, 1, 1, none, "30000", none, 1),
             ("feeless", "outbound", 50, 0, 1, none, "30000", none, 0),
             ("ontop", "outbound", 50, 1, 0, none, "30000", none, 0),
@@ -2668,7 +2678,7 @@ mod tests {
         };
         let book = open();
         let first = state(&book);
-        assert_eq!(first.0, "affected,traded");
+        assert_eq!(first.0, "affected,sold,traded");
         assert!(!mark_stored_total_prices_current(&book.connection, "affected").unwrap());
         drop(book);
         assert_eq!(state(&open()), first);
