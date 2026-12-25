@@ -369,6 +369,14 @@ fn import_file(daemon: &mut Daemon, args: &Value) -> Result<DesktopImport, AppEr
         })
     };
     let source_format = required("source_format", "Source format")?;
+    // Without its plan the table would be read by its headings alone.
+    if get(args, "plan").is_some() {
+        return Err(
+            AppError::new("validation", "import_file takes no plan").with_hint(
+                "Send it as columns in the choices of ui.wallets.inbox_plan and inbox_apply.",
+            ),
+        );
+    }
     if let Some(read) = optional_string(args, "wasabi_read")? {
         if source_format != "wasabi_bundle" {
             return Err(AppError::new(
@@ -463,17 +471,6 @@ fn import_file(daemon: &mut Daemon, args: &Value) -> Result<DesktopImport, AppEr
         }
     };
     let format = format.expect("validated source format");
-    let plan = table_plan(args)?;
-    if plan.is_some() && (format != file_import::Format::Ledger || column_map.is_some()) {
-        return Err(AppError::new(
-            "validation",
-            "plan is only supported for generic_ledger imports, without a column_map",
-        ));
-    }
-    // A plan answers for the file it was made from.
-    if let (Some(_), Some(digest)) = (&plan, optional_string(args, "digest")?) {
-        table_match::check_digest(&file, &digest)?;
-    }
     let (_, profile_id) = daemon.book_mut()?.resolve_scope(None, None)?;
     // An import the asset question answered imports only the previewed file.
     if let Some(token) = optional_string(args, "preview_token")? {
@@ -492,7 +489,6 @@ fn import_file(daemon: &mut Daemon, args: &Value) -> Result<DesktopImport, AppEr
             amount_includes_fee: amount_includes_fee(args)?,
         },
         column_map,
-        plan,
     })
 }
 

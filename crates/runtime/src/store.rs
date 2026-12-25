@@ -840,12 +840,15 @@ pub trait Book: Send {
     ) -> Result<Value, AppError> {
         Err(not_implemented("wallets", "generic ledger import"))
     }
-    /// A generic ledger file matched by a plan
+    /// One table with matched columns into a named wallet
     /// (docs/reference/imports.md#matching-the-columns-of-any-table).
-    fn import_matched_file(
+    fn import_table(
         &mut self,
-        _request: kassiber_wallets::file_import::Request,
+        _profile_id: &str,
+        _wallet: &str,
+        _file: std::path::PathBuf,
         _plan: kassiber_wallets::file_import::table_match::Plan,
+        _keep: bool,
     ) -> Result<Value, AppError> {
         Err(not_implemented("wallets", "matched table import"))
     }

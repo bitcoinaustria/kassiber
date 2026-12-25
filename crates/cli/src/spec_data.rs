@@ -6657,10 +6657,10 @@ pub(crate) static PARSERS: [Parser; 461] = [
     Parser {
         prog: "kassiber wallets inbox-plan",
         description: Some("Simulate validated local exports on a temporary copy of the active book. Check destinations and totals before confirming."),
-        actions: &[EXT_HELP, INBOX_PATH, INBOX_WALLET, INBOX_LABEL, INBOX_TIMEZONE, INBOX_OVERLAP, INBOX_ROWS],
-        options: &[("-h",0),("--help",0),("--path",1),("--wallet",2),("--label",3),("--timezone",4),("--overlap",5),("--rows",6)],
+        actions: &[EXT_HELP, INBOX_PATH, INBOX_WALLET, INBOX_LABEL, INBOX_TIMEZONE, INBOX_OVERLAP, INBOX_ROWS, INBOX_COLUMNS],
+        options: &[("-h",0),("--help",0),("--path",1),("--wallet",2),("--label",3),("--timezone",4),("--overlap",5),("--rows",6),("--columns",7)],
         mutex_groups: &[],
-        sections: &[Section { title:"options", description:None, actions:&[0,1,2,3,4,5,6] }],
+        sections: &[Section { title:"options", description:None, actions:&[0,1,2,3,4,5,6,7] }],
         defaults: &[],
     },
     Parser {
@@ -6670,10 +6670,10 @@ pub(crate) static PARSERS: [Parser; 461] = [
             ext_option(&["--token"],"token","Token from the reviewed inbox-plan result",true),
             Action { kind:ActionKind::Append, value_type:ValueType::Int, ..ext_option(&["--select"],"selected","One-based file number to include (repeatable)",true) },
             Action { kind:ActionKind::StoreTrue, nargs:Nargs::Zero, constant:Lit::Bool(true), default:Lit::Bool(false), ..ext_option(&["--confirm"],"confirm","Confirm the selected imports and wallet creations",true) },
-            INBOX_WALLET, INBOX_LABEL, INBOX_TIMEZONE, INBOX_OVERLAP, INBOX_ROWS],
-        options: &[("-h",0),("--help",0),("--path",1),("--token",2),("--select",3),("--confirm",4),("--wallet",5),("--label",6),("--timezone",7),("--overlap",8),("--rows",9)],
+            INBOX_WALLET, INBOX_LABEL, INBOX_TIMEZONE, INBOX_OVERLAP, INBOX_ROWS, INBOX_COLUMNS],
+        options: &[("-h",0),("--help",0),("--path",1),("--token",2),("--select",3),("--confirm",4),("--wallet",5),("--label",6),("--timezone",7),("--overlap",8),("--rows",9),("--columns",10)],
         mutex_groups: &[],
-        sections: &[Section { title:"options", description:None, actions:&[0,1,2,3,4,5,6,7,8,9] }],
+        sections: &[Section { title:"options", description:None, actions:&[0,1,2,3,4,5,6,7,8,9,10] }],
         defaults: &[],
     },
     Parser {
@@ -6831,6 +6831,7 @@ const INBOX_LABEL: Action = Action { kind:ActionKind::Append, ..ext_option(&["--
 const INBOX_TIMEZONE: Action = Action { kind:ActionKind::Append, ..ext_option(&["--timezone"],"inbox_timezone","Time zone of an export without one, as INDEX=Europe/Vienna (repeatable)",false) };
 const INBOX_OVERLAP: Action = Action { kind:ActionKind::Append, ..ext_option(&["--overlap"],"inbox_overlap","Take or leave a file that overlaps, as INDEX=import or INDEX=skip (repeatable)",false) };
 const INBOX_ROWS: Action = Action { kind:ActionKind::Append, ..ext_option(&["--rows"],"inbox_rows","Import a file without the rows Kassiber cannot read, as INDEX=skip (repeatable)",false) };
+const INBOX_COLUMNS: Action = Action { kind:ActionKind::Append, ..ext_option(&["--columns"],"inbox_columns","Read a file as a table with matched columns, as INDEX=PLAN.json from wallets analyze-file --plan (repeatable)",false) };
 const EXT_DEST: Action = ext_option(&["--destination"],"destination","Path for the new file",true);
 const EXT_APPROVAL: Action = ext_option(&["--approval"],"approval","Approval digest from the exact preview",false);
 const EXT_GRANT: Action = ext_option(&["--grant"],"grant","One-time selected: or all: record field projection",false);

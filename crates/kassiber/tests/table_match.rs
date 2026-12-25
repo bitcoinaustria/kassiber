@@ -5,6 +5,7 @@
 mod support;
 
 use serde_json::{json, Value};
+use sha2::Digest;
 use support::{Daemon, Desk};
 
 const MATCH: &str = "ui.wallets.table_match";
@@ -57,18 +58,85 @@ fn match_file(desk: &Desk, plan: Option<&Value>) -> Value {
     assert_eq!(answer["kind"], MATCH, "{answer}");
     answer["data"].clone()
 }
-fn import(desk: &Desk, plan: &Value, changed: Option<&str>) -> Value {
-    let path = desk.base_path().join("otc.csv");
-    std::fs::write(&path, FILE).unwrap();
-    let args = json!({
-        "source_format": "generic_ledger", "source_file": path, "wallet": "OTC",
-        "plan": plan, "changed_rows": changed,
+/// The files by number and digest, as a preview or a match names them.
+fn bound(files: &[&std::path::Path]) -> Value {
+    let digest = |path: &std::path::Path| -> String {
+        let bytes = std::fs::read(path).unwrap();
+        let hash = sha2::Sha256::digest(bytes);
+        hash.iter().map(|b| format!("{b:02x}")).collect()
+    };
+    (1..)
+        .zip(files)
+        .map(|(at, path)| json!({"index": at, "digest": digest(path)}))
+        .collect()
+}
+/// Requests of one daemon session.
+struct Session(Daemon, usize);
+impl Session {
+    fn new(desk: &Desk) -> Self {
+        Self(Daemon::spawn(desk, &[("KASSIBER_NO_EGRESS", "1")]), 0)
+    }
+    fn ask(&mut self, kind: &str, args: &Value) -> Value {
+        self.1 += 1;
+        let id = format!("r{}", self.1);
+        self.0.request(kind, &id, Some(&args.to_string()));
+        serde_json::from_str(&self.0.terminal(&id)).unwrap()
+    }
+    /// Plans a drop and confirms all of its items.
+    fn drop(&mut self, files: &[&std::path::Path], choices: Value) -> Value {
+        let mut args = json!({"paths": files, "choices": choices, "files": bound(files),
+            "expected_scope": {"workspace_id": "w", "profile_id": "p"}});
+        let plan = self.ask("ui.wallets.inbox_plan", &args);
+        assert_eq!(plan["kind"], "ui.wallets.inbox_plan", "{plan}");
+        let plan = &plan["data"];
+        let items = plan["items"].as_array().unwrap();
+        if items.is_empty() {
+            return plan.clone();
+        }
+        args["token"] = plan["token"].clone();
+        args["confirm"] = json!(true);
+        args["selected"] = items.iter().map(|item| item["index"].clone()).collect();
+        let done = self.ask("ui.wallets.inbox_apply", &args);
+        assert_eq!(done["kind"], "ui.wallets.inbox_apply", "{done}");
+        done["data"].clone()
+    }
+}
+fn drop(desk: &Desk, files: &[&std::path::Path], choices: Value) -> Value {
+    Session::new(desk).drop(files, choices)
+}
+fn file(desk: &Desk, name: &str, text: &str) -> std::path::PathBuf {
+    let path = desk.base_path().join(name);
+    std::fs::write(&path, text).unwrap();
+    path
+}
+fn import(desk: &Desk, plan: &Value, overlap: Option<&str>) -> Value {
+    let path = file(desk, "otc.csv", FILE);
+    let choice = json!({"index": 1, "wallet": "otc", "columns": plan, "overlap": overlap});
+    drop(desk, &[&path], json!([choice]))
+}
+/// What the book counts, in BTC: the rows it holds for review count nothing.
+fn counted(desk: &Desk) -> f64 {
+    let sum: i64 = desk
+        .connection()
+        .query_row(
+            "SELECT COALESCE(SUM(CASE direction WHEN 'inbound' THEN amount ELSE -amount END),0)
+             FROM transactions WHERE excluded=0",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    sum as f64 / 1e11
+}
+/// The book without what only repeats it or counts changes.
+fn kept(desk: &Desk) -> std::collections::BTreeMap<String, Vec<String>> {
+    let mut tables = desk.tables();
+    tables.retain(|name, _| {
+        name != "profiles"
+            && !["journal_", "chain_index_", "freshness_"]
+                .iter()
+                .any(|prefix| name.starts_with(prefix))
     });
-    // An import that succeeds ends the daemon's session.
-    let mut daemon = Daemon::spawn(desk, &[]);
-    let done = daemon.step("import", "ui.wallets.import_file", Some(&args.to_string()));
-    drop(daemon);
-    serde_json::from_str(&kassiber_pyjson::dumps(&done, &Default::default()).unwrap()).unwrap()
+    tables
 }
 fn stored(desk: &Desk) -> Vec<String> {
     let conn = desk.connection();
@@ -91,37 +159,21 @@ fn a_file_is_booked_once_however_often_and_however_it_is_read() {
 
     // The open row stays out; two equal rows are two purchases.
     let done = import(&desk, &first["plan"], None);
-    assert_eq!(done["data"]["imported"], 4, "{done}");
+    assert_eq!(done["imported"], 4, "{done}");
     assert_eq!(
-        done["data"]["left_out"],
+        done["items"][0]["left_out"],
         json!([{"reason": "label", "count": 1}])
     );
+    assert_eq!(done["items"][0]["wallet_id"], "otc");
     let booked = stored(&desk);
     assert_eq!(booked.len(), 4);
-
-    // A plan made for another file is refused.
-    let path = desk.base_path().join("otc.csv");
-    let read = ask(&desk, MATCH, &json!({"source_file": path}))["data"].clone();
-    assert_eq!(read["digest"], first["digest"]);
-    assert_eq!(read["file"]["name"], "otc.csv");
-    assert!(!read
-        .to_string()
-        .contains(desk.base_path().to_str().unwrap()));
-    let stale = json!({
-        "source_format": "generic_ledger", "source_file": path, "wallet": "OTC",
-        "plan": read["plan"], "digest": "0".repeat(64),
-    });
-    let refused = ask(&desk, "ui.wallets.import_file", &stale);
-    assert_eq!(
-        refused["error"]["code"], "import_preview_stale",
-        "{refused}"
-    );
 
     // The same file again: known columns, nothing new.
     let again = match_file(&desk, None);
     assert_eq!(again["remembered"], true);
     let repeat = import(&desk, &again["plan"], None);
-    assert_eq!(repeat["data"]["imported"], 0, "{repeat}");
+    assert_eq!(repeat["imported"], 0, "{repeat}");
+    assert_eq!(repeat["skipped"], 4, "{repeat}");
     assert_eq!(stored(&desk), booked);
 
     // The answer adds only the row that was missing, and is remembered.
@@ -130,28 +182,253 @@ fn a_file_is_booked_once_however_often_and_however_it_is_read() {
     let answered = match_file(&desk, Some(&plan));
     assert_eq!(answered["counts"]["ready"], 5);
     let added = import(&desk, &answered["plan"], None);
-    assert_eq!(added["data"]["imported"], 1, "{added}");
+    assert_eq!(added["imported"], 1, "{added}");
     let five = stored(&desk);
     assert_eq!(five.len(), 5);
     assert_eq!(five.iter().filter(|r| r.contains("withdrawal")).count(), 1);
     assert_eq!(match_file(&desk, None)["questions"], json!([]));
 
     // Another reading of the same rows is no set of new rows: another unit,
-    // another direction, another clock.
+    // another direction. The book's version stands, or nothing is imported.
     let mut sats = answered["plan"].clone();
     sats["columns"][2]["unit"] = json!("SATS");
     let mut inbound = answered["plan"].clone();
     inbound["kinds"] = json!({"Umbuchung": "Deposit"});
-    // As sats the row of 0.0025 is finer than a millisatoshi and stays out.
-    for (reading, rows) in [(&sats, 4), (&inbound, 1)] {
-        let refused = import(&desk, reading, None);
-        assert_eq!(refused["error"]["code"], "import_changed_rows", "{refused}");
-        assert_eq!(refused["error"]["details"]["corrected"], rows, "{refused}");
+    for reading in [&sats, &inbound] {
+        let asked = import(&desk, reading, None);
+        assert_eq!(asked["decisions"][0]["need"], "overlap", "{asked}");
         assert_eq!(stored(&desk), five);
-        let kept = import(&desk, reading, Some("skip"));
-        assert_eq!(kept["data"]["imported"], 0, "{kept}");
+        let left = import(&desk, reading, Some("import"));
+        assert_eq!(left["imported"], 0, "{left}");
         assert_eq!(stored(&desk), five);
+        // Into another wallet they are the same rows still.
+        let path = desk.base_path().join("otc.csv");
+        let other = json!([{"index": 1, "wallet": "new", "columns": reading}]);
+        let before = counted(&desk);
+        drop(&desk, &[&path], other);
+        assert_eq!(counted(&desk), before);
+        desk.change("DELETE FROM transactions WHERE wallet_id<>'otc'");
     }
+}
+
+const TABLE: &str = "Zeitpunkt,Vorgang,Menge BTC,Gegenwert EUR
+2024-01-02 10:00:00,Kauf,0.02,600
+2024-03-01 09:00:00,Kauf,0.01,500
+";
+const EXCHANGE: &str = "ID,Account,Type,Subtype,Datetime,Amount,Amount currency,Value,Value currency,Rate,Rate currency,Fee,Fee currency,Order ID
+2,Main Account,Market,Buy,2024-01-02T10:00:00Z,0.02000000,BTC,600.00,EUR,30000.00,EUR,0.00,EUR,9001
+";
+
+#[test]
+fn a_table_and_the_exchanges_own_export_count_a_purchase_once() {
+    for clock in ["10:00:00", "11:00:00", ""] {
+        let text = match clock {
+            "" => TABLE.replace(" 10:00:00", "").replace(" 09:00:00", ""),
+            clock => TABLE.replace("10:00:00", clock),
+        };
+        for (table_first, same_wallet) in
+            [(false, false), (false, true), (true, false), (true, true)]
+        {
+            let case = format!("{clock:?} table first {table_first} same wallet {same_wallet}");
+            let desk = book();
+            let table = file(&desk, "table.csv", &text);
+            let native = file(&desk, "exchange.csv", EXCHANGE);
+            let wallet = if same_wallet { "otc" } else { "new" };
+            let columns = json!([{"index": 1, "wallet": "otc", "columns": {}}]);
+            let own = json!([{"index": 1, "wallet": wallet}]);
+            let second = if table_first {
+                drop(&desk, &[&table], columns);
+                drop(&desk, &[&native], own)
+            } else {
+                drop(&desk, &[&native], own);
+                drop(&desk, &[&table], columns)
+            };
+            assert_eq!(counted(&desk), 0.03, "{case} {second}");
+            // The row is held with the one it repeats, or stays out.
+            let item = &second["items"][0];
+            if item["held"].is_null() {
+                assert!(!same_wallet && clock == "10:00:00", "{case} {item}");
+                assert_eq!(item["in_book"], 1, "{case} {item}");
+            } else {
+                assert_eq!(item["held"], 1, "{case} {item}");
+                assert_eq!(item["held_rows"][0]["reason"], "repeats", "{case} {item}");
+                assert_eq!(
+                    item["held_rows"][0]["other"]["amount"], "0.02",
+                    "{case} {item}"
+                );
+            }
+            // Dropped again, nothing moves.
+            drop(
+                &desk,
+                &[&table],
+                json!([{"index": 1, "wallet": "otc", "columns": {}}]),
+            );
+            drop(&desk, &[&native], json!([]));
+            assert_eq!(counted(&desk), 0.03, "{case} again");
+        }
+    }
+}
+
+#[test]
+fn coins_that_were_sent_on_are_no_repeat() {
+    let desk = book();
+    // Bought and paid out: the wallet's receipt is the end of that way.
+    let bought =
+        "Date,Type,Amount BTC\n2024-01-02 10:00,Buy,0.02\n2024-01-02 12:00,Withdrawal,0.02\n";
+    let received = "Date,Type,Amount BTC\n2024-01-02 12:30,Deposit,0.02\n";
+    let bought = file(&desk, "bought.csv", bought);
+    let received = file(&desk, "received.csv", received);
+    let table = |label: &str| json!([{"index": 1, "wallet": "new", "label": label, "columns": {}}]);
+    drop(&desk, &[&bought], table("Broker"));
+    let done = drop(&desk, &[&received], table("Safe"));
+    assert_eq!(done["items"][0]["held"], Value::Null, "{done}");
+    assert_eq!(counted(&desk), 0.02);
+    // Without the withdrawal the purchase was paid out straight.
+    let desk = book();
+    let paid = file(
+        &desk,
+        "bought.csv",
+        "Date,Type,Amount BTC\n2024-01-02 10:00,Buy,0.02\n",
+    );
+    let received = file(
+        &desk,
+        "received.csv",
+        "Date,Type,Amount BTC\n2024-01-02 12:30,Deposit,0.02\n",
+    );
+    drop(&desk, &[&paid], table("Broker"));
+    let done = drop(&desk, &[&received], table("Safe"));
+    assert_eq!(done["items"][0]["held"], 1, "{done}");
+}
+
+#[test]
+fn undo_takes_a_table_back_with_its_wallet_and_its_matching() {
+    let desk = book();
+    let native = file(&desk, "exchange.csv", EXCHANGE);
+    drop(&desk, &[&native], json!([]));
+    let before = kept(&desk);
+    let table = file(&desk, "table.csv", &TABLE.replace("10:00:00", "11:00:00"));
+    let mut session = Session::new(&desk);
+    let choices = json!([{"index": 1, "label": "OTC desk", "columns": {}}]);
+    let done = session.drop(&[&table], choices.clone());
+    assert_eq!(done["items"][0]["label"], "OTC desk", "{done}");
+    assert_eq!(done["items"][0]["new_wallet"], true);
+    assert_eq!(done["items"][0]["held"], 1);
+    let undo = |session: &mut Session, id: &Value| {
+        let args = json!({"undo": id, "confirm": true,
+            "expected_scope": {"workspace_id": "w", "profile_id": "p"}});
+        session.ask("ui.wallets.inbox_undo", &args)
+    };
+    let undone = undo(&mut session, &done["undo"]);
+    assert_eq!(undone["data"]["wallets_removed"], 1, "{undone}");
+    assert_eq!(kept(&desk), before);
+    // And in again.
+    let again = session.drop(&[&table], choices);
+    assert_eq!(again["imported"], done["imported"], "{again}");
+}
+
+#[test]
+fn a_table_that_cannot_be_imported_leaves_no_source_behind() {
+    let desk = book();
+    let before = desk.tables();
+    let dollars = file(
+        &desk,
+        "usd.csv",
+        "Date,Type,BTC,Total USD\n2024-01-02,Buy,0.02,600\n",
+    );
+    let choices = json!([{"index": 1, "label": "Dollars", "columns": {}}]);
+    let asked = drop(&desk, &[&dollars], choices);
+    assert_eq!(asked["decisions"][0]["need"], "columns", "{asked}");
+    assert_eq!(asked["items"], json!([]));
+    let keys =
+        "abandon ability able about above absent absorb abstract absurd abuse access accident";
+    let keys = file(
+        &desk,
+        "keys.csv",
+        &format!("Date,Type,BTC,Note\n2024-01-02,Buy,0.02,{keys}\n"),
+    );
+    // A blocked file cannot be bound, so it cannot be planned either.
+    let choices = json!([{"index": 1, "columns": {}}]);
+    let args = json!({"paths": [&keys], "choices": choices, "files": bound(&[&keys]),
+        "expected_scope": {"workspace_id": "w", "profile_id": "p"}});
+    let blocked = ask(&desk, "ui.wallets.inbox_plan", &args);
+    assert_eq!(
+        blocked["error"]["code"], "import_preview_stale",
+        "{blocked}"
+    );
+    // The column plan belongs to the plan the user confirms.
+    let mut session = Session::new(&desk);
+    let table = file(&desk, "table.csv", TABLE);
+    let mut args = json!({"paths": [table], "choices": [{"index": 1, "columns": {}}],
+        "files": bound(&[&table]),
+        "expected_scope": {"workspace_id": "w", "profile_id": "p"}});
+    let plan = session.ask("ui.wallets.inbox_plan", &args);
+    args["token"] = plan["data"]["token"].clone();
+    args["confirm"] = json!(true);
+    args["selected"] = json!([1]);
+    args["choices"][0]["columns"] = json!({"timezone": "Europe/Vienna"});
+    let refused = session.ask("ui.wallets.inbox_apply", &args);
+    assert_eq!(
+        refused["error"]["details"]["cause"], "plan_changed",
+        "{refused}"
+    );
+    // The old way is gone, and says so rather than guess.
+    let old = json!({"source_format": "generic_ledger", "source_file": table, "wallet": "OTC", "plan": {}});
+    let refused = session.ask("ui.wallets.import_file", &old);
+    assert_eq!(refused["error"]["code"], "validation", "{refused}");
+    std::mem::drop(session);
+    assert_eq!(desk.tables(), before);
+}
+
+#[test]
+fn a_fee_is_stored_in_the_unit_it_is_shown_in() {
+    let desk = book();
+    let text = "Date,Type,Amount BTC,Fee (mBTC)\n2024-01-03,Withdrawal,0.05,0.2\n";
+    let table = file(&desk, "fee.csv", text);
+    let args = json!({"source_file": table, "plan": {"amount_includes_fee": false}});
+    let shown = ask(&desk, MATCH, &args)["data"].clone();
+    assert_eq!(shown["booked"][0]["fee"], "0.0002", "{shown}");
+    assert_eq!(shown["booked"][0]["fee_asset"], "BTC");
+    assert_eq!(shown["columns"][3]["unit"], "mBTC");
+    drop(
+        &desk,
+        &[&table],
+        json!([{"index": 1, "wallet": "otc", "columns": shown["plan"]}]),
+    );
+    let fee: i64 = desk
+        .connection()
+        .query_row("SELECT fee FROM transactions", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(fee, 20_000_000);
+}
+
+#[test]
+fn the_same_table_twice_counts_once_and_two_tables_never_drop_a_purchase() {
+    let desk = book();
+    let table = file(&desk, "one.csv", TABLE);
+    let copy = file(&desk, "two.csv", TABLE);
+    let both = json!([{"index": 1, "columns": {}}, {"index": 2, "columns": {}}]);
+    // A copy has no digest of its own to bind.
+    let mut args = json!({"paths": [&table, &copy], "choices": both, "files": bound(&[&table]),
+        "expected_scope": {"workspace_id": "w", "profile_id": "p"}});
+    let mut session = Session::new(&desk);
+    let plan = session.ask("ui.wallets.inbox_plan", &args)["data"].clone();
+    assert_eq!(plan["files"][1]["status"], "duplicate", "{plan}");
+    args["token"] = plan["token"].clone();
+    args["confirm"] = json!(true);
+    args["selected"] = json!([1]);
+    let done = session.ask("ui.wallets.inbox_apply", &args)["data"].clone();
+    std::mem::drop(session);
+    assert_eq!(done["imported"], 2, "{done}");
+    assert_eq!(counted(&desk), 0.03);
+    // Another desk's table with a purchase at the very same moment: it may be
+    // the same one, so it waits and is not lost.
+    let other = TABLE.replace("Vorgang", "Art").replace(",600", ",601");
+    let other = file(&desk, "other.csv", &other);
+    let choices = json!([{"index": 1, "wallet": "new", "columns": {}}]);
+    let done = drop(&desk, &[&other], choices);
+    assert_eq!(counted(&desk), 0.03, "{done}");
+    assert_eq!(done["items"][0]["held"], 1, "{done}");
+    assert_eq!(done["items"][0]["in_book"], 1, "{done}");
 }
 
 #[test]
@@ -199,4 +476,23 @@ fn the_command_line_matches_and_books_the_same_rows() {
     assert_eq!(done["data"]["imported"], 4, "{done}");
     assert_eq!(done["data"]["left_out"][0]["count"], 1);
     assert_eq!(match_file(&desk, None)["remembered"], true);
+    // It compares with the book as well.
+    let again = run(&import);
+    assert_eq!(again["data"]["imported"], 0, "{again}");
+    assert_eq!(again["data"]["skipped"], 4, "{again}");
+    // And the drop takes the same plan by file number.
+    let columns = format!("1={}", desk.base_path().join("plan.json").to_str().unwrap());
+    let planned = run(&[
+        "wallets",
+        "inbox-plan",
+        "--path",
+        file,
+        "--columns",
+        &columns,
+    ]);
+    assert_eq!(
+        planned["data"]["items"][0]["format"], "generic_ledger",
+        "{planned}"
+    );
+    assert_eq!(planned["data"]["items"][0]["skipped"], 4, "{planned}");
 }

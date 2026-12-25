@@ -11,7 +11,7 @@ use std::io::{Read, Write};
 /// The `INDEX=VALUE` answers of a Smart Import plan, one object per file.
 fn inbox_choices(namespace: &Namespace) -> Result<Value, AppError> {
     let mut choices: Vec<(i64, Value)> = Vec::new();
-    for key in ["wallet", "label", "timezone", "overlap", "rows"] {
+    for key in ["wallet", "label", "timezone", "overlap", "rows", "columns"] {
         let Some(Value::List(answers)) = namespace.get(&format!("inbox_{key}")) else {
             continue;
         };
@@ -36,7 +36,14 @@ fn inbox_choices(namespace: &Namespace) -> Result<Value, AppError> {
                     format!("--{key} is given twice for file {index}"),
                 ));
             }
-            kassiber_envelope::set(&mut choices[at].1, key, s(value.trim()));
+            let value = match key {
+                // The matching is in a file of its own.
+                "columns" => plan_json(&kassiber_wallets::file_import::ledger::read_map(
+                    value.trim(),
+                )?)?,
+                _ => s(value.trim()),
+            };
+            kassiber_envelope::set(&mut choices[at].1, key, value);
         }
     }
     Ok(Value::List(
@@ -203,22 +210,38 @@ pub fn execute(
             );
         }
         "import-ledger" => {
-            let plan = table_plan(namespace)?;
-            let request = kassiber_wallets::file_import::Request {
-                profile_id,
-                wallet,
-                file: namespace.text("file").unwrap_or_default().into(),
-                format: kassiber_wallets::file_import::Format::Ledger,
-                mode: None,
-                companion: None,
-                timezone: None,
-                changed_rows: changed_rows(namespace)?,
-                amount_includes_fee: amount_includes_fee(namespace),
-            };
-            return match plan {
-                Some(plan) => book.import_matched_file(request, plan),
-                None => book.import_ledger_file(request, column_map),
-            };
+            if let Some(mut plan) = table_plan(namespace)? {
+                if namespace.text("changed_rows") == Some("import") {
+                    return Err(AppError::new(
+                        "validation",
+                        "--plan never stores a row of the table twice",
+                    )
+                    .with_hint("Use --changed-rows skip to keep the book's version."));
+                }
+                plan.state_fee(amount_includes_fee(namespace));
+                let file = namespace.text("file").unwrap_or_default();
+                return book.import_table(
+                    &profile_id,
+                    &wallet,
+                    kassiber_wallets::file_import::ledger::map_path(file)?,
+                    plan,
+                    namespace.text("changed_rows") == Some("skip"),
+                );
+            }
+            return book.import_ledger_file(
+                kassiber_wallets::file_import::Request {
+                    profile_id,
+                    wallet,
+                    file: namespace.text("file").unwrap_or_default().into(),
+                    format: kassiber_wallets::file_import::Format::Ledger,
+                    mode: None,
+                    companion: None,
+                    timezone: None,
+                    changed_rows: changed_rows(namespace)?,
+                    amount_includes_fee: amount_includes_fee(namespace),
+                },
+                column_map,
+            );
         }
         "import-csv"
         | "import-json"
@@ -391,14 +414,17 @@ fn table_plan(
         Some(file) => kassiber_wallets::file_import::ledger::read_map(file)?,
         None => raw.into(),
     };
-    let value = kassiber_pytext::loads(&raw).map_err(|_| {
+    kassiber_wallets::file_import::table_match::Plan::from_python(&plan_json(&raw)?).map(Some)
+}
+
+/// A plan's JSON, or the plan in a saved answer of `analyze-file --plan`.
+fn plan_json(raw: &str) -> Result<Value, AppError> {
+    let value = kassiber_pytext::loads(raw).map_err(|_| {
         AppError::new("validation", "plan must be valid JSON")
             .with_hint("Start from the plan of wallets analyze-file --plan '{}'.")
     })?;
-    // The whole answer of `analyze-file --plan` works as well as its plan.
     let plan = kassiber_envelope::get(&value, "data").unwrap_or(&value);
-    let plan = kassiber_envelope::get(plan, "plan").unwrap_or(plan);
-    kassiber_wallets::file_import::table_match::Plan::from_python(plan).map(Some)
+    Ok(kassiber_envelope::get(plan, "plan").unwrap_or(plan).clone())
 }
 
 fn column_map(

@@ -252,6 +252,14 @@ impl ProjectOwner for RealOwner {
     }
 }
 
+/// The book in memory, where a plan runs its imports.
+fn private_copy(conn: &Connection) -> Result<Connection, AppError> {
+    kassiber_journals::pipeline::memory_snapshot(conn, || {
+        Ok(conn.query_row("SELECT lower(hex(randomblob(32)))", [], |row| row.get(0))?)
+    })
+    .map_err(kassiber_journals::service::application_error)
+}
+
 impl BookStore for RealStore {
     fn restore_maintenance(&self, data_root: &str) -> Result<Box<dyn Send>, AppError> {
         Ok(Box::new(
@@ -1768,10 +1776,7 @@ impl RealBook {
         let conn = self.conn()?;
         // Simulate with the real provider readers on a private copy. No
         // live write lock is held while looking through a selected folder.
-        let copy = kassiber_journals::pipeline::memory_snapshot(conn, || {
-            Ok(conn.query_row("SELECT lower(hex(randomblob(32)))", [], |row| row.get(0))?)
-        })
-        .map_err(kassiber_journals::service::application_error)?;
+        let copy = private_copy(conn)?;
         kassiber_wallets::inbox::batch::keeping(conn, copy, profile, args, apply)
     }
 
@@ -3739,16 +3744,18 @@ impl Book for RealBook {
             identity.as_ref(),
         )
     }
-    fn import_matched_file(
+    fn import_table(
         &mut self,
-        request: kassiber_wallets::file_import::Request,
+        profile_id: &str,
+        wallet: &str,
+        file: std::path::PathBuf,
         plan: kassiber_wallets::file_import::table_match::Plan,
+        keep: bool,
     ) -> Result<Value, AppError> {
-        kassiber_wallets::file_import::execute_matched(
-            self.conn()?,
-            request,
-            &plan,
-            import_identity().as_ref(),
+        let conn = self.conn()?;
+        let copy = private_copy(conn)?;
+        kassiber_wallets::inbox::batch::import_table(
+            conn, copy, profile_id, file, wallet, plan, keep,
         )
     }
     fn table_memory(
@@ -3966,13 +3973,7 @@ impl Book for RealBook {
         let payload = match import {
             DesktopImport::File {
                 request,
-                plan: Some(plan),
-                ..
-            } => self.import_matched_file(request, plan)?,
-            DesktopImport::File {
-                request,
                 column_map,
-                plan: None,
             } => self.import_ledger_file(request, column_map)?,
             DesktopImport::WasabiPayload { request, payload } => {
                 kassiber_wallets::file_import::execute_wasabi_payload(
