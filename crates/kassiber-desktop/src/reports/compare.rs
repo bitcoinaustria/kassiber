@@ -305,10 +305,13 @@ fn compare(path: &Path) -> Outcome {
     }
 }
 
+/// Asks for a file and checks it. That needs no book, so it works on the start
+/// and the lock screen too.
 pub(super) fn pick(app: &mut App, tx: &mut Tx) {
     if app.reports.comparison.is_some() {
         return;
     }
+    clear(app);
     let options = rune::FileDialogOptions {
         title: t("chrome:notifications.feedback.choosePdf"),
         ..Default::default()
@@ -316,29 +319,29 @@ pub(super) fn pick(app: &mut App, tx: &mut Tx) {
     .filter("PDF / PNG", &["pdf", "png"]);
     let scope = scope(app);
     tx.open_file(options, move |app: &mut App, answer, _tx| {
-        if scope != self::scope(app)
-            || app.locked
-            || !super::report::owns(app.route.path())
-            || app.reports.comparison.is_some()
-        {
+        if scope != self::scope(app) || app.reports.comparison.is_some() {
             return;
         }
         match answer {
-            Ok(Some(path)) => match std::thread::Builder::new()
-                .name("kassiber-compare-pdf".into())
-                .spawn(move || compare(&path))
-            {
-                Ok(job) => app.reports.comparison = Some(job),
-                Err(_) => notify(app, Outcome::Unreadable),
-            },
+            Ok(Some(path)) => start(app, move || compare(&path)),
             Err(_) => notify(app, Outcome::Unreadable),
             Ok(None) => {}
         }
     });
 }
 
+fn start(app: &mut App, check: impl FnOnce() -> Outcome + Send + 'static) {
+    app.reports.comparison_scope = scope(app);
+    let thread = std::thread::Builder::new().name("kassiber-compare".into());
+    match thread.spawn(check) {
+        Ok(job) => app.reports.comparison = Some(job),
+        Err(_) => notify(app, Outcome::Unreadable),
+    }
+}
+
 pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
-    if app.locked {
+    if app.reports.comparison_scope != scope(app) {
+        app.reports.comparison_scope = scope(app);
         let changed = app.reports.comparison.is_some() || app.reports.comparison_result.is_some();
         clear(app);
         return changed;
@@ -360,22 +363,11 @@ pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
             };
             let scope = scope(app);
             let answer = move |app: &mut App, result: rune::FileDialogResult, _: &mut Tx| {
-                if scope != self::scope(app)
-                    || app.locked
-                    || !super::report::owns(app.route.path())
-                    || app.reports.comparison.is_some()
-                {
+                if scope != self::scope(app) || app.reports.comparison.is_some() {
                     return;
                 }
-                let Ok(Some(path)) = result else {
-                    return;
-                };
-                match std::thread::Builder::new()
-                    .name("kassiber-compare-export".into())
-                    .spawn(move || companion.compare(&path))
-                {
-                    Ok(job) => app.reports.comparison = Some(job),
-                    Err(_) => notify(app, Outcome::Unreadable),
+                if let Ok(Some(path)) = result {
+                    start(app, move || companion.compare(&path));
                 }
             };
             if folder {
@@ -400,15 +392,13 @@ pub(super) fn scene(app: &mut App, claim: serde_json::Value, result: serde_json:
     notify(app, outcome);
 }
 
-fn scope(app: &App) -> (u64, u64, Option<String>) {
-    (
-        app.session,
-        app.reports.report.visit,
-        app.reports.report.book.clone(),
-    )
+/// Locking, unlocking and opening other books end a check with its result.
+fn scope(app: &App) -> (u64, bool) {
+    (app.session, app.locked)
 }
 
 fn notify(app: &mut App, outcome: Outcome) {
+    app.reports.comparison_scope = scope(app);
     app.reports.comparison_result = Some(outcome);
 }
 
@@ -422,7 +412,7 @@ pub(super) fn dialog(app: &App, tk: &crate::theme::Tk, layer: &mut Vec<El>) {
     let Some(outcome) = &app.reports.comparison_result else {
         return;
     };
-    if app.locked {
+    if app.reports.comparison_scope != scope(app) {
         return;
     }
     let label = |key: &str| t(&format!("chrome:notifications.feedback.{key}"));
@@ -649,6 +639,35 @@ mod tests {
         assert!(facts(&proven(&unsigned).unwrap(), false)[0].holds);
         unsigned["signed_by"] = serde_json::Value::Null;
         assert!(!facts(&proven(&unsigned).unwrap(), false)[0].holds);
+    }
+
+    /// A recipient may have no book, or a locked one. The answer goes with
+    /// the state of the app it was asked in.
+    #[test]
+    fn a_check_needs_no_book_and_ends_with_a_lock_or_an_unlock() {
+        let mut app = crate::app::tests::quiet_app();
+        let wait = |app: &mut App| {
+            for _ in 0..500 {
+                if poll(app, &mut Tx::default()) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            panic!("the check never ended");
+        };
+        for locked in [false, true] {
+            app.locked = locked;
+            start(&mut app, || Outcome::Match);
+            wait(&mut app);
+            assert_eq!(app.reports.comparison_result, Some(Outcome::Match));
+            app.locked = !locked;
+            assert!(poll(&mut app, &mut Tx::default()));
+            assert_eq!(app.reports.comparison_result, None);
+        }
+        start(&mut app, || Outcome::Match);
+        app.session += 1;
+        wait(&mut app);
+        assert!(app.reports.comparison.is_none() && app.reports.comparison_result.is_none());
     }
 
     #[test]

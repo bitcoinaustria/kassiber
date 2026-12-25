@@ -521,14 +521,16 @@ column names except the unit suffixes and the added `status` above, and every
 
 The default save creates only a comparison code. When the sender asks for a
 [Kassiber Proof](kassiber-proof.md), the PDF ends with a page under the Kassiber
-Proof wordmark that shows the proven figures and carries the QR code. It uses
+Proof wordmark that says in one sentence what the proof shows, prints the
+proven figures and carries the QR code. It uses
 the head, figure box and footer of the other pages. The black hole fades out
 inside the margins, so the page prints well. The proof
 itself sits after the last trailer dictionary. Workbooks and ZIPs carry it in
 the QR image. The page of a source of funds shows the deposit, its amount, the
 number of transactions and the oldest year. If there are any, it adds how many
-starting points, links stated by the holder and unexplained inputs the path
-has, and then its headline no longer says that everything is linked. The
+starting points, links stated by the holder and untraced inputs the path has.
+A stated link or an untraced input changes its headline to *Part of this path
+is verifiable*. The
 exporter and the desktop compare the three totals and the method of a tax
 report with the proven ones, also in a report without names. Previewing a
 report never starts the prover.

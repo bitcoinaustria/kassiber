@@ -180,7 +180,9 @@ Open for the saved report, including PDFs with an in-page receipt. A separate
 action opens the check QR when available. It supports unsigned file comparison.
 An export failure has no Open action.
 
-**Reports → Verify report** opens the native picker. A background task compares
+**Verify report** on the reports page, the start screen and the lock screen, and
+**File → Verify Report…**, open the native picker. The check needs no book and
+reads none; locking, unlocking or opening other books ends it. A background task compares
 the selected PDF (up to 128 MiB) against its own embedded comparison code,
 even for a different book. It never renders the file, follows a link, sends a
 daemon request or places its name in the result. A match establishes internal

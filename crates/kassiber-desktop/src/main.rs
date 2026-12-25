@@ -222,6 +222,7 @@ fn view_app(app: &App, cx: &mut Cx<App>) -> El {
     // Welcome (`/` without an identity) draws its own frame, without the shell.
     if onboarding::shows(app) {
         let body = onboarding::root(app, cx, &mut layer);
+        reports::overlay(app, &tk, &mut layer);
         return rune_kit::root(body, layer)
             .on_window_focus(|a: &mut App, f: bool, _| settings::effects::window_focus(a, f));
     }
@@ -246,6 +247,7 @@ fn view_app(app: &App, cx: &mut Cx<App>) -> El {
         _ => ui::not_found_page(app, &tk),
     };
     let body = shell::view(app, cx, &tk, page, &mut layer);
+    reports::overlay(app, &tk, &mut layer);
     native::overlay(app, &tk, &mut layer);
     rune_kit::root(body, layer)
         .on_window_focus(|a: &mut App, f: bool, _| settings::effects::window_focus(a, f))

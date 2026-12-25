@@ -355,6 +355,10 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El 
         .child(el().grow(1.).min_h(tk.r(1.5)))
         .child(content)
         .child(el().grow(1.).min_h(tk.r(1.5)));
+    page = page.child(
+        crate::reports::verify_button(app, tk, "sh-lock-verify", Variant::Link, Size::Sm)
+            .mb(tk.r(0.5)),
+    );
     if let Some(v) = version_label(app) {
         page = page.child(
             text(v)
