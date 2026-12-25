@@ -450,3 +450,27 @@ fn narrow_pages_keep_rows_with_null_text_primary_keys() {
         2
     );
 }
+
+#[test]
+fn a_wallet_kind_decides_the_payment_method_before_its_label() {
+    let (_tmp, book) = book();
+    for (kind, label, method) in [
+        ("traderepublic", "Trade Republic Lightning", "Exchange"),
+        ("kraken", "Kraken Liquid", "Exchange"),
+        ("phoenix", "Liquid", "Lightning"),
+        ("custom", "My Lightning", "Lightning"),
+        ("custom", "Old exchange", "Exchange"),
+        ("custom", "Savings", "On-chain"),
+    ] {
+        book.connection()
+            .execute(
+                "UPDATE wallets SET kind=?1,label=?2||' '||rowid,config_json='{}'",
+                [kind, label],
+            )
+            .unwrap();
+        for other in ["Exchange", "Lightning", "On-chain"] {
+            let shown = !filtered(&book, "payment", other).is_empty();
+            assert_eq!(shown, other == method, "{kind} {label}: {other}");
+        }
+    }
+}
