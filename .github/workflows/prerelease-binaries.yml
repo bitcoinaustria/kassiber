@@ -256,7 +256,7 @@ jobs:
           fi
 
       - name: Upload CLI-only artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kassiber-cli-release-${{ matrix.target }}
           path: |
@@ -265,6 +265,8 @@ jobs:
             release/*.deb
             release/*.rpm
           if-no-files-found: error
+          # Release archives and packages are already compressed.
+          compression-level: 0
 
       # The sidecar is the same executable under its target-triple name, with
       # the build record beside it. macOS keeps the `kassiber-cli/` directory the
@@ -291,7 +293,7 @@ jobs:
       # artifact root collapses to the single matched entry, which would drop
       # the `kassiber-cli/` level on macOS.
       - name: Upload desktop sidecar
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kassiber-desktop-sidecar-${{ matrix.triple }}
           path: sidecar
@@ -346,7 +348,10 @@ jobs:
           persist-credentials: false
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref }}
 
+      # Linux compiles inside the pinned release container (which ships Rust in
+      # /opt/rustup) and never invokes a host Cargo toolchain here.
       - name: Set up Rust
+        if: runner.os != 'Linux'
         uses: ./.github/actions/setup-rust
 
       # The Rune binary builds in the release container, which carries its
@@ -390,7 +395,7 @@ jobs:
           cygpath -w "$nsis" >> "$GITHUB_PATH"
 
       - name: Download desktop CLI sidecar
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: kassiber-desktop-sidecar-${{ matrix.triple }}
           path: sidecar
@@ -533,12 +538,14 @@ jobs:
           test ! -e release/kassiber-windows-x64.wixpdb
 
       - name: Upload desktop artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kassiber-desktop-${{ matrix.target }}-preview
           path: |
             release/*
           if-no-files-found: error
+          # Desktop installers, archives and disk images are already compressed.
+          compression-level: 0
 
   publish:
     name: Publish release artifacts
@@ -560,6 +567,7 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref }}
 
@@ -590,14 +598,14 @@ jobs:
           echo "enabled=$policy_enabled" >> "$GITHUB_OUTPUT"
 
       - name: Download CLI release artifacts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: kassiber-cli-release-*
           path: release
           merge-multiple: true
 
       - name: Download desktop release artifacts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: kassiber-desktop-*-preview
           path: release

@@ -443,6 +443,13 @@ verified in process, as `kassiber verify-download` does; only `manifest sign`
 still runs `ssh-keygen -Y sign` against the SSH agent. Workflows that check
 out an older release tag need that tag to contain the tool.
 
+Full-history checkouts used to verify `origin/main` ancestry in
+`prerelease-binaries.yml`, `notarize-macos.yml`, `finalize-signed-release.yml`,
+and `publish-linux-channels.yml` pass `filter: blob:none` alongside
+`fetch-depth: 0` so Git fetches commit history without pulling historical file
+blobs from unrelated branches. Release builds continue to take no Cargo cache
+([testing](testing.md#pull-request-ci)).
+
 ## Verification When Editing This Workflow
 
 Before pushing changes to prerelease packaging, run:
