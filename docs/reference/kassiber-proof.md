@@ -243,6 +243,17 @@ That empties the signature, because it covers another list. Someone with the
 release key has to sign the new one before the next release. Proofs already made
 keep their own program and signature.
 
+Until the first release signs a list, a proof only passes with the very list it
+was made with. So renew the stored one too, then test the browser module:
+
+```bash
+KASSIBER_PROOF_PROGRAMS=/tmp/proof-programs \
+  KASSIBER_PROOF_SAMPLE=$PWD/crates/kassiber-proof/tests/data/funds-2026-12-25.proof \
+  cargo test --release --manifest-path crates/kassiber-proof/Cargo.toml
+```
+
+After that release the stored proof is never replaced, only joined by others.
+
 The tables in `schedules/v1` depend on the size of the programs only. If a
 program outgrows its size, generate them again with `kassiber-proof tables`
 and raise the version, because existing checkers do not know the new sizes.
