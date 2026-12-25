@@ -1553,7 +1553,7 @@ fn recovered_session_keeps_its_diagnostics_and_grant_but_only_the_branch_prefix(
     assert!(registry
         .register(None, Some(session))
         .consent
-        .has_session_allow("ui.journals.process"));
+        .has_session_allow("ui.journals.process", false));
 }
 
 #[test]

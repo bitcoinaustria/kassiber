@@ -3,6 +3,8 @@ use super::*;
 use kassiber_setup::Sources;
 use std::path::{Path, PathBuf};
 
+pub(crate) const CONFIRMATION: &str = "ui.reports.export_transaction_confirmation_pdf";
+
 pub fn handles(command: &str) -> bool {
     matches!(
         command,
@@ -30,7 +32,7 @@ pub fn handles(command: &str) -> bool {
             | "ui.reports.export_xlsx"
             | "ui.reports.export_pdf"
             | "ui.reports.export_summary_pdf"
-            | "ui.reports.export_transaction_confirmation_pdf"
+            | CONFIRMATION
             | "ui.reports.export_exit_tax_pdf"
             | "reports.export-year-handoff"
             | "ui.reports.export_year_handoff"
@@ -265,6 +267,25 @@ pub fn execute(
     exports_root: &Path,
     sources: &dyn Sources,
 ) -> Result<Value> {
+    // Direct callers omit the comparison page. A one-page confirmation
+    // has no such page and normally gets its comparison in a separate PNG.
+    let verification = if command == CONFIRMATION {
+        verify_qr::Verification::Compare
+    } else {
+        verify_qr::Verification::Omit
+    };
+    execute_with_page(verification, conn, command, args, exports_root, sources)
+}
+
+/// Enable the additional PDF page only for an explicitly requested save.
+pub fn execute_with_page(
+    verification: verify_qr::Verification,
+    conn: &Connection,
+    command: &str,
+    args: &Value,
+    exports_root: &Path,
+    sources: &dyn Sources,
+) -> Result<Value> {
     if matches!(
         command,
         "reports.cross-check" | "ui.reports.export_cross_check"
@@ -285,18 +306,30 @@ pub fn execute(
             "Exit-tax exports use market prices; assumed_btc_price is for the preview only",
         ));
     }
-    if command == "ui.reports.export_transaction_confirmation_pdf" {
+    if command == CONFIRMATION {
         // A failed COMMIT cannot roll back a file already on disk.
         let mut saved = false;
-        return export::admitted(conn, || {
+        let (mut result, target, pdf) = export::admitted(conn, || {
             let result = save_confirmation(conn, args, exports_root, sources)?;
             saved = true;
             Ok(result)
         })
-        .map_err(|error| if saved { published_error() } else { error });
+        .map_err(|error| if saved { published_error() } else { error })?;
+        // The companion may take minutes. Release the SQLite writer first.
+        if let Some(code) = verify_qr::beside_confirmation(&target, &pdf, verification) {
+            replace(&mut result, "verify_qr", code);
+        }
+        return Ok(result);
+    }
+    if verification == verify_qr::Verification::Prove {
+        return Err(validation("A proof needs its own export path"));
     }
     export::admitted(conn, || {
-        execute_admitted(conn, command, args, exports_root, sources)
+        let mut target = resolve_target(conn, command, args, exports_root, sources)?;
+        target.comparison(verification != verify_qr::Verification::Omit);
+        let mut result = export::export(conn, target.native, &target.args, &target.path, sources)?;
+        target.decorate(&mut result);
+        Ok(result)
     })
 }
 
@@ -313,7 +346,7 @@ fn save_confirmation(
     raw: &Value,
     exports_root: &Path,
     sources: &dyn Sources,
-) -> Result<Value> {
+) -> Result<(Value, PathBuf, Vec<u8>)> {
     // Like a transaction list, this is an observation, with no filing marker.
     // The active book and the selected leg are rechecked under the write lock.
     use kassiber_store::new_export::{write_new, SaveError};
@@ -334,21 +367,64 @@ fn save_confirmation(
         ),
         SaveError::NotSaved(_) => failed(),
     })?;
-    Ok(dict([
+    let result = dict([
         ("format", s("pdf")),
         ("scope", s("transaction_confirmation")),
         ("pages", Value::Int(1.into())),
         ("bytes", Value::Int(sheet.pdf.len().into())),
-    ]))
+    ]);
+    Ok((result, target, sheet.pdf))
 }
 
-fn execute_admitted(
+struct Target<'a> {
+    native: &'a str,
+    args: Value,
+    path: PathBuf,
+    desktop: Option<(&'static str, &'static str)>,
+}
+impl Target<'_> {
+    fn comparison(&mut self, enabled: bool) {
+        if self.native.ends_with("-pdf") {
+            replace(&mut self.args, "_comparison_page", Value::Bool(enabled));
+        }
+    }
+
+    fn decorate(&self, result: &mut Value) {
+        if let Some((format, scope)) = self.desktop {
+            replace(result, "format", s(format));
+            replace(result, "scope", s(scope));
+            if scope == "capital_gains" {
+                replace(result, "tax_year", value(&self.args, "year").clone());
+            }
+            replace(
+                result,
+                "filename",
+                s(self
+                    .path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()),
+            );
+        }
+    }
+}
+
+fn resolve_target<'a>(
     conn: &Connection,
-    command: &str,
+    command: &'a str,
     raw: &Value,
     exports_root: &Path,
     sources: &dyn Sources,
-) -> Result<Value> {
+) -> Result<Target<'a>> {
+    // These are derived only after admission to the proof pipeline. In
+    // particular an ordinary save must never advertise an absent receipt.
+    if ["_proof", "_proof_facts", "_comparison_page"]
+        .iter()
+        .any(|key| get(raw, key).is_some())
+    {
+        return Err(validation("Reserved report rendering option"));
+    }
     // `reports export-austrian` is Python's alias of the Austrian PDF.
     let command = if command == "reports.export-austrian" {
         "reports.export-austrian-e1kv-pdf"
@@ -391,7 +467,12 @@ fn execute_admitted(
                 },
             )),
         );
-        return export::export(conn, command, raw, &target, sources);
+        return Ok(Target {
+            native: command,
+            args: raw.clone(),
+            path: target,
+            desktop: None,
+        });
     }
     let Resolved {
         native,
@@ -425,28 +506,221 @@ fn execute_admitted(
             },
         ))
     };
-    let mut result = export::export(conn, native, &args, &target, sources)?;
-    if desktop {
-        let format = if xlsx {
-            "xlsx"
-        } else if native.ends_with("-pdf") {
-            "pdf"
-        } else {
-            "csv"
-        };
-        replace(&mut result, "format", s(format));
-        replace(&mut result, "scope", s(scope));
-        if scope == "capital_gains" {
-            replace(&mut result, "tax_year", value(raw, "year").clone());
-        }
-        replace(
-            &mut result,
-            "filename",
-            s(target.file_name().unwrap().to_string_lossy().into_owned()),
-        );
-    }
-    Ok(result)
+    let format = if xlsx {
+        "xlsx"
+    } else if native.ends_with("-pdf") {
+        "pdf"
+    } else {
+        "csv"
+    };
+    Ok(Target {
+        native,
+        args,
+        path: target,
+        desktop: desktop.then_some((format, scope)),
+    })
 }
+
+mod proof {
+    use super::*;
+    use kassiber_verify::proof::Statement;
+
+    /// A rendered export that waits for its proof. No database lock is held
+    /// while the proof is made.
+    pub struct Pending<'a> {
+        target: Target<'a>,
+        profile: Value,
+        prepared: artifact_csv::Prepared,
+        labels: String,
+        code: String,
+    }
+
+    pub struct Proved<'a> {
+        pending: Pending<'a>,
+        image: Option<verify_qr::ProofImage>,
+    }
+
+    fn failed(message: impl std::fmt::Display) -> AppError {
+        AppError::new(
+            "proof_failed",
+            format!("No Kassiber Proof was made. {message}"),
+        )
+    }
+
+    fn admitted_only(conn: &Connection) -> Result<()> {
+        if conn.is_autocommit() {
+            return Err(validation("Expected an admitted export"));
+        }
+        Ok(())
+    }
+
+    fn unused(path: &Path) -> Result<()> {
+        if !path
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Err(validation("Choose an unused report filename"));
+        }
+        Ok(())
+    }
+
+    /// `facts` are the figures of the proof page, where the report itself does
+    /// not print them.
+    pub fn prepare_proof<'a>(
+        conn: &Connection,
+        command: &'a str,
+        args: &Value,
+        root: &Path,
+        sources: &dyn Sources,
+        facts: Option<Value>,
+    ) -> Result<Pending<'a>> {
+        admitted_only(conn)?;
+        let mut target = resolve_target(conn, command, args, root, sources)?;
+        target.comparison(true);
+        replace(&mut target.args, "_proof", Value::Bool(true));
+        if let Some(facts) = facts {
+            replace(&mut target.args, "_proof_facts", facts);
+        }
+        unused(&target.path)?;
+        let prepared = if target.native == "reports.export-xlsx" {
+            artifact_xlsx::prepare(conn, target.native, &target.args, sources)?
+        } else {
+            artifact_csv::prepare(conn, target.native, &target.args, sources)?
+        };
+        let (_, profile) = kassiber_setup::references::scope(conn, &target.args)?;
+        let [file] = prepared.files.as_slice() else {
+            return Err(validation("Expected a single export file"));
+        };
+        let (labels, code) = if target.native.ends_with("-pdf") {
+            let page = kassiber_verify::pdf::embedded_code(&file.bytes).map_err(failed)?;
+            let labels = kassiber_verify::pdf::pdf_labels(&page).map_err(failed)?;
+            let mut check = check_image::issuer(false, &labels).map_err(failed)?;
+            check.update(&file.bytes);
+            check.end_file("").map_err(failed)?;
+            (labels, check.finish().map_err(failed)?)
+        } else {
+            verify_qr::ProofImage::code(&file.bytes, &text(&profile, "tax_country"))?
+        };
+        Ok(Pending {
+            target,
+            profile,
+            prepared,
+            labels,
+            code,
+        })
+    }
+
+    impl<'a> Pending<'a> {
+        /// The code of the finished file, which the statement must name.
+        pub fn code(&self) -> &str {
+            &self.code
+        }
+
+        /// Compares the report with what the tax engine calculated, before a
+        /// long proof of it starts.
+        pub fn shows(&self, calculated: &serde_json::Value) -> Result<()> {
+            let [file] = self.prepared.files.as_slice() else {
+                return Err(failed("Expected a single export file."));
+            };
+            report_design::replay::check_report(calculated, &self.code, &file.bytes)
+                .map(|_| ())
+                .map_err(failed)
+        }
+
+        pub fn prove(
+            mut self,
+            statement: Statement,
+            private: &[u8],
+            stop: &dyn Fn() -> bool,
+        ) -> Result<Proved<'a>> {
+            if statement.code() != self.code {
+                return Err(failed("The statement names another file."));
+            }
+            let proof =
+                kassiber_verify::helper::prove(statement, private, stop).map_err(|message| {
+                    match message.as_str() {
+                        kassiber_verify::helper::STOPPED => AppError::new("proof_stopped", message),
+                        kassiber_verify::helper::TOO_LARGE => AppError::new(
+                            "proof_too_large",
+                            "This is too much for one Kassiber Proof, so nothing was exported",
+                        )
+                        .with_hint("Export the report without a proof."),
+                        _ => failed(message),
+                    }
+                })?;
+            let [file] = self.prepared.files.as_mut_slice() else {
+                return Err(failed("Expected a single export file."));
+            };
+            report_design::replay::check_figures(&proof, &file.bytes).map_err(failed)?;
+            // The page was printed before the proof existed.
+            if let Some(facts) = get(&self.target.args, "_proof_facts") {
+                let result = proof.result().map_err(failed)?;
+                let same = |key: &str| match value(facts, key) {
+                    Value::Int(n) => result[key].as_u64() == u64::try_from(n.clone()).ok(),
+                    _ => false,
+                };
+                if !["sats", "transactions", "origins", "stated", "open"]
+                    .iter()
+                    .all(|key| same(key))
+                {
+                    return Err(failed("The proof page does not show what was proven."));
+                }
+            }
+            let bytes = proof.to_bytes().map_err(failed)?;
+            let image = if self.target.native.ends_with("-pdf") {
+                file.bytes =
+                    kassiber_verify::carried::insert_pdf(&file.bytes, &bytes).map_err(failed)?;
+                None
+            } else {
+                Some(verify_qr::ProofImage::new(
+                    self.labels.clone(),
+                    &self.code,
+                    bytes,
+                )?)
+            };
+            replace(&mut self.prepared.metadata, "proof", Value::Bool(true));
+            Ok(Proved {
+                pending: self,
+                image,
+            })
+        }
+    }
+
+    impl Proved<'_> {
+        /// The caller first compares what was proven with the book again, in
+        /// the same transaction. Any other write in the meantime is fine.
+        pub fn publish(self, conn: &Connection, sources: &dyn Sources) -> Result<Value> {
+            admitted_only(conn)?;
+            let p = self.pending;
+            unused(&p.target.path)?;
+            let mut result = export::publish_proved(
+                conn,
+                &p.profile,
+                p.prepared,
+                &p.target.path,
+                sources,
+                p.target.native == "reports.export-csv",
+            )?;
+            if let Some(image) = self.image {
+                let code = image.publish(&p.target.path);
+                // The image holds the only copy of this proof. The report was
+                // not there before, so without the proof it goes again.
+                if text(&code, "status") != "created" {
+                    let _ = std::fs::remove_file(&p.target.path);
+                    return Err(AppError::new(
+                        "proof_not_saved",
+                        "The QR image that carries the proof could not be saved, so nothing was exported",
+                    )
+                    .with_hint("Choose a shorter file name or another folder."));
+                }
+                replace(&mut result, "verify_qr", code);
+            }
+            p.target.decorate(&mut result);
+            Ok(result)
+        }
+    }
+}
+pub use proof::{prepare_proof, Pending, Proved};
 
 struct Resolved {
     native: &'static str,
@@ -965,6 +1239,31 @@ pub(super) fn preview_layout(
     report_design::preview(&document, page, &model)
 }
 
+/// Runs `operation` in the short write transaction every export uses.
+pub fn admitted<T>(conn: &Connection, operation: impl FnOnce() -> Result<T>) -> Result<T> {
+    export::admitted(conn, operation)
+}
+
+/// A proof report always covers the active profile in full. Read private
+/// operands in a short transaction, then recheck them at publication so
+/// proving never holds the database write lock for minutes.
+pub fn proof_snapshot<T>(
+    conn: &Connection,
+    operation: impl FnOnce(Value) -> Result<T>,
+) -> Result<T> {
+    export::admitted(conn, || {
+        let (_, profile) = kassiber_setup::references::scope(conn, &dict::<&str>([]))?;
+        freshness(conn, &profile)?;
+        require_context(conn, &profile, false)?;
+        if !crate::layer_reads::quarantines(conn, &text(&profile, "id"), None)?.is_empty() {
+            return Err(validation(
+                "Resolve all quarantines before exporting a Kassiber Proof",
+            ));
+        }
+        operation(profile)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1134,10 +1433,33 @@ mod tests {
                     &Fixed,
                 )
                 .unwrap();
+                let mut args = args;
+                replace(&mut args, "_comparison_page", Value::Bool(true));
                 let direct = report_design::prepare_summary(conn, &args, &Fixed).unwrap();
                 assert_eq!(int(&layout, "pages"), int(&direct.metadata, "pages"));
                 assert!(int(&layout, "pages") > 0);
             }
+        }
+    }
+
+    #[test]
+    fn ordinary_exports_reject_proof_rendering_flags() {
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
+        for flag in ["_proof", "_proof_facts", "_comparison_page"] {
+            let args = dict([(flag, Value::Bool(true))]);
+            let error = execute_with_page(
+                verify_qr::Verification::Compare,
+                book.connection(),
+                "ui.reports.export_pdf",
+                &args,
+                &root.path().join("exports"),
+                &Fixed,
+            )
+            .unwrap_err();
+            assert_eq!(error.code, "validation");
+            assert!(error.message.contains("Reserved"));
+            assert!(!root.path().join("exports").exists());
         }
     }
 

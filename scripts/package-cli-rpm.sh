@@ -3,7 +3,7 @@ set -euo pipefail
 export LC_ALL=C
 
 usage() {
-  echo "Usage: $0 --binary PATH --version VERSION --output PATH [--architecture ARCH] [--release RELEASE]" >&2
+  echo "Usage: $0 --binary PATH --version VERSION --output PATH [--architecture ARCH] [--release RELEASE] --proof PATH" >&2
 }
 
 die() {
@@ -16,6 +16,7 @@ version=""
 output=""
 architecture=""
 release="1"
+proof=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --binary) binary="${2:-}"; shift 2 ;;
@@ -23,6 +24,7 @@ while [ "$#" -gt 0 ]; do
     --output) output="${2:-}"; shift 2 ;;
     --architecture) architecture="${2:-}"; shift 2 ;;
     --release) release="${2:-}"; shift 2 ;;
+    --proof) proof="${2:-}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) die "Unknown argument: $1" ;;
   esac
@@ -30,6 +32,7 @@ done
 
 [ -n "$binary" ] || die "--binary is required"
 [ -x "$binary" ] || die "CLI binary is not executable: $binary"
+[ -x "$proof" ] || die "--proof is required"
 [ -n "$version" ] || die "--version is required"
 [ -n "$output" ] || die "--output is required"
 [ ! -e "$output" ] || die "Output path already exists: $output"
@@ -78,6 +81,7 @@ trap cleanup EXIT
 mkdir -p "$topdir/BUILD" "$topdir/BUILDROOT" "$topdir/RPMS" \
   "$topdir/SOURCES" "$topdir/SPECS" "$topdir/SRPMS"
 install -m 0755 "$binary" "$topdir/SOURCES/kassiber"
+install -m 0755 "$proof" "$topdir/SOURCES/kassiber-proof"
 install -m 0644 "$license" "$topdir/SOURCES/LICENSE"
 rendered_spec="$topdir/SPECS/kassiber-cli.spec"
 {

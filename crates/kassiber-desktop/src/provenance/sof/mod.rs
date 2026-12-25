@@ -357,6 +357,7 @@ pub struct Case {
     pub export_failure: Option<String>,
     /// The export running: (bundle?, recipe key it started from, saved case once saved).
     pub exporting: Option<(bool, String, Option<Value>)>,
+    proof: bool,
     pub graph: HashMap<&'static str, GraphView>,
     /// Transaction pages of the current filter key: rows and the next cursor.
     pub pages: Vec<Value>,
@@ -436,6 +437,7 @@ impl Case {
             completed: None,
             export_failure: None,
             exporting: None,
+            proof: false,
             graph: HashMap::new(),
             pages: vec![],
             next_cursor: None,
@@ -562,9 +564,9 @@ pub struct Sof {
     pub reviews: std::collections::VecDeque<(String, String, String)>,
     /// For each evidence attach in flight: the reviewed link's type (for the toast).
     pub attaching: std::collections::VecDeque<String>,
-    /// For each case save of an export in flight: (bundle, recipe) as asked. The mounted case
+    /// For each case save of an export in flight: (bundle, recipe, proof) as asked. The mounted case
     /// may be another one when the answer comes.
-    pub saves: std::collections::VecDeque<(bool, String)>,
+    pub saves: std::collections::VecDeque<(bool, String, bool)>,
     /// For each export render in flight: (bundle, recipe, the saved case) as asked.
     pub exports: std::collections::VecDeque<(bool, String, Value)>,
     /// The bank statements panel's reads.
@@ -807,6 +809,14 @@ pub fn selected_tx(app: &App) -> Option<&Value> {
 
 pub fn exportable(app: &App) -> bool {
     report(app).is_some_and(|r| r["explain_gates"]["exportable"].as_bool() == Some(true))
+}
+
+/// Whether an export can carry a proof. The proof names the deposit's transaction ID, so the
+/// reviewed report must show it. A ZIP carries none, and a compact report with originals can only be
+/// saved as one.
+fn provable(app: &App, c: &Case, bundle: bool) -> bool {
+    let zip = bundle || c.edition.compact() && c.statement.originals();
+    !zip && report(app).is_some_and(|r| !model::s(&r["target"], "external_id").is_empty())
 }
 
 pub fn fingerprint(app: &App) -> Option<String> {
@@ -2283,18 +2293,21 @@ pub fn export(app: &mut App, bundle: bool) {
     };
     let mut args = preview_args(c);
     args["expected_review_fingerprint"] = json!(fingerprint(app));
-    if let Some(c) = app.provenance.sof.case.as_mut() {
-        c.export_failure = None;
-        c.completed = None;
-        c.exporting = Some((bundle, recipe.clone(), None));
-    }
+    let provable = provable(app, c, bundle);
+    let Some(c) = app.provenance.sof.case.as_mut() else {
+        return;
+    };
+    let proof = std::mem::take(&mut c.proof) && provable;
+    c.export_failure = None;
+    c.completed = None;
+    c.exporting = Some((bundle, recipe.clone(), None));
     if send(
         app,
         "ui.source_funds.cases.save",
         args,
         "provenance.sof.save",
     ) {
-        app.provenance.sof.saves.push_back((bundle, recipe));
+        app.provenance.sof.saves.push_back((bundle, recipe, proof));
     } else if let Some(c) = app.provenance.sof.case.as_mut() {
         c.exporting = None;
     }
@@ -2340,7 +2353,7 @@ fn still_current(app: &App, recipe: &str) -> bool {
 
 fn on_saved(app: &mut App, r: &Reply) {
     // The export this save was for, whatever case is mounted now.
-    let Some((bundle, recipe)) = app.provenance.sof.saves.pop_front() else {
+    let Some((bundle, recipe, proof)) = app.provenance.sof.saves.pop_front() else {
         return;
     };
     if r.error.is_some() {
@@ -2366,7 +2379,11 @@ fn on_saved(app: &mut App, r: &Reply) {
     if let Some(c) = app.provenance.sof.case.as_mut() {
         c.exporting = Some((bundle, recipe.clone(), Some(case.clone())));
     }
-    if send(app, kind, json!({"case": id}), "provenance.sof.export") {
+    let mut args = json!({"case": id});
+    if proof {
+        args["proof"] = json!(true);
+    }
+    if send(app, kind, args, "provenance.sof.export") {
         app.provenance.sof.exports.push_back((bundle, recipe, case));
     } else {
         end_export(app, &recipe);
@@ -2510,17 +2527,21 @@ pub fn finish(app: &mut App, w: &Written, answer: Result<Option<String>, String>
                 Some(dest) => (dest.as_str(), false),
                 None => (w.path.as_str(), true),
             };
-            if managed && !w.bundle && completed(app).is_some_and(|c| c.path == path) {
-                return;
-            }
-            crate::toastopen::saved_toast(
-                app,
+            // Reuse the receipt's managed-file checks and action targets.
+            let actions = if managed && let Some(c) = completed(app).filter(|c| c.path == path) {
+                c.actions.clone()
+            } else {
+                crate::toastopen::for_path(path, managed)
+            };
+            app.toast_with(
                 ToastTone::Success,
                 &title,
-                Some(file),
+                Some(match crate::toastopen::share_note(&actions, path, true) {
+                    Some(note) => format!("{file}\n{note}"),
+                    None => file,
+                }),
                 Some("sof-export"),
-                path,
-                managed,
+                actions,
             );
         }
     }
@@ -2546,7 +2567,7 @@ fn state_root(app: &App) -> Option<PathBuf> {
 
 /// `validated_report_export_target` + `save_exported_file_as`: the source must sit directly in
 /// the book's `exports/reports` folder; the copy lands outside it with a `.pdf` / `.zip` name.
-fn save_copy(app: &App, source: &Path, dest: &Path, bundle: bool) -> Result<String, String> {
+fn save_copy(app: &mut App, source: &Path, dest: &Path, bundle: bool) -> Result<String, String> {
     let root = state_root(app).ok_or("Managed report export folder could not be found.")?;
     let managed = std::fs::canonicalize(root.join("exports").join("reports"))
         .map_err(|e| format!("Managed report export folder could not be found: {e}"))?;
@@ -2574,6 +2595,7 @@ fn save_copy(app: &App, source: &Path, dest: &Path, bundle: bool) -> Result<Stri
         ));
     }
     std::fs::copy(&source, dest).map_err(|e| format!("Could not save report export: {e}"))?;
+    crate::verify_qr::carry(app, &source, dest);
     Ok(dest.to_string_lossy().into_owned())
 }
 
@@ -2852,12 +2874,15 @@ mod source_link_tests {
         sof.preview.current = key.clone();
         sof.preview.cache.insert(key.clone(), json!({
             "review_fingerprint":"fresh",
-            "report":{"report_options":{"omit_sections":["identifying_details"]},
+            "report":{"report_options":{"omit_sections":["identifying_details"]},"target":{"external_id":"ab"},
                 "explain_gates":{"exportable":true}, "disclosure_preview":{"txids":[],"attachments":[]}}
         }));
         sof.diagram.current = key.clone();
         sof.diagram.cache.insert(key.clone(), json!({}));
+        let case = app.provenance.sof.case.as_ref().unwrap();
+        assert!(provable(&app, case, false));
         let shown = recipe_key(&app);
+        app.provenance.sof.case.as_mut().unwrap().proof = true;
         confirm_pdf(&mut app, "older preview");
         assert!(!can_export(&app));
         app.provenance.sof.diagram.stale.insert(key);
@@ -2877,7 +2902,21 @@ mod source_link_tests {
         confirm_pdf(&mut app, &shown);
         assert!(completed(&app).is_none());
         assert!(can_export(&app));
-        assert_eq!(app.provenance.sof.saves.front(), Some(&(false, shown)));
+        assert_eq!(
+            app.provenance.sof.saves.front(),
+            Some(&(false, shown, true))
+        );
+        assert!(!app.provenance.sof.case.as_ref().unwrap().proof);
+        // Only the PDF carries a proof, and a compact report with originals has none.
+        let mut case = app.provenance.sof.case.take().unwrap();
+        assert!(provable(&app, &case, false) && !provable(&app, &case, true));
+        let recipe = std::mem::replace(
+            &mut case.statement.recipe,
+            json!({"documents": [{"release": "original"}]}),
+        );
+        assert!(!provable(&app, &case, false));
+        case.statement.recipe = recipe;
+        app.provenance.sof.case = Some(case);
         app.provenance.sof.case.as_mut().unwrap().amount = TextEdit::new("0.1");
         assert!(!can_export(&app));
     }
@@ -2924,7 +2963,7 @@ mod source_link_tests {
         app.provenance
             .sof
             .saves
-            .push_back((false, "recipe-a".into()));
+            .push_back((false, "recipe-a".into(), false));
         let mut b = Case::new(&Draft::default(), "tx-b");
         b.exporting = Some((false, "recipe-b".into(), None));
         app.provenance.sof.case = Some(b);

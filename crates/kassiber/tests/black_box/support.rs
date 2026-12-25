@@ -111,6 +111,8 @@ impl Sandbox {
                 path("update-cache.json"),
             ),
             ("KASSIBER_DISABLE_UPDATE_CHECK".into(), "1".into()),
+            // One may lie beside the test binary. Tests that prove name theirs.
+            ("KASSIBER_PROOF_BIN".into(), path("no-proof-program")),
             ("KASSIBER_TEST_NO_EGRESS".into(), "1".into()),
             ("COLUMNS".into(), "80".into()),
             ("LINES".into(), "24".into()),

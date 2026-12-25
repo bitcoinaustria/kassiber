@@ -147,7 +147,7 @@ pub struct Toast {
     pub repeat: u32,
     /// App-clock time it disappears.
     pub until: f64,
-    /// Up to two text actions (`toastopen`: Open / Show in Finder for a saved file).
+    /// Up to three actions for a saved file, including its optional check QR.
     pub actions: Vec<crate::toastopen::ToastAction>,
     /// The pointer is over it: `toastopen::poll` holds it.
     pub hovered: bool,
@@ -439,6 +439,7 @@ pub struct App {
 /// Bookkeeping beside `pending`.
 #[derive(Clone, Debug, Default)]
 struct Meta {
+    proving: bool,
     pgen: u64,
     session: u64,
     streaming: bool,
@@ -1095,6 +1096,14 @@ impl App {
         }
     }
 
+    pub(crate) fn proving_export(&self) -> Option<Instant> {
+        self.pending
+            .iter()
+            .filter(|(id, _)| self.meta.get(*id).is_some_and(|m| m.proving))
+            .map(|(_, (_, _, started))| *started)
+            .min()
+    }
+
     fn register(&mut self, id: &str, kind: &str, tag: &'static str, args: &Value) {
         let held = self.cycle.phase == Phase::Refetch
             && self.cycle.holding
@@ -1112,6 +1121,7 @@ impl App {
         self.meta.insert(
             id.to_owned(),
             Meta {
+                proving: kinds::is_export(kind) && args["proof"] == true,
                 pgen: 0,
                 session: self.session,
                 streaming: kinds::is_streaming(kind),
@@ -1315,6 +1325,13 @@ impl App {
                 }
                 self.pending.remove(&request_id);
                 self.meta.remove(&request_id);
+                if meta.proving
+                    && meta.session == self.session
+                    && rec_kind == kind
+                    && crate::verify_qr::proof_made(&envelope["data"])
+                {
+                    crate::shell::proof::succeeded(self, sent);
+                }
                 if rec_kind == "error" && envelope["error"]["code"] == "internal_error" {
                     attach_stderr_tail(&mut envelope, self.daemon.stderr_tail(pgen));
                 }
@@ -1753,6 +1770,7 @@ impl App {
         self.shell.message_check = None;
         // A scene's sample-connections preview belongs to the book it was set on.
         self.demo.preview = false;
+        self.shell.proof = Default::default();
         let ids: Vec<String> = self
             .pending
             .iter()
@@ -1964,6 +1982,7 @@ impl App {
     }
 
     fn on_reply(&mut self, tag: &str, r: &Reply, prepared: Option<Box<Prepared>>) {
+        crate::verify_qr::on_reply(self, &r.data);
         match tag {
             "app.overview" => {
                 let (next, chart) = match (&r.error, r.data.is_null(), prepared) {
@@ -2115,7 +2134,7 @@ impl App {
         self.toast_with(tone, title, body, key, vec![]);
     }
 
-    /// [`Self::toast`] with up to two actions; a toast with actions stays longer. A repeat of a
+    /// [`Self::toast`] with up to three actions. A toast with actions stays longer. A repeat of a
     /// toast that has actions takes the newest body and actions (they name the newest file).
     pub fn toast_with(
         &mut self,
@@ -2142,7 +2161,7 @@ impl App {
         if self.quiet_errors && tone == ToastTone::Error {
             return;
         }
-        actions.truncate(2);
+        actions.truncate(3);
         let life = if opts.sticky {
             f64::INFINITY
         } else if actions.is_empty() {

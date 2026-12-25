@@ -262,15 +262,19 @@ fn own_server(
     network: &str,
 ) -> Option<Value> {
     let backend = crate::sync::own_electrum(conn, backends, kind, config_json, config, network)?;
-    let synced: bool = conn
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM wallet_utxo_refreshes WHERE wallet_id=?1
-               AND backend_name=?2 AND backend_kind='electrum' AND chain='bitcoin')",
-            params![wallet, backend["name"].as_str()?],
-            |r| r.get(0),
-        )
-        .ok()?;
-    synced.then_some(backend)
+    synced_from(conn, wallet, backend["name"].as_str()?).then_some(backend)
+}
+
+/// Whether `wallet` last synced from the Electrum server `name`, which then
+/// knows its transactions already.
+pub(crate) fn synced_from(conn: &Connection, wallet: &str, name: &str) -> bool {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM wallet_utxo_refreshes WHERE wallet_id=?1
+           AND backend_name=?2 AND backend_kind='electrum' AND chain='bitcoin')",
+        params![wallet, name],
+        |r| r.get(0),
+    )
+    .unwrap_or(false)
 }
 
 /// The server learns the transaction ID only after its genesis block shows

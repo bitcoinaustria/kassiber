@@ -224,6 +224,12 @@ pub struct Ui {
     pub audit: Audit,
     pub active: Option<Fmt>,
     pub export_is_draft: bool,
+    pub proving: bool,
+    full_report: bool,
+    // Preserve the submitted scope after dismissing the format dialog.
+    export_full_report: bool,
+    /// A Kassiber Proof for the next save.
+    include_proof: bool,
     export_privacy: bool,
     export_contents: print::Contents,
     /// The year the running export belongs to (fixed at its start).
@@ -308,6 +314,8 @@ impl Ui {
         self.no_cover = false;
         self.austrian_holdings = false;
         self.include_identifiers = false;
+        self.include_proof = false;
+        self.full_report = false;
         self.hidden_by_preview = false;
         self.audit = Audit::default();
         // `summaryWalletIds` starts empty and its effect selects every wallet.
@@ -374,6 +382,7 @@ fn step(app: &mut App) -> bool {
         .and_then(Value::as_str)
         .map(str::to_owned);
     if book.is_some() && app.reports.report.book.is_some() && book != app.reports.report.book {
+        super::compare::clear(app);
         let ui = std::mem::take(&mut app.reports.report);
         app.reports.report = Ui {
             active: ui.active,
@@ -837,6 +846,31 @@ fn export_with_draft(app: &mut App, fmt: Fmt, draft: bool) {
     send_export(app, fmt, year, draft, kind, args);
 }
 
+// Both the inline preview and the file dialog reach this point only on save.
+fn apply_proof_options(ui: &mut Ui, kind: &str, draft: bool, args: &mut Value) {
+    if std::mem::take(&mut ui.include_proof) && can_prove(ui, kind, draft) {
+        args["proof"] = json!(true);
+    }
+}
+
+/// A proof covers the final full report of a book without open issues, or
+/// Austria's tax form as a PDF.
+fn can_prove(ui: &Ui, kind: &str, draft: bool) -> bool {
+    !draft
+        && (supports_totals(kind) || kind == "ui.reports.export_austrian_e1kv_pdf")
+        && ui
+            .blockers
+            .ready()
+            .is_some_and(|s| s["proof"] == true && s["ready"] == true)
+}
+
+fn supports_totals(kind: &str) -> bool {
+    matches!(
+        kind,
+        "ui.reports.export_pdf" | "ui.reports.export_xlsx" | "ui.reports.export_csv"
+    )
+}
+
 fn form_request(app: &App, fmt: Fmt, year: i32, draft: bool) -> (&'static str, Value) {
     let austrian = app
         .reports
@@ -849,14 +883,24 @@ fn form_request(app: &App, fmt: Fmt, year: i32, draft: bool) -> (&'static str, V
     request(&app.reports.report, fmt, year, austrian, draft)
 }
 
-fn send_export(app: &mut App, fmt: Fmt, year: i32, draft: bool, kind: &'static str, args: Value) {
+fn send_export(
+    app: &mut App,
+    fmt: Fmt,
+    year: i32,
+    draft: bool,
+    kind: &'static str,
+    mut args: Value,
+) {
     let ui = &mut app.reports.report;
+    apply_proof_options(ui, kind, draft, &mut args);
     ui.status = None;
     ui.funds_pdf = None;
     ui.dialog_press = None;
     ui.dialog = None;
     ui.active = Some(fmt);
     ui.export_is_draft = draft;
+    ui.export_full_report = supports_totals(kind);
+    ui.proving = args["proof"] == true;
     ui.export_privacy = args["privacy_mode"] == true;
     ui.export_contents = print::Contents::sent(&args);
     ui.export_year = year;
@@ -870,6 +914,11 @@ fn send_export(app: &mut App, fmt: Fmt, year: i32, draft: bool, kind: &'static s
 /// The export request for `fmt` over the page's `year`. Year-based exports send the year
 /// itself; the core cuts it with the book's tax calendar, as the page's own report does.
 fn request(ui: &Ui, fmt: Fmt, year: i32, austrian: bool, draft: bool) -> (&'static str, Value) {
+    let full = if draft {
+        ui.export_full_report
+    } else {
+        ui.full_report
+    };
     let (kind, mut args) = match fmt {
         Fmt::WealthPdf | Fmt::WealthXlsx | Fmt::WealthCsv => {
             let mut a = json!({
@@ -910,12 +959,14 @@ fn request(ui: &Ui, fmt: Fmt, year: i32, austrian: bool, draft: bool) -> (&'stat
             ("ui.reports.export_audit_package", a)
         }
         Fmt::YearHandoff => ("ui.reports.export_year_handoff", json!({"year": year})),
-        Fmt::Csv if austrian => ("ui.reports.export_austrian_e1kv_csv", json!({"year": year})),
-        Fmt::Xlsx if austrian => (
+        Fmt::Csv if austrian && !full => {
+            ("ui.reports.export_austrian_e1kv_csv", json!({"year": year}))
+        }
+        Fmt::Xlsx if austrian && !full => (
             "ui.reports.export_austrian_e1kv_xlsx",
             json!({"year": year}),
         ),
-        Fmt::Pdf if austrian => (
+        Fmt::Pdf if austrian && !full => (
             "ui.reports.export_austrian_e1kv_pdf",
             json!({"year": year, "include_snapshot": ui.austrian_holdings}),
         ),
@@ -999,7 +1050,8 @@ fn on_export(app: &mut App, r: &Reply) {
             message.clone()
         };
         let lower = message.to_ascii_lowercase();
-        let can_export_draft = (!app.reports.report.export_is_draft
+        let can_export_draft = (!app.reports.report.proving
+            && !app.reports.report.export_is_draft
             && fmt != Fmt::AuditPackage
             && !matches!(fmt, Fmt::WealthPdf | Fmt::WealthXlsx | Fmt::WealthCsv)
             && (matches!(
@@ -1177,8 +1229,9 @@ fn copy_dir(src: &Path, dest: &Path) -> Result<(), String> {
 }
 
 /// `save_exported_file_as`: copies the managed export to a destination outside the managed
-/// folder (a file keeps a `.pdf`/`.xlsx`/`.csv`/`.zip` name; a bundle folder copies whole).
-pub(crate) fn save_copy(app: &App, source: &Path, dest: &Path) -> Result<String, String> {
+/// folder (a file keeps a `.pdf`/`.xlsx`/`.csv`/`.zip` name; a bundle folder copies whole). The
+/// export's check code goes beside the copy.
+pub(crate) fn save_copy(app: &mut App, source: &Path, dest: &Path) -> Result<String, String> {
     let source = managed(app, source)?;
     let parent = dest
         .parent()
@@ -1200,6 +1253,7 @@ pub(crate) fn save_copy(app: &App, source: &Path, dest: &Path) -> Result<String,
     } else {
         copy_dir(&source, dest)?;
     }
+    crate::verify_qr::carry(app, &source, dest);
     Ok(dest.to_string_lossy().into_owned())
 }
 
@@ -1317,7 +1371,7 @@ pub fn finish(app: &mut App, w: Written, answer: Result<Option<String>, String>)
             actions: if kept {
                 crate::toastopen::for_path(&w.path, true)
                     .into_iter()
-                    .filter(|a| a.id == "reveal")
+                    .filter(|a| a.id != "open")
                     .collect()
             } else {
                 crate::toastopen::for_path(&saved, false)
@@ -1352,9 +1406,6 @@ pub fn finish(app: &mut App, w: Written, answer: Result<Option<String>, String>)
     } else {
         ToastTone::Success
     };
-    if shown && ui.status.as_ref().is_some_and(|s| s.pdf.is_some()) {
-        return;
-    }
     crate::toastopen::saved_toast(
         app,
         tone,
@@ -1507,6 +1558,22 @@ pub const SCENES: &[super::Scene] = &[
         a.reports.report.dialog = Some(Fmt::Pdf);
     }),
     ("reports-reports", |a| open(a, "/reports")),
+    ("reports-proof-report", |a| {
+        open(a, "/reports");
+        super::compare::scene(a, json!({"kind": "report"}), json!({}));
+    }),
+    ("reports-proof-form", |a| {
+        open(a, "/reports");
+        super::compare::scene(a, json!({"kind": "report", "year": 2025}), json!({}));
+    }),
+    ("reports-proof-funds", |a| {
+        open(a, "/reports");
+        super::compare::scene(
+            a,
+            json!({"kind": "funds", "deposit": "5a".repeat(32), "chain": {"network": "mainnet"}}),
+            json!({"sats": 1_000_000_000_u64, "transactions": 12, "origins": 2, "stated": 1, "open": 0, "since": 2019}),
+        );
+    }),
     ("reports-pdf-tax", |a| {
         open(a, "/reports");
         print::prime(a, Fmt::Pdf);
@@ -1994,6 +2061,66 @@ mod transient_tests {
         ui.summary_wallets.push("c".into());
         assert!(ui.valid_selection(Fmt::SummaryPdf));
         assert!(!ui.valid_selection(Fmt::WealthPdf));
+    }
+
+    #[test]
+    fn all_years_requires_an_explicit_scope_change_for_annual_forms() {
+        let mut ui = Ui::default();
+        for fmt in [Fmt::Pdf, Fmt::Csv, Fmt::Xlsx] {
+            let (kind, args) = request(&ui, fmt, 2025, true, false);
+            assert!(!supports_totals(kind));
+            assert_eq!(args["year"], 2025);
+            ui.full_report = true;
+            let (kind, args) = request(&ui, fmt, 2025, true, false);
+            assert!(supports_totals(kind));
+            assert!(args.get("year").is_none());
+            assert_eq!(args["privacy_mode"], true);
+            ui.export_full_report = supports_totals(kind);
+            ui.full_report = false;
+            let (retry, draft) = request(&ui, fmt, 2025, true, true);
+            assert_eq!(retry, kind);
+            assert_eq!(draft["draft"], true);
+            assert!(draft.get("year").is_none());
+            ui.leave();
+            assert!(!ui.full_report);
+        }
+    }
+
+    /// Chosen for one save, and only where the totals can be proven. Hidden names do not matter.
+    #[test]
+    fn a_proof_is_opt_in_for_one_final_full_report() {
+        for (ready, available) in [(true, true), (false, true), (true, false)] {
+            let mut ui = Ui {
+                blockers: Load::Ready(json!({"ready":ready, "proof":available})),
+                ..Default::default()
+            };
+            for fmt in [
+                Fmt::Pdf,
+                Fmt::Xlsx,
+                Fmt::Csv,
+                Fmt::SummaryPdf,
+                Fmt::YearHandoff,
+            ] {
+                for (draft, austrian, chosen) in [
+                    (false, false, true),
+                    (false, false, false),
+                    (true, false, true),
+                    (false, true, true),
+                ] {
+                    ui.include_proof = chosen;
+                    let (kind, mut args) = request(&ui, fmt, 2025, austrian, draft);
+                    apply_proof_options(&mut ui, kind, draft, &mut args);
+                    let full = match fmt {
+                        Fmt::Pdf => true,
+                        Fmt::Xlsx | Fmt::Csv => !austrian,
+                        _ => false,
+                    };
+                    let proven = ready && available && chosen && full && !draft;
+                    assert_eq!(args["proof"] == true, proven);
+                    assert!(!ui.include_proof);
+                }
+            }
+        }
     }
 
     #[test]

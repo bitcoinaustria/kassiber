@@ -62,6 +62,9 @@
       <Component Id="Sidecar" Guid="*" Win64="yes">
         <File Id="SidecarExe" Source="$(var.Stage)\binaries\kassiber-cli-x86_64-pc-windows-msvc.exe" KeyPath="yes" />
       </Component>
+      <Component Id="Proof" Guid="*" Win64="yes">
+        <File Id="ProofExe" Source="$(var.Stage)\binaries\kassiber-proof.exe" KeyPath="yes" />
+      </Component>
       <Component Id="BuildInfo" Guid="*" Win64="yes">
         <File Id="BuildInfo" Source="$(var.Stage)\binaries\BUILD_INFO.json" KeyPath="yes" />
       </Component>
@@ -87,6 +90,7 @@
       <ComponentRef Id="App" />
       <ComponentRef Id="ThirdPartyNotices" />
       <ComponentRef Id="Sidecar" />
+      <ComponentRef Id="Proof" />
       <ComponentRef Id="BuildInfo" />
       <ComponentRef Id="CliCopy" />
       <ComponentRef Id="PathScript" />

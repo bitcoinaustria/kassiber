@@ -399,3 +399,20 @@ pub fn parsers() -> &'static [Parser] {
 
 /// A parser's index in [`parsers`].
 pub type ParserId = usize;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_command_lists_only_options_it_has() {
+        for parser in parsers() {
+            let last = parser.actions.len();
+            let listed = parser.sections.iter().flat_map(|section| section.actions);
+            let named = parser.options.iter().map(|(_, index)| index);
+            for index in listed.chain(named) {
+                assert!(*index < last, "{} {index}", parser.prog);
+            }
+        }
+    }
+}

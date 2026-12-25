@@ -6,6 +6,7 @@
 #   /usr/bin/kassiber-ui                                      the Rune app (no `tooling` feature)
 #   /usr/bin/kassiber                                         forwarder -> kassiber-ui --cli
 #   /usr/lib/Kassiber/binaries/kassiber-cli-<triple>          the `kassiber` daemon/CLI
+#   /usr/lib/Kassiber/binaries/kassiber-proof                 makes and checks Kassiber Proofs
 #   /usr/lib/Kassiber/binaries/BUILD_INFO.json
 #   /usr/share/applications/Kassiber.desktop                  x-scheme-handler/kassiber
 #   /usr/share/icons/hicolor/{32x32,128x128,256x256@2}/apps/kassiber-ui.png
@@ -33,11 +34,12 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 crate="$(cd "$here/../.." && pwd)"
 repo="${KASSIBER_REPO:-$(cd "$crate/../.." && pwd)}"
 
-rune_bin="" kassiber_bin="" build_info="" version="" arch=amd64 output="$crate/dist/linux" stage_only=0 appimage=1 appimage_runtime="" glibc_floor=2.35
+rune_bin="" kassiber_bin="" proof_bin="" build_info="" version="" arch=amd64 output="$crate/dist/linux" stage_only=0 appimage=1 appimage_runtime="" glibc_floor=2.35
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --rune-bin) rune_bin="$2"; shift ;;
     --kassiber-bin) kassiber_bin="$2"; shift ;;
+    --proof-bin) proof_bin="$2"; shift ;;
     --build-info) build_info="$2"; shift ;;
     --version) version="$2"; shift ;;
     --arch) arch="$2"; shift ;;
@@ -51,7 +53,7 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 die() { echo "build-packages: $*" >&2; exit 1; }
-for f in "$rune_bin" "$kassiber_bin" "$build_info"; do [ -f "$f" ] || die "missing input: '$f'"; done
+for f in "$rune_bin" "$kassiber_bin" "$proof_bin" "$build_info"; do [ -f "$f" ] || die "missing input: '$f'"; done
 [ -n "$version" ] || die "--version is required"
 # Debian sorts `~` before everything, so a SemVer pre-release (1.0.0-alpha.0) is packaged as
 # 1.0.0~alpha.0 and the stable 1.0.0 upgrades it. A `-` would start a Debian revision that sorts
@@ -70,6 +72,7 @@ stage_tree() { # $1: root (a deb root or an AppDir's usr parent)
   install -m 0755 "$rune_bin" "$root/usr/bin/kassiber-ui"
   install -m 0755 "$here/kassiber" "$root/usr/bin/kassiber"
   install -m 0755 "$kassiber_bin" "$root/usr/lib/Kassiber/binaries/kassiber-cli-$triple"
+  install -m 0755 "$proof_bin" "$root/usr/lib/Kassiber/binaries/kassiber-proof"
   install -m 0644 "$build_info" "$root/usr/lib/Kassiber/binaries/BUILD_INFO.json"
   bash "$crate/packaging/licenses/notices.sh" > "$root/usr/lib/Kassiber/ThirdPartyNotices.txt"
   install -m 0644 "$here/Kassiber.desktop" "$root/usr/share/applications/Kassiber.desktop"
@@ -115,7 +118,6 @@ case "$probe" in *"no agent tooling"*) ;; *) die "unexpected answer to --tree: $
 # What the shell links: every NEEDED library must be covered by the Depends line above.
 readelf -d "$deb_root/usr/bin/kassiber-ui" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | sort > "$work/needed.txt"
 echo "kassiber-ui NEEDED:"; sed 's/^/  /' "$work/needed.txt"
-dpkg-deb --root-owner-group --build "$deb_root" "$output/kassiber-$label.deb"
 
 if [ "$appimage" -eq 1 ]; then
   command -v appimagetool >/dev/null || die "missing appimagetool (pinned download in CI)"
@@ -128,7 +130,17 @@ if [ "$appimage" -eq 1 ]; then
   cp "$crate/packaging/icons/128x128@2x.png" "$appdir/kassiber-ui.png"
   # Nothing GPU- or display-related is bundled: libvulkan, the ICD, libxkbcommon and the
   # Wayland client must come from the host (a bundled loader cannot find the host's drivers).
+  # The deb and AppImage read disjoint staged trees and write separate outputs; build them in parallel.
+  dpkg-deb --root-owner-group --build "$deb_root" "$output/kassiber-$label.deb" &
+  deb_pid=$!
   ARCH="$appimage_arch" appimagetool --no-appstream --runtime-file "$appimage_runtime" \
-    "$appdir" "$output/kassiber-$label.AppImage"
+    "$appdir" "$output/kassiber-$label.AppImage" &
+  appimage_pid=$!
+  pkg_failed=0
+  wait "$deb_pid" || pkg_failed=1
+  wait "$appimage_pid" || pkg_failed=1
+  [ "$pkg_failed" -eq 0 ]
+else
+  dpkg-deb --root-owner-group --build "$deb_root" "$output/kassiber-$label.deb"
 fi
 echo "built in $output"

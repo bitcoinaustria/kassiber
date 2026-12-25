@@ -1573,8 +1573,8 @@
   {
     "id": "PAR-sequential-workers",
     "file": "tax-engine/core/src/par.rs",
-    "find": "    if SEQUENTIAL.with(std::cell::Cell::get) {\n        return 1;",
-    "replace": "    if SEQUENTIAL.with(std::cell::Cell::get) {\n        return 2;",
+    "find": "    if cfg!(target_os = \"zkvm\") || SEQUENTIAL.with(std::cell::Cell::get) {\n        return 1;",
+    "replace": "    if cfg!(target_os = \"zkvm\") || SEQUENTIAL.with(std::cell::Cell::get) {\n        return 2;",
     "expect_failing": [
       "sequential_maps_stay_on_the_calling_thread_and_keep_results"
     ],

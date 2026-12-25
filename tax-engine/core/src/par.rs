@@ -96,7 +96,9 @@ pub(crate) fn chunks<T: Sync, R: Send>(
 
 /// How many workers `len` items of at least `min_chunk` each keep busy.
 fn workers(len: usize, min_chunk: usize) -> usize {
-    if SEQUENTIAL.with(std::cell::Cell::get) {
+    // The guest has one execution thread. Make this known at compile time
+    // so the linker can drop the scoped-thread machinery from the image.
+    if cfg!(target_os = "zkvm") || SEQUENTIAL.with(std::cell::Cell::get) {
         return 1;
     }
     static CORES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();

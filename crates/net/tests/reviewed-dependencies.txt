@@ -7,6 +7,7 @@ bip39
 block2
 chacha20poly1305 alloc
 core-foundation
+csv
 dirs
 fancy-regex
 flate2 rust_backend
@@ -33,6 +34,7 @@ kassiber-store test-hooks test-version
 kassiber-tax-core
 kassiber-tax-countries
 kassiber-test-support xlsx
+kassiber-verify proof qr scan
 keyring-core
 libc
 mail-parser
@@ -43,6 +45,7 @@ num-traits
 objc2
 objc2-app-kit std NSWindow
 objc2-foundation
+png
 pyo3 macros abi3-py310
 rpassword
 roxmltree

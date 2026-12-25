@@ -79,12 +79,27 @@ fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) {
             let _ = write!(line, " mtime_ns={}", mtime.as_nanos());
         }
         let bytes = std::fs::read(&path).unwrap();
+        // Check codes sit beside each package, with random salts
+        // (black_box/verify_qr.rs reads them back).
+        if let Some(package) = relative.strip_suffix(".verify-qr.png") {
+            assert!(base.join(package).is_dir() && bytes.starts_with(b"\x89PNG"));
+            continue;
+        }
         match String::from_utf8(bytes) {
             Ok(mut text) => {
                 // Check the build stamp separately. Every other byte must
                 // still match the frozen transcript, including copied files.
                 if path.file_name().unwrap() == "manifest.json" {
                     let manifest: Value = serde_json::from_str(&text).unwrap();
+                    let version = kassiber_reports::report_design::build_version();
+                    assert_eq!(manifest["kassiber_version"].as_str(), version);
+                    if let Some(version) = version {
+                        text = text.replacen(
+                            &format!("  \"kassiber_version\": \"{version}\",\n"),
+                            "",
+                            1,
+                        );
+                    }
                     let commit = kassiber_reports::report_design::build_commit();
                     assert_eq!(manifest["kassiber_commit"].as_str(), commit);
                     if let Some(hash) = commit {
@@ -121,6 +136,16 @@ fn package(t: &mut Transcript, sandbox: &Sandbox, args: &[Option<Value>]) -> (Ve
     if exports.exists() {
         std::fs::remove_dir_all(&exports).unwrap();
     }
+    // The frozen transcript predates check codes, the answer's last field.
+    t.mask(|text| {
+        let mut parts = text.split(",\"verify_qr\":{");
+        let mut out = parts.next().unwrap().to_owned();
+        for part in parts {
+            assert!(part.starts_with("\"status\":\"created\""), "{part}");
+            out.push_str(part.split_once('}').unwrap().1);
+        }
+        out
+    });
     let responses = compare(t, sandbox, KIND, args);
     let tree = tree(sandbox);
     t.section("exports", &sandbox.scrub(&tree));

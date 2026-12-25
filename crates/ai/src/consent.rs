@@ -87,8 +87,20 @@ pub const PERMISSION_MODES: [&str; 3] = ["approval", "auto", "full_access"];
 /// registry keeps in memory.
 pub const SESSION_ALLOWS_MAX: usize = 256;
 
-/// The tools a chat session allowed, shared by its turns.
+/// The tools a chat session allowed, shared by its turns, under the names
+/// [`remembered`] gives them.
 pub type SessionAllows = Arc<Mutex<HashSet<String>>>;
+
+/// The name an "allow for this chat" is kept under. The same tool can stay on
+/// this machine in one call and use the network in the next, as an export with
+/// a proof does. Allowing the first does not allow the second.
+pub fn remembered(tool: &str, egresses: bool) -> String {
+    if egresses {
+        format!("{tool} (network)")
+    } else {
+        tool.to_owned()
+    }
+}
 
 /// `_AI_MODE_DECISIONS`: the decision a mode records instead of a click.
 fn mode_decision(mode: &str, reversible: bool, egresses: bool) -> Option<&'static str> {
@@ -170,7 +182,9 @@ impl ConsentState {
         if let Some(decision) = mode_decision(&state.permission_mode, reversible, egresses) {
             return Some(decision);
         }
-        (!once_only(tool) && self.allows().contains(tool)).then_some("allow_session")
+        drop(state);
+        self.has_session_allow(tool, egresses)
+            .then_some("allow_session")
     }
 
     /// `set_permission_mode(mode)`: switch modes and return the waiting
@@ -227,9 +241,9 @@ impl ConsentState {
         self.allows().clone()
     }
 
-    /// `has_session_allow(tool_name)`.
-    pub fn has_session_allow(&self, tool: &str) -> bool {
-        !once_only(tool) && self.allows().contains(tool)
+    /// Whether the chat allowed such a call of `tool`.
+    pub fn has_session_allow(&self, tool: &str, egresses: bool) -> bool {
+        !once_only(tool) && self.allows().contains(&remembered(tool, egresses))
     }
 
     /// `wait(call_id=..., tool_name=..., cancel_event=..., timeout=...,
@@ -247,7 +261,7 @@ impl ConsentState {
     ) -> String {
         let deadline = Instant::now() + timeout;
         let mut state = self.lock();
-        if self.has_session_allow(tool) {
+        if self.has_session_allow(tool, egresses) {
             return "allow_session".to_owned();
         }
         state.pending.insert(call_id.to_owned());
@@ -266,7 +280,10 @@ impl ConsentState {
                     if once_only(tool) {
                         break "allow_once".to_owned();
                     }
-                    self.allows().insert(tool.to_owned());
+                    let mut allows = self.allows();
+                    allows.insert(remembered(tool, egresses));
+                    // The network is the larger permission.
+                    allows.insert(tool.to_owned());
                 }
                 break decision;
             }

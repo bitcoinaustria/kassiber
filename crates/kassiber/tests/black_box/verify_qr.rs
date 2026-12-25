@@ -1,0 +1,628 @@
+//! Check codes on real exports: the binary writes them beside its files, and
+//! the public verifier's own code reads them back. Every child runs under the
+//! strict egress guard.
+
+use std::path::{Path, PathBuf};
+
+use kassiber_verify::{decode_qr, export::ExportCheck};
+use serde_json::{json, Value};
+
+use crate::ai_tools::sandbox;
+use crate::support::{Live, Sandbox};
+
+fn code(image: &Path) -> ExportCheck {
+    let file = std::io::BufReader::new(std::fs::File::open(image).unwrap());
+    let mut reader = png::Decoder::new(file).read_info().unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut pixels).unwrap();
+    let text = decode_qr(info.width as usize, info.height as usize, &pixels).unwrap();
+    ExportCheck::parse(&text).unwrap()
+}
+
+fn members(dir: &Path, prefix: &str, check: &mut ExportCheck) {
+    for entry in dir.read_dir().unwrap() {
+        let path = entry.unwrap().path();
+        let name = format!("{prefix}{}", path.file_name().unwrap().to_str().unwrap());
+        if path.is_dir() {
+            members(&path, &format!("{name}/"), check);
+        } else {
+            check.update(&std::fs::read(&path).unwrap());
+            check.end_file(&name).unwrap();
+        }
+    }
+}
+
+/// The published export matches its code, and the code names only the labels.
+fn matches(export: &Path, answer: &Value) -> String {
+    assert_eq!(answer["status"], "created", "{answer}");
+    let image = PathBuf::from(answer["file"].as_str().unwrap());
+    assert_eq!(image.parent(), export.parent());
+    let mut check = code(&image);
+    let labels = check.labels();
+    if export.is_dir() {
+        members(export, "", &mut check);
+    } else {
+        check.update(&std::fs::read(export).unwrap());
+        check.end_file("").unwrap();
+    }
+    check.finish().unwrap();
+    labels
+}
+
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<_> = dir
+        .read_dir()
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn cli_exports_carry_a_code_and_refused_ones_leave_nothing() {
+    let book = sandbox("reports");
+    let out = book.path("out");
+    std::fs::create_dir(&out).unwrap();
+    let mut kinds = Vec::new();
+    for (argv, name) in [
+        (&["reports", "export-pdf"][..], "full.pdf"),
+        (&["reports", "export-xlsx"], "full.xlsx"),
+        (&["reports", "export-csv"], "full.zip"),
+        (&["reports", "export-summary-pdf"], "summary.pdf"),
+        (&["reports", "export-wealth-pdf"], "wealth.pdf"),
+        (&["reports", "export-wealth-xlsx"], "wealth.xlsx"),
+        (&["reports", "export-wealth-csv"], "wealth.zip"),
+        (
+            &["reports", "export-commercial-subledger-csv"],
+            "commercial.csv",
+        ),
+        (
+            &["transactions", "export", "--export-format", "csv"],
+            "list.csv",
+        ),
+        (
+            &["transactions", "export", "--export-format", "xlsx"],
+            "list.xlsx",
+        ),
+        // No Austrian book: refused before anything is written.
+        (
+            &["reports", "export-austrian-e1kv-pdf", "--year", "2025"],
+            "at.pdf",
+        ),
+    ] {
+        let file = out.join(name);
+        let output = book.machine(&[argv, &["--file", file.to_str().unwrap()]].concat());
+        if output.code != 0 {
+            assert!(!file.exists(), "{}", output.text());
+            continue;
+        }
+        if name.ends_with(".pdf") {
+            let saved = std::fs::read(&file).unwrap();
+            let code = kassiber_verify::pdf::embedded_code(&saved).unwrap();
+            kassiber_verify::pdf::compare_pdf(&code, &saved).unwrap();
+        }
+        let answer = output.json()["data"]["verify_qr"].clone();
+        assert!(answer.get("proof").is_none(), "{answer}");
+        kinds.push(
+            matches(&file, &answer)
+                .split('|')
+                .nth(1)
+                .unwrap()
+                .to_owned(),
+        );
+    }
+    let exported = names(&out);
+    assert_eq!(
+        exported.len(),
+        2 * kinds.len(),
+        "one code each: {exported:?}"
+    );
+    assert!(!exported.iter().any(|name| name.starts_with("at.")));
+    for kind in [
+        "full-report",
+        "wealth-statement",
+        "transactions",
+        "commercial-subledger",
+    ] {
+        let found = kinds.iter().any(|k| k.trim_end_matches("-draft") == kind);
+        assert!(found, "{kind} in {kinds:?}");
+    }
+
+    // Writing again keeps the earlier code, and the new one matches.
+    let list = out.join("list.csv");
+    let export = |tail: &[&str]| {
+        let argv = ["transactions", "export", "--export-format", "csv", "--file"];
+        let output = book.machine(&[&argv[..], &[list.to_str().unwrap()], tail].concat());
+        assert_eq!(output.code, 0, "{}", output.text());
+        output.json()["data"]["verify_qr"].clone()
+    };
+    let earlier = std::fs::read(out.join("list.csv.verify-qr.png")).unwrap();
+    let again = export(&[]);
+    matches(&list, &again);
+    assert!(again["file"]
+        .as_str()
+        .unwrap()
+        .ends_with("list.csv.verify-qr-2.png"));
+    assert_eq!(again["warnings"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        std::fs::read(out.join("list.csv.verify-qr.png")).unwrap(),
+        earlier
+    );
+
+    let count = names(&out).len();
+    assert_eq!(export(&["--no-verify-qr"])["reason"], "disabled");
+    assert_eq!(names(&out).len(), count);
+}
+
+#[test]
+fn stale_books_mark_their_draft_lists() {
+    let book = sandbox("reports");
+    book.sql("UPDATE profiles SET journal_input_version=journal_input_version+1");
+    let file = book.path("list.csv");
+    let path = file.to_str().unwrap();
+    let output = book.machine(&[
+        "transactions",
+        "export",
+        "--export-format",
+        "csv",
+        "--file",
+        path,
+    ]);
+    assert_eq!(output.code, 0, "{}", output.text());
+    let labels = matches(&file, &output.json()["data"]["verify_qr"]);
+    assert!(labels.starts_with("|transactions-draft|"), "{labels}");
+    // A final report stays refused, with no code either.
+    let file = book.path("full.pdf");
+    let output = book.machine(&["reports", "export-pdf", "--file", file.to_str().unwrap()]);
+    assert_ne!(output.code, 0, "{}", output.text());
+    assert!(!names(&book.base)
+        .iter()
+        .any(|name| name.starts_with("full.")));
+}
+
+#[test]
+fn desktop_exports_answer_with_a_code_outside_the_package() {
+    let book = sandbox("reports");
+    let kinds = [
+        "ui.reports.export_audit_package",
+        "ui.reports.export_wealth_pdf",
+        "ui.transactions.export_xlsx",
+    ];
+    let requests: Vec<Value> = kinds
+        .iter()
+        .map(|kind| json!({"request_id": kind, "kind": kind, "args": {}}))
+        .collect();
+    let exports = book.path("exports/reports");
+    for line in &book.daemon(&requests)[..kinds.len()] {
+        let data = serde_json::from_str::<Value>(line).unwrap()["data"].clone();
+        let name = data["filename"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{line}"));
+        matches(&exports.join(name), &data["verify_qr"]);
+    }
+    assert_eq!(names(&exports).len(), 2 * kinds.len());
+    let path = exports
+        .read_dir()
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|path| path.extension().is_some_and(|s| s == "pdf"))
+        .unwrap();
+    let bytes = std::fs::read(path).unwrap();
+    let code = kassiber_verify::pdf::embedded_code(&bytes).unwrap();
+    kassiber_verify::pdf::compare_pdf(&code, &bytes).unwrap();
+}
+
+/// A new export kind must choose its report type, not silently ship bare.
+#[test]
+fn no_export_kind_is_left_out() {
+    let kinds: Vec<&str> = include_str!("../../../daemon/src/kind_order.rs")
+        .lines()
+        .chain(include_str!("../../../cli/src/reports.rs").lines())
+        .filter_map(|line| line.trim().strip_prefix('"')?.strip_suffix("\","))
+        .filter(|kind| {
+            kind.starts_with("reports.export-")
+                || [
+                    "ui.reports.export_",
+                    "ui.source_funds.export_",
+                    "ui.transactions.export_",
+                ]
+                .iter()
+                .any(|prefix| kind.starts_with(prefix))
+        })
+        .collect();
+    assert!(kinds.len() > 30, "{kinds:?}");
+    for kind in kinds
+        .into_iter()
+        .chain(["transactions.export", "reports.cross-check"])
+    {
+        assert!(kassiber_reports::verify_qr::covers(kind), "{kind}");
+    }
+}
+
+#[test]
+fn disabling_qr_also_omits_the_embedded_page() {
+    let book = sandbox("reports");
+    let file = book.path("plain.pdf");
+    let output = book.machine(&[
+        "reports",
+        "export-pdf",
+        "--no-verify-qr",
+        "--file",
+        file.to_str().unwrap(),
+    ]);
+    assert_eq!(output.code, 0, "{}", output.text());
+    assert!(kassiber_verify::pdf::embedded_code(&std::fs::read(file).unwrap()).is_err());
+    assert!(!book.path("plain.pdf.verify-qr.png").exists());
+}
+
+#[test]
+fn a_proof_needs_the_whole_book_its_code_and_the_proof_program() {
+    let mut book = sandbox("reports");
+    book.set("KASSIBER_PROOF_BIN", "/nonexistent/kassiber-proof");
+    let out = book.path("proof-refused");
+    std::fs::create_dir(&out).unwrap();
+    for (command, name) in [
+        ("export-pdf", "full.pdf"),
+        ("export-xlsx", "full.xlsx"),
+        ("export-csv", "full.zip"),
+    ] {
+        let path = out.join(name);
+        let args = [
+            "reports",
+            command,
+            "--file",
+            path.to_str().unwrap(),
+            "--proof",
+        ];
+        for (flags, code) in [
+            (&["--no-verify-qr"][..], "validation"),
+            (&[], "proof_unavailable"),
+        ] {
+            let refused = book.machine(&[&args[..], flags].concat());
+            assert_ne!(refused.code, 0);
+            assert_eq!(refused.json()["error"]["code"], code);
+        }
+    }
+    assert!(names(&out).is_empty());
+}
+
+/// Gives `book` the proof program that `KASSIBER_PROOF_TEST` names. Without
+/// one the tests that make real proofs do nothing.
+fn prover(book: &mut Sandbox) -> bool {
+    let program = std::env::var("KASSIBER_PROOF_TEST");
+    program.is_ok_and(|path| {
+        book.set("KASSIBER_PROOF_BIN", path);
+        true
+    })
+}
+
+/// What the desktop's checker says about a file and its QR image, if any.
+fn open(book: &Sandbox, companion: &[u8], file: &[u8]) -> Value {
+    let frame = [&(companion.len() as u32).to_le_bytes(), companion, file].concat();
+    let mut worker = book
+        .command()
+        .arg("--verify-report-worker")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut worker.stdin.take().unwrap(), &frame).unwrap();
+    let answer = worker.wait_with_output().unwrap();
+    assert!(answer.status.success());
+    serde_json::from_slice(&answer.stdout).unwrap()
+}
+
+#[test]
+fn a_proven_report_opens_again_and_a_changed_one_does_not() {
+    let mut book = sandbox("reports");
+    if !prover(&mut book) {
+        return;
+    }
+    // The fixture holds one entry no report may total yet.
+    book.with_book(true, |conn| {
+        conn.execute(
+            "UPDATE transactions SET excluded=1
+             WHERE id IN (SELECT transaction_id FROM journal_quarantines)",
+            [],
+        )
+        .unwrap();
+    });
+    let processed = book.machine(&["journals", "process"]);
+    assert_eq!(processed.code, 0, "{}", processed.text());
+    let out = book.path("proven");
+    std::fs::create_dir(&out).unwrap();
+    let filtered = out.join("filtered.pdf");
+    let refused = book.machine(&[
+        "reports",
+        "export-pdf",
+        "--file",
+        filtered.to_str().unwrap(),
+        "--wallet",
+        "cold",
+        "--proof",
+    ]);
+    assert_eq!(refused.json()["error"]["code"], "validation");
+    // Naming the active book is no filter.
+    let named = book.with_book(false, |conn| {
+        ["context_workspace", "context_profile"].map(|key| {
+            let sql = "SELECT value FROM settings WHERE key=?1";
+            conn.query_row(sql, [key], |row| row.get::<_, String>(0))
+                .unwrap()
+        })
+    });
+    let named = ["--workspace", &named[0], "--profile", &named[1]];
+    for (command, name, scope) in [
+        ("export-pdf", "full.pdf", &named[..]),
+        ("export-xlsx", "full.xlsx", &[]),
+    ] {
+        let path = out.join(name);
+        let args = [
+            "reports",
+            command,
+            "--file",
+            path.to_str().unwrap(),
+            "--proof",
+        ];
+        let made = book.machine(&[&args[..], scope].concat());
+        assert_eq!(made.code, 0, "{}", made.text());
+        let answer = made.json()["data"].clone();
+        assert_eq!(answer["proof"], true);
+        assert_eq!(answer["verify_qr"]["status"], "created");
+        let mut file = std::fs::read(&path).unwrap();
+        let companion = if name.ends_with(".pdf") {
+            Vec::new()
+        } else {
+            std::fs::read(answer["verify_qr"]["file"].as_str().unwrap()).unwrap()
+        };
+        let claims = open(&book, &companion, &file);
+        assert_eq!(claims["version"], 1);
+        assert_eq!(claims["claim"]["kind"], "report");
+        assert!(claims["signed_by"].is_null(), "nobody signed this build");
+        assert_eq!(
+            claims["checked"]["calculated_fields"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+        let middle = file.len() / 2;
+        file[middle] ^= 1;
+        assert_eq!(open(&book, &companion, &file)["invalid"], true);
+    }
+    assert_eq!(names(&out).len(), 4);
+
+    // The name fits, the longer one of its QR image does not.
+    let long = out.join(format!("{}.xlsx", "n".repeat(245)));
+    let lost = book.machine(&[
+        "reports",
+        "export-xlsx",
+        "--file",
+        long.to_str().unwrap(),
+        "--proof",
+    ]);
+    assert_eq!(lost.json()["error"]["code"], "proof_not_saved");
+    assert_eq!(names(&out).len(), 4);
+
+    // A checker without the proof program says nothing against the file.
+    let file = std::fs::read(out.join("full.pdf")).unwrap();
+    book.set("KASSIBER_PROOF_BIN", "/nonexistent/kassiber-proof");
+    assert_eq!(open(&book, &[], &file)["unfinished"], true);
+}
+
+/// The desktop leaves names out by default. The three totals are still
+/// compared, and the proof is made beside everything else.
+#[test]
+fn a_desktop_proof_leaves_the_daemon_free_and_ends_with_a_lock() {
+    let mut book = german_book();
+    if !prover(&mut book) {
+        return;
+    }
+    let exports = book.path("exports/reports");
+    let mut desk = Live::start(&book);
+    let next = |desk: &mut Live| serde_json::from_str::<Value>(&desk.read()).unwrap();
+    let export = |desk: &mut Live, id: &str, kind: &str| {
+        let args = json!({"privacy_mode": true, "proof": true});
+        desk.write(&json!({"request_id": id, "kind": kind, "args": args}));
+    };
+    for kind in [
+        "ui.reports.export_pdf",
+        "ui.reports.export_xlsx",
+        "ui.reports.export_csv",
+    ] {
+        export(&mut desk, "made", kind);
+        desk.write(&json!({"request_id": "read", "kind": "status"}));
+        export(&mut desk, "second", kind);
+        // The answers of the two short requests come first.
+        assert_eq!(next(&mut desk)["request_id"], "read");
+        let second = next(&mut desk);
+        assert_eq!(second["error"]["code"], "proof_busy", "{second}");
+        // Another window saves something the report does not depend on.
+        book.with_book(true, |conn| {
+            conn.execute("INSERT INTO settings(key,value) VALUES(?1,'')", [kind])
+                .unwrap();
+        });
+        let made = next(&mut desk);
+        assert_eq!(made["request_id"], "made");
+        let data = &made["data"];
+        let name = data["filename"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{made}"));
+        let file = std::fs::read(exports.join(name)).unwrap();
+        let companion = match kind {
+            "ui.reports.export_pdf" => vec![],
+            _ => std::fs::read(data["verify_qr"]["file"].as_str().unwrap()).unwrap(),
+        };
+        let claims = open(&book, &companion, &file);
+        assert_eq!(claims["checked"]["amounts"], json!(GERMAN), "{claims}");
+        // Germany taxes what a paid fee realizes. The report's totals do not
+        // hold it, and the check says so.
+        assert_eq!(claims["checked"]["fees"], "1.47");
+        // Only the PDF is compared with the German form too.
+        let forms = claims["checked"]["forms"].as_array().map_or(0, Vec::len);
+        assert_eq!(forms, if companion.is_empty() { 3 } else { 0 }, "{claims}");
+    }
+    let before = names(&exports);
+    export(&mut desk, "late", "ui.reports.export_pdf");
+    desk.write(&json!({"request_id": "lock", "kind": "daemon.lock"}));
+    let late = next(&mut desk);
+    assert_eq!(late["error"]["code"], "proof_stopped", "{late}");
+    assert_eq!(next(&mut desk)["request_id"], "lock");
+    assert_eq!(names(&exports), before);
+}
+
+/// The form an Austrian hands in is about one year. Its proof says nothing
+/// about the others, and it holds the very figures the form command prints.
+#[test]
+fn the_austrian_form_is_proven_for_its_own_year() {
+    let mut book = demo_book("at", ROWS);
+    if !prover(&mut book) {
+        return;
+    }
+    let export = |year: &str, name: &str| {
+        let path = book.path(name);
+        let args = ["reports", "export-austrian-e1kv-pdf", "--year", year];
+        let file = ["--file", path.to_str().unwrap(), "--proof"];
+        (book.machine(&[&args[..], &file].concat()), path)
+    };
+    let mut seen = Vec::new();
+    for year in ["2023", "2024", "2025"] {
+        let (made, path) = export(year, &format!("form-{year}.pdf"));
+        assert_eq!(made.code, 0, "{}", made.text());
+        assert_eq!(made.json()["data"]["proof"], true);
+        let mut file = std::fs::read(&path).unwrap();
+        let claims = open(&book, &[], &file);
+        let number: i64 = year.parse().unwrap();
+        assert_eq!(claims["claim"]["year"], number, "{claims}");
+        let years = claims["result"]["years"].as_array().unwrap();
+        assert_eq!(years.len(), 1);
+        let mut keys: Vec<_> = years[0].as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["form", "year"], "nothing else leaves the proof");
+        let shown = &claims["checked"]["forms"];
+        assert_eq!(shown[0]["year"], number);
+        let printed = book.machine(&["reports", "austrian-e1kv", "--year", year]);
+        let printed = printed.json()["data"]["kennzahl_totals"].clone();
+        for field in shown[0]["fields"].as_array().unwrap() {
+            let amount = field[1].as_str().unwrap().replace([',', '.'], "");
+            let cents = &printed[field[0].as_str().unwrap()]["amount_eur_cents"];
+            assert_eq!(amount.parse::<i64>().unwrap(), cents.as_i64().unwrap());
+        }
+        seen.push(shown[0]["fields"].clone());
+        let middle = file.len() / 2;
+        file[middle] ^= 1;
+        assert_eq!(open(&book, &[], &file)["invalid"], true);
+    }
+    assert!(seen[0] != seen[1] && seen[1] != seen[2]);
+    let (nothing, path) = export("2026", "empty.pdf");
+    assert_eq!(nothing.json()["error"]["code"], "proof_input_refused");
+    assert!(!path.exists());
+}
+
+/// Germany states what was sold within a year, with its costs, and income.
+#[test]
+fn the_german_form_holds_short_sales_and_income() {
+    let mut book = demo_book(
+        "de",
+        "date,txid,direction,asset,amount,fee,fiat_rate,kind,description
+2022-03-04T10:00:00Z,a1,inbound,BTC,0.50000000,0,36120.50,buy,Bought
+2024-02-20T10:00:00Z,a2,outbound,BTC,0.50000000,0,48000.00,sell,Held for long
+2024-03-01T10:00:00Z,a3,inbound,BTC,0.20000000,0,57000.00,buy,Bought
+2024-09-14T10:00:00Z,a4,outbound,BTC,0.10000000,0.0001,54321.10,sell,Sold soon
+2024-10-02T10:00:00Z,a5,inbound,BTC,0.00500000,0,55000.00,staking,Earned
+",
+    );
+    if !prover(&mut book) {
+        return;
+    }
+    let path = book.path("german.pdf");
+    let file = path.to_str().unwrap();
+    let made = book.machine(&["reports", "export-pdf", "--file", file, "--proof"]);
+    assert_eq!(made.code, 0, "{}", made.text());
+    let claims = open(&book, &[], &std::fs::read(&path).unwrap());
+    let form = claims["checked"]["forms"][0].clone();
+    assert_eq!(form["year"], 2024, "{claims}");
+    let field = |name: &str| {
+        let fields = form["fields"].as_array().unwrap();
+        let found = fields.iter().find(|field| field[0] == name).unwrap();
+        let amount = found[1].as_str().unwrap();
+        let amount = amount.replace(',', "").replace('\u{2212}', "-");
+        amount.parse::<f64>().unwrap()
+    };
+    // The sale of 0.1 BTC and the 0.0001 its fee cost.
+    assert!((field("proceeds") - 5437.54).abs() < 0.02, "{form}");
+    assert!((field("cost_basis") - 5705.70).abs() < 0.02, "{form}");
+    assert!((field("expenses") - 5.43).abs() < 0.02, "{form}");
+    assert_eq!(field("services"), 275.0);
+    assert_eq!(field("mining"), 0.0);
+    assert!((field("gain_loss") + 273.59).abs() < 0.03, "{form}");
+}
+
+const GERMAN: [&str; 3] = ["28,932.19", "15,531.82", "13,397.46"];
+
+const ROWS: &str = "date,txid,direction,asset,amount,fee,fiat_rate,description
+2022-03-04T10:00:00Z,a1,inbound,BTC,0.50000000,0,36120.50,Bought
+2022-09-12T10:00:00Z,a2,inbound,BTC,0.25000000,0,21890.10,Bought
+2023-05-02T10:00:00Z,a3,outbound,BTC,0.10000000,0.00001,25480.30,Sold
+2023-11-20T10:00:00Z,a4,inbound,BTC,0.12000000,0,34100.00,Bought
+2024-03-14T10:00:00Z,a5,outbound,BTC,0.20000000,0.00001,66900.75,Sold
+2024-12-05T10:00:00Z,a6,outbound,BTC,0.05000000,0.00001,96400.20,Sold
+2025-07-14T10:00:00Z,a7,outbound,BTC,0.08000000,0.00001,102300.00,Sold
+";
+
+/// Seven rows with network fees, which Germany and Britain count as sales.
+fn german_book() -> Sandbox {
+    demo_book("de", ROWS)
+}
+
+fn demo_book(country: &str, rows: &str) -> Sandbox {
+    let book = Sandbox::empty();
+    let run = |argv: &[&str]| {
+        let output = book.machine(argv);
+        assert_eq!(output.code, 0, "{}", output.text());
+    };
+    run(&["init"]);
+    run(&["workspaces", "create", "Demo"]);
+    run(&[
+        "profiles",
+        "create",
+        "--workspace",
+        "Demo",
+        "--fiat-currency",
+        "EUR",
+        "--tax-country",
+        country,
+        "Anna",
+    ]);
+    run(&[
+        "wallets",
+        "create",
+        "--workspace",
+        "Demo",
+        "--profile",
+        "Anna",
+        "--label",
+        "Savings",
+        "--kind",
+        "custom",
+    ]);
+    let file = book.path("tx.csv");
+    std::fs::write(&file, rows).unwrap();
+    run(&[
+        "wallets",
+        "import-csv",
+        "--workspace",
+        "Demo",
+        "--profile",
+        "Anna",
+        "--wallet",
+        "Savings",
+        "--file",
+        file.to_str().unwrap(),
+        "--amount-includes-fee",
+        "false",
+    ]);
+    run(&["journals", "process"]);
+    book
+}

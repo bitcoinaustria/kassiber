@@ -38,6 +38,7 @@ test-harness = [
 ]
 
 [dependencies]
+kassiber-verify = { path = "../kassiber-verify", features = ["proof"] }
 kassiber-extensions = { path = "../extensions" }
 kassiber-diagnostics = { path = "../diagnostics" }
 kassiber-chain = { path = "../chain" }
@@ -84,6 +85,9 @@ kassiber-extension-sdk = { path = "../extension-sdk" }
 kassiber-test-support = { path = "../test-support", features = ["xlsx"] }
 # Loopback OpenCode API fakes for the provider broker's black-box tests.
 kassiber-net = { path = "../net", features = ["test-support"] }
+# Reads the check codes back as the public verifier does.
+kassiber-verify = { path = "../kassiber-verify", features = ["proof", "scan"] }
+png = "0.18"
 tempfile = "3"
 
 [lints.rust]

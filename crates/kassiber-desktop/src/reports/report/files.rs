@@ -104,6 +104,8 @@ fn file_row(
             .on_press(move |a: &mut App, tx: &mut rune::Tx| {
                 if let Some(fmt) = report {
                     a.reports.report.popup = None;
+                    a.reports.report.full_report = false;
+                    a.reports.report.include_proof = false;
                     a.reports.report.dialog = Some(fmt);
                     a.reports.report.dialog_press = tx
                         .press_point()
@@ -122,6 +124,8 @@ pub(super) fn dismiss(a: &mut App) {
     super::print::dismiss_inline(a);
     a.reports.report.popup = None;
     a.reports.report.dialog = None;
+    a.reports.report.full_report = false;
+    a.reports.report.include_proof = false;
     a.reports.report.dialog_press = None;
 }
 
@@ -142,7 +146,13 @@ fn format_picker(tk: &Tk, fmt: Fmt) -> Option<El> {
                 name.into(),
                 fmt == choice,
             )
-            .on_press(move |a: &mut App| a.reports.report.dialog = Some(choice))
+            .on_press(move |a: &mut App| {
+                let ui = &mut a.reports.report;
+                if ui.dialog != Some(choice) {
+                    ui.include_proof = false;
+                    ui.dialog = Some(choice);
+                }
+            })
         })
         .collect();
     Some(field_row(
@@ -205,8 +215,8 @@ fn export_actions(app: &App, tk: &Tk, fmt: Fmt, title: &str, enabled: bool) -> E
     if enabled && !saved {
         export = export.on_press(move |a: &mut App| {
             if a.reports.report.dialog == Some(fmt) {
-                dismiss(a);
                 super::export(a, fmt);
+                dismiss(a);
             }
         });
     }
@@ -1788,6 +1798,46 @@ fn period_picker(app: &App, tk: &Tk, menus: &mut Vec<El>, r: &Report, year: i32)
     field_row(tk, label, trigger)
 }
 
+pub(super) fn proof_options(app: &App, tk: &Tk, kind: &str) -> Option<El> {
+    let ui = &app.reports.report;
+    if !super::can_prove(ui, kind, false) {
+        return None;
+    }
+    let chosen = ui.include_proof;
+    let label = t("chrome:notifications.feedback.includeProof");
+    let option = row()
+        .key("rep-include-proof")
+        .px(tk.r(0.25))
+        .py(tk.r(0.25))
+        .gap(tk.r(0.5))
+        .center_y()
+        .radius(tk.r(0.375))
+        .hover(tk.muted)
+        .role("checkbox")
+        .checked(chosen)
+        .label(label.clone())
+        .focusable(true)
+        .on_press(move |a: &mut App| {
+            a.reports.report.include_proof = !chosen;
+        })
+        .child(checkbox(tk, chosen))
+        .child(text(label.clone()).font(tk.txs(400.)).color(tk.fg));
+    let unsigned = chosen.then(|| crate::verify_qr::unsigned_note(tk));
+    Some(
+        col()
+            .w_full()
+            .gap(tk.r(0.25))
+            .child(
+                row()
+                    .center_y()
+                    .gap(tk.r(0.25))
+                    .child(option)
+                    .child(crate::verify_qr::info(tk, &label, "proofInfoReport")),
+            )
+            .children(unsigned.flatten()),
+    )
+}
+
 fn mount_export(
     app: &App,
     cx: &Cx<App>,
@@ -1804,7 +1854,7 @@ fn mount_export(
     let mut menus = Vec::new();
     let (title, detail, blocked, options) = match fmt {
         Fmt::Pdf | Fmt::Xlsx | Fmt::Csv => {
-            let at = r.region() == Region::At;
+            let at = r.region() == Region::At && !ui.full_report;
             let refused = at && !r.e1kv_applies();
             let detail = if !at {
                 t("reports:files.tax.everyYear")
@@ -1863,12 +1913,14 @@ fn mount_export(
     let pdf = fmt.pdf_preview().is_some() && !app.prefs.hide_sensitive();
     let inline = pdf && !(fmt == Fmt::Pdf && blocked);
     let has_period = matches!(fmt, Fmt::SummaryPdf | Fmt::YearHandoff)
-        || (fmt.report() == Fmt::Pdf && r.region() == Region::At);
-    let display = if fmt.report() == Fmt::Pdf && r.region() != Region::At {
+        || (fmt.report() == Fmt::Pdf && r.region() == Region::At && !ui.full_report);
+    let display = if fmt.report() == Fmt::Pdf && (r.region() != Region::At || ui.full_report) {
         "reports:files.allYears"
     } else {
         title
     };
+    // Austria's own form comes first there; its dialog can switch to the full report.
+    let offers_full = fmt.report() == Fmt::Pdf && r.region() == Region::At;
     let mut content = col()
         .w_full()
         .gap(tk.r(1.))
@@ -1881,9 +1933,28 @@ fn mount_export(
         } else {
             kit::dialog_header(tk, &t(display), &detail)
         })
+        .children(offers_full.then(|| {
+            check_row(
+                tk,
+                "rep-all-years".into(),
+                &t("chrome:notifications.feedback.fullScope"),
+                None,
+                ui.full_report,
+                |a| {
+                    super::print::dismiss_inline(a);
+                    let ui = &mut a.reports.report;
+                    ui.full_report = !ui.full_report;
+                    ui.include_proof = false;
+                    ui.include_identifiers = false;
+                    ui.popup = None;
+                },
+            )
+        }))
         .children(has_period.then(|| period_picker(app, tk, &mut menus, r, year)))
         .children(format_picker(tk, fmt))
         .children(options);
+    let (kind, _) = super::form_request(app, fmt, year, false);
+    content = content.children(proof_options(app, tk, kind));
     if !ui.valid_selection(fmt) {
         content = content.child(
             text(t(if ui.wallet_error {
@@ -2086,11 +2157,27 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
             a.reports.report.hidden_by_preview = false;
         })
     });
-    let head = lc::card_head(tk, title.clone(), None, grant);
+    let action = if app.reports.comparison.is_some() {
+        lc::inline_status(tk, t("chrome:notifications.feedback.comparingPdf"))
+    } else {
+        w::button(
+            tk,
+            "rep-compare-pdf",
+            Variant::Ghost,
+            Size::Xs,
+            Some(&I::FILE_CHECK),
+            &t("chrome:notifications.feedback.comparePdf"),
+            true,
+        )
+        .help(t("chrome:notifications.feedback.comparePdfHelp"))
+        .on_press(crate::reports::compare::pick)
+    };
+    let head = lc::card_head(tk, title.clone(), None, Some(action));
     let mut reports = card(tk, "rep-files")
         .role("region")
         .label(title)
-        .child(head);
+        .child(head)
+        .children(grant);
     match &ui.status {
         Some(s) if s.year == year => {
             reports = match &s.quarantine {
@@ -2204,6 +2291,43 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
         mount_export(app, cx, tk, layer, r, year, fmt);
     }
     reports.child(rule()).child(list)
+}
+
+#[cfg(test)]
+mod proof_tests {
+    use super::*;
+
+    #[test]
+    fn a_proof_is_only_offered_where_the_file_can_carry_one() {
+        fn view(app: &App, _: &mut Cx<App>) -> El {
+            let kind = if app.reports.report.full_report {
+                "ui.reports.export_austrian_e1kv_pdf"
+            } else {
+                "ui.reports.export_austrian_e1kv_xlsx"
+            };
+            col()
+                .size(400., 400.)
+                .children(proof_options(app, &app.tk(), kind))
+        }
+        let desktop = rune::App::new(rune::AppSpec::<App> {
+            fonts: crate::FONTS,
+            families: (crate::sans_stack(), crate::MONO),
+            setup: Some(crate::setup),
+            ..rune::AppSpec::new("Kassiber", (400., 400.), crate::app::tests::quiet_app, view)
+        });
+        let mut rt = desktop.headless_runtime((400., 400.), rune::Env::new(true, 1.));
+        rt.update(|app, _| {
+            app.reports.report.blockers =
+                crate::app::Load::Ready(serde_json::json!({"ready":true, "proof":true}));
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.find("rep-include-proof").is_none());
+        rt.update(|app, _| app.reports.report.full_report = true);
+        rt.frame(1. / 60.);
+        rt.click("rep-include-proof");
+        rt.frame(1. / 60.);
+        assert!(rt.state.reports.report.include_proof);
+    }
 }
 
 #[cfg(test)]

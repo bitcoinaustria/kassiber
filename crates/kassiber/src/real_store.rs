@@ -11,6 +11,7 @@ mod exchange_read;
 mod journals;
 mod lightning;
 mod onboarding;
+mod proof;
 mod rates_history;
 mod rates_rebuild;
 mod replay;
@@ -1270,6 +1271,161 @@ fn wallet_identity() -> Option<kassiber_wallets::CreationIdentity> {
 }
 
 impl RealBook {
+    fn report(
+        &mut self,
+        command: &str,
+        args: &Value,
+        verification: kassiber_reports::verify_qr::Verification,
+    ) -> Result<Value, AppError> {
+        let comparison_page = verification != kassiber_reports::verify_qr::Verification::Omit;
+        let cli_inspect = command == "source-funds.review-context"
+            && kassiber_envelope::get(args, "attachment_id").is_some_and(kassiber_envelope::truthy);
+        if cli_inspect || command == kassiber_reports::source_funds_inspect::KIND {
+            let paths = context()?
+                .resolve(&ResolveOptions {
+                    data_root: Some(PathBuf::from(&self.data_root)),
+                    ..Default::default()
+                })
+                .map_err(error)?;
+            return kassiber_reports::source_funds_inspect::inspect(
+                self.conn()?,
+                &paths.attachments_root,
+                args,
+                cli_inspect,
+            );
+        }
+        if command == kassiber_journals::audit_package::KIND {
+            let paths = context()?
+                .resolve(&ResolveOptions {
+                    data_root: Some(PathBuf::from(&self.data_root)),
+                    ..Default::default()
+                })
+                .map_err(error)?;
+            return kassiber_journals::audit_package::execute(
+                self.conn()?,
+                args,
+                &paths.exports_root,
+                &paths.attachments_root,
+                &ReportSources,
+            );
+        }
+        if matches!(
+            command,
+            "reports.privacy-mirror" | "ui.reports.privacy_mirror"
+        ) {
+            return kassiber_reports::privacy_mirror::execute_with_index(
+                self.conn()?,
+                command,
+                args,
+                &mut AnalysisSources::default(),
+            );
+        }
+        if command == lightning::SNAPSHOT {
+            return lightning::execute(
+                self.conn()?,
+                &self.backends,
+                args,
+                self.lightning_gate.clone(),
+                crate::version::current(),
+            );
+        }
+        if kassiber_reports::export_request::handles(command) {
+            let paths = context()?
+                .resolve(&ResolveOptions {
+                    data_root: Some(PathBuf::from(&self.data_root)),
+                    ..Default::default()
+                })
+                .map_err(error)?;
+            let mut args = args.clone();
+            if command == "reports.cross-check" {
+                if let Some(raw) = kassiber_envelope::get(&args, "xlsx")
+                    .filter(|v| kassiber_envelope::truthy(v))
+                    .map(kassiber_envelope::py_str)
+                {
+                    let path = context()?.expand_user(Path::new(&raw)).map_err(error)?;
+                    if let Value::Dict(fields) = &mut args {
+                        for (k, v) in fields {
+                            if *k == "xlsx".into() {
+                                *v = kassiber_envelope::s(path.to_string_lossy().into_owned());
+                            }
+                        }
+                    }
+                }
+            }
+            if !command.starts_with("ui.") {
+                let key = if command == "reports.export-austrian-e1kv-csv" {
+                    "dir"
+                } else {
+                    "file"
+                };
+                let raw = kassiber_envelope::get(&args, key)
+                    .map(kassiber_envelope::py_str)
+                    .unwrap_or_default();
+                let path = context()?.expand_user(Path::new(&raw)).map_err(error)?;
+                if let Value::Dict(fields) = &mut args {
+                    for (k, v) in fields {
+                        if *k == key.into() {
+                            *v = kassiber_envelope::s(path.to_string_lossy().into_owned());
+                        }
+                    }
+                }
+            }
+            if verification == kassiber_reports::verify_qr::Verification::Prove {
+                let root = &paths.exports_root;
+                if proof::is_funds(command) {
+                    let conn = self.conn()?;
+                    return proof::funds(conn, &self.backends, command, &args, root, &|| false);
+                }
+                return proof::report(self.conn()?, command, &args, root, &|| false);
+            }
+            if kassiber_reports::source_funds_bundle::COMMANDS.contains(&command) {
+                kassiber_envelope::set(&mut args, "_comparison_page", Value::Bool(comparison_page));
+                return kassiber_reports::source_funds_bundle::execute(
+                    self.conn()?,
+                    command,
+                    &args,
+                    &paths.exports_root,
+                    &paths.attachments_root,
+                    &ReportSources,
+                );
+            }
+            return kassiber_reports::export_request::execute_with_page(
+                verification,
+                self.conn()?,
+                command,
+                &args,
+                &paths.exports_root,
+                &ReportSources,
+            );
+        }
+        if command == "ui.exports.preview" {
+            let conn = self.conn()?;
+            return kassiber_reports::export_preview::preview(
+                conn,
+                args,
+                &ReportSources,
+                &|profile, refs| {
+                    let text = |key| {
+                        kassiber_envelope::get(profile, key)
+                            .map(kassiber_envelope::py_str)
+                            .unwrap_or_default()
+                    };
+                    let (workspace_id, profile_id) = (text("workspace_id"), text("id"));
+                    kassiber_transactions::metadata::bip329_export_records(
+                        conn,
+                        &kassiber_transactions::Scope {
+                            workspace_id: &workspace_id,
+                            profile_id: &profile_id,
+                        },
+                        refs,
+                        "all",
+                    )
+                },
+            );
+        }
+        kassiber_reports::execute_with_sources(self.conn()?, command, args, &ReportSources)
+    }
+
     /// Keeps the responses for the import and answers with their id: a long
     /// history is larger than one daemon request may be.
     fn hold_wasabi_read(&mut self, answer: &mut serde_json::Value) -> Result<(), AppError> {
@@ -2972,6 +3128,10 @@ impl Book for RealBook {
             &dict([("limit", Value::Int(10.into()))]),
         )?;
         let snapshot = kassiber_journals::report_blockers::snapshot(conn, health, coverage)?;
+        let mut snapshot = snapshot;
+        if proof::available() {
+            kassiber_envelope::set(&mut snapshot, "proof", Value::Bool(true));
+        }
         Ok(kassiber_journals::report_blockers::apply_sync_failure(
             snapshot, auto_sync,
         ))
@@ -3108,6 +3268,28 @@ impl Book for RealBook {
         )
         .map_err(review_failure)?;
         Ok(Box::new(ReviewPlan(job)))
+    }
+    fn proof_export_job(
+        &mut self,
+        command: &str,
+        args: &Value,
+    ) -> Result<Option<Box<dyn kassiber_runtime::store::ProofExportJob>>, AppError> {
+        use kassiber_reports::verify_qr;
+        if verify_qr::verification(command, args)? != verify_qr::Verification::Prove {
+            return Ok(None);
+        }
+        let identity = setting(self.conn()?, "database_instance_id")?.unwrap_or_default();
+        Ok(Some(Box::new(proof::Export {
+            data_root: self.data_root.clone(),
+            passphrase: self
+                .db_passphrase
+                .as_ref()
+                .map(|secret| Secret::new(secret.expose().to_owned())),
+            identity,
+            backends: self.backends.clone(),
+            command: command.to_owned(),
+            args: args.clone(),
+        })))
     }
     fn metadata(
         &mut self,
@@ -3360,143 +3542,20 @@ impl Book for RealBook {
             self.backends.configured(name).cloned()
         })
     }
+    /// Every report and export of the CLI, the daemon and its AI tools. A
+    /// finished export gets its check code here, whichever writer made it.
     fn reports(&mut self, command: &str, args: &Value) -> Result<Value, AppError> {
-        let cli_inspect = command == "source-funds.review-context"
-            && kassiber_envelope::get(args, "attachment_id").is_some_and(kassiber_envelope::truthy);
-        if cli_inspect || command == kassiber_reports::source_funds_inspect::KIND {
-            let paths = context()?
-                .resolve(&ResolveOptions {
-                    data_root: Some(PathBuf::from(&self.data_root)),
-                    ..Default::default()
-                })
-                .map_err(error)?;
-            return kassiber_reports::source_funds_inspect::inspect(
-                self.conn()?,
-                &paths.attachments_root,
-                args,
-                cli_inspect,
-            );
+        use kassiber_reports::verify_qr;
+        let verification = verify_qr::verification(command, args)?;
+        let mut request = args.clone();
+        if let Value::Dict(fields) = &mut request {
+            fields.retain(|(key, _)| {
+                *key != verify_qr::OPT_OUT.into() && *key != verify_qr::OPT_IN.into()
+            });
         }
-        if command == kassiber_journals::audit_package::KIND {
-            let paths = context()?
-                .resolve(&ResolveOptions {
-                    data_root: Some(PathBuf::from(&self.data_root)),
-                    ..Default::default()
-                })
-                .map_err(error)?;
-            return kassiber_journals::audit_package::execute(
-                self.conn()?,
-                args,
-                &paths.exports_root,
-                &paths.attachments_root,
-                &ReportSources,
-            );
-        }
-        if matches!(
-            command,
-            "reports.privacy-mirror" | "ui.reports.privacy_mirror"
-        ) {
-            return kassiber_reports::privacy_mirror::execute_with_index(
-                self.conn()?,
-                command,
-                args,
-                &mut AnalysisSources::default(),
-            );
-        }
-        if command == lightning::SNAPSHOT {
-            return lightning::execute(
-                self.conn()?,
-                &self.backends,
-                args,
-                self.lightning_gate.clone(),
-                crate::version::current(),
-            );
-        }
-        if kassiber_reports::export_request::handles(command) {
-            let paths = context()?
-                .resolve(&ResolveOptions {
-                    data_root: Some(PathBuf::from(&self.data_root)),
-                    ..Default::default()
-                })
-                .map_err(error)?;
-            let mut args = args.clone();
-            if command == "reports.cross-check" {
-                if let Some(raw) = kassiber_envelope::get(&args, "xlsx")
-                    .filter(|v| kassiber_envelope::truthy(v))
-                    .map(kassiber_envelope::py_str)
-                {
-                    let path = context()?.expand_user(Path::new(&raw)).map_err(error)?;
-                    if let Value::Dict(fields) = &mut args {
-                        for (k, v) in fields {
-                            if *k == "xlsx".into() {
-                                *v = kassiber_envelope::s(path.to_string_lossy().into_owned());
-                            }
-                        }
-                    }
-                }
-            }
-            if !command.starts_with("ui.") {
-                let key = if command == "reports.export-austrian-e1kv-csv" {
-                    "dir"
-                } else {
-                    "file"
-                };
-                let raw = kassiber_envelope::get(&args, key)
-                    .map(kassiber_envelope::py_str)
-                    .unwrap_or_default();
-                let path = context()?.expand_user(Path::new(&raw)).map_err(error)?;
-                if let Value::Dict(fields) = &mut args {
-                    for (k, v) in fields {
-                        if *k == key.into() {
-                            *v = kassiber_envelope::s(path.to_string_lossy().into_owned());
-                        }
-                    }
-                }
-            }
-            if kassiber_reports::source_funds_bundle::COMMANDS.contains(&command) {
-                return kassiber_reports::source_funds_bundle::execute(
-                    self.conn()?,
-                    command,
-                    &args,
-                    &paths.exports_root,
-                    &paths.attachments_root,
-                    &ReportSources,
-                );
-            }
-            return kassiber_reports::export_request::execute(
-                self.conn()?,
-                command,
-                &args,
-                &paths.exports_root,
-                &ReportSources,
-            );
-        }
-        if command == "ui.exports.preview" {
-            let conn = self.conn()?;
-            return kassiber_reports::export_preview::preview(
-                conn,
-                args,
-                &ReportSources,
-                &|profile, refs| {
-                    let text = |key| {
-                        kassiber_envelope::get(profile, key)
-                            .map(kassiber_envelope::py_str)
-                            .unwrap_or_default()
-                    };
-                    let (workspace_id, profile_id) = (text("workspace_id"), text("id"));
-                    kassiber_transactions::metadata::bip329_export_records(
-                        conn,
-                        &kassiber_transactions::Scope {
-                            workspace_id: &workspace_id,
-                            profile_id: &profile_id,
-                        },
-                        refs,
-                        "all",
-                    )
-                },
-            );
-        }
-        kassiber_reports::execute_with_sources(self.conn()?, command, args, &ReportSources)
+        let mut result = self.report(command, &request, verification)?;
+        verify_qr::attach(self.conn()?, command, args, &mut result);
+        Ok(result)
     }
     fn derive_wallet(&mut self, request: kassiber_wallets::Derive) -> Result<Value, AppError> {
         kassiber_wallets::derive_wallet(self.conn()?, request)

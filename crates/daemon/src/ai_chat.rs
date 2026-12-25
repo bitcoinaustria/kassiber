@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use kassiber_ai::chat::store::Op;
 use kassiber_ai::chat::{self, ActiveChats, ProviderSnapshot, Turn, TurnHost, Worker};
-use kassiber_ai::executor::{Book as AiBook, Maintenance, PriceReply, PriceStep, ReadHost};
+use kassiber_ai::executor::{Book as AiBook, JobReply, JobStep, Maintenance, ReadHost};
 use kassiber_ai::ToolError;
 use kassiber_envelope::{dict, get, py_str, s, success, AppError};
 use kassiber_pyjson::{BigInt, PyStr, Value};
@@ -128,7 +128,7 @@ enum BookReply {
     Maybe(Result<Maintenance, ToolError>),
     Value(Result<Value, ToolError>),
     Text(Result<String, ToolError>),
-    Prices(Result<PriceReply, ToolError>),
+    Job(Result<JobReply, ToolError>),
     Run(Result<(Value, Option<Value>), ToolError>),
     /// The book is locked: no call runs.
     Locked,
@@ -177,6 +177,31 @@ macro_rules! answer {
             _ => Err(ToolError::Unexpected),
         }
     };
+}
+
+/// A [`JobStep`] that can go to the request loop.
+enum Step {
+    Start(Value),
+    Ask(u64),
+    Stop(u64),
+}
+
+impl Step {
+    fn of(step: JobStep<'_>) -> Self {
+        match step {
+            JobStep::Start(args) => Self::Start(args.clone()),
+            JobStep::Ask(id) => Self::Ask(id),
+            JobStep::Stop(id) => Self::Stop(id),
+        }
+    }
+
+    fn borrowed(&self) -> JobStep<'_> {
+        match self {
+            Self::Start(args) => JobStep::Start(args),
+            Self::Ask(id) => JobStep::Ask(*id),
+            Self::Stop(id) => JobStep::Stop(*id),
+        }
+    }
 }
 
 impl AiBook for ProxyBook<'_> {
@@ -361,18 +386,15 @@ impl AiBook for ProxyBook<'_> {
             authored_source
         ))
     }
-    fn price_history(&mut self, step: PriceStep<'_>) -> Result<PriceReply, ToolError> {
-        match step {
-            PriceStep::Start(args) => {
-                let args = args.clone();
-                answer!(self, Prices, |book: &mut HostBook<'_>| book
-                    .price_history(PriceStep::Start(&args)))
-            }
-            PriceStep::Ask(id) => answer!(self, Prices, |book: &mut HostBook<'_>| book
-                .price_history(PriceStep::Ask(id))),
-            PriceStep::Stop(id) => answer!(self, Prices, |book: &mut HostBook<'_>| book
-                .price_history(PriceStep::Stop(id))),
-        }
+    fn price_history(&mut self, step: JobStep<'_>) -> Result<JobReply, ToolError> {
+        let step = Step::of(step);
+        answer!(self, Job, |book: &mut HostBook<'_>| book
+            .price_history(step.borrowed()))
+    }
+    fn proof_export(&mut self, kind: &str, step: JobStep<'_>) -> Result<JobReply, ToolError> {
+        let (kind, step) = (kind.to_owned(), Step::of(step));
+        answer!(self, Job, |book: &mut HostBook<'_>| book
+            .proof_export(&kind, step.borrowed()))
     }
     fn maintenance_run(
         &mut self,
