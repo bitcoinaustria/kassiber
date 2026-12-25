@@ -1,4 +1,4 @@
-use kassiber_envelope::AppError;
+use kassiber_envelope::{s, AppError};
 use kassiber_pyjson::Value;
 use kassiber_runtime::store::Book;
 use kassiber_transactions::metadata::{Bip329, Command, HistoryOptions, RecordOptions};
@@ -74,6 +74,16 @@ pub fn execute(book: &mut dyn Book, path: &str, ns: &Namespace) -> Result<Value,
             excluded: path == "metadata.exclude" || path.ends_with(".set"),
             reason,
         },
+        "metadata.records.kind.set" if optional("refund_of").is_some() => {
+            Command::Update(Box::new(kassiber_transactions::metadata::GroupedUpdate {
+                transaction,
+                kind: optional("kind").map(s),
+                refund_of: optional("refund_of").map(s),
+                source: "cli".into(),
+                reason: reason.map(Into::into),
+                ..Default::default()
+            }))
+        }
         "metadata.records.kind.set" | "metadata.records.kind.clear" => Command::Kind {
             transaction,
             kind: optional("kind"),

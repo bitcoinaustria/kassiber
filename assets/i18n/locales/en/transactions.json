@@ -184,7 +184,9 @@
       "wasPaid": "No, that was a payment",
       "bridgeText": "Kassiber treats the whole way as your own transfer. Your purchase price and date are kept.",
       "bridgeFee": "The difference of {{amount}} counts as network fees.",
-      "join": "Join them"
+      "join": "Join them",
+      "customer": "From a customer",
+      "customerHint": "Counts as business revenue"
     }
   },
   "confirmation": {
@@ -332,7 +334,9 @@
     "swap": "Swap",
     "transfer": "Transfer",
     "wages": "Wages",
-    "withdrawal": "Withdrawal"
+    "withdrawal": "Withdrawal",
+    "customerPayment": "Customer payment",
+    "refund": "Customer refund"
   },
   "pricingOption": {
     "sourcePrice": {
@@ -396,6 +400,9 @@
     "altTaxfree": {
       "label": "Altbestand tax-free",
       "short": "Alt tax-free"
+    },
+    "customerPayment": {
+      "short": "Business revenue"
     }
   },
   "taxable": {
@@ -1229,7 +1236,7 @@
       "unreviewed": "Unreviewed"
     },
     "commercialKind": {
-      "income": "Income",
+      "income": "Customer payment",
       "expense": "Expense",
       "refund": "Refund",
       "transfer": "Transfer",
@@ -1749,5 +1756,26 @@
       "locktime_height": "Locktime, block height",
       "locktime_time": "Locktime, Unix time"
     }
+  },
+  "refund": {
+    "title": "Refund for",
+    "refunded": "Refunded",
+    "left": "Left after refunds",
+    "btcpay": "Found through the BTCPay invoice.",
+    "which": "Which customer payment did you pay back?",
+    "pick": "Choose payment",
+    "change": "Choose another",
+    "search": "Search name, order or invoice",
+    "loading": "Looking for payments…",
+    "none": "There is no incoming payment before this one.",
+    "noMatch": "No payment matches.",
+    "without": "Without one it still counts as a refund and lowers your revenue.",
+    "cancel": "Cancel",
+    "forget": "Remove link",
+    "proposed": "not confirmed as a refund yet",
+    "unbooked": "Not recorded as a customer payment",
+    "unbookedBody": "No revenue was recorded for this payment, so the refund lowers none.",
+    "unbookedHere": "No revenue was recorded for this payment, so its refund lowers none.",
+    "book": "Record as customer payment"
   }
 }

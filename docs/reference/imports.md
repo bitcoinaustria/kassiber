@@ -945,10 +945,12 @@ A transaction that arrives from anywhere else — a Lightning invoice you were
 paid, a synced deposit, a gift — has no `Type` to carry, so it stays
 **unclassified** and the engine books it as a plain acquisition: cost basis
 recorded, no income declared. That is the safe default, not a verdict. Classify
-it yourself when it was actually earnings:
+it yourself when it was actually earnings, or a
+[customer payment](tax.md#customer-payments-and-refunds) to your business:
 
 ```bash
 kassiber metadata records kind set --transaction <txid> --kind income
+kassiber metadata records kind set --transaction <txid> --kind customer_payment
 ```
 
 The same control is the desktop UI's **Recorded as** field on a transaction's
@@ -1910,7 +1912,8 @@ are suggested only against outbound transactions and review as `refund`,
 invoice JSON remains backend provenance and is not exposed to the desktop
 detail panel. `suggest` creates deterministic review items from
 txid/payment-hash matches, payment-ledger rows, and document/invoice
-references. Review applies the commercial kind such as `income` and can
+references. Review applies the commercial kind (`income` records a
+[`customer_payment`](tax.md#customer-payments-and-refunds)) and can
 apply reviewed pricing. Several payouts proven by one send are reviewed
 together and priced at their combined value.
 

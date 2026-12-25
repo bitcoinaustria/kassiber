@@ -4087,7 +4087,7 @@
   {
    "name": "ui.transactions.metadata.update",
    "wire_name": "ui_transactions_metadata_update",
-   "description": "Update reviewed transaction metadata after explicit consent. Supports notes, tags, exclusion, review/tax state, Austrian overrides, and explicit pricing provenance. Invalidates journals. `kind` declares the tax character of a receipt or disposal the importer could not classify (income, mining, staking, interest, wages, airdrop, hardfork, buy, deposit inbound; sell, withdrawal, spend, gift, donation, lost, stolen outbound; null clears it). Unlike tags it drives the tax engine, and it is rejected on the wrong direction.",
+   "description": "Update reviewed transaction metadata after explicit consent. Supports notes, tags, exclusion, review/tax state, Austrian overrides, and explicit pricing provenance. Invalidates journals. `kind` declares the tax character of a receipt or disposal the importer could not classify (customer_payment, income, mining, staking, interest, wages, airdrop, hardfork, buy, deposit inbound; refund, sell, withdrawal, spend, gift, donation, lost, stolen outbound; null clears it). Unlike tags it drives the tax engine, and it is rejected on the wrong direction. `customer_payment` is a sale by the owner's business and `refund` pays such a customer back; `refund_of` names the payment a refund pays back, null forgets it.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
@@ -4139,6 +4139,12 @@
       ]
      },
      "kind": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "refund_of": {
       "type": [
        "string",
        "null"
@@ -5504,7 +5510,7 @@
   {
    "name": "ui.transactions.commercial_context",
    "wire_name": "ui_transactions_commercial_context",
-   "description": "Read redacted BTCPay invoice/payment and external-document provenance for one transaction.",
+   "description": "Read redacted BTCPay invoice/payment and external-document provenance for one transaction, with the payments a refund pays back. For an outgoing payment `refund_query` also lists incoming payments it may pay back, the likeliest eight first; an empty text searches all.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
@@ -5513,6 +5519,9 @@
     ],
     "properties": {
      "transaction": {
+      "type": "string"
+     },
+     "refund_query": {
       "type": "string"
      }
     }

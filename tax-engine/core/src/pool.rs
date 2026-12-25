@@ -289,8 +289,21 @@ impl MovingAverageAt {
             self.reject_pool_mismatch(lots, state, bound, pool, event)?;
             return Ok(None);
         };
-        let average = self.pool_average(pool)?;
         let taken = consumed(needed, &amount)?;
+        let average = if event.country.returned {
+            // The sale's value leaves with its coins, as if it never entered.
+            // The pool gives no more than it holds; the rest is a gain, as it
+            // left with earlier sales at their average.
+            let unit = div(&event.fiat_taxable_amount(), event.crypto_balance_change())?;
+            let cost = &self.pools.entry(pool.to_owned()).or_default().cost;
+            if gt13(&mul(&unit, &taken)?, cost)? {
+                div(cost, &taken)?
+            } else {
+                unit
+            }
+        } else {
+            self.pool_average(pool)?
+        };
         self.pools
             .entry(pool.to_owned())
             .or_default()

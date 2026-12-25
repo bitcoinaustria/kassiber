@@ -1674,6 +1674,15 @@ fn foot(a: &App, tk: &Tk, q: &Question, working: Option<&str>) -> El {
     )
 }
 
+/// Whether one of the book's wallets belongs to a BTCPay store.
+fn store(a: &App) -> bool {
+    crate::wallets::conn::cached_all(a).iter().any(|c| {
+        [&c.sync_source, &c.sync_mode]
+            .iter()
+            .any(|source| source.as_deref() == Some("btcpay"))
+    })
+}
+
 fn ask(a: &App, tk: &Tk, body: El, q: &Question, incoming: bool) -> El {
     let working = match (&a.txs.answers.saving, &q.step) {
         (Some(s), _) => Some(s.kind),
@@ -1692,7 +1701,7 @@ fn ask(a: &App, tk: &Tk, body: El, q: &Question, incoming: bool) -> El {
         _ => t("transactions:timeline.answer.incomePlain"),
     };
     let stays = || t("transactions:timeline.answer.stays");
-    let answers = if incoming {
+    let mut answers = if incoming {
         vec![
             ("buy", "transactions:timeline.answer.buy", stays()),
             ("income", "transactions:timeline.answer.income", income),
@@ -1703,6 +1712,15 @@ fn ask(a: &App, tk: &Tk, body: El, q: &Question, incoming: bool) -> El {
             ("sell", "transactions:timeline.answer.sell", stays()),
         ]
     };
+    // Only a book with a store has customers to ask about. A refund is rare:
+    // the transaction's Tax tab records it.
+    if incoming && store(a) {
+        answers.push((
+            crate::txdetail::refund::CUSTOMER_PAYMENT,
+            "transactions:timeline.answer.customer",
+            t("transactions:timeline.answer.customerHint"),
+        ));
+    }
     // A second press on a card that just moved on must not answer the next one.
     let id = &q.row.id;
     let mut list = col()

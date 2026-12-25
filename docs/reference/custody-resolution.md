@@ -854,8 +854,8 @@ contribution was, and later spends of that wallet wait behind
 `custody_basis_barrier`. Do not exclude it: that drops a real receipt.
 
 Classify the net receipt instead. The owner's acquisition kind (`income`,
-`buy`, `interest`, `lending_interest`, `mining`, `staking`, `wages`,
-`airdrop`, `hardfork`) supplies the commercial meaning the graph cannot,
+`buy`, `customer_payment`, `interest`, `lending_interest`, `mining`,
+`staking`, `wages`, `airdrop`, `hardfork`) supplies the commercial meaning the graph cannot,
 and the next journal run books the net amount as that acquisition at market
 value. The wallet's own input never left the wallet, so its lots stay where
 they were. If another input belongs to one of your wallets, connect that

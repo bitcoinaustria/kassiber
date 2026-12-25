@@ -152,6 +152,15 @@ pub fn page(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let figures = breakdown(app, cx, tk, layer, &report, year, hidden, width)
         .children(crate::reports::plan::section(app, tk, &report, year))
         .child(rules(tk, &report, ui.show_rules));
+    let figures = match customers(tk, &report, year, hidden) {
+        Some(customers) => col()
+            .w_full()
+            .min_w(0.)
+            .gap(tk.card_gap())
+            .child(figures)
+            .child(customers),
+        None => figures,
+    };
     let exports = files::panel(app, cx, tk, layer, &report, year);
     // Keep the export choices near the figures even in a single column.
     // Leave room for saved-file actions in the two-column layout.
@@ -521,6 +530,87 @@ pub(super) fn transactions_link(tk: &Tk, key: String, row_: &model::BreakdownRow
     .label(name)
     .help(label)
     .on_press(move |a: &mut App| a.navigate(&href))
+}
+
+/// The year's revenue from customers, beside the crypto fields that do not contain it.
+fn customers(tk: &Tk, r: &Report, year: i32, hidden: bool) -> Option<El> {
+    let rows = model::customers(r, year);
+    if rows.is_empty() || r.needs_journals {
+        return None;
+    }
+    let title = t("reports:customers.title");
+    let line = || {
+        row()
+            .w_full()
+            .center_y()
+            .gap(tk.r(0.75))
+            .px(tk.r(EDGE))
+            .py(tk.r(0.625))
+            .border_sides([1., 0., 0., 0.], tk.border)
+            .border_layout()
+    };
+    let money = |v: f64, weight: f32| {
+        let shown = format::fiat(v, &r.fiat);
+        sensitive(shown, tnum(tk.tsm(weight)), tk.fg, hidden)
+    };
+    let mut card = card(tk, "rep-customers")
+        .role("region")
+        .label(title.clone())
+        .child(lc::card_head(tk, title, None, None));
+    for source in &rows {
+        let ink = if source.attention {
+            tk.warn.solid
+        } else {
+            tk.fg
+        };
+        let mut item = line()
+            .child(
+                text(source.label.clone())
+                    .font(tk.tsm(400.))
+                    .color(ink)
+                    .grow(1.)
+                    .w(0.)
+                    .min_w(0.)
+                    .wrap(),
+            )
+            .child(transactions_link(
+                tk,
+                format!("rep-{}-link", source.key),
+                source,
+            ));
+        // One width for the amounts keeps the counts beside them in a column.
+        let amount = source.amount.map(|amount| money(amount, 500.));
+        item = item.child(row().min_w(tk.r(6.5)).justify_end().children(amount));
+        card = card.child(item);
+    }
+    if let Some(revenue) = r.customers["netEur"].as_f64() {
+        card = card.child(
+            line()
+                .child(
+                    text(t("reports:customers.revenue"))
+                        .font(tk.tsm(600.))
+                        .color(tk.fg)
+                        .grow(1.),
+                )
+                .child(money(revenue, 600.)),
+        );
+    }
+    let note = if r.region() == Region::At {
+        "reports:customers.noteAt"
+    } else {
+        "reports:customers.note"
+    };
+    Some(
+        card.child(
+            line().child(
+                text(t(note))
+                    .font(tk.txs(400.))
+                    .color(tk.muted_fg)
+                    .w_full()
+                    .wrap(),
+            ),
+        ),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

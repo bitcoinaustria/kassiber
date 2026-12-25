@@ -1500,7 +1500,10 @@ payment quote. The applied transaction price can have a different source.
 `payout_batch` summarises several payouts proven by the same send
 (count, summed amount and fiat value), which review together, and
 `btcpay_freshness` gives each contributing store's last successful refresh and
-`stale` flag. The payload is a redacted UI read model; it does not expose raw
+`stale` flag. `refund` names the payments an outgoing transaction pays back
+(`sales`) or the refunds an incoming one got (`refunds`); with `refund_query`
+it also lists up to eight incoming payments a refund may belong to
+([customer payments and refunds](tax.md#customer-payments-and-refunds)). The payload is a redacted UI read model; it does not expose raw
 BTCPay invoice JSON, rejected matches, payment hashes, destination addresses,
 full origin URLs, payment-method configuration, descriptors, xpubs, or API
 tokens.
@@ -1530,10 +1533,11 @@ transaction tag set (creating missing tag rows), updates the exclusion flag, and
 invalidates processed journals so reports are rebuilt before use.
 
 The same grouped save accepts `review_status`, `taxable`, `at_regime`,
-`at_category`, `kind`, `source`, `reason`, and pricing fields `fiat_currency`,
+`at_category`, `kind`, `refund_of`, `source`, `reason`, and pricing fields `fiat_currency`,
 `fiat_rate`, `fiat_value`, `pricing_source_kind`, `pricing_quality` and
 `pricing_external_ref`. Omitted fields preserve authored state; explicit null
-clears nullable note/review/tax fields. Null tags preserve the current set,
+clears nullable note/review/tax fields. `refund_of` names the incoming payment
+an outgoing refund pays back. Null tags preserve the current set,
 while an empty array clears it. Prices must be finite decimals and preserve
 their exact scale; missing rate/value is derived from the observed amount.
 Exclusion preserves active custody evidence and kind overrides validate the

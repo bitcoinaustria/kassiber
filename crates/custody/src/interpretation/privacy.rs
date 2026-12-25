@@ -17,9 +17,10 @@ const LIKELY: [&str; 5] = [
 /// Acquisition kinds the owner can give a collaborative receipt's net amount
 /// (`kind_override`, the acquisition review). `deposit` says nothing about
 /// where the value came from, so it does not count.
-const RECEIPT_KINDS: [&str; 9] = [
+const RECEIPT_KINDS: [&str; 10] = [
     "airdrop",
     "buy",
+    "customer_payment",
     "hardfork",
     "income",
     "interest",

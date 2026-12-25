@@ -547,6 +547,18 @@ pub fn report(
             s("Lightning routing fees are treated as laufende Einkuenfte at fair market value."),
         ));
     }
+    let customers = customers::year(conn, &id, year, tax_years::Cut::of(conn, profile)?)?;
+    if !customers.is_empty() {
+        let amount = |d: &Decimal| d.to_fixed_places(2, Rounding::HalfUp).map_err(arithmetic);
+        assumptions.push(assumption(
+            "AT-CUSTOMER-PAYMENTS",
+            s(format!(
+                "Customer payments of EUR {} and refunds of EUR {} are business receipts, valued on the day of each payment. They are not laufende Einkuenfte (§ 27b Abs 2 EStG) and not in KZ 172; state them with the business income. A refund of at most the coins its payment brought undoes that sale at its own value, without a gain; a Steuerberater confirms this treatment.",
+                amount(&customers.received)?,
+                amount(&customers.refunded)?,
+            )),
+        ));
+    }
     if year == E1KV_FIRST_TAX_YEAR {
         assumptions.push(assumption("AT-2022-OPTION", s(OPTION_2022)));
     }

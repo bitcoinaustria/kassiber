@@ -30,8 +30,9 @@ const GROUPS: [&[&str]; 3] = [
 ];
 
 /// Kinds already booked as income. Any other kind, also an unknown one, gets the reminder.
-const INCOME_KINDS: [&str; 11] = [
+const INCOME_KINDS: [&str; 12] = [
     "income",
+    super::refund::CUSTOMER_PAYMENT,
     "routing_income",
     "wages",
     "mining",

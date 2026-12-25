@@ -95,6 +95,8 @@ pub struct Report {
     pub breakdown: Vec<Bucket>,
     pub fields: Vec<Field>,
     pub country_figures: Value,
+    /// Customer payments and refunds of the year, absent without any.
+    pub customers: Value,
     pub e1kv_applies: Option<bool>,
     pub tax_rate: Option<String>,
     /// `indicativeTax` present: (estimated cents or None, progressive cents sum, notes).
@@ -172,6 +174,7 @@ impl Report {
                 .unwrap_or_default(),
             jurisdiction: s(&d["jurisdictionCode"]),
             country_figures: d["countryFigures"].clone(),
+            customers: d["customers"].clone(),
             fiat: d["fiatCurrency"].as_str().unwrap_or("EUR").to_uppercase(),
             method: s(&d["method"]),
             long_term_days: d["longTermDays"].as_f64(),
@@ -593,6 +596,46 @@ pub struct BreakdownRow {
     pub attention: bool,
     pub proceeds: f64,
     pub cost: f64,
+}
+
+/// What customers paid the business and got back. The last row counts refunds of payments that
+/// are not booked as customer payments; they take no revenue back.
+pub fn customers(r: &Report, year: i32) -> Vec<BreakdownRow> {
+    let row = |key: &str, links: &str, amount: Option<f64>| {
+        let ids: Option<Vec<String>> = r.customers[links]["transactionIds"].as_array().map(|ids| {
+            ids.iter()
+                .filter_map(|id| id.as_str().map(str::to_owned))
+                .collect()
+        });
+        let count = r.customers[links]["count"].as_u64().unwrap_or(0) as usize;
+        BreakdownRow {
+            key: format!("customers-{key}"),
+            code: None,
+            label: t(&format!("reports:customers.{key}")),
+            note: None,
+            form: String::new(),
+            transaction_count: count,
+            exact: ids.is_some(),
+            href: (count > 0).then(|| r.transactions_href(year, &ids.unwrap_or_default())),
+            amount,
+            amount_cents: None,
+            attention: amount.is_none(),
+            proceeds: 0.,
+            cost: 0.,
+        }
+    };
+    if !r.customers.is_object() {
+        return vec![];
+    }
+    let refunded = r.customers["refundedEur"].as_f64().map(|v| 0. - v);
+    [
+        row("received", "payments", r.customers["receivedEur"].as_f64()),
+        row("refunded", "refunds", refunded),
+        row("unbooked", "withoutRevenue", None),
+    ]
+    .into_iter()
+    .filter(|row| row.transaction_count > 0)
+    .collect()
 }
 
 impl BreakdownRow {

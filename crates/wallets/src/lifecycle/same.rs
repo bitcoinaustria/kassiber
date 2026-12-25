@@ -30,9 +30,10 @@ pub const QUOTE: &str = "quote";
 /// What a source calls the movement, where that decides its tax. Like a quote
 /// it fills a blank, but two sources that say it apart contradict each other.
 pub const KIND: &str = "source_kind";
-const TAX_KINDS: [&str; 19] = [
+const TAX_KINDS: [&str; 21] = [
     "airdrop",
     "buy",
+    "customer_payment",
     "donation",
     "fee",
     "gift",
@@ -44,6 +45,7 @@ const TAX_KINDS: [&str; 19] = [
     "lost",
     "mining",
     "mining_reward",
+    "refund",
     "routing_income",
     "sell",
     "spend",
