@@ -142,7 +142,8 @@ fn a_file_is_booked_once_however_often_and_however_it_is_read() {
     sats["columns"][2]["unit"] = json!("SATS");
     let mut inbound = answered["plan"].clone();
     inbound["kinds"] = json!({"Umbuchung": "Deposit"});
-    for (reading, rows) in [(&sats, 5), (&inbound, 1)] {
+    // As sats the row of 0.0025 is finer than a millisatoshi and stays out.
+    for (reading, rows) in [(&sats, 4), (&inbound, 1)] {
         let refused = import(&desk, reading, None);
         assert_eq!(refused["error"]["code"], "import_changed_rows", "{refused}");
         assert_eq!(refused["error"]["details"]["corrected"], rows, "{refused}");

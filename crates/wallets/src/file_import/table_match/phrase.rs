@@ -84,7 +84,7 @@ fn phrase(run: &[&str]) -> bool {
         run.windows(length).enumerate().any(|(at, words)| {
             let own: BTreeSet<&str> = words.iter().copied().collect();
             let all: usize = own.iter().map(|word| counts[word]).sum();
-            all % length == 0
+            all.is_multiple_of(length)
                 && run[at..].len() >= all
                 && run[at..at + all].chunks(length).all(|copy| copy == words)
                 && bip39::Mnemonic::parse_in_normalized(bip39::Language::English, &words.join(" "))
