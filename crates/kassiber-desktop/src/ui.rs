@@ -158,14 +158,9 @@ pub fn private_editor(tk: &Tk, editor: El, edit: &rune::TextEdit, hidden: bool) 
     let mut frame = col()
         .w_full()
         .radius(tk.r(0.375))
-        .border(
-            1.0,
-            if hidden && edit.focused {
-                tk.ring
-            } else {
-                tk.input
-            },
-        )
+        .border(1.0, if edit.focused { tk.ring } else { tk.input })
+        // The field paints its own fill: keep it inside the border, or only the corners show.
+        .clip_rounded(tk.r(0.375))
         .child(inner);
     if hidden && !edit.text.is_empty() {
         frame = frame.child(
