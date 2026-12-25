@@ -859,11 +859,22 @@ answers:
 | --- | --- |
 | `date_order` | `03/04/2025`, and no day past the 12th in the column |
 | `decimal` | `1.820`, and neither the column nor another one's marks settle it |
-| `unit` | whole amounts from 21 up without a sats header, sats below 1, or a fee that could be coins or money |
+| `unit` | whole amounts from 21 up without a sats header, sats below 1, a unit Kassiber does not know, or a fee that could be coins or money |
 | `currency` | money without a currency |
-| `label` | a row type Kassiber does not know, or a transfer without a sign |
+| `label` | a row type Kassiber does not know, a transfer without a sign, or an unknown status |
 | `no_type` | no column says what a row is |
 | `fee_included` | nothing shows whether an amount has its fee in it |
+
+**Units.** BTC, sats, mBTC, bits (µBTC), kSats and msat are converted exactly
+when the header, a unit column or the cell names them. Any other word for
+bitcoin (`nBTC`, `MSats`, `Tsd. Sats`) is asked, with no suggestion. An amount
+finer than 1 msat in a unit other than BTC or L-BTC stays out (`amount`).
+
+**Status.** With a status column only final rows are booked (`Completed`,
+`Ausgeführt`). Anything else Kassiber knows (`Pending`, `In Bearbeitung`,
+`Refunded`, `Cancelled`) is skipped. An unknown status, a blank or a number is
+a `label` question with the options `final` and `skip`; its `column` is the
+status column and the answer goes to `kinds`.
 
 A price per coin settles `fee_included` for fees in money: 0.01 x 60,000 is
 600, so a total of 601.20 has the fee of 1.20 in it. A plan that is sent back
@@ -875,7 +886,7 @@ holds only what is settled, so it never answers a question by accident.
 - rows priced in another currency than the book's (`currency`). Set the total,
   the price and the fee to `ignore` to import them without a price;
 - a sign against the row's type (`no_direction`);
-- cancelled, failed and pending rows of a status column, and closing totals.
+- rows whose status is not final, and closing totals (`other`).
 
 Times without an offset are read as UTC unless the plan names a `timezone`.
 
@@ -891,7 +902,8 @@ The next file with these columns asks nothing, unless its figures contradict
 it. The last 64 are kept; wiping a book's data deletes them.
 
 Files with keys or recovery words are refused. A column that only repeats a
-few words (`Deposit`, `Sell`) is not taken for a phrase here.
+few words (`Deposit`, `Sell`) is not taken for a phrase here. A run of five or
+more different words with a valid checksum is.
 
 ### Mapping the columns yourself (`--column-map`)
 
