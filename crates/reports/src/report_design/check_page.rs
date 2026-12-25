@@ -114,22 +114,22 @@ fn path(doc: &Document, facts: &Value) -> Value {
     let btc = btc.parse().unwrap_or_else(|_| Decimal::zero());
     let fact =
         |label: &str, shown: String| obj([("label", s(doc.lang.t(label))), ("value", s(shown))]);
-    let mut out = vec![
-        fact(
-            "proof.funds.deposit",
-            format!("{} BTC", doc.lang.number(&btc, places as _)),
-        ),
-        fact(
-            "proof.funds.transactions",
-            number("transactions").to_string(),
-        ),
-    ];
+    let mut out = vec![fact(
+        "proof.funds.deposit",
+        format!("{} BTC", doc.lang.number(&btc, places as _)),
+    )];
     let day = |key| get(facts, key).filter(|day| truthy(day)).map(py_str);
+    let held = day("before").zip(day("signed_on"));
+    if let Some((before, on)) = &held {
+        out.push(fact("proof.funds.held", doc.lang.date(before)));
+        out.push(fact("proof.funds.signed", doc.lang.date(on)));
+    }
+    out.push(fact(
+        "proof.funds.transactions",
+        number("transactions").to_string(),
+    ));
     let since = kassiber_rates::time::epoch(number("since") as i64);
-    if let (Some(before), Some(on)) = (day("before"), day("signed_on")) {
-        out.push(fact("proof.funds.held", doc.lang.date(&before)));
-        out.push(fact("proof.funds.signed", doc.lang.date(&on)));
-    } else if let Some(year) = since.as_deref().and_then(|time| time.get(..4)) {
+    if let (None, Some(year)) = (held, since.as_deref().and_then(|time| time.get(..4))) {
         // The oldest coin. With a day for all of them this would only confuse.
         out.push(fact("proof.funds.since", year.to_owned()));
     }
@@ -361,7 +361,7 @@ mod tests {
             .map(|fact| (text(fact, "label"), text(fact, "value")))
             .collect();
         assert_eq!(
-            shown[2..],
+            shown[1..3],
             [
                 ("In eigenen Wallets vor dem".into(), "01.03.2021".into()),
                 ("Wallet-Signatur".into(), "25.12.2026".into())
