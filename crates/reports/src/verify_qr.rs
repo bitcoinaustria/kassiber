@@ -33,6 +33,11 @@ pub enum Verification {
 /// The first year whose form has fields for crypto assets.
 pub const FIRST_FORM_YEAR: i32 = kassiber_tax_core::ledger::form::E1KV_FIRST_YEAR;
 
+/// The year of such a form, read as the export itself reads it.
+pub fn form_year(year: &Value) -> Result<i64> {
+    crate::austrian::normalize_tax_year(year)
+}
+
 /// Whether `command` saves Austria's tax form of one year as a PDF.
 pub fn tax_form(command: &str) -> bool {
     matches!(

@@ -122,10 +122,12 @@ The result is one of these:
 | Not finished | This computer had no memory or no temporary folder for the check. It says nothing about the file |
 | Newer | The proof has a higher version. Update Kassiber or use the page |
 
-Kassiber compares proceeds, cost basis, gain and method in a tax report, and
-the year and every figure of a form, with the proven ones (PDF, XLSX and CSV
-ZIP, with or without names) and refuses a file that shows others, in its
-summary or on its proof page. A report from another version may be laid out
+Kassiber compares proceeds, cost basis, gain and method in a tax report (PDF,
+XLSX and CSV ZIP, with or without names) with the proven ones, and refuses a
+file that shows others in its summary or on its proof page. In a PDF it also
+compares the year and every figure of a form, in the table to copy from too. A
+workbook or a ZIP is compared by its three totals only, and the app names no
+form for it. A report from another version may be laid out
 differently. When Kassiber cannot read the totals in a file, it shows the
 proven ones and asks the reader to compare them. The browser shows the proven
 totals and leaves that comparison to the reader. Both refuse a proof made with

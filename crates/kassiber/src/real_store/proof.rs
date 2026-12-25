@@ -24,22 +24,15 @@ fn form_year(command: &str, args: &Value) -> Result<Option<u16>, AppError> {
     if !kassiber_reports::verify_qr::tax_form(command) {
         return Ok(None);
     }
-    let year = match get(args, "year") {
-        Some(Value::Int(year)) => u16::try_from(year.clone()).ok(),
-        Some(Value::Str(year)) => year.as_str().and_then(|year| year.parse().ok()),
-        _ => None,
-    };
-    let year = year
-        .filter(|year| *year > 0)
-        .ok_or_else(|| AppError::new("validation", "--year must be a four-digit tax year"))?;
-    let first = kassiber_reports::verify_qr::FIRST_FORM_YEAR;
-    if i32::from(year) < first {
+    use kassiber_reports::verify_qr::{form_year, FIRST_FORM_YEAR};
+    let year = form_year(get(args, "year").unwrap_or(&Value::Null))?;
+    if year < i64::from(FIRST_FORM_YEAR) {
         return Err(AppError::new(
             "proof_input_refused",
-            format!("The E 1kv has had fields for crypto assets since {first}. Export this year without a proof."),
+            format!("The E 1kv has had fields for crypto assets since {FIRST_FORM_YEAR}. Export this year without a proof."),
         ));
     }
-    Ok(Some(year))
+    Ok(u16::try_from(year).ok())
 }
 
 /// A desktop export with a proof, taken off the open book. It opens the same
