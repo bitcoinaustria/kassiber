@@ -20,7 +20,7 @@ use serde_json::Value;
 /// Custodial platform and broker wallet kinds. A row whose amount turns out
 /// gross (the platform's fee included without saying so) still fails the
 /// exact-amount checks of either rule and keeps its previous treatment.
-pub const KINDS: [&str; 15] = [
+pub const KINDS: [&str; 16] = [
     "21bitcoin",
     "binance",
     "bitcoinde",
@@ -36,6 +36,7 @@ pub const KINDS: [&str; 15] = [
     "pocketbitcoin",
     "river",
     "strike",
+    "traderepublic",
 ];
 
 /// Row kinds of a movement in or out of the platform that amount and time

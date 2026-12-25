@@ -459,6 +459,19 @@ const SIGNATURES: &[(Format, &[&str])] = &[
         ],
     ),
     (
+        Format::Relai,
+        &[
+            "transaction type",
+            "btc amount",
+            "fiat amount (excl. fees)",
+            "operation id",
+        ],
+    ),
+    (
+        Format::TradeRepublic,
+        &["datetime", "asset_class", "shares", "transaction_id"],
+    ),
+    (
         Format::Pocket,
         &["date", "price.currency", "cost.amount", "value.amount"],
     ),

@@ -186,6 +186,8 @@ pub fn execute(
         | "import-21bitcoin"
         | "import-pocket"
         | "import-pocketbitcoin"
+        | "import-relai"
+        | "import-traderepublic"
         | "import-strike"
         | "import-bisq"
         | "import-bitpanda"
@@ -218,6 +220,10 @@ pub fn execute(
                     Some("import-river") => kassiber_wallets::file_import::Format::River,
                     Some("import-coinfinity") => kassiber_wallets::file_import::Format::Coinfinity,
                     Some("import-21bitcoin") => kassiber_wallets::file_import::Format::TwentyOne,
+                    Some("import-relai") => kassiber_wallets::file_import::Format::Relai,
+                    Some("import-traderepublic") => {
+                        kassiber_wallets::file_import::Format::TradeRepublic
+                    }
                     Some("import-strike") => kassiber_wallets::file_import::Format::Strike,
                     Some("import-bisq") => kassiber_wallets::file_import::Format::Bisq,
                     Some("import-bitpanda") => kassiber_wallets::file_import::Format::Bitpanda,

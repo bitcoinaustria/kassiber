@@ -34,6 +34,7 @@ mod markers;
 mod phoenix;
 pub(crate) mod platform_csv;
 mod pocket;
+mod relai;
 mod repeat;
 mod river;
 pub mod samourai;
@@ -44,6 +45,7 @@ pub use changed::{ChangedRows, HINT as CHANGED_ROWS_HINT};
 pub use synthetic::synthetic_csv_identity;
 mod tax_platform;
 pub use tax_platform::{platform_booked_fees, platform_comparison_legs, ComparisonLeg};
+mod traderepublic;
 mod twentyone;
 mod unclassified;
 pub use unclassified::{
@@ -101,6 +103,8 @@ pub enum Format {
     TwentyOne,
     Strike,
     Pocket,
+    Relai,
+    TradeRepublic,
     LedgerLive,
     CoinTracking,
     Blockpit,
@@ -143,6 +147,8 @@ impl Format {
             "coinfinity_csv" => Self::Coinfinity,
             "21bitcoin_csv" => Self::TwentyOne,
             "pocketbitcoin_csv" => Self::Pocket,
+            "relai_csv" => Self::Relai,
+            "traderepublic_csv" => Self::TradeRepublic,
             "strike_csv" => Self::Strike,
             "ledgerlive_csv" => Self::LedgerLive,
             "binance_supplemental_csv" => Self::Binance,
@@ -177,6 +183,8 @@ impl Format {
             Self::TwentyOne => "21bitcoin_csv",
             Self::Strike => "strike_csv",
             Self::Pocket => "pocketbitcoin_csv",
+            Self::Relai => "relai_csv",
+            Self::TradeRepublic => "traderepublic_csv",
             Self::LedgerLive => "ledgerlive_csv",
             Self::CoinTracking => "cointracking_csv",
             Self::Blockpit => "blockpit_csv",
@@ -225,6 +233,8 @@ impl Format {
             Self::TwentyOne => twentyone::parse(csv::load(file)?),
             Self::Strike => strike::parse(csv::load(file)?),
             Self::Pocket => pocket::parse(csv::load(file)?),
+            Self::Relai => relai::parse(csv::load(file)?),
+            Self::TradeRepublic => traderepublic::load(file),
             Self::LedgerLive => ledgerlive::parse(csv::load(file)?, None, &mut Default::default()),
             Self::Ledger => ledger::load(file, None),
         }
@@ -297,7 +307,7 @@ impl Format {
     fn evidence(self) -> bool {
         matches!(
             self,
-            Self::Bull | Self::Coinfinity | Self::Pocket | Self::Binance
+            Self::Bull | Self::Coinfinity | Self::Pocket | Self::Relai | Self::Binance
         )
     }
     fn migration(self) -> bool {
@@ -310,7 +320,7 @@ impl Format {
         }
     }
     fn active(self) -> bool {
-        matches!(self, Self::TwentyOne | Self::Strike)
+        matches!(self, Self::TwentyOne | Self::Strike | Self::TradeRepublic)
             || self == Self::Bisq
             || self == Self::Bitpanda
             || self == Self::Bitvavo
@@ -329,6 +339,8 @@ impl Format {
             Self::Coinfinity => ("Coinfinity", "coinfinity", "coinfinity_rows"),
             Self::Pocket => ("Pocket Bitcoin", "pocketbitcoin", "pocketbitcoin_rows"),
             Self::TwentyOne => ("21bitcoin", "21bitcoin", "twentyonebitcoin_rows"),
+            Self::Relai => ("Relai", "relai", "relai_rows"),
+            Self::TradeRepublic => ("Trade Republic", "traderepublic", "traderepublic_rows"),
             Self::Strike => ("Strike", "strike", "strike_rows"),
             Self::Bisq => ("Bisq", "bisq", "bisq_rows"),
             Self::River => ("River", "river", "river_rows"),

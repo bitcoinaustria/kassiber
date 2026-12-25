@@ -7267,6 +7267,7 @@ fn bark_ledger_switch_keeps_the_sync_provenance_on_on_chain_rows() {
 
 #[rustfmt::skip]
 mod bitcoinde_csv;
+mod broker_csv;
 mod transfer_markers;
 pub(super) use bitcoinde_csv::{import_bitcoinde, BITCOINDE_CSV};
 /// Codex 4660357770: a run records the file as it was parsed. The snapshot

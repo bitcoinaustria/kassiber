@@ -237,6 +237,8 @@ pub const IMPLEMENTED: &[&str] = &[
     "wallets.import-blockpit",
     "wallets.import-binance-supplemental",
     "wallets.import-binance-history",
+    "wallets.import-relai",
+    "wallets.import-traderepublic",
     "wallets.import-pocket",
     "wallets.import-pocketbitcoin",
     "wallets.import-phoenix",

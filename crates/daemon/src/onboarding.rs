@@ -364,7 +364,7 @@ fn import_file(daemon: &mut Daemon, args: &Value) -> Result<DesktopImport, AppEr
         })
     };
     let (wallet, mode, column_map) = match source_format.as_str() {
-        "bullbitcoin_csv" | "coinfinity_csv" | "pocketbitcoin_csv" => {
+        "bullbitcoin_csv" | "coinfinity_csv" | "pocketbitcoin_csv" | "relai_csv" => {
             let wallet = optional_string(args, "wallet")?;
             (
                 wallet,
@@ -386,8 +386,8 @@ fn import_file(daemon: &mut Daemon, args: &Value) -> Result<DesktopImport, AppEr
             };
             (wallet, Some(mode()?.unwrap_or_else(|| usual.into())), None)
         }
-        "strike_csv" | "bisq_csv" | "bitpanda_csv" | "bitvavo_csv" | "bitstamp_csv"
-        | "bitfinex_csv" | "bitcoinde_csv" => {
+        "strike_csv" | "traderepublic_csv" | "bisq_csv" | "bitpanda_csv" | "bitvavo_csv"
+        | "bitstamp_csv" | "bitfinex_csv" | "bitcoinde_csv" => {
             (optional_string(args, "wallet")?, Some("full".into()), None)
         }
         _ => {

@@ -4340,6 +4340,86 @@
     ],
     "rule": "A txid stored in upper case by an import still explains a Coinos counterpart."
   },
+ {
+  "id": "relai-fee-in-cost",
+  "file": "crates/wallets/src/file_import/relai.rs",
+  "find": "        arithmetic(&gross, &fee, '+')?",
+  "replace": "        gross.clone()",
+  "expect_failing": [
+   "relai_prices_the_payment_and_adds_none"
+  ],
+  "rule": "A Relai fee is part of what the purchase cost."
+ },
+ {
+  "id": "relai-fee-off-proceeds",
+  "file": "crates/wallets/src/file_import/relai.rs",
+  "find": "        nonnegative(arithmetic(&gross, &fee, '-')?)?",
+  "replace": "        gross.clone()",
+  "expect_failing": [
+   "relai_reads_a_sale_net_of_its_fee_and_refuses_what_it_does_not_know"
+  ],
+  "rule": "A Relai fee lowers what a sale brought."
+ },
+ {
+  "id": "relai-fee-currency",
+  "file": "crates/wallets/src/file_import/relai.rs",
+  "find": "        if unit != fiat {",
+  "replace": "        if false {",
+  "expect_failing": [
+   "relai_reads_a_sale_net_of_its_fee_and_refuses_what_it_does_not_know"
+  ],
+  "rule": "A Relai fee in another currency than the order is refused."
+ },
+ {
+  "id": "traderepublic-only-bitcoin",
+  "file": "crates/wallets/src/file_import/traderepublic.rs",
+  "find": "        if class != \"CRYPTO\" || symbol != \"BTC\" {",
+  "replace": "        if class != \"CRYPTO\" {",
+  "expect_failing": [
+   "trade_republic_books_only_its_bitcoin_rows"
+  ],
+  "rule": "Only Trade Republic's Bitcoin rows are read."
+ },
+ {
+  "id": "traderepublic-one-account",
+  "file": "crates/wallets/src/file_import/traderepublic.rs",
+  "find": "        if *account.get_or_insert_with(|| holder.clone()) != holder {",
+  "replace": "        if account.get_or_insert_with(|| holder.clone()).is_empty() {",
+  "expect_failing": [
+   "trade_republic_stops_at_a_bitcoin_row_it_cannot_read"
+  ],
+  "rule": "A child's Trade Republic account never joins the parent's."
+ },
+ {
+  "id": "traderepublic-gross-adds-up",
+  "file": "crates/wallets/src/file_import/traderepublic.rs",
+  "find": "        check_gross(line, &btc, &price, &gross)?;",
+  "replace": "        let _ = check_gross(line, &btc, &price, &gross);",
+  "expect_failing": [
+   "trade_republic_stops_at_a_bitcoin_row_it_cannot_read"
+  ],
+  "rule": "A Trade Republic amount that is not shares times price is refused."
+ },
+ {
+  "id": "traderepublic-share-sign",
+  "file": "crates/wallets/src/file_import/traderepublic.rs",
+  "find": "    if positive(&shares)? != (direction == \"inbound\") {",
+  "replace": "    if false {",
+  "expect_failing": [
+   "trade_republic_stops_at_a_bitcoin_row_it_cannot_read"
+  ],
+  "rule": "Trade Republic shares must have the sign of their type."
+ },
+ {
+  "id": "traderepublic-day-only",
+  "file": "crates/wallets/src/file_import/traderepublic.rs",
+  "find": "    if day_only {",
+  "replace": "    if false {",
+  "expect_failing": [
+   "trade_republic_marks_a_booking_known_only_to_the_day"
+  ],
+  "rule": "A Trade Republic booking at midnight sharp is known only to the day."
+ },
   {
     "id": "binance-file-recognised",
     "file": "crates/wallets/src/file_import.rs",
@@ -4349,5 +4429,25 @@
       "a_supplemental_export_chosen_as_the_history_is_recognised"
     ],
     "rule": "A Binance Auto-Invest or dividend export chosen as the Transaction History is read as the export it is."
+  },
+  {
+    "id": "relai-total-not-rate",
+    "file": "crates/wallets/src/file_import/relai.rs",
+    "find": "\"fiat_value\":repr(&value),",
+    "replace": "\"fiat_rate\":c.opt(&[\"BTC Price\"]),\"fiat_value\":repr(&value),",
+    "expect_failing": [
+      "relai_prices_the_payment_and_adds_none"
+    ],
+    "rule": "A Relai price is stored as the total with its fee; a stored rate would price the journals without it."
+  },
+  {
+    "id": "traderepublic-total-not-rate",
+    "file": "crates/wallets/src/file_import/traderepublic.rs",
+    "find": "\"fiat_value\":value.as_ref().map(repr),",
+    "replace": "\"fiat_rate\":value.as_ref().and_then(|_| c.opt(&[\"price\"])),\"fiat_value\":value.as_ref().map(repr),",
+    "expect_failing": [
+      "trade_republic_books_only_its_bitcoin_rows"
+    ],
+    "rule": "A Trade Republic price is stored as the total with its fee; a stored rate would price the journals without it."
   }
 ]

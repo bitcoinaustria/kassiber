@@ -17,6 +17,8 @@ pub const SOURCE_FORMATS: &[&str] = &[
     "coinfinity_csv",
     "21bitcoin_csv",
     "pocketbitcoin_csv",
+    "relai_csv",
+    "traderepublic_csv",
     "strike_csv",
     "bisq_csv",
     "bitfinex_csv",
