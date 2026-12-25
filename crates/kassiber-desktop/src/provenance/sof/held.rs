@@ -108,14 +108,18 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
     }
     if let Some(c) = app.provenance.sof.case.as_mut() {
         c.held.ticket = None;
-        // An error is no answer the user asked for: the proof works without.
-        let signers = r.error.is_none().then(|| r.data.clone());
+        if r.error.is_some() {
+            // The proof works without, and the export checks every signature. What is known stays,
+            // and nothing asks again until the book changes: this runs with every frame.
+            c.held.signers.get_or_insert_with(|| json!({"wallets": []}));
+            return;
+        }
         // Signatures made for another message or other wallets are void.
-        if c.held.signers.is_some() && c.held.signers != signers {
+        let known = c.held.signers.replace(r.data.clone());
+        if known.is_some_and(|known| known != r.data) {
             c.held.on = false;
             c.held.signatures = Default::default();
         }
-        c.held.signers = signers;
     }
 }
 
@@ -338,7 +342,7 @@ mod tests {
     /// A sync can bring the coins the option waited for, or change who has to sign.
     #[test]
     fn a_changed_book_is_asked_again_and_voids_only_what_no_longer_fits() {
-        use crate::app::tests::{answer, drop_answers};
+        use crate::app::tests::{answer, answer_error, drop_answers};
         let mut app = crate::app::tests::quiet_app();
         let mut case = Case::new(&Draft::default(), "");
         case.held = held(1).about("deposit");
@@ -350,7 +354,7 @@ mod tests {
         preview.current = "key".into();
         let shown = json!({"target": {"transaction_id": "deposit"}});
         preview.cache.insert("key".into(), shown);
-        let mut answered = |data: Value| {
+        let mut answered = |data: Option<Value>| {
             app.pending.clear();
             ask(&mut app);
             assert!(app.pending.is_empty(), "nothing changed yet");
@@ -358,14 +362,34 @@ mod tests {
             ask(&mut app);
             drop_answers(&mut app);
             let id = app.pending.keys().next().unwrap().clone();
-            answer(&mut app, &id, KIND, data);
+            match data {
+                Some(data) => answer(&mut app, &id, KIND, data),
+                None => answer_error(&mut app, &id, json!({"code": "busy", "message": "busy"})),
+            }
             app.pump();
             let held = &app.provenance.sof.case.as_ref().unwrap().held;
-            (held.on, held.signatures[0].text.clone())
+            (held.on, held.signatures[0].text.to_string())
         };
-        assert_eq!(answered(same), (true, "IAbc=".into()));
+        assert_eq!(answered(Some(same)), (true, "IAbc=".into()));
+        // One failed question takes nothing away.
+        assert_eq!(answered(None), (true, "IAbc=".into()));
         let other = held(2).signers.unwrap();
-        assert_eq!(answered(other), (false, String::new()));
+        assert_eq!(answered(Some(other)), (false, String::new()));
+
+        // Without an earlier answer it hides the option, and asks no more on its own.
+        let case = app.provenance.sof.case.as_mut().unwrap();
+        case.held = Held::default();
+        app.pending.clear();
+        ask(&mut app);
+        drop_answers(&mut app);
+        let id = app.pending.keys().next().unwrap().clone();
+        answer_error(&mut app, &id, json!({"code": "busy", "message": "busy"}));
+        app.pump();
+        app.sent.clear();
+        ask(&mut app);
+        assert!(app.sent.is_empty());
+        let held = &app.provenance.sof.case.as_ref().unwrap().held;
+        assert!(held.wallets().is_empty());
     }
 
     /// The user goes back to the list and picks another deposit, with the proof still chosen.
