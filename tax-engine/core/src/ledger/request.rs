@@ -334,6 +334,11 @@ pub struct Row {
     /// Absent (and left out) otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub market_value: Option<Dec>,
+    /// The rows of the customer payments this refund pays back. An Austrian
+    /// book undoes the sale for up to the units it brought. Absent (and left
+    /// out) otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub returns: Vec<String>,
 }
 
 /// A row's timestamp: what `timestamp_fields` returned for `occurred_at`.

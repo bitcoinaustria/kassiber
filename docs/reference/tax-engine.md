@@ -366,6 +366,7 @@ A row:
 | `regime_override`, `category_override`, `taxability_off` | The reviewed Austrian overrides: `alt` or `neu`, a category, and `taxability_override == 0` |
 | `privacy_hop`, `hold` | Privacy-hop evidence, and a conflicting-spend or pending-confirmation hold found over all rows of the asset (a conflict wins) |
 | `chain_order` | Chain-order evidence: the move's `(chain, network, txid, asset)` scope and the sorted scopes it spends, or `null` |
+| `returns` | Rows of the customer payments an outbound refund pays back; left out without any. The Austrian moving average hands back up to the units a payment brought at that payment's value, taken out of the Neu pool, so the refund realizes nothing ([customer payments and refunds](tax.md#customer-payments-and-refunds)); every other method ignores it |
 
 The request carries facts, never marker text: the engine derives every
 Austrian marker value itself. Every type rejects unknown fields and missing
