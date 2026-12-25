@@ -654,8 +654,8 @@
   {
     "id": "cache-source",
     "file": "crates/reports/src/holdings.rs",
-    "find": "fetched_at DESC, source ASC\"",
-    "replace": "fetched_at DESC, source DESC\"",
+    "find": "source ASC LIMIT 1",
+    "replace": "source DESC LIMIT 1",
     "expect_failing": [
       "holdings_vectors"
     ],

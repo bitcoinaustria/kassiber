@@ -42,10 +42,11 @@ fn rates(
         if let Some(pair) =
             kassiber_rates::transaction_rate_pair(&asset, &text(profile, "fiat_currency"))
         {
-            for row in sql::optional_rows(conn,"SELECT rate,rate_exact FROM rates_cache WHERE pair=? ORDER BY timestamp DESC, CASE WHEN source='manual' THEN 0 ELSE 1 END ASC, fetched_at DESC, source ASC",[&pair])? {
-                if let Some(rate) = positive(exact(&row, "rate")?) {
+            // A price history can hold millions of rows, so SQL picks the newest.
+            let rows = sql::optional_rows(conn,"SELECT rate,rate_exact FROM rates_cache WHERE pair=? AND rate>0 ORDER BY timestamp DESC, CASE WHEN source='manual' THEN 0 ELSE 1 END ASC, fetched_at DESC, source ASC LIMIT 1",[&pair])?;
+            if let Some(row) = rows.first() {
+                if let Some(rate) = positive(exact(row, "rate")?) {
                     rates.insert(asset, rate);
-                    break;
                 }
             }
         }
