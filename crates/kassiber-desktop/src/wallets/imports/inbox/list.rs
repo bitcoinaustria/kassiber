@@ -937,7 +937,13 @@ fn file_row(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, item: &Item, 
         .center_y()
         .justify_end()
         .gap(tk.r(0.65))
-        .children(aside.map(|s| muted(tk, s).align(rune::Align::End).min_w(0.).shrink()));
+        .children(aside.map(|s| {
+            // One line, however little room there is.
+            revealed(s, Cut::End)
+                .font(tk.txs(400.).features("'tnum' 1"))
+                .color(tk.muted_fg)
+                .shrink()
+        }));
     if entry.is_some() {
         let glyph = if opened {
             &I::CHEVRON_UP

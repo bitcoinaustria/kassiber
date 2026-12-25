@@ -3174,7 +3174,9 @@
       "currency": "In welcher Währung ist „{{value}}“?",
       "currencyBare": "In welcher Währung sind die Beträge?",
       "no_type": "Was sind diese Zeilen?",
-      "fee_included": "Ist die Gebühr schon in der Menge enthalten?"
+      "fee_included": "Ist die Gebühr schon in der Menge enthalten?",
+      "status": "Wurden Zeilen mit dem Status „{{value}}“ ausgeführt?",
+      "statusBare": "Wurden die Zeilen ohne Status ausgeführt?"
     },
     "option": {
       "skip": "Weglassen",
@@ -3188,7 +3190,8 @@
       "no": "Nein",
       "in": "Eingang",
       "out": "Ausgang",
-      "own": "Zwischen meinen eigenen"
+      "own": "Zwischen meinen eigenen",
+      "notDone": "Nein, weglassen"
     },
     "rest": "Weitere",
     "kind": {

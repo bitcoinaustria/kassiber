@@ -79,8 +79,8 @@
     "left_other": "{{count}} files not imported",
     "imported": "Imported",
     "known": "Already there",
-    "inBook_one": "{{count}} already in your book",
-    "inBook_other": "{{count}} already in your book",
+    "inBook_one": "{{count}} already there",
+    "inBook_other": "{{count}} already there",
     "pricesAdded_one": "{{count}} price",
     "pricesAdded_other": "{{count}} prices",
     "kept": "Kassiber reads this file again when you refresh.",
@@ -3174,7 +3174,9 @@
       "currency": "Which currency is “{{value}}” in?",
       "currencyBare": "Which currency are the prices in?",
       "no_type": "What are these rows?",
-      "fee_included": "Is the fee already in the amount?"
+      "fee_included": "Is the fee already in the amount?",
+      "status": "Did rows with the status “{{value}}” go through?",
+      "statusBare": "Did the rows without a status go through?"
     },
     "option": {
       "skip": "Leave out",
@@ -3188,7 +3190,8 @@
       "no": "No",
       "in": "In",
       "out": "Out",
-      "own": "Between my own"
+      "own": "Between my own",
+      "notDone": "No, leave out"
     },
     "rest": "More",
     "kind": {

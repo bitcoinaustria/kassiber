@@ -43,8 +43,9 @@ fn ask_text(app: &App, q: &Question) -> String {
         _ => shown(q.value.as_deref()),
     };
     let example = shown(q.example.as_deref());
-    let bare = format!("connections:columns.ask.{}Bare", q.kind);
-    let key = format!("connections:columns.ask.{}", q.kind);
+    let kind = if q.asks_status() { "status" } else { &q.kind };
+    let bare = format!("connections:columns.ask.{kind}Bare");
+    let key = format!("connections:columns.ask.{kind}");
     let key = if value.is_empty() && has(&bare) {
         bare
     } else {
@@ -58,6 +59,13 @@ fn ask_text(app: &App, q: &Question) -> String {
 
 fn option_label(q: &Question, option: &Value) -> String {
     let raw = option.as_str().unwrap_or("");
+    if q.asks_status() {
+        return t(if raw == "skip" {
+            "connections:columns.option.notDone"
+        } else {
+            "connections:columns.option.yes"
+        });
+    }
     match (q.kind.as_str(), raw) {
         ("label", "Deposit") => t("connections:columns.option.in"),
         ("label", "Withdrawal") => t("connections:columns.option.out"),

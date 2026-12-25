@@ -44,8 +44,8 @@ impl Line {
             let units = crate::custody::components::model::decimal_btc_to_msat(
                 raw.trim_start_matches(['-', '+']),
             );
-            // The rate of a ledger row is per whole coin; amounts are shown as BTC everywhere.
-            (units, if asset == "SATS" { "BTC" } else { asset })
+            // The daemon sends whole coins, whatever unit the file counts in.
+            (units, model::coin(asset).unwrap_or(asset))
         };
         let flow = match b.direction.as_deref() {
             Some("inbound" | "in" | "incoming") => "incoming",
@@ -65,9 +65,9 @@ impl Line {
             _ => String::new(),
         };
         let fee = match (b.fee.as_deref(), b.fee_asset.as_deref()) {
-            (Some(raw), Some(a @ ("BTC" | "LBTC" | "SATS"))) => match coins(raw) {
+            (Some(raw), Some(unit)) if model::coin(unit).is_some() => match coins(raw) {
                 (Some(units), _) if units != 0 => {
-                    let a = if a == "SATS" { "BTC" } else { a };
+                    let a = model::coin(unit).unwrap_or("BTC");
                     let shown = amount_text(Some(units), a);
                     shown.trim_start_matches(['+', ' ']).to_owned()
                 }

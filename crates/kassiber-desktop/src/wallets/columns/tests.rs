@@ -482,3 +482,88 @@ fn a_word_is_first_asked_for_its_plain_meaning() {
     q.options.push("Transfer".into());
     assert_eq!(names(q.meanings().0), ["Deposit", "Withdrawal", "Transfer"]);
 }
+
+/// Every unit bitcoin is counted in fits an amount and a fee, never a price. BTC and sats come
+/// first, the rest further down, and the choice goes out as the daemon's own code.
+#[test]
+fn a_column_offers_and_sends_every_unit_of_bitcoin() {
+    let units = [
+        "BTC", "SATS", "mBTC", "bits", "kSats", "msat", "1M sats", "LBTC",
+    ];
+    let column = Column {
+        index: 2,
+        field: "amount".into(),
+        unit: Some("mBTC".into()),
+        units: units.map(str::to_owned).to_vec(),
+        ..Column::default()
+    };
+    let (near, far) = model::choices(&Value::Null, &column);
+    let now = choice("amount", Some("mBTC"));
+    assert_eq!(near[0], now);
+    for unit in ["BTC", "SATS"] {
+        assert!(near.contains(&choice("amount", Some(unit))), "{unit}");
+    }
+    for unit in ["bits", "kSats", "msat", "1M sats", "LBTC"] {
+        assert!(far.contains(&choice("amount", Some(unit))), "{unit}");
+    }
+    assert!(far.contains(&choice("fee", Some("mBTC"))));
+    assert!(far.contains(&choice("price", None)));
+    let sats = choice("amount", Some("1M sats"));
+    let plan = model::set_column(&Value::Null, std::slice::from_ref(&column), 2, &sats);
+    assert_eq!(plan["columns"][0]["unit"], "1M sats");
+    let labels = units.map(table::unit_label);
+    assert_eq!(
+        labels,
+        [
+            "BTC", "sats", "mBTC", "bits", "kSats", "msat", "1M sats", "L-BTC"
+        ]
+    );
+    assert_eq!(
+        units.map(model::coin)[2..],
+        [
+            Some("BTC"),
+            Some("BTC"),
+            Some("BTC"),
+            Some("BTC"),
+            Some("BTC"),
+            Some("LBTC")
+        ]
+    );
+    assert_eq!(model::coin("EUR"), None);
+}
+
+/// A status is asked and answered as one, also when a remembered plan holds the answer.
+#[test]
+fn a_status_is_no_kind_of_entry() {
+    let mut app = page();
+    let q = Question {
+        id: "status:teilweise".into(),
+        ..Question::status("Teilweise")
+    };
+    assert!(q.asks_status() && !Question::word("Ankauf").asks_status());
+    settle(&mut app, &q, &json!("final"));
+    assert_eq!(st(&app).plan["kinds"]["Teilweise"], "final");
+    let answer = Answer {
+        columns: vec![
+            Column {
+                index: 0,
+                field: "type".into(),
+                ..Column::default()
+            },
+            Column {
+                index: 1,
+                field: "ignore".into(),
+                ..Column::default()
+            },
+        ],
+        rows: vec![model::Raw {
+            row: 1,
+            cells: vec!["Umbuchung".into(), "Teilweise".into()],
+        }],
+        ..Answer::default()
+    };
+    let status = |word: &str, to: &str| model::is_status(&answer, &Value::Null, word, &json!(to));
+    assert!(status("Teilweise", "final") && status("teilweise", "skip"));
+    assert!(!status("Umbuchung", "skip") && !status("Umbuchung", "Deposit"));
+    assert!(!status("Elsewhere", "skip"));
+}

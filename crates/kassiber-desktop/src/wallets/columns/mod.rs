@@ -242,7 +242,14 @@ fn settled(s: &State) -> Vec<(model::Question, Value)> {
     let words = s.plan["kinds"].as_object().into_iter().flatten();
     let words = words.map(|(word, to)| {
         let own = s.settled.iter().find(|q| q.is_about(word));
-        let q = own.cloned().unwrap_or_else(|| model::Question::word(word));
+        let status = |a| model::is_status(a, &s.plan, word, to);
+        let q = own.cloned().unwrap_or_else(|| {
+            if s.answer.as_ref().is_some_and(status) {
+                model::Question::status(word)
+            } else {
+                model::Question::word(word)
+            }
+        });
         (q, to.clone())
     });
     let others = s.settled.iter().filter(|q| q.kind != "label");
