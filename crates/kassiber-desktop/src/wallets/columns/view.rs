@@ -1,11 +1,9 @@
-//! The page around the file's table: its name, where the rows go, the one import button, and what
-//! an import did.
+//! The page around the file's table: its name, where the rows go and the one import button.
 
 use rune::{El, TextEdit, Tx, col, row, text, text_input};
 
-use super::model::LeftOut;
 use super::table::{mount, pill, toggle};
-use super::{Menu, Receipt, State, Target, st, stm};
+use super::{Menu, State, Target, st, stm};
 use crate::app::App;
 use crate::i18n::{has, t, tc, tr};
 use crate::icons as I;
@@ -15,7 +13,6 @@ use crate::ui::ic;
 use crate::ui::kit_menu::{Entry, Item};
 use crate::ui::oneline::{Cut, revealed};
 use crate::ui::popup::{Kind, trigger};
-use crate::ui::table as tb;
 
 const FIELD: &str = "columns-rename-field";
 
@@ -30,7 +27,7 @@ pub(super) fn heading(tk: &Tk, key: &str) -> El {
         .role("heading")
 }
 
-pub(super) fn reason(code: &str) -> String {
+pub(crate) fn reason(code: &str) -> String {
     let key = format!("connections:columns.reason.{code}");
     t(if has(&key) {
         &key
@@ -70,19 +67,8 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 ),
         );
     }
-    if let Some((refusal, ..)) = &s.refused {
-        page = page.child(crate::wallets::reimport::refusal_view(
-            app,
-            tk,
-            "columns-refusal",
-            refusal,
-            false,
-            s.applying.is_some(),
-            super::resolve,
-        ));
-    }
-    if let Some(receipt) = &s.receipt {
-        return page.child(result(tk, receipt));
+    if s.overlap {
+        page = page.child(overlap(tk));
     }
     let Some(a) = &s.answer else {
         if s.error.is_none() {
@@ -145,7 +131,7 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .min_h(tk.r(2.))
         .child(head.shrink())
         .child(row().grow(1.));
-    let Some(a) = s.answer.as_ref().filter(|_| s.receipt.is_none()) else {
+    let Some(a) = &s.answer else {
         return line;
     };
     if app.prefs.hide_shares() {
@@ -167,7 +153,11 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .role("status"),
         );
     }
-    let busy = s.applying.is_some();
+    if s.overlap {
+        // The question has the button.
+        return line.child(actions.child(wallet(app, tk, layer, s)));
+    }
+    let busy = super::busy(app);
     let ready = a.counts.ready;
     let label = match (busy, ready) {
         (true, _) => t("connections:columns.importing"),
@@ -193,7 +183,7 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
 }
 
 fn sheet(tk: &Tk, layer: &mut Vec<El>, s: &State) -> Option<El> {
-    let file = &s.answer.as_ref().filter(|_| s.receipt.is_none())?.file;
+    let file = &s.answer.as_ref()?.file;
     if file.sheets.len() < 2 {
         return None;
     }
@@ -253,6 +243,7 @@ fn wallet(app: &App, tk: &Tk, layer: &mut Vec<El>, s: &State) -> El {
             .on_select(move |a: &mut App| {
                 let s = stm(a);
                 s.menu = None;
+                s.overlap = false;
                 if !new {
                     s.target = Some(Target::New(None));
                 }
@@ -284,6 +275,7 @@ fn wallet(app: &App, tk: &Tk, layer: &mut Vec<El>, s: &State) -> El {
                             .on_select(move |a: &mut App| {
                                 let s = stm(a);
                                 s.menu = None;
+                                s.overlap = false;
                                 s.target = Some(Target::Wallet(to.clone()));
                             }),
                     )
@@ -300,7 +292,7 @@ fn wallet(app: &App, tk: &Tk, layer: &mut Vec<El>, s: &State) -> El {
     let b = pill(tk, anchor.into(), new.then_some(&I::PLUS), &label, true)
         .max_w(tk.r(16.))
         .label(aria);
-    if s.applying.is_some() {
+    if super::busy(app) {
         return b.disabled(true).opacity(0.5);
     }
     trigger(b, Kind::Menu, open, |a: &mut App| toggle(a, Menu::Wallet))
@@ -362,102 +354,32 @@ fn remembered(tk: &Tk) -> El {
         )
 }
 
-fn result(tk: &Tk, receipt: &Receipt) -> El {
-    let wallet = receipt.label.clone();
-    let done = row()
-        .key("columns-result")
+/// The book has some of these rows, read another way. Nothing is stored before the answer.
+fn overlap(tk: &Tk) -> El {
+    row()
+        .key("columns-overlap")
         .w_full()
         .flex_wrap()
         .center_y()
         .gap(tk.r(0.625))
-        .role("status")
-        .child(ic(&I::CIRCLE_CHECK, tk.r(1.125), tk.good.text).a11y_hidden())
+        .role("alert")
         .child(
-            text(tr(
-                "connections:columns.done",
-                &[
-                    ("wallet", &receipt.label),
-                    ("counts", &receipt.counts.text()),
-                ],
-            ))
-            .font(tk.tsm(500.).features("'tnum' 1"))
-            .color(tk.fg)
-            .wrap()
-            .shrink(),
+            text(t("connections:columns.overlap"))
+                .font(tk.tsm(500.))
+                .color(tk.fg)
+                .wrap()
+                .shrink(),
         )
-        .child(row().grow(1.))
         .child(
-            button::button_trailing(
+            button(
                 tk,
-                "columns-transactions",
+                "columns-others",
                 Variant::Default,
                 Size::Sm,
                 None,
-                &t("connections:columns.transactions"),
-                &I::ARROW_RIGHT,
+                &t("connections:columns.others"),
                 true,
             )
-            .role("link")
-            .on_press(move |a: &mut App| {
-                a.navigate(&format!(
-                    "/transactions?wallet={}",
-                    crate::transactions::encode(&wallet)
-                ))
-            }),
-        );
-    let mut out = col()
-        .key("columns-done")
-        .w_full()
-        .gap(tk.r(1.5))
-        .child(done);
-    if !receipt.left_out.is_empty() {
-        out = out.child(left_out(tk, &receipt.left_out));
-    }
-    out
-}
-
-fn left_out(tk: &Tk, rows: &[LeftOut]) -> El {
-    let mut list = col().w_full().role("list");
-    for (i, r) in rows.iter().enumerate() {
-        list = list.child(
-            tb::tr(tk, i + 1 == rows.len())
-                .key(format!("columns-left-{i}"))
-                .min_h(tk.r(2.5))
-                .gap(tk.r(1.))
-                .role("listitem")
-                .child(
-                    text(reason(&r.reason))
-                        .font(tk.tsm(400.))
-                        .color(tk.fg)
-                        .wrap()
-                        .grow(1.)
-                        .w(0.),
-                )
-                .child(quiet(tk, tc("connections:columns.rows", r.count, &[])).single_line()),
-        );
-    }
-    col()
-        .key("columns-left")
-        .w_full()
-        .gap(tk.r(0.25))
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .justify_between()
-                .child(heading(tk, "connections:columns.leftOut"))
-                .child(
-                    button(
-                        tk,
-                        "columns-again",
-                        Variant::Link,
-                        Size::Xs,
-                        None,
-                        &t("connections:columns.again"),
-                        true,
-                    )
-                    .on_press(super::again),
-                ),
+            .on_press(|a: &mut App| super::send(a, true)),
         )
-        .child(list)
 }

@@ -53,6 +53,9 @@ fn takes(field: &str, unit: &str) -> bool {
 
 #[derive(Clone, Debug, Default, Deserialize)]
 pub(super) struct Answer {
+    /// Of the file, as Smart Import knows it.
+    #[serde(default)]
+    pub digest: String,
     pub file: File,
     #[serde(default)]
     pub plan: Value,
@@ -226,7 +229,8 @@ pub(super) fn known_wallet(runs: &[Run], file: &str, plan: &Value) -> Option<Str
             let field = c["field"].as_str().unwrap_or("ignore");
             (c["index"].as_u64(), field.to_owned())
         });
-        columns.filter(|(_, field)| field != "ignore").collect()
+        // Also those nobody reads: another table can have the same first ones.
+        columns.collect()
     };
     let now = used(plan);
     let ours = |r: &&Run| r.source_format == "generic_ledger" && !r.rolled_back;
@@ -234,13 +238,6 @@ pub(super) fn known_wallet(runs: &[Run], file: &str, plan: &Value) -> Option<Str
     let same = runs().find(|r| r.source_filename.as_deref() == Some(file));
     let alike = || runs().find(|r| !now.is_empty() && used(&r.column_map["table_match"]) == now);
     same.or_else(alike)?.wallet_id.clone()
-}
-
-/// Why rows stayed out of an import.
-#[derive(Clone, Debug, Deserialize)]
-pub(super) struct LeftOut {
-    pub reason: String,
-    pub count: usize,
 }
 
 /// A row in a column's menu.

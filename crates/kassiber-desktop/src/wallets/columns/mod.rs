@@ -3,7 +3,8 @@
 //!
 //! [`open`] is the one way in. Every change sends the whole plan to `ui.wallets.table_match`
 //! again; the page keeps what it shows until the answer is in, and only the newest question's
-//! answer counts. The import is `ui.wallets.import_file` with the plan on screen.
+//! answer counts. Import hands the plan on screen to Smart Import, which imports the table like
+//! every other file of a drop and shows what it brought.
 //!
 //! - `model`: the answer and the edits to its plan.
 //! - `view`: the page. `table`: the file with its pills. `questions`, `booked`: what follows it.
@@ -13,10 +14,9 @@ use rune::{TextEdit, Tx};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::app::{App, Reply, Ticket, ToastTone};
+use crate::app::{App, Reply, Ticket};
 use crate::i18n::t;
-use crate::shell::maint;
-use crate::wallets::reimport::{Answer as Changed, Counts, Refusal};
+use crate::wallets::imports;
 
 mod booked;
 mod model;
@@ -29,13 +29,13 @@ mod view;
 
 pub use scenes::SCENES;
 pub(crate) use table::unit_label;
+pub(super) use view::reason;
 pub use view::view;
 
 pub const ROUTE: &str = "/imports/columns";
 const KIND: &str = "ui.wallets.table_match";
 const TAG: &str = "wallets.columns.match";
 const RUNS_TAG: &str = "wallets.columns.runs";
-const APPLY_TAG: &str = "wallets.columns.import";
 /// Answers are local and quick: only one that takes longer than this shows it is working.
 const PATIENCE: f64 = 0.35;
 
@@ -75,28 +75,10 @@ enum Menu {
     Sheet,
 }
 
-/// An import on its way. It outlives the page: its answer still has to refresh the book.
-struct Applying {
-    ticket: Ticket,
-    /// `ui.wallets.import_file`, waiting for the new wallet's id while that is created.
-    args: Value,
-    creating: bool,
-    label: String,
-}
-
-/// What an import did.
-struct Receipt {
-    counts: Counts,
-    left_out: Vec<model::LeftOut>,
-    label: String,
-}
-
 #[derive(Default)]
 pub struct State {
     source: Option<Source>,
     name: String,
-    /// The row of Smart Import's list this file came from.
-    row: Option<String>,
     /// The file as a request names it.
     file: Value,
     scope: Value,
@@ -127,9 +109,8 @@ pub struct State {
     /// Columns the user changed: they stay in view, also when ignored.
     touched: std::collections::BTreeSet<usize>,
     hover: Option<usize>,
-    applying: Option<Applying>,
-    refused: Option<(Refusal, Value, String)>,
-    receipt: Option<Receipt>,
+    /// The book has some of these rows with other values: the user is asked about the others.
+    overlap: bool,
 }
 
 fn st(app: &App) -> &State {
@@ -142,7 +123,30 @@ fn stm(app: &mut App) -> &mut State {
 
 /// Opens `source` on its own page, to be imported into `wallet`, or a new one.
 pub fn open(app: &mut App, source: Source, wallet: Option<String>) {
-    if app.locked || st(app).applying.is_some() {
+    start(app, source, wallet.map(Target::Wallet), Value::Null);
+}
+
+/// Opens a file of Smart Import's list, with the plan it was imported by and the wallet (an id,
+/// or `new` with a name) it goes into.
+pub(super) fn open_row(
+    app: &mut App,
+    source: Source,
+    plan: Option<Value>,
+    to: (Option<String>, Option<String>),
+) {
+    let target = match to {
+        (Some(new), name) if new == "new" => Some(Target::New(name)),
+        (wallet, _) => wallet.map(Target::Wallet),
+    };
+    let again = plan.is_some();
+    start(app, source, target, plan.unwrap_or_default());
+    if again && app.route.path() == ROUTE {
+        stm(app).show_table = Some(true);
+    }
+}
+
+fn start(app: &mut App, source: Source, target: Option<Target>, plan: Value) {
+    if app.locked || busy(app) {
         return;
     }
     let name = source.name();
@@ -157,22 +161,14 @@ pub fn open(app: &mut App, source: Source, wallet: Option<String>) {
         name,
         file,
         scope,
-        target: wallet.map(Target::Wallet),
+        target,
         ..State::default()
     };
     app.navigate(ROUTE);
     app.send("ui.wallets.list", Value::Null, "wallets.columns.wallets");
     let runs = app.send_ticket("ui.imports.list", json!({"limit": 200}), RUNS_TAG);
     stm(app).runs_ticket = Some(runs);
-    ask(app, Value::Null);
-}
-
-/// Opens a file of Smart Import's list; its import settles that `row`.
-pub(super) fn open_row(app: &mut App, source: Source, row: String) {
-    open(app, source, None);
-    if app.route.path() == ROUTE {
-        stm(app).row = Some(row);
-    }
+    ask(app, plan);
 }
 
 /// Asks how the file reads under `plan` (null: as the daemon suggests).
@@ -191,13 +187,13 @@ fn ask(app: &mut App, plan: Value) {
 
 /// A change by the user: shown at once, booked rows follow with the answer.
 fn change(app: &mut App, plan: Value) {
-    if st(app).applying.is_some() || st(app).answer.is_none() {
+    if busy(app) || st(app).answer.is_none() {
         return;
     }
     let s = stm(app);
     s.menu = None;
     s.error = None;
-    s.refused = None;
+    s.overlap = false;
     s.repeated = false;
     ask(app, plan);
 }
@@ -308,74 +304,80 @@ fn commit_rename(app: &mut App) {
     stm(app).target = Some(Target::New((!name.is_empty()).then_some(name)));
 }
 
+/// The table is on its way into the book.
+fn busy(app: &App) -> bool {
+    imports::importing_table(app)
+}
+
 /// Rows can be imported: what is on screen is the daemon's answer, not a change on its way.
-fn can_import(s: &State) -> bool {
-    s.asked.is_none()
+fn can_import(app: &App) -> bool {
+    let s = st(app);
+    !busy(app)
+        && s.asked.is_none()
         // Without the earlier imports the wallet on screen may still change.
         && s.runs.is_some()
-        && s.applying.is_none()
-        && s.receipt.is_none()
         && s.answer
             .as_ref()
             .is_some_and(|a| a.blocked.is_none() && a.counts.ready > 0)
 }
 
 fn import(app: &mut App) {
-    commit_rename(app);
-    if app.locked || !can_import(st(app)) {
-        return;
-    }
-    let s = st(app);
-    let mut args = json!({
-        "source_format": "generic_ledger",
-        "plan": s.plan,
-        "expected_scope": s.scope,
-    });
-    match &s.source {
-        Some(Source::File(path)) => args["source_file"] = json!(path),
-        Some(Source::Inbox { selection, .. }) => args["inbox"] = selection.clone(),
-        None => return,
-    }
-    let label = match target(app) {
-        Target::New(_) => new_name(app),
-        Target::Wallet(id) => {
-            args["wallet"] = json!(id);
-            let known = wallets(app).into_iter().find(|w| w.0 == id);
-            known.map(|w| w.1).unwrap_or_default()
-        }
-    };
-    apply(app, args, label);
+    send(app, false);
 }
 
-/// Sends an import, creating its wallet first when it names none.
-fn apply(app: &mut App, args: Value, label: String) {
-    let creating = args["wallet"].is_null();
-    let ticket = if creating {
-        let wallet =
-            json!({"label": label, "kind": "custom", "expected_scope": args["expected_scope"]});
-        app.send_ticket("ui.wallets.create", wallet, APPLY_TAG)
-    } else {
-        app.send_ticket("ui.wallets.import_file", args.clone(), APPLY_TAG)
+/// The user's go: Smart Import takes the table from here. With `overlap` the rows the book has
+/// with other values stay as they are and the others are added.
+fn send(app: &mut App, overlap: bool) {
+    commit_rename(app);
+    if app.locked || !can_import(app) || st(app).scope != app.expected_scope() {
+        return;
+    }
+    let (wallet, label) = match target(app) {
+        Target::New(_) => ("new".to_owned(), Some(new_name(app))),
+        Target::Wallet(id) => (id, None),
     };
     let s = stm(app);
     s.menu = None;
     s.error = None;
-    s.refused = None;
-    s.applying = Some(Applying {
-        ticket,
-        args,
-        creating,
+    s.overlap = false;
+    let Some(a) = &s.answer else { return };
+    let table = imports::Table {
+        digest: a.digest.clone(),
+        name: s.name.clone(),
+        rows: a.counts.rows,
+        path: match &s.source {
+            Some(Source::File(path)) => Some(path.clone()),
+            _ => None,
+        },
+        plan: s.plan.clone(),
+        wallet,
         label,
-    });
+        overlap,
+    };
+    if !imports::import_table(app, table) {
+        refused(app, None);
+    }
 }
 
-/// The user's answer to rows that look like rows the book has.
-fn resolve(app: &mut App, answer: Changed) {
-    if st(app).applying.is_none()
-        && let Some((refusal, args, label)) = stm(app).refused.take()
-    {
-        apply(app, refusal.answered(&args, answer), label);
+/// Nothing was stored: the book has rows of the table with other values, or none can be booked.
+pub(super) fn asked(app: &mut App, overlap: bool) {
+    if overlap {
+        stm(app).overlap = true;
+    } else {
+        refused(app, None);
     }
+}
+
+/// Whether the page asks about the others, and whether it says the import failed.
+#[cfg(test)]
+pub(super) fn says(app: &App) -> (bool, bool) {
+    (st(app).overlap, st(app).error.is_some())
+}
+
+/// Nothing was stored, and why.
+pub(super) fn refused(app: &mut App, error: Option<String>) {
+    let error = error.filter(|e| !e.trim().is_empty());
+    stm(app).error = Some(error.unwrap_or_else(|| t("connections:columns.failed")));
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
@@ -386,7 +388,6 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             let runs = Vec::deserialize(&r.data["batches"]);
             stm(app).runs = Some(runs.unwrap_or_default());
         }
-        APPLY_TAG if s.applying.as_ref().is_some_and(|a| a.ticket.answers(app)) => imported(app, r),
         _ => {}
     }
 }
@@ -418,75 +419,9 @@ fn matched(app: &mut App, r: &Reply) {
     }
 }
 
-fn imported(app: &mut App, r: &Reply) {
-    let Some(mut job) = stm(app).applying.take() else {
-        return;
-    };
-    let on_page = app.route.path() == ROUTE;
-    if let Some(error) = &r.error {
-        if let Some(refusal) = Refusal::of(&r.error_detail).filter(|_| on_page) {
-            stm(app).refused = Some((refusal, job.args, job.label));
-        } else if on_page {
-            stm(app).error = Some(error.clone());
-        } else {
-            let title = t("connections:columns.failed");
-            app.toast(ToastTone::Error, &title, Some(error.clone()), Some(TAG));
-        }
-        return;
-    }
-    if job.creating {
-        let Some(id) = r.data["wallet"]["id"].as_str() else {
-            stm(app).error = Some(t("connections:columns.failed"));
-            return;
-        };
-        job.args["wallet"] = json!(id);
-        // A second try goes into the wallet that is there now.
-        stm(app).target = Some(Target::Wallet(id.to_owned()));
-        app.send("ui.wallets.list", Value::Null, "wallets.columns.wallets");
-        job.ticket = app.send_ticket("ui.wallets.import_file", job.args.clone(), APPLY_TAG);
-        job.creating = false;
-        stm(app).applying = Some(job);
-        return;
-    }
-    if let Some(journals) = r.data.get("journals") {
-        maint::record_journal_step(app, journals);
-    }
-    let receipt = Receipt {
-        counts: Counts::of(&r.data),
-        left_out: Vec::deserialize(&r.data["left_out"]).unwrap_or_default(),
-        label: job.label,
-    };
-    if on_page {
-        stm(app).receipt = Some(receipt);
-    } else {
-        let body = crate::wallets::reimport::toast_body(&receipt.label, &r.data);
-        let title = t("connections:columns.finished");
-        app.toast(ToastTone::Success, &title, Some(body), Some(TAG));
-    }
-    if let Some(row) = stm(app).row.clone() {
-        super::imports::finished(app, &row);
-    }
-    app.wallets.imports_done += 1;
-    app.refresh_reads_only();
-}
-
-/// Back from the result to the columns. The same rows come in once, so what stayed out can be
-/// settled and imported again.
-fn again(app: &mut App) {
-    let s = stm(app);
-    s.receipt = None;
-    s.show_table = Some(true);
-    let plan = s.plan.clone();
-    ask(app, plan);
-}
-
-/// The file and its rows stay on their page; a running import finishes without it.
+/// The file and its rows stay on their page.
 pub fn leave(app: &mut App) {
-    let applying = stm(app).applying.take();
-    *stm(app) = State {
-        applying,
-        ..State::default()
-    };
+    *stm(app) = State::default();
 }
 
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {

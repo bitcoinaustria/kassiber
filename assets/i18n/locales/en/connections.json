@@ -3174,11 +3174,9 @@
     "sample": "{{shown}} of {{all}} rows shown",
     "fee": "{{fee}} fee",
     "at": "Row {{row}}: {{reason}}",
-    "done": "Imported into {{wallet}}: {{counts}}",
-    "finished": "Table imported",
     "failed": "The table was not imported",
-    "transactions": "Show transactions",
-    "leftOut": "Not imported",
+    "overlap": "The book has some of these rows with other values.",
+    "others": "Import the others",
     "again": "Back to the columns",
     "missing": {
       "date": "No column is the date yet.",

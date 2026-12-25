@@ -2,7 +2,7 @@
 use rune::TextEdit;
 use serde_json::{Value, json};
 
-use super::{batch, statement};
+use super::{Choice, batch, statement};
 use crate::app::App;
 
 /// A file as the preview reports it.
@@ -316,6 +316,42 @@ pub(in crate::wallets::imports) fn scene_opened(app: &mut App) {
 
 pub(in crate::wallets::imports) fn scene_opened_wallet(app: &mut App) {
     opened(app, 2);
+}
+
+/// A table back from its columns, with rows still open there.
+pub(in crate::wallets::imports) fn scene_table(app: &mut App) {
+    let files = vec![
+        with(
+            file(1, "otc-trades-2023.xlsx", "generic_ledger", 41, "", ""),
+            json!({"coverage":null}),
+        ),
+        file(
+            2,
+            "bitstamp-transactions.csv",
+            "bitstamp_csv",
+            543,
+            "2023-01-02",
+            "2025-12-01",
+        ),
+    ];
+    let left = json!({"left_out":[{"reason":"label","count":2},
+        {"reason":"unsupported_asset","count":5}]});
+    let items = vec![
+        with(item(1, "generic_ledger", "otc-trades-2023", None, 34), left),
+        item(2, "bitstamp_csv", "Bitstamp", Some("w1"), 123),
+    ];
+    show(app, files, items, vec![]);
+    import(app, &[1, 2]);
+    let st = &mut app.wallets.imports.inbox;
+    let columns = Some(json!({}));
+    st.choices.insert(
+        "scene-1".into(),
+        Choice {
+            columns,
+            ..Choice::default()
+        },
+    );
+    st.opened = Some("scene-1".into());
 }
 
 pub(in crate::wallets::imports) fn scene_rename(app: &mut App) {

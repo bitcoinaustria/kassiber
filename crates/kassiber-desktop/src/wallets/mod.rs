@@ -161,7 +161,10 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 pub fn on_leave(app: &mut App, from: &str) {
     if from == columns::ROUTE {
         columns::leave(app);
-        if app.route.path() != "/imports" {
+        if app.route.path() == "/imports" {
+            // A go given there ends there.
+            imports::pause(app);
+        } else {
             imports::leave(app);
         }
     } else if from == "/imports" {

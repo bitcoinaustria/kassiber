@@ -8,7 +8,7 @@ use super::*;
 use crate::app::Privacy;
 use crate::app::tests::{drop_answers, quiet_app};
 
-const IMPORT: &str = "ui.wallets.import_file";
+const PLAN: &str = "ui.wallets.inbox_plan";
 
 fn choice(field: &str, unit: Option<&str>) -> Choice {
     Choice {
@@ -107,14 +107,14 @@ fn only_the_newest_answer_counts_and_nothing_is_imported_meanwhile() {
     // The rows on screen stay until the answer is in, and are not what would be imported.
     assert_eq!(ready(&app), 39);
     import(&mut app);
-    assert!(sent(&app, IMPORT).is_empty() && sent(&app, "ui.wallets.create").is_empty());
+    assert!(sent(&app, PLAN).is_empty());
 
     deliver(&mut app, TAG, &first, with_ready(1), None);
     assert_eq!(ready(&app), 39);
-    assert!(!can_import(st(&app)));
+    assert!(!can_import(&app));
     deliver(&mut app, TAG, &second, with_ready(40), None);
     assert_eq!(ready(&app), 40);
-    assert!(can_import(st(&app)));
+    assert!(can_import(&app));
 }
 
 #[test]
@@ -205,82 +205,48 @@ fn a_columns_menu_starts_short_and_keeps_every_field_within_reach() {
     assert_eq!(total.unit, None);
 }
 
+/// Import hands Smart Import the plan on screen: no wallet is made first and nothing is written
+/// before its answer.
 #[test]
-fn a_new_wallet_is_created_once_even_when_the_import_fails_after_it() {
+fn import_hands_the_table_over_with_its_plan() {
     let mut app = page();
     import(&mut app);
-    let create = sent(&app, "ui.wallets.create")[0].clone();
-    assert_eq!(create["label"], "otc-trades");
-    assert!(create.get("source_file").is_none());
-    assert!(sent(&app, IMPORT).is_empty());
-    let id = newest(&app, APPLY_TAG);
-    deliver(
-        &mut app,
-        APPLY_TAG,
-        &id,
-        json!({"wallet": {"id": "w1"}}),
-        None,
-    );
-    let args = sent(&app, IMPORT)[0].clone();
-    assert_eq!(args["wallet"], "w1");
-    assert_eq!(args["source_format"], "generic_ledger");
-    assert_eq!(args["plan"], st(&app).plan);
-
-    let id = newest(&app, APPLY_TAG);
-    let error = json!({"code": "validation", "message": "busy"});
-    deliver(&mut app, APPLY_TAG, &id, Value::Null, Some(error));
+    let wanted = json!([{"index": 1, "wallet": "new", "label": "otc-trades",
+        "columns": st(&app).plan}]);
+    let args = sent(&app, PLAN)[0];
+    assert_eq!(args["paths"], json!(["/synthetic/otc-trades.csv"]));
+    assert_eq!(args["files"], json!([{"index": 1, "digest": "synthetic"}]));
+    assert_eq!(args["choices"], wanted);
+    // On its way: neither a second press nor a change goes out.
     import(&mut app);
-    assert_eq!(sent(&app, "ui.wallets.create").len(), 1);
-    assert_eq!(sent(&app, IMPORT).len(), 2);
-
-    let id = newest(&app, APPLY_TAG);
-    let done = json!({"imported": 39, "left_out": [{"reason": "label", "count": 2}]});
-    deliver(&mut app, APPLY_TAG, &id, done, None);
-    let receipt = st(&app).receipt.as_ref().unwrap();
-    assert_eq!((receipt.counts.new, receipt.left_out[0].count), (39, 2));
-    // Its page is a result now: a second press imports nothing.
-    import(&mut app);
-    assert_eq!(sent(&app, IMPORT).len(), 2);
+    let plan = st(&app).plan.clone();
+    change(&mut app, plan);
+    assert_eq!(app.sent.len(), 1);
 }
 
+/// The rows the book has with other values are asked about; whatever changes the import takes
+/// the question back.
 #[test]
-fn rows_the_book_has_differently_are_asked_about_before_anything_is_written() {
+fn the_question_about_the_others_ends_with_a_change() {
     let mut app = page();
-    stm(&mut app).target = Some(Target::Wallet("w1".into()));
-    import(&mut app);
-    let id = newest(&app, APPLY_TAG);
-    let digest = "d".repeat(43);
-    let error = json!({"code": "import_changed_rows", "message": "changed",
-        "details": {"corrected": 1, "changed_rows_digest": digest}});
-    deliver(&mut app, APPLY_TAG, &id, Value::Null, Some(error));
-    assert!(st(&app).refused.is_some() && st(&app).error.is_none());
-    resolve(&mut app, Changed::Skip);
-    let args = sent(&app, IMPORT)[1];
-    assert_eq!(args["changed_rows"], "skip");
-    assert_eq!(args["changed_rows_digest"], json!(digest));
-    assert_eq!(args["wallet"], "w1");
-}
-
-#[test]
-fn leaving_drops_the_file_but_a_running_import_still_reports() {
+    asked(&mut app, true);
+    assert_eq!(says(&app), (true, false));
+    let plan = st(&app).plan.clone();
+    change(&mut app, plan);
+    assert_eq!(says(&app), (false, false));
     let mut app = page();
-    stm(&mut app).target = Some(Target::Wallet("w1".into()));
-    import(&mut app);
-    let id = newest(&app, APPLY_TAG);
-    app.navigate("/connections");
-    assert!(st(&app).source.is_none() && st(&app).answer.is_none());
-    let before = app.wallets.imports_done;
-    app.toasts.clear();
-    deliver(&mut app, APPLY_TAG, &id, json!({"imported": 3}), None);
-    assert_eq!(app.wallets.imports_done, before + 1);
-    assert_eq!(app.toasts.len(), 1);
-    assert!(st(&app).receipt.is_none());
+    asked(&mut app, true);
+    send(&mut app, true);
+    assert_eq!(sent(&app, PLAN)[0]["choices"][0]["overlap"], "import");
+    let mut app = page();
+    asked(&mut app, false);
+    assert_eq!(says(&app), (false, true));
 }
 
 #[test]
 fn a_question_cut_off_by_the_end_of_an_import_session_is_asked_once_more() {
     let mut app = page();
-    again(&mut app);
+    ask(&mut app, Value::Null);
     let gone = json!({"code": "daemon_exited", "message": "exited"});
     let id = newest(&app, TAG);
     deliver(&mut app, TAG, &id, Value::Null, Some(gone.clone()));
@@ -331,7 +297,7 @@ fn a_table_seen_before_goes_into_the_wallet_it_went_into() {
             "rolled_back": undone, "column_map": {"table_match": {"columns": [
                 {"index": 0, "field": "date"}, {"index": 1, "field": "type"},
                 {"index": 2, "field": "amount"}, {"index": 3, "field": "total"},
-                {"index": 4, "field": field}]}}})
+                {"index": 4, "field": field}, {"index": 5, "field": "ignore"}]}}})
     };
     let runs = |app: &mut App, list: Value| {
         stm(app).runs = Some(Vec::deserialize(&list).unwrap());
@@ -344,11 +310,16 @@ fn a_table_seen_before_goes_into_the_wallet_it_went_into() {
     );
     assert_eq!(target(&app), Target::Wallet("w1".into()));
     import(&mut app);
-    assert!(sent(&app, "ui.wallets.create").is_empty());
-    assert_eq!(sent(&app, IMPORT)[0]["wallet"], "w1");
+    assert_eq!(sent(&app, PLAN)[0]["choices"][0]["wallet"], "w1");
 
     let mut app = page();
     runs(&mut app, json!([run("w1", "january.csv", "price", false)]));
+    assert_eq!(target(&app), Target::New(None));
+    // Nor is a table with fewer columns the same one.
+    let mut fewer = run("w1", "january.csv", "fee", false);
+    let columns = &mut fewer["column_map"]["table_match"]["columns"];
+    columns.as_array_mut().unwrap().pop();
+    runs(&mut app, json!([fewer]));
     assert_eq!(target(&app), Target::New(None));
     // A wallet that is gone is not proposed, and nothing goes out before the runs are known.
     runs(
@@ -358,7 +329,7 @@ fn a_table_seen_before_goes_into_the_wallet_it_went_into() {
     assert_eq!(target(&app), Target::New(None));
     stm(&mut app).runs = None;
     import(&mut app);
-    assert!(sent(&app, "ui.wallets.create").is_empty());
+    assert!(sent(&app, PLAN).is_empty());
 }
 
 /// Everything the page draws or says, on a real render.

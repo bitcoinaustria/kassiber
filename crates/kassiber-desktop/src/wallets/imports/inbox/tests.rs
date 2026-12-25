@@ -256,11 +256,8 @@ fn files_dropped_on_wallets_and_sources_go_to_smart_import() {
 fn the_column_page_ends_the_go_and_keeps_the_list() {
     let mut a = planning();
     a.onboarding.identity = Some(Default::default());
-    columns::open_row(
-        &mut a,
-        columns::Source::File("/one.csv".into()),
-        "hash-1".into(),
-    );
+    let source = columns::Source::File("/one.csv".into());
+    columns::open_row(&mut a, source, None, (None, None));
     assert_eq!(a.route.path(), columns::ROUTE);
     a.navigate("/imports");
     assert!(st(&mut a).go.is_none() && st(&mut a).rows().len() == 1);
@@ -1324,10 +1321,9 @@ fn a_setup_opens_with_the_file_already_in_it() {
     assert_eq!(a.wallets.add.form.bip329_file.text, "labels.jsonl");
 }
 
-/// An unknown table opens the column page with the file already read, and its import takes it off
-/// the list.
+/// An unknown table opens the column page with the file already read.
 #[test]
-fn an_unknown_table_opens_its_columns_and_leaves_the_list_once_imported() {
+fn an_unknown_table_opens_its_columns() {
     const MATCH: &str = "ui.wallets.table_match";
     let mut a = reviews();
     a.onboarding.identity = Some(Default::default());
@@ -1347,8 +1343,247 @@ fn an_unknown_table_opens_its_columns_and_leaves_the_list_once_imported() {
         sent(&a, MATCH),
         vec![&json!({"source_file":"/private/otc.csv"})]
     );
-    finished(&mut a, "hash-4");
-    assert!(st(&mut a).results.contains_key("hash-4"));
+}
+
+/// A table the column page hands over.
+fn table(digest: &str, path: Option<&str>) -> Table {
+    Table {
+        digest: digest.into(),
+        name: "otc.csv".into(),
+        rows: 5,
+        path: path.map(str::to_owned),
+        plan: json!({"header_row":1}),
+        wallet: "new".into(),
+        label: Some("otc".into()),
+        overlap: false,
+    }
+}
+
+/// A drop with an exchange's file left to import and a table, on the table's column page.
+fn on_columns() -> App {
+    let mut a = start();
+    a.onboarding.identity = Some(Default::default());
+    drop_in(&mut a, &["/private"]);
+    let otc = json!({"index":4,"name":"otc.csv","format":"generic_ledger","status":"needs_input",
+        "reason":"map_columns","digest":"hash-4"});
+    let files = json!([ready(1, "bitstamp_csv"), otc]);
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    deliver(&mut a, PLAN, one_item());
+    reject(&mut a, APPLY, "validation");
+    let files = json!([ready(1, "bitstamp_csv"), otc]);
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    deliver(&mut a, PLAN, one_item());
+    open_file(&mut a, 4);
+    assert_eq!(a.route.path(), columns::ROUTE);
+    a.sent.clear();
+    a
+}
+
+/// The plan's answer for that table.
+fn planned_table(index: usize, wallet: Option<&str>) -> Value {
+    let mut item = planned(index, "generic_ledger", "otc", wallet);
+    item["left_out"] = json!([{"reason":"label","count":2}]);
+    plan(vec![item], vec![])
+}
+
+/// What the import of that table answers.
+fn done_table(index: usize, imported: usize, skipped: usize, undo: &str) -> Value {
+    let mut item = planned(index, "generic_ledger", "otc", Some("made"));
+    item["imported"] = json!(imported);
+    item["skipped"] = json!(skipped);
+    json!({"items":[item],"undo":undo,"journals":{"status":"ok"}})
+}
+
+/// The table goes in alone and like any other file, and the list shows it opened, with the one
+/// Undo for all of it. What the user has not said go for stays out.
+#[test]
+fn a_matched_table_is_imported_as_a_file_of_its_drop() {
+    let mut a = on_columns();
+    assert!(import_table(&mut a, table("hash-4", None)));
+    assert!(importing_table(&a));
+    let args = sent(&a, PLAN)[0].clone();
+    assert_eq!(args["paths"], json!(["/private"]));
+    assert_eq!(args["files"], json!([{"index":4,"digest":"hash-4"}]));
+    assert_eq!(
+        args["choices"],
+        json!([{"index":4,"wallet":"new","label":"otc","columns":{"header_row":1}}])
+    );
+    deliver(&mut a, PLAN, planned_table(4, None));
+    let write = sent(&a, APPLY)[0];
+    assert_eq!(write["choices"], args["choices"]);
+    assert_eq!(
+        (&write["selected"], &write["confirm"]),
+        (&json!([4]), &json!(true))
+    );
+    assert_eq!(a.route.path(), columns::ROUTE);
+    deliver(&mut a, APPLY, done_table(4, 3, 0, "u1"));
+    assert_eq!(a.route.path(), "/imports");
+    let inbox = st(&mut a);
+    assert_eq!(inbox.opened.as_deref(), Some("hash-4"));
+    assert_eq!((inbox.total().imported, inbox.runs.len()), (3, 1));
+    assert!(inbox.matching.is_none() && inbox.stopped.contains("hash-1"));
+    // The rest of the drop is planned again, and still waits.
+    let files = &sent(&a, PLAN).last().unwrap()["files"];
+    assert_eq!(*files, json!([{"index":1,"digest":"hash-1"}]));
+    deliver(&mut a, PLAN, one_item());
+    assert_eq!(sent(&a, APPLY).len(), 1);
+    batch::undo(&mut a);
+    assert_eq!(sent(&a, UNDO)[0]["undo"], "u1");
+    deliver(&mut a, UNDO, json!({}));
+    // Its columns are still matched: Import again needs nothing more.
+    let last = sent(&a, PLAN).last().unwrap()["choices"].clone();
+    assert_eq!(last[0]["columns"], json!({"header_row":1}));
+    assert_eq!(
+        (&last[0]["wallet"], &last[0]["label"]),
+        (&json!("new"), &json!("otc"))
+    );
+}
+
+/// Rows the book has with other values: nothing is stored before the user's answer.
+#[test]
+fn a_table_read_another_way_asks_first() {
+    let mut a = on_columns();
+    import_table(&mut a, table("hash-4", None));
+    let asks = json!({"index":4,"need":"overlap","detail":{"reason":"changed_rows"}});
+    deliver(&mut a, PLAN, plan(vec![], vec![asks]));
+    assert_eq!(columns::says(&a), (true, false));
+    assert!(!importing_table(&a) && sent(&a, APPLY).is_empty());
+    let again = Table {
+        overlap: true,
+        ..table("hash-4", None)
+    };
+    assert!(import_table(&mut a, again));
+    assert_eq!(sent(&a, PLAN)[1]["choices"][0]["overlap"], "import");
+    deliver(&mut a, PLAN, planned_table(4, None));
+    assert_eq!(sent(&a, APPLY).len(), 1);
+}
+
+/// A refused table says so on its page and leaves the list as it was.
+#[test]
+fn a_refused_table_stays_on_its_page() {
+    let mut a = on_columns();
+    import_table(&mut a, table("hash-4", None));
+    reject(&mut a, PLAN, "validation");
+    assert_eq!(columns::says(&a), (false, true));
+    assert!(!importing_table(&a) && a.toasts.is_empty());
+    assert!(st(&mut a).choices.is_empty());
+    let asks = json!({"index":4,"need":"columns"});
+    import_table(&mut a, table("hash-4", None));
+    deliver(&mut a, PLAN, plan(vec![], vec![asks]));
+    assert_eq!(columns::says(&a), (false, true));
+    // Back in the list the other files have their plan again.
+    a.navigate("/imports");
+    poll(&mut a);
+    let files = &sent(&a, PLAN).last().unwrap()["files"];
+    assert_eq!(files.as_array().unwrap().len(), 2);
+    assert!(sent(&a, APPLY).is_empty());
+}
+
+/// Leaving the page, privacy mode or another book ends the go before anything is written.
+#[test]
+fn a_table_loses_its_go_with_its_page() {
+    let ends: [fn(&mut App); 4] = [
+        |a| a.navigate("/imports"),
+        |a| a.navigate("/connections"),
+        |a| a.prefs.privacy = Privacy::HideAll,
+        |a| a.ov.add_open = true,
+    ];
+    for end in ends {
+        let mut a = on_columns();
+        import_table(&mut a, table("hash-4", None));
+        end(&mut a);
+        poll(&mut a);
+        assert!(!importing_table(&a));
+        a.prefs.privacy = Privacy::Normal;
+        a.ov.add_open = false;
+        a.navigate("/imports");
+        for _ in 0..3 {
+            poll(&mut a);
+            if a.pending.values().any(|(_, kind, _)| kind == PLAN) {
+                deliver(&mut a, PLAN, planned_table(4, None));
+            }
+        }
+        assert!(sent(&a, APPLY).is_empty());
+    }
+}
+
+/// A table picked in a setup is a drop of that one file, also one the preview cannot read. A
+/// list still open keeps its files and takes the table in.
+#[test]
+fn a_table_from_a_setup_becomes_a_file_of_the_list() {
+    let mut a = start();
+    a.onboarding.identity = Some(Default::default());
+    columns::open(&mut a, columns::Source::File("/my/otc.csv".into()), None);
+    assert!(import_table(&mut a, table("own", Some("/my/otc.csv"))));
+    assert!(sent(&a, KIND).is_empty());
+    let args = sent(&a, PLAN)[0];
+    assert_eq!(args["paths"], json!(["/my/otc.csv"]));
+    assert_eq!(args["files"], json!([{"index":1,"digest":"own"}]));
+    deliver(&mut a, PLAN, planned_table(1, None));
+    deliver(&mut a, APPLY, done_table(1, 3, 0, "u1"));
+    assert_eq!(a.route.path(), "/imports");
+    assert_eq!(st(&mut a).total().imported, 3);
+
+    let mut a = on_columns();
+    assert!(import_table(&mut a, table("own", Some("/my/otc.csv"))));
+    assert!(importing_table(&a) && sent(&a, PLAN).is_empty());
+    assert_eq!(
+        sent(&a, KIND)[0]["paths"],
+        json!(["/private", "/my/otc.csv"])
+    );
+    let blocked = json!({"index":2,"name":"otc.csv","format":"unknown","status":"blocked",
+        "reason":"opaque_backup"});
+    let files = json!([ready(1, "bitstamp_csv"), blocked]);
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    let args = sent(&a, PLAN)[0];
+    assert_eq!(args["files"], json!([{"index":2,"digest":"own"}]));
+    deliver(&mut a, PLAN, planned_table(2, None));
+    assert_eq!(sent(&a, APPLY)[0]["selected"], json!([2]));
+}
+
+/// More of a table settled later joins what it brought before, in the same wallet. One Undo
+/// takes back both, and a refusal takes away neither.
+#[test]
+fn a_table_imported_once_more_adds_to_its_row() {
+    let mut a = on_columns();
+    import_table(&mut a, table("hash-4", None));
+    deliver(&mut a, PLAN, planned_table(4, None));
+    deliver(&mut a, APPLY, done_table(4, 3, 0, "u1"));
+    deliver(&mut a, PLAN, one_item());
+    a.sent.clear();
+    open_file(&mut a, 4);
+    let asked = sent(&a, "ui.wallets.table_match")[0];
+    assert_eq!(asked["plan"], json!({"header_row":1}));
+    let more = || Table {
+        wallet: "made".into(),
+        label: None,
+        ..table("hash-4", None)
+    };
+    import_table(&mut a, more());
+    deliver(&mut a, PLAN, planned_table(4, Some("made")));
+    reject(&mut a, APPLY, "validation");
+    assert_eq!(st(&mut a).total().imported, 3);
+    let files = json!([ready(1, "bitstamp_csv"), {"index":4,"name":"otc.csv",
+        "format":"generic_ledger","status":"needs_input","reason":"map_columns",
+        "digest":"hash-4"}]);
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    deliver(&mut a, PLAN, one_item());
+    open_file(&mut a, 4);
+    import_table(&mut a, more());
+    deliver(&mut a, PLAN, planned_table(4, Some("made")));
+    deliver(&mut a, APPLY, done_table(4, 2, 3, "u2"));
+    let inbox = st(&mut a);
+    let entry = inbox.results["hash-4"].as_ref().unwrap();
+    assert_eq!((entry.counts.imported, entry.counts.skipped), (5, 0));
+    assert!(entry.new_wallet && inbox.runs.len() == 2);
+    deliver(&mut a, PLAN, one_item());
+    batch::undo(&mut a);
+    deliver(&mut a, UNDO, json!({}));
+    deliver(&mut a, UNDO, json!({}));
+    let choice = &st(&mut a).choices["hash-4"];
+    // The wallet is gone, so Import again makes it once more.
+    assert_eq!(choice.wallet.as_deref(), Some("new"));
+    assert_eq!(choice.label.as_deref(), Some("otc"));
 }
 
 /// A file found in a folder has no path to sync from: its setup creates the wallet, imports the

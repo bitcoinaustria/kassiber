@@ -20,6 +20,7 @@ use crate::ui::oneline::{Cut, revealed};
 use crate::ui::pixels::Strip;
 use crate::ui::popup::TriggerExt;
 use crate::ui::{ic, pairing, table::text_width};
+use crate::wallets::columns;
 
 /// Rows drawn at first and with each scroll to the end.
 pub(super) const PAGE: usize = 60;
@@ -83,9 +84,14 @@ fn counts(c: &Counts) -> String {
 }
 
 /// Rows that stay out, a line for each reason.
-fn reasons(rows: &[LeftOut]) -> Vec<String> {
+fn reasons(rows: &[LeftOut], table: bool) -> Vec<String> {
     let some = rows.iter().filter(|r| r.count > 0);
     some.map(|r| {
+        if table {
+            // In the words of its column page.
+            let n = tc("connections:columns.rows", r.count, &[]);
+            return format!("{} · {n}", columns::reason(&r.reason));
+        }
         let key = match r.reason.as_str() {
             "cancelled" => "connections:inbox.leftCancelled",
             "unsupported_asset" => "connections:inbox.leftAsset",
@@ -1108,7 +1114,9 @@ fn details(app: &App, tk: &Tk, layer: &mut Vec<El>, item: &Item, entry: &Entry, 
             },
         ));
     }
-    let mut notes = reasons(&entry.left_out);
+    let table = st.matched(item);
+    let mut notes = reasons(&entry.left_out, table);
+    let settle = table && !st.working() && (!notes.is_empty() || !st.done(item));
     if entry.save_sync_path {
         notes.push(t("connections:inbox.kept"));
     }
@@ -1133,6 +1141,20 @@ fn details(app: &App, tk: &Tk, layer: &mut Vec<El>, item: &Item, entry: &Entry, 
             col()
                 .gap(tk.r(0.25))
                 .children(notes.into_iter().map(|n| muted(tk, n)))
+        }))
+        .children(settle.then(|| {
+            row().child(
+                button(
+                    tk,
+                    format!("inbox-columns-{index}"),
+                    Variant::Outline,
+                    Size::Xs,
+                    None,
+                    &t("connections:columns.again"),
+                    true,
+                )
+                .on_press(move |a: &mut App| open_file(a, index)),
+            )
         }))
         .children((!entry.held_rows.is_empty()).then(|| {
             let rows = entry
