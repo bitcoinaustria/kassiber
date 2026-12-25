@@ -51,6 +51,14 @@ pub(super) struct State {
     results: BTreeMap<String, Option<batch::Entry>>,
     /// Files of an import that was refused or undone: they wait for the user.
     stopped: BTreeSet<String>,
+    /// Those of them an Undo took out of the book.
+    undone: BTreeSet<String>,
+    /// The rows held for review are unfolded under the headline.
+    reviewing: bool,
+    /// Every file left out is named, however many.
+    all_named: bool,
+    /// Answers about held rows on their way.
+    answering: Vec<batch::Answering>,
     /// The imports of this list that can be taken back, oldest first.
     runs: Vec<batch::Run>,
     /// An import or its undo on its way: the answer still counts after leaving.
@@ -81,6 +89,8 @@ struct Reading {
     paths: Vec<String>,
     /// It takes the place of a finished list.
     fresh: bool,
+    /// Files of the list that were dropped once more: they are looked at once more.
+    again: Vec<String>,
 }
 
 /// One file's own settings, as the plan takes them. Absent: Kassiber proposes.
@@ -92,6 +102,8 @@ struct Choice {
     timezone: Option<String>,
     /// The user wants this file too, although another one covers it.
     overlap: bool,
+    /// Rows that cannot be read stay out.
+    skip_rows: bool,
 }
 
 #[derive(Deserialize)]
@@ -115,6 +127,9 @@ struct Item {
     rows: Option<usize>,
     coverage: Option<Coverage>,
     digest: Option<String>,
+    /// Rows that cannot be read may stay out: no other row depends on them.
+    #[serde(default)]
+    can_skip: bool,
     #[serde(default)]
     overlaps: Vec<Overlap>,
 }
@@ -139,6 +154,8 @@ enum Need {
     Overlap,
     Columns,
     Rows,
+    /// Bisq's other export.
+    Companion,
     Review,
     /// Anything else: the source's own setup, with this file loaded.
     Setup,
@@ -179,6 +196,20 @@ impl State {
         let mut rows: Vec<_> = files.filter(|i| i.candidate()).collect();
         rows.sort_by_key(|i| !self.asks(i));
         rows
+    }
+
+    /// The file whose time zone answers for this one too.
+    fn zone_from(&self, item: &Item) -> Option<&Item> {
+        let same = self.same_zone(item.index);
+        let first = self.item(*same.first()?)?;
+        (first.index != item.index).then_some(first)
+    }
+
+    /// Questions the user has to answer.
+    fn questions(&self) -> usize {
+        let rows = self.rows().into_iter();
+        rows.filter(|i| self.asks(i) && self.zone_from(i).is_none())
+            .count()
     }
 
     fn asks(&self, item: &Item) -> bool {
@@ -225,6 +256,9 @@ impl State {
             choices: old.choices,
             results: old.results,
             stopped: old.stopped,
+            undone: old.undone,
+            reviewing: old.reviewing,
+            answering: old.answering,
             runs: old.runs,
             statement: old.statement.filter(|_| old.applying.is_some()),
             applying: old.applying,
@@ -277,8 +311,8 @@ fn inspect(app: &mut App, paths: &[PathBuf]) {
         .map(Item::key)
         .collect();
     st.hold();
-    for key in again {
-        st.stopped.remove(&key);
+    for key in &again {
+        st.stopped.remove(key);
     }
     for path in paths {
         if !all.contains(&path) {
@@ -286,16 +320,17 @@ fn inspect(app: &mut App, paths: &[PathBuf]) {
         }
     }
     st.go = Some(scope);
-    read(app, all, fresh);
+    read(app, all, fresh, again);
 }
 
-fn read(app: &mut App, paths: Vec<String>, fresh: bool) {
+fn read(app: &mut App, paths: Vec<String>, fresh: bool, again: Vec<String>) {
     let ticket = app.send_ticket(KIND, json!({"paths": paths}), TAG);
     let st = &mut app.wallets.imports.inbox;
     st.ticket = Some(Reading {
         ticket,
         paths,
         fresh,
+        again,
     });
     st.planning = None;
     st.failed = false;
@@ -308,7 +343,7 @@ fn again(app: &mut App) {
     let st = &app.wallets.imports.inbox;
     if active(app) && !st.working() && !st.paths.is_empty() {
         let paths = st.paths.clone();
-        read(app, paths, false);
+        read(app, paths, false, Vec::new());
     }
 }
 
@@ -520,7 +555,13 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
     }
     let visible = active(app);
     let st = &mut app.wallets.imports.inbox;
-    let Some(Reading { paths, fresh, .. }) = st.ticket.take() else {
+    let Some(Reading {
+        paths,
+        fresh,
+        again,
+        ..
+    }) = st.ticket.take()
+    else {
         return;
     };
     if !visible {
@@ -528,7 +569,7 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
         return;
     }
     if st.cut_off(r) {
-        return read(app, paths, fresh);
+        return read(app, paths, fresh, again);
     }
     let preview = (r.error.is_none() && r.kind == KIND)
         .then(|| Preview::deserialize(&r.data).ok())
@@ -547,6 +588,7 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
     } else if let Some(plan) = &mut st.plan {
         plan.keep(st.preview.as_ref(), &preview);
     }
+    st.results.retain(|key, _| !again.contains(key));
     st.preview = Some(preview);
     st.paths = if st.rows().is_empty() {
         Vec::new()

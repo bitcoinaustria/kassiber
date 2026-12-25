@@ -95,7 +95,9 @@ fn column(index: usize, header: &str, field: &str, unit: Option<&str>, likely: &
     json!({
         "index": index, "header": header, "field": field, "unit": unit, "from": "header",
         "fields": likely, "units": match unit {
-            Some("BTC") => vec!["BTC", "SATS", "LBTC"],
+            Some("BTC" | "mBTC") => {
+                vec!["BTC", "SATS", "mBTC", "bits", "kSats", "msat", "1M sats", "LBTC"]
+            }
             Some(_) => vec!["EUR", "USD", "CHF", "GBP"],
             None => vec![],
         },
@@ -277,6 +279,30 @@ fn scene_questions(app: &mut App) {
     show(app, "otc-trades.csv", a);
 }
 
+/// A table in mBTC with a unit nobody knows, and two states of a row.
+fn scene_units(app: &mut App) {
+    let mut a = trades();
+    a["columns"][2] = column(2, "Amount mBTC", "amount", Some("mBTC"), &["amount"]);
+    a["columns"][4] = column(4, "Fee MSats", "fee", None, &["fee"]);
+    a["plan"] = json!({"header_row": 1});
+    a["questions"] = json!([
+        {"id": "unit:4", "kind": "unit", "column": 4, "example": "1,20", "count": 41,
+         "options": ["BTC", "SATS", "mBTC", "bits", "kSats", "msat", "1M sats"]},
+        {"id": "status:teilweise", "kind": "label", "value": "Teilweise", "column": 5, "count": 3,
+         "options": ["final", "skip"]},
+        {"id": "status:", "kind": "label", "value": "", "column": 5, "count": 2,
+         "options": ["final", "skip"]},
+    ]);
+    for row in a["booked"].as_array_mut().into_iter().flatten() {
+        if row["status"] == "ready" {
+            // Whole coins, under the file's own unit, as the daemon sends a fee.
+            row["fee"] = json!("0.0002");
+            row["fee_asset"] = json!("mBTC");
+        }
+    }
+    show(app, "broker-mbtc.csv", a);
+}
+
 fn scene_settled(app: &mut App) {
     scene(app);
     stm(app).show_settled = true;
@@ -331,6 +357,10 @@ pub const SCENES: &[Scene] = &[
     ("wallets-columns-wide", |a| {
         show(a, "broker-export-2025.xlsx", export())
     }),
+    ("wallets-columns-wide-all", |a| {
+        show(a, "broker-export-2025.xlsx", export());
+        stm(a).all_columns = true;
+    }),
     ("wallets-columns-menu", |a| {
         scene(a);
         stm(a).menu = Some(Menu::Column(2));
@@ -345,6 +375,16 @@ pub const SCENES: &[Scene] = &[
         stm(a).menu = Some(Menu::Wallet);
     }),
     ("wallets-columns-questions", scene_questions),
+    ("wallets-columns-units", scene_units),
+    ("wallets-columns-units-column", |a| {
+        scene_units(a);
+        stm(a).menu = Some(Menu::Column(2));
+        stm(a).menu_rest = true;
+    }),
+    ("wallets-columns-units-menu", |a| {
+        scene_units(a);
+        stm(a).menu = Some(Menu::Question("unit:4".into()));
+    }),
     ("wallets-columns-settled", scene_settled),
     ("wallets-columns-remembered", scene_remembered),
     ("wallets-columns-blocked", scene_blocked),

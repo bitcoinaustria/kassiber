@@ -28,6 +28,7 @@ mod tests;
 mod view;
 
 pub use scenes::SCENES;
+pub(crate) use table::unit_label;
 pub use view::view;
 
 pub const ROUTE: &str = "/imports/columns";
@@ -121,6 +122,10 @@ pub struct State {
     all_questions: bool,
     /// The user opened or closed the file's table; otherwise it hides when nothing changed.
     show_table: Option<bool>,
+    /// Columns nobody needs are shown too.
+    all_columns: bool,
+    /// Columns the user changed: they stay in view, also when ignored.
+    touched: std::collections::BTreeSet<usize>,
     hover: Option<usize>,
     applying: Option<Applying>,
     refused: Option<(Refusal, Value, String)>,
@@ -202,6 +207,7 @@ fn set_column(app: &mut App, index: usize, to: &model::Choice) {
     s.menu = None;
     let Some(a) = &s.answer else { return };
     let plan = model::set_column(&s.plan, &a.columns, index, to);
+    s.touched.insert(index);
     // The user is at work in the table: it stays.
     s.show_table = Some(true);
     change(app, plan);
@@ -236,7 +242,14 @@ fn settled(s: &State) -> Vec<(model::Question, Value)> {
     let words = s.plan["kinds"].as_object().into_iter().flatten();
     let words = words.map(|(word, to)| {
         let own = s.settled.iter().find(|q| q.is_about(word));
-        let q = own.cloned().unwrap_or_else(|| model::Question::word(word));
+        let status = |a| model::is_status(a, &s.plan, word, to);
+        let q = own.cloned().unwrap_or_else(|| {
+            if s.answer.as_ref().is_some_and(status) {
+                model::Question::status(word)
+            } else {
+                model::Question::word(word)
+            }
+        });
         (q, to.clone())
     });
     let others = s.settled.iter().filter(|q| q.kind != "label");

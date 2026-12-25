@@ -43,8 +43,9 @@ fn ask_text(app: &App, q: &Question) -> String {
         _ => shown(q.value.as_deref()),
     };
     let example = shown(q.example.as_deref());
-    let bare = format!("connections:columns.ask.{}Bare", q.kind);
-    let key = format!("connections:columns.ask.{}", q.kind);
+    let kind = if q.asks_status() { "status" } else { &q.kind };
+    let bare = format!("connections:columns.ask.{kind}Bare");
+    let key = format!("connections:columns.ask.{kind}");
     let key = if value.is_empty() && has(&bare) {
         bare
     } else {
@@ -58,7 +59,17 @@ fn ask_text(app: &App, q: &Question) -> String {
 
 fn option_label(q: &Question, option: &Value) -> String {
     let raw = option.as_str().unwrap_or("");
+    if q.asks_status() {
+        return t(if raw == "skip" {
+            "connections:columns.option.notDone"
+        } else {
+            "connections:columns.option.yes"
+        });
+    }
     match (q.kind.as_str(), raw) {
+        ("label", "Deposit") => t("connections:columns.option.in"),
+        ("label", "Withdrawal") => t("connections:columns.option.out"),
+        ("label", "Transfer") => t("connections:columns.option.own"),
         (_, "skip") => t("connections:columns.option.skip"),
         ("unit" | "currency", unit) => unit_label(unit),
         ("date_order", "dmy") => t("connections:columns.option.day"),
@@ -115,12 +126,18 @@ fn ask(
     }
     let pick = holds.or(q.suggestion.as_ref());
     let all = q.options.len() <= 3;
+    let (first, rest) = q.meanings();
+    let word = q.kind == "label" && !all && !first.is_empty();
     let side: Vec<&Value> = if q.kind == "fee_included" {
         // "Yes" reads first.
         let (yes, no): (Vec<_>, Vec<_>) = q.options.iter().partition(|o| model::yes(o));
         yes.into_iter().chain(no).collect()
     } else if all {
         q.options.iter().collect()
+    } else if word {
+        // What it is taken for, then what a word mostly means.
+        let beside = pick.filter(|p| !first.contains(p));
+        beside.into_iter().chain(first.iter().copied()).collect()
     } else {
         q.suggestion.iter().filter(|_| holds.is_none()).collect()
     };
@@ -149,7 +166,9 @@ fn ask(
         let anchor = format!("columns-ask-{}", q.id);
         let open = s.menu == Some(Menu::Question(q.id.clone()));
         let label = match holds {
+            Some(_) if word => t("connections:columns.other"),
             Some(now) => option_label(q, now),
+            None if word => t("connections:columns.other"),
             None if q.suggestion.is_some() => t("connections:columns.other"),
             None => t("connections:columns.choose"),
         };
@@ -163,8 +182,13 @@ fn ask(
                 )
             };
             // Leaving the rows out is no meaning like the others.
-            let (skip, kinds): (Vec<_>, Vec<_>) =
-                q.options.iter().partition(|o| o.as_str() == Some("skip"));
+            let (skip, kinds): (Vec<_>, Vec<_>) = (if word {
+                rest
+            } else {
+                q.options.iter().collect()
+            })
+            .into_iter()
+            .partition(|o| o.as_str() == Some("skip"));
             let mut entries: Vec<Entry> = kinds.into_iter().map(entry).collect();
             if !skip.is_empty() {
                 entries.push(Entry::Sep);
@@ -174,7 +198,7 @@ fn ask(
         }
         let id = q.id.clone();
         let mut b = pill(tk, anchor, None, &label, true).label(format!("{words} {label}"));
-        if holds.is_none() && q.suggestion.is_some() {
+        if word || holds.is_none() && q.suggestion.is_some() {
             // The suggestion beside it is the one that stands out.
             b = b.fill(rune::Color::TRANSPARENT);
         }
