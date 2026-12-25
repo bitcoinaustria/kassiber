@@ -9535,8 +9535,8 @@
   {
     "id": "REC-RECONCILIATION-43",
     "file": "crates/custody/src/interpretation/reconciliation.rs",
-    "find": "codec::truth(&observation[\"amount_includes_fee\"]),",
-    "replace": "!codec::truth(&observation[\"amount_includes_fee\"]),",
+    "find": "let includes_fee = codec::truth(&observation[\"amount_includes_fee\"]);",
+    "replace": "let includes_fee = !codec::truth(&observation[\"amount_includes_fee\"]);",
     "rule": "Subtract included fees only for fee-inclusive outbound principal.",
     "expect_failing": [
       "reconciliation_helper_vectors"
@@ -11005,8 +11005,8 @@
   {
     "id": "quantity-admission-included-principal",
     "file": "crates/custody/src/quantity/mod.rs",
-    "find": "    .principal)\n}\npub(super) fn delta",
-    "replace": "    .wallet_movement)\n}\npub(super) fn delta",
+    "find": "Ok(amounts(v, includes_fee, includes_fee)?.principal)",
+    "replace": "Ok(amounts(v, includes_fee, includes_fee)?.wallet_movement)",
     "expect_failing": [
       "quantity_arbitration_vectors"
     ],
@@ -11015,8 +11015,8 @@
   {
     "id": "quantity-admission-inbound-delta",
     "file": "crates/custody/src/quantity/mod.rs",
-    "find": "    .wallet_delta)\n}",
-    "replace": "    .wallet_delta * BigInt::from(-1))\n}",
+    "find": "Ok(amounts(v, includes_fee, on_top)?.wallet_delta)",
+    "replace": "Ok(-amounts(v, includes_fee, on_top)?.wallet_delta)",
     "expect_failing": [
       "quantity_arbitration_vectors"
     ],
@@ -11025,8 +11025,8 @@
   {
     "id": "quantity-admission-inclusive-delta",
     "file": "crates/custody/src/quantity/mod.rs",
-    "find": "pub(super) fn delta<O: Obs + ?Sized>(v: &O) -> Result<BigInt, String> {\n    let amount = exact(&v[\"amount_msat\"])?;\n    let fee = exact(&v[\"fee_msat\"])?;\n    Ok(kassiber_pydecimal::RowAmounts::from_row(\n        v[\"direction\"].as_str().unwrap_or(\"\"),\n        amount,\n        fee,\n        codec::truth(&v[\"amount_includes_fee\"]),",
-    "replace": "pub(super) fn delta<O: Obs + ?Sized>(v: &O) -> Result<BigInt, String> {\n    let amount = exact(&v[\"amount_msat\"])?;\n    let fee = exact(&v[\"fee_msat\"])?;\n    Ok(kassiber_pydecimal::RowAmounts::from_row(\n        v[\"direction\"].as_str().unwrap_or(\"\"),\n        amount,\n        fee,\n        false,",
+    "find": "Ok(amounts(v, includes_fee, on_top)?.wallet_delta)",
+    "replace": "Ok(amounts(v, false, true)?.wallet_delta)",
     "expect_failing": [
       "quantity_arbitration_vectors"
     ],
@@ -11035,8 +11035,8 @@
   {
     "id": "quantity-admission-exclusive-delta",
     "file": "crates/custody/src/quantity/mod.rs",
-    "find": "pub(super) fn delta<O: Obs + ?Sized>(v: &O) -> Result<BigInt, String> {\n    let amount = exact(&v[\"amount_msat\"])?;\n    let fee = exact(&v[\"fee_msat\"])?;\n    Ok(kassiber_pydecimal::RowAmounts::from_row(\n        v[\"direction\"].as_str().unwrap_or(\"\"),\n        amount,\n        fee,",
-    "replace": "pub(super) fn delta<O: Obs + ?Sized>(v: &O) -> Result<BigInt, String> {\n    let amount = exact(&v[\"amount_msat\"])?;\n    let fee = exact(&v[\"fee_msat\"])?;\n    Ok(kassiber_pydecimal::RowAmounts::from_row(\n        v[\"direction\"].as_str().unwrap_or(\"\"),\n        amount,\n        BigInt::from(0),",
+    "find": "let on_top = v[\"direction\"] != \"inbound\" && !includes_fee;",
+    "replace": "let on_top = v[\"direction\"] == \"never\" && !includes_fee;",
     "expect_failing": [
       "quantity_arbitration_vectors"
     ],
