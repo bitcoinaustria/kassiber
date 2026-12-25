@@ -56,7 +56,10 @@ pub use unicode::{decimal_value, is_alpha, is_printable, is_space, unicode_versi
 pub use unicode_tables::{REGEX_ASCII_CASES, REGEX_DIGIT, REGEX_SPACE, REGEX_WORD};
 
 mod iso_datetime;
-pub use iso_datetime::{iso_datetime, IsoDateTime};
+pub use iso_datetime::{
+    clock as iso_clock, date_with_week_lookahead as iso_date_with_week_lookahead, days as iso_days,
+    iso_datetime, IsoDateTime,
+};
 #[rustfmt::skip]
 mod casefold;
 pub use casefold::casefold;
