@@ -180,6 +180,17 @@ pub(super) fn evidence(row: &Value) -> Option<Evidence> {
             fee(&["Fee Currency"], &["Fee Amount"]),
             BeforeFee,
         ),
+        "relai_csv" => (
+            cash("Fiat Currency", "Fiat Amount (excl. fees)")?,
+            fee(&["Fee Currency"], &["Fee"]),
+            BeforeFee,
+        ),
+        // The fee is negative and beside the amount.
+        "traderepublic_csv" => (
+            cash("currency", "amount")?,
+            fee(&["currency"], &["fee"]),
+            BeforeFee,
+        ),
         "21bitcoin_csv" => (
             if buy {
                 cash("sell_asset", "sell_amount")?

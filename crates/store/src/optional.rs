@@ -19,7 +19,9 @@
 //! (source-neutral merchant invoices a sync reads as evidence, never as
 //! accounting input; docs/reference/coinos.md#merchant-invoices) and
 //! `shared_answers` (the owner's answers to shared-transaction residual
-//! questions, docs/reference/custody-resolution.md#coinjoin-payjoin-and-intermediate-wallets).
+//! questions, docs/reference/custody-resolution.md#coinjoin-payjoin-and-intermediate-wallets) and
+//! `btcpay_coins` (the coins a BTCPay store's wallet lists, shown and never
+//! read as ownership evidence, docs/reference/backends.md#coins-of-a-btcpay-wallet).
 use crate::{map_sqlite_error, Result};
 use rusqlite::Connection;
 use serde_json::Value;
@@ -35,6 +37,9 @@ pub const PROVIDER_TRADE_HOLDS: &str = "provider_trade_holds";
 pub const MERCHANT_EVIDENCE: &str = "merchant_evidence";
 /// The owner's shared-transaction answers (`shared_answers`).
 pub const SHARED_ANSWERS: &str = "shared_answers";
+/// The unspent outputs a BTCPay store's on-chain wallet listed at its last
+/// sync, for display only (`btcpay_coins`).
+pub const BTCPAY_COINS: &str = "btcpay_coins";
 /// Explicit local Bitcoin account groups.
 pub const BITCOIN_ACCOUNTS: &str = "bitcoin_accounts";
 /// Signer names and saved signature checks.
@@ -51,6 +56,7 @@ const GROUPS: &[(&str, &str)] = &[
     (PROVIDER_TRADE_HOLDS, "provider_trade_holds"),
     (MERCHANT_EVIDENCE, "merchant_evidence_records"),
     (SHARED_ANSWERS, "shared_transaction_answers"),
+    (BTCPAY_COINS, "btcpay_coins"),
 ];
 
 fn fixture() -> &'static Value {
@@ -328,6 +334,22 @@ mod tests {
         assert!(crate::schema_structure::verify(conn, &manifest).is_err());
         conn.execute_batch("DROP INDEX idx_merchant_evidence_links_transaction")
             .unwrap();
+        assert!(crate::schema::verify(conn).is_err());
+    }
+
+    #[test]
+    fn btcpay_coins_are_opt_in_exact_and_refused_by_older_builds() {
+        let (_root, book) = book();
+        let conn = book.connection();
+        let manifest: Value = serde_json::from_str(crate::schema::MANIFEST).unwrap();
+        assert!(!present(conn, BTCPAY_COINS).unwrap());
+        conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+        ensure(conn, BTCPAY_COINS).unwrap();
+        ensure(conn, BTCPAY_COINS).unwrap();
+        conn.execute_batch("COMMIT").unwrap();
+        crate::schema::verify(conn).unwrap();
+        assert!(crate::schema_structure::verify(conn, &manifest).is_err());
+        conn.execute_batch("DROP TABLE btcpay_coins").unwrap();
         assert!(crate::schema::verify(conn).is_err());
     }
 

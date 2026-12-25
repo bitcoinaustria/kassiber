@@ -109,6 +109,7 @@ fn sensitive_selection_requires_exact_current_names_and_boolean_rate_scope() {
     for (kind, confirm, key, name) in [
         ("ui.workspace.delete", "DELETE", "confirm_workspace", "Main"),
         ("ui.profiles.reset_data", "RESET", "confirm_profile", "Book"),
+        ("ui.profiles.delete", "DELETE", "confirm_profile", "Book"),
     ] {
         for args in [
             dict::<&str>([]),

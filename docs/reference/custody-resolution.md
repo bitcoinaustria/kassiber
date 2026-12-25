@@ -63,7 +63,7 @@ establish an external origin.
 | Situation | Result |
 | --- | --- |
 | Same scoped transaction observed by both own wallets, exact quantities | Automatic MOVE; no manual pairing required. |
-| A custodial platform's movement row (21bitcoin, Binance, Bitcoin.de, Bitfinex, Bitpanda, Bitstamp, Bitvavo, Bull Bitcoin, Coinbase, Coinfinity, Coinos, Kraken, Pocket Bitcoin, River or Strike; never a trade or a row its typed data marks off chain) names the txid of owned wallets' observed receipts, and its amount is exactly their owned outputs (one or several, in one wallet or split across several) | Automatic MOVE per receiving wallet with the `exchange_txid_exact` evidence; see [exchange withdrawals](#exchange-withdrawals-that-name-their-txid). Anything less exact keeps today's hold or candidate. |
+| A custodial platform's movement row (21bitcoin, Binance, Bitcoin.de, Bitfinex, Bitpanda, Bitstamp, Bitvavo, Bull Bitcoin, Coinbase, Coinfinity, Coinos, Kraken, Pocket Bitcoin, River, Strike or Trade Republic; never a trade or a row its typed data marks off chain) names the txid of owned wallets' observed receipts, and its amount is exactly their owned outputs (one or several, in one wallet or split across several) | Automatic MOVE per receiving wallet with the `exchange_txid_exact` evidence; see [exchange withdrawals](#exchange-withdrawals-that-name-their-txid). Anything less exact keeps today's hold or candidate. |
 | An owned wallet's observed send names the txid of one such platform's deposit row, and the deposit credits exactly everything the send moved out of the book | Automatic MOVE with the `exchange_txid_exact` evidence; see [exchange deposits](#exchange-deposits). Anything less exact keeps today's hold. |
 | A custodial platform's withdrawal or deposit row names no usable txid, and exactly one owned observed row matches it by exact amount and time (and that row matches no other platform row) | Automatic MOVE with the `exchange_amount_time_unique` evidence; several candidates hold the platform row as `exchange_transfer_ambiguous`; none leaves today's presumed disposal or acquisition. See [exchange movements without a txid](#exchange-movements-without-a-txid). |
 | A platform row's counterpart is a record, not an observation: an own wallet's file-imported row (Ledger Live, Wasabi, BTCPay export, Bull wallet, generic import) naming a valid txid, or another platform wallet's movement row; both name the same txid and the exact principal, or the platform row names none and the record is its only exact amount-and-time candidate | Automatic MOVE with the `exchange_recorded_counterpart` evidence, after the observer-backed rules and only among the rows they left free; several candidates hold as `exchange_transfer_ambiguous`. See [recorded counterparts](#recorded-counterparts). |
@@ -222,7 +222,7 @@ deletes the dismissal (`ui.transfers.dismissals.delete`) and recalculates.
 | Bitstamp API | crypto transactions `txid` when exactly one settled Bitcoin entry fits the row and no other, lowercased into `raw_json.txid`; a withdrawal's `destinationAddress` in `raw_json._kassiber_address` (2026-12-01) | The user transaction's amount with its fee apart, as rotki reads it; the crypto transaction states a withdrawal's amount plus fee ([Bitstamp](bitstamp.md#crypto-transactions)). A row with a txid links by it under the exact rule above (every platform kind is admitted), never by amount and time; the CSV and rows the crypto transactions do not name carry no txid and link by amount and time. |
 | Bitvavo API | `/depositHistory` or `/withdrawalHistory` `txId`, lowercased into `raw_json.txid`, only from the one `completed` BTC entry that fits a BTC ledger row and no other (2026-12-01) | `sentAmount` with `feesAmount` apart (rotki's reading); the entry's amount may state it with or without the fee, its fee must be the row's. A row with a txid links by it under the exact rule above (every platform kind is admitted since 2026-12-01), never by amount and time; the CSV and rows without a fitting entry carry no txid and [link by amount and time](#exchange-movements-without-a-txid). A deposit's fee is the sender's network fee and is not stored ([Bitvavo](bitvavo.md#api-sync)). |
 | Bitpanda API, Bitvavo CSV | none | The ledger exports carry no txid. |
-| 21bitcoin, Pocket Bitcoin | none | Provider references only. |
+| 21bitcoin, Pocket Bitcoin, Trade Republic | none | Provider references only. |
 | Any other platform kind (Bitpanda, Bitvavo, Coinfinity, ...) | a typed txid, as a generic import into that platform's wallet stores it (2026-12-01) | Exact only when the row's amount is what left on chain; a gross row keeps the hold. |
 | Bull Bitcoin, Coinfinity orders | order payout txid | Order evidence that enriches the owned receipt; full-mode rows are excluded from accounting. |
 
@@ -285,7 +285,7 @@ Books processed before these rules keep their journals until the next rebuild
 ## Exchange movements without a txid
 
 Bitstamp rows its crypto transactions do not name, Bitpanda, Bitvavo,
-21bitcoin, Pocket Bitcoin, Kraken rows older
+21bitcoin, Pocket Bitcoin, Trade Republic, Kraken rows older
 than its status window, and CSV imports without a txid column name no
 transaction, so the rules above cannot scope them. The owner decided
 (2026-11-30) that such a row links to the owner's own wallet when exactly
@@ -296,7 +296,7 @@ candidate pair when all of these hold:
 - the platform row is a BTC row of a custodial platform or broker wallet
   (`21bitcoin`, `binance`, `bitcoinde`, `bitfinex`, `bitpanda`, `bitstamp`,
   `bitvavo`, `bullbitcoin`, `coinbase`, `coinfinity`, `coinos`, `kraken`,
-  `pocketbitcoin`, `river`, `strike`), or of a generic or migration wallet
+  `pocketbitcoin`, `river`, `strike`, `traderepublic`), or of a generic or migration wallet
   [bound to one](#platform-bindings), that names no txid at all (no typed
   or txid-shaped external id, no `txid` or `txId` in its raw row, no
   Coinbase `network.hash`: a

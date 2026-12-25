@@ -1569,12 +1569,12 @@ impl App {
         // `mutationAdvancesDaemonSession`: another book is open, whoever switched (the title
         // bar's switcher, the Books page, a book set's overview). Welcome's own switch enters
         // the app afresh already.
-        if matches!(
-            reply.kind.as_str(),
-            "ui.profiles.switch" | "ui.profiles.separate"
-        ) && reply.error.is_none()
-            && tag != "onboarding.import_switch"
-        {
+        let opened = match reply.kind.as_str() {
+            "ui.profiles.switch" | "ui.profiles.separate" => true,
+            "ui.profiles.delete" => reply.data["activeChanged"] == true,
+            _ => false,
+        };
+        if opened && reply.error.is_none() && tag != "onboarding.import_switch" {
             self.begin_book_session();
         }
     }
@@ -2880,7 +2880,7 @@ pub(crate) mod tests {
         app.pump();
         // Read again under a new id (the write itself fails here: tests have no daemon).
         assert!(!app.pending.contains_key(&read));
-        let write = inject(&mut app, "ui.loans.mark", "txs.loan_mark");
+        let write = inject(&mut app, "ui.loans.mark", "txd.loan_mark");
         refuse(&mut app, &write, "stale_context");
         app.pump();
         assert!(
@@ -2889,7 +2889,7 @@ pub(crate) mod tests {
             app.toasts.iter().map(|t| &t.title).collect::<Vec<_>>()
         );
         // A real failure still shows.
-        let other = inject(&mut app, "ui.loans.mark", "txs.loan_mark");
+        let other = inject(&mut app, "ui.loans.mark", "txd.loan_mark");
         refuse(&mut app, &other, "validation");
         app.pump();
         assert!(app.toasts.iter().any(|t| t.tone == ToastTone::Error));

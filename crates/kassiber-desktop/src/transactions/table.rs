@@ -407,17 +407,17 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
                 None => unpriced(),
             }
         } else {
-            format::btc(sbtc, 8, true)
+            format::coin(sbtc, &r.asset, 8, true)
         }
     } else if fiat {
         r.shown_fiat()
             .map(|v| format::fiat(v, &cur))
             .unwrap_or_else(unpriced)
     } else {
-        format!("₿{:.8}", r.shown_btc())
+        format::coin(r.shown_btc(), &r.asset, 8, false).replace("₿ ", "₿")
     };
     let secondary = if fiat {
-        format::btc(r.shown_btc(), 8, false)
+        format::coin(r.shown_btc(), &r.asset, 8, false)
     } else {
         r.shown_fiat()
             .map(|v| format::fiat(v, &cur))
@@ -430,7 +430,7 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
                 .map(|v| format::fiat(v, &cur))
                 .unwrap_or_else(unpriced)
         } else {
-            format!("₿{:.8}", p.fee_btc)
+            format::coin(p.fee_btc, &r.asset, 8, false).replace("₿ ", "₿")
         };
         tr(
             "transactions:table.pairedTransfer.fee",
@@ -736,8 +736,6 @@ fn row_menu(app: &App, tk: &Tk, id: &str, layer: &mut Vec<El>) {
     let Some(r) = app.txs.rows.iter().find(|r| r.id == id) else {
         return;
     };
-    let flow = r.display_flow(&app.txs.candidates);
-    let loan = app.txs.loans.get(&r.id).cloned();
     let copy_id = r.explorer_id.clone().unwrap_or_else(|| r.txn_id.clone());
     let (a, b, c) = (r.id.clone(), r.id.clone(), r.id.clone());
     let mut p = crate::ui::popup::Popup::menu(format!("txs-rowmenu-{id}"), |s: &mut App| {
@@ -824,93 +822,6 @@ fn row_menu(app: &App, tk: &Tk, id: &str, layer: &mut Vec<El>) {
                 e.on_press(move |s: &mut App| {
                     s.txs.popup = None;
                     crate::assistant::ask_about(s, &id, Some(&date), held);
-                })
-            }),
-        );
-    }
-    // (key, label key, target)
-    let mut loans: Vec<(&str, &str, &'static str)> = Vec::new();
-    let collateral = r.asset != "BTC"
-        || crate::txdetail::collateral::eligible(
-            app,
-            &r.tx_type,
-            r.internal,
-            r.excluded,
-            r.pair.is_some(),
-            Some(r.status),
-        );
-    match (&loan, flow) {
-        (Some(role), Flow::Outgoing) if role != "loan_principal_repaid" => loans.push((
-            "txs-menu-loan-1",
-            "changePrincipalRepaid",
-            "principal-repaid",
-        )),
-        (Some(role), Flow::Incoming) if role != "loan_principal_received" => loans.push((
-            "txs-menu-loan-1",
-            "changePrincipalReceived",
-            "principal-received",
-        )),
-        (None, Flow::Outgoing) => {
-            loans.push(("txs-menu-loan-1", "markPrincipalRepaid", "principal-repaid"));
-            if collateral {
-                loans.push(("txs-menu-loan-2", "markCollateral", "collateral"));
-            }
-        }
-        (None, Flow::Incoming) => {
-            loans.push((
-                "txs-menu-loan-1",
-                "markPrincipalReceived",
-                "principal-received",
-            ));
-            if collateral {
-                loans.push(("txs-menu-loan-2", "markReturned", "returned"));
-            }
-        }
-        _ => {}
-    }
-    if !loans.is_empty() || loan.is_some() {
-        p.add(sep(tk));
-    }
-    for (key, label, target) in loans {
-        let id = c.clone();
-        let review = r.asset == "BTC" && matches!(target, "collateral" | "returned");
-        add(
-            &mut p,
-            key,
-            &I::COINS,
-            t(&format!("transactions:table.row.collateral.{label}")),
-            false,
-            Box::new(move |e| {
-                let id = id.clone();
-                e.on_press(move |s: &mut App| {
-                    if review {
-                        open_detail(s, &id, "classify");
-                        crate::txdetail::collateral::start(s);
-                        return;
-                    }
-                    s.txs.popup = None;
-                    s.send(
-                        "ui.loans.mark",
-                        json!({"txid": id, "as": target}),
-                        "txs.loan_mark",
-                    );
-                })
-            }),
-        );
-    }
-    if loan.is_some() {
-        let id = c.clone();
-        add(
-            &mut p,
-            "txs-menu-unmark",
-            &I::LINK_2_OFF,
-            t("transactions:table.row.collateral.unmark"),
-            false,
-            Box::new(move |e| {
-                let id = id.clone();
-                e.on_press(move |s: &mut App| {
-                    s.txs.popup = None;
-                    s.send("ui.loans.unmark", json!({"txid": id}), "txs.loan_unmark");
                 })
             }),
         );
@@ -2081,6 +1992,42 @@ fn subpoint_column_changes_dismiss_only_the_unmounted_header_filter() {
     assert!(rt.find("txs-head-network").is_none());
     assert!(rt.find("txs-head-status").is_some());
     assert_eq!(rt.state.txs.popup, Some(Popup::StatusHeader));
+}
+
+#[test]
+fn a_row_names_its_own_coin_and_never_calls_it_bitcoin() {
+    let size = (1800.0, 900.0);
+    let mut rt = rune::App::new(rune::AppSpec::new(
+        "transaction-coins",
+        size,
+        crate::app::tests::quiet_app,
+        |app: &App, cx| {
+            let mut layer = vec![];
+            let list = view(app, cx, &Tk::new(true, 1.0), &mut layer);
+            col().w_full().child(list).children(layer)
+        },
+    ))
+    .headless_runtime(size, rune::Env::new(true, 1.0));
+    rt.state.txs.rows = vec![
+        Row::parse(&json!({"id":"eth","asset":"ETH","amountSat":7100000,"eur":200})),
+        Row::parse(
+            &json!({"id":"swap","type":"Swap","asset":"USDT","amountSat":-210000000000_i64,
+            "pair":{"type":"swap","outWallet":"A","outAsset":"USDT","inWallet":"B","inAsset":"ETH"}}),
+        ),
+    ];
+    rt.state.txs.filtered = vec![0, 1];
+    rt.state.txs.list = super::ListState::Ready;
+    for currency in [Currency::Btc, Currency::Fiat] {
+        rt.update(|a, _| a.prefs.currency = currency);
+        rt.frame(1.0 / 60.0);
+        let elements = rt.elements();
+        let shown = |part: &str| {
+            let mut texts = elements.iter().filter_map(|e| e.text.as_deref());
+            texts.any(|text| text.contains(part))
+        };
+        assert!(shown("0.071 ETH") && shown("2100 USDT"), "{currency:?}");
+        assert!(!shown("₿"), "{currency:?}");
+    }
 }
 
 #[test]

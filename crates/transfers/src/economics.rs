@@ -91,6 +91,7 @@ fn provider(row: &Json) -> &'static str {
             "bull bitcoin" => return "Bull Bitcoin",
             "bisq" => return "Bisq",
             "relai" => return "Relai",
+            "trade republic" | "traderepublic" => return "Trade Republic",
             "bitpanda" => return "Bitpanda",
             "boltz" => return "Boltz",
             "bitaroo" => return "Bitaroo",

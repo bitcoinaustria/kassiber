@@ -84,6 +84,18 @@
     "config_fields": "source_file, source_format"
   },
   {
+    "kind": "relai",
+    "summary": "Relai order CSV importer for exact buy/sell execution pricing.",
+    "requires": "",
+    "config_fields": "source_file, source_format"
+  },
+  {
+    "kind": "traderepublic",
+    "summary": "Trade Republic transaction CSV importer for its Bitcoin rows with exact trade pricing.",
+    "requires": "",
+    "config_fields": "source_file, source_format"
+  },
+  {
     "kind": "strike",
     "summary": "Strike custodial platform CSV importer for exchange, Bitcoin, and Lightning rows.",
     "requires": "",
@@ -133,9 +145,9 @@
   },
   {
     "kind": "bitpanda",
-    "summary": "Bitpanda read-only API import wallet for BTC trades and wallet movements.",
+    "summary": "Bitpanda read-only API connection and transaction-history CSV importer for trades and wallet movements.",
     "requires": "",
-    "config_fields": "backend"
+    "config_fields": "backend, source_file, source_format"
   },
   {
     "kind": "bitvavo",

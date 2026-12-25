@@ -3303,11 +3303,11 @@ fn cointracking_coordinator_reconciles_identity_economics_and_idless_collisions(
         for (key, n) in [
             ("imported", 5),
             ("matched", 1),
-            ("ambiguous", 3),
-            ("unmatched", 1),
-            ("excluded", 4),
+            ("ambiguous", 2),
+            ("unmatched", 2),
+            ("excluded", 3),
             ("reconciliation_rows", 5),
-            ("reconciliation_changed", 4),
+            ("reconciliation_changed", 3),
         ] {
             assert_eq!(
                 kassiber_envelope::get(&result, key),
@@ -3368,7 +3368,8 @@ fn cointracking_coordinator_reconciles_identity_economics_and_idless_collisions(
             ),
             2
         );
-        assert_eq!(scalar(&conn, "SELECT count(*) FROM transaction_tags"), 2);
+        // Of the two equal rows only the second still waits.
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM transaction_tags"), 1);
     }
 }
 #[test]
@@ -3510,6 +3511,85 @@ fn cointracking_only_canonical_txids_establish_chain_identity() {
     }
 }
 
+/// A book from before the first of equal rows counted holds both. A file that
+/// fills in a detail of one is no answer: both wait until the user includes one.
+#[test]
+fn equal_rows_an_older_build_held_stay_held_when_the_file_comes_again() {
+    let conn = cointracking_fixture(false);
+    let row = "Deposit,0.004,BTC,,,,,2025-01-04,,three\n";
+    let body = format!("{COINTRACKING_HEADER}{row}{row}");
+    import_kind(&conn, &body, Format::CoinTracking).unwrap();
+    let held = || scalar(&conn, "SELECT sum(excluded) FROM transactions");
+    assert_eq!(held(), 1);
+    conn.execute_batch(
+        "UPDATE transactions SET excluded=1, description=NULL;
+         INSERT OR IGNORE INTO transaction_tags(transaction_id,tag_id)
+         SELECT t.id,g.id FROM transactions t JOIN tags g ON g.code='cointracking-ambiguous';",
+    )
+    .unwrap();
+    let again = import_kind(&conn, &body, Format::CoinTracking).unwrap();
+    assert_eq!(
+        kassiber_envelope::get(&again, "reconciliation_rows"),
+        Some(&Py::from(2))
+    );
+    assert_eq!(held(), 2);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transaction_tags"), 2);
+}
+
+/// One of the equal rows counts, whichever import brought it and also after
+/// an undo took the first away. A row the user answered for lets no new one in.
+#[test]
+fn of_equal_rows_one_counts_however_often_and_in_whatever_order_they_come() {
+    let row = "Deposit,0.004,BTC,,,,,2025-01-04,,three\n";
+    let one = format!("{COINTRACKING_HEADER}{row}");
+    let two = format!("{one}{row}");
+    let counted = |conn: &Connection| {
+        (
+            scalar(conn, "SELECT count(*) FROM transactions"),
+            scalar(conn, "SELECT count(*) FROM transactions WHERE excluded=0"),
+        )
+    };
+    let conn = cointracking_fixture(false);
+    import_kind(&conn, &one, Format::CoinTracking).unwrap();
+    import_kind(&conn, &two, Format::CoinTracking).unwrap();
+    assert_eq!(counted(&conn), (2, 1));
+    // The first import is undone and made again: its row steps in once more.
+    let undone = "PRAGMA foreign_keys=OFF; DELETE FROM transactions WHERE excluded=0;";
+    conn.execute_batch(undone).unwrap();
+    import_kind(&conn, &two, Format::CoinTracking).unwrap();
+    assert_eq!(counted(&conn), (2, 1));
+
+    // The user left the held one out for good, so the new one waits.
+    conn.execute_batch(undone).unwrap();
+    conn.execute_batch(
+        "INSERT INTO transaction_edit_events(id,workspace_id,profile_id,transaction_id,source,changed_at)
+         SELECT 'e',workspace_id,profile_id,id,'gui','2025-02-01T00:00:00Z' FROM transactions;
+         INSERT INTO transaction_edit_fields(id,event_id,field,before_value,after_value)
+         VALUES('f','e','excluded','false','true');",
+    )
+    .unwrap();
+    import_kind(&conn, &two, Format::CoinTracking).unwrap();
+    assert_eq!(counted(&conn), (2, 0));
+}
+
+#[test]
+fn rows_of_one_moment_that_differ_in_kind_or_value_all_wait() {
+    for (a, b) in [
+        ("Deposit,0.004,BTC,,,", "Income,0.004,BTC,,,"),
+        ("Trade,0.004,BTC,200,USD,", "Trade,0.004,BTC,201,USD,"),
+    ] {
+        let conn = cointracking_fixture(false);
+        let rows = format!("{a},,2025-01-04,,x\n{b},,2025-01-04,,x\n");
+        let body = format!("{COINTRACKING_HEADER}{rows}");
+        import_kind(&conn, &body, Format::CoinTracking).unwrap();
+        assert_eq!(
+            scalar(&conn, "SELECT sum(excluded) FROM transactions"),
+            2,
+            "{a}"
+        );
+    }
+}
+
 #[test]
 fn python_blockpit_import_vectors() {
     let cases: Json = serde_json::from_str(include_str!(
@@ -3540,11 +3620,11 @@ fn blockpit_coordinator_reconciles_identity_economics_and_idless_collisions() {
         for (key, n) in [
             ("imported", 5),
             ("matched", 1),
-            ("ambiguous", 3),
-            ("unmatched", 1),
-            ("excluded", 4),
+            ("ambiguous", 2),
+            ("unmatched", 2),
+            ("excluded", 3),
             ("reconciliation_rows", 5),
-            ("reconciliation_changed", 4),
+            ("reconciliation_changed", 3),
         ] {
             assert_eq!(
                 kassiber_envelope::get(&result, key),
@@ -3607,7 +3687,8 @@ fn blockpit_coordinator_reconciles_identity_economics_and_idless_collisions() {
             ),
             2
         );
-        assert_eq!(scalar(&conn, "SELECT count(*) FROM transaction_tags"), 2);
+        // Of the two equal rows only the second still waits.
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM transaction_tags"), 1);
     }
 }
 #[test]
@@ -6482,6 +6563,7 @@ fn asset_scope_is_validated_and_defaults_to_bitcoin() {
 }
 
 mod binance_history;
+mod bitpanda_csv;
 mod coinosv3;
 mod fee_convention;
 mod fee_inclusive;
@@ -7266,6 +7348,7 @@ fn bark_ledger_switch_keeps_the_sync_provenance_on_on_chain_rows() {
 
 #[rustfmt::skip]
 mod bitcoinde_csv;
+mod broker_csv;
 mod transfer_markers;
 pub(super) use bitcoinde_csv::{import_bitcoinde, BITCOINDE_CSV};
 /// Codex 4660357770: a run records the file as it was parsed. The snapshot
@@ -7367,4 +7450,76 @@ fn only_a_chain_txid_is_carried_into_a_provider_row() {
     let not_hex = format!("{}zz", "ab".repeat(31));
     assert!(super::learned_keys(&json!({}), &json!({ "txid": not_hex })).is_empty());
     assert!(super::learned_keys(&json!({}), &json!({ "txid": "ab".repeat(31) })).is_empty());
+}
+
+#[test]
+fn an_import_plans_each_query_once_and_finds_an_account_by_its_ids() {
+    use kassiber_store::rusqlite::StatementStatus;
+    let conn = fixture();
+    let replanned = || {
+        for id in ["a", "b", "c", "d"] {
+            let mut query = conn.prepare_cached(exchange_api::HOLDERS).unwrap();
+            let values = ["p", id, "inbound", "BTC", "", "bitstamp", "Bitstamp"];
+            assert!(!query.exists(values).unwrap());
+        }
+        let query = conn.prepare_cached(exchange_api::HOLDERS).unwrap();
+        query.reset_status(StatementStatus::RePrepare)
+    };
+    assert!(replanned() > 0);
+    let once = PreparedOnce::on(&conn).unwrap();
+    assert_eq!(replanned(), 0);
+    // An import inside an import leaves the outer one as it was.
+    drop(PreparedOnce::on(&conn).unwrap());
+    assert_eq!(replanned(), 0);
+    let plan: Vec<String> = conn
+        .prepare(&format!("EXPLAIN QUERY PLAN {}", exchange_api::HOLDERS))
+        .unwrap()
+        .query_map(
+            ["p", "a", "inbound", "BTC", "", "bitstamp", "Bitstamp"],
+            |r| r.get(3),
+        )
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(
+        plan.iter().any(|step| step.contains("external_id=?")),
+        "{plan:?}"
+    );
+    drop(once);
+    assert!(!conn.db_config(PreparedOnce::FLAG).unwrap());
+}
+
+#[test]
+fn the_evidence_of_a_row_reads_the_same_a_second_time() {
+    let surrogate = kassiber_pyjson::PyStr::from_code_points([
+        u32::from('{'),
+        u32::from('"'),
+        u32::from('a'),
+        u32::from('"'),
+        u32::from(':'),
+        u32::from('"'),
+        0xd800,
+        u32::from('"'),
+        u32::from('}'),
+    ])
+    .unwrap();
+    let texts = [
+        r#"{"b":1.50,"a":"\u20ac \ud83d\ude00","n":null,"b":2e-7,"_kassiber_reversed_by":"x"}"#,
+        r#"{"z":{"y":[1,2.0,-0.0,1e400,true]},"a":12345678901234567890123}"#,
+        r#"[{"b":1,"a":2}]"#,
+        r#"" plain ""#,
+        "NaN",
+        "not json",
+        "",
+    ];
+    let values = texts.map(Py::from).into_iter().chain([
+        Py::Str(surrogate),
+        dict([("b", Py::Float(0.1)), ("a", Py::Null), ("c", s("\u{e4}"))]),
+        Py::Int(7.into()),
+    ]);
+    for value in values {
+        let first = generic_json::raw(&value).unwrap();
+        let again = generic_json::raw(&Py::from(first.0.as_str())).unwrap();
+        assert_eq!(first, again);
+    }
 }

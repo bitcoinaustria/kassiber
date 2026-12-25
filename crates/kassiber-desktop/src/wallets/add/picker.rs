@@ -32,12 +32,24 @@ fn visible(app: &App) -> Vec<&'static Source> {
         .filter(|s| app.prefs.developer_tools || !s.dev_only)
         .filter(|s| !device_group || s.id == "ledger" || app.ov.add_selected == Some(s.id) || !hardware_brand(s.id))
         .filter(|s| !super::history_import(app) || super::is_history_source(s))
-        .filter(|s| super::history_import(app) || !super::meta::history_only(s.id))
+        // A wallet an earlier build set up with such a file still opens on it.
+        .filter(|s| {
+            super::meta::recognised_by(s.id).is_none() || app.ov.add_selected == Some(s.id)
+        })
+        .filter(|s| {
+            super::history_import(app)
+                || !super::meta::history_only(s.id) && super::meta::listed_under(s.id).is_none()
+        })
         .filter(|s| {
             if query.is_empty() {
                 s.category == category
             } else {
-                format!("{} {} {}", s.title(), s.description(), s.id)
+                // An exchange's one entry is found by its files' names too.
+                let files = super::meta::paired_sources(s.id).map_or(&[][..], |(_, files)| files);
+                std::iter::once(*s)
+                    .chain(files.iter().filter_map(|id| super::source(id)))
+                    .map(|s| format!("{} {} {} ", s.title(), s.description(), s.id))
+                    .collect::<String>()
                     .to_lowercase()
                     .contains(&query)
                 || (s.id=="descriptor" && "wallet import qr bbqr xpub ypub zpub bsms output descriptor bitcoin core electrum caravan multisig".contains(&query))

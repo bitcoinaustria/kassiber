@@ -13,6 +13,10 @@ use std::fmt;
 use kassiber_envelope::{dict, s, AppError};
 use kassiber_pyjson::Value;
 
+/// The label of the book `args.profile_id` names: an internal service read for
+/// the deletion's confirmation, never a daemon kind.
+pub const BOOK_LABEL: &str = "profiles.label";
+
 /// A passphrase or other secret, zeroed when dropped and never printed.
 pub struct Secret(Vec<u8>);
 

@@ -208,7 +208,7 @@
   "dashboard": {
     "eyebrow": "Wallets & sources",
     "title": "Wallets",
-    "addWallet": "Add wallet"
+    "addWallet": "Add source"
   },
   "sidebar": {
     "shops": "Shops",
@@ -553,7 +553,7 @@
       "instance": "Instance",
       "store": "Store",
       "paymentMethod": "Payment method",
-      "footer": "Add more routes from <strong>Add wallet</strong> → <em>BTCPay Server</em> → <em>Map existing wallets</em>, or via <code>kassiber wallets attach-btcpay</code>. Use Edit to remove individual routes from this wallet."
+      "footer": "Add more routes from <strong>Add source</strong> → <em>BTCPay Server</em> → <em>Map existing wallets</em>, or via <code>kassiber wallets attach-btcpay</code>. Use Edit to remove individual routes from this wallet."
     },
     "recentTransactions": {
       "title": "Recent transactions",
@@ -737,7 +737,7 @@
       "provenanceRoutesHelper": "Uncheck only the store/payment method links this wallet should no longer enrich.",
       "keepProvenanceRoute": "Keep route",
       "clearProvenance": "Clear BTCPay provenance routes",
-      "clearProvenanceHelper": "Removes all {{count}} saved routes. Balances still come from the wallet itself. Add routes again from Add wallet.",
+      "clearProvenanceHelper": "Removes all {{count}} saved routes. Balances still come from the wallet itself. Add routes again from Add source.",
       "saving": "Saving…",
       "errorEnterLabel": "Enter a connection label.",
       "errorChangeNothing": "Change the label or update at least one field.",
@@ -988,12 +988,14 @@
     },
     "couldNotLoadTitle": "UTXO inventory could not load",
     "unavailableTitle": "UTXO inventory unavailable",
-    "liquidNeedsUnblinding": "Liquid UTXOs need unblinding",
     "unsupportedFallback": "This wallet source does not expose a watch-only UTXO inventory.",
     "noneTitle": "No UTXOs known",
     "noneBody": "Refresh this source to update Kassiber's UTXO inventory.",
+    "emptyTitle": "No coins in this wallet",
+    "emptyBody": "This wallet held nothing at the last sync.",
     "staleWithDate": "Last refreshed {{date}}. Refresh this source to update the UTXO inventory.",
     "stale": "Refresh this source to update the UTXO inventory.",
+    "failedWithDate": "{{title}}. These coins are from {{date}}.",
     "column": {
       "outpoint": "Outpoint",
       "amount": "Amount",
@@ -1015,6 +1017,47 @@
     "loadedRows": "Loaded {{loaded}} of {{total}} active UTXOs.",
     "refresh": "Refresh",
     "refreshing": "Refreshing",
+    "help": {
+      "key": "Replace key",
+      "choose": "Choose server",
+      "edit": "Edit wallet",
+      "btcpayNew": {
+        "title": "Coins not loaded yet",
+        "body": "The next sync brings this store's coins from your BTCPay Server."
+      },
+      "btcpayPermission": {
+        "title": "The BTCPay key can't read coins",
+        "body": "Create a key with “View wallets” in BTCPay and enter it on this server's page."
+      },
+      "btcpayNoWallet": {
+        "title": "BTCPay lists no wallet for this store",
+        "body": "Check in BTCPay that the store still has its Bitcoin wallet, then refresh."
+      },
+      "btcpayUnreadable": {
+        "title": "BTCPay's coin list couldn't be read",
+        "body": "One entry doesn't add up, so Kassiber shows none of them. Refresh, or update BTCPay Server if it stays this way."
+      },
+      "btcpayUnreachable": {
+        "title": "BTCPay sent no coin list",
+        "body": "Your transactions are synced; only the coins are missing. Refresh to try again."
+      },
+      "server": {
+        "title": "Choose a server for the coins",
+        "body": "Kassiber reads coins from your own node, an Electrum server or an Esplora explorer. This wallet uses none of these yet."
+      },
+      "silentPayments": {
+        "title": "This server can't find Silent Payments",
+        "body": "Choose a server that scans for them."
+      },
+      "liquid": {
+        "title": "Liquid coins need the blinding key",
+        "body": "Add the wallet's descriptor with its blinding key, so Kassiber can read the amounts."
+      },
+      "targets": {
+        "title": "Nothing to watch yet",
+        "body": "Add a descriptor, an xpub or an address to this wallet."
+      }
+    },
     "dialog": {
       "title": "Open UTXO transaction in a browser?",
       "description": "This opens {{explorer}} outside Kassiber. The explorer can see your IP address and the transaction id you request.",
@@ -1335,7 +1378,10 @@
       "coinfinityCsv": "Coinfinity CSV",
       "pocketbitcoinCsv": "Pocket Bitcoin CSV",
       "twentyonebitcoinCsv": "21bitcoin CSV",
+      "relaiCsv": "Relai CSV",
+      "traderepublicCsv": "Trade Republic transaction CSV",
       "strikeCsv": "Strike CSV",
+      "bitpandaCsv": "Bitpanda CSV",
       "bitstampCsv": "Bitstamp CSV",
       "ledgerliveCsv": "Ledger Live CSV",
       "cointrackingCsv": "CoinTracking transaction CSV",
@@ -1566,6 +1612,7 @@
       "walletToEnrich": "Wallet to enrich",
       "walletToEnrichHelper": "Only rows matching transactions already in this wallet are applied.",
       "chooseWallet": "Choose wallet",
+      "nothingToAdd": "This Auto-Invest or dividend export only adds to entries already in the book, and none match. Import Binance's Transaction History; it has everything.",
       "finishedTitle": "Import finished",
       "finishedBody": "{{scope}} updated {{updated}} rows and skipped {{skipped}}.",
       "bookScope": "Book",
@@ -1956,6 +2003,7 @@
       },
       "metric": {
         "rowsRead": "Rows read",
+        "bitcoinRowsRead": "Bitcoin rows read",
         "inserted": "New",
         "updated": "Updated",
         "unchanged": "Already in the book",
@@ -2081,7 +2129,7 @@
       "blocked": "{{provider}} temporarily blocked this IP address. Wait for the block to expire before trying again.",
       "unavailable": "{{provider}} is temporarily unavailable. Try again later.",
       "credentialEcho": "{{provider}} returned an API credential in its response. Nothing was imported. Revoke the key and replace it.",
-      "sourceChanged": "The {{provider}} connection changed during the read. Nothing was imported. Check the wallet and API key, then sync again.",
+      "sourceChanged": "The {{provider}} connection changed during the read. Nothing was imported. Check the source and API key, then sync again.",
       "readBusy": "An API request is already in progress. Wait for it to finish.",
       "checkAgain": "The last sync found different amounts. Sync again to review the current differences.",
       "clock": "{{provider}} rejected the request time or sequence. Check your system clock and use a separate key for Kassiber.",
@@ -2091,7 +2139,7 @@
       "locked": "{{provider}} temporarily locked access. Check for expired or deleted keys and wait for the lock to expire.",
       "coinbaseKey": "Coinbase requires an ECDSA key from Coinbase Developer Platform. Paste its full name (organizations/…/apiKeys/…) and the entire PEM private key.",
       "krakenSecret": "The Kraken API secret is incomplete or invalid. Copy the full secret from Kraken and paste it without changes.",
-      "fullHistory": "This wallet uses Binance’s complete Transaction History. Its IDs cannot be matched to the API. Keep using the CSV for this account. You can connect a different account under its own name.",
+      "fullHistory": "This source uses Binance’s complete Transaction History. Its IDs cannot be matched to the API. Keep using the CSV for this account. You can connect a different account under its own name.",
       "reviewBookings": "{{provider}} reports that previously booked entries did not change your balance. Review the affected amounts and fees before excluding them and syncing again.",
       "bitpandaWrite": "This Bitpanda key has write access or an unknown permission. Create a key with only transaction and trading.",
       "bitpandaRead": "The Bitpanda key needs both read permissions, transaction and trading.",
@@ -2104,10 +2152,10 @@
       "timeout": "{{provider}} did not answer in time. Try again later.",
       "network": "Kassiber could not reach {{provider}}. Check the network connection and any proxy settings.",
       "http": "{{provider}} answered with an error.",
-      "conflict": "A wallet with this name already exists in this book. Choose another name.",
+      "conflict": "This name is already taken in this book. Choose another name.",
       "needsRust": "Exchange connections need a newer Kassiber version. Update Kassiber, or sync from the command line.",
-      "walletKind": "The chosen wallet is not a {{provider}} wallet, so its rows would never be linked to your own wallets. Nothing was imported. Pick a {{provider}} connection, or rename the other wallet so Kassiber can create one.",
-      "walletKindImport": "“{{wallet}}” is a {{actual}} wallet, but these rows belong in a {{kind}} wallet, where they can be linked to your own wallets. Nothing was imported. Import into a {{kind}} wallet, or rename “{{wallet}}” so Kassiber can create one.",
+      "walletKind": "The chosen source is not from {{provider}}, so its rows would never be linked to your own wallets. Nothing was imported. Pick a {{provider}} connection, or rename the other source so Kassiber can create one.",
+      "walletKindImport": "“{{wallet}}” is a {{actual}} source, but these rows belong in a {{kind}} source, where they can be linked to your own wallets. Nothing was imported. Import into a {{kind}} source, or rename “{{wallet}}” so Kassiber can create one.",
       "unknown": "The request failed.",
       "permissions": "Permissions still on: {{list}}",
       "serverSaid": "Details: {{message}}"
@@ -2129,8 +2177,8 @@
       "balanceMatches": "{{amount}} · matches the book",
       "balanceMismatch": "{{amount}} · the book shows {{book}}",
       "balanceUnavailable": "Not stated unambiguously in the history",
-      "binanceSpotTrades": "Binance's API does not list spot trades. For a complete ledger, import Binance's Transaction History CSV export into its own wallet instead.",
-      "balanceMismatchNote": "The book and {{provider}} disagree. Check for excluded transactions, transactions added to this wallet from other sources, or {{provider}} history the API did not return.",
+      "binanceSpotTrades": "Binance's API does not list spot trades. For a complete ledger, import Binance's Transaction History CSV export as its own source instead.",
+      "balanceMismatchNote": "The book and {{provider}} disagree. Check for excluded transactions, transactions added here from other sources, or {{provider}} history the API did not return.",
       "skipped_one": "{{count}} entry was skipped.",
       "skipped_other": "{{count}} entries were skipped.",
       "unsettled_one": "{{count}} entry was left out because it was not completed.",
@@ -2322,11 +2370,13 @@
       "apiDetail": "Keeps itself current when you sync.",
       "file": "Import a file",
       "fileDetail": "A snapshot you re-import later.",
+      "fileComplete": "Complete, spot trades included.",
       "recommended": "Recommended",
-      "note": "Connect for ongoing use; import a CSV for older history the API cannot return. You can add the other one to the same source later."
+      "note": "Connect for ongoing use; import a CSV for older history the API cannot return. You can add the other one to the same source later.",
+      "noteOne": "Use one of them per account. Kassiber cannot match the file's entries to the key's."
     },
     "attach": {
-      "body": "A {{provider}} wallet named {{wallet}} already holds CSV history. Add the key to it so one source keeps both?",
+      "body": "The {{provider}} source {{wallet}} already holds CSV history. Add the key to it so one source keeps both?",
       "button": "Add key to {{wallet}}"
     },
     "refreshHints": {
@@ -2334,7 +2384,10 @@
       "strike": "In Strike: Settings → Reports → Account activity, CSV.",
       "21bitcoin": "In the 21bitcoin app: Profile → Transaction history → Export.",
       "pocketbitcoin": "In Pocket: Account → Export → CSV.",
+      "relai": "In Relai: Transactions → export (top right) → CSV, for the whole period.",
+      "traderepublic": "In the Trade Republic app: Profile → export transactions, CSV, for the whole period.",
       "coinfinity": "In Coinfinity: Orders → Export CSV.",
+      "bitpanda": "In Bitpanda: Account → Transaction history → Export → Transaction history.",
       "bullbitcoin": "In Bull Bitcoin: Orders → Export CSV.",
       "binance": "In Binance: Orders → Export, for the months you need.",
       "phoenix": "In Phoenix: Settings → Export payments (CSV).",
@@ -2382,6 +2435,7 @@
       "samouraiDescriptors": "Samourai/Whirlpool descriptors",
       "storesInvoicesPayouts": "stores, invoices & payouts",
       "readOnlyApiKey": "read-only API key",
+      "apiKeyOrFile": "API key or file",
       "coinosSources": "read-only token · history CSV · Savings key",
       "reportFile": "Report file",
       "coinTrackingCsv": "CoinTracking transaction CSV",
@@ -2610,9 +2664,17 @@
         ]
       },
       "relai": {
-        "description": "Bitcoin-only app activity import.",
+        "description": "Order CSV import for exact buy/sell execution pricing.",
         "details": [
-          "Dedicated parser is planned"
+          "Orders give the payments in your own wallet their exact price",
+          "Sync the wallet Relai pays to first, so there are payments to match"
+        ]
+      },
+      "traderepublic": {
+        "description": "Bitcoin rows of the transaction CSV with exact trade pricing.",
+        "details": [
+          "Buys, sales, savings plans and Bitcoin transfers become account activity",
+          "Cash, securities and other crypto in the file are left out"
         ]
       },
       "pocket-bitcoin": {
@@ -2661,11 +2723,19 @@
         ]
       },
       "bitpanda": {
-        "description": "Bitpanda history through a read-only API key.",
+        "description": "Bitpanda history, by read-only API key or CSV export.",
         "details": [
           "Choose only the transaction and trading read scopes. Kassiber checks the permissions directly with Bitpanda.",
           "Import booked buys, sells, deposits, withdrawals and rewards. You can include other crypto assets alongside Bitcoin.",
           "Kassiber contacts Bitpanda when you check the key, preview your history, import your history or refresh the connection."
+        ]
+      },
+      "bitpanda-csv": {
+        "title": "Bitpanda CSV",
+        "description": "Bitpanda transaction history from its CSV export.",
+        "details": [
+          "In Bitpanda, open Account → Transaction history → Export → Transaction history and import the file unchanged",
+          "Plain transfers, such as moves from Bitpanda Pro, wait until you say what they were"
         ]
       },
       "kraken": {
@@ -2685,8 +2755,7 @@
         ]
       },
       "binance-api": {
-        "title": "Binance API",
-        "description": "Binance BTC buys, transfers and income through a read-only API key.",
+        "description": "Binance history, by read-only API key or Transaction History export.",
         "details": [
           "Needs a key with only Enable Reading; a key that can trade, transfer or withdraw is refused",
           "Fiat BTC buys and Converts keep their exact execution value; deposits, withdrawals and BTC income import too",
@@ -2699,7 +2768,7 @@
         "description": "Binance's complete ledger, spot trades included, from its Transaction History export.",
         "details": [
           "Export all statements under Orders → Transaction History and import each file unchanged",
-          "Spot trades, Converts, deposits, withdrawals and Earn rewards import; other crypto assets follow the wallet's asset scope",
+          "Spot trades, Converts, deposits, withdrawals and Earn rewards import, for every coin in the file",
           "Use it instead of the Binance API connection, not beside it: the export has no ids to match the API's rows"
         ]
       },
@@ -2787,7 +2856,7 @@
         ]
       },
       "bitvavo-api": {
-        "description": "Bitvavo history through a read-only API key.",
+        "description": "Bitvavo history, by read-only API key or CSV export.",
         "details": [
           "Needs a key with only View access; Bitvavo does not reveal a key's permissions, so leave trading and withdrawals off",
           "You can include other crypto assets alongside Bitcoin. A swap between crypto assets requires both sides.",
@@ -2795,12 +2864,11 @@
         ]
       },
       "bitstamp-api": {
-        "title": "Bitstamp API",
-        "description": "Bitstamp history and BTC balance through a read-only API key.",
+        "description": "Bitstamp history, by read-only API key or CSV export.",
         "details": [
           "Needs a key with only Account balance and User transactions; Bitstamp cannot tell Kassiber whether a key can trade, so leave every other permission off",
           "Fiat BTC trades keep their exact value; deposits, withdrawals, account transfers and referral rewards import too",
-          "Reads the whole transaction history, oldest first; the CSV export imports into the same wallet without duplicates",
+          "Reads the whole transaction history, oldest first; the CSV export imports into the same source without duplicates",
           "Kassiber contacts Bitstamp when you check the key, preview your history, import your history or refresh the connection."
         ]
       },
@@ -2809,12 +2877,12 @@
         "description": "Bitstamp transaction history export as an active custodial ledger.",
         "details": [
           "Import the transaction history exported in the RFC 4180 format; the legacy export has no transaction IDs and is refused",
-          "Rows share their IDs with the API, so the export and the API sync dedupe in one wallet",
+          "Rows share their IDs with the API, so the export and the API sync dedupe in one source",
           "Fiat-only and other-asset rows are skipped; BTC traded against another coin is refused"
         ]
       },
       "bitfinex": {
-        "description": "Bitfinex BTC spot trades and movements through a read-only API key.",
+        "description": "Bitfinex BTC spot trades and movements, by read-only API key or Reports export.",
         "details": [
           "Needs a key with only read permissions (Account History and Wallets); a key with any write permission is refused",
           "BTC trades against USD, EUR, GBP or JPY keep their exact execution value; BTC deposits, withdrawals and funding interest import too",
@@ -2832,7 +2900,7 @@
         ]
       },
       "bitcoinde-api": {
-        "description": "Bitcoin.de BTC statement and BTC/EUR trades through a read-only API key.",
+        "description": "Bitcoin.de BTC statement and trades, by read-only API key or CSV statement.",
         "details": [
           "Needs a key with only showPermissions, showAccountLedger and showMyTrades; a key that can trade or withdraw is refused",
           "BTC/EUR trades keep the exact euros that changed hands; deposits, payouts with their network fee and credits import too",
@@ -2854,10 +2922,10 @@
   "assets": {
     "found_one": "Also found {{tickers}}: {{rows}} entry",
     "found_other": "Also found {{tickers}}: {{rows}} entries",
-    "foundBody": "This wallet imports Bitcoin only, so these crypto assets were skipped.",
+    "foundBody": "This source imports Bitcoin only, so these crypto assets were skipped.",
     "tickersMore": "{{list}} and {{count}} more",
     "track": "Also track these assets",
-    "tracked": "Other crypto assets are tracked for this wallet.",
+    "tracked": "Other crypto assets are tracked for this source.",
     "untrack": "Track Bitcoin only",
     "pickAgain": "Other crypto assets are now tracked. Choose the same file again and import it to add them; entries already imported are not duplicated.",
     "excluded_one": "Not imported: {{tickers}} ({{rows}} entry). Stocks, ETFs and metals stay out of the book.",
@@ -2869,7 +2937,7 @@
     "swapPairs_one": "{{pairs}} crypto-to-crypto swap paired",
     "swapPairs_other": "{{pairs}} crypto-to-crypto swaps paired",
     "confirm": {
-      "trackTitle": "Track other crypto assets for this wallet?",
+      "trackTitle": "Track other crypto assets for this source?",
       "trackBody": {
         "sync": "Kassiber then syncs this exchange again and keeps the other crypto assets as well. Entries already imported are not duplicated.",
         "import": "Kassiber then imports the same file again and keeps the other crypto assets as well. Entries already imported are not duplicated.",
@@ -2919,23 +2987,16 @@
       "syncToastBody": "{{label}}: some rows look like rows the book already has. Answer on the connection's page."
     },
     "choice": {
-      "title": "Which assets should this wallet track?",
       "found_one": "The export also holds {{tickers}}: {{rows}} entry.",
       "found_other": "The export also holds {{tickers}}: {{rows}} entries.",
-      "crypto": "Bitcoin and other crypto",
-      "cryptoBody": "Imports these assets too.",
-      "bitcoin": "Bitcoin only",
-      "bitcoinBody": "Skips the other crypto assets. You can track them later on the connection's page.",
-      "bitcoinRefused": "Not possible for this export: it records trades of Bitcoin against other crypto assets.",
-      "stocks": "Stocks, ETFs and metals stay out of the book either way.",
       "checking": "Checking which assets the export holds…",
-      "bitcoinRefusedHistory": "Not possible for this account: its history has trades of Bitcoin against other crypto assets.",
       "foundHistory_one": "The account's history also holds {{tickers}}: {{rows}} entry.",
       "foundHistory_other": "The account's history also holds {{tickers}}: {{rows}} entries.",
       "checkingHistory": "Checking which assets the account holds…",
       "cryptoRefused": "These assets cannot be tracked from this export, so only Bitcoin is imported: {{reason}}",
-      "stale": "The source changed after the check. Kassiber checked it again; answer for what it holds now.",
-      "staleImport": "The file changed after the check and was not imported. Choose it again on the connection's page to import it."
+      "stale": "The source changed after the check. Kassiber checked it again.",
+      "staleImport": "The file changed after the check and was not imported. Choose it again on the connection's page to import it.",
+      "keepsChanging": "The source keeps changing, so nothing was added. Try again."
     }
   },
   "balanceChecks": {

@@ -2506,6 +2506,20 @@ impl Book for RealBook {
                 operation == "ui.profiles.separate",
             );
         }
+        if operation == "ui.profiles.delete" {
+            let attachments = context()?
+                .state_root_for_data(Path::new(&self.data_root))
+                .map_err(error)?
+                .join("attachments");
+            return kassiber_setup::projects::delete::execute(self.conn()?, args, &attachments);
+        }
+        if operation == kassiber_runtime::store::BOOK_LABEL {
+            return Ok(s(kassiber_setup::projects::delete::target(
+                self.conn()?,
+                args,
+            )?
+            .1));
+        }
         if operation == "ui.profiles.reset_data" {
             let attachments = context()?
                 .state_root_for_data(Path::new(&self.data_root))

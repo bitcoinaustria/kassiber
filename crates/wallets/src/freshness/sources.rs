@@ -156,6 +156,24 @@ pub fn onchain_backend_selection(kind: &str, config_json: &str) -> Option<String
     Some(config::optional_text(config.get("backend")).unwrap_or_default())
 }
 
+/// Whether a stored configuration, which it normalizes, names a BTCPay
+/// store's on-chain wallet: not its Bark wallet or a payment ledger.
+pub(crate) fn btcpay_onchain(config: &mut Json) -> bool {
+    use kassiber_custody::interpretation::btcpay_chain::{BARK_METHODS, LEDGER_MODES};
+    let text =
+        |config: &Json, key: &str| config::optional_text(config.get(key)).unwrap_or_default();
+    config.is_object()
+        && config::normalize_btcpay(config).is_ok()
+        && text(config, "sync_source") == "btcpay"
+        && !LEDGER_MODES.contains(&text(config, "source_mode").to_lowercase().as_str())
+        && !BARK_METHODS.contains(
+            &text(config, "payment_method_id")
+                .to_uppercase()
+                .replace('_', "-")
+                .as_str(),
+        )
+}
+
 pub fn build(conn: &Connection, profile: &str, options: &Options) -> Result<Vec<Value>> {
     let mut specs = Vec::new();
     for wallet in wallets(conn, profile, options.wallet.as_deref())? {

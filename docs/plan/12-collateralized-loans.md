@@ -51,10 +51,13 @@ establish a fee, sale or liquidation. Monitor the loan on its platform.
 
 ## Booking a security deposit and its return
 
-Open the outgoing BTC transaction in **Transactions → Classify**, review the
-collateral amount and confirm either a new pledge or a top-up. Open the receipt
-to confirm its source. The row menu opens the same review. Existing marks can
-be grouped under **Linked** or with `loans link`. Review partial returns in
+Open the outgoing BTC transaction in **Transactions → Classify**, choose the
+label **Loan collateral**, review the amount and confirm either a new pledge or
+a top-up. Open the receipt to confirm its source. Any active BTC movement
+qualifies, whatever its displayed type, unless it is linked as a transfer or
+swap, failed or opens a channel. A borrowed BTC mark can be changed to
+collateral in the same review. Existing marks can be grouped under **Linked**
+or with `loans link`. Review partial returns in
 any order. Each return must fit the balance at its timestamp and leave every
 later balance nonnegative. A top-up must precede the return it covers.
 
@@ -85,8 +88,9 @@ per-asset pool, so no per-account balance can go negative.
   projection leaves out, so the tax engine sees at most their network fee.
 - CLI: `kassiber loans mark|link|unmark|list`.
 - Daemon: `ui.loans.{list,link,mark,unmark,review,apply}`.
-- GUI: a row action + understated badge on the Transactions screen, with linked
-  loan legs shown in the transaction detail sheet (no dedicated route).
+- GUI: two entries in the Classify tab's label list + an understated badge on the
+  Transactions screen, with linked loan legs shown in the transaction detail sheet
+  (no dedicated route).
 
 ## Resilience precursor (also shipped)
 

@@ -1,3 +1,4 @@
+use super::super::exchange_api::bitpanda::export as bitpanda;
 use super::*;
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
@@ -346,6 +347,16 @@ const SIGNATURES: &[(Format, &[&str])] = &[
         ],
     ),
     (
+        Format::Bitpanda,
+        &[
+            "transaction id",
+            "in/out",
+            "amount fiat",
+            "amount asset",
+            "asset class",
+        ],
+    ),
+    (
         Format::Bitvavo,
         &[
             "timezone",
@@ -448,6 +459,19 @@ const SIGNATURES: &[(Format, &[&str])] = &[
         ],
     ),
     (
+        Format::Relai,
+        &[
+            "transaction type",
+            "btc amount",
+            "fiat amount (excl. fees)",
+            "operation id",
+        ],
+    ),
+    (
+        Format::TradeRepublic,
+        &["datetime", "asset_class", "shares", "transaction_id"],
+    ),
+    (
         Format::Pocket,
         &["date", "price.currency", "cost.amount", "value.amount"],
     ),
@@ -520,6 +544,8 @@ fn complete_export(format: Format, records: &[Vec<String>]) -> bool {
 }
 
 fn delimited(text: &str) -> Candidate {
+    // Bitpanda writes the owner's name and email address above its header.
+    let text = bitpanda::table(text).unwrap_or(text);
     let mut records = Vec::new();
     let mut cells = 0;
     if let Err(error) = platform_csv::visit_inbox(text, 128, None, |row| {
@@ -631,10 +657,10 @@ fn validate_table(text: Option<&str>, records: &[Vec<String>]) -> Candidate {
         let Some(text) = text else { return review() };
         // Verify that the exact native CSV dialect and the bounded probe
         // agree on every field before authorizing a second parser.
-        let delimiter = if format == Format::Bitcoinde {
-            ';'
-        } else {
-            ','
+        let delimiter = match format {
+            Format::Bitcoinde => ';',
+            Format::Bitpanda => bitpanda::delimiter(text),
+            _ => ',',
         };
         let mut expected = records.iter();
         if platform_csv::visit_inbox(text, 128, Some(delimiter), |row| {
@@ -687,7 +713,11 @@ fn validate_table(text: Option<&str>, records: &[Vec<String>]) -> Candidate {
     }
     // Binance groups the sides of each spot trade and reconciles internal
     // moves. Bitcoin.de combines withdrawal fees and omits registration.
-    let grouped = matches!(format, Format::BinanceHistory | Format::Bitcoinde);
+    // Bitpanda lists cash deposits and moves into staking.
+    let grouped = matches!(
+        format,
+        Format::BinanceHistory | Format::Bitcoinde | Format::Bitpanda
+    );
     if rows.is_empty()
         || (!grouped && rows.len() != count)
         || !scope.excluded.is_empty()

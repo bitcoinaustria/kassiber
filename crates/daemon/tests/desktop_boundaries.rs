@@ -221,6 +221,7 @@ fn extension_pages_and_book_moves_are_local_desktop_only() {
         "ui.projects.rename",
         "ui.profiles.separate_plan",
         "ui.profiles.separate",
+        "ui.profiles.delete",
         "ui.extensions.inspect",
         "ui.extensions.run",
         "ui.extensions.preview",

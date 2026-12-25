@@ -218,13 +218,14 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
             explorer,
         ));
     }
-    if o.draft.label != "Unlabeled" || dirt.label {
+    let label = super::loan::recorded(app, o);
+    if label != "Unlabeled" || dirt.label {
         cells.push(fact(
             tk,
             &t("transactions:details.label"),
-            Some(t("transactions:classify.labelHint")),
+            Some(super::label::help()),
             dirt.label,
-            value(tk, draft::label_text(&o.draft.label)),
+            value(tk, super::loan::label_text(label)),
         ));
     }
     if !o.draft.tags.is_empty() || dirt.tags {
@@ -326,7 +327,6 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
     let hide = app.prefs.hide_sensitive();
     let k = super::widgets::form_kit(tk);
     let dirt = o.dirty();
-    let width = super::view::tab_width();
     let label_sel = col()
         .items_start()
         .gap(tk.r(0.5))
@@ -334,7 +334,7 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
             field_label(
                 tk,
                 &t("transactions:classify.label"),
-                Some(t("transactions:classify.labelHint")),
+                Some(super::label::help()),
                 dirt.label,
             )
             .min_h(tk.r(1.)),
@@ -344,8 +344,8 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
                 tk,
                 "txd-label",
                 &t("transactions:classify.label"),
-                &draft::label_text(&o.draft.label),
-                true,
+                &super::loan::label_text(super::loan::current(app, o)),
+                !o.busy.loan && !o.saving,
             )
             .w_full()
             .min_w(0.)
@@ -353,61 +353,7 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
                 toggle_select(a, Select::Label)
             }),
         );
-    if o.select == Some(Select::Label) {
-        let opts = draft::LABELS
-            .iter()
-            .map(|(c, k)| (c.to_string(), t(k)))
-            .collect();
-        select_menu(tk, layer, "txd-label", opts, &o.draft.label, |a, v| {
-            if let Some(o) = a.detail.open.as_mut() {
-                o.draft.label = v.to_owned();
-            }
-        });
-    }
-    let review_sel = col()
-        .items_start()
-        .gap(tk.r(0.5))
-        .child(
-            field_label(
-                tk,
-                &t("transactions:classify.reviewStatus"),
-                Some(t("transactions:classify.reviewStatusHint")),
-                dirt.review_status,
-            )
-            .min_h(tk.r(1.)),
-        )
-        .child(
-            select_trigger(
-                tk,
-                "txd-review",
-                &t("transactions:classify.reviewStatus"),
-                &t(draft::status_key(&o.draft.review_status)),
-                true,
-            )
-            .w_full()
-            .min_w(0.)
-            .select_trigger(o.select == Some(Select::Review), |a: &mut App| {
-                toggle_select(a, Select::Review)
-            }),
-        );
-    if o.select == Some(Select::Review) {
-        let opts = draft::REVIEW_STATUSES
-            .iter()
-            .map(|c| (c.to_string(), t(draft::status_key(c))))
-            .collect();
-        select_menu(
-            tk,
-            layer,
-            "txd-review",
-            opts,
-            &o.draft.review_status,
-            |a, v| {
-                if let Some(o) = a.detail.open.as_mut() {
-                    o.draft.review_status = v.to_owned();
-                }
-            },
-        );
-    }
+    super::label::menu(app, tk, o, r, layer);
     let mut chips = row().w_full().gap(tk.r(0.375)).flex_wrap().items_start();
     for (i, tag) in o.draft.tags.iter().enumerate() {
         let tg = tag.clone();
@@ -553,28 +499,13 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
         .build(&k)
         .key("txd-note");
     let note = crate::ui::private_editor(tk, note.min_h(tk.r(4.0)), &app.detail.note, hide);
-    let mut body = col()
+    col()
         .key("txd-classify")
         .w_full()
         .gap(tk.r(1.0))
-        .children(
-            (!o.collateral_first)
-                .then(|| super::collateral::view(app, tk, o, r))
-                .flatten(),
-        )
-        .child(if width > 0. && width < tk.r(23.) {
-            col()
-                .w_full()
-                .gap(tk.r(0.75))
-                .child(label_sel)
-                .child(review_sel)
-        } else {
-            row()
-                .w_full()
-                .gap(tk.r(0.75))
-                .child(label_sel.w(0.).grow(1.0).min_w(0.0))
-                .child(review_sel.w(0.).grow(1.0).min_w(0.0))
-        })
+        .child(label_sel.w_full())
+        .children(super::loan::view(app, tk, o, r))
+        .children(super::label::note(app, tk, o, r))
         .child(tags)
         .child(
             col()
@@ -582,14 +513,7 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
                 .gap(tk.r(0.5))
                 .child(field_label(tk, &note_label, None, dirt.note))
                 .child(note),
-        );
-    // Only the Transactions page wires loan marking (`onMarkLoan`); Overview's host does not.
-    if super::host_loans(app)
-        && let Some(loans) = loan_role(app, tk, o, r)
-    {
-        body = body.child(loans);
-    }
-    body
+        )
 }
 
 /// Copies the text fields into the draft (each field's `on_change`).
@@ -619,90 +543,6 @@ pub fn loan_of(app: &App, id: &str) -> Option<Value> {
         .iter()
         .find(|m| s(m, "transaction_id") == id)
         .cloned()
-}
-
-fn loan_role(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
-    let incoming = draft::f(r, "amountSat").unwrap_or(0.0) >= 0.0;
-    let mark = loan_of(app, s(r, "id"));
-    let role = mark.as_ref().map(|m| s(m, "role").to_owned());
-    let mut items: Vec<(&str, Option<&'static str>)> = vec![];
-    match &role {
-        Some(rl) => {
-            if !incoming && rl != "loan_principal_repaid" {
-                items.push((
-                    "transactions:table.row.collateral.changePrincipalRepaid",
-                    Some("principal-repaid"),
-                ));
-            }
-            if incoming && rl != "loan_principal_received" {
-                items.push((
-                    "transactions:table.row.collateral.changePrincipalReceived",
-                    Some("principal-received"),
-                ));
-            }
-            items.push(("transactions:table.row.collateral.unmark", None));
-        }
-        None if incoming => {
-            items.push((
-                "transactions:table.row.collateral.markPrincipalReceived",
-                Some("principal-received"),
-            ));
-            if s(r, "asset") != "BTC" {
-                items.push((
-                    "transactions:table.row.collateral.markReturned",
-                    Some("returned"),
-                ));
-            }
-        }
-        None => {
-            items.push((
-                "transactions:table.row.collateral.markPrincipalRepaid",
-                Some("principal-repaid"),
-            ));
-            if s(r, "asset") != "BTC" {
-                items.push((
-                    "transactions:table.row.collateral.markCollateral",
-                    Some("collateral"),
-                ));
-            }
-        }
-    }
-    let busy = o.busy.loan || o.saving;
-    let mut btns = row()
-        .w_full()
-        .padding(tk.r(0.5))
-        .gap(tk.r(0.375))
-        .flex_wrap()
-        .radius(tk.r(0.375))
-        .border(1.0, tk.border);
-    for (i, (key, as_)) in items.into_iter().enumerate() {
-        let a2 = as_;
-        let mut b = super::widgets::button(
-            tk,
-            format!("txd-loan-{i}"),
-            super::widgets::Variant::Outline,
-            super::widgets::Size::Xs,
-            None,
-            &t(key),
-            !busy,
-        );
-        if !busy {
-            b = b.on_press(move |a: &mut App| super::actions::loan_mark(a, a2));
-        }
-        btns = btns.child(b);
-    }
-    Some(
-        col()
-            .w_full()
-            .gap(tk.r(0.375))
-            .child(field_label(
-                tk,
-                &t("transactions:classify.loanRole"),
-                Some(t("transactions:classify.loanRoleHint")),
-                false,
-            ))
-            .child(btns),
-    )
 }
 
 // ---- Pricing (§4.3) --------------------------------------------------------------------------------

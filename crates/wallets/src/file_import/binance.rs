@@ -13,6 +13,21 @@ const AUTOINVEST: &[&str] = &[
 const DIVIDENDS: &[&str] = &["id", "amount", "asset", "divtime"];
 const FIAT: &[&str] = kassiber_transactions::FIAT_CODES;
 
+fn has(first: &csv::Row, required: &[&str]) -> bool {
+    required
+        .iter()
+        .all(|key| first.headers.iter().any(|h| river::column(h) == *key))
+}
+
+/// Whether the file is one of these exports rather than Binance's
+/// Transaction History. An unreadable file is not, so its own import says why.
+pub(super) fn is_export(file: &str) -> bool {
+    csv::load(file).is_ok_and(|rows| {
+        rows.first()
+            .is_some_and(|first| has(first, AUTOINVEST) || has(first, DIVIDENDS))
+    })
+}
+
 /// The rows a wallet import keeps. Without a `scope` (no target wallet),
 /// the reference's reading: Bitcoin rows only, others left out uncounted.
 /// With one, every other row is kept or counted (`assets::file_row`) and a
@@ -25,13 +40,8 @@ pub(super) fn parse(
     let Some(first) = rows.first() else {
         return Ok(rows);
     };
-    let has = |required: &[&str]| {
-        required
-            .iter()
-            .all(|key| first.headers.iter().any(|h| river::column(h) == *key))
-    };
-    let autoinvest = has(AUTOINVEST);
-    if !autoinvest && !has(DIVIDENDS) {
+    let autoinvest = has(first, AUTOINVEST);
+    if !autoinvest && !has(first, DIVIDENDS) {
         return Err(AppError::new(
             "validation",
             "Binance supplemental CSV is not a supported BTC supplemental export",

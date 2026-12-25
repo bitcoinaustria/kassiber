@@ -830,7 +830,16 @@ projections stay Python. Progress and remaining work for this slice:
   [exchange connections in the desktop](docs/reference/exchange-desktop.md).
 - [ ] Bitpanda follow-ups: confirm the undocumented `operation_type` /
   `transaction_type` values and fee semantics against a real account, then
-  widen the mapping; a CSV importer once the export's fee semantics are known.
+  widen the mapping.
+- [x] Import Bitpanda's transaction history CSV (`wallets import-bitpanda`,
+  Smart Import and the desktop). See
+  [Bitpanda](docs/reference/bitpanda.md#csv-export).
+- [ ] Bitpanda CSV follow-ups, each waiting for a real export from 2025 or
+  later: a `Fee` on a buy or sell, a sale with withheld tax (`Tax Fiat`), the
+  staking rows, and whether its `Transaction ID`s match the API's.
+- [ ] Bitpanda CSV: an export that ends between the two rows of a move into
+  staking holds the plain `transfer` for review. A later export with both rows
+  skips the pair but leaves that held row; name it so it can be settled.
 - [x] One [exchange contract](docs/reference/exchange-contract.md) for every
   exchange: a registry of exchanges replaces per-name dispatch, and the asset
   scope is a filter over each exchange's events. Bitpanda, Kraken and
@@ -945,6 +954,10 @@ projections stay Python. Progress and remaining work for this slice:
 - [x] Compare a CoinTracking or Blockpit export with the book in every crypto
   asset ([opt-in](docs/reference/imports.md#other-crypto-assets-in-the-comparison),
   #1060).
+- [ ] Run the tax tools' reconciliation after a descriptor or xpub sync too, as
+  [imports](docs/reference/imports.md#reconciliation-with-descriptor-wallets)
+  says. Today only an import runs it, so a CoinTracking or Blockpit row without
+  an id keeps counting beside the same payment a later sync finds.
 - [ ] Confirm with a real CoinTracking export whether it writes the site's
   numbered codes (`SOL2`, `DOT2`, `UNI2`). Then map them once in the
   CoinTracking reader, so import and comparison agree.
@@ -2736,9 +2749,9 @@ See [tax countries](docs/reference/tax-countries.md) and
   pairing), Bitpanda, Kraken, Binance (without spot trades, which Binance
   serves only per market; the sync result says so), Coinbase, CoinTracking
   and Blockpit exports, the desktop toggle (exchange card and import result),
-  the per-asset overview backend, the choice before a new provider wallet's
-  first import (Add connection: provider files and read-only-key exchanges,
-  "Bitcoin and other crypto" preselected), and the importer triage: Binance
+  the per-asset overview backend, the asset check before a new provider
+  wallet's first import (Add connection: provider files and read-only-key
+  exchanges; other crypto is kept without a question since 2026-12-24), and the importer triage: Binance
   supplemental, Ledger Live and Coinfinity CSVs follow the scope, generic
   CSV/JSON and BTCPay rows are screened against it, and the bitcoin scope
   refuses a Coinbase convert's BTC leg. The summary PDF's BTC fee and
@@ -2756,8 +2769,23 @@ See [tax countries](docs/reference/tax-countries.md) and
   consent (AI tools must not see wallet configuration, so it needs its own
   narrow tool). Bitvavo, Bitstamp, Bitfinex and Bitcoin.de are connected (API
   and CSV; see their pages for which assets each reads). Then further sources
-  from the Rotki survey: Bison, Trade Republic and Crypto.com App (CSV; need
+  from the Rotki survey: Bison and Crypto.com App (CSV; need
   real samples), Revolut, Nexo, KuCoin, Bybit and OKX.
+- [x] Relai order CSV ([spec](docs/exchanges/relai.md)) and Trade Republic
+  transaction CSV, Bitcoin rows ([spec](docs/exchanges/traderepublic.md)).
+- [ ] Confirm both with a real file: Trade Republic's Bitcoin transfers, card
+  payments and Saveback in Bitcoin, and a sale by an Austrian customer (`tax`);
+  Relai's payout delay and Lightning payouts.
+- [ ] Order CSVs that price existing payments (Relai, Pocket Bitcoin,
+  Coinfinity, Bull Bitcoin; `exchange::enrich`): two orders that fit the same
+  payment both price it and the later one wins. Hold them as ambiguous and
+  keep the price of an order that already has the payment.
+- [ ] The same imports in full mode from the desktop go to the wallet with the
+  provider's name. Send the chosen wallet, so a renamed one is found.
+- [ ] Trade fees in Matches: a payment observed on chain keeps its own raw
+  data, so an order that prices it shows the total without the fee split.
+- [ ] Trade Republic: refuse an export whose `account_type` differs from the
+  rows the wallet holds. Today only one file with both is refused.
 - [x] Match ID-less export versions across changes to decimal padding,
   row order and equivalent timestamp offsets. Preserve the observed number
   of payments, the correct price per payment and complete swap groups.
@@ -3051,7 +3079,7 @@ Remaining:
   the desktop receipt. Both record a run with the file hash.
 - [ ] Publish the Rust-only coverage tools to the MCP registry and AI vectors
   on the test-data branch; the tests compare them in-tree for now.
-- [ ] Give the generic exchanges (Kraken, Coinbase, Bitpanda) a dedicated CSV
+- [ ] Give the generic exchanges (Kraken, Coinbase) a dedicated CSV
   parser in the exchange-kind wallet, then add `fileSourceId` to their API
   cards; a generic-ledger CSV would land in a second wallet and double-count.
 
@@ -3259,8 +3287,10 @@ Remaining:
 - [ ] Add a book-set treasury CSV/PDF export with BTC holdings/activity,
   per-book fiat rows, and a readiness manifest. Keep tax lots, transfers,
   capital gains, and mixed-fiat semantics book-scoped.
-- [ ] Add destructive single-book deletion UX and a scoped `ui.profiles.delete`
+- [x] Add destructive single-book deletion UX and a scoped `ui.profiles.delete`
   contract. Resetting book data and deleting a workspace are separate actions.
+- [ ] Remove the attachment files when a whole books group is deleted
+  (`ui.workspace.delete`), as deleting one book does.
 - [ ] Add scoped handoff import, selected-books audit-package export, and an
   actionable restricted technical-wallet-evidence path. Single-book audit export
   already exists; do not widen default disclosure when adding these paths.

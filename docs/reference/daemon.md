@@ -762,6 +762,11 @@ desktop invoke allowlists; the CLI reaches the same core through
 active local UTXO inventory for one wallet. Rows include outpoint, txid, vout,
 asset, amount, confirmation status, block/time when known, address or safe
 receive/change label, branch/index when known, and first/last-seen freshness.
+The coins of a BTCPay store's on-chain wallet come from
+[its last sync](backends.md#coins-of-a-btcpay-wallet), with
+`wallet.sync_mode = "btcpay"`; `freshness.failure` names why the latest list
+failed (`permission`, `not_served`, `unreadable`, `unreachable`) while the
+older rows stay.
 Wasabi-imported wallets also include privacy-accounting fields such as
 `anonymity_score`, `spent_by`, `excluded_from_coinjoin`, and `key_state`; the
 AI variant drops addresses, labels, branch/index values, and anonymity-history
@@ -1009,6 +1014,18 @@ An encryption failure leaves the previous selection unchanged.
 Encrypted databases require `args.auth_response.passphrase_secret` and
 plaintext databases require `DELETE LOCAL DATA`.
 
+`ui.profiles.delete` accepts
+`{"profile_id":"...","confirm":"DELETE","confirm_profile":"..."}` for any book
+of the open set, with the same authorization. `confirm_profile` must be the
+exact label the store holds for that `profile_id`. In one transaction it
+removes the book's rows in every table, its saved chats and per-book settings,
+and its group when that was the group's last book; other books' rows are
+compared before and after, and a difference rolls everything back. Its
+attachment files go after the commit, except a file another book also names;
+`files_left` counts files that could not be removed. Deleting the open book
+opens another one (`activeProfileId`, `activeWorkspaceId`, `activeChanged`).
+The only book of a set is refused with `last_book`.
+
 `ui.profiles.reset_data` accepts
 `{"confirm":"RESET","confirm_profile":"...","clear_shared_rates":false,"wipe_everything":false}`
 for the current book. It keeps the current group, book, bucket/account
@@ -1212,7 +1229,11 @@ wallet takes them ([imports](imports.md#provider-wallet-kind)).
 contract, uses a default `Pocket Bitcoin` wallet in full mode, and returns
 `pocketbitcoin_rows`. Because Pocket's CSV does not expose the blockchain txid,
 relevant-mode matching uses the net BTC amount, direction, asset, and nearby
-timestamp. `source_format="strike_csv"` imports active Strike platform ledger
+timestamp. `source_format="relai_csv"` follows the same
+mode contract and returns `relai_rows`. `source_format="traderepublic_csv"`
+imports the Bitcoin rows of a Trade Republic export as active ledger rows into
+the selected or default `Trade Republic` wallet and returns
+`traderepublic_rows`. `source_format="strike_csv"` imports active Strike platform ledger
 rows into the selected or default `Strike` wallet, including exchange buy/sell
 rows plus Lightning and on-chain wallet activity. It keeps Lightning payment
 hashes when exported, skips fiat-only platform rows, and returns `strike_rows`.
@@ -1231,7 +1252,7 @@ With `record_run: true` an inline Wasabi bundle records an import run that can
 be undone.
 The result also includes `matched`, `skipped_unmatched`, and
 `skipped_ambiguous` in relevant mode, or `matched`, `unmatched`, `ambiguous`,
-`excluded`, and `reconciliation_records` in Bull Bitcoin/Coinfinity/Pocket full
+`excluded`, and `reconciliation_records` in Bull Bitcoin/Coinfinity/Pocket/Relai full
 mode.
 
 No desktop screen starts this flow since the Transactions page's photo/PDF

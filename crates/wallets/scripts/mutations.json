@@ -1080,8 +1080,8 @@
   {
     "id": "W-json-raw-null",
     "file": "crates/wallets/src/file_import/generic_json.rs",
-    "find": "get(record, \"raw_json\")\n        .filter(|v| **v != Py::Null)\n        .unwrap_or(record);\n    // Invalid opaque text",
-    "replace": "get(record, \"raw_json\")\n        .unwrap_or(record);\n    // Invalid opaque text",
+    "find": "    get(record, \"raw_json\")\n        .filter(|v| **v != Py::Null)\n        .unwrap_or(record)\n}",
+    "replace": "    get(record, \"raw_json\")\n        .unwrap_or(record)\n}",
     "expect_failing": [
       "python_file_import_vectors"
     ],
@@ -1200,8 +1200,8 @@
   {
     "id": "W-json-unicode-bind",
     "file": "crates/wallets/src/file_import.rs",
-    "find": "generic_json::text_bindings(original, &record.fields)",
-    "replace": "generic_json::text_bindings(&Py::Null, &record.fields)",
+    "find": "generic_json::text_bindings(\n            original,",
+    "replace": "generic_json::text_bindings(\n            &Py::Null,",
     "expect_failing": [
       "python_file_import_vectors"
     ],
@@ -3958,7 +3958,7 @@
   {
     "id": "W-pocket-evidence",
     "file": "crates/wallets/src/file_import.rs",
-    "find": "Self::Bull | Self::Coinfinity | Self::Pocket",
+    "find": "Self::Bull | Self::Coinfinity | Self::Pocket | Self::Relai",
     "replace": "Self::Bull | Self::Coinfinity",
     "expect_failing": [
       "pocket_paired_economics_full_flags_dedupe_and_observation_authority"
@@ -5310,12 +5310,62 @@
   {
     "id": "W-cointracking-source-collision",
     "file": "crates/wallets/src/file_import/tax_platform.rs",
-    "find": "let collision = string(row, \"external_id\").is_empty()",
-    "replace": "let collision = false && string(row, \"external_id\").is_empty()",
+    "find": "let repeats = several.contains(&id) && !firsts.contains(&id);",
+    "replace": "let repeats = false && !firsts.contains(&id);",
     "expect_failing": [
       "cointracking_coordinator_reconciles_identity_economics_and_idless_collisions"
     ],
-    "rule": "Identical ID-less source occurrences remain held for review."
+    "rule": "Of equal rows without an ID only the first counts; each further one is held for review."
+  },
+  {
+    "id": "W-cointracking-first-counts",
+    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "find": "let repeats = several.contains(&id) && !firsts.contains(&id);",
+    "replace": "let repeats = several.contains(&id);",
+    "expect_failing": [
+      "cointracking_coordinator_reconciles_identity_economics_and_idless_collisions"
+    ],
+    "rule": "The first of equal rows without an ID counts."
+  },
+  {
+    "id": "W-cointracking-older-hold",
+    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "find": "let new: Vec<&Fields> = group.iter().copied().filter(|row| is_new(row)).collect();",
+    "replace": "let new: Vec<&Fields> = group.iter().copied().collect();",
+    "expect_failing": [
+      "equal_rows_an_older_build_held_stay_held_when_the_file_comes_again"
+    ],
+    "rule": "Equal rows a book already holds stay held until the user includes one."
+  },
+  {
+    "id": "W-cointracking-equal-alike",
+    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "find": "if alike && !group",
+    "replace": "if !group",
+    "expect_failing": [
+      "rows_of_one_moment_that_differ_in_kind_or_value_all_wait"
+    ],
+    "rule": "Rows of one moment that differ in kind or value are not equal; all wait."
+  },
+  {
+    "id": "W-cointracking-equal-answered",
+    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "find": "counts(row) || answered(row)",
+    "replace": "counts(row)",
+    "expect_failing": [
+      "of_equal_rows_one_counts_however_often_and_in_whatever_order_they_come"
+    ],
+    "rule": "A new row equal to one the user answered for waits."
+  },
+  {
+    "id": "W-cointracking-equal-counts",
+    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "find": "counts(row) || answered(row)",
+    "replace": "answered(row)",
+    "expect_failing": [
+      "of_equal_rows_one_counts_however_often_and_in_whatever_order_they_come"
+    ],
+    "rule": "A new row waits while an equal one counts."
   },
   {
     "id": "W-cointracking-affected",
@@ -5690,12 +5740,22 @@
   {
     "id": "W-blockpit-source-collision",
     "file": "crates/wallets/src/file_import/tax_platform.rs",
-    "find": "let collision = string(row, \"external_id\").is_empty()",
-    "replace": "let collision = false && string(row, \"external_id\").is_empty()",
+    "find": "let repeats = several.contains(&id) && !firsts.contains(&id);",
+    "replace": "let repeats = false && !firsts.contains(&id);",
     "expect_failing": [
       "blockpit_coordinator_reconciles_identity_economics_and_idless_collisions"
     ],
-    "rule": "Identical ID-less source occurrences remain held for review."
+    "rule": "Of equal rows without an ID only the first counts; each further one is held for review."
+  },
+  {
+    "id": "W-blockpit-first-counts",
+    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "find": "let repeats = several.contains(&id) && !firsts.contains(&id);",
+    "replace": "let repeats = several.contains(&id);",
+    "expect_failing": [
+      "blockpit_coordinator_reconciles_identity_economics_and_idless_collisions"
+    ],
+    "rule": "The first of equal rows without an ID counts."
   },
   {
     "id": "W-blockpit-affected",
@@ -6060,7 +6120,7 @@
   {
     "id": "W-binance-schema",
     "file": "crates/wallets/src/file_import/binance.rs",
-    "find": "if !autoinvest && !has(DIVIDENDS) {",
+    "find": "if !autoinvest && !has(first, DIVIDENDS) {",
     "replace": "if false {",
     "expect_failing": [
       "python_binance_import_vectors"
@@ -6360,7 +6420,7 @@
   {
     "id": "W-binance-evidence",
     "file": "crates/wallets/src/file_import.rs",
-    "find": "Self::Bull | Self::Coinfinity | Self::Pocket | Self::Binance",
+    "find": "Self::Bull | Self::Coinfinity | Self::Pocket | Self::Relai | Self::Binance",
     "replace": "Self::Bull | Self::Coinfinity | Self::Pocket",
     "expect_failing": [
       "binance_full_coordinator_preserves_overlap_reference_ids_enrichment_and_reimports"

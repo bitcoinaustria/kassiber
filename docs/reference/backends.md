@@ -641,7 +641,7 @@ link a wallet you already track.
 
 #### Multiple stores and keys
 
-- In the desktop, open **Add wallet → BTCPay Server**, select a saved instance or
+- In the desktop, open **Add source → BTCPay Server**, select a saved instance or
   enter a new one and press **Check key and stores**. Each batch uses one
   server and API key. Use **Change server** to start a fresh selection.
   Changing a new server URL clears the pasted key. Saved instances show
@@ -799,6 +799,34 @@ kassiber wallets update --wallet "Kiosk" --config '{"cashu_held_since": "2026-01
 
 The behaviour above was read from the plugin's source (`70fdcfd`,
 2026-11-29), not recorded from a live server.
+
+#### Coins of a BTCPay wallet
+
+Every sync of a store's on-chain wallet (a `wallet_source`) reads its current
+coins right after the history: one
+`GET …/payment-methods/{method}/wallet/utxos`, which the key that reads the
+history may read too. No xpub is needed. The desktop's **Coins** tab and
+`ui.wallets.utxos` show them; opening the tab sends nothing.
+
+- The coins are shown and nothing else. They live in tables of their own
+  (`btcpay_coin_reads`, `btcpay_coins`), never in `wallet_utxos`, which the
+  journals read as ownership evidence. No journal, tax or custody decision
+  reads them, and storing them does not make a report stale.
+- Outpoint, amount, address, receive/change branch and index, confirmations
+  and BTCPay's timestamp are kept. Its comments and labels are not.
+- A list Kassiber cannot check completely is refused as a whole.
+- A failed list never fails the sync. The last coins stay, the tab says from
+  when they are, and offers the step that helps: refresh, or replace the key.
+  The sync reports `coins` with `status`, and `count` or `reason`
+  (`permission`, `not_served`, `unreadable`, `unreachable`; an HTTP error of the
+  server or its proxy is `unreachable`).
+- Changing the wallet's store or the BTCPay connection drops the stored coins
+  until the next sync.
+- The balance comparison leaves BTCPay coins out: the imported history holds
+  only confirmed transactions, while the list already reflects unconfirmed ones.
+- Bark wallets and payment ledgers have no coins to list, and a wallet whose
+  history comes from BTCPay only as [provenance](#btcpay) reads its coins from
+  its own server as before.
 
 #### Bark wallets (BTC-ARK)
 

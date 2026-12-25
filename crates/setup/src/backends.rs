@@ -659,6 +659,15 @@ fn update(conn: &Connection, args: &Value, sources: &dyn Sources) -> Result<Valu
         )
         .map_err(sql_error)?;
     }
+    if kassiber_store::optional::present(conn, kassiber_store::optional::BTCPAY_COINS)
+        .map_err(|e| AppError::new(e.code, e.message))?
+    {
+        conn.execute(
+            "DELETE FROM btcpay_coin_reads WHERE backend_name=?",
+            [&name],
+        )
+        .map_err(sql_error)?;
+    }
     db_backend(conn, &name, "")
 }
 fn wallet_refs(conn: &Connection, name: &str) -> Result<Value> {

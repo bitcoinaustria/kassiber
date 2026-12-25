@@ -3,7 +3,7 @@
 //! of a mapped wallet (`enrich_wallet_from_btcpay_provenance`). Every
 //! Greenfield read runs under a grant bound to this explicit sync.
 use crate::btcpay::connect::{deadline, Env};
-use crate::btcpay::{bark, ledger, provenance, setup};
+use crate::btcpay::{bark, coins, ledger, provenance, setup};
 use crate::file_import::{self, RecordImport};
 use crate::freshness::execution::BarkRead;
 use crate::publication::row::{field, or_text};
@@ -174,6 +174,9 @@ fn pop(value: &mut Value, key: &str) -> Option<Value> {
 }
 
 /// `fetch_btcpay_records` under this sync's grant: rows and page metadata.
+/// With `coins`, the wallet's unspent outputs are read right after, under the
+/// same grant; their failure is theirs alone and never the history's.
+#[allow(clippy::too_many_arguments)]
 fn wallet_history(
     env: &Env<'_>,
     scope: &Scope<'_>,
@@ -182,6 +185,7 @@ fn wallet_history(
     method: &str,
     page_size: i64,
     checkpoint: &Value,
+    coins: Option<&mut Option<Result<Vec<coins::Coin>>>>,
 ) -> Result<(Vec<Value>, Value)> {
     let name = text(&backend["name"]);
     let (client, grant) = env.client(
@@ -196,7 +200,19 @@ fn wallet_history(
         deadline: deadline(),
         progress: env.progress,
     };
-    fetch::wallet_records(reads, store_id, method, page_size, checkpoint)
+    let history = fetch::wallet_records(reads, store_id, method, page_size, checkpoint)?;
+    if let Some(coins) = coins {
+        *coins = Some(
+            fetch::wallet_utxos(
+                reads,
+                store_id,
+                method,
+                &page_field(&history.1, "btcpay_pagination"),
+            )
+            .and_then(|list| coins::parse(&list)),
+        );
+    }
+    Ok(history)
 }
 
 pub(crate) fn receipts(
@@ -371,8 +387,16 @@ pub(crate) fn sync_wallet(
         None,
     )?;
     let (read_from, reread) = history_checkpoint(conn, scope, &checkpoint)?;
+    let mut coins = None;
     let (rows, meta) = wallet_history(
-        &env, scope, &backend, &store_id, &method, page_size, &read_from,
+        &env,
+        scope,
+        &backend,
+        &store_id,
+        &method,
+        page_size,
+        &read_from,
+        Some(&mut coins),
     )?;
     // The store's provenance is already written; the import stands alone.
     nested(conn, None, || {
@@ -399,6 +423,21 @@ pub(crate) fn sync_wallet(
             },
             &records,
         )?;
+        if let Some(coins) = &coins {
+            let report = coins::publish(
+                conn,
+                &coins::Source {
+                    workspace_id: scope.workspace_id,
+                    profile_id: scope.profile_id,
+                    wallet_id: &wallet_id,
+                    backend: &name,
+                    store_id: &store,
+                    method: &methods::canonical(&method),
+                },
+                coins,
+            )?;
+            set(&mut outcome, "coins", report);
+        }
         if backfilled > 0 && !get(&outcome, "journal_invalidated").is_some_and(truthy) {
             crate::invalidate_journals(conn, scope.profile_id)?;
             set(&mut outcome, "journal_invalidated", Value::Bool(true));
@@ -1270,6 +1309,7 @@ pub(crate) fn enrichment(
             &method,
             PAGE_SIZE,
             &route_checkpoint,
+            None,
         ) {
             Err(error) if missing_history_permission(&error, &store) => {
                 for (key, value) in [

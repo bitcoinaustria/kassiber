@@ -86,7 +86,8 @@ const CLI_OPERATOR_PATHS: &str = "
     wallets.import-phoenix wallets.import-coinosv3 wallets.import-wasabi wallets.import-river
     wallets.import-bull wallets.import-bullbitcoin wallets.import-coinfinity
     wallets.import-21bitcoin wallets.import-pocket wallets.import-pocketbitcoin
-    wallets.import-strike wallets.import-bisq wallets.import-bitvavo
+    wallets.import-relai wallets.import-traderepublic
+    wallets.import-strike wallets.import-bisq wallets.import-bitpanda wallets.import-bitvavo
     wallets.import-bitstamp wallets.import-bitfinex
     wallets.import-ledger-live wallets.inbox-apply
     wallets.import-cointracking wallets.import-blockpit
@@ -294,7 +295,7 @@ const DAEMON_ACCOUNTING_DECISION_KINDS: &str = "
 const DAEMON_ADMIN_KINDS: &str = "
     ui.extensions.erase ui.extensions.recover
     ui.backends.delete ui.backends.certificate.trust
-    ui.workspace.delete ui.profiles.reset_data ui.profiles.separate_plan ui.profiles.separate ui.projects.create
+    ui.workspace.delete ui.profiles.reset_data ui.profiles.separate_plan ui.profiles.separate ui.profiles.delete ui.projects.create
     ui.projects.select ui.projects.rename ui.backup.export ui.backup.preview ui.backup.apply ui.backup.cancel
     ui.backup.checkpoints ui.backup.checkpoint_remove
     ui.secrets.init ui.secrets.change_passphrase

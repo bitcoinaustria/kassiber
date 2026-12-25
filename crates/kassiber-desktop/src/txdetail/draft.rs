@@ -211,17 +211,14 @@ pub fn label_text(code: &str) -> String {
         .unwrap_or_else(|| code.to_owned())
 }
 
-pub const REVIEW_STATUSES: [&str; 4] = ["completed", "pending", "failed", "review"];
-
 /// `TAG_SUGGESTIONS` (model.ts:355-369): code → key (BTCPay/Liquid/Lightning are names).
-pub const TAG_SUGGESTIONS: [(&str, Option<&str>); 13] = [
+pub const TAG_SUGGESTIONS: [(&str, Option<&str>); 12] = [
     ("Revenue", Some("transactions:tagSuggestion.revenue")),
     ("BTCPay", None),
     (
         "needs invoice",
         Some("transactions:tagSuggestion.needsInvoice"),
     ),
-    ("client ACME", Some("transactions:tagSuggestion.clientAcme")),
     ("Hosting", Some("transactions:tagSuggestion.hosting")),
     ("Capex", Some("transactions:tagSuggestion.capex")),
     ("Meals", Some("transactions:tagSuggestion.meals")),
@@ -330,15 +327,10 @@ pub const INBOUND_KINDS: [&str; 10] = [
 pub fn kind_label(kind: &str) -> String {
     let key = match kind {
         "hardfork" => "hardFork",
-        "lending_interest" => "interest",
+        "lending_interest" => "lendingInterest",
         other => other,
     };
-    let base = t(&format!("transactions:type.{key}"));
-    if kind == "lending_interest" {
-        format!("{base} (lending_interest)")
-    } else {
-        base
-    }
+    t(&format!("transactions:type.{key}"))
 }
 
 /// The pricing source cards: value, label key, the kind and quality they set.
@@ -409,6 +401,9 @@ pub struct Draft {
     pub note: String,
     pub at_regime: String,
     pub at_category: String,
+    /// The user chose the category. Without a stored one, the two fields above only show what
+    /// the flow suggests, and picking exactly that is still a decision.
+    pub at_picked: bool,
     pub pricing_source_kind: Option<String>,
     pub pricing_quality: String,
     pub manual_currency: String,
@@ -417,7 +412,6 @@ pub struct Draft {
     /// The figure the user typed; the other one is rounded for display.
     pub typed_figure: Option<Figure>,
     pub manual_source: String,
-    pub review_status: String,
     pub taxable: bool,
     pub excluded: bool,
     pub kind: Option<String>,
@@ -478,6 +472,7 @@ pub fn baseline(r: &Value) -> Draft {
         note: s(r, "note").to_owned(),
         at_regime: opt_s(r, "atRegime").unwrap_or_else(|| reg.into()),
         at_category: opt_s(r, "atCategory").unwrap_or_else(|| cat.into()),
+        at_picked: false,
         pricing_source_kind: opt_s(r, "pricingSourceKind")
             .or_else(|| rate.map(|_| "generic_import".into())),
         pricing_quality: opt_s(r, "pricingQuality").unwrap_or_else(|| {
@@ -492,9 +487,6 @@ pub fn baseline(r: &Value) -> Draft {
         manual_value: amount.map(js_num).unwrap_or_default(),
         typed_figure: None,
         manual_source: opt_s(r, "pricingExternalRef").unwrap_or_default(),
-        review_status: opt_s(r, "reviewStatus")
-            .or_else(|| opt_s(r, "status"))
-            .unwrap_or_else(|| s(r, "queueStatus").to_owned()),
         taxable: r.get("taxable").and_then(Value::as_bool).unwrap_or(tx),
         excluded: b(r, "excluded"),
         kind: opt_s(r, "kindOverride"),
@@ -517,20 +509,19 @@ pub struct Dirty {
     pub note: bool,
     pub at: bool,
     pub pricing: bool,
-    pub review_status: bool,
     pub taxable: bool,
     pub excluded: bool,
     pub kind: bool,
     pub count: usize,
 }
 
-/// `diffDraft` + `countDirty`: 15 fields, tags as ordered arrays.
+/// `diffDraft` + `countDirty`: 14 fields, tags as ordered arrays.
 pub fn diff(a: &Draft, b: &Draft) -> Dirty {
     let fields = [
         a.label != b.label,
         a.tags != b.tags,
         a.note != b.note,
-        a.at_regime != b.at_regime,
+        a.at_regime != b.at_regime || a.at_picked != b.at_picked,
         a.at_category != b.at_category,
         a.pricing_source_kind != b.pricing_source_kind,
         a.pricing_quality != b.pricing_quality,
@@ -538,7 +529,6 @@ pub fn diff(a: &Draft, b: &Draft) -> Dirty {
         a.manual_price != b.manual_price,
         a.manual_value != b.manual_value,
         a.manual_source != b.manual_source,
-        a.review_status != b.review_status,
         a.taxable != b.taxable,
         a.excluded != b.excluded,
         a.kind != b.kind,
@@ -549,10 +539,9 @@ pub fn diff(a: &Draft, b: &Draft) -> Dirty {
         note: fields[2],
         at: fields[3] || fields[4],
         pricing: fields[5..11].iter().any(|x| *x),
-        review_status: fields[11],
-        taxable: fields[12],
-        excluded: fields[13],
-        kind: fields[14],
+        taxable: fields[11],
+        excluded: fields[12],
+        kind: fields[13],
         count: fields.iter().filter(|x| **x).count(),
     }
 }
@@ -574,13 +563,13 @@ pub fn rebase(old: &Draft, fresh: &Draft, draft: &Draft) -> Draft {
         note,
         at_regime,
         at_category,
+        at_picked,
         pricing_source_kind,
         pricing_quality,
         manual_currency,
         manual_price,
         manual_value,
         manual_source,
-        review_status,
         taxable,
         excluded,
         kind
@@ -648,14 +637,13 @@ pub fn save_args(id: &str, d: &Draft, base: &Draft, source_tags: &[String], scop
     if d.excluded != base.excluded {
         args["excluded"] = json!(d.excluded);
     }
-    if d.review_status != base.review_status {
-        args["review_status"] = json!(d.review_status);
-    }
-    if d.taxable != base.taxable
-        || d.at_regime != base.at_regime
-        || d.at_category != base.at_category
-    {
+    // Switching "taxable" alone never sends the category: what the flow suggests is no decision,
+    // and stored it would turn tax-free old holdings into new ones.
+    let category = diff(d, base).at;
+    if category || d.taxable != base.taxable {
         args["taxable"] = json!(d.taxable);
+    }
+    if category {
         args["at_regime"] = json!(d.at_regime);
         args["at_category"] = json!(d.at_category);
     }
@@ -726,7 +714,7 @@ mod tests {
         let a = save_args("t1", &d, &base, &[], Value::Null);
         assert_eq!(a["tags"], json!(["Income"]));
         assert_eq!(a["note"], json!("hello"));
-        assert!(a.get("pricing_source_kind").is_none() && a.get("review_status").is_none());
+        assert!(a.get("pricing_source_kind").is_none());
         d.pricing_source_kind = Some("manual_override".into());
         d.manual_price = "70000,5".into();
         let a = save_args("t1", &d, &base, &[], Value::Null);
@@ -754,6 +742,33 @@ mod tests {
         d.pricing_source_kind = Some("manual_override".into());
         let a = save_args("t1", &d, &base, &[], Value::Null);
         assert_eq!(a["fiat_value"], json!("472.27"));
+    }
+
+    #[test]
+    fn the_taxable_switch_never_stores_a_suggested_category() {
+        let mut r = row();
+        r["type"] = json!("Withdrawal");
+        r["amountSat"] = json!(-534123);
+        let base = baseline(&r);
+        let mut d = base.clone();
+        d.taxable = false;
+        let a = save_args("t1", &d, &base, &[], Value::Null);
+        assert_eq!(a["taxable"], json!(false));
+        assert!(a.get("at_regime").is_none() && a.get("at_category").is_none());
+        // Choosing the very category the flow suggests is a decision and is stored.
+        let mut d = base.clone();
+        d.at_picked = true;
+        assert_eq!(diff(&d, &base).count, 1);
+        let a = save_args("t1", &d, &base, &[], Value::Null);
+        assert_eq!(
+            (&a["at_regime"], &a["at_category"]),
+            (&json!("neu"), &json!("neu_gain"))
+        );
+        // Saved, it is no longer an open change.
+        r["atRegime"] = json!("neu");
+        r["atCategory"] = json!("neu_gain");
+        let fresh = baseline(&r);
+        assert_eq!(diff(&rebase(&d, &fresh, &d), &fresh).count, 0);
     }
 
     #[test]

@@ -29,6 +29,8 @@ requires explicit confirmation before saving the selected files together.
 - Coinfinity order CSV exports
 - 21bitcoin transaction CSV exports
 - Pocket Bitcoin account CSV exports
+- Relai order history CSV exports
+- Trade Republic transaction CSV exports (Bitcoin rows)
 - Strike CSV exports
 - Bisq 1 trade history and Funds > Transactions CSV exports (escrow ledger)
 - Bitvavo transaction-history CSV exports and the Bitvavo read-only API sync
@@ -56,8 +58,11 @@ Format references used by the dedicated importers:
 - Coinfinity order CSV export from the Coinfinity account order history
 - 21bitcoin transaction CSV export from the 21bitcoin app
 - Pocket Bitcoin account CSV export
+- Relai order history CSV (Transactions → export), layout pinned by a public sample ([spec](../exchanges/relai.md))
+- Trade Republic transaction CSV (in the app since April 2026), layout pinned by public samples ([spec](../exchanges/traderepublic.md))
 - Strike CSV export from Strike transaction history
 - Bisq 1 Portfolio > History and Funds > Transactions CSV exports, pinned from the source: <https://github.com/bisq-network/bisq/blob/7d6f5b089f2ef0e53d182805c74c3899f43f44ea/desktop/src/main/java/bisq/desktop/main/portfolio/closedtrades/ClosedTradesView.java> and <https://github.com/bisq-network/bisq/blob/7d6f5b089f2ef0e53d182805c74c3899f43f44ea/desktop/src/main/java/bisq/desktop/main/funds/transactions/TransactionsListItem.java> ([spec](../exchanges/bisq.md))
+- Bitpanda transaction history CSV export (Account → Transaction history → Export), undocumented, layout pinned by real exports ([Bitpanda](bitpanda.md#csv-export))
 - Bitvavo transaction-history CSV export (Transaction history → Export), layout pinned by public samples: <https://support.bitvavo.com/hc/en-us/articles/44936625205137-How-can-I-download-my-tax-report>; Bitvavo REST API: <https://docs.bitvavo.com/docs/rest-api/introduction/>
 - Bitfinex Reports CSV columns: `bfx-report` (<https://github.com/bitfinexcom/bfx-report>); API v2: <https://docs.bitfinex.com/docs/rest-auth>
 - Bitcoin.de BTC account statement CSV (mein Bitcoin.de → Kontoauszug), layout pinned by public samples; Trading API v4 as archived: <https://web.archive.org/web/20201202191159/https://www.bitcoin.de/de/api/tapi/v4/docu>
@@ -596,22 +601,25 @@ wallet exists. A file the `crypto` scope cannot read names the reason in
 `preview_token` binds the book and the file's bytes: `ui.wallets.create` and
 `ui.wallets.import_file` with it refuse a file that changed since
 (`import_preview_stale`, nothing created or imported), so the answer always
-covers what is imported. On the command line, create the wallet with
+covers what is imported. With `binance_history_csv`, both read a Binance
+Auto-Invest or dividend export as the `binance_supplemental_csv` it is: the
+preview's `source_format` says so and offers no choice, and the import defaults
+to `mode: "relevant"`, which only adds to entries the book has. On the command
+line, create the wallet with
 `--config '{"asset_scope": "crypto"}'` (or `wallets update` later).
 
-The desktop's **Add connection** asks before it creates a provider wallet
-whose file it imports right away and that holds other crypto assets, so the
-wallet is created with the chosen scope and the file is imported once:
-**Bitcoin and other crypto** (preselected) or **Bitcoin only**, naming the
-tickers and entry count and that stocks, ETFs and metals stay out either way
-(Bitcoin only is unavailable when the file trades Bitcoin against another
-coin). A file without other crypto assets asks nothing; one whose other assets
-the `crypto` scope cannot read says so with the reason before importing Bitcoin
-only. The answer stands even when the file is imported later (the box to import
+The desktop's **Add connection** runs this check before it creates a provider
+wallet from a file and asks nothing (owner decision, 2026-12-24): when the file
+holds other crypto assets the `crypto` scope can read, the wallet is created
+with that scope and keeps them all; otherwise it keeps the default. When the
+`crypto` scope cannot read them, the dialog says why before importing Bitcoin
+only. The scope holds even when the file is imported later (the box to import
 right away unticked). The import right after the create carries the preview's
-token: when the file changed after the check, the create asks again, and an
-import after the create refuses and says so. Existing wallets keep the import
-result's notice and its **Also track these assets** confirmation.
+token: when the file changed after the check, the dialog checks once more and
+then stops, and an import after the create refuses and says so. **Track Bitcoin
+only** on the connection's page turns other coins off for later imports; an
+existing `bitcoin` wallet keeps the import result's notice and its **Also track
+these assets** confirmation.
 
 ### Reconciliation with descriptor wallets
 
@@ -628,8 +636,11 @@ provider import and after an authoritative descriptor/xpub sync:
 CoinTracking's standard transaction CSV may omit its optional `Tx-ID` column.
 Those rows still import, but an exact economic collision is held for review
 instead of being treated as a proven chain duplicate. If the source itself
-contains multiple identical ID-less rows, Kassiber preserves each occurrence,
-holds them for review, and still recognizes the same file on a repeat import.
+contains multiple identical ID-less rows, Kassiber stores each occurrence. One
+counts and each further one is held for review; include it if both are real.
+Rows of the same moment and amount that differ in kind or value are all held.
+Rows the book already holds stay held until you include one, and the same file
+is still recognized on a repeat import.
 
 This cross-wallet pass complements the normal wallet-local fingerprint dedupe,
 so importing the same CSV again remains harmless while a later descriptor sync
@@ -1451,9 +1462,10 @@ read the wallet's kind and a few facts the importer copies from the export.
 
 An exchange API sync (`wallets sync-<exchange>`) stores its rows only in a
 wallet of the exchange's kind. A platform file import (`import-21bitcoin`,
-`import-strike`, `import-bitvavo`, `import-bitstamp`, `import-bitfinex`,
+`import-strike`, `import-traderepublic`, `import-bitpanda`, `import-bitvavo`, `import-bitstamp`,
+`import-bitfinex`,
 `import-bitcoinde`, `import-river`, `import-binance-history`, and the
-full-mode `import-bull`, `import-coinfinity`, `import-pocket` and
+full-mode `import-bull`, `import-coinfinity`, `import-pocket`, `import-relai` and
 `import-binance-supplemental`) never stores its rows in another platform's
 wallet: a wallet of another custodial platform's kind, or a generic `custom`
 wallet bound to another platform (`exchange_platform_binding`, see
@@ -1518,7 +1530,7 @@ unchanged, so a rebuild would book them the same way.
 
 | Key | Set by | Meaning |
 | --- | --- | --- |
-| `_kassiber_time_precision: "day"` | every file import whose date has no clock (generic CSV, JSON and ledger rows imported into an exchange's wallet, a JSON integer date such as `20250115` included, River ISO dates), 21bitcoin rows without a time | The row's `occurred_at` is midnight UTC of a day the source names without a time. A clockless row whose `raw_json` is not an object cannot carry the marker and is refused. A re-import that keeps the stored `occurred_at` (reported in `corrections_ignored`) keeps the stored row's marker state, so the marker always describes the stored time. Custody's amount-and-time window covers the whole day. |
+| `_kassiber_time_precision: "day"` | every file import whose date has no clock (generic CSV, JSON and ledger rows imported into an exchange's wallet, a JSON integer date such as `20250115` included, River ISO dates), 21bitcoin rows without a time, Trade Republic rows at midnight sharp | The row's `occurred_at` is midnight UTC of a day the source names without a time. A clockless row whose `raw_json` is not an object cannot carry the marker and is refused. A re-import that keeps the stored `occurred_at` (reported in `corrections_ignored`) keeps the stored row's marker state, so the marker always describes the stored time. Custody's amount-and-time window covers the whole day. |
 | `_kassiber_address` | Strike `Destination`, River `Destination` (withdrawals only), Bitcoin.de `BTC-Adresse` (payouts only, CSV) | The Bitcoin address the platform paid, as given. Kept only when it is an address of the book's network (mainnet when the book has no network binding), checked under the import's write lock. |
 | `normalized_network: "lightning"` | Strike and River rows whose destination (or River deposit source) is a Lightning address, LNURL or invoice and that no other mark names off chain | The movement stayed off chain. |
 | `normalized_network: "internal"` | Strike withdrawals to anything other than a Bitcoin address or a Lightning destination (a Strike username), without a txid | A transfer inside Strike. |
@@ -1534,6 +1546,7 @@ and is not marked:
 | Generic CSV, JSON and ledger | UTC |
 | River | UTC (the export names no zone) |
 | 21bitcoin | UTC (the export names no zone) |
+| Relai, Trade Republic | UTC; their times name it (`Z`) |
 | Strike | UTC (`Date & Time (UTC)`; month first in the Activity export) |
 | CoinTracking, Blockpit | UTC (`Date (UTC)`) |
 | Bitcoin.de CSV | Europe/Berlin; a time the clock change skips or repeats is refused |
@@ -2760,6 +2773,63 @@ kassiber wallets update --wallet treasury \
 kassiber wallets sync --wallet treasury
 ```
 
+## Relai
+
+Relai holds no coins. A purchase goes to the user's own wallet and a sale is
+paid from it. The order history therefore prices payments the book already has:
+
+```bash
+kassiber wallets import-relai --file /path/to/relai-orders.csv
+```
+
+Sync the wallet Relai pays to first. `--mode relevant` (the default) gives a
+transaction its price if it is the only one with the same amount and direction
+within 48 hours of the order. The rest is counted in `skipped_unmatched` and
+`skipped_ambiguous`. `--mode full` stores every order in a `Relai` wallet,
+excluded from accounting, with `relai-matched`, `relai-wallet-gap` and
+`relai-ambiguous` tags, as for [Pocket Bitcoin](#pocket-bitcoin).
+
+- The fee is added to the cost of a purchase and taken from the proceeds of a
+  sale. The total is stored without a unit rate, because journals price from a
+  stored rate first and `BTC Price` leaves the fee out.
+- Payments the user makes from the wallet are not in the export. The wallet
+  itself shows them.
+- Another order type, a fee in another currency than the order, a missing
+  `Operation ID` or a number that is not a plain decimal stops the import and
+  names the row.
+
+## Trade Republic
+
+Trade Republic exports one file for cash, securities and crypto. Kassiber reads
+its Bitcoin rows (`asset_class` `CRYPTO`, `symbol` `BTC`) as a custodial ledger
+and leaves the other rows out:
+
+```bash
+kassiber wallets import-traderepublic --file /path/to/transactions.csv
+```
+
+| Row | Booked as |
+| --- | --- |
+| `TRADING` `BUY`, savings plans included | `buy`; the fee is part of the cost |
+| `TRADING` `SELL` | `sell`; the fee lowers the proceeds |
+| `DELIVERY` `FREE_DELIVERY` | `withdrawal` without a price |
+| `DELIVERY` `FREE_RECEIPT` | `deposit` without a price |
+
+- The export names no txid. Transfers link to an own wallet by
+  [amount and time](custody-resolution.md#exchange-movements-without-a-txid).
+- The total with the fee is stored without a unit rate, as for Relai.
+- `amount` does not contain the fee. A trade whose `amount` is not `shares`
+  times `price` to the cent, plus half a cent per bitcoin for a rounded price,
+  is refused, because a changed layout would shift the cost basis. So is a
+  price, amount or fee with the wrong sign.
+- A tax withheld on a sale stays in the row's raw data. It does not lower the
+  proceeds, and Kassiber does not book it as tax paid.
+- Older rows carry the day at midnight sharp and are marked as known
+  [only to the day](#transfer-markers).
+- Any other type of Bitcoin row, and Bitcoin rows of two accounts in one file
+  (a child's account belongs to another taxpayer), stop the import.
+- Files with commas and with semicolons both work.
+
 ## Strike
 
 Kassiber supports Strike CSV exports as a custodial platform ledger for BTC
@@ -3194,6 +3264,18 @@ safe. The result's `provider_balance` compares Bitpanda's own BTC
 balance, read from the fetched history, with the wallet's book balance.
 [Bitpanda](bitpanda.md) records the API, the full mapping, the balance check
 and every refusal.
+
+### Bitpanda CSV
+
+```bash
+kassiber wallets import-bitpanda --workspace W --profile P --file bitpanda-trades.csv
+```
+
+Imports the unchanged transaction history export. Buys, sells and both legs
+of a Bitpanda Swap keep their exact cash amount, and a withdrawal's fee is
+added to its amount. A plain `transfer` is held until the user records what it
+was. Use the CSV or the API sync for one account, never both.
+[Bitpanda](bitpanda.md#csv-export) records the layout, mapping and refusals.
 
 ### Bitvavo API and CSV
 

@@ -170,9 +170,6 @@ pub fn mount(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
     if o.links_open {
         links(app, tk, o, layer);
     }
-    if let Some((reference, load)) = &o.explain {
-        explanation(app, tk, reference, load, layer);
-    }
     if o.reuse.is_some() && !o.busy.reuse {
         reuse(app, tk, o, layer);
     }
@@ -1126,63 +1123,4 @@ pub fn split_card(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) 
         c = c.child(text(m.clone()).font(tk.txs(400.0)).color(tk.good.text));
     }
     Some(c)
-}
-
-/// `CapitalGainExplanation`'s dialog: `max-w-3xl! overflow-y-auto`, the title, the description and
-/// the explanation body (the Reports page's renderer, `reports::report::extra::explanation_body`).
-fn explanation(
-    app: &App,
-    tk: &Tk,
-    reference: &Value,
-    load: &crate::app::Load<Value>,
-    layer: &mut Vec<El>,
-) {
-    use crate::app::Load;
-    let body = match load {
-        Load::Idle | Load::Loading => desc(tk, t("journals:explanation.loading")).color(tk.fg),
-        Load::Failed(e) => desc(
-            tk,
-            if e.is_empty() {
-                t("journals:explanation.unavailable")
-            } else {
-                e.clone()
-            },
-        )
-        .color(tk.fg)
-        .role("alert"),
-        Load::Ready(d) => crate::reports::report::extra::explanation_body(app, tk, d, reference),
-    };
-    let max_h = (WINDOW_H.with(|h| h.get())
-        - 2.0 * crate::shell::dialog_top(tk, WINDOW_H.with(|h| h.get()))
-        - tk.r(8.0))
-    .max(tk.r(12.0));
-    let c = col()
-        .w_full()
-        .gap(tk.r(0.75))
-        .label(t("journals:explanation.title"))
-        .child(title(tk, t("journals:explanation.title")))
-        .child(desc(tk, t("journals:explanation.description")))
-        .child(
-            col()
-                .key("txd-explain-body")
-                .w_full()
-                .max_h(max_h)
-                .scroll(rune::ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(body),
-        );
-    dialog_capped(
-        tk,
-        layer,
-        "txd-explain-dialog",
-        tk.r(48.0),
-        tk.r(48.0),
-        c,
-        |a: &mut App| {
-            if let Some(o) = a.detail.open.as_mut() {
-                o.explain = None;
-            }
-        },
-    );
 }

@@ -32,7 +32,11 @@ pub fn toolbar(app: &App, tk: &Tk, g: &Geo, view: View, layer: &mut Vec<El>) -> 
     // `gap-0.5` between chips, `gap-x-3` between the two groups.
     // The chips swap at once with the range (the year chip's label, a chip coming or going), as
     // the web's do; their colours keep easing. Eased, the chips after the year menu slide.
+    // The group takes the line's free space: at exactly its chips' width, rounding at some UI
+    // scales wrapped the last chip beside an empty half line.
     let mut left = row()
+        .grow(1.0)
+        .min_w(0.0)
         .gap(tk.r(0.125))
         .center_y()
         .flex_wrap()

@@ -1,4 +1,4 @@
-//! routes/Connections.tsx: the Wallets list — `WalletsDashboardHeader` (Add wallet),
+//! routes/Connections.tsx: the Wallets list — `WalletsDashboardHeader` (Add source),
 //! `WalletsMetricGrid`, and the card with `WalletsFilters` (Status / Kind, optional store options,
 //! active-filter chips) over `WalletsTable` (sortable, rows open the detail).
 
@@ -157,7 +157,7 @@ const STATUSES: [&str; 5] = ["synced", "syncing", "idle", "behind", "error"];
 
 /// `kindFilterOptions`: the distinct kind categories in declaration order, then "Liquid".
 pub fn kind_options() -> Vec<&'static str> {
-    const KINDS: [&str; 27] = [
+    const KINDS: [&str; 29] = [
         "xpub",
         "address",
         "descriptor",
@@ -179,6 +179,8 @@ pub fn kind_options() -> Vec<&'static str> {
         "river",
         "bullbitcoin",
         "coinfinity",
+        "relai",
+        "traderepublic",
         "strike",
         "phoenix",
         "custom",
@@ -984,7 +986,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         )
 }
 
-/// The sync line on the header's left (an owner request; the web's header holds only `Add wallet`):
+/// The sync line on the header's left (an owner request; the web's header holds only `Add source`):
 /// "Syncing…" while a refresh runs, else the newest successful sync across the sources, with the
 /// exact time on hover, and the failed-source count when any failed.
 pub fn sync_line(app: &App, tk: &Tk) -> Option<El> {

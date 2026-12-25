@@ -532,6 +532,7 @@ fn custody(kind: Option<&str>) -> Option<&'static str> {
         "bisq",
         "bullbitcoin",
         "relai",
+        "traderepublic",
         "pocket",
         "pocketbitcoin",
         "21bitcoin",
