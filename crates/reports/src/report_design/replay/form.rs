@@ -105,7 +105,7 @@ impl Forms {
             }
             let shown = Totals::printed(sum, lang)?.map(|sum| format!("{sum}\u{a0}\u{20ac}"));
             if !shown.contains(&text(item, "value"))
-                || text(repeated, "label") != field
+                || text(repeated, "label") != format!("{} ({field})", text(item, "label"))
                 || text(repeated, "value") != text(item, "value")
             {
                 return Err(BAD);
@@ -196,7 +196,8 @@ mod tests {
         });
         let facts = amounts.map(|(code, amount)| {
             let shown = get(&format!("page {code}"), &get(code, amount));
-            json!({"label": field(code), "value": euro(shown)})
+            let label = lang.t(&format!("at.headline.{code}"));
+            json!({"label": format!("{label} ({})", field(code)), "value": euro(shown)})
         });
         load(json!({
             "meta": {"keywords": ["kassiber", "austrian_e1kv", get("country", "at")]},

@@ -188,6 +188,22 @@ fn plain(amount: &str) -> Option<String> {
         .then(|| amount.to_owned())
 }
 
+/// An amount of the checker, which writes English numbers, as the reports of
+/// the app's language print it.
+fn local(amount: &str) -> String {
+    let separators = match crate::i18n::lang() {
+        crate::i18n::Lang::En => return amount.to_owned(),
+        crate::i18n::Lang::DeCh => ['\u{2019}', '.'],
+        _ => ['.', ','],
+    };
+    let swap = |c| match c {
+        ',' => separators[0],
+        '.' => separators[1],
+        other => other,
+    };
+    amount.chars().map(swap).collect()
+}
+
 /// The tax forms the checker names. None at all is fine, a damaged one is not.
 fn forms(checked: &serde_json::Value) -> Option<Vec<Form>> {
     let Some(years) = checked["forms"].as_array() else {
@@ -429,11 +445,15 @@ pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
 
 /// SYNTHETIC: the result of a checked report, for the scenes.
 pub(super) fn scene(app: &mut App, claim: serde_json::Value, result: serde_json::Value) {
-    let answer = serde_json::json!({"claim": claim, "result": result,
+    let mut answer = serde_json::json!({"claim": claim, "result": result,
         "signed_by": "SHA256:example",
         "checked": {"file": true, "decimal_places": 2, "source": {"unit_label": "EUR"},
             "amounts": ["28,932.19", "13,633.43", "15,298.76"],
             "calculated_fields": ["realized_proceeds", "realized_cost_basis", "realized_gain"]}});
+    if let Some(year) = answer["claim"]["year"].as_i64() {
+        answer["checked"]["forms"] = serde_json::json!([{"year": year,
+            "fields": [["172", "420.00"], ["174", "5,639.57"], ["176", "0.00"]]}]);
+    }
     let outcome = outcome(&answer);
     notify(app, outcome);
 }
@@ -551,15 +571,24 @@ fn facts(proven: &Proven, hidden: bool) -> Vec<Fact> {
         lines,
     };
     let mut facts = vec![match &proven.signed_by {
-        Some(key) => fact(true, "proofSigned", vec![key.clone()]),
+        Some(_) => fact(true, "proofSigned", vec![]),
         None => fact(false, "proofUnsigned", vec![say("proofUnsignedBy")]),
     }];
     let bitcoin = |sats: u64| {
         if hidden {
             say("totalsHidden")
         } else {
-            format!("{}.{:08} BTC", sats / 100_000_000, sats % 100_000_000)
+            local(&format!(
+                "{}.{:08} BTC",
+                sats / 100_000_000,
+                sats % 100_000_000
+            ))
         }
+    };
+    // The app compared every figure below with the file.
+    let matches = |compared: bool| match compared {
+        true => vec![say("proofMatches")],
+        false => vec![],
     };
     match &proven.claim {
         Claim::Form { form, compared } => {
@@ -567,13 +596,16 @@ fn facts(proven: &Proven, hidden: bool) -> Vec<Fact> {
             // empty for nearly everyone.
             let fields = form.fields.iter();
             let used = fields.filter(|(code, amount)| code != "801" || amount != "0.00");
-            let mut lines = vec![format!("E 1kv   {}", form.year)];
-            lines.extend(used.map(|(code, amount)| format!("KZ {code}   {amount} EUR")));
+            let mut lines = matches(*compared);
+            lines.push(format!("E 1kv   {}", form.year));
             if hidden {
-                lines.truncate(1);
                 lines.push(say("totalsHidden"));
+            } else {
+                lines.extend(
+                    used.map(|(code, amount)| format!("KZ {code}   {} EUR", local(amount))),
+                );
             }
-            facts.push(fact(true, "proofForm", lines));
+            facts.push(fact(true, "proofFigures", lines));
             if !compared {
                 facts.push(fact(false, "proofCompare", vec![say("proofUnread")]));
             }
@@ -586,26 +618,27 @@ fn facts(proven: &Proven, hidden: bool) -> Vec<Fact> {
         } => {
             let currency = unit.as_ref().map(|unit| format!(" {unit}"));
             let currency = currency.unwrap_or_default();
-            let lines = ["checkedProceeds", "checkedBasis", "checkedGain"]
-                .into_iter()
-                .zip(figures)
-                .map(|(key, amount)| format!("{}   {amount}{currency}", say(key)))
-                .collect();
-            let lines = if hidden {
-                vec![say("totalsHidden")]
+            let mut lines = matches(unit.is_some());
+            if hidden {
+                lines.push(say("totalsHidden"));
             } else {
+                let labels = ["checkedProceeds", "checkedBasis", "checkedGain"];
+                let figures = labels.into_iter().zip(figures);
                 lines
-            };
+                    .extend(figures.map(|(key, amount)| {
+                        format!("{}   {}{currency}", say(key), local(amount))
+                    }));
+            }
             facts.push(fact(true, "proofFigures", lines));
             if let Some(fees) = fees.as_ref().filter(|_| !hidden) {
-                let amount = format!("{fees}{currency}");
+                let amount = format!("{}{currency}", local(fees));
                 facts.push(fact(false, "proofFees", vec![amount]));
             }
             let gain = |form: &Form| {
                 let gain = form.field("gain_loss")?;
-                let mut line = format!("{}   {gain} EUR", form.year);
+                let mut line = format!("{}   {} EUR", form.year, local(gain));
                 if let Some(services) = form.field("services").filter(|sum| *sum != "0.00") {
-                    line += &with("proofServices", &[("amount", services)]);
+                    line += &with("proofServices", &[("amount", &local(services))]);
                 }
                 Some(line)
             };
@@ -691,7 +724,7 @@ mod tests {
     fn only_compared_figures_are_shown_and_a_hidden_amount_stays_hidden() {
         let mut report = answer("report");
         let shown = facts(&proven(&report).unwrap(), false);
-        assert!(shown[1].lines[2].ends_with("\u{2212}12.34 EUR"));
+        assert!(shown[1].lines[3].ends_with("\u{2212}12.34 EUR"));
         let masked = facts(&proven(&report).unwrap(), true);
         assert!(
             masked
@@ -778,6 +811,7 @@ mod tests {
         assert_eq!(
             shown[1].lines,
             [
+                "Matches the file",
                 "E 1kv   2025",
                 "KZ 172   420.00 EUR",
                 "KZ 174   5,639.57 EUR",
@@ -795,6 +829,16 @@ mod tests {
         assert!(!facts(&proven(&form).unwrap(), false)[2].holds);
         form["claim"]["year"] = 2024.into();
         assert_eq!(outcome(&form), Outcome::InvalidProof);
+        // The reader compares it with a report in their own language.
+        for (lang, amount) in [
+            (crate::i18n::Lang::De, "5.639,57"),
+            (crate::i18n::Lang::DeCh, "5\u{2019}639.57"),
+        ] {
+            crate::i18n::set_lang(lang);
+            let shown = facts(&proven(&form).unwrap(), false);
+            crate::i18n::set_lang(crate::i18n::Lang::En);
+            assert_eq!(shown[1].lines[3], format!("KZ 174   {amount} EUR"));
+        }
         // Germany's form stands in the full report, beside its three totals.
         let mut german = answer("report");
         german["checked"]["forms"] = serde_json::json!([

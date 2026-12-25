@@ -1232,7 +1232,7 @@ projections stay Python. Progress and remaining work for this slice:
 - [ ] Offer proofs of a single tax year and chain the years, so a later report
   builds on the closing lots of the one before (wanted by the owner, 2026-12-25).
 - [ ] Give the tax program binary input. Reading JSON is a quarter of its steps,
-  and a German book with fees reaches the limit at about 250 entries.
+  and a German book with fees reaches the limit at about 230 entries.
 - [ ] Prove a source of funds with Esplora and Bitcoin Core backends too.
 - [ ] Before the first signed release: sign the list of proof programs, and
   mirror the pinned Jolt and Akita sources, because both pins are commits of

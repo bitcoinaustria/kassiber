@@ -153,13 +153,11 @@ fn totals(doc: &Document) -> Option<Value> {
         figures
             .iter()
             .map(|item| {
-                obj([
-                    (
-                        "label",
-                        s(text(item, if form { "detail" } else { "label" })),
-                    ),
-                    ("value", s(text(item, "value"))),
-                ])
+                let mut label = text(item, "label");
+                if form {
+                    label += &format!(" ({})", text(item, "detail"));
+                }
+                obj([("label", s(label)), ("value", s(text(item, "value")))])
             })
             .collect(),
     ))

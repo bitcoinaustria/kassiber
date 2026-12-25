@@ -476,7 +476,7 @@ fn a_desktop_proof_leaves_the_daemon_free_and_ends_with_a_lock() {
 /// about the others, and it holds the very figures the form command prints.
 #[test]
 fn the_austrian_form_is_proven_for_its_own_year() {
-    let mut book = demo_book("at");
+    let mut book = demo_book("at", ROWS);
     if !prover(&mut book) {
         return;
     }
@@ -520,14 +520,63 @@ fn the_austrian_form_is_proven_for_its_own_year() {
     assert!(!path.exists());
 }
 
+/// Germany states what was sold within a year, with its costs, and income.
+#[test]
+fn the_german_form_holds_short_sales_and_income() {
+    let mut book = demo_book(
+        "de",
+        "date,txid,direction,asset,amount,fee,fiat_rate,kind,description
+2022-03-04T10:00:00Z,a1,inbound,BTC,0.50000000,0,36120.50,buy,Bought
+2024-02-20T10:00:00Z,a2,outbound,BTC,0.50000000,0,48000.00,sell,Held for long
+2024-03-01T10:00:00Z,a3,inbound,BTC,0.20000000,0,57000.00,buy,Bought
+2024-09-14T10:00:00Z,a4,outbound,BTC,0.10000000,0.0001,54321.10,sell,Sold soon
+2024-10-02T10:00:00Z,a5,inbound,BTC,0.00500000,0,55000.00,staking,Earned
+",
+    );
+    if !prover(&mut book) {
+        return;
+    }
+    let path = book.path("german.pdf");
+    let file = path.to_str().unwrap();
+    let made = book.machine(&["reports", "export-pdf", "--file", file, "--proof"]);
+    assert_eq!(made.code, 0, "{}", made.text());
+    let claims = open(&book, &[], &std::fs::read(&path).unwrap());
+    let form = claims["checked"]["forms"][0].clone();
+    assert_eq!(form["year"], 2024, "{claims}");
+    let field = |name: &str| {
+        let fields = form["fields"].as_array().unwrap();
+        let found = fields.iter().find(|field| field[0] == name).unwrap();
+        let amount = found[1].as_str().unwrap();
+        let amount = amount.replace(',', "").replace('\u{2212}', "-");
+        amount.parse::<f64>().unwrap()
+    };
+    // The sale of 0.1 BTC and the 0.0001 its fee cost.
+    assert!((field("proceeds") - 5437.54).abs() < 0.02, "{form}");
+    assert!((field("cost_basis") - 5705.70).abs() < 0.02, "{form}");
+    assert!((field("expenses") - 5.43).abs() < 0.02, "{form}");
+    assert_eq!(field("services"), 275.0);
+    assert_eq!(field("mining"), 0.0);
+    assert!((field("gain_loss") + 273.59).abs() < 0.03, "{form}");
+}
+
 const GERMAN: [&str; 3] = ["28,932.19", "15,531.82", "13,397.46"];
+
+const ROWS: &str = "date,txid,direction,asset,amount,fee,fiat_rate,description
+2022-03-04T10:00:00Z,a1,inbound,BTC,0.50000000,0,36120.50,Bought
+2022-09-12T10:00:00Z,a2,inbound,BTC,0.25000000,0,21890.10,Bought
+2023-05-02T10:00:00Z,a3,outbound,BTC,0.10000000,0.00001,25480.30,Sold
+2023-11-20T10:00:00Z,a4,inbound,BTC,0.12000000,0,34100.00,Bought
+2024-03-14T10:00:00Z,a5,outbound,BTC,0.20000000,0.00001,66900.75,Sold
+2024-12-05T10:00:00Z,a6,outbound,BTC,0.05000000,0.00001,96400.20,Sold
+2025-07-14T10:00:00Z,a7,outbound,BTC,0.08000000,0.00001,102300.00,Sold
+";
 
 /// Seven rows with network fees, which Germany and Britain count as sales.
 fn german_book() -> Sandbox {
-    demo_book("de")
+    demo_book("de", ROWS)
 }
 
-fn demo_book(country: &str) -> Sandbox {
+fn demo_book(country: &str, rows: &str) -> Sandbox {
     let book = Sandbox::empty();
     let run = |argv: &[&str]| {
         let output = book.machine(argv);
@@ -559,15 +608,6 @@ fn demo_book(country: &str) -> Sandbox {
         "custom",
     ]);
     let file = book.path("tx.csv");
-    let rows = "date,txid,direction,asset,amount,fee,fiat_rate,description
-2022-03-04T10:00:00Z,a1,inbound,BTC,0.50000000,0,36120.50,Bought
-2022-09-12T10:00:00Z,a2,inbound,BTC,0.25000000,0,21890.10,Bought
-2023-05-02T10:00:00Z,a3,outbound,BTC,0.10000000,0.00001,25480.30,Sold
-2023-11-20T10:00:00Z,a4,inbound,BTC,0.12000000,0,34100.00,Bought
-2024-03-14T10:00:00Z,a5,outbound,BTC,0.20000000,0.00001,66900.75,Sold
-2024-12-05T10:00:00Z,a6,outbound,BTC,0.05000000,0.00001,96400.20,Sold
-2025-07-14T10:00:00Z,a7,outbound,BTC,0.08000000,0.00001,102300.00,Sold
-";
     std::fs::write(&file, rows).unwrap();
     run(&[
         "wallets",

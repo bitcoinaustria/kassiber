@@ -25,8 +25,8 @@ A proof returns what its document prints and no more. The one of an E 1kv says
 nothing about another year, and Austria's full report returns no form.
 
 A tax proof needs a book without open reviews, like every tax export, and at
-least one disposal or income entry. One proof holds about 380 entries, and
-about 250 where paying a fee counts as a sale. The exact limit is the number of
+least one disposal or income entry. One proof holds about 350 entries, and
+about 230 where paying a fee counts as a sale. The exact limit is the number of
 steps the calculation takes. A larger book is refused after some seconds
 (`proof_too_large`) and nothing is saved. The proof counts what the full report
 counts: taxable sales and income. Where paying a network fee is itself a sale,
