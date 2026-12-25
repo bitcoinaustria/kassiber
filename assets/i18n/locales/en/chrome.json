@@ -647,6 +647,8 @@
       "proofUnsigned": "Program not approved",
       "proofUnsignedBy": "A development build that nobody signed",
       "proofFigures": "These totals are calculated correctly",
+      "proofCompare": "Compare these totals with the report yourself",
+      "proofUnread": "Kassiber could not read them in this file.",
       "proofChain": "In the blockchain",
       "proofPath": "{{count}} transactions",
       "proofPathSince": "{{count}} transactions, since {{year}}",

@@ -41,7 +41,7 @@ enum Claim {
         figures: [String; 3],
         /// Gains from paid fees, which a report leaves out of the three.
         fees: Option<String>,
-        unit: String,
+        unit: Option<String>,
     },
     Funds {
         deposit: String,
@@ -156,23 +156,21 @@ fn plain(amount: &str) -> Option<String> {
         .then(|| amount.to_owned())
 }
 
-/// The figures the checker found in the report itself and compared.
-fn figures(checked: &serde_json::Value) -> Option<([String; 3], String)> {
-    if checked["decimal_places"] != 2
-        || checked["calculated_fields"]
-            != serde_json::json!(["realized_proceeds", "realized_cost_basis", "realized_gain"])
-    {
+/// The proven figures, and the currency of the report if the checker found
+/// the same ones in it.
+fn figures(checked: &serde_json::Value) -> Option<([String; 3], Option<String>)> {
+    let amounts: [String; 3] = serde_json::from_value(checked["amounts"].clone()).ok()?;
+    if checked["decimal_places"] != 2 || amounts.iter().any(|amount| plain(amount).is_none()) {
         return None;
+    }
+    if checked["compared"] == false {
+        return Some((amounts, None));
     }
     let unit = checked["source"]["unit_label"].as_str()?;
-    let amounts: [String; 3] = serde_json::from_value(checked["amounts"].clone()).ok()?;
-    if unit.len() != 3
-        || !unit.bytes().all(|c| c.is_ascii_uppercase())
-        || amounts.iter().any(|amount| plain(amount).is_none())
-    {
-        return None;
-    }
-    Some((amounts, unit.to_owned()))
+    let compared = checked["calculated_fields"]
+        == serde_json::json!(["realized_proceeds", "realized_cost_basis", "realized_gain"]);
+    (compared && unit.len() == 3 && unit.bytes().all(|c| c.is_ascii_uppercase()))
+        .then(|| (amounts, Some(unit.to_owned())))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -516,23 +514,30 @@ fn facts(proven: &Proven, hidden: bool) -> Vec<Fact> {
         }
     };
     match &proven.claim {
-        Claim::Report { .. } if hidden => {
-            facts.push(fact(true, "proofFigures", vec![say("totalsHidden")]));
-        }
         Claim::Report {
             figures,
             fees,
             unit,
         } => {
+            let currency = unit.as_ref().map(|unit| format!(" {unit}"));
+            let currency = currency.unwrap_or_default();
             let lines = ["checkedProceeds", "checkedBasis", "checkedGain"]
                 .into_iter()
                 .zip(figures)
-                .map(|(key, amount)| format!("{}   {amount} {unit}", say(key)))
+                .map(|(key, amount)| format!("{}   {amount}{currency}", say(key)))
                 .collect();
+            let lines = if hidden {
+                vec![say("totalsHidden")]
+            } else {
+                lines
+            };
             facts.push(fact(true, "proofFigures", lines));
-            if let Some(fees) = fees {
-                let amount = format!("{fees} {unit}");
+            if let Some(fees) = fees.as_ref().filter(|_| !hidden) {
+                let amount = format!("{fees}{currency}");
                 facts.push(fact(false, "proofFees", vec![amount]));
+            }
+            if unit.is_none() {
+                facts.push(fact(false, "proofCompare", vec![say("proofUnread")]));
             }
         }
         Claim::Funds {
@@ -630,6 +635,21 @@ mod tests {
             other["checked"][field] = value;
             assert_eq!(outcome(&other), Outcome::InvalidProof);
         }
+        // A file from another version, which this one cannot read: the reader
+        // compares, and hidden amounts stay hidden.
+        let mut unread = answer("report");
+        unread["checked"] = serde_json::json!({"file":true,"compared":false,"decimal_places":2,
+            "amounts":["37.04","49.38","\u{2212}12.34"]});
+        let shown = facts(&proven(&unread).unwrap(), false);
+        assert!(shown[1].lines[2].ends_with("\u{2212}12.34") && !shown[2].holds);
+        let masked = facts(&proven(&unread).unwrap(), true);
+        assert!(!masked[2].holds);
+        assert!(
+            masked
+                .iter()
+                .flat_map(|f| &f.lines)
+                .all(|l| !l.contains("12.34"))
+        );
         assert_eq!(
             outcome(&serde_json::json!({"unfinished": true})),
             Outcome::Unfinished

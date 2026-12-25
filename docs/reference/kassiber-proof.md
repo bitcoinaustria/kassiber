@@ -77,7 +77,9 @@ The result is one of these:
 
 Kassiber compares proceeds, cost basis, gain and method in a tax report with
 the proven ones (PDF, XLSX and CSV ZIP, with or without names) and refuses a
-file that shows others, in its summary or on its proof page. The browser shows the proven totals and leaves that
+file that shows others, in its summary or on its proof page. A report from
+another version may be laid out differently. When Kassiber cannot read the
+totals in a file, it shows the proven ones and asks the reader to compare them. The browser shows the proven totals and leaves that
 comparison to the reader. Both refuse a proof made with another country's rules
 than the report's. For a source of funds both show the proven deposit, for the
 reader to compare with the one in the report.

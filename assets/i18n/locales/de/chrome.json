@@ -647,6 +647,8 @@
       "proofUnsigned": "Programm nicht freigegeben",
       "proofUnsignedBy": "Eine Entwicklungsversion, die niemand signiert hat",
       "proofFigures": "Diese Summen sind richtig gerechnet",
+      "proofCompare": "Vergleiche diese Summen selbst mit dem Bericht",
+      "proofUnread": "Kassiber konnte sie in dieser Datei nicht auslesen.",
       "proofChain": "In der Blockchain",
       "proofPath": "{{count}} Transaktionen",
       "proofPathSince": "{{count}} Transaktionen, seit {{year}}",

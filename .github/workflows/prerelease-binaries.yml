@@ -153,7 +153,7 @@ jobs:
           KASSIBER_PROOF_PROGRAMS="$PWD/build/proof-programs" cargo build --release --locked \
             --manifest-path crates/kassiber-proof/Cargo.toml
           KASSIBER_PROOF_TEST="$PWD/crates/kassiber-proof/target/release/kassiber-proof" \
-            cargo test --locked -p kassiber --test black_box verify_qr
+            cargo test --locked -p kassiber --features test-harness --test black_box verify_qr
 
   build-cli:
     needs: proof-programs

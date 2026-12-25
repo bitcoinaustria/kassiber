@@ -14,7 +14,8 @@ use serde_json::{json, Value as Json};
 mod archive;
 
 const BAD: &str = "report does not reproduce the proven figures";
-const RENDER: &str = "cannot reproduce the supplied report with this renderer";
+/// No word against the file: another version may lay it out in another way.
+const RENDER: &str = "cannot read the figures in this report";
 const START: &[u8] = b"\n%KassiberPrint1\n";
 const END: &[u8] = b"%EndKassiberPrint1\n";
 const LIMIT: usize = 8 * 1024 * 1024;
@@ -141,6 +142,15 @@ impl Totals {
         Ok(Self { sums, fees, method })
     }
 
+    fn show(&self, checked: &mut Json) {
+        checked["decimal_places"] = json!(2);
+        let sums = self.sums.iter().map(|n| Lang::En.number(n, 2));
+        checked["amounts"] = sums.collect();
+        if !self.fees.is_zero() {
+            checked["fees"] = json!(Lang::En.number(&self.fees, 2));
+        }
+    }
+
     /// Whether a report that prints `method` names the one that was used.
     fn used(&self, method: &str, lang: Lang) -> bool {
         method == method_name(lang, &self.method) || method.eq_ignore_ascii_case(&self.method)
@@ -159,13 +169,16 @@ impl Totals {
     fn check_pdf(&self, data: &Value, lang: Lang, country: &str) -> Result<String> {
         let meta = value(data, "meta");
         let sections = list(data, "sections");
-        let summary = sections.get(1).ok_or(BAD)?;
-        let kpis = list(summary, "blocks").first().ok_or(BAD)?;
+        let summary = sections.get(1).ok_or(RENDER)?;
+        let kpis = list(summary, "blocks").first().ok_or(RENDER)?;
         let items = list(kpis, "items");
         if list(meta, "keywords") != [super::s("kassiber"), super::s("full"), super::s(country)]
             || super::get(meta, "watermark").is_some()
             || super::get(meta, "compact_statement").is_some()
-            || text(summary, "id") != "summary"
+        {
+            return Err(BAD);
+        }
+        if text(summary, "id") != "summary"
             || text(summary, "title") != lang.t("summary.title.figures")
             || sections
                 .iter()
@@ -180,19 +193,18 @@ impl Totals {
             || text(kpis, "t") != "kpis"
             || items.len() != 6
         {
-            return Err(BAD);
+            return Err(RENDER);
         }
-        let scope = sections.first().ok_or(BAD)?;
+        let scope = sections.first().ok_or(RENDER)?;
         let mut methods = list(scope, "blocks")
             .iter()
             .flat_map(|b| list(b, "rows"))
             .filter(|fact| text(fact, "label") == lang.t("scope.method"));
-        if text(scope, "id") != "scope"
-            || !methods
-                .next()
-                .is_some_and(|fact| self.used(&text(fact, "value"), lang))
-            || methods.next().is_some()
-        {
+        let method = methods.next().ok_or(RENDER)?;
+        if text(scope, "id") != "scope" || methods.next().is_some() {
+            return Err(RENDER);
+        }
+        if !self.used(&text(method, "value"), lang) {
             return Err(BAD);
         }
         let currency = currency(&text(&items[3], "label"))?;
@@ -206,10 +218,12 @@ impl Totals {
                     .filter(|i| text(i, "label") == label)
                     .count()
                     != 1
-                || !Self::printed(total, lang)?.contains(&text(item, "value"))
                 || text(item, "tone") != "ink"
                 || !text(item, "detail").is_empty()
             {
+                return Err(RENDER);
+            }
+            if !Self::printed(total, lang)?.contains(&text(item, "value")) {
                 return Err(BAD);
             }
         }
@@ -238,7 +252,7 @@ fn currency(label: &str) -> Result<String> {
         .rev()
         .collect::<String>();
     if unit.len() != 3 || !unit.bytes().all(|b| b.is_ascii_uppercase()) {
-        return Err(BAD);
+        return Err(RENDER);
     }
     Ok(unit)
 }
@@ -295,15 +309,15 @@ pub fn check_report(calculated: &Json, code: &str, bytes: &[u8]) -> Result<Json>
     }
     checked["calculated_fields"] =
         json!(["realized_proceeds", "realized_cost_basis", "realized_gain"]);
-    checked["decimal_places"] = json!(2);
-    checked["amounts"] = json!(totals
-        .sums
-        .iter()
-        .map(|n| Lang::En.number(n, 2))
-        .collect::<Vec<_>>());
-    if !totals.fees.is_zero() {
-        checked["fees"] = json!(Lang::En.number(&totals.fees, 2));
-    }
+    totals.show(&mut checked);
+    Ok(checked)
+}
+
+/// The answer for a file this version cannot read figures from. It says what
+/// was proven and leaves the comparison to the reader.
+fn uncompared(proof: &Proof) -> Result<Json> {
+    let mut checked = json!({"file":true,"compared":false});
+    Totals::new(&proof.result()?)?.show(&mut checked);
     Ok(checked)
 }
 
@@ -322,7 +336,10 @@ pub fn verify(bytes: &[u8], companion: Option<&[u8]>) -> std::result::Result<Jso
             (bytes.to_vec(), Proof::parse(&proof)?)
         }
     };
-    let checked = check_figures(&proof, &base)?;
+    let checked = match check_figures(&proof, &base) {
+        Err(RENDER) => uncompared(&proof)?,
+        checked => checked?,
+    };
     let mut claims = helper::verify(&proof)?;
     claims["checked"] = checked;
     Ok(claims)
@@ -371,20 +388,15 @@ mod tests {
             for (gain, ok) in [("-1.25", true), ("-1.24", false)] {
                 let doc = document(code, gain);
                 let input = with_proof_page(&doc);
-                assert_eq!(
-                    totals.check_pdf(&input.data, doc.lang, code).is_ok(),
-                    ok,
-                    "{code} PDF"
-                );
+                let is = |checked: Result<()>| checked == if ok { Ok(()) } else { Err(BAD) };
+                let checked = totals.check_pdf(&input.data, doc.lang, code);
+                assert!(is(checked.map(|_| ())), "{code} PDF");
                 for (kind, bytes) in [
                     ("csv", design::csv_zip(&doc).unwrap()),
                     ("xlsx", design::xlsx(&doc).unwrap()),
                 ] {
-                    assert_eq!(
-                        archive::check(&bytes, &totals, doc.lang, code).is_ok(),
-                        ok,
-                        "{code} {kind}"
-                    );
+                    let checked = archive::check(&bytes, &totals, doc.lang, code);
+                    assert!(is(checked.map(|_| ())), "{code} {kind}");
                 }
             }
         }
@@ -431,6 +443,38 @@ mod tests {
         bytes[48] ^= 1;
         stamp(&mut bytes);
         assert!(replay(&bytes).is_err());
+    }
+
+    /// Every later version changes the layout or a label. That must not turn an
+    /// honest report into a false one.
+    #[test]
+    fn a_report_of_another_version_is_unread_and_not_false() {
+        let doc = document("generic", "-1.25");
+        let input = with_proof_page(&doc);
+        let comments = encode(&input.data).unwrap();
+        let mut bytes = engine::render(input).unwrap().bytes;
+        let at = check_page::reserve(&mut bytes, &comments).unwrap();
+        let labels = "generic|full-report|1.0|1234567";
+        let calculated = calculated(json!({"kind":"generic"}), "fifo");
+        for answer in [None, Some(RENDER)] {
+            let check = ExportCheck::create(false, &[42; 16], labels).unwrap();
+            pdf::fill_slot(&mut bytes, at, check, true).unwrap();
+            let checked = check_report(&calculated, &file_code(labels, &bytes), &bytes);
+            assert_eq!(checked.err(), answer);
+            // This version would print this byte in another way.
+            bytes[48] ^= 1;
+        }
+        let other = Lang::for_country("es");
+        let xlsx = design::xlsx(&doc).unwrap();
+        let checked = archive::check(&xlsx, &totals(), other, "generic");
+        assert_eq!(checked, Err(RENDER));
+    }
+
+    fn file_code(labels: &str, file: &[u8]) -> String {
+        let mut code = ExportCheck::create(false, &[42; 16], labels).unwrap();
+        code.update(file);
+        code.end_file("").unwrap();
+        code.finish().unwrap()
     }
 
     /// The reader sees the proof page first. It cannot show another figure than
@@ -484,10 +528,7 @@ mod tests {
                 (&plain, design::csv_zip(&doc).unwrap()),
                 (&plain, design::xlsx(&doc).unwrap()),
             ] {
-                let mut code = ExportCheck::create(false, &[42; 16], labels).unwrap();
-                code.update(&file);
-                code.end_file("").unwrap();
-                let checked = check_report(&calculated, &code.finish().unwrap(), &file);
+                let checked = check_report(&calculated, &file_code(labels, &file), &file);
                 assert_eq!(checked.is_ok(), fits, "{policy} {method} {checked:?}");
                 assert!(!fits || checked.unwrap()["fees"] == "3.00");
             }
