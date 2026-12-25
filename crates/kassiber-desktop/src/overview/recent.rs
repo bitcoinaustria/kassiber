@@ -281,22 +281,22 @@ fn row_el(app: &App, tk: &Tk, s: &Snapshot, r: &RecentRow, i: usize, slot: &Slot
         ))
 }
 
-/// A row's title text: its wallet or counterparty, a transfer's "from -> to", or the
+/// A row's title text: its wallet or counterparty, a transfer's "from → to", or the
 /// translated "Unassigned" placeholder when it has neither.
 pub fn counterparty_label(r: &RecentRow) -> String {
     match &r.title {
         RowTitle::Name(name) => name.clone(),
-        RowTitle::Transfer { from, to } => format!("{from} -> {to}"),
+        RowTitle::Transfer { from, to } => format!("{from} → {to}"),
         RowTitle::Unassigned => t("overview:recentTx.unassigned"),
     }
 }
 
-/// A row's title: a wallet name, a transfer's "from -> to", or the translated "Unassigned"
+/// A row's title: a wallet name, a transfer's "from → to", or the translated "Unassigned"
 /// placeholder. Wallet names often differ only at the end ("Cold Storage 2024"), so each name
 /// keeps both ends; the placeholder is prose and cuts at its end. A name is one name even when
 /// it contains " -> "; only a transfer, named apart by its pair, shows two. A transfer cuts
 /// each side on its own so the arrow and the destination stay in view. A cut name shows in
-/// full on hover, and a transfer shows its whole "from -> to" on hover anywhere over its
+/// full on hover, and a transfer shows its whole "from → to" on hover anywhere over its
 /// title, so it is reachable even when one side has no width left. Neither while amounts and
 /// names are hidden.
 pub fn counterparty_el(tk: &Tk, title: &RowTitle, style: TextStyle, hide: bool) -> El {
@@ -328,18 +328,18 @@ pub fn counterparty_el(tk: &Tk, title: &RowTitle, style: TextStyle, hide: bool) 
     };
     // No wider than its names, so its hover covers the title and not the space after.
     let gap = tk.r(0.25);
-    let whole = text_w(from, style) + text_w("->", style) + text_w(to, style) + 2.0 * gap + 1.0;
+    let whole = text_w(from, style) + text_w("→", style) + text_w(to, style) + 2.0 * gap + 1.0;
     let title = row()
         .min_w(0.0)
         .max_w(whole)
         .gap(gap)
         .child(side(from, keep_to))
-        .child(text("->").font(style).color(tk.fg))
+        .child(text("→").font(style).color(tk.fg))
         .child(side(to, keep_from));
     if hide {
         title
     } else {
-        title.help(format!("{from} -> {to}"))
+        title.help(format!("{from} → {to}"))
     }
 }
 
@@ -391,9 +391,9 @@ mod tests {
     use crate::theme::Tk;
     use crate::ui::oneline::probe;
 
-    /// A transfer's title from "from -> to" (split at the first arrow).
+    /// A transfer's title from "from → to" (split at the first arrow).
     fn transfer(name: &str) -> RowTitle {
-        let (from, to) = name.split_once(" -> ").unwrap();
+        let (from, to) = name.split_once(" → ").unwrap();
         RowTitle::Transfer {
             from: from.into(),
             to: to.into(),
@@ -485,7 +485,9 @@ mod tests {
         let rows = recent_rows(&s);
         let plain = rows.iter().find(|r| r.id == "plain").unwrap();
         let paired = rows.iter().find(|r| r.id == "paired").unwrap();
+        // The wallet's own name keeps its characters; only the drawn transfer gets the arrow.
         let whole = format!("{ARROWED} -> {LONG}");
+        let transfer = format!("{ARROWED} → {LONG}");
         assert_eq!(plain.title, RowTitle::Name(whole.clone()));
         assert_eq!(super::counterparty_label(plain), whole);
         assert_eq!(
@@ -495,7 +497,7 @@ mod tests {
                 to: LONG.into()
             }
         );
-        assert_eq!(super::counterparty_label(paired), whole);
+        assert_eq!(super::counterparty_label(paired), transfer);
 
         let els = elements(200.0, plain.title.clone(), false);
         let shown: Vec<_> = els.iter().filter_map(|e| e.text.as_deref()).collect();
@@ -504,12 +506,12 @@ mod tests {
 
         let t = texts(200.0, paired.title.clone());
         let names: Vec<_> = t.iter().map(|x| x.0.as_str()).collect();
-        assert_eq!(names, [ARROWED, "->", LONG], "{t:?}");
+        assert_eq!(names, [ARROWED, "→", LONG], "{t:?}");
         let w = rune::text::measure(ARROWED, &[], TextStyle::new(13.0, 500.0), None).0;
         assert!(t[0].2 >= w - 0.5, "the source stays whole: {t:?}");
         assert!(t[2].1 + t[2].2 <= 200.5, "the destination is cut: {t:?}");
         let els = elements(200.0, paired.title.clone(), false);
-        assert_eq!(probe::hovers(&els), [whole]);
+        assert_eq!(probe::hovers(&els), [transfer]);
     }
 
     /// A source so wide it leaves the destination no width still shows the whole transfer on
@@ -517,8 +519,8 @@ mod tests {
     #[test]
     fn a_transfer_title_reveals_both_names_but_not_while_hidden() {
         for name in [
-            "WWWWWWWWWWWWWWWWWWWWWWWW -> Family Foundation Treasury Multisig Vault Spending",
-            "Family Foundation Treasury Multisig Vault Spending -> WWWWWWWWWWWWWWWWWWWWWWWW",
+            "WWWWWWWWWWWWWWWWWWWWWWWW → Family Foundation Treasury Multisig Vault Spending",
+            "Family Foundation Treasury Multisig Vault Spending → WWWWWWWWWWWWWWWWWWWWWWWW",
         ] {
             let els = elements(160.0, transfer(name), false);
             let help: Vec<_> = els.iter().filter(|e| e.help.is_some()).collect();
@@ -526,10 +528,7 @@ mod tests {
             let h = help[0];
             assert_eq!(h.help.as_deref(), Some(name));
             assert!(h.text.is_none(), "the hover is the title's, not one side's");
-            let arrow = els
-                .iter()
-                .find(|e| e.text.as_deref() == Some("->"))
-                .unwrap();
+            let arrow = els.iter().find(|e| e.text.as_deref() == Some("→")).unwrap();
             assert!(
                 h.rect[0] <= arrow.rect[0]
                     && arrow.rect[0] + arrow.rect[2] <= h.rect[0] + h.rect[2],
@@ -541,7 +540,7 @@ mod tests {
             assert!(hidden.iter().all(|e| e.help.is_none()), "{name}");
         }
         // With room to spare, the hover ends with the destination, not at the row's end.
-        let els = elements(700.0, transfer("Vault Spending -> Bank"), false);
+        let els = elements(700.0, transfer("Vault Spending → Bank"), false);
         let h = els.iter().find(|e| e.help.is_some()).unwrap();
         let end = els
             .iter()

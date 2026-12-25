@@ -380,7 +380,7 @@ fn parse_row(tx: &Value) -> RowData {
         ),
         flow,
         type_label,
-        counterparty,
+        counterparty: crate::txdetail::graph::route::arrows(&counterparty),
         amount: amount_text(amount, &asset),
         fiat,
         fiat_cur: s(tx, "fiatCurrency").map(str::to_owned),
