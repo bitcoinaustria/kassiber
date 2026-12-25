@@ -377,7 +377,7 @@ fn key_material_is_refused() {
 }
 
 #[test]
-fn a_phrase_of_few_words_is_refused_by_its_checksum() {
+fn a_phrase_that_repeats_words_is_refused_and_a_column_of_types_is_not() {
     let refused = |text: &str| {
         on_disk(text.as_bytes(), |path| {
             answer(path, &Plan::default(), None, &euro())
@@ -391,7 +391,11 @@ fn a_phrase_of_few_words_is_refused_by_its_checksum() {
             .collect();
         format!("Date,Type,Amount BTC,{header}\n{rows}{more}")
     };
-    let valid = [vec!["abandon"; 11], vec!["about"]].concat();
+    // Eight different words and a valid checksum.
+    let valid = [
+        "abandon", "ability", "able", "about", "above", "absent", "absorb", "abstract", "abandon",
+        "abandon", "abandon", "about",
+    ];
     assert!(refused(&column("Info", &valid, "")));
     // Under a header, or before labels, that are on the list themselves.
     assert!(refused(&column("Phrase", &valid, "")));
@@ -413,9 +417,26 @@ fn a_phrase_of_few_words_is_refused_by_its_checksum() {
         .map(|words| format!("2025-01-02,Kauf,0.01,{}\n", words.join(",")))
         .collect();
     assert!(refused(&format!("Date,Type,Amount BTC,x,x,x,x\n{block}")));
-    // Without a valid checksum it is a column that repeats a word.
-    assert!(!refused(&column("Info", &["abandon"; 12], "")));
-    // Row types meet a checksum by chance all the time; they are no phrase.
+    // Without a valid checksum it is no phrase.
+    let invalid = [&valid[..11], &["able"]].concat();
+    assert!(!refused(&column("Info", &invalid, "")));
+    // Nor is a handful of words, though each of these has a valid checksum
+    // at twelve rows (`trade` at twenty-four).
+    for types in [
+        &["Sell"][..],
+        &["Trade"],
+        &["Deposit", "Spend"],
+        &["Deposit", "Sell", "Spend"],
+    ] {
+        for rows in [12, 24] {
+            let rows: String = (0..rows)
+                .map(|at| format!("2025-01-02,{},0.01\n", types[at % types.len()]))
+                .collect();
+            let text = format!("Date,Type,Amount BTC\n{rows}");
+            assert!(!refused(&text), "{types:?}");
+        }
+    }
+    // Row types meet a checksum by chance all the time.
     let kinds = [
         "Deposit", "Sell", "Receive", "Sell", "Sell", "Deposit", "Receive",
     ];

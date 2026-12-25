@@ -1,8 +1,8 @@
 //! The recovery phrases the matcher's lighter screen lets through.
 //!
 //! `attachment::with_matched_table` takes a run of a few repeated list words
-//! for a column of row types. A phrase can repeat words as well
-//! (`abandon ... about`), but its last word holds a checksum. That alone says
+//! for a column of row types. A phrase can repeat words as well, but its
+//! last word holds a checksum. That alone says
 //! little: one in sixteen runs of twelve list words has a valid one, so a
 //! long column of `Sell` and `Deposit` is full of them. A phrase stands for
 //! itself: its words are not those around it.
@@ -10,6 +10,9 @@ use super::*;
 use workbook::{keys, Sheet, Workbook};
 
 const LENGTHS: [usize; 5] = [12, 15, 18, 21, 24];
+/// A generated phrase never has fewer different words than this; a column of
+/// types does, and `sell` twelve times even has a valid checksum.
+const DIFFERENT: usize = 5;
 
 /// Refuses a table with a phrase among the cells the lighter screen excuses.
 pub(super) fn screen(path: &str) -> Result<(), AppError> {
@@ -83,6 +86,9 @@ fn phrase(run: &[&str]) -> bool {
     LENGTHS.iter().any(|&length| {
         run.windows(length).enumerate().any(|(at, words)| {
             let own: BTreeSet<&str> = words.iter().copied().collect();
+            if own.len() < DIFFERENT {
+                return false;
+            }
             let all: usize = own.iter().map(|word| counts[word]).sum();
             all.is_multiple_of(length)
                 && run[at..].len() >= all
