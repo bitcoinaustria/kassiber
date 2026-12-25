@@ -3511,6 +3511,31 @@ fn cointracking_only_canonical_txids_establish_chain_identity() {
     }
 }
 
+/// A book from before the first of equal rows counted holds both. A file that
+/// fills in a detail of one is no answer: both wait until the user includes one.
+#[test]
+fn equal_rows_an_older_build_held_stay_held_when_the_file_comes_again() {
+    let conn = cointracking_fixture(false);
+    let row = "Deposit,0.004,BTC,,,,,2025-01-04,,three\n";
+    let body = format!("{COINTRACKING_HEADER}{row}{row}");
+    import_kind(&conn, &body, Format::CoinTracking).unwrap();
+    let held = || scalar(&conn, "SELECT sum(excluded) FROM transactions");
+    assert_eq!(held(), 1);
+    conn.execute_batch(
+        "UPDATE transactions SET excluded=1, description=NULL;
+         INSERT OR IGNORE INTO transaction_tags(transaction_id,tag_id)
+         SELECT t.id,g.id FROM transactions t JOIN tags g ON g.code='cointracking-ambiguous';",
+    )
+    .unwrap();
+    let again = import_kind(&conn, &body, Format::CoinTracking).unwrap();
+    assert_eq!(
+        kassiber_envelope::get(&again, "reconciliation_rows"),
+        Some(&Py::from(2))
+    );
+    assert_eq!(held(), 2);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transaction_tags"), 2);
+}
+
 #[test]
 fn python_blockpit_import_vectors() {
     let cases: Json = serde_json::from_str(include_str!(

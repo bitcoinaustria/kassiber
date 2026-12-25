@@ -5310,12 +5310,32 @@
   {
     "id": "W-cointracking-source-collision",
     "file": "crates/wallets/src/file_import/tax_platform.rs",
-    "find": "let collision = string(row, \"external_id\").is_empty()",
-    "replace": "let collision = false && string(row, \"external_id\").is_empty()",
+    "find": "let repeats = string(row, \"external_id\").is_empty()",
+    "replace": "let repeats = false && string(row, \"external_id\").is_empty()",
     "expect_failing": [
       "cointracking_coordinator_reconciles_identity_economics_and_idless_collisions"
     ],
-    "rule": "Identical ID-less source occurrences remain held for review."
+    "rule": "Of equal rows without an ID only the first counts; each further one is held for review."
+  },
+  {
+    "id": "W-cointracking-first-counts",
+    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "find": "group.len() > 1 && (!first || held)",
+    "replace": "group.len() > 1",
+    "expect_failing": [
+      "cointracking_coordinator_reconciles_identity_economics_and_idless_collisions"
+    ],
+    "rule": "The first of equal rows without an ID counts."
+  },
+  {
+    "id": "W-cointracking-older-hold",
+    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "find": "group.len() > 1 && (!first || held)",
+    "replace": "group.len() > 1 && !first",
+    "expect_failing": [
+      "equal_rows_an_older_build_held_stay_held_when_the_file_comes_again"
+    ],
+    "rule": "Equal rows a book already holds stay held until the user includes one."
   },
   {
     "id": "W-cointracking-affected",
@@ -5690,12 +5710,22 @@
   {
     "id": "W-blockpit-source-collision",
     "file": "crates/wallets/src/file_import/tax_platform.rs",
-    "find": "let collision = string(row, \"external_id\").is_empty()",
-    "replace": "let collision = false && string(row, \"external_id\").is_empty()",
+    "find": "let repeats = string(row, \"external_id\").is_empty()",
+    "replace": "let repeats = false && string(row, \"external_id\").is_empty()",
     "expect_failing": [
       "blockpit_coordinator_reconciles_identity_economics_and_idless_collisions"
     ],
-    "rule": "Identical ID-less source occurrences remain held for review."
+    "rule": "Of equal rows without an ID only the first counts; each further one is held for review."
+  },
+  {
+    "id": "W-blockpit-first-counts",
+    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "find": "group.len() > 1 && (!first || held)",
+    "replace": "group.len() > 1",
+    "expect_failing": [
+      "blockpit_coordinator_reconciles_identity_economics_and_idless_collisions"
+    ],
+    "rule": "The first of equal rows without an ID counts."
   },
   {
     "id": "W-blockpit-affected",

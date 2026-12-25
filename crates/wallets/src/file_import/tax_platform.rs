@@ -1561,7 +1561,7 @@ pub(super) fn reconcile(
     }
     // Equal rows without an id can be one purchase told twice, or two. The
     // first counts, and each further one waits for the user.
-    let mut firsts = BTreeMap::<_, (i64, String)>::new();
+    let mut equals = BTreeMap::<_, Vec<(i64, String)>>::new();
     let string_fee = |row: &Fields| {
         if let Sql::Integer(fee) = row["fee"] {
             fee
@@ -1572,11 +1572,8 @@ pub(super) fn reconcile(
     for row in &rows {
         if string(row, "external_id").is_empty() {
             let here = (integer_or_zero(row.get("position")), string(row, "id"));
-            let first = firsts.entry((economic(row), string_fee(row)));
-            let first = first.or_insert_with(|| here.clone());
-            if here < *first {
-                *first = here;
-            }
+            let group = equals.entry((economic(row), string_fee(row)));
+            group.or_default().push(here);
         }
     }
     let (
@@ -1603,18 +1600,27 @@ pub(super) fn reconcile(
                     .copied()
             })
             .unwrap_or(0);
-        let first = (string(row, "external_id").is_empty())
-            .then(|| firsts.get(&(economic(row), string_fee(row))))
-            .flatten()
-            .map(|(_, first)| first)
-            .filter(|first| **first != id);
+        let current = query(conn,"SELECT tags.code FROM transaction_tags tt JOIN tags ON tags.id=tt.tag_id WHERE tt.transaction_id=? AND tags.profile_id=? AND tags.code IN (?,?)",&[Sql::Text(id.clone()),tag_args[0].clone(),tag_args[1].clone(),tag_args[2].clone()])?;
+        let is_excluded = row.get("excluded") != Some(&Sql::Integer(0));
+        // One an older build held together with the others stays held: only
+        // the user's answer makes it count.
+        let waits = |group: &Vec<(i64, String)>| {
+            let first = group.iter().min().is_some_and(|(_, first)| *first == id);
+            let held = is_excluded
+                && (current.iter()).any(|tag| string(tag, "code") == format!("{prefix}-ambiguous"));
+            group.len() > 1 && (!first || held)
+        };
+        let repeats = string(row, "external_id").is_empty()
+            && equals
+                .get(&(economic(row), string_fee(row)))
+                .is_some_and(waits);
         let status = if matches > 0 {
             if matches == 1 {
                 "matched"
             } else {
                 "ambiguous"
             }
-        } else if first.is_some() || by_economics.contains(&economic(row)) {
+        } else if repeats || by_economics.contains(&economic(row)) {
             "ambiguous"
         } else {
             "unmatched"
@@ -1624,8 +1630,6 @@ pub(super) fn reconcile(
             "ambiguous" => ambiguous += 1,
             _ => unmatched += 1,
         };
-        let current = query(conn,"SELECT tags.code FROM transaction_tags tt JOIN tags ON tags.id=tt.tag_id WHERE tt.transaction_id=? AND tags.profile_id=? AND tags.code IN (?,?)",&[Sql::Text(id.clone()),tag_args[0].clone(),tag_args[1].clone(),tag_args[2].clone()])?;
-        let is_excluded = row.get("excluded") != Some(&Sql::Integer(0));
         let choice = authored.get(&id).copied().flatten();
         if status == "unmatched" {
             if !current.is_empty() {

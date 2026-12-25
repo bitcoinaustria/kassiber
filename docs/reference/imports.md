@@ -638,7 +638,8 @@ Those rows still import, but an exact economic collision is held for review
 instead of being treated as a proven chain duplicate. If the source itself
 contains multiple identical ID-less rows, Kassiber stores each occurrence. The
 first counts and each further one is held for review; include it if both are
-real. The same file is still recognized on a repeat import.
+real. Equal rows an older version held stay held until you include one. The same
+file is still recognized on a repeat import.
 
 This cross-wallet pass complements the normal wallet-local fingerprint dedupe,
 so importing the same CSV again remains harmless while a later descriptor sync
