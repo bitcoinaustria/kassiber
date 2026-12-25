@@ -160,9 +160,9 @@ fn header(rows: &Rows, memory: &Memory) -> (Option<usize>, usize) {
     }
 }
 
-/// How many rows a text has below its heading, if it holds a table: columns
-/// of about one width with figures or dates in them.
-pub(in crate::file_import) fn rows_of(text: &str) -> Option<usize> {
+/// The heading of the table in a text and how many rows are below it, if it
+/// holds one: columns of about one width with figures or dates in them.
+pub(in crate::file_import) fn heading(text: &str) -> Option<(Vec<String>, usize)> {
     let rows = delimited(text).ok()?;
     let (at, _) = header(&rows, &Memory::default());
     let below: Vec<_> = (rows.iter().skip(at.map_or(0, |at| at + 1)))
@@ -174,7 +174,11 @@ pub(in crate::file_import) fn rows_of(text: &str) -> Option<usize> {
     };
     let entry = |row: &&&Vec<String>| filled(row) >= 2 && row.iter().any(|cell| data(cell));
     let entries = below.iter().filter(entry).count();
-    (width >= 3 && entries > 0 && 2 * entries >= below.len()).then_some(below.len())
+    let rows_below = below.len();
+    (width >= 3 && entries > 0 && 2 * entries >= rows_below).then(|| {
+        let heading = at.map(|at| rows[at].clone()).unwrap_or_default();
+        (heading, rows_below)
+    })
 }
 
 pub(super) fn table(path: &str, plan: &Plan, memory: &Memory) -> Result<Table, AppError> {

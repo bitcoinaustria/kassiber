@@ -717,8 +717,12 @@ fn table(text: Option<&str>, mut records: Vec<Vec<String>>, skip: bool) -> Candi
                     Candidate::ask(format, reason).with_rows(records.len() - at - 1)
                 }
                 // Any other table the column matching can show.
-                None => match text.and_then(table_match::rows_of) {
-                    Some(rows) => {
+                None => match text.and_then(table_match::heading) {
+                    // It splits rows whose amounts have a comma correctly.
+                    Some((header, rows)) if bank(&self::names(&header)) => {
+                        Candidate::ask("bank_csv", "review_evidence").with_rows(rows)
+                    }
+                    Some((_, rows)) => {
                         Candidate::ask(Format::Ledger.name(), "map_columns").with_rows(rows)
                     }
                     None => unknown(),
