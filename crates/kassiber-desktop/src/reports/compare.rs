@@ -422,7 +422,8 @@ pub(super) fn dialog(app: &App, tk: &crate::theme::Tk, layer: &mut Vec<El>) {
             "proofHolds",
             match proven.claim {
                 Claim::Report { .. } => "proofBasisReport",
-                Claim::Funds { .. } => "proofBasisFunds",
+                Claim::Funds { stated: 0, .. } => "proofBasisFunds",
+                Claim::Funds { .. } => "proofBasisPartly",
             },
         ),
         Outcome::Match => ("pdfMatch", "pdfLimits"),

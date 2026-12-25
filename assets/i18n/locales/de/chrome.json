@@ -662,11 +662,12 @@
       "proofTestNetwork": "Testnetz, keine echten Bitcoin",
       "proofBasisReport": "Kassibers Steuer-Engine hat diese Summen aus den Einträgen des Absenders berechnet.",
       "proofBasisFunds": "Bestätigte Bitcoin-Transaktionen führen zu dieser Einzahlung.",
+      "proofBasisPartly": "Diese Bitcoin-Transaktionen sind bestätigt. Einige Verbindungen gibt der Absender an.",
       "proofNewer": "Dieser Proof ist neuer als dein Kassiber",
       "proofNoProgram": "Diese Version kann keine Proofs prüfen",
       "proofUpdate": "Aktualisiere Kassiber und prüfe erneut.",
       "proofInfoReport": "Beweist Erlöse, Anschaffungskosten und Gewinn. Der Beweis enthält keine Transaktion. Entsteht nur auf diesem Gerät.",
-      "proofInfoFunds": "Beweist den Weg der Coins in der Blockchain. Der Beweis zeigt nur die TXID der Einzahlung. Fragt fehlende Blöcke beim Server deiner Wallet ab."
+      "proofInfoFunds": "Beweist den Weg der Coins in der Blockchain. Der Beweis zeigt nur die TXID der Einzahlung. Fragt fehlende Transaktionen und Blöcke beim Server deiner Wallet ab."
     },
     "causeCount": "{{cause}} ({{count}})",
     "technicalRepeated": "{{message}} (×{{count}})",

@@ -127,6 +127,34 @@ jobs:
           path: proof/*
           if-no-files-found: error
 
+  proof-exports:
+    needs: proof-programs
+    name: Export reports with real proofs
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-full'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref }}
+      - uses: ./.github/actions/setup-rust
+      - name: Fetch the test data
+        run: scripts/fetch-test-data.sh
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: kassiber-proof-programs
+          path: build/proof-programs
+      # Without KASSIBER_PROOF_TEST these tests do nothing, as in ci.yml.
+      - name: Export, open again and change them
+        run: |
+          KASSIBER_PROOF_PROGRAMS="$PWD/build/proof-programs" cargo build --release --locked \
+            --manifest-path crates/kassiber-proof/Cargo.toml
+          KASSIBER_PROOF_TEST="$PWD/crates/kassiber-proof/target/release/kassiber-proof" \
+            cargo test --locked -p kassiber --test black_box verify_qr
+
   build-cli:
     needs: proof-programs
     name: Build ${{ matrix.label }} CLI
@@ -627,6 +655,7 @@ jobs:
       - build-cli
       - build-desktop
       - proof-programs
+      - proof-exports
     runs-on: ubuntu-latest
     timeout-minutes: 25
     if: >-

@@ -118,7 +118,12 @@ pub(super) fn funds(
     if stop() {
         return Err(stopped());
     }
-    kassiber_reports::export_request::admitted(conn, || proved.publish(conn, &ReportSources))
+    kassiber_reports::export_request::admitted(conn, || {
+        if read()? != plan {
+            return Err(stale());
+        }
+        proved.publish(conn, &ReportSources)
+    })
 }
 
 /// Only the whole book adds up to the totals in the report. Hidden names do

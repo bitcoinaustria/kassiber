@@ -662,11 +662,12 @@
       "proofTestNetwork": "Test network, not real bitcoin",
       "proofBasisReport": "Kassiber’s tax engine calculated these totals from the sender’s entries.",
       "proofBasisFunds": "Confirmed Bitcoin transactions lead to this deposit.",
+      "proofBasisPartly": "These Bitcoin transactions are confirmed. The sender states some of the links.",
       "proofNewer": "This proof is newer than your Kassiber",
       "proofNoProgram": "This build cannot check proofs",
       "proofUpdate": "Update Kassiber and check again.",
       "proofInfoReport": "Proves proceeds, cost basis and gain. The proof contains no transaction. Made on this device only.",
-      "proofInfoFunds": "Proves the path of the coins in the blockchain. The proof shows only the deposit's transaction ID. Asks your wallet's server for missing blocks."
+      "proofInfoFunds": "Proves the path of the coins in the blockchain. The proof shows only the deposit's transaction ID. Asks your wallet's server for missing transactions and blocks."
     },
     "causeCount": "{{cause}} ({{count}})",
     "technicalRepeated": "{{message}} (×{{count}})",

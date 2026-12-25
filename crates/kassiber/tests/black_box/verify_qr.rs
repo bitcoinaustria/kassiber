@@ -438,6 +438,11 @@ fn a_desktop_proof_leaves_the_daemon_free_and_ends_with_a_lock() {
         assert_eq!(next(&mut desk)["request_id"], "read");
         let second = next(&mut desk);
         assert_eq!(second["error"]["code"], "proof_busy", "{second}");
+        // Another window saves something the report does not depend on.
+        book.with_book(true, |conn| {
+            conn.execute("INSERT INTO settings(key,value) VALUES(?1,'')", [kind])
+                .unwrap();
+        });
         let made = next(&mut desk);
         assert_eq!(made["request_id"], "made");
         let data = &made["data"];

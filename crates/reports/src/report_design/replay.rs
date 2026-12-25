@@ -213,6 +213,16 @@ impl Totals {
                 return Err(BAD);
             }
         }
+        // The proof page prints them again.
+        let page = list(value(data, "check"), "facts");
+        let same = |a: &Value, b: &Value| {
+            ["label", "value"]
+                .iter()
+                .all(|key| text(a, key) == text(b, key))
+        };
+        if page.len() != 3 || !page.iter().zip(&items[3..]).all(|(a, b)| same(a, b)) {
+            return Err(BAD);
+        }
         Ok(currency)
     }
 }
@@ -337,6 +347,11 @@ mod tests {
         doc
     }
 
+    fn with_proof_page(doc: &Document) -> engine::Document<'static> {
+        let args = kassiber_envelope::dict([("_proof", Value::Bool(true))]);
+        check_page::final_document(doc, &args).unwrap()
+    }
+
     fn totals() -> Totals {
         Totals::new(&calculated(json!({"kind":"generic"}), "fifo")).unwrap()
     }
@@ -355,7 +370,7 @@ mod tests {
             let code = entry.code;
             for (gain, ok) in [("-1.25", true), ("-1.24", false)] {
                 let doc = document(code, gain);
-                let input = check_page::check_document(&doc, false).unwrap();
+                let input = with_proof_page(&doc);
                 assert_eq!(
                     totals.check_pdf(&input.data, doc.lang, code).is_ok(),
                     ok,
@@ -400,7 +415,7 @@ mod tests {
     #[test]
     fn a_fresh_comparison_code_cannot_replace_the_rendered_page() {
         let doc = document("de", "-1.25");
-        let input = check_page::check_document(&doc, false).unwrap();
+        let input = with_proof_page(&doc);
         let comments = encode(&input.data).unwrap();
         let mut bytes = engine::render(input).unwrap().bytes;
         let at = check_page::reserve(&mut bytes, &comments).unwrap();
@@ -416,6 +431,30 @@ mod tests {
         bytes[48] ^= 1;
         stamp(&mut bytes);
         assert!(replay(&bytes).is_err());
+    }
+
+    /// The reader sees the proof page first. It cannot show another figure than
+    /// the summary, and it cannot be left out.
+    #[test]
+    fn the_proof_page_shows_the_same_three_figures() {
+        let doc = document("de", "-1.25");
+        let data = with_proof_page(&doc).data;
+        let check = |facts: Vec<Value>| {
+            let (mut data, mut page) = (data.clone(), value(&data, "check").clone());
+            super::super::replace(&mut page, "facts", Value::List(facts));
+            super::super::replace(&mut data, "check", page);
+            totals().check_pdf(&data, doc.lang, "de").is_ok()
+        };
+        let facts = list(value(&data, "check"), "facts").to_vec();
+        assert!(check(facts.clone()));
+        assert!(!check(vec![]) && !check(facts[..2].to_vec()));
+        for at in 0..3 {
+            for key in ["label", "value"] {
+                let mut other = facts.clone();
+                super::super::replace(&mut other[at], key, super::super::s("5.000.000,00"));
+                assert!(!check(other));
+            }
+        }
     }
 
     /// Every way a true proof could be put beside a report it does not fit.

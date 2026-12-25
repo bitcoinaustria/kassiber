@@ -90,6 +90,7 @@ pub static ES: &[(&str, &str)] = &[
     ("proof.gaps", "Parte del recorrido es verificable."),
     ("proof.report.why", "Este PDF incluye una prueba de conocimiento cero: el motor fiscal de Kassiber calculó estos tres totales con los datos aportados. La prueba no contiene esos datos."),
     ("proof.funds.why", "Este PDF incluye una prueba de conocimiento cero: transacciones confirmadas de Bitcoin llevan a este depósito. La prueba no revela cuáles son."),
+    ("proof.funds.partly", "Este PDF incluye una prueba de conocimiento cero: estas transacciones de Bitcoin están confirmadas. El remitente declara algunos de los enlaces. La prueba no revela qué transacciones son."),
     ("proof.funds.deposit", "Depósito"),
     ("proof.funds.transactions", "Transacciones"),
     ("proof.funds.origins", "Puntos de partida"),

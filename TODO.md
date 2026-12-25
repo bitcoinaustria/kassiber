@@ -1234,6 +1234,10 @@ projections stay Python. Progress and remaining work for this slice:
   unmerged drafts (a16z/jolt#2659, LayerZero-Labs/akita#535).
 - [ ] Decide how to withdraw an approved proof program with a fault: a list of
   refused hashes in new checkers, or a new version.
+- [ ] Follow a reviewed link when the receipt itself spends the linked payment.
+  Today the path then starts there, so it shows a later year than it could.
+- [ ] Lock at once while a proof waits for a server that does not answer. It can
+  take until that request times out (27 seconds measured).
 - [ ] Refuse a proof with unused bytes in it (up to 1.9 MB can hide there), and
   keep the private ledger out of a core dump of `kassiber-proof`.
 - [ ] Put the hash of the browser checker into the signed release, so anyone

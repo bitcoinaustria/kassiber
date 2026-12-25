@@ -45,7 +45,10 @@ pub(crate) fn export_pdf(doc: &Document, args: &Value) -> Result<(Vec<u8>, usize
     render_export(doc, input, &replay, truthy(value(args, "_proof")))
 }
 
-fn final_document(doc: &Document, args: &Value) -> Result<kassiber_pdf::engine::Document<'static>> {
+pub(super) fn final_document(
+    doc: &Document,
+    args: &Value,
+) -> Result<kassiber_pdf::engine::Document<'static>> {
     let mut input = check_document(doc, false)?;
     if truthy(value(args, "_proof")) {
         let mut copy = value(&input.data, "check").clone();
@@ -57,10 +60,12 @@ fn final_document(doc: &Document, args: &Value) -> Result<kassiber_pdf::engine::
                 .any(|gap| truthy(value(facts, gap)))
         });
         let claim = if gaps { "proof.gaps" } else { "proof.claim" };
-        let why = if funds {
-            "proof.funds.why"
-        } else {
-            "proof.report.why"
+        let stated = facts.is_some_and(|facts| truthy(value(facts, "stated")));
+        let why = match (funds, stated) {
+            (false, _) => "proof.report.why",
+            (true, false) => "proof.funds.why",
+            // The blockchain does not show that these lead to the deposit.
+            (true, true) => "proof.funds.partly",
         };
         for (name, key) in [
             ("claim", claim),
@@ -300,7 +305,7 @@ mod tests {
     }
 
     #[test]
-    fn a_path_with_gaps_says_so_in_its_title() {
+    fn a_path_with_gaps_says_so_in_its_title_and_its_sentence() {
         let model = r#"{"profile":{"tax_country":"at","fiat_currency":"EUR","label":"Test","gains_algorithm":"fifo","tax_long_term_days":365},
             "generated_at":"2026-01-02T03:04:05Z","workspace":"Example"}"#;
         let mut doc = full(&kassiber_pytext::loads(model).unwrap());
@@ -318,13 +323,19 @@ mod tests {
             let args = dict([("_proof", Value::Bool(true)), ("_proof_facts", facts)]);
             let check = value(&final_document(&doc, &args).unwrap().data, "check").clone();
             let labels = list(&check, "facts").iter().map(|f| text(f, "label"));
-            (text(&check, "claim"), labels.collect::<Vec<_>>())
+            let why = text(&check, "why");
+            (text(&check, "claim"), labels.collect::<Vec<_>>(), why)
         };
         let t = |key: &str| doc.lang.t(key).to_owned();
-        let (claim, labels) = page(0, 0, 1);
+        let (claim, labels, why) = page(0, 0, 1);
         assert_eq!((claim, labels.len()), (t("proof.claim"), 3));
-        for (stated, open, label) in [(1, 0, "proof.funds.stated"), (0, 1, "proof.funds.open")] {
-            let (claim, labels) = page(stated, open, 2);
+        assert_eq!(why, t("proof.funds.why"));
+        for (stated, open, label, sentence) in [
+            (1, 0, "proof.funds.stated", "proof.funds.partly"),
+            (0, 1, "proof.funds.open", "proof.funds.why"),
+        ] {
+            let (claim, labels, why) = page(stated, open, 2);
+            assert_eq!(why, t(sentence));
             assert_eq!(claim, t("proof.gaps"));
             assert_eq!(labels[3..], [t("proof.funds.origins"), t(label)]);
         }

@@ -531,7 +531,6 @@ mod proof {
         target: Target<'a>,
         profile: Value,
         prepared: artifact_csv::Prepared,
-        version: i64,
         labels: String,
         code: String,
     }
@@ -548,12 +547,11 @@ mod proof {
         )
     }
 
-    fn version(conn: &Connection) -> Result<i64> {
+    fn admitted_only(conn: &Connection) -> Result<()> {
         if conn.is_autocommit() {
             return Err(validation("Expected an admitted export"));
         }
-        conn.query_row("PRAGMA data_version", [], |row| row.get(0))
-            .map_err(sql_error)
+        Ok(())
     }
 
     fn unused(path: &Path) -> Result<()> {
@@ -576,7 +574,7 @@ mod proof {
         sources: &dyn Sources,
         facts: Option<Value>,
     ) -> Result<Pending<'a>> {
-        let version = version(conn)?;
+        admitted_only(conn)?;
         let mut target = resolve_target(conn, command, args, root, sources)?;
         target.comparison(true);
         replace(&mut target.args, "_proof", Value::Bool(true));
@@ -607,7 +605,6 @@ mod proof {
             target,
             profile,
             prepared,
-            version,
             labels,
             code,
         })
@@ -690,14 +687,11 @@ mod proof {
     }
 
     impl Proved<'_> {
+        /// The caller first compares what was proven with the book again, in
+        /// the same transaction. Any other write in the meantime is fine.
         pub fn publish(self, conn: &Connection, sources: &dyn Sources) -> Result<Value> {
+            admitted_only(conn)?;
             let p = self.pending;
-            if version(conn)? != p.version {
-                return Err(AppError::new(
-                    "proof_stale",
-                    "The book changed during proof generation. Export again.",
-                ));
-            }
             unused(&p.target.path)?;
             let mut result = export::publish_proved(
                 conn,
