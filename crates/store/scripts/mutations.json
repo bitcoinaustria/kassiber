@@ -701,6 +701,16 @@
     "rule": "Books whose exchange trades hold a fee beside a market rate are rebuilt once."
   },
   {
+    "id": "stored-total-prices-principal",
+    "file": "crates/store/src/semantics.rs",
+    "find": "THEN t.amount - coalesce(t.fee, 0) \\\n            ELSE t.amount END)",
+    "replace": "THEN t.amount \\\n            ELSE t.amount END)",
+    "expect_failing": [
+      "stored_totals_invalidate_only_books_whose_result_changes_once"
+    ],
+    "rule": "A trade's rate is compared for the amount without its fee."
+  },
+  {
     "id": "shared-transactions-on-open",
     "file": "crates/store/src/compat_ordered.rs",
     "find": "    crate::semantics::shared_transactions(conn, observer)?;\n",
