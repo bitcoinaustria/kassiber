@@ -619,27 +619,51 @@ mod proof {
             &self.code
         }
 
+        /// Compares the report with what the tax engine calculated, before a
+        /// long proof of it starts.
+        pub fn shows(&self, calculated: &serde_json::Value) -> Result<()> {
+            let [file] = self.prepared.files.as_slice() else {
+                return Err(failed("Expected a single export file."));
+            };
+            report_design::replay::check_report(calculated, &self.code, &file.bytes)
+                .map(|_| ())
+                .map_err(failed)
+        }
+
         pub fn prove(
             mut self,
             statement: Statement,
             private: &[u8],
             stop: &dyn Fn() -> bool,
         ) -> Result<Proved<'a>> {
-            if statement.code() != Some(&self.code) {
+            if statement.code() != self.code {
                 return Err(failed("The statement names another file."));
             }
-            let version = report_design::build_version().unwrap_or("");
-            let signed = kassiber_paths::proof_release::files(version).map_err(failed)?;
-            let proof = kassiber_verify::helper::prove(statement, private, signed, stop).map_err(
-                |message| match message.as_str() {
-                    kassiber_verify::helper::STOPPED => AppError::new("proof_stopped", message),
-                    _ => failed(message),
-                },
-            )?;
+            let proof =
+                kassiber_verify::helper::prove(statement, private, stop).map_err(|message| {
+                    match message.as_str() {
+                        kassiber_verify::helper::STOPPED => AppError::new("proof_stopped", message),
+                        _ => failed(message),
+                    }
+                })?;
             let [file] = self.prepared.files.as_mut_slice() else {
                 return Err(failed("Expected a single export file."));
             };
             report_design::replay::check_figures(&proof, &file.bytes).map_err(failed)?;
+            // The page was printed before the proof existed.
+            if let Some(facts) = get(&self.target.args, "_proof_facts") {
+                let result = proof.result().map_err(failed)?;
+                let same = |key: &str| match value(facts, key) {
+                    Value::Int(n) => result[key].as_u64() == u64::try_from(n.clone()).ok(),
+                    _ => false,
+                };
+                if !["sats", "transactions", "origins", "stated", "open"]
+                    .iter()
+                    .all(|key| same(key))
+                {
+                    return Err(failed("The proof page does not show what was proven."));
+                }
+            }
             let bytes = proof.to_bytes().map_err(failed)?;
             let image = if self.target.native.ends_with("-pdf") {
                 file.bytes =

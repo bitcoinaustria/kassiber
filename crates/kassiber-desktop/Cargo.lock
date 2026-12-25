@@ -1504,6 +1504,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "kassiber-tax-countries"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "kassiber-test-support"
 version = "0.1.0"
 
@@ -1512,6 +1519,7 @@ name = "kassiber-verify"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "kassiber-tax-countries",
  "miniz_oxide 0.8.9",
  "qr_code",
  "quircs",

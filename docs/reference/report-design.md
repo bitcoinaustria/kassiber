@@ -526,10 +526,12 @@ the head, figure box and footer of the other pages. The black hole fades out
 inside the margins, so the page prints well. The proof
 itself sits after the last trailer dictionary. Workbooks and ZIPs carry it in
 the QR image. The page of a source of funds shows the deposit, its amount, the
-number of linked transactions, the oldest year and, if there are any, the
-links stated by the holder. The exporter and the desktop compare three summary
-figures of a tax report with the proven totals. Previewing a report never
-starts the prover.
+number of transactions and the oldest year. If there are any, it adds how many
+starting points, links stated by the holder and unexplained inputs the path
+has, and then its headline no longer says that everything is linked. The
+exporter and the desktop compare the three totals and the method of a tax
+report with the proven ones, also in a report without names. Previewing a
+report never starts the prover.
 
 ## Check codes
 
@@ -547,7 +549,7 @@ its figures are right. Anyone can replace a file together with its code.
 - Saving a full, summary, wealth, exit tax, country form or source-of-funds
   PDF adds a final comparison page in the report language. Its **Kassiber Proof**
   wordmark uses the same pixel grid as the cover. The name applies to the
-  page whether or not the PDF carries an execution receipt. This includes
+  page whether or not the PDF carries a proof. This includes
   the PDF inside a source-of-funds bundle. Its code covers that PDF alone.
   The desktop preview includes this page with a static, blurred pattern
   and a localized **Preview only** label. It has no encoded data. The

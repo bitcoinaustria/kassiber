@@ -1,13 +1,13 @@
-//! An independent read of the report a proof names. Only the listed fields
-//! are compared with the proven totals. Never take a hash or an assertion of
-//! equality from the writer.
-use super::{check_page, list, text, value, Context, Decimal, Lang, Rounding, Value};
+//! An independent read of the report a proof names: its three totals, its
+//! country and its method must be the proven ones. Never take a hash or an
+//! assertion of equality from the writer.
+use super::{check_page, list, method_name, text, value, Context, Decimal, Lang, Rounding, Value};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use kassiber_pdf::engine;
 use kassiber_verify::{
     export::ExportCheck,
     pdf,
-    proof::{Proof, Statement},
+    proof::{fits_country, Proof, Statement},
     Result,
 };
 use serde_json::{json, Value as Json};
@@ -26,7 +26,8 @@ const LABELS: [&str; 3] = [
 ];
 
 /// Only the post-formatting Typst data, never a book or the source model.
-/// Place it inside the QR-covered incremental update as PDF comments.
+/// Names a report hides are gone before that. Place it inside the QR-covered
+/// incremental update as PDF comments.
 pub(super) fn encode(data: &Value) -> Result<Vec<u8>> {
     let raw = kassiber_pyjson::dumps(data, &Default::default()).map_err(|_| RENDER)?;
     if raw.len() > LIMIT {
@@ -43,10 +44,11 @@ pub(super) fn encode(data: &Value) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-fn replay(bytes: &[u8]) -> Result<Option<Value>> {
-    let Some(pos) = bytes.windows(START.len()).rposition(|w| w == START) else {
-        return Ok(None);
-    };
+fn replay(bytes: &[u8]) -> Result<Value> {
+    let pos = bytes
+        .windows(START.len())
+        .rposition(|w| w == START)
+        .ok_or(RENDER)?;
     let rest = &bytes[pos + START.len()..];
     let end = rest
         .windows(END.len())
@@ -101,28 +103,59 @@ fn replay(bytes: &[u8]) -> Result<Option<Value>> {
     if printed.bytes != bytes {
         return Err(RENDER);
     }
-    Ok(Some(data))
+    Ok(data)
 }
 
-struct Totals([Decimal; 3]);
+/// Room for every digit of a year's sums and for adding them up. Rounding is
+/// only for display.
+fn exact() -> Context {
+    Context::new(256, Rounding::HalfEven)
+}
+
+struct Totals {
+    sums: [Decimal; 3],
+    /// Gains from fees paid in bitcoin, which the three sums leave out.
+    fees: Decimal,
+    /// As the book stores it.
+    method: String,
+}
 impl Totals {
     fn new(calc: &Json) -> Result<Self> {
-        let rows = calc["summary"]
+        let years = calc["years"]
             .as_array()
             .filter(|v| !v.is_empty())
             .ok_or(BAD)?;
-        let mut totals = FIELDS.map(|_| Decimal::zero());
-        // More than the maximum significant digits plus alignment and carry
-        // for every row in the bounded guest journal. Round only for display.
-        let ctx = Context::new(256, Rounding::HalfEven);
-        for row in rows {
-            for (field, total) in FIELDS.into_iter().zip(&mut totals) {
-                let amount = amount(row[field].as_str().ok_or(BAD)?)?;
-                *total = total.add(&amount, &ctx).map_err(|_| BAD)?;
+        let mut sums = FIELDS.map(|_| Decimal::zero());
+        let mut fees = Decimal::zero();
+        for year in years {
+            let fields = FIELDS.into_iter().zip(&mut sums);
+            for (field, sum) in fields.chain([("fees", &mut fees)]) {
+                if field == "fees" && year[field].is_null() {
+                    continue;
+                }
+                let amount = amount(year[field].as_str().ok_or(BAD)?)?;
+                *sum = sum.add(&amount, &exact()).map_err(|_| BAD)?;
             }
         }
-        Ok(Self(totals))
+        let method = calc["method"].as_str().ok_or(BAD)?.to_uppercase();
+        Ok(Self { sums, fees, method })
     }
+
+    /// Whether a report that prints `method` names the one that was used.
+    fn used(&self, method: &str, lang: Lang) -> bool {
+        method == method_name(lang, &self.method) || method.eq_ignore_ascii_case(&self.method)
+    }
+
+    /// How a report may print `total`. It adds up binary fractions, so a sum
+    /// that ends in half a cent can fall to either side.
+    fn printed(total: &Decimal, lang: Lang) -> Result<[String; 2]> {
+        let nudge = |by: &str| -> Result<String> {
+            let by = by.parse::<Decimal>().map_err(|_| BAD)?;
+            Ok(lang.number(&total.add(&by, &exact()).map_err(|_| BAD)?, 2))
+        };
+        Ok([nudge("-0.000001")?, nudge("0.000001")?])
+    }
+
     fn check_pdf(&self, data: &Value, lang: Lang, country: &str) -> Result<String> {
         let meta = value(data, "meta");
         let sections = list(data, "sections");
@@ -149,8 +182,21 @@ impl Totals {
         {
             return Err(BAD);
         }
+        let scope = sections.first().ok_or(BAD)?;
+        let mut methods = list(scope, "blocks")
+            .iter()
+            .flat_map(|b| list(b, "rows"))
+            .filter(|fact| text(fact, "label") == lang.t("scope.method"));
+        if text(scope, "id") != "scope"
+            || !methods
+                .next()
+                .is_some_and(|fact| self.used(&text(fact, "value"), lang))
+            || methods.next().is_some()
+        {
+            return Err(BAD);
+        }
         let currency = currency(&text(&items[3], "label"))?;
-        for ((item, key), total) in items[3..].iter().zip(LABELS).zip(&self.0) {
+        for ((item, key), total) in items[3..].iter().zip(LABELS).zip(&self.sums) {
             let label = lang.tf(key, &[("fiat", &currency)]);
             if text(item, "label") != label
                 || sections
@@ -160,7 +206,7 @@ impl Totals {
                     .filter(|i| text(i, "label") == label)
                     .count()
                     != 1
-                || text(item, "value") != lang.number(total, 2)
+                || !Self::printed(total, lang)?.contains(&text(item, "value"))
                 || text(item, "tone") != "ink"
                 || !text(item, "detail").is_empty()
             {
@@ -202,29 +248,35 @@ fn amount(raw: &str) -> Result<Decimal> {
 }
 
 /// Compares the totals in `proof` with the figures in the file itself, and
-/// names what was compared. A report without its print data, as one with
-/// hidden names, only has its file checked.
+/// names what was compared.
 pub fn check_figures(proof: &Proof, bytes: &[u8]) -> Result<Json> {
     proof.matches(bytes)?;
-    let mut checked = json!({"file":true,"pdf_render":false,"calculated_fields":[]});
-    let Statement::Report { code, .. } = &proof.statement else {
-        return Ok(checked);
-    };
+    match &proof.statement {
+        Statement::Report { code } => check_report(&proof.result()?, code, bytes),
+        Statement::Funds { .. } => Ok(json!({"file":true,"calculated_fields":[]})),
+    }
+}
+
+/// Compares `calculated`, what the tax engine returned, with the report
+/// `bytes` whose file code is `code`.
+pub fn check_report(calculated: &Json, code: &str, bytes: &[u8]) -> Result<Json> {
+    let mut checked = json!({"file":true,"pdf_render":false});
     let labels = ExportCheck::parse(code)?.labels();
     let mut fields = labels.split('|');
     let country = fields.next().ok_or(BAD)?;
     if fields.next() != Some("full-report") {
         return Err(BAD);
     }
+    if !fits_country(country, &calculated["policy"]) {
+        return Err(BAD);
+    }
     let lang = Lang::for_country(country);
-    let totals = Totals::new(&proof.result()?)?;
+    let totals = Totals::new(calculated)?;
     if bytes.starts_with(b"%PDF-") {
         if pdf::pdf_labels(&pdf::embedded_code(bytes)?)? != labels {
             return Err(BAD);
         }
-        let Some(data) = replay(bytes)? else {
-            return Ok(checked);
-        };
+        let data = replay(bytes)?;
         checked["source"] =
             json!({"section":"summary","unit_label":totals.check_pdf(&data, lang, country)?});
         checked["pdf_render"] = json!(true);
@@ -235,10 +287,13 @@ pub fn check_figures(proof: &Proof, bytes: &[u8]) -> Result<Json> {
         json!(["realized_proceeds", "realized_cost_basis", "realized_gain"]);
     checked["decimal_places"] = json!(2);
     checked["amounts"] = json!(totals
-        .0
+        .sums
         .iter()
         .map(|n| Lang::En.number(n, 2))
         .collect::<Vec<_>>());
+    if !totals.fees.is_zero() {
+        checked["fees"] = json!(Lang::En.number(&totals.fees, 2));
+    }
     Ok(checked)
 }
 
@@ -283,11 +338,14 @@ mod tests {
     }
 
     fn totals() -> Totals {
-        Totals::new(&json!({"summary":[
-            {"proceeds":"1E-1","cost_basis":"155E-2","gain_loss":"-145E-2"},
-            {"proceeds":"2E-1","cost_basis":"0","gain_loss":"2E-1"}
-        ]}))
-        .unwrap()
+        Totals::new(&calculated(json!({"kind":"generic"}), "fifo")).unwrap()
+    }
+
+    fn calculated(policy: Json, method: &str) -> Json {
+        json!({"policy":policy,"method":method,"years":[
+            {"year":2023,"proceeds":"1E-1","cost_basis":"155E-2","gain_loss":"-145E-2"},
+            {"year":2024,"proceeds":"2E-1","cost_basis":"0","gain_loss":"2E-1","fees":"3"}
+        ]})
     }
 
     #[test]
@@ -353,10 +411,56 @@ mod tests {
             pdf::compare_pdf(&pdf::embedded_code(bytes).unwrap(), bytes).unwrap();
         };
         stamp(&mut bytes);
-        let data = replay(&bytes).unwrap().unwrap();
+        let data = replay(&bytes).unwrap();
         totals().check_pdf(&data, doc.lang, "de").unwrap();
         bytes[48] ^= 1;
         stamp(&mut bytes);
         assert!(replay(&bytes).is_err());
+    }
+
+    /// Every way a true proof could be put beside a report it does not fit.
+    #[test]
+    fn a_report_must_show_the_proven_totals_country_and_method() {
+        let generic = || json!({"kind":"generic","long_term_days":365});
+        let mut hidden = document("generic", "-1.25");
+        hidden.apply_privacy_mode();
+        for (doc, policy, method, fits) in [
+            (document("generic", "-1.25"), generic(), "fifo", true),
+            (hidden, generic(), "fifo", true),
+            (document("generic", "-1.24"), generic(), "fifo", false),
+            (document("generic", "-1.25"), generic(), "hifo", false),
+            (document("at", "-1.25"), generic(), "fifo", false),
+            (document("at", "-1.25"), json!({"kind":"at"}), "fifo", true),
+        ] {
+            let args = kassiber_envelope::dict([
+                ("_proof", Value::Bool(true)),
+                ("_comparison_page", Value::Bool(true)),
+            ]);
+            let (pdf, _) = check_page::export_pdf(&doc, &args).unwrap();
+            let calculated = calculated(policy.clone(), method);
+            let plain = format!("{}|full-report|1.0|1234567", doc.country);
+            let page = pdf::pdf_labels(&pdf::embedded_code(&pdf).unwrap()).unwrap();
+            for (labels, file) in [
+                (&page, pdf),
+                (&plain, design::csv_zip(&doc).unwrap()),
+                (&plain, design::xlsx(&doc).unwrap()),
+            ] {
+                let mut code = ExportCheck::create(false, &[42; 16], labels).unwrap();
+                code.update(&file);
+                code.end_file("").unwrap();
+                let checked = check_report(&calculated, &code.finish().unwrap(), &file);
+                assert_eq!(checked.is_ok(), fits, "{policy} {method} {checked:?}");
+                assert!(!fits || checked.unwrap()["fees"] == "3.00");
+            }
+        }
+    }
+
+    #[test]
+    fn half_a_cent_may_be_printed_either_way() {
+        let half = "27481.435".parse().unwrap();
+        let printed = Totals::printed(&half, Lang::En).unwrap();
+        assert_eq!(printed, ["27,481.43", "27,481.44"]);
+        let plain = "27481.434".parse().unwrap();
+        assert_eq!(Totals::printed(&plain, Lang::En).unwrap(), ["27,481.43"; 2]);
     }
 }

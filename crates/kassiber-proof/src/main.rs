@@ -25,22 +25,32 @@ fn input() -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// The fields Kassiber sends. It keeps the pipe open until it has the answer,
+/// so the end of the pipe is the end of Kassiber: this program then stops too
+/// and no private data stays in memory.
 fn fields<const N: usize>() -> Result<[Vec<u8>; N]> {
-    let bytes = input()?;
-    let mut rest = &bytes[..];
+    let mut input = std::io::stdin().lock();
+    let mut left = LIMIT;
     let mut fields = Vec::with_capacity(N);
     for _ in 0..N {
-        let (length, tail) = rest.split_at_checked(4).ok_or("damaged input")?;
-        let length = u32::from_le_bytes([length[0], length[1], length[2], length[3]]) as usize;
-        let (field, tail) = tail.split_at_checked(length).ok_or("damaged input")?;
-        fields.push(field.to_vec());
-        rest = tail;
+        let mut length = [0; 4];
+        input.read_exact(&mut length).map_err(|_| "damaged input")?;
+        let length = u64::from(u32::from_le_bytes(length));
+        left = left.checked_sub(length).ok_or("damaged input")?;
+        let mut field = Vec::new();
+        let read = input.by_ref().take(length).read_to_end(&mut field);
+        if read.map_err(|_| "damaged input")? as u64 != length {
+            return Err("damaged input".into());
+        }
+        fields.push(field);
     }
-    fields
-        .try_into()
-        .ok()
-        .filter(|_| rest.is_empty())
-        .ok_or_else(|| "damaged input".into())
+    drop(input);
+    #[cfg(not(target_family = "wasm"))]
+    thread::spawn(|| {
+        let _ = std::io::stdin().lock().read(&mut [0]);
+        std::process::exit(1);
+    });
+    fields.try_into().map_err(|_| "damaged input".into())
 }
 
 /// The tables of this proof version, built into the program. The proof system

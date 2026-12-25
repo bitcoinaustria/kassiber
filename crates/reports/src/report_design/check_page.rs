@@ -37,7 +37,7 @@ pub(crate) fn export_pdf(doc: &Document, args: &Value) -> Result<(Vec<u8>, usize
         return pdf(doc);
     }
     let input = final_document(doc, args)?;
-    let replay = if truthy(value(args, "_proof")) && !doc.privacy_mode && doc.kind == "full" {
+    let replay = if truthy(value(args, "_proof")) && doc.kind == "full" {
         super::replay::encode(&input.data).map_err(|e| AppError::new("proof_failed", e))?
     } else {
         Vec::new()
@@ -50,10 +50,16 @@ fn final_document(doc: &Document, args: &Value) -> Result<kassiber_pdf::engine::
     if truthy(value(args, "_proof")) {
         let mut copy = value(&input.data, "check").clone();
         let funds = doc.kind == "source_funds";
-        let (claim, limit) = if funds {
-            ("proof.funds.claim", "proof.funds.limit")
-        } else {
-            ("proof.report.claim", "proof.report.limit")
+        let facts = get(args, "_proof_facts");
+        let gaps = facts.is_some_and(|facts| {
+            ["stated", "open"]
+                .iter()
+                .any(|gap| truthy(value(facts, gap)))
+        });
+        let (claim, limit) = match (funds, gaps) {
+            (true, false) => ("proof.funds.claim", "proof.funds.limit"),
+            (true, true) => ("proof.funds.gaps", "proof.funds.limit"),
+            (false, _) => ("proof.report.claim", "proof.report.limit"),
         };
         for (name, key) in [
             ("claim", claim),
@@ -63,23 +69,15 @@ fn final_document(doc: &Document, args: &Value) -> Result<kassiber_pdf::engine::
             replace(&mut copy, name, s(doc.lang.t(key)));
         }
         // A payment's own label may name a wallet. The page leaves it out.
-        let below = if funds {
-            doc.lang.t("proof.funds.private").to_owned()
-        } else if doc.privacy_mode {
-            doc.lang.t("proof.report.private").to_owned()
-        } else {
-            doc.period.clone()
-        };
+        let below = if funds { "" } else { &doc.period };
         replace(&mut copy, "below", s(below));
         replace(&mut copy, "proof", Value::Bool(true));
-        let deposit = get(args, "_proof_facts").and_then(|facts| get(facts, "deposit"));
+        let deposit = facts.and_then(|facts| get(facts, "deposit"));
         if let Some(deposit) = deposit {
             replace(&mut copy, "deposit", deposit.clone());
             replace(&mut copy, "txid", s(doc.lang.t("proof.funds.txid")));
         }
-        let facts = get(args, "_proof_facts")
-            .map(|facts| path(doc, facts))
-            .or_else(|| totals(doc));
+        let facts = facts.map(|facts| path(doc, facts)).or_else(|| totals(doc));
         replace(
             &mut copy,
             "facts",
@@ -114,8 +112,15 @@ fn path(doc: &Document, facts: &Value) -> Value {
     if let Some(year) = since.as_deref().and_then(|time| time.get(..4)) {
         out.push(fact("proof.funds.since", year.to_owned()));
     }
-    if number("stated") > 0 {
-        out.push(fact("proof.funds.stated", number("stated").to_string()));
+    // Many beginnings, and what the blockchain does not show.
+    for (count, least, label) in [
+        ("origins", 2, "proof.funds.origins"),
+        ("stated", 1, "proof.funds.stated"),
+        ("open", 1, "proof.funds.open"),
+    ] {
+        if number(count) >= least {
+            out.push(fact(label, number(count).to_string()));
+        }
     }
     Value::List(out)
 }
@@ -255,14 +260,14 @@ mod tests {
             let pdf = String::from_utf8_lossy(&bytes);
             assert!(pdf.contains("/URI(https://kassiber.app/verify/)"));
             assert!(pdf.contains("/URI(https://github.com/bitcoinaustria/kassiber)"));
-            for (hidden, below) in [(false, "2025"), (true, doc.lang.t("proof.report.private"))] {
+            for hidden in [false, true] {
                 doc.privacy_mode = hidden;
                 let args = dict([
                     ("_proof", Value::Bool(true)),
                     ("_comparison_page", Value::Bool(true)),
                 ]);
                 let input = final_document(&doc, &args).unwrap();
-                assert_eq!(text(value(&input.data, "check"), "below"), below);
+                assert_eq!(text(value(&input.data, "check"), "below"), "2025");
                 let rendered = kassiber_pdf::engine::render(input).unwrap();
                 assert!(rendered.off_page.is_empty());
                 assert_eq!(rendered.pages.len(), count);
@@ -289,6 +294,37 @@ mod tests {
             assert!(compare_pdf(&code, &bytes).is_err());
             doc.kind = "source_funds";
             assert!(crate::verify_qr::page_labels(&doc).starts_with("|source-of-funds-draft|"));
+        }
+    }
+
+    #[test]
+    fn a_path_with_gaps_does_not_claim_that_everything_is_linked() {
+        let model = r#"{"profile":{"tax_country":"at","fiat_currency":"EUR","label":"Test","gains_algorithm":"fifo","tax_long_term_days":365},
+            "generated_at":"2026-01-02T03:04:05Z","workspace":"Example"}"#;
+        let mut doc = full(&kassiber_pytext::loads(model).unwrap());
+        doc.kind = "source_funds";
+        let page = |stated: i64, open: i64, origins: i64| {
+            let count = |n: i64| Value::Int(n.into());
+            let facts = dict([
+                ("sats", count(1_000_000_000)),
+                ("transactions", count(6)),
+                ("since", count(1_231_731_025)),
+                ("origins", count(origins)),
+                ("stated", count(stated)),
+                ("open", count(open)),
+            ]);
+            let args = dict([("_proof", Value::Bool(true)), ("_proof_facts", facts)]);
+            let check = value(&final_document(&doc, &args).unwrap().data, "check").clone();
+            let labels = list(&check, "facts").iter().map(|f| text(f, "label"));
+            (text(&check, "claim"), labels.collect::<Vec<_>>())
+        };
+        let t = |key: &str| doc.lang.t(key).to_owned();
+        let (claim, labels) = page(0, 0, 1);
+        assert_eq!((claim, labels.len()), (t("proof.funds.claim"), 3));
+        for (stated, open, label) in [(1, 0, "proof.funds.stated"), (0, 1, "proof.funds.open")] {
+            let (claim, labels) = page(stated, open, 2);
+            assert_eq!(claim, t("proof.funds.gaps"));
+            assert_eq!(labels[3..], [t("proof.funds.origins"), t(label)]);
         }
     }
 

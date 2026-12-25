@@ -247,6 +247,15 @@ pub trait ReviewPlanJob: Send {
     fn run(self: Box<Self>, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Value, AppError>;
 }
 
+/// An export with a Kassiber Proof, which takes seconds to minutes. It has a
+/// connection of its own, so it runs on a worker while the daemon answers
+/// other requests.
+pub trait ProofExportJob: Send {
+    /// The export's reply, or `proof_stopped` once `cancelled` holds. Nothing
+    /// is saved after that.
+    fn run(self: Box<Self>, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Value, AppError>;
+}
+
 /// Only explicit desktop exchange requests may hand their network part
 /// off to a worker. Completion still belongs to the original open book.
 pub enum ConnectionReply {
@@ -645,6 +654,15 @@ pub trait Book: Send {
     /// returned job; the same arguments, checks and artifact as `review`.
     fn review_plan_job(&mut self, _args: &Value) -> Result<Box<dyn ReviewPlanJob>, AppError> {
         Err(not_implemented("review", "review.plan"))
+    }
+    /// The export of `command` with a proof, ready to run elsewhere. `None`
+    /// for one without a proof, which [`Book::reports`] answers.
+    fn proof_export_job(
+        &mut self,
+        _command: &str,
+        _args: &Value,
+    ) -> Result<Option<Box<dyn ProofExportJob>>, AppError> {
+        Ok(None)
     }
     /// Local metadata edits and append-only history state.
     fn metadata(

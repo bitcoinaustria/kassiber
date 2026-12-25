@@ -1,7 +1,9 @@
 //! Runs the `kassiber-proof` program that comes with Kassiber. The proof
 //! system stays in that process: it can be stopped at any time, and its
-//! memory is gone when it ends. Input and output are pipes, never files.
-use crate::proof::{verify_release, Proof, Statement, PROGRAMS};
+//! memory is gone when it ends. Input and output are pipes, never files. The
+//! input pipe stays open for as long as this process waits, so the program
+//! also ends when Kassiber does.
+use crate::proof::{Proof, Statement, PROGRAMS, SIGNATURE};
 use serde_json::Value;
 use std::{
     io::{Read, Write},
@@ -19,6 +21,14 @@ const NAME: &str = if cfg!(windows) {
 };
 pub const MISSING: &str = "This build of Kassiber cannot make or check proofs";
 pub const STOPPED: &str = "The proof was stopped";
+const SILENT: &str = "The proof program did not answer";
+const CRASHED: &str = "The proof program stopped unexpectedly. It may need more memory.";
+
+/// Whether `reason` says nothing about the proof itself: the check never came
+/// to an end on this computer.
+pub fn unfinished(reason: &str) -> bool {
+    [MISSING, SILENT, CRASHED, "no temporary folder", "no thread"].contains(&reason)
+}
 
 /// The program beside this executable, or beside the command-line tool a
 /// desktop package carries.
@@ -94,12 +104,16 @@ fn run(program: &Path, task: &str, input: Vec<u8>, stop: &dyn Fn() -> bool) -> R
         command.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
     }
     let mut child = Running(command.spawn().map_err(|_| MISSING)?);
-    let lost = || "The proof program did not answer".to_string();
+    let lost = || SILENT.to_string();
     let mut stdin = child.0.stdin.take().ok_or_else(lost)?;
     let stdout = child.0.stdout.take().ok_or_else(lost)?;
     let stderr = child.0.stderr.take().ok_or_else(lost)?;
-    // A program that stops early closes its input. Its answer says why.
-    let writer = thread::spawn(move || drop(stdin.write_all(&input)));
+    // A program that stops early closes its input. Its answer says why. The
+    // thread hands the open pipe back instead of closing it.
+    let writer = thread::spawn(move || {
+        let _ = stdin.write_all(&input);
+        stdin
+    });
     let collect = |pipe: Box<dyn Read + Send>, limit: u64| {
         thread::spawn(move || {
             let mut bytes = Vec::new();
@@ -118,7 +132,7 @@ fn run(program: &Path, task: &str, input: Vec<u8>, stop: &dyn Fn() -> bool) -> R
         }
         thread::sleep(Duration::from_millis(20));
     };
-    let _ = writer.join();
+    drop(writer.join());
     let answer = answer.join().map_err(|_| lost())?;
     if status.success() {
         return Ok(answer);
@@ -130,7 +144,7 @@ fn run(program: &Path, task: &str, input: Vec<u8>, stop: &dyn Fn() -> bool) -> R
     let line = reason.lines().last().unwrap_or_default();
     Err(match line.strip_prefix("kassiber-proof: ") {
         Some(reason) => reason.to_string(),
-        None => "The proof program stopped unexpectedly. It may need more memory.".into(),
+        None => CRASHED.into(),
     })
 }
 
@@ -151,31 +165,20 @@ pub fn verify(proof: &Proof) -> Result<Value> {
     )
 }
 
-/// Makes a proof and checks it. `signed` is this release's manifest and its
-/// signature, both empty while there is none.
-pub fn prove(
-    statement: Statement,
-    private: &[u8],
-    signed: (Vec<u8>, Vec<u8>),
-    stop: &dyn Fn() -> bool,
-) -> Result<Proof> {
+/// Makes a proof and checks it.
+pub fn prove(statement: Statement, private: &[u8], stop: &dyn Fn() -> bool) -> Result<Proof> {
     let program = find().ok_or(MISSING)?;
-    let (manifest, signature) = signed;
-    if !manifest.is_empty() || !signature.is_empty() {
-        verify_release(PROGRAMS, &manifest, &signature)?;
-    }
     let mut input = Vec::new();
     for part in [statement.program().as_bytes(), &statement.input()?, private] {
         frame(&mut input, part)?;
     }
     let answer = run(&program, "prove", input, stop)?;
-    let [code, output, bytes] = frames(&answer).ok_or("The proof program did not answer")?;
+    let [code, output, bytes] = frames(&answer).ok_or(SILENT)?;
     let proof = Proof {
         statement,
         program: code,
         programs: PROGRAMS.into(),
-        manifest,
-        signature,
+        signature: SIGNATURE.to_vec(),
         output,
         proof: bytes,
     };

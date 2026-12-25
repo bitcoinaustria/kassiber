@@ -15,6 +15,8 @@ pub(super) enum Outcome {
     PickExport(Companion),
     Proven(Box<Proven>),
     InvalidProof,
+    /// The check did not end, for want of memory or a folder.
+    Unfinished,
     NewerProof,
     NoProver,
     Different,
@@ -26,8 +28,8 @@ pub(super) enum Outcome {
 /// What a checked proof says, in the words of its result.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Proven {
-    /// Version, short commit and key of the release behind the program.
-    release: Option<[String; 3]>,
+    /// The key that approved the program.
+    signed_by: Option<String>,
     claim: Claim,
     test_network: bool,
 }
@@ -36,24 +38,23 @@ pub(super) struct Proven {
 enum Claim {
     Report {
         /// Proceeds, cost basis and gain, already compared with the report.
-        figures: Option<[String; 3]>,
+        figures: [String; 3],
+        /// Gains from paid fees, which a report leaves out of the three.
+        fees: Option<String>,
         unit: String,
     },
     Funds {
         deposit: String,
         sats: u64,
         transactions: u64,
+        origins: u64,
         stated: u64,
         open: u64,
         since: Option<u64>,
     },
-    Owned {
-        message: String,
-        sats: u64,
-    },
 }
 
-/// The bundled command-line program checks the proof, the release and the figures in one go. It
+/// The bundled command-line program checks the proof, its signature and the figures in one go. It
 /// opens no book and no connection.
 fn check(companion: &[u8], original: &[u8]) -> Outcome {
     use kassiber_verify::{carried, helper, proof};
@@ -86,30 +87,45 @@ fn check(companion: &[u8], original: &[u8]) -> Outcome {
         )
         .ok()
     });
-    checked
-        .and_then(|answer| serde_json::from_slice(&answer).ok())
-        .and_then(|answer| proven(&answer))
-        .map_or(Outcome::InvalidProof, |proven| {
-            Outcome::Proven(Box::new(proven))
-        })
+    match checked.and_then(|answer| serde_json::from_slice(&answer).ok()) {
+        Some(answer) => outcome(&answer),
+        None => Outcome::Unfinished,
+    }
+}
+
+fn outcome(answer: &serde_json::Value) -> Outcome {
+    if answer["unfinished"] == true {
+        return Outcome::Unfinished;
+    }
+    proven(answer).map_or(Outcome::InvalidProof, |proven| {
+        Outcome::Proven(Box::new(proven))
+    })
 }
 
 fn proven(answer: &serde_json::Value) -> Option<Proven> {
     let (claim, result) = (&answer["claim"], &answer["result"]);
     let number = |key: &str| result[key].as_u64();
-    let release = match &answer["release"] {
+    let signed_by = match &answer["signed_by"] {
         serde_json::Value::Null => None,
-        release => Some([
-            release["version"].as_str()?.to_owned(),
-            release["commit"].as_str()?.get(..7)?.to_owned(),
-            release["key"].as_str()?.to_owned(),
-        ]),
+        key => Some(key.as_str()?.to_owned()),
     };
+    if answer["checked"]["file"] != true {
+        return None;
+    }
     let network = claim["chain"]["network"].as_str();
     let claim = match claim["kind"].as_str()? {
         "report" => {
-            let (figures, unit) = figures(&answer["checked"])?;
-            Claim::Report { figures, unit }
+            let checked = &answer["checked"];
+            let (figures, unit) = figures(checked)?;
+            let fees = match &checked["fees"] {
+                serde_json::Value::Null => None,
+                fees => Some(plain(fees.as_str()?)?),
+            };
+            Claim::Report {
+                figures,
+                fees,
+                unit,
+            }
         }
         "funds" => {
             // Explorers and wallets show the bytes of an id in reverse.
@@ -119,33 +135,29 @@ fn proven(answer: &serde_json::Value) -> Option<Proven> {
                 deposit: kassiber_verify::proof::hex(&id),
                 sats: number("sats")?,
                 transactions: number("transactions")?,
+                origins: number("origins")?,
                 stated: number("stated")?,
                 open: number("open")?,
                 since: number("since"),
             }
         }
-        "owned" => Claim::Owned {
-            message: claim["message"].as_str()?.to_owned(),
-            sats: number("sats")?,
-        },
         _ => return None,
     };
     Some(Proven {
-        release,
+        signed_by,
         claim,
         test_network: network.is_some_and(|name| name != "mainnet"),
     })
 }
 
-/// The figures the checker found in the report itself. A report with hidden names has none to
-/// compare, and says so.
-fn figures(checked: &serde_json::Value) -> Option<(Option<[String; 3]>, String)> {
-    if checked["file"] != true {
-        return None;
-    }
-    if checked["calculated_fields"] == serde_json::json!([]) {
-        return Some((None, String::new()));
-    }
+fn plain(amount: &str) -> Option<String> {
+    let fine = |c: char| c.is_ascii_digit() || ".,\u{2212}".contains(c);
+    (!amount.is_empty() && amount.len() <= 128 && amount.chars().all(fine))
+        .then(|| amount.to_owned())
+}
+
+/// The figures the checker found in the report itself and compared.
+fn figures(checked: &serde_json::Value) -> Option<([String; 3], String)> {
     if checked["decimal_places"] != 2
         || checked["calculated_fields"]
             != serde_json::json!(["realized_proceeds", "realized_cost_basis", "realized_gain"])
@@ -154,20 +166,13 @@ fn figures(checked: &serde_json::Value) -> Option<(Option<[String; 3]>, String)>
     }
     let unit = checked["source"]["unit_label"].as_str()?;
     let amounts: [String; 3] = serde_json::from_value(checked["amounts"].clone()).ok()?;
-    let plain = |amount: &String| {
-        !amount.is_empty()
-            && amount.len() <= 128
-            && amount
-                .bytes()
-                .all(|c| c.is_ascii_digit() || b".,-".contains(&c))
-    };
     if unit.len() != 3
         || !unit.bytes().all(|c| c.is_ascii_uppercase())
-        || !amounts.iter().all(plain)
+        || amounts.iter().any(|amount| plain(amount).is_none())
     {
         return None;
     }
-    Some((Some(amounts), unit.to_owned()))
+    Some((amounts, unit.to_owned()))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -248,7 +253,7 @@ fn companion(bytes: &[u8]) -> Outcome {
     // The proof must be about the very code the image shows.
     if !raw.is_empty() {
         match Proof::parse(&raw) {
-            Ok(proof) if proof.statement.code() == Some(&code) => {}
+            Ok(proof) if proof.statement.code() == code => {}
             Err(NEWER) => return Outcome::NewerProof,
             _ => return Outcome::InvalidProof,
         }
@@ -387,13 +392,11 @@ pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
 /// SYNTHETIC: the result of a checked report, for the scenes.
 pub(super) fn scene(app: &mut App, claim: serde_json::Value, result: serde_json::Value) {
     let answer = serde_json::json!({"claim": claim, "result": result,
-        "release": {"version": "1.0.0", "commit": "0".repeat(40), "key": "SHA256:example"},
+        "signed_by": "SHA256:example",
         "checked": {"file": true, "decimal_places": 2, "source": {"unit_label": "EUR"},
             "amounts": ["28,932.19", "13,633.43", "15,298.76"],
             "calculated_fields": ["realized_proceeds", "realized_cost_basis", "realized_gain"]}});
-    let outcome = proven(&answer).map_or(Outcome::InvalidProof, |proven| {
-        Outcome::Proven(Box::new(proven))
-    });
+    let outcome = outcome(&answer);
     notify(app, outcome);
 }
 
@@ -426,19 +429,15 @@ pub(super) fn dialog(app: &App, tk: &crate::theme::Tk, layer: &mut Vec<El>) {
     let (heading, detail) = match outcome {
         Outcome::PickExport(..) => return,
         Outcome::Proven(proven) => (
-            if proven.release.is_some() {
-                "proofGenuine"
-            } else {
-                "proofHolds"
-            },
+            "proofHolds",
             match proven.claim {
                 Claim::Report { .. } => "proofOpenReport",
                 Claim::Funds { .. } => "proofOpenFunds",
-                Claim::Owned { .. } => "proofOpenOwned",
             },
         ),
         Outcome::Match => ("pdfMatch", "pdfLimits"),
         Outcome::InvalidProof => ("proofInvalid", "checkOriginal"),
+        Outcome::Unfinished => ("proofUnfinished", "proofAgain"),
         Outcome::NewerProof => ("proofNewer", "proofUpdate"),
         Outcome::NoProver => ("proofNoProgram", "proofUpdate"),
         Outcome::Different => ("pdfDifferent", "checkOriginal"),
@@ -514,15 +513,8 @@ fn facts(proven: &Proven, hidden: bool) -> Vec<Fact> {
         title: say(title),
         lines,
     };
-    let mut facts = vec![match &proven.release {
-        Some([version, commit, key]) => fact(
-            true,
-            "proofSigned",
-            vec![
-                with("proofSignedBy", &[("version", version)]),
-                format!("{commit} · {key}"),
-            ],
-        ),
+    let mut facts = vec![match &proven.signed_by {
+        Some(key) => fact(true, "proofSigned", vec![key.clone()]),
         None => fact(false, "proofUnsigned", vec![say("proofUnsignedBy")]),
     }];
     let bitcoin = |sats: u64| {
@@ -533,27 +525,30 @@ fn facts(proven: &Proven, hidden: bool) -> Vec<Fact> {
         }
     };
     match &proven.claim {
-        Claim::Report { figures: None, .. } => {
-            facts.push(fact(true, "proofFigures", vec![say("proofCompare")]));
+        Claim::Report { .. } if hidden => {
+            facts.push(fact(true, "proofFigures", vec![say("totalsHidden")]));
         }
         Claim::Report {
-            figures: Some(_), ..
-        } if hidden => facts.push(fact(true, "proofFigures", vec![say("totalsHidden")])),
-        Claim::Report {
-            figures: Some(amounts),
+            figures,
+            fees,
             unit,
         } => {
             let lines = ["checkedProceeds", "checkedBasis", "checkedGain"]
                 .into_iter()
-                .zip(amounts)
+                .zip(figures)
                 .map(|(key, amount)| format!("{}   {amount} {unit}", say(key)))
                 .collect();
             facts.push(fact(true, "proofFigures", lines));
+            if let Some(fees) = fees {
+                let amount = format!("{fees} {unit}");
+                facts.push(fact(false, "proofFees", vec![amount]));
+            }
         }
         Claim::Funds {
             deposit,
             sats,
             transactions,
+            origins,
             stated,
             open,
             since,
@@ -566,10 +561,15 @@ fn facts(proven: &Proven, hidden: bool) -> Vec<Fact> {
                 ),
                 None => with("proofPath", &[("count", &count)]),
             }];
+            if *origins > 1 {
+                lines.push(with("proofOrigins", &[("count", &origins.to_string())]));
+            }
             lines.push(format!("{}   {}", say("proofDeposit"), bitcoin(*sats)));
             if !hidden {
                 lines.push(deposit.clone());
             }
+            // The report around the proof could be about another payment.
+            lines.push(say("proofSameDeposit"));
             facts.push(fact(true, "proofChain", lines));
             // What the blockchain does not show stands on its own line.
             let gaps = [("proofStated", stated), ("proofUnexplained", open)];
@@ -582,22 +582,11 @@ fn facts(proven: &Proven, hidden: bool) -> Vec<Fact> {
                 facts.push(fact(false, "proofGaps", gaps));
             }
         }
-        Claim::Owned { message, sats } => facts.push(fact(
-            true,
-            "proofKeys",
-            vec![bitcoin(*sats), message.clone()],
-        )),
     }
     if proven.test_network {
         facts.push(fact(false, "proofTestNetwork", vec![]));
     }
-    if !matches!(proven.claim, Claim::Owned { .. }) {
-        facts.push(fact(
-            true,
-            "proofUnchanged",
-            vec![say("proofUnchangedSince")],
-        ));
-    }
+    facts.push(fact(true, "proofFile", vec![say("proofFileOnly")]));
     facts
 }
 
@@ -609,8 +598,8 @@ mod tests {
     fn answer(kind: &str) -> serde_json::Value {
         let (claim, result) = match kind {
             "report" => (
-                serde_json::json!({"kind":"report","code":"x","year":null}),
-                serde_json::json!({"summary":[]}),
+                serde_json::json!({"kind":"report","code":"x"}),
+                serde_json::json!({"years":[]}),
             ),
             _ => (
                 serde_json::json!({"kind":"funds","code":"x","vout":0,
@@ -620,9 +609,9 @@ mod tests {
             ),
         };
         serde_json::json!({"version":1,"claim":claim,"result":result,
-            "release":{"version":"1.0.0","commit":"a".repeat(40),"key":"SHA256:x"},
+            "signed_by":"SHA256:x",
             "checked":{"file":true,"pdf_render":true,"decimal_places":2,
-                "source":{"unit_label":"EUR"},"amounts":["49.38","37.04","12.35"],
+                "source":{"unit_label":"EUR"},"amounts":["37.04","49.38","\u{2212}12.34"],
                 "calculated_fields":["realized_proceeds","realized_cost_basis","realized_gain"]}})
     }
 
@@ -630,24 +619,35 @@ mod tests {
     fn only_compared_figures_are_shown_and_a_hidden_amount_stays_hidden() {
         let mut report = answer("report");
         let shown = facts(&proven(&report).unwrap(), false);
-        assert!(shown[1].lines[2].ends_with("12.35 EUR"));
+        assert!(shown[1].lines[2].ends_with("\u{2212}12.34 EUR"));
         let masked = facts(&proven(&report).unwrap(), true);
         assert!(
             masked
                 .iter()
                 .flat_map(|f| &f.lines)
-                .all(|l| !l.contains("12.35"))
+                .all(|l| !l.contains("12.34"))
         );
-        // With hidden names there is nothing to compare, and nothing is shown as compared.
-        report["checked"]["calculated_fields"] = serde_json::json!([]);
-        let compare = facts(&proven(&report).unwrap(), false);
-        assert_eq!(compare[1].lines.len(), 1);
-        report["checked"]["file"] = false.into();
-        assert!(proven(&report).is_none());
-        // Without a release the first line warns.
+        // What the three totals leave out stands beside them, as a warning.
+        report["checked"]["fees"] = "1.47".into();
+        let fees = facts(&proven(&report).unwrap(), false);
+        assert!(!fees[2].holds && fees[2].lines == ["1.47 EUR"]);
+        // Figures nobody compared are never shown as right.
+        for (field, value) in [
+            ("calculated_fields", serde_json::json!([])),
+            ("file", false.into()),
+        ] {
+            let mut other = report.clone();
+            other["checked"][field] = value;
+            assert_eq!(outcome(&other), Outcome::InvalidProof);
+        }
+        assert_eq!(
+            outcome(&serde_json::json!({"unfinished": true})),
+            Outcome::Unfinished
+        );
+        // Without a signature the first line warns.
         let mut unsigned = answer("report");
         assert!(facts(&proven(&unsigned).unwrap(), false)[0].holds);
-        unsigned["release"] = serde_json::Value::Null;
+        unsigned["signed_by"] = serde_json::Value::Null;
         assert!(!facts(&proven(&unsigned).unwrap(), false)[0].holds);
     }
 
@@ -720,13 +720,9 @@ mod tests {
             check.finish().unwrap()
         };
         let proof = Proof {
-            statement: Statement::Report {
-                code: code(7),
-                year: None,
-            },
+            statement: Statement::Report { code: code(7) },
             program: vec![1],
             programs: String::new(),
-            manifest: vec![],
             signature: vec![],
             output: vec![0],
             proof: vec![1],

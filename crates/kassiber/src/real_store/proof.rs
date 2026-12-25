@@ -19,6 +19,62 @@ pub(super) fn is_funds(command: &str) -> bool {
     )
 }
 
+/// A desktop export with a proof, taken off the open book. It opens the same
+/// book once more, so the daemon can answer, lock and quit meanwhile.
+pub(super) struct Export {
+    pub data_root: String,
+    pub passphrase: Option<Secret>,
+    pub identity: String,
+    pub backends: kassiber_setup::backends::Config,
+    pub command: String,
+    pub args: Value,
+}
+
+impl kassiber_runtime::store::ProofExportJob for Export {
+    fn run(self: Box<Self>, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Value, AppError> {
+        use kassiber_reports::verify_qr;
+        let book = StoredBook::open(
+            Path::new(&self.data_root),
+            OpenOptions {
+                passphrase: self.passphrase.as_ref().map(Secret::expose),
+                expected_database_identity: Some(&self.identity),
+                expected_project: None,
+            },
+        )
+        .map_err(error)?;
+        let conn = book.connection();
+        let paths = context()?
+            .resolve(&ResolveOptions {
+                data_root: Some(PathBuf::from(&self.data_root)),
+                ..Default::default()
+            })
+            .map_err(error)?;
+        let mut args = self.args.clone();
+        if let Value::Dict(fields) = &mut args {
+            fields.retain(|(key, _)| *key != verify_qr::OPT_IN.into());
+        }
+        let (command, root) = (self.command.as_str(), &paths.exports_root);
+        let mut result = if is_funds(command) {
+            funds(conn, &self.backends, command, &args, root, cancelled)?
+        } else {
+            report(conn, command, &args, root, cancelled)?
+        };
+        verify_qr::attach(conn, command, &self.args, &mut result);
+        Ok(result)
+    }
+}
+
+fn stale() -> AppError {
+    AppError::new(
+        "proof_stale",
+        "The book changed while the proof was made. Export again.",
+    )
+}
+
+fn stopped() -> AppError {
+    AppError::new("proof_stopped", kassiber_verify::helper::STOPPED)
+}
+
 /// Follows the explained payment back through the book and proves the path.
 /// The servers these wallets sync from supply what the book does not hold.
 pub(super) fn funds(
@@ -29,29 +85,28 @@ pub(super) fn funds(
     root: &Path,
     stop: &dyn Fn() -> bool,
 ) -> Result<Value, AppError> {
-    let version = || -> Result<i64, AppError> {
-        conn.query_row("PRAGMA data_version", [], |row| row.get(0))
-            .map_err(|e| AppError::new("internal_error", e.to_string()))
+    let read = || {
+        let (profile, row) =
+            kassiber_reports::source_funds_pdf::target(conn, args, &ReportSources)?;
+        payment_path::plan(conn, backends, &profile, &row)
     };
-    let before = version()?;
-    let (profile, row) = kassiber_reports::source_funds_pdf::target(conn, args, &ReportSources)?;
-    let plan = payment_path::plan(conn, backends, &profile, &row)?;
-    let evidence = payment_path::gather(plan, &lightning::network_gate())?;
+    let plan = read()?;
+    let evidence = payment_path::gather(plan.clone(), &lightning::network_gate(), stop)?;
     let facts = dict([
         ("sats", Value::Int(evidence.sats.into())),
         ("transactions", Value::Int(evidence.transactions.into())),
+        ("origins", Value::Int(evidence.origins.into())),
         ("stated", Value::Int(evidence.stated.into())),
+        ("open", Value::Int(evidence.open.into())),
         ("since", Value::Int(evidence.since.into())),
         ("deposit", kassiber_envelope::s(evidence.deposit_id())),
     ]);
     let pending = kassiber_reports::export_request::admitted(conn, || {
         prepare_proof(conn, command, args, root, &ReportSources, Some(facts))
     })?;
-    if version()? != before {
-        return Err(AppError::new(
-            "proof_stale",
-            "The book changed while the proof was made. Export again.",
-        ));
+    // The page was made after the path. Both must come from the same book.
+    if read()? != plan {
+        return Err(stale());
     }
     let statement = Statement::Funds {
         code: pending.code().into(),
@@ -60,8 +115,15 @@ pub(super) fn funds(
         vout: evidence.vout,
     };
     let proved = pending.prove(statement, &evidence.private, stop)?;
+    if stop() {
+        return Err(stopped());
+    }
     kassiber_reports::export_request::admitted(conn, || proved.publish(conn, &ReportSources))
 }
+
+/// Entries that fit into the largest proof. More would only fail after a long
+/// wait.
+const MOST_ENTRIES: usize = 400;
 
 /// Only the whole book adds up to the totals in the report. Hidden names do
 /// not matter: the proof contains none.
@@ -117,31 +179,40 @@ pub(super) fn report(
         }
         let key = ["id", "journal_input_version"]
             .map(|k| get(&profile, k).cloned().unwrap_or(Value::Null));
-        let input =
+        let calculation =
             kassiber_journals::process::proof_request(conn, profile, &now).map_err(|_| {
                 AppError::new(
                     "proof_input_refused",
                     "A Kassiber Proof needs at least one taxable entry and no quarantines",
                 )
             })?;
-        Ok((key, input))
+        if calculation.rows > MOST_ENTRIES {
+            return Err(AppError::new(
+                "proof_too_large",
+                format!(
+                    "A Kassiber Proof holds up to {MOST_ENTRIES} entries. This book has {}",
+                    calculation.rows
+                ),
+            ));
+        }
+        Ok((key, calculation))
     };
     let (baseline, pending) = proof_snapshot(conn, |profile| {
         let baseline = read(profile)?;
         let pending = prepare_proof(conn, command, args, root, &ReportSources, None)?;
         Ok((baseline, pending))
     })?;
+    pending.shows(&baseline.1.totals)?;
     let statement = Statement::Report {
         code: pending.code().into(),
-        year: None,
     };
-    let proved = pending.prove(statement, &baseline.1, stop)?;
+    let proved = pending.prove(statement, &baseline.1.ledger, stop)?;
+    if stop() {
+        return Err(stopped());
+    }
     proof_snapshot(conn, |profile| {
         if read(profile)? != baseline {
-            return Err(AppError::new(
-                "proof_stale",
-                "The book changed while the proof was made. Export again.",
-            ));
+            return Err(stale());
         }
         proved.publish(conn, &ReportSources)
     })

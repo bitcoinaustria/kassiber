@@ -1566,7 +1566,7 @@ pub const SCENES: &[super::Scene] = &[
         super::compare::scene(
             a,
             json!({"kind": "funds", "deposit": "5a".repeat(32), "chain": {"network": "mainnet"}}),
-            json!({"sats": 1_000_000_000_u64, "transactions": 12, "stated": 1, "open": 0, "since": 2019}),
+            json!({"sats": 1_000_000_000_u64, "transactions": 12, "origins": 2, "stated": 1, "open": 0, "since": 2019}),
         );
     }),
     ("reports-pdf-tax", |a| {

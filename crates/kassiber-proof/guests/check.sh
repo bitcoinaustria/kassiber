@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Compares built proof programs with the pinned ones. A release signs the
+# Compares built proof programs with the pinned ones. The release key signs the
 # pinned list, so a program that differs must not ship. With --write as the
-# second argument it pins the given programs instead.
+# second argument it pins the given programs instead. That removes the old
+# signature, because it covers another list.
 set -euo pipefail
 programs=${1:?expected the folder guests/build.sh wrote}
 pinned="$(dirname "$0")/../../kassiber-verify/data/programs-v1.txt"
-for name in report funds owned; do
+for name in report funds; do
   hash=$(sha256sum "$programs/$name.elf" | cut -d' ' -f1)
   if [ "${2:-}" = --write ]; then
     sed -i.bak "s/^$name .*/$name $hash/" "$pinned" && rm "$pinned.bak"
@@ -15,3 +16,6 @@ for name in report funds owned; do
     exit 1
   fi
 done
+if [ "${2:-}" = --write ]; then
+  : > "$pinned.sig"
+fi

@@ -15,7 +15,7 @@ pub mod verify;
 
 /// The proof programs of this build, empty in one that can only check.
 #[cfg(feature = "prove")]
-pub const PROGRAMS: [(&str, &[u8]); 3] = [
+pub const PROGRAMS: [(&str, &[u8]); 2] = [
     (
         "report",
         include_bytes!(concat!(env!("OUT_DIR"), "/report.elf")),
@@ -23,10 +23,6 @@ pub const PROGRAMS: [(&str, &[u8]); 3] = [
     (
         "funds",
         include_bytes!(concat!(env!("OUT_DIR"), "/funds.elf")),
-    ),
-    (
-        "owned",
-        include_bytes!(concat!(env!("OUT_DIR"), "/owned.elf")),
     ),
 ];
 
@@ -54,7 +50,7 @@ tables!(
 #[cfg(feature = "prove")]
 const WORK: &str = "0000000000000000000000000000000000000000122e04000000000000000000";
 
-/// The text a release signs: which programs and which blocks its proofs use.
+/// The text the release key signs: which programs and which blocks its proofs use.
 /// A program is named by the SHA-256 of its file.
 #[cfg(feature = "prove")]
 pub fn describe() -> Result<String> {

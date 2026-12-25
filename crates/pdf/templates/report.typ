@@ -970,8 +970,10 @@
         image("proof.svg",width:53*pixel,alt:"Proof"))))
       v(10pt)
       text(size:21pt,weight:500,fill:ink,c.claim)
-      v(4pt)
-      text(size:10pt,fill:muted,breakable(c.below))
+      if c.below != "" {
+        v(4pt)
+        text(size:10pt,fill:muted,breakable(c.below))
+      }
       if c.facts.len() > 0 {
         v(14pt)
         block(width:100%,fill:tint,inset:(x:15pt,y:17pt),radius:2pt,

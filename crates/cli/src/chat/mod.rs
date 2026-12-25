@@ -838,12 +838,14 @@ fn decide_and_send_consent(
     } else {
         policy_decision(args, name, io.stdin_is_tty)
     };
+    let egresses = get(data, "egresses").is_some_and(truthy);
+    let remembered = kassiber_ai::consent::remembered(name, egresses);
     if !kassiber_ai::consent::explicit_confirmation(name)
         && decision.is_none()
         && turn
             .session_allowed
             .as_ref()
-            .is_some_and(|allowed| allowed.iter().any(|tool| tool == name))
+            .is_some_and(|allowed| allowed.contains(&remembered))
     {
         // The daemon's allow_session spans one ai.chat request; the REPL
         // carries the user's "session" answer across turns.
@@ -865,8 +867,10 @@ fn decide_and_send_consent(
             let decision = interactive_consent(io, chrome, name, &summary, &preview)?;
             if decision == "allow_session" && !kassiber_ai::consent::once_only(name) {
                 if let Some(allowed) = turn.session_allowed.as_mut() {
-                    if !allowed.iter().any(|tool| tool == name) {
-                        allowed.push(name.to_owned());
+                    for tool in [remembered, name.to_owned()] {
+                        if !allowed.contains(&tool) {
+                            allowed.push(tool);
+                        }
                     }
                 }
             }

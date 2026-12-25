@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the three proof programs into the directory given as $1. Needs the
+# Builds the two proof programs into the directory given as $1. Needs the
 # variables ../install-toolchain.sh printed. It works on a copy of the tracked
 # files in the same fixed folder, because their path is part of the result.
 set -euo pipefail
@@ -30,4 +30,3 @@ build() { # NAME MODE STACK HEAP
 # These sizes must match the attributes in each guest and src/program.rs.
 build report std 1048576 33554432
 build funds no-std 65536 1048576
-build owned no-std 65536 1048576

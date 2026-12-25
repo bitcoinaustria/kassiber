@@ -10,7 +10,7 @@ const module = await WebAssembly.compile(await readFile(resolve(folder, "kassibe
 const file = name => readFile(new URL(name, import.meta.url));
 const call = (command, ...input) => run(module, command, input);
 
-const proof = new Uint8Array(await file("../tests/data/funds-2026-12-24.proof"));
+const proof = new Uint8Array(await file("../tests/data/funds-2026-12-25.proof"));
 const claims = JSON.parse(call(["verify"], proof));
 assert.equal(claims.claim.kind, "funds");
 assert.equal(claims.file, false);

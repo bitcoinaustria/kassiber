@@ -455,7 +455,6 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
             let job = app.native.update.job.take().expect("job");
             changed = true;
             finish(app, &job, r);
-            crate::verify_qr::look_for_release(app);
         }
         Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => app.native.update.job = None,
         Some(Err(std::sync::mpsc::TryRecvError::Empty)) => {

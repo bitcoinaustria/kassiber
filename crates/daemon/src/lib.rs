@@ -684,6 +684,8 @@ pub(crate) struct Daemon {
     chats: ai_chat::Chats,
     /// Desktop review previews running on workers.
     previews: review::Previews,
+    /// The export with a proof running on a worker, one at a time.
+    proofs: review::Previews,
 }
 
 impl Daemon {
@@ -718,6 +720,7 @@ impl Daemon {
             ai_discovery: Default::default(),
             chats: Default::default(),
             previews: Default::default(),
+            proofs: Default::default(),
             connection_reads: Vec::new(),
             assistant_prices: Vec::new(),
             assistant_prices_started: 0,
@@ -1379,6 +1382,28 @@ impl Daemon {
             if let Some(locked) = self.open_lazily(&request_id)? {
                 return Ok((Some(locked), false));
             }
+            if let Some(args @ Value::Dict(_)) = args.as_ref() {
+                let job = self
+                    .book_mut()?
+                    .proof_export_job(&kind_text, args)
+                    .map_err(|error| report_failure(&kind_text, error))?;
+                if let Some(job) = job {
+                    // Each one takes gigabytes of memory.
+                    if self.proofs.busy() {
+                        return Err(Failure::App(AppError::new(
+                            "proof_busy",
+                            "Another Kassiber Proof is being made. Try again when it is done.",
+                        )));
+                    }
+                    self.proofs.start(
+                        &kind_text,
+                        Box::new(move |cancelled| job.run(cancelled)),
+                        self.output.clone(),
+                        request_id.clone(),
+                    )?;
+                    return Ok((None, false));
+                }
+            }
             let payload = reports::execute(self.book_mut()?.as_mut(), &kind_text, args.as_ref())
                 .map_err(|error| report_failure(&kind_text, error))?;
             return Ok((
@@ -1493,8 +1518,12 @@ impl Daemon {
                 // Only the newest desktop preview is shown; one refused as
                 // malformed or stale leaves the running one alone.
                 self.previews.cancel();
-                self.previews
-                    .start(job, self.output.clone(), request_id.clone())?;
+                self.previews.start(
+                    &kind_text,
+                    Box::new(move |cancelled| job.run(cancelled)),
+                    self.output.clone(),
+                    request_id.clone(),
+                )?;
                 return Ok((None, false));
             }
             // A non-AppError reference failure (`internal_error`) is unhandled there too.
@@ -1684,6 +1713,7 @@ impl Daemon {
                 // Running reads answer before the daemon's last record.
                 self.finish_connections(FinishRead::Cancel)?;
                 self.previews.stop();
+                self.proofs.stop();
                 Ok((
                     Some(with_request_id(
                         success("daemon.shutdown", dict::<&str>([])),
@@ -2192,6 +2222,7 @@ impl Daemon {
         self.reap_freshness(true)?;
         self.finish_connections(FinishRead::Cancel)?;
         self.previews.stop();
+        self.proofs.stop();
         if let Some(mut book) = self.book.take() {
             if let Err(error) = book.close() {
                 self.book = Some(book);
@@ -2214,6 +2245,7 @@ impl Daemon {
         self.finish_connections(FinishRead::Cancel)?;
         self.reap_freshness(true)?;
         self.previews.stop();
+        self.proofs.stop();
         self.stop_watch_worker(true)?;
         self.analysis.clear();
         if let Some(mut book) = self.book.take() {
@@ -2316,6 +2348,7 @@ impl Daemon {
     fn shutdown_resources(&mut self) {
         let _ = self.finish_connections(FinishRead::Cancel);
         self.previews.stop();
+        self.proofs.stop();
         self.end_live_updates();
         let _ = self.stop_watch_worker(false);
         self.analysis.clear();

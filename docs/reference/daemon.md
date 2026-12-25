@@ -1875,7 +1875,11 @@ A backend with the program `kassiber-proof` beside it answers `proof: true` in
 `ui.reports.export_csv` or the source-of-funds PDF export to add a
 [Kassiber Proof](kassiber-proof.md) to that save. A tax proof covers the
 unfiltered book. The response names the carrier in `verify_qr.proof` as `pdf`
-or `png`. Keep the option out of previews.
+or `png`. Keep the option out of previews. Such a save runs on a worker with a
+connection of its own, so its reply can come after those of later requests.
+Only one runs at a time (`proof_busy`). Lock, a project switch and shutdown
+stop it (`proof_stopped`) and leave no file. An export the assistant makes
+still holds the request loop.
 The private request never appears in the response.
 
 Report export kinds write files under the active project's managed

@@ -3,8 +3,9 @@
 //! The transactions come oldest first. Each is an origin, where the holder
 //! says the coins came in, or it follows transactions before it: by spending
 //! their coins, or by a link the holder states, for a step the blockchain
-//! does not show. All are in the blockchain, and every one leads on to the
-//! deposit. The result counts stated links apart from proven ones.
+//! does not show. All are in the blockchain, the deposit too, and every one
+//! leads on to the deposit. The result counts stated links apart from proven
+//! ones.
 #![cfg_attr(feature = "guest", no_std)]
 extern crate alloc;
 
@@ -88,18 +89,17 @@ fn funds(
             }
         }
         if index + 1 == count {
-            // The recipient sees the deposit in the blockchain itself.
             assert!(tx.id == deposit, "the path misses the deposit");
             value = tx.outputs[vout as usize].0;
             leads_on[index] = true;
-        } else {
-            let time = tx.confirm(&chain, &mut input);
-            assert!(
-                time.saturating_add(CLOCK) >= latest,
-                "a link goes back in time"
-            );
-            times.push(time);
         }
+        let time = tx.confirm(&chain, &mut input);
+        assert!(
+            time.saturating_add(CLOCK) >= latest,
+            "a link goes back in time"
+        );
+        assert!(!ids.contains(&tx.id), "a transaction is listed twice");
+        times.push(time);
         ids.push(tx.id);
     }
     assert!(input.0.is_empty());

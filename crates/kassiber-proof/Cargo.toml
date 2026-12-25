@@ -1,7 +1,7 @@
 # Kassiber Proof: the local prover and checker. Its own workspace and its own
 # program, so the unaudited proof system never links into kassiber itself.
 [workspace]
-members = ["guests/report", "guests/funds", "guests/owned"]
+members = ["guests/report", "guests/funds"]
 resolver = "2"
 
 [workspace.package]
@@ -13,7 +13,6 @@ publish = false
 
 [workspace.dependencies]
 jolt = { package = "jolt-sdk", git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb" }
-jolt-inlines-secp256k1 = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb", default-features = false }
 jolt-inlines-sha2 = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb", default-features = false }
 serde = { version = "1", default-features = false, features = ["derive"] }
 
@@ -46,7 +45,6 @@ jolt-akita = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce6
 jolt-akita-verifier = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb", features = ["zk"] }
 jolt-claims = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb" }
 jolt-crypto = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb", default-features = false }
-jolt-inlines-secp256k1 = { workspace = true, features = ["host"] }
 jolt-inlines-sha2 = { workspace = true, features = ["host"] }
 jolt-program = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb" }
 jolt-prover = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb", features = ["akita", "zk"], optional = true }
@@ -62,10 +60,6 @@ serde_json = { version = "1", optional = true }
 sha2 = "0.10"
 tempfile = "3"
 tracer = { git = "https://www.github.com/a16z/jolt", rev = "5464aee6244a9ce642bffe7a4aa4968a2c9587fb" }
-
-[dev-dependencies]
-k256 = { version = "0.13", features = ["ecdsa"] }
-ripemd = "0.1"
 
 [lints.rust]
 unsafe_code = "forbid"

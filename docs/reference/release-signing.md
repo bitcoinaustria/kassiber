@@ -80,12 +80,27 @@ vault and workstation integrity.
 
 ## Approving the proof programs
 
-Signing a manifest that contains `kassiber-proof-v1-<commit>.txt` also approves
-the three programs and the known blocks in that list for every
-[Kassiber Proof](kassiber-proof.md#which-release-approved-it). Check the full
-commit against the tag. Before signing, [rebuild the programs](kassiber-proof.md#building)
-and compare them with the list. Approval says nothing about which application
-made a particular report, or about its private data.
+The release key also approves the programs of
+[Kassiber Proof](kassiber-proof.md#who-approved-it), before a release is built:
+the signature is built into every package. It has a namespace of its own,
+`kassiber-proof`, so it cannot stand in for a release manifest or the other way
+round.
+
+A new signature is needed only when the list
+`crates/kassiber-verify/data/programs-v1.txt` changes. First
+[rebuild the programs](kassiber-proof.md#building) and compare them with the
+list. Then sign it on the signing workstation and commit the result:
+
+```bash
+ssh-keygen -Y sign -n kassiber-proof -U -f ~/.ssh/kassiber-release.pub \
+  crates/kassiber-verify/data/programs-v1.txt
+crates/kassiber-proof/guests/check-signature.sh
+```
+
+The packaging workflow publishes nothing without it. Approval covers the
+programs and the known blocks for good: proofs made with them stay approved in
+later releases. It says nothing about which application made a particular
+report, or about its private data.
 
 ## Creating a signed release
 

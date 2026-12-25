@@ -8,6 +8,7 @@ use kassiber_verify::{decode_qr, export::ExportCheck};
 use serde_json::{json, Value};
 
 use crate::ai_tools::sandbox;
+use crate::support::{Live, Sandbox};
 
 fn code(image: &Path) -> ExportCheck {
     let file = std::io::BufReader::new(std::fs::File::open(image).unwrap());
@@ -287,14 +288,38 @@ fn a_proof_needs_the_whole_book_its_code_and_the_proof_program() {
     assert!(names(&out).is_empty());
 }
 
-/// Runs for real where `KASSIBER_PROOF_TEST` names the proof program.
+/// Gives `book` the proof program that `KASSIBER_PROOF_TEST` names. Without
+/// one the tests that make real proofs do nothing.
+fn prover(book: &mut Sandbox) -> bool {
+    let program = std::env::var("KASSIBER_PROOF_TEST");
+    program.is_ok_and(|path| {
+        book.set("KASSIBER_PROOF_BIN", path);
+        true
+    })
+}
+
+/// What the desktop's checker says about a file and its QR image, if any.
+fn open(book: &Sandbox, companion: &[u8], file: &[u8]) -> Value {
+    let frame = [&(companion.len() as u32).to_le_bytes(), companion, file].concat();
+    let mut worker = book
+        .command()
+        .arg("--verify-report-worker")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut worker.stdin.take().unwrap(), &frame).unwrap();
+    let answer = worker.wait_with_output().unwrap();
+    assert!(answer.status.success());
+    serde_json::from_slice(&answer.stdout).unwrap()
+}
+
 #[test]
 fn a_proven_report_opens_again_and_a_changed_one_does_not() {
-    let Some(program) = std::env::var_os("KASSIBER_PROOF_TEST") else {
-        return;
-    };
     let mut book = sandbox("reports");
-    book.set("KASSIBER_PROOF_BIN", program.to_str().unwrap());
+    if !prover(&mut book) {
+        return;
+    }
     // The fixture holds one entry no report may total yet.
     book.with_book(true, |conn| {
         conn.execute(
@@ -319,20 +344,6 @@ fn a_proven_report_opens_again_and_a_changed_one_does_not() {
         "--proof",
     ]);
     assert_eq!(refused.json()["error"]["code"], "validation");
-    let open = |companion: &[u8], file: &[u8]| {
-        let frame = [&(companion.len() as u32).to_le_bytes(), companion, file].concat();
-        let mut worker = book
-            .command()
-            .arg("--verify-report-worker")
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        std::io::Write::write_all(&mut worker.stdin.take().unwrap(), &frame).unwrap();
-        let answer = worker.wait_with_output().unwrap();
-        let claims = || serde_json::from_slice::<Value>(&answer.stdout).unwrap();
-        answer.status.success().then(claims)
-    };
     // Naming the active book is no filter.
     let named = book.with_book(false, |conn| {
         ["context_workspace", "context_profile"].map(|key| {
@@ -365,10 +376,10 @@ fn a_proven_report_opens_again_and_a_changed_one_does_not() {
         } else {
             std::fs::read(answer["verify_qr"]["file"].as_str().unwrap()).unwrap()
         };
-        let claims = open(&companion, &file).unwrap();
+        let claims = open(&book, &companion, &file);
         assert_eq!(claims["version"], 1);
         assert_eq!(claims["claim"]["kind"], "report");
-        assert!(claims["release"].is_null(), "no release signed this build");
+        assert!(claims["signed_by"].is_null(), "nobody signed this build");
         assert_eq!(
             claims["checked"]["calculated_fields"]
                 .as_array()
@@ -378,7 +389,7 @@ fn a_proven_report_opens_again_and_a_changed_one_does_not() {
         );
         let middle = file.len() / 2;
         file[middle] ^= 1;
-        assert!(open(&companion, &file).is_none());
+        assert_eq!(open(&book, &companion, &file)["invalid"], true);
     }
     assert_eq!(names(&out).len(), 4);
 
@@ -394,24 +405,124 @@ fn a_proven_report_opens_again_and_a_changed_one_does_not() {
     assert_eq!(lost.json()["error"]["code"], "proof_not_saved");
     assert_eq!(names(&out).len(), 4);
 
-    // The desktop leaves names out by default. The totals stay the same.
-    let kinds = ["ui.reports.export_csv", "ui.reports.export_xlsx"];
-    let requests: Vec<Value> = kinds
-        .iter()
-        .map(|kind| {
-            json!({"request_id": kind, "kind": kind, "args": {"privacy_mode": true, "proof": true}})
-        })
-        .collect();
+    // A checker without the proof program says nothing against the file.
+    let file = std::fs::read(out.join("full.pdf")).unwrap();
+    book.set("KASSIBER_PROOF_BIN", "/nonexistent/kassiber-proof");
+    assert_eq!(open(&book, &[], &file)["unfinished"], true);
+}
+
+/// The desktop leaves names out by default. The three totals are still
+/// compared, and the proof is made beside everything else.
+#[test]
+fn a_desktop_proof_leaves_the_daemon_free_and_ends_with_a_lock() {
+    let mut book = german_book();
+    if !prover(&mut book) {
+        return;
+    }
     let exports = book.path("exports/reports");
-    for line in &book.daemon(&requests)[..kinds.len()] {
-        let answer: Value = serde_json::from_str(line).unwrap();
-        let data = &answer["data"];
+    let mut desk = Live::start(&book);
+    let next = |desk: &mut Live| serde_json::from_str::<Value>(&desk.read()).unwrap();
+    let export = |desk: &mut Live, id: &str, kind: &str| {
+        let args = json!({"privacy_mode": true, "proof": true});
+        desk.write(&json!({"request_id": id, "kind": kind, "args": args}));
+    };
+    for kind in [
+        "ui.reports.export_pdf",
+        "ui.reports.export_xlsx",
+        "ui.reports.export_csv",
+    ] {
+        export(&mut desk, "made", kind);
+        desk.write(&json!({"request_id": "read", "kind": "status"}));
+        export(&mut desk, "second", kind);
+        // The answers of the two short requests come first.
+        assert_eq!(next(&mut desk)["request_id"], "read");
+        let second = next(&mut desk);
+        assert_eq!(second["error"]["code"], "proof_busy", "{second}");
+        let made = next(&mut desk);
+        assert_eq!(made["request_id"], "made");
+        let data = &made["data"];
         let name = data["filename"]
             .as_str()
-            .unwrap_or_else(|| panic!("{line}"));
+            .unwrap_or_else(|| panic!("{made}"));
         let file = std::fs::read(exports.join(name)).unwrap();
-        let companion = std::fs::read(data["verify_qr"]["file"].as_str().unwrap()).unwrap();
-        let claims = open(&companion, &file).unwrap();
-        assert_eq!(claims["claim"]["kind"], "report");
+        let companion = match kind {
+            "ui.reports.export_pdf" => vec![],
+            _ => std::fs::read(data["verify_qr"]["file"].as_str().unwrap()).unwrap(),
+        };
+        let claims = open(&book, &companion, &file);
+        assert_eq!(claims["checked"]["amounts"], json!(GERMAN), "{claims}");
+        // Germany taxes what a paid fee realizes. The report's totals do not
+        // hold it, and the check says so.
+        assert_eq!(claims["checked"]["fees"], "1.47");
     }
+    let before = names(&exports);
+    export(&mut desk, "late", "ui.reports.export_pdf");
+    desk.write(&json!({"request_id": "lock", "kind": "daemon.lock"}));
+    let late = next(&mut desk);
+    assert_eq!(late["error"]["code"], "proof_stopped", "{late}");
+    assert_eq!(next(&mut desk)["request_id"], "lock");
+    assert_eq!(names(&exports), before);
+}
+
+const GERMAN: [&str; 3] = ["28,932.19", "15,531.82", "13,397.46"];
+
+/// Seven rows with network fees, which Germany and Britain count as sales.
+fn german_book() -> Sandbox {
+    let book = Sandbox::empty();
+    let run = |argv: &[&str]| {
+        let output = book.machine(argv);
+        assert_eq!(output.code, 0, "{}", output.text());
+    };
+    run(&["init"]);
+    run(&["workspaces", "create", "Demo"]);
+    run(&[
+        "profiles",
+        "create",
+        "--workspace",
+        "Demo",
+        "--fiat-currency",
+        "EUR",
+        "--tax-country",
+        "de",
+        "Anna",
+    ]);
+    run(&[
+        "wallets",
+        "create",
+        "--workspace",
+        "Demo",
+        "--profile",
+        "Anna",
+        "--label",
+        "Savings",
+        "--kind",
+        "custom",
+    ]);
+    let file = book.path("tx.csv");
+    let rows = "date,txid,direction,asset,amount,fee,fiat_rate,description
+2022-03-04T10:00:00Z,a1,inbound,BTC,0.50000000,0,36120.50,Bought
+2022-09-12T10:00:00Z,a2,inbound,BTC,0.25000000,0,21890.10,Bought
+2023-05-02T10:00:00Z,a3,outbound,BTC,0.10000000,0.00001,25480.30,Sold
+2023-11-20T10:00:00Z,a4,inbound,BTC,0.12000000,0,34100.00,Bought
+2024-03-14T10:00:00Z,a5,outbound,BTC,0.20000000,0.00001,66900.75,Sold
+2024-12-05T10:00:00Z,a6,outbound,BTC,0.05000000,0.00001,96400.20,Sold
+2025-07-14T10:00:00Z,a7,outbound,BTC,0.08000000,0.00001,102300.00,Sold
+";
+    std::fs::write(&file, rows).unwrap();
+    run(&[
+        "wallets",
+        "import-csv",
+        "--workspace",
+        "Demo",
+        "--profile",
+        "Anna",
+        "--wallet",
+        "Savings",
+        "--file",
+        file.to_str().unwrap(),
+        "--amount-includes-fee",
+        "false",
+    ]);
+    run(&["journals", "process"]);
+    book
 }

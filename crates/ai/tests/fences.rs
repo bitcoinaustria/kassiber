@@ -1160,7 +1160,9 @@ fn once_only_grants_are_never_remembered() {
                 "allow_once"
             }
         );
-        assert_eq!(state.has_session_allow(tool), remembered, "{tool}");
+        assert_eq!(state.has_session_allow(tool, false), remembered, "{tool}");
+        // The same tool with a network request asks again.
+        assert!(!state.has_session_allow(tool, true), "{tool}");
         let again = state.wait(
             "c2",
             tool,
@@ -1244,6 +1246,7 @@ fn permission_modes_approve_without_asking_or_release_waiting_calls() {
         state.preapproval("ui.transfers.pair", false, false),
         Some("allow_session")
     );
+    assert_eq!(state.preapproval("ui.transfers.pair", false, true), None);
     allows.lock().unwrap().insert("ui.review.apply".into());
     assert_eq!(state.preapproval("ui.review.apply", false, false), None);
 }

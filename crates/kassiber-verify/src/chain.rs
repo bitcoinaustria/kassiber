@@ -99,8 +99,7 @@ pub struct Step {
     /// Ids of transactions the holder says this one follows, for steps that
     /// are not in the blockchain.
     pub stated: Vec<Hash>,
-    /// Not needed for the deposit itself.
-    pub block: Option<Block>,
+    pub block: Block,
 }
 
 /// The transactions spent by `raw`, in input order.
@@ -176,35 +175,8 @@ pub fn funds(steps: Vec<Step>) -> Result<Vec<u8>> {
                 out.extend((index.ok_or(INVALID)? as u16).to_le_bytes());
             }
         }
-        if id != deposit {
-            step.block.ok_or(INVALID)?.encode(&mut out)?;
-        }
+        step.block.encode(&mut out)?;
         order.push(id);
-    }
-    Ok(out)
-}
-
-/// One coin and the signature made with its key.
-pub struct Coin {
-    pub raw: Vec<u8>,
-    pub vout: u32,
-    pub block: Block,
-    /// The uncompressed public key without its prefix byte.
-    pub key: [u8; 64],
-    pub signature: [u8; 64],
-}
-
-pub fn owned(mut coins: Vec<Coin>) -> Result<Vec<u8>> {
-    let count = u16::try_from(coins.len()).map_err(|_| "too many coins")?;
-    coins.sort_by_key(|coin| (double_sha(&coin.raw), coin.vout));
-    let mut out = count.to_le_bytes().to_vec();
-    for coin in coins {
-        out.extend((coin.raw.len() as u32).to_le_bytes());
-        out.extend(&coin.raw);
-        coin.block.encode(&mut out)?;
-        out.extend(coin.vout.to_le_bytes());
-        out.extend(coin.key);
-        out.extend(coin.signature);
     }
     Ok(out)
 }

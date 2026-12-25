@@ -1819,11 +1819,10 @@ pub(super) fn proof_options(app: &App, tk: &Tk, kind: &str) -> Option<El> {
         .focusable(true)
         .on_press(move |a: &mut App| {
             a.reports.report.include_proof = !chosen;
-            crate::verify_qr::look_for_release(a);
         })
         .child(checkbox(tk, chosen))
         .child(text(label.clone()).font(tk.txs(400.)).color(tk.fg));
-    let unsigned = chosen.then(|| crate::verify_qr::unsigned_note(app, tk, "rep-proof"));
+    let unsigned = chosen.then(|| crate::verify_qr::unsigned_note(tk));
     Some(
         col()
             .w_full()
@@ -2298,10 +2297,8 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
 mod proof_tests {
     use super::*;
 
-    /// Offered for the full report only, and an unsigned version is named next to the check that
-    /// can change it.
     #[test]
-    fn the_proof_option_names_an_unsigned_version() {
+    fn a_proof_is_only_offered_for_the_full_report() {
         fn view(app: &App, _: &mut Cx<App>) -> El {
             let kind = if app.reports.report.full_report {
                 "ui.reports.export_pdf"
@@ -2327,15 +2324,9 @@ mod proof_tests {
         assert!(rt.find("rep-include-proof").is_none());
         rt.update(|app, _| app.reports.report.full_report = true);
         rt.frame(1. / 60.);
-        assert!(rt.find("rep-proof-updates").is_none(), "nothing chosen yet");
         rt.click("rep-include-proof");
         rt.frame(1. / 60.);
         assert!(rt.state.reports.report.include_proof);
-        assert!(rt.find("rep-proof-updates").is_some());
-        // With the signed release at hand there is nothing to say.
-        rt.update(|app, _| app.shell.proof_unsigned = false);
-        rt.frame(1. / 60.);
-        assert!(rt.find("rep-proof-updates").is_none());
     }
 }
 

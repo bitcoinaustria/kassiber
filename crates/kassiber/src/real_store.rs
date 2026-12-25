@@ -3255,6 +3255,28 @@ impl Book for RealBook {
         .map_err(review_failure)?;
         Ok(Box::new(ReviewPlan(job)))
     }
+    fn proof_export_job(
+        &mut self,
+        command: &str,
+        args: &Value,
+    ) -> Result<Option<Box<dyn kassiber_runtime::store::ProofExportJob>>, AppError> {
+        use kassiber_reports::verify_qr;
+        if verify_qr::verification(command, args)? != verify_qr::Verification::Prove {
+            return Ok(None);
+        }
+        let identity = setting(self.conn()?, "database_instance_id")?.unwrap_or_default();
+        Ok(Some(Box::new(proof::Export {
+            data_root: self.data_root.clone(),
+            passphrase: self
+                .db_passphrase
+                .as_ref()
+                .map(|secret| Secret::new(secret.expose().to_owned())),
+            identity,
+            backends: self.backends.clone(),
+            command: command.to_owned(),
+            args: args.clone(),
+        })))
+    }
     fn metadata(
         &mut self,
         workspace: Option<&Value>,

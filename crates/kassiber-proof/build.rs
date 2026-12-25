@@ -6,7 +6,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=KASSIBER_PROOF_PROGRAMS");
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
     let folder = env::var_os("KASSIBER_PROOF_PROGRAMS").map(PathBuf::from);
-    for name in ["report", "funds", "owned"] {
+    for name in ["report", "funds"] {
         let file = format!("{name}.elf");
         let bytes = folder.as_ref().map_or_else(Vec::new, |folder| {
             let path = folder.join(&file);

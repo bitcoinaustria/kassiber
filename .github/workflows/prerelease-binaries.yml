@@ -100,6 +100,8 @@ jobs:
       # this. docs/reference/kassiber-proof.md has the commands.
       - name: Build the programs and compare them with the pinned list
         shell: bash
+        env:
+          PUBLISHES: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true) }}
         run: |
           set -euo pipefail
           crates/kassiber-proof/install-toolchain.sh > "$RUNNER_TEMP/proof-env"
@@ -107,8 +109,18 @@ jobs:
           crates/kassiber-proof/guests/build.sh "$RUNNER_TEMP/proof-build"
           crates/kassiber-proof/guests/check.sh "$RUNNER_TEMP/proof-build"
           mkdir -p proof
-          cp "$RUNNER_TEMP"/proof-build/{report,funds,owned}.elf proof/
-          cp crates/kassiber-verify/data/programs-v1.txt "proof/kassiber-proof-v1-$(git rev-parse HEAD).txt"
+          cp "$RUNNER_TEMP"/proof-build/{report,funds}.elf proof/
+          cp crates/kassiber-verify/data/programs-v1.txt{,.sig} proof/
+          # A build with an unsigned list calls every proof it makes "not
+          # approved", so nothing is published from it.
+          if [ "$PUBLISHES" = true ]; then
+            crates/kassiber-proof/guests/check-signature.sh
+          fi
+      # The only place where the program tests run on the programs themselves.
+      - name: Run, prove and change them
+        run: |
+          KASSIBER_PROOF_PROGRAMS="$RUNNER_TEMP/proof-build" cargo test --release --locked \
+            --manifest-path crates/kassiber-proof/Cargo.toml
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: kassiber-proof-programs
@@ -671,8 +683,8 @@ jobs:
           path: release
           merge-multiple: true
 
-      # The manifest below lists and signs this file: it says which programs
-      # and which blocks a Kassiber Proof of this release may use.
+      # The programs a Kassiber Proof of this release may use, for anyone who
+      # wants to rebuild them, with the signed list of them.
       - name: Download the checked proof programs
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -683,12 +695,10 @@ jobs:
         run: |
           set -euo pipefail
           crates/kassiber-proof/guests/check.sh proof-programs
-          list="kassiber-proof-v1-$(git rev-parse HEAD).txt"
-          cmp "proof-programs/$list" crates/kassiber-verify/data/programs-v1.txt
-          cp "proof-programs/$list" release/
+          cmp proof-programs/programs-v1.txt crates/kassiber-verify/data/programs-v1.txt
           tar -C proof-programs --sort=name --mtime="@$(git show -s --format=%ct HEAD)" \
             --owner=0 --group=0 --numeric-owner -czf release/kassiber-proof-programs.tar.gz \
-            report.elf funds.elf owned.elf
+            report.elf funds.elf programs-v1.txt programs-v1.txt.sig
 
       - name: Verify release artifact set
         shell: bash

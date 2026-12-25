@@ -141,8 +141,6 @@ pub struct ShellUi {
     /// The route progress seam's clock.
     pub progress: progress::Progress,
     pub proof: proof::ProofUi,
-    /// No signed release of this version is stored here (`verify_qr::look_for_release`).
-    pub proof_unsigned: bool,
     /// The route path the leave hook last saw (`transient::on_leave`).
     pub page: String,
 }
@@ -182,7 +180,6 @@ impl Default for ShellUi {
             marks: Default::default(),
             progress: Default::default(),
             proof: Default::default(),
-            proof_unsigned: false,
             page: String::new(),
         }
     }

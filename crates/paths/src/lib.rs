@@ -5,8 +5,6 @@ pub mod core_storage;
 pub mod document;
 pub mod durable;
 mod error;
-pub mod proof_release;
-pub mod release_cache;
 #[cfg(unix)]
 pub mod unix_import;
 #[cfg(windows)]

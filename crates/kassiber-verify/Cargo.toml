@@ -10,13 +10,14 @@ rust-version = "1.99"
 publish = false
 
 [features]
-# The proof format, its release check and the runner of the local prover.
-proof = ["dep:miniz_oxide", "dep:serde", "dep:serde_json", "dep:ssh-key"]
+# The proof format, the check of its signature and the runner of the local prover.
+proof = ["dep:kassiber-tax-countries", "dep:miniz_oxide", "dep:serde", "dep:serde_json", "dep:ssh-key"]
 qr = ["dep:qr_code"]
 scan = ["dep:quircs"]
 
 [dependencies]
 base64 = "0.22"
+kassiber-tax-countries = { path = "../tax-countries", optional = true }
 miniz_oxide = { version = "0.8.9", optional = true }
 qr_code = { version = "=2.0.0", default-features = false, optional = true }
 quircs = { version = "=0.10.3", optional = true }

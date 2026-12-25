@@ -3252,6 +3252,7 @@ name = "kassiber-verify"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "kassiber-tax-countries",
  "miniz_oxide",
  "qr_code",
  "quircs",

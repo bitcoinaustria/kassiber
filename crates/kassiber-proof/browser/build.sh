@@ -25,11 +25,18 @@ git -C "$work/akita" apply "$here/akita-32-bit.patch"
   done
 } > "$work/patch.toml"
 
-# A copy without the guests, because the patch changes the lock file.
+# A copy without the guests, because the patch changes the lock file. The
+# list of tax countries takes its version and license from the root manifest.
 mkdir "$work/crates"
-tar -cf - --exclude=target --exclude=guests -C "$here/../.." kassiber-proof kassiber-verify |
-  tar -xf - -C "$work/crates"
+tar -cf - --exclude=target --exclude=guests -C "$here/../.." \
+  kassiber-proof kassiber-verify tax-countries | tar -xf - -C "$work/crates"
 cp "$here/../../../rust-toolchain.toml" "$work/"
+{
+  echo '[workspace]'
+  echo 'members = ["crates/tax-countries"]'
+  echo 'exclude = ["akita", "crates/kassiber-proof", "crates/kassiber-verify"]'
+  sed -n '/^\[workspace.package\]/,/^$/p' "$here/../../../Cargo.toml"
+} > "$work/Cargo.toml"
 sed -i.bak 's/^members = .*/members = []/' "$work/crates/kassiber-proof/Cargo.toml"
 
 unset CARGO_ENCODED_RUSTFLAGS

@@ -1,10 +1,25 @@
-//! Checks one file with a Kassiber Proof for the desktop: the proof, the
-//! release behind it and the figures in the report. No book, no paths and no
-//! user data in errors. The process ends after one file.
+//! Checks one file with a Kassiber Proof for the desktop: the proof, who
+//! approved its program and the figures in the report. No book, no paths and
+//! no user data in errors. The process ends after one file.
+use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::process::ExitCode;
 
-fn check(mut input: impl Read) -> Option<serde_json::Value> {
+/// The claims, or `{"invalid": true}`. `{"unfinished": true}` says that this
+/// computer could not finish the check, which is no word against the file.
+fn check(input: impl Read) -> Value {
+    let Some((original, companion)) = files(input) else {
+        return json!({"invalid": true});
+    };
+    let companion = (!companion.is_empty()).then_some(&companion[..]);
+    match kassiber_reports::report_design::replay::verify(&original, companion) {
+        Ok(claims) => claims,
+        Err(reason) if kassiber_verify::helper::unfinished(&reason) => json!({"unfinished": true}),
+        Err(_) => json!({"invalid": true}),
+    }
+}
+
+fn files(mut input: impl Read) -> Option<(Vec<u8>, Vec<u8>)> {
     let mut len = [0; 4];
     input.read_exact(&mut len).ok()?;
     let size = u32::from_le_bytes(len) as usize;
@@ -19,14 +34,11 @@ fn check(mut input: impl Read) -> Option<serde_json::Value> {
     if input.take(MAX + 1).read_to_end(&mut original).ok()? as u64 > MAX {
         return None;
     }
-    let companion = (!companion.is_empty()).then_some(&companion[..]);
-    kassiber_reports::report_design::replay::verify(&original, companion).ok()
+    Some((original, companion))
 }
 
 pub fn serve() -> ExitCode {
-    let Some(result) = check(std::io::stdin().lock()) else {
-        return ExitCode::FAILURE;
-    };
+    let result = check(std::io::stdin().lock());
     if std::io::stdout()
         .lock()
         .write_all(result.to_string().as_bytes())
@@ -50,7 +62,7 @@ mod tests {
             &[1, 0, 16, 0],
             &[1, 0, 0, 0, 3, 4],
         ] {
-            assert!(check(frame).is_none());
+            assert_eq!(check(frame), json!({"invalid": true}));
         }
     }
 }

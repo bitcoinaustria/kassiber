@@ -1,4 +1,4 @@
-//! The three programs a Kassiber Proof can come from.
+//! The two programs a Kassiber Proof can come from.
 use std::sync::Arc;
 
 use common::{
@@ -41,11 +41,7 @@ pub const FUNDS: Program = Program {
     stack: 1 << 16,
     steps: (18, 24),
 };
-pub const OWNED: Program = Program {
-    name: "owned",
-    ..FUNDS
-};
-pub const ALL: [&Program; 3] = [&REPORT, &FUNDS, &OWNED];
+pub const ALL: [&Program; 2] = [&REPORT, &FUNDS];
 
 impl Program {
     /// Bytes of private input that fit, after their length prefix.
@@ -80,12 +76,9 @@ impl Loaded {
             .into_iter()
             .find(|program| program.name == name)
             .ok_or("unknown program")?;
-        // Both crates register instructions for hashes and signatures when
-        // they are linked. Without a use of their code the linker drops them.
-        std::hint::black_box((
-            jolt_inlines_sha2::store_inlines as fn() -> _,
-            jolt_inlines_secp256k1::store_inlines as fn() -> _,
-        ));
+        // The crate registers instructions for hashes when it is linked.
+        // Without a use of its code the linker drops them.
+        std::hint::black_box(jolt_inlines_sha2::store_inlines as fn() -> _);
         let code = jolt_program::build_jolt_program_with_inline_provider(
             elf,
             &mut TracerInlineExpansionProvider::new(),

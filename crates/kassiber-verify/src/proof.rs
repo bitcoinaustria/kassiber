@@ -1,4 +1,4 @@
-//! Kassiber Proof 1: the file format, its claims and the release behind it.
+//! Kassiber Proof 1: the file format, its claims and who approved its program.
 //!
 //! This module never checks the mathematics. [`Proof::verify`] hands that to
 //! the caller, which runs the `kassiber-proof` program. The number rises when
@@ -14,12 +14,16 @@ pub const VERSION: u32 = 1;
 pub const MAGIC: &[u8] = b"KASSIBER PROOF 1\n";
 pub const MAX_BYTES: usize = 2 * 1024 * 1024;
 const MAX_PROGRAM: usize = 16 * 1024 * 1024;
-/// The programs and the block list this build of Kassiber knows.
+/// The programs and the block list this build of Kassiber knows, and their
+/// signature with the release key. It is empty while they are not approved.
 pub const PROGRAMS: &str = include_str!("../data/programs-v1.txt");
+pub const SIGNATURE: &[u8] = include_bytes!("../data/programs-v1.txt.sig");
 const FAMILY: &[u8] = b"KASSIBER PROOF ";
 const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILAm3bbSbPI3QCjLFDrMPP1vGhqt3O3BieWJhTGToVBy kassiber-release";
 const INVALID: &str = "invalid Kassiber Proof";
-const UNSIGNED: &str = "unknown program or invalid release signature";
+const UNKNOWN: &str = "unknown program or invalid signature";
+/// Keeps this signature apart from the one under a release manifest.
+const PURPOSE: &str = "kassiber-proof";
 pub const NEWER: &str = "this Kassiber Proof is newer than this checker";
 
 /// What a proof claims. Every word of it is bound into the proof.
@@ -27,7 +31,7 @@ pub const NEWER: &str = "this Kassiber Proof is newer than this checker";
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Statement {
     /// Kassiber's tax engine produced these totals for the document `code`.
-    Report { code: String, year: Option<i32> },
+    Report { code: String },
     /// Confirmed transactions lead to the deposit named in the document.
     Funds {
         code: String,
@@ -35,8 +39,6 @@ pub enum Statement {
         deposit: String,
         vout: u32,
     },
-    /// The holder of confirmed coins signed `message` with their keys.
-    Owned { message: String, chain: Chain },
 }
 
 /// The blocks a proof may use: all of a list the checker knows, and later
@@ -112,21 +114,19 @@ impl Statement {
         match self {
             Self::Report { .. } => "report",
             Self::Funds { .. } => "funds",
-            Self::Owned { .. } => "owned",
         }
     }
 
-    pub fn code(&self) -> Option<&str> {
+    pub fn code(&self) -> &str {
         match self {
-            Self::Report { code, .. } | Self::Funds { code, .. } => Some(code),
-            Self::Owned { .. } => None,
+            Self::Report { code } | Self::Funds { code, .. } => code,
         }
     }
 
     fn chain(&self) -> Option<&Chain> {
         match self {
             Self::Report { .. } => None,
-            Self::Funds { chain, .. } | Self::Owned { chain, .. } => Some(chain),
+            Self::Funds { chain, .. } => Some(chain),
         }
     }
 
@@ -139,11 +139,7 @@ impl Statement {
             .finalize()
             .to_vec();
         match self {
-            Self::Report { year: None, .. } => out.push(0),
-            Self::Report { year: Some(y), .. } => {
-                out.push(1);
-                varint(&mut out, u64::from(((y << 1) ^ (y >> 31)) as u32));
-            }
+            Self::Report { .. } => {}
             Self::Funds {
                 chain,
                 deposit,
@@ -154,10 +150,6 @@ impl Statement {
                 out.extend(hash(deposit)?);
                 varint(&mut out, u64::from(*vout));
             }
-            Self::Owned { message, chain } => {
-                chain.encode(&mut out)?;
-                out.extend(message_digest(message)?);
-            }
         }
         Ok(out)
     }
@@ -167,12 +159,12 @@ impl Statement {
         let mut rest = output;
         let mut next = || number(&mut rest);
         let value = match self {
-            Self::Report { year, .. } => {
+            Self::Report { .. } => {
                 let length = usize::try_from(next()?).map_err(|_| INVALID)?;
                 let (text, tail) = rest.split_at_checked(length).ok_or(INVALID)?;
                 rest = tail;
                 let totals: Value = serde_json::from_slice(text).map_err(|_| INVALID)?;
-                if !totals["summary"].is_array() || totals["year"] != json!(year) {
+                if totals["years"].as_array().is_none_or(Vec::is_empty) {
                     return Err(INVALID);
                 }
                 totals
@@ -183,7 +175,6 @@ impl Statement {
                 json!({"transactions": transactions, "origins": origins, "stated": stated, "open": open,
                     "since": if since == 0 { Value::Null } else { json!(since) }, "sats": sats})
             }
-            Self::Owned { .. } => json!({"sats": next()?}),
         };
         if rest.iter().any(|b| *b != 0) {
             return Err(INVALID);
@@ -192,21 +183,8 @@ impl Statement {
     }
 }
 
-/// The hash wallets sign for a text message.
-pub fn message_digest(message: &str) -> Result<[u8; 32]> {
-    if message.is_empty() || message.len() > 200 || message.chars().any(char::is_control) {
-        return Err("the message must be one line of at most 200 bytes");
-    }
-    let first = Sha256::new()
-        .chain_update(b"\x18Bitcoin Signed Message:\n")
-        .chain_update([message.len() as u8])
-        .chain_update(message)
-        .finalize();
-    Ok(Sha256::digest(first).into())
-}
-
-/// The programs of one release and the block list it carries. The release
-/// manifest signs this text.
+/// The approved programs and the block list they may use. The signature
+/// covers this text.
 pub struct Programs<'a>(pub &'a str);
 
 impl Programs<'_> {
@@ -253,11 +231,10 @@ impl<F> Mathematics for F where
 
 pub struct Proof {
     pub statement: Statement,
-    /// The program that ran. It travels with the proof, so a checker needs
-    /// nothing from the release it came with but the signature.
+    /// The program that ran. It travels with the proof, and so does the
+    /// signed list that approves it: a checker needs nothing but the key.
     pub program: Vec<u8>,
     pub programs: String,
-    pub manifest: Vec<u8>,
     pub signature: Vec<u8>,
     pub output: Vec<u8>,
     pub proof: Vec<u8>,
@@ -270,7 +247,6 @@ impl Proof {
             self.statement.text()?.as_bytes(),
             &miniz_oxide::deflate::compress_to_vec(&self.program, 9),
             self.programs.as_bytes(),
-            &self.manifest,
             &self.signature,
             &self.output,
             &self.proof,
@@ -310,7 +286,6 @@ impl Proof {
             program: miniz_oxide::inflate::decompress_to_vec_with_limit(&field()?, MAX_PROGRAM)
                 .map_err(|_| INVALID)?,
             programs: text(field()?)?,
-            manifest: field()?,
             signature: field()?,
             output: field()?,
             proof: field()?,
@@ -329,26 +304,26 @@ impl Proof {
 
     /// Whether this proof belongs to the file whose bytes went into `check`.
     pub fn matches(&self, bytes: &[u8]) -> Result<()> {
-        let mut check = ExportCheck::parse(self.statement.code().ok_or(INVALID)?)?;
+        let mut check = ExportCheck::parse(self.statement.code())?;
         check.update(bytes);
         check.end_file("")?;
         check.finish().map(|_| ())
     }
 
-    /// The signed release that approved the program, or null for the
-    /// programs of this very build before their release is signed.
-    fn release(&self, key: &str) -> Result<Value> {
-        let release = if self.manifest.is_empty() && self.signature.is_empty() {
+    /// The key that approved the program, or null for the programs of this
+    /// very build while nobody has signed them.
+    fn approved(&self, key: &str) -> Result<Value> {
+        let signer = if self.signature.is_empty() {
             if self.programs != PROGRAMS {
-                return Err(UNSIGNED);
+                return Err(UNKNOWN);
             }
             Value::Null
         } else {
-            release(key, &self.programs, &self.manifest, &self.signature)?
+            signer(key, &self.programs, &self.signature)?.into()
         };
         let programs = Programs(&self.programs);
         if !programs.approves(self.statement.program(), &self.program) {
-            return Err(UNSIGNED);
+            return Err(UNKNOWN);
         }
         if let Some(chain) = self.statement.chain() {
             // Any other network is a test network, and the result says so.
@@ -356,10 +331,10 @@ impl Proof {
                 return Err("unknown block list");
             }
         }
-        Ok(release)
+        Ok(signer)
     }
 
-    /// Checks release and claims, then runs `mathematics` on the program's
+    /// Checks approval and claims, then runs `mathematics` on the program's
     /// name and code, its public input, its output and the proof.
     pub fn verify(&self, mathematics: impl Mathematics) -> std::result::Result<Value, String> {
         self.verify_with(KEY, mathematics)
@@ -370,8 +345,15 @@ impl Proof {
         key: &str,
         mathematics: impl Mathematics,
     ) -> std::result::Result<Value, String> {
-        let release = self.release(key)?;
+        let signer = self.approved(key)?;
         let result = self.result()?;
+        if let Statement::Report { code } = &self.statement {
+            let labels = ExportCheck::parse(code)?.labels();
+            let country = labels.split('|').next().unwrap_or_default();
+            if !fits_country(country, &result["policy"]) {
+                return Err("the proof is not valid for this country".into());
+            }
+        }
         mathematics(
             self.statement.program(),
             &self.program,
@@ -383,65 +365,58 @@ impl Proof {
             "version": VERSION,
             "claim": self.statement,
             "result": result,
-            "release": release,
+            "signed_by": signer,
         }))
     }
 }
 
-/// Checks a release before an expensive proof starts. The finished proof
-/// repeats this check on its own.
-pub fn verify_release(programs: &str, manifest: &[u8], signature: &[u8]) -> Result<()> {
-    release(KEY, programs, manifest, signature).map(|_| ())
+/// The fingerprint of `key` if it signed `programs`.
+fn signer(key: &str, programs: &str, signature: &[u8]) -> Result<String> {
+    if signature.len() > 4096 || programs.len() > 4096 {
+        return Err(UNKNOWN);
+    }
+    let key = PublicKey::from_openssh(key).map_err(|_| UNKNOWN)?;
+    let signature = SshSig::from_pem(signature).map_err(|_| UNKNOWN)?;
+    key.verify(PURPOSE, programs.as_bytes(), &signature)
+        .map_err(|_| UNKNOWN)?;
+    Ok(key.fingerprint(ssh_key::HashAlg::Sha256).to_string())
 }
 
-fn release(key: &str, programs: &str, manifest: &[u8], signature: &[u8]) -> Result<Value> {
-    if manifest.len() > 64 * 1024 || signature.len() > 4096 || programs.len() > 4096 {
-        return Err(UNSIGNED);
+/// Whether a report made for `country` could have been calculated with
+/// `policy`, the rules the program returned. Only what a book can choose
+/// itself may differ from the country's own rules.
+pub fn fits_country(country: &str, policy: &Value) -> bool {
+    use kassiber_tax_countries::{lookup, Rules};
+    let Some(entry) = lookup(country) else {
+        return false;
+    };
+    let mut free = vec![];
+    if !entry.zones.is_empty() {
+        free.push("timezone");
     }
-    let signer = PublicKey::from_openssh(key).map_err(|_| UNSIGNED)?;
-    let signature = SshSig::from_pem(signature).map_err(|_| UNSIGNED)?;
-    signer
-        .verify("kassiber-release", manifest, &signature)
-        .map_err(|_| UNSIGNED)?;
-    let mut lines = std::str::from_utf8(manifest).map_err(|_| UNSIGNED)?.lines();
-    if lines.next() != Some("# Kassiber release manifest v1") {
-        return Err(UNSIGNED);
+    if entry.tax_year_editable {
+        free.push("tax_year_start");
     }
-    let version = lines
-        .next()
-        .and_then(|v| v.strip_prefix("# Version: "))
-        .ok_or(UNSIGNED)?;
-    if version.is_empty()
-        || version.len() > 80
-        || !version
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
-    {
-        return Err(UNSIGNED);
-    }
-    let expected = format!("{:x}", Sha256::digest(programs));
-    let mut commit = None;
-    for line in lines {
-        let (hash, name) = line.split_once("  ").ok_or(UNSIGNED)?;
-        let Some(revision) = name
-            .strip_prefix("kassiber-proof-v1-")
-            .and_then(|name| name.strip_suffix(".txt"))
-        else {
-            continue;
-        };
-        if commit.is_some()
-            || hash != expected
-            || revision.len() != 40
-            || !revision
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
-            return Err(UNSIGNED);
+    let mut expected = match (entry.engine_country(), entry.rules) {
+        (Some(Ok(rules)), _) => rules,
+        (None, Rules::Austria) => {
+            free.push("disposal_order");
+            json!({"kind": "at"})
         }
-        commit = Some(revision);
+        (None, Rules::UnitedStates) => json!({"kind": "us"}),
+        (None, Rules::Generic) => {
+            free.push("long_term_days");
+            json!({"kind": "generic"})
+        }
+        _ => return false,
+    };
+    let mut used = policy.clone();
+    for rules in [&mut used, &mut expected] {
+        if let Some(rules) = rules.as_object_mut() {
+            rules.retain(|name, _| !free.contains(&name.as_str()));
+        }
     }
-    Ok(json!({"version":version,"commit":commit.ok_or(UNSIGNED)?,
-        "key":signer.fingerprint(ssh_key::HashAlg::Sha256).to_string()}))
+    used == expected
 }
 
 #[cfg(test)]
@@ -463,37 +438,37 @@ mod tests {
             ),
             statement,
             program,
-            manifest: vec![],
             signature: vec![],
             output,
             proof: b"mathematics".to_vec(),
         }
     }
 
-    fn owned(network: &str) -> Proof {
+    fn funds(network: &str) -> Proof {
         let mut chain = Programs(PROGRAMS).chain("mainnet").unwrap();
         chain.network = network.into();
-        let message = "For Example Bank, 2026-12-24".into();
-        proof(Statement::Owned { message, chain }, vec![0xeb, 0x17, 0])
+        let statement = Statement::Funds {
+            code: "KFILE1.example".into(),
+            chain,
+            deposit: "ab".repeat(32),
+            vout: 3,
+        };
+        proof(statement, vec![5, 2, 1, 0, 0xe3, 0x0f, 0x80, 1, 0, 0])
     }
 
-    /// Signs a release of these programs the way the release process does.
-    fn release_of(
-        key: &PrivateKey,
-        programs: &str,
-        change: impl Fn(String) -> String,
-    ) -> (Vec<u8>, Vec<u8>) {
-        let manifest = change(format!(
-            "# Kassiber release manifest v1\n# Version: 2.4.0-alpha.7\n{:x}  kassiber-proof-v1-{}.txt\n",
-            Sha256::digest(programs),
-            "a".repeat(40),
-        ));
-        let signature = key
-            .sign("kassiber-release", HashAlg::Sha512, manifest.as_bytes())
+    fn key() -> (PrivateKey, String) {
+        let key = PrivateKey::from(Ed25519Keypair::from_seed(&[23; 32]));
+        let public = key.public_key().to_openssh().unwrap();
+        (key, public)
+    }
+
+    /// Signs a list the way the release process does.
+    fn signature(key: &PrivateKey, purpose: &str, programs: &str) -> Vec<u8> {
+        key.sign(purpose, HashAlg::Sha512, programs.as_bytes())
             .unwrap()
             .to_pem(LineEnding::LF)
-            .unwrap();
-        (manifest.into_bytes(), signature.into_bytes())
+            .unwrap()
+            .into_bytes()
     }
 
     fn fine(_: &str, _: &[u8], _: &[u8], _: &[u8], _: &[u8]) -> std::result::Result<(), String> {
@@ -501,38 +476,28 @@ mod tests {
     }
 
     #[test]
-    fn only_a_signed_release_of_these_programs_counts() {
+    fn only_programs_the_release_key_signed_count() {
         assert_eq!(
             KEY,
             include_str!("../../../packaging/release/kassiber-release.pub").trim()
         );
-        let key = PrivateKey::from(Ed25519Keypair::from_seed(&[23; 32]));
-        let public = key.public_key().to_openssh().unwrap();
-        let mut signed = owned("mainnet");
+        let (key, public) = key();
+        let mut signed = funds("mainnet");
         // Unsigned programs count only while they are this build's own.
         assert!(signed.verify_with(&public, fine).is_err());
-        (signed.manifest, signed.signature) = release_of(&key, &signed.programs, |text| text);
+        signed.signature = signature(&key, PURPOSE, &signed.programs);
         let claims = signed.verify_with(&public, fine).unwrap();
-        assert_eq!(claims["release"]["version"], "2.4.0-alpha.7");
-        assert_eq!(claims["release"]["commit"], "a".repeat(40));
-        assert_eq!(claims["result"]["sats"], 3051);
+        assert!(claims["signed_by"].as_str().unwrap().starts_with("SHA256:"));
+        assert_eq!(claims["result"]["sats"], 128);
         assert!(
             signed.verify(fine).is_err(),
-            "the test key signs no release"
+            "the test key approves nothing"
         );
+        // A signature under a release manifest approves no program.
+        signed.signature = signature(&key, "kassiber-release", &signed.programs);
+        assert!(signed.verify_with(&public, fine).is_err());
 
-        for change in [
-            |text: String| text.replace("kassiber-proof-v1-", "kassiber-cli-"),
-            |text: String| {
-                let line = text.lines().last().unwrap().to_owned();
-                format!("{text}{line}\n")
-            },
-            |text: String| text.replace("release manifest v1", "release manifest v2"),
-        ] {
-            (signed.manifest, signed.signature) = release_of(&key, &signed.programs, change);
-            assert!(signed.verify_with(&public, fine).is_err());
-        }
-        (signed.manifest, signed.signature) = release_of(&key, &signed.programs, |text| text);
+        signed.signature = signature(&key, PURPOSE, &signed.programs);
         signed.program.push(0);
         assert!(
             signed.verify_with(&public, fine).is_err(),
@@ -543,9 +508,59 @@ mod tests {
         assert!(signed.verify_with(&public, fine).is_err(), "another list");
     }
 
+    /// Every package carries the signature of its own list, or none yet.
+    #[test]
+    fn the_built_in_signature_fits_the_built_in_list() {
+        assert!(SIGNATURE.is_empty() || signer(KEY, PROGRAMS, SIGNATURE).is_ok());
+    }
+
+    #[test]
+    fn a_proof_with_other_rules_than_the_report_is_refused() {
+        let (key, public) = key();
+        let mut check = ExportCheck::create(false, &[7; 16], "at|full-report||").unwrap();
+        check.update(b"file");
+        check.end_file("").unwrap();
+        let code = check.finish().unwrap();
+        for (policy, fits) in [
+            (r#"{"kind":"at"}"#, true),
+            (r#"{"kind":"us"}"#, false),
+            ("null", false),
+        ] {
+            let text = format!(r#"{{"policy":{policy},"years":[{{"year":2024}}]}}"#);
+            let output = [&[text.len() as u8], text.as_bytes()].concat();
+            let mut proof = proof(Statement::Report { code: code.clone() }, output);
+            proof.signature = signature(&key, PURPOSE, &proof.programs);
+            assert_eq!(proof.verify_with(&public, fine).is_ok(), fits, "{policy}");
+        }
+    }
+
+    #[test]
+    fn a_report_names_the_country_whose_rules_calculated_it() {
+        for entry in kassiber_tax_countries::COUNTRIES {
+            let own = match entry.engine_country() {
+                Some(rules) => rules.unwrap(),
+                None => match entry.code {
+                    "at" => json!({"kind": "at", "disposal_order": "taxable_first"}),
+                    "us" => json!({"kind": "us"}),
+                    _ => json!({"kind": "generic", "long_term_days": 365}),
+                },
+            };
+            assert!(fits_country(entry.code, &own), "{}", entry.code);
+            let mut other = own.clone();
+            other["holding"] = json!("whenever");
+            assert!(!fits_country(entry.code, &other), "{}", entry.code);
+        }
+        assert!(!fits_country(
+            "at",
+            &json!({"kind": "generic", "long_term_days": 0})
+        ));
+        assert!(!fits_country("zz", &json!({"kind": "generic"})));
+        assert!(!fits_country("at", &Value::Null));
+    }
+
     #[test]
     fn a_proof_has_one_encoding_and_a_newer_one_says_so() {
-        let proof = owned("regtest");
+        let proof = funds("regtest");
         let bytes = proof.to_bytes().unwrap();
         let again = Proof::parse(&bytes).unwrap();
         assert_eq!(again.statement, proof.statement);
@@ -565,29 +580,33 @@ mod tests {
 
     #[test]
     fn every_word_of_a_statement_reaches_the_program() {
-        let first = owned("mainnet").statement.input().unwrap();
-        let mut other = owned("mainnet");
-        let Statement::Owned { message, .. } = &mut other.statement else {
-            unreachable!()
+        let first = funds("mainnet").statement;
+        let input = |statement: &Statement| statement.input().unwrap();
+        let changed = |change: &dyn Fn(&mut String, &mut String, &mut u32)| {
+            let mut other = first.clone();
+            let Statement::Funds {
+                code,
+                deposit,
+                vout,
+                ..
+            } = &mut other
+            else {
+                unreachable!()
+            };
+            change(code, deposit, vout);
+            input(&other)
         };
-        message.push('!');
-        let second = other.statement.input().unwrap();
-        assert_ne!(first[..32], second[..32]);
-        assert_ne!(first[96..], second[96..]);
-        let report = |year| {
-            Statement::Report {
-                code: "x".into(),
-                year,
-            }
-            .input()
-            .unwrap()
-        };
-        // postcard's Option<i32>: a flag, then a zigzag varint.
-        assert_eq!(report(None)[32..], [0]);
-        assert_eq!(report(Some(2026))[32..], [1, 0xd4, 0x1f]);
-        for bad in ["", "two\nlines", &"x".repeat(201)] {
-            assert!(message_digest(bad).is_err());
+        for other in [
+            changed(&|code, _, _| code.push('!')),
+            changed(&|_, deposit, _| deposit.replace_range(..1, "0")),
+            changed(&|_, _, vout| *vout += 1),
+        ] {
+            assert_ne!(input(&first)[..32], other[..32]);
         }
+        // The program also reads the deposit and its output on their own.
+        assert_eq!(input(&first)[96..], [&[0xab; 32][..], &[3]].concat());
+        let report = Statement::Report { code: "x".into() };
+        assert_eq!(input(&report).len(), 32);
     }
 
     #[test]
@@ -610,19 +629,25 @@ mod tests {
         assert!(funds(&[5, 2, 1, 0, 0xe3, 0x0f, 0x80, 1, 7]).is_err());
         assert!(funds(&[5, 2]).is_err());
         assert!(funds(&[0xff; 12]).is_err());
+        let report = |text: &str| {
+            let output = [&[text.len() as u8], text.as_bytes()].concat();
+            proof(Statement::Report { code: "x".into() }, output).result()
+        };
+        assert!(report(r#"{"years":[{"year":2024}]}"#).is_ok());
+        assert!(report(r#"{"years":[]}"#).is_err());
+        assert!(report(r#"{"summary":[1]}"#).is_err());
     }
 
     #[test]
     fn another_block_list_is_refused_on_the_real_network() {
-        let key = PrivateKey::from(Ed25519Keypair::from_seed(&[23; 32]));
-        let public = key.public_key().to_openssh().unwrap();
+        let (key, public) = key();
         for (network, fits) in [("mainnet", false), ("regtest", true)] {
-            let mut proof = owned(network);
-            let Statement::Owned { chain, .. } = &mut proof.statement else {
+            let mut proof = funds(network);
+            let Statement::Funds { chain, .. } = &mut proof.statement else {
                 unreachable!()
             };
             chain.root = "11".repeat(32);
-            (proof.manifest, proof.signature) = release_of(&key, &proof.programs, |text| text);
+            proof.signature = signature(&key, PURPOSE, &proof.programs);
             assert_eq!(proof.verify_with(&public, fine).is_ok(), fits);
         }
     }

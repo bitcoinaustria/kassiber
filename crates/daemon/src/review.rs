@@ -198,16 +198,23 @@ pub fn execute_as(
     }
 }
 
-/// Desktop review previews running on workers. A newer preview cancels the
-/// ones still running, as the desktop only shows the latest; closing the
-/// book or stopping the daemon cancels them and waits for each to answer.
-/// A cancelled preview answers `review_plan_cancelled` at its next step.
+/// Work a worker does while the request loop goes on.
+type Job = Box<dyn FnOnce(&(dyn Fn() -> bool + Sync)) -> Result<Value, AppError> + Send>;
+
+/// Desktop requests running on workers: review previews and exports with a
+/// proof. A newer preview cancels the ones still running, as the desktop only
+/// shows the latest; closing the book or stopping the daemon cancels them and
+/// waits for each to answer. A cancelled one answers so at its next step.
 #[derive(Default)]
 pub(crate) struct Previews {
     running: Vec<(Arc<AtomicBool>, std::thread::JoinHandle<()>)>,
 }
 
 impl Previews {
+    pub(crate) fn busy(&self) -> bool {
+        self.running.iter().any(|(_, worker)| !worker.is_finished())
+    }
+
     /// Cancel every running preview without waiting for it.
     pub(crate) fn cancel(&mut self) {
         for (cancelled, _) in &self.running {
@@ -228,29 +235,26 @@ impl Previews {
     /// request loop would have answered it.
     pub(crate) fn start(
         &mut self,
-        job: Box<dyn ReviewPlanJob>,
+        kind: &str,
+        job: Job,
         output: Output,
         request_id: RequestId,
     ) -> Result<(), AppError> {
+        let kind = kind.to_owned();
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = cancelled.clone();
         let worker = std::thread::Builder::new()
-            .name("kassiber-review-preview".into())
+            .name("kassiber-desktop-job".into())
             .spawn(move || {
-                let outcome = catch_unwind(AssertUnwindSafe(|| {
-                    job.run(&|| flag.load(Ordering::SeqCst))
-                }));
+                let outcome =
+                    catch_unwind(AssertUnwindSafe(|| job(&|| flag.load(Ordering::SeqCst))));
                 let record = match outcome {
-                    Ok(Ok(payload)) => {
-                        with_request_id(success("ui.review.plan", payload), &request_id)
-                    }
+                    Ok(Ok(payload)) => with_request_id(success(&kind, payload), &request_id),
                     // A non-AppError reference failure is unhandled, as on the request loop.
                     Ok(Err(error)) if error.code == "internal_error" => {
                         crate::unhandled_error_envelope(&error, &request_id)
                     }
-                    Ok(Err(error)) => {
-                        crate::app_error_envelope(&error, &request_id, Some("ui.review.plan"))
-                    }
+                    Ok(Err(error)) => crate::app_error_envelope(&error, &request_id, Some(&kind)),
                     Err(panic) => {
                         let message = panic
                             .downcast_ref::<&str>()
@@ -261,7 +265,7 @@ impl Previews {
                         // stderr cannot panic again outside catch_unwind.
                         let _ = std::io::Write::write_fmt(
                             &mut std::io::stderr(),
-                            format_args!("kassiber daemon: review preview panicked: {message}\n"),
+                            format_args!("kassiber daemon: {kind} panicked: {message}\n"),
                         );
                         crate::error_envelope(
                             "internal_error",
@@ -275,7 +279,7 @@ impl Previews {
                 };
                 let _ = output.write(&record);
             })
-            .map_err(|_| AppError::new("internal_error", "Could not start the review preview"))?;
+            .map_err(|_| AppError::new("internal_error", "Could not start the request"))?;
         self.running.push((cancelled, worker));
         Ok(())
     }

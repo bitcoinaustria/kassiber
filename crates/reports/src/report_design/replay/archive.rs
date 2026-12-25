@@ -7,14 +7,12 @@ use std::io::{Cursor, Read};
 
 type Members = Vec<(String, Vec<u8>)>;
 
-// The existing spreadsheet and CSV store a different number of significant
-// digits. Compare at the exact same resolution as the printed report.
+// The spreadsheet and the CSV store more digits than the report prints, and
+// not equally many. Read them the way it prints them.
 fn agrees(input: &str, expected: &super::Decimal) -> Result<bool> {
-    let cents = |n: &super::Decimal| {
-        n.quantize(-2, &super::Context::new(128, super::Rounding::HalfEven))
-            .map_err(|_| BAD)
-    };
-    Ok(cents(&amount(input)?)? == cents(expected)?)
+    let shown = Totals::printed(&amount(input)?, Lang::En)?;
+    let fits = Totals::printed(expected, Lang::En)?;
+    Ok(shown.iter().any(|text| fits.contains(text)))
 }
 
 pub(super) fn check(bytes: &[u8], totals: &Totals, lang: Lang, country: &str) -> Result<Json> {
@@ -82,6 +80,7 @@ pub(super) fn check(bytes: &[u8], totals: &Totals, lang: Lang, country: &str) ->
         check_csv(
             file("summary.csv")?,
             totals,
+            lang,
             manifest["fiat_currency"].as_str().ok_or(BAD)?,
         )?;
         Ok(serde_json::json!({"table":"summary.csv","unit_label":manifest["fiat_currency"]}))
@@ -135,7 +134,7 @@ pub(super) fn check(bytes: &[u8], totals: &Totals, lang: Lang, country: &str) ->
     }
 }
 
-fn check_csv(bytes: &[u8], totals: &Totals, unit: &str) -> Result<()> {
+fn check_csv(bytes: &[u8], totals: &Totals, lang: Lang, unit: &str) -> Result<()> {
     let mut csv = csv::Reader::from_reader(bytes);
     if unit.len() != 3
         || !unit.bytes().all(|b| b.is_ascii_uppercase())
@@ -148,8 +147,15 @@ fn check_csv(bytes: &[u8], totals: &Totals, unit: &str) -> Result<()> {
         return Err(BAD);
     }
     let mut found = [false; 3];
+    let mut method = false;
     for row in csv.records() {
         let row = row.map_err(|_| BAD)?;
+        if (&row[0], &row[1]) == ("scope", "method") {
+            if method || !totals.used(&row[2], lang) {
+                return Err(BAD);
+            }
+            method = true;
+        }
         if let Some(i) = ["realized_proceeds", "realized_cost_basis", "realized_gain"]
             .iter()
             .position(|k| *k == &row[1])
@@ -157,14 +163,14 @@ fn check_csv(bytes: &[u8], totals: &Totals, unit: &str) -> Result<()> {
             if found[i]
                 || &row[0] != "summary"
                 || &row[3] != unit
-                || !agrees(&row[2], &totals.0[i])?
+                || !agrees(&row[2], &totals.sums[i])?
             {
                 return Err(BAD);
             }
             found[i] = true;
         }
     }
-    if found != [true; 3] {
+    if found != [true; 3] || !method {
         return Err(BAD);
     }
     Ok(())
@@ -189,6 +195,23 @@ fn cell<'a, 'b>(n: Node<'a, 'b>) -> Result<&'a str> {
     value.text().ok_or(BAD)
 }
 
+/// The text of a cell that names an entry of the shared strings.
+fn shared<'a>(strings: &[Node<'a, '_>], label: Node<'_, '_>) -> Result<&'a str> {
+    let i = cell(label)?.parse::<usize>().map_err(|_| BAD)?;
+    let entry = *strings.get(i).ok_or(BAD)?;
+    if !label.has_tag_name("c")
+        || !entry.has_tag_name("si")
+        || entry.children().filter(Node::is_element).count() != 1
+    {
+        return Err(BAD);
+    }
+    let text = child(entry, "t")?;
+    if text.children().count() > 1 {
+        return Err(BAD);
+    }
+    Ok(text.text().unwrap_or(""))
+}
+
 fn check_sheet(
     refs: &Document<'_>,
     sheet: &Document<'_>,
@@ -201,6 +224,7 @@ fn check_sheet(
         .filter(Node::is_element)
         .collect::<Vec<_>>();
     let mut locations = [0; 3];
+    let mut method = false;
     let mut unit = None;
     let mut previous = 0;
     for row in child(sheet.root_element(), "sheetData")?
@@ -223,19 +247,20 @@ fn check_sheet(
         {
             return Err(BAD);
         }
-        let i = cell(label)?.parse::<usize>().map_err(|_| BAD)?;
-        let entry = *strings.get(i).ok_or(BAD)?;
-        if !label.has_tag_name("c")
-            || !entry.has_tag_name("si")
-            || entry.children().filter(Node::is_element).count() != 1
-        {
-            return Err(BAD);
+        let name = shared(&strings, label)?;
+        // The scope comes first. Later sections may explain the method.
+        if name == lang.t("scope.method") && !method {
+            let v = cells.next().ok_or(BAD)?;
+            if cells.next().is_some()
+                || v.attribute("r") != Some(format!("B{number}").as_str())
+                || v.attribute("t") != Some("s")
+                || !totals.used(shared(&strings, v)?, lang)
+            {
+                return Err(BAD);
+            }
+            method = true;
+            continue;
         }
-        let label_text = child(entry, "t")?;
-        if label_text.children().count() > 1 {
-            return Err(BAD);
-        }
-        let name = label_text.text().unwrap_or("");
         let Ok(currency) = currency(name) else {
             continue;
         };
@@ -250,7 +275,7 @@ fn check_sheet(
                 || unit.as_ref().is_some_and(|old| old != &currency)
                 || v.attribute("r") != Some(format!("B{number}").as_str())
                 || v.has_attribute("t")
-                || !agrees(cell(v)?, &totals.0[index])?
+                || !agrees(cell(v)?, &totals.sums[index])?
             {
                 return Err(BAD);
             }
@@ -258,7 +283,8 @@ fn check_sheet(
             locations[index] = number;
         }
     }
-    if locations[0] == 0
+    if !method
+        || locations[0] == 0
         || locations
             .windows(2)
             .any(|p| p[0].checked_add(1) != Some(p[1]))

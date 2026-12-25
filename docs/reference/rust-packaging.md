@@ -14,7 +14,7 @@ lives in [prerelease binaries](prerelease-binaries.md),
 
 Every leg of `.github/workflows/prerelease-binaries.yml` runs
 `scripts/build-rust-cli.sh --target <triple>`: `cargo build --release --locked
--p kassiber --bin kassiber --features ledger-proof` without the `test-harness` feature (no fake store,
+-p kassiber --bin kassiber` without the `test-harness` feature (no fake store,
 test kinds, probe mode or egress observer). The script then
 
 - takes the product version from `crates/kassiber/Cargo.toml` and refuses a
@@ -24,7 +24,7 @@ test kinds, probe mode or egress observer). The script then
 - remaps the checkout and Cargo home out of panic paths and pins
   `SOURCE_DATE_EPOCH` (vendored OpenSSL otherwise embeds its build time);
 - refuses a Linux binary that needs a glibc newer than the 2.35 floor or links
-  anything besides glibc, `libgcc_s` and `libstdc++` (`scripts/check-linux-glibc-floor.sh`),
+  anything besides glibc and `libgcc_s` (`scripts/check-linux-glibc-floor.sh`),
   and a macOS binary that links any non-system dylib.
 
 The workflow smokes that exact file (`scripts/smoke-packaged-cli.sh`), proves
@@ -34,7 +34,7 @@ sidecar. There is no separate sidecar build and no one-dir payload.
 
 The production binary serves the assistant's chat (`ai.chat`, its controls
 and history), the `chat`/`chats` leaves and the tool-running `mcp serve`/`mcp
-call` leaves. The `native-chat` and `native-mcp` gates are gone
+call` leaves; the `native-chat` and `native-mcp` gates are gone
 ([native chat](rust-native-chat.md)). Desktop kinds the backend does not
 serve answer `not_implemented`.
 
@@ -42,12 +42,12 @@ serve answer `not_implemented`.
 
 `kassiber-proof` makes and checks [Kassiber Proofs](kassiber-proof.md). It is a
 workspace of its own, so the proof system never links into `kassiber`. The
-release workflow builds its three programs once on Linux, compares them with
+release workflow builds its two programs once on Linux, compares them with
 the pinned list and hands them to every platform. `scripts/build-proof.sh`
 builds the helper, and the packaging scripts take it with `--proof` (CLI) and
 `--proof-bin` (desktop). It lies beside `kassiber` in every package. Without
-it a package works and offers no proofs. Making a proof
-needs no compiler, download or toolchain on the user's machine.
+it a package works and offers no proofs. Making a proof needs no compiler,
+download or toolchain on the user's machine.
 
 ## Files beside the executable
 
@@ -131,7 +131,7 @@ newer host fails it; on this machine (glibc 2.44) the binary needs
 SQLCipher links vendored OpenSSL statically on Linux and Windows
 (`bundled-sqlcipher-vendored-openssl`) and CommonCrypto on macOS
 (`bundled-sqlcipher`). The Linux binary therefore links only `libc.so.6`,
-`libm.so.6`, `libgcc_s.so.1`, the prover's `libstdc++.so.6` and the loader. On macOS, a set `OPENSSL_DIR`
+`libm.so.6`, `libgcc_s.so.1` and the loader. On macOS, a set `OPENSSL_DIR`
 (or `OPENSSL_LIB_DIR`/`OPENSSL_INCLUDE_DIR`/`OPENSSL_STATIC`) would make
 `libsqlite3-sys` link that OpenSSL, typically Homebrew's `libcrypto`, which
 loads on the build Mac only. `build-rust-cli.sh` unsets those variables for the
@@ -163,13 +163,13 @@ timestamp. Each run prints and retains its own directory under
 `target/reproduce/` so concurrent runs compare their own binaries. You can
 remove that directory after checking the hashes. The registry cache is shared.
 
-The script rebuilds two native executables, prints SHA-256 hashes and compares three
+The script rebuilds two executables, prints SHA-256 hashes and compares three
 files byte for byte. The CLI must match both the standalone copy in the tarball
 and the backend bundled in the desktop deb. The UI must match
 `/usr/bin/kassiber-ui` in the same deb. All three comparisons must report
 `identical` and the script must exit successfully. Package metadata, scripts and
 other files are outside this check. The comparison runs offline in a read-only
-container with a 1 GiB temporary filesystem for the three extracted files.
+container with a 512 MiB temporary filesystem for the three extracted files.
 If they exceed this limit, extraction fails and the comparison stops.
 
 Pass `--channel` if the release was not built as `prerelease`
@@ -345,14 +345,14 @@ zip, builds the Rune app and runs
 `crates/kassiber-desktop/packaging/windows/build-installers.sh`, which stages
 the sidecar and the PATH copy `bin/kassiber.exe` and builds the MSI and NSIS
 setup into `dist/windows-x64/`.
-The Rune app reserves 8 MiB for the Windows main thread in comparison-only
-builds. The 1 MiB default crashed 1.0.0-alpha.3 before its first frame
-(#1009). With `ledger-proof`, both the desktop and packaged CLI reserve
-16 MiB as described under [Native proof builds](#native-proof-builds).
-The Windows CI smoke tests the packaged CLI, including SQLCipher, proof
-generation and rejection of an altered export. Keyring compatibility and
-installer behavior still need native checks. The OS-level no-egress check
-is Linux-only.
+The Rune app links an 8 MB main-thread stack on Windows
+(`crates/kassiber-desktop/build.rs`), matching macOS and Linux. Windows'
+1 MB default crashed 1.0.0-alpha.3 before its first frame (#1009). A macOS
+release build run under `ulimit -s 1024` reproduces that budget, since macOS
+sizes the main thread from the stack limit.
+Nothing on Windows has been run for this change: the build, the SQLCipher
+open, the keyring formats and the installers all need that run. The
+OS-level no-egress check is Linux-only.
 
 ## CI changes
 

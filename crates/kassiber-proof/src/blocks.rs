@@ -45,5 +45,8 @@ pub fn list(headers: &[u8]) -> Result<(Vec<u8>, String)> {
         list.extend(branch(group.to_vec(), 0)?.1);
     }
     parent.reverse();
-    Ok((list, format!("{} blocks, the last is {}", hashes.len(), hex(&parent))))
+    Ok((
+        list,
+        format!("{} blocks, the last is {}", hashes.len(), hex(&parent)),
+    ))
 }

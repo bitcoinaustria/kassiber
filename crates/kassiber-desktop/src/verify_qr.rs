@@ -43,14 +43,14 @@ pub fn carry(app: &mut App, source: &Path, dest: &Path) {
     if let Some(code) = beside(source) {
         match std::fs::read(code) {
             Ok(bytes) => save(app, dest, &bytes),
-            Err(_) => missing(app),
+            // Nobody can tell what the unread image held.
+            Err(_) => missing(app, true),
         }
     }
 }
 
 /// Only the save action consumes a selection. Previews never receive it.
 pub fn choice(
-    app: &App,
     tk: &crate::theme::Tk,
     key: &'static str,
     enabled: bool,
@@ -68,7 +68,6 @@ pub fn choice(
             .focusable(true)
             .on_press(move |app: &mut App| {
                 toggle(app);
-                look_for_release(app);
             })
             .child(
                 crate::ui::switch(tk, &format!("{key}-switch"), enabled, &label)
@@ -86,7 +85,7 @@ pub fn choice(
             .gap(tk.r(0.25))
             .child(row)
             .child(info(tk, &label, "proofInfoFunds"));
-        let note = enabled.then(|| unsigned_note(app, tk, key)).flatten();
+        let note = enabled.then(|| unsigned_note(tk)).flatten();
         rune::col()
             .gap(tk.r(0.25))
             .child(row)
@@ -100,43 +99,14 @@ pub fn info(tk: &crate::theme::Tk, label: &str, key: &str) -> rune::El {
     crate::txdetail::widgets::hint(tk, label, text)
 }
 
-/// Notes whether this version's signed release is on this computer. It is looked for when a proof
-/// is chosen and after an update check, from local files only.
-pub fn look_for_release(app: &mut App) {
-    let version = app.daemon_ready.as_ref().map(|d| &d["version"]);
-    let found = version
-        .and_then(Value::as_str)
-        .is_some_and(kassiber_paths::proof_release::known);
-    app.shell.proof_unsigned = !found;
-}
-
-/// Said before the export, beside the check that can change it: without a signed release, whoever
-/// checks the proof reads "Unsigned program".
-pub fn unsigned_note(app: &App, tk: &crate::theme::Tk, key: &str) -> Option<rune::El> {
-    use crate::ui::button::{Size, Variant, button};
-    app.shell.proof_unsigned.then(|| {
-        rune::row()
-            .center_y()
-            .flex_wrap()
-            .gap(tk.r(0.5))
-            .child(
-                rune::text(t("chrome:notifications.feedback.proofNoRelease"))
-                    .font(tk.txs(400.))
-                    .color(tk.muted_fg)
-                    .wrap(),
-            )
-            .child(
-                button(
-                    tk,
-                    format!("{key}-updates"),
-                    Variant::Outline,
-                    Size::Xs,
-                    None,
-                    &t("chrome:nativeMenu.checkUpdates"),
-                    true,
-                )
-                .on_press(|app: &mut App| crate::native::update::run_manual(app)),
-            )
+/// Said before the export while nobody has signed this build's programs: whoever checks the proof
+/// reads the same.
+pub fn unsigned_note(tk: &crate::theme::Tk) -> Option<rune::El> {
+    kassiber_verify::proof::SIGNATURE.is_empty().then(|| {
+        rune::text(t("chrome:notifications.feedback.proofUnsigned"))
+            .font(tk.txs(400.))
+            .color(tk.muted_fg)
+            .wrap()
     })
 }
 
@@ -196,18 +166,20 @@ pub fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
 
 fn finish(app: &mut App, dest: &Path, result: Option<SavedCode>) {
     match result {
-        Some(code) => notify(app, code),
-        None => missing(app),
+        Some(code) => notify(app, code, false),
+        None => missing(app, false),
     }
     crate::toastopen::file_saved(app, dest, "txd-confirmation-saved");
 }
 
 /// Saves a code's PNG beside `dest`, never over another file.
 fn save(app: &mut App, dest: &Path, png: &[u8]) {
-    notify(app, write_companion(dest, png));
+    // The image of a workbook or a ZIP is the only place its proof is in.
+    let proof = kassiber_verify::carried::png_proof(png).is_ok_and(|proof| !proof.is_empty());
+    notify(app, write_companion(dest, png), proof);
 }
 
-fn notify(app: &mut App, (path, earlier, result): SavedCode) {
+fn notify(app: &mut App, (path, earlier, result): SavedCode, proof: bool) {
     match result {
         Ok(()) | Err(SaveError::DirectorySync) if earlier => {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -222,7 +194,7 @@ fn notify(app: &mut App, (path, earlier, result): SavedCode) {
             );
         }
         Ok(()) | Err(SaveError::DirectorySync) => {}
-        Err(SaveError::NotSaved(_)) => missing(app),
+        Err(SaveError::NotSaved(_)) => missing(app, proof),
     }
 }
 
@@ -234,15 +206,22 @@ pub fn proof_made(data: &Value) -> bool {
 /// Any export's answer: the export succeeded, its code did not.
 pub fn on_reply(app: &mut App, data: &Value) {
     if data["verify_qr"]["status"] == "failed" {
-        missing(app);
+        missing(app, false);
     }
 }
 
-fn missing(app: &mut App) {
+/// The file is saved, its image is not. With `proof` the copy has lost more than a code.
+fn missing(app: &mut App, proof: bool) {
+    let (title, body) = if proof {
+        ("proofMissing", "proofMissingBody")
+    } else {
+        ("verifyQrMissing", "verifyQrMissingBody")
+    };
+    let say = |key: &str| t(&format!("chrome:notifications.feedback.{key}"));
     app.toast(
         ToastTone::Warning,
-        &t("chrome:notifications.feedback.verifyQrMissing"),
-        Some(t("chrome:notifications.feedback.verifyQrMissingBody")),
+        &say(title),
+        Some(say(body)),
         Some("verify-qr"),
     );
 }
@@ -294,5 +273,14 @@ mod tests {
         let mut app = App::new();
         save(&mut app, &gone, b"code");
         assert_eq!(app.toasts[0].tone, ToastTone::Warning);
+        // With a proof in the image the copy lost more than its code.
+        let code = kassiber_verify::export::ExportCheck::create(false, &[4; 16], "|||");
+        let mut code = code.unwrap();
+        code.update(b"file");
+        code.end_file("").unwrap();
+        let proof = crate::check_image::render(&code.finish().unwrap(), Some(vec![1; 9]));
+        let mut other = App::new();
+        save(&mut other, &gone, &proof.unwrap());
+        assert_ne!(other.toasts[0].title, app.toasts[0].title);
     }
 }
