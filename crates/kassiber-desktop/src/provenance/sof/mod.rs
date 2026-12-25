@@ -828,7 +828,7 @@ fn provable(app: &App, c: &Case, bundle: bool) -> bool {
 /// on screen holds nothing up.
 fn unsigned(app: &App) -> bool {
     let case = app.provenance.sof.case.as_ref();
-    case.is_some_and(|c| c.proof && c.held.waits() && provable(app, c, false))
+    case.is_some_and(|c| c.proof && c.held.waits(&selected_tx_id(app)) && provable(app, c, false))
 }
 
 pub fn fingerprint(app: &App) -> Option<String> {
@@ -1260,6 +1260,10 @@ fn step(app: &mut App) -> bool {
         "provenance.sof.resolve",
         !target_id.is_empty(),
     );
+    // A proof asked for one deposit may go on with another.
+    if app.provenance.sof.case.as_ref().is_some_and(|c| c.proof) {
+        held::ask(app);
+    }
     want(
         app,
         |s| &mut s.sources,
@@ -2312,12 +2316,13 @@ pub fn export(app: &mut App, bundle: bool) {
     let mut args = preview_args(c);
     args["expected_review_fingerprint"] = json!(fingerprint(app));
     let provable = provable(app, c, bundle);
+    let deposit = selected_tx_id(app);
     let Some(c) = app.provenance.sof.case.as_mut() else {
         return;
     };
     let proof = (std::mem::take(&mut c.proof) && provable).then(|| {
         let mut args = json!({"proof": true});
-        c.held.sign(&mut args);
+        c.held.sign(&deposit, &mut args);
         args
     });
     c.export_failure = None;
@@ -2927,6 +2932,10 @@ mod source_link_tests {
         confirm_pdf(&mut app, &shown);
         assert!(app.provenance.sof.saves.is_empty());
         app.provenance.sof.case.as_mut().unwrap().proof = false;
+        assert!(!unsigned(&app));
+        // Nor does one that was asked for about another deposit.
+        let case = app.provenance.sof.case.as_mut().unwrap();
+        (case.proof, case.held) = (true, held::missing_signature().about("another"));
         assert!(!unsigned(&app));
         let case = app.provenance.sof.case.as_mut().unwrap();
         (case.proof, case.held) = (true, held::Held::default());

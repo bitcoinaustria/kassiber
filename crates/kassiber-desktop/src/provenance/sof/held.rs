@@ -41,19 +41,21 @@ impl Held {
             .unwrap_or_default()
     }
 
-    fn signs(&self) -> bool {
-        self.on && !self.wallets().is_empty()
+    /// Whether the wallets of the path to `deposit` sign. Another one may be on screen by now.
+    fn signs(&self, deposit: &str) -> bool {
+        self.on && self.deposit == deposit && !self.wallets().is_empty()
     }
 
     /// Whether a signature the user asked for is still missing.
-    pub(super) fn waits(&self) -> bool {
+    pub(super) fn waits(&self, deposit: &str) -> bool {
         let given = &self.signatures[..self.wallets().len()];
-        self.signs() && given.iter().any(|text| text.text.trim().is_empty())
+        self.signs(deposit) && given.iter().any(|text| text.text.trim().is_empty())
     }
 
-    /// Adds the signatures to an export with a proof.
-    pub(super) fn sign(&self, args: &mut Value) {
-        let Some(signers) = self.signers.as_ref().filter(|_| self.signs()) else {
+    /// Adds the signatures to an export with a proof about `deposit`.
+    pub(super) fn sign(&self, deposit: &str, args: &mut Value) {
+        let signers = self.signers.as_ref();
+        let Some(signers) = signers.filter(|_| self.signs(deposit)) else {
             return;
         };
         let wallets = self.wallets().iter().zip(&self.signatures);
@@ -244,6 +246,16 @@ pub(super) fn scene(app: &mut App) {
     }
 }
 
+#[cfg(test)]
+impl Held {
+    pub(super) fn about(self, deposit: &str) -> Self {
+        Self {
+            deposit: deposit.into(),
+            ..self
+        }
+    }
+}
+
 /// One wallet, chosen to sign, that has not.
 #[cfg(test)]
 pub(super) fn missing_signature() -> Held {
@@ -278,17 +290,21 @@ mod tests {
         let plain = json!({"proof": true});
         let signed = |held: &Held| {
             let mut args = plain.clone();
-            held.sign(&mut args);
+            held.sign("", &mut args);
             args
         };
         // Offered is not chosen.
-        assert_eq!((held.waits(), signed(&held)), (false, plain.clone()));
+        assert_eq!((held.waits(""), signed(&held)), (false, plain.clone()));
         held.on = true;
         held.signatures[1] = TextEdit::new("HxB=");
-        assert!(held.waits());
+        assert!(held.waits(""));
         // Mail and terminals wrap a signature.
         held.signatures[0] = TextEdit::new(" IAbc\n def= ");
-        assert!(!held.waits());
+        assert!(!held.waits(""));
+        // Another deposit has nothing to do with these.
+        let mut other = plain.clone();
+        held.sign("another", &mut other);
+        assert_eq!(other, plain);
         assert_eq!(
             signed(&held),
             json!({"proof": true, "signatures": ["w0=IAbcdef=", "w1=HxB="],
@@ -298,8 +314,31 @@ mod tests {
         for wallets in [0, MOST + 1] {
             let mut other = self::held(wallets);
             other.on = true;
-            assert_eq!((other.waits(), signed(&other)), (false, plain.clone()));
+            assert_eq!((other.waits(""), signed(&other)), (false, plain.clone()));
         }
+    }
+
+    /// The user goes back to the list and picks another deposit, with the proof still chosen.
+    #[test]
+    fn another_deposit_is_asked_about_once_and_starts_unsigned() {
+        let mut app = crate::app::tests::quiet_app();
+        let mut case = Case::new(&Draft::default(), "");
+        case.held = missing_signature().about("old");
+        app.provenance.sof.case = Some(case);
+        let preview = &mut app.provenance.sof.preview;
+        preview.current = "key".into();
+        let shown = json!({"target": {"transaction_id": "new"}});
+        preview.cache.insert("key".into(), shown);
+        app.sent.clear();
+        ask(&mut app);
+        ask(&mut app);
+        assert_eq!(app.sent.len(), 1);
+        assert_eq!(
+            (app.sent[0].0.as_str(), &app.sent[0].1["transaction"]),
+            (KIND, &json!("new"))
+        );
+        let held = &app.provenance.sof.case.as_ref().unwrap().held;
+        assert!(!held.on && held.signers.is_none() && !held.waits("new"));
     }
 
     #[test]
