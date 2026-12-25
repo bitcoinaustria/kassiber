@@ -584,6 +584,7 @@ mod bitvavo_api;
 mod desktop_api;
 mod kraken_api;
 mod retries;
+mod tax_tool_first;
 
 use loopback::{backend, run, serve};
 use std::sync::atomic::{AtomicBool, Ordering};

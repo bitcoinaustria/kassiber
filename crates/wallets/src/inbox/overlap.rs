@@ -5,6 +5,7 @@ use super::super::{
     dec, exchange_api, integer_or_zero, repeat, string, synthetic_csv_identity, Decimal, Fields,
     Format,
 };
+use super::same::near;
 use super::Normal;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -227,9 +228,9 @@ impl Terms {
             // A fee-only row is its fee.
             return debit(self) == debit(other);
         }
-        self.amount == other.amount
-            || debit(self) == debit(other)
-            || principal(self) == principal(other)
+        near(&[self.amount], &[other.amount])
+            || near(&[debit(self)], &[debit(other)])
+            || near(&[principal(self)], &[principal(other)])
     }
 }
 

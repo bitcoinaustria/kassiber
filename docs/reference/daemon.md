@@ -1576,7 +1576,8 @@ with `import_preview_stale`. Only direct desktop requests resolve `inbox`.
 Planning and importing require `expected_scope`, the same `paths` and `files`
 containing the reviewed `{index, digest}` pairs, ready or not. Both take
 optional `choices`, one object per file: `index` and any of `wallet` (an ID or
-`"new"`), `label`, `timezone` and `overlap` (`"import"` or `"skip"`).
+`"new"`), `label`, `timezone`, `overlap` (`"import"` or `"skip"`) and `rows`
+(`"skip"`, for a file with `can_skip`).
 `ui.wallets.inbox_plan` simulates the imports locally and returns the fresh
 scan, a `token` and
 
@@ -1599,7 +1600,8 @@ See [what each answer means](smart-import.md#decisions).
 requires that token, a nonempty `selected` list of unique proposed indices
 and `confirm: true`. A refusal carries `details.cause`. The server recomputes the plan and verifies the active
 book and input revision under the write lock. It commits all selected
-imports together and returns per-file `batch_id` and `wallet_id`, counts, journal
+imports together and returns per-file `batch_id` and `wallet_id`, counts, the
+[`held_rows`](smart-import.md#what-each-file-adds), journal
 status and `undo`, an opaque id or null if nothing changed. The session goes
 on, because it alone remembers how to take the import back.
 
@@ -1612,6 +1614,12 @@ several newest first. A refusal is `inbox_undo_unavailable` with
 newer one still in the book, or `expired` when this process does not know the
 id (undone already, a lock or a restart).
 None of these operations is a chat or MCP tool.
+
+An edit that includes or excludes a row
+[held by an import](smart-import.md#rows-the-book-already-has) can change a
+second transaction. The answer names it: `set_aside` or `counts_again`. If the
+row could repeat several, the edit is refused with `held_row_unclear` and
+`details.transactions`.
 
 `ui.reports.private_origins` requires `expected_scope` with the open workspace
 and profile IDs. The daemon checks the scope again in the report's SQLite

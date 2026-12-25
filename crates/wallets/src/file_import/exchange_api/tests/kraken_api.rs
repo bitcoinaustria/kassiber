@@ -6,7 +6,7 @@ use serde_json::Value as J;
 
 /// A Kraken that answers `Ledgers` with `ledger` and `TradesHistory` with
 /// `trades`, each in one page.
-fn kraken(ledger: Vec<(&str, J)>, trades: Vec<(&str, J)>) -> loopback::Fake {
+pub(super) fn kraken(ledger: Vec<(&str, J)>, trades: Vec<(&str, J)>) -> loopback::Fake {
     let page = |rows: &[(&str, J)]| {
         let rows: serde_json::Map<String, J> = rows
             .iter()
@@ -29,7 +29,7 @@ fn kraken(ledger: Vec<(&str, J)>, trades: Vec<(&str, J)>) -> loopback::Fake {
 }
 
 /// A ledger row at `time`.
-fn row(kind: &str, asset: &str, amount: &str, fee: &str, refid: &str, time: i64) -> J {
+pub(super) fn row(kind: &str, asset: &str, amount: &str, fee: &str, refid: &str, time: i64) -> J {
     let mut row = json!({"type": kind, "asset": asset, "amount": amount, "fee": fee, "time": time, "aclass": "currency"});
     if !refid.is_empty() {
         row["refid"] = json!(refid);
@@ -42,7 +42,7 @@ fn with(mut row: J, key: &str, value: &str) -> J {
 }
 
 /// The Kraken wallet a sync finds by label, in `scope`.
-fn wallet(scope: &'static str) -> impl Fn(&Connection) {
+pub(super) fn wallet(scope: &'static str) -> impl Fn(&Connection) {
     move |conn: &Connection| {
         conn.execute(
             "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('kw','ws','p','Kraken','kraken',?,'2025-01-01')",

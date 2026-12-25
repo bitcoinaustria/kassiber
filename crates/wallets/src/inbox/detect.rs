@@ -66,7 +66,7 @@ fn secret_field(json: &str) -> bool {
 /// A workbook's one provider table, read as the cells store it. Empty and
 /// note sheets, links, comments and titles above the table are left aside.
 /// What could change an amount or hide a row leaves the file to the mapping.
-fn spreadsheet(book: workbook::Workbook) -> Candidate {
+fn spreadsheet(book: workbook::Workbook, skip: bool) -> Candidate {
     use workbook::{SheetKind, SheetState};
     let mapping = || Candidate::ask(Format::Ledger.name(), "map_columns");
     if workbook::Artifacts::extract(&book).holds_signing_material(&book, signing_material) {
@@ -117,7 +117,7 @@ fn spreadsheet(book: workbook::Workbook) -> Candidate {
         }
         records.push(values);
     }
-    let candidate = table(None, records);
+    let candidate = table(None, records, skip);
     if candidate.format == "unknown" && candidate.status != "blocked" {
         return mapping();
     }
@@ -143,12 +143,21 @@ pub(super) fn has_zip_header(bytes: &[u8]) -> bool {
 }
 
 pub(super) fn classify(bytes: &[u8]) -> Candidate {
+    inspect(bytes, false)
+}
+
+/// The file without the rows its reader cannot read, as the user asked for.
+pub(super) fn classify_readable(bytes: &[u8]) -> Candidate {
+    inspect(bytes, true)
+}
+
+fn inspect(bytes: &[u8], skip: bool) -> Candidate {
     if has_zip_header(bytes) {
         let Ok(book) = workbook::Workbook::spreadsheet_bytes(bytes.to_vec(), ".xlsx".to_owned())
         else {
             return Candidate::blocked("unsupported_archive");
         };
-        return spreadsheet(book);
+        return spreadsheet(book, skip);
     }
     if bytes.starts_with(b"%PDF-")
         || bytes.starts_with(b"\x89PNG\r\n\x1a\n")
@@ -157,7 +166,7 @@ pub(super) fn classify(bytes: &[u8]) -> Candidate {
         return Candidate::ask("document", "review_evidence");
     }
     match csv::utf8(bytes) {
-        Ok(text) => classify_text(text),
+        Ok(text) => classify_text(text, skip),
         Err(_) => latin1_statement(bytes),
     }
 }
@@ -167,7 +176,7 @@ pub(super) fn classify(bytes: &[u8]) -> Candidate {
 fn latin1_statement(bytes: &[u8]) -> Candidate {
     if !bytes.contains(&0) {
         let text: String = bytes.iter().map(|&b| char::from(b)).collect();
-        let item = classify_text(&zeroize::Zeroizing::new(text));
+        let item = classify_text(&zeroize::Zeroizing::new(text), false);
         if is_statement(item.format) {
             return item;
         }
@@ -175,7 +184,7 @@ fn latin1_statement(bytes: &[u8]) -> Candidate {
     Candidate::blocked("opaque_backup")
 }
 
-fn classify_text(text: &str) -> Candidate {
+fn classify_text(text: &str, skip: bool) -> Candidate {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return unknown();
@@ -229,7 +238,7 @@ fn classify_text(text: &str) -> Candidate {
     if json || !text.contains([',', ';', '\t', '|']) {
         return unknown();
     }
-    delimited(text)
+    delimited(text, skip)
 }
 
 fn wasabi(text: &str, count: usize) -> Candidate {
@@ -509,7 +518,7 @@ fn table_hash(records: &[Vec<String>]) -> [u8; 32] {
     hash.finalize().into()
 }
 
-fn delimited(text: &str) -> Candidate {
+fn delimited(text: &str, skip: bool) -> Candidate {
     // Bitpanda writes the owner's name and email address above its header.
     let text = bitpanda::table(text).unwrap_or(text);
     let mut records = Vec::new();
@@ -529,7 +538,7 @@ fn delimited(text: &str) -> Candidate {
         }
         return Candidate::blocked("limit");
     }
-    table(Some(text), records)
+    table(Some(text), records, skip)
 }
 
 enum Recognized {
@@ -645,7 +654,36 @@ fn native(format: Format, text: &str, records: &[Vec<String>]) -> bool {
         && !text.starts_with(['\r', '\n'])
 }
 
-fn table(text: Option<&str>, mut records: Vec<Vec<String>>) -> Candidate {
+/// Where a table no reader knows starts, by headings with a known meaning.
+fn unknown_table(records: &[Vec<String>]) -> Option<(usize, &'static str, &'static str)> {
+    let rows = records.iter().take(MAX_TITLE_ROWS).enumerate();
+    // Titles stand above rows, not alone.
+    let mut rows = rows.filter(|(at, _)| *at == 0 || at + 1 < records.len());
+    rows.find_map(|(at, header)| {
+        if bank(&names(header)) {
+            return Some((at, "bank_csv", "review_evidence"));
+        }
+        let (map, _) = ledger::infer_columns(header);
+        let known = |key: &&str| !map[*key].is_null();
+        (known(&"date") && ["amount", "sent", "received"].iter().any(known)).then_some((
+            at,
+            Format::Ledger.name(),
+            "map_columns",
+        ))
+    })
+}
+
+fn bank(names: &BTreeSet<String>) -> bool {
+    ["booking date", "buchungstag", "buchungsdatum"]
+        .iter()
+        .any(|key| names.contains(*key))
+        && (["amount", "betrag", "debit", "credit", "soll", "haben"]
+            .iter()
+            .any(|key| names.contains(*key))
+            || names.iter().any(|name| name.starts_with("betrag (")))
+}
+
+fn table(text: Option<&str>, mut records: Vec<Vec<String>>, skip: bool) -> Candidate {
     let total = records.len();
     records.retain(|r| r.iter().any(|cell| !cell.trim().is_empty()));
     // Its other reader does not know those names, so no path is saved for it.
@@ -669,34 +707,27 @@ fn table(text: Option<&str>, mut records: Vec<Vec<String>>) -> Candidate {
     let names = names(header);
     let count = records.len() - 1;
     let recognized = recognize(&names);
-    let bank = ["booking date", "buchungstag", "buchungsdatum"]
-        .iter()
-        .any(|key| names.contains(*key))
-        && (["amount", "betrag", "debit", "credit", "soll", "haben"]
-            .iter()
-            .any(|key| names.contains(*key))
-            || names.iter().any(|name| name.starts_with("betrag (")));
     let format = match recognized {
         Recognized::Several => return Candidate::ask("unknown", "ambiguous"),
-        Recognized::Provider(_) if bank => return Candidate::ask("unknown", "ambiguous"),
+        Recognized::Provider(_) if bank(&names) => return Candidate::ask("unknown", "ambiguous"),
         Recognized::Provider(format) => format,
-        Recognized::Nothing if bank => {
-            return Candidate::ask("bank_csv", "review_evidence").with_rows(count)
-        }
         Recognized::Nothing => {
-            let (map, _) = ledger::infer_columns(header);
-            let ledger = !map["date"].is_null()
-                && ["amount", "sent", "received"]
-                    .iter()
-                    .any(|key| !map[*key].is_null());
-            let regular = count > 0
-                && header.len() >= 3
-                && names.len() == header.len()
-                && records.iter().all(|row| row.len() == header.len());
-            if ledger || regular {
-                return Candidate::ask(Format::Ledger.name(), "map_columns").with_rows(count);
-            }
-            return unknown();
+            return match unknown_table(&records) {
+                Some((at, format, reason)) => {
+                    Candidate::ask(format, reason).with_rows(records.len() - at - 1)
+                }
+                // Any other table the column matching can show.
+                None => match text.and_then(table_match::heading) {
+                    // It splits rows whose amounts have a comma correctly.
+                    Some((header, rows)) if bank(&self::names(&header)) => {
+                        Candidate::ask("bank_csv", "review_evidence").with_rows(rows)
+                    }
+                    Some((_, rows)) => {
+                        Candidate::ask(Format::Ledger.name(), "map_columns").with_rows(rows)
+                    }
+                    None => unknown(),
+                },
+            };
         }
     };
     let width = header.len();
@@ -723,33 +754,92 @@ fn table(text: Option<&str>, mut records: Vec<Vec<String>>) -> Candidate {
         return Candidate::issue(format, 0, None, "empty");
     }
     // A missing or extra cell may have shifted every value after it.
+    let mut shifted = BTreeSet::new();
     for (index, row) in records.iter_mut().enumerate().skip(1) {
         if row.len() > width && row[width..].iter().all(|cell| cell.trim().is_empty()) {
             row.truncate(width);
             trimmed = true;
         }
         if row.len() != width {
-            return Candidate::issue(format, count, Some(index), "columns");
+            shifted.insert(index);
         }
     }
-    let own = text.filter(|text| {
-        !trimmed && total == records.len() && (format.migration() || native(format, text, &records))
-    });
-    let rewritten = (own.is_none() && !format.migration()).then(|| written(format, &records));
     let hash = Some(table_hash(&records));
-    let mut item = if format == Format::Bisq {
-        Candidate::ask(format.name(), "choose_timezone").with_rows(count)
-    } else {
-        let text = rewritten.as_deref().or(own).unwrap_or_default();
-        validate(format, text, &records)
+    let can_skip = one_by_one(format);
+    let mut unreadable = 0;
+    let mut drop = |records: &mut Vec<Vec<String>>, rows: &BTreeSet<usize>| {
+        let mut at = 0..;
+        records.retain(|_| !rows.contains(&at.next().expect("a row")));
+        unreadable += rows.len();
+    };
+    if let Some(&first) = shifted.first() {
+        if !(skip && can_skip) {
+            return Candidate {
+                table_hash: hash,
+                can_skip,
+                ..Candidate::issue(format, count, Some(first), "columns")
+            };
+        }
+        drop(&mut records, &shifted);
+        trimmed = true;
+    }
+    let mut item = loop {
+        let own = text.filter(|text| {
+            !trimmed
+                && total == records.len()
+                && (format.migration() || native(format, text, &records))
+        });
+        let rewritten = (own.is_none() && !format.migration()).then(|| written(format, &records));
+        let mut item = if format == Format::Bisq {
+            Candidate::ask(format.name(), "choose_timezone").with_rows(count)
+        } else {
+            let text = rewritten.as_deref().or(own).unwrap_or_default();
+            validate(format, text, &records)
+        };
+        item.native = own.is_some();
+        item.text = rewritten;
+        // A row is only left out alone where no other row belongs to it.
+        item.can_skip = can_skip
+            && item.reason == "review_rows"
+            && item.issue.is_some_and(|(row, _)| row.is_some());
+        if !(skip && item.can_skip) {
+            break item;
+        }
+        let alone = issues::unreadable(format, &records);
+        let named = item.issue.and_then(|(row, _)| row).into_iter().collect();
+        drop(&mut records, if alone.is_empty() { &named } else { &alone });
+        trimmed = true;
     };
     item.table_hash = hash;
-    item.native = own.is_some();
-    item.text = rewritten;
+    item.unreadable = unreadable as i64;
+    if let Some(reading) = &mut item.reading {
+        reading.leave_unreadable(item.unreadable);
+    }
+    item.rows = Some(count);
     if format.migration() && item.status == "ready" {
         item.table = Some(records);
     }
     item
+}
+
+/// Readers that take one source row at a time. Elsewhere a trade, its fee and
+/// its reversal can be rows of their own, and one of them read without the
+/// others would book something that never happened.
+pub(super) fn one_by_one(format: Format) -> bool {
+    format.migration()
+        || matches!(
+            format,
+            Format::LedgerLive
+                | Format::Binance
+                | Format::Coinfinity
+                | Format::Bull
+                | Format::BullWallet
+                | Format::River
+                | Format::TwentyOne
+                | Format::Phoenix
+                | Format::BtcpayCsv
+                | Format::Bitstamp
+        )
 }
 
 /// Reads the whole export the way an import will, for the widest assets it

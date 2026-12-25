@@ -22,7 +22,7 @@ fn invalid(cause: &'static str) -> AppError {
         "selection" => "Select one or more files of the reviewed plan, each once.",
         "files" => "Send the files of the preview, each once, as {index, digest}.",
         "choices" => {
-            "Each choice names one file by index and may set wallet, label, timezone and overlap."
+            "Each choice names one file by index and may set wallet, label, timezone, overlap and rows."
         }
         _ => "The import request holds a field Kassiber does not know.",
     };
@@ -51,6 +51,8 @@ pub(super) struct Choice {
     pub(super) timezone: Option<String>,
     /// `Some(true)`: import it although parts are covered or conflict.
     pub(super) overlap: Option<bool>,
+    /// Import it without the rows its reader cannot read.
+    pub(super) skip_rows: bool,
 }
 
 fn choices(args: &Value) -> Result<BTreeMap<usize, Choice>, AppError> {
@@ -81,6 +83,7 @@ fn choices(args: &Value) -> Result<BTreeMap<usize, Choice>, AppError> {
                 "overlap" if matches!(text, "import" | "skip") => {
                     choice.overlap = Some(text == "import")
                 }
+                "rows" if text == "skip" => choice.skip_rows = true,
                 _ => return Err(bad()),
             }
         }
@@ -188,7 +191,10 @@ pub fn keeping(
     }
     let selected = apply.then(|| selection(&args)).transpose()?;
     let choices = choices(&args)?;
-    let mut scan = Scan::run(&paths, true);
+    let skip = choices.iter().filter(|(_, choice)| choice.skip_rows);
+    let mut scan = Scan::new(true);
+    scan.skip = skip.map(|(index, _)| *index).collect();
+    scan.read(&paths);
     // The comparison only orders the files. Each row is checked below, so a
     // selection beyond its bounds can still be planned.
     scan.overlap.annotate(&mut scan.files, !scan.truncated);
@@ -282,7 +288,14 @@ pub fn keeping(
             scan.files,
             choices
                 .iter()
-                .map(|(index, c)| json!([index, c.wallet, c.label, c.timezone, c.overlap]))
+                .map(|(index, c)| json!([
+                    index,
+                    c.wallet,
+                    c.label,
+                    c.timezone,
+                    c.overlap,
+                    c.skip_rows
+                ]))
                 .collect::<Vec<_>>(),
             shown,
             decisions
@@ -326,6 +339,7 @@ pub fn keeping(
             mut item,
             wallet,
             batch,
+            held,
         } = step
             .run(&lock, (&workspace, profile), &mut created)
             .map_err(|_| stale("plan_changed"))?;
@@ -340,6 +354,9 @@ pub fn keeping(
         }
         item["batch_id"] = json!(batch);
         item["wallet_id"] = json!(wallet);
+        if !held.is_empty() {
+            item["held_rows"] = json!(held);
+        }
         receipt.push(item);
     }
     receipt.sort_by_key(|item| item["index"].as_u64());

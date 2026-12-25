@@ -2386,6 +2386,18 @@ fn a_tool_wallet_stops_reading_its_file_whole_once_rows_stay_out() {
         assert!(!saved(&desk));
         assert_eq!(balance(&desk), 3_000_000_000);
     }
+    // So would one that continues where the tool's file ended: the tool's next
+    // export has those rows too.
+    let desk = fresh_book();
+    let tool = desk.base_path().join("tool.csv");
+    fs::write(&tool, blockpit(&[SHARED, BUY])).unwrap();
+    import(&desk, json!([tool]), json!([]));
+    let own = desk.base_path().join("own.csv");
+    fs::write(&own, stamp_history(&[20])).unwrap();
+    let receipt = import(&desk, json!([own]), json!([]));
+    assert_eq!(receipt["items"][0]["sync_stopped"], true, "{receipt}");
+    assert!(!saved(&desk));
+    assert_eq!(balance(&desk), 5_000_000_000);
 }
 
 #[test]
@@ -2591,19 +2603,16 @@ fn a_swap_stays_whole_and_is_never_held() {
     assert_eq!(books(&desk), books(&control));
 
     // Only one asset agrees: a held swap could not be paired once taken, so
-    // this stays a question, and its answer never books the leg twice.
+    // it is left out by name, whatever was answered.
     let desk = fresh_book();
     let path = folder(&desk, &[tool]);
     import(&desk, json!([path]), json!([]));
     let other = swaps.replace(",2100,", ",2200,");
     fs::write(path.join("1"), format!("{header}{other}{deposit}")).unwrap();
-    let (plan, _) = folder_plan(&desk, &path);
-    assert_eq!(
-        plan["decisions"][0]["detail"]["reason"], "partly_booked",
-        "{plan}"
-    );
     let answer = json!([{"index":1,"overlap":"import"}]);
     let receipt = import(&desk, json!([path]), answer);
+    let left_out = json!([{"reason":"unclear_swap","count":3}]);
+    assert_eq!(receipt["items"][0]["left_out"], left_out, "{receipt}");
     assert_eq!(receipt["imported"], 1, "{receipt}");
 }
 
@@ -3114,4 +3123,492 @@ fn undo_also_takes_back_the_transfer_the_journals_linked() {
     assert_eq!(count("custody_components"), 0);
     assert_restored(&desk, &before);
     session.daemon.exit_cleanly();
+}
+
+/// A CoinTracking export of these rows.
+fn cointracking(rows: &[&str]) -> String {
+    let header = COINTRACKING.lines().next().unwrap();
+    format!("{header}\n{}\n", rows.join("\n"))
+}
+
+/// Drops these files one after the other and returns the last receipt.
+fn one_by_one(desk: &Desk, files: &[&str]) -> Value {
+    let mut receipt = Value::Null;
+    for (at, body) in files.iter().enumerate() {
+        let path = desk.base_path().join(format!("drop-{at}.csv"));
+        fs::write(&path, body).unwrap();
+        receipt = import(desk, json!([path]), json!([]));
+    }
+    receipt
+}
+
+/// The counted quantity of one asset in msat.
+fn holding(desk: &Desk, asset: &str) -> i64 {
+    desk.connection()
+        .query_row(
+            "SELECT COALESCE(sum(CASE direction WHEN 'inbound' THEN amount ELSE -amount END),0)
+             FROM transactions WHERE excluded=0 AND asset=?",
+            [asset],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+const VAVO_ETH: &str = "Timezone,Date,Time,Type,Currency,Amount,Quote Currency,Quote Price,Received / Paid Currency,Received / Paid Amount,Fee currency,Fee amount,Status,Transaction ID\nUTC,2024-07-09,02:00:00,buy,ETH,1.2345678912,EUR,2500,EUR,-3086.67,EUR,0.25,Completed,a1\n";
+
+#[test]
+fn a_tax_tool_first_speaks_for_its_accounts_time() {
+    // Rounded to eight decimals an hour later, under any account name.
+    for account in ["Bitvavo", "My exchange", ""] {
+        let row =
+            format!("Trade,1.23456789,ETH,3086.42,EUR,0.25,EUR,{account},,,2024-07-09T03:00:00Z,");
+        for files in [
+            [&cointracking(&[&row])[..], VAVO_ETH],
+            [VAVO_ETH, &cointracking(&[&row])],
+        ] {
+            let desk = fresh_book();
+            one_by_one(&desk, &files);
+            let counted = holding(&desk, "ETH");
+            assert!(
+                (counted - 123_456_789_000).abs() < 1000,
+                "{account} {counted}"
+            );
+        }
+    }
+    // Between the tool's first and last row of that account nothing counts
+    // beside it, near or not, and not on request either. Before and after, it
+    // does.
+    let tool = cointracking(&[
+        "Trade,0.01,BTC,400,EUR,2,EUR,Bitstamp,,,2024-01-05T10:30:00Z,",
+        "Trade,0.03,BTC,900,EUR,2,EUR,Bitstamp,,,2024-01-20T10:30:00Z,",
+    ]);
+    let own =
+        stamp_history(&[1, 5, 12, 19, 28]).replace("01-05T10:00:00Z,0.02", "01-05T10:00:00Z,0.01");
+    let own = own.replace("0.01000000,BTC,600.00", "0.01000000,BTC,300.00");
+    for overlap in [Value::Null, json!("import")] {
+        let desk = fresh_book();
+        one_by_one(&desk, &[&tool]);
+        let path = desk.base_path().join("own.csv");
+        fs::write(&path, &own).unwrap();
+        let choice = json!([{"index":1,"overlap":overlap}]);
+        let receipt = import(&desk, json!([path]), choice);
+        assert_eq!(receipt["items"][0]["held"], 3, "{receipt}");
+        assert_eq!(balance(&desk), 8_000_000_000, "{receipt}");
+    }
+}
+
+#[test]
+fn a_swap_the_tool_may_have_is_left_out_by_name() {
+    let bn = "User_ID,UTC_Time,Account,Operation,Coin,Change,Remark\n1,2021-02-02 10:00:00,Spot,Transaction Spend,ETH,-2.123456789,\n1,2021-02-02 10:00:00,Spot,Transaction Buy,BTC,0.1,\n1,2021-01-02 10:00:00,Spot,Deposit,ETH,5.123456789,\n1,2021-01-20 10:00:00,Spot,Transaction Spend,ETH,-1,\n1,2021-01-20 10:00:00,Spot,Transaction Buy,BTC,0.04,\n";
+    let tool = cointracking(&[
+        "Deposit,5.12345679,ETH,,,,,Binance,,,2021-01-02T11:00:00Z,",
+        "Trade,0.1,BTC,2.12345679,ETH,,,Binance,,,2021-02-02T11:00:00Z,",
+    ]);
+    let desk = fresh_book();
+    let receipt = one_by_one(&desk, &[&tool, bn]);
+    let item = &receipt["items"][0];
+    // The rounded swap is the tool's. The other one the tool never showed, in
+    // a time it covers, so it is named and not booked.
+    assert_eq!(
+        (&item["in_book"], &item["held"]),
+        (&json!(2), &json!(1)),
+        "{receipt}"
+    );
+    assert_eq!(
+        item["left_out"],
+        json!([{"reason":"unclear_swap","count":2}])
+    );
+    assert_eq!(holding(&desk, "BTC"), 10_000_000_000);
+    assert_eq!(holding(&desk, "ETH"), 300_000_000_000);
+}
+
+#[test]
+fn a_tax_tool_with_another_clock_repeats_none_of_its_rows() {
+    let rows = |hour: usize, note: &str| {
+        cointracking(&[
+            &format!("Deposit,1.5,BTC,,,,,Wallet A,,{note},2021-01-01T{hour}:00:00Z,"),
+            &format!("Trade,0.01,BTC,200,EUR,,,Cash,,{note},2023-02-01T{hour}:00:00Z,"),
+            &format!("Deposit,2,ETH,,,,,Wallet A,,,2023-02-02T{hour}:00:00Z,"),
+            &format!("Trade,0.05,BTC,1,ETH,,,Wallet A,,,2023-02-03T{hour}:00:00Z,"),
+            &format!("Withdrawal,,,0.5,BTC,,,Wallet A,,{note},2024-01-01T{hour}:00:00Z,"),
+        ])
+    };
+    for (hour, note) in [(11, ""), (12, "my note")] {
+        for one_drop in [false, true] {
+            let desk = fresh_book();
+            let (before, after) = (rows(10, ""), rows(hour, note));
+            if one_drop {
+                let path = folder(&desk, &[&before, &after]);
+                import(&desk, json!([path]), json!([]));
+            } else {
+                one_by_one(&desk, &[&before, &after]);
+            }
+            assert_eq!(balance(&desk), 106_000_000_000, "{hour} {one_drop}");
+            assert_eq!(holding(&desk, "ETH"), 100_000_000_000);
+        }
+    }
+    // One withdrawal a year is no shifted one.
+    let desk = fresh_book();
+    let yearly = |year: &str| {
+        rows(10, "")
+            .replace("2024-", year)
+            .replace("2023-", "2019-")
+    };
+    one_by_one(&desk, &[&yearly("2024-")]);
+    let next = cointracking(&["Withdrawal,,,0.5,BTC,,,Wallet A,,,2025-01-01T10:00:00Z,"]);
+    one_by_one(&desk, &[&next]);
+    assert_eq!(balance(&desk), 56_000_000_000);
+}
+
+/// What the reports say the book holds and what it cost.
+fn sheet(desk: &Desk) -> Vec<(String, f64, f64)> {
+    let run = |args: &[&str]| {
+        let output = desk.command(args).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    run(&["journals", "process"]);
+    let rows = run(&["reports", "balance-sheet"]);
+    let row = |row: &Value| {
+        let number = |key: &str| row[key].as_f64().unwrap();
+        let asset = row["asset"].as_str().unwrap().to_owned();
+        (asset, number("quantity"), number("cost_basis"))
+    };
+    rows["data"].as_array().unwrap().iter().map(row).collect()
+}
+
+#[test]
+fn counting_a_held_row_sets_the_one_it_repeats_aside() {
+    let tool = cointracking(&["Trade,0.02,BTC,590,EUR,,,Bitstamp,,,2024-01-02T11:00:00Z,"]);
+    let desk = fresh_book();
+    one_by_one(&desk, &[&tool, BITSTAMP]);
+    let held = waiting(&desk);
+    assert_eq!(held.len(), 1);
+    assert_eq!(sheet(&desk), [("BTC".into(), 0.02, 590.0)]);
+    let update = |args: Value| ask(&desk, "ui.transactions.metadata.update", &args);
+    let excluded = |id: &str| -> bool {
+        let sql = "SELECT excluded FROM transactions WHERE id=?";
+        desk.connection()
+            .query_row(sql, [id], |r| r.get(0))
+            .unwrap()
+    };
+    let done = update(json!({"transaction":held[0],"excluded":false}));
+    let other = done["data"]["set_aside"].as_str().unwrap().to_owned();
+    assert!(excluded(&other) && !excluded(&held[0]), "{done}");
+    assert_eq!(sheet(&desk), [("BTC".into(), 0.02, 600.0)]);
+    // Neither file brings the other version back.
+    one_by_one(&desk, &[&tool, BITSTAMP]);
+    assert_eq!(balance(&desk), 2_000_000_000);
+
+    // Taking the answer back counts the tool's row again, and so does
+    // excluding the row by hand.
+    let history = ask(
+        &desk,
+        "ui.transactions.history",
+        &json!({"transaction":held[0]}),
+    );
+    let event = history["data"]["events"][0]["id"].clone();
+    let undo = json!({"transaction":held[0],"event":event,"require_current":true,
+        "expected_scope":{"workspace_id":"w","profile_id":"p"}});
+    let undone = ask(&desk, "ui.transactions.history.revert", &undo);
+    assert_eq!(undone["data"]["counts_again"], json!(other), "{undone}");
+    assert!(!excluded(&other) && excluded(&held[0]), "{undone}");
+    assert_eq!(sheet(&desk), [("BTC".into(), 0.02, 590.0)]);
+    update(json!({"transaction":held[0],"excluded":false}));
+    let done = update(json!({"transaction":held[0],"excluded":true}));
+    assert_eq!(done["data"]["counts_again"], json!(other), "{done}");
+    // Counting the one again sets the other aside, whichever it is.
+    update(json!({"transaction":held[0],"excluded":false}));
+    let done = update(json!({"transaction":other,"excluded":false}));
+    assert_eq!(done["data"]["set_aside"], json!(held[0]), "{done}");
+    assert_eq!(balance(&desk), 2_000_000_000);
+}
+
+#[test]
+fn a_held_row_that_could_repeat_several_says_so() {
+    let row =
+        |hour: usize| format!("Trade,0.02,BTC,600,EUR,,,Bitstamp,,,2024-01-02T{hour}:00:00Z,");
+    let desk = fresh_book();
+    one_by_one(&desk, &[&cointracking(&[&row(11), &row(15)]), BITSTAMP]);
+    let held = waiting(&desk);
+    let include = json!({"transaction":held[0],"excluded":false});
+    let refused = ask(&desk, "ui.transactions.metadata.update", &include);
+    assert_eq!(refused["error"]["code"], "held_row_unclear", "{refused}");
+    let others = refused["error"]["details"]["transactions"]
+        .as_array()
+        .unwrap();
+    assert_eq!(others.len(), 2, "{refused}");
+    assert_eq!(
+        (waiting(&desk), balance(&desk)),
+        (held.clone(), 4_000_000_000)
+    );
+    // Saying which it was settles it.
+    let which = json!({"transaction":others[1],"excluded":true});
+    ask(&desk, "ui.transactions.metadata.update", &which);
+    let done = ask(&desk, "ui.transactions.metadata.update", &include);
+    assert_eq!(done["data"]["excluded"], false, "{done}");
+    assert_eq!(balance(&desk), 4_000_000_000);
+}
+
+#[test]
+fn alike_trades_at_two_exchanges_are_two_trades() {
+    let strike = "Reference,Date & Time (UTC),Transaction Type,Amount EUR,Fee EUR,Amount BTC,Fee BTC,BTC Price,Destination,Description,Transaction Hash,Note\ns1,1/2/2024 10:00,Purchase,-601,1,0.02,,30000,,,,\n";
+    let river = "Date,Sent Amount,Sent Currency,Received Amount,Received Currency,Fee Amount,Fee Currency,Tag\n2024-01-02 10:00:00,600,EUR,0.02,BTC,1,EUR,Buy\n";
+    let ledger = "Operation Date,Currency Ticker,Operation Type,Operation Amount,Operation Fees,Operation Hash\n2024-01-02T10:00:00Z,BTC,IN,0.02,0,\n";
+    for files in [[BITSTAMP, strike], [strike, river], [river, BITSTAMP]] {
+        let desk = fresh_book();
+        let path = folder(&desk, &files);
+        let receipt = import(&desk, json!([path]), json!([]));
+        assert_eq!(balance(&desk), 4_000_000_000, "{receipt}");
+    }
+    // A wallet's own history at that very moment may show the same coins: it
+    // is stored where the user sees it, never dropped.
+    let desk = fresh_book();
+    let receipt = one_by_one(&desk, &[BITSTAMP, ledger]);
+    assert_eq!(receipt["items"][0]["held"], 1, "{receipt}");
+    assert_eq!(balance(&desk), 2_000_000_000);
+}
+
+#[test]
+fn the_same_drop_makes_the_same_plan_every_time() {
+    let desk = fresh_book();
+    let tool = blockpit(&[
+        &SHARED.replace("T10:", "T11:"),
+        "2024-03-02T11:00:00Z,Kraken,Trade,EUR,600,BTC,0.03,,,,kk",
+    ]);
+    let second = cointracking(&[
+        "Trade,0.02,BTC,600,EUR,,,Bitstamp,,,2024-01-02T12:00:00Z,",
+        "Trade,0.03,BTC,600,EUR,,,Kraken,,,2024-03-02T12:00:00Z,",
+    ]);
+    let path = folder(&desk, &[BITSTAMP, &tool, &second]);
+    let mut session = Session::new(&desk);
+    let mut ask = |kind: &str, args: &Value| session.ask(kind, args);
+    let (first, args) = plan_by(&mut ask, json!([path]), json!([]));
+    for _ in 0..12 {
+        let (again, _) = plan_by(&mut ask, json!([path]), json!([]));
+        assert_eq!(again["items"], first["items"]);
+        assert_eq!(again["token"], first["token"]);
+    }
+    let receipt = ask(APPLY, &args);
+    assert_eq!(receipt["data"]["imported"], 2, "{receipt}");
+    session.daemon.exit_cleanly();
+}
+
+#[test]
+fn an_import_wallets_kind_is_no_account_name() {
+    let desk = fresh_book();
+    let tool = "2022-02-01T10:00:00Z,Custom,Trade,EUR,200,BTC,0.01,,,,";
+    one_by_one(
+        &desk,
+        &[&btcpay(&"ab".repeat(32), "0.1"), &blockpit(&[tool])],
+    );
+    assert_eq!(balance(&desk), 11_000_000_000);
+}
+
+#[test]
+fn a_confirmation_lists_the_rows_it_held_with_what_they_are_like() {
+    let desk = fresh_book();
+    let tool = cointracking(&[
+        "Trade,0.02,BTC,590,EUR,,,Bitstamp,,,2024-01-02T11:00:00Z,",
+        "Trade,0.05,BTC,590,EUR,,,Bitstamp,,,2024-01-20T11:00:00Z,",
+    ]);
+    let receipt = one_by_one(&desk, &[&tool, &stamp_history(&[2, 9])]);
+    let item = &receipt["items"][0];
+    let ids = waiting(&desk);
+    let row = |id: &str, day: &str, reason: &str, other: Value| {
+        json!({"transaction_id":id,"date":format!("2024-01-{day}T10:00:00Z"),"direction":"inbound",
+            "amount":"0.02","asset":"BTC","reason":reason,"other":other})
+    };
+    let other = json!({"label":"CoinTracking","date":"2024-01-02T11:00:00Z","direction":"inbound",
+        "amount":"0.02","asset":"BTC"});
+    let rows = json!([
+        row(&ids[0], "02", "repeats", other),
+        row(&ids[1], "09", "covered", Value::Null),
+    ]);
+    assert_eq!((&item["held"], &item["held_rows"]), (&json!(2), &rows));
+
+    // Another amount at the very same moment.
+    let ledger = "Operation Date,Currency Ticker,Operation Type,Operation Amount,Operation Fees,Operation Hash\n2024-01-02T10:00:00Z,BTC,IN,0.03,0,\n";
+    let desk = fresh_book();
+    let receipt = one_by_one(&desk, &[BITSTAMP, ledger]);
+    let held = &receipt["items"][0]["held_rows"][0];
+    assert_eq!(held["reason"], "other_amount", "{receipt}");
+    assert_eq!(held["other"]["label"], "Bitstamp", "{receipt}");
+    // That row is no version of this one: both count once it is taken.
+    include(&desk, &waiting(&desk), true);
+    assert_eq!(balance(&desk), 5_000_000_000);
+
+    // A long list is cut, its count is not.
+    let time = |hour: usize, at: usize| format!("{hour}:{at:02}:00Z");
+    let days: Vec<String> = (0..60)
+        .map(|at| {
+            let time = time(11, at);
+            format!("Trade,0.02,BTC,590,EUR,,,Bitstamp,,,2024-01-02T{time},")
+        })
+        .collect();
+    let rows: Vec<&str> = days.iter().map(String::as_str).collect();
+    let (header, stamp) = BITSTAMP.trim_end().split_once('\n').unwrap();
+    let own: Vec<String> = (0..60)
+        .map(|at| {
+            stamp
+                .replace("2,Main", &format!("{},Main", at + 2))
+                .replace("10:00:00Z", &time(10, at))
+                .replace("9001", &format!("91{at}"))
+        })
+        .collect();
+    let desk = fresh_book();
+    let own = format!("{header}\n{}\n", own.join("\n"));
+    let receipt = one_by_one(&desk, &[&cointracking(&rows), &own]);
+    let item = &receipt["items"][0];
+    assert_eq!(item["held"], 60, "{receipt}");
+    assert_eq!(item["held_rows"].as_array().unwrap().len(), 50);
+}
+
+#[test]
+fn a_file_goes_in_without_its_unreadable_rows_only_when_asked() {
+    let good = stamp_history(&[2, 5]);
+    let wrong = |cell: &str| {
+        stamp_history(&[7])
+            .lines()
+            .nth(1)
+            .unwrap()
+            .replace("2024-01-07T10:00:00Z", cell)
+    };
+    let short = "8,Main Account,Market,Buy";
+    let body = format!(
+        "{good}{}\n{short}\n{}\n",
+        wrong("2024-13-45"),
+        wrong("soon")
+    );
+    let desk = fresh_book();
+    let path = desk.base_path().join("own.csv");
+    fs::write(&path, &body).unwrap();
+    let (plan, _) = selection_plan(&desk, json!([path]));
+    assert_eq!(plan["files"][0]["can_skip"], true, "{plan}");
+    assert_eq!(
+        (&plan["files"][0]["reason"], &plan["items"]),
+        (&json!("review_rows"), &json!([]))
+    );
+
+    let skip = json!([{"index":1,"rows":"skip"}]);
+    let receipt = import(&desk, json!([path]), skip.clone());
+    let item = &receipt["items"][0];
+    assert_eq!(item["imported"], 2, "{receipt}");
+    assert_eq!(item["left_out"], json!([{"reason":"unreadable","count":3}]));
+    // A refresh of that file would stop at those rows.
+    assert_eq!(item["save_sync_path"], false);
+    assert_eq!(balance(&desk), 4_000_000_000);
+    // Corrected, only the missing row is new.
+    fs::write(&path, stamp_history(&[2, 5, 7])).unwrap();
+    let receipt = import(&desk, json!([path]), json!([]));
+    assert_eq!(receipt["imported"], 1, "{receipt}");
+
+    // A tax tool's file the same way.
+    let desk = fresh_book();
+    let path = desk.base_path().join("tool.csv");
+    let tool = cointracking(&[
+        "Trade,0.02,BTC,600,EUR,,,Kraken,,,2024-01-02T10:00:00Z,",
+        "Trade,x,BTC,600,EUR,,,Kraken,,,2024-01-03T10:00:00Z,",
+    ]);
+    fs::write(&path, tool).unwrap();
+    let receipt = import(&desk, json!([path]), skip.clone());
+    assert_eq!(
+        receipt["items"][0]["left_out"],
+        json!([{"reason":"unreadable","count":1}])
+    );
+    assert_eq!(balance(&desk), 2_000_000_000);
+
+    // Half a trade is worse than none, so an export that writes one over
+    // several rows is not taken in parts.
+    let binance = "User_ID,UTC_Time,Account,Operation,Coin,Change,Remark\n1,2021-02-02 10:00:00,Spot,Deposit,BTC,1,\n1,2021-02-03 10:00:00,Spot,Transaction Spend,BTC,-0.1,\n1,2021-02-03 10:00:00,Spot,Transaction Buy,ETH,x,\n";
+    let desk = fresh_book();
+    let path = desk.base_path().join("own.csv");
+    fs::write(&path, binance).unwrap();
+    let (plan, _) = chosen_plan(&desk, json!([path]), skip);
+    assert_eq!(
+        (&plan["files"][0]["reason"], &plan["items"]),
+        (&json!("review_rows"), &json!([])),
+        "{plan}"
+    );
+    assert_eq!(plan["files"][0]["can_skip"], Value::Null, "{plan}");
+}
+
+#[test]
+fn any_readable_table_can_be_matched_by_its_columns() {
+    let desk = fresh_book();
+    for (body, reason, rows) in [
+        ("Kontoauszug Max Muster\nZeitraum 2025\n\nDatum,Typ,Betrag BTC,Wert EUR,Gebühr EUR\n2025-01-02,Kauf,0.01,600,1.2\n", "map_columns", 1),
+        ("Report\nMade today\nWhen;What;How much;Note\n2.1.2025;x;0,01;a\n3.1.2025;x;0,01;b\n4.1.2025;y;0,01;c\n5.1.2025;y;0,01;d\n6.1.2025;x;0,01;e\n7.1.2025;x;0,01;f\nSum;;0,06\n", "map_columns", 7),
+        ("My bank\nIBAN AT00\n\nBuchungstag;Betrag;Text\n02.01.2025;-600,00;Kraken\n", "review_evidence", 1),
+        ("One, two, three\nand, so, on\n", "unknown", 0),
+    ] {
+        let path = desk.base_path().join("table.csv");
+        fs::write(&path, body).unwrap();
+        let plan = ask(&desk, PREVIEW, &json!({"paths":[path]}))["data"].clone();
+        let file = &plan["files"][0];
+        assert_eq!(file["reason"], reason, "{plan}");
+        assert_eq!(file["rows"].as_u64().unwrap_or(0), rows, "{plan}");
+    }
+}
+
+#[test]
+fn undo_takes_the_answers_about_held_rows_back_too() {
+    let tool = cointracking(&[
+        "Trade,0.02,BTC,590,EUR,,,Bitstamp,,,2024-01-02T11:00:00Z,",
+        "Trade,0.02,BTC,590,EUR,,,Bitstamp,,,2024-01-05T11:00:00Z,",
+        "Trade,0.02,BTC,590,EUR,,,Bitstamp,,,2024-01-08T11:00:00Z,",
+    ]);
+    let answer = |session: &mut Session, id: &str, excluded: bool| {
+        let args = json!({"transaction":id,"excluded":excluded});
+        let done = session.ask("ui.transactions.metadata.update", &args);
+        assert_eq!(done["kind"], "ui.transactions.metadata.update", "{done}");
+    };
+    let desk = fresh_book();
+    one_by_one(&desk, &[&tool]);
+    let (before, said) = (stored(&desk), books(&desk));
+    let path = desk.base_path().join("own.csv");
+    fs::write(&path, stamp_history(&[2, 5, 8])).unwrap();
+    let mut session = Session::new(&desk);
+    // Counted, left out, and counted and taken back again.
+    let receipt = session.import(json!([path]));
+    let held = waiting(&desk);
+    assert_eq!(held.len(), 3, "{receipt}");
+    answer(&mut session, &held[0], false);
+    answer(&mut session, &held[1], true);
+    answer(&mut session, &held[2], false);
+    answer(&mut session, &held[2], true);
+    assert_eq!(balance(&desk), 6_000_000_000);
+    let done = session.undo(&receipt["undo"]);
+    assert_eq!(done["data"]["removed"], 3, "{done}");
+    assert_restored(&desk, &before);
+    assert_eq!(books(&desk), said);
+
+    // Any other edit of a held row, or of the one it set aside, still stands
+    // in the way.
+    let receipt = session.import(json!([path]));
+    let held = waiting(&desk);
+    answer(&mut session, &held[0], false);
+    let note = json!({"transaction":held[0],"note":"mine"});
+    session.ask("ui.transactions.metadata.update", &note);
+    let now = desk.tables();
+    let refused = session.undo(&receipt["undo"]);
+    assert_eq!(refused["error"]["details"]["cause"], "changed_since");
+    assert_eq!(desk.tables(), now);
+    session.daemon.exit_cleanly();
+}
+
+#[test]
+fn the_same_files_again_update_nothing() {
+    let strike = "Reference,Date & Time (UTC),Transaction Type,Amount EUR,Fee EUR,Amount BTC,Fee BTC,BTC Price,Destination,Description,Transaction Hash,Note\ns1,1/2/2024 10:00,Purchase,-601,1,0.02,,30000,,,,\n";
+    let river = "Date,Sent Amount,Sent Currency,Received Amount,Received Currency,Fee Amount,Fee Currency,Tag\n2024-01-03 10:00:00,600,EUR,0.02,BTC,1,EUR,Buy\n";
+    let desk = fresh_book();
+    let path = folder(&desk, &[strike, river, POCKET, COINFINITY, TWENTYONE]);
+    let first = import(&desk, json!([path]), json!([]));
+    assert!(first["imported"].as_u64().unwrap() > 4, "{first}");
+    let before = stored(&desk)["transactions"].clone();
+    let again = import(&desk, json!([path]), json!([]));
+    let counts = |key: &str| again[key].as_u64().unwrap();
+    assert_eq!((counts("imported"), counts("updated")), (0, 0), "{again}");
+    assert_eq!(counts("skipped"), first["imported"].as_u64().unwrap());
+    assert_eq!(stored(&desk)["transactions"], before);
 }

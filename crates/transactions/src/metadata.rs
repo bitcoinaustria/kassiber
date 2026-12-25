@@ -16,6 +16,7 @@ pub use bip329::{
 pub(crate) mod cursor;
 mod grouped;
 mod history;
+mod holds;
 pub(crate) mod records;
 pub(crate) mod time;
 // The journal CLI reads page and bound their lists with the same helpers
@@ -23,6 +24,9 @@ pub(crate) mod time;
 pub use cursor::{bind as cursor_bind, decode as decode_cursor, encode as encode_cursor};
 pub use grouped::{priced_msat, GroupedUpdate, PricingUpdate};
 pub use history::HistoryOptions;
+pub use holds::{
+    remember as remember_holds, settings_key as holds_key, withdraw_answers, HELD_TAG,
+};
 pub use records::RecordOptions;
 pub use time::{predicate as timestamp_predicate, timestamp as timestamp_bound};
 
@@ -444,6 +448,35 @@ fn record(conn: &Connection, tx: &Value) -> Result<Value> {
 }
 
 pub fn execute(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Result<Value> {
+    // The edits that can change whether a row counts.
+    let (transaction, source) = match command {
+        Command::Update(update) if update.excluded.is_some() => {
+            (&update.transaction, update.source.as_str())
+        }
+        Command::Excluded { transaction, .. } => (transaction, "cli"),
+        Command::UndoExclusion {
+            transaction,
+            source,
+            ..
+        }
+        | Command::UndoEdit {
+            transaction,
+            source,
+            ..
+        }
+        | Command::Revert {
+            transaction,
+            source,
+            ..
+        } => (transaction, source.as_str()),
+        _ => return run(conn, scope, command),
+    };
+    holds::paired(conn, scope, transaction, source, |conn| {
+        run(conn, scope, command)
+    })
+}
+
+fn run(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Result<Value> {
     match command {
         Command::Update(update) => grouped::update(conn, scope, update),
         Command::Tags => Ok(Value::List(rows(
@@ -532,19 +565,6 @@ pub fn execute(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Resul
     }
 }
 
-/// The tag of a row Smart Import stored for review. It is excluded and in the
-/// review queue until the user says whether it counts.
-pub const HELD_TAG: &str = "import-review";
-
-/// Whether the row waits for that answer.
-fn held_by_import(conn: &Connection, tx: &Value) -> Result<bool> {
-    if text(tx, "review_status") != "review" {
-        return Ok(false);
-    }
-    let tags = tags(conn, text(tx, "id"))?;
-    Ok(tags.iter().any(|tag| text(tag, "code") == HELD_TAG))
-}
-
 fn edit(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Result<Value> {
     let (reference, reason) = match command {
         Command::Note {
@@ -571,7 +591,7 @@ fn edit(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Result<Value
     };
     let tx = transaction(conn, scope.profile_id, reference)?;
     if let Command::Excluded { excluded, .. } = command {
-        if held_by_import(conn, &tx)? {
+        if holds::waits(conn, &tx)? {
             // The answer to a review is one edit of two fields.
             let input = GroupedUpdate {
                 transaction: reference.clone(),

@@ -9,7 +9,7 @@ use kassiber_store::WriteLock;
 use kassiber_wallets::inbox::trace::{derived, quote, row, Change, Kind};
 use kassiber_wallets::{database_error, invalidate_journals};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The imports of this session that can still be taken back, oldest first.
 #[derive(Default)]
@@ -270,6 +270,16 @@ fn apply(undos: &[Undo], conn: &Connection, profile: &str) -> Result<Value, AppE
         if undo.book != here {
             return Err(expired());
         }
+        // Whether a held row counts goes with the row.
+        let wrote = |table: &str| -> BTreeSet<i64> {
+            let new = undo
+                .changes
+                .iter()
+                .filter(|change| &*change.table == table && matches!(change.kind, Kind::Inserted));
+            new.map(|change| change.rowid).collect()
+        };
+        let (rows, edits) = (wrote("transactions"), wrote("transaction_edit_events"));
+        kassiber_transactions::metadata::withdraw_answers(&lock, profile, &rows, &edits)?;
         if state(&lock, profile, &undo.changes)? != undo.settled {
             return Err(refused("changed_since"));
         }

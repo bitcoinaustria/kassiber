@@ -46,18 +46,30 @@ you answer for that file, and the rest goes on without it.
   keeps its own version. A file with nothing new makes no wallet and no import
   run.
 - **What you excluded stays excluded**, in that wallet and in any other.
-- **Rows that agree only partly are held for review**: another amount at the
-  same moment, one of several equal rows, or a purchase of a tax export that
-  left one date and appeared on another. They are stored in their wallet,
+- **Rows that may be the same are held for review**: a near amount told by
+  another source, another amount at the same moment, or a row a tax tool's
+  export has at another time of that day. They are stored in their wallet,
   excluded, tagged `import-review` and in the transactions' review queue, and
   count nothing in journals, holdings or reports. Include one to count it once,
   or exclude it (`metadata include` and `metadata exclude`, or complete its
   review status) to leave it out. Either answer takes it off the queue, and no
   later import changes it. Orders and rows a provider's reader holds wait there
   too.
+- **Including a held row sets the one it repeats aside** in the same edit, so
+  the coins and their cost count once. Taking that back, or excluding the row
+  again, counts the other one again. If it could repeat several, the row stays
+  held (`held_row_unclear`) until you exclude the one it stands for.
+- **Two different exchanges never tell one trade.** However alike two of their
+  rows are, both count.
 - **A swap is never held.** Its two legs and its fee stay together: out if the
-  book has both assets, otherwise a question. Excluded legs cannot be paired,
-  and would count as a sale and a purchase once included.
+  book has it, left out by name (`unclear_swap`) if the book only may have it.
+  Excluded legs cannot be paired, and would count as a sale and a purchase once
+  included.
+
+One rule says when two rows may be the same movement, for files, tax tools and
+[API syncs](exchange-contract.md#after-a-tax-tool) alike: the same asset and
+direction, and an amount that is equal with or without the fee, to the eighth
+decimal or to the decimals the shorter one has.
 
 ### Tax tools
 
@@ -84,19 +96,27 @@ An account the book has only in part stays out too. Compare the file under
 [Reconcile](imports.md#checking-cointracking-or-blockpit-against-the-book).
 
 If the tool came first and the exchange's own export comes later, each row that
-fits one of the tool's within 26 hours is held for review. A tool's wallet that
-read its file again by itself stops doing so once either happens
-(`sync_stopped`), because a refresh would read the file whole.
+may be one of the tool's within 26 hours is held for review. Where the tool
+names the exchange, it speaks for all the time from its first to its last row
+of that account: whatever the exchange tells there is held, whether or not its
+amount fits. Earlier and later rows count. `overlap: import` changes none of
+this. A tool's wallet that read its file again by itself stops doing so once
+either happens (`sync_stopped`), because a refresh would read the file whole.
+The exchange's [API sync](exchange-contract.md#after-a-tax-tool) follows the
+same rule.
+
+The tool's own export, made again with another time zone or comment, repeats its
+rows. They are held, not stored as new ones.
 
 ### Decisions
 
 | Need | What it means | Answer |
 | --- | --- | --- |
 | `wallet` | Several wallets fit, or the one that holds the records cannot take the file. | An existing wallet or `new`, with an optional name. |
-| `overlap` | The export has another amount for a trade the wallet holds under the same id (`changed`, `changed_rows`, `reference`, `conflict`), or a partly matching row cannot be held (`partly_booked`): one leg of a swap, a row naming a CoinJoin the book has, or a row of a Bull Bitcoin or Wasabi wallet history. | `import` or `skip`. |
+| `overlap` | The export has another amount for a trade the wallet holds under the same id (`changed`, `changed_rows`, `reference`, `conflict`), or a partly matching row cannot be held (`partly_booked`): a row naming a CoinJoin the book has, or a row of a Bull Bitcoin or Wasabi wallet history. | `import` or `skip`. |
 | `timezone` | The export states no time zone (Bisq). Asked once: the trades of the first import prove it for the next. A chain transaction does not, since Bisq shows when it first saw one and the book when a block took it. | An IANA zone. |
 | `columns` | A table Kassiber does not know, two columns for one value, or numbers a spreadsheet rewrote with a decimal comma (`decimal_comma`). | Map the columns in the setup, which opens with the file. |
-| `rows` | A row cannot be read. `detail` gives its number and what is wrong with it. | Fix the export, or import it on its own. Nothing of the file is imported. |
+| `rows` | A row cannot be read. `detail` gives its number and what is wrong with it. | Fix the export. Where the file has `can_skip`, `rows: "skip"` imports the others. Until you say so nothing of the file is imported. |
 | `review` | The file has its own review (a statement, a wallet export, labels), misses its second export or has nothing to import. | Open its review. |
 
 `import` never counts coins twice either. It keeps the book's version of a
@@ -112,6 +132,16 @@ rows are stored for review and count nothing yet, such as a partly matching
 row, a Bisq trade still open or an exchange order without its transaction. An
 order you include stays included when you import the file again.
 
+After a confirmation `held_rows` lists up to 50 of them: `transaction_id`,
+`date`, `direction`, `amount`, `asset`, `reason` and `other`, the row it is like
+(`label`, `date`, `direction`, `amount`, `asset`) or null. The reasons are
+`repeats` (another source may have told it), `other_amount` (another amount at
+that moment), `covered` (a tax tool has the account for that time, without such
+a row, so `other` is null), `order` (an order without its transaction),
+`possible_duplicate` and `spent_elsewhere` (coinos), and
+`lightning_network_unproven`, `payjoin_amount_unverified` and `negative_amount`
+(Bull Bitcoin's wallet history).
+
 `left_out` counts rows the reader knows and does not book:
 
 | Reason | Rows |
@@ -120,10 +150,14 @@ order you include stays included when you import the file again.
 | `unsupported_asset` | Coins the wallet does not keep, or that the export states more finely than Kassiber stores. |
 | `fiat_only` | Moved only fiat. |
 | `zero` | Moved nothing, such as a transfer between your own balances at the provider. |
+| `unclear_swap` | Legs and fees of a swap the book may have. Import it with the exchange's own importer once you know it is missing. |
+| `unreadable` | Rows no reader understands, only with `rows: "skip"`. |
 | `other` | Not final yet, or recorded in another source, such as the coinos Savings balance. |
 
-A row Kassiber cannot read is never left out like this. It becomes a `rows`
-decision.
+A row Kassiber cannot read is never left out by itself. It becomes a `rows`
+decision. Exports that write one trade over several rows (Binance's history,
+Bitfinex, Bitvavo, Bitpanda, Strike, Pocket Bitcoin, Bitcoin.de) cannot be taken
+in parts, since half a trade would be booked as something else.
 
 A mixed export goes into a new wallet that keeps every supported coin. An
 existing wallet keeps its own asset scope and takes only what fits it.
@@ -154,7 +188,8 @@ in one transaction, newest first. The book is then as it was, and the journals
 run again.
 
 It is refused, and changes nothing, once anything rests on that import: a note,
-a tag or another decision on one of its transactions, a link, an attachment or
+a tag or another decision on one of its transactions (but not your answer to a
+held row, which is taken back with it), a link, an attachment or
 a checkpoint, another transaction in a new wallet, a later file import that
 brought something, or a later sync of a wallet it wrote to. A new name for a
 source, prices the rates cache filled in and rebuilt journals are no reason.
@@ -210,7 +245,8 @@ kassiber --machine wallets inbox-plan --path ./exports \
   --wallet 2=new --label 2="Company" --timezone 4=Europe/Vienna --overlap 5=import
 ```
 
-`--wallet` takes a wallet ID or `new`, `--overlap` takes `import` or `skip`.
+`--wallet` takes a wallet ID or `new`, `--overlap` takes `import` or `skip`,
+`--rows` takes `skip`.
 An item with `save_sync_path` set to `true` will save the selected file path
 for future sync. Changing a folder argument to a file requires a new plan,
 even if both selections yield the same export.
@@ -304,6 +340,9 @@ reader for:
   review in the provider's wallet and count nothing.
 - Bisq: the trade history and the transactions export together, with the time
   zone of the computer that wrote them.
+
+Any other readable table opens the column mapping (`map_columns`), also below
+title lines.
 
 A delimited file may use another delimiter, blank lines or a title above the
 table. A workbook is read when one visible sheet holds the table. Empty and

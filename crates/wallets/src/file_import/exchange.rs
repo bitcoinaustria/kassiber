@@ -514,7 +514,10 @@ pub(super) fn enrich(
                 &|| reviewed(conn, &string(&existing, "id")),
                 &|| Ok(false),
             )?;
-            if changes.is_empty() {
+            // The same order again proposes the price the book took from it.
+            let keeps = request.changed_rows == Some(ChangedRows::Skip);
+            let same = |(field, value): (&String, &Sql)| existing.get(field) == Some(value);
+            if changes.is_empty() || keeps && changes.iter().all(same) {
                 unchanged += 1;
             } else {
                 let id = string(&existing, "id");

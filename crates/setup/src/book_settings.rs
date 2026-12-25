@@ -240,6 +240,7 @@ pub(crate) fn forget_deleted(conn: &Connection) -> Result<()> {
          OR (key GLOB 'tax.rate_age.profile.*' AND substr(key, 22) NOT IN (SELECT id FROM profiles))
          OR (key LIKE 'tax.history.profile.%' AND substr(key, 21) NOT IN (SELECT id FROM profiles))
          OR (key LIKE 'tax.variants.profile.%' AND substr(key, 22) NOT IN (SELECT id FROM profiles))
+         OR (key GLOB 'import.holds.profile.*' AND substr(key, 22) NOT IN (SELECT id FROM profiles))
          OR (key GLOB 'import.table_match.profile.*' AND substr(key, 28) NOT IN (SELECT id FROM profiles))",
         [],
     )
