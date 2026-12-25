@@ -3303,11 +3303,11 @@ fn cointracking_coordinator_reconciles_identity_economics_and_idless_collisions(
         for (key, n) in [
             ("imported", 5),
             ("matched", 1),
-            ("ambiguous", 3),
-            ("unmatched", 1),
-            ("excluded", 4),
+            ("ambiguous", 2),
+            ("unmatched", 2),
+            ("excluded", 3),
             ("reconciliation_rows", 5),
-            ("reconciliation_changed", 4),
+            ("reconciliation_changed", 3),
         ] {
             assert_eq!(
                 kassiber_envelope::get(&result, key),
@@ -3368,7 +3368,8 @@ fn cointracking_coordinator_reconciles_identity_economics_and_idless_collisions(
             ),
             2
         );
-        assert_eq!(scalar(&conn, "SELECT count(*) FROM transaction_tags"), 2);
+        // Of the two equal rows only the second still waits.
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM transaction_tags"), 1);
     }
 }
 #[test]
@@ -3540,11 +3541,11 @@ fn blockpit_coordinator_reconciles_identity_economics_and_idless_collisions() {
         for (key, n) in [
             ("imported", 5),
             ("matched", 1),
-            ("ambiguous", 3),
-            ("unmatched", 1),
-            ("excluded", 4),
+            ("ambiguous", 2),
+            ("unmatched", 2),
+            ("excluded", 3),
             ("reconciliation_rows", 5),
-            ("reconciliation_changed", 4),
+            ("reconciliation_changed", 3),
         ] {
             assert_eq!(
                 kassiber_envelope::get(&result, key),
@@ -3607,7 +3608,8 @@ fn blockpit_coordinator_reconciles_identity_economics_and_idless_collisions() {
             ),
             2
         );
-        assert_eq!(scalar(&conn, "SELECT count(*) FROM transaction_tags"), 2);
+        // Of the two equal rows only the second still waits.
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM transaction_tags"), 1);
     }
 }
 #[test]
@@ -7369,4 +7371,76 @@ fn only_a_chain_txid_is_carried_into_a_provider_row() {
     let not_hex = format!("{}zz", "ab".repeat(31));
     assert!(super::learned_keys(&json!({}), &json!({ "txid": not_hex })).is_empty());
     assert!(super::learned_keys(&json!({}), &json!({ "txid": "ab".repeat(31) })).is_empty());
+}
+
+#[test]
+fn an_import_plans_each_query_once_and_finds_an_account_by_its_ids() {
+    use kassiber_store::rusqlite::StatementStatus;
+    let conn = fixture();
+    let replanned = || {
+        for id in ["a", "b", "c", "d"] {
+            let mut query = conn.prepare_cached(exchange_api::HOLDERS).unwrap();
+            let values = ["p", id, "inbound", "BTC", "", "bitstamp", "Bitstamp"];
+            assert!(!query.exists(values).unwrap());
+        }
+        let query = conn.prepare_cached(exchange_api::HOLDERS).unwrap();
+        query.reset_status(StatementStatus::RePrepare)
+    };
+    assert!(replanned() > 0);
+    let once = PreparedOnce::on(&conn).unwrap();
+    assert_eq!(replanned(), 0);
+    // An import inside an import leaves the outer one as it was.
+    drop(PreparedOnce::on(&conn).unwrap());
+    assert_eq!(replanned(), 0);
+    let plan: Vec<String> = conn
+        .prepare(&format!("EXPLAIN QUERY PLAN {}", exchange_api::HOLDERS))
+        .unwrap()
+        .query_map(
+            ["p", "a", "inbound", "BTC", "", "bitstamp", "Bitstamp"],
+            |r| r.get(3),
+        )
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(
+        plan.iter().any(|step| step.contains("external_id=?")),
+        "{plan:?}"
+    );
+    drop(once);
+    assert!(!conn.db_config(PreparedOnce::FLAG).unwrap());
+}
+
+#[test]
+fn the_evidence_of_a_row_reads_the_same_a_second_time() {
+    let surrogate = kassiber_pyjson::PyStr::from_code_points([
+        u32::from('{'),
+        u32::from('"'),
+        u32::from('a'),
+        u32::from('"'),
+        u32::from(':'),
+        u32::from('"'),
+        0xd800,
+        u32::from('"'),
+        u32::from('}'),
+    ])
+    .unwrap();
+    let texts = [
+        r#"{"b":1.50,"a":"\u20ac \ud83d\ude00","n":null,"b":2e-7,"_kassiber_reversed_by":"x"}"#,
+        r#"{"z":{"y":[1,2.0,-0.0,1e400,true]},"a":12345678901234567890123}"#,
+        r#"[{"b":1,"a":2}]"#,
+        r#"" plain ""#,
+        "NaN",
+        "not json",
+        "",
+    ];
+    let values = texts.map(Py::from).into_iter().chain([
+        Py::Str(surrogate),
+        dict([("b", Py::Float(0.1)), ("a", Py::Null), ("c", s("\u{e4}"))]),
+        Py::Int(7.into()),
+    ]);
+    for value in values {
+        let first = generic_json::raw(&value).unwrap();
+        let again = generic_json::raw(&Py::from(first.0.as_str())).unwrap();
+        assert_eq!(first, again);
+    }
 }

@@ -1503,7 +1503,7 @@ pub(super) fn reconcile(
         )
         .map_err(database_error)?;
     let authoritative = query(conn,"SELECT t.external_id,t.occurred_at,t.direction,t.asset,t.amount FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE t.profile_id=? AND w.kind IN ('descriptor','silent-payment','xpub')",&[Sql::Text(request.profile_id.clone())])?;
-    let rows = query(conn,"SELECT t.id,t.external_id,t.occurred_at,t.direction,t.asset,t.amount,t.fee,t.excluded FROM transactions t WHERE t.wallet_id=? ORDER BY t.occurred_at,t.created_at,t.id",&[Sql::Text(wallet.id.clone())])?;
+    let rows = query(conn,"SELECT t.rowid AS position,t.id,t.external_id,t.occurred_at,t.direction,t.asset,t.amount,t.fee,t.excluded FROM transactions t WHERE t.wallet_id=? ORDER BY t.occurred_at,t.created_at,t.id",&[Sql::Text(wallet.id.clone())])?;
     let edits = query(conn,"SELECT e.transaction_id,f.after_value FROM transaction_edit_events e JOIN transaction_edit_fields f ON f.event_id=e.id JOIN transactions t ON t.id=e.transaction_id WHERE t.wallet_id=? AND f.field='excluded' ORDER BY e.transaction_id,e.journal_input_version_after DESC,e.changed_at DESC,e.id DESC,f.id DESC",&[Sql::Text(wallet.id.clone())])?;
     let mut authored = BTreeMap::new();
     for edit in edits {
@@ -1559,7 +1559,9 @@ pub(super) fn reconcile(
         }
         by_economics.insert(economic(row));
     }
-    let mut source_counts = BTreeMap::new();
+    // Equal rows without an id can be one purchase told twice, or two. The
+    // first counts, and each further one waits for the user.
+    let mut firsts = BTreeMap::<_, (i64, String)>::new();
     let string_fee = |row: &Fields| {
         if let Sql::Integer(fee) = row["fee"] {
             fee
@@ -1569,9 +1571,12 @@ pub(super) fn reconcile(
     };
     for row in &rows {
         if string(row, "external_id").is_empty() {
-            *source_counts
-                .entry((economic(row), string_fee(row)))
-                .or_insert(0) += 1;
+            let here = (integer_or_zero(row.get("position")), string(row, "id"));
+            let first = firsts.entry((economic(row), string_fee(row)));
+            let first = first.or_insert_with(|| here.clone());
+            if here < *first {
+                *first = here;
+            }
         }
     }
     let (
@@ -1598,19 +1603,18 @@ pub(super) fn reconcile(
                     .copied()
             })
             .unwrap_or(0);
-        let collision = string(row, "external_id").is_empty()
-            && source_counts
-                .get(&(economic(row), string_fee(row)))
-                .copied()
-                .unwrap_or(0)
-                > 1;
+        let first = (string(row, "external_id").is_empty())
+            .then(|| firsts.get(&(economic(row), string_fee(row))))
+            .flatten()
+            .map(|(_, first)| first)
+            .filter(|first| **first != id);
         let status = if matches > 0 {
             if matches == 1 {
                 "matched"
             } else {
                 "ambiguous"
             }
-        } else if collision || by_economics.contains(&economic(row)) {
+        } else if first.is_some() || by_economics.contains(&economic(row)) {
             "ambiguous"
         } else {
             "unmatched"

@@ -929,6 +929,16 @@ pub(super) fn provider_id(external: &str) -> bool {
     !external.is_empty() && !chain_hash(external) && !derived_id(external)
 }
 
+/// [`holding`]'s query, run several times for each row of an import. The unary
+/// `+` keeps the planner on the index by provider id: by direction and asset
+/// it would read the whole history every time.
+pub(super) const HOLDERS: &str =
+    "SELECT DISTINCT t.wallet_id FROM transactions t JOIN wallets w ON w.id=t.wallet_id \
+     WHERE t.profile_id=?1 AND t.external_id=?2 AND +t.direction=?3 AND +t.asset=?4 \
+     AND COALESCE(t.excluded,0)=0 \
+     AND (t.wallet_id=?5 OR lower(trim(w.kind))=?6 OR t.counterparty=?7) \
+     ORDER BY t.wallet_id";
+
 /// The wallets holding `record` as one of the exchange account's rows: the
 /// same provider id, direction and asset, in `wallet`, in a wallet of the
 /// exchange's kind, or on a row naming the exchange. Excluded rows, chain
@@ -945,15 +955,7 @@ pub(super) fn holding(
     if !provider_id(&external) {
         return Ok(vec![]);
     }
-    let mut holders = conn
-        .prepare_cached(
-            "SELECT DISTINCT t.wallet_id FROM transactions t JOIN wallets w ON w.id=t.wallet_id \
-             WHERE t.profile_id=?1 AND t.external_id=?2 AND t.direction=?3 AND t.asset=?4 \
-             AND COALESCE(t.excluded,0)=0 \
-             AND (t.wallet_id=?5 OR lower(trim(w.kind))=?6 OR t.counterparty=?7) \
-             ORDER BY t.wallet_id",
-        )
-        .map_err(database_error)?;
+    let mut holders = conn.prepare_cached(HOLDERS).map_err(database_error)?;
     let wallets = holders
         .query_map(
             kassiber_store::rusqlite::params![
