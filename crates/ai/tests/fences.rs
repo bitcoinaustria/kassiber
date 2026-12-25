@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use kassiber_ai::consent::{once_only, ConsentState};
 use kassiber_ai::executor::{
-    execute_read_only, is_advertised, model_output, Book, Maintenance, ParsedCall, ReadHost,
-    Runtime,
+    execute_read_only, is_advertised, model_output, Book, JobReply, JobStep, Maintenance,
+    ParsedCall, ReadHost, Runtime,
 };
 use kassiber_ai::mutate::{execute_mutating, record_nonexecuted_custody_call, CustodyAudit};
 use kassiber_ai::previews::consent_request;
@@ -75,6 +75,21 @@ impl Book for FakeBook {
             .payload
             .clone()
             .unwrap_or_else(|| dict([("value", s("ok"))])))
+    }
+    /// Answers when it is asked for the second time, as a worker does.
+    fn proof_export(&mut self, kind: &str, step: JobStep<'_>) -> Result<JobReply, ToolError> {
+        match step {
+            JobStep::Start(arguments) => {
+                self.writes.push(format!("{kind}:worker"));
+                self.written.push(arguments.clone());
+                Ok(JobReply::Running(7))
+            }
+            JobStep::Ask(id) => {
+                assert_eq!(id, 7);
+                Ok(JobReply::Ready(dict([("path", s("report.pdf"))])))
+            }
+            JobStep::Stop(_) => unreachable!("nobody stopped this chat"),
+        }
     }
     fn custody_assisted_write(
         &mut self,
@@ -1610,8 +1625,8 @@ fn a_proof_is_forwarded_only_where_one_exists_and_says_when_it_asks_servers() {
     assert_eq!(
         fake.writes,
         [
-            "ui.reports.export_csv:gui",
-            "ui.source_funds.export_pdf:gui"
+            "ui.reports.export_csv:worker",
+            "ui.source_funds.export_pdf:worker"
         ]
     );
     for written in &fake.written {

@@ -5,7 +5,7 @@ use crate::{
     output::{with_request_id, RequestId},
     Daemon,
 };
-use kassiber_ai::executor::{PriceReply, PriceStep};
+use kassiber_ai::executor::{JobReply, JobStep};
 use kassiber_envelope::{dict, get, s, success, AppError};
 use kassiber_pyjson::Value;
 use kassiber_runtime::store::{Book, BookContext, ConnectionReply, FinishRead};
@@ -189,11 +189,11 @@ impl Daemon {
     /// Starts the price download of an assistant call, or asks for the answer
     /// of the one it started. The worker is the desktop's own; only the
     /// waiting differs.
-    pub(crate) fn assistant_prices(&mut self, step: PriceStep<'_>) -> Result<PriceReply, AppError> {
+    pub(crate) fn assistant_prices(&mut self, step: JobStep<'_>) -> Result<JobReply, AppError> {
         let cancelled = || AppError::new("cancelled", "The price download was cancelled");
         let args = match step {
-            PriceStep::Start(args) => args,
-            PriceStep::Stop(id) => {
+            JobStep::Start(args) => args,
+            JobStep::Stop(id) => {
                 let known = self.assistant_prices.iter_mut();
                 if let Some(read) = known.into_iter().find(|read| read.id == id) {
                     read.stopped = true;
@@ -201,7 +201,7 @@ impl Daemon {
                 }
                 return Err(cancelled());
             }
-            PriceStep::Ask(id) => {
+            JobStep::Ask(id) => {
                 let known = self.assistant_prices.iter().position(|read| read.id == id);
                 let Some(at) = known else {
                     return Err(cancelled());
@@ -210,10 +210,10 @@ impl Daemon {
                 let worker = self.assistant_prices[at].worker;
                 let answer = self.book_mut()?.finish_connection(worker, FinishRead::Poll);
                 return match answer {
-                    None => Ok(PriceReply::Running(id)),
+                    None => Ok(JobReply::Running(id)),
                     Some(answer) => {
                         self.assistant_prices.remove(at);
-                        answer.map(PriceReply::Ready)
+                        answer.map(JobReply::Ready)
                     }
                 };
             }
@@ -231,7 +231,7 @@ impl Daemon {
             .book_mut()?
             .connection_request(crate::rates::HISTORY_FETCH, args, None)?;
         Ok(match reply {
-            ConnectionReply::Ready(data) => PriceReply::Ready(data),
+            ConnectionReply::Ready(data) => JobReply::Ready(data),
             ConnectionReply::Reading(worker, _) => {
                 self.assistant_prices_started += 1;
                 let id = self.assistant_prices_started;
@@ -241,7 +241,7 @@ impl Daemon {
                     asked: std::time::Instant::now(),
                     stopped: false,
                 });
-                PriceReply::Running(id)
+                JobReply::Running(id)
             }
         })
     }

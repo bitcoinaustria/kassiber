@@ -2,11 +2,14 @@
 //! plans write nothing; apply is authored `gui`. Receipts are historical and
 //! never certify current readiness.
 use crate::output::{with_request_id, Output, RequestId};
+use crate::Daemon;
+use kassiber_ai::executor::{JobReply, JobStep};
 use kassiber_envelope::{dict, s, success, type_name, AppError};
 use kassiber_pyjson::Value;
 use kassiber_runtime::store::{Book, ReviewPlanJob};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 
 pub const KINDS: &[&str] = &[
@@ -241,47 +244,123 @@ impl Previews {
         request_id: RequestId,
     ) -> Result<(), AppError> {
         let kind = kind.to_owned();
+        self.spawn(job, move |outcome| {
+            let record = match outcome {
+                Ok(Ok(payload)) => with_request_id(success(&kind, payload), &request_id),
+                // A non-AppError reference failure is unhandled, as on the request loop.
+                Ok(Err(error)) if error.code == "internal_error" => {
+                    crate::unhandled_error_envelope(&error, &request_id)
+                }
+                Ok(Err(error)) => crate::app_error_envelope(&error, &request_id, Some(&kind)),
+                Err(panic) => {
+                    let message = panic
+                        .downcast_ref::<&str>()
+                        .map(|m| (*m).to_owned())
+                        .or_else(|| panic.downcast_ref::<String>().cloned())
+                        .unwrap_or_else(|| "panic".to_owned());
+                    // As on the request loop; not eprintln!, so a closed
+                    // stderr cannot panic again outside catch_unwind.
+                    let _ = std::io::Write::write_fmt(
+                        &mut std::io::stderr(),
+                        format_args!("kassiber daemon: {kind} panicked: {message}\n"),
+                    );
+                    crate::error_envelope(
+                        "internal_error",
+                        &message,
+                        &request_id,
+                        None,
+                        None,
+                        false,
+                    )
+                }
+            };
+            let _ = output.write(&record);
+        })
+    }
+
+    /// Run `job` on a worker that keeps its answer for whoever asks.
+    pub(crate) fn keep(&mut self, job: Job) -> Result<Receiver<Result<Value, AppError>>, AppError> {
+        let (send, receive) = std::sync::mpsc::channel();
+        self.spawn(job, move |outcome| {
+            let failed = |_| Err(AppError::new("internal_error", "The request failed"));
+            let _ = send.send(outcome.unwrap_or_else(failed));
+        })?;
+        Ok(receive)
+    }
+
+    fn spawn(
+        &mut self,
+        job: Job,
+        done: impl FnOnce(std::thread::Result<Result<Value, AppError>>) + Send + 'static,
+    ) -> Result<(), AppError> {
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = cancelled.clone();
         let worker = std::thread::Builder::new()
             .name("kassiber-desktop-job".into())
             .spawn(move || {
-                let outcome =
-                    catch_unwind(AssertUnwindSafe(|| job(&|| flag.load(Ordering::SeqCst))));
-                let record = match outcome {
-                    Ok(Ok(payload)) => with_request_id(success(&kind, payload), &request_id),
-                    // A non-AppError reference failure is unhandled, as on the request loop.
-                    Ok(Err(error)) if error.code == "internal_error" => {
-                        crate::unhandled_error_envelope(&error, &request_id)
-                    }
-                    Ok(Err(error)) => crate::app_error_envelope(&error, &request_id, Some(&kind)),
-                    Err(panic) => {
-                        let message = panic
-                            .downcast_ref::<&str>()
-                            .map(|m| (*m).to_owned())
-                            .or_else(|| panic.downcast_ref::<String>().cloned())
-                            .unwrap_or_else(|| "panic".to_owned());
-                        // As on the request loop; not eprintln!, so a closed
-                        // stderr cannot panic again outside catch_unwind.
-                        let _ = std::io::Write::write_fmt(
-                            &mut std::io::stderr(),
-                            format_args!("kassiber daemon: {kind} panicked: {message}\n"),
-                        );
-                        crate::error_envelope(
-                            "internal_error",
-                            &message,
-                            &request_id,
-                            None,
-                            None,
-                            false,
-                        )
-                    }
-                };
-                let _ = output.write(&record);
+                done(catch_unwind(AssertUnwindSafe(|| {
+                    job(&|| flag.load(Ordering::SeqCst))
+                })))
             })
             .map_err(|_| AppError::new("internal_error", "Could not start the request"))?;
         self.running.push((cancelled, worker));
         Ok(())
+    }
+}
+
+/// The export with a proof an assistant call started and asks for.
+pub(crate) struct Awaited {
+    id: u64,
+    answer: Receiver<Result<Value, AppError>>,
+}
+
+impl Daemon {
+    /// Takes an export with a proof off the open book, ready for a worker.
+    /// Only one runs at a time, because each takes gigabytes of memory.
+    pub(crate) fn proof_job(&mut self, kind: &str, args: &Value) -> Result<Option<Job>, AppError> {
+        let Some(job) = self.book_mut()?.proof_export_job(kind, args)? else {
+            return Ok(None);
+        };
+        if self.proofs.busy() {
+            return Err(AppError::new(
+                "proof_busy",
+                "Another Kassiber Proof is being made. Try again when it is done.",
+            ));
+        }
+        Ok(Some(Box::new(move |cancelled| job.run(cancelled))))
+    }
+
+    /// Starts the export of an assistant call, or asks for the answer of the
+    /// one it started. Locking and closing the book stop it like any other.
+    pub(crate) fn assistant_proof(
+        &mut self,
+        kind: &str,
+        step: JobStep<'_>,
+    ) -> Result<JobReply, AppError> {
+        let stopped = || AppError::new("proof_stopped", "The Kassiber Proof was stopped");
+        let id = match step {
+            JobStep::Start(args) => {
+                let job = self
+                    .proof_job(kind, args)?
+                    .ok_or_else(|| AppError::new("validation", "This export has no proof"))?;
+                let id = self.assistant_proof.as_ref().map_or(0, |last| last.id) + 1;
+                let answer = self.proofs.keep(job)?;
+                self.assistant_proof = Some(Awaited { id, answer });
+                return Ok(JobReply::Running(id));
+            }
+            JobStep::Ask(id) | JobStep::Stop(id) => id,
+        };
+        let known = self.assistant_proof.as_ref().filter(|job| job.id == id);
+        let answer = known.ok_or_else(stopped)?.answer.try_recv();
+        match (answer, step) {
+            (Ok(answer), _) => answer.map(JobReply::Ready),
+            (Err(TryRecvError::Empty), JobStep::Ask(_)) => Ok(JobReply::Running(id)),
+            (Err(TryRecvError::Empty), _) => {
+                self.proofs.cancel();
+                Err(stopped())
+            }
+            (Err(TryRecvError::Disconnected), _) => Err(stopped()),
+        }
     }
 }
 

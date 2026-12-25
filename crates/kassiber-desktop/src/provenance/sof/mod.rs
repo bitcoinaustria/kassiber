@@ -811,10 +811,12 @@ pub fn exportable(app: &App) -> bool {
     report(app).is_some_and(|r| r["explain_gates"]["exportable"].as_bool() == Some(true))
 }
 
-/// Whether the reviewed report shows the deposit's transaction ID. A proof names it, so without it
-/// there is none to offer.
-fn names_deposit(app: &App) -> bool {
-    report(app).is_some_and(|r| !model::s(&r["target"], "external_id").is_empty())
+/// Whether an export can carry a proof. The proof names the deposit's transaction ID, so the
+/// reviewed report must show it. A ZIP carries none, and a compact report with originals can only be
+/// saved as one.
+fn provable(app: &App, c: &Case, bundle: bool) -> bool {
+    let zip = bundle || c.edition.compact() && c.statement.originals();
+    !zip && report(app).is_some_and(|r| !model::s(&r["target"], "external_id").is_empty())
 }
 
 pub fn fingerprint(app: &App) -> Option<String> {
@@ -2291,7 +2293,7 @@ pub fn export(app: &mut App, bundle: bool) {
     };
     let mut args = preview_args(c);
     args["expected_review_fingerprint"] = json!(fingerprint(app));
-    let provable = names_deposit(app);
+    let provable = provable(app, c, bundle);
     let Some(c) = app.provenance.sof.case.as_mut() else {
         return;
     };
@@ -2877,7 +2879,8 @@ mod source_link_tests {
         }));
         sof.diagram.current = key.clone();
         sof.diagram.cache.insert(key.clone(), json!({}));
-        assert!(names_deposit(&app));
+        let case = app.provenance.sof.case.as_ref().unwrap();
+        assert!(provable(&app, case, false));
         let shown = recipe_key(&app);
         app.provenance.sof.case.as_mut().unwrap().proof = true;
         confirm_pdf(&mut app, "older preview");
@@ -2904,6 +2907,16 @@ mod source_link_tests {
             Some(&(false, shown, true))
         );
         assert!(!app.provenance.sof.case.as_ref().unwrap().proof);
+        // Only the PDF carries a proof, and a compact report with originals has none.
+        let mut case = app.provenance.sof.case.take().unwrap();
+        assert!(provable(&app, &case, false) && !provable(&app, &case, true));
+        let recipe = std::mem::replace(
+            &mut case.statement.recipe,
+            json!({"documents": [{"release": "original"}]}),
+        );
+        assert!(!provable(&app, &case, false));
+        case.statement.recipe = recipe;
+        app.provenance.sof.case = Some(case);
         app.provenance.sof.case.as_mut().unwrap().amount = TextEdit::new("0.1");
         assert!(!can_export(&app));
     }

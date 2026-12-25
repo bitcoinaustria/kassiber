@@ -1026,7 +1026,7 @@ fn test_daemon_lock_fails_on_unconfirmed_broker_revocation_while_wiping_passphra
 /// own, and going offline reaches both.
 #[test]
 fn an_assistant_price_download_leaves_the_request_loop_free() {
-    use kassiber_ai::executor::{PriceReply, PriceStep};
+    use kassiber_ai::executor::{JobReply, JobStep};
     use kassiber_envelope::{dict, AppError};
     use kassiber_pyjson::Value;
     use kassiber_runtime::store::{Book, BookContext, ConnectionReply, FinishRead, StatusFacts};
@@ -1102,11 +1102,11 @@ fn an_assistant_price_download_leaves_the_request_loop_free() {
     let args = dict::<&str>([]);
     let mut step = |step| daemon.assistant_prices(step);
     let running = |reply| match reply {
-        Ok(PriceReply::Running(id)) => id,
+        Ok(JobReply::Running(id)) => id,
         _ => panic!("the download still runs"),
     };
     let ready = |reply| match reply {
-        Ok(PriceReply::Ready(value)) => value,
+        Ok(JobReply::Ready(value)) => value,
         _ => panic!("the download is done"),
     };
     let answer = |at: i64, interrupted: i64| {
@@ -1115,31 +1115,31 @@ fn an_assistant_price_download_leaves_the_request_loop_free() {
             ("interrupted", Value::from(interrupted)),
         ])
     };
-    let first = running(step(PriceStep::Start(&args)));
-    assert_eq!(running(step(PriceStep::Ask(first))), first);
-    let second = running(step(PriceStep::Start(&args)));
+    let first = running(step(JobStep::Start(&args)));
+    assert_eq!(running(step(JobStep::Ask(first))), first);
+    let second = running(step(JobStep::Start(&args)));
     assert_ne!(first, second);
-    assert_eq!(ready(step(PriceStep::Ask(second))), answer(1, 0));
-    assert_eq!(running(step(PriceStep::Ask(first))), first);
+    assert_eq!(ready(step(JobStep::Ask(second))), answer(1, 0));
+    assert_eq!(running(step(JobStep::Ask(first))), first);
     daemon.interrupt_offline_reads();
     let mut step = |step| daemon.assistant_prices(step);
-    assert_eq!(ready(step(PriceStep::Ask(first))), answer(0, 1));
+    assert_eq!(ready(step(JobStep::Ask(first))), answer(0, 1));
     // An answer is given once.
     for id in [first, second] {
-        assert!(step(PriceStep::Ask(id)).is_err());
+        assert!(step(JobStep::Ask(id)).is_err());
     }
 
     // Four calls that ended without asking again block nobody.
     for _ in 0..4 {
-        running(daemon.assistant_prices(PriceStep::Start(&args)));
+        running(daemon.assistant_prices(JobStep::Start(&args)));
     }
-    let busy = daemon.assistant_prices(PriceStep::Start(&args));
+    let busy = daemon.assistant_prices(JobStep::Start(&args));
     assert_eq!(busy.err().unwrap().code, "project_operation_in_progress");
     let past = std::time::Instant::now() - std::time::Duration::from_secs(600);
     for read in &mut daemon.assistant_prices {
         read.asked = past;
     }
-    running(daemon.assistant_prices(PriceStep::Start(&args)));
+    running(daemon.assistant_prices(JobStep::Start(&args)));
     for _ in 0..3 {
         daemon.finish_connections(FinishRead::Poll).unwrap();
     }
@@ -1147,8 +1147,8 @@ fn an_assistant_price_download_leaves_the_request_loop_free() {
 
     // Stopping the chat stops its download at once, and the slot is free when
     // the worker is done.
-    let last = running(daemon.assistant_prices(PriceStep::Start(&args)));
-    let stopped = daemon.assistant_prices(PriceStep::Stop(last));
+    let last = running(daemon.assistant_prices(JobStep::Start(&args)));
+    let stopped = daemon.assistant_prices(JobStep::Stop(last));
     assert_eq!(stopped.err().unwrap().code, "cancelled");
     for _ in 0..3 {
         daemon.finish_connections(FinishRead::Poll).unwrap();
@@ -1157,4 +1157,115 @@ fn an_assistant_price_download_leaves_the_request_loop_free() {
     // Closing or changing the book ends the rest.
     daemon.finish_connections(FinishRead::Cancel).unwrap();
     assert!(daemon.assistant_prices.is_empty());
+}
+
+/// An assistant's export with a proof takes up to a minute. The request loop
+/// stays free for it, one runs at a time, and a stopped chat, a lock and a
+/// closed book each end it without a file.
+#[test]
+fn an_assistant_proof_leaves_the_request_loop_free_and_ends_with_the_book() {
+    use crate::Daemon;
+    use kassiber_ai::executor::{JobReply, JobStep};
+    use kassiber_envelope::{dict, AppError};
+    use kassiber_pyjson::Value;
+    use kassiber_runtime::store::{Book, BookContext, ProofExportJob, StatusFacts};
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use std::sync::Arc;
+    /// Runs until it is stopped or `finish` holds.
+    struct Slow(Arc<AtomicUsize>, Arc<AtomicUsize>);
+    impl ProofExportJob for Slow {
+        fn run(self: Box<Self>, stop: &(dyn Fn() -> bool + Sync)) -> Result<Value, AppError> {
+            loop {
+                if stop() {
+                    self.1.fetch_add(1, SeqCst);
+                    return Err(AppError::new("proof_stopped", "stopped"));
+                }
+                if self.0.load(SeqCst) == 1 {
+                    return Ok(dict([("proof", Value::Bool(true))]));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+    }
+    struct Proofs(Arc<AtomicUsize>, Arc<AtomicUsize>);
+    impl Book for Proofs {
+        fn proof_export_job(
+            &mut self,
+            kind: &str,
+            _: &Value,
+        ) -> Result<Option<Box<dyn ProofExportJob>>, AppError> {
+            assert_eq!(kind, "ui.reports.export_pdf");
+            Ok(Some(Box::new(Slow(self.0.clone(), self.1.clone()))))
+        }
+        fn resolve_scope(
+            &self,
+            _: Option<&Value>,
+            _: Option<&Value>,
+        ) -> Result<(String, String), AppError> {
+            unreachable!()
+        }
+        fn is_initialized(&self) -> Result<bool, AppError> {
+            unreachable!()
+        }
+        fn context(&self) -> Result<BookContext, AppError> {
+            unreachable!()
+        }
+        fn status_facts(&self) -> Result<StatusFacts, AppError> {
+            unreachable!()
+        }
+        fn rollback(&mut self) -> Result<(), AppError> {
+            Ok(())
+        }
+        fn close(&mut self) -> Result<(), AppError> {
+            Ok(())
+        }
+    }
+    let (finish, stopped) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let mut fixture = Fixture::new();
+    let mut daemon = desktop_daemon(&mut fixture);
+    daemon.book = Some(Box::new(Proofs(finish.clone(), stopped.clone())));
+    let args = dict::<&str>([]);
+    let step = |daemon: &mut Daemon, step: JobStep<'_>| match daemon
+        .assistant_proof("ui.reports.export_pdf", step)
+    {
+        Ok(JobReply::Running(id)) => Ok(Err(id)),
+        Ok(JobReply::Ready(value)) => Ok(Ok(value)),
+        Err(error) => Err(error.code),
+    };
+    let start = |daemon: &mut Daemon| match step(daemon, JobStep::Start(&args)) {
+        Ok(Err(id)) => id,
+        other => panic!("{other:?}"),
+    };
+
+    // Asking returns at once, and a second one has to wait its turn.
+    let first = start(&mut daemon);
+    assert_eq!(step(&mut daemon, JobStep::Ask(first)), Ok(Err(first)));
+    let second = step(&mut daemon, JobStep::Start(&args));
+    assert_eq!(second, Err("proof_busy".into()));
+    finish.store(1, SeqCst);
+    let answer = loop {
+        match step(&mut daemon, JobStep::Ask(first)) {
+            Ok(Err(_)) => std::thread::sleep(std::time::Duration::from_millis(2)),
+            done => break done,
+        }
+    };
+    assert_eq!(answer, Ok(Ok(dict([("proof", Value::Bool(true))]))));
+    finish.store(0, SeqCst);
+    // An answer is given once.
+    let again = step(&mut daemon, JobStep::Ask(first));
+    assert_eq!(again, Err("proof_stopped".into()));
+
+    // The user stops the chat.
+    let id = start(&mut daemon);
+    let ended = step(&mut daemon, JobStep::Stop(id));
+    assert_eq!(ended, Err("proof_stopped".into()));
+    daemon.proofs.stop();
+    assert_eq!(stopped.load(SeqCst), 1);
+
+    // Locking and closing wait for it to end, and its call learns that.
+    let id = start(&mut daemon);
+    daemon.proofs.stop();
+    assert_eq!(stopped.load(SeqCst), 2);
+    let ended = step(&mut daemon, JobStep::Ask(id));
+    assert_eq!(ended, Err("proof_stopped".into()));
 }

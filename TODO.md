@@ -1223,7 +1223,6 @@ projections stay Python. Progress and remaining work for this slice:
      this shows which file was used, not that its content is true.
   6. Answer a recipient's question "is this address part of it?" with a proof.
 - [ ] Add a Stop button to a running proof. Locking or quitting stops it.
-- [ ] Let the assistant's proof exports run on a worker like the desktop's.
 - [ ] Offer proofs of a single tax year and chain the years, so a later report
   builds on the closing lots of the one before (wanted by the owner, 2026-12-25).
 - [ ] Give the tax program binary input. Reading JSON is a quarter of its steps,

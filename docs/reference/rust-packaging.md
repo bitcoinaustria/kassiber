@@ -113,7 +113,9 @@ locally and writes `dist/linux-x64/`. It builds on the host, not in the release
 container, so its binaries follow the host's glibc and toolchain; use
 `scripts/reproduce.sh` to rebuild release bytes. It preflights `dpkg-deb`, `rpmbuild`/`rpm2cpio`/`cpio`,
 `appimagetool` and an AppImage runtime file (`--appimage-runtime`) and stops
-unless `--allow-partial` is given. It never downloads anything itself, and the
+unless `--allow-partial` is given. `--proof-programs` names the folder with the
+[proof programs](kassiber-proof.md#building), because every package carries
+`kassiber-proof`. It never downloads anything itself, and the
 desktop packaging script hands appimagetool the runtime file so it does not
 either.
 
@@ -337,7 +339,7 @@ Bash (MSVC build tools, rustup, `jq` for the smoke's JSON assertions, 7-Zip,
 WiX Toolset v3 and NSIS):
 
 ```bash
-./scripts/build-windows-x64-rust-app.sh
+./scripts/build-windows-x64-rust-app.sh --proof-programs ../proof-programs
 ```
 
 It builds and smokes `kassiber.exe` (operator unlock included), writes the CLI

@@ -16,8 +16,8 @@ use kassiber_pyjson::{Key, PyStr, Value};
 
 use crate::catalog::{get_tool_py, KindClass, ToolEntry};
 use crate::executor::{
-    assert_scope, consented, is_advertised, tool_result_denied, Book, PriceReply, PriceStep,
-    ReadHost, Runtime,
+    assert_scope, consented, is_advertised, tool_result_denied, Book, JobReply, JobStep, ReadHost,
+    Runtime,
 };
 use crate::projections::{redact_evidence_for_ai, redact_source_funds_for_ai};
 use crate::redact::redact_ai_tool_result;
@@ -178,6 +178,39 @@ fn scoped(
     Ok(redact_ai_tool_result(&host.on_request_loop(&mut work)?))
 }
 
+/// A job beside the request loop. Each question is a turn of its own, so the
+/// user can lock, go offline or use the app while it runs.
+fn beside_the_loop(
+    runtime: &mut Runtime<'_>,
+    host: &mut dyn ReadHost,
+    arguments: &Value,
+    ask: &mut dyn FnMut(&mut dyn Book, JobStep<'_>) -> Result<JobReply, ToolError>,
+    answer: &dyn Fn(Value) -> Value,
+) -> Result<Value, ToolError> {
+    let mut step = JobStep::Start(arguments);
+    loop {
+        let mut running = None;
+        let reply = scoped(runtime, host, &mut |book, _| {
+            Ok(match ask(book, step)? {
+                JobReply::Ready(payload) => answer(payload),
+                JobReply::Running(id) => {
+                    running = Some(id);
+                    Value::Null
+                }
+            })
+        })?;
+        let Some(id) = running else {
+            return Ok(reply);
+        };
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        step = if host.stopped() {
+            JobStep::Stop(id)
+        } else {
+            JobStep::Ask(id)
+        };
+    }
+}
+
 /// `_optional_str_arg(args, key)`: a stripped string, `None` when absent or
 /// blank.
 fn optional_str_arg(arguments: &Value, key: &str) -> Result<Option<PyStr>, AppError> {
@@ -277,6 +310,13 @@ fn with(arguments: &Value, key: &str, value: Value) -> Value {
 /// Whether the call asks for a Kassiber Proof.
 pub(crate) fn proven(arguments: &Value) -> bool {
     get(arguments, "proof") == Some(&Value::Bool(true))
+}
+
+/// The answer for an export that was saved on this computer.
+fn saved(kind: &str, mut payload: Value) -> Value {
+    set(&mut payload, "artifact_kind", s(kind));
+    set(&mut payload, "saved_locally", Value::Bool(true));
+    envelope(kind, payload)
 }
 
 const CONFIRMATION_PDF: &str = "ui.reports.export_transaction_confirmation_pdf";
@@ -555,8 +595,17 @@ fn mutate(
     }
     if entry.name == "ui.reports.export" {
         let (export_kind, mut export_args) = report_export_target(arguments)?;
+        if proven(&export_args) {
+            return beside_the_loop(
+                runtime,
+                host,
+                &export_args,
+                &mut |book, step| book.proof_export(export_kind, step),
+                &|payload| saved(export_kind, redact_evidence_for_ai(&payload)),
+            );
+        }
         return scoped(runtime, host, &mut |book, state| {
-            let mut payload = if export_kind == CONFIRMATION_PDF {
+            let payload = if export_kind == CONFIRMATION_PDF {
                 let (Some(workspace @ Value::Str(_)), Some(profile @ Value::Str(_))) = (
                     get(state, "scope_workspace_id"),
                     get(state, "scope_profile_id"),
@@ -589,9 +638,7 @@ fn mutate(
             } else {
                 redact_evidence_for_ai(&book.mutate(export_kind, &export_args, "gui")?)
             };
-            set(&mut payload, "artifact_kind", s(export_kind));
-            set(&mut payload, "saved_locally", Value::Bool(true));
-            Ok(envelope(export_kind, payload))
+            Ok(saved(export_kind, payload))
         });
     }
     if entry.name == "ui.source_funds.export" {
@@ -629,13 +676,17 @@ fn mutate(
                 .into());
             }
             set(&mut export_args, "proof", Value::Bool(true));
+            return beside_the_loop(
+                runtime,
+                host,
+                &export_args,
+                &mut |book, step| book.proof_export(export_kind, step),
+                &|payload| saved(export_kind, redact_source_funds_for_ai(&payload)),
+            );
         }
         return scoped(runtime, host, &mut |book, _| {
-            let mut payload =
-                redact_source_funds_for_ai(&book.mutate(export_kind, &export_args, "gui")?);
-            set(&mut payload, "artifact_kind", s(export_kind));
-            set(&mut payload, "saved_locally", Value::Bool(true));
-            Ok(envelope(export_kind, payload))
+            let payload = book.mutate(export_kind, &export_args, "gui")?;
+            Ok(saved(export_kind, redact_source_funds_for_ai(&payload)))
         });
     }
     let Some(kind) = kind else {
@@ -675,32 +726,13 @@ fn mutate(
         "ui.journals.quarantine.resolve" => scoped(runtime, host, &mut |book, _| {
             Ok(envelope(kind, book.mutate(kind, arguments, "ai_tool")?))
         }),
-        // Each question is a turn of its own, so the user can lock, go offline
-        // or use the app while Kraken answers.
-        "ui.rates.history.fetch" => {
-            let mut step = PriceStep::Start(arguments);
-            loop {
-                let mut running = None;
-                let answer = scoped(runtime, host, &mut |book, _| {
-                    Ok(match book.price_history(step)? {
-                        PriceReply::Ready(payload) => envelope(kind, payload),
-                        PriceReply::Running(id) => {
-                            running = Some(id);
-                            Value::Null
-                        }
-                    })
-                })?;
-                let Some(id) = running else {
-                    return Ok(answer);
-                };
-                std::thread::sleep(std::time::Duration::from_millis(100));
-                step = if host.stopped() {
-                    PriceStep::Stop(id)
-                } else {
-                    PriceStep::Ask(id)
-                };
-            }
-        }
+        "ui.rates.history.fetch" => beside_the_loop(
+            runtime,
+            host,
+            arguments,
+            &mut |book, step| book.price_history(step),
+            &|payload| envelope(kind, payload),
+        ),
         "ui.rates.rebuild" | "ui.rates.latest" | "ui.maintenance.configure" => {
             scoped(runtime, host, &mut |book, _| {
                 Ok(envelope(kind, book.mutate(kind, arguments, "gui")?))

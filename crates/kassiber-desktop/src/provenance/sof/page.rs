@@ -463,7 +463,7 @@ fn language_label(tk: &Tk, key: &str) -> El {
 }
 
 pub(super) fn proof_choice(app: &App, tk: &Tk, c: &super::Case) -> Option<El> {
-    if c.exporting.is_some() || !super::names_deposit(app) {
+    if c.exporting.is_some() || !super::provable(app, c, false) {
         return None;
     }
     crate::verify_qr::choice(tk, "sof-proof", c.proof, |a| {

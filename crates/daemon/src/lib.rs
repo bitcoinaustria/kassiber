@@ -688,6 +688,7 @@ pub(crate) struct Daemon {
     previews: review::Previews,
     /// The export with a proof running on a worker, one at a time.
     proofs: review::Previews,
+    assistant_proof: Option<review::Awaited>,
 }
 
 impl Daemon {
@@ -723,6 +724,7 @@ impl Daemon {
             chats: Default::default(),
             previews: Default::default(),
             proofs: Default::default(),
+            assistant_proof: None,
             connection_reads: Vec::new(),
             assistant_prices: Vec::new(),
             assistant_prices_started: 0,
@@ -1386,23 +1388,11 @@ impl Daemon {
             }
             if let Some(args @ Value::Dict(_)) = args.as_ref() {
                 let job = self
-                    .book_mut()?
-                    .proof_export_job(&kind_text, args)
+                    .proof_job(&kind_text, args)
                     .map_err(|error| report_failure(&kind_text, error))?;
                 if let Some(job) = job {
-                    // Each one takes gigabytes of memory.
-                    if self.proofs.busy() {
-                        return Err(Failure::App(AppError::new(
-                            "proof_busy",
-                            "Another Kassiber Proof is being made. Try again when it is done.",
-                        )));
-                    }
-                    self.proofs.start(
-                        &kind_text,
-                        Box::new(move |cancelled| job.run(cancelled)),
-                        self.output.clone(),
-                        request_id.clone(),
-                    )?;
+                    self.proofs
+                        .start(&kind_text, job, self.output.clone(), request_id.clone())?;
                     return Ok((None, false));
                 }
             }

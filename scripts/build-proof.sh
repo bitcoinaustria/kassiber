@@ -7,18 +7,22 @@ export LC_ALL=C
 usage() {
   cat >&2 <<'EOF'
 Usage: scripts/build-proof.sh --target TRIPLE --programs DIR --output DIR
+                              [--glibc-floor VERSION]
 
   --programs DIR  The proof programs from crates/kassiber-proof/guests/build.sh.
                   They must match the pinned list the release signs.
+  --glibc-floor V Accept a Linux program up to glibc V (default 2.35). Anything
+                  above is for local use only.
 EOF
 }
 
-target="" programs="" output=""
+target="" programs="" output="" glibc_floor="2.35"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --target) target="${2:-}"; shift 2 ;;
     --programs) programs="${2:-}"; shift 2 ;;
     --output) output="${2:-}"; shift 2 ;;
+    --glibc-floor) glibc_floor="${2:-}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; usage; exit 2 ;;
   esac
@@ -45,7 +49,7 @@ binary="$output/kassiber-proof$exe_ext"
 cp "$target_dir/$target/release/kassiber-proof$exe_ext" "$binary"
 chmod 755 "$binary"
 case "$target" in
-  *-linux-*) scripts/check-linux-glibc-floor.sh "$binary" ;;
+  *-linux-*) scripts/check-linux-glibc-floor.sh "$binary" "$glibc_floor" ;;
   *-apple-*) /usr/bin/codesign --force --sign - --identifier kassiber-proof "$binary" ;;
 esac
 # The program must know the very list the release signs.

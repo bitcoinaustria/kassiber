@@ -1907,8 +1907,8 @@ unfiltered book. The response names the carrier in `verify_qr.proof` as `pdf`
 or `png`. Keep the option out of previews. Such a save runs on a worker with a
 connection of its own, so its reply can come after those of later requests.
 Only one runs at a time (`proof_busy`). Lock, a project switch and shutdown
-stop it (`proof_stopped`) and leave no file. An export the assistant makes
-still holds the request loop.
+stop it (`proof_stopped`) and leave no file. An export the assistant makes runs
+on the same worker, and stopping the chat stops it too.
 The private request never appears in the response.
 
 Report export kinds write files under the active project's managed
