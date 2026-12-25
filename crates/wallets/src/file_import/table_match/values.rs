@@ -9,10 +9,20 @@ use std::sync::OnceLock;
 /// A cell as the file shows it.
 pub(super) fn shown(value: &Json) -> String {
     match value {
-        // A stored 0.00001 prints as 1e-05; show and read it in full.
-        Json::Number(number) => PriceNumber::parse(&number.to_string())
-            .map(|n| ledger::fixed(&n))
-            .unwrap_or_else(|_| number.to_string()),
+        // A stored 0.00001 prints as 1e-05; show and read it in full. Excel
+        // itself keeps 15 digits: 0.30000000000000004 is a stored 0.3.
+        Json::Number(number) => PriceNumber::parse(&match number.as_f64() {
+            Some(value) if number.is_f64() => format!("{value:.14e}"),
+            _ => number.to_string(),
+        })
+        .and_then(|number| match number {
+            PriceNumber::Finite(value) => {
+                (value.normalize(&CTX).map_err(decimal_error)).map(PriceNumber::Finite)
+            }
+            other => Ok(other),
+        })
+        .map(|n| ledger::fixed(&n))
+        .unwrap_or_else(|_| number.to_string()),
         Json::String(text) => kassiber_pytext::strip(text).to_owned(),
         Json::Null => String::new(),
         other => other.to_string(),

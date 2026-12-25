@@ -2202,30 +2202,6 @@ pub fn execute_ledger_table(
 ) -> Result<Py, AppError> {
     run(conn, request, column_map, table, None, None, identity)
 }
-/// [`execute`] of a generic ledger file matched by `plan`
-/// (`table_match`): imports its ready rows, says what stayed out in
-/// `left_out`, and remembers the matching in the book.
-pub fn execute_matched(
-    conn: &Connection,
-    request: Request,
-    plan: &table_match::Plan,
-    identity: Option<&Identity>,
-) -> Result<Py, AppError> {
-    if request.format != Format::Ledger {
-        return Err(AppError::new(
-            "validation",
-            "A plan is only supported for generic_ledger imports",
-        ));
-    }
-    let source = LedgerSource::Matched(plan);
-    run_source(conn, request, source, None, None, identity)
-}
-/// How a generic ledger file is read.
-#[derive(Clone, Copy)]
-enum LedgerSource<'a> {
-    Table(Option<&'a ledger::ColumnMap>, &'a ledger::Table),
-    Matched(&'a table_match::Plan),
-}
 
 /// `import_wasabi_bundle_payload_into_wallet`: the desktop's inline Wasabi
 /// bundle. Only the reply's source differs from a bundle file.
@@ -2396,8 +2372,6 @@ pub enum DesktopImport {
     File {
         request: Request,
         column_map: Option<ledger::ColumnMap>,
-        /// A matched table (`table_match`), instead of a column map.
-        plan: Option<table_match::Plan>,
     },
     WasabiPayload {
         request: Request,
@@ -2450,17 +2424,6 @@ fn run(
     request: Request,
     column_map: Option<&ledger::ColumnMap>,
     table: &ledger::Table,
-    inline: Option<Py>,
-    reviewed: Option<&inbox::SelectedFile>,
-    identity: Option<&Identity>,
-) -> Result<Py, AppError> {
-    let source = LedgerSource::Table(column_map, table);
-    run_source(conn, request, source, inline, reviewed, identity)
-}
-fn run_source(
-    conn: &Connection,
-    request: Request,
-    source: LedgerSource<'_>,
     inline: Option<Py>,
     reviewed: Option<&inbox::SelectedFile>,
     identity: Option<&Identity>,
@@ -2549,21 +2512,10 @@ fn run_source(
     let mut coinos = None;
     // The records Smart Import already normalized, in step with the rows.
     let mut normalized = None;
-    let mut matched: Option<table_match::Import> = None;
     let (rows, tally) = if let Some(bundle) = &bundle {
         (wasabi::rows(&bundle.records)?, None)
-    } else if request.format == Format::Ledger {
-        let rows = match source {
-            LedgerSource::Table(map, table) => ledger::load_table(&request.file, map, table)?,
-            LedgerSource::Matched(plan) => {
-                let memory = table_match::Memory::of(conn, &request.profile_id)?;
-                let mut found = table_match::load(&request.file, plan, &memory)?;
-                let rows = std::mem::take(&mut found.rows);
-                matched = Some(found);
-                rows
-            }
-        };
-        (rows, None)
+    } else if request.format == Format::Ledger && reviewed.is_none() {
+        (ledger::load_table(&request.file, column_map, table)?, None)
     } else if request.format == Format::BullWallet {
         let rows = match reviewed {
             Some(file) => csv::rows(file.text()?)?,
@@ -2788,9 +2740,9 @@ fn run_source(
             &rows,
             &records,
             &mut ids,
-            match (source, &matched) {
-                (LedgerSource::Table(map, table), _) => ledger::table::stored_plan(map, table),
-                (_, found) => found.as_ref().map(table_match::Import::stored_plan),
+            match reviewed {
+                Some(file) => file.stored_plan(),
+                None => ledger::table::stored_plan(column_map, table),
             }
             .as_deref(),
             None,
@@ -2828,13 +2780,6 @@ fn run_source(
             } else {
                 Ok(result)
             }
-        })
-        .and_then(|mut result| {
-            if let Some(found) = &matched {
-                table_match::remember(conn, &request.profile_id, found)?;
-                kassiber_envelope::set(&mut result, "left_out", found.left_out());
-            }
-            Ok(result)
         })
         .and_then(|result| {
             let history =

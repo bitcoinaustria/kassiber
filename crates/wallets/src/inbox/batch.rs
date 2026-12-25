@@ -5,15 +5,16 @@
 //! before it. What Kassiber can know it decides; the rest is a decision the
 //! user answers with a `choice`. Confirming repeats the same imports under
 //! one outer savepoint and refuses any changed destination or effect.
+use super::super::table_match::{Memory, Plan};
 use super::super::{self as import, database_error, Connection, Py};
 use super::plan::{self, wallets, Draft};
-use super::step::Effect;
 use super::{Scan, MAX_ENTRIES};
 use kassiber_custody::codec::{from_json, to_json};
 use kassiber_envelope::{dict, get, s, AppError};
 use kassiber_store::WriteLock;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 /// A request that is malformed, named by a fixed cause.
 fn invalid(cause: &'static str) -> AppError {
@@ -22,7 +23,7 @@ fn invalid(cause: &'static str) -> AppError {
         "selection" => "Select one or more files of the reviewed plan, each once.",
         "files" => "Send the files of the preview, each once, as {index, digest}.",
         "choices" => {
-            "Each choice names one file by index and may set wallet, label, timezone, overlap and rows."
+            "Each choice names one file by index and may set wallet, label, timezone, overlap, rows and columns."
         }
         _ => "The import request holds a field Kassiber does not know.",
     };
@@ -53,6 +54,8 @@ pub(super) struct Choice {
     pub(super) overlap: Option<bool>,
     /// Import it without the rows its reader cannot read.
     pub(super) skip_rows: bool,
+    /// Read it as a table with these columns (`table_match`).
+    pub(super) columns: Option<Plan>,
 }
 
 fn choices(args: &Value) -> Result<BTreeMap<usize, Choice>, AppError> {
@@ -70,6 +73,10 @@ fn choices(args: &Value) -> Result<BTreeMap<usize, Choice>, AppError> {
                 continue;
             }
             if value.is_null() {
+                continue;
+            }
+            if key == "columns" {
+                choice.columns = Some(Plan::parse(value)?);
                 continue;
             }
             let text = value.as_str().map(str::trim).ok_or_else(bad)?;
@@ -156,6 +163,92 @@ fn selection(args: &Value) -> Result<BTreeSet<usize>, AppError> {
     Ok(set)
 }
 
+/// Reads the selection the way the choices say.
+fn scan(
+    conn: &Connection,
+    profile: &str,
+    paths: &[PathBuf],
+    choices: &BTreeMap<usize, Choice>,
+) -> Result<Scan, AppError> {
+    let mut scan = Scan::new(true);
+    for (index, choice) in choices {
+        if choice.skip_rows {
+            scan.skip.insert(*index);
+        }
+        if let Some(plan) = &choice.columns {
+            scan.columns.insert(*index, plan.clone());
+        }
+    }
+    if !scan.columns.is_empty() {
+        scan.memory = Memory::of(conn, profile)?;
+    }
+    scan.read(paths);
+    Ok(scan)
+}
+
+/// `wallets import-ledger --plan`: one matched table into a named wallet,
+/// planned and run like a file of a Smart Import. `keep` lets the book's
+/// version of rows stand that this reading would change.
+pub fn import_table(
+    live: &Connection,
+    copy: Connection,
+    profile: &str,
+    file: PathBuf,
+    wallet: &str,
+    columns: Plan,
+    keep: bool,
+) -> Result<Py, AppError> {
+    let wallet = crate::resolve(&copy, profile, wallet)?;
+    let choice = Choice {
+        wallet: Some(wallet.id.clone()),
+        overlap: keep.then_some(true),
+        columns: Some(columns),
+        ..Choice::default()
+    };
+    let choices = BTreeMap::from([(1, choice)]);
+    let mut scan = scan(&copy, profile, &[file], &choices)?;
+    let ready = scan.batch.take().unwrap_or_default();
+    if ready.is_empty() {
+        return Err(scan.refused.unwrap_or_else(|| {
+            let reason = scan.files.first().and_then(|row| row["reason"].as_str());
+            let reason = reason.unwrap_or("unreadable");
+            AppError::new(
+                "validation",
+                format!("This file cannot be imported ({reason})"),
+            )
+        }));
+    }
+    let workspace: String = copy
+        .query_row(
+            "SELECT workspace_id FROM profiles WHERE id=?",
+            [profile],
+            |r| r.get(0),
+        )
+        .map_err(database_error)?;
+    let scope = (workspace.as_str(), profile);
+    let before = import::attachment::input_version(&copy, profile)?;
+    let trial = WriteLock::begin(&copy, "inbox_trial").map_err(database_error)?;
+    let draft = plan::draft(&trial, scope, &choices, &scan.files, ready)?;
+    trial.rollback().map_err(database_error)?;
+    let (Some(step), Some(item)) = (draft.steps.first(), draft.items.first()) else {
+        return Err(draft
+            .decisions
+            .get(&1)
+            .map_or_else(|| stale("not_planned"), plan::Decision::error));
+    };
+    let lock = WriteLock::begin(live, "inbox_batch").map_err(database_error)?;
+    if import::attachment::input_version(&lock, profile)? != before {
+        return Err(stale("book_changed"));
+    }
+    let effect = step.run(&lock, scope, &mut BTreeMap::new())?;
+    if effect.item != *item {
+        return Err(stale("plan_changed"));
+    }
+    let result = from_json(&effect.receipt()).map_err(|_| stale("plan_changed"))?;
+    lock.commit().map_err(database_error)?;
+    Ok(result)
+}
+
 /// The caller supplies a fresh, writable RAM snapshot of the same book for
 /// both operations. Only a confirmed request may enter the live writer.
 pub fn execute(
@@ -191,10 +284,7 @@ pub fn keeping(
     }
     let selected = apply.then(|| selection(&args)).transpose()?;
     let choices = choices(&args)?;
-    let skip = choices.iter().filter(|(_, choice)| choice.skip_rows);
-    let mut scan = Scan::new(true);
-    scan.skip = skip.map(|(index, _)| *index).collect();
-    scan.read(&paths);
+    let mut scan = scan(&copy, profile, &paths, &choices)?;
     // The comparison only orders the files. Each row is checked below, so a
     // selection beyond its bounds can still be planned.
     scan.overlap.annotate(&mut scan.files, !scan.truncated);
@@ -282,7 +372,7 @@ pub fn keeping(
         .collect();
     let token = import::sha256_hex(
         json!([
-            "inbox-plan-v4",
+            "inbox-plan-v5",
             version,
             origins,
             scan.files,
@@ -294,7 +384,8 @@ pub fn keeping(
                     c.label,
                     c.timezone,
                     c.overlap,
-                    c.skip_rows
+                    c.skip_rows,
+                    c.columns.as_ref().map(Plan::to_json)
                 ]))
                 .collect::<Vec<_>>(),
             shown,
@@ -335,27 +426,18 @@ pub fn keeping(
         if !selected.contains(&step.index) {
             continue;
         }
-        let Effect {
-            mut item,
-            wallet,
-            batch,
-            held,
-        } = step
+        let mut effect = step
             .run(&lock, (&workspace, profile), &mut created)
             .map_err(|_| stale("plan_changed"))?;
         if let Some(group) = expected.get("export_group") {
-            item["export_group"] = group.clone();
+            effect.item["export_group"] = group.clone();
         }
-        if item != *expected {
+        if effect.item != *expected {
             return Err(stale("plan_changed"));
         }
+        let item = effect.receipt();
         for (total, key) in totals.iter_mut().zip(["imported", "updated", "skipped"]) {
             *total += item[key].as_u64().unwrap_or_default();
-        }
-        item["batch_id"] = json!(batch);
-        item["wallet_id"] = json!(wallet);
-        if !held.is_empty() {
-            item["held_rows"] = json!(held);
         }
         receipt.push(item);
     }

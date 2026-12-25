@@ -58,6 +58,22 @@ impl Decision {
         }
     }
 
+    /// The refusal where one file is imported by name and cannot be asked.
+    pub(super) fn error(&self) -> AppError {
+        if self.need == "overlap" {
+            return AppError::new(
+                "import_changed_rows",
+                "The book has rows of this table under another reading",
+            )
+            .with_hint("Nothing was imported. Keep the book's version with --changed-rows skip, or roll back the first import (kassiber imports list, then imports rollback) and import the table again.");
+        }
+        AppError::new(
+            "validation",
+            format!("This table cannot be imported there ({})", self.reason),
+        )
+        .with_hint("Nothing was imported. Choose another wallet, or match the columns again.")
+    }
+
     pub(super) fn json(&self, index: usize) -> Value {
         let mut item = json!({
             "index": index,
@@ -210,6 +226,10 @@ impl Planner<'_> {
     fn candidates(&self, file: &SelectedFile, records: &[Normal]) -> Result<Vec<String>, AppError> {
         let (_, kind) = provider(file.format);
         let mut found = Vec::new();
+        // A table says nothing of whose it is.
+        if file.format == Format::Ledger {
+            return Ok(found);
+        }
         let open = wallets(self.conn, self.profile)?;
         if file.format.migration() {
             // One taxpayer, one tool: all its files share a wallet, and only
@@ -563,8 +583,8 @@ impl Planner<'_> {
         // account's rows, or this very wallet the tool's.
         let mut touched = BTreeSet::new();
         let mut told = if !file.format.migration() {
-            let (_, kind) = provider(file.format);
-            let heard = gaps::told(self.conn, self.profile, kind, &fields)?;
+            let kind = (file.format != Format::Ledger).then(|| provider(file.format).1);
+            let heard = gaps::told(self.conn, self.profile, kind, &wallet, &fields)?;
             touched.extend(heard.tools);
             heard.rows
         } else if wallet.is_empty() {
@@ -1062,7 +1082,9 @@ pub(super) fn draft(
     };
     // The accounts' own exports, then the tax tools that fill what is missing,
     // then the orders that complete what the others brought.
+    // A table names no source, so what the others say of it comes first.
     let mut accounts = Vec::new();
+    let mut tables = Vec::new();
     for (index, file) in order {
         let format = file.format;
         if format == Format::Bisq {
@@ -1072,6 +1094,8 @@ pub(super) fn draft(
             tool.push((index, file, digest(index)));
         } else if format.evidence() {
             evidence.push((index, file));
+        } else if format == Format::Ledger {
+            tables.push((index, file));
         } else {
             accounts.push((index, file));
         }
@@ -1094,7 +1118,7 @@ pub(super) fn draft(
     for files in tools.into_values() {
         planner.plan_tool(files)?;
     }
-    for (index, file) in evidence {
+    for (index, file) in tables.into_iter().chain(evidence) {
         one(&mut planner, index, file)?;
     }
     if !bisq.is_empty() {

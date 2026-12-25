@@ -174,7 +174,7 @@ impl Plan {
         Ok(())
     }
 
-    pub fn to_json(&self) -> Json {
+    pub(in crate::file_import) fn to_json(&self) -> Json {
         let mut out = json!({});
         if let Some(sheet) = self.sheet {
             out["sheet"] = json!(sheet);
@@ -220,6 +220,11 @@ impl Plan {
             out["amount_includes_fee"] = json!(included);
         }
         out
+    }
+
+    /// States whether amounts have the fee in them, where the plan does not.
+    pub fn state_fee(&mut self, included: Option<bool>) {
+        self.amount_includes_fee = self.amount_includes_fee.or(included);
     }
 
     /// `self`, with what it leaves open taken from `earlier`.

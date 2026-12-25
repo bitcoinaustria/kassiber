@@ -77,6 +77,8 @@ struct Candidate {
     /// What an import would read and store, where the export can be planned.
     reading: Option<Reading>,
     table_hash: Option<[u8; 32]>,
+    /// The columns the user matched for a table no provider's reader knows.
+    matched: Option<table_match::Settled>,
     /// The file can be taken without the rows its reader cannot read.
     can_skip: bool,
     /// How many of them were left out because the user asked for that.
@@ -215,6 +217,28 @@ impl Reading {
     }
 }
 
+/// A table read by the columns the user matched. From here on it is an export
+/// like any other.
+fn matched(
+    bytes: &[u8],
+    path: &Path,
+    plan: &table_match::Plan,
+    memory: &table_match::Memory,
+) -> Result<(Reading, usize, table_match::Settled), AppError> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let found = table_match::import(bytes, &name, plan, memory)?;
+    let reading = Reading {
+        rows: found.rows,
+        records: vec![],
+        format: Format::Ledger,
+        scope: assets::Scope::Bitcoin,
+        tally: None,
+        voided: vec![],
+        left_out: found.left_out,
+    };
+    Ok((reading.normalized()?, found.total, found.settled))
+}
+
 /// The rows of a reading that one import stores, without the plan's repeats.
 pub(super) struct Load {
     pub(super) rows: Vec<csv::Row>,
@@ -325,6 +349,9 @@ pub(super) struct SelectedFile {
     crypto: bool,
     /// Rows left out because no reader understands them, on request.
     unreadable: i64,
+    /// How the user matched its columns, and what the book knew then.
+    columns: Option<(table_match::Plan, table_match::Memory)>,
+    matched: Option<table_match::Settled>,
     /// Bisq's second export, once the plan paired the two.
     companion: Option<String>,
     /// Read rows, by position, that the book or an earlier file already has.
@@ -359,10 +386,27 @@ impl SelectedFile {
         }
     }
 
+    /// The matching of its columns, for the run's record.
+    pub(super) fn stored_plan(&self) -> Option<String> {
+        self.matched.as_ref().map(table_match::Settled::stored)
+    }
+
+    /// Keeps the matching for the next table with these columns.
+    fn remember(&self, conn: &super::Connection, profile: &str) -> Result<(), AppError> {
+        match &self.matched {
+            Some(settled) => table_match::remember(conn, profile, settled),
+            None => Ok(()),
+        }
+    }
+
+    /// Reads the export. A matched table comes back normalized.
     pub(super) fn read(
         &self,
         target: Option<tax_platform::Target<'_>>,
     ) -> Result<Reading, AppError> {
+        if let Some((plan, memory)) = &self.columns {
+            return Ok(matched(&self.bytes, &self.path, plan, memory)?.0);
+        }
         let text = match &self.table {
             Some(_) => "",
             None => self.text()?,
@@ -492,6 +536,11 @@ struct Scan {
     batch: Option<BTreeMap<usize, SelectedFile>>,
     /// Files the user takes without the rows no reader understands.
     skip: std::collections::BTreeSet<usize>,
+    /// Tables the user matched the columns of, by file.
+    columns: BTreeMap<usize, table_match::Plan>,
+    memory: table_match::Memory,
+    /// Why the last of them could not be read.
+    refused: Option<AppError>,
     /// The file wanted for its own review, and that file once read.
     wanted: Option<usize>,
     source: Option<ReviewedSource>,
@@ -542,6 +591,9 @@ impl Scan {
             deadline: Instant::now() + BUDGET,
             batch: batch.then(BTreeMap::new),
             skip: Default::default(),
+            columns: BTreeMap::new(),
+            memory: Default::default(),
+            refused: None,
             wanted: None,
             source: None,
         }
@@ -693,9 +745,18 @@ impl Scan {
         if checked.verify().is_err() {
             return self.reject(path, "unsafe_path");
         }
+        let index = self.files.len() + 1;
         let item = if detect::sparrow_wallet(path, &bytes) {
             Candidate::ask("sparrow_wallet", "own_wallet_file")
-        } else if self.skip.contains(&(self.files.len() + 1)) {
+        } else if let Some(plan) = self.columns.get(&index) {
+            match detect::matched_table(path, &bytes, plan, &self.memory) {
+                Ok(item) => item,
+                Err(error) => {
+                    self.refused = Some(error);
+                    Candidate::ask(Format::Ledger.name(), "map_columns")
+                }
+            }
+        } else if self.skip.contains(&index) {
             detect::classify_readable(&bytes)
         } else {
             detect::classify(&bytes)
@@ -803,6 +864,8 @@ impl Scan {
                     native: item.native,
                     crypto: item.crypto,
                     unreadable: item.unreadable,
+                    columns: (self.columns.get(&index)).map(|p| (p.clone(), self.memory.clone())),
+                    matched: item.matched,
                     companion: None,
                     repeats: Default::default(),
                     held: Default::default(),

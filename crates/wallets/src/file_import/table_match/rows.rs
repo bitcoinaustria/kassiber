@@ -993,7 +993,7 @@ fn plain(text: &str) -> Option<String> {
 /// millisatoshi, which the book cannot hold.
 fn in_coins(text: String, unit: &str, coin: &str) -> Option<(String, String)> {
     // Still open: a question holds the row back.
-    if values::per_coin(unit) == Some("1") || text.is_empty() {
+    if text.is_empty() {
         return Some((text, coin.to_owned()));
     }
     let whole = arithmetic(&parse(&text)?, &parse(values::per_coin(unit)?)?, '/').ok()?;
@@ -1001,6 +1001,9 @@ fn in_coins(text: String, unit: &str, coin: &str) -> Option<(String, String)> {
         return None;
     };
     assets::exact_units("BTC", "amount", quantity).ok()?;
+    if values::per_coin(unit) == Some("1") {
+        return Some((text, coin.to_owned()));
+    }
     if unit == "SATS" && coin == "BTC" {
         return Some((text, unit.to_owned()));
     }

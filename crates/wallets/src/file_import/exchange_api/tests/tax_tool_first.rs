@@ -154,6 +154,36 @@ fn kraken_book() -> Connection {
 }
 
 #[test]
+fn a_sync_after_a_matched_table_holds_what_the_table_told() {
+    let conn = kraken_book();
+    conn.execute(
+        "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+         VALUES('table','ws','p','Table','custom','{}','2025')",
+        [],
+    )
+    .unwrap();
+    let at = |offset: i64| at_utc(1_700_003_600 + offset);
+    let text = format!(
+        "Date,Type,Received Amount,Received Asset,Sent Amount,Sent Asset\n{},Deposit,0.02,BTC,,\n{},Buy,0.01,BTC,401.2,EUR\n",
+        at(0),
+        at(100)
+    );
+    import_into(&conn, &text, Format::Ledger, "Table").unwrap();
+    let fake = history();
+    sync_kraken(&conn, &fake).unwrap();
+    let why = "Import review, Also in an imported table";
+    let told: Vec<_> = ["kraken:D1", "kraken:L1"]
+        .map(|id| (id.to_owned(), why.to_owned()))
+        .into();
+    assert_eq!(waiting(&conn), told);
+    // 0.02 and 0.01 once, less what the sync alone knows.
+    let btc = balances(&conn)
+        .into_iter()
+        .find(|(asset, _)| asset == "BTC");
+    assert_eq!(btc, Some(("BTC".into(), 2_199_000_000)));
+}
+
+#[test]
 fn a_sync_after_a_tax_tool_counts_no_trade_twice() {
     for account in ["Kraken", "My first account"] {
         let conn = kraken_book();

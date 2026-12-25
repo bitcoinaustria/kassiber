@@ -197,6 +197,15 @@ pub fn answer_upload(
     limit: Option<usize>,
     memory: &Memory,
 ) -> Result<Py, AppError> {
+    on_disk(bytes, name, |path| answer(path, plan, limit, memory))
+}
+
+/// The bytes as a private temporary copy under their own name.
+fn on_disk<T>(
+    bytes: &[u8],
+    name: &str,
+    action: impl FnOnce(&str) -> Result<T, AppError>,
+) -> Result<T, AppError> {
     let temp = document::files::Temp::new("table-match")?;
     let mut name = match attachment::basename(name) {
         "" | "." | ".." => "table".to_owned(),
@@ -212,74 +221,77 @@ pub fn answer_upload(
     }
     let path = temp.path().join(name);
     std::fs::write(&path, bytes).map_err(document::files::io)?;
-    answer(&path.to_string_lossy(), plan, limit, memory)
+    action(&path.to_string_lossy())
 }
 
-/// Refuses a file that is no longer the one an answer's `digest` names.
-pub fn check_digest(path: &str, digest: &str) -> Result<(), AppError> {
-    if sha256_hex(&csv::read_bytes(path)?) == digest {
-        Ok(())
-    } else {
-        Err(preview_stale("file"))
-    }
-}
-
-/// What an import takes from a matched file.
+/// What an import takes from a matched file: its ready rows, normalized.
+/// Rows that are open or fail stay out and are counted.
 pub(super) struct Import {
     pub rows: Vec<csv::Row>,
-    left_out: BTreeMap<&'static str, i64>,
-    key: Option<String>,
-    settled: Json,
+    /// Every row of the table, ready or not.
+    pub total: usize,
+    pub left_out: BTreeMap<&'static str, i64>,
+    pub settled: Settled,
 }
-impl Import {
-    /// `left_out` of an import's answer: the rows that stayed out, by reason.
-    pub fn left_out(&self) -> Py {
-        Py::List(
-            self.left_out
-                .iter()
-                .map(|(reason, count)| dict([("reason", s(*reason)), ("count", Py::from(*count))]))
-                .collect(),
-        )
-    }
-    /// The matching as the run records it (`import_batches.column_map_json`).
-    pub fn stored_plan(&self) -> String {
-        config::stored_json(&json!({"table_match": self.settled}))
+
+/// The matching an import used, without its rows.
+#[derive(Clone)]
+pub(super) struct Settled {
+    key: Option<String>,
+    plan: Json,
+}
+impl Settled {
+    /// As the run records it (`import_batches.column_map_json`).
+    pub fn stored(&self) -> String {
+        config::stored_json(&json!({"table_match": self.plan}))
     }
 }
 
-/// The ready rows of `path` under `plan`, normalized. Rows that are open or
-/// fail stay out and are counted.
-pub(super) fn load(path: &str, plan: &Plan, memory: &Memory) -> Result<Import, AppError> {
-    let found = attachment::with_matched_table(path, |path| matched(path, plan, memory))?;
+/// Reads a table's `bytes` under `plan`. Smart Import imports what it returns
+/// like every other export (`inbox::Reading`).
+pub(super) fn import(
+    bytes: &[u8],
+    name: &str,
+    plan: &Plan,
+    memory: &Memory,
+) -> Result<Import, AppError> {
+    let found = on_disk(bytes, name, |path| {
+        attachment::with_matched_table(path, |path| matched(path, plan, memory))
+    })?;
     if let Some(blocked) = found.columns.blocked() {
         return Err(refuse(
             format!("No column is matched as the {blocked}"),
             "Match a date column and an amount column first.",
         ));
     }
-    let settled = found.columns.settled(&found.table).to_json();
+    let settled = Settled {
+        plan: found.columns.settled(&found.table).to_json(),
+        key: found.table.key,
+    };
+    let total = found.rows.len();
     let mut left_out = BTreeMap::new();
-    let mut ready = vec![];
+    let mut rows = vec![];
     for row in found.rows {
         match row.record {
-            Some(record) => ready.push(record),
+            Some(record) => rows.push(record),
             None => *left_out.entry(row.reason.unwrap_or("other")).or_insert(0) += 1,
         }
     }
-    if ready.is_empty() {
+    if rows.is_empty() {
+        let mut reasons: Vec<_> = left_out.keys().copied().collect();
+        reasons.sort_by_key(|reason| std::cmp::Reverse(left_out[reason]));
         return Err(refuse(
-            "No row of this file is ready to import",
+            format!(
+                "No row of this file is ready to import ({})",
+                reasons.join(", ")
+            ),
             "Answer the open questions, or match the columns again.",
-        )
-        .with_details(dict([(
-            "left_out",
-            Py::from(left_out.values().sum::<i64>()),
-        )])));
+        ));
     }
     Ok(Import {
-        rows: ready,
+        rows,
+        total,
         left_out,
-        key: found.table.key,
         settled,
     })
 }

@@ -22,6 +22,7 @@ pub(super) fn provider(format: Format) -> (&'static str, &'static str) {
         Format::BullWallet => ("Bull Bitcoin wallet", "bullbitcoin"),
         Format::Wasabi => ("Wasabi", "wasabi"),
         Format::BtcpayCsv => ("BTCPay", "custom"),
+        Format::Ledger => ("Imported table", "custom"),
         _ => {
             let (label, kind, _) = format.provider();
             (label, kind)
@@ -94,6 +95,19 @@ pub(super) struct Effect {
     pub(super) batch: Option<String>,
     /// The first rows stored for review, for the answer to a confirmation.
     pub(super) held: Vec<Value>,
+}
+
+impl Effect {
+    /// The item of a confirmed import.
+    pub(super) fn receipt(self) -> Value {
+        let mut item = self.item;
+        item["batch_id"] = json!(self.batch);
+        item["wallet_id"] = json!(self.wallet);
+        if !self.held.is_empty() {
+            item["held_rows"] = json!(self.held);
+        }
+        item
+    }
 }
 
 /// How many held rows an answer lists.
@@ -252,6 +266,7 @@ impl Step {
     ) -> Result<Effect, AppError> {
         let (_, profile) = scope;
         let format = self.file.format;
+        self.file.remember(conn, profile)?;
         let mut priced = 0;
         for price in &self.prices {
             priced += u64::from(price.give(conn, profile)?);
@@ -303,7 +318,10 @@ impl Step {
         }
         // The book keeps its own date, label or price where the export has
         // another one. Other coins are for the user to decide.
-        if !self.decided && corrects_quantities(&outcome) {
+        // A table read another way can also turn a row round or move its date.
+        let reread = format == Format::Ledger
+            && get(&outcome, "changed_rows").is_some_and(|rows| count(rows, "corrected") > 0);
+        if !self.decided && (reread || corrects_quantities(&outcome)) {
             return Err(AppError::new(
                 "import_changed_rows",
                 "The export changes stored rows",

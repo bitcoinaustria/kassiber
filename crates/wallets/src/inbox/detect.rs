@@ -151,6 +151,29 @@ pub(super) fn classify_readable(bytes: &[u8]) -> Candidate {
     inspect(bytes, true)
 }
 
+/// A table with the columns the user matched. Key material and files beyond
+/// the limits stay blocked, whatever was matched.
+pub(super) fn matched_table(
+    path: &Path,
+    bytes: &[u8],
+    plan: &table_match::Plan,
+    memory: &table_match::Memory,
+) -> Result<Candidate, AppError> {
+    let plain = classify(bytes);
+    if matches!(plain.reason, "private_material" | "limit") {
+        return Ok(plain);
+    }
+    let (reading, rows, settled) = matched(bytes, path, plan, memory)?;
+    if rows > MAX_ROWS {
+        return Ok(Candidate::blocked("limit"));
+    }
+    Ok(Candidate {
+        reading: Some(reading),
+        matched: Some(settled),
+        ..Candidate::new(Format::Ledger.name(), "ready", "recognized").with_rows(rows)
+    })
+}
+
 fn inspect(bytes: &[u8], skip: bool) -> Candidate {
     if has_zip_header(bytes) {
         let Ok(book) = workbook::Workbook::spreadsheet_bytes(bytes.to_vec(), ".xlsx".to_owned())

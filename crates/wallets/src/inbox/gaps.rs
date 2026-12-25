@@ -4,7 +4,7 @@
 //! a wallet of its name, keeps all its rows out. Nothing is merged by guess.
 use super::super::{
     csv, database_error, fingerprint, integer_or_zero, lookup, query_fields, reviewed, string,
-    text, Fields, Record,
+    table_match, text, Fields, Record,
 };
 use super::same::{apart, exchange, opposite, plain, same_name, Lookup, Movement, WINDOW};
 use super::{Normal, REVIEW_TAG};
@@ -333,6 +333,7 @@ struct Theirs {
     id: String,
     wallet: String,
     account: String,
+    exchange: Option<&'static str>,
     swap: bool,
     movement: Movement,
 }
@@ -342,7 +343,7 @@ fn stored(conn: &Connection, filter: &str, scope: &str) -> Result<Vec<Theirs>, A
         conn,
         &format!(
             "SELECT t.id,t.wallet_id,t.occurred_at,t.direction,t.asset,t.amount,t.fee,t.kind,
-                    t.counterparty
+                    t.counterparty,w.kind AS wallet_kind
              FROM transactions t JOIN wallets w ON w.id=t.wallet_id
              WHERE {filter} AND COALESCE(t.excluded,0)=0 ORDER BY t.occurred_at,t.rowid"
         ),
@@ -351,10 +352,12 @@ fn stored(conn: &Connection, filter: &str, scope: &str) -> Result<Vec<Theirs>, A
     let mut found = Vec::new();
     for fields in &rows {
         if let Some(movement) = Movement::of(fields)? {
+            let account = string(fields, "counterparty");
             found.push(Theirs {
                 id: string(fields, "id"),
                 wallet: string(fields, "wallet_id"),
-                account: string(fields, "counterparty"),
+                exchange: exchange(&string(fields, "wallet_kind")).or_else(|| exchange(&account)),
+                account,
                 swap: string(fields, "kind") == "swap",
                 movement,
             });
@@ -431,10 +434,133 @@ fn movements(records: &[(usize, &Fields)]) -> Result<Vec<(usize, Movement)>, App
     Ok(found)
 }
 
+/// The rows of an export or sync that another source told before: a tax tool,
+/// or a table the user matched, which names no source either. `kind`: the
+/// exchange or program the rows are from, `None` for such a table. `own`: the
+/// wallet they go to.
+pub(super) fn told(
+    conn: &Connection,
+    profile: &str,
+    kind: Option<&str>,
+    own: &str,
+    records: &[(usize, &Fields)],
+) -> Result<Heard, AppError> {
+    let mut heard = match kind {
+        Some(kind) => told_by_tools(conn, profile, kind, records)?,
+        None => Heard::default(),
+    };
+    for (at, told) in told_by_tables(conn, profile, kind, own, records)? {
+        heard.tools.insert(told.wallet.clone());
+        let known = heard.rows.get(&at);
+        if known.is_none_or(|known| known.repeats.is_empty()) {
+            heard.rows.insert(at, told);
+        }
+    }
+    Ok(heard)
+}
+
+/// A table is compared with every row of the book, and any other source with
+/// the tables in it, the wallet the rows go to included.
+fn told_by_tables(
+    conn: &Connection,
+    profile: &str,
+    kind: Option<&str>,
+    own: &str,
+    records: &[(usize, &Fields)],
+) -> Result<BTreeMap<usize, Told>, AppError> {
+    const FROM_TABLES: &str = "t.profile_id=? AND EXISTS (
+        SELECT 1 FROM import_batch_transactions bt JOIN import_batches b ON b.id=bt.batch_id
+        WHERE bt.transaction_id=t.id AND b.source_format='generic_ledger')";
+    let mut theirs = match kind {
+        Some(_) => stored(conn, FROM_TABLES, profile)?,
+        None => stored(conn, "t.profile_id=?", profile)?,
+    };
+    let mut found = BTreeMap::new();
+    if theirs.is_empty() {
+        return Ok(found);
+    }
+    let mut ours = Vec::new();
+    let mut names = BTreeMap::new();
+    // The very row of a table that was imported before answers for itself: in
+    // its own wallet the import finds it, in another one it is told already,
+    // however its columns were read.
+    let mut marks = BTreeMap::<String, Vec<(String, String)>>::new();
+    if kind.is_none() {
+        let wallets: BTreeSet<&String> = theirs.iter().map(|row| &row.wallet).collect();
+        for wallet in wallets {
+            for (mark, ids) in table_match::same_source_rows(conn, wallet)? {
+                let rows = marks.entry(mark).or_default();
+                rows.extend(ids.into_iter().map(|id| (wallet.clone(), id)));
+            }
+        }
+        for rows in marks.values_mut() {
+            rows.sort_by_key(|(wallet, _)| wallet == own);
+        }
+    }
+    let mut answered = BTreeSet::new();
+    for (at, fields) in records {
+        let row = table_match::source_key(fields).and_then(|mark| marks.get_mut(&mark)?.pop());
+        if let Some((wallet, id)) = row {
+            answered.insert(id.clone());
+            if wallet != own {
+                let repeats = vec![id];
+                found.insert(
+                    *at,
+                    Told {
+                        wallet,
+                        repeats,
+                        swap: false,
+                    },
+                );
+            }
+            continue;
+        }
+        if let Some(movement) = Movement::of(fields)? {
+            let account = string(fields, "counterparty");
+            let named = kind.and_then(exchange).or_else(|| exchange(&account));
+            names.insert(*at, named);
+            ours.push((*at, movement));
+        }
+    }
+    theirs.retain(|row| !answered.contains(&row.id));
+    let mut back = [Lookup::default(), Lookup::default()];
+    for (index, (_, movement)) in ours.iter().enumerate() {
+        back[0].add(index, movement);
+    }
+    for (index, row) in theirs.iter().enumerate() {
+        back[1].add(index, &row.movement);
+    }
+    // Coins bought in an account and sent on, or that pass through a wallet,
+    // are told by both ends of the way: the account that also has the other
+    // direction explains them, and they are no repeat.
+    let passed_here = |movement: &Movement| {
+        let others = back[0].near(movement, opposite(&movement.direction));
+        (others.into_iter().map(|i| &ours[i].1)).any(|o| o.transfer && o.fits(movement))
+    };
+    let passed_there = |movement: &Movement, wallet: &str| {
+        let others = back[1].near(movement, opposite(&movement.direction));
+        (others.into_iter().map(|i| &theirs[i]))
+            .any(|o| o.wallet == wallet && o.movement.transfer && o.movement.fits(movement))
+    };
+    let pairs = pair_up(&ours, &theirs, |at, movement, other| {
+        let their = &theirs[other];
+        match (movement.transfer, their.movement.transfer) {
+            (false, false) => !apart(names[&at], their.exchange),
+            (false, true) => !passed_here(movement),
+            (true, false) => !passed_there(&their.movement, &their.wallet),
+            (true, true) => passed_here(movement) == passed_there(&their.movement, &their.wallet),
+        }
+    });
+    for (at, (_, repeats)) in pairs {
+        found.insert(at, told_by(&theirs, repeats));
+    }
+    Ok(found)
+}
+
 /// The rows of an account's own export or sync that a tax tool told before.
 /// Sources disagree on clocks, fees, decimals and ids. While the tool has the
 /// account by name, it speaks for all the time it covers there.
-pub(super) fn told(
+fn told_by_tools(
     conn: &Connection,
     profile: &str,
     kind: &str,
@@ -631,7 +757,7 @@ pub(in crate::file_import) fn settle_sync(
     let Heard {
         rows: mut told,
         tools: speaking,
-    } = told(conn, profile, kind, &fields)?;
+    } = told(conn, profile, Some(kind), wallet, &fields)?;
     if speaking.is_empty() {
         return Ok(Synced::default());
     }
@@ -657,9 +783,10 @@ pub(in crate::file_import) fn settle_sync(
     let tools = tools(conn, profile)?;
     for at in held.keys() {
         let told = told.remove(at).expect("a told row");
-        records[*at].hold = tools.get(&told.wallet).map(|kind| match kind.as_str() {
-            "blockpit" => "blockpit",
-            _ => "cointracking",
+        records[*at].hold = Some(match tools.get(&told.wallet).map(String::as_str) {
+            Some("blockpit") => "blockpit",
+            Some(_) => "cointracking",
+            None => TABLE,
         });
         records[*at].repeats = told.repeats;
     }
@@ -677,23 +804,28 @@ pub(in crate::file_import) fn settle_sync(
     })
 }
 
+/// Why a sync holds a row that a matched table has too.
+const TABLE: &str = "table";
+
 fn tool_name(kind: &str) -> &'static str {
-    if kind == "blockpit" {
-        "Blockpit"
-    } else {
-        "CoinTracking"
+    match kind {
+        "blockpit" => "Blockpit",
+        TABLE => "an imported table",
+        _ => "CoinTracking",
     }
 }
 
 /// The tags of a row a sync holds because a tax tool has it too.
 pub(in crate::file_import) fn tool_tags(hold: &str) -> Option<[(String, String); 2]> {
-    ["blockpit", "cointracking"].contains(&hold).then(|| {
-        [
-            (REVIEW_TAG.into(), "Import review".into()),
-            (
-                format!("{REVIEW_TAG}-{hold}"),
-                format!("Also in {}", tool_name(hold)),
-            ),
-        ]
-    })
+    ["blockpit", "cointracking", TABLE]
+        .contains(&hold)
+        .then(|| {
+            [
+                (REVIEW_TAG.into(), "Import review".into()),
+                (
+                    format!("{REVIEW_TAG}-{hold}"),
+                    format!("Also in {}", tool_name(hold)),
+                ),
+            ]
+        })
 }

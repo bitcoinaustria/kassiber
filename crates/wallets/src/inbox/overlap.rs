@@ -129,6 +129,8 @@ impl Terms {
                 "cointracking" | "blockpit" => String::new(),
                 name => name.to_owned(),
             },
+            // A table names no source, so nothing in it is surely one's own.
+            "generic_ledger" => String::new(),
             "bitcoinde_csv" => "bitcoin.de".into(),
             "binance_history_csv" | "binance_supplemental_csv" => "binance".into(),
             _ => format.trim_end_matches("_csv").into(),

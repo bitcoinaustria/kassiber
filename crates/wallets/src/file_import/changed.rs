@@ -348,7 +348,11 @@ pub(super) fn conflicts(
     let marks: Vec<Option<String>> = records
         .iter()
         .zip(matched)
-        .map(|(r, m)| m.is_none().then(|| table_match::source_key(r)).flatten())
+        .map(|(r, m)| {
+            m.is_none()
+                .then(|| table_match::source_key(&r.fields))
+                .flatten()
+        })
         .collect();
     let sources = if marks.iter().any(Option::is_some) {
         table_match::same_source_rows(conn, wallet)?
@@ -618,7 +622,7 @@ fn refusal(
             "{}{example}",
             if found
                 .keys()
-                .any(|i| table_match::source_key(&records[*i]).is_some())
+                .any(|i| table_match::source_key(&records[*i].fields).is_some())
             {
                 format!(
                     "{} imported before with another amount, date, fee or direction",

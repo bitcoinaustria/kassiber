@@ -59,7 +59,7 @@ fn field(answer: &Json, column: usize) -> &str {
 fn values_of(text: &str, plan: &Json) -> Vec<Json> {
     let plan = Plan::parse(plan).unwrap();
     on_disk(text.as_bytes(), |path| {
-        load(path, &plan, &euro())
+        import(&std::fs::read(path).unwrap(), "t.csv", &plan, &euro())
             .unwrap()
             .rows
             .iter()
@@ -266,9 +266,10 @@ fn sending_the_plan_back_never_answers_a_question() {
 fn remembering(text: &str, plan: &Json) -> Memory {
     let conn = crate::file_import::tests::fixture();
     let import = on_disk(text.as_bytes(), |path| {
-        load(path, &Plan::parse(plan).unwrap(), &euro()).unwrap()
+        let bytes = std::fs::read(path).unwrap();
+        super::import(&bytes, "t.csv", &Plan::parse(plan).unwrap(), &euro()).unwrap()
     });
-    remember(&conn, "p", &import).unwrap();
+    remember(&conn, "p", &import.settled).unwrap();
     Memory::of(&conn, "p").unwrap()
 }
 

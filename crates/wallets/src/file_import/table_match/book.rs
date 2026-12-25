@@ -73,17 +73,17 @@ fn layouts(conn: &Connection, profile_id: &str) -> Result<Vec<(String, Json)>, A
 pub(in crate::file_import) fn remember(
     conn: &Connection,
     profile_id: &str,
-    import: &Import,
+    settled: &Settled,
 ) -> Result<(), AppError> {
-    let Some(key) = &import.key else {
+    let Some(key) = &settled.key else {
         return Ok(());
     };
     let mut layouts = layouts(conn, profile_id)?;
-    if layouts.last() == Some(&(key.clone(), import.settled.clone())) {
+    if layouts.last() == Some(&(key.clone(), settled.plan.clone())) {
         return Ok(());
     }
     layouts.retain(|(known, _)| known != key);
-    layouts.push((key.clone(), import.settled.clone()));
+    layouts.push((key.clone(), settled.plan.clone()));
     let excess = layouts.len().saturating_sub(REMEMBERED);
     let stored: Json = layouts
         .drain(excess..)
@@ -114,8 +114,8 @@ pub(super) fn source_row(cells: &[String]) -> String {
     digest
 }
 /// The mark of an incoming record.
-pub(in crate::file_import) fn source_key(record: &Record) -> Option<String> {
-    let raw = string(&record.fields, "raw_json");
+pub(in crate::file_import) fn source_key(record: &Fields) -> Option<String> {
+    let raw = string(record, "raw_json");
     if !raw.contains(SOURCE_ROW) {
         return None;
     }

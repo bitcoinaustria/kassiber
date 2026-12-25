@@ -334,7 +334,8 @@ pub(super) fn evidence(
                 let same = prior.same_coins(format, row, &receipts);
                 conflict(wallets, "same_time", same, &like);
             }
-        } else if !own_id(f) {
+        // Two tables at one instant are two sources (`gaps::told`).
+        } else if !own_id(f) && format != Format::Ledger {
             let same = prior.same_coins(format, row, &receipts);
             conflict(wallets, "same_time", same, &like);
         }
