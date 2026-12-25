@@ -13,6 +13,7 @@ registry.
 | Tax reports (PDF, XLSX, CSV ZIP) | With the rules of the report's country and its method, Kassiber's tax engine calculates these three totals from the holder's entries: proceeds, cost basis and gain, for every tax year | Every entry, wallet and price |
 | Austria's E 1kv (PDF) | With Austria's rules and the report's method, Kassiber's tax engine calculates these figures of the form for this one year: KZ 172, 174 and 176, and 801 of the E 1 | Every entry, wallet and price, and every other year |
 | [Source of funds](source-of-funds-review.md) PDF | The named deposit is a confirmed transaction of this amount, and confirmed transactions lead to it: how many, from how many starting points, since which year | Every other transaction ID, address and amount on the path |
+| The same, [signed by the wallets](#coins-held-since-before-a-day) | All coins of the deposit were in wallets of whoever signed, before a day the tax rules ask about | The above, the wallets' keys, addresses and signatures, and the real dates |
 
 "Private" is about the proof. The report around it still shows what it shows,
 for example a list of sales.
@@ -45,6 +46,39 @@ reviewed, for example a payment through a mixer or an exchange. When a wallet
 is missing from the book, the exporter looks for its transactions in the
 blockchain first and only counts the link as stated if it finds none.
 
+### Coins held since before a day
+
+In Austria bitcoin bought before 1 March 2021 is free of tax, in Germany after
+a year. An exchange or a bank asks for evidence of that when coins arrive. A
+source-of-funds proof can show it, if the wallets on the path sign a message.
+
+The day alone would prove nothing. Every coin has a history that is old enough,
+and a buyer of 2025 could present the seller's old transactions as their own.
+So the program derives the address of every coin on the path from the extended
+public keys of the wallets that signed. Whoever can sign for one address of a
+wallet and knows that key has the keys of all its other addresses. The keys and
+signatures stay private, and one signature covers a whole wallet.
+
+Kassiber only offers this when it would hold:
+
+- every input on the path is explained, and no link is only stated;
+- each coin from someone else came in before the day. That is 1 March 2021 for
+  an Austrian book. Where the rules ask for a holding period, it is that long
+  before the deposit. A country where the time held does not matter has none;
+- every wallet on the path is a synced wallet with one key and a native,
+  nested or legacy address. Multisig and Taproot wallets cannot sign yet.
+
+The day counts from its first time zone on, less two hours for slow block
+clocks, so coins of the last 16 hours before it are left out.
+
+The message is `Kassiber Proof 2026-12-25, deposit 1a2b3c4d5e6f`: the day of
+signing and the first digits of the deposit's transaction ID. A checker builds
+this text itself, so a sender cannot add words of their own. The wallet signs
+with its first receive address in the format most wallets call *Standard* or
+*Electrum* (BIP 137), not BIP 322.
+
+With the day the proof no longer names the year of the oldest coin.
+
 ### What no proof can show
 
 - Whether the entries are true or complete. A missing wallet or an invented
@@ -53,7 +87,11 @@ blockchain first and only counts the link as stated if it finds none.
   approved program on their own data and put the proof into a report of their
   own making. The signature approves the program.
 - That any other figure or text in the report is right.
-- Who owned the coins on a path.
+- Who owned the coins on a path, unless its wallets signed. A signature shows
+  who has the keys on the day of signing, not who had them years ago: a wallet
+  can change hands together with its keys.
+- When coins were bought, for how much, or what they are in tax law. Which
+  coins a sale uses up is a rule of each country.
 - That coins are unspent today. Offline, nobody can know that.
 - That a chosen policy fits the taxpayer.
 
@@ -100,6 +138,19 @@ Tick **Include Kassiber Proof** in the export, or pass `--proof` to `reports
 export-pdf`, `export-xlsx`, `export-csv`, `export-austrian-e1kv-pdf` or
 `export-source-funds-pdf`. An ordinary export makes no proof.
 
+If the path of a source of funds [qualifies](#coins-held-since-before-a-day),
+the app offers **All coins in own wallets before …** below that. It names an
+address and a message for each wallet, to sign in the wallet's own program, and
+takes the signatures. They stay in memory for a second export. On the command
+line, `--signed-on 2026-12-25` without a signature prints the same (in
+`error.details`), and `--signature WALLET_ID=SIGNATURE`, once for each wallet,
+gives them back:
+
+```bash
+kassiber reports export-source-funds-pdf --case ID --file Deposit.pdf --proof \
+  --signed-on 2026-12-25 --signature "WALLET_ID=SIGNATURE"
+```
+
 On a 24-core desktop a tax report with 19 rows takes about 5 seconds, 95 rows
 11 seconds (4 GB of memory) and 380 rows 33 seconds (14 GB). A source of funds
 with ten transactions takes 5 seconds, about 9 on 8 cores. The proof adds
@@ -137,7 +188,8 @@ run inside a virtual machine whose every step is proven with zero knowledge:
 - `funds` recomputes the ID of every transaction on the path, checks that each
   spends an output of the one before, and that each, the deposit included, is
   in a block of the [known list](#known-blocks) or in a later one with enough
-  work.
+  work. With a signature it also checks that every coin was paid to a wallet
+  that signed, and when the last one came.
 
 The proof system is [Jolt](https://github.com/a16z/jolt) with lattice
 commitments, which need no trusted setup and resist quantum computers. It is

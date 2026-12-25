@@ -515,6 +515,12 @@ fn the_austrian_form_is_proven_for_its_own_year() {
         assert_eq!(open(&book, &[], &file)["invalid"], true);
     }
     assert!(seen[0] != seen[1] && seen[1] != seen[2]);
+    // The form had no fields for crypto assets yet.
+    let (early, path) = export("2021", "early.pdf");
+    let error = &early.json()["error"];
+    assert_eq!(error["code"], "proof_input_refused");
+    assert!(error["message"].as_str().unwrap().contains("since 2022"));
+    assert!(!path.exists());
     let (nothing, path) = export("2026", "empty.pdf");
     assert_eq!(nothing.json()["error"]["code"], "proof_input_refused");
     assert!(!path.exists());

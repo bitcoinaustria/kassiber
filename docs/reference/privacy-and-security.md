@@ -22,7 +22,9 @@ year, proceeds, cost basis, gain and what paid network fees realized. A proof
 of a source of funds discloses the deposit, its amount, how many transactions
 lead to it, how many of them the path begins with, how many links are the
 holder's own statement, how many inputs nothing explains, and the oldest year.
-Neither holds another transaction ID, address, public key or amount. Both show
+If the user has the path's wallets sign, it discloses the day of signing and a
+day before which all coins were in those wallets, in place of that year.
+Neither holds another transaction ID, address, public key, signature or amount. Both show
 the rough size of the calculation, as a power of two. The report around a proof
 shows what it always shows. Treat the original QR image like the report: it
 carries the proof.

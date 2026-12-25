@@ -55,7 +55,15 @@ enum Claim {
         stated: u64,
         open: u64,
         since: Option<u64>,
+        held: Option<Held>,
     },
+}
+
+/// Every coin was in a wallet that signed `message`, before the day `before`.
+#[derive(Debug, PartialEq, Eq)]
+struct Held {
+    before: Option<String>,
+    message: String,
 }
 
 /// A year of a tax form: the name and the amount of each field.
@@ -171,6 +179,20 @@ fn proven(answer: &serde_json::Value) -> Option<Proven> {
                 stated: number("stated")?,
                 open: number("open")?,
                 since: number("since"),
+                held: match claim.get("signed") {
+                    None => None,
+                    Some(signed) => {
+                        let deposit = claim["deposit"].as_str()?;
+                        let on = signed["on"].as_str()?;
+                        let before = signed.get("before").map(serde_json::Value::as_str);
+                        let before = before.map(|day| day.map(str::to_owned));
+                        Some(Held {
+                            before: before.map_or(Some(None), |day| day.map(Some))?,
+                            // This text comes from the checker, not the sender.
+                            message: kassiber_verify::proof::message(deposit, on).ok()?,
+                        })
+                    }
+                },
             }
         }
         _ => return None,
@@ -644,7 +666,12 @@ fn facts(proven: &Proven, hidden: bool) -> Vec<Fact> {
             };
             let lines: Vec<String> = forms.iter().filter_map(gain).collect();
             if !lines.is_empty() && !hidden {
-                facts.push(fact(true, "proofAnlage", lines));
+                let title = match unit {
+                    Some(_) => "proofAnlage",
+                    // Nobody compared these with the file.
+                    None => "proofAnlageCalculated",
+                };
+                facts.push(fact(true, title, lines));
             }
             if unit.is_none() {
                 facts.push(fact(false, "proofCompare", vec![say("proofUnread")]));
@@ -658,6 +685,7 @@ fn facts(proven: &Proven, hidden: bool) -> Vec<Fact> {
             stated,
             open,
             since,
+            held,
         } => {
             let count = transactions.to_string();
             let mut lines = vec![match since {
@@ -677,6 +705,16 @@ fn facts(proven: &Proven, hidden: bool) -> Vec<Fact> {
             // The report around the proof could be about another payment.
             lines.push(say("proofSameDeposit"));
             facts.push(fact(true, "proofChain", lines));
+            if let Some(Held { before, message }) = held {
+                let day = before.as_deref().map(|day| {
+                    let date = crate::format::Day::parse(day).map(crate::format::Day::long_ui);
+                    let date = date.unwrap_or_else(|| day.to_owned());
+                    with("proofHeldBefore", &[("date", &date)])
+                });
+                let mut lines: Vec<String> = day.into_iter().collect();
+                lines.push(with("proofMessage", &[("message", message)]));
+                facts.push(fact(true, "proofHeld", lines));
+            }
             // What the blockchain does not show stands on its own line.
             let gaps = [("proofStated", stated), ("proofUnexplained", open)];
             let gaps: Vec<String> = gaps
@@ -848,6 +886,15 @@ mod tests {
             {"year":2025,"fields":[["gain_loss","\u{2212}5.00"],["services","12.00"]]}]);
         let lines = &facts(&proven(&german).unwrap(), false)[2].lines;
         assert_eq!(lines[0], "2024   1,990.00 EUR");
+        // Nobody compared these with the file, so the heading does not say so.
+        let title = |german: &serde_json::Value| {
+            let shown = facts(&proven(german).unwrap(), false);
+            shown[2].title.clone()
+        };
+        assert_eq!(title(&german), "Anlage SO verified");
+        german["checked"]["compared"] = false.into();
+        german["checked"].as_object_mut().unwrap().remove("source");
+        assert_eq!(title(&german), "Anlage SO calculated");
         assert!(lines[1].starts_with("2025   \u{2212}5.00 EUR") && lines[1].contains("12.00"));
     }
 
@@ -868,6 +915,14 @@ mod tests {
         assert_eq!(warnings(&funds), 2);
         funds["result"]["stated"] = 0.into();
         assert_eq!(warnings(&funds), 1);
+        // The day all coins were there, and the message as the checker builds it.
+        funds["claim"]["signed"] = serde_json::json!({"on": "2026-12-25", "before": "2021-03-01"});
+        let shown = facts(&proven(&funds).unwrap(), true);
+        let held = &shown[2];
+        assert!(held.holds && held.lines[0].contains("Mar 1, 2021"));
+        assert!(held.lines[1].ends_with("Kassiber Proof 2026-12-25, deposit 000000000000"));
+        funds["claim"]["signed"] = serde_json::json!({"on": "approved by the tax office"});
+        assert!(proven(&funds).is_none());
         funds["claim"]["kind"] = "later".into();
         assert!(proven(&funds).is_none());
     }

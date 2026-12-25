@@ -792,7 +792,10 @@ pub fn set_year(app: &mut App, year: i32) {
 
 /// The year the page shows: the selection, else the report's.
 pub fn effective_year(app: &App) -> Option<i32> {
-    let ui = &app.reports.report;
+    shown_year(&app.reports.report)
+}
+
+fn shown_year(ui: &Ui) -> Option<i32> {
     ui.year.or_else(|| {
         ui.current()
             .and_then(Load::ready)
@@ -854,10 +857,12 @@ fn apply_proof_options(ui: &mut Ui, kind: &str, draft: bool, args: &mut Value) {
 }
 
 /// A proof covers the final full report of a book without open issues, or
-/// Austria's tax form as a PDF.
+/// Austria's tax form as a PDF, which has fields for crypto assets since 2022.
 fn can_prove(ui: &Ui, kind: &str, draft: bool) -> bool {
+    let form = kind == "ui.reports.export_austrian_e1kv_pdf"
+        && shown_year(ui).is_some_and(|year| year >= 2022);
     !draft
-        && (supports_totals(kind) || kind == "ui.reports.export_austrian_e1kv_pdf")
+        && (supports_totals(kind) || form)
         && ui
             .blockers
             .ready()
@@ -2092,8 +2097,14 @@ mod transient_tests {
         for (ready, available) in [(true, true), (false, true), (true, false)] {
             let mut ui = Ui {
                 blockers: Load::Ready(json!({"ready":ready, "proof":available})),
+                year: Some(2025),
                 ..Default::default()
             };
+            let form = "ui.reports.export_austrian_e1kv_pdf";
+            assert_eq!(can_prove(&ui, form, false), ready && available);
+            ui.year = Some(2021);
+            assert!(!can_prove(&ui, form, false));
+            ui.year = Some(2025);
             for fmt in [
                 Fmt::Pdf,
                 Fmt::Xlsx,

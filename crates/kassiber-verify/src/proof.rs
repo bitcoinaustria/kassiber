@@ -45,7 +45,72 @@ pub enum Statement {
         chain: Chain,
         deposit: String,
         vout: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        signed: Option<Signed>,
     },
+}
+
+/// Every coin of a path was paid to a wallet that signed the [`message`] of
+/// the day `on`, the last one before the day `before` began anywhere on earth.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Signed {
+    pub on: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+}
+
+/// What a wallet signs on the day `on` for the `deposit`, given in wire order.
+/// Checkers build this text themselves: a sender's own words could claim
+/// anything beside a valid proof.
+pub fn message(deposit: &str, on: &str) -> Result<String> {
+    day(on)?;
+    let id: Vec<u8> = hash(deposit)?.into_iter().rev().take(6).collect();
+    Ok(format!("Kassiber Proof {on}, deposit {}", hex(&id)))
+}
+
+/// The hash wallets sign for a text of one line.
+pub fn message_digest(message: &str) -> [u8; 32] {
+    let first = Sha256::new()
+        .chain_update(b"\x18Bitcoin Signed Message:\n")
+        .chain_update([message.len() as u8])
+        .chain_update(message)
+        .finalize();
+    Sha256::digest(first).into()
+}
+
+/// When the day `date` begins in the first time zone, as a block time. The
+/// day starts 14 hours before it does in UTC, and a block's clock may run two
+/// hours late.
+pub fn deadline(date: &str) -> Result<u32> {
+    let seconds = day(date)? * 86_400 - 16 * 3_600;
+    u32::try_from(seconds).map_err(|_| "invalid date")
+}
+
+/// The days from 1 January 1970 to `date`, which looks like 2021-03-01.
+fn day(date: &str) -> Result<i64> {
+    const DAY: &str = "invalid date";
+    let part = |range: std::ops::Range<usize>| {
+        let digits = date.get(range).ok_or(DAY)?;
+        if !digits.bytes().all(|digit| digit.is_ascii_digit()) {
+            return Err(DAY);
+        }
+        digits.parse::<i64>().map_err(|_| DAY)
+    };
+    let (year, month, day) = (part(0..4)?, part(5..7)?, part(8..10)?);
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        2 => 28 + i64::from(leap),
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    let dashes = date.len() == 10 && date.as_bytes()[4] == b'-' && date.as_bytes()[7] == b'-';
+    if !dashes || !(1..=12).contains(&month) || !(1..=days).contains(&day) {
+        return Err(DAY);
+    }
+    // Days since 1970, with years that start in March.
+    let (y, m) = (year - i64::from(month < 3), (month + 9) % 12);
+    Ok(365 * y + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + day - 719_469)
 }
 
 /// The blocks a proof may use: all of a list the checker knows, and later
@@ -152,11 +217,19 @@ impl Statement {
                 chain,
                 deposit,
                 vout,
+                signed,
                 ..
             } => {
                 chain.encode(&mut out)?;
                 out.extend(hash(deposit)?);
                 varint(&mut out, u64::from(*vout));
+                let Some(Signed { on, before }) = signed else {
+                    out.extend([0; 33]);
+                    return Ok(out);
+                };
+                out.extend(message_digest(&message(deposit, on)?));
+                let before = before.as_deref().map(deadline).transpose()?;
+                varint(&mut out, before.unwrap_or(0).into());
             }
         }
         Ok(out)
@@ -465,6 +538,7 @@ mod tests {
             chain,
             deposit: "ab".repeat(32),
             vout: 3,
+            signed: None,
         };
         proof(statement, vec![5, 2, 1, 0, 0xe3, 0x0f, 0x80, 1, 0, 0])
     }
@@ -656,7 +730,10 @@ mod tests {
             assert_ne!(input(&first)[..32], other[..32]);
         }
         // The program also reads the deposit and its output on their own.
-        assert_eq!(input(&first)[96..], [&[0xab; 32][..], &[3]].concat());
+        assert_eq!(
+            input(&first)[96..],
+            [&[0xab; 32][..], &[3], &[0; 33]].concat()
+        );
         // A report's program reads the year, and 0 stands for all of them.
         let report = |year| {
             input(&Statement::Report {
@@ -670,6 +747,59 @@ mod tests {
     }
 
     #[test]
+    fn a_signature_and_its_date_reach_the_program() {
+        // Calculated once more with Python's hashlib.
+        let known = "9ce428d58e8e4caf619dc6fc7b2c2c28f0561654d1f80f322c038ad5e67ff8a6";
+        assert_eq!(message_digest("test"), hash(known).unwrap());
+        let mut statement = funds("regtest").statement;
+        let Statement::Funds {
+            signed, deposit, ..
+        } = &mut statement
+        else {
+            unreachable!()
+        };
+        *deposit = format!("{}123456789abc", "00".repeat(26));
+        *signed = Some(Signed {
+            on: "2026-12-25".into(),
+            before: Some("2021-03-01".into()),
+        });
+        // Explorers show the bytes of an id in reverse.
+        let text = "Kassiber Proof 2026-12-25, deposit bc9a78563412";
+        assert_eq!(message(deposit, "2026-12-25").unwrap(), text);
+        let input = statement.input().unwrap();
+        assert_eq!(input[129..161], message_digest(text));
+        // 28 February 2021, 08:00 UTC.
+        assert_eq!(number(&mut &input[161..]).unwrap(), 1_614_499_200);
+        for (date, time) in [
+            ("1970-01-02", 28_800),
+            ("2024-02-29", 1_709_107_200),
+            ("2024-03-01", 1_709_193_600),
+            ("2000-12-31", 978_163_200),
+        ] {
+            assert_eq!(deadline(date).unwrap(), time, "{date}");
+        }
+        assert!(deadline("1970-01-01").is_err());
+        for date in [
+            "2023-02-29",
+            "2021-3-1",
+            "2021-13-01",
+            "2021-00-01",
+            "2021-04-31",
+            "2021/03/01",
+            "+021-03-01",
+            "2021-03-01 ",
+            "approved",
+        ] {
+            assert!(deadline(date).is_err(), "{date}");
+            let Statement::Funds { signed, .. } = &mut statement else {
+                unreachable!()
+            };
+            signed.as_mut().unwrap().on = date.into();
+            assert!(statement.input().is_err(), "{date}");
+        }
+    }
+
+    #[test]
     fn a_result_is_read_to_its_end() {
         let chain = Programs(PROGRAMS).chain("mainnet").unwrap();
         let funds = |output: &[u8]| {
@@ -678,6 +808,7 @@ mod tests {
                 chain: chain.clone(),
                 deposit: "00".repeat(32),
                 vout: 0,
+                signed: None,
             };
             proof(statement, output.to_vec()).result()
         };

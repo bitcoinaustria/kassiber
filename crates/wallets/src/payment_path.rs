@@ -27,13 +27,18 @@ use kassiber_setup::backends::Config;
 use kassiber_store::rusqlite::{params, Connection};
 use kassiber_verify::{
     chain::{branch, double_sha, funds, nodes, Block, Step, GROUP, MAINNET},
-    proof::{hex, Chain, Programs, PROGRAMS},
+    proof::{deadline, hex, Chain, Programs, PROGRAMS},
 };
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     time::{Duration, Instant},
 };
+
+mod held;
+#[cfg(test)]
+mod held_tests;
+pub use held::{held, Held, Holding, Signer, SIGNERS};
 
 type Result<T> = std::result::Result<T, AppError>;
 type Hash = [u8; 32];
@@ -60,6 +65,8 @@ fn mismatch() -> AppError {
 struct Known {
     raw: Option<Transaction>,
     height: Option<u32>,
+    /// Unix time of its block, where a wallet's own history has it.
+    time: Option<u32>,
     /// Name of the server a wallet with this transaction last synced from.
     server: Option<String>,
     /// A wallet of the book paid it, so it spends the user's own coins.
@@ -308,6 +315,7 @@ fn observed(conn: &Connection, profile: &str, known: &mut HashMap<Txid, Known>) 
         for (anchor, txid) in &changes.tx_graph.anchors {
             if let Some(entry) = known.get_mut(txid) {
                 entry.height = Some(anchor.block_id.height);
+                entry.time = u32::try_from(anchor.confirmation_time).ok();
             }
         }
     }
@@ -563,10 +571,16 @@ impl<'a> Servers<'a> {
 }
 
 /// Follows the deposit back through the book and fetches what is missing.
-/// No question is asked once `stop` holds.
-pub fn gather(plan: Plan, gate: &Gate, stop: &dyn Fn() -> bool) -> Result<Evidence> {
+/// No question is asked once `stop` holds. With a `holding` the evidence also
+/// names the wallet of every coin.
+pub fn gather(
+    plan: Plan,
+    holding: Option<&Holding>,
+    gate: &Gate,
+    stop: &dyn Fn() -> bool,
+) -> Result<Evidence> {
     let deadline = Instant::now() + PATIENCE;
-    collect(plan, &|backend| {
+    collect(plan, holding, &|backend| {
         let mut ask = electrum(backend, gate, deadline)?;
         Ok(Box::new(move |method: &str, params: Value| {
             if stop() {
@@ -577,7 +591,11 @@ pub fn gather(plan: Plan, gate: &Gate, stop: &dyn Fn() -> bool) -> Result<Eviden
     })
 }
 
-fn collect<'a>(plan: Plan, connect: &'a dyn Fn(&Value) -> Result<Ask<'a>>) -> Result<Evidence> {
+fn collect<'a>(
+    plan: Plan,
+    holding: Option<&Holding>,
+    connect: &'a dyn Fn(&Value) -> Result<Ask<'a>>,
+) -> Result<Evidence> {
     let Plan {
         mut known,
         paired,
@@ -709,11 +727,22 @@ fn collect<'a>(plan: Plan, connect: &'a dyn Fn(&Value) -> Result<Ask<'a>>) -> Re
         .flat_map(|found| &found.tx.input)
         .filter(|input| !on_path.contains(&input.previous_output.txid))
         .count();
-    let times = blocks.iter().map(|(_, block, _)| {
+    let time = |block: &Block| {
         let time = block.header[68..72].try_into().unwrap_or_default();
         u32::from_le_bytes(time)
-    });
+    };
+    let times = blocks.iter().map(|(_, block, _)| time(block));
     let since = times.min().unwrap_or(0);
+    if let Some(Holding { signed, .. }) = holding {
+        let mut begun = path.iter().zip(&blocks).filter(|(found, _)| found.origin);
+        let before = signed.before.as_deref().map(deadline).transpose();
+        let before = before.map_err(refused)?.unwrap_or(u32::MAX);
+        if stated > 0 || open > 0 || begun.any(|(_, (_, block, _))| time(block) >= before) {
+            return Err(refused(
+                "The blockchain does not show that these wallets held every coin by then",
+            ));
+        }
+    }
     let mut steps = Vec::new();
     for (found, (height, mut block, group)) in path.into_iter().zip(blocks) {
         if let Some(group) = group {
@@ -724,7 +753,7 @@ fn collect<'a>(plan: Plan, connect: &'a dyn Fn(&Value) -> Result<Ask<'a>>) -> Re
     // The deposit was found first and comes last.
     steps.rotate_left(1);
     Ok(Evidence {
-        private: funds(steps).map_err(refused)?,
+        private: funds(steps, holding.map(|holding| &holding.owners)).map_err(refused)?,
         chain,
         deposit: hex(deposit.as_byte_array()),
         vout,
@@ -833,6 +862,9 @@ mod tests {
     };
     use std::{cell::RefCell, rc::Rc};
 
+    /// The time of the first made-up block.
+    const FIRST: u32 = 1_700_000_000;
+
     fn pay(from: &[(Txid, u32)], sats: &[u64]) -> Transaction {
         Transaction {
             version: transaction::Version::TWO,
@@ -857,7 +889,7 @@ mod tests {
     }
 
     /// Coins the book knows nothing about, straight from a miner.
-    fn mined(n: u64) -> Transaction {
+    pub(super) fn mined(n: u64) -> Transaction {
         pay(&[(Txid::all_zeros(), 0)], &[n])
     }
 
@@ -865,16 +897,21 @@ mod tests {
         (mined(n).compute_txid(), 0)
     }
 
-    /// A regtest server with one transaction per block, and what it was asked.
+    /// A regtest server with one transaction per block, a second apart from
+    /// `start` on, and what it was asked.
     /// Not every server `counts` confirmations.
-    fn server(txs: &[Transaction], counts: bool) -> (Ask<'static>, Rc<RefCell<Vec<String>>>) {
+    pub(super) fn server(
+        txs: &[Transaction],
+        counts: bool,
+        start: u32,
+    ) -> (Ask<'static>, Rc<RefCell<Vec<String>>>) {
         let txs = txs.to_vec();
         let mut headers = vec![serialize(&genesis_block(Network::Regtest).header)];
         for (n, tx) in txs.iter().enumerate() {
             let mut header = headers[n].clone();
             header[4..36].copy_from_slice(&double_sha(&headers[n]));
             header[36..68].copy_from_slice(tx.compute_txid().as_byte_array());
-            header[68..72].copy_from_slice(&(1_700_000_000 + n as u32).to_le_bytes());
+            header[68..72].copy_from_slice(&(start + n as u32).to_le_bytes());
             headers.push(header);
         }
         let asked = Rc::new(RefCell::new(Vec::new()));
@@ -927,7 +964,7 @@ mod tests {
         (Box::new(ask), asked)
     }
 
-    fn planned(own: &[&Transaction], paired: &[(&Transaction, &Transaction)]) -> Plan {
+    pub(super) fn planned(own: &[&Transaction], paired: &[(&Transaction, &Transaction)]) -> Plan {
         let id = |tx: &Transaction| tx.compute_txid();
         let mut links: HashMap<Txid, BTreeSet<Txid>> = HashMap::new();
         for (from, to) in paired {
@@ -960,10 +997,14 @@ mod tests {
         run_with(plan, txs, true)
     }
 
-    fn run_with(plan: Plan, txs: &[Transaction], counts: bool) -> (Result<Evidence>, Vec<String>) {
-        let (ask, asked) = server(txs, counts);
+    pub(super) fn run_with(
+        plan: Plan,
+        txs: &[Transaction],
+        counts: bool,
+    ) -> (Result<Evidence>, Vec<String>) {
+        let (ask, asked) = server(txs, counts, FIRST);
         let ask = RefCell::new(Some(ask));
-        let evidence = collect(plan, &|_| {
+        let evidence = collect(plan, None, &|_| {
             Ok(ask.borrow_mut().take().expect("one connection"))
         });
         let asked = asked.borrow().clone();
@@ -1044,10 +1085,10 @@ mod tests {
             .insert("second".into(), json!({"second": true}));
         let entry = plan.known.get_mut(&deposit.compute_txid()).unwrap();
         (entry.server, entry.payer) = (Some("second".into()), Some("second".into()));
-        let (one, heard_one) = server(&txs, false);
-        let (two, heard_two) = server(&txs, false);
+        let (one, heard_one) = server(&txs, false, FIRST);
+        let (two, heard_two) = server(&txs, false, FIRST);
         let asks = RefCell::new([Some(one), Some(two)]);
-        let evidence = collect(plan, &|backend| {
+        let evidence = collect(plan, None, &|backend| {
             let second = usize::from(backend["second"] == true);
             Ok(asks.borrow_mut()[second].take().expect("one connection"))
         });
@@ -1183,7 +1224,7 @@ mod tests {
             ),
         ];
         for (lie, answer) in lies {
-            let (mut ask, _) = server(&txs, true);
+            let (mut ask, _) = server(&txs, true, FIRST);
             let ask = move |method: &str, params: Value| {
                 // Confirmations and the first block are asked for the same way.
                 let first = method == "blockchain.block.header" && params[0] == 0;
@@ -1194,7 +1235,7 @@ mod tests {
                 }
             };
             let ask = RefCell::new(Some(Box::new(ask) as Ask));
-            let evidence = collect(planned(&[&first, &deposit], &[]), &|_| {
+            let evidence = collect(planned(&[&first, &deposit], &[]), None, &|_| {
                 Ok(ask.borrow_mut().take().expect("one connection"))
             });
             assert_eq!(evidence.is_ok(), lie == "none", "{lie}");
@@ -1228,7 +1269,7 @@ mod tests {
             let backend = json!({"kind": "electrum", "url": server.url()});
             plan.servers.insert("own".into(), backend);
             let gate = Gate::new(move || state, kassiber_net::Ledger::default());
-            let refused = gather(plan, &gate, &|| false).err().unwrap();
+            let refused = gather(plan, None, &gate, &|| false).err().unwrap();
             assert_eq!(refused.code, "network_egress_disabled");
         }
         assert!(server.requests().is_empty());

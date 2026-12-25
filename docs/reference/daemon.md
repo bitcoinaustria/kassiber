@@ -2572,6 +2572,19 @@ formats are `unsupported`: they need a script interpreter. An address that
 cannot be read is refused with `invalid_address`. Kassiber creates no request
 to sign and never signs.
 
+## Wallets that can sign for a source of funds
+
+`ui.source_funds.signers` (admin, desktop only) takes `expected_scope` and the
+`transaction` row of a deposit. It answers which wallets can sign for the
+[path to it](kassiber-proof.md#coins-held-since-before-a-day): `wallets`, each
+with `wallet_id`, `label`, `address` and `path` (null without a key origin), the
+`message`, its day `signed_on`, and the day `before`. `wallets` is empty when
+the statement would not hold. It reads the book and asks no server. The export
+takes the signatures as `signatures` (`WALLET_ID=SIGNATURE`) and `signed_on`,
+together with `proof: true`. It refuses a missing one with
+`proof_signature_missing`, with the same answer in `details`, and one that does
+not fit with `proof_signature_invalid`, before it asks a server.
+
 ## Raw transaction bytes
 
 `ui.transactions.raw` is an explicit desktop-only, admin-class read. It

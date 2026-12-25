@@ -211,6 +211,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.connections.btcpay.detach",
     live_updates::KIND,
     kassiber_wallets::message_proof::KIND,
+    kassiber_wallets::payment_path::SIGNERS,
     // Reading the Wasabi on this computer (docs/reference/imports.md).
     "ui.backends.wasabi.find",
     "ui.backends.wasabi.history",
@@ -422,6 +423,7 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.push(freshness::product::CHECKED_SYNC);
     kinds.push(live_updates::KIND);
     kinds.push(kassiber_wallets::message_proof::KIND);
+    kinds.push(kassiber_wallets::payment_path::SIGNERS);
     kinds.extend(extensions::KINDS);
     kinds.extend(kassiber_node::KINDS);
     // Advertise in Python's order; test-only kinds Python lacks stay last.
@@ -1122,6 +1124,7 @@ impl Daemon {
                     | "ui.wallets.inbox_apply"
                     | "ui.reports.private_origins"
                     | kassiber_wallets::transaction_bytes::KIND
+                    | kassiber_wallets::payment_path::SIGNERS
                     | kassiber_wallets::labels::KIND
                     | freshness::product::CHECKED_SYNC
                     | live_updates::KIND
@@ -1553,6 +1556,7 @@ impl Daemon {
             kind_text.as_str(),
             "ui.wallets.addresses"
                 | kassiber_wallets::transaction_bytes::KIND
+                | kassiber_wallets::payment_path::SIGNERS
                 | kassiber_wallets::labels::KIND
         ) || checkpoints::KINDS.contains(&kind_text.as_str())
         {

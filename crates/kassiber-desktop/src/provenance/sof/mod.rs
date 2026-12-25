@@ -19,6 +19,7 @@
 pub mod bank;
 pub mod disclose;
 pub mod graph;
+mod held;
 pub mod kit;
 pub mod model;
 pub mod page;
@@ -358,6 +359,7 @@ pub struct Case {
     /// The export running: (bundle?, recipe key it started from, saved case once saved).
     pub exporting: Option<(bool, String, Option<Value>)>,
     proof: bool,
+    held: held::Held,
     pub graph: HashMap<&'static str, GraphView>,
     /// Transaction pages of the current filter key: rows and the next cursor.
     pub pages: Vec<Value>,
@@ -438,6 +440,7 @@ impl Case {
             export_failure: None,
             exporting: None,
             proof: false,
+            held: held::Held::default(),
             graph: HashMap::new(),
             pages: vec![],
             next_cursor: None,
@@ -564,9 +567,11 @@ pub struct Sof {
     pub reviews: std::collections::VecDeque<(String, String, String)>,
     /// For each evidence attach in flight: the reviewed link's type (for the toast).
     pub attaching: std::collections::VecDeque<String>,
-    /// For each case save of an export in flight: (bundle, recipe, proof) as asked. The mounted case
-    /// may be another one when the answer comes.
-    pub saves: std::collections::VecDeque<(bool, String, bool)>,
+    /// For each case save of an export in flight: (bundle, recipe, arguments of a proof) as asked.
+    /// The mounted case may be another one when the answer comes.
+    pub saves: std::collections::VecDeque<(bool, String, Option<Value>)>,
+    /// The copy button pressed last, and until when it says so.
+    copied: Option<(String, f64)>,
     /// For each export render in flight: (bundle, recipe, the saved case) as asked.
     pub exports: std::collections::VecDeque<(bool, String, Value)>,
     /// The bank statements panel's reads.
@@ -817,6 +822,13 @@ pub fn exportable(app: &App) -> bool {
 fn provable(app: &App, c: &Case, bundle: bool) -> bool {
     let zip = bundle || c.edition.compact() && c.statement.originals();
     !zip && report(app).is_some_and(|r| !model::s(&r["target"], "external_id").is_empty())
+}
+
+/// Whether the proof the user asked for still lacks a wallet's signature. An option that is not
+/// on screen holds nothing up.
+fn unsigned(app: &App) -> bool {
+    let case = app.provenance.sof.case.as_ref();
+    case.is_some_and(|c| c.proof && c.held.waits() && provable(app, c, false))
 }
 
 pub fn fingerprint(app: &App) -> Option<String> {
@@ -1417,6 +1429,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
     if sub.starts_with("questions.") {
         questions::reply(app, sub, r);
+        return;
+    }
+    if sub == "signers" {
+        held::reply(app, r);
         return;
     }
     if sub == "txs" && !from_this_case(app, "txs") {
@@ -2165,6 +2181,7 @@ pub(crate) fn confirm_pdf(app: &mut App, shown: &str) {
             .is_some_and(|c| c.exporting.is_some())
         || !inline_pdf(app)
         || !preview_ready(app)
+        || unsigned(app)
         || recipe_key(app) != shown
     {
         return;
@@ -2269,6 +2286,7 @@ pub fn load_more(app: &mut App) {
 /// the PDF or bundle from that frozen snapshot.
 pub fn export(app: &mut App, bundle: bool) {
     if !can_export(app)
+        || !bundle && unsigned(app)
         || app
             .provenance
             .sof
@@ -2297,7 +2315,11 @@ pub fn export(app: &mut App, bundle: bool) {
     let Some(c) = app.provenance.sof.case.as_mut() else {
         return;
     };
-    let proof = std::mem::take(&mut c.proof) && provable;
+    let proof = (std::mem::take(&mut c.proof) && provable).then(|| {
+        let mut args = json!({"proof": true});
+        c.held.sign(&mut args);
+        args
+    });
     c.export_failure = None;
     c.completed = None;
     c.exporting = Some((bundle, recipe.clone(), None));
@@ -2379,10 +2401,8 @@ fn on_saved(app: &mut App, r: &Reply) {
     if let Some(c) = app.provenance.sof.case.as_mut() {
         c.exporting = Some((bundle, recipe.clone(), Some(case.clone())));
     }
-    let mut args = json!({"case": id});
-    if proof {
-        args["proof"] = json!(true);
-    }
+    let mut args = proof.unwrap_or_else(|| json!({}));
+    args["case"] = json!(id);
     if send(app, kind, args, "provenance.sof.export") {
         app.provenance.sof.exports.push_back((bundle, recipe, case));
     } else {
@@ -2899,12 +2919,23 @@ mod source_link_tests {
             actions: vec![],
         });
         assert!(completed(&app).is_some());
+        // A signature the user asked for is missing. Only the save waits for it, and only while
+        // the option is on screen.
+        let case = app.provenance.sof.case.as_mut().unwrap();
+        case.held = held::missing_signature();
+        assert!(preview_ready(&app) && unsigned(&app));
+        confirm_pdf(&mut app, &shown);
+        assert!(app.provenance.sof.saves.is_empty());
+        app.provenance.sof.case.as_mut().unwrap().proof = false;
+        assert!(!unsigned(&app));
+        let case = app.provenance.sof.case.as_mut().unwrap();
+        (case.proof, case.held) = (true, held::Held::default());
         confirm_pdf(&mut app, &shown);
         assert!(completed(&app).is_none());
         assert!(can_export(&app));
         assert_eq!(
             app.provenance.sof.saves.front(),
-            Some(&(false, shown, true))
+            Some(&(false, shown, Some(json!({"proof": true}))))
         );
         assert!(!app.provenance.sof.case.as_ref().unwrap().proof);
         // Only the PDF carries a proof, and a compact report with originals has none.
@@ -2963,7 +2994,7 @@ mod source_link_tests {
         app.provenance
             .sof
             .saves
-            .push_back((false, "recipe-a".into(), false));
+            .push_back((false, "recipe-a".into(), None));
         let mut b = Case::new(&Draft::default(), "tx-b");
         b.exporting = Some((false, "recipe-b".into(), None));
         app.provenance.sof.case = Some(b);

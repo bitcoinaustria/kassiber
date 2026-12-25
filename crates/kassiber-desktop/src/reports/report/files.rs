@@ -2322,8 +2322,15 @@ mod proof_tests {
         });
         rt.frame(1. / 60.);
         assert!(rt.find("rep-include-proof").is_none());
-        rt.update(|app, _| app.reports.report.full_report = true);
-        rt.frame(1. / 60.);
+        // The form has had fields for crypto assets since 2022.
+        for (year, offered) in [(2021, false), (2022, true)] {
+            rt.update(|app, _| {
+                app.reports.report.full_report = true;
+                app.reports.report.year = Some(year);
+            });
+            rt.frame(1. / 60.);
+            assert_eq!(rt.find("rep-include-proof").is_some(), offered, "{year}");
+        }
         rt.click("rep-include-proof");
         rt.frame(1. / 60.);
         assert!(rt.state.reports.report.include_proof);
