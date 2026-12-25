@@ -118,13 +118,15 @@ fn registry_aliases(name: &str) -> Option<&'static [&'static str]> {
 
 /// `_EGRESS_WITHOUT_FLAG`: writes that leave the machine (or grant later
 /// egress) without the catalog's `egresses` flag.
-const EGRESS_WITHOUT_FLAG: [&str; 6] = [
+const EGRESS_WITHOUT_FLAG: [&str; 7] = [
     "ui.wallets.sync",
     "ui.rates.rebuild",
     "ui.rates.latest",
     "ui.maintenance.run",
     "ui.maintenance.configure",
     "ui.chain_analysis.sources.authorize",
+    // Only with a Kassiber Proof.
+    "ui.source_funds.export",
 ];
 
 /// `MUTATING_TOOL_HINTS`: `(destructiveHint, idempotentHint)` for every

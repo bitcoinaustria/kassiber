@@ -31,6 +31,9 @@ mod book_name;
 mod model;
 mod native;
 mod nav;
+#[path = "../../reports/src/check_image.rs"]
+#[rustfmt::skip]
+mod check_image;
 #[path = "../../store/src/new_export.rs"]
 #[rustfmt::skip]
 mod new_export;
@@ -53,6 +56,7 @@ mod toastopen;
 mod transactions;
 mod txdetail;
 mod ui;
+mod verify_qr;
 mod wallets;
 
 use rune::{AppSpec, Cx, El, KeyEvent, Tx};
@@ -218,6 +222,7 @@ fn view_app(app: &App, cx: &mut Cx<App>) -> El {
     // Welcome (`/` without an identity) draws its own frame, without the shell.
     if onboarding::shows(app) {
         let body = onboarding::root(app, cx, &mut layer);
+        reports::overlay(app, &tk, &mut layer);
         return rune_kit::root(body, layer)
             .on_window_focus(|a: &mut App, f: bool, _| settings::effects::window_focus(a, f));
     }
@@ -242,6 +247,7 @@ fn view_app(app: &App, cx: &mut Cx<App>) -> El {
         _ => ui::not_found_page(app, &tk),
     };
     let body = shell::view(app, cx, &tk, page, &mut layer);
+    reports::overlay(app, &tk, &mut layer);
     native::overlay(app, &tk, &mut layer);
     rune_kit::root(body, layer)
         .on_window_focus(|a: &mut App, f: bool, _| settings::effects::window_focus(a, f))
@@ -280,6 +286,7 @@ fn poll_app(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     let before = app.toasts.len();
     app.toasts.retain(|t| t.until > clock);
     let mut changed = app.pump() || app.toasts.len() != before || held;
+    changed |= verify_qr::poll(app, tx);
     // A toast that stays until closed (`star`) has an infinite `until`: no wake for it.
     if let Some(next) = app
         .toasts
@@ -316,6 +323,7 @@ fn poll_app(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     changed |= shell::wordmark::poll(app, tx);
     changed |= art::poll(app, tx);
     changed |= shell::progress::poll(app, tx);
+    changed |= shell::proof::poll(app, tx);
     changed |= shell::skip_link_poll(app, tx);
     changed |= shell::search::poll(app, tx);
     changed |= nav::poll(app, tx);
@@ -732,6 +740,7 @@ fn all_scenes() -> &'static [crate::app::Scene] {
         star::SCENES,
         osleaks::SCENES,
         art::SCENES,
+        shell::proof::SCENES,
         overflow::SCENES,
     ] {
         all.extend_from_slice(area);

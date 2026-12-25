@@ -14,12 +14,12 @@
 //! The poll steps them on the frame clock and asks for a frame only when one changes, so a
 //! resting mark costs nothing; the view draws what the poll last stepped to.
 
-mod grid;
+pub(super) mod grid;
 mod play;
 
 use std::cell::Cell;
 
-use rune::{Color, Cx, El, Shape, Tx, canvas, row};
+use rune::{Color, Cx, El, Shape, Tx, canvas, el, row};
 
 use crate::app::App;
 pub(crate) use grid::{COLUMNS, ROWS};
@@ -218,6 +218,45 @@ fn macos_visible(number: u32) -> bool {
         let state: usize = msg_send![window, occlusionState];
         state & (1 << 1) != 0
     }
+}
+
+/// The K as the running proof's sign: its cells twinkle in groups while the proof is made, and
+/// stand still once it exists or under Reduce Motion. Rune plays the opacity, so the view does
+/// not run again.
+pub(super) fn proof_k(cell: f32, ink: Color, working: bool) -> El {
+    const GROUPS: usize = 6;
+    let size = |e: El| e.size(grid::K_COLUMNS as f32 * cell, grid::K_ROWS as f32 * cell);
+    let whole = |ink| size(canvas(shape(&grid::k(), cell, ink, ink)));
+    let mut mark = size(el()).a11y_hidden();
+    if !working {
+        return mark.child(whole(ink));
+    }
+    mark = mark.child(whole(ink.alpha(0.4)));
+    for group in 0..GROUPS {
+        let runs = grid::k()
+            .solid
+            .into_iter()
+            .flat_map(|run| (run.x..run.x + run.w).map(move |x| grid::Run { x, w: 1, ..run }));
+        let solid = runs
+            .filter(|run| (run.x * 7 + run.y * 11 + run.x * run.y) as usize % GROUPS == group)
+            .collect();
+        let frame = Frame {
+            solid,
+            noise: vec![],
+        };
+        mark = mark.child(
+            size(canvas(shape(&frame, cell, ink, ink)))
+                .absolute(0., 0.)
+                .cycle(rune::Cycle {
+                    period: 1.8,
+                    phase: group as f32 / GROUPS as f32,
+                    stops: &[(0., 1.), (0.35, 1.), (0.6, 0.), (0.8, 0.), (1., 1.)],
+                    still: 1.,
+                    fps: 12.,
+                }),
+        );
+    }
+    mark
 }
 
 /// The cells of a frame at `cell` points each.

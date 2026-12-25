@@ -25,6 +25,7 @@ on:
       - "scripts/package-cli-rpm.sh"
       - "scripts/package-desktop-rpm.sh"
       - "tax-engine/**"
+      - "scripts/build-proof.sh"
       - "crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -83,13 +84,88 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  proof-programs:
+    name: Rebuild the proof programs the release signs
+    permissions:
+      contents: read
+    # The pinned RISC-V tools need glibc 2.38. What they build runs only inside
+    # a proof, so the age of this system does not matter.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-full'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref }}
+      - uses: ./.github/actions/setup-rust
+      # The signed list names each program by its SHA-256, so anyone can repeat
+      # this. docs/reference/kassiber-proof.md has the commands.
+      - name: Build the programs and compare them with the pinned list
+        shell: bash
+        env:
+          PUBLISHES: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true) }}
+        run: |
+          set -euo pipefail
+          crates/kassiber-proof/install-toolchain.sh > "$RUNNER_TEMP/proof-env"
+          source "$RUNNER_TEMP/proof-env"
+          crates/kassiber-proof/guests/build.sh "$RUNNER_TEMP/proof-build"
+          crates/kassiber-proof/guests/check.sh "$RUNNER_TEMP/proof-build"
+          mkdir -p proof
+          cp "$RUNNER_TEMP"/proof-build/{report,funds}.elf proof/
+          cp crates/kassiber-verify/data/programs-v1.txt{,.sig} proof/
+          # A build with an unsigned list calls every proof it makes "not
+          # approved", so nothing is published from it.
+          if [ "$PUBLISHES" = true ]; then
+            crates/kassiber-proof/guests/check-signature.sh
+          fi
+      # The only place where the program tests run on the programs themselves.
+      - name: Run, prove and change them
+        run: |
+          KASSIBER_PROOF_PROGRAMS="$RUNNER_TEMP/proof-build" cargo test --release --locked \
+            --manifest-path crates/kassiber-proof/Cargo.toml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kassiber-proof-programs
+          path: proof/*
+          if-no-files-found: error
+
+  proof-exports:
+    needs: proof-programs
+    name: Export reports with real proofs
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-full'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref }}
+      - uses: ./.github/actions/setup-rust
+      - name: Fetch the test data
+        run: scripts/fetch-test-data.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kassiber-proof-programs
+          path: build/proof-programs
+      # Without KASSIBER_PROOF_TEST these tests do nothing, as in ci.yml.
+      - name: Export, open again and change them
+        run: |
+          KASSIBER_PROOF_PROGRAMS="$PWD/build/proof-programs" cargo build --release --locked \
+            --manifest-path crates/kassiber-proof/Cargo.toml
+          KASSIBER_PROOF_TEST="$PWD/crates/kassiber-proof/target/release/kassiber-proof" \
+            cargo test --locked -p kassiber --features test-harness --test black_box verify_qr
+
   build-cli:
+    needs: proof-programs
     name: Build ${{ matrix.label }} CLI
     # Stacked pull requests (based on another pull request's branch) skip the
     # package builds; they run once the layer targets main (ci.yml lane note).
     if: github.event_name != 'pull_request' || github.event.label.name == 'ci-full'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 100
     # The CLI and the desktop sidecar are the Rust `kassiber` binary (plan 21,
     # stage 7); the job needs no Python. See docs/reference/rust-packaging.md.
     strategy:
@@ -189,6 +265,12 @@ jobs:
           echo "PACKAGE_COMMIT=$package_commit" >> "$GITHUB_ENV"
           echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" >> "$GITHUB_ENV"
 
+      - name: Download the checked proof programs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kassiber-proof-programs
+          path: build/proof-programs
+
       # One executable serves the downloadable CLI and the desktop sidecar, on
       # every platform: no one-file extraction, no one-dir payload. Linux builds
       # in the pinned container, so anyone can rebuild the same bytes with
@@ -205,6 +287,19 @@ jobs:
             --commit "$PACKAGE_COMMIT" \
             --output dist
 
+      # A program of its own beside the CLI: the proof system never links into
+      # kassiber. Linux builds in the same pinned container.
+      - name: Build the proof program
+        shell: bash
+        run: |
+          set -euo pipefail
+          in_container=()
+          if [ "$RUNNER_OS" = "Linux" ]; then in_container=(scripts/release-container.sh); fi
+          ${in_container[@]+"${in_container[@]}"} scripts/build-proof.sh \
+            --target "${{ matrix.triple }}" \
+            --programs build/proof-programs \
+            --output dist
+
       - name: Smoke packaged CLI
         shell: bash
         run: |
@@ -212,6 +307,7 @@ jobs:
           smoke_args=(
             --cli "./dist/kassiber${{ matrix.exe_ext }}"
             --scratch "$RUNNER_TEMP/kassiber-packaged-smoke"
+            --proof
             --expect-commit "$(git rev-parse --short=12 HEAD)"
           )
           # Hosted Linux runners have no live logind user session, so Linux
@@ -228,6 +324,7 @@ jobs:
           set -euo pipefail
           scripts/check-packaged-cli-no-egress.sh \
             --cli dist/kassiber \
+            --proof \
             --scratch "$RUNNER_TEMP/kassiber-packaged-no-egress"
 
       - name: Package CLI-only release
@@ -240,6 +337,7 @@ jobs:
             # Archive, deb and rpm read dist/kassiber independently; run them in parallel.
             scripts/package-cli-archive.sh \
               --binary "dist/kassiber${{ matrix.exe_ext }}" \
+              --proof "dist/kassiber-proof${{ matrix.exe_ext }}" \
               --build-info build/BUILD_INFO.json \
               --name "$package_name" \
               --format "${{ matrix.archive }}" \
@@ -247,11 +345,13 @@ jobs:
             pid_archive=$!
             scripts/package-cli-deb.sh \
               --binary "dist/kassiber${{ matrix.exe_ext }}" \
+              --proof "dist/kassiber-proof${{ matrix.exe_ext }}" \
               --version "$PACKAGE_VERSION" \
               --output "release/${package_name}.deb" &
             pid_deb=$!
             scripts/package-cli-rpm.sh \
               --binary "dist/kassiber${{ matrix.exe_ext }}" \
+              --proof "dist/kassiber-proof${{ matrix.exe_ext }}" \
               --version "$PACKAGE_VERSION" \
               --architecture x86_64 \
               --output "release/${package_name}.rpm" &
@@ -269,6 +369,7 @@ jobs:
           else
             scripts/package-cli-archive.sh \
               --binary "dist/kassiber${{ matrix.exe_ext }}" \
+              --proof "dist/kassiber-proof${{ matrix.exe_ext }}" \
               --build-info build/BUILD_INFO.json \
               --name "$package_name" \
               --format "${{ matrix.archive }}" \
@@ -305,6 +406,7 @@ jobs:
           cp "dist/kassiber${{ matrix.exe_ext }}" \
             "$sidecar_dir/kassiber-cli-${{ matrix.triple }}${{ matrix.exe_ext }}"
           chmod 755 "$sidecar_dir/kassiber-cli-${{ matrix.triple }}${{ matrix.exe_ext }}"
+          cp "dist/kassiber-proof${{ matrix.exe_ext }}" "$sidecar_dir/"
           # The macOS signer requires embedded build provenance in the app;
           # the Python sidecar carried it inside its payload.
           cp build/BUILD_INFO.json "$sidecar_dir/BUILD_INFO.json"
@@ -328,6 +430,8 @@ jobs:
   # packaging (never blocked by another OS's CLI leg).
   build-desktop:
     name: Build ${{ matrix.label }} desktop preview
+    # build-cli starts after these programs, and its jobs are not listed before.
+    needs: proof-programs
     if: github.event_name != 'pull_request' || github.event.label.name == 'ci-full'
     runs-on: ${{ matrix.os }}
     # Covers desktop compilation (~15 min) plus waiting for the matching CLI leg.
@@ -560,12 +664,15 @@ jobs:
           test "$count" = 1
           sidecar="$root/kassiber-cli-${{ matrix.triple }}${{ matrix.exe_ext }}"
           test -f "$sidecar"
-          chmod 755 "$sidecar"
+          proof="$root/kassiber-proof${{ matrix.exe_ext }}"
+          test -f "$proof"
+          chmod 755 "$sidecar" "$proof"
           "$sidecar" --version | grep "$(git rev-parse --short=12 HEAD)"
           version="$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' crates/kassiber/Cargo.toml | head -n 1)"
           test -n "$version"
           {
             echo "SIDECAR=$PWD/$sidecar"
+            echo "PROOF=$PWD/$proof"
             echo "SIDECAR_BUILD_INFO=$PWD/$root/BUILD_INFO.json"
             echo "PACKAGE_VERSION=$version"
             echo "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)"
@@ -579,6 +686,7 @@ jobs:
           out="$RUNNER_TEMP/desktop"
           crates/kassiber-desktop/packaging/macos/build-app.sh \
             --kassiber-bin "$SIDECAR" \
+            --proof-bin "$PROOF" \
             --rune-bin "$RUNE_BIN" \
             --identity release \
             --version "$PACKAGE_VERSION" \
@@ -619,6 +727,7 @@ jobs:
           crates/kassiber-desktop/packaging/linux/build-packages.sh \
             --rune-bin "$RUNE_BIN" \
             --kassiber-bin "$SIDECAR" \
+            --proof-bin "$PROOF" \
             --build-info "$SIDECAR_BUILD_INFO" \
             --version "$PACKAGE_VERSION" \
             --arch amd64 \
@@ -658,6 +767,7 @@ jobs:
           crates/kassiber-desktop/packaging/windows/build-installers.sh \
             --rune-bin "$RUNE_BIN" \
             --kassiber-bin "$SIDECAR" \
+            --proof-bin "$PROOF" \
             --build-info "$SIDECAR_BUILD_INFO" \
             --version "$PACKAGE_VERSION" \
             --output release
@@ -683,6 +793,8 @@ jobs:
     needs:
       - build-cli
       - build-desktop
+      - proof-programs
+      - proof-exports
     runs-on: ubuntu-latest
     timeout-minutes: 25
     if: >-
@@ -739,6 +851,23 @@ jobs:
           pattern: kassiber-desktop-*-preview
           path: release
           merge-multiple: true
+
+      # The programs a Kassiber Proof of this release may use, for anyone who
+      # wants to rebuild them, with the signed list of them.
+      - name: Download the checked proof programs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kassiber-proof-programs
+          path: proof-programs
+
+      - name: Add the list of proof programs to the release
+        run: |
+          set -euo pipefail
+          crates/kassiber-proof/guests/check.sh proof-programs
+          cmp proof-programs/programs-v1.txt crates/kassiber-verify/data/programs-v1.txt
+          tar -C proof-programs --sort=name --mtime="@$(git show -s --format=%ct HEAD)" \
+            --owner=0 --group=0 --numeric-owner -czf release/kassiber-proof-programs.tar.gz \
+            report.elf funds.elf programs-v1.txt programs-v1.txt.sig
 
       - name: Verify release artifact set
         shell: bash

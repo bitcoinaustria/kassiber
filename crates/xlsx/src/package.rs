@@ -207,11 +207,24 @@ fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     value.split_once('"').map(|(value, _)| value)
 }
 
-/// A deflated ZIP of `members` in order, with fixed timestamps, so the same
-/// files always give the same bytes. Report bundles share it.
+/// A deflated ZIP with fixed timestamps and the native ZIP origin marker.
 pub fn archive(members: &[(String, Vec<u8>)]) -> Result<Vec<u8>, XlsxError> {
+    let system = if cfg!(windows) {
+        zip::System::Dos
+    } else {
+        zip::System::Unix
+    };
+    archive_for_system(members, system)
+}
+
+/// Reproduce the ZIP writer's bytes on a different operating system.
+pub fn archive_for_system(
+    members: &[(String, Vec<u8>)],
+    system: zip::System,
+) -> Result<Vec<u8>, XlsxError> {
     let mut out = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default()
+        .system(system)
         .compression_method(CompressionMethod::Deflated)
         .last_modified_time(zip::DateTime::default());
     for (name, bytes) in members {

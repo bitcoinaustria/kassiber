@@ -13,11 +13,12 @@ set -euo pipefail
 usage() {
   cat >&2 <<'EOF'
 Usage: scripts/smoke-packaged-cli.sh --cli PATH --scratch DIR
-                                     [--expect-commit HEX] [--operator-unlock]
+                                     [--expect-commit HEX] [--operator-unlock] [--proof]
 
   --cli PATH          The packaged executable (or a launcher forwarding to it).
   --scratch DIR       An empty or missing directory for disposable books.
   --expect-commit HEX `--version` must name this abbreviated commit.
+  --proof             Make a Kassiber Proof with the program beside --cli.
   --operator-unlock   Unlock through the operator broker (macOS and Windows).
                       Linux needs a live logind session for that, so Linux
                       smokes the descriptor-passphrase path instead.
@@ -28,12 +29,14 @@ cli=""
 scratch=""
 expected_commit=""
 operator_unlock=0
+proof=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --cli) cli="${2:-}"; shift 2 ;;
     --scratch) scratch="${2:-}"; shift 2 ;;
     --expect-commit) expected_commit="${2:-}"; shift 2 ;;
     --operator-unlock) operator_unlock=1; shift ;;
+    --proof) proof=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; usage; exit 2 ;;
   esac
@@ -197,6 +200,22 @@ xlsx_file="$scratch/at.xlsx"
 kassiber --data-root "$at_root" --machine reports export-austrian-e1kv-xlsx \
   --workspace Smoke --profile Austrian --year 2026 --file "$xlsx_file" >/dev/null
 test -s "$xlsx_file"
+
+if [ "$proof" -eq 1 ]; then
+  step "a report with a Kassiber Proof, checked by the proof program alone"
+  helper="$(dirname "$cli")/kassiber-proof"
+  case "$cli" in *.exe) helper="$helper.exe" ;; esac
+  report="$scratch/proven.pdf"
+  kassiber --data-root "$at_root" --machine reports export-pdf \
+    --workspace Smoke --profile Austrian --file "$report" --proof > "$scratch/proven.json"
+  assert_json_value "$scratch/proven.json" data.verify_qr.proof pdf
+  "$helper" verify < "$report" | jq -e '.file == true and .claim.kind == "report"' >/dev/null
+  printf 'changed' >> "$report"
+  if "$helper" verify < "$report" >/dev/null 2>&1; then
+    echo "The proof program accepted an altered report" >&2
+    exit 1
+  fi
+fi
 
 step "descriptor wallet derivation"
 descriptor_root="$scratch/descriptor"

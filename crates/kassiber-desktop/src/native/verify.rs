@@ -301,7 +301,15 @@ fn run_blocking(file: &Path) -> Outcome {
         OsStr::new("--"),
         file.as_os_str(),
     ];
-    match super::update::run_cli_json(&cmd.program, &cmd.cwd, &args, None, &[], VERIFY_TIMEOUT) {
+    match super::update::run_cli_json(
+        &cmd.program,
+        &cmd.cwd,
+        &args,
+        None,
+        &[],
+        VERIFY_TIMEOUT,
+        None,
+    ) {
         Ok(body) => from_envelope(&body),
         Err(e) => run_error(&e),
     }
@@ -1293,7 +1301,7 @@ mod tests {
             OsStr::new("-x.dmg"),
         ];
         let body =
-            super::super::update::run_cli_json(&fake, &dir, &args, None, &[], VERIFY_TIMEOUT)
+            super::super::update::run_cli_json(&fake, &dir, &args, None, &[], VERIFY_TIMEOUT, None)
                 .unwrap();
         assert!(
             matches!(from_envelope(&body), Outcome::Refused { code, .. } if code == "release_manifest_not_found")

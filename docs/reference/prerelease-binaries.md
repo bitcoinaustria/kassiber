@@ -21,6 +21,15 @@ release-manifest signing; older unsigned downloads are not retroactively signed.
   for the standalone CLI, desktop UI and bundled CLI. Only
   `finalize-signed-release.yml` publishes after verification.
 
+The read-only job `proof-programs` also runs on a requested `ci-full` packaging
+check. It rebuilds the two programs of [Kassiber Proof](kassiber-proof.md),
+compares them with the pinned list and runs their tests. A run that publishes
+also needs the [signature](release-signing.md#approving-the-proof-programs)
+of that list. All CLI and desktop jobs build `kassiber-proof` with those
+programs and package it beside `kassiber`. Each CLI job makes a fresh proof
+and checks that a changed export fails. The release carries the programs, the
+list and its signature as `kassiber-proof-programs.tar.gz`.
+
 Keep the packaging workflow's pull-request path filter narrow. For one-off
 branch artifacts outside those paths, use a manual workflow run instead.
 

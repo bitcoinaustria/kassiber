@@ -23,13 +23,20 @@ channel="dev"
 glibc_floor="2.35"
 allow_partial=0
 appimage_runtime="${APPIMAGE_RUNTIME:-}"
+proof_programs="${KASSIBER_PROOF_PROGRAMS:-}"
 
 usage() {
   cat >&2 <<'EOF'
-Usage: scripts/build-linux-x64-rust-artifacts.sh [--output DIR] [--channel dev|prerelease|release]
+Usage: scripts/build-linux-x64-rust-artifacts.sh --proof-programs DIR
+                                                 [--output DIR] [--channel dev|prerelease|release]
                                                  [--glibc-floor VERSION] [--allow-partial]
                                                  [--appimage-runtime PATH]
 
+  --proof-programs DIR
+                      The proof programs (default $KASSIBER_PROOF_PROGRAMS): from
+                      crates/kassiber-proof/guests/build.sh, or unpacked from a
+                      release's kassiber-proof-programs.tar.gz. Every package
+                      carries kassiber-proof, which is built with them.
   --output DIR        Where the artifacts go (default dist/linux-x64; must not exist).
   --glibc-floor V     Accept a binary up to glibc V. Anything above 2.35 is a
                       local functional build, not a release artifact.
@@ -45,6 +52,7 @@ EOF
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --proof-programs) proof_programs="${2:-}"; shift 2 ;;
     --output) output="${2:-}"; shift 2 ;;
     --channel) channel="${2:-}"; shift 2 ;;
     --glibc-floor) glibc_floor="${2:-}"; shift 2 ;;
@@ -67,7 +75,11 @@ run() {
   "$@"
 }
 
-# Preflight: name every missing tool before the long build.
+# Preflight: name everything missing before the long build.
+if [ ! -f "$proof_programs/report.elf" ] || [ ! -f "$proof_programs/funds.elf" ]; then
+  echo "Missing the proof programs: pass --proof-programs DIR (see --help)." >&2
+  exit 2
+fi
 missing_required=()
 for command in cargo jq cc readelf objdump tar gzip sha256sum pkg-config; do
   command -v "$command" >/dev/null 2>&1 || missing_required+=("$command")
@@ -135,6 +147,9 @@ if [ -z "$release_tool" ]; then
   release_tool="$ROOT/target/release/kassiber-release"
 fi
 binary="$work/dist/kassiber"
+run "$ROOT/scripts/build-proof.sh" --target "$TRIPLE" --programs "$proof_programs" \
+  --output "$work/dist" --glibc-floor "$glibc_floor"
+proof="$work/dist/kassiber-proof"
 
 run "$release_tool" build-info --output "$work/BUILD_INFO.json" \
   --version "$version" --commit "$commit" --ref "$(git rev-parse --abbrev-ref HEAD)" \
@@ -145,18 +160,19 @@ trap 'rm -rf "$smoke_root"' EXIT
 run "$ROOT/scripts/smoke-packaged-cli.sh" --cli "$binary" --scratch "$smoke_root/cli" \
   --expect-commit "$short_commit"
 run "$ROOT/scripts/check-packaged-cli-no-egress.sh" --cli "$binary" \
-  --scratch "$smoke_root/no-egress"
+  --scratch "$smoke_root/no-egress" --proof
 
 name="kassiber-cli-$TARGET"
 run "$ROOT/scripts/package-cli-archive.sh" --binary "$binary" \
+  --proof "$proof" \
   --build-info "$work/BUILD_INFO.json" --name "$name" --format tar --output-dir "$release"
 if [ "$want_deb" -eq 1 ]; then
   run "$ROOT/scripts/package-cli-deb.sh" --binary "$binary" \
-    --version "$version" --architecture amd64 --output "$release/$name.deb"
+    --proof "$proof" --version "$version" --architecture amd64 --output "$release/$name.deb"
 fi
 if [ "$want_rpm" -eq 1 ]; then
   run "$ROOT/scripts/package-cli-rpm.sh" --binary "$binary" \
-    --version "$version" --architecture x86_64 --output "$release/$name.rpm"
+    --proof "$proof" --version "$version" --architecture x86_64 --output "$release/$name.rpm"
 fi
 
 # Desktop: the Rune app (crates/kassiber-desktop, without agent tooling)
@@ -170,7 +186,8 @@ if [ "$want_deb" -eq 1 ]; then
   fi
   desktop_out="$work/desktop"
   run "$ROOT/crates/kassiber-desktop/packaging/linux/build-packages.sh" \
-    --rune-bin "$rune_bin" --kassiber-bin "$binary" --build-info "$work/BUILD_INFO.json" \
+    --rune-bin "$rune_bin" --kassiber-bin "$binary" --proof-bin "$proof" \
+    --build-info "$work/BUILD_INFO.json" \
     --version "$version" --arch amd64 --glibc-floor "$glibc_floor" \
     --output "$desktop_out" "${appimage_args[@]}"
   cp "$desktop_out/kassiber-$TARGET.deb" "$release/kassiber-$TARGET.deb"

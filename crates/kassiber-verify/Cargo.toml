@@ -1,0 +1,30 @@
+[workspace]
+
+[package]
+name = "kassiber-verify"
+description = "File codes and the Kassiber Proof format"
+version = "0.1.0"
+license = "MIT"
+edition = "2021"
+rust-version = "1.99"
+publish = false
+
+[features]
+# The proof format, the check of its signature and the runner of the local prover.
+proof = ["dep:kassiber-tax-countries", "dep:miniz_oxide", "dep:serde", "dep:serde_json", "dep:ssh-key"]
+qr = ["dep:qr_code"]
+scan = ["dep:quircs"]
+
+[dependencies]
+base64 = "0.22"
+kassiber-tax-countries = { path = "../tax-countries", optional = true }
+miniz_oxide = { version = "0.8.9", optional = true }
+qr_code = { version = "=2.0.0", default-features = false, optional = true }
+quircs = { version = "=0.10.3", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+sha2 = "0.10"
+ssh-key = { version = "=0.6.7", default-features = false, features = ["alloc", "ed25519"], optional = true }
+
+[lints.rust]
+unsafe_code = "forbid"

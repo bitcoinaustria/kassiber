@@ -654,6 +654,9 @@
 
 #let section-number(i) = if i < 10 { "0" + str(i) } else { str(i) }
 
+#let section-marker(index) = box(width:18pt,height:15pt,fill:orange,align(center+horizon,
+  text(number-width:"tabular",weight:600,size:9pt,fill:ink,section-number(index))))
+
 #let report-heading(s,anchor,index,rich,gap,statement:true) = {
   let top-section = statement and s.id=="overview"
   block(above:if top-section {12pt} else if rich {17pt} else {26pt},below:if top-section {18pt} else {gap},sticky:true,{
@@ -661,8 +664,7 @@
       text(size:12pt,fill:muted,it.body)
     } else {
       grid(columns:(26pt,1fr),align:horizon,
-        box(width:18pt,height:15pt,fill:orange,align(center+horizon,
-          text(number-width:"tabular",weight:600,size:9pt,fill:ink,section-number(index)))),
+        section-marker(index),
         text(size:14pt,weight:600,fill:ink,it.body))
     }
     [#heading(level:1,bookmarked:true,s.title)#label(anchor)]
@@ -841,6 +843,9 @@
         m.footer,
         if counter(page).get().first() == counter(page).final().first() {
           link("https://github.com/bitcoinaustria/kassiber", linked(if statement {m.software_credit} else {"Kassiber · GitHub ↗"}))
+          if "kassiber_version" in m {
+            "  ·  v" + m.kassiber_version
+          }
           if "kassiber_commit" in m {
             "  ·  "
             text(font: mono, m.kassiber_commit)
@@ -951,4 +956,94 @@
     }
   }
   if appendix != [] { wide(appendix) }
+  if "check" in data {
+    let c = data.check
+    let address = "kassiber.app/verify"
+    let step(n, body) = grid(columns:(28pt,1fr),align:left+horizon,
+      section-marker(n), text(size:11pt,body))
+    if "proof" in c { page(header:none,{
+      // The head of the first page, with both parts of the wordmark on one
+      // pixel pitch.
+      let pixel = 1.2pt
+      box(height:36pt,align(horizon,grid(columns:(auto,auto),column-gutter:7*pixel,
+        image("kassiber.svg",width:80*pixel,alt:"Kassiber"),
+        image("proof.svg",width:53*pixel,alt:"Proof"))))
+      v(6pt)
+      text(size:21pt,weight:500,fill:ink,c.claim)
+      if c.below != "" {
+        v(4pt)
+        text(size:10pt,fill:muted,breakable(c.below))
+      }
+      v(7pt)
+      text(size:10.5pt,fill:ink,c.why)
+      if c.facts.len() > 0 {
+        // Gaps get a line of their own below the three figures.
+        let (main, gaps) = (c.facts.slice(0,calc.min(3,c.facts.len())), c.facts.slice(calc.min(3,c.facts.len())))
+        let figure(f) = text(size:17pt,weight:500,fill:ink,f.value)
+        v(8pt)
+        block(width:100%,fill:tint,inset:(x:15pt,y:13pt),radius:2pt,{
+          layout(size => {
+            // A third each, or more for a long amount of bitcoin.
+            let third = (size.width - 24pt) / 3
+            let first = if "deposit" in c { calc.max(third,measure(figure(main.first())).width + 12pt) } else { third }
+            grid(columns:(first,) + main.slice(1).map(_ => 1fr),column-gutter:12pt,row-gutter:9pt,align:bottom,
+              ..main.map(f => text(size:9pt,fill:muted,f.label)), ..main.map(figure))
+          })
+          if gaps.len() > 0 {
+            v(9pt,weak:true)
+            text(size:9.5pt,fill:ink,gaps.map(f => f.label + ": " + f.value).join("  ·  "))
+          }
+        })
+      }
+      if "deposit" in c {
+        v(6pt)
+        text(size:8.5pt,fill:muted,c.txid + "  ")
+        text(size:8pt,font:mono,fill:muted,c.deposit)
+      }
+      // KPDF1 reserves 180 pt centred at (297.64, 423) from the bottom left of
+      // the sheet for this page.
+      let top-edge = 22mm
+      place(top + center,dy:319pt - top-edge,box(width:200pt,height:200pt,radius:8pt,stroke:0.65pt+hairline))
+      place(top + center,dy:533pt - top-edge,block(width:86%,align(center,{
+        text(size:14pt,weight:500,fill:ink,c.challenge)
+        v(10pt,weak:true)
+        text(size:12pt,link("https://"+address+"/",linked(address)))
+        v(9pt,weak:true)
+        text(size:10pt,fill:muted,c.verify)
+      })))
+      // Small, and fading out inside the margins, because this page gets printed.
+      place(top + center,dx:4.5pt,dy:602pt - top-edge,pdf.artifact(image("horizon.png",width:290pt,scaling:"pixelated")))
+    }) } else { page(header:none,margin:(x:18mm,top:22mm,bottom:20mm),{
+      image("kassiber.svg",width:108pt,alt:"Kassiber")
+      v(14pt)
+      line(length:100%,stroke:0.5pt+hairline)
+      place(top + center,dy:91pt,block(width:94%,align(center,text(size:14pt,weight:500,c.intro))))
+      place(top + center,dy:119pt,block(width:80%,align(center,text(size:10pt,fill:muted,c.how))))
+      // KPDF1 reserves 180 pt centred at (297.64, 488) from the bottom left.
+      place(top + center,dy:191.5pt,box(width:200pt,height:200pt,radius:8pt,stroke:0.65pt+hairline))
+      if "preview" in c {
+        place(top + center,dy:201.5pt,image("preview.png",width:180pt,alt:c.preview))
+        place(top + center,dy:201.5pt,box(width:180pt,height:180pt,align(center+horizon,
+          box(fill:ink,radius:4pt,inset:(x:12pt,y:7pt),text(size:11pt,weight:600,fill:white,c.preview)))))
+      }
+      place(top + center,dy:408pt,link("https://"+address+"/",text(font:mono,size:11pt,linked(address))))
+      place(top + center,dy:450pt,block(width:82%,{
+        set align(left)
+        step(1,c.open)
+        v(11pt)
+        step(2,c.choose)
+        v(20pt)
+        line(length:100%,stroke:0.5pt+hairline)
+        v(10pt)
+        text(size:10pt,weight:500,c.privacy)
+        v(5pt)
+        text(size:9pt,fill:muted,c.limits)
+        v(11pt)
+        text(size:9pt,link("https://github.com/bitcoinaustria/kassiber",linked("GitHub ↗")))
+        v(12pt)
+        text(size:8pt,fill:muted,c.version + "   ")
+        text(size:8pt,font:mono,"v" + m.kassiber_version + if "kassiber_commit" in m {" · " + m.kassiber_commit} else {""})
+      }))
+    }) }
+  }
 }

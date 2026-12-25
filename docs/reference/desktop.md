@@ -171,6 +171,43 @@ can name another checkout). It only looks for those files; it never runs a
 probe. Without an explicit data root it runs the CLI's default-root migration
 first and starts no daemon if that fails (`src/daemon.rs`).
 
+The bottom-right notification shows a loading indicator while Kassiber
+prepares an export and its QR code. Preview requests skip this work. A
+transaction confirmation uses the exact previewed PDF bytes and creates
+the QR in a background task only after the user saves the PDF. Once
+the export finishes and any Save As dialog closes, the notification offers
+Open for the saved report, including PDFs with an in-page receipt. A separate
+action opens the check QR when available. It supports unsigned file comparison.
+An export failure has no Open action.
+
+**Reports → Verify report** and **File → Verify Report…** open the native
+picker. The check reads no book, so the menu entry works on the start and the
+lock screen too; locking, unlocking or opening other books ends it. A
+background task compares
+the selected PDF (up to 128 MiB) against its own embedded comparison code,
+even for a different book. It never renders the file, follows a link, sends a
+daemon request or places its name in the result. A match establishes internal
+consistency only. A missing code, unreadable file and mismatch have distinct
+results. For any original companion PNG, select the image and then the
+original file or folder (up to 128 MiB in total). The standard build reads
+the QR locally. An unsigned code can only produce a comparison result.
+If the PNG carries a proof, it must be valid and agree with the visible QR
+before the app asks for the export.
+The packaged app saves a comparison code by default. Choose
+**Include Kassiber Proof** to add a [Kassiber Proof](kassiber-proof.md) to one
+save of a tax report or a source-of-funds PDF. Its info icon says what the
+proof covers. Changing the scope clears the choice, and the option is missing
+when the program `kassiber-proof` is not beside the app. The progress
+notification remains until proof creation finishes and counts the real time.
+It can be expanded to show an animated black hole in the dawn light's inks.
+The falling digits are made up: the artwork reads no book, report or prover
+data and shows no progress. Its ending plays only after a proof was made.
+Reduced motion shows a still picture and no ending. Verify checks the proof
+and the file, and compares the three realized summary figures of a tax report
+with the proven totals.
+
+The disclosure control takes priority while an identifier grant is active.
+
 Report exports open with the system's default app only when the exporting flow
 itself just wrote the file, and only for document types Kassiber exports; the
 same confirmation can reveal the file in the file manager (`src/toastopen/`).
@@ -357,7 +394,8 @@ Streaming text updates as chunks arrive. Waiting for the next chunk alone
 doesn't trigger redraws.
 An unfocused window limits ambient motion to 30 frames per second until input
 resumes. Hidden windows stop drawing these animations. The pixel progress bar keeps
-its deliberate 12 steps per second.
+its deliberate 12 steps per second. The proof artwork draws 20 frames per second
+without rebuilding the view, because the proof needs the processor.
 
 On Welcome, the options to create books, open existing books and try the
 demo sit under the wordmark. The language selector at the bottom uses the same
@@ -1862,6 +1900,9 @@ source-of-funds reports. The toolbar keeps the report title, any warnings,
 active disclosures and the main action in view. The sliders open options
 for the current report. For source of funds, **Edit selection** returns to
 the disclosure form. The book's tax country determines the PDF language.
+The last page shows **Kassiber Proof** with a blurred **Preview only**
+placeholder. Exporting the PDF creates the scannable code and, when enabled,
+the proof. The one-page transaction confirmation keeps its separate code.
 The preview opens at 100% when the page fits horizontally
 and at **Fit width** in narrower windows. Use **Fit page** to see a whole
 sheet, the zoom percentage to return to 100%, and the

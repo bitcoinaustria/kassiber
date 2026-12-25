@@ -1703,7 +1703,9 @@ Other report replies contain document language, draft and provisional flags, the
 for provisional figures (`period_open` and `incomplete_coverage`), missing
 rate status, page count and generated
 page drawings (up to five pages within a 4 MiB drawing budget, otherwise
-only the requested page). No preview request can supply a document, template
+only the requested page). The count includes the comparison page with
+static preview artwork. Rendering it issues no code and starts no prover.
+No preview request can supply a document, template
 or file path. It creates no managed export and grants no disclosure. The assistant
 has no preview tool.
 
@@ -1896,8 +1898,25 @@ daemon broken.
 
 `status`, the `ui.*` snapshots, report export kinds, `ui.wallets.sync`,
 `ui.freshness.*`, and `ui.journals.process` are backed by real data today.
+A backend with the program `kassiber-proof` beside it answers `proof: true` in
+`ui.report.blockers`. Ordinary saves create comparison codes only. Pass
+`{"proof":true}` to `ui.reports.export_pdf`, `ui.reports.export_xlsx`,
+`ui.reports.export_csv` or the source-of-funds PDF export to add a
+[Kassiber Proof](kassiber-proof.md) to that save. A tax proof covers the
+unfiltered book. The response names the carrier in `verify_qr.proof` as `pdf`
+or `png`. Keep the option out of previews. Such a save runs on a worker with a
+connection of its own, so its reply can come after those of later requests.
+Only one runs at a time (`proof_busy`). Lock, a project switch and shutdown
+stop it (`proof_stopped`) and leave no file. An export the assistant makes runs
+on the same worker, and stopping the chat stops it too.
+The private request never appears in the response.
+
 Report export kinds write files under the active project's managed
-`exports/reports/` directory and return the written path plus metadata. UI
+`exports/reports/` directory and return the written path plus metadata,
+including `verify_qr`, the outcome of the
+[check code](report-design.md#check-codes) saved beside it. The transaction
+confirmation preview makes no code. It returns `verify_labels`, the code's
+plain labels, and the desktop makes the code when it saves those PDF bytes. UI
 kinds not yet wired return `daemon_unavailable` instead.
 
 `ui.overview.snapshot` remains scoped to the active book/profile.

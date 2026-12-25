@@ -143,6 +143,11 @@ class ReleaseWorkflowPerformanceAndSafetyTest(unittest.TestCase):
         # build-desktop runs alongside build-cli with the same PR label gate and
         # enough job timeout to cover both compilation and the wait step.
         self.assertNotIn("needs:\n      - build-cli", build_desktop)
+        # Jobs that still wait for another one are not in the list the wait
+        # step reads. Both jobs start together, or it gives up too early.
+        needs = re.compile(r"^    needs: (.+)$", re.MULTILINE)
+        self.assertEqual(needs.findall(build_cli), ["proof-programs"])
+        self.assertEqual(needs.findall(build_desktop), ["proof-programs"])
         self.assertIn(
             "if: github.event_name != 'pull_request' || github.event.label.name == 'ci-full'",
             build_desktop,

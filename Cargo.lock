@@ -2570,8 +2570,10 @@ dependencies = [
  "kassiber-test-support",
  "kassiber-transactions",
  "kassiber-transfers",
+ "kassiber-verify",
  "kassiber-wallets",
  "kassiber-workspace",
+ "png",
  "serde_json",
  "sha2 0.11.1",
  "tempfile",
@@ -3076,6 +3078,9 @@ dependencies = [
 name = "kassiber-reports"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "csv",
+ "getrandom 0.4.3",
  "kassiber-custody",
  "kassiber-envelope",
  "kassiber-paths",
@@ -3089,12 +3094,17 @@ dependencies = [
  "kassiber-tax-core",
  "kassiber-tax-countries",
  "kassiber-transactions",
+ "kassiber-verify",
  "kassiber-wallets",
  "kassiber-xlsx",
  "mail-parser",
+ "miniz_oxide",
+ "png",
+ "roxmltree 0.21.2",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
+ "zip",
 ]
 
 [[package]]
@@ -3238,6 +3248,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "kassiber-verify"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "kassiber-tax-countries",
+ "miniz_oxide",
+ "qr_code",
+ "quircs",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "ssh-key",
+]
+
+[[package]]
 name = "kassiber-wallets"
 version = "0.1.0"
 dependencies = [
@@ -3270,6 +3295,7 @@ dependencies = [
  "kassiber-test-support",
  "kassiber-transactions",
  "kassiber-transfers",
+ "kassiber-verify",
  "kassiber-xlsx",
  "lwk_common",
  "lwk_wollet",

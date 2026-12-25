@@ -105,6 +105,7 @@ const fn sep(place: Place) -> Entry {
 
 pub const CHECK_UPDATES: &str = "kassiber:check-updates";
 pub const VERIFY_DOWNLOAD: &str = "kassiber:verify-download";
+pub const VERIFY_REPORT: &str = "kassiber:verify-report";
 pub const OPEN_SETTINGS: &str = "kassiber:settings";
 pub const LOCK: &str = "kassiber:lock";
 pub const FULLSCREEN: &str = "kassiber:window:toggle-fullscreen";
@@ -167,6 +168,14 @@ pub static ENTRIES: &[Entry] = &[
     #[cfg(not(target_os = "macos"))]
     sep(FILE),
     // File
+    item(
+        VERIFY_REPORT,
+        FILE,
+        Text::Key("chrome:nativeMenu.verifyReport"),
+        None,
+        Always,
+    ),
+    sep(FILE),
     item(
         LOCK,
         FILE,
@@ -633,6 +642,7 @@ pub fn fire(app: &mut App, tx: &mut Tx, id: &str) {
         return;
     }
     match id {
+        VERIFY_REPORT => crate::reports::verify_file(app, tx),
         FULLSCREEN => tx.toggle_full_screen(),
         CLOSE => tx.close_window(),
         MINIMIZE => tx.minimize(),
@@ -770,7 +780,9 @@ mod tests {
             assert!(
                 matches!(e.gate, Gate::Wallet(_))
                     || intent_for_id(e.id).is_some()
+                    // `fire` handles these itself, because they need the window.
                     || [
+                        VERIFY_REPORT,
                         FULLSCREEN,
                         CLOSE,
                         MINIMIZE,

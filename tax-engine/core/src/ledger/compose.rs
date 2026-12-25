@@ -989,6 +989,72 @@ mod tests {
     }
 
     #[test]
+    fn a_report_adds_up_taxable_sales_and_gives_paid_fees_apart() {
+        let q = 100_000_000_000;
+        let sale = |id, date, fields| row(id, "A", "outbound", date, q / 5, fields);
+        let rows = |market: &str| {
+            vec![
+                row("buy", "A", "inbound", "2022-03-01", q, json!({})),
+                sale("old", "2023-05-01", json!({"rate": market})),
+                sale(
+                    "sold",
+                    "2024-05-01",
+                    json!({"rate": market, "fee_msat": q / 10}),
+                ),
+                sale(
+                    "mine",
+                    "2024-06-01",
+                    json!({"rate": market, "taxability_off": true}),
+                ),
+            ]
+        };
+        let years = |request: LedgerRequest| {
+            let response = ledger(&request).ok().unwrap();
+            let years = crate::ledger::realized::realized(&request, &response).unwrap();
+            let plain = |dec: &crate::model::Dec| dec.0.to_string().parse::<f64>().unwrap();
+            years
+                .iter()
+                .map(|y| {
+                    (
+                        y.year,
+                        plain(&y.proceeds),
+                        plain(&y.gain_loss),
+                        y.fees.as_ref().map(plain),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        // Bought at 40000, sold at 60000. The fee of a tenth costs the sale
+        // 6000 and realizes 2000 of its own.
+        let country = json!({"kind": "rules", "timezone": "Europe/London",
+            "holding": "more_than_one_year", "fee_units": "disposal_before_sale"});
+        let fifo = json!("fifo");
+        assert_eq!(
+            years(book_request(
+                country,
+                fifo.clone(),
+                "FIFO",
+                rows("60000E0"),
+                vec![]
+            )),
+            [
+                (2023, 12_000., 4_000., None),
+                (2024, 12_000., -2_000., Some(2_000.)),
+            ]
+        );
+        // Elsewhere a fee realizes nothing.
+        assert_eq!(
+            years(request(fifo, "FIFO", rows("60000E0"), vec![]))[1].3,
+            None
+        );
+        // New Year in Vienna comes an hour early.
+        let mut late = rows("60000E0");
+        late[2]["ts"]["vienna_date"] = json!("2025-01-01");
+        let all = years(austrian("moving_average_at", late, vec![]));
+        assert_eq!(all.iter().map(|y| y.0).collect::<Vec<_>>(), [2023, 2025]);
+    }
+
+    #[test]
     fn planning_models_conserve_cost_and_reject_incomplete_elections() {
         let q = 100_000_000_000;
         let buy =

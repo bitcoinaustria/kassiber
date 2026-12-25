@@ -369,6 +369,84 @@ fn pinned_rune(name: &str, table: &dyn TableLike) -> bool {
             .all(|(key, _)| matches!(key, "git" | "rev" | "default-features" | "features"))
 }
 
+/// `kassiber-proof` is a program of its own with its own lock file. It may use
+/// the proof system from these sources only, each at one reviewed commit. The
+/// lock pins what the last one, a branch the proof system names, stands for.
+const PROOF: &str = "crates/kassiber-proof";
+const PROOF_SOURCES: &[(&str, &str, &str)] = &[
+    (
+        "https://www.github.com/a16z/jolt",
+        "rev",
+        "5464aee6244a9ce642bffe7a4aa4968a2c9587fb",
+    ),
+    (
+        "https://github.com/LayerZero-Labs/akita.git",
+        "rev",
+        "5330550721f9573e045bc18b396d1946dbe3f311",
+    ),
+    (
+        "https://github.com/a16z/arkworks-algebra",
+        "branch",
+        "dev/twist-shout",
+    ),
+];
+
+fn proof_sources_invalid(table: &dyn TableLike) -> bool {
+    let git = |key| table.get(key).and_then(Item::as_str);
+    let foreign = table.contains_key("registry")
+        || table.contains_key("git")
+            && !PROOF_SOURCES.iter().any(|(url, kind, pin)| {
+                git("git") == Some(url)
+                    && git(kind) == Some(pin)
+                    && ["rev", "branch", "tag"]
+                        .iter()
+                        .all(|key| key == kind || !table.contains_key(key))
+            });
+    foreign
+        || table
+            .iter()
+            .any(|(_, item)| item.as_table_like().is_some_and(proof_sources_invalid))
+}
+
+/// Every package its lock file could ever build, on any platform.
+#[test]
+fn the_proof_program_has_no_network_client() {
+    const CLIENTS: &[&str] = &[
+        "attohttpc",
+        "async-std",
+        "curl",
+        "h2",
+        "hickory",
+        "hyper",
+        "isahc",
+        "mio",
+        "native-tls",
+        "openssl",
+        "quinn",
+        "reqwest",
+        "rustls",
+        "smol",
+        "socket2",
+        "surf",
+        "tokio",
+        "tonic",
+        "tungstenite",
+        "ureq",
+    ];
+    let lock = include_str!("../../kassiber-proof/Cargo.lock");
+    let lock: DocumentMut = lock.parse().unwrap();
+    let packages = lock["package"].as_array_of_tables().unwrap();
+    assert!(packages.len() > 100);
+    for package in packages {
+        let name = package["name"].as_str().unwrap();
+        let client = |known: &&str| {
+            name.strip_prefix(known)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+        };
+        assert!(!CLIENTS.iter().any(client), "{name}");
+    }
+}
+
 fn dependency_invalid(name: &str, item: &Item, own: bool, desktop: bool) -> bool {
     const NET_ONLY: &[&str] = &[
         "httparse",
@@ -728,7 +806,12 @@ fn walk(
     } else if metadata.is_file() {
         if manifest || cargo_config {
             let source = fs::read_to_string(path).unwrap();
-            if manifest_invalid(
+            if manifest && relative.starts_with(PROOF) {
+                let parsed = source.parse::<DocumentMut>();
+                if parsed.map_or(true, |doc| proof_sources_invalid(doc.as_table())) {
+                    failures.push(path.display().to_string());
+                }
+            } else if manifest_invalid(
                 &source,
                 path.parent() == Some(own),
                 relative == Path::new(DESKTOP_MANIFEST),
@@ -940,6 +1023,28 @@ fn instance_allowance_covers_only_the_desktop_instance_file() {
     assert_eq!(failures.len(), 2, "{failures:?}");
     assert!(failures[0].ends_with("src/native/mod.rs"), "{failures:?}");
     assert!(failures[1].ends_with("src/native/other.rs"), "{failures:?}");
+}
+
+#[test]
+fn the_proof_program_admits_only_its_pinned_sources() {
+    let invalid =
+        |source: &str| proof_sources_invalid(source.parse::<DocumentMut>().unwrap().as_table());
+    let (url, _, rev) = PROOF_SOURCES[0];
+    assert!(!invalid(&format!(
+        "[dependencies]\nserde = \"1\"\nx = {{ git = \"{url}\", rev = \"{rev}\" }}"
+    )));
+    for source in [
+        format!("[dependencies]\nx = {{ git = \"{url}\", branch = \"main\" }}"),
+        format!("[dependencies]\nx = {{ git = \"{url}\" }}"),
+        format!("[dependencies]\nx = {{ git = \"{url}\", rev = \"{rev}\", tag = \"v1\" }}"),
+        format!(
+            "[patch.crates-io]\nx = {{ git = \"https://github.com/else/x\", rev = \"{rev}\" }}"
+        ),
+        "[target.'cfg(unix)'.dependencies.x]\ngit = \"https://github.com/else/x\"".into(),
+        "[dependencies]\nx = { version = \"1\", registry = \"else\" }".into(),
+    ] {
+        assert!(invalid(&source), "{source}");
+    }
 }
 
 #[test]
