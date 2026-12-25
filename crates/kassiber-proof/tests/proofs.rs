@@ -486,7 +486,7 @@ fn proofs_check_and_every_change_breaks_them() {
         statement,
         program: elf("funds").to_vec(),
         programs: kassiber_proof::describe().unwrap(),
-        signature: vec![],
+        signature: kassiber_verify::proof::SIGNATURE.to_vec(),
         output: made.output,
         proof: made.proof,
     };
@@ -540,6 +540,12 @@ fn a_proof_from_the_first_day_still_checks() {
     };
     check(&proof.output).unwrap();
     assert_eq!(proof.result().unwrap()["transactions"], 5);
+    // It must not depend on the list of this very build.
+    let shown = proof.verify(|_, _, _, output, _| check(output)).unwrap();
+    assert_eq!(
+        shown["signed_by"],
+        "SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M"
+    );
     let mut more = proof.output.clone();
     more[0] += 1;
     check(&more).unwrap_err();

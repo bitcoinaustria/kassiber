@@ -1230,7 +1230,6 @@ projections stay Python. Progress and remaining work for this slice:
 - [ ] Give the tax program binary input. Reading JSON is a quarter of its steps,
   and a German book with fees reaches the limit at about 230 entries.
 - [ ] Prove a source of funds with Esplora and Bitcoin Core backends too.
-- [ ] Before the first signed release: sign the list of proof programs.
 - [ ] Keep copies of the other sources the proof programs are built from:
   a16z's arkworks fork, ZeroOS with its musl archive, `reth`, and the
   submodules. Jolt and Akita are [mirrored](docs/reference/kassiber-proof.md#building).
