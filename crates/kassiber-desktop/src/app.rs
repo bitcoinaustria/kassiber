@@ -1546,10 +1546,15 @@ impl App {
                 // The open book, which Notifications file their entries under.
                 self.shell.book = book_key(self.daemon.data_root(), &reply.data);
             }
+            let mut servers_changed = false;
             if kind == "ui.backends.settings.list" {
                 crate::shell::servers_read(self, &reply.data);
+                servers_changed = self.read(&kind).is_some_and(|before| *before != reply.data);
             }
             self.reads.insert_rc(kind, Rc::clone(&reply));
+            if servers_changed {
+                crate::txdetail::graph::auto::servers_changed(self);
+            }
         }
         crate::shell::on_reply(self, tag, &reply);
         crate::overview::on_reply(self, tag, &reply);

@@ -198,6 +198,10 @@
     "save": "Save PDF…",
     "failed": "No confirmation is available for this entry. Check its status and network.",
     "unsplitDebit": "Only the total debit is known. Kassiber needs the payment amount before fees to issue a confirmation.",
+    "needsGraph": "BTCPay gave Kassiber one total for this payment. How much of it was the network fee is in the transaction itself, which is not loaded.",
+    "loading": "Loading the transaction…",
+    "noServer": "No Bitcoin server is chosen.",
+    "autoOff": "Loading transaction details automatically is turned off in Settings → Privacy.",
     "exists": "A file with this name already exists. Check it before saving another copy.",
     "syncFailed": "The PDF was written, but Kassiber could not confirm the folder update. Check the file before trying again.",
     "writeFailed": "Could not save the PDF. Choose a new filename ending in .pdf."
@@ -1053,9 +1057,9 @@
     },
     "autoSetting": {
       "heading": "Transaction details",
-      "label": "Fill in transaction details from the wallet's backend",
-      "on": "Opening a transaction asks only the wallet's own backend for missing spent amounts, by transaction id.",
-      "off": "Off: opening a transaction sends nothing. “Look up on-chain” still asks on request.",
+      "label": "Load transaction details automatically",
+      "on": "Opening an on-chain transaction asks the wallet’s server for missing details. For a wallet without one, such as BTCPay, Kassiber asks your own servers, or else the one you chose, even if someone else runs it. That server sees the transaction ID and your IP address.",
+      "off": "Off: opening a transaction sends nothing. “Look up on-chain” is in its technical details.",
       "fixed": "On. Without a preference file it cannot be changed here.",
       "failed": "The setting could not be saved."
     },
@@ -1096,7 +1100,7 @@
         "none": "No inputs or outputs are stored for this row.",
         "loading": "Reading the local graph…",
         "error": "The local graph could not be read: {{error}}",
-        "wallet": "Filled in from this wallet's own backend, kept in this book's cache."
+        "wallet": "Filled in automatically when the transaction opened, kept in this book's cache."
       },
       "short": {
         "data": {
@@ -1106,7 +1110,7 @@
           "public": "Data: lookup",
           "none": "Data: none stored",
           "loading": "Data: loading",
-          "wallet": "Data: wallet backend"
+          "wallet": "Data: automatic lookup"
         },
         "lookup": {
           "notNeeded": "Lookup: not needed",
@@ -1134,9 +1138,6 @@
         "addsInputs_one": "the amount of {{count}} spent input, and with it the fee and fee rate.",
         "addsInputs_other": "the amounts of {{count}} spent inputs, and with them the fee and fee rate.",
         "sendsTo": "“{{button}}” sends the transaction id {{txid}}, and for missing input amounts the ids of the transactions it spends, to the first of these that answers:",
-        "asks": "“{{button}}” sends the transaction id {{txid}} to {{first}} first{{rest}}. That server sees your IP address; the approval covers this transaction only.",
-        "asksMore_one": ", then if needed {{count}} other configured backend (listed in Technical details)",
-        "asksMore_other": ", then if needed {{count}} other configured backends (listed in Technical details)",
         "footnote": "That server sees your IP address and when you asked. The approval covers this transaction only; the next one asks again.",
         "contactsNone": "No configured {{chain}} backend matches this transaction's network ({{network}}). “{{button}}” would report that without contacting anything.",
         "offline": "Offline mode is on, so the lookup is switched off and nothing is sent. Turn on “{{online}}” in the title bar's connection panel to use it.",
@@ -1147,15 +1148,21 @@
         "doneNothing": "Lookup done: the backend returned nothing this graph did not already have.",
         "failed": "Lookup failed: {{reason}} The graph stored in this book is shown unchanged.",
         "refusedOffline": "Offline mode refused it before anything was sent.",
-        "filling": "Asking this wallet's own backend for the missing amounts. No other server is asked.",
-        "filled": "Filled in from this wallet's own backend when the transaction opened (Settings → Privacy). The references stay in this book's cache.",
-        "walletOffline": "Offline mode is on, so this wallet's backend was not asked. Nothing was sent.",
-        "walletFailed": "This wallet's backend did not answer: {{reason}} No other server was asked."
+        "filling": "Asking the wallet's server for the missing details. If it has none, your own servers are asked, or else the one you chose.",
+        "filled": "Filled in when the transaction opened, from the wallet's server or, when it has none, your own or chosen server (Settings → Privacy). The references stay in this book's cache.",
+        "walletOffline": "Offline mode is on, so no server was asked. Nothing was sent.",
+        "walletFailed": "No answer: {{reason}} Only the wallet's server, your own servers or the one you chose are asked."
       },
       "quiet": {
-        "loading": "Loading input amounts…",
-        "offline": "Offline — input amounts not loaded",
-        "failed": "Input amounts unavailable: backend unreachable"
+        "loading": "Loading transaction details…",
+        "offline": "Offline — transaction details not loaded",
+        "failed": "Transaction details not loaded: the server did not answer",
+        "noServer": "Transaction details not loaded: no Bitcoin server chosen",
+        "chooseServer": "Choose server",
+        "useServer": "Use {{name}}",
+        "retry": "Try again",
+        "connection": "Open connection",
+        "privacy": "Open privacy settings"
       },
       "target": {
         "wallet": "this wallet's backend",

@@ -396,11 +396,18 @@ pub fn lookup(app: &App, record: &Value, sh: &Shown) -> Lookup {
         AutoState::Unreachable => {
             let reason = match sh.entry_auto_payload() {
                 Some(p) => stop_warning(&p).unwrap_or_default(),
-                None => String::new(),
+                // The request itself failed.
+                None => match record["id"]
+                    .as_str()
+                    .and_then(|id| app.graph.entry_auto(id))
+                {
+                    Some(Entry::Failed(error)) => error.clone(),
+                    _ => String::new(),
+                },
             };
             return Lookup::WalletFailed(sr("lookup.walletFailed", &[("reason", reason.trim())]));
         }
-        AutoState::NotAsked | AutoState::Unavailable => {}
+        AutoState::NotAsked | AutoState::NoServer | AutoState::Unavailable => {}
     }
     let Some(p) = sh.entry.as_ref().and_then(|e| match e {
         Entry::Ready(p) => Some(p.clone()),
@@ -653,62 +660,6 @@ fn body(c: &Ctx, record: &Value, p: Option<&Payload>, l: &Lookup) -> El {
     }
 }
 
-/// The notice's short form: the state, and before consent the first server asked (the sources
-/// panel has the whole list).
-fn brief(c: &Ctx, record: &Value, p: Option<&Payload>, l: &Lookup) -> El {
-    let tk = c.tk;
-    let line = |s: String, color| text(s).font(tk.txs(400.0)).color(color).wrap_anywhere();
-    let button = t("transactions:graph.lookupOnChain");
-    let out = col().w_full().min_w(0.0).gap(2.0);
-    match l {
-        Lookup::Offer { .. } => {
-            let list = targets(c.app, record, p);
-            let second = match list.split_first() {
-                None => sr(
-                    "lookup.contactsNone",
-                    &[
-                        ("chain", chain_label(record)),
-                        ("network", record["network"].as_str().unwrap_or("main")),
-                        ("button", &button),
-                    ],
-                ),
-                Some(((name, facts), rest)) => {
-                    let host = facts.split(" · ").next().unwrap_or("");
-                    let first = if host.is_empty() {
-                        name.clone()
-                    } else {
-                        format!("{name} ({host})")
-                    };
-                    let more = if rest.is_empty() {
-                        String::new()
-                    } else {
-                        sc("lookup.asksMore", rest.len(), &[])
-                    };
-                    sr(
-                        "lookup.asks",
-                        &[
-                            ("button", &button),
-                            ("txid", &txid_shown(c, record)),
-                            ("first", &first),
-                            ("rest", &more),
-                        ],
-                    )
-                }
-            };
-            out.child(line(headline(l), tk.fg))
-                .child(line(second, tk.muted_fg))
-        }
-        Lookup::Offline { .. } => out.child(line(
-            sr(
-                "lookup.offline",
-                &[("online", &t("chrome:network.offlineMode.label"))],
-            ),
-            tk.fg,
-        )),
-        _ => out.child(line(headline(l), tk.fg)),
-    }
-}
-
 /// Why "Look up on-chain" is disabled: offline mode, and where to turn it off.
 pub fn offline_help() -> String {
     sr(
@@ -719,17 +670,11 @@ pub fn offline_help() -> String {
 
 // ---- Rendering -------------------------------------------------------------------------------
 
-/// The lookup notice under the graph's header, for the states that need the user's attention
-/// before or after they press "Look up on-chain".
-pub fn notice(c: &Ctx, record: &Value, sh: &Shown, l: &Lookup) -> Option<El> {
+/// The notice under the graph's header about a lookup the user asked for in the technical
+/// details. What loads by itself gets [`quiet`]'s one line at most, never a box or a button.
+pub fn notice(c: &Ctx, l: &Lookup) -> Option<El> {
     let tk = c.tk;
-    let p = match &sh.local {
-        Some(Entry::Ready(p)) => Some(p.clone()),
-        _ => None,
-    };
     let (glyph, tone): (&'static rune::Icon, rune::Color) = match l {
-        Lookup::Offer { .. } => (&I::GLOBE, tk.muted_fg),
-        // Offline: said on the disabled button's hover (`offline_help`), not in a box.
         Lookup::Running => (&I::GLOBE, tk.muted_fg),
         Lookup::Done(_) => (&I::CIRCLE_CHECK, tk.good.solid),
         Lookup::Failed(_) => (&I::TRIANGLE_ALERT, tk.warn.solid),
@@ -754,24 +699,31 @@ pub fn notice(c: &Ctx, record: &Value, sh: &Shown, l: &Lookup) -> Option<El> {
             .busy(matches!(l, Lookup::Running))
             .child(row().mt(tk.r(0.125)).child(icon))
             .child(
-                row()
+                text(headline(l))
+                    .font(tk.txs(400.0))
+                    .color(tk.fg)
+                    .wrap_anywhere()
                     .grow(1.0)
-                    .min_w(0.0)
-                    .child(brief(c, record, p.as_deref(), l)),
+                    .min_w(0.0),
             ),
     )
 }
 
 /// The wallet-backend lookup's one quiet line under the graph's header: a subtle loading state,
-/// and only when the amounts could not be loaded, why. Nothing when it filled them in.
-pub fn quiet(c: &Ctx, l: &Lookup) -> Option<El> {
+/// and only when the amounts could not be loaded, why, with the step that changes it. Nothing
+/// when it filled them in.
+pub fn quiet(c: &Ctx, l: &Lookup, auto: &AutoState) -> Option<El> {
     let tk = c.tk;
-    let (key, busy) = match l {
-        Lookup::Filling => ("quiet.loading", true),
-        Lookup::WalletOffline => ("quiet.offline", false),
-        Lookup::WalletFailed(_) => ("quiet.failed", false),
+    let (key, step) = match l {
+        Lookup::Filling => ("quiet.loading", None),
+        Lookup::WalletOffline => ("quiet.offline", Some(Step::Connection)),
+        Lookup::WalletFailed(_) => ("quiet.failed", Some(Step::Retry)),
+        Lookup::Offer { .. } if *auto == AutoState::NoServer => {
+            ("quiet.noServer", Some(Step::server(c.app)))
+        }
         _ => return None,
     };
+    let busy = step.is_none();
     let mut line = row()
         .key("graph-auto-lookup")
         .w_full()
@@ -790,8 +742,94 @@ pub fn quiet(c: &Ctx, l: &Lookup) -> Option<El> {
                 .color(tk.muted_fg)
                 .wrap()
                 .shrink(),
-        ),
+        )
+        .children(step.map(|step| step_button(c, step))),
     )
+}
+
+/// The step that helps, as a quiet link beside its line.
+pub fn step_button(c: &Ctx, step: Step) -> El {
+    crate::ui::button::button(
+        c.tk,
+        "graph-auto-step",
+        crate::ui::button::Variant::Link,
+        crate::ui::button::Size::Xs,
+        None,
+        &step.label(c.app),
+        true,
+    )
+    .on_press(move |a: &mut App| step.take(a))
+}
+
+/// The shipped default server (id and name) for the open transaction, when the user added none:
+/// after `wallet_backend_lookup_no_server` it is there but nobody chose it.
+fn unchosen_default(a: &App) -> Option<(String, String)> {
+    let record = a.detail.open.as_ref()?.record.as_ref()?;
+    let network = norm_network("bitcoin", record["network"].as_str().unwrap_or(""));
+    let mut default = None;
+    for b in sm::backends(a.read("ui.backends.settings.list"), None) {
+        if b.net_kind != sm::Net::Btc
+            || norm_network("bitcoin", b.network.as_deref().unwrap_or("")) != network
+        {
+            continue;
+        }
+        if !["mempool", "fulcrum"].contains(&b.id.to_lowercase().as_str()) {
+            return None;
+        }
+        if b.is_default {
+            default = Some((b.id, b.name));
+        }
+    }
+    default
+}
+
+/// The one thing that helps when the details could not be loaded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Server,
+    /// The shipped default, which the user has not chosen yet: one click does.
+    UseDefault,
+    Retry,
+    /// The connection panel, where offline mode is switched.
+    Connection,
+    Privacy,
+}
+
+impl Step {
+    /// Choosing a server: right here when only the shipped default is there, else in Settings.
+    pub fn server(a: &App) -> Self {
+        if unchosen_default(a).is_some() {
+            Step::UseDefault
+        } else {
+            Step::Server
+        }
+    }
+
+    pub fn label(self, a: &App) -> String {
+        s(match self {
+            Step::UseDefault => {
+                let name = unchosen_default(a).map(|(_, name)| name);
+                return sr("quiet.useServer", &[("name", &name.unwrap_or_default())]);
+            }
+            Step::Server => "quiet.chooseServer",
+            Step::Retry => "quiet.retry",
+            Step::Connection => "quiet.connection",
+            Step::Privacy => "quiet.privacy",
+        })
+    }
+
+    pub fn take(self, a: &mut App) {
+        match self {
+            Step::Server => crate::settings::open_section(a, "bitcoin"),
+            Step::UseDefault => match unchosen_default(a) {
+                Some((id, _)) => crate::settings::choose_default(a, id),
+                None => crate::settings::open_section(a, "bitcoin"),
+            },
+            Step::Privacy => crate::settings::open_section(a, "privacy"),
+            Step::Connection => a.shell.popup = Some(crate::shell::Popup::Network),
+            Step::Retry => super::retry(a),
+        }
+    }
 }
 
 /// Disclose an external source only when it contributed the references on screen.
@@ -912,11 +950,14 @@ pub fn technical_details(
             Some(Entry::Ready(local)) => Some(local.as_ref()),
             _ => p,
         };
+        let id = record["id"].as_str().unwrap_or("");
+        let button = (!matches!(l, Lookup::Offline { .. }))
+            .then(|| super::lookup_button(tk, "graph-lookup", id.to_owned()));
         out = out.child(line_el(
             c,
             "lookup",
             &s("row.lookup"),
-            body(c, record, local, l),
+            body(c, record, local, l).child(row().children(button.filter(|_| !id.is_empty()))),
         ));
     }
     Some(out)
@@ -1006,4 +1047,48 @@ fn graphless_lookup_exposes_its_targets_before_consent() {
             .any(|e| e.key.as_deref() == Some("graph-src-lookup"))
     );
     assert!(rt.state.sent.is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn a_shipped_default_is_chosen_in_place_and_anything_else_in_settings() {
+    use serde_json::json;
+
+    let mut a = crate::app::tests::quiet_app();
+    let mut open = crate::txdetail::Open::new("row", crate::txdetail::Tab::Details, vec![]);
+    open.record = Some(json!({"id": "row", "chain": "bitcoin", "network": "main"}));
+    a.detail.open = Some(Box::new(open));
+    let mut servers = |list: Value| {
+        a.reads.insert(
+            "ui.backends.settings.list".into(),
+            crate::app::Reply {
+                kind: "ui.backends.settings.list".into(),
+                data: json!({ "backends": list }),
+                error: None,
+                error_detail: Value::Null,
+                elapsed: std::time::Duration::ZERO,
+            },
+        );
+        (Step::server(&a), Step::server(&a).label(&a))
+    };
+    let server = |name: &str, network: &str, default: bool| {
+        json!({"name": name, "display_name": format!("{name} server"), "kind": "electrum",
+               "chain": "bitcoin", "network": network, "url": "ssl://example.org:50002",
+               "is_default": default})
+    };
+    let shipped = server("fulcrum", "main", true);
+    let (step, label) = servers(json!([shipped.clone()]));
+    assert_eq!(step, Step::UseDefault);
+    assert!(label.contains("fulcrum server"), "{label}");
+    // Another network's server is no alternative; one the user added is.
+    let mut step = |list| servers(list).0;
+    assert_eq!(
+        step(json!([shipped.clone(), server("mine", "testnet", false)])),
+        Step::UseDefault
+    );
+    assert_eq!(
+        step(json!([shipped, server("mine", "main", false)])),
+        Step::Server
+    );
+    assert_eq!(step(json!([])), Step::Server);
 }

@@ -1026,7 +1026,7 @@
     "silentPaymentsScanPathPlaceholder": "/silent-payments/scan",
     "silentPaymentsScannerConfigHint": "Set a scanner file on this device, or a scan path on this backend. Saved paths stay hidden; leave a field blank to keep it.",
     "infraOwnerLabel": "Who runs it",
-    "infraOwnerHint": "Only changes how the privacy overview labels it.",
+    "infraOwnerHint": "When you open a transaction whose wallet has no server, Kassiber asks your own servers for its details, or else the one you chose, even if someone else runs it. The privacy overview also uses this.",
     "infraOwnerMine": "Me",
     "infraOwnerThirdParty": "Someone else",
     "optionsTitle": "Options",

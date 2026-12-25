@@ -1,6 +1,12 @@
 //! An explicit one-entry preview. The PDF stays with this panel until the
 //! user chooses a new file, and never enters the shared report or read cache.
-use super::{Open, dialogs};
+use super::{
+    Open, dialogs, graph,
+    graph::{
+        auto::AutoState,
+        sources::{Lookup, Step},
+    },
+};
 use crate::{
     app::{App, Reply},
     i18n::{lang, t, tr},
@@ -17,6 +23,9 @@ use crate::new_export::{SaveError, write_new};
 
 pub(super) const TAG: &str = "txd.confirmation";
 const KIND: &str = "ui.reports.preview_layout";
+/// The payment amount is unknown: for good, or until the graph is loaded.
+const UNSPLIT: &str = "transactions:confirmation.unsplitDebit";
+const NEEDS_GRAPH: &str = "transactions:confirmation.needsGraph";
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -36,6 +45,8 @@ pub(super) struct Preview {
     /// The public labels of its check code, which only a save makes.
     labels: String,
     error: Option<&'static str>,
+    /// The confirmation was asked for again after its transaction was loaded, once.
+    retried: bool,
 }
 
 pub(super) fn eligible(a: &App, o: &Open) -> bool {
@@ -76,7 +87,7 @@ pub(super) fn open(a: &mut App, serial: u64) {
     let Some(id) = o.id().map(str::to_owned) else {
         return;
     };
-    request(a, id, Amounts::Original, Zoom::Fit);
+    request(a, id, Amounts::Original, Zoom::Fit, false);
 }
 
 fn select_amounts(a: &mut App, amounts: Amounts) {
@@ -84,11 +95,11 @@ fn select_amounts(a: &mut App, amounts: Amounts) {
         return;
     };
     if p.amounts != amounts && (amounts == Amounts::Original || p.eur_available) {
-        request(a, p.row.clone(), amounts, p.viewer.zoom);
+        request(a, p.row.clone(), amounts, p.viewer.zoom, p.retried);
     }
 }
 
-fn request(a: &mut App, id: String, amounts: Amounts, zoom: Zoom) {
+fn request(a: &mut App, id: String, amounts: Amounts, zoom: Zoom, retried: bool) {
     let mut options = a.expected_scope();
     options["transaction_id"] = json!(id);
     options["language"] = json!(lang().code());
@@ -109,6 +120,7 @@ fn request(a: &mut App, id: String, amounts: Amounts, zoom: Zoom) {
         pdf: None,
         labels: String::new(),
         error: None,
+        retried,
     });
 }
 
@@ -133,6 +145,21 @@ pub(crate) fn poll(a: &mut App, tx: &mut Tx) -> bool {
     };
     if current(a, o).is_none() {
         close(a);
+        return true;
+    }
+    // The transaction arrived: carry on.
+    let waiting = o
+        .confirmation
+        .as_ref()
+        .filter(|p| p.error == Some(NEEDS_GRAPH) && !p.retried)
+        .map(|p| p.row.clone());
+    if let Some(row) = waiting
+        && matches!(
+            graph::own_lookup(a),
+            Some(Lookup::Done(_) | Lookup::Filled | Lookup::NotNeeded)
+        )
+    {
+        request(a, row, Amounts::Original, Zoom::Fit, true);
         return true;
     }
     preview_mut(a).is_some_and(|p| p.viewer.poll(tx))
@@ -168,7 +195,11 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
     p.eur_available = r.data["eur_available"] == true;
     p.error = pdf.is_none().then_some(
         if r.error_detail["code"] == "transaction_confirmation_unsplit_debit" {
-            "transactions:confirmation.unsplitDebit"
+            if r.error_detail["details"]["needs"] == "transaction_graph" {
+                NEEDS_GRAPH
+            } else {
+                UNSPLIT
+            }
         } else {
             "transactions:confirmation.failed"
         },
@@ -243,6 +274,114 @@ fn write(
     Ok(())
 }
 
+/// Scenes only: the dialog for a send whose payment amount needs its graph.
+#[allow(dead_code)]
+pub(super) fn scene_needs_graph(a: &mut App) {
+    let Some(serial) = a.detail.open.as_ref().map(|o| o.serial) else {
+        return;
+    };
+    open(a, serial);
+    if let Some(p) = preview_mut(a) {
+        p.error = Some(NEEDS_GRAPH);
+    }
+}
+
+fn close_button(tk: &Tk) -> El {
+    crate::ui::outline_button(
+        tk,
+        "txd-confirmation-cancel",
+        None,
+        &t("common:actions.close"),
+    )
+    .on_press(close)
+}
+
+/// The payment amount is missing. When the transaction itself has it, it is loading (as for any
+/// open transaction) and `poll` carries on with the confirmation; otherwise, why it cannot, with
+/// the step that helps.
+fn missing_amount(a: &App, tk: &Tk, p: &Preview, key: &'static str) -> El {
+    let line = |s: String, color| text(s).font(tk.tsm(400.)).color(color).wrap();
+    let state = graph::own_lookup(a)
+        .zip(graph::own_auto(a))
+        .filter(|_| key == NEEDS_GRAPH && !p.retried);
+    let (why, step) = match state {
+        Some((Lookup::Offline { .. } | Lookup::WalletOffline, _)) => {
+            (graph::sources::offline_help(), Step::Connection)
+        }
+        Some((Lookup::Failed(reason) | Lookup::WalletFailed(reason), _)) => (reason, Step::Retry),
+        Some((Lookup::Loading, (_, true))) => (t("transactions:graph.error"), Step::Retry),
+        Some((Lookup::Offer { .. }, _)) if !a.graph.auto_enabled => {
+            (t("transactions:confirmation.autoOff"), Step::Privacy)
+        }
+        Some((Lookup::Offer { .. }, (AutoState::NoServer, _))) => {
+            (t("transactions:confirmation.noServer"), Step::server(a))
+        }
+        Some((
+            Lookup::Loading
+            | Lookup::Running
+            | Lookup::Filling
+            | Lookup::Done(_)
+            | Lookup::Filled
+            | Lookup::NotNeeded,
+            _,
+        )) => {
+            return refusal(
+                a,
+                tk,
+                row()
+                    .gap(tk.r(0.5))
+                    .center_y()
+                    .role("status")
+                    .busy(true)
+                    .child(crate::ui::loading(tk.r(0.875), tk.muted_fg))
+                    .child(line(t("transactions:confirmation.loading"), tk.muted_fg)),
+                None,
+            );
+        }
+        // Nothing can load it: its wallet or its kind has no such transaction.
+        _ => return refusal(a, tk, line(t(UNSPLIT), tk.muted_fg).role("status"), None),
+    };
+    refusal(
+        a,
+        tk,
+        col()
+            .w_full()
+            .gap(tk.r(0.5))
+            .role("status")
+            .child(line(t(NEEDS_GRAPH), tk.fg))
+            .child(line(why, tk.muted_fg)),
+        Some(step),
+    )
+}
+
+/// `step`: what helps. Asking again keeps the dialog, which carries on by itself.
+fn refusal(a: &App, tk: &Tk, body: El, step: Option<Step>) -> El {
+    col().w_full().gap(tk.r(0.75)).child(body).child(
+        row()
+            .w_full()
+            .justify_end()
+            .gap(tk.r(0.5))
+            .child(close_button(tk))
+            .children(step.map(|step| {
+                button(
+                    tk,
+                    "txd-confirmation-fix",
+                    Variant::Default,
+                    Size::Sm,
+                    None,
+                    &step.label(a),
+                    true,
+                )
+                .on_press(move |a: &mut App| {
+                    if !matches!(step, Step::Retry | Step::UseDefault) {
+                        close(a);
+                    }
+                    step.take(a);
+                })
+            })),
+    )
+}
+
 pub(super) fn mount(a: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
     let Some(p) = current(a, o) else { return };
     let controls = Controls {
@@ -291,16 +430,27 @@ pub(super) fn mount(a: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
             .on_press(move |a: &mut App| select_amounts(a, mode))
     })
     .collect();
-    let mut content = col()
-        .w_full()
-        .gap(tk.r(0.75))
-        .child(
-            text(t("transactions:confirmation.title"))
-                .font(tk.tlg(600.))
-                .color(tk.fg)
-                .role("heading")
-                .level(2),
-        )
+    let mut content = col().w_full().gap(tk.r(0.75)).child(
+        text(t("transactions:confirmation.title"))
+            .font(tk.tlg(600.))
+            .color(tk.fg)
+            .role("heading")
+            .level(2),
+    );
+    // Nothing to choose or save for this entry yet.
+    if let (Some(key @ (UNSPLIT | NEEDS_GRAPH)), None) = (p.error, &p.pdf) {
+        dialogs::dialog_capped(
+            tk,
+            layer,
+            "txd-confirmation-dialog",
+            tk.r(28.).min(width),
+            tk.r(28.),
+            content.child(missing_amount(a, tk, p, key)),
+            close,
+        );
+        return;
+    }
+    content = content
         .child(row().child(
             crate::ui::segmented(tk, choices).label(t("transactions:confirmation.amounts")),
         ));
@@ -331,15 +481,7 @@ pub(super) fn mount(a: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
             .w_full()
             .justify_end()
             .gap(tk.r(0.5))
-            .child(
-                crate::ui::outline_button(
-                    tk,
-                    "txd-confirmation-cancel",
-                    None,
-                    &t("common:actions.close"),
-                )
-                .on_press(close),
-            )
+            .child(close_button(tk))
             .child(if ready { export.on_press(save) } else { export }),
     );
     dialogs::dialog_capped(
@@ -585,6 +727,55 @@ mod tests {
         let p = preview_mut(&mut a).unwrap();
         assert_eq!(p.error, Some("transactions:confirmation.unsplitDebit"));
         assert!(p.pdf.is_none() && !p.eur_available);
+    }
+
+    /// A server that did not answer is asked again on "Try again", and only then.
+    #[test]
+    fn a_failed_lookup_can_be_tried_again_and_the_dialog_stays() {
+        let mut a = setup();
+        let record = a.detail.open.as_mut().unwrap().record.as_mut().unwrap();
+        record["chain"] = json!("bitcoin");
+        record["explorerId"] = json!("ab".repeat(32));
+        let serial = a.detail.open.as_ref().unwrap().serial;
+        open(&mut a, serial);
+        preview_mut(&mut a).unwrap().error = Some(NEEDS_GRAPH);
+        graph::scene_auto(&mut a, "row", graph::Entry::Failed("timed out".into()));
+        poll(&mut a, &mut Tx::default());
+        assert!(matches!(
+            graph::own_lookup(&a),
+            Some(Lookup::WalletFailed(reason)) if reason.contains("timed out")
+        ));
+        Step::Retry.take(&mut a);
+        assert_eq!(graph::own_auto(&a).unwrap().0, AutoState::NotAsked);
+        assert!(preview_mut(&mut a).is_some());
+    }
+
+    #[test]
+    fn a_missing_amount_is_looked_up_and_the_confirmation_asked_again_once() {
+        let mut a = setup();
+        let record = a.detail.open.as_mut().unwrap().record.as_mut().unwrap();
+        record["chain"] = json!("bitcoin");
+        record["explorerId"] = json!("ab".repeat(32));
+        let serial = a.detail.open.as_ref().unwrap().serial;
+        open(&mut a, serial);
+        preview_mut(&mut a).unwrap().error = Some(NEEDS_GRAPH);
+        let asked = |a: &App| a.sent.iter().filter(|(kind, _)| kind == KIND).count();
+        let before = asked(&a);
+        poll(&mut a, &mut Tx::default());
+        assert_eq!(asked(&a), before, "not before the transaction is known");
+        let known = graph::Payload::parse(&json!({
+            "transaction": {"id": "row", "chain": "bitcoin", "network": "main"},
+            "supportLevel": "full",
+            "inputs": [{"id": "in-0", "index": 0, "valueSats": 60000, "valueState": "known"}],
+            "outputs": [{"id": "out-0", "index": 0, "valueSats": 59000, "valueState": "known"}],
+        }))
+        .unwrap();
+        graph::scene_auto(&mut a, "row", graph::Entry::Ready(Rc::new(known)));
+        poll(&mut a, &mut Tx::default());
+        assert_eq!(asked(&a), before + 1);
+        preview_mut(&mut a).unwrap().error = Some(NEEDS_GRAPH);
+        poll(&mut a, &mut Tx::default());
+        assert_eq!(asked(&a), before + 1, "never in a loop");
     }
 
     #[test]

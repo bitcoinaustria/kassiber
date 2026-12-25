@@ -74,7 +74,61 @@ fn document(
     let network = networks::evidence(entry)
         .0
         .or_else(|| binding.map(|b| text(&b, "environment")));
-    build(entry, lang, network.as_deref(), stamp, amounts)
+    let entry = split_debit(conn, &profile, entry)?;
+    build(&entry, lang, network.as_deref(), stamp, amounts)
+}
+
+fn unsplit() -> AppError {
+    AppError::new(
+        "transaction_confirmation_unsplit_debit",
+        "Only the total debit is known. A confirmation requires the payment amount before fees.",
+    )
+}
+
+/// A BTCPay wallet-history send states only its net debit. The transaction's
+/// inputs and outputs, once the book holds them (a stored or looked-up
+/// reference; nothing is asked here), say what part was the miner fee: the
+/// entry with that fee stated, for this document alone. The booked row keeps
+/// its amounts. Any other entry is returned as it is.
+fn split_debit<'a>(
+    conn: &Connection,
+    profile: &str,
+    entry: &'a Value,
+) -> Result<std::borrow::Cow<'a, Value>> {
+    use kassiber_wallets::freshness::{graph, sources};
+    use std::borrow::Cow;
+    if text(entry, "asset") != "BTC"
+        || text(entry, "direction") != "outbound"
+        || int(entry, "fee") != 0
+        || int(entry, "amount_includes_fee") != 1
+        || !matches!(value(entry, "observation_fee_attribution"), Value::Null)
+        || !sources::btcpay_chain_history(
+            &text(entry, "wallet_kind"),
+            &text(entry, "wallet_config_json"),
+        )
+    {
+        return Ok(Cow::Borrowed(entry));
+    }
+    let row = codec::to_json(entry);
+    let txid = kassiber_custody::interpretation::confirmation_txid(&row).map(str::to_lowercase);
+    kassiber_custody::journal_support::clear_memos();
+    let (Some(txid), Ok((chain, network))) = (txid, kassiber_custody::evidence::scope(&row)) else {
+        return Ok(Cow::Borrowed(entry));
+    };
+    if chain != "bitcoin" {
+        return Ok(Cow::Borrowed(entry));
+    }
+    match graph::stored_payment(conn, profile, &network, &txid, int(entry, "amount"))? {
+        graph::StoredPayment::Split { fee_msat } => {
+            let mut split = entry.clone();
+            kassiber_envelope::set(&mut split, "fee", Value::Int(fee_msat.into()));
+            Ok(Cow::Owned(split))
+        }
+        graph::StoredPayment::Refused => Ok(Cow::Borrowed(entry)),
+        graph::StoredPayment::Unknown => {
+            Err(unsplit().with_details(dict([("needs", s("transaction_graph"))])))
+        }
+    }
 }
 
 // Match the transaction report's stored rate precedence. A stored total
@@ -163,10 +217,7 @@ fn build(
     let test = matches!(network, Some("test" | "testnet4" | "signet" | "regtest"));
     if kassiber_custody::interpretation::confirmation_has_unsplit_debit(&row) {
         kassiber_custody::journal_support::clear_memos();
-        return Err(AppError::new(
-            "transaction_confirmation_unsplit_debit",
-            "Only the total debit is known. A confirmation requires the payment amount before fees.",
-        ));
+        return Err(unsplit());
     }
     let txid = kassiber_custody::interpretation::confirmation_txid(&row);
     let method = if review::is_platform_row(&row) {
@@ -647,5 +698,87 @@ mod tests {
         assert!(shown.contains("KSB-"));
         assert!(!shown.contains("private-"));
         assert!(!shown.contains(&"ab".repeat(32)));
+    }
+
+    /// BTCPay's wallet history states one net debit. Once the book holds the
+    /// transaction's inputs and outputs, the confirmation names the payment and
+    /// the miner fee, and the booked row keeps its amounts.
+    #[test]
+    fn a_btcpay_send_is_confirmed_once_its_transaction_is_known() {
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("book"), None).unwrap();
+        let c = book.connection();
+        c.execute_batch(include_str!("../../tests/data/book.sql"))
+            .unwrap();
+        let txid = "ab".repeat(32);
+        c.execute_batch(&format!(
+            r#"UPDATE wallets SET config_json='{{"sync_source":"btcpay","backend":"shop","store_id":"s","payment_method_id":"BTC-CHAIN","chain":"bitcoin","network":"main"}}' WHERE id='cold';
+            UPDATE transactions SET confirmed_at=occurred_at, amount=41000000, fee=0, amount_includes_fee=1,
+             external_id='{txid}', external_id_kind='txid', raw_json='{{"TransactionId":"{txid}"}}' WHERE id='out';"#
+        ))
+        .unwrap();
+        let options = dict([
+            ("workspace_id", s("ws")),
+            ("profile_id", s("p")),
+            ("transaction_id", s("out")),
+            ("language", s("en")),
+        ]);
+        let issue = || {
+            document(
+                c,
+                &options,
+                "2026-03-01T10:00:00Z".into(),
+                Amounts::Original,
+            )
+        };
+        let refused = |why: &str, needs_graph: bool| {
+            let error = issue().unwrap_err();
+            assert_eq!(
+                error.code, "transaction_confirmation_unsplit_debit",
+                "{why}"
+            );
+            assert_eq!(error.details.is_some(), needs_graph, "{why}");
+        };
+        refused("nothing known about the transaction", true);
+        let cache = |input: i64, outputs: &[i64]| {
+            let vout: Vec<_> = outputs
+                .iter()
+                .map(|v| json!({"scriptpubkey": "0014aa", "value": v}))
+                .collect();
+            let raw = json!({"txid": txid, "vout": vout, "vin": [
+                {"txid": "cd".repeat(32), "vout": 0, "prevout": {"scriptpubkey": "0014bb", "value": input}}]});
+            c.execute(
+                "INSERT OR REPLACE INTO transaction_graph_cache(schema_version,chain,network,txid,payload_json,created_at,updated_at)
+                 VALUES(2,'bitcoin','main',?,?,'2025','2025')",
+                [&txid, &raw.to_string()],
+            )
+            .unwrap();
+        };
+        // Another wallet funded part of it: the debit is not payment plus fee.
+        cache(90_000, &[55_000, 34_000]);
+        refused("a shared transaction", false);
+        // 40,000 sat paid, 19,000 sat change, 1,000 sat fee.
+        cache(60_000, &[40_000, 19_000]);
+        let (doc, _) = issue().unwrap();
+        assert_eq!(amount(&doc).value, Cell::Text("0.00040000".into()));
+        for (key, shown) in [
+            ("fee", "0.00001000 BTC"),
+            ("wallet_debit", "0.00041000 BTC"),
+        ] {
+            assert_eq!(detail(&doc, key), Some(&Cell::Text(shown.into())));
+        }
+        let stored: (i64, i64) = c
+            .query_row(
+                "SELECT amount, fee FROM transactions WHERE id='out'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(stored, (41_000_000, 0));
+
+        // Any other wallet's gross debit stays unsplit.
+        c.execute_batch("UPDATE wallets SET kind='kraken' WHERE id='cold'")
+            .unwrap();
+        refused("a platform's total", false);
     }
 }

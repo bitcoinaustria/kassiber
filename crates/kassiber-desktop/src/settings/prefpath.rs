@@ -17,7 +17,7 @@ pub const UPDATE_CHECKS: Pref = Pref {
     env: "KASSIBER_UPDATE_PREFERENCE_FILE",
     file: "update-checks.json",
 };
-/// "Fill in transaction details from the wallet's backend" (`wallet-backend-lookup.json`).
+/// "Load transaction details automatically" (`wallet-backend-lookup.json`).
 pub const WALLET_BACKEND_LOOKUP: Pref = Pref {
     env: "KASSIBER_WALLET_BACKEND_LOOKUP_FILE",
     file: "wallet-backend-lookup.json",

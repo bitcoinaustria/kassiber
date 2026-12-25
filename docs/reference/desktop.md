@@ -1093,14 +1093,20 @@ could still add something: a row with no local graph, or a Bitcoin graph whose
 spent outputs lack their amounts, mostly rows without a synced wallet or left
 incomplete by the pass's limits or a backend failure; a local Liquid graph is
 never replaced. Opening the panel starts no network request, with one
-owner-approved exception: while **Settings → Privacy → Fill in transaction
-details from the wallet's backend** is on (the default) and offline mode is off,
+owner-approved exception: while **Settings → Privacy → Load transaction
+details automatically** is on (the default) and offline mode is off,
 opening a Bitcoin transaction whose spent amounts are missing asks the backend
 its own wallet syncs from, and nothing else, for them (`lookup:
-"wallet_backend"`; see [privacy and security](privacy-and-security.md#external-requests-complete-list)).
-Such rows show no lookup notice or button, only a subtle loading line, and one
-quiet line when the amounts could not be loaded ("Offline — input amounts not
-loaded", "Input amounts unavailable: backend unreachable").
+"wallet_backend"`). A transaction whose wallet has
+no server of its own (BTCPay, a file import, an exchange) asks your servers whose
+**Who runs it** is **Me**, or with none marked the one Bitcoin server you chose
+(see [privacy and security](privacy-and-security.md#external-requests-complete-list)).
+Nothing on the surface asks for a lookup: there is a subtle loading line, and one
+quiet line when the details could not be loaded, with the step that helps: **Try
+again**, **Choose server** (**Use** and its name, right there, when only the shipped
+default is left to choose) or **Open connection** while offline. **Look up
+on-chain** stays in the technical details. A payment confirmation that needs the
+transaction waits for it and continues by itself.
 Manual lookups use the wallet's own backend first and never a server
 Kassiber merely ships as a default, so the panel follows whatever observes the
 wallet and stays silent instead of reaching for third-party infrastructure; with

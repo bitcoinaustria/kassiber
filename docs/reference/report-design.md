@@ -227,7 +227,11 @@ and marks known test networks with a watermark. The optional euro equivalent
 uses the recorded EUR rate or, when absent, the proportional share of the
 recorded EUR value for the principal. **EUR only** puts this value in
 the amount band and omits the original quantity, fee and total debit.
-Both euro modes require a stored EUR valuation. The reference section
+Both euro modes require a stored EUR valuation. A BTCPay on-chain send is
+recorded as one total with the miner fee inside it. Once the book holds the
+transaction's inputs and outputs, the document names the payment and the fee
+from them; until then, or when another wallet funded part of the transaction,
+no confirmation is issued. The booked amounts do not change. The reference section
 includes a short digest of the entry ID. When present, the full TXID fits
 on one copyable line aligned above the entry reference. It appears only when the
 explicitly typed ID matches the on-chain identity and the entry carries no

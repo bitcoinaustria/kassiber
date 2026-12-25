@@ -41,7 +41,9 @@ changing external I/O, storage, credentials, diagnostics, or AI disclosure.
   configuration, not consent. New egress needs documentation and a regression
   proving no traffic before consent. The one owner-approved display-read
   exception: opening a transaction in the desktop asks only its wallet's own
-  sync backend for missing graph references, while its Privacy setting is on
+  sync backend for missing graph references (for a wallet without one, such as
+  BTCPay history, the servers the user marked as run by themselves, else the
+  one Bitcoin server the user chose), while its Privacy setting is on
   and offline mode and `KASSIBER_NO_EGRESS` are off, and never from AI tools
   (see [privacy and security](docs/reference/privacy-and-security.md#external-requests-complete-list)).
 - AI tools must not expose arbitrary shell/filesystem/CLI dispatch, descriptors,
