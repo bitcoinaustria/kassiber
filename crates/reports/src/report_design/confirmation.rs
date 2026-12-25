@@ -119,16 +119,28 @@ fn split_debit<'a>(
         return Ok(Cow::Borrowed(entry));
     }
     match graph::stored_payment(conn, profile, &network, &txid, int(entry, "amount"))? {
-        graph::StoredPayment::Split { fee_msat } => {
-            let mut split = entry.clone();
-            kassiber_envelope::set(&mut split, "fee", Value::Int(fee_msat.into()));
-            Ok(Cow::Owned(split))
-        }
+        graph::StoredPayment::Split { fee_msat } => Ok(Cow::Owned(with_fee(entry, fee_msat)?)),
         graph::StoredPayment::Refused => Ok(Cow::Borrowed(entry)),
         graph::StoredPayment::Unknown => {
             Err(unsplit().with_details(dict([("needs", s("transaction_graph"))])))
         }
     }
+}
+
+/// The entry with `fee_msat` split off its debit. A stored total was the value
+/// of the whole debit, so it becomes a unit rate before the amount changes.
+fn with_fee(entry: &Value, fee_msat: i64) -> Result<Value> {
+    let mut split = entry.clone();
+    if transaction_csv::optional(entry, "fiat_rate_exact", "fiat_rate")?.is_none() {
+        if let Some(total) = transaction_csv::optional(entry, "fiat_value_exact", "fiat_value")? {
+            let rate = total
+                .div(&crate::btc(int(entry, "amount"))?, &DECIMAL)
+                .map_err(arithmetic)?;
+            kassiber_envelope::set(&mut split, "fiat_rate_exact", s(rate.to_string()));
+        }
+    }
+    kassiber_envelope::set(&mut split, "fee", Value::Int(fee_msat.into()));
+    Ok(split)
 }
 
 // Match the transaction report's stored rate precedence. A stored total
@@ -606,6 +618,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A BTCPay debit is priced as a whole; once its miner fee is known, the
+    /// payment keeps its share of the total only.
+    #[test]
+    fn a_fee_split_off_a_debit_takes_its_share_of_the_total() {
+        let mut debit = payment("outbound", 200_000_000, true);
+        kassiber_envelope::set(&mut debit, "fee", Value::Int(0.into()));
+        kassiber_envelope::set(&mut debit, "fiat_currency", s("EUR"));
+        kassiber_envelope::set(&mut debit, "fiat_value_exact", s("200"));
+        let split = with_fee(&debit, 50_000_000).unwrap();
+        let (doc, _) = build(&split, Lang::En, None, String::new(), Amounts::Both).unwrap();
+        assert_eq!(detail(&doc, "eur"), Some(&Cell::Text("150.00 EUR".into())));
+        // A stored rate already values the payment alone.
+        kassiber_envelope::set(&mut debit, "fiat_rate_exact", s("80000"));
+        let split = with_fee(&debit, 50_000_000).unwrap();
+        let (doc, _) = build(&split, Lang::En, None, String::new(), Amounts::Both).unwrap();
+        assert_eq!(detail(&doc, "eur"), Some(&Cell::Text("120.00 EUR".into())));
     }
 
     #[test]
