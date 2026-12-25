@@ -1166,6 +1166,7 @@ fn step(app: &mut App) -> bool {
             return false;
         }
         c.path_load = PathLoad::Reading;
+        c.held.outdated();
         app.provenance.sof.preview.invalidate();
         app.provenance.sof.diagram.invalidate();
         if scope_value(app).as_ref() == Some(&app.expected_scope()) {
@@ -1182,6 +1183,7 @@ fn step(app: &mut App) -> bool {
             if let Some(c) = &mut sof.case {
                 c.path_load = PathLoad::Reading;
                 c.reviewed_fingerprint = None;
+                c.held.outdated();
             }
         }
         return app.pending.len() != before;
@@ -1604,6 +1606,9 @@ pub fn invalidate(app: &mut App) {
         &mut s.bank.lines,
     ] {
         q.invalidate();
+    }
+    if let Some(c) = s.case.as_mut() {
+        c.held.outdated();
     }
 }
 
