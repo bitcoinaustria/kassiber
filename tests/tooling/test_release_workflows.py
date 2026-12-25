@@ -1,4 +1,6 @@
 import re
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -43,7 +45,6 @@ def _checkout_with_blocks(workflow_text: str) -> list[dict[str, str]]:
                         break
                     kv = re.match(r"^([A-Za-z0-9_-]+):\s*(.*)$", wstripped)
                     if kv:
-                        # Strip trailing inline YAML comment when unquoted.
                         val = re.sub(r"\s+#.*$", "", kv.group(2)).strip().strip("'\"")
                         values[kv.group(1)] = val
                     index += 1
@@ -51,6 +52,22 @@ def _checkout_with_blocks(workflow_text: str) -> list[dict[str, str]]:
             index += 1
         blocks.append(values)
     return blocks
+
+
+def _extract_wait_sidecar_script(workflow_text: str) -> str:
+    marker = "      - name: Wait for desktop CLI sidecar\n"
+    section = workflow_text.split(marker, 1)[1]
+    script_marker = "          script: |\n"
+    after = section.split(script_marker, 1)[1]
+    lines: list[str] = []
+    for line in after.splitlines():
+        if line == "":
+            lines.append("")
+        elif line.startswith("            "):
+            lines.append(line[12:])
+        else:
+            break
+    return "\n".join(lines)
 
 
 class ReleaseWorkflowPerformanceAndSafetyTest(unittest.TestCase):
@@ -95,6 +112,213 @@ class ReleaseWorkflowPerformanceAndSafetyTest(unittest.TestCase):
         self.assertIn(
             "if: runner.os != 'Linux'\n        uses: ./.github/actions/setup-rust",
             build_desktop,
+        )
+
+    def test_desktop_builds_overlap_cli_and_bind_sidecar_by_attempt_and_id(self):
+        workflow = (ROOT / ".github/workflows/prerelease-binaries.yml").read_text(
+            encoding="utf-8"
+        )
+        build_cli = workflow.split("\n  build-cli:\n", 1)[1].split(
+            "\n  build-desktop:\n", 1
+        )[0]
+        build_desktop = workflow.split("\n  build-desktop:\n", 1)[1].split(
+            "\n  publish:\n", 1
+        )[0]
+
+        header = workflow.split("\njobs:\n", 1)[0]
+        self.assertIn("actions: read", header)
+
+        # CLI packaging finishes before the sidecar upload so a failed CLI
+        # package step cannot leave a mismatched sidecar on a partial re-run.
+        self.assertLess(
+            build_cli.index("name: Package CLI-only release"),
+            build_cli.index("name: Upload desktop sidecar"),
+        )
+        self.assertIn(
+            "name: kassiber-desktop-sidecar-${{ matrix.triple }}-attempt-${{ github.run_attempt }}",
+            build_cli,
+        )
+
+        # build-desktop runs alongside build-cli with the same PR label gate and
+        # enough job timeout to cover both compilation and the wait step.
+        self.assertNotIn("needs:\n      - build-cli", build_desktop)
+        self.assertIn(
+            "if: github.event_name != 'pull_request' || github.event.label.name == 'ci-full'",
+            build_desktop,
+        )
+        self.assertIn("timeout-minutes: 90", build_desktop)
+
+        # Desktop compiles Rune before waiting for and downloading the sidecar.
+        self.assertLess(
+            build_desktop.index("name: Build the desktop app"),
+            build_desktop.index("name: Wait for desktop CLI sidecar"),
+        )
+        self.assertLess(
+            build_desktop.index("name: Wait for desktop CLI sidecar"),
+            build_desktop.index("name: Download desktop CLI sidecar"),
+        )
+        self.assertIn(
+            "artifact-ids: ${{ steps.wait_sidecar.outputs.artifact_id }}",
+            build_desktop,
+        )
+        self.assertIn("digest-mismatch: error", build_desktop)
+
+        # Every build-desktop cli_job matches a real build-cli matrix job name.
+        cli_labels = re.findall(r"^\s+-\s+label:\s+(.+)$", build_cli, re.MULTILINE)
+        expected_cli_jobs = {f"Build {label.strip()} CLI" for label in cli_labels}
+        desktop_cli_jobs = set(
+            re.findall(r"^\s+cli_job:\s+(.+)$", build_desktop, re.MULTILINE)
+        )
+        self.assertEqual(desktop_cli_jobs, expected_cli_jobs)
+
+    @unittest.skipUnless(shutil.which("node"), "node is required to execute the wait script")
+    def test_wait_sidecar_script_handles_reruns_and_api_errors(self):
+        workflow = (ROOT / ".github/workflows/prerelease-binaries.yml").read_text(
+            encoding="utf-8"
+        )
+        script = _extract_wait_sidecar_script(workflow)
+        harness = r"""
+const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+const script = process.env.WAIT_SCRIPT;
+const fn = new AsyncFunction('github', 'context', 'core', 'setTimeout', script);
+
+async function runCase({ jobsByAttempt, jobsSeq, artifactsSeq, errorsSeq = [], attempt = '2' }) {
+  let poll = 0;
+  const outputs = {};
+  const failed = [];
+  const warnings = [];
+  const listJobs = Symbol('listJobs');
+  const listArtifacts = Symbol('listArtifacts');
+  const github = {
+    paginate: async (endpoint, params) => {
+      if (errorsSeq[poll]) throw errorsSeq[poll];
+      if (endpoint === listJobs) {
+        if (jobsByAttempt) return jobsByAttempt[params.attempt_number] ?? [];
+        return jobsSeq[Math.min(poll, jobsSeq.length - 1)];
+      }
+      if (endpoint === listArtifacts) return artifactsSeq[Math.min(poll, artifactsSeq.length - 1)];
+      throw new Error('unexpected endpoint');
+    },
+    rest: {
+      actions: {
+        listJobsForWorkflowRunAttempt: listJobs,
+        listWorkflowRunArtifacts: listArtifacts,
+      },
+    },
+  };
+  const core = {
+    info: () => {},
+    warning: (msg) => { warnings.push(msg); },
+    setOutput: (k, v) => { outputs[k] = v; },
+    setFailed: (msg) => { failed.push(msg); },
+  };
+  const fastTimeout = (cb) => { poll += 1; cb(); };
+  process.env.GITHUB_RUN_ATTEMPT = attempt;
+  process.env.CLI_JOB = 'Build Linux x86_64 CLI';
+  process.env.ARTIFACT_PREFIX = 'kassiber-desktop-sidecar-x86_64-unknown-linux-gnu-attempt-';
+  await fn(github, { repo: { owner: 'o', repo: 'r' }, runId: 1 }, core, fastTimeout);
+  return { outputs, failed, warnings, polls: poll };
+}
+
+(async () => {
+  const prefix = 'kassiber-desktop-sidecar-x86_64-unknown-linux-gnu-attempt-';
+
+  // 1. Normal arrival after one poll while CLI job is running.
+  let r = await runCase({
+    jobsSeq: [[{ name: 'Build Linux x86_64 CLI', started_at: '2026-12-25T10:00:00Z', conclusion: null }]],
+    artifactsSeq: [
+      [],
+      [{ id: 42, name: `${prefix}2`, created_at: '2026-12-25T10:12:00Z', expired: false }],
+    ],
+  });
+  if (r.outputs.artifact_id !== '42' || r.failed.length) {
+    throw new Error('normal arrival failed: ' + JSON.stringify(r));
+  }
+
+  // 2. Full re-run ignores stale attempt-1 artifact even when its ID is higher.
+  r = await runCase({
+    jobsSeq: [[{ name: 'Build Linux x86_64 CLI', started_at: '2026-12-25T11:00:00Z', conclusion: null }]],
+    artifactsSeq: [
+      [{ id: 500, name: `${prefix}1`, created_at: '2026-12-25T10:12:00Z', expired: false }],
+      [
+        { id: 500, name: `${prefix}1`, created_at: '2026-12-25T10:12:00Z', expired: false },
+        { id: 99, name: `${prefix}2`, created_at: '2026-12-25T11:10:00Z', expired: false },
+      ],
+    ],
+  });
+  if (r.outputs.artifact_id !== '99' || r.failed.length) {
+    throw new Error('full rerun failed: ' + JSON.stringify(r));
+  }
+
+  // 3. Failed-jobs re-run immediately reuses already-succeeded attempt-1 CLI leg
+  // when present in attempt 2's job list.
+  r = await runCase({
+    jobsSeq: [[{ name: 'Build Linux x86_64 CLI', started_at: '2026-12-25T10:00:00Z', conclusion: 'success' }]],
+    artifactsSeq: [[{ id: 10, name: `${prefix}1`, created_at: '2026-12-25T10:12:00Z', expired: false }]],
+  });
+  if (r.outputs.artifact_id !== '10' || r.failed.length || r.polls !== 0) {
+    throw new Error('failed-jobs rerun failed: ' + JSON.stringify(r));
+  }
+
+  // 4. Failed-jobs re-run falls back to earlier attempt when attempt 2 omits
+  // the previously succeeded CLI job.
+  r = await runCase({
+    jobsByAttempt: {
+      2: [{ name: 'Build Linux desktop preview', started_at: '2026-12-25T11:00:00Z', conclusion: null }],
+      1: [{ name: 'Build Linux x86_64 CLI', started_at: '2026-12-25T10:00:00Z', conclusion: 'success' }],
+    },
+    artifactsSeq: [[{ id: 15, name: `${prefix}1`, created_at: '2026-12-25T10:12:00Z', expired: false }]],
+  });
+  if (r.outputs.artifact_id !== '15' || r.failed.length || r.polls !== 0) {
+    throw new Error('earlier-attempt fallback failed: ' + JSON.stringify(r));
+  }
+
+  // 5. Matching CLI job fails -> fails fast on poll 0.
+  r = await runCase({
+    jobsSeq: [[{ name: 'Build Linux x86_64 CLI', started_at: '2026-12-25T10:00:00Z', conclusion: 'failure' }]],
+    artifactsSeq: [[]],
+  });
+  if (!r.failed[0]?.includes('ended (failure)') || r.polls !== 0) {
+    throw new Error('cli failure case failed: ' + JSON.stringify(r));
+  }
+
+  // 6. Permanent HTTP 403 -> fails immediately instead of looping.
+  r = await runCase({
+    jobsSeq: [[]],
+    artifactsSeq: [[]],
+    errorsSeq: [Object.assign(new Error('Resource not accessible'), { status: 403 })],
+  });
+  if (!r.failed[0]?.includes('403') || r.polls !== 0) {
+    throw new Error('permanent 403 case failed: ' + JSON.stringify(r));
+  }
+
+  // 7. Transient HTTP 502 retries and succeeds on next poll.
+  r = await runCase({
+    jobsSeq: [
+      [],
+      [{ name: 'Build Linux x86_64 CLI', started_at: '2026-12-25T10:00:00Z', conclusion: 'success' }],
+    ],
+    artifactsSeq: [
+      [],
+      [{ id: 77, name: `${prefix}2`, created_at: '2026-12-25T10:15:00Z', expired: false }],
+    ],
+    errorsSeq: [Object.assign(new Error('Bad Gateway'), { status: 502 })],
+  });
+  if (r.outputs.artifact_id !== '77' || r.warnings.length !== 1 || r.failed.length) {
+    throw new Error('transient 502 case failed: ' + JSON.stringify(r));
+  }
+})();
+"""
+        completed = subprocess.run(
+            ["node", "-e", harness],
+            env={"PATH": "/usr/bin:/bin", "WAIT_SCRIPT": script},
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(
+            completed.returncode,
+            0,
+            f"wait script test failed:\nstdout:\n{completed.stdout}\nstderr:\n{completed.stderr}",
         )
 
 
