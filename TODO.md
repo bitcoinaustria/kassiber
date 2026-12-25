@@ -1194,6 +1194,58 @@ projections stay Python. Progress and remaining work for this slice:
 
 ## Rust backend R5 reports
 
+- [x] Include the exporting backend version alongside the optional short
+  commit in report footers, workbook properties and bundle manifests.
+- [x] Support detached file and folder comparison codes for every country
+  and export type in the experimental native and web verifiers.
+- [x] Save a [check code](docs/reference/report-design.md#check-codes) beside
+  every report export automatically, from the CLI, the desktop and AI tools.
+- [x] Add an export-only comparison page to report PDFs and compare it
+  locally from Reports, the browser or a downloaded offline copy.
+- [x] Add [Kassiber Proof](docs/reference/kassiber-proof.md) to tax reports and
+  source-of-funds PDFs: made and checked on the user's own computer, in a
+  separate program, with programs the release key signs.
+- [x] Prove the figures of the tax form itself: Austria's E 1kv for one year,
+  and Germany's Anlage SO in the full report.
+- [ ] Replace what the sender claims by evidence, in this order (owner,
+  2026-12-25, after a second agent's vibe check):
+  1. [x] [Coins held since before a day](docs/reference/kassiber-proof.md#coins-held-since-before-a-day),
+     signed by the wallets on the path. Still missing: multisig and Taproot
+     wallets, BIP 322 signatures, and wallets that sync without a stored
+     history. Ask Austrian exchanges whether they accept it.
+  2. Trades: emails an exchange signs (DKIM) and signed PDFs, checked against a
+     bundled list of keys. CSV exports are not signed. Find out which exchanges
+     sign something usable.
+  3. Name the SHA-256 of each imported exchange file (`file_sha256`), so a
+     recipient can ask for that file.
+  4. Answer a recipient's question "is this address part of it?" with a proof.
+
+  Left out on purpose: how many entries are in the blockchain. Trades on an
+  exchange never are, so honest users would look suspect, and dust would raise
+  the number.
+- [ ] Prove the forms of other countries, and an E 1kv workbook or CSV export.
+- [ ] Add a Stop button to a running proof. Locking or quitting stops it.
+- [ ] Offer proofs of a single tax year and chain the years, so a later report
+  builds on the closing lots of the one before (wanted by the owner, 2026-12-25).
+- [ ] Give the tax program binary input. Reading JSON is a quarter of its steps,
+  and a German book with fees reaches the limit at about 230 entries.
+- [ ] Prove a source of funds with Esplora and Bitcoin Core backends too.
+- [ ] Before the first signed release: sign the list of proof programs, and
+  mirror the pinned Jolt and Akita sources, because both pins are commits of
+  unmerged drafts (a16z/jolt#2659, LayerZero-Labs/akita#535).
+- [ ] Decide how to withdraw an approved proof program with a fault: a list of
+  refused hashes in new checkers, or a new version.
+- [ ] Follow a reviewed link when the receipt itself spends the linked payment.
+  Today the path then starts there, so it shows a later year than it could.
+- [ ] Lock at once while a proof waits for a server that does not answer. It can
+  take until that request times out (27 seconds measured).
+- [ ] Refuse a proof with unused bytes in it (up to 1.9 MB can hide there), and
+  keep the private ledger out of a core dump of `kassiber-proof`.
+- [ ] Put the hash of the browser checker into the signed release, so anyone
+  can compare what kassiber.app serves.
+- [ ] Commission an outside audit of the proof system and the two programs
+  before calling the proofs anything but experimental.
+
 The [report-read boundaries](docs/plan/21-rust-backend.md#r5-reports-first-read-boundary-partial)
 read Python-produced journals through shared native CLI and desktop services.
 The export continuations retain explicit saved/filed markers where Python

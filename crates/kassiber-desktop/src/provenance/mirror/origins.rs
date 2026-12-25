@@ -292,7 +292,7 @@ fn coin_row(app: &App, tk: &Tk, coin: &Coin, index: usize, picked: bool, expande
                 .truncate()
                 .min_w(0.),
         );
-    let mut item = col().w_full().gap(tk.r(0.4)).child(
+    let mut item = col().w_full().gap(tk.r(0.375)).child(
         row()
             .w_full()
             .center_y()
@@ -394,11 +394,11 @@ fn owner(app: &App, tk: &Tk, inv: &Inventory, pick: &Pick, expanded: bool) -> El
         .key(format!("pm-coin-{index}"))
         .min_w(0.)
         .padding(tk.r(0.875))
-        .radius(tk.r(0.7))
+        .radius(tk.r(0.75))
         .border(1., tk.border)
         .border_layout()
         .fill(tk.background)
-        .gap(tk.r(0.6))
+        .gap(tk.r(0.625))
         .child(coin_row(
             app,
             tk,
@@ -410,7 +410,7 @@ fn owner(app: &App, tk: &Tk, inv: &Inventory, pick: &Pick, expanded: bool) -> El
         .child(
             row()
                 .center_y()
-                .gap(tk.r(0.4))
+                .gap(tk.r(0.375))
                 .child(ic(&I::FINGERPRINT, tk.r(1.), tk.sky.text).a11y_hidden())
                 .child(
                     text(label("verification"))
@@ -462,7 +462,7 @@ fn result(tk: &Tk, pair: &Pair, collaborative: bool) -> El {
         .w_full()
         .gap(tk.r(0.75))
         .padding(tk.r(0.875))
-        .radius(tk.r(0.6))
+        .radius(tk.r(0.625))
         .fill(tone.bg)
         .border(1., tone.border)
         .border_layout()

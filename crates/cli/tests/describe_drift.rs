@@ -106,6 +106,41 @@ fn python_catalog() -> Value {
             .expect("preceding leaf");
         commands.insert(at + 1, kassiber_pytext::loads(entry).unwrap());
     }
+    // Every export leaf can leave out its check code
+    // (docs/reference/report-design.md#check-codes).
+    for command in commands.iter_mut() {
+        let proof = matches!(get(command,"kind"),Some(Value::Str(k)) if k.is("reports.export-pdf") || k.is("reports.export-csv") || k.is("reports.export-xlsx") || k.is("reports.export-source-funds-pdf") || k.is("reports.export-austrian-e1kv-pdf") || k.is("reports.export-austrian"));
+        let export = matches!(get(command, "kind"), Some(Value::Str(kind)) if kind.is("transactions.export")
+            || kind.is("reports.cross-check")
+            || kind.as_str().is_some_and(|k| k.starts_with("reports.export-")));
+        if export {
+            let Value::List(arguments) = field(command, "arguments") else {
+                panic!("arguments")
+            };
+            arguments.push(
+                kassiber_pytext::loads(
+                    r#"{"name":"no_verify_qr","flags":["--no-verify-qr"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Do not save the QR check code beside the exported file or folder"}"#,
+                )
+                .unwrap(),
+            );
+            if proof {
+                let funds = get(command, "kind")
+                    == Some(&kassiber_envelope::s("reports.export-source-funds-pdf"));
+                let Value::List(arguments) = field(command, "arguments") else {
+                    panic!("arguments")
+                };
+                arguments.push(kassiber_pytext::loads(r#"{"name":"proof","flags":["--proof"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Add a Kassiber Proof made on this computer: the result can be checked without seeing what it is based on"}"#).unwrap());
+                if funds {
+                    for option in [
+                        r#"{"name":"signed_on","flags":["--signed-on"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"With --proof, also show that all coins were in own wallets before the day the tax rules ask about. YYYY-MM-DD, the day the wallets sign. Without --signature, names the address and the message for each wallet"}"#,
+                        r#"{"name":"signatures","flags":["--signature"],"positional":false,"required":false,"repeatable":true,"choices":null,"secret_input":false,"help":"A wallet's signature as WALLET_ID=SIGNATURE, in the format Standard (Electrum); repeat for each wallet"}"#,
+                    ] {
+                        arguments.push(kassiber_pytext::loads(option).unwrap());
+                    }
+                }
+            }
+        }
+    }
     for command in commands.iter_mut() {
         if get(command, "kind") == Some(&kassiber_envelope::s("reports.cross-check")) {
             let Value::List(arguments) = field(command, "arguments") else {

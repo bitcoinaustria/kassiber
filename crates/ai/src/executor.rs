@@ -341,15 +341,16 @@ pub struct Maintenance {
 
 /// What a read needs from the open book. Implemented by the daemon; every
 /// method runs on its request loop.
-/// See [`Book::price_history`].
+/// One turn of a job that runs beside the request loop, as
+/// [`Book::price_history`] and [`Book::proof_export`] do.
 #[derive(Clone, Copy)]
-pub enum PriceStep<'a> {
+pub enum JobStep<'a> {
     Start(&'a Value),
     Ask(u64),
-    /// The user stopped the chat: end the download without an answer.
+    /// The user stopped the chat: end the job without an answer.
     Stop(u64),
 }
-pub enum PriceReply {
+pub enum JobReply {
     Ready(Value),
     /// Still running, under this number.
     Running(u64),
@@ -479,8 +480,13 @@ pub trait Book {
     }
     /// Loads missing prices beside the request loop: one step starts the
     /// download, the next ones ask for the answer of that very download.
-    fn price_history(&mut self, _step: PriceStep<'_>) -> Result<PriceReply, ToolError> {
+    fn price_history(&mut self, _step: JobStep<'_>) -> Result<JobReply, ToolError> {
         Err(not_native("ui.rates.history.fetch", "this book").into())
+    }
+    /// Saves the export `kind` with a Kassiber Proof in the same steps, so
+    /// the user can lock or stop meanwhile.
+    fn proof_export(&mut self, kind: &str, _step: JobStep<'_>) -> Result<JobReply, ToolError> {
+        Err(not_native(kind, "this book").into())
     }
     /// `_maintenance_run_payload(..., state=...)`: the payload, and the
     /// automatic refresh it attempted, if any. With `sync_attempted`, an

@@ -541,7 +541,7 @@ fn sync_dialog(app: &mut App) -> bool {
             if super::waiting_for_journals(app)
                 || ui.year.is_some_and(|year| data["year"] != year)
                 || busy(app, Form::Report(fmt, false))
-                || (fmt == Fmt::Pdf && austrian && data["e1kvApplies"] == false)
+                || (fmt == Fmt::Pdf && austrian && !ui.full_report && data["e1kvApplies"] == false)
             {
                 return None;
             }
@@ -1229,7 +1229,7 @@ fn copy_to(app: &mut App, book: &Saved, dest: &std::path::Path) -> Result<(), St
     Ok(())
 }
 
-fn copy_pdf(app: &App, book: &Saved, dest: &std::path::Path) -> Result<Saved, String> {
+fn copy_pdf(app: &mut App, book: &Saved, dest: &std::path::Path) -> Result<Saved, String> {
     if !dest
         .extension()
         .is_some_and(|s| s.eq_ignore_ascii_case("pdf"))
@@ -2154,6 +2154,7 @@ fn selected_actions(r: &Receipt) -> Vec<crate::toastopen::ToastAction> {
     if let Some(open) = actions.iter_mut().find(|a| a.id == "open") {
         open.label = crate::i18n::tr("reports:print.openSelected", &[("file", &r.label())]);
     }
+    actions.extend(crate::toastopen::code_action(r.selected()));
     actions
 }
 
@@ -2218,10 +2219,10 @@ fn file_actions(tk: &Tk, r: &Receipt, menu: &mut crate::ui::popup::Popup, funds:
         true
     };
     for action in selected_actions(r) {
-        let glyph = if action.id == "open" {
-            &I::EXTERNAL_LINK
-        } else {
-            &I::FOLDER_OPEN
+        let glyph = match action.id {
+            "open" => &I::EXTERNAL_LINK,
+            "code" => &I::SCAN_LINE,
+            _ => &I::FOLDER_OPEN,
         };
         let take = take.clone();
         let control = item(glyph, &action.label)
@@ -2462,6 +2463,19 @@ pub(crate) fn view(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Opt
         None
     } else {
         notice(app, tk, p)
+    };
+    let notice = if let Form::Report(fmt, false) = p.selection.form
+        && ready
+        && matches!(p.export, Export::Idle)
+        && !p.viewer.draft()
+    {
+        let (kind, _) = super::form_request(app, fmt, p.selection.year, false);
+        match super::files::proof_options(app, tk, kind) {
+            Some(panel) => Some(col().w_full().children(notice).child(panel)),
+            None => notice,
+        }
+    } else {
+        notice
     };
     Some(p.viewer.view(
         app,
@@ -2998,6 +3012,80 @@ mod tests {
             env: vec![],
         });
         (app, root, file)
+    }
+
+    #[test]
+    fn only_export_shows_progress_then_open_even_with_a_pdf_receipt() {
+        use crate::app::tests::{answer, answer_error, inject};
+        let size = (480., 640.);
+        let desktop = rune::App::new(rune::AppSpec::<App> {
+            fonts: crate::FONTS,
+            families: (crate::sans_stack(), crate::MONO),
+            setup: Some(crate::setup),
+            ..rune::AppSpec::new("Kassiber", size, summary_app, |app, _| {
+                let mut layer = Vec::new();
+                crate::shell::overlays::toasts(app, &app.tk(), &mut layer);
+                col().size(480., 640.).children(layer)
+            })
+        });
+        let mut rt = desktop.headless_runtime(size, rune::Env::new(true, 1.));
+        let (mut app, root, file) = book_with_pdf();
+        inject(
+            &mut app,
+            "ui.reports.preview_layout",
+            "reports.print.layout",
+        );
+        inject(&mut app, "ui.exports.preview", "txs.export.preview");
+        rt.update(move |state, _| *state = app);
+        rt.frame(1. / 60.);
+        assert!(rt.find("sh-export-progress").is_none());
+
+        let kind = "ui.reports.export_summary_pdf";
+        let start = |app: &mut App| {
+            app.reports.report.active = Some(Fmt::SummaryPdf);
+            inject(app, kind, "reports.report.export")
+        };
+        let id = start(&mut rt.state);
+        rt.update(|app, _| app.clock += 60.);
+        rt.frame(1. / 60.);
+        assert!(rt.find("sh-export-progress").is_some());
+        assert!(rt.state.toasts.is_empty());
+        answer_error(
+            &mut rt.state,
+            &id,
+            json!({"code":"blocked","message":"Blocked"}),
+        );
+        rt.update(|app, _| {
+            app.pump();
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.find("sh-export-progress").is_none());
+        assert!(rt.state.toasts.iter().all(|t| t.actions.is_empty()));
+
+        let id = start(&mut rt.state);
+        std::fs::write(file.with_file_name("summary.pdf.verify-qr.png"), b"QR").unwrap();
+        answer(
+            &mut rt.state,
+            &id,
+            kind,
+            json!({"file":file.canonicalize().unwrap()}),
+        );
+        rt.update(|app, _| {
+            app.pump();
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.find("sh-export-progress").is_none());
+        assert!(current_receipt(&rt.state).is_some());
+        let toast = rt.state.toasts.last().unwrap();
+        assert_eq!(toast.key, Some("report-export"));
+        let id = toast.id;
+        for action in ["open", "reveal", "code"] {
+            assert!(
+                rt.find(&format!("sh-toast-{action}-{id}")).is_some(),
+                "{action}"
+            );
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

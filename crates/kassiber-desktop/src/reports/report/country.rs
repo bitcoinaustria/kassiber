@@ -257,6 +257,16 @@ pub(super) fn summary(tk: &Tk, r: &Report, groups: &[Group], hidden: bool) -> El
     } else {
         journal_rows(r, groups)
     };
+    let font = tnum(tk.tsm(500.));
+    // One amount column, so the transaction counts beside it line up too.
+    let amount_w = figures
+        .iter()
+        .map(|f| match &f.amount {
+            Some(_) if hidden => crate::ui::table::text_width(crate::theme::MASK, font),
+            Some(s) => crate::ui::table::text_width(s, font),
+            None => 0.,
+        })
+        .fold(0., f32::max);
     for f in figures {
         let ink = if f.attention { tk.warn.solid } else { tk.fg };
         let mut label = col()
@@ -274,7 +284,6 @@ pub(super) fn summary(tk: &Tk, r: &Report, groups: &[Group], hidden: bool) -> El
                     .wrap(),
             );
         }
-        let font = tnum(tk.tsm(500.));
         let amount = match f.amount {
             Some(s) => sensitive(s, font, ink, hidden),
             None => text("—").font(font).color(tk.muted_fg),
@@ -289,7 +298,7 @@ pub(super) fn summary(tk: &Tk, r: &Report, groups: &[Group], hidden: bool) -> El
                 source,
             ));
         }
-        list = list.child(item.child(amount));
+        list = list.child(item.child(row().min_w(amount_w).justify_end().child(amount)));
     }
     list
 }

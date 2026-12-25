@@ -353,6 +353,33 @@ pub fn export_with(
     })
 }
 
+/// The caller retains the publication lock after revalidating the inputs.
+pub(crate) fn publish_proved(
+    conn: &Connection,
+    profile: &Value,
+    prepared: Prepared,
+    target: &Path,
+    sources: &dyn Sources,
+    shared_csv: bool,
+) -> Result<Value> {
+    if conn.is_autocommit() || !truthy(value(&prepared.metadata, "proof")) {
+        return Err(AppError::new(
+            "proof_failed",
+            "Expected admitted report with proof",
+        ));
+    }
+    complete(
+        conn,
+        profile,
+        prepared,
+        target,
+        false,
+        shared_csv,
+        sources,
+        &mut || Ok(()),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

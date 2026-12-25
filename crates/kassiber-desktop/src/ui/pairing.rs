@@ -26,7 +26,7 @@ impl Size {
             col()
                 .min_w(0.)
                 .shrink()
-                .gap(tk.r(0.1))
+                .gap(tk.r(0.125))
                 .children(name)
                 .child(super::sensitive(amount, style.features("'tnum' 1"), tk.fg, hidden).wrap())
                 .children(note),

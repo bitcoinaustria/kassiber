@@ -767,7 +767,7 @@ mod tests {
             rune_kit::root(
                 rune::row()
                     .w_full()
-                    .padding(16.0)
+                    .padding(tk.r(1.0))
                     .role("list")
                     .label("tray")
                     .children(super::super::composer::context_cards(

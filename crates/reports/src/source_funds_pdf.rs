@@ -119,6 +119,35 @@ pub(super) fn admit(
     ]))
 }
 
+/// The profile of a saved case and the transaction it explains.
+pub fn target(
+    conn: &Connection,
+    args: &Value,
+    sources: &dyn kassiber_setup::Sources,
+) -> Result<(String, String)> {
+    let model = model(conn, args, sources)?;
+    let shown = value(value(&model, "report"), "target");
+    let target = text(shown, "transaction_id");
+    let (_, profile) = kassiber_setup::references::scope(conn, args)?;
+    if target.is_empty() {
+        return Err(AppError::new(
+            "proof_input_refused",
+            "A planned sale has no transaction that a proof could follow",
+        ));
+    }
+    // The proof is about this one transaction, so it cannot leave its id out.
+    if text(shown, "external_id").is_empty() {
+        return Err(AppError::new(
+            "proof_names_deposit",
+            "A Kassiber Proof names the deposit's transaction ID, and this case leaves it out",
+        )
+        .with_hint(
+            "Show the deposit's transaction ID in the case, review it, then export again.",
+        ));
+    }
+    Ok((text(&profile, "id"), target))
+}
+
 pub(super) fn prepare(
     conn: &Connection,
     args: &Value,
@@ -126,7 +155,7 @@ pub(super) fn prepare(
 ) -> Result<Prepared> {
     let model = model(conn, args, sources)?;
     let document = report_design::source_funds(&model);
-    let (bytes, pages) = report_design::pdf(&document)?;
+    let (bytes, pages) = report_design::export_pdf(&document, args)?;
     let report = value(&model, "report");
     let purpose = match get(value(report, "purpose"), "type") {
         Some(v) => v.clone(),

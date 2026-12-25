@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 53 18" width="265" height="90" role="img" aria-label="Proof" fill="#0a0a0a" shape-rendering="crispEdges">
+  <!-- Same 18-row grid and 11-cell advance as the Kassiber wordmark. -->
+  <path fill-rule="evenodd" d="M2 0H8V1H9V7H8V8H7V9H3V16H0V2H1V1H2ZM3 2V7H6V2Z"/>
+  <path transform="translate(11)" fill-rule="evenodd" d="M2 0H8V1H9V7H8V8H6V9H7V10H8V11H9V16H8V17H7V18H6V11H5V10H4V9H3V16H0V9H-1V7H0V2H1V1H2ZM3 2V7H6V2Z"/>
+  <path transform="translate(22)" fill-rule="evenodd" d="M2 0H8V1H9V14H8V15H7V16H1V15H0V2H1V1H2ZM3 2V14H6V2Z"/>
+  <path transform="translate(33)" fill-rule="evenodd" d="M2 0H8V1H9V14H8V15H7V16H1V15H0V2H1V1H2ZM3 2V14H6V2Z"/>
+  <path transform="translate(44)" d="M2 0H9V4H8V5H7V6H6V2H3V7H7V8H6V9H3V14H2V15H1V16H0V2H1V1H2Z"/>
+</svg>

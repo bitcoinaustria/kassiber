@@ -110,6 +110,7 @@ fn legend(app: &App, tk: &Tk, parts: &[(Risk, Option<i128>, u64)], width: f32) -
             .grow(1.)
             .min_w(0.)
             .px(tk.r(0.375))
+            .mx(-tk.r(0.375))
             .py(tk.r(0.25))
             .gap(tk.r(0.25))
             .radius(tk.r(0.5))

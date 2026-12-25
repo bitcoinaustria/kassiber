@@ -16,8 +16,8 @@ use kassiber_pyjson::{Key, PyStr, Value};
 
 use crate::catalog::{get_tool_py, KindClass, ToolEntry};
 use crate::executor::{
-    assert_scope, consented, is_advertised, tool_result_denied, Book, PriceReply, PriceStep,
-    ReadHost, Runtime,
+    assert_scope, consented, is_advertised, tool_result_denied, Book, JobReply, JobStep, ReadHost,
+    Runtime,
 };
 use crate::projections::{redact_evidence_for_ai, redact_source_funds_for_ai};
 use crate::redact::redact_ai_tool_result;
@@ -178,6 +178,39 @@ fn scoped(
     Ok(redact_ai_tool_result(&host.on_request_loop(&mut work)?))
 }
 
+/// A job beside the request loop. Each question is a turn of its own, so the
+/// user can lock, go offline or use the app while it runs.
+fn beside_the_loop(
+    runtime: &mut Runtime<'_>,
+    host: &mut dyn ReadHost,
+    arguments: &Value,
+    ask: &mut dyn FnMut(&mut dyn Book, JobStep<'_>) -> Result<JobReply, ToolError>,
+    answer: &dyn Fn(Value) -> Value,
+) -> Result<Value, ToolError> {
+    let mut step = JobStep::Start(arguments);
+    loop {
+        let mut running = None;
+        let reply = scoped(runtime, host, &mut |book, _| {
+            Ok(match ask(book, step)? {
+                JobReply::Ready(payload) => answer(payload),
+                JobReply::Running(id) => {
+                    running = Some(id);
+                    Value::Null
+                }
+            })
+        })?;
+        let Some(id) = running else {
+            return Ok(reply);
+        };
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        step = if host.stopped() {
+            JobStep::Stop(id)
+        } else {
+            JobStep::Ask(id)
+        };
+    }
+}
+
 /// `_optional_str_arg(args, key)`: a stripped string, `None` when absent or
 /// blank.
 fn optional_str_arg(arguments: &Value, key: &str) -> Result<Option<PyStr>, AppError> {
@@ -272,6 +305,18 @@ fn with(arguments: &Value, key: &str, value: Value) -> Value {
     let mut arguments = arguments.clone();
     set(&mut arguments, key, value);
     arguments
+}
+
+/// Whether the call asks for a Kassiber Proof.
+pub(crate) fn proven(arguments: &Value) -> bool {
+    get(arguments, "proof") == Some(&Value::Bool(true))
+}
+
+/// The answer for an export that was saved on this computer.
+fn saved(kind: &str, mut payload: Value) -> Value {
+    set(&mut payload, "artifact_kind", s(kind));
+    set(&mut payload, "saved_locally", Value::Bool(true));
+    envelope(kind, payload)
 }
 
 const CONFIRMATION_PDF: &str = "ui.reports.export_transaction_confirmation_pdf";
@@ -375,14 +420,17 @@ pub fn report_export_target(arguments: &Value) -> Result<(&'static str, Value), 
         ])));
     };
     let allowed: &[&str] = match kind {
-        "ui.reports.export_pdf" | "ui.reports.export_csv" => &["wallet", "draft", "privacy_mode"],
+        "ui.reports.export_pdf" | "ui.reports.export_csv" => {
+            &["wallet", "draft", "privacy_mode", "proof"]
+        }
         // The book's tax year, resolved by the core like the Reports page's.
         "ui.reports.export_summary_pdf" => &["wallet", "wallets", "year", "draft", "privacy_mode"],
-        "ui.reports.export_xlsx" => &["wallet", "verify", "draft", "privacy_mode"],
+        "ui.reports.export_xlsx" => &["wallet", "verify", "draft", "privacy_mode", "proof"],
         "ui.reports.export_capital_gains_csv" => &["year", "privacy_mode"],
-        "ui.reports.export_austrian_e1kv_pdf"
-        | "ui.reports.export_austrian_e1kv_xlsx"
-        | "ui.reports.export_austrian_e1kv_csv" => &["year", "draft", "privacy_mode"],
+        "ui.reports.export_austrian_e1kv_pdf" => &["year", "draft", "privacy_mode", "proof"],
+        "ui.reports.export_austrian_e1kv_xlsx" | "ui.reports.export_austrian_e1kv_csv" => {
+            &["year", "draft", "privacy_mode"]
+        }
         "ui.reports.export_exit_tax_pdf" | "ui.reports.export_exit_tax_xlsx" => {
             &["departure_date", "destination", "draft", "privacy_mode"]
         }
@@ -400,6 +448,12 @@ pub fn report_export_target(arguments: &Value) -> Result<(&'static str, Value), 
         ],
         _ => &["transaction", "transactions", "source_funds_case"],
     };
+    if get(arguments, "proof").is_some() && !allowed.contains(&"proof") {
+        return Err(AppError::new(
+            "validation",
+            "Only the full report, the Austrian E 1kv PDF and source-of-funds PDFs can carry a Kassiber Proof.",
+        ));
+    }
     // Filtering the generic tool arguments must never widen the selected scope.
     let wallet = get(arguments, "wallet");
     let wallets = get(arguments, "wallets");
@@ -542,8 +596,17 @@ fn mutate(
     }
     if entry.name == "ui.reports.export" {
         let (export_kind, mut export_args) = report_export_target(arguments)?;
+        if proven(&export_args) {
+            return beside_the_loop(
+                runtime,
+                host,
+                &export_args,
+                &mut |book, step| book.proof_export(export_kind, step),
+                &|payload| saved(export_kind, redact_evidence_for_ai(&payload)),
+            );
+        }
         return scoped(runtime, host, &mut |book, state| {
-            let mut payload = if export_kind == CONFIRMATION_PDF {
+            let payload = if export_kind == CONFIRMATION_PDF {
                 let (Some(workspace @ Value::Str(_)), Some(profile @ Value::Str(_))) = (
                     get(state, "scope_workspace_id"),
                     get(state, "scope_profile_id"),
@@ -568,13 +631,15 @@ fn mutate(
                         set(&mut metadata, field, number.clone());
                     }
                 }
+                if let Some(code) = get(&saved, "verify_qr") {
+                    let code = crate::projections::only(code, &["status", "reason"]);
+                    set(&mut metadata, "verify_qr", code);
+                }
                 metadata
             } else {
                 redact_evidence_for_ai(&book.mutate(export_kind, &export_args, "gui")?)
             };
-            set(&mut payload, "artifact_kind", s(export_kind));
-            set(&mut payload, "saved_locally", Value::Bool(true));
-            Ok(envelope(export_kind, payload))
+            Ok(saved(export_kind, payload))
         });
     }
     if entry.name == "ui.source_funds.export" {
@@ -602,13 +667,27 @@ fn mutate(
         } else {
             "ui.source_funds.export_bundle"
         };
-        let export_args = dict([("case", Value::Str(case))]);
+        let mut export_args = dict([("case", Value::Str(case))]);
+        if proven(arguments) {
+            if export_kind != "ui.source_funds.export_pdf" {
+                return Err(AppError::new(
+                    "validation",
+                    "Only the source-of-funds PDF can carry a Kassiber Proof.",
+                )
+                .into());
+            }
+            set(&mut export_args, "proof", Value::Bool(true));
+            return beside_the_loop(
+                runtime,
+                host,
+                &export_args,
+                &mut |book, step| book.proof_export(export_kind, step),
+                &|payload| saved(export_kind, redact_source_funds_for_ai(&payload)),
+            );
+        }
         return scoped(runtime, host, &mut |book, _| {
-            let mut payload =
-                redact_source_funds_for_ai(&book.mutate(export_kind, &export_args, "gui")?);
-            set(&mut payload, "artifact_kind", s(export_kind));
-            set(&mut payload, "saved_locally", Value::Bool(true));
-            Ok(envelope(export_kind, payload))
+            let payload = book.mutate(export_kind, &export_args, "gui")?;
+            Ok(saved(export_kind, redact_source_funds_for_ai(&payload)))
         });
     }
     let Some(kind) = kind else {
@@ -648,32 +727,13 @@ fn mutate(
         "ui.journals.quarantine.resolve" => scoped(runtime, host, &mut |book, _| {
             Ok(envelope(kind, book.mutate(kind, arguments, "ai_tool")?))
         }),
-        // Each question is a turn of its own, so the user can lock, go offline
-        // or use the app while Kraken answers.
-        "ui.rates.history.fetch" => {
-            let mut step = PriceStep::Start(arguments);
-            loop {
-                let mut running = None;
-                let answer = scoped(runtime, host, &mut |book, _| {
-                    Ok(match book.price_history(step)? {
-                        PriceReply::Ready(payload) => envelope(kind, payload),
-                        PriceReply::Running(id) => {
-                            running = Some(id);
-                            Value::Null
-                        }
-                    })
-                })?;
-                let Some(id) = running else {
-                    return Ok(answer);
-                };
-                std::thread::sleep(std::time::Duration::from_millis(100));
-                step = if host.stopped() {
-                    PriceStep::Stop(id)
-                } else {
-                    PriceStep::Ask(id)
-                };
-            }
-        }
+        "ui.rates.history.fetch" => beside_the_loop(
+            runtime,
+            host,
+            arguments,
+            &mut |book, step| book.price_history(step),
+            &|payload| envelope(kind, payload),
+        ),
         "ui.rates.rebuild" | "ui.rates.latest" | "ui.maintenance.configure" => {
             scoped(runtime, host, &mut |book, _| {
                 Ok(envelope(kind, book.mutate(kind, arguments, "gui")?))

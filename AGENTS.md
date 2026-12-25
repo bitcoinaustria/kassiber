@@ -115,6 +115,7 @@ changing their subsystem.
 
 The checked-in CLI skill is [skills/kassiber/SKILL.md](skills/kassiber/SKILL.md);
 its helper scripts and intake references form one bundle. The
+[desktop design skill](skills/kassiber-desktop-design/SKILL.md) covers screens and visual checks, the
 [regtest skill](skills/kassiber-regtest-mode/SKILL.md) covers the integration harness.
 Installed external skills may also be available; verify their commands against
 this checkout. The in-product AI's allowlisted references live separately in

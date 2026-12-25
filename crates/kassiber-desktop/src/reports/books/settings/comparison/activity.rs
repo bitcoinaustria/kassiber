@@ -143,7 +143,7 @@ impl View<'_> {
                     body = body.child(
                         col()
                             .w_full()
-                            .gap(tk.r(0.2))
+                            .gap(tk.r(0.25))
                             .py(tk.r(0.5))
                             .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
                             .child(strong(tk, source))

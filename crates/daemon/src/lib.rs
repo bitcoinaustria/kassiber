@@ -211,6 +211,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.connections.btcpay.detach",
     live_updates::KIND,
     kassiber_wallets::message_proof::KIND,
+    kassiber_wallets::payment_path::SIGNERS,
     // Reading the Wasabi on this computer (docs/reference/imports.md).
     "ui.backends.wasabi.find",
     "ui.backends.wasabi.history",
@@ -422,6 +423,7 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.push(freshness::product::CHECKED_SYNC);
     kinds.push(live_updates::KIND);
     kinds.push(kassiber_wallets::message_proof::KIND);
+    kinds.push(kassiber_wallets::payment_path::SIGNERS);
     kinds.extend(extensions::KINDS);
     kinds.extend(kassiber_node::KINDS);
     // Advertise in Python's order; test-only kinds Python lacks stay last.
@@ -686,6 +688,9 @@ pub(crate) struct Daemon {
     chats: ai_chat::Chats,
     /// Desktop review previews running on workers.
     previews: review::Previews,
+    /// The export with a proof running on a worker, one at a time.
+    proofs: review::Previews,
+    assistant_proof: Option<review::Awaited>,
 }
 
 impl Daemon {
@@ -720,6 +725,8 @@ impl Daemon {
             ai_discovery: Default::default(),
             chats: Default::default(),
             previews: Default::default(),
+            proofs: Default::default(),
+            assistant_proof: None,
             connection_reads: Vec::new(),
             assistant_prices: Vec::new(),
             assistant_prices_started: 0,
@@ -1117,6 +1124,7 @@ impl Daemon {
                     | "ui.wallets.inbox_apply"
                     | "ui.reports.private_origins"
                     | kassiber_wallets::transaction_bytes::KIND
+                    | kassiber_wallets::payment_path::SIGNERS
                     | kassiber_wallets::labels::KIND
                     | freshness::product::CHECKED_SYNC
                     | live_updates::KIND
@@ -1381,6 +1389,16 @@ impl Daemon {
             if let Some(locked) = self.open_lazily(&request_id)? {
                 return Ok((Some(locked), false));
             }
+            if let Some(args @ Value::Dict(_)) = args.as_ref() {
+                let job = self
+                    .proof_job(&kind_text, args)
+                    .map_err(|error| report_failure(&kind_text, error))?;
+                if let Some(job) = job {
+                    self.proofs
+                        .start(&kind_text, job, self.output.clone(), request_id.clone())?;
+                    return Ok((None, false));
+                }
+            }
             let payload = reports::execute(self.book_mut()?.as_mut(), &kind_text, args.as_ref())
                 .map_err(|error| report_failure(&kind_text, error))?;
             return Ok((
@@ -1495,8 +1513,12 @@ impl Daemon {
                 // Only the newest desktop preview is shown; one refused as
                 // malformed or stale leaves the running one alone.
                 self.previews.cancel();
-                self.previews
-                    .start(job, self.output.clone(), request_id.clone())?;
+                self.previews.start(
+                    &kind_text,
+                    Box::new(move |cancelled| job.run(cancelled)),
+                    self.output.clone(),
+                    request_id.clone(),
+                )?;
                 return Ok((None, false));
             }
             // A non-AppError reference failure (`internal_error`) is unhandled there too.
@@ -1534,6 +1556,7 @@ impl Daemon {
             kind_text.as_str(),
             "ui.wallets.addresses"
                 | kassiber_wallets::transaction_bytes::KIND
+                | kassiber_wallets::payment_path::SIGNERS
                 | kassiber_wallets::labels::KIND
         ) || checkpoints::KINDS.contains(&kind_text.as_str())
         {
@@ -1686,6 +1709,7 @@ impl Daemon {
                 // Running reads answer before the daemon's last record.
                 self.finish_connections(FinishRead::Cancel)?;
                 self.previews.stop();
+                self.proofs.stop();
                 Ok((
                     Some(with_request_id(
                         success("daemon.shutdown", dict::<&str>([])),
@@ -2202,6 +2226,7 @@ impl Daemon {
         self.reap_freshness(true)?;
         self.finish_connections(FinishRead::Cancel)?;
         self.previews.stop();
+        self.proofs.stop();
         if let Some(mut book) = self.book.take() {
             if let Err(error) = book.close() {
                 self.book = Some(book);
@@ -2224,6 +2249,7 @@ impl Daemon {
         self.finish_connections(FinishRead::Cancel)?;
         self.reap_freshness(true)?;
         self.previews.stop();
+        self.proofs.stop();
         self.stop_watch_worker(true)?;
         self.analysis.clear();
         if let Some(mut book) = self.book.take() {
@@ -2326,6 +2352,7 @@ impl Daemon {
     fn shutdown_resources(&mut self) {
         let _ = self.finish_connections(FinishRead::Cancel);
         self.previews.stop();
+        self.proofs.stop();
         self.end_live_updates();
         let _ = self.stop_watch_worker(false);
         self.analysis.clear();

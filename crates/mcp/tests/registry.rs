@@ -242,7 +242,11 @@ fn every_tool_is_classified_as_python_classifies_it() {
                 ("name", s(tool.name.as_str())),
                 ("entry", s(tool.entry.name.as_str())),
                 ("required", s(tool.required.as_str())),
-                ("egress", Value::Bool(tool.egress)),
+                (
+                    "egress",
+                    // Rust only: the wallets' servers, for a Kassiber Proof.
+                    Value::Bool(tool.egress && tool.entry.name != "ui.source_funds.export"),
+                ),
                 ("full_access_only", Value::Bool(tool.full_access_only)),
                 ("destructive", Value::Bool(tool.destructive)),
                 ("idempotent", Value::Bool(tool.idempotent)),
@@ -509,6 +513,17 @@ fn frozen_residuals(definition: &mut Value) {
                 fields.retain(|(k, _)| *k != Key::from("assumed_btc_price"));
             }
         }
+        // A Kassiber Proof, which may ask the wallets' servers
+        // (docs/reference/kassiber-proof.md).
+        "source_funds_export" => {
+            if let Value::Dict(fields) = properties {
+                fields.retain(|(k, _)| *k != Key::from("proof"));
+            }
+            let hints = at(definition, "annotations").unwrap();
+            let open = at(hints, "openWorldHint").unwrap();
+            assert_eq!(*open, Value::Bool(true));
+            *open = Value::Bool(false);
+        }
         _ => (),
     }
 }
@@ -559,6 +574,7 @@ fn listings_and_definitions_follow_the_grant() {
                                     "draft",
                                     "language",
                                     "amounts",
+                                    "proof",
                                 ]
                                 .iter()
                                 .any(|name| *k == Key::from(*name))

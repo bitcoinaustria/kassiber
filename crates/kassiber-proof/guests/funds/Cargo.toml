@@ -1,0 +1,30 @@
+[package]
+name = "kassiber-proof-funds"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+guest = []
+field-inline = ["jolt/field-inline"]
+
+[dependencies]
+jolt.workspace = true
+jolt-inlines-secp256k1.workspace = true
+jolt-inlines-sha2.workspace = true
+ripemd = { version = "0.1", default-features = false }
+serde = { workspace = true, features = ["alloc"] }
+sha2 = { version = "0.10", default-features = false }
+
+[lib]
+test = false
+doctest = false
+bench = false
+
+[[bin]]
+name = "kassiber-proof-funds"
+path = "src/main.rs"
+test = false
+bench = false

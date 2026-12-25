@@ -251,21 +251,21 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let mut c = crate::ui::surface(tk)
         .w_full()
         .padding(tk.card_pad())
-        .gap(20.0)
+        .gap(tk.r(1.25))
         .child(
             row()
                 .w_full()
-                .gap(12.0)
+                .gap(tk.r(0.75))
                 .items_start()
                 .justify_between()
                 .child(
                     col()
                         .min_w(0.0)
                         .grow(1.0)
-                        .gap(8.0)
+                        .gap(tk.r(0.5))
                         .child(
                             row()
-                                .gap(8.0)
+                                .gap(tk.r(0.5))
                                 .center_y()
                                 .child(ic(&I::FILE_SEARCH, 20.0, tk.fg))
                                 .child(
@@ -285,7 +285,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 )
                 .child(ask),
         );
-    let mut sides = row().w_full().gap(16.0);
+    let mut sides = row().w_full().gap(tk.r(1.0));
     for side in ["before", "after"] {
         let source = if side == "before" {
             &p.before
@@ -313,7 +313,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             &t("chainAnalysis:workbench.chooseFile"),
             !busy,
         );
-        let mut buttons = row().gap(8.0).child(if busy {
+        let mut buttons = row().gap(tk.r(0.5)).child(if busy {
             choose
         } else {
             choose.on_press(move |a: &mut App, tx: &mut Tx| pick(a, tx, side))
@@ -361,7 +361,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                         .font(tk.txs(400.0))
                         .color(tk.muted_fg)
                         .wrap()
-                        .my(12.0),
+                        .my(tk.r(0.75)),
                 )
                 .child(buttons),
         );
@@ -393,26 +393,31 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             [16.0, 16.0],
         ));
     if pj_open {
-        let mut body = col().w_full().px(16.0).pb(16.0).gap(12.0).child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(crate::settings::controls::checkbox(
-                    tk,
-                    "psbt-pj-on",
-                    p.payjoin,
-                    &t("chainAnalysis:psbt.enablePayjoin"),
-                    |a: &mut App| {
-                        let p = &mut st(a).psbt;
-                        p.payjoin = !p.payjoin;
-                    },
-                ))
-                .child(
-                    text(t("chainAnalysis:psbt.enablePayjoin"))
-                        .font(tk.txs(400.0))
-                        .color(tk.fg),
-                ),
-        );
+        let mut body = col()
+            .w_full()
+            .px(tk.r(1.0))
+            .pb(tk.r(1.0))
+            .gap(tk.r(0.75))
+            .child(
+                row()
+                    .gap(tk.r(0.5))
+                    .center_y()
+                    .child(crate::settings::controls::checkbox(
+                        tk,
+                        "psbt-pj-on",
+                        p.payjoin,
+                        &t("chainAnalysis:psbt.enablePayjoin"),
+                        |a: &mut App| {
+                            let p = &mut st(a).psbt;
+                            p.payjoin = !p.payjoin;
+                        },
+                    ))
+                    .child(
+                        text(t("chainAnalysis:psbt.enablePayjoin"))
+                            .font(tk.txs(400.0))
+                            .color(tk.fg),
+                    ),
+            );
         if p.payjoin {
             let f = |k: &str, key: &str| {
                 field(
@@ -425,7 +430,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                         &t(&format!("chainAnalysis:psbt.{k}")),
                         "",
                         false,
-                        32.0,
+                        tk.r(2.0),
                         true,
                         None,
                     ),
@@ -437,7 +442,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .child(
                     row()
                         .w_full()
-                        .gap(12.0)
+                        .gap(tk.r(0.75))
                         .child(f("paymentIndex", "pj.payment"))
                         .child(f("feeIndex", "pj.fee"))
                         .child(f("maximumFee", "pj.max"))
@@ -445,7 +450,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 )
                 .child(
                     row()
-                        .gap(8.0)
+                        .gap(tk.r(0.5))
                         .center_y()
                         .child(crate::settings::controls::checkbox(
                             tk,
@@ -493,7 +498,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let k2 = key.clone();
     c = c.child(
         row()
-            .gap(8.0)
+            .gap(tk.r(0.5))
             .child(if can_analyze {
                 analyze.on_press(move |a: &mut App| {
                     let p = &a.provenance.chain.psbt;
@@ -567,11 +572,11 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             };
             let mut cc = col()
                 .w_full()
-                .gap(20.0)
+                .gap(tk.r(1.25))
                 .child(
                     row()
                         .w_full()
-                        .gap(16.0)
+                        .gap(tk.r(1.0))
                         .items_start()
                         .child(
                             result_view(
@@ -602,7 +607,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .child(
                     row()
                         .w_full()
-                        .gap(12.0)
+                        .gap(tk.r(0.75))
                         .child(f(&t("chainAnalysis:psbt.inputsAdded"), n("inputs_added")))
                         .child(f(
                             &t("chainAnalysis:psbt.inputsRemoved"),
@@ -624,8 +629,8 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             if let Some(pj) = pj {
                 let mut b = col()
                     .w_full()
-                    .padding(16.0)
-                    .gap(12.0)
+                    .padding(tk.r(1.0))
+                    .gap(tk.r(0.75))
                     .radius(tk.r(0.5))
                     .border(1.0, tk.border)
                     .border_layout()
@@ -648,7 +653,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 {
                     let code = check.get("code").and_then(Value::as_str).unwrap_or("");
                     let k = format!("pj-check-{code}");
-                    let mut d = col().w_full().py(8.0).child(kit::summary_plain(
+                    let mut d = col().w_full().py(tk.r(0.5)).child(kit::summary_plain(
                         tk,
                         app,
                         &k,
@@ -674,7 +679,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                         d = d.border_sides([1.0, 0.0, 0.0, 0.0], tk.border);
                     }
                     if kit::is_open(app, &k) {
-                        d = d.child(col().mt(8.0).child(kit::structured(
+                        d = d.child(col().mt(tk.r(0.5)).child(kit::structured(
                             tk,
                             check.get("details").unwrap_or(&Value::Null),
                             0,
@@ -693,7 +698,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             }
             c = c.child(cc);
         }
-        let mut eb = row().gap(8.0).child(
+        let mut eb = row().gap(tk.r(0.5)).child(
             button(
                 tk,
                 "psbt-ent-before",
@@ -745,7 +750,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 ..Query::default()
             };
             c = c.child(
-                kit::bordered(tk, 16.0)
+                kit::bordered(tk, tk.r(1.0))
                     .child(
                         text(t(if side == "before" {
                             "chainAnalysis:psbt.entropyOriginal"
@@ -754,7 +759,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                         }))
                         .font(tk.tsm(500.0))
                         .color(tk.fg)
-                        .mb(12.0),
+                        .mb(tk.r(0.75)),
                     )
                     .child(results::entropy(
                         app,
@@ -775,7 +780,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
 fn dashed_box(tk: &Tk) -> El {
     col()
         .min_w(0.0)
-        .padding(16.0)
+        .padding(tk.r(1.0))
         .radius(tk.r(0.5))
         .border(1.0, tk.border)
         .border_layout()
@@ -804,8 +809,8 @@ pub fn result_view(app: &App, tk: &Tk, r: &Value, title: Option<String>) -> El {
             .map(Value::to_string)
             .unwrap_or_default()
     );
-    let mut c = kit::bordered(tk, 16.0)
-        .gap(16.0)
+    let mut c = kit::bordered(tk, tk.r(1.0))
+        .gap(tk.r(1.0))
         .child(
             text(format!(
                 "{} · PSBT v{}",
@@ -818,7 +823,7 @@ pub fn result_view(app: &App, tk: &Tk, r: &Value, title: Option<String>) -> El {
         .child(
             row()
                 .w_full()
-                .gap(16.0)
+                .gap(tk.r(1.0))
                 .child(f(
                     &t("chainAnalysis:psbt.totalIn"),
                     amount(g("/totals/input_msat")),
@@ -835,7 +840,7 @@ pub fn result_view(app: &App, tk: &Tk, r: &Value, title: Option<String>) -> El {
         .child(
             row()
                 .w_full()
-                .gap(16.0)
+                .gap(tk.r(1.0))
                 .child(f(&t("chainAnalysis:psbt.knownInputs"), known))
                 .child(f(
                     &t("chainAnalysis:psbt.verifiedPrevious"),
@@ -855,7 +860,7 @@ pub fn result_view(app: &App, tk: &Tk, r: &Value, title: Option<String>) -> El {
     let mut table = col().w_full().child(
         row()
             .w_full()
-            .gap(8.0)
+            .gap(tk.r(0.5))
             .child(
                 text(t("chainAnalysis:psbt.input"))
                     .font(tk.txs(600.0))
@@ -886,8 +891,8 @@ pub fn result_view(app: &App, tk: &Tk, r: &Value, title: Option<String>) -> El {
         table = table.child(
             row()
                 .w_full()
-                .padding(8.0)
-                .gap(8.0)
+                .padding(tk.r(0.5))
+                .gap(tk.r(0.5))
                 .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
                 .child(
                     text(

@@ -90,6 +90,21 @@ fn check(script: &Script, message: &str, signature: &str) -> Outcome {
     }
 }
 
+/// The two numbers of a signature in the format of Bitcoin Core and hardware
+/// wallets, if it is valid.
+pub(crate) fn compact(address: &str, message: &str, signature: &str) -> Option<[u8; 64]> {
+    let script = address
+        .parse::<Address<NetworkUnchecked>>()
+        .ok()?
+        .assume_checked()
+        .script_pubkey();
+    let signature: String = signature.split_whitespace().collect();
+    let raw = STANDARD.decode(signature).ok()?;
+    let numbers = raw.get(1..)?.try_into().ok()?;
+    let format = (27..=42).contains(&raw[0]);
+    (format && classic(&script, message, raw) == Valid).then_some(numbers)
+}
+
 /// The signed message format of Bitcoin Core and hardware wallets. The key is
 /// recovered from the signature and has to give this very address.
 fn classic(script: &Script, message: &str, mut raw: Vec<u8>) -> Outcome {

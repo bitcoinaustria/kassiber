@@ -362,7 +362,7 @@ fn line(app: &App, cx: &Cx<App>, tk: &Tk, entry: &Entry, on: bool) -> El {
             .min_w(0.)
             .grow(1.)
             .shrink()
-            .gap(tk.r(0.2))
+            .gap(tk.r(0.25))
             .child(text(a).font(tk.tsm(600.)).color(tk.fg).wrap())
             .child(text(b).font(tk.txs(400.)).color(tk.muted_fg).wrap())
     };
@@ -370,7 +370,7 @@ fn line(app: &App, cx: &Cx<App>, tk: &Tk, entry: &Entry, on: bool) -> El {
         .key(format!("inbox-plan-file-{index}"))
         .w_full()
         .center_y()
-        .gap(tk.r(0.8))
+        .gap(tk.r(0.75))
         .padding(tk.r(0.875))
         .role("checkbox")
         .checked(on)

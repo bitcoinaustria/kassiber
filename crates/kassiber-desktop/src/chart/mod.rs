@@ -1584,7 +1584,7 @@ fn header(app: &App, tk: &Tk, s: &Snapshot, g: Option<&Geo>, has_data: bool) -> 
         let strong = tk.txs(600.0).features("'tnum' 1");
         let item = |label: &str, value: El| {
             row()
-                .gap(4.0)
+                .gap(tk.r(0.25))
                 .center_y()
                 .child(text(label.to_owned()).font(small).color(tk.muted_fg))
                 .child(value)

@@ -185,7 +185,7 @@ pub(super) fn view(app: &App, tk: &Tk, list: Vec<Backend>) -> El {
     for line in lines(app, list) {
         out = out.child(line.view(app, tk, beside));
         if !beside && line.is_open(app) {
-            out = out.child(line.card(app, tk).pl(tk.r(1.625)));
+            out = out.child(line.card(app, tk).pl(tk.r(1.5)));
         }
     }
     out

@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use kassiber_ai::consent::{once_only, ConsentState};
 use kassiber_ai::executor::{
-    execute_read_only, is_advertised, model_output, Book, Maintenance, ParsedCall, ReadHost,
-    Runtime,
+    execute_read_only, is_advertised, model_output, Book, JobReply, JobStep, Maintenance,
+    ParsedCall, ReadHost, Runtime,
 };
 use kassiber_ai::mutate::{execute_mutating, record_nonexecuted_custody_call, CustodyAudit};
 use kassiber_ai::previews::consent_request;
@@ -75,6 +75,21 @@ impl Book for FakeBook {
             .payload
             .clone()
             .unwrap_or_else(|| dict([("value", s("ok"))])))
+    }
+    /// Answers when it is asked for the second time, as a worker does.
+    fn proof_export(&mut self, kind: &str, step: JobStep<'_>) -> Result<JobReply, ToolError> {
+        match step {
+            JobStep::Start(arguments) => {
+                self.writes.push(format!("{kind}:worker"));
+                self.written.push(arguments.clone());
+                Ok(JobReply::Running(7))
+            }
+            JobStep::Ask(id) => {
+                assert_eq!(id, 7);
+                Ok(JobReply::Ready(dict([("path", s("report.pdf"))])))
+            }
+            JobStep::Stop(_) => unreachable!("nobody stopped this chat"),
+        }
     }
     fn custody_assisted_write(
         &mut self,
@@ -1160,7 +1175,9 @@ fn once_only_grants_are_never_remembered() {
                 "allow_once"
             }
         );
-        assert_eq!(state.has_session_allow(tool), remembered, "{tool}");
+        assert_eq!(state.has_session_allow(tool, false), remembered, "{tool}");
+        // The same tool with a network request asks again.
+        assert!(!state.has_session_allow(tool, true), "{tool}");
         let again = state.wait(
             "c2",
             tool,
@@ -1244,6 +1261,7 @@ fn permission_modes_approve_without_asking_or_release_waiting_calls() {
         state.preapproval("ui.transfers.pair", false, false),
         Some("allow_session")
     );
+    assert_eq!(state.preapproval("ui.transfers.pair", false, true), None);
     allows.lock().unwrap().insert("ui.review.apply".into());
     assert_eq!(state.preapproval("ui.review.apply", false, false), None);
 }
@@ -1567,6 +1585,58 @@ fn confirmation_export_requires_scope_and_only_projects_pdf_metadata() {
     for key in ["file", "pdf_hex", "sheets"] {
         assert!(get(data, key).is_none());
     }
+}
+
+#[test]
+fn a_proof_is_forwarded_only_where_one_exists_and_says_when_it_asks_servers() {
+    let mut fake = book();
+    let mut state = consented();
+    let load = |raw: &str| kassiber_pytext::loads(raw).unwrap();
+    for (tool, raw) in [
+        (
+            "ui.reports.export",
+            r#"{"report":"wealth","format":"pdf","proof":true}"#,
+        ),
+        (
+            "ui.source_funds.export",
+            r#"{"case":"c1","format":"bundle","proof":true}"#,
+        ),
+    ] {
+        let refused = write(&mut fake, &mut state, tool, load(raw), None);
+        assert_eq!(reason(&refused).as_deref(), Some("validation"), "{raw}");
+    }
+    assert!(fake.writes.is_empty());
+    let report = load(r#"{"report":"full","format":"csv","proof":true}"#);
+    let funds = load(r#"{"case":"c1","format":"pdf","proof":true}"#);
+    write(
+        &mut fake,
+        &mut state,
+        "ui.reports.export",
+        report.clone(),
+        None,
+    );
+    write(
+        &mut fake,
+        &mut state,
+        "ui.source_funds.export",
+        funds.clone(),
+        None,
+    );
+    assert_eq!(
+        fake.writes,
+        [
+            "ui.reports.export_csv:worker",
+            "ui.source_funds.export_pdf:worker"
+        ]
+    );
+    for written in &fake.written {
+        assert_eq!(get(written, "proof"), Some(&Value::Bool(true)));
+    }
+    let entry = |name| kassiber_ai::get_tool(name).unwrap();
+    assert!(!entry("ui.reports.export").egresses_with(&report));
+    assert!(entry("ui.source_funds.export").egresses_with(&funds));
+    let plain = load(r#"{"case":"c1","format":"pdf"}"#);
+    assert!(!entry("ui.source_funds.export").egresses_with(&plain));
 }
 
 #[test]

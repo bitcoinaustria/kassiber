@@ -548,7 +548,7 @@ fn backup(app: &App, tk: &Tk) -> El {
             g = g.row(
                 row()
                     .w_full()
-                    .py(tk.r(0.9375))
+                    .py(tk.r(0.875))
                     .gap(tk.r(0.5))
                     .justify_end()
                     .child(
@@ -577,7 +577,7 @@ fn backup(app: &App, tk: &Tk) -> El {
             };
             let info = col()
                 .w_full()
-                .py(tk.r(0.9375))
+                .py(tk.r(0.875))
                 .gap(tk.r(0.25))
                 .child(
                     text(tc(
@@ -704,7 +704,7 @@ fn backup(app: &App, tk: &Tk) -> El {
             g = g.row(
                 row()
                     .w_full()
-                    .py(tk.r(0.9375))
+                    .py(tk.r(0.875))
                     .gap(tk.r(0.5))
                     .justify_end()
                     .child(
@@ -755,7 +755,7 @@ fn backup(app: &App, tk: &Tk) -> El {
     if let Some(e) = &b.error {
         let row_ = col()
             .w_full()
-            .py(tk.r(0.9375))
+            .py(tk.r(0.875))
             .child(error_line(tk, e.clone()));
         g = g.row(super::controls::dismissable(
             tk,

@@ -885,7 +885,7 @@ fn chart(app: &App, cx: &mut Cx<App>, tk: &Tk, d: &super::Dash, layer: &mut Vec<
                     col()
                         .min_w(0.0)
                         .shrink()
-                        .child(text(title).font(tk.tsm(600.0)).color(tk.fg).truncate())
+                        .child(text(title).font(tk.tbase(500.0)).color(tk.fg).truncate())
                         .child(
                             text(subtitle)
                                 .font(tk.txs(400.0))
@@ -1135,8 +1135,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let card = surface(tk)
         .key("txs-workbench")
         .w_full()
-        .padding(1.0)
-        .clip_rounded(tk.r(0.75));
+        .clip_rounded(tk.card_radius());
     let Some(d) = &ui.dash else {
         // First load: the tiles' loading state, then eight bars.
         let names = [
@@ -1160,7 +1159,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         let mut bars = row()
             .w_full()
             .h(200.0)
-            .gap(8.0)
+            .gap(tk.r(0.5))
             .items_end()
             .padding(tk.r(0.75));
         for h in [42.0, 64.0, 36.0, 78.0, 52.0, 88.0, 48.0, 70.0] {

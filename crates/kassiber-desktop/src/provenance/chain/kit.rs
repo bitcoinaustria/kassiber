@@ -94,10 +94,10 @@ pub fn set_val(app: &mut App, k: &str, v: &str) {
 pub fn field(tk: &Tk, label: &str, control: El) -> El {
     col()
         .min_w(0.0)
-        .gap(5.0)
+        .gap(tk.r(0.25))
         .child(
             text(label.to_owned())
-                .font(tk.px(11.0, 400.0))
+                .font(tk.t2xs(400.0))
                 .color(tk.muted_fg),
         )
         .child(control)
@@ -123,9 +123,9 @@ pub fn input(
     kit.c.bg_base = tk.background;
     kit.c.hover = tk.background;
     let style = if mono {
-        tk.px(12.0, 400.0).mono()
+        tk.txs(400.0).mono()
     } else {
-        tk.px(12.0, 400.0)
+        tk.txs(400.0)
     };
     kit.ty.ui = style;
     let key = k.to_owned();
@@ -158,7 +158,7 @@ pub fn input(
     let e = if sensitive {
         crate::ui::private_editor(tk, control, edit, hide)
     } else {
-        control.radius(6.0).border(1.0, tk.border)
+        control.radius(tk.r(0.375)).border(1.0, tk.border)
     };
     if enabled { e } else { e.opacity(0.5) }
 }
@@ -204,12 +204,12 @@ pub fn select(
         .key(k.to_owned())
         .h(h)
         .min_w(0.0)
-        .pl(8.0)
-        .pr(6.0)
-        .gap(6.0)
+        .pl(tk.r(0.5))
+        .pr(tk.r(0.375))
+        .gap(tk.r(0.375))
         .center_y()
         .justify_between()
-        .radius(6.0)
+        .radius(tk.r(0.375))
         .border(1.0, tk.border)
         .border_layout()
         .fill(tk.background)
@@ -221,7 +221,7 @@ pub fn select(
         .disabled(!enabled)
         .child(
             text(shown)
-                .font(tk.px(12.0, 400.0))
+                .font(tk.txs(400.0))
                 .color(tk.fg)
                 .truncate()
                 .min_w(0.0),
@@ -391,7 +391,7 @@ pub fn summary(tk: &Tk, app: &App, k: &str, content: El, pad: [f32; 2]) -> El {
         .w_full()
         .px(pad[0])
         .py(pad[1])
-        .gap(6.0)
+        .gap(tk.r(0.375))
         .center_y()
         .role("button")
         .expanded(open)
@@ -421,7 +421,7 @@ pub fn fact_text(tk: &Tk, label: &str, value: String) -> El {
 pub fn fact_value(tk: &Tk, label: &str, value: El) -> El {
     col()
         .min_w(0.0)
-        .gap(4.0)
+        .gap(tk.r(0.25))
         .child(detail_key(tk, label))
         .child(
             value
@@ -435,7 +435,7 @@ pub fn fact_value(tk: &Tk, label: &str, value: El) -> El {
 /// `.ca-detail-key` (10 px uppercase, 0.06 em tracking, muted).
 pub fn detail_key(tk: &Tk, label: &str) -> El {
     text(label.to_uppercase())
-        .font(tk.px(10.0, 400.0).tracking(0.6))
+        .font(tk.t3xs(400.0).tracking(0.6))
         .color(tk.muted_fg)
         .truncate()
 }
@@ -447,20 +447,20 @@ pub fn evidence(tk: &Tk, app: &App, k: &str, value: &Value, label: Option<String
     let mut c = col()
         .w_full()
         .min_w(0.0)
-        .mt(10.0)
-        .padding(10.0)
-        .radius(6.0)
+        .mt(tk.r(0.625))
+        .padding(tk.r(0.625))
+        .radius(tk.r(0.375))
         .fill(tk.muted.alpha(0.45))
         .child(summary_plain(
             tk,
             app,
             k,
-            text(label).font(tk.px(11.0, 400.0)).color(tk.muted_fg),
+            text(label).font(tk.t2xs(400.0)).color(tk.muted_fg),
         ));
     if open {
         c = c.child(
             col()
-                .mt(8.0)
+                .mt(tk.r(0.5))
                 .max_h(tk.r(18.0))
                 .child(
                     text(if app.prefs.hide_sensitive() {
@@ -468,7 +468,7 @@ pub fn evidence(tk: &Tk, app: &App, k: &str, value: &Value, label: Option<String
                     } else {
                         readable(value)
                     })
-                    .font(tk.px(11.0, 400.0).mono())
+                    .font(tk.t2xs(400.0).mono())
                     .color(tk.fg)
                     .wrap_anywhere()
                     .selectable(true),
@@ -487,7 +487,7 @@ pub fn summary_plain(tk: &Tk, app: &App, k: &str, content: El) -> El {
     let key = k.to_owned();
     row()
         .key(format!("{k}-summary"))
-        .gap(6.0)
+        .gap(tk.r(0.375))
         .center_y()
         .role("button")
         .expanded(open)
@@ -520,7 +520,7 @@ pub fn structured(tk: &Tk, value: &Value, depth: usize) -> El {
             .font(small)
             .color(tk.fg),
         Value::Array(a) => {
-            let mut c = col().gap(4.0).min_w(0.0);
+            let mut c = col().gap(tk.r(0.25)).min_w(0.0);
             if a.is_empty() {
                 c = c.child(text("—").font(small).color(tk.fg));
             }
@@ -540,11 +540,11 @@ pub fn structured(tk: &Tk, value: &Value, depth: usize) -> El {
             c
         }
         Value::Object(m) => {
-            let mut c = col().gap(8.0).min_w(0.0);
+            let mut c = col().gap(tk.r(0.5)).min_w(0.0);
             for (k, v) in m {
                 c = c.child(
                     row()
-                        .gap(12.0)
+                        .gap(tk.r(0.75))
                         .min_w(0.0)
                         .flex_wrap()
                         .child(text(k.replace('_', " ")).font(small).color(tk.muted_fg))
@@ -559,16 +559,16 @@ pub fn structured(tk: &Tk, value: &Value, depth: usize) -> El {
 /// `CodeList`: a titled list of codes, nothing when empty.
 pub fn code_list(tk: &Tk, title: &str, values: Option<&Value>) -> Option<El> {
     let a = values?.as_array().filter(|a| !a.is_empty())?;
-    let mut c = col().gap(4.0).child(
+    let mut c = col().gap(tk.r(0.25)).child(
         text(title.to_owned())
             .font(tk.txs(500.0))
             .color(tk.fg)
-            .mb(4.0),
+            .mb(tk.r(0.25)),
     );
     for v in a {
         c = c.child(
             text(readable(v))
-                .font(tk.px(11.0, 400.0))
+                .font(tk.t2xs(400.0))
                 .color(tk.muted_fg)
                 .wrap(),
         );

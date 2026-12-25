@@ -469,7 +469,7 @@ fn shown(tk: &Tk, p: &Preview, serial: u64) -> El {
     let actions = row()
         .w_full()
         .center_y()
-        .gap(tk.r(0.45))
+        .gap(tk.r(0.5))
         .flex_wrap()
         .child(
             button(
@@ -518,7 +518,7 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open) -> Option<El> {
         .w_full()
         .min_h(tk.r(1.9))
         .center_y()
-        .gap(tk.r(0.45))
+        .gap(tk.r(0.5))
         .role("button")
         .label(title.clone())
         .expanded(state.is_some())
@@ -526,7 +526,7 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open) -> Option<El> {
         .cursor(rune::Cursor::Pointer)
         .focus_highlight(tk.accent)
         .hover(tk.accent)
-        .radius(tk.r(0.35))
+        .radius(tk.r(0.375))
         .child(ui::ic(
             if state.is_some() {
                 &I::CHEVRON_DOWN

@@ -5488,6 +5488,10 @@
        "pdf",
        "bundle"
       ]
+     },
+     "proof": {
+      "description": "Add a Kassiber Proof to the PDF. It shows that confirmed transactions lead to the deposit, names the deposit's transaction ID and asks the wallets' own servers for transactions the book lacks. Only on explicit request.",
+      "type": "boolean"
      }
     }
    },
@@ -5872,6 +5876,10 @@
       "type": "string"
      },
      "verify": {
+      "type": "boolean"
+     },
+     "proof": {
+      "description": "Add a Kassiber Proof to a full pdf, xlsx or csv report or to an austrian_e1kv pdf. It shows that Kassiber's tax engine calculated the totals. A full report discloses the totals of all years and wallets, an E 1kv only its year's figures. Only on explicit request.",
       "type": "boolean"
      }
     }

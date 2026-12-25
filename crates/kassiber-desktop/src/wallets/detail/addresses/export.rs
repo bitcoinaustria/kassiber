@@ -202,7 +202,7 @@ pub(in crate::wallets::detail) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
     let title = t("connections:explorer.export");
     let mut body = col()
         .w_full()
-        .gap(tk.r(0.9))
+        .gap(tk.r(0.875))
         .child(ui::dialog_header(tk, &title, ""));
     let busy = s.ticket.is_some() || s.prepared.is_some();
     let mut buttons = vec![
@@ -247,7 +247,7 @@ pub(in crate::wallets::detail) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
             col()
                 .w(0.)
                 .grow(1.)
-                .gap(tk.r(0.35))
+                .gap(tk.r(0.375))
                 .child(ui::label(tk, &label))
                 .child(ui::input(tk, key, value, &label, "", access, false))
         };

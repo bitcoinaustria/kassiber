@@ -113,6 +113,7 @@ fn contents_and_running_title_link_across_page_rotations() {
     else {
         unreachable!()
     };
+    meta.push(("kassiber_version".into(), s("1.0.0-alpha.6")));
     meta.push(("kassiber_commit".into(), s("abc1234")));
     meta.push(("index".into(), Value::Bool(true)));
     let Value::List(sections) = &mut fields

@@ -25,14 +25,14 @@ impl Metric {
 
     fn width(&self, tk: &Tk) -> f32 {
         ui::table::text_width(&self.name, tk.txs(400.))
-            + tk.r(0.65)
+            + tk.r(0.75)
             + ui::table::text_width(&self.value, c::tnum(tk.tsm(600.)))
     }
 
     fn view(self, tk: &Tk) -> El {
         col()
             .w_full()
-            .gap(tk.r(0.1))
+            .gap(tk.r(0.125))
             .child(
                 line(tk)
                     .child(hint(tk, self.name))
@@ -90,7 +90,7 @@ fn grid(tk: &Tk, width: f32, mut rates: Vec<Metric>, mut money: Vec<Metric>) -> 
     }
     let stack = |items: Vec<Metric>| {
         col()
-            .gap(tk.r(0.4))
+            .gap(tk.r(0.375))
             .children(items.into_iter().map(|m| m.view(tk)))
     };
     let gap = tk.r(2.);
@@ -240,7 +240,7 @@ fn summary(tk: &Tk, width: f32, items: Vec<Metric>) -> El {
     let layout = if wide {
         row().gap(tk.r(0.75))
     } else {
-        col().gap(tk.r(0.35))
+        col().gap(tk.r(0.375))
     };
     layout.w_full().children(items.into_iter().map(|m| {
         let cell = if wide {
@@ -308,7 +308,7 @@ fn step_header(tk: &Tk, marks: AssetMarks<'_>, v: &Value, index: usize) -> El {
         .child(
             row()
                 .center_y()
-                .gap(tk.r(0.4))
+                .gap(tk.r(0.375))
                 .child(hint(tk, (index + 1).to_string()))
                 .children(marks.provider(tk, s(v, "provider"), 1.))
                 .child(strong(tk, title(v)))
@@ -327,7 +327,7 @@ pub(super) fn view(tk: &Tk, marks: AssetMarks<'_>, v: &Value, data: &Value, widt
         .w_full()
         .gap(tk.r(0.5))
         .px(pad)
-        .pb(tk.r(0.8))
+        .pb(tk.r(0.75))
         .child(route::view(tk, marks, v, data, width));
     let open = marks.app.custody.economics.show_details;
     if let Some(path) = route::lookup(v, data).filter(|path| path["grouped"] == true) {

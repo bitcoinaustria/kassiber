@@ -833,9 +833,9 @@
   },
   {
     "id": "AT-map-172",
-    "file": "crates/reports/src/austrian.rs",
-    "find": "\"income_general\" | \"income_capital_yield\" => Some(172),",
-    "replace": "\"income_general\" | \"income_capital_yield\" => Some(999),",
+    "file": "tax-engine/core/src/ledger/form.rs",
+    "find": "(AtCategory::IncomeGeneral, \"172\"),",
+    "replace": "(AtCategory::IncomeGeneral, \"999\"),",
     "expect_failing": [
       "austrian_vectors"
     ],
@@ -843,9 +843,9 @@
   },
   {
     "id": "AT-map-174",
-    "file": "crates/reports/src/austrian.rs",
-    "find": "\"neu_gain\" => Some(174),",
-    "replace": "\"neu_gain\" => Some(999),",
+    "file": "tax-engine/core/src/ledger/form.rs",
+    "find": "(AtCategory::NeuGain, \"174\"),",
+    "replace": "(AtCategory::NeuGain, \"999\"),",
     "expect_failing": [
       "austrian_vectors"
     ],
@@ -853,9 +853,9 @@
   },
   {
     "id": "AT-map-176",
-    "file": "crates/reports/src/austrian.rs",
-    "find": "\"neu_loss\" => Some(176),",
-    "replace": "\"neu_loss\" => Some(999),",
+    "file": "tax-engine/core/src/ledger/form.rs",
+    "find": "(AtCategory::NeuLoss, \"176\"),",
+    "replace": "(AtCategory::NeuLoss, \"999\"),",
     "expect_failing": [
       "austrian_vectors"
     ],
@@ -863,9 +863,9 @@
   },
   {
     "id": "AT-map-801",
-    "file": "crates/reports/src/austrian.rs",
-    "find": "\"alt_spekulation\" => Some(801),",
-    "replace": "\"alt_spekulation\" => Some(999),",
+    "file": "tax-engine/core/src/ledger/form.rs",
+    "find": "(AtCategory::AltSpekulation, \"801\"),",
+    "replace": "(AtCategory::AltSpekulation, \"999\"),",
     "expect_failing": [
       "austrian_vectors"
     ],

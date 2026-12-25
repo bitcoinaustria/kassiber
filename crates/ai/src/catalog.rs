@@ -50,6 +50,12 @@ impl ToolEntry {
         self.wire_name.as_deref().unwrap_or(&self.name)
     }
 
+    /// Whether this very call leaves the machine: a proven source of funds
+    /// asks servers, the same export without a proof does not.
+    pub fn egresses_with(&self, arguments: &Value) -> bool {
+        self.egresses || self.name == "ui.source_funds.export" && crate::mutate::proven(arguments)
+    }
+
     /// Writes, network requests and sensitive disclosures need consent.
     pub fn requires_consent(&self) -> bool {
         self.kind_class == KindClass::Mutating

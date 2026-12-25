@@ -397,7 +397,7 @@ impl Sale<'_> {
                 col()
                     .grow(1.0)
                     .min_w(0.0)
-                    .gap(tk.r(0.2))
+                    .gap(tk.r(0.25))
                     .child(text(name).font(tk.tsm(600.0)).color(tk.fg).wrap_anywhere())
                     .child(note(tk, &when(sale))),
             );

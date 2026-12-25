@@ -205,8 +205,10 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         .filter("Excel", &["xlsx"]);
         tx.save_file(options, move |a: &mut App, result, _tx| {
             let (title, body, written) = match result {
-                Ok(Some(dest)) => match std::fs::copy(&path, &dest) {
-                    Ok(_) => (
+                Ok(Some(dest)) => match std::fs::copy(&path, &dest)
+                    .map(|_| crate::verify_qr::carry(a, std::path::Path::new(&path), &dest))
+                {
+                    Ok(()) => (
                         t("review:reconcile.tools.saved"),
                         tr(
                             "review:reconcile.tools.savedTo",
@@ -362,7 +364,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .min_h(tk.r(32.0))
         .role("region")
         .label(t("review:reconcile.modes.tools"))
-        .clip_rounded(tk.r(0.75));
+        .clip_rounded(tk.card_radius());
     let Some((name, _)) = &s.file else {
         // The empty picker: Review's centred state on the page, no card around it.
         let mut logos = row().gap(tk.r(0.5)).center_y();

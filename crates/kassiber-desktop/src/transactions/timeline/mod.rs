@@ -350,7 +350,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .transition(rune::Transition::none())
         .w_full()
         .min_w(0.)
-        .gap(tk.r(0.65));
+        .gap(tk.r(0.625));
     if app.prefs.hide_shares() {
         return card
             .children(super::view_actions(app, tk).map(|actions| actions.w_full().justify_end()))
@@ -778,7 +778,7 @@ fn selected_row(ui: &TxUi, pos: usize) -> Option<&Row> {
 }
 
 fn event_row(ui: &TxUi, tk: &Tk, pos: usize, hide: bool) -> El {
-    let mut list = col().w_full().py(tk.r(0.19)).gap(tk.r(0.375));
+    let mut list = col().w_full().py(tk.r(0.25)).gap(tk.r(0.375));
     let Some(r) = selected_row(ui, pos) else {
         return list.h(tk.r(2.25)).justify_center().child(
             row()
@@ -901,15 +901,15 @@ fn event_row(ui: &TxUi, tk: &Tk, pos: usize, hide: bool) -> El {
         list = list.child(
             controls(tk)
                 .key(format!("history-gap-{pos}"))
-                .px(tk.r(0.6))
-                .py(tk.r(0.35))
-                .radius(tk.r(0.45))
+                .px(tk.r(0.625))
+                .py(tk.r(0.375))
+                .radius(tk.r(0.5))
                 .fill(tk.warn.bg)
                 .child(
                     row()
                         .min_w(0.)
                         .center_y()
-                        .gap(tk.r(0.4))
+                        .gap(tk.r(0.375))
                         .shrink()
                         .child(ui::ic(&I::LINK_2_OFF, tk.r(1.), tk.warn.text))
                         .child(

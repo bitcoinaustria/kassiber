@@ -21,6 +21,15 @@ release-manifest signing; older unsigned downloads are not retroactively signed.
   for the standalone CLI, desktop UI and bundled CLI. Only
   `finalize-signed-release.yml` publishes after verification.
 
+The read-only job `proof-programs` also runs on a requested `ci-full` packaging
+check. It rebuilds the two programs of [Kassiber Proof](kassiber-proof.md),
+compares them with the pinned list and runs their tests. A run that publishes
+also needs the [signature](release-signing.md#approving-the-proof-programs)
+of that list. All CLI and desktop jobs build `kassiber-proof` with those
+programs and package it beside `kassiber`. Each CLI job makes a fresh proof
+and checks that a changed export fails. The release carries the programs, the
+list and its signature as `kassiber-proof-programs.tar.gz`.
+
 Keep the packaging workflow's pull-request path filter narrow. For one-off
 branch artifacts outside those paths, use a manual workflow run instead.
 
@@ -198,7 +207,10 @@ remapped build paths, no debug info and, outside macOS, no symbols. Linux
 builds it, like the CLI, in the pinned container
 (`scripts/release-container.sh`), so `scripts/reproduce.sh` can rebuild both
 binaries byte for byte ([reproducibility](rust-packaging.md#reproducibility)).
-They package it around the sidecar the CLI leg built and smoked:
+Because compiling the desktop app does not need the CLI sidecar, `build-desktop`
+starts alongside `build-cli`, compiles Rune first, and polls only for its own
+OS's per-attempt `kassiber-desktop-sidecar-<triple>-attempt-<N>` artifact right
+before packaging. They package it around that exact sidecar:
 
 - macOS (`macos-latest`, arm64 only): `crates/kassiber-desktop/packaging/macos/build-app.sh`
   writes `Kassiber.app` and `kassiber-macos-arm64.app.zip`; the DMG is a plain
@@ -442,6 +454,13 @@ pins the output against the scripts' frozen results. Release signatures are
 verified in process, as `kassiber verify-download` does; only `manifest sign`
 still runs `ssh-keygen -Y sign` against the SSH agent. Workflows that check
 out an older release tag need that tag to contain the tool.
+
+Full-history checkouts used to verify `origin/main` ancestry in
+`prerelease-binaries.yml`, `notarize-macos.yml`, `finalize-signed-release.yml`,
+and `publish-linux-channels.yml` pass `filter: blob:none` alongside
+`fetch-depth: 0` so Git fetches commit history without pulling historical file
+blobs from unrelated branches. Release builds continue to take no Cargo cache
+([testing](testing.md#pull-request-ci)).
 
 ## Verification When Editing This Workflow
 

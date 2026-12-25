@@ -23,7 +23,7 @@ pub(super) fn summary(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
     let mut card = super::ui::card(tk)
         .key("wd-wallet-balance")
         .padding(pad)
-        .gap(tk.r(0.9))
+        .gap(tk.r(0.875))
         .child(super::hero::balance(app, tk, c, super::hero::BalanceLayout::Summary).0);
     if !app.prefs.hide_sensitive()
         && (super::history::has_history(app) || app.wallets.detail.history.failed())
@@ -43,9 +43,8 @@ pub(super) fn activity(app: &App, tk: &Tk, c: &Conn, width: f32, pending: Option
         .key("wd-activity-header")
         .w_full()
         .center_y()
-        .gap(tk.r(0.5))
+        .gap(tk.r(0.75))
         .flex_wrap()
-        .justify_between()
         .child(
             text(t("connections:detail.recentTransactions.title"))
                 .font(tk.tsm(600.))
@@ -65,7 +64,7 @@ pub(super) fn activity(app: &App, tk: &Tk, c: &Conn, width: f32, pending: Option
         || d.txs.ready().is_some_and(|rows| rows.len() > txs::PREVIEW)
         || c.transaction_count.is_some_and(|n| n > txs::PREVIEW as f64)
     {
-        header = header.child(
+        header = header.child(rune::el().grow(1.0)).child(
             button_trailing(
                 tk,
                 "wd-all-txs",
@@ -82,7 +81,7 @@ pub(super) fn activity(app: &App, tk: &Tk, c: &Conn, width: f32, pending: Option
     col()
         .key("wd-activity")
         .w_full()
-        .gap(tk.r(0.45))
+        .gap(tk.r(0.5))
         .child(header)
         .child(txs::panel(app, tk, c, width))
 }
