@@ -240,7 +240,7 @@ fn status(tx: &Value) -> String {
 /// The bitcoin a row moved. Another coin's quantity is no bitcoin; a swap
 /// counts its bitcoin side, whichever leg the row shows.
 fn bitcoin(tx: &Value) -> Option<f64> {
-    let is_bitcoin = |v: &Value| ["BTC", "LBTC"].contains(&upper(&py_str(v)).as_str());
+    let is_bitcoin = |v: &Value| kassiber_store::assets::is_bitcoin(&py_str(v));
     let amount = |v: &Value| float(v).abs() / 100_000_000.0;
     let asset = val(tx, "asset");
     if !truthy(&asset) || is_bitcoin(&asset) {
@@ -1017,11 +1017,18 @@ pub(super) fn execute(
         for candidate in pairs {
             let input = by_id[&reference(candidate, "in_id")];
             let output = by_id[&reference(candidate, "out_id")];
-            let mut pair = input.clone();
-            let amount = integer(&val(input, "amountSat"))
-                .abs()
-                .min(integer(&val(output, "amountSat")).abs());
-            set(&mut pair, "amountSat", Value::Int(amount.into()));
+            // Only bitcoin compares with bitcoin; else its side alone counts.
+            let sides = (bitcoin(input), bitcoin(output));
+            let mut pair = match sides {
+                (None, Some(_)) => output.clone(),
+                _ => input.clone(),
+            };
+            if let (Some(_), Some(_)) = sides {
+                let amount = integer(&val(input, "amountSat"))
+                    .abs()
+                    .min(integer(&val(output, "amountSat")).abs());
+                set(&mut pair, "amountSat", Value::Int(amount.into()));
+            }
             let eur = match (val(input, "eur"), val(output, "eur")) {
                 (Value::Null, _) | (_, Value::Null) => Value::Null,
                 (a, b) => {

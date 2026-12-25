@@ -322,6 +322,10 @@ fn execute(
 }
 
 fn dashboard(conn: &kassiber_store::rusqlite::Connection) -> Value {
+    suggested(conn, &[])
+}
+
+fn suggested(conn: &kassiber_store::rusqlite::Connection, candidates: &[Value]) -> Value {
     let display = |key: &str| Ok(kassiber_pytext::zone::Zone::utc(key));
     let book_zone = |_: Option<&str>| {
         Ok::<_, kassiber_envelope::AppError>(kassiber_pytext::zone::Zone::utc("UTC"))
@@ -333,7 +337,7 @@ fn dashboard(conn: &kassiber_store::rusqlite::Connection) -> Value {
             profile_id: "p",
         },
         &kassiber_envelope::dict([("period", s("all"))]),
-        &[],
+        candidates,
         &desktop::Zones {
             display: &display,
             book: &book_zone,
@@ -588,6 +592,32 @@ fn dashboard_cross_asset_swap_renders_the_shown_legs_quantity() {
         })
         .sum();
     assert_eq!(total, 0.05, "{summary:?}");
+    // Liquid bitcoin is bitcoin, however the book spells it.
+    conn.execute_batch("UPDATE transactions SET asset='L-BTC' WHERE id='b'")
+        .unwrap();
+    let liquid = dashboard(conn);
+    assert_eq!(
+        get(&liquid, "summary").unwrap(),
+        summary,
+        "the same totals for L-BTC"
+    );
+    // A swap Kassiber only suggests counts its bitcoin side as well.
+    let candidate = |input: &str, output: &str| {
+        kassiber_envelope::dict([
+            ("in_id", s(input)),
+            ("out_id", s(output)),
+            ("candidate_type", s("swap")),
+        ])
+    };
+    conn.execute_batch(
+        "UPDATE transactions SET asset='BTC',amount=5000000000 WHERE id='g';
+         UPDATE transactions SET asset='ETH',amount=100000000000 WHERE id='b';",
+    )
+    .unwrap();
+    let view = suggested(conn, &[candidate("b", "g")]);
+    let swaps = get(get(&view, "summary").unwrap(), "swaps").unwrap();
+    assert_eq!(get(swaps, "count"), Some(&Value::Int(1.into())));
+    assert_eq!(get(swaps, "btc"), Some(&Value::Float(0.05)));
 }
 
 fn timeline_read(

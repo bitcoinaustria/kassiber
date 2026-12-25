@@ -239,7 +239,7 @@ pub fn btc(value: f64, precision: usize, sign: bool) -> String {
 /// An amount of `asset`: bitcoin as [`btc`], any other coin with its own name and without
 /// padding zeros (`+ 0.071 ETH`).
 pub fn coin(value: f64, asset: &str, precision: usize, sign: bool) -> String {
-    if matches!(asset, "" | "BTC" | "LBTC") {
+    if asset.is_empty() || crate::custody::model::is_bitcoin(asset) {
         return btc(value, precision, sign);
     }
     let text = btc(value, precision, sign).replacen("₿ ", "", 1);
@@ -640,6 +640,7 @@ mod tests {
         for (value, asset, sign, text) in [
             (0.071, "BTC", true, "+ ₿ 0.07100000"),
             (0.071, "LBTC", false, "₿ 0.07100000"),
+            (0.071, "L-BTC", false, "₿ 0.07100000"),
             (0.071, "ETH", true, "+ 0.071 ETH"),
             (-2100., "USDT", true, "\u{2212} 2100 USDT"),
             (0., "ETH", false, "0 ETH"),
