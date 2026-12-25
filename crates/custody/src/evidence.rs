@@ -1038,13 +1038,21 @@ fn enrich_with_keys<R: RowRecord>(
             .unwrap();
         for i in positive {
             if i != keeper {
-                let fee = int(&field(&result, rows, i, "fee"));
-                if !truth(&field(&result, rows, i, "amount_includes_fee")) {
+                let includes_fee = truth(&field(&result, rows, i, "amount_includes_fee"));
+                if !includes_fee {
+                    let fee = int(&field(&result, rows, i, "fee"));
                     let amount = integer_or_zero(&field(&result, rows, i, "amount"))?;
                     // Exact: Python admits amounts beyond any machine integer.
                     let amount =
                         crate::quantity::exact(&amount).expect("converted evidence integer");
-                    result[i].amount = Some(crate::quantity::number(&(amount + fee)));
+                    let movement = kassiber_pydecimal::RowAmounts::from_row(
+                        "outbound",
+                        amount,
+                        fee.into(),
+                        includes_fee,
+                    )
+                    .wallet_movement;
+                    result[i].amount = Some(crate::quantity::number(&movement));
                 }
                 result[i].fee = Some(json!(0));
                 result[i].duplicate_normalized = Some(json!(true));

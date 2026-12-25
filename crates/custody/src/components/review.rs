@@ -93,13 +93,11 @@ pub fn component_evidence_status(
 
 /// Shared imported-boundary arithmetic for guided review plans.
 pub fn boundary_amounts(row: &Value) -> Result<Value, Error> {
-    let principal = anchors::principal(row)?;
-    let fee = exact(&codec::integer_or_zero(&row["fee"])?)?;
-    let outbound = text(&row["direction"]).py_strip().py_lower() == "outbound";
+    let amounts = anchors::amounts(row)?;
     Ok(json!({
-        "principal_msat": number(&principal),
-        "fee_msat": number(&fee),
-        "wallet_movement_msat": number(&if outbound { principal + fee } else { principal }),
+        "principal_msat": number(&amounts.principal),
+        "fee_msat": number(&amounts.fee),
+        "wallet_movement_msat": number(&amounts.wallet_movement),
     }))
 }
 

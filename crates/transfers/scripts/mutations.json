@@ -642,8 +642,8 @@
   {
     "id": "pair-swap-fee",
     "file": "crates/transfers/src/pair_authoring.rs",
-    "find": "spec::num(a - spec::n(&value(inbound, \"amount\")) + network),",
-    "replace": "spec::num(a - spec::n(&value(inbound, \"amount\")) - network),",
+    "find": "spec::n(&value(out, \"fee\")).max(0),",
+    "replace": "-spec::n(&value(out, \"fee\")).max(0),",
     "expect_failing": [
       "pair_sequences_match_python_complete_database_rows_and_refusals"
     ],
@@ -652,8 +652,8 @@
   {
     "id": "pair-included-fee",
     "file": "crates/transfers/src/pair_authoring.rs",
-    "find": "if split || truthy(&value(out, \"amount_includes_fee\")) {",
-    "replace": "if split {",
+    "find": "truthy(&value(out, \"amount_includes_fee\")),",
+    "replace": "false,",
     "expect_failing": [
       "pair_sequences_match_python_complete_database_rows_and_refusals"
     ],
@@ -662,8 +662,8 @@
   {
     "id": "pair-split-fee",
     "file": "crates/transfers/src/pair_authoring.rs",
-    "find": "if split || truthy(&value(out, \"amount_includes_fee\")) {",
-    "replace": "if truthy(&value(out, \"amount_includes_fee\")) {",
+    "find": "let total_out = if split {",
+    "replace": "let total_out = if false {",
     "expect_failing": [
       "pair_sequences_match_python_complete_database_rows_and_refusals"
     ],
@@ -803,8 +803,8 @@
   {
     "id": "pair-principal",
     "file": "crates/transfers/src/pair_spec.rs",
-    "find": "amount - n(&value(row, \"fee\"))",
-    "replace": "amount",
+    "find": "        truthy(&value(row, \"amount_includes_fee\")),\n    )\n    .principal",
+    "replace": "        false,\n    )\n    .principal",
     "expect_failing": [
       "pair_sequences_match_python_complete_database_rows_and_refusals"
     ],

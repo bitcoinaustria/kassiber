@@ -8,7 +8,7 @@
 //! `fiat_value` always values `priced`: the principal, or the fee for a
 //! fee-only outgoing row (`principal == 0`).
 
-use num_bigint::BigInt;
+use core::ops::{Add, Neg, Sub};
 use num_traits::Zero;
 
 /// Strip whitespace as CPython's `str.strip` does (including U+001C..U+001F).
@@ -28,83 +28,44 @@ pub fn is_inbound(direction: &str) -> bool {
     py_strip(direction).eq_ignore_ascii_case("inbound")
 }
 
-/// Canonical msat decomposition of one transaction row (`i128`).
+/// Canonical msat decomposition of one transaction row (`i128` or `BigInt`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RowAmounts {
+pub struct RowAmounts<T = i128> {
     /// Principal moved (excluding observed fee when `outbound && includes_fee`).
-    pub principal: i128,
+    pub principal: T,
     /// Observed fee.
-    pub fee: i128,
+    pub fee: T,
     /// Unsigned wallet movement: `principal + fee` for outbound, `principal` for inbound.
-    pub wallet_movement: i128,
+    pub wallet_movement: T,
     /// Signed wallet balance delta: `+principal` for inbound, `-wallet_movement` for outbound, else `0`.
-    pub wallet_delta: i128,
+    pub wallet_delta: T,
     /// Quantity that `fiat_value` prices: `principal`, or `fee` for a fee-only outbound row.
-    pub priced: i128,
+    pub priced: T,
 }
 
-impl RowAmounts {
-    pub fn from_row(direction: &str, amount: i128, fee: i128, includes_fee: bool) -> Self {
+impl<T> RowAmounts<T>
+where
+    T: Clone + Zero + Add<Output = T> + Sub<Output = T> + Neg<Output = T>,
+{
+    pub fn from_row(direction: &str, amount: T, fee: T, includes_fee: bool) -> Self {
         let outbound = is_outbound(direction);
         let inbound = !outbound && is_inbound(direction);
         let principal = if outbound && includes_fee {
-            amount - fee
-        } else {
-            amount
-        };
-        let wallet_movement = if outbound { principal + fee } else { principal };
-        let wallet_delta = if inbound {
-            amount
-        } else if outbound {
-            -wallet_movement
-        } else {
-            0
-        };
-        let priced = if outbound && principal == 0 {
-            fee
-        } else {
-            principal
-        };
-        Self {
-            principal,
-            fee,
-            wallet_movement,
-            wallet_delta,
-            priced,
-        }
-    }
-}
-
-/// Arbitrary-precision counterpart of [`RowAmounts`] for pure custody vectors.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BigRowAmounts {
-    pub principal: BigInt,
-    pub fee: BigInt,
-    pub wallet_movement: BigInt,
-    pub wallet_delta: BigInt,
-    pub priced: BigInt,
-}
-
-impl BigRowAmounts {
-    pub fn from_row(direction: &str, amount: BigInt, fee: BigInt, includes_fee: bool) -> Self {
-        let outbound = is_outbound(direction);
-        let inbound = !outbound && is_inbound(direction);
-        let principal = if outbound && includes_fee {
-            &amount - &fee
+            amount.clone() - fee.clone()
         } else {
             amount.clone()
         };
         let wallet_movement = if outbound {
-            &principal + &fee
+            principal.clone() + fee.clone()
         } else {
             principal.clone()
         };
         let wallet_delta = if inbound {
             amount
         } else if outbound {
-            -&wallet_movement
+            -wallet_movement.clone()
         } else {
-            BigInt::zero()
+            T::zero()
         };
         let priced = if outbound && principal.is_zero() {
             fee.clone()
@@ -189,11 +150,12 @@ pub fn priced_msat_sql(alias: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use num_bigint::BigInt;
 
     #[test]
     fn both_send_readings_produce_identical_amounts() {
-        let on_top = RowAmounts::from_row("outbound", 50_000_000_000, 1_000_000_000, false);
-        let inside = RowAmounts::from_row("outbound", 51_000_000_000, 1_000_000_000, true);
+        let on_top = RowAmounts::from_row("outbound", 50_000_000_000_i128, 1_000_000_000, false);
+        let inside = RowAmounts::from_row("outbound", 51_000_000_000_i128, 1_000_000_000, true);
         assert_eq!(on_top, inside);
         assert_eq!(on_top.principal, 50_000_000_000);
         assert_eq!(on_top.fee, 1_000_000_000);
@@ -201,13 +163,13 @@ mod tests {
         assert_eq!(on_top.wallet_delta, -51_000_000_000);
         assert_eq!(on_top.priced, 50_000_000_000);
 
-        let big_top = BigRowAmounts::from_row(
+        let big_top = RowAmounts::from_row(
             " OUTBOUND ",
             BigInt::from(50_000_000_000_i64),
             BigInt::from(1_000_000_000_i64),
             false,
         );
-        let big_in = BigRowAmounts::from_row(
+        let big_in = RowAmounts::from_row(
             "outbound",
             BigInt::from(51_000_000_000_i64),
             BigInt::from(1_000_000_000_i64),
@@ -222,8 +184,8 @@ mod tests {
 
     #[test]
     fn fee_only_outbound_prices_the_fee_in_both_readings() {
-        let on_top = RowAmounts::from_row("outbound", 0, 1_000_000_000, false);
-        let inside = RowAmounts::from_row("outbound", 1_000_000_000, 1_000_000_000, true);
+        let on_top = RowAmounts::from_row("outbound", 0_i128, 1_000_000_000, false);
+        let inside = RowAmounts::from_row("outbound", 1_000_000_000_i128, 1_000_000_000, true);
         assert_eq!(on_top, inside);
         assert_eq!(on_top.principal, 0);
         assert_eq!(on_top.fee, 1_000_000_000);
@@ -234,8 +196,8 @@ mod tests {
 
     #[test]
     fn inbound_ignores_includes_fee_and_credits_amount() {
-        let plain = RowAmounts::from_row("inbound", 100_000, 500, false);
-        let flagged = RowAmounts::from_row("inbound", 100_000, 500, true);
+        let plain = RowAmounts::from_row("inbound", 100_000_i128, 500, false);
+        let flagged = RowAmounts::from_row("inbound", 100_000_i128, 500, true);
         assert_eq!(plain, flagged);
         assert_eq!(plain.principal, 100_000);
         assert_eq!(plain.fee, 500);
@@ -246,7 +208,7 @@ mod tests {
 
     #[test]
     fn unknown_direction_has_zero_delta() {
-        let row = RowAmounts::from_row("", 100, 10, true);
+        let row = RowAmounts::from_row("", 100_i128, 10, true);
         assert_eq!(row.principal, 100);
         assert_eq!(row.wallet_movement, 100);
         assert_eq!(row.wallet_delta, 0);

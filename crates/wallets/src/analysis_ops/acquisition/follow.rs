@@ -68,12 +68,13 @@ fn payment(conn: &Connection, profile: &str, id: &str) -> Result<(Payment, Value
         Value::Int(n) => i64::try_from(n.clone()).unwrap_or(0),
         _ => 0,
     };
-    let included = if number("amount_includes_fee") == 1 {
-        number("fee").max(0)
-    } else {
-        0
-    };
-    let amount = number("amount") - included;
+    let amount = kassiber_pydecimal::RowAmounts::from_row(
+        "outbound",
+        i128::from(number("amount")),
+        i128::from(number("fee").max(0)),
+        number("amount_includes_fee") == 1,
+    )
+    .principal as i64;
     if amount <= 0 || amount % 1000 != 0 {
         return Err(unavailable(
             "unclear_amount",
