@@ -53,8 +53,8 @@ right, for which file the proof was made, and what it did not check.
 
 ## Checking one
 
-- **Kassiber:** File → Verify Report…, or **Verify report** on the start screen,
-  the lock screen and the reports page. It needs no book.
+- **Kassiber:** Reports → Verify report, or File → Verify Report… in the menu.
+  The menu works without a book and while Kassiber is locked.
 - **Browser:** <https://kassiber.app/verify/>. The page works offline once it
   has loaded, and it offers a copy to keep.
 - **Command line:** `kassiber-proof verify < Report.pdf` prints the claims as

@@ -305,8 +305,8 @@ fn compare(path: &Path) -> Outcome {
     }
 }
 
-/// Asks for a file and checks it. That needs no book, so it works on the start
-/// and the lock screen too.
+/// Asks for a file and checks it. That needs no book, so the menu offers it on
+/// the start and the lock screen too.
 pub(super) fn pick(app: &mut App, tx: &mut Tx) {
     if app.reports.comparison.is_some() {
         return;

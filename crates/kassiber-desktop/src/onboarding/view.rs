@@ -180,10 +180,7 @@ fn start(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
         .gap(tk.r(0.5))
         .child(create)
         .child(open)
-        .child(crate::demo::chooser(app, tk, layer, ui.importing, false).w_full())
-        .child(
-            crate::reports::verify_button(app, tk, "onb-verify", Variant::Ghost, Size::Lg).w_full(),
-        );
+        .child(crate::demo::chooser(app, tk, layer, ui.importing, false).w_full());
 
     let mut hero = col()
         .items_center()

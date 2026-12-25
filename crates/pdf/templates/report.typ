@@ -979,12 +979,16 @@
       if c.facts.len() > 0 {
         // Gaps get a line of their own below the three figures.
         let (main, gaps) = (c.facts.slice(0,calc.min(3,c.facts.len())), c.facts.slice(calc.min(3,c.facts.len())))
-        let widths = if "deposit" in c { (auto,) + main.slice(1).map(_ => 1fr) } else { main.map(_ => 1fr) }
+        let figure(f) = text(size:17pt,weight:500,fill:ink,f.value)
         v(8pt)
         block(width:100%,fill:tint,inset:(x:15pt,y:13pt),radius:2pt,{
-          grid(columns:widths,column-gutter:if "deposit" in c { 40pt } else { 12pt },row-gutter:9pt,align:bottom,
-            ..main.map(f => text(size:9pt,fill:muted,f.label)),
-            ..main.map(f => text(size:17pt,weight:500,fill:ink,f.value)))
+          layout(size => {
+            // A third each, or more for a long amount of bitcoin.
+            let third = (size.width - 24pt) / 3
+            let first = if "deposit" in c { calc.max(third,measure(figure(main.first())).width + 12pt) } else { third }
+            grid(columns:(first,) + main.slice(1).map(_ => 1fr),column-gutter:12pt,row-gutter:9pt,align:bottom,
+              ..main.map(f => text(size:9pt,fill:muted,f.label)), ..main.map(figure))
+          })
           if gaps.len() > 0 {
             v(9pt,weak:true)
             text(size:9.5pt,fill:ink,gaps.map(f => f.label + ": " + f.value).join("  ·  "))

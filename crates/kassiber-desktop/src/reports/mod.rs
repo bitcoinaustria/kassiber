@@ -63,7 +63,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
 }
 
-/// The answer of a checked report, over any page, the start and the lock screen.
+/// The answer of a checked report, over any page and the lock screen.
 pub fn overlay(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     compare::dialog(app, tk, layer);
 }
@@ -71,28 +71,6 @@ pub fn overlay(app: &App, tk: &Tk, layer: &mut Vec<El>) {
 /// Checks a report the user picks. Needs no book.
 pub fn verify_file(app: &mut App, tx: &mut Tx) {
     compare::pick(app, tx);
-}
-
-/// The button for it on the start and the lock screen.
-pub fn verify_button(
-    app: &App,
-    tk: &Tk,
-    key: &str,
-    variant: crate::ui::button::Variant,
-    size: crate::ui::button::Size,
-) -> El {
-    let busy = app.reports.comparison.is_some();
-    let label = crate::i18n::t(if busy {
-        "chrome:notifications.feedback.comparingPdf"
-    } else {
-        "chrome:notifications.feedback.comparePdf"
-    });
-    let icon = Some(&crate::icons::FILE_CHECK);
-    crate::ui::button::button(tk, key, variant, size, icon, &label, !busy)
-        .help(crate::i18n::t(
-            "chrome:notifications.feedback.comparePdfHelp",
-        ))
-        .on_press(verify_file)
 }
 
 /// Every frame: start the reads the current route needs (local reads only), advance timers.
