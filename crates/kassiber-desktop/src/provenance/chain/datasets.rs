@@ -243,7 +243,7 @@ fn job_progress(tk: &Tk, kind: JobKind, j: &Job) -> Option<El> {
     let status = job.get("status").and_then(Value::as_str).unwrap_or("");
     let mut head = row()
         .w_full()
-        .gap(12.0)
+        .gap(tk.r(0.75))
         .flex_wrap()
         .center_y()
         .justify_between()
@@ -289,7 +289,7 @@ fn job_progress(tk: &Tk, kind: JobKind, j: &Job) -> Option<El> {
             })
         });
     }
-    let mut stats = row().gap(16.0).flex_wrap();
+    let mut stats = row().gap(tk.r(1.0)).flex_wrap();
     for (k, key) in [
         ("row_count", "chainAnalysis:datasets.progressRows"),
         ("byte_count", "chainAnalysis:datasets.progressBytes"),
@@ -319,8 +319,8 @@ fn job_progress(tk: &Tk, kind: JobKind, j: &Job) -> Option<El> {
     );
     let mut c = col()
         .w_full()
-        .padding(12.0)
-        .gap(12.0)
+        .padding(tk.r(0.75))
+        .gap(tk.r(0.75))
         .radius(tk.r(0.5))
         .border(1.0, tk.border)
         .border_layout()
@@ -362,8 +362,8 @@ fn claim_table(app: &App, tk: &Tk, prefix: &str, claims: &[Value]) -> El {
     let mut table = col().w_full().child(
         row()
             .w_full()
-            .padding(8.0)
-            .gap(8.0)
+            .padding(tk.r(0.5))
+            .gap(tk.r(0.5))
             .child(head(&t("chainAnalysis:datasets.subject")))
             .child(head(&t("chainAnalysis:datasets.label")))
             .child(head(&t("chainAnalysis:labels.category")))
@@ -385,13 +385,13 @@ fn claim_table(app: &App, tk: &Tk, prefix: &str, claims: &[Value]) -> El {
             text(summary).font(small).color(tk.fg),
         ));
         if kit::is_open(app, &k) {
-            ev = ev.child(col().mt(4.0).child(kit::structured(tk, c, 0)));
+            ev = ev.child(col().mt(tk.r(0.25)).child(kit::structured(tk, c, 0)));
         }
         table = table.child(
             row()
                 .w_full()
-                .padding(8.0)
-                .gap(8.0)
+                .padding(tk.r(0.5))
+                .gap(tk.r(0.5))
                 .items_start()
                 .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
                 .child(
@@ -472,21 +472,21 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let mut c = crate::ui::surface(tk)
         .w_full()
         .padding(tk.card_pad())
-        .gap(20.0)
+        .gap(tk.r(1.25))
         .child(
             row()
                 .w_full()
-                .gap(12.0)
+                .gap(tk.r(0.75))
                 .items_start()
                 .justify_between()
                 .child(
                     col()
                         .min_w(0.0)
                         .grow(1.0)
-                        .gap(8.0)
+                        .gap(tk.r(0.5))
                         .child(
                             row()
-                                .gap(8.0)
+                                .gap(tk.r(0.5))
                                 .center_y()
                                 .child(ic(&I::DATABASE, 20.0, tk.fg))
                                 .child(
@@ -516,8 +516,8 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         c = c.child(
             row()
                 .w_full()
-                .padding(12.0)
-                .gap(8.0)
+                .padding(tk.r(0.75))
+                .gap(tk.r(0.5))
                 .items_start()
                 .radius(tk.r(0.5))
                 .border(1.0, tk.border)
@@ -539,8 +539,8 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                         tk.muted_fg,
                         |a: &mut App| ds(a).notice = None,
                     )
-                    .mt(-6.0)
-                    .mr(-6.0),
+                    .mt(-tk.r(0.375))
+                    .mr(-tk.r(0.375)),
                 ),
         );
     }
@@ -567,14 +567,20 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         &t("chainAnalysis:workbench.chooseFile"),
         !busy,
     );
-    let mut form = col().w(0.0).grow(1.2).min_w(0.0).gap(16.0).child(
+    let mut form = col().w(0.0).grow(1.2).min_w(0.0).gap(tk.r(1.0)).child(
         col()
             .w_full()
-            .padding(16.0)
+            .padding(tk.r(1.0))
             .radius(tk.r(0.5))
             .border(1.0, tk.border)
             .border_layout()
-            .child(text(src).font(small).color(tk.muted_fg).wrap().mb(12.0))
+            .child(
+                text(src)
+                    .font(small)
+                    .color(tk.muted_fg)
+                    .wrap()
+                    .mb(tk.r(0.75)),
+            )
             .child(row().child(if busy {
                 choose
             } else {
@@ -594,7 +600,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     &t(&format!("chainAnalysis:datasets.manifest.{f}")),
                     "",
                     false,
-                    32.0,
+                    tk.r(2.0),
                     !busy,
                     None,
                 ),
@@ -613,7 +619,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             &d.chain,
             vec![opt("bitcoin", "Bitcoin"), opt("liquid", "Liquid")],
             !busy,
-            32.0,
+            tk.r(2.0),
             |a: &mut App, v: &str| ds(a).chain = v.to_owned(),
         ),
     ));
@@ -637,7 +643,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             &d.network,
             nets,
             !busy,
-            32.0,
+            tk.r(2.0),
             |a: &mut App, v: &str| ds(a).network = v.to_owned(),
         ),
     ));
@@ -656,7 +662,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 opt("public", t("chainAnalysis:datasets.public")),
             ],
             !busy,
-            32.0,
+            tk.r(2.0),
             |a: &mut App, v: &str| ds(a).visibility = v.to_owned(),
         ),
     ));
@@ -672,7 +678,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             &d.format,
             vec![opt("csv", "CSV"), opt("jsonl", "JSONL")],
             !busy,
-            32.0,
+            tk.r(2.0),
             |a: &mut App, v: &str| ds(a).format = v.to_owned(),
         ),
     ));
@@ -691,7 +697,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .map(|x| opt(*x, *x))
                 .collect(),
             !busy,
-            32.0,
+            tk.r(2.0),
             |a: &mut App, v: &str| ds(a).adapter = v.to_owned(),
         ),
     ));
@@ -705,19 +711,19 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             &t("chainAnalysis:datasets.replaces"),
             "",
             true,
-            32.0,
+            tk.r(2.0),
             !busy,
             None,
         ),
     ));
-    let mut grid = col().w_full().gap(12.0);
+    let mut grid = col().w_full().gap(tk.r(0.75));
     let mut it = fields.into_iter();
     while let Some(a) = it.next() {
         let b = it.next().unwrap_or_else(col);
         grid = grid.child(
             row()
                 .w_full()
-                .gap(12.0)
+                .gap(tk.r(0.75))
                 .child(a.w(0.0).grow(1.0))
                 .child(b.w(0.0).grow(1.0)),
         );
@@ -805,8 +811,8 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         form = form.child(
             col()
                 .w_full()
-                .padding(16.0)
-                .gap(12.0)
+                .padding(tk.r(1.0))
+                .gap(tk.r(0.75))
                 .radius(tk.r(0.5))
                 .border(1.0, tk.border)
                 .border_layout()
@@ -819,7 +825,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .child(
                     row()
                         .w_full()
-                        .gap(12.0)
+                        .gap(tk.r(0.75))
                         .child(f(
                             &t("chainAnalysis:datasets.rows"),
                             p.get("row_count").unwrap_or(&Value::Null),
@@ -867,10 +873,10 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             .cloned()
             .unwrap_or_default(),
     );
-    let mut installed = col().w(0.0).grow(1.0).min_w(0.0).gap(12.0).child(
+    let mut installed = col().w(0.0).grow(1.0).min_w(0.0).gap(tk.r(0.75)).child(
         row()
             .w_full()
-            .gap(12.0)
+            .gap(tk.r(0.75))
             .center_y()
             .justify_between()
             .child(
@@ -908,7 +914,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             text(t("chainAnalysis:datasets.empty"))
                 .font(small)
                 .color(tk.muted_fg)
-                .padding(16.0),
+                .padding(tk.r(1.0)),
         );
     }
     for (i, pack) in items.iter().enumerate() {
@@ -929,7 +935,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         let mut r = col()
             .key(format!("ds-pack-{id}"))
             .w_full()
-            .padding(12.0)
+            .padding(tk.r(0.75))
             .hover(tk.muted.alpha(0.3))
             .role("button")
             .label(
@@ -941,7 +947,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             .focusable(!d.inspecting)
             .child(
                 row()
-                    .gap(4.0)
+                    .gap(tk.r(0.25))
                     .child(
                         text(
                             pack.pointer("/manifest/name")
@@ -961,9 +967,9 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     g("visibility"),
                     g("row_count")
                 ))
-                .font(tk.px(10.0, 400.0))
+                .font(tk.t3xs(400.0))
                 .color(tk.muted_fg)
-                .mt(4.0),
+                .mt(tk.r(0.25)),
             );
         if i > 0 {
             r = r.border_sides([1.0, 0.0, 0.0, 0.0], tk.border);
@@ -1031,7 +1037,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     c = c.child(
         row()
             .w_full()
-            .gap(20.0)
+            .gap(tk.r(1.25))
             .items_start()
             .child(form)
             .child(installed),
@@ -1048,8 +1054,8 @@ fn selected_view(_app: &App, tk: &Tk, sel: &Value, busy: bool) -> El {
         .to_owned();
     let mut c = col()
         .w_full()
-        .padding(16.0)
-        .gap(12.0)
+        .padding(tk.r(1.0))
+        .gap(tk.r(0.75))
         .radius(tk.r(0.5))
         .border(1.0, tk.border)
         .border_layout()
@@ -1066,7 +1072,7 @@ fn selected_view(_app: &App, tk: &Tk, sel: &Value, busy: bool) -> El {
         )
         .child(
             col()
-                .gap(12.0)
+                .gap(tk.r(0.75))
                 .children(kit::fact(
                     tk,
                     &t("chainAnalysis:id"),
@@ -1128,7 +1134,7 @@ fn selected_view(_app: &App, tk: &Tk, sel: &Value, busy: bool) -> El {
                 !busy,
             )
         };
-        let mut r = row().gap(8.0).child(if busy {
+        let mut r = row().gap(tk.r(0.5)).child(if busy {
             b
         } else {
             b.on_press(move |a: &mut App| {
@@ -1144,7 +1150,7 @@ fn selected_view(_app: &App, tk: &Tk, sel: &Value, busy: bool) -> El {
         }
         c = c.child(
             col()
-                .gap(8.0)
+                .gap(tk.r(0.5))
                 .child(
                     text(t("chainAnalysis:datasets.discardHelp"))
                         .font(tk.txs(400.0))
@@ -1192,7 +1198,7 @@ fn selected_view(_app: &App, tk: &Tk, sel: &Value, busy: bool) -> El {
         };
         let rev = sel.get("revision").cloned().unwrap_or(json!(0));
         let mut r = row()
-            .gap(8.0)
+            .gap(tk.r(0.5))
             .flex_wrap()
             .child(if !busy && status == "active" {
                 replace.on_press(move |a: &mut App| {
@@ -1281,32 +1287,37 @@ fn query_view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let small = tk.txs(400.0);
     let has_dataset = d.selected.is_some();
     let value = val(app, "dsq.value");
-    let mut form = row().w_full().gap(12.0).flex_wrap().items_end().child(
-        field(
-            tk,
-            &t("chainAnalysis:datasets.matchBy"),
-            select(
-                app,
+    let mut form = row()
+        .w_full()
+        .gap(tk.r(0.75))
+        .flex_wrap()
+        .items_end()
+        .child(
+            field(
                 tk,
-                layer,
-                "dsq-mode",
                 &t("chainAnalysis:datasets.matchBy"),
-                &d.q_mode,
-                vec![
-                    opt("subject", t("chainAnalysis:datasets.subject")),
-                    kit::Opt {
-                        value: "label".into(),
-                        label: t("chainAnalysis:datasets.label"),
-                        disabled: !has_dataset,
-                    },
-                ],
-                true,
-                32.0,
-                |a: &mut App, v: &str| ds(a).q_mode = v.to_owned(),
-            ),
-        )
-        .w(140.0),
-    );
+                select(
+                    app,
+                    tk,
+                    layer,
+                    "dsq-mode",
+                    &t("chainAnalysis:datasets.matchBy"),
+                    &d.q_mode,
+                    vec![
+                        opt("subject", t("chainAnalysis:datasets.subject")),
+                        kit::Opt {
+                            value: "label".into(),
+                            label: t("chainAnalysis:datasets.label"),
+                            disabled: !has_dataset,
+                        },
+                    ],
+                    true,
+                    tk.r(2.0),
+                    |a: &mut App, v: &str| ds(a).q_mode = v.to_owned(),
+                ),
+            )
+            .w(140.0),
+        );
     let label = t(if d.q_mode == "subject" {
         "chainAnalysis:datasets.subject"
     } else {
@@ -1316,7 +1327,17 @@ fn query_view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         field(
             tk,
             &label,
-            input(tk, app, "dsq.value", &label, "", false, 32.0, true, None),
+            input(
+                tk,
+                app,
+                "dsq.value",
+                &label,
+                "",
+                false,
+                tk.r(2.0),
+                true,
+                None,
+            ),
         )
         .min_w(240.0)
         .grow(1.0),
@@ -1344,7 +1365,7 @@ fn query_view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                         &d.q_chain,
                         vec![opt("bitcoin", "Bitcoin"), opt("liquid", "Liquid")],
                         true,
-                        32.0,
+                        tk.r(2.0),
                         |a: &mut App, v: &str| ds(a).q_chain = v.to_owned(),
                     ),
                 )
@@ -1363,7 +1384,7 @@ fn query_view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                         &d.q_network,
                         nets,
                         true,
-                        32.0,
+                        tk.r(2.0),
                         |a: &mut App, v: &str| ds(a).q_network = v.to_owned(),
                     ),
                 )
@@ -1386,7 +1407,7 @@ fn query_view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     opt("public", t("chainAnalysis:workbench.public")),
                 ],
                 true,
-                32.0,
+                tk.r(2.0),
                 |a: &mut App, v: &str| ds(a).q_observer = v.to_owned(),
             ),
         )
@@ -1409,8 +1430,8 @@ fn query_view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     });
     let mut c = col()
         .w_full()
-        .pt(20.0)
-        .gap(12.0)
+        .pt(tk.r(1.25))
+        .gap(tk.r(0.75))
         .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
         .child(
             text(t("chainAnalysis:datasets.query"))

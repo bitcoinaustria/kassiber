@@ -67,5 +67,7 @@ mod transaction_dashboard;
 mod transaction_graph;
 #[path = "black_box/transfer_batch.rs"]
 mod transfer_batch;
+#[path = "black_box/verify_qr.rs"]
+mod verify_qr;
 #[path = "black_box/wallet_completeness.rs"]
 mod wallet_completeness;

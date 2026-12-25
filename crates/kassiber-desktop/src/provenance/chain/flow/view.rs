@@ -273,7 +273,7 @@ impl Diagram<'_> {
             .justify_center()
             .px(tk.r(0.75))
             .gap(tk.r(0.1875))
-            .radius(tk.r(0.65))
+            .radius(tk.r(0.625))
             .role("button")
             .label(format!("{action} · {meta} · {value} · {info}"))
             .help(format!("{action}\n{info}\n{value}"))

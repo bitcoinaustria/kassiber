@@ -44,18 +44,26 @@ pub(crate) fn search_input(tk: &Tk, input: rune_kit::TextInput) -> El {
         .focus_within_ring(1.5, -1.5, tk.sidebar_fg)
 }
 
-/// `.kb-surface`: 0.75 rem radius, 1 px border at 70 %, card fill, soft two-layer shadow.
+/// The one card (docs/design.md): the card tone, a continuous corner, a soft lift, and in the
+/// light theme a hairline edge. Panels, stat tiles and Overview widgets all start here. A card
+/// whose children reach its edges adds `.clip_rounded(tk.card_radius())`.
 pub fn surface(tk: &Tk) -> El {
-    let (a, b) = if tk.dark {
-        (0.35, 0.20)
+    carded(tk, col())
+}
+
+/// `surface` on an element of another shape (a row).
+pub fn carded(tk: &Tk, e: El) -> El {
+    let (a, b) = if tk.dark { (0.30, 0.22) } else { (0.04, 0.035) };
+    // White on near-white needs an edge, and a clipped card loses its shadow to its own clip.
+    let edge = if tk.dark {
+        Color::TRANSPARENT
     } else {
-        (0.035, 0.035)
+        tk.border.alpha(tk.border.a * 0.7)
     };
-    col()
-        .radius(tk.r(0.75))
+    e.border(1.0, edge)
+        .radius(tk.card_radius())
+        .continuous_corners()
         .fill(tk.card)
-        .border(1.0, tk.border.alpha(tk.border.a * 0.7))
-        .border_layout()
         .box_shadow(Shadow {
             y: 1.0,
             blur: 2.0,
@@ -63,8 +71,9 @@ pub fn surface(tk: &Tk) -> El {
             ..Shadow::default()
         })
         .box_shadow(Shadow {
-            y: 10.0,
-            blur: 30.0,
+            y: 8.0,
+            blur: 24.0,
+            spread: -4.0,
             color: Color::BLACK.alpha(b),
             ..Shadow::default()
         })
@@ -149,14 +158,9 @@ pub fn private_editor(tk: &Tk, editor: El, edit: &rune::TextEdit, hidden: bool) 
     let mut frame = col()
         .w_full()
         .radius(tk.r(0.375))
-        .border(
-            1.0,
-            if hidden && edit.focused {
-                tk.ring
-            } else {
-                tk.input
-            },
-        )
+        .border(1.0, if edit.focused { tk.ring } else { tk.input })
+        // The field paints its own fill: keep it inside the border, or only the corners show.
+        .clip_rounded(tk.r(0.375))
         .child(inner);
     if hidden && !edit.text.is_empty() {
         frame = frame.child(
@@ -622,10 +626,10 @@ pub fn typo_page(tk: &Tk) -> El {
     ];
     const SIZES: [f32; 5] = [10.0, 10.8, 12.6, 14.4, 18.0];
     const WEIGHTS: [f32; 4] = [400.0, 500.0, 600.0, 700.0];
-    let mut page = col().padding(8.0).gap(0.0);
+    let mut page = col().padding(tk.r(0.5)).gap(0.0);
     for (si, s) in SIZES.iter().enumerate() {
         for (wi, w) in WEIGHTS.iter().enumerate() {
-            let mut r = row().gap(6.0);
+            let mut r = row().gap(tk.r(0.375));
             for (i, word) in WORDS.iter().enumerate() {
                 r = r.child(
                     text(*word)
@@ -695,9 +699,8 @@ pub fn switch(tk: &Tk, key: &str, checked: bool, label: &str) -> El {
 pub fn button_gallery(app: &crate::app::App) -> El {
     use crate::icons as I;
     use button::{Size, Variant};
-    fn line(items: Vec<El>) -> El {
-        row().gap(8.0).center_y().wrap().children(items)
-    }
+    let gap = app.prefs.scale * 8.0;
+    let line = |items: Vec<El>| -> El { row().gap(gap).center_y().wrap().children(items) };
     let half = |dark: bool| -> El {
         let tk = Tk::new(dark, app.prefs.scale);
         let t = if dark { "d" } else { "l" };
@@ -724,8 +727,8 @@ pub fn button_gallery(app: &crate::app::App) -> El {
             (Variant::Link, "Link"),
         ];
         let mut c = col()
-            .gap(10.0)
-            .padding(20.0)
+            .gap(tk.r(0.625))
+            .padding(tk.r(1.25))
             .fill(tk.background)
             .grow(1.0)
             .min_w(0.0);
@@ -833,7 +836,7 @@ pub fn button_gallery(app: &crate::app::App) -> El {
             .child(heading("In context"))
             .child(
                 row()
-                    .gap(8.0)
+                    .gap(tk.r(0.5))
                     .center_y()
                     .child(
                         text("Wallet export".to_owned())

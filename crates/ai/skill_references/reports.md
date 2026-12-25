@@ -431,10 +431,34 @@ verification appendix. The CSV export is a ZIP of machine-format tables
 (`summary.csv`, one file per table, `manifest.json`; exact decimals, ISO dates,
 `snake_case` headers): `--file report.csv` writes `report.zip`.
 
-When known, the seven-character Kassiber build commit appears in the final
-PDF footer and workbook print footers. Look for `kassiber_commit` in workbook
-properties and bundle manifests. It identifies the generating software and
-cannot authenticate a report. Standalone CSV files omit it.
+The exporting backend's version and, when known, seven-character commit
+appear in the final PDF footer and workbook print footers. Look for
+`kassiber_version` and `kassiber_commit` in workbook properties and bundle
+manifests. Standalone CSV files omit both. These labels cannot authenticate
+a report or prove an official installation.
+
+Ordinary exports use QR comparison only. On the CLI, `--proof` on
+`reports export-pdf`, `export-xlsx`, `export-csv`, `export-austrian-e1kv-pdf`
+and `export-source-funds-pdf` adds a Kassiber Proof. For a tax report it shows
+that Kassiber's tax engine calculated the totals, and it discloses the totals
+of all years and wallets. For an Austrian E 1kv it covers only that year's
+figures on the form.
+For a source of funds it shows that confirmed transactions lead to the deposit
+without naming any other transaction. It names the deposit, so a case that
+hides the deposit's transaction ID gets no proof. In the assistant, set `proof`
+on `ui_reports_export` or `ui_source_funds_export` only when the user asks. Links the blockchain does not show are
+counted as stated by the holder. Making one takes seconds to a minute and
+several gigabytes of memory. A proof never shows that the data is complete,
+who made the report or that coins are unspent. Never project private proof
+inputs or treat a file match as a proof.
+
+Every report and transaction export also saves a check code beside it,
+`<file or folder>.verify-qr.png`. Scanned, it opens
+https://kassiber.app/verify/ and compares the original file locally in the
+browser. The result's `verify_qr` reports `created`, `skipped` or `failed`; the
+export itself is complete either way. The code is unsigned. Never call it proof
+of origin, of a final report, or of correct tax figures. For a folder, pass on
+all its files unchanged. `--no-verify-qr` leaves the code out on the CLI.
 
 ```bash
 kassiber reports export-pdf --file report.pdf

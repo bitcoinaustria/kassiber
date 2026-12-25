@@ -5,6 +5,10 @@ use kassiber_custody::{
     snapshot::Snapshot, Stages,
 };
 use kassiber_store::rusqlite::Connection;
+use kassiber_tax_core::ledger::{
+    realized::{answer, realized},
+    request::LedgerRequest,
+};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -663,4 +667,56 @@ fn warnings(snapshot: &Snapshot, wallets: &[Value]) -> Vec<Value> {
             .map(|m| json!({"code":"ownership_index","message":m})),
     );
     warnings
+}
+
+/// What a proof of the book's calculation starts from.
+#[derive(PartialEq)]
+pub struct Calculation {
+    /// Exact finalized private operands. Never include them in a reply.
+    pub ledger: Vec<u8>,
+    /// What the proof will show of them: the country's rules, the method and
+    /// the yearly totals.
+    pub totals: Value,
+}
+
+/// The caller holds a read snapshot. `year` asks for that year's tax form
+/// instead of every year's totals.
+pub fn proof_request(
+    conn: &Connection,
+    profile: kassiber_pyjson::Value,
+    as_of: &str,
+    year: Option<i32>,
+) -> Result<Calculation, Refusal> {
+    let snapshot = loader::load_read_snapshot(conn, profile, as_of)
+        .map_err(load_error)?
+        .into_custody()
+        .map_err(load_error)?;
+    let profile = serde_json::to_value(&snapshot.profile)
+        .map_err(|_| Refusal::new("AppError", "invalid profile"))?;
+    with_ledger(&profile, &snapshot, |state, request, response, _| {
+        if !state.quarantines.is_empty() || !response.quarantines.is_empty() {
+            return Err(Refusal::new(
+                "AppError",
+                "calculation requires a ledger without quarantine",
+            ));
+        }
+        let request = request.ok_or_else(|| Refusal::new("AppError", "no ledger"))?;
+        let ledger = ledger_request::request_json(request).into_bytes();
+        let typed: LedgerRequest = serde_json::from_slice(&ledger)
+            .map_err(|_| Refusal::new("AppError", "invalid ledger"))?;
+        let refused = || Refusal::new("AppError", "no totals");
+        let years = realized(&typed, response).map_err(|_| refused())?;
+        let years = answer(&typed, years, year).map_err(|_| refused())?;
+        if years.as_array().is_none_or(Vec::is_empty) {
+            return Err(Refusal::new("AppError", "nothing was realized"));
+        }
+        Ok(Calculation {
+            ledger,
+            totals: json!({
+                "policy": typed.policy.country,
+                "method": typed.policy.method,
+                "years": years,
+            }),
+        })
+    })
 }

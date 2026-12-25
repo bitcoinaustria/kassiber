@@ -744,7 +744,7 @@ fn entry_mix(app: &App, tk: &Tk, snap: &Snapshot, card_w: f32, beside: bool) -> 
     let groups = group_entry_types(&snap.entry_types);
     let max = groups.iter().map(|e| e.count).fold(1.0, f64::max);
     // One column beside the table; two or three across the page when stacked.
-    let inner = card_w - 2.0 - 2.0 * tk.r(0.75);
+    let inner = card_w - 2.0 * tk.r(0.25);
     let cols = if beside {
         1
     } else if inner >= 900.0 {
@@ -756,8 +756,8 @@ fn entry_mix(app: &App, tk: &Tk, snap: &Snapshot, card_w: f32, beside: bool) -> 
     let item_w = ((inner - gap * (cols as f32 - 1.0)) / cols as f32).floor();
     let mut list = row()
         .w_full()
-        .px(tk.r(0.75))
-        .pb(tk.r(0.75))
+        .px(tk.r(0.25))
+        .pb(tk.r(0.5))
         .gap(gap)
         .flex_wrap();
     if groups.is_empty() {
@@ -860,7 +860,7 @@ fn entry_mix(app: &App, tk: &Tk, snap: &Snapshot, card_w: f32, beside: bool) -> 
         .min_w(0.0)
         .role("region")
         .label(t("journals:ledger.entryMix.title"))
-        .clip_rounded(tk.r(0.75))
+        .clip_rounded(tk.card_radius())
         .child(c::card_head(
             tk,
             t("journals:ledger.entryMix.title"),
@@ -1105,7 +1105,7 @@ fn entries(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snapshot, fallback_w: f3
         .min_w(0.0)
         .role("region")
         .label(t("journals:ledger.entries.title"))
-        .clip_rounded(tk.r(0.75))
+        .clip_rounded(tk.card_radius())
         .child(head)
         .child(table)
 }

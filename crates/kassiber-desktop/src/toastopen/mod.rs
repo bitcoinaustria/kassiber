@@ -39,7 +39,7 @@ pub const HOLD_AFTER: f64 = 4.0;
 /// accessible name.
 #[derive(Clone)]
 pub struct ToastAction {
-    /// `open` / `reveal`: part of the element key.
+    /// `open` / `reveal` / `code`: part of the element key.
     pub id: &'static str,
     pub label: String,
     /// The accessible name (names the file, so two toasts' actions stay distinct).
@@ -90,9 +90,10 @@ pub struct Saved {
     pub managed: bool,
 }
 
-/// Extensions "Open" hands to the default app: the documents Kassiber's exports write.
+/// Extensions "Open" hands to the default app: the documents Kassiber's exports write, and the
+/// images of their check codes.
 const OPENABLE: &[&str] = &[
-    "pdf", "xlsx", "csv", "tsv", "json", "jsonl", "md", "txt", "log", "zip",
+    "pdf", "png", "xlsx", "csv", "tsv", "json", "jsonl", "md", "txt", "log", "zip",
 ];
 
 impl Saved {
@@ -193,9 +194,42 @@ pub fn actions(saved: Option<Saved>) -> Vec<ToastAction> {
     out
 }
 
-/// [`actions`] for a path string: `managed` marks a file in the book's managed export folder.
+/// Opens the check code saved beside an export, while one belongs to its contents.
+pub fn code_action(saved: &Saved) -> Option<ToastAction> {
+    let code = crate::verify_qr::beside(&saved.path)?;
+    let target = Saved::new(&code.to_string_lossy(), false)?;
+    Some(ToastAction {
+        id: "code",
+        label: t("chrome:notifications.action.openVerifyQr"),
+        name: tr(
+            "chrome:notifications.action.openVerifyQrLabel",
+            &[("name", &saved.name())],
+        ),
+        run: Rc::new(move |a: &mut App| run(a, &target, Act::Open)),
+        look: ActionLook::Link,
+    })
+}
+
+/// [`actions`] for a path string, and its check code: `managed` marks a file in the book's
+/// managed export folder.
 pub fn for_path(path: &str, managed: bool) -> Vec<ToastAction> {
-    actions(Saved::new(path, managed))
+    let saved = Saved::new(path, managed);
+    let code = saved.as_ref().and_then(code_action);
+    actions(saved).into_iter().chain(code).collect()
+}
+
+/// What to pass on: a report PDF carries its own check page (`check_page`), any other export
+/// needs the check code saved beside it. None while no code belongs to the file.
+pub fn share_note(actions: &[ToastAction], path: &str, check_page: bool) -> Option<String> {
+    actions.iter().any(|a| a.id == "code").then(|| {
+        t(
+            if check_page && path.to_ascii_lowercase().ends_with(".pdf") {
+                "chrome:notifications.feedback.sharePdf"
+            } else {
+                "chrome:notifications.feedback.sharePair"
+            },
+        )
+    })
 }
 
 /// The success toast for a saved file, with its actions (none when the path is unknown).
@@ -209,6 +243,11 @@ pub fn saved_toast(
     managed: bool,
 ) {
     let acts = for_path(path, managed);
+    let own = key == Some("report-export");
+    let body = [body, share_note(&acts, path, own)]
+        .into_iter()
+        .flatten()
+        .reduce(|body, note| format!("{body}\n{note}"));
     app.toast_with(tone, title, body, key, acts);
 }
 
@@ -498,11 +537,11 @@ pub fn toast_key(action: &ToastAction, toast_id: u64) -> String {
     format!("sh-toast-{}-{toast_id}", action.id)
 }
 
-/// The actions on one line: shared `Link` buttons, or a primary button for an [`ActionLook`]
+/// The actions, on one line where they fit: shared `Link` buttons, or a primary button for an [`ActionLook`]
 /// that asks for one.
 pub fn links(tk: &Tk, actions: &[ToastAction], key: impl Fn(&ToastAction) -> String) -> El {
-    let mut r = row().gap(tk.r(0.75)).center_y();
-    for a in actions.iter().take(2) {
+    let mut r = row().flex_wrap().gap(tk.r(0.75)).center_y();
+    for a in actions.iter().take(3) {
         let run = a.run.clone();
         let (variant, icon) = match a.look {
             ActionLook::Link => (crate::ui::button::Variant::Link, None),
@@ -536,10 +575,10 @@ pub fn buttons(tk: &Tk, items: &[ToastAction], prefix: &str, open_width: Option<
     let mut actions = row().justify_end().flex_wrap().gap(tk.r(0.5));
     for action in items {
         let run = action.run.clone();
-        let icon = if action.id == "open" {
-            &I::EXTERNAL_LINK
-        } else {
-            &I::FOLDER_OPEN
+        let icon = match action.id {
+            "open" => &I::EXTERNAL_LINK,
+            "code" => &I::SCAN_LINE,
+            _ => &I::FOLDER_OPEN,
         };
         let mut control = button(
             tk,
@@ -701,6 +740,25 @@ mod tests {
     }
 
     #[test]
+    fn the_share_note_follows_the_file_and_its_code() {
+        let action = |id| ToastAction {
+            id,
+            label: String::new(),
+            name: String::new(),
+            run: Rc::new(|_| {}),
+            look: ActionLook::Link,
+        };
+        let with_code = [action("open"), action("code")];
+        let one = Some(t("chrome:notifications.feedback.sharePdf"));
+        let two = Some(t("chrome:notifications.feedback.sharePair"));
+        assert_eq!(share_note(&with_code, "/x/Exit.PDF", true), one);
+        assert_eq!(share_note(&with_code, "/x/exit.xlsx", true), two);
+        // A confirmation has no check page, so its PDF needs the code beside it.
+        assert_eq!(share_note(&with_code, "/x/payment.pdf", false), two);
+        assert_eq!(share_note(&[action("open")], "/x/exit.pdf", true), None);
+    }
+
+    #[test]
     fn macos_commands() {
         let p = Path::new("/Users/me/Exports/a b,c.pdf");
         assert_eq!(
@@ -807,6 +865,12 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["reveal"]
         );
+        std::fs::write(pdf.with_file_name("r.pdf.verify-qr.png"), b"code").unwrap();
+        let ids = |path: &Path| -> Vec<&'static str> {
+            let actions = for_path(&path.to_string_lossy(), false);
+            actions.iter().map(|a| a.id).collect()
+        };
+        assert_eq!(ids(&pdf), ["open", "reveal", "code"]);
         let script = temp("x.command", b"x");
         assert!(
             !Saved::new(&script.to_string_lossy(), false)

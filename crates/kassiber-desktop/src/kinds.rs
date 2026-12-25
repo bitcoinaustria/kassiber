@@ -250,6 +250,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.wallets.addresses",
     "ui.wallets.live_updates",
     "ui.wallets.verify_message",
+    "ui.source_funds.signers",
     "ui.wallets.labels",
     "ui.wallets.checkpoints.list",
     "ui.wallets.checkpoints.add",
@@ -569,12 +570,22 @@ pub fn is_book_mutation(kind: &str) -> bool {
         // Explicit and ticket-bound. Never retry these private reads on a refresh.
         && !matches!(
             kind,
-            "ui.reports.private_origins" | "ui.transactions.raw" | "ui.wallets.verify_message"
+            "ui.reports.private_origins"
+                | "ui.source_funds.signers"
+                | "ui.transactions.raw"
+                | "ui.wallets.verify_message"
         )
         && !ALLOWED_WHILE_LOCKED.contains(&kind)
         && !NOT_BOOK_BOUND.iter().any(|p| kind.starts_with(p))
         && !kind.ends_with(".cancel")
         && kind != "ui.profiles.switch"
+}
+
+/// Writes tracked by the export notification. Layout previews are separate reads.
+pub fn is_export(kind: &str) -> bool {
+    kind.starts_with("ui.reports.export_")
+        || kind.starts_with("ui.source_funds.export_")
+        || kind.starts_with("ui.transactions.export_")
 }
 
 #[cfg(test)]

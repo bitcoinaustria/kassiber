@@ -1,10 +1,10 @@
 //! The one tile every Overview widget draws in, in the manner of a phone's home-screen widget:
-//! a borderless, softly lifted surface with a large continuous corner, one padding, and the
+//! the app's card (`ui::surface`), one padding, and the
 //! widget's name as a small caption (glyph + name) above its content. A widget fills the
 //! [`Slot`] it is given and never grows the tile. Empty and loading contents look the same in
 //! every widget.
 
-use rune::{Color, El, Icon, LineCap, Shadow, Shape, TextStyle, canvas, col, el, row, text};
+use rune::{Color, El, Icon, LineCap, Shape, TextStyle, canvas, col, el, row, text};
 
 use super::model::Size;
 use crate::theme::Tk;
@@ -59,9 +59,9 @@ pub fn chrome_h(tk: &Tk) -> f32 {
     pad_top(tk) + caption_h(tk) + gap(tk) + pad_bottom(tk)
 }
 
-/// The tile's corner radius (a continuous curve).
+/// The tile's corner radius: every card's.
 pub fn radius(tk: &Tk) -> f32 {
-    tk.r(1.375)
+    tk.card_radius()
 }
 
 pub fn caption_h(tk: &Tk) -> f32 {
@@ -83,29 +83,12 @@ pub fn slot(tk: &Tk, size: Size, w: f32, h: f32, pv: bool) -> Slot {
     }
 }
 
-/// The tile surface, `w` × `h`: no border, the card tone, two soft shadows.
+/// The tile surface, `w` × `h`: the app's card.
 pub fn shell(tk: &Tk, key: String, label: String, w: f32, h: f32) -> El {
-    let (a, b) = if tk.dark { (0.30, 0.22) } else { (0.06, 0.07) };
-    col()
+    crate::ui::surface(tk)
         .key(key)
         .size(w, h)
-        .radius(radius(tk))
-        .continuous_corners()
         .clip_rounded(radius(tk))
-        .fill(tk.card)
-        .box_shadow(Shadow {
-            y: 1.0,
-            blur: 2.0,
-            color: Color::BLACK.alpha(a),
-            ..Shadow::default()
-        })
-        .box_shadow(Shadow {
-            y: 8.0,
-            blur: 24.0,
-            spread: -4.0,
-            color: Color::BLACK.alpha(b),
-            ..Shadow::default()
-        })
         .role("region")
         .label(label)
         .px(pad(tk))

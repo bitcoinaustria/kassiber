@@ -26,7 +26,7 @@ fn line(tk: &Tk, id: String, label: String) -> El {
         .center_y()
         .gap(tk.r(0.75))
         .px(tk.r(1.))
-        .py(tk.r(0.86))
+        .py(tk.r(0.875))
 }
 fn mark(tk: &Tk, icon: &'static rune::Icon, ink: rune::Color, d: f32) -> El {
     row()
@@ -46,7 +46,7 @@ fn money(tk: &Tk, label: String, color: rune::Color) -> El {
 fn banner(tk: &Tk, message: &str) -> El {
     row()
         .w_full()
-        .gap(tk.r(0.55))
+        .gap(tk.r(0.5))
         .center_y()
         .child(ic(&I::CIRCLE_ALERT, tk.r(1.), tk.warn.text))
         .child(
@@ -62,10 +62,10 @@ fn banner(tk: &Tk, message: &str) -> El {
 fn holdings(a: &App, tk: &Tk, g: &Group) -> El {
     let mut body = col()
         .w_full()
-        .gap(tk.r(0.72))
+        .gap(tk.r(0.75))
         .padding(tk.card_pad())
         .child(text(key("total")).font(tk.tsm(450.)).color(tk.muted_fg));
-    let mut amounts = row().center_y().flex_wrap().gap(tk.r(0.8)).child(
+    let mut amounts = row().center_y().flex_wrap().gap(tk.r(0.75)).child(
         text(amount(g.balance_msat))
             .font(
                 rune::TextStyle::new(tk.r(1.94), 600.)
@@ -175,7 +175,7 @@ fn accounts(a: &App, tk: &Tk, g: &Group, wide: bool) -> El {
         {
             info.push_str(&format!("   ·   {}", coins(n)));
         }
-        let name = row().w_full().center_y().gap(tk.r(0.36)).child(
+        let name = row().w_full().center_y().gap(tk.r(0.375)).child(
             revealed(c.name.clone(), Cut::Middle)
                 .font(tk.tsm(600.))
                 .color(tk.fg)
@@ -193,7 +193,7 @@ fn accounts(a: &App, tk: &Tk, g: &Group, wide: bool) -> El {
                 .fill(tone(tk, i)),
         )
         .child(
-            col().w(0.).grow(1.).gap(tk.r(0.12)).child(name).child(
+            col().w(0.).grow(1.).gap(tk.r(0.125)).child(name).child(
                 revealed(info, Cut::End)
                     .font(tk.txs(400.))
                     .color(tk.muted_fg),
@@ -202,7 +202,7 @@ fn accounts(a: &App, tk: &Tk, g: &Group, wide: bool) -> El {
         let mut right =
             col()
                 .items_end()
-                .gap(tk.r(0.12))
+                .gap(tk.r(0.125))
                 .child(money(tk, amount(c.balance_msat), tk.fg));
         if !a.prefs.hide_sensitive() {
             if c.stale {
@@ -314,7 +314,7 @@ fn repeated(a: &App, tk: &Tk, g: &Group, leg: &Value) -> El {
                 .w_full()
                 .center_y()
                 .gap(tk.r(0.5))
-                .py(tk.r(0.4))
+                .py(tk.r(0.375))
                 .child(
                     revealed(format!("{date} · {id}"), Cut::Middle)
                         .font(tk.txs(400.))
@@ -375,7 +375,7 @@ fn transaction(a: &App, tk: &Tk, g: &Group, p: &Page, i: usize, tx: &Value) -> E
         col()
             .w(0.)
             .grow(1.)
-            .gap(tk.r(0.12))
+            .gap(tk.r(0.125))
             .child(revealed(title, Cut::Middle).font(tk.tsm(550.)).color(tk.fg))
             .child(
                 revealed(sub, Cut::End)
@@ -585,7 +585,7 @@ pub(super) fn view(a: &App, cx: &mut rune::Cx<App>, tk: &Tk) -> El {
             col()
                 .grow(1.)
                 .w(0.)
-                .gap(tk.r(0.1))
+                .gap(tk.r(0.125))
                 .child(
                     revealed(g.label.clone(), Cut::Middle)
                         .font(tk.txl(600.))

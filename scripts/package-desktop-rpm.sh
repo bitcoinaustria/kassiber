@@ -107,7 +107,9 @@ if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
   esac
   tar_args+=(--mtime="@$SOURCE_DATE_EPOCH")
 fi
-tar "${tar_args[@]}" -C "$topdir/payload" -czf \
+# Ephemeral source tarball for rpmbuild's %prep step; fast gzip avoids wasting
+# single-threaded compression on a scratch file that rpmbuild immediately unpacks.
+tar "${tar_args[@]}" -C "$topdir/payload" -I 'gzip -1' -cf \
   "$topdir/SOURCES/kassiber-desktop-rootfs.tar.gz" .
 install -m 0644 "$license" "$topdir/SOURCES/LICENSE"
 rendered_spec="$topdir/SPECS/kassiber.spec"

@@ -379,7 +379,7 @@ fn payment(tk: &Tk, row: &Value) -> El {
 fn boxed(tk: &Tk) -> El {
     col()
         .w_full()
-        .px(tk.r(0.65))
+        .px(tk.r(0.625))
         .py(tk.r(0.625))
         .gap(tk.r(0.25))
         .border_sides([0., 0., 1., 0.], tk.fg.alpha(0.055))

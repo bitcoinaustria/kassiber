@@ -423,7 +423,7 @@ fn refresh_status(app: &App, tk: &Tk) -> El {
         .items_start()
         // The dot sits on the state's line (under the `text-xs` caption and the `gap-0.5`).
         .child(
-            col().w(tk.r(1.0)).pt(tk.r(1.125)).child(
+            col().w(tk.r(1.0)).pt(tk.r(1.0) + tk.r(0.125)).child(
                 row()
                     .w_full()
                     .h(tk.r(1.25))

@@ -353,7 +353,7 @@ pub(super) fn dialog(a: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
         } else {
             col()
                 .w_full()
-                .padding(tk.r(0.8))
+                .padding(tk.r(0.75))
                 .radius(tk.r(0.5))
                 .fill(tk.muted.alpha(0.5))
                 .child(

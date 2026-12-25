@@ -1145,7 +1145,7 @@ pub fn view(
                 .key(edge_key)
                 .absolute(mid[0] - 10.0, mid[1] - 10.0)
                 .size(20.0, 20.0)
-                .radius(10.0)
+                .radius(tk.r(0.625))
                 .focus_ring(1.5, 1., tk.ring)
                 .role("button")
                 .label(e.label.clone())
@@ -1260,8 +1260,8 @@ pub fn view(
         let fit_label = t("chainAnalysis:graph.fit");
         let mut controls = row()
             .absolute(12.0, 12.0)
-            .padding(4.0)
-            .gap(4.0)
+            .padding(tk.r(0.25))
+            .gap(tk.r(0.25))
             .center_y()
             .radius((tk.r(1.75) + 8.0) / 2.0)
             .border(1.0, tk.border)
@@ -1394,10 +1394,10 @@ pub fn view(
                 if w >= tk.r(39.0) { 12.0 } else { h - 92.0 },
             )
             .w(164.0)
-            .radius(8.0)
+            .radius(tk.r(0.5))
             .border(1.0, tk.border)
             .border_layout()
-            .clip_rounded(8.0)
+            .clip_rounded(tk.r(0.5))
             .fill(tk.card.alpha(0.95))
             .child(
                 el().key(format!("sof-g-{key}-mini"))
@@ -1434,8 +1434,8 @@ pub fn view(
                 .color(tk.muted_fg)
                 .align(rune::Align::Center)
                 .w_full()
-                .px(6.0)
-                .pb(6.0),
+                .px(tk.r(0.375))
+                .pb(tk.r(0.375)),
             );
         let help = text(t("sourceFunds:journey.graphKeys"))
             .font(tk.txs(400.0))
@@ -1800,7 +1800,7 @@ fn node_card(
         .absolute(sx - 99.0, sy - 29.0)
         .size(198.0, 58.0)
         .scale(cam.s)
-        .radius(8.0)
+        .radius(tk.r(0.5))
         .fill(fill)
         .border(if selected { 2.5 } else { 1.0 }, stroke)
         .hover(tk.fg.alpha(0.04))

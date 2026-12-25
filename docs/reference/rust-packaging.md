@@ -38,6 +38,17 @@ call` leaves; the `native-chat` and `native-mcp` gates are gone
 ([native chat](rust-native-chat.md)). Desktop kinds the backend does not
 serve answer `not_implemented`.
 
+### The proof program
+
+`kassiber-proof` makes and checks [Kassiber Proofs](kassiber-proof.md). It is a
+workspace of its own, so the proof system never links into `kassiber`. The
+release workflow builds its two programs once on Linux, compares them with
+the pinned list and hands them to every platform. `scripts/build-proof.sh`
+builds the helper, and the packaging scripts take it with `--proof` (CLI) and
+`--proof-bin` (desktop). It lies beside `kassiber` in every package. Without
+it a package works and offers no proofs. Making a proof needs no compiler,
+download or toolchain on the user's machine.
+
 ## Files beside the executable
 
 Everything else the backend needs is compiled in with `include_str!` /
@@ -102,7 +113,9 @@ locally and writes `dist/linux-x64/`. It builds on the host, not in the release
 container, so its binaries follow the host's glibc and toolchain; use
 `scripts/reproduce.sh` to rebuild release bytes. It preflights `dpkg-deb`, `rpmbuild`/`rpm2cpio`/`cpio`,
 `appimagetool` and an AppImage runtime file (`--appimage-runtime`) and stops
-unless `--allow-partial` is given. It never downloads anything itself, and the
+unless `--allow-partial` is given. `--proof-programs` names the folder with the
+[proof programs](kassiber-proof.md#building), because every package carries
+`kassiber-proof`. It never downloads anything itself, and the
 desktop packaging script hands appimagetool the runtime file so it does not
 either.
 
@@ -326,7 +339,7 @@ Bash (MSVC build tools, rustup, `jq` for the smoke's JSON assertions, 7-Zip,
 WiX Toolset v3 and NSIS):
 
 ```bash
-./scripts/build-windows-x64-rust-app.sh
+./scripts/build-windows-x64-rust-app.sh --proof-programs ../proof-programs
 ```
 
 It builds and smokes `kassiber.exe` (operator unlock included), writes the CLI

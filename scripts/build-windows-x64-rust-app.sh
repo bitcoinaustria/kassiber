@@ -18,13 +18,17 @@ TRIPLE="x86_64-pc-windows-msvc"
 TARGET="windows-x64"
 output="$ROOT/dist/windows-x64"
 channel="dev"
+proof_programs="${KASSIBER_PROOF_PROGRAMS:-}"
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --proof-programs) proof_programs="${2:-}"; shift 2 ;;
     --output) output="${2:-}"; shift 2 ;;
     --channel) channel="${2:-}"; shift 2 ;;
     -h|--help)
-      echo "Usage: scripts/build-windows-x64-rust-app.sh [--output DIR] [--channel dev|prerelease|release]"
+      echo "Usage: scripts/build-windows-x64-rust-app.sh --proof-programs DIR [--output DIR] [--channel dev|prerelease|release]"
+      echo "DIR (default \$KASSIBER_PROOF_PROGRAMS) holds report.elf and funds.elf, from"
+      echo "crates/kassiber-proof/guests/build.sh or a release's kassiber-proof-programs.tar.gz."
       exit 0
       ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
@@ -38,6 +42,10 @@ esac
 for command in cargo rustup 7z jq candle light makensis; do
   command -v "$command" >/dev/null 2>&1 || { echo "Missing required tool: $command" >&2; exit 2; }
 done
+if [ ! -f "$proof_programs/report.elf" ] || [ ! -f "$proof_programs/funds.elf" ]; then
+  echo "Missing the proof programs: pass --proof-programs DIR (see --help)." >&2
+  exit 2
+fi
 [ ! -e "$output" ] || { echo "Output directory already exists: $output" >&2; exit 2; }
 
 run() {
@@ -71,6 +79,9 @@ if [ -z "$release_tool" ]; then
   release_tool="$ROOT/target/release/kassiber-release.exe"
 fi
 binary="$work/dist/kassiber.exe"
+run "$ROOT/scripts/build-proof.sh" --target "$TRIPLE" --programs "$proof_programs" \
+  --output "$work/dist"
+proof="$work/dist/kassiber-proof.exe"
 
 run "$release_tool" build-info --output "$work/BUILD_INFO.json" \
   --version "$version" --commit "$commit" --ref "$(git rev-parse --abbrev-ref HEAD)" \
@@ -79,7 +90,7 @@ run "$release_tool" build-info --output "$work/BUILD_INFO.json" \
 run "$ROOT/scripts/smoke-packaged-cli.sh" --cli "$binary" --scratch "$work/smoke" \
   --expect-commit "$short_commit" --operator-unlock
 
-run "$ROOT/scripts/package-cli-archive.sh" --binary "$binary" \
+run "$ROOT/scripts/package-cli-archive.sh" --binary "$binary" --proof "$proof" \
   --build-info "$work/BUILD_INFO.json" --name "kassiber-cli-$TARGET" --format zip \
   --output-dir "$output"
 
@@ -88,7 +99,7 @@ run "$ROOT/scripts/package-cli-archive.sh" --binary "$binary" \
 run "$ROOT/scripts/build-desktop-release.sh"
 run "$ROOT/crates/kassiber-desktop/packaging/windows/build-installers.sh" \
   --rune-bin "${CARGO_TARGET_DIR:-$ROOT/crates/kassiber-desktop/target}/release/kassiber-desktop.exe" \
-  --kassiber-bin "$binary" --build-info "$work/BUILD_INFO.json" \
+  --kassiber-bin "$binary" --proof-bin "$proof" --build-info "$work/BUILD_INFO.json" \
   --version "$version" --output "$output"
 "$binary" --version | grep "$short_commit"
 test -s "$output/kassiber-$TARGET.msi"

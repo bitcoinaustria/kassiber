@@ -789,7 +789,7 @@ fn review_queue(app: &App, tk: &Tk) -> El {
                 })
                 .role("button")
                 .label(format!(
-                    "{} {from} -> {to}",
+                    "{} {from} → {to}",
                     super::link_type_label(model::s(l, "link_type"))
                 ))
                 .checked(active)
@@ -825,7 +825,7 @@ fn review_queue(app: &App, tk: &Tk) -> El {
                         .mt(tk.r(0.5))
                         .gap(tk.r(0.25))
                         .child(
-                            text(format!("{from} -> {to}"))
+                            text(format!("{from} → {to}"))
                                 .font(tk.txs(400.0))
                                 .color(tk.muted_fg)
                                 .wrap_anywhere(),

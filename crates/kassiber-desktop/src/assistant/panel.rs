@@ -196,7 +196,7 @@ fn resize_handle(tk: &Tk) -> El {
         .child(
             el().w(1.0)
                 .h_full()
-                .ml(6.0)
+                .ml(tk.r(0.375))
                 .fill(Color::TRANSPARENT)
                 .hover(tk.ring),
         )

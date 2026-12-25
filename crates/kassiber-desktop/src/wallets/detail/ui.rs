@@ -24,7 +24,7 @@ pub fn card(tk: &Tk) -> El {
     crate::ui::surface(tk)
         .w_full()
         .min_w(0.0)
-        .clip_rounded(tk.r(0.75))
+        .clip_rounded(tk.card_radius())
 }
 
 /// A card header strip: `border-b px-3 py-2.5 sm:px-4`.
@@ -106,7 +106,7 @@ pub fn input(
         .key(format!("{key}-field"))
         .single_line()
         .px(tk.r(0.75))
-        .py(tk.r(0.4))
+        .py(tk.r(0.375))
         .placeholder(placeholder.to_owned(), tk.muted_fg)
         .caret(tk.fg, tk.primary.alpha(0.3))
         .label(label.to_owned())
@@ -139,7 +139,7 @@ pub fn input_submit(
         .key(format!("{key}-field"))
         .single_line()
         .px(tk.r(0.75))
-        .py(tk.r(0.4))
+        .py(tk.r(0.375))
         .placeholder(placeholder.to_owned(), tk.muted_fg)
         .caret(tk.fg, tk.primary.alpha(0.3))
         .label(label.to_owned())
@@ -249,7 +249,7 @@ pub fn checkbox_box(tk: &Tk, on: bool, enabled: bool) -> El {
     let b = row()
         .size(tk.r(1.0), tk.r(1.0))
         .center()
-        .radius(4.0)
+        .radius(tk.r(0.25))
         .opacity(if enabled { 1.0 } else { 0.5 });
     if on {
         b.fill(tk.primary)

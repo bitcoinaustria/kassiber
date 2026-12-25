@@ -255,6 +255,7 @@ sha256sums=('{license_sha256}'
 
 package() {{
   install -Dpm755 "${{srcdir}}/kassiber-cli-linux-x64/kassiber"     "${{pkgdir}}/usr/bin/kassiber"
+  install -Dpm755 "${{srcdir}}/kassiber-cli-linux-x64/kassiber-proof"     "${{pkgdir}}/usr/bin/kassiber-proof"
   install -Dpm644 "${{srcdir}}/LICENSE"     "${{pkgdir}}/usr/share/licenses/${{pkgname}}/LICENSE"
 }}
 "#
@@ -411,7 +412,7 @@ pub fn cli_formula(
       (bin/"kassiber").write_env_script libexec/"Kassiber.app/Contents/Resources/bin/kassiber",
                                        KASSIBER_HOMEBREW_PACKAGE: "formula"
     else
-      bin.install "kassiber"
+      bin.install "kassiber", "kassiber-proof"
     end
   end
 

@@ -791,7 +791,7 @@ fn checkbox(tk: &Tk, on: bool) -> El {
     let b = row()
         .size(tk.r(1.0), tk.r(1.0))
         .center()
-        .radius(4.0)
+        .radius(tk.r(0.25))
         .a11y_hidden();
     if on {
         b.fill(tk.primary)

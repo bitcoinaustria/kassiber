@@ -306,6 +306,8 @@ class RpmArtifactPublicationSafetyTest(unittest.TestCase):
                     str(ROOT / "scripts/package-cli-rpm.sh"),
                     "--binary",
                     str(binary),
+                    "--proof",
+                    str(binary),
                     "--version",
                     "1.2.3",
                     "--architecture",
@@ -366,6 +368,8 @@ class RpmPackagingTest(unittest.TestCase):
                     str(ROOT / "scripts/package-cli-rpm.sh"),
                     "--binary",
                     str(binary),
+                    "--proof",
+                    str(binary),
                     "--version",
                     "1.2.3",
                     "--architecture",
@@ -413,6 +417,8 @@ class RpmPackagingTest(unittest.TestCase):
                 )
                 self.assertEqual(metadata, f"{package} 1.2.3 x86_64")
 
+            cli_files = subprocess.check_output(["rpm", "-qpl", str(cli_rpm)], text=True)
+            self.assertIn("/usr/bin/kassiber-proof\n", cli_files)
             cli_requires = subprocess.check_output(
                 ["rpm", "-qp", "--requires", str(cli_rpm)], text=True
             )
@@ -588,6 +594,8 @@ class RpmPackagingTest(unittest.TestCase):
                 [
                     str(ROOT / "scripts/package-cli-rpm.sh"),
                     "--binary",
+                    str(binary),
+                    "--proof",
                     str(binary),
                     "--version",
                     version,

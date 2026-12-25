@@ -469,7 +469,7 @@ fn inspection_hints(local: &Value, hidden: bool) -> String {
 }
 
 fn editor(app: &App, tk: &Tk, layer: &mut Vec<El>, e: &Edit, p: &Panel, ctx: &Value) -> El {
-    let mut out = col().w_full().gap(tk.r(0.65));
+    let mut out = col().w_full().gap(tk.r(0.625));
     let target = s(&ctx["target"], "transaction_id");
     macro_rules! select {
         ($id:literal,$key:literal,$opts:expr,$field:ident,$f:expr) => {{

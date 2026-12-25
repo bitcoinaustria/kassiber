@@ -156,6 +156,11 @@ jobs:
           cargo clippy -p kassiber -p kassiber-daemon -p kassiber-runtime --all-targets --features kassiber/test-harness --locked -- -D warnings
           cargo test -p kassiber --features test-harness --locked
 
+      # The part of the verifier crate the product builds. It is its own
+      # workspace, so the passes above do not run its tests.
+      - name: Test the file comparison of exports
+        run: cargo test --manifest-path crates/kassiber-verify/Cargo.toml --locked --features proof,qr,scan
+
       - name: Build and validate an empty SDK project
         run: |
           rustup target add wasm32-unknown-unknown
@@ -262,6 +267,49 @@ jobs:
         if: steps.observer_paths.outputs.run != 'true'
         run: echo "The dependency-backed chain-observer lane is not required for this change."
 
+  proof:
+    name: Kassiber Proof
+    if: github.event_name == 'push' || contains(fromJSON('["ci","ci-full"]'), github.event.label.name)
+    runs-on: ${{ github.event_name == 'pull_request' && 'blacksmith-4vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          fetch-depth: 0
+
+      - name: Detect changes to the proofs
+        id: proof_paths
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ -n "$BASE_SHA" && ! "$BASE_SHA" =~ ^0+$ ]] && git diff --quiet "$BASE_SHA"...HEAD -- \
+            .github/workflows/ci.yml crates/kassiber-proof crates/kassiber-verify rust-toolchain.toml; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Rust
+        if: steps.proof_paths.outputs.run == 'true'
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: rust-proof
+          save-cache: "true"
+
+      # Without the three programs this checks a stored proof and refuses
+      # changed ones. The packaging workflow builds the programs and makes one.
+      - name: Test the checker
+        if: steps.proof_paths.outputs.run == 'true'
+        run: cargo test --release --locked --manifest-path crates/kassiber-proof/Cargo.toml --features browser
+
+      - name: Build and test the browser checker
+        if: steps.proof_paths.outputs.run == 'true'
+        run: |
+          rustup target add wasm32-wasip1
+          crates/kassiber-proof/browser/build.sh "$RUNNER_TEMP/browser"
+          node crates/kassiber-proof/browser/check.mjs "$RUNNER_TEMP/browser"
+
   desktop:
     name: Desktop app (${{ matrix.os }})
     if: github.event_name != 'pull_request' || contains(fromJSON('["ci","ci-full"]'), github.event.label.name)
@@ -329,6 +377,7 @@ jobs:
       - tooling
       - accounting
       - chain-observers
+      - proof
       - desktop
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -347,6 +396,7 @@ jobs:
           echo "- Tooling scripts: ${{ needs.tooling.result }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- Accounting verification: ${{ needs.accounting.result }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- Chain observers: ${{ needs.chain-observers.result }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Kassiber Proof: ${{ needs.proof.result }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- Desktop app: ${{ needs.desktop.result }}" >> "$GITHUB_STEP_SUMMARY"
 
       # Require the short accounting check only on ci-full pull requests.
@@ -355,7 +405,7 @@ jobs:
           FULL_LANE: ${{ github.event_name == 'push' || github.event.label.name == 'ci-full' }}
           RESULTS: >-
             ${{ needs.tax-engine.result }}
-            ${{ needs.tooling.result }} ${{ needs.desktop.result }}
+            ${{ needs.tooling.result }} ${{ needs.proof.result }} ${{ needs.desktop.result }}
           OBSERVERS_RESULT: ${{ needs.chain-observers.result }}
           ACCOUNTING_REQUIRED: ${{ github.event_name == 'pull_request' && github.event.label.name == 'ci-full' }}
           ACCOUNTING_RESULT: ${{ needs.accounting.result }}

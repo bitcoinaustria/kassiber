@@ -307,7 +307,7 @@ fn transfers(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Optio
             .key("rv-moves")
             .w_full()
             .role("list")
-            .clip_rounded(tk.r(0.75));
+            .clip_rounded(tk.card_radius());
         for (i, c) in shown.iter().enumerate() {
             let mut r = candidate_row(app, cx, tk, c, wide, hidden, layer);
             if i > 0 {

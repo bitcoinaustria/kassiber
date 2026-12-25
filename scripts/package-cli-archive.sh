@@ -2,6 +2,7 @@
 # Assemble the portable CLI-only archive from a built Rust binary:
 #
 #   <name>/kassiber[.exe]
+#   <name>/kassiber-proof[.exe]   with --proof
 #   <name>/BUILD_INFO.json
 #
 # GNU tar archives are byte-reproducible for a fixed SOURCE_DATE_EPOCH.
@@ -12,6 +13,7 @@ usage() {
   cat >&2 <<'EOF'
 Usage: scripts/package-cli-archive.sh --binary PATH --build-info PATH
                                       --name NAME --format tar|zip --output-dir DIR
+                                      [--proof PATH]
 EOF
 }
 
@@ -20,6 +22,7 @@ build_info=""
 name=""
 format=""
 output_dir=""
+proof=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --binary) binary="${2:-}"; shift 2 ;;
@@ -27,6 +30,7 @@ while [ "$#" -gt 0 ]; do
     --name) name="${2:-}"; shift 2 ;;
     --format) format="${2:-}"; shift 2 ;;
     --output-dir) output_dir="${2:-}"; shift 2 ;;
+    --proof) proof="${2:-}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; usage; exit 2 ;;
   esac
@@ -66,6 +70,11 @@ cp "$binary" "$staging/$name/$exe_name"
 cp "$build_info" "$staging/$name/BUILD_INFO.json"
 chmod 755 "$staging/$name" "$staging/$name/$exe_name"
 chmod 644 "$staging/$name/BUILD_INFO.json"
+
+if [ -n "$proof" ]; then
+  # kassiber looks for it under this name, beside itself.
+  install -m 755 "$proof" "$staging/$name/kassiber-proof${exe_name#kassiber}"
+fi
 
 if [ "$format" = zip ]; then
   (cd "$staging" && 7z a -tzip "$archive" "$name" >/dev/null)

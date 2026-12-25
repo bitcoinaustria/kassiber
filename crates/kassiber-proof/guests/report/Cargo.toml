@@ -1,0 +1,28 @@
+[package]
+name = "kassiber-proof-report"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+guest = []
+field-inline = ["jolt/field-inline"]
+
+[dependencies]
+jolt = { workspace = true, features = ["guest-std", "guest-size-class-alloc", "random"] }
+kassiber-tax-core = { path = "../../../../tax-engine/core" }
+serde = { workspace = true, features = ["std"] }
+serde_json = "1"
+
+[lib]
+test = false
+doctest = false
+bench = false
+
+[[bin]]
+name = "kassiber-proof-report"
+path = "src/main.rs"
+test = false
+bench = false

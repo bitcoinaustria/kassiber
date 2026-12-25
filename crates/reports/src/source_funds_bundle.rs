@@ -195,7 +195,7 @@ pub fn export(
         }
     }
 
-    let (pdf, _) = report_design::pdf(&report_design::source_funds(&model))?;
+    let (pdf, _) = report_design::export_pdf(&report_design::source_funds(&model), args)?;
     let pdf_sha = format!("{:x}", Sha256::digest(&pdf));
     let mut evidence = Vec::new();
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
@@ -507,6 +507,35 @@ mod tests {
             std::fs::write(stored, bytes).unwrap();
         }
         (root, book)
+    }
+
+    #[test]
+    fn a_proof_needs_the_deposit_id_the_holder_shows() {
+        let (_root, book) = fixture("hash", "standard", None);
+        let conn = book.connection();
+        let args = dict([("case", s("case-1"))]);
+        let target = || source_funds_pdf::target(conn, &args, &Fixed);
+        target().unwrap();
+        let found = rows(
+            conn,
+            "SELECT snapshot_json FROM source_funds_cases WHERE id='case-1'",
+            [],
+        )
+        .unwrap();
+        let mut report = kassiber_pytext::loads(&text(&found[0], "snapshot_json")).unwrap();
+        let mut shown = value(&report, "target").clone();
+        replace(&mut shown, "external_id", s(""));
+        replace(&mut report, "target", shown);
+        let hash = source_funds_pdf::snapshot_hash(&report).unwrap();
+        conn.execute(
+            "UPDATE source_funds_cases SET snapshot_json=?1,snapshot_hash=?2 WHERE id='case-1'",
+            [
+                &kassiber_pyjson::dumps(&report, &Default::default()).unwrap(),
+                &hash,
+            ],
+        )
+        .unwrap();
+        assert_eq!(target().unwrap_err().code, "proof_names_deposit");
     }
 
     fn run(root: &Path, book: &Book) -> Result<Value> {

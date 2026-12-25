@@ -6,6 +6,7 @@
 //! bottom. Popups (menus, popovers, the search palette) are one at a time (`ShellUi::popup`)
 //! and mount into the overlay layer above everything.
 
+mod blackhole;
 pub(crate) mod books;
 mod connections;
 pub(crate) mod crash;
@@ -17,6 +18,7 @@ mod network;
 mod notifications;
 pub(crate) mod overlays;
 pub(crate) mod progress;
+pub(crate) mod proof;
 pub(crate) mod search;
 pub(crate) mod sidebar;
 pub(crate) mod titlebar;
@@ -138,6 +140,7 @@ pub struct ShellUi {
     pub marks: wordmark::Marks,
     /// The route progress seam's clock.
     pub progress: progress::Progress,
+    pub proof: proof::ProofUi,
     /// The route path the leave hook last saw (`transient::on_leave`).
     pub page: String,
 }
@@ -176,6 +179,7 @@ impl Default for ShellUi {
             window_h: 0.0,
             marks: Default::default(),
             progress: Default::default(),
+            proof: Default::default(),
             page: String::new(),
         }
     }
@@ -914,10 +918,10 @@ pub(crate) fn menu_row(
         .key(key.into())
         .w_full()
         .px(tk.r(0.625))
-        .py(tk.r(0.4375))
+        .py(tk.r(0.5))
         .gap(tk.r(0.625))
         .center_y()
-        .radius(tk.r(0.4375))
+        .radius(tk.r(0.5))
         .hover(tk.accent)
         .focus_highlight(tk.accent)
         .role("menuitem")

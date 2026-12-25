@@ -3,6 +3,14 @@
   "pdfEnglish": "PDF in English",
   "pdfSpanish": "PDF in Spanish",
   "pdfJapanese": "PDF in Japanese",
+  "held": {
+    "option": "All coins in own wallets before {{date}}",
+    "about": "Your wallet signs a message for this. The recipient sees neither the signature nor any address.",
+    "message": "Message",
+    "address": "Sign with this address",
+    "signature": "Signature",
+    "copy": "Copy"
+  },
   "proof": {
     "optional": "Optional",
     "showMatches": "Review matches and conflicts",

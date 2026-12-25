@@ -74,8 +74,8 @@ pub fn found(a: &App, cx: &Cx<App>, tk: &Tk) -> Option<El> {
             .w_full()
             .gap(tk.r(0.75))
             .center_y()
-            .padding(tk.r(0.85))
-            .radius(tk.r(0.65))
+            .padding(tk.r(0.875))
+            .radius(tk.r(0.625))
             .border(1., tk.border)
             .border_layout()
             .child(picker::device_art(a, cx, tk, device.source()))
@@ -84,7 +84,7 @@ pub fn found(a: &App, cx: &Cx<App>, tk: &Tk) -> Option<El> {
                     .grow(1.)
                     .w(0.)
                     .min_w(0.)
-                    .gap(tk.r(0.2))
+                    .gap(tk.r(0.25))
                     .child(text(device.label()).font(tk.tsm(600.)).color(tk.fg))
                     .child(text(status.clone()).font(tk.txs(450.)).color(ink).wrap()),
             );
@@ -106,9 +106,9 @@ fn card(a: &App, cx: &Cx<App>, tk: &Tk, source: &str, about: El) -> El {
     col()
         .key("usb-card")
         .w_full()
-        .gap(tk.r(0.9))
-        .padding(tk.r(0.9))
-        .radius(tk.r(0.65))
+        .gap(tk.r(0.875))
+        .padding(tk.r(0.875))
+        .radius(tk.r(0.625))
         .border(1., tk.border)
         .border_layout()
         .child(
@@ -237,7 +237,7 @@ pub fn panel(a: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option<El> 
         &t("connections:usb.read"),
         ready(a),
     );
-    let mut line = row().w_full().center_y().gap(tk.r(0.35));
+    let mut line = row().w_full().center_y().gap(tk.r(0.375));
     if !s.editing && valid {
         line = line
             .child(

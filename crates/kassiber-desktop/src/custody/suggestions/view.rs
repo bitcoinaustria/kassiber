@@ -92,7 +92,7 @@ fn checkbox(tk: &Tk, key: String, checked: bool, label: String) -> El {
         .key(key)
         .size(side, side)
         .center()
-        .radius(4.0)
+        .radius(tk.r(0.25))
         .role("checkbox")
         .checked(checked)
         .label(label)

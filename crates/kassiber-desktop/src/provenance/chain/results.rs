@@ -30,7 +30,7 @@ fn tab_label(tab: &str) -> String {
 }
 
 fn empty(tk: &Tk) -> El {
-    row().w_full().py(24.0).justify_center().child(
+    row().w_full().py(tk.r(1.5)).justify_center().child(
         text(t("chainAnalysis:noItems"))
             .font(tk.txs(400.0))
             .color(tk.muted_fg),
@@ -50,7 +50,7 @@ fn card(tk: &Tk) -> El {
     col()
         .w_full()
         .min_w(0.0)
-        .py(12.0)
+        .py(tk.r(0.75))
         .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
 }
 
@@ -99,14 +99,14 @@ fn finding_card(app: &App, tk: &Tk, i: usize, f: &Value) -> El {
         .child(
             row()
                 .w_full()
-                .gap(12.0)
+                .gap(tk.r(0.75))
                 .items_start()
                 .justify_between()
                 .child(
                     col()
                         .min_w(0.0)
                         .grow(1.0)
-                        .gap(4.0)
+                        .gap(tk.r(0.25))
                         .child(text(title).font(tk.tsm(500.0)).color(tk.fg).wrap())
                         .child(
                             text(t_or(
@@ -160,9 +160,9 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .collect();
     let header = row()
         .w_full()
-        .px(16.0)
-        .py(12.0)
-        .gap(12.0)
+        .px(tk.r(1.0))
+        .py(tk.r(0.75))
+        .gap(tk.r(0.75))
         .center_y()
         .justify_between()
         .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
@@ -184,8 +184,8 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         ));
     let mut body = col()
         .w_full()
-        .padding(16.0)
-        .gap(12.0)
+        .padding(tk.r(1.0))
+        .gap(tk.r(0.75))
         .role("region")
         .label(tab_label(s.tab));
     match s.tab {
@@ -216,7 +216,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 body = body.child(empty(tk));
             }
             for (pair_i, pair) in list.chunks(2).enumerate() {
-                let mut line = row().w_full().gap(12.0).items_start();
+                let mut line = row().w_full().gap(tk.r(0.75)).items_start();
                 for (j, c) in pair.iter().enumerate() {
                     let id = c.get("id").and_then(Value::as_str).unwrap_or("");
                     let label = if app.prefs.hide_sensitive() {
@@ -235,7 +235,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                             .child(
                                 row()
                                     .w_full()
-                                    .gap(12.0)
+                                    .gap(tk.r(0.75))
                                     .center_y()
                                     .justify_between()
                                     .child(text(label).font(tk.tsm(500.0)).color(tk.fg))
@@ -289,14 +289,14 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                         .child(
                             row()
                                 .w_full()
-                                .gap(12.0)
+                                .gap(tk.r(0.75))
                                 .items_start()
                                 .justify_between()
                                 .child(
                                     col()
                                         .min_w(0.0)
                                         .grow(1.0)
-                                        .gap(4.0)
+                                        .gap(tk.r(0.25))
                                         .child(text(title).font(tk.tsm(500.0)).color(tk.fg))
                                         .child(
                                             text(format!(
@@ -304,7 +304,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                                                 n.len(),
                                                 t("chainAnalysis:nodes")
                                             ))
-                                            .font(tk.px(10.0, 400.0).mono())
+                                            .font(tk.t3xs(400.0).mono())
                                             .color(tk.muted_fg),
                                         ),
                                 )
@@ -348,7 +348,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                         .child(
                             row()
                                 .w_full()
-                                .gap(12.0)
+                                .gap(tk.r(0.75))
                                 .center_y()
                                 .justify_between()
                                 .child(
@@ -406,14 +406,14 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .map(str::to_owned);
                 let mut line = row()
                     .w_full()
-                    .gap(12.0)
+                    .gap(tk.r(0.75))
                     .items_start()
                     .justify_between()
                     .child(
                         col()
                             .min_w(0.0)
                             .grow(1.0)
-                            .gap(4.0)
+                            .gap(tk.r(0.25))
                             .child(
                                 text(t_or(
                                     &format!("privacyMirror:reason.{reason}"),
@@ -430,7 +430,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                                 } else {
                                     node.clone().unwrap_or_default()
                                 })
-                                .font(tk.px(11.0, 400.0).mono())
+                                .font(tk.t2xs(400.0).mono())
                                 .color(tk.muted_fg)
                                 .wrap_anywhere(),
                             )
@@ -472,7 +472,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
     crate::ui::surface(tk)
         .w_full()
-        .clip_rounded(tk.r(0.75))
+        .clip_rounded(tk.card_radius())
         .child(header)
         .child(body)
 }
@@ -499,7 +499,7 @@ fn coverage(app: &App, tk: &Tk, r: &model::AResult) -> El {
     let pair = |a: Option<El>, b: Option<El>| {
         row()
             .w_full()
-            .gap(12.0)
+            .gap(tk.r(0.75))
             .child(
                 a.map(|e| e.w(0.0).grow(1.0))
                     .unwrap_or_else(|| col().w(0.0).grow(1.0)),
@@ -516,8 +516,8 @@ fn coverage(app: &App, tk: &Tk, r: &model::AResult) -> El {
         .child(
             col()
                 .w_full()
-                .gap(12.0)
-                .mb(12.0)
+                .gap(tk.r(0.75))
+                .mb(tk.r(0.75))
                 .child(pair(
                     kit::fact(
                         tk,
@@ -585,7 +585,7 @@ fn coverage(app: &App, tk: &Tk, r: &model::AResult) -> El {
         .child(
             col()
                 .w_full()
-                .gap(12.0)
+                .gap(tk.r(0.75))
                 .child(pair(
                     kit::fact(tk, &t("chainAnalysis:nodes"), &json!(r.nodes.len())),
                     kit::fact(tk, &t("chainAnalysis:edges"), &json!(r.edges.len())),
@@ -612,7 +612,7 @@ fn coverage(app: &App, tk: &Tk, r: &model::AResult) -> El {
         ));
     row()
         .w_full()
-        .gap(16.0)
+        .gap(tk.r(1.0))
         .items_start()
         .child(left)
         .child(right)
@@ -819,7 +819,7 @@ pub fn entropy(
             "owner".into()
         }
     });
-    let mut c = col().w_full().gap(16.0).child(
+    let mut c = col().w_full().gap(tk.r(1.0)).child(
         text(t("chainAnalysis:entropyPanel.description"))
             .font(tk.tsm(400.0).lh(tk.r(1.421875)))
             .color(tk.muted_fg)
@@ -839,7 +839,7 @@ pub fn entropy(
                     &t("chainAnalysis:entropyPanel.subject"),
                     "",
                     true,
-                    32.0,
+                    tk.r(2.0),
                     !busy,
                     Some(match w {
                         Which::Graph => |a: &mut App| ent(a, Which::Graph).domain_edit = None,
@@ -869,7 +869,7 @@ pub fn entropy(
                         opt("liquid", "Liquid"),
                     ],
                     !busy,
-                    32.0,
+                    tk.r(2.0),
                     move |a: &mut App, v: &str| {
                         ent(a, w).domain_edit = Some((v1.clone(), v.to_owned(), n1.clone()))
                     },
@@ -899,7 +899,7 @@ pub fn entropy(
                     &f.network,
                     nets,
                     !busy,
-                    32.0,
+                    tk.r(2.0),
                     move |a: &mut App, v: &str| {
                         ent(a, w).domain_edit = Some((value.clone(), c1.clone(), v.to_owned()))
                     },
@@ -924,7 +924,7 @@ pub fn entropy(
                         opt("public", t("chainAnalysis:workbench.public")),
                     ],
                     !busy,
-                    32.0,
+                    tk.r(2.0),
                     move |a: &mut App, v: &str| ent(a, w).observer = Some(v.to_owned()),
                 ),
             )
@@ -948,7 +948,7 @@ pub fn entropy(
                     opt("coinjoin_intrafees", t("chainAnalysis:workbench.intrafees")),
                 ],
                 !busy,
-                32.0,
+                tk.r(2.0),
                 move |a: &mut App, v: &str| ent(a, w).kind = Some(v.to_owned()),
             ),
         )
@@ -971,7 +971,7 @@ pub fn entropy(
                     .map(|x| opt(*x, *x))
                     .collect(),
                 !busy,
-                32.0,
+                tk.r(2.0),
                 move |a: &mut App, v: &str| ent(a, w).protocol = Some(v.to_owned()),
             ),
         )
@@ -989,7 +989,7 @@ pub fn entropy(
                 &t("chainAnalysis:entropyPanel.budget"),
                 "",
                 false,
-                32.0,
+                tk.r(2.0),
                 !busy,
                 None,
             ),
@@ -1008,7 +1008,7 @@ pub fn entropy(
                 &t("chainAnalysis:workbench.duration"),
                 "",
                 false,
-                32.0,
+                tk.r(2.0),
                 !busy,
                 None,
             ),
@@ -1028,7 +1028,7 @@ pub fn entropy(
                     &t("chainAnalysis:workbench.received"),
                     "",
                     true,
-                    32.0,
+                    tk.r(2.0),
                     !busy,
                     None,
                 ),
@@ -1047,7 +1047,7 @@ pub fn entropy(
                     &t("chainAnalysis:workbench.paid"),
                     "",
                     true,
-                    32.0,
+                    tk.r(2.0),
                     !busy,
                     None,
                 ),
@@ -1057,14 +1057,14 @@ pub fn entropy(
         );
     }
     // `lg:grid-cols-4`: rows of four (the subject spans two).
-    let mut grid = col().w_full().gap(12.0);
-    let mut line = row().w_full().gap(12.0);
+    let mut grid = col().w_full().gap(tk.r(0.75));
+    let mut line = row().w_full().gap(tk.r(0.75));
     let mut used = 0;
     for (i, fe) in fields.into_iter().enumerate() {
         let span = if psbt.is_none() && i == 0 { 2 } else { 1 };
         if used + span > 4 {
             grid = grid.child(line.child(col().w(0.0).grow((4 - used) as f32)));
-            line = row().w_full().gap(12.0);
+            line = row().w_full().gap(tk.r(0.75));
             used = 0;
         }
         line = line.child(fe);
@@ -1186,13 +1186,13 @@ fn job_view(app: &App, tk: &Tk, w: Which, job: &Value, e: &Entropy) -> El {
         .to_owned();
     let mut head = row()
         .w_full()
-        .gap(12.0)
+        .gap(tk.r(0.75))
         .flex_wrap()
         .items_start()
         .justify_between()
         .child(
             col()
-                .gap(4.0)
+                .gap(tk.r(0.25))
                 .child(
                     text(t("chainAnalysis:workbench.submitted"))
                         .font(tk.tsm(500.0))
@@ -1204,7 +1204,7 @@ fn job_view(app: &App, tk: &Tk, w: Which, job: &Value, e: &Entropy) -> El {
                     } else {
                         snapshot
                     })
-                    .font(tk.px(10.0, 400.0).mono())
+                    .font(tk.t3xs(400.0).mono())
                     .color(tk.muted_fg)
                     .wrap_anywhere(),
                 ),
@@ -1262,8 +1262,8 @@ fn job_view(app: &App, tk: &Tk, w: Which, job: &Value, e: &Entropy) -> El {
         .unwrap_or_default();
     let mut c = col()
         .w_full()
-        .padding(16.0)
-        .gap(16.0)
+        .padding(tk.r(1.0))
+        .gap(tk.r(1.0))
         .radius(tk.r(0.5))
         .border(1.0, tk.border)
         .border_layout()
@@ -1272,7 +1272,7 @@ fn job_view(app: &App, tk: &Tk, w: Which, job: &Value, e: &Entropy) -> El {
         .child(
             row()
                 .w_full()
-                .gap(20.0)
+                .gap(tk.r(1.25))
                 .flex_wrap()
                 .role("status")
                 .child(
@@ -1341,8 +1341,8 @@ fn job_view(app: &App, tk: &Tk, w: Which, job: &Value, e: &Entropy) -> El {
             let changes = model::entropy_link_changes(b, r);
             let mut cmp = col()
                 .w_full()
-                .pt(12.0)
-                .gap(8.0)
+                .pt(tk.r(0.75))
+                .gap(tk.r(0.5))
                 .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
                 .child(
                     text(t("chainAnalysis:workbench.comparison"))
@@ -1374,7 +1374,7 @@ fn job_view(app: &App, tk: &Tk, w: Which, job: &Value, e: &Entropy) -> El {
                     cmp = cmp.child(
                         row()
                             .w_full()
-                            .gap(12.0)
+                            .gap(tk.r(0.75))
                             .child(f(
                                 &t("chainAnalysis:workbench.before"),
                                 b.get("interpretation_count")
@@ -1395,7 +1395,7 @@ fn job_view(app: &App, tk: &Tk, w: Which, job: &Value, e: &Entropy) -> El {
                     let mut table = col().w_full().child(
                         row()
                             .w_full()
-                            .gap(8.0)
+                            .gap(tk.r(0.5))
                             .child(
                                 text(t("chainAnalysis:workbench.link"))
                                     .font(tk.txs(600.0))
@@ -1422,8 +1422,8 @@ fn job_view(app: &App, tk: &Tk, w: Which, job: &Value, e: &Entropy) -> El {
                         table = table.child(
                             row()
                                 .w_full()
-                                .py(8.0)
-                                .gap(8.0)
+                                .py(tk.r(0.5))
+                                .gap(tk.r(0.5))
                                 .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
                                 .child(
                                     text(format!(
@@ -1494,7 +1494,7 @@ pub fn entropy_result(app: &App, tk: &Tk, w: Which, r: &Value, request: Option<&
             .map(|e| e.w(0.0).grow(1.0))
             .unwrap_or_else(|| col().w(0.0).grow(1.0))
     };
-    let mut first = row().w_full().gap(16.0).child(f(
+    let mut first = row().w_full().gap(tk.r(1.0)).child(f(
         &t("chainAnalysis:entropyPanel.resultSubject"),
         if app.prefs.hide_sensitive() {
             json!(crate::theme::MASK)
@@ -1526,7 +1526,7 @@ pub fn entropy_result(app: &App, tk: &Tk, w: Which, r: &Value, request: Option<&
     }
     let mut second = row()
         .w_full()
-        .gap(16.0)
+        .gap(tk.r(1.0))
         .child(f(
             &t("chainAnalysis:entropyPanel.status"),
             r.get("status").cloned().unwrap_or(Value::Null),
@@ -1559,7 +1559,7 @@ pub fn entropy_result(app: &App, tk: &Tk, w: Which, r: &Value, request: Option<&
     }
     let mut c = col()
         .w_full()
-        .gap(16.0)
+        .gap(tk.r(1.0))
         .child(first)
         .child(second)
         .children(kit::fact(
@@ -1571,8 +1571,8 @@ pub fn entropy_result(app: &App, tk: &Tk, w: Which, r: &Value, request: Option<&
         c = c.child(
             col()
                 .w_full()
-                .padding(12.0)
-                .gap(8.0)
+                .padding(tk.r(0.75))
+                .gap(tk.r(0.5))
                 .radius(tk.r(0.5))
                 .border(1.0, tk.border)
                 .border_layout()
@@ -1599,7 +1599,7 @@ pub fn entropy_result(app: &App, tk: &Tk, w: Which, r: &Value, request: Option<&
     c = c.child(
         row()
             .w_full()
-            .gap(16.0)
+            .gap(tk.r(1.0))
             .items_start()
             .children(lists.into_iter().map(|l| {
                 l.map(|e| e.w(0.0).grow(1.0))
@@ -1610,7 +1610,7 @@ pub fn entropy_result(app: &App, tk: &Tk, w: Which, r: &Value, request: Option<&
         let k = format!("{p}-links");
         let mut d = col()
             .w_full()
-            .padding(12.0)
+            .padding(tk.r(0.75))
             .radius(tk.r(0.5))
             .border(1.0, tk.border)
             .border_layout()
@@ -1638,7 +1638,7 @@ pub fn entropy_result(app: &App, tk: &Tk, w: Which, r: &Value, request: Option<&
             let mut table = col().w_full().child(
                 row()
                     .w_full()
-                    .gap(8.0)
+                    .gap(tk.r(0.5))
                     .child(
                         text(t("chainAnalysis:from"))
                             .font(tk.txs(600.0))
@@ -1665,8 +1665,8 @@ pub fn entropy_result(app: &App, tk: &Tk, w: Which, r: &Value, request: Option<&
                 table = table.child(
                     row()
                         .w_full()
-                        .padding(8.0)
-                        .gap(8.0)
+                        .padding(tk.r(0.5))
+                        .gap(tk.r(0.5))
                         .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
                         .child(
                             text(entropy_reference(app, r, i, false))
@@ -1719,7 +1719,7 @@ pub fn entropy_result(app: &App, tk: &Tk, w: Which, r: &Value, request: Option<&
                         .font(small)
                         .color(tk.muted_fg)
                         .wrap()
-                        .my(12.0),
+                        .my(tk.r(0.75)),
                 )
                 .child(
                     col()
@@ -1731,8 +1731,8 @@ pub fn entropy_result(app: &App, tk: &Tk, w: Which, r: &Value, request: Option<&
                 )
                 .child(
                     row()
-                        .mt(8.0)
-                        .gap(8.0)
+                        .mt(tk.r(0.5))
+                        .gap(tk.r(0.5))
                         .child(if shown > 0 {
                             prev.on_press(move |a: &mut App| ent(a, w).page = shown - 1)
                         } else {
@@ -1978,7 +1978,7 @@ fn labels(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     );
     let row1 = row()
         .w_full()
-        .gap(12.0)
+        .gap(tk.r(0.75))
         .child(
             field(
                 tk,
@@ -1990,7 +1990,7 @@ fn labels(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     &t("chainAnalysis:labels.subject"),
                     "",
                     true,
-                    32.0,
+                    tk.r(2.0),
                     !busy,
                     None,
                 ),
@@ -2002,7 +2002,7 @@ fn labels(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             row()
                 .w(0.0)
                 .grow(1.0)
-                .gap(8.0)
+                .gap(tk.r(0.5))
                 .child(
                     field(
                         tk,
@@ -2016,7 +2016,7 @@ fn labels(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                             &l.chain,
                             vec![opt("bitcoin", "Bitcoin"), opt("liquid", "Liquid")],
                             !busy,
-                            32.0,
+                            tk.r(2.0),
                             |a: &mut App, v: &str| st(a).labels.chain = v.to_owned(),
                         ),
                     )
@@ -2039,7 +2039,7 @@ fn labels(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                                 .map(|n| opt(*n, *n))
                                 .collect(),
                             !busy,
-                            32.0,
+                            tk.r(2.0),
                             |a: &mut App, v: &str| st(a).labels.network = v.to_owned(),
                         ),
                     )
@@ -2049,7 +2049,7 @@ fn labels(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         );
     let row2 = row()
         .w_full()
-        .gap(12.0)
+        .gap(tk.r(0.75))
         .child(
             field(
                 tk,
@@ -2061,7 +2061,7 @@ fn labels(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     &t("chainAnalysis:labels.label"),
                     "",
                     false,
-                    32.0,
+                    tk.r(2.0),
                     !busy,
                     None,
                 ),
@@ -2080,7 +2080,7 @@ fn labels(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     &t("chainAnalysis:labels.source"),
                     "",
                     false,
-                    32.0,
+                    tk.r(2.0),
                     !busy,
                     None,
                 ),
@@ -2103,7 +2103,7 @@ fn labels(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     );
     let row3 = row()
         .w_full()
-        .gap(12.0)
+        .gap(tk.r(0.75))
         .items_end()
         .child(
             field(
@@ -2121,7 +2121,7 @@ fn labels(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                         .map(|c| opt(*c, t(&format!("chainAnalysis:labels.{c}"))))
                         .collect(),
                     !busy,
-                    32.0,
+                    tk.r(2.0),
                     |a: &mut App, v: &str| st(a).labels.category = v.to_owned(),
                 ),
             )
@@ -2144,7 +2144,7 @@ fn labels(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                         .map(|c| opt(*c, t(&format!("chainAnalysis:labels.{c}"))))
                         .collect(),
                     !busy,
-                    32.0,
+                    tk.r(2.0),
                     |a: &mut App, v: &str| st(a).labels.confidence = v.to_owned(),
                 ),
             )
@@ -2158,14 +2158,21 @@ fn labels(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         }));
     let mut c = col()
         .w_full()
-        .gap(12.0)
+        .gap(tk.r(0.75))
         .child(
             text(t("chainAnalysis:labels.scope"))
                 .font(small)
                 .color(tk.muted_fg)
                 .wrap(),
         )
-        .child(col().w_full().gap(12.0).child(row1).child(row2).child(row3));
+        .child(
+            col()
+                .w_full()
+                .gap(tk.r(0.75))
+                .child(row1)
+                .child(row2)
+                .child(row3),
+        );
     if let Some(e) = &l.error {
         c = c.child(kit::alert_text(tk, e.clone(), tk.tsm(400.0)));
     }
@@ -2190,7 +2197,7 @@ fn labels(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .color(tk.muted_fg),
         );
     }
-    let mut list = col().w_full().gap(8.0);
+    let mut list = col().w_full().gap(tk.r(0.5));
     for item in &items {
         let id = item
             .get("id")
@@ -2244,14 +2251,14 @@ fn labels(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .child(
                     row()
                         .w_full()
-                        .gap(12.0)
+                        .gap(tk.r(0.75))
                         .items_start()
                         .justify_between()
                         .child(
                             col()
                                 .min_w(0.0)
                                 .grow(1.0)
-                                .gap(4.0)
+                                .gap(tk.r(0.25))
                                 .child(
                                     text(
                                         item.get("label")

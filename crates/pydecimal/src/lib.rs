@@ -631,6 +631,24 @@ fn add_small(
     })
 }
 
+/// Remove only trailing zeroes up to the preferred exponent. Long runs
+/// arise when an exact quotient was scaled to the context precision.
+/// A decimal zero also requires one trailing binary zero.
+fn trim_quotient(q: u128, places: usize) -> (u128, usize) {
+    let max = places
+        .min(q.trailing_zeros() as usize)
+        .min(wide::POW10.len() - 1);
+    if max == 0 {
+        return (q, 0);
+    }
+    if q.is_multiple_of(wide::POW10[max]) {
+        return (q / wide::POW10[max], max);
+    }
+    // Divisibility is monotone across increasing powers of ten.
+    let removed = wide::POW10[1..max].partition_point(|p| q.is_multiple_of(*p));
+    (q / wide::POW10[removed], removed)
+}
+
 /// [`Decimal::div`] for nonzero coefficients that fit `u128`; `None` when
 /// the scaled dividend, the divisor, or the quotient does not fit the fixed
 /// widths.
@@ -642,7 +660,23 @@ fn div_small(
     ctx: &Context,
 ) -> Option<Result<Decimal, DecimalError>> {
     let prec = i128::from(ctx.prec);
-    let shift = prec + wide::ndigits(b) as i128 - wide::ndigits(a) as i128 + 1;
+    let scale = wide::ndigits(b) - 1;
+    if b == wide::POW10[scale] {
+        // In particular, converting integer msat to BTC needs no wide
+        // dividend. Preserve the preferred exponent even for whole BTC.
+        let (q, removed) = trim_quotient(a, scale);
+        return Some(finish_small(
+            negative,
+            q,
+            ideal - (scale - removed) as i128,
+            false,
+            ctx,
+        ));
+    }
+    if a >= b && a.is_multiple_of(b) {
+        return Some(finish_small(negative, a / b, ideal, false, ctx));
+    }
+    let shift = prec + scale as i128 + 2 - wide::ndigits(a) as i128;
     let (mut q, exact) = if shift >= 0 {
         let dividend = U256::from_u128(a).scale(usize::try_from(shift).ok()?)?;
         match dividend.to_u128() {
@@ -657,14 +691,10 @@ fn div_small(
         (a / divisor, a.is_multiple_of(divisor))
     };
     let mut exp = ideal - shift;
-    if exact {
-        while exp < ideal {
-            if q % 10 != 0 {
-                break;
-            }
-            q /= 10;
-            exp += 1;
-        }
+    if exact && exp < ideal {
+        let (trimmed, removed) = trim_quotient(q, usize::try_from(ideal - exp).ok()?);
+        q = trimmed;
+        exp += removed as i128;
     }
     Some(finish_small(negative, q, exp, !exact, ctx))
 }

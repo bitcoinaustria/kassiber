@@ -32,7 +32,7 @@ pub enum Ink {
 
 impl Ink {
     /// The three inks above the background (which stays transparent), straight RGBA.
-    fn rgba(self) -> [[u8; 4]; 4] {
+    pub(crate) fn rgba(self) -> [[u8; 4]; 4] {
         match self {
             Ink::Night => [
                 [0, 0, 0, 0],
@@ -168,6 +168,12 @@ fn bayer2(x: f32, y: f32) -> f32 {
 /// The 4×4 Bayer threshold at a cell centre.
 fn bayer4(x: f32, y: f32) -> f32 {
     bayer2(0.5 * x, 0.5 * y) * 0.25 + bayer2(x, y)
+}
+
+/// The threshold of a cell counted from the top left, for art printed in the same inks. It
+/// samples the middle of its bin, as `dither` does.
+pub(crate) fn threshold(x: usize, y: usize) -> f32 {
+    bayer4(x as f32 + 0.5, y as f32 + 0.5) + 0.5 / 16.0
 }
 
 fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {

@@ -756,6 +756,8 @@ fn target_identity(r: &Value, receipts: bool, hidden: bool) -> (String, String) 
         return ("••••".into(), String::new());
     }
     let (desc, context) = transaction_heading(r, receipts);
+    let desc = crate::txdetail::graph::route::arrows(&desc);
+    let context = context.map(|c| crate::txdetail::graph::route::arrows(&c));
     let short = model::short_id(model::first(r, &["external_id", "externalId", "id"]));
     let meta = context.map_or_else(|| short.clone(), |w| format!("{w} · {short}"));
     (desc, meta)

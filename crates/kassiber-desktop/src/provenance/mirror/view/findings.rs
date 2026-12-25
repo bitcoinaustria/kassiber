@@ -74,7 +74,8 @@ pub(super) fn summary(app: &App, tk: &Tk, rows: &[Value], head: &str) -> El {
     let count = parts.values().sum::<usize>();
     let mut parts: Vec<_> = parts.into_iter().collect();
     parts.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
-    let mut chart = col().w_full().gap(tk.r(0.125));
+    // The rows' hover fill reaches into the card's padding; their text stays on its edge.
+    let mut chart = col().mx(-tk.r(0.375)).gap(tk.r(0.125));
     let filter = app.provenance.mirror.authority.as_deref();
     for (index, &(code, n)) in parts.iter().enumerate() {
         let color = ink(tk, code);
@@ -110,7 +111,7 @@ pub(super) fn summary(app: &App, tk: &Tk, rows: &[Value], head: &str) -> El {
             .gap(tk.r(0.75))
             .radius(tk.r(0.375))
             .px(tk.r(0.375))
-            .py(tk.r(0.3125))
+            .py(tk.r(0.25))
             .child(
                 text(label.clone())
                     .w(tk.r(7.))
@@ -193,7 +194,7 @@ pub(super) fn summary(app: &App, tk: &Tk, rows: &[Value], head: &str) -> El {
                     .wrap(),
             );
     }
-    card.clip_rounded(tk.r(0.75)).child(chart)
+    card.clip_rounded(tk.card_radius()).child(chart)
 }
 
 pub(super) fn list(
@@ -204,7 +205,7 @@ pub(super) fn list(
     own: bool,
     compact: bool,
 ) -> El {
-    let mut card = surface(tk).w_full().clip_rounded(tk.r(0.75));
+    let mut card = surface(tk).w_full().clip_rounded(tk.card_radius());
     let filter = app.provenance.mirror.authority.as_deref();
     if own {
         let title = t("privacyMirror:groups.attention");

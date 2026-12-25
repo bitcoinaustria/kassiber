@@ -1,0 +1,80 @@
+diff --git i/crates/akita-params/src/sis/committed_source.rs w/crates/akita-params/src/sis/committed_source.rs
+index a3051d0e..4535d370 100644
+--- i/crates/akita-params/src/sis/committed_source.rs
++++ w/crates/akita-params/src/sis/committed_source.rs
+@@ -171,6 +171,18 @@ impl CommittedSourceContract {
+         digit_count: usize,
+         ring_dimension: usize,
+         logical_len: usize,
++    ) -> Result<SourceNorms, AkitaError> {
++        self.source_norms_u64(log_basis, digit_count, ring_dimension, logical_len as u64)
++    }
++
++    /// [`Self::source_norms`] for a source longer than the address space of a
++    /// 32-bit verifier.
++    pub fn source_norms_u64(
++        self,
++        log_basis: u32,
++        digit_count: usize,
++        ring_dimension: usize,
++        logical_len: u64,
+     ) -> Result<SourceNorms, AkitaError> {
+         if log_basis == 0
+             || log_basis > crate::MAX_I16_LOG_BASIS
+@@ -239,8 +251,8 @@ impl CommittedSourceContract {
+                     .filter_map(|class| class.l1_norm())
+                     .max()
+                     .unwrap_or(infinity);
+-                if !logical_len.is_multiple_of(source_chunk_size)
+-                    || !logical_len.is_multiple_of(ring_dimension)
++                if !logical_len.is_multiple_of(source_chunk_size as u64)
++                    || !logical_len.is_multiple_of(ring_dimension as u64)
+                 {
+                     return Err(AkitaError::InvalidSetup(
+                         "unsupported one-hot source length".into(),
+@@ -253,7 +265,7 @@ impl CommittedSourceContract {
+                     .map(|class| class.nonzero_count as u128)
+                     .max()
+                     .unwrap_or(0);
+-                let group_count = logical_len / source_chunk_size.max(ring_dimension);
++                let group_count = logical_len / source_chunk_size.max(ring_dimension) as u64;
+                 let l2_sq = per_group_energy
+                     .checked_mul(group_count as u128)
+                     .ok_or_else(|| {
+diff --git i/crates/akita-params/src/sis/honest_fold_policy.rs w/crates/akita-params/src/sis/honest_fold_policy.rs
+index ff73fb4f..301cb00a 100644
+--- i/crates/akita-params/src/sis/honest_fold_policy.rs
++++ w/crates/akita-params/src/sis/honest_fold_policy.rs
+@@ -277,7 +277,7 @@ impl UnitOneHotFoldPolicy {
+         }
+         let groups = self.independent_challenge_groups(query)?;
+         let worst_case = self.deterministic_cap(query)?;
+-        const MAX_EXACT_F64_INTEGER: usize = 1usize << 52;
++        const MAX_EXACT_F64_INTEGER: usize = if usize::BITS > 52 { 1usize << (52 % usize::BITS) } else { usize::MAX };
+         if groups > MAX_EXACT_F64_INTEGER || query.num_fold_coeffs > MAX_EXACT_F64_INTEGER {
+             return None;
+         }
+diff --git i/crates/akita-params/src/zk/schedule.rs w/crates/akita-params/src/zk/schedule.rs
+index 780f7c3e..6140d40e 100644
+--- i/crates/akita-params/src/zk/schedule.rs
++++ w/crates/akita-params/src/zk/schedule.rs
+@@ -540,14 +540,16 @@ impl<'a> MaskedFoldSizing<'a> {
+             )
+         } else if level == 0 {
+             let source = group.profile.group;
+-            let source_len = checked::pow2(source.num_vars())
+-                .and_then(|len| len.checked_mul(source.num_polynomials()))
++            let source_len = u32::try_from(source.num_vars())
++                .ok()
++                .and_then(|shift| 1u64.checked_shl(shift))
++                .and_then(|len| len.checked_mul(source.num_polynomials() as u64))
+                 .ok_or_else(|| AkitaError::InvalidSetup("source length overflow".into()))?;
+             (
+                 root_source.class().honest_fold_policy(field_bits),
+                 source.num_polynomials(),
+                 root_source
+-                    .source_norms(inner.log_basis, inner.num_digits, d_a, source_len)?
++                    .source_norms_u64(inner.log_basis, inner.num_digits, d_a, source_len)?
+                     .fold_witness,
+             )
+         } else {
