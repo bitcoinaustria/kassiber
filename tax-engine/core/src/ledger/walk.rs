@@ -1012,6 +1012,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         let mut input = entry_input(EntryKind::Out, self.row_index, &row.id, self.asset, row);
         input.transaction_type = Some(String::from(if sell { disposal } else { "FEE" }));
         input.notes = self.event_notes(event);
+        input.country.returned = event.returned;
         input.exchange = event.wallet_label.clone();
         input.holder = self.holder.map(str::to_owned);
         input.spot_price = Some(Dec(spot));

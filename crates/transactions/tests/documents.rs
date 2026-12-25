@@ -59,6 +59,7 @@ fn context(conn: &Connection) -> Value {
         &scope(),
         &commercial::Command::Context {
             transaction: "tx".into(),
+            refund_query: None,
         },
     )
     .unwrap()

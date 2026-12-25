@@ -258,6 +258,7 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
         .w_full()
         .gap(tk.r(0.75))
         .child(body)
+        .children(super::refund::card(app, tk, o, r, false))
         .children(super::rail::commercial(app, tk, o))
         .children(super::signatures::view(app, tk, o))
         .children(super::raw::view(app, tk, o))
@@ -287,6 +288,7 @@ pub fn type_label(ty: &str) -> String {
         "LN payment" => "lnPayment".into(),
         "Channel open" => "channelOpen".into(),
         "Channel close" => "channelClose".into(),
+        "Customer payment" => "customerPayment".into(),
         other => {
             let mut c = other.chars();
             c.next()

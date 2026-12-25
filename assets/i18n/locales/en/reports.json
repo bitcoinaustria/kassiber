@@ -594,5 +594,14 @@
       "extension": "Report export destination must use .pdf, .xlsx, .csv, or .zip.",
       "save": "Could not save report export: {{error}}"
     }
+  },
+  "customers": {
+    "title": "Customer payments",
+    "received": "Received",
+    "refunded": "Refunded",
+    "revenue": "Revenue",
+    "unbooked": "Refunds of payments that are not recorded as customer payments",
+    "note": "Business revenue at the value on the day of each payment. It is not part of the crypto figures above.",
+    "noteAt": "Business revenue at the value on the day it was paid. Sats paid back count at the value of the sale, without a gain. It belongs to your business income (E 1a), not to the E 1kv."
   }
 }

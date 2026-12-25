@@ -136,6 +136,35 @@ fn with_warning(p: &Payload, code: &str, message: &str) -> Payload {
     q
 }
 
+/// SYNTHETIC: one side of a refund as the core names it.
+fn party(id: &str, name: &str, at: &str, worth: f64, counted: bool) -> serde_json::Value {
+    json!({"id": id, "description": name, "counterparty": "", "wallet": "Shop · BTCPay",
+        "occurred_at": at, "fiat_currency": "EUR", "fiat_value": worth, "counted": counted})
+}
+
+/// SYNTHETIC: a sent payment recorded as a refund of `sales`, with the payment list if asked.
+fn refund(a: &mut App, sales: serde_json::Value, options: Option<serde_json::Value>) {
+    super::scene_open(a, "tax", |t| t.amount_sat < 0.0 && !t.internal);
+    let Some(o) = a.detail.open.as_mut() else {
+        return;
+    };
+    if let Some(r) = o.record.as_mut() {
+        r["type"] = json!("Refund");
+        r["kindOverride"] = json!(super::refund::REFUND);
+        r["pair"] = serde_json::Value::Null;
+        r["internal"] = json!(false);
+        r["asset"] = json!("BTC");
+        r["amountSat"] = json!(-61_538);
+        r["eur"] = json!(-48.0);
+    }
+    o.base.kind = Some(super::refund::REFUND.into());
+    o.draft.kind = o.base.kind.clone();
+    o.commercial = Some(json!({"refund": {"source": "btcpay", "sales": sales, "refunds": []}}));
+    if let Some(options) = options {
+        o.refund = super::refund::scene(options);
+    }
+}
+
 /// SYNTHETIC: the explorer settings of a mainnet book on the built-in servers.
 fn mainnet(a: &mut App) {
     if let Some(r) = a.detail.open.as_mut().and_then(|o| o.record.as_mut()) {
@@ -485,6 +514,54 @@ pub const SCENES: &[Scene] = &[
         }}))
         .unwrap();
         graph::scene_local(a, id, Entry::Ready(Rc::new(p)));
+    }),
+    // A refund without its payment, the list to pick it from, and BTCPay's answer.
+    ("txd-refund-ask", |a| refund(a, json!([]), None)),
+    ("txd-refund-pick", |a| {
+        let options = json!([
+            party(
+                "a",
+                "BTCPay · Café · Order 1041 · Invoice 8Hq2",
+                "2026-10-02T09:12:00Z",
+                48.0,
+                false
+            ),
+            party("b", "Espresso beans", "2026-09-28T16:40:00Z", 47.6, false),
+            party("c", "", "2026-09-27T11:05:00Z", 120.0, false),
+        ]);
+        refund(a, json!([]), Some(options));
+    }),
+    ("txd-refund-linked", |a| {
+        let sale = party(
+            "a",
+            "BTCPay · Café · Order 1041 · Invoice 8Hq2",
+            "2026-10-02T09:12:00Z",
+            48.0,
+            true,
+        );
+        refund(a, json!([sale]), None);
+    }),
+    ("txd-refund-unbooked", |a| {
+        let sale = party("a", "Espresso beans", "2026-10-02T09:12:00Z", 48.0, false);
+        refund(a, json!([sale]), None);
+    }),
+    // The sale's side: one refund that counts and one BTCPay only proposes.
+    ("txd-refund-received", |a| {
+        super::scene_open(a, "details", |t| t.amount_sat > 0.0 && !t.internal);
+        let Some(o) = a.detail.open.as_mut() else {
+            return;
+        };
+        if let Some(r) = o.record.as_mut() {
+            r["type"] = json!("Customer payment");
+            r["kindOverride"] = json!(super::refund::CUSTOMER_PAYMENT);
+            r["eur"] = json!(48.0);
+        }
+        o.commercial = Some(
+            json!({"refund": {"source": "btcpay", "sales": [], "refunds": [
+                party("a", "Order 1041 returned", "2026-10-05T09:12:00Z", 18.5, true),
+                party("b", "BTCPay · Café · Payout 77", "2026-10-06T10:00:00Z", 5.0, false),
+            ]}}),
+        );
     }),
     // SYNTHETIC: an Ark receipt. Its reference is a VTXO, not a transaction.
     ("txd-ark", |a| {

@@ -59,7 +59,7 @@ use crate::model::SwapValues;
 use crate::num;
 
 use super::regimes::{self, Tracked};
-use super::request::{Country, DecimalText, Direction, Hold, Regime, Row, Ts};
+use super::request::{Country, DecimalText, Direction, Hold, Method, Regime, Row, Ts};
 use super::response::{Fiat, RegimeFlows};
 use super::run::{AssetRows, Book, MovePair};
 
@@ -93,6 +93,8 @@ pub(crate) struct Event {
     pub cost_basis_pool_id: &'static str,
     /// Austrian books only: the swap the row is a leg of.
     pub at_swap_link: Option<String>,
+    /// Austrian books only: hands back coins of an earlier sale at its value.
+    pub returned: bool,
 }
 
 /// A move the walk books (`NormalizedTaxTransfer`).
@@ -282,6 +284,8 @@ struct Normalizer<'b, 'a> {
     tracked: Tracked,
     /// The pass's swap links, by row.
     links: &'b HashMap<usize, String>,
+    /// The msat refunds handed back so far, by the sale's row.
+    returned: HashMap<usize, u128>,
 }
 
 impl<'b, 'a> Normalizer<'b, 'a> {
@@ -316,6 +320,7 @@ impl<'b, 'a> Normalizer<'b, 'a> {
             blocked: Vec::new(),
             tracked: Tracked::default(),
             links,
+            returned: HashMap::new(),
         }
     }
 
@@ -582,7 +587,8 @@ impl<'b, 'a> Normalizer<'b, 'a> {
             );
             return Ok(());
         }
-        if row.coarse && self.review_coarse {
+        let returned = self.returned_value(index, &amount)?;
+        if row.coarse && self.review_coarse && returned.is_none() {
             let mut fields = base();
             fields.insert(String::from("required_for"), Value::from("pricing_review"));
             self.quarantine(
@@ -628,6 +634,8 @@ impl<'b, 'a> Normalizer<'b, 'a> {
         let zero_cost = self.book.kinds.zero_cost(row.direction, &row.kind);
         let mut spot = if zero_cost {
             Some(Fiat::Finite(num::zero()))
+        } else if let Some((spot, _)) = &returned {
+            Some(Fiat::Finite(spot.clone()))
         } else {
             spot_price(row, quantity)?
         };
@@ -652,10 +660,11 @@ impl<'b, 'a> Normalizer<'b, 'a> {
             );
             return Ok(());
         };
-        let fiat_value = match swapped {
-            Some(value) => Fiat::Finite(value),
-            None if zero_cost => Fiat::Finite(num::zero()),
-            None => fiat_value(row, &amount, &spot)?,
+        let fiat_value = match (swapped, &returned) {
+            (Some(value), _) => Fiat::Finite(value),
+            (None, _) if zero_cost => Fiat::Finite(num::zero()),
+            (None, Some((_, value))) => Fiat::Finite(value.clone()),
+            (None, None) => fiat_value(row, &amount, &spot)?,
         };
         let (at_regime, at_regime_basis, at_swap_link) = if self.austrian {
             let (regime, basis) = self.event_regime(index)?;
@@ -679,9 +688,47 @@ impl<'b, 'a> Normalizer<'b, 'a> {
             at_regime_basis,
             cost_basis_pool_id: GLOBAL_POOL,
             at_swap_link,
+            returned: returned.is_some(),
         });
         self.out.ordered_items.push(Item::Event(index));
         Ok(())
+    }
+
+    /// The unit price and value a refund takes back from the sale it undoes
+    /// (`docs/reference/tax.md#customer-payments-and-refunds`), counting the
+    /// units earlier refunds took. `None` books the row as any payment: the
+    /// book does not average its Neu coins the Austrian way, the sale is not booked, or the refund hands back
+    /// more than was received.
+    fn returned_value(
+        &mut self,
+        index: usize,
+        amount: &Decimal,
+    ) -> EngineResult<Option<(Decimal, Decimal)>> {
+        let row = &self.rows[index];
+        let averaged = self.book.request.policy.method == Some(Method::MovingAverageAt);
+        if !self.austrian || !averaged || row.returns.is_empty() || !amount.is_positive() {
+            return Ok(None);
+        }
+        for sale in self.out.events.iter().rev() {
+            let paid = &self.rows[sale.row];
+            if paid.direction != Direction::Inbound || !row.returns.contains(&paid.id) {
+                continue;
+            }
+            let taken = self.returned.get(&sale.row).copied().unwrap_or(0);
+            let taken = taken + u128::from(row.amount_msat);
+            let (Fiat::Finite(spot), Fiat::Finite(value)) = (&sale.spot_price, &sale.fiat_value)
+            else {
+                continue;
+            };
+            if taken > u128::from(paid.amount_msat) || !spot.is_positive() {
+                continue;
+            }
+            let value = num::div(&num::mul(value, amount)?, &sale.amount)?;
+            let found = (spot.clone(), value);
+            self.returned.insert(sale.row, taken);
+            return Ok(Some(found));
+        }
+        Ok(None)
     }
 
     /// The value a leg of a taxable cross-asset exchange books at under the

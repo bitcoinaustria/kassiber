@@ -207,6 +207,10 @@ pub struct CountryFacts {
     /// Why a sale's value is not its price (the country's `below_market`):
     /// `market_value` or `seventy_percent`.
     pub valuation: Option<&'static str>,
+    /// A disposal that hands back coins of an earlier sale at that sale's
+    /// value (`Row::returns`): it takes that value out of the Neu pool, so
+    /// it realizes nothing.
+    pub returned: bool,
 }
 
 /// The configuration's known names, for RP2's membership checks.

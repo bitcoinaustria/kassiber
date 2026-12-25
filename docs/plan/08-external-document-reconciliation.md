@@ -71,8 +71,9 @@ a sale, refund, owner contribution, supplier payment, or treasury movement.
 
 - BTCPay import/sync must not silently promote inbound BTC to `income`.
 - Transport-level kinds such as `deposit` and `withdrawal` are safe defaults.
-- A receipt becomes RP2 `INCOME` only after confirmed commercial context or an
-  explicit user action.
+- A confirmed sale is a [`customer_payment`](../reference/tax.md#customer-payments-and-refunds),
+  an acquisition with business revenue, never crypto income. A receipt becomes
+  RP2 `INCOME` only by an explicit user action.
 - Matching is propose-only until reviewed.
 - Suggestions must preserve the explanation, confidence, and generation method.
 

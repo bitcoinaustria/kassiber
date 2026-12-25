@@ -431,6 +431,11 @@ pub(super) fn report(
         ])
     });
     let (current, needs_journals) = gain_explanation::fresh(conn, &profile)?;
+    let customers = if asset.is_none() {
+        customers::section(conn, &id, year, cut)?
+    } else {
+        None
+    };
     let figures = if asset.is_none() {
         figures::project(conn, &profile, year, current, needs_journals, sources)
     } else {
@@ -462,6 +467,9 @@ pub(super) fn report(
     ]);
     if let Some(figures) = figures {
         replace(&mut result, "countryFigures", figures);
+    }
+    if let Some(customers) = customers {
+        replace(&mut result, "customers", customers);
     }
     if let Some(labels) = labels {
         replace(&mut result, "taxYear", labels);
@@ -559,7 +567,7 @@ const ORDER: [&str; 10] = [
     "income",
 ];
 
-fn link_ids<'a>(ids: impl IntoIterator<Item = &'a Value>) -> (usize, Value) {
+pub(super) fn link_ids<'a>(ids: impl IntoIterator<Item = &'a Value>) -> (usize, Value) {
     let unique: BTreeSet<String> = ids.into_iter().filter(|v| truthy(v)).map(py_str).collect();
     let count = unique.len();
     let ids = if count <= LINK_LIMIT {

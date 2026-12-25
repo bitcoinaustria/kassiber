@@ -73,7 +73,7 @@
   {
     "id": "normalize-reviews-coarse-events-without-the-opt-in",
     "file": "tax-engine/core/src/ledger/normalize.rs",
-    "find": "        if row.coarse && self.review_coarse {",
+    "find": "        if row.coarse && self.review_coarse && returned.is_none() {",
     "replace": "        if row.coarse {",
     "expect_failing": [
       "ledger::normalize::tests::coarse_events_are_reviewed_only_when_the_profile_asks"
@@ -515,8 +515,8 @@
   {
     "id": "normalize-values-acquisitions-at-the-price",
     "file": "tax-engine/core/src/ledger/normalize.rs",
-    "find": "            None => fiat_value(row, &amount, &spot)?,\n",
-    "replace": "            None => spot.clone(),\n",
+    "find": "            (None, None) => fiat_value(row, &amount, &spot)?,\n",
+    "replace": "            (None, None) => spot.clone(),\n",
     "expect_failing": [
       "ledger::compose::tests::acquisitions_come_in_lot_order_at_their_basis_with_their_unit_cost",
       "the_ledger_operation_reproduces_every_stored_response"
@@ -1916,8 +1916,8 @@
   {
     "id": "swap-value-booked",
     "file": "tax-engine/core/src/ledger/normalize.rs",
-    "find": "            Some(value) => Fiat::Finite(value),",
-    "replace": "            Some(_) => fiat_value(row, &amount, &spot)?,",
+    "find": "            (Some(value), _) => Fiat::Finite(value),",
+    "replace": "            (Some(_), _) => fiat_value(row, &amount, &spot)?,",
     "expect_failing": [
       "swap_values_choose_the_received_or_given_or_higher_value"
     ],

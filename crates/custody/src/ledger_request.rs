@@ -300,6 +300,7 @@ pub fn request_json(request: &Value) -> String {
                         "privacy_hop",
                         "hold",
                         "chain_order",
+                        "returns",
                     ]
                 } else if items.contains_key("raw") {
                     &[
