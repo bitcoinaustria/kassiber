@@ -124639,18 +124639,18 @@
       }
     },
     "overview": {
-      "priceEur": 3.0,
+      "priceEur": 92000.0,
       "priceUsd": 100000.0,
       "marketRate": {
         "asset": "BTC",
         "fiatCurrency": "EUR",
         "pair": "BTC-EUR",
-        "rate": 0.0,
-        "timestamp": "2025-02-15T00:00:00Z",
-        "source": "coinbase",
-        "fetchedAt": "2025-02-16",
+        "rate": 92000.0,
+        "timestamp": "2025-01-03T00:00:00Z",
+        "source": "kraken-csv",
+        "fetchedAt": "2025-01-04",
         "granularity": "daily",
-        "method": "candles"
+        "method": "ohlcvt_csv"
       },
       "connections": [
         {
@@ -125367,21 +125367,19 @@
           "priceSource": "kraken-csv"
         },
         {
-          "date": "2025-02-15",
-          "label": "2025-02-15",
+          "date": "2025-02-01",
+          "label": "2025-02-01",
           "balanceBtc": 3.00000002002,
-          "valueEur": 0.0,
+          "valueEur": 276000.00184184,
           "costBasisEur": 1204.4299,
-          "priceEur": 0.0,
-          "priceTimestamp": "2025-02-15T00:00:00Z",
-          "priceSource": "coinbase"
+          "priceEur": 92000.0
         }
       ],
       "fiat": {
         "fiatCurrency": "EUR",
-        "eurBalance": 0.0,
+        "eurBalance": 276000.00184184,
         "eurCostBasis": 1204.4299,
-        "eurUnrealized": -1204.4299,
+        "eurUnrealized": 274795.57194184,
         "eurRealizedYTD": 0.0,
         "completeness": {
           "state": "incomplete",
@@ -126202,21 +126200,19 @@
               "priceSource": "kraken-csv"
             },
             {
-              "date": "2025-02-15",
-              "label": "2025-02-15",
+              "date": "2025-02-01",
+              "label": "2025-02-01",
               "balanceBtc": 3.00000002002,
-              "valueEur": 0.0,
+              "valueEur": 276000.00184184,
               "costBasisEur": 1204.4299,
-              "priceEur": 0.0,
-              "priceTimestamp": "2025-02-15T00:00:00Z",
-              "priceSource": "coinbase"
+              "priceEur": 92000.0
             }
           ],
           "fiat": {
             "fiatCurrency": "EUR",
-            "eurBalance": 0.0,
+            "eurBalance": 276000.00184184,
             "eurCostBasis": 1204.4299,
-            "eurUnrealized": -1204.4299,
+            "eurUnrealized": 274795.57194184,
             "eurRealizedYTD": 0.0,
             "completeness": {
               "state": "incomplete",
@@ -126295,12 +126291,12 @@
             "asset": "BTC",
             "fiatCurrency": "EUR",
             "pair": "BTC-EUR",
-            "rate": 0.0,
-            "timestamp": "2025-02-15T00:00:00Z",
-            "source": "coinbase",
-            "fetchedAt": "2025-02-16",
+            "rate": 92000.0,
+            "timestamp": "2025-01-03T00:00:00Z",
+            "source": "kraken-csv",
+            "fetchedAt": "2025-01-04",
             "granularity": "daily",
-            "method": "candles"
+            "method": "ohlcvt_csv"
           },
           "status": {
             "workspace": "Main",
@@ -126473,7 +126469,7 @@
               "balanceBtc": 0.0,
               "valueEur": 0.0,
               "costBasisEur": 0.0,
-              "priceEur": 1.0
+              "priceEur": 92000.0
             }
           ],
           "fiat": {
@@ -126543,12 +126539,12 @@
             "asset": "BTC",
             "fiatCurrency": "EUR",
             "pair": "BTC-EUR",
-            "rate": 0.0,
-            "timestamp": "2025-02-15T00:00:00Z",
-            "source": "coinbase",
-            "fetchedAt": "2025-02-16",
+            "rate": 92000.0,
+            "timestamp": "2025-01-03T00:00:00Z",
+            "source": "kraken-csv",
+            "fetchedAt": "2025-01-04",
             "granularity": "daily",
-            "method": "candles"
+            "method": "ohlcvt_csv"
           },
           "status": {
             "workspace": "Main",
@@ -127596,8 +127592,8 @@
           "priceEur": 92000.0
         },
         {
-          "date": "2025-02-15",
-          "label": "2025-02-15",
+          "date": "2025-02-01",
+          "label": "2025-02-01",
           "balanceBtc": 3.00000002002,
           "books": [
             {
@@ -127605,13 +127601,13 @@
               "profileLabel": "Book",
               "fiatCurrency": "EUR",
               "balanceBtc": 3.00000002002,
-              "value": 0.0,
+              "value": 276000.00184184,
               "costBasis": 1204.4299
             }
           ],
-          "valueEur": 0.0,
+          "valueEur": 276000.00184184,
           "costBasisEur": 1204.4299,
-          "priceEur": 0.0
+          "priceEur": 92000.0
         },
         {
           "date": "2025-03-01",
@@ -127623,7 +127619,7 @@
               "profileLabel": "Book",
               "fiatCurrency": "EUR",
               "balanceBtc": 3.00000002002,
-              "value": 0.0,
+              "value": 276000.00184184,
               "costBasis": 1204.4299
             },
             {
@@ -127635,9 +127631,9 @@
               "costBasis": 0.0
             }
           ],
-          "valueEur": 0.0,
+          "valueEur": 276000.00184184,
           "costBasisEur": 1204.4299,
-          "priceEur": 0.0
+          "priceEur": 92000.0
         }
       ],
       "fiat": {
@@ -127648,9 +127644,9 @@
         ],
         "mixed": false,
         "partial": false,
-        "eurBalance": 0.0,
+        "eurBalance": 276000.00184184,
         "eurCostBasis": 1204.4299,
-        "eurUnrealized": -1204.4299,
+        "eurUnrealized": 274795.57194184,
         "eurRealizedYTD": 0.0,
         "btcBalance": 3.00000002002,
         "books": [
@@ -127658,9 +127654,9 @@
             "profileId": "p",
             "profileLabel": "Book",
             "fiatCurrency": "EUR",
-            "balance": 0.0,
+            "balance": 276000.00184184,
             "costBasis": 1204.4299,
-            "unrealized": -1204.4299,
+            "unrealized": 274795.57194184,
             "realizedYTD": 0.0,
             "completeness": {
               "state": "incomplete",
@@ -134577,18 +134573,18 @@
       }
     },
     "overview": {
-      "priceEur": 3.0,
+      "priceEur": 92000.0,
       "priceUsd": 100000.0,
       "marketRate": {
         "asset": "BTC",
         "fiatCurrency": "EUR",
         "pair": "BTC-EUR",
-        "rate": 0.0,
-        "timestamp": "2025-02-15T00:00:00Z",
-        "source": "coinbase",
-        "fetchedAt": "2025-02-16",
+        "rate": 92000.0,
+        "timestamp": "2025-01-03T00:00:00Z",
+        "source": "kraken-csv",
+        "fetchedAt": "2025-01-04",
         "granularity": "daily",
-        "method": "candles"
+        "method": "ohlcvt_csv"
       },
       "connections": [
         {
@@ -135305,21 +135301,19 @@
           "priceSource": "kraken-csv"
         },
         {
-          "date": "2025-02-15",
-          "label": "2025-02-15",
+          "date": "2025-02-01",
+          "label": "2025-02-01",
           "balanceBtc": 2.99999899998,
-          "valueEur": 0.0,
+          "valueEur": 275999.90799816,
           "costBasisEur": 1204.4299,
-          "priceEur": 0.0,
-          "priceTimestamp": "2025-02-15T00:00:00Z",
-          "priceSource": "coinbase"
+          "priceEur": 92000.0
         }
       ],
       "fiat": {
         "fiatCurrency": "EUR",
-        "eurBalance": 0.0,
+        "eurBalance": 275999.90799816,
         "eurCostBasis": 1204.4299,
-        "eurUnrealized": -1204.4299,
+        "eurUnrealized": 274795.47809816,
         "eurRealizedYTD": 0.0,
         "completeness": {
           "state": "incomplete",
@@ -136141,21 +136135,19 @@
               "priceSource": "kraken-csv"
             },
             {
-              "date": "2025-02-15",
-              "label": "2025-02-15",
+              "date": "2025-02-01",
+              "label": "2025-02-01",
               "balanceBtc": 2.99999899998,
-              "valueEur": 0.0,
+              "valueEur": 275999.90799816,
               "costBasisEur": 1204.4299,
-              "priceEur": 0.0,
-              "priceTimestamp": "2025-02-15T00:00:00Z",
-              "priceSource": "coinbase"
+              "priceEur": 92000.0
             }
           ],
           "fiat": {
             "fiatCurrency": "EUR",
-            "eurBalance": 0.0,
+            "eurBalance": 275999.90799816,
             "eurCostBasis": 1204.4299,
-            "eurUnrealized": -1204.4299,
+            "eurUnrealized": 274795.47809816,
             "eurRealizedYTD": 0.0,
             "completeness": {
               "state": "incomplete",
@@ -136235,12 +136227,12 @@
             "asset": "BTC",
             "fiatCurrency": "EUR",
             "pair": "BTC-EUR",
-            "rate": 0.0,
-            "timestamp": "2025-02-15T00:00:00Z",
-            "source": "coinbase",
-            "fetchedAt": "2025-02-16",
+            "rate": 92000.0,
+            "timestamp": "2025-01-03T00:00:00Z",
+            "source": "kraken-csv",
+            "fetchedAt": "2025-01-04",
             "granularity": "daily",
-            "method": "candles"
+            "method": "ohlcvt_csv"
           },
           "status": {
             "workspace": "Main",
@@ -136414,7 +136406,7 @@
               "balanceBtc": 0.0,
               "valueEur": 0.0,
               "costBasisEur": 0.0,
-              "priceEur": 1.0
+              "priceEur": 92000.0
             }
           ],
           "fiat": {
@@ -136484,12 +136476,12 @@
             "asset": "BTC",
             "fiatCurrency": "EUR",
             "pair": "BTC-EUR",
-            "rate": 0.0,
-            "timestamp": "2025-02-15T00:00:00Z",
-            "source": "coinbase",
-            "fetchedAt": "2025-02-16",
+            "rate": 92000.0,
+            "timestamp": "2025-01-03T00:00:00Z",
+            "source": "kraken-csv",
+            "fetchedAt": "2025-01-04",
             "granularity": "daily",
-            "method": "candles"
+            "method": "ohlcvt_csv"
           },
           "status": {
             "workspace": "Main",
@@ -137535,8 +137527,8 @@
           "costBasisEur": -399.2501
         },
         {
-          "date": "2025-02-15",
-          "label": "2025-02-15",
+          "date": "2025-02-01",
+          "label": "2025-02-01",
           "balanceBtc": 2.99999899998,
           "books": [
             {
@@ -137544,13 +137536,13 @@
               "profileLabel": "Book",
               "fiatCurrency": "EUR",
               "balanceBtc": 2.99999899998,
-              "value": 0.0,
+              "value": 275999.90799816,
               "costBasis": 1204.4299
             }
           ],
-          "valueEur": 0.0,
+          "valueEur": 275999.90799816,
           "costBasisEur": 1204.4299,
-          "priceEur": 0.0
+          "priceEur": 92000.0
         },
         {
           "date": "2025-03-01",
@@ -137562,7 +137554,7 @@
               "profileLabel": "Book",
               "fiatCurrency": "EUR",
               "balanceBtc": 2.99999899998,
-              "value": 0.0,
+              "value": 275999.90799816,
               "costBasis": 1204.4299
             },
             {
@@ -137574,9 +137566,9 @@
               "costBasis": 0.0
             }
           ],
-          "valueEur": 0.0,
+          "valueEur": 275999.90799816,
           "costBasisEur": 1204.4299,
-          "priceEur": 0.0
+          "priceEur": 92000.0
         }
       ],
       "fiat": {
@@ -137587,9 +137579,9 @@
         ],
         "mixed": false,
         "partial": false,
-        "eurBalance": 0.0,
+        "eurBalance": 275999.90799816,
         "eurCostBasis": 1204.4299,
-        "eurUnrealized": -1204.4299,
+        "eurUnrealized": 274795.47809816,
         "eurRealizedYTD": 0.0,
         "btcBalance": 2.99999899998,
         "books": [
@@ -137597,9 +137589,9 @@
             "profileId": "p",
             "profileLabel": "Book",
             "fiatCurrency": "EUR",
-            "balance": 0.0,
+            "balance": 275999.90799816,
             "costBasis": 1204.4299,
-            "unrealized": -1204.4299,
+            "unrealized": 274795.47809816,
             "realizedYTD": 0.0,
             "completeness": {
               "state": "incomplete",
@@ -141196,18 +141188,18 @@
       }
     },
     "overview": {
-      "priceEur": 3.0,
+      "priceEur": 92000.0,
       "priceUsd": 100000.0,
       "marketRate": {
         "asset": "BTC",
         "fiatCurrency": "EUR",
         "pair": "BTC-EUR",
-        "rate": 0.0,
-        "timestamp": "2025-02-15T00:00:00Z",
-        "source": "coinbase",
-        "fetchedAt": "2025-02-16",
+        "rate": 92000.0,
+        "timestamp": "2025-01-03T00:00:00Z",
+        "source": "kraken-csv",
+        "fetchedAt": "2025-01-04",
         "granularity": "daily",
-        "method": "candles"
+        "method": "ohlcvt_csv"
       },
       "connections": [
         {
@@ -141925,21 +141917,19 @@
           "priceSource": "kraken-csv"
         },
         {
-          "date": "2025-02-15",
-          "label": "2025-02-15",
-          "balanceBtc": 3.00000002002,
-          "valueEur": 0.0,
+          "date": "2025-02-01",
+          "label": "2025-02-01",
+          "balanceBtc": 0.0007000323599999999,
+          "valueEur": 64.40297711999999,
           "costBasisEur": 1204.4299,
-          "priceEur": 0.0,
-          "priceTimestamp": "2025-02-15T00:00:00Z",
-          "priceSource": "coinbase"
+          "priceEur": 92000.0
         }
       ],
       "fiat": {
         "fiatCurrency": "EUR",
-        "eurBalance": 0.0,
+        "eurBalance": 64.40297711999999,
         "eurCostBasis": 1204.4299,
-        "eurUnrealized": -1204.4299,
+        "eurUnrealized": -1140.02692288,
         "eurRealizedYTD": 0.0,
         "chainDuplicateOutpointAdjustmentBtc": 0.0007,
         "completeness": {
@@ -142762,21 +142752,19 @@
               "priceSource": "kraken-csv"
             },
             {
-              "date": "2025-02-15",
-              "label": "2025-02-15",
-              "balanceBtc": 3.00000002002,
-              "valueEur": 0.0,
+              "date": "2025-02-01",
+              "label": "2025-02-01",
+              "balanceBtc": 0.0007000323599999999,
+              "valueEur": 64.40297711999999,
               "costBasisEur": 1204.4299,
-              "priceEur": 0.0,
-              "priceTimestamp": "2025-02-15T00:00:00Z",
-              "priceSource": "coinbase"
+              "priceEur": 92000.0
             }
           ],
           "fiat": {
             "fiatCurrency": "EUR",
-            "eurBalance": 0.0,
+            "eurBalance": 64.40297711999999,
             "eurCostBasis": 1204.4299,
-            "eurUnrealized": -1204.4299,
+            "eurUnrealized": -1140.02692288,
             "eurRealizedYTD": 0.0,
             "chainDuplicateOutpointAdjustmentBtc": 0.0007,
             "completeness": {
@@ -142856,12 +142844,12 @@
             "asset": "BTC",
             "fiatCurrency": "EUR",
             "pair": "BTC-EUR",
-            "rate": 0.0,
-            "timestamp": "2025-02-15T00:00:00Z",
-            "source": "coinbase",
-            "fetchedAt": "2025-02-16",
+            "rate": 92000.0,
+            "timestamp": "2025-01-03T00:00:00Z",
+            "source": "kraken-csv",
+            "fetchedAt": "2025-01-04",
             "granularity": "daily",
-            "method": "candles"
+            "method": "ohlcvt_csv"
           },
           "status": {
             "workspace": "Main",
@@ -143034,7 +143022,7 @@
               "balanceBtc": 0.0,
               "valueEur": 0.0,
               "costBasisEur": 0.0,
-              "priceEur": 1.0
+              "priceEur": 92000.0
             }
           ],
           "fiat": {
@@ -143104,12 +143092,12 @@
             "asset": "BTC",
             "fiatCurrency": "EUR",
             "pair": "BTC-EUR",
-            "rate": 0.0,
-            "timestamp": "2025-02-15T00:00:00Z",
-            "source": "coinbase",
-            "fetchedAt": "2025-02-16",
+            "rate": 92000.0,
+            "timestamp": "2025-01-03T00:00:00Z",
+            "source": "kraken-csv",
+            "fetchedAt": "2025-01-04",
             "granularity": "daily",
-            "method": "candles"
+            "method": "ohlcvt_csv"
           },
           "status": {
             "workspace": "Main",
@@ -144158,34 +144146,34 @@
           "priceEur": 92000.0
         },
         {
-          "date": "2025-02-15",
-          "label": "2025-02-15",
-          "balanceBtc": 3.00000002002,
+          "date": "2025-02-01",
+          "label": "2025-02-01",
+          "balanceBtc": 0.0007000323599999999,
           "books": [
             {
               "profileId": "p",
               "profileLabel": "Book",
               "fiatCurrency": "EUR",
-              "balanceBtc": 3.00000002002,
-              "value": 0.0,
+              "balanceBtc": 0.0007000323599999999,
+              "value": 64.40297711999999,
               "costBasis": 1204.4299
             }
           ],
-          "valueEur": 0.0,
+          "valueEur": 64.40297711999999,
           "costBasisEur": 1204.4299,
-          "priceEur": 0.0
+          "priceEur": 92000.0
         },
         {
           "date": "2025-03-01",
           "label": "2025-03-01",
-          "balanceBtc": 3.00000002002,
+          "balanceBtc": 0.0007000323599999999,
           "books": [
             {
               "profileId": "p",
               "profileLabel": "Book",
               "fiatCurrency": "EUR",
-              "balanceBtc": 3.00000002002,
-              "value": 0.0,
+              "balanceBtc": 0.0007000323599999999,
+              "value": 64.40297711999999,
               "costBasis": 1204.4299
             },
             {
@@ -144197,9 +144185,9 @@
               "costBasis": 0.0
             }
           ],
-          "valueEur": 0.0,
+          "valueEur": 64.40297711999999,
           "costBasisEur": 1204.4299,
-          "priceEur": 0.0
+          "priceEur": 92000.0
         }
       ],
       "fiat": {
@@ -144210,9 +144198,9 @@
         ],
         "mixed": false,
         "partial": false,
-        "eurBalance": 0.0,
+        "eurBalance": 64.40297711999999,
         "eurCostBasis": 1204.4299,
-        "eurUnrealized": -1204.4299,
+        "eurUnrealized": -1140.02692288,
         "eurRealizedYTD": 0.0,
         "btcBalance": 0.0007000323599999999,
         "books": [
@@ -144220,9 +144208,9 @@
             "profileId": "p",
             "profileLabel": "Book",
             "fiatCurrency": "EUR",
-            "balance": 0.0,
+            "balance": 64.40297711999999,
             "costBasis": 1204.4299,
-            "unrealized": -1204.4299,
+            "unrealized": -1140.02692288,
             "realizedYTD": 0.0,
             "completeness": {
               "state": "incomplete",
@@ -147770,18 +147758,18 @@
       }
     },
     "overview": {
-      "priceEur": 3.0,
+      "priceEur": 92000.0,
       "priceUsd": 100000.0,
       "marketRate": {
         "asset": "BTC",
         "fiatCurrency": "EUR",
         "pair": "BTC-EUR",
-        "rate": 0.0,
-        "timestamp": "2025-02-15T00:00:00Z",
-        "source": "coinbase",
-        "fetchedAt": "2025-02-16",
+        "rate": 92000.0,
+        "timestamp": "2025-01-03T00:00:00Z",
+        "source": "kraken-csv",
+        "fetchedAt": "2025-01-04",
         "granularity": "daily",
-        "method": "candles"
+        "method": "ohlcvt_csv"
       },
       "connections": [
         {
@@ -148498,21 +148486,19 @@
           "priceSource": "kraken-csv"
         },
         {
-          "date": "2025-02-15",
-          "label": "2025-02-15",
-          "balanceBtc": 90071.99254839991,
-          "valueEur": 0.0,
+          "date": "2025-02-01",
+          "label": "2025-02-01",
+          "balanceBtc": 90071.9925483999,
+          "valueEur": 8286623314.45279,
           "costBasisEur": 0.0,
-          "priceEur": 0.0,
-          "priceTimestamp": "2025-02-15T00:00:00Z",
-          "priceSource": "coinbase"
+          "priceEur": 92000.0
         }
       ],
       "fiat": {
         "fiatCurrency": "EUR",
-        "eurBalance": 0.0,
+        "eurBalance": 8286623314.45279,
         "eurCostBasis": 0.0,
-        "eurUnrealized": 0.0,
+        "eurUnrealized": 8286623314.45279,
         "eurRealizedYTD": 0.0,
         "completeness": {
           "state": "stale",
@@ -149321,21 +149307,19 @@
               "priceSource": "kraken-csv"
             },
             {
-              "date": "2025-02-15",
-              "label": "2025-02-15",
-              "balanceBtc": 90071.99254839991,
-              "valueEur": 0.0,
+              "date": "2025-02-01",
+              "label": "2025-02-01",
+              "balanceBtc": 90071.9925483999,
+              "valueEur": 8286623314.45279,
               "costBasisEur": 0.0,
-              "priceEur": 0.0,
-              "priceTimestamp": "2025-02-15T00:00:00Z",
-              "priceSource": "coinbase"
+              "priceEur": 92000.0
             }
           ],
           "fiat": {
             "fiatCurrency": "EUR",
-            "eurBalance": 0.0,
+            "eurBalance": 8286623314.45279,
             "eurCostBasis": 0.0,
-            "eurUnrealized": 0.0,
+            "eurUnrealized": 8286623314.45279,
             "eurRealizedYTD": 0.0,
             "completeness": {
               "state": "stale",
@@ -149402,12 +149386,12 @@
             "asset": "BTC",
             "fiatCurrency": "EUR",
             "pair": "BTC-EUR",
-            "rate": 0.0,
-            "timestamp": "2025-02-15T00:00:00Z",
-            "source": "coinbase",
-            "fetchedAt": "2025-02-16",
+            "rate": 92000.0,
+            "timestamp": "2025-01-03T00:00:00Z",
+            "source": "kraken-csv",
+            "fetchedAt": "2025-01-04",
             "granularity": "daily",
-            "method": "candles"
+            "method": "ohlcvt_csv"
           },
           "status": {
             "workspace": "Main",
@@ -149579,16 +149563,16 @@
               "date": "2025-03-01",
               "label": "2025-03-01",
               "balanceBtc": 1e-11,
-              "valueEur": 0.0,
+              "valueEur": 9.2e-07,
               "costBasisEur": 0.0,
-              "priceEur": 1.0
+              "priceEur": 92000.0
             }
           ],
           "fiat": {
             "fiatCurrency": "EUR",
-            "eurBalance": 0.0,
+            "eurBalance": 9.2e-07,
             "eurCostBasis": 0.0,
-            "eurUnrealized": 0.0,
+            "eurUnrealized": 9.2e-07,
             "eurRealizedYTD": 0.0,
             "completeness": {
               "state": "stale",
@@ -149653,12 +149637,12 @@
             "asset": "BTC",
             "fiatCurrency": "EUR",
             "pair": "BTC-EUR",
-            "rate": 0.0,
-            "timestamp": "2025-02-15T00:00:00Z",
-            "source": "coinbase",
-            "fetchedAt": "2025-02-16",
+            "rate": 92000.0,
+            "timestamp": "2025-01-03T00:00:00Z",
+            "source": "kraken-csv",
+            "fetchedAt": "2025-01-04",
             "granularity": "daily",
-            "method": "candles"
+            "method": "ohlcvt_csv"
           },
           "status": {
             "workspace": "Main",
@@ -149989,12 +149973,12 @@
             "asset": "BTC",
             "fiatCurrency": "EUR",
             "pair": "BTC-EUR",
-            "rate": 0.0,
-            "timestamp": "2025-02-15T00:00:00Z",
-            "source": "coinbase",
-            "fetchedAt": "2025-02-16",
+            "rate": 92000.0,
+            "timestamp": "2025-01-03T00:00:00Z",
+            "source": "kraken-csv",
+            "fetchedAt": "2025-01-04",
             "granularity": "daily",
-            "method": "candles"
+            "method": "ohlcvt_csv"
           },
           "status": {
             "workspace": "Main",
@@ -151184,16 +151168,16 @@
           ]
         },
         {
-          "date": "2025-02-15",
-          "label": "2025-02-15",
-          "balanceBtc": 90071.99504839991,
+          "date": "2025-02-01",
+          "label": "2025-02-01",
+          "balanceBtc": 90071.9950483999,
           "books": [
             {
               "profileId": "p",
               "profileLabel": "Book",
               "fiatCurrency": "EUR",
-              "balanceBtc": 90071.99254839991,
-              "value": 0.0,
+              "balanceBtc": 90071.9925483999,
+              "value": 8286623314.45279,
               "costBasis": 0.0
             },
             {
@@ -151209,14 +151193,14 @@
         {
           "date": "2025-03-01",
           "label": "2025-03-01",
-          "balanceBtc": 90071.99504839993,
+          "balanceBtc": 90071.99504839991,
           "books": [
             {
               "profileId": "p",
               "profileLabel": "Book",
               "fiatCurrency": "EUR",
-              "balanceBtc": 90071.99254839991,
-              "value": 0.0,
+              "balanceBtc": 90071.9925483999,
+              "value": 8286623314.45279,
               "costBasis": 0.0
             },
             {
@@ -151224,7 +151208,7 @@
               "profileLabel": "Other",
               "fiatCurrency": "EUR",
               "balanceBtc": 1e-11,
-              "value": 0.0,
+              "value": 9.2e-07,
               "costBasis": 0.0
             },
             {
@@ -151257,9 +151241,9 @@
             "profileId": "p",
             "profileLabel": "Book",
             "fiatCurrency": "EUR",
-            "balance": 0.0,
+            "balance": 8286623314.45279,
             "costBasis": 0.0,
-            "unrealized": 0.0,
+            "unrealized": 8286623314.45279,
             "realizedYTD": 0.0,
             "completeness": {
               "state": "stale",
@@ -151283,9 +151267,9 @@
             "profileId": "foreign",
             "profileLabel": "Other",
             "fiatCurrency": "EUR",
-            "balance": 0.0,
+            "balance": 9.2e-07,
             "costBasis": 0.0,
-            "unrealized": 0.0,
+            "unrealized": 9.2e-07,
             "realizedYTD": 0.0,
             "completeness": {
               "state": "stale",
@@ -155417,18 +155401,18 @@
       }
     },
     "overview": {
-      "priceEur": 3.0,
+      "priceEur": 92000.0,
       "priceUsd": 100000.0,
       "marketRate": {
         "asset": "BTC",
         "fiatCurrency": "EUR",
         "pair": "BTC-EUR",
-        "rate": 0.0,
-        "timestamp": "2025-02-15T00:00:00Z",
-        "source": "coinbase",
-        "fetchedAt": "2025-02-16",
+        "rate": 92000.0,
+        "timestamp": "2025-01-03T00:00:00Z",
+        "source": "kraken-csv",
+        "fetchedAt": "2025-01-04",
         "granularity": "daily",
-        "method": "candles"
+        "method": "ohlcvt_csv"
       },
       "connections": [
         {
@@ -156130,7 +156114,7 @@
           "balanceBtc": 2.002e-08,
           "valueEur": 8.008e-08,
           "costBasisEur": 0.75,
-          "priceEur": 4.0
+          "priceEur": 92000.0
         },
         {
           "date": "2025-01-02",
@@ -156138,22 +156122,22 @@
           "balanceBtc": -0.49999997998,
           "valueEur": -0.49999997998,
           "costBasisEur": -399.2501,
-          "priceEur": 1.0
+          "priceEur": 92000.0
         },
         {
           "date": "2025-02-01",
           "label": "2025-02-01",
           "balanceBtc": 3.00000002002,
-          "valueEur": 0.0,
+          "valueEur": 276000.00184184,
           "costBasisEur": 1204.4299,
-          "priceEur": 2.0
+          "priceEur": 92000.0
         }
       ],
       "fiat": {
         "fiatCurrency": "EUR",
-        "eurBalance": 0.0,
+        "eurBalance": 276000.00184184,
         "eurCostBasis": 1204.4299,
-        "eurUnrealized": -1204.4299,
+        "eurUnrealized": 274795.57194184,
         "eurRealizedYTD": 0.0,
         "completeness": {
           "state": "incomplete",
@@ -156915,7 +156899,7 @@
               "balanceBtc": 2.002e-08,
               "valueEur": 8.008e-08,
               "costBasisEur": 0.75,
-              "priceEur": 4.0
+              "priceEur": 92000.0
             },
             {
               "date": "2025-01-02",
@@ -156923,22 +156907,22 @@
               "balanceBtc": -0.49999997998,
               "valueEur": -0.49999997998,
               "costBasisEur": -399.2501,
-              "priceEur": 1.0
+              "priceEur": 92000.0
             },
             {
               "date": "2025-02-01",
               "label": "2025-02-01",
               "balanceBtc": 3.00000002002,
-              "valueEur": 0.0,
+              "valueEur": 276000.00184184,
               "costBasisEur": 1204.4299,
-              "priceEur": 2.0
+              "priceEur": 92000.0
             }
           ],
           "fiat": {
             "fiatCurrency": "EUR",
-            "eurBalance": 0.0,
+            "eurBalance": 276000.00184184,
             "eurCostBasis": 1204.4299,
-            "eurUnrealized": -1204.4299,
+            "eurUnrealized": 274795.57194184,
             "eurRealizedYTD": 0.0,
             "completeness": {
               "state": "incomplete",
@@ -156973,12 +156957,12 @@
             "asset": "BTC",
             "fiatCurrency": "EUR",
             "pair": "BTC-EUR",
-            "rate": 0.0,
-            "timestamp": "2025-02-15T00:00:00Z",
-            "source": "coinbase",
-            "fetchedAt": "2025-02-16",
+            "rate": 92000.0,
+            "timestamp": "2025-01-03T00:00:00Z",
+            "source": "kraken-csv",
+            "fetchedAt": "2025-01-04",
             "granularity": "daily",
-            "method": "candles"
+            "method": "ohlcvt_csv"
           },
           "status": {
             "workspace": "Main",
@@ -157151,7 +157135,7 @@
               "balanceBtc": 0.0,
               "valueEur": 0.0,
               "costBasisEur": 0.0,
-              "priceEur": 1.0
+              "priceEur": 92000.0
             }
           ],
           "fiat": {
@@ -157221,12 +157205,12 @@
             "asset": "BTC",
             "fiatCurrency": "EUR",
             "pair": "BTC-EUR",
-            "rate": 0.0,
-            "timestamp": "2025-02-15T00:00:00Z",
-            "source": "coinbase",
-            "fetchedAt": "2025-02-16",
+            "rate": 92000.0,
+            "timestamp": "2025-01-03T00:00:00Z",
+            "source": "kraken-csv",
+            "fetchedAt": "2025-01-04",
             "granularity": "daily",
-            "method": "candles"
+            "method": "ohlcvt_csv"
           },
           "status": {
             "workspace": "Main",
@@ -158283,13 +158267,13 @@
               "profileLabel": "Book",
               "fiatCurrency": "EUR",
               "balanceBtc": 3.00000002002,
-              "value": 0.0,
+              "value": 276000.00184184,
               "costBasis": 1204.4299
             }
           ],
-          "valueEur": 0.0,
+          "valueEur": 276000.00184184,
           "costBasisEur": 1204.4299,
-          "priceEur": 0.0
+          "priceEur": 92000.0
         },
         {
           "date": "2025-03-01",
@@ -158301,7 +158285,7 @@
               "profileLabel": "Book",
               "fiatCurrency": "EUR",
               "balanceBtc": 3.00000002002,
-              "value": 0.0,
+              "value": 276000.00184184,
               "costBasis": 1204.4299
             },
             {
@@ -158313,9 +158297,9 @@
               "costBasis": 0.0
             }
           ],
-          "valueEur": 0.0,
+          "valueEur": 276000.00184184,
           "costBasisEur": 1204.4299,
-          "priceEur": 0.0
+          "priceEur": 92000.0
         }
       ],
       "fiat": {
@@ -158326,9 +158310,9 @@
         ],
         "mixed": false,
         "partial": false,
-        "eurBalance": 0.0,
+        "eurBalance": 276000.00184184,
         "eurCostBasis": 1204.4299,
-        "eurUnrealized": -1204.4299,
+        "eurUnrealized": 274795.57194184,
         "eurRealizedYTD": 0.0,
         "btcBalance": 3.00000002002,
         "books": [
@@ -158336,9 +158320,9 @@
             "profileId": "p",
             "profileLabel": "Book",
             "fiatCurrency": "EUR",
-            "balance": 0.0,
+            "balance": 276000.00184184,
             "costBasis": 1204.4299,
-            "unrealized": -1204.4299,
+            "unrealized": 274795.57194184,
             "realizedYTD": 0.0,
             "completeness": {
               "state": "incomplete",
@@ -161948,18 +161932,18 @@
       }
     },
     "overview": {
-      "priceEur": 3.0,
+      "priceEur": 92000.0,
       "priceUsd": 100000.0,
       "marketRate": {
         "asset": "BTC",
         "fiatCurrency": "EUR",
         "pair": "BTC-EUR",
-        "rate": 0.0,
-        "timestamp": "2025-02-15T00:00:00Z",
-        "source": "coinbase",
-        "fetchedAt": "2025-02-16",
+        "rate": 92000.0,
+        "timestamp": "2025-01-03T00:00:00Z",
+        "source": "kraken-csv",
+        "fetchedAt": "2025-01-04",
         "granularity": "daily",
-        "method": "candles"
+        "method": "ohlcvt_csv"
       },
       "connections": [
         {
@@ -162676,21 +162660,19 @@
           "priceSource": "kraken-csv"
         },
         {
-          "date": "2025-02-15",
-          "label": "2025-02-15",
+          "date": "2025-02-01",
+          "label": "2025-02-01",
           "balanceBtc": 3.00000002002,
-          "valueEur": 0.0,
+          "valueEur": 276000.00184184,
           "costBasisEur": 1205.3299000000002,
-          "priceEur": 0.0,
-          "priceTimestamp": "2025-02-15T00:00:00Z",
-          "priceSource": "coinbase"
+          "priceEur": 92000.0
         }
       ],
       "fiat": {
         "fiatCurrency": "EUR",
-        "eurBalance": 0.0,
+        "eurBalance": 276000.00184184,
         "eurCostBasis": 1205.3299000000002,
-        "eurUnrealized": -1205.3299000000002,
+        "eurUnrealized": 274794.67194184,
         "eurRealizedYTD": 0.0,
         "completeness": {
           "state": "incomplete",
@@ -163515,21 +163497,19 @@
               "priceSource": "kraken-csv"
             },
             {
-              "date": "2025-02-15",
-              "label": "2025-02-15",
+              "date": "2025-02-01",
+              "label": "2025-02-01",
               "balanceBtc": 3.00000002002,
-              "valueEur": 0.0,
+              "valueEur": 276000.00184184,
               "costBasisEur": 1205.3299000000002,
-              "priceEur": 0.0,
-              "priceTimestamp": "2025-02-15T00:00:00Z",
-              "priceSource": "coinbase"
+              "priceEur": 92000.0
             }
           ],
           "fiat": {
             "fiatCurrency": "EUR",
-            "eurBalance": 0.0,
+            "eurBalance": 276000.00184184,
             "eurCostBasis": 1205.3299000000002,
-            "eurUnrealized": -1205.3299000000002,
+            "eurUnrealized": 274794.67194184,
             "eurRealizedYTD": 0.0,
             "completeness": {
               "state": "incomplete",
@@ -163612,12 +163592,12 @@
             "asset": "BTC",
             "fiatCurrency": "EUR",
             "pair": "BTC-EUR",
-            "rate": 0.0,
-            "timestamp": "2025-02-15T00:00:00Z",
-            "source": "coinbase",
-            "fetchedAt": "2025-02-16",
+            "rate": 92000.0,
+            "timestamp": "2025-01-03T00:00:00Z",
+            "source": "kraken-csv",
+            "fetchedAt": "2025-01-04",
             "granularity": "daily",
-            "method": "candles"
+            "method": "ohlcvt_csv"
           },
           "status": {
             "workspace": "Main",
@@ -163790,7 +163770,7 @@
               "balanceBtc": 0.0,
               "valueEur": 0.0,
               "costBasisEur": 0.0,
-              "priceEur": 1.0
+              "priceEur": 92000.0
             }
           ],
           "fiat": {
@@ -163860,12 +163840,12 @@
             "asset": "BTC",
             "fiatCurrency": "EUR",
             "pair": "BTC-EUR",
-            "rate": 0.0,
-            "timestamp": "2025-02-15T00:00:00Z",
-            "source": "coinbase",
-            "fetchedAt": "2025-02-16",
+            "rate": 92000.0,
+            "timestamp": "2025-01-03T00:00:00Z",
+            "source": "kraken-csv",
+            "fetchedAt": "2025-01-04",
             "granularity": "daily",
-            "method": "candles"
+            "method": "ohlcvt_csv"
           },
           "status": {
             "workspace": "Main",
@@ -164913,8 +164893,8 @@
           "priceEur": 92000.0
         },
         {
-          "date": "2025-02-15",
-          "label": "2025-02-15",
+          "date": "2025-02-01",
+          "label": "2025-02-01",
           "balanceBtc": 3.00000002002,
           "books": [
             {
@@ -164922,13 +164902,13 @@
               "profileLabel": "Book",
               "fiatCurrency": "EUR",
               "balanceBtc": 3.00000002002,
-              "value": 0.0,
+              "value": 276000.00184184,
               "costBasis": 1205.3299000000002
             }
           ],
-          "valueEur": 0.0,
+          "valueEur": 276000.00184184,
           "costBasisEur": 1205.3299000000002,
-          "priceEur": 0.0
+          "priceEur": 92000.0
         },
         {
           "date": "2025-03-01",
@@ -164940,7 +164920,7 @@
               "profileLabel": "Book",
               "fiatCurrency": "EUR",
               "balanceBtc": 3.00000002002,
-              "value": 0.0,
+              "value": 276000.00184184,
               "costBasis": 1205.3299000000002
             },
             {
@@ -164952,9 +164932,9 @@
               "costBasis": 0.0
             }
           ],
-          "valueEur": 0.0,
+          "valueEur": 276000.00184184,
           "costBasisEur": 1205.3299000000002,
-          "priceEur": 0.0
+          "priceEur": 92000.0
         }
       ],
       "fiat": {
@@ -164965,9 +164945,9 @@
         ],
         "mixed": false,
         "partial": false,
-        "eurBalance": 0.0,
+        "eurBalance": 276000.00184184,
         "eurCostBasis": 1205.3299000000002,
-        "eurUnrealized": -1205.3299000000002,
+        "eurUnrealized": 274794.67194184,
         "eurRealizedYTD": 0.0,
         "btcBalance": 3.00000002002,
         "books": [
@@ -164975,9 +164955,9 @@
             "profileId": "p",
             "profileLabel": "Book",
             "fiatCurrency": "EUR",
-            "balance": 0.0,
+            "balance": 276000.00184184,
             "costBasis": 1205.3299000000002,
-            "unrealized": -1205.3299000000002,
+            "unrealized": 274794.67194184,
             "realizedYTD": 0.0,
             "completeness": {
               "state": "incomplete",
