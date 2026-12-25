@@ -674,8 +674,6 @@ pub struct Calculation {
     /// What the proof will show of them: the country's rules, the method and
     /// the yearly totals.
     pub totals: Value,
-    /// Entries in the ledger.
-    pub rows: usize,
 }
 
 /// The caller holds a read snapshot.
@@ -713,7 +711,6 @@ pub fn proof_request(
                 "method": typed.policy.method,
                 "years": years,
             }),
-            rows: typed.rows.len(),
         })
     })
 }

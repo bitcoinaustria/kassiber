@@ -1200,7 +1200,8 @@ projections stay Python. Progress and remaining work for this slice:
 - [ ] Let the assistant's proof exports run on a worker like the desktop's.
 - [ ] Offer proofs of a single tax year and chain the years, so a later report
   builds on the closing lots of the one before.
-- [ ] Give the tax program binary input. Reading JSON is a quarter of its steps.
+- [ ] Give the tax program binary input. Reading JSON is a quarter of its steps,
+  and a German book with fees reaches the limit at about 250 entries.
 - [ ] Prove a source of funds with Esplora and Bitcoin Core backends too.
 - [ ] Before the first signed release: sign the list of proof programs, and
   mirror the pinned Jolt and Akita sources, because both pins are commits of

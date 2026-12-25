@@ -643,6 +643,11 @@ mod proof {
                 kassiber_verify::helper::prove(statement, private, stop).map_err(|message| {
                     match message.as_str() {
                         kassiber_verify::helper::STOPPED => AppError::new("proof_stopped", message),
+                        kassiber_verify::helper::TOO_LARGE => AppError::new(
+                            "proof_too_large",
+                            "This is too much for one Kassiber Proof, so nothing was exported",
+                        )
+                        .with_hint("Export the report without a proof."),
                         _ => failed(message),
                     }
                 })?;

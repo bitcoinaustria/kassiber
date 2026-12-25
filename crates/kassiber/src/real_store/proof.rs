@@ -121,10 +121,6 @@ pub(super) fn funds(
     kassiber_reports::export_request::admitted(conn, || proved.publish(conn, &ReportSources))
 }
 
-/// Entries that fit into the largest proof. More would only fail after a long
-/// wait.
-const MOST_ENTRIES: usize = 400;
-
 /// Only the whole book adds up to the totals in the report. Hidden names do
 /// not matter: the proof contains none.
 const FILTERS: [&str; 13] = [
@@ -186,15 +182,6 @@ pub(super) fn report(
                     "A Kassiber Proof needs at least one taxable entry and no quarantines",
                 )
             })?;
-        if calculation.rows > MOST_ENTRIES {
-            return Err(AppError::new(
-                "proof_too_large",
-                format!(
-                    "A Kassiber Proof holds up to {MOST_ENTRIES} entries. This book has {}",
-                    calculation.rows
-                ),
-            ));
-        }
         Ok((key, calculation))
     };
     let (baseline, pending) = proof_snapshot(conn, |profile| {

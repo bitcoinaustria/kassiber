@@ -16,9 +16,11 @@ registry.
 "Private" is about the proof. The report around it still shows what it shows,
 for example a list of sales.
 
-A tax proof needs a book without open reviews, like every tax export, at least
-one disposal or income entry, and no more than 400 entries. It counts what the
-full report counts: taxable sales and income. Where paying a network fee is
+A tax proof needs a book without open reviews, like every tax export, and at
+least one disposal or income entry. One proof holds
+about 380 entries, and about 250 where paying a fee counts as a sale. The exact
+limit is the number of steps the calculation takes. A larger book is refused
+after some seconds (`proof_too_large`) and nothing is saved. The proof counts what the full report counts: taxable sales and income. Where paying a network fee is
 itself a sale, as in Germany and Britain, the report leaves its gain out of the
 three totals. The proof returns that gain apart, and every checker shows it.
 

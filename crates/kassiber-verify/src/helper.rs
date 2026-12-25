@@ -21,6 +21,10 @@ const NAME: &str = if cfg!(windows) {
 };
 pub const MISSING: &str = "This build of Kassiber cannot make or check proofs";
 pub const STOPPED: &str = "The proof was stopped";
+/// What the proof program answers, some seconds after the start, when a run
+/// has more steps than the largest proof. That depends on the entries and on
+/// the country's rules, so nobody can tell from their number alone.
+pub const TOO_LARGE: &str = "too much data for one proof";
 const SILENT: &str = "The proof program did not answer";
 const CRASHED: &str = "The proof program stopped unexpectedly. It may need more memory.";
 
@@ -56,7 +60,7 @@ pub fn find() -> Option<PathBuf> {
 }
 
 fn frame(out: &mut Vec<u8>, part: &[u8]) -> Result<()> {
-    let length = u32::try_from(part.len()).map_err(|_| "too much data for one proof")?;
+    let length = u32::try_from(part.len()).map_err(|_| TOO_LARGE)?;
     out.extend(length.to_le_bytes());
     out.extend(part);
     Ok(())
