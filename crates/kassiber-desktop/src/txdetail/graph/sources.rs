@@ -857,7 +857,7 @@ fn line_el(c: &Ctx, key: &str, label: &str, value: El) -> El {
         .key(format!("graph-src-{key}"))
         .w_full()
         .flex_wrap()
-        .gaps(tk.r(0.75), 2.0)
+        .gaps(tk.r(0.125), tk.r(0.75))
         .px(tk.r(0.75))
         .py(tk.r(0.5))
         .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)

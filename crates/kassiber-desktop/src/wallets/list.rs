@@ -1217,7 +1217,7 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, conns: &[Conn], total: f64, width: 
         None => balance_text.clone(),
     };
     let button = currency_button(app, tk, "wallets-metric-balance-toggle", &label)
-        .gaps(tk.r(0.65), tk.r(0.15))
+        .gaps(tk.r(0.125), tk.r(0.75))
         .flex_wrap()
         .center_y()
         .min_w(0.);

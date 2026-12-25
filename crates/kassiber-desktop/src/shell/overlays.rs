@@ -308,7 +308,7 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El 
         .key("sh-lock-tray")
         .w_full()
         .flex_wrap()
-        .gaps(tk.r(0.75), tk.r(0.25))
+        .gaps(tk.r(0.25), tk.r(0.75))
         .center_y()
         .justify_between()
         .px(tk.r(1.25))
