@@ -237,13 +237,30 @@ fn bump(stats: &mut Value, key: &str, by: Value) {
 fn status(tx: &Value) -> String {
     py_str(&val(tx, "queueStatus"))
 }
+/// The bitcoin a row moved. Another coin's quantity is no bitcoin; a swap
+/// counts its bitcoin side, whichever leg the row shows.
+fn bitcoin(tx: &Value) -> Option<f64> {
+    let is_bitcoin = |v: &Value| kassiber_store::assets::is_bitcoin(&py_str(v));
+    let amount = |v: &Value| float(v).abs() / 100_000_000.0;
+    let asset = val(tx, "asset");
+    if !truthy(&asset) || is_bitcoin(&asset) {
+        return Some(amount(&val(tx, "amountSat")));
+    }
+    let pair = val(tx, "pair");
+    [("outAsset", "outAmountSat"), ("inAsset", "inAmountSat")]
+        .into_iter()
+        .find(|(asset, _)| is_bitcoin(&val(&pair, asset)))
+        .map(|(_, sat)| amount(&val(&pair, sat)))
+}
 /// `_dashboard_add_stats`.
 fn add(stats: &mut Value, tx: &Value) {
-    let btc = float(&val(tx, "amountSat")).abs() / 100_000_000.0;
+    let quantity = float(&val(tx, "amountSat")).abs() / 100_000_000.0;
+    let bitcoin = bitcoin(tx);
+    let btc = bitcoin.unwrap_or(0.0);
     let rate = val(tx, "rate");
     let eur = match val(tx, "eur") {
         Value::Null if rate == Value::Null => 0.0,
-        Value::Null => btc * float(&rate),
+        Value::Null => quantity * float(&rate),
         raw => float(&raw).abs(),
     };
     let status = status(tx);
@@ -263,7 +280,7 @@ fn add(stats: &mut Value, tx: &Value) {
         None => true,
         Some(largest) => btc > float(&val(largest, "btc")),
     };
-    if larger {
+    if larger && bitcoin.is_some() {
         let label = ["counter", "account", "id"]
             .into_iter()
             .map(|key| val(tx, key))
@@ -1000,11 +1017,18 @@ pub(super) fn execute(
         for candidate in pairs {
             let input = by_id[&reference(candidate, "in_id")];
             let output = by_id[&reference(candidate, "out_id")];
-            let mut pair = input.clone();
-            let amount = integer(&val(input, "amountSat"))
-                .abs()
-                .min(integer(&val(output, "amountSat")).abs());
-            set(&mut pair, "amountSat", Value::Int(amount.into()));
+            // Only bitcoin compares with bitcoin; else its side alone counts.
+            let sides = (bitcoin(input), bitcoin(output));
+            let mut pair = match sides {
+                (None, Some(_)) => output.clone(),
+                _ => input.clone(),
+            };
+            if let (Some(_), Some(_)) = sides {
+                let amount = integer(&val(input, "amountSat"))
+                    .abs()
+                    .min(integer(&val(output, "amountSat")).abs());
+                set(&mut pair, "amountSat", Value::Int(amount.into()));
+            }
             let eur = match (val(input, "eur"), val(output, "eur")) {
                 (Value::Null, _) | (_, Value::Null) => Value::Null,
                 (a, b) => {

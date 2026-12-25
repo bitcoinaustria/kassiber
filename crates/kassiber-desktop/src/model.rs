@@ -815,6 +815,8 @@ pub struct RecentRow {
     pub extra_tags: usize,
     pub status: TxStatus,
     pub flow: Flow,
+    pub asset: String,
+    /// The quantity of `asset`.
     pub amount_btc: f64,
     pub amount_fiat: Option<f64>,
     /// The amounts are what a transfer moved between own wallets: neither gained nor spent, so
@@ -867,6 +869,7 @@ pub fn recent_rows(s: &Snapshot) -> Vec<RecentRow> {
                 extra_tags: tags.len().saturating_sub(1),
                 status,
                 flow: f,
+                asset: tx.asset.clone(),
                 amount_btc: display_sat / 1e8,
                 amount_fiat,
                 moved: moved.is_some(),
