@@ -73,6 +73,16 @@ pub(super) struct Other {
 }
 
 impl Entry {
+    /// The same file came in before, and this import added what was still open.
+    fn follow(&mut self, before: Entry) {
+        self.counts.skipped = self.counts.skipped.saturating_sub(before.counts.imported);
+        self.counts.imported += before.counts.imported;
+        self.counts.updated += before.counts.updated;
+        self.held += before.held;
+        self.held_rows.splice(0..0, before.held_rows);
+        self.new_wallet |= before.new_wallet;
+    }
+
     /// It only adds prices to transactions the book has.
     pub(super) fn prices(&self) -> bool {
         self.wallet_id.is_none() && !self.new_wallet
@@ -226,9 +236,12 @@ impl Plan {
     pub(super) fn keep(&mut self, old: Option<&Preview>, new: &Preview) {
         let digest = |p: &Preview, i: usize| {
             let item = p.files.iter().find(|f| f.index == i)?;
-            item.binding().map(str::to_owned)
+            item.digest.clone()
         };
-        let same = |i: usize| old.is_some_and(|old| digest(old, i) == digest(new, i));
+        let same = |i: usize| {
+            let old = old.and_then(|old| digest(old, i));
+            old.is_some() && old == digest(new, i)
+        };
         self.items.retain(|e| same(e.index));
         self.decisions.retain(|d| same(d.index));
         self.about.retain(|i| same(*i));
@@ -249,11 +262,11 @@ impl State {
                 return Status::Needs(d.need(), Some(d));
             }
         }
-        if let Some(need) = item.apart() {
+        if let Some(need) = item.apart().filter(|_| !self.matched(item)) {
             return Status::Needs(need, None);
         }
         let asked = self.plan.as_ref();
-        if item.binding().is_some() && !asked.is_some_and(|p| p.about.contains(&item.index)) {
+        if self.binding(item).is_some() && !asked.is_some_and(|p| p.about.contains(&item.index)) {
             Status::Waiting
         } else {
             Status::Needs(Need::Setup, None)
@@ -268,7 +281,7 @@ impl State {
     pub(super) fn planned(&self) -> Vec<&Entry> {
         let items = self.plan.iter().flat_map(|p| &p.items);
         items
-            .filter(|e| self.item(e.index).is_some_and(|i| !self.done(i)))
+            .filter(|e| self.item(e.index).is_some_and(|i| !self.closed(i)))
             .collect()
     }
 
@@ -311,6 +324,15 @@ impl State {
             .collect()
     }
 
+    /// What the table on its way in still needs from the user.
+    fn matching_asks(&self) -> Option<Need> {
+        let key = self.matching.as_ref()?;
+        let mut files = self.preview.iter().flat_map(|p| &p.files);
+        let index = files.find(|i| i.key() == *key)?.index;
+        let mut asks = self.plan.iter().flat_map(|p| &p.decisions);
+        asks.find(|d| d.index == index).map(Decision::need)
+    }
+
     /// Whether every file left was taken out by an Undo.
     pub(super) fn all_undone(&self) -> bool {
         let mut left = self.planned().into_iter().filter(|e| !e.idle());
@@ -342,8 +364,16 @@ impl State {
                 && entry.new_wallet
                 && entry.wallet_id.is_some()
             {
-                // The wallet this import made is gone, and with it any choice of it.
-                self.choices.retain(|_, c| c.wallet != entry.wallet_id);
+                // The wallet this import made is gone, and with it any choice of it. A matched
+                // table keeps its columns and makes the wallet once more.
+                self.choices
+                    .retain(|_, c| c.columns.is_some() || c.wallet != entry.wallet_id);
+                for choice in self.choices.values_mut() {
+                    if choice.wallet == entry.wallet_id {
+                        choice.wallet = Some("new".into());
+                        choice.label = Some(entry.label.clone());
+                    }
+                }
             }
             self.stopped.insert(key);
         }
@@ -403,8 +433,14 @@ fn args(app: &App) -> Option<Value> {
         return None;
     }
     let (mut files, mut choices) = (Vec::new(), Vec::new());
-    for item in inbox.rows().into_iter().filter(|i| !inbox.done(i)) {
-        let Some(digest) = item.binding() else {
+    let mut rows = inbox.rows();
+    rows.retain(|i| !inbox.closed(i));
+    if let Some(table) = &inbox.matching {
+        // The user's go is for this one, and nothing else waits for it.
+        rows.retain(|i| i.key() == *table);
+    }
+    for item in rows {
+        let Some(digest) = inbox.binding(item) else {
             continue;
         };
         files.push(json!({"index":item.index,"digest":digest}));
@@ -427,6 +463,9 @@ fn args(app: &App) -> Option<Value> {
         }
         if chosen.skip_rows {
             choice["rows"] = json!("skip");
+        }
+        if let Some(columns) = &chosen.columns {
+            choice["columns"] = columns.clone();
         }
         choices.push(choice);
     }
@@ -807,6 +846,7 @@ fn planned(app: &mut App, r: &Reply) {
     // Hidden or covered meanwhile: `poll` asks again once the page is back, without the go.
     if !visible {
         st.go = None;
+        st.matching = None;
         return;
     }
     if st.cut_off(r) {
@@ -818,13 +858,27 @@ fn planned(app: &mut App, r: &Reply) {
     match (plan, st.before.take()) {
         (Some(plan), _) => {
             st.plan = Some(plan);
+            if let Some(asks) = st.matching_asks() {
+                // Its page asks. Nothing was stored.
+                st.go = None;
+                st.matching = None;
+                st.expire();
+                return columns::asked(app, asks == Need::Overlap);
+            }
             if st.go.is_some() {
                 proceed(app);
+            }
+            let st = &app.wallets.imports.inbox;
+            if st.matching.is_some() && st.applying.is_none() {
+                unmatched(app, None);
             }
         }
         (None, Some(before)) => {
             st.go = None;
             st.choices = before;
+            if st.matching.is_some() {
+                return unmatched(app, r.error.clone());
+            }
             app.toast(
                 ToastTone::Error,
                 &t("connections:inbox.choiceRefused"),
@@ -840,8 +894,22 @@ fn planned(app: &mut App, r: &Reply) {
     }
 }
 
+/// A matched table could not be imported: its page says so.
+pub(super) fn unmatched(app: &mut App, error: Option<String>) {
+    let st = &mut app.wallets.imports.inbox;
+    st.go = None;
+    st.matching = None;
+    st.expire();
+    columns::refused(app, error);
+}
+
 fn applied(app: &mut App, r: &Reply) {
     let visible = active(app);
+    let matching = app.wallets.imports.inbox.matching.clone();
+    if matching.is_some() && app.route.path() == columns::ROUTE {
+        // Whatever became of it, the list shows it.
+        app.navigate("/imports");
+    }
     let st = &mut app.wallets.imports.inbox;
     st.applying = None;
     if r.error.is_some() || r.kind != APPLY {
@@ -852,8 +920,11 @@ fn applied(app: &mut App, r: &Reply) {
         };
         st.notice = Some(notice);
         // What the book holds now decides. Nothing goes again by itself.
-        let files = st.selected().into_iter().collect();
-        st.stop(st.keys(files));
+        let mut files = st.keys(st.selected().into_iter().collect());
+        // What an earlier import of a table brought is in the book as before.
+        files.retain(|key| !st.results.contains_key(key));
+        st.stop(files);
+        st.matching = None;
         if !visible {
             app.toast(ToastTone::Error, &t(words), None, Some("inbox-batch"));
         }
@@ -873,6 +944,11 @@ fn applied(app: &mut App, r: &Reply) {
         let mut entry = answer.and_then(|i| Entry::deserialize(i).ok()).or(known);
         if let Some(entry) = &mut entry {
             entry.new_wallet |= new;
+            if matching.as_ref() == Some(&key)
+                && let Some(Some(before)) = st.results.get(&key)
+            {
+                entry.follow(before.clone());
+            }
         }
         st.undone.remove(&key);
         st.results.insert(key.clone(), entry);
@@ -886,6 +962,10 @@ fn applied(app: &mut App, r: &Reply) {
     } else if let Some(run) = st.runs.last_mut() {
         // It brought nothing, so it goes with the one before it.
         run.files.extend(files);
+    }
+    if matching.is_some() {
+        st.matching = None;
+        st.opened = matching;
     }
     st.behind = maint::journal_step_needs_attention(&r.data["journals"]);
     if let Some(journals) = r.data.get("journals") {

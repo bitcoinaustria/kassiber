@@ -3174,11 +3174,9 @@
     "sample": "{{shown}} von {{all}} Zeilen angezeigt",
     "fee": "{{fee}} Geb.",
     "at": "Zeile {{row}}: {{reason}}",
-    "done": "In {{wallet}} importiert: {{counts}}",
-    "finished": "Tabelle importiert",
     "failed": "Die Tabelle wurde nicht importiert",
-    "transactions": "Transaktionen anzeigen",
-    "leftOut": "Nicht importiert",
+    "overlap": "Dein Buch hat einige dieser Zeilen mit anderen Werten.",
+    "others": "Die anderen importieren",
     "again": "Zurück zu den Spalten",
     "missing": {
       "date": "Noch ist keine Spalte das Datum.",

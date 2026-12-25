@@ -57,6 +57,10 @@ pub(super) struct State {
     reviewing: bool,
     /// Every file left out is named, however many.
     all_named: bool,
+    /// The table imported from its column page, by digest: that page waits for how it went.
+    matching: Option<String>,
+    /// Tables whose columns were matched, by digest, and their names.
+    tables: BTreeMap<String, String>,
     /// Answers about held rows on their way.
     answering: Vec<batch::Answering>,
     /// The imports of this list that can be taken back, oldest first.
@@ -91,6 +95,23 @@ struct Reading {
     fresh: bool,
     /// Files of the list that were dropped once more: they are looked at once more.
     again: Vec<String>,
+    /// The matched table this read is for.
+    table: Option<Table>,
+}
+
+/// A table with its columns matched on their own page, to be imported as a file of the drop.
+pub(crate) struct Table {
+    pub digest: String,
+    pub name: String,
+    pub rows: usize,
+    /// Where it is, unless Smart Import found it in a folder.
+    pub path: Option<String>,
+    pub plan: Value,
+    /// A wallet's id, or `new` with a name.
+    pub wallet: String,
+    pub label: Option<String>,
+    /// The rows the book has with other values stay as they are; the others are added.
+    pub overlap: bool,
 }
 
 /// One file's own settings, as the plan takes them. Absent: Kassiber proposes.
@@ -104,6 +125,8 @@ struct Choice {
     overlap: bool,
     /// Rows that cannot be read stay out.
     skip_rows: bool,
+    /// How the columns of a table read.
+    columns: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -162,7 +185,10 @@ enum Need {
 }
 
 fn active(app: &App) -> bool {
-    app.route.path() == "/imports" && free(app)
+    let path = app.route.path();
+    // A table's own page imports it with the same code.
+    let matching = app.wallets.imports.inbox.matching.is_some() && path == columns::ROUTE;
+    (path == "/imports" || matching) && free(app)
 }
 
 /// Nothing is over the page and nothing is hidden.
@@ -220,6 +246,53 @@ impl State {
         self.results.contains_key(&item.key())
     }
 
+    /// Done, and not on its way in once more.
+    fn closed(&self, item: &Item) -> bool {
+        self.done(item) && self.matching != Some(item.key())
+    }
+
+    /// Whether the list has the file with this digest.
+    fn has(&self, digest: &str) -> bool {
+        let mut files = self.preview.iter().flat_map(|p| &p.files);
+        files.any(|i| i.digest.as_deref() == Some(digest))
+    }
+
+    /// Whether the file is read as a table with matched columns.
+    fn matched(&self, item: &Item) -> bool {
+        let choice = self.choices.get(&item.key());
+        choice.is_some_and(|c| c.columns.is_some())
+    }
+
+    /// The digest that binds a file the plan can take.
+    fn binding<'a>(&self, item: &'a Item) -> Option<&'a str> {
+        if self.matched(item) {
+            item.digest.as_deref()
+        } else {
+            item.binding()
+        }
+    }
+
+    /// A matched table is one, whatever the preview took the file for.
+    fn adopt(&mut self) {
+        for item in self.preview.iter_mut().flat_map(|p| &mut p.files) {
+            if item.status == "duplicate" {
+                continue;
+            }
+            // A file the preview could not read has a name only.
+            let mut tables = self.tables.iter();
+            let table = tables.find(|(digest, name)| match &item.digest {
+                Some(own) => own == *digest,
+                None => item.name.as_ref() == Some(*name),
+            });
+            if let Some((digest, _)) = table {
+                item.digest = Some(digest.clone());
+                item.format = "generic_ledger".into();
+                item.status = "needs_input".into();
+                item.reason = "map_columns".into();
+            }
+        }
+    }
+
     /// Files that can still be imported or set up.
     fn open(&self) -> bool {
         self.rows().iter().any(|i| !self.done(i))
@@ -237,6 +310,9 @@ impl State {
     pub(super) fn pause(&mut self) {
         self.go = None;
         self.ticket = None;
+        if self.applying.is_none() {
+            self.matching = None;
+        }
         self.expire();
     }
 
@@ -259,6 +335,8 @@ impl State {
             undone: old.undone,
             reviewing: old.reviewing,
             answering: old.answering,
+            matching: old.matching.filter(|_| old.applying.is_some()),
+            tables: old.tables,
             runs: old.runs,
             statement: old.statement.filter(|_| old.applying.is_some()),
             applying: old.applying,
@@ -320,10 +398,76 @@ fn inspect(app: &mut App, paths: &[PathBuf]) {
         }
     }
     st.go = Some(scope);
-    read(app, all, fresh, again);
+    read(app, all, fresh, again, None);
 }
 
-fn read(app: &mut App, paths: Vec<String>, fresh: bool, again: Vec<String>) {
+/// Imports a table whose columns were matched: a file of the list, or a drop of its own. It goes
+/// the way of every other file. False when nothing can be imported now.
+pub(crate) fn import_table(app: &mut App, table: Table) -> bool {
+    let on_page = matches!(app.route.path(), "/imports" | columns::ROUTE);
+    if !on_page || !free(app) || app.wallets.imports.inbox.working() {
+        return false;
+    }
+    let st = &mut app.wallets.imports.inbox;
+    let mut paths = st.paths.clone();
+    paths.extend(table.path.clone().filter(|p| !st.paths.contains(p)));
+    if paths.is_empty() {
+        return false;
+    }
+    st.matching = Some(table.digest.clone());
+    if st.has(&table.digest) {
+        take(app, table);
+        return true;
+    }
+    if let Some(path) = table.path.clone().filter(|_| !st.open()) {
+        // The daemon read it as a table, also where the preview would not.
+        *st = State {
+            matching: st.matching.take(),
+            paths: vec![path],
+            preview: Some(Preview {
+                files: vec![Item::table(&table)],
+                truncated: false,
+            }),
+            ..State::default()
+        };
+        take(app, table);
+        return true;
+    }
+    read(app, paths, false, Vec::new(), Some(table));
+    true
+}
+
+/// The user's go for a matched table that is in the list.
+fn take(app: &mut App, table: Table) {
+    let scope = app.expected_scope();
+    let st = &mut app.wallets.imports.inbox;
+    st.hold();
+    st.tables.insert(table.digest.clone(), table.name);
+    st.adopt();
+    st.stopped.remove(&table.digest);
+    st.before = Some(st.choices.clone());
+    let choice = Choice {
+        wallet: Some(table.wallet),
+        label: table.label,
+        overlap: table.overlap,
+        columns: Some(table.plan),
+        ..Choice::default()
+    };
+    st.choices.insert(table.digest, choice);
+    st.go = Some(scope);
+    batch::renew(app);
+    if !batch::request(app) {
+        batch::unmatched(app, None);
+    }
+}
+
+/// Whether a table is on its way in from its column page.
+pub(crate) fn importing_table(app: &App) -> bool {
+    let st = &app.wallets.imports.inbox;
+    st.matching.is_some() && st.working()
+}
+
+fn read(app: &mut App, paths: Vec<String>, fresh: bool, again: Vec<String>, table: Option<Table>) {
     let ticket = app.send_ticket(KIND, json!({"paths": paths}), TAG);
     let st = &mut app.wallets.imports.inbox;
     st.ticket = Some(Reading {
@@ -331,6 +475,7 @@ fn read(app: &mut App, paths: Vec<String>, fresh: bool, again: Vec<String>) {
         paths,
         fresh,
         again,
+        table,
     });
     st.planning = None;
     st.failed = false;
@@ -343,7 +488,7 @@ fn again(app: &mut App) {
     let st = &app.wallets.imports.inbox;
     if active(app) && !st.working() && !st.paths.is_empty() {
         let paths = st.paths.clone();
-        read(app, paths, false, Vec::new());
+        read(app, paths, false, Vec::new(), None);
     }
 }
 
@@ -401,6 +546,25 @@ pub(super) fn pick(app: &mut App, tx: &mut Tx, folder: bool) {
 }
 
 impl Item {
+    /// What the preview says of a table that has none.
+    fn table(table: &Table) -> Self {
+        Self {
+            index: 1,
+            name: Some(table.name.clone()),
+            format: "generic_ledger".into(),
+            status: "needs_input".into(),
+            reason: "map_columns".into(),
+            duplicate_of: None,
+            suggested_source: None,
+            suggested_sources: Vec::new(),
+            rows: Some(table.rows),
+            coverage: None,
+            digest: Some(table.digest.clone()),
+            can_skip: false,
+            overlaps: Vec::new(),
+        }
+    }
+
     /// What the user's choices about this file are kept under: its contents, else its place.
     fn key(&self) -> String {
         match self.digest.as_deref().filter(|d| !d.is_empty()) {
@@ -492,13 +656,19 @@ fn open_file(app: &mut App, index: usize) {
     // Sparrow's own file is never opened: its descriptor is pasted.
     let path = own_path(st, item).filter(|_| format != "sparrow_wallet");
     let name = item.name.clone();
-    if matches!(st.status(item), batch::Status::Needs(Need::Columns, _)) {
+    let chosen = st.chosen(item);
+    let matched = chosen.columns.clone();
+    if matched.is_some() || matches!(st.status(item), batch::Status::Needs(Need::Columns, _)) {
         let source = match (path, name, selection) {
             (Some(path), ..) => columns::Source::File(path.clone()),
             (None, Some(name), Some(selection)) => columns::Source::Inbox { name, selection },
             _ => return,
         };
-        return columns::open_row(app, source, key);
+        // More of an imported table goes where the rest of it went.
+        let result = st.results.get(&key).and_then(Option::as_ref);
+        let went = result.and_then(|e| e.wallet_id.clone());
+        let to = went.map_or((chosen.wallet, chosen.label), |id| (Some(id), None));
+        return columns::open_row(app, source, matched, to);
     }
     let file = match (path, name, selection) {
         _ if format == "sparrow_wallet" => None,
@@ -533,6 +703,7 @@ pub(crate) fn finished(app: &mut App, key: &str) {
 pub(super) fn poll(app: &mut App) -> bool {
     if app.wallets.imports.inbox.go.is_some() && !batch::may_go(app) {
         app.wallets.imports.inbox.go = None;
+        app.wallets.imports.inbox.matching = None;
     }
     if app.route.path() != "/imports" || app.wallets.imports.inbox.preview.is_none() {
         return false;
@@ -559,6 +730,7 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
         paths,
         fresh,
         again,
+        table,
         ..
     }) = st.ticket.take()
     else {
@@ -566,18 +738,22 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
     };
     if !visible {
         st.go = None;
+        st.matching = None;
         return;
     }
     if st.cut_off(r) {
-        return read(app, paths, fresh, again);
+        return read(app, paths, fresh, again, table);
     }
     let preview = (r.error.is_none() && r.kind == KIND)
         .then(|| Preview::deserialize(&r.data).ok())
         .flatten();
     // What was there before stays when the new selection cannot be read.
-    st.failed = preview.is_none();
+    st.failed = preview.is_none() && table.is_none();
     let Some(preview) = preview else {
         st.go = None;
+        if table.is_some() {
+            batch::unmatched(app, r.error.clone());
+        }
         return;
     };
     if fresh {
@@ -590,11 +766,22 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
     }
     st.results.retain(|key, _| !again.contains(key));
     st.preview = Some(preview);
+    if let Some(table) = &table {
+        st.tables.insert(table.digest.clone(), table.name.clone());
+    }
+    st.adopt();
     st.paths = if st.rows().is_empty() {
         Vec::new()
     } else {
         paths
     };
+    if let Some(table) = table {
+        return if st.has(&table.digest) {
+            take(app, table);
+        } else {
+            batch::unmatched(app, None);
+        };
+    }
     if !batch::request(app) {
         app.wallets.imports.inbox.go = None;
     }

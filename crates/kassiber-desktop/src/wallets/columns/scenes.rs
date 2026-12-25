@@ -4,9 +4,8 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Menu, Receipt, Source, State, model, stm};
+use super::{Menu, Source, State, model, stm};
 use crate::app::{App, Privacy, Scene, ThemeMode};
-use crate::wallets::reimport::Counts;
 
 /// `[date, word, amount, total, fee, reference]` as the file writes them, and the Type they
 /// become ("" for a word still open).
@@ -243,6 +242,7 @@ pub(super) fn show(app: &mut App, name: &str, answer: Value) {
     app.wallets.columns = State {
         source: Some(Source::File(format!("/synthetic/{name}"))),
         name: name.into(),
+        scope: app.expected_scope(),
         plan: answer.plan.clone(),
         answer: Some(answer),
         runs: Some(vec![]),
@@ -337,19 +337,10 @@ fn scene_blocked(app: &mut App) {
     show(app, "otc-trades.csv", a);
 }
 
-fn scene_result(app: &mut App) {
+/// The book has some of the rows with other values.
+fn scene_overlap(app: &mut App) {
     scene(app);
-    let left =
-        json!([{"reason": "label", "count": 2}, {"reason": "unsupported_asset", "count": 5}]);
-    stm(app).receipt = Some(Receipt {
-        counts: Counts {
-            new: 34,
-            known: 5,
-            updated: 0,
-        },
-        left_out: Vec::deserialize(&left).expect("left out"),
-        label: "otc-trades".into(),
-    });
+    stm(app).overlap = true;
 }
 
 pub const SCENES: &[Scene] = &[
@@ -388,7 +379,7 @@ pub const SCENES: &[Scene] = &[
     ("wallets-columns-settled", scene_settled),
     ("wallets-columns-remembered", scene_remembered),
     ("wallets-columns-blocked", scene_blocked),
-    ("wallets-columns-result", scene_result),
+    ("wallets-columns-overlap", scene_overlap),
     ("wallets-columns-hidden", |a| {
         scene(a);
         a.prefs.privacy = Privacy::HideAmounts;
