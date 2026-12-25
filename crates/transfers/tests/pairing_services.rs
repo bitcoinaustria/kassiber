@@ -343,8 +343,10 @@ fn pairing_command_filters_numeric_options_and_authorship_match_python() {
     let book = Book::create(dir.path(), None).unwrap();
     let c = book.connection();
     restore(c, scenario);
+    // The send holds its 1 msat fee inside, so the second receipt lies exactly
+    // on the default limit. One msat less puts it beyond again.
     c.execute_batch(
-        "UPDATE transactions SET occurred_at='2026-03-14T17:30:01Z' WHERE direction='inbound'",
+        "UPDATE transactions SET occurred_at='2026-03-14T17:30:01Z' WHERE direction='inbound'; UPDATE transactions SET amount=amount-1 WHERE id='beyond'",
     )
     .unwrap();
     let scope = Scope {

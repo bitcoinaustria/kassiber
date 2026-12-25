@@ -1,8 +1,7 @@
-//! End-to-end parity test: booking the same outgoing payment (0.5 BTC principal
-//! + 0.01 BTC fee, 0.51 BTC wallet debit) either fee-on-top (`amount_includes_fee=false`)
-//! or fee-inside (`amount_includes_fee=true`) must produce identical journals,
-//! tax, Austrian E 1kv, reports, CSV exports, overview (before and after
-//! processing), transfer suggestions, and transaction lists.
+//! The same payment must give the same numbers whether its fee stands beside
+//! the amount or inside it (`amount_includes_fee`): journals, tax, Austrian
+//! E 1kv, reports, CSV exports, overview (before and after processing),
+//! transfer suggestions, and transaction lists.
 
 use serde_json::Value;
 use std::io::Write;
