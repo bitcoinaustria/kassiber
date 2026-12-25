@@ -459,7 +459,10 @@ fn context(
     let id = crate::attachments::resolve_transaction(conn, scope.profile_id, reference)?;
     let tx = rows(
         conn,
-        "SELECT id,external_id,direction,asset,amount,occurred_at FROM transactions WHERE profile_id=? AND id=?",
+        &format!(
+            "SELECT id,external_id,direction,asset,{} AS amount,occurred_at FROM transactions WHERE profile_id=? AND id=?",
+            kassiber_pydecimal::principal_msat_sql("")
+        ),
         [scope.profile_id, &id],
     )?;
     let selected = rows(conn, &context_sql(), [scope.profile_id, &id])?;

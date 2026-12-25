@@ -114,10 +114,11 @@ fn parties(
     order: &str,
     params: impl kassiber_store::rusqlite::Params,
 ) -> Result<Vec<Value>> {
+    let principal = kassiber_pydecimal::principal_msat_sql("t");
     let found = rows(
         conn,
         &format!(
-            "SELECT t.id,t.external_id,t.direction,t.occurred_at,t.asset,t.amount AS amount_msat,t.excluded,
+            "SELECT t.id,t.external_id,t.direction,t.occurred_at,t.asset,{principal} AS amount_msat,t.excluded,
                 COALESCE(NULLIF(t.note,''),t.description,'') AS description,
                 COALESCE(t.counterparty,'') AS counterparty,w.label AS wallet,{KIND} AS kind,
                 COALESCE(t.fiat_currency,'') AS fiat_currency,{VALUE} AS fiat_value
