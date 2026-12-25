@@ -27,6 +27,7 @@ pub mod linked;
 pub mod loan;
 pub mod rail;
 pub(crate) mod raw;
+pub mod refund;
 pub mod scenes;
 pub(crate) mod signatures;
 pub mod tabs;
@@ -216,6 +217,7 @@ pub struct Open {
     pub busy: Busy,
     pub attach_error: Option<String>,
     pub commercial_kind: Option<String>,
+    pub refund: refund::State,
     pub commercial_error: Option<String>,
     /// The classification picked in the acquisition card: `None` until the user picks,
     /// `Some(None)` for an explicit reset to the imported classification.
@@ -321,6 +323,7 @@ impl Open {
             busy: Busy::default(),
             attach_error: None,
             commercial_kind: None,
+            refund: Default::default(),
             commercial_error: None,
             acq_kind: None,
             acq_preview: None,
@@ -452,6 +455,7 @@ pub struct DetailUi {
     pub split_payout: TextEdit,
     pub split_counterparty: TextEdit,
     pub split_notes: TextEdit,
+    pub refund_search: TextEdit,
 }
 
 impl DetailUi {
@@ -497,6 +501,7 @@ impl Default for DetailUi {
             split_payout: TextEdit::new(""),
             split_counterparty: TextEdit::new(""),
             split_notes: TextEdit::new(""),
+            refund_search: TextEdit::new(""),
         }
     }
 }
@@ -1055,6 +1060,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     let target = take_target(app, tag);
     match tag {
         signatures::TAG => signatures::reply(app, r),
+        refund::SAVED | refund::OPTIONS => refund::reply(app, tag, target, r),
         "txd.resolve" | "txd.reload" => {
             let Some(to) = target else { return };
             on_resolved(app, &to, tag == "txd.reload", r);
@@ -1225,6 +1231,7 @@ fn typing(app: &App) -> bool {
         &d.split_payout,
         &d.split_counterparty,
         &d.split_notes,
+        &d.refund_search,
     ]
     .iter()
     .any(|e| e.focused)

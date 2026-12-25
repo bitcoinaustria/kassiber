@@ -30,7 +30,17 @@ fn reviewed_commercial_subledger_python_vectors() {
         let expected = &case["expected"];
         let result = kassiber_reports::execute(conn, "reports.commercial-subledger", &args);
         match result {
-            Ok(rows) => {
+            Ok(mut rows) => {
+                // `refund_of` is newer than the frozen rows, which refund nothing.
+                let Value::List(listed) = &mut rows else {
+                    panic!("rows")
+                };
+                for row in listed {
+                    let Value::Dict(fields) = row else {
+                        panic!("a row")
+                    };
+                    assert_eq!(fields.pop(), Some(("refund_of".into(), s(""))));
+                }
                 assert_eq!(encoded(&rows), expected["ok"], "{}", case["name"]);
                 if let Value::Dict(fields) = &mut args {
                     fields.push((
@@ -59,8 +69,23 @@ fn reviewed_commercial_subledger_python_vectors() {
                     "{}",
                     case["name"]
                 );
+                // The last column of the file, empty in every frozen row.
+                let mut csv = std::fs::read_to_string(root.path().join("export.csv")).unwrap();
+                for last in [
+                    "reconciliation_state,refund_of",
+                    "matched,",
+                    "mismatch,",
+                    "ignored,",
+                    "unreviewed,",
+                ] {
+                    let kept = last.strip_suffix("refund_of").unwrap_or(last);
+                    for end in ["\r\n", "\n"] {
+                        let bare = kept.strip_suffix(',').unwrap();
+                        csv = csv.replace(&format!("{last}{end}"), &format!("{bare}{end}"));
+                    }
+                }
                 assert_eq!(
-                    std::fs::read(root.path().join("export.csv")).unwrap(),
+                    csv.as_bytes(),
                     expected["csv"].as_str().unwrap().as_bytes(),
                     "{}",
                     case["name"]

@@ -99,6 +99,10 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
     let command = match kind {
         "ui.transactions.commercial_context" => commercial::Command::Context {
             transaction: required(args, kind, "transaction")?,
+            refund_query: match get(args, "refund_query") {
+                Some(Value::Str(text)) => Some(text.as_str().unwrap_or_default().to_owned()),
+                _ => None,
+            },
         },
         "ui.btcpay.provenance.suggest" => commercial::Command::Suggest {
             limit: limit(args, 500)?,

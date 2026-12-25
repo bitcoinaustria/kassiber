@@ -4924,8 +4924,8 @@
   {
     "id": "commercial-reviewed",
     "file": "crates/reports/src/commercial.rs",
-    "find": "cl.state='reviewed'",
-    "replace": "cl.state!='rejected'",
+    "find": "cl.profile_id=? AND cl.state='reviewed'",
+    "replace": "cl.profile_id=? AND cl.state!='rejected'",
     "expect_failing": [
       "reviewed_commercial_subledger_python_vectors"
     ],
@@ -4974,8 +4974,8 @@
   {
     "id": "commercial-excluded",
     "file": "crates/reports/src/commercial.rs",
-    "find": "cl.state='reviewed'",
-    "replace": "cl.state='reviewed' AND t.excluded=0",
+    "find": "cl.profile_id=? AND cl.state='reviewed'",
+    "replace": "cl.profile_id=? AND cl.state='reviewed' AND t.excluded=0",
     "expect_failing": [
       "reviewed_commercial_subledger_python_vectors"
     ],

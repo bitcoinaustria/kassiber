@@ -594,5 +594,14 @@
       "extension": "Das Ziel des Berichtsexports muss auf .pdf, .xlsx, .csv oder .zip enden.",
       "save": "Der Berichtsexport konnte nicht gespeichert werden: {{error}}"
     }
+  },
+  "customers": {
+    "title": "Kundenzahlungen",
+    "received": "Erhalten",
+    "refunded": "Erstattet",
+    "revenue": "Einnahmen",
+    "unbooked": "Erstattungen zu Zahlungen, die nicht als Kundenzahlung erfasst sind",
+    "note": "Betriebseinnahmen zum Wert am Tag der jeweiligen Zahlung. In den Krypto-Werten oben sind sie nicht enthalten.",
+    "noteAt": "Betriebseinnahmen zum Wert am Tag der Zahlung. Zurückgezahlte Sats zählen mit dem Wert des Verkaufs, ohne Kursgewinn. Sie gehören zu deinen betrieblichen Einkünften (E 1a), nicht in die E 1kv."
   }
 }

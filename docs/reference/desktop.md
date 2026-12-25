@@ -1831,6 +1831,13 @@ visible in the summary when present. Rows without a field may still be
 taxable, so they show in amber, mark the figures Provisional and keep the
 year from "Ready for export".
 
+A year with customer payments or refunds shows them in a card of their own:
+received, refunded and the revenue left, plus refunds of payments that are not
+booked as customer payments. The transaction's Tax tab records both kinds; a
+refund offers the payment it pays back there, and Details shows the link on
+either side only once there is one
+([customer payments and refunds](tax.md#customer-payments-and-refunds)).
+
 The other countries with a dedicated report show the selected year's
 `countryFigures` first. Germany shows the Anlage SO holding period, income
 and exemption thresholds. The US shows Form 8949 boxes and Schedule D lines

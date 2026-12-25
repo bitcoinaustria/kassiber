@@ -408,6 +408,23 @@ pub fn replaced_among(
     Ok(replaced.intersection(candidates).cloned().collect())
 }
 
+/// Adds the book's refunds and the customer payments they pay back, only when
+/// it has any: `process::with_ledger` names them to the engine. They travel
+/// with the snapshot's profile, so a replay computes the same journals.
+fn with_refunds(conn: &Connection, mut profile: Value, id: &str) -> Result<Value> {
+    let links = kassiber_transactions::refunds::booked(conn, id)
+        .map_err(|error| Error::Invalid(error.message))?;
+    if let (Value::Dict(fields), false) = (&mut profile, links.is_empty()) {
+        let row = |id: String| Value::Str(id.as_str().into());
+        let links = links
+            .into_iter()
+            .map(|(refund, sale)| Value::List(vec![row(refund), row(sale)]))
+            .collect();
+        fields.push((crate::process::REFUNDS.into(), Value::List(links)));
+    }
+    Ok(profile)
+}
+
 #[allow(clippy::field_reassign_with_default)]
 pub fn load_read_snapshot(
     conn: &Connection,
@@ -435,6 +452,7 @@ pub fn load_read_snapshot(
         ..Default::default()
     };
     let network = network(conn, &profile_id, &mut reader)?;
+    let profile = with_refunds(conn, profile, &profile_id)?;
     let transactions = transaction_rows(conn, &mut reader, &profile_id)?;
     confirmation_quantity_refusals(&transactions)?;
     reader.capacity = 0;

@@ -176,7 +176,7 @@ fn the_demo_book_opens_with_nothing_to_contact() {
             SELECT count(*) FROM transactions t WHERE t.profile_id=p.id)"), 1);
     assert_eq!(
         count(
-            "SELECT count(*) FROM journal_entries WHERE entry_type='income'
+            "SELECT count(*) FROM transactions WHERE kind='customer_payment'
         AND wallet_id IN ('demo-lnd','demo-bark')"
         ),
         4

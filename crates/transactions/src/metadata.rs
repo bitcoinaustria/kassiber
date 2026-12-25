@@ -629,16 +629,9 @@ fn edit(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Result<Value
                         "kind cannot exceed 64 characters",
                     ));
                 }
-                let expected = match kind {
-                    "airdrop" | "buy" | "deposit" | "hardfork" | "income" | "interest"
-                    | "lending_interest" | "mining" | "staking" | "wages" => "inbound",
-                    "donation" | "gift" | "lost" | "sell" | "spend" | "stolen" | "withdrawal" => {
-                        "outbound"
-                    }
-                    _ => {
-                        return Err(AppError::new("validation", "kind is not supported")
-                            .with_details(dict([("kind", s(kind))])))
-                    }
+                let Some(expected) = crate::kinds::direction(kind) else {
+                    return Err(AppError::new("validation", "kind is not supported")
+                        .with_details(dict([("kind", s(kind))])));
                 };
                 if text(&tx, "direction") != expected {
                     return Err(AppError::new("validation",format!("kind '{kind}' can only be applied to {expected} transactions")).with_hint("Income kinds classify what arrived; disposal kinds classify what left. Check the transaction's direction.").with_details(dict([("kind",s(kind)),("direction",value(&tx,"direction"))])));

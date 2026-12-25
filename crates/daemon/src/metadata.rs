@@ -202,6 +202,7 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
             "at_regime",
             "at_category",
             "kind",
+            "refund_of",
         ],
         "ui.activity.stale" => &[],
         "ui.transactions.history.revert" => &[
@@ -300,6 +301,7 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
                 at_regime: get(args, "at_regime").cloned(),
                 at_category: get(args, "at_category").cloned(),
                 kind: get(args, "kind").cloned(),
+                refund_of: get(args, "refund_of").cloned(),
                 // Only a review plan accepts coarse prices.
                 accept_coarse_price: false,
             }))

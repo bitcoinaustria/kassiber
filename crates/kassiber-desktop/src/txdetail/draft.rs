@@ -301,7 +301,7 @@ pub fn tax_label(o: &TaxOption) -> String {
 }
 
 /// Outbound `kind` values for the Send "Recorded as" select.
-pub const OUTBOUND_KINDS: [&str; 7] = [
+pub const OUTBOUND_KINDS: [&str; 8] = [
     "sell",
     "withdrawal",
     "spend",
@@ -309,11 +309,13 @@ pub const OUTBOUND_KINDS: [&str; 7] = [
     "donation",
     "lost",
     "stolen",
+    super::refund::REFUND,
 ];
 /// Inbound kinds for the acquisition review.
-pub const INBOUND_KINDS: [&str; 10] = [
+pub const INBOUND_KINDS: [&str; 11] = [
     "buy",
     "deposit",
+    super::refund::CUSTOMER_PAYMENT,
     "income",
     "wages",
     "mining",
@@ -328,6 +330,7 @@ pub fn kind_label(kind: &str) -> String {
     let key = match kind {
         "hardfork" => "hardFork",
         "lending_interest" => "lendingInterest",
+        super::refund::CUSTOMER_PAYMENT => "customerPayment",
         other => other,
     };
     t(&format!("transactions:type.{key}"))

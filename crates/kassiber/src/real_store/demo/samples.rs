@@ -84,7 +84,7 @@ fn sample_entry(
 ) -> Result<String, AppError> {
     let rate = price * 1000;
     let id = format!("demo-{wallet}-{when}");
-    let direction = if matches!(kind, "buy" | "income" | "deposit") {
+    let direction = if matches!(kind, "buy" | "customer_payment" | "deposit") {
         "inbound"
     } else {
         "outbound"
@@ -196,12 +196,18 @@ fn business_wallets(conn: &Connection, scope: &Scope<'_>) -> Result<(), AppError
     for (day, wallet, kind, units, label) in [
         (16, "demo-bitstamp", "buy", 500, "Treasury purchase"),
         (17, "demo-bitvavo", "buy", 250, "Weekly savings plan"),
-        (18, "demo-lnd", "income", 45, "Coffee subscription"),
-        (19, "demo-bark", "income", 6, "Cappuccino"),
+        (
+            18,
+            "demo-lnd",
+            "customer_payment",
+            45,
+            "Coffee subscription",
+        ),
+        (19, "demo-bark", "customer_payment", 6, "Cappuccino"),
         (23, "demo-bitstamp", "buy", 350, "Treasury purchase"),
         (24, "demo-bitvavo", "buy", 250, "Weekly savings plan"),
-        (25, "demo-lnd", "income", 32, "Espresso beans"),
-        (26, "demo-bark", "income", 12, "Coffee and cake"),
+        (25, "demo-lnd", "customer_payment", 32, "Espresso beans"),
+        (26, "demo-bark", "customer_payment", 12, "Coffee and cake"),
     ] {
         let when = format!("2026-11-{day}T11:30:00Z");
         sample_entry(conn, wallet, &when, kind, units, 78, label)?;
@@ -280,7 +286,7 @@ fn business_origins(conn: &Connection, scope: &Scope<'_>) -> Result<(), AppError
             SELECT t.*,
               CASE
                 WHEN w.id IN ('demo-bitstamp','demo-bitvavo') AND t.kind='buy' THEN 'fiat_purchase'
-                WHEN w.id IN ('demo-bark','demo-lnd') AND t.kind='income' THEN 'income'
+                WHEN w.id IN ('demo-bark','demo-lnd') AND t.kind='customer_payment' THEN 'income'
                 WHEN w.label='Mining Rig' THEN 'mining'
                 WHEN w.label IN ('Merchant','Merchant 2022','Spending') THEN 'income'
                 WHEN w.label='Liquid Payments' AND t.occurred_at > '2018-11-20T10:50:00Z' THEN 'income'
@@ -305,7 +311,7 @@ fn business_origins(conn: &Connection, scope: &Scope<'_>) -> Result<(), AppError
          INSERT INTO source_funds_sources(id,workspace_id,profile_id,source_type,label,asset,amount,
              acquired_at,description,created_at,updated_at)
          SELECT 'demo-origin-'||id,workspace_id,profile_id,origin,
-           'Demo · '||CASE WHEN kind IN ('buy','income') THEN description
+           'Demo · '||CASE WHEN kind IN ('buy','customer_payment') THEN description
              WHEN origin='income' THEN 'Customer payment' WHEN origin='mining' THEN 'Pool payout'
              ELSE 'Exchange withdrawal' END,
            asset,amount,occurred_at,'Synthetic roastery sample',created_at,created_at

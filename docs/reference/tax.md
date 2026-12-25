@@ -249,7 +249,7 @@ Important behavior:
   books; narrower scopes fail closed unless that country policy explicitly
   advertises and implements them
 - self-transfers between user-owned wallets become same-asset moves (`transfer_out`/`transfer_in` journal legs, and a `transfer_fee` entry for a fee) when Kassiber can prove the relationship; a shortfall the owner attested as network fees on a reviewed pair (a channel close the source row states without its fee) is the same `transfer_fee` as an observed fee ([custody components](custody-components.md#a-channel-close-to-your-own-wallet))
-- explicit inbound `kind` values such as `income`, `interest`, `staking`, `mining`, `airdrop`, `hardfork`, `lending_interest`, and `routing_income` are promoted into earn-like receipts; valued `wages` preserve their source provenance but process as an ordinary `BUY` acquisition with the reviewed EUR value as basis, while wage-tax reporting remains outside Kassiber; unlabeled inbound rows stay conservative and process as `BUY`
+- explicit inbound `kind` values such as `income`, `interest`, `staking`, `mining`, `airdrop`, `hardfork`, `lending_interest`, and `routing_income` are promoted into earn-like receipts; valued `wages` preserve their source provenance but process as an ordinary `BUY` acquisition with the reviewed EUR value as basis, while wage-tax reporting remains outside Kassiber; [`customer_payment`](#customer-payments-and-refunds) is an acquisition too; unlabeled inbound rows stay conservative and process as `BUY`
 - missing or ambiguous tax inputs quarantine instead of being silently guessed
 
 After any transaction change, metadata change, exclusion change, transfer pair change, quarantine resolution, rate sync, or manual rate override, journals must be reprocessed before reports are trusted again.
@@ -261,6 +261,44 @@ rebuild, including a no-op, and advances by one microsecond if the clock has not
 advanced. Explanation references expire on every rebuild, while list cursors
 can survive one that leaves their rows unchanged. See the
 [storage contract](r4-journal-pipeline.md#2-deterministic-entry-ids-and-changed-row-writes).
+
+### Customer payments and refunds
+
+A business that sells for bitcoin records what customers paid as
+`customer_payment` and what it paid back as `refund`. Confirming a BTCPay
+payment as income records `customer_payment`; confirming a refund payout
+records `refund`.
+
+- A customer payment is an acquisition at its value on receipt, in every
+  country. The revenue is business income, not income from crypto. In Austria
+  § 27b Abs 2 EStG covers only lending fees and coins earned by a technical
+  process such as mining, so KZ 172 never contains a sale.
+- An Austrian book with the moving average undoes a sale that is paid back in
+  sats. A refund of at most the sats the payment brought, earlier refunds
+  included, takes them out of the Neu pool at the value of the sale instead of
+  the average. Revenue falls by that value and no gain arises, whatever the
+  price did in between. If the pool holds less cost than that, because the
+  coins already left with other sales at the average, the difference is a gain.
+  Kassiber treats this as the owner's decision, not as settled law; the
+  Austrian export names it for the tax adviser.
+- Any other refund (more sats than came in, no known payment, another method
+  or country) is a disposal at its value on the day it is paid, with its own
+  gain or loss, and lowers the revenue by that value.
+- The refund counts in its own year and never changes an earlier one.
+- A refund names the payment it pays back. BTCPay does so through the invoice.
+  For any other refund the owner chooses the payment (`refund_of`, an audited
+  edit of the refund that can be undone). A refund without one still lowers the
+  revenue; a
+  refund of a payment that is not booked as a customer payment does not,
+  because no revenue was recorded.
+- `ui.reports.capital_gains` returns the year's `customers` (received,
+  refunded, net), the Austrian export states both sums among its assumptions,
+  and `reports commercial-subledger` lists every payment and refund.
+
+Kassiber states revenue, not a business result: VAT, expenses and the E 1a
+stay in the accounting system. The manual kind `income` keeps its meaning.
+Opening a book turns the sales an earlier build stored as `income` into
+`customer_payment` and asks for new journals once.
 
 ### Same-time order
 

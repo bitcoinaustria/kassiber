@@ -1079,7 +1079,7 @@ mod tests {
                 && !loan.returns.is_empty()));
         let mut stmt = conn.prepare(
             "SELECT id FROM transactions WHERE wallet_id IN ('demo-bitstamp','demo-bitvavo','demo-lnd','demo-bark')
-             AND kind IN ('buy','income')"
+             AND kind IN ('buy','customer_payment')"
         ).unwrap();
         let samples = stmt
             .query_map([], |r| r.get::<_, String>(0))

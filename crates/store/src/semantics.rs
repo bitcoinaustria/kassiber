@@ -465,6 +465,7 @@ pub(crate) fn migrate_with_observer(
     stored_total_prices(conn, observer)?;
     shared_transactions(conn, observer)?;
     same_wallets(conn, observer)?;
+    customer_payments(conn, observer)?;
     crate::stored_errors::migrate(conn, observer)
 }
 
@@ -1212,6 +1213,38 @@ pub(crate) fn same_wallets(
     observer: &mut impl FnMut(&str) -> Result<()>,
 ) -> Result<()> {
     invalidate_once(conn, observer, &SAME_WALLETS)
+}
+
+/// A confirmed BTCPay sale was recorded as `income`, which an Austrian report
+/// stated as § 27b income. It is a customer payment. Runs whenever such a row
+/// exists, so one an earlier build confirms later is corrected too.
+pub(crate) fn customer_payments(
+    conn: &mut Connection,
+    observer: &mut impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    const SALES: &str = "kind='income' AND commercial_applied_link_id IN \
+        (SELECT id FROM commercial_links WHERE state='reviewed' AND commercial_kind='income')";
+    let pending = format!("SELECT EXISTS(SELECT 1 FROM transactions WHERE {SALES})");
+    if !conn
+        .query_row(&pending, [], |row| row.get::<_, bool>(0))
+        .map_err(map_sqlite_error)?
+    {
+        return Ok(());
+    }
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(map_sqlite_error)?;
+    observer("customer-payments.before")?;
+    tx.execute_batch(&format!(
+        "UPDATE profiles SET last_processed_at=NULL, last_processed_tx_count=0,
+           journal_input_version=journal_input_version+1, ownership_review_counts_json=NULL
+         WHERE id IN (SELECT profile_id FROM transactions WHERE {SALES});
+         UPDATE transactions SET kind='customer_payment' WHERE {SALES};"
+    ))
+    .map_err(map_sqlite_error)?;
+    observer("customer-payments.before_commit")?;
+    tx.commit().map_err(map_sqlite_error)?;
+    observer("customer-payments.after_commit")
 }
 
 /// Record `same-wallet-history-v1` when a current build finishes processing

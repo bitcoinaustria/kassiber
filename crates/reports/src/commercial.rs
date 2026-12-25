@@ -1,5 +1,10 @@
-//! Reviewed commercial evidence, separate from tax and journal readiness.
+//! Reviewed commercial evidence, separate from tax and journal readiness, and
+//! the customer payments and refunds the owner recorded without any.
 use super::*;
+use kassiber_transactions::{
+    kinds::{CUSTOMER_PAYMENT, REFUND},
+    refunds::KIND,
+};
 use std::path::Path;
 
 const HEADERS: &[&str] = &[
@@ -23,10 +28,12 @@ const HEADERS: &[&str] = &[
     "document_label",
     "document_external_ref",
     "reconciliation_state",
+    // Last, so readers of the earlier columns keep working.
+    "refund_of",
 ];
 
 pub(super) fn report(conn: &Connection, profile: &Value) -> Result<Value> {
-    let entries = rows(conn, "SELECT cl.commercial_kind,cl.reconciliation_state,
+    let mut entries = rows(conn, "SELECT cl.commercial_kind,cl.reconciliation_state,
         t.id AS transaction_id,t.external_id,t.occurred_at,t.direction,t.asset,t.amount,t.fee,
         t.fiat_currency,t.fiat_value_exact,t.pricing_source_kind,w.label AS wallet,
         p.invoice_id,p.payment_id,p.order_id,p.payment_request_id,p.origin_kind,p.origin_label,p.stable_key,
@@ -37,6 +44,35 @@ pub(super) fn report(conn: &Connection, profile: &Value) -> Result<Value> {
         LEFT JOIN external_documents d ON d.id=cl.document_id
         WHERE cl.profile_id=? AND cl.state='reviewed'
         ORDER BY t.occurred_at ASC,cl.created_at ASC", [text(profile, "id")])?;
+    let own = rows(conn, &format!("SELECT CASE {KIND} WHEN '{REFUND}' THEN 'refund' ELSE 'income' END AS commercial_kind,
+        'unreviewed' AS reconciliation_state,
+        t.id AS transaction_id,t.external_id,t.occurred_at,t.direction,t.asset,t.fee,t.amount,
+        t.fiat_currency,t.fiat_value_exact,t.pricing_source_kind,w.label AS wallet
+        FROM transactions t JOIN wallets w ON w.id=t.wallet_id
+        WHERE t.profile_id=? AND t.excluded=0 AND {KIND} IN ('{CUSTOMER_PAYMENT}','{REFUND}')
+          AND NOT EXISTS(SELECT 1 FROM commercial_links cl WHERE cl.transaction_id=t.id AND cl.state='reviewed')
+        ORDER BY t.occurred_at,t.id"), [text(profile, "id")])?;
+    if !own.is_empty() {
+        entries.extend(own);
+        entries.sort_by_key(|entry| text(entry, "occurred_at"));
+    }
+    let refunded = kassiber_transactions::refunds::links(conn, &text(profile, "id"))?;
+    let refund_of = |entry: &Value| -> Result<Value> {
+        let mut names = Vec::new();
+        for sale in refunded
+            .get(&text(entry, "transaction_id"))
+            .into_iter()
+            .flatten()
+        {
+            let found = rows(
+                conn,
+                "SELECT COALESCE(NULLIF(external_id,''),id) AS name FROM transactions WHERE id=?",
+                [sale],
+            )?;
+            names.extend(found.iter().map(|row| text(row, "name")));
+        }
+        Ok(s(names.join(" ")))
+    };
     let mut result = Vec::new();
     for entry in entries {
         let mut row = dict([
@@ -79,6 +115,7 @@ pub(super) fn report(conn: &Connection, profile: &Value) -> Result<Value> {
                 "document_external_ref",
                 value(&entry, "document_external_ref").clone(),
             ),
+            ("refund_of", refund_of(&entry)?),
         ]);
         for key in [
             "external_id",
