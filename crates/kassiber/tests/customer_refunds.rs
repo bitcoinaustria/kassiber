@@ -298,6 +298,29 @@ fn refund(desk: &Desk, id: &str, sale: &str) {
 }
 
 #[test]
+fn a_fee_inside_a_refund_is_not_part_of_what_went_back() {
+    let desk = desk();
+    desk.change(
+        "DELETE FROM btcpay_provenance_records;
+         UPDATE transactions SET amount=90000000 WHERE id='early';
+         UPDATE transactions SET amount=101000000,fee=1000000,amount_includes_fee=1 WHERE id='late';",
+    );
+    // `sale` brought exactly what went back, so it stands before a later payment.
+    let options = context(&desk, "late", "options")
+        .into_iter()
+        .map(|(id, _)| id);
+    assert_eq!(options.collect::<Vec<_>>(), ["sale", "early"]);
+    refund(&desk, "late", "sale");
+    let listed = desk.setup_cli(&["reports", "commercial-subledger"]);
+    let late = &list(&listed, &[])[0];
+    let amounts = ["amount_msat", "fee_msat"].map(|key| path(late, &[key]).cloned());
+    assert_eq!(
+        amounts,
+        [100_000_000, 1_000_000].map(|n: i64| Some(Value::Int(n.into())))
+    );
+}
+
+#[test]
 fn undoing_a_sale_leaves_the_older_coins_as_they_were() {
     let desk = desk();
     rows(
