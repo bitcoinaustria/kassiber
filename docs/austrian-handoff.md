@@ -135,6 +135,15 @@ metadata, so it cannot populate domestic-provider Kennzahlen such as 171, 173,
 or 175. CLI/PDF exports must surface that assumption until the data model can
 represent withheld tax.
 
+`customer_payment`, a sale by the owner's business, books as an ordinary
+acquisition as well. It is revenue of the business (E 1a), neither lending
+income nor coins from a technical process (§ 27b Abs 2 EStG), so it is not in
+KZ 172. The export names the year's customer payments and refunds among its
+assumptions (`AT-CUSTOMER-PAYMENTS`). A refund in sats undoes its sale: the
+ledger request names the payment (`returns`), and the moving average takes the
+sale's value out of the pool instead of the average, so the refund realizes no
+gain. See [customer payments and refunds](reference/tax.md#customer-payments-and-refunds).
+
 `wages` books as an ordinary acquisition. Kassiber treats the reviewed payroll
 EUR value as acquisition basis, keeps the raw transaction kind and attachments
 as provenance, and leaves wage-tax reporting outside the product. It does not

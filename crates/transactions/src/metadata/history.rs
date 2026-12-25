@@ -101,6 +101,7 @@ pub(super) fn state(conn: &Connection, tx: &Value, field: &str) -> Result<Value>
         "at_regime" => value(tx, "at_regime_override"),
         "at_category" => value(tx, "at_category_override"),
         "pricing_review_accepted" => value(tx, "pricing_review_accepted_price"),
+        crate::refunds::FIELD => crate::refunds::chosen(conn, text(tx, "id"))?,
         "fiat_rate" | "fiat_value" => {
             let exact = value(tx, &format!("{field}_exact"));
             if !matches!(&exact, Value::Null) && exact != s("") {
@@ -311,7 +312,8 @@ pub(super) fn revert(
         } else {
             old
         };
-        if field != "tags" {
+        // A refund's sale lives in this history alone: the revert's own event restores it.
+        if field != "tags" && field != crate::refunds::FIELD {
             let column = match field {
                 "taxable" => "taxability_override",
                 "kind" => "kind_override",
@@ -478,6 +480,12 @@ fn label(field: &str, value: &Value) -> String {
         .into();
     }
     let text = py_str(value);
+    if field == crate::refunds::FIELD {
+        return format!(
+            "Customer payment {}",
+            text.chars().take(8).collect::<String>()
+        );
+    }
     if field == "pricing_review_accepted" {
         return match text.split_once(':') {
             Some((kind, amount)) if !amount.is_empty() => format!(
@@ -898,6 +906,7 @@ pub(super) const FIELDS: &[(&str, &str, &str)] = &[
     ("at_regime", "Austrian regime", "tax"),
     ("at_category", "Austrian category", "tax"),
     ("kind", "Recorded as", "tax"),
+    (crate::refunds::FIELD, "Refund for", "tax"),
     ("fiat_currency", "Fiat currency", "pricing"),
     ("fiat_rate", "Price per BTC", "pricing"),
     ("fiat_value", "Fiat value", "pricing"),

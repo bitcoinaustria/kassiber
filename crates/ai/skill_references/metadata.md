@@ -105,3 +105,18 @@ kassiber attachments gc
 Attachments are managed local files or literal URL references. Kassiber does not fetch and index URL attachments. Unnamed URL labels are derived for display and can be renamed without changing the URL target.
 
 In chat, a file the user attached (named `file-1`, `file-2`, ... in the turn's note) is kept as evidence with `ui_attachments_add_from_chat` after the user approves; it takes the file's id, never a path. Evidence documents a transaction; it does not change its accounting.
+
+## Customer payments and refunds
+
+For a business, `customer_payment` marks what a customer paid and `refund` what
+was paid back. Neither is crypto income: in Austria a sale is never in KZ 172.
+A refund lowers the revenue of its own year. In an Austrian book, paying back
+at most the sats received undoes the sale: no revenue and no gain are left.
+
+```bash
+kassiber metadata records kind set --transaction <id> --kind customer_payment
+kassiber metadata records kind set --transaction <id> --kind refund --refund-of <payment-id>
+```
+
+BTCPay refunds find their payment through the invoice. For any other refund,
+ask the owner which payment it pays back; do not guess from equal amounts.

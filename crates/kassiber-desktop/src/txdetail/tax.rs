@@ -250,10 +250,14 @@ pub fn tax(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> El {
                     if let Some(o) = a.detail.open.as_mut() {
                         o.draft.kind = (v != UNCLASSIFIED).then(|| v.to_owned());
                     }
+                    if v == super::refund::REFUND {
+                        super::refund::ask(a);
+                    }
                 });
             }
         }
     }
+    body = body.children(super::refund::card(app, tk, o, r, true));
     // Classification box.
     let opt = draft::tax_option(&o.draft.at_regime, &o.draft.at_category);
     let current = format!("{}:{}", opt.regime, opt.category);
@@ -341,7 +345,9 @@ pub fn tax(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> El {
         );
     let toggles = col().w_full().child(taxable).child(excluded);
     // The §27b category is the Austrian engine's marker; other countries' books don't read it.
-    if !austrian(app) {
+    // Nor does business revenue, unless someone already overrode it.
+    let revenue = s(r, "type") == "Customer payment" && !at_overridden(o, r);
+    if !austrian(app) || revenue {
         body = body.child(toggles);
         return body.child(effect_table(app, tk, o, r));
     }

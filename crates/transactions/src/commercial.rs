@@ -11,10 +11,22 @@ use kassiber_store::rusqlite::{params, Connection};
 use std::collections::BTreeSet;
 
 pub enum Command {
-    Suggest { limit: i64 },
-    Links { state: Value, limit: i64 },
-    Records { record_type: Value, limit: i64 },
-    Context { transaction: String },
+    Suggest {
+        limit: i64,
+    },
+    Links {
+        state: Value,
+        limit: i64,
+    },
+    Records {
+        record_type: Value,
+        limit: i64,
+    },
+    /// `refund_query` also lists incoming payments a refund may pay back.
+    Context {
+        transaction: String,
+        refund_query: Option<String>,
+    },
     Review(Review),
 }
 mod receipts;
@@ -63,7 +75,10 @@ pub fn execute(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Resul
             };
             Ok(Value::List(rows(conn,"SELECT * FROM btcpay_provenance_records WHERE profile_id=? AND (? IS NULL OR record_type=?) ORDER BY COALESCE(occurred_at,created_at) DESC,id DESC LIMIT ?",params![scope.profile_id,kind,kind,limit(*n,100,1000)])?.iter().map(record_payload).collect::<Result<_>>()?))
         }
-        Command::Context { transaction } => context(conn, scope, transaction),
+        Command::Context {
+            transaction,
+            refund_query,
+        } => context(conn, scope, transaction, refund_query.as_deref()),
         Command::Review(request) => atomic(conn, || review::review(conn, scope, request)),
     })();
     result.map_err(reference_failure)
@@ -434,11 +449,16 @@ fn record_context(row: &Value, prefix: &str) -> Result<Value> {
     }
     Ok(dict(pairs))
 }
-fn context(conn: &Connection, scope: &Scope<'_>, reference: &str) -> Result<Value> {
+fn context(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    reference: &str,
+    refund_query: Option<&str>,
+) -> Result<Value> {
     let id = crate::attachments::resolve_transaction(conn, scope.profile_id, reference)?;
     let tx = rows(
         conn,
-        "SELECT external_id FROM transactions WHERE profile_id=? AND id=?",
+        "SELECT id,external_id,direction,asset,amount,occurred_at FROM transactions WHERE profile_id=? AND id=?",
         [scope.profile_id, &id],
     )?;
     let selected = rows(conn, &context_sql(), [scope.profile_id, &id])?;
@@ -625,7 +645,7 @@ fn context(conn: &Connection, scope: &Scope<'_>, reference: &str) -> Result<Valu
             ("never_synced", Value::Bool(!truthy(&success))),
         ]));
     }
-    Ok(dict([
+    let mut context = dict([
         ("transaction_id", s(id)),
         ("transaction_external_id", or_empty(&tx[0], "external_id")),
         ("links", Value::List(links)),
@@ -633,7 +653,11 @@ fn context(conn: &Connection, scope: &Scope<'_>, reference: &str) -> Result<Valu
         ("documents", Value::List(documents)),
         ("payout_batch", batch),
         ("btcpay_freshness", Value::List(freshness)),
-    ]))
+    ]);
+    if let Some(refund) = crate::refunds::context(conn, scope, &tx[0], refund_query)? {
+        kassiber_envelope::set(&mut context, "refund", refund);
+    }
+    Ok(context)
 }
 
 fn context_sql() -> String {

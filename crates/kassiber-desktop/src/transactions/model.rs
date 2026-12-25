@@ -721,6 +721,10 @@ impl Row {
         let pair = match (self.at_regime.as_deref(), self.at_category.as_deref()) {
             (Some(r), Some(c)) => format!("{r}:{c}"),
             _ if self.tx_type == "Fee" => "outside:none".into(),
+            // Business revenue: a purchase of coins at the day's value, no § 27b income.
+            _ if self.tx_type == "Customer payment" => {
+                return t("transactions:taxClassification.customerPayment.short");
+            }
             _ => match flow {
                 Flow::Incoming => "neu:income_general".into(),
                 Flow::Transfer => "outside:none".into(),

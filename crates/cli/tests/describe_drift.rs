@@ -327,6 +327,31 @@ fn python_catalog() -> Value {
             }
         }
     }
+    // Customer payments and refunds are Rust-only transaction kinds, and
+    // `--refund-of` a Rust-only flag before `--reason`
+    // (docs/reference/tax.md#customer-payments-and-refunds).
+    for command in commands.iter_mut() {
+        if !compact(command).contains("\"metadata.records.kind.set\"") {
+            continue;
+        }
+        let Value::List(arguments) = field(command, "arguments") else {
+            panic!("arguments")
+        };
+        for argument in arguments.iter_mut() {
+            if get(argument, "name") == Some(&Value::Str("kind".into())) {
+                let Value::List(choices) = field(argument, "choices") else {
+                    panic!("kind choices")
+                };
+                choices.extend(["customer_payment", "refund"].map(|kind| Value::Str(kind.into())));
+                choices.sort_by_key(compact);
+            }
+        }
+        let refund = kassiber_pytext::loads(
+            r#"{"name":"refund_of","flags":["--refund-of"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"with --kind refund: the incoming payment it pays back"}"#,
+        )
+        .unwrap();
+        arguments.insert(arguments.len() - 1, refund);
+    }
     // The Rust-only backend kinds are extra, sorted `--kind` choices.
     for command in commands.iter_mut() {
         let Some(Value::List(arguments)) = get(command, "arguments").cloned() else {

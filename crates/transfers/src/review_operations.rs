@@ -588,7 +588,7 @@ pub fn normalize(operations: &Value) -> Result<Value> {
             "kind_override" => {
                 allowed.extend(["kind", "valuation_mode"]);
                 if !matches!(get(operation, "kind"), Some(Value::Null))
-                    && !matches!(get(operation,"kind"),Some(Value::Str(kind)) if ["airdrop","buy","deposit","hardfork","income","interest","lending_interest","mining","staking","wages"].iter().any(|expected| kind.is(expected)))
+                    && !matches!(get(operation,"kind"),Some(Value::Str(kind)) if ["airdrop","buy","customer_payment","deposit","hardfork","income","interest","lending_interest","mining","staking","wages"].iter().any(|expected| kind.is(expected)))
                 {
                     return Err(error("Acquisition review requires an inbound kind or null"));
                 }

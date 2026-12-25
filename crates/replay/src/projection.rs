@@ -137,6 +137,7 @@ const NETWORKS: &[&str] = &[
 const TX_KINDS: &[&str] = &[
     "airdrop",
     "buy",
+    "customer_payment",
     "deposit",
     "hardfork",
     "income",
@@ -1017,6 +1018,7 @@ const PROFILE: Schema = &[
     ("last_processed_tx_count", F::Int),
     ("swap_candidate_count", F::Int),
     ("created_at", F::Time),
+    ("refund_sales", F::List(&F::Row)),
 ];
 
 const WALLET: Schema = &[

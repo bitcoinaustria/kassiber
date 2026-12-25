@@ -18,6 +18,8 @@ pub struct GroupedUpdate {
     pub at_regime: Option<Value>,
     pub at_category: Option<Value>,
     pub kind: Option<Value>,
+    /// The customer payment a refund pays back; null forgets it.
+    pub refund_of: Option<Value>,
     /// Accept the transaction's current coarse price as reviewed.
     pub accept_coarse_price: bool,
     pub source: String,
@@ -136,25 +138,6 @@ const SOURCES: &[&str] = &[
     "manual_override",
 ];
 const QUALITIES: &[&str] = &["exact", "provider_sample", "coarse_fallback", "missing"];
-const KINDS: &[&str] = &[
-    "airdrop",
-    "buy",
-    "deposit",
-    "hardfork",
-    "income",
-    "interest",
-    "lending_interest",
-    "mining",
-    "staking",
-    "wages",
-    "donation",
-    "gift",
-    "lost",
-    "sell",
-    "spend",
-    "stolen",
-    "withdrawal",
-];
 // kassiber/__init__.py sets the application Decimal context to 32 significant
 // digits, including for worker threads. Construction preserves authored scale.
 const CONTEXT: Context = Context::new(32, Rounding::HalfEven);
@@ -510,34 +493,34 @@ pub(super) fn update(conn: &Connection, scope: &Scope<'_>, input: &GroupedUpdate
                 "none",
             ][..],
         ),
-        (&input.kind, "kind", "kind_override", KINDS),
     ] {
         if let Some(raw) = raw {
             updates.insert(column.into(), choice(raw, field, options)?);
         }
     }
-    if let Some(kind) = updates.get("kind_override").and_then(string) {
-        let direction = if [
-            "donation",
-            "gift",
-            "lost",
-            "sell",
-            "spend",
-            "stolen",
-            "withdrawal",
-        ]
-        .contains(&kind)
-        {
-            "outbound"
-        } else {
-            "inbound"
-        };
+    if let Some(raw) = &input.kind {
+        let names: Vec<_> = crate::kinds::CHOICES
+            .iter()
+            .map(|(name, _)| *name)
+            .collect();
+        updates.insert("kind_override".into(), choice(raw, "kind", &names)?);
+    }
+    if let Some((kind, direction)) = updates
+        .get("kind_override")
+        .and_then(string)
+        .and_then(|kind| Some((kind, crate::kinds::direction(kind)?)))
+    {
         if text(&tx, "direction") != direction {
             return Err(AppError::new("validation", format!("kind '{kind}' can only be applied to {direction} transactions"))
                 .with_hint("Income kinds classify what arrived; disposal kinds classify what left. Check the transaction's direction.")
                 .with_details(dict([("kind", s(kind)), ("direction", value(&tx, "direction"))])));
         }
     }
+    let refund_of = input
+        .refund_of
+        .as_ref()
+        .map(|raw| crate::refunds::target(conn, scope, &tx, optional(raw, "refund_of", 256)?))
+        .transpose()?;
     if let Some(accepted) = accepted {
         // Bound to this exact value: a changed price is reviewed again.
         updates.insert("pricing_review_accepted_price".into(), s(accepted));
@@ -577,6 +560,8 @@ pub(super) fn update(conn: &Connection, scope: &Scope<'_>, input: &GroupedUpdate
             labels.as_ref().map(|labels| {
                 Value::List(canonical_tags(labels.clone()).into_iter().map(s).collect())
             })
+        } else if field == crate::refunds::FIELD {
+            refund_of.clone()
         } else {
             updates.get(column).cloned()
         };

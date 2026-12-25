@@ -356,6 +356,43 @@ pub(crate) fn render_loaded<R>(
     with_ledger(profile, snapshot, |state, _, _, _| then(state))
 }
 
+/// The snapshot profile's `[refund, customer payment]` transaction ids.
+pub(crate) const REFUNDS: &str = "refund_sales";
+
+/// Names the rows of the payments each refund pays back.
+fn name_returns(request: &mut Value, refunds: Option<&Value>) {
+    let refunds = refunds.and_then(Value::as_array);
+    let (Some(refunds), Some(rows)) = (refunds, request["rows"].as_array_mut()) else {
+        return;
+    };
+    let mut sales = std::collections::HashMap::<&str, Vec<&str>>::new();
+    for link in refunds {
+        if let (Some(refund), Some(sale)) = (link[0].as_str(), link[1].as_str()) {
+            sales.entry(refund).or_default().push(sale);
+        }
+    }
+    let mut paid = std::collections::HashMap::<String, Vec<Value>>::new();
+    for row in rows.iter().filter(|row| row["direction"] == "inbound") {
+        if let Some(anchor) = row["anchor"].as_str() {
+            let ids = paid.entry(anchor.to_owned()).or_default();
+            ids.push(row["id"].clone());
+        }
+    }
+    for row in rows.iter_mut().filter(|row| row["direction"] == "outbound") {
+        let sales = row["anchor"].as_str().and_then(|id| sales.get(id));
+        let ids: Vec<Value> = sales
+            .into_iter()
+            .flatten()
+            .filter_map(|sale| paid.get(*sale))
+            .flatten()
+            .cloned()
+            .collect();
+        if !ids.is_empty() {
+            row["returns"] = Value::Array(ids);
+        }
+    }
+}
+
 /// Comparisons borrow the exact finalized request used to render the baseline.
 pub(crate) fn with_ledger<R>(
     profile: &Value,
@@ -380,7 +417,7 @@ pub(crate) fn with_ledger<R>(
     drop(span);
     let span = crate::timing::span("fusion_engine");
     let request_span = crate::timing::span("fusion_request");
-    let outcome = ledger_request::build_request_rows(
+    let mut outcome = ledger_request::build_request_rows(
         profile,
         &custody.projection_rows,
         crate::array(&custody.projection["intra_pairs"]),
@@ -389,6 +426,9 @@ pub(crate) fn with_ledger<R>(
         "ledger",
     )
     .map_err(fusion_error)?;
+    if let ledger_request::Outcome::Request(request) = &mut outcome {
+        name_returns(request, snapshot.profile.get(REFUNDS));
+    }
     drop(request_span);
     let engine_span = crate::timing::span("engine_boundary");
     let (request, response) = match &outcome {

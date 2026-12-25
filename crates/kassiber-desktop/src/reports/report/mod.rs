@@ -1547,6 +1547,18 @@ fn scene_blocked(a: &mut App) {
 pub const SCENES: &[super::Scene] = &[
     // SYNTHETIC (see `scene_patch`): an Austrian E 1kv year.
     ("reports-reports-at", scene_austrian),
+    // SYNTHETIC: customer payments, a refund, and one whose payment is no customer payment.
+    ("reports-reports-customers", |a| {
+        scene_austrian(a);
+        scene_patch(a, |d| {
+            d["customers"] = json!({
+                "receivedEur": 18_420.5, "refundedEur": 312.4, "netEur": 18_108.1,
+                "payments": {"count": 214, "transactionIds": null},
+                "refunds": {"count": 3, "transactionIds": ["a", "b", "c"]},
+                "withoutRevenue": {"count": 1, "transactionIds": ["d"]},
+            });
+        });
+    }),
     ("reports-reports-at-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
         scene_austrian(a);

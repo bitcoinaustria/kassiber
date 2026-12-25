@@ -757,7 +757,15 @@ fn apply(
         }
     }
     if truthy(commercial) && *commercial != s("transfer") {
-        updates.push(("kind", commercial.clone()));
+        // A sale is business revenue, which no crypto income category states.
+        updates.push((
+            "kind",
+            if *commercial == s("income") {
+                s(crate::kinds::CUSTOMER_PAYMENT)
+            } else {
+                commercial.clone()
+            },
+        ));
     } else if matches!(commercial, Value::Null) || *commercial == s("transfer") {
         updates.push(("kind", snapshot_get(&loads(&snapshot)?, "kind")?));
     }

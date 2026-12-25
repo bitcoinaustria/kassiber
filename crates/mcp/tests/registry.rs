@@ -294,6 +294,39 @@ fn frozen_residuals(definition: &mut Value) {
             .contains("extension-authoring"));
         *description = "Read one compact Kassiber skill reference by allowlisted name when more workflow detail is needed.".into();
     }
+    // Customer payments and refunds are newer than the frozen schema
+    // (docs/reference/tax.md#customer-payments-and-refunds).
+    let newer: &[(&str, &str)] = match name.as_str() {
+        "transactions_metadata_update" => &[
+            ("(customer_payment, income,", "(income,"),
+            ("inbound; refund, sell,", "inbound; sell,"),
+            (" `customer_payment` is a sale by the owner's business and `refund` pays such a customer back; `refund_of` names the payment a refund pays back, null forgets it.", ""),
+        ],
+        "transactions_commercial_context" => &[(
+            ", with the payments a refund pays back. For an outgoing payment `refund_query` also lists incoming payments it may pay back, the likeliest eight first; an empty text searches all.",
+            ".",
+        )],
+        _ => &[],
+    };
+    for (now, then) in newer {
+        let Some(Value::Str(text)) = at(definition, "description") else {
+            panic!("a description");
+        };
+        let shown = text.as_str().unwrap();
+        assert!(shown.contains(now), "{shown}");
+        *text = shown.replace(now, then).as_str().into();
+    }
+    if !newer.is_empty() {
+        let properties = at(definition, "inputSchema").and_then(|s| at(s, "properties"));
+        let Some(Value::Dict(properties)) = properties else {
+            panic!("properties")
+        };
+        properties.retain(|(k, _)| {
+            ["refund_of", "refund_query"]
+                .iter()
+                .all(|new| *k != Key::from(*new))
+        });
+    }
     if name == "connections_node_snapshot" {
         // The snapshot no longer states what the node earned: the result
         // does, from the book (docs/reference/lightning-opsec.md).

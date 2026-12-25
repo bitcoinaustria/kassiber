@@ -414,6 +414,15 @@ kassiber reports export-commercial-subledger-csv \
   --file commercial-subledger.csv
 ```
 
+The subledger also lists customer payments and refunds without BTCPay. Record
+those yourself:
+
+```bash
+kassiber metadata records kind set --transaction <id> --kind customer_payment
+kassiber metadata records kind set --transaction <id> --kind refund \
+  --refund-of <customer-payment-id>
+```
+
 The sync stores BTCPay invoice/payment ids, raw snapshots, and exact fiat
 facts without creating wallet transactions. Reviewed links are the gate
 that applies BTCPay pricing and commercial meaning to existing wallet rows.

@@ -184,7 +184,9 @@
       "wasPaid": "Nein, das war eine Zahlung",
       "bridgeText": "Kassiber behandelt den ganzen Weg als eigenen Übertrag. Kaufpreis und Kaufdatum bleiben erhalten.",
       "bridgeFee": "Die Differenz von {{amount}} zählt als Netzwerkgebühr.",
-      "join": "Verbinden"
+      "join": "Verbinden",
+      "customer": "Von einem Kunden",
+      "customerHint": "Zählt als Betriebseinnahme"
     }
   },
   "confirmation": {
@@ -332,7 +334,9 @@
     "swap": "Swap",
     "transfer": "Übertragung",
     "wages": "Arbeitslohn",
-    "withdrawal": "Auszahlung"
+    "withdrawal": "Auszahlung",
+    "customerPayment": "Kundenzahlung",
+    "refund": "Erstattung an Kunden"
   },
   "pricingOption": {
     "sourcePrice": {
@@ -396,6 +400,9 @@
     "altTaxfree": {
       "label": "Altbestand steuerfrei",
       "short": "Alt steuerfrei"
+    },
+    "customerPayment": {
+      "short": "Betriebseinnahme"
     }
   },
   "taxable": {
@@ -1249,7 +1256,7 @@
       "unreviewed": "Ungeprüft"
     },
     "commercialKind": {
-      "income": "Einnahme",
+      "income": "Kundenzahlung",
       "expense": "Ausgabe",
       "refund": "Rückerstattung",
       "transfer": "Übertragung",
@@ -1749,5 +1756,26 @@
       "locktime_height": "Locktime, Blockhöhe",
       "locktime_time": "Locktime, Unix-Zeit"
     }
+  },
+  "refund": {
+    "title": "Erstattung zu",
+    "refunded": "Erstattet",
+    "left": "Bleibt nach Erstattungen",
+    "btcpay": "Über die BTCPay-Rechnung gefunden.",
+    "which": "Welche Kundenzahlung hast du zurückgezahlt?",
+    "pick": "Zahlung wählen",
+    "change": "Andere wählen",
+    "search": "Name, Bestellung oder Rechnung suchen",
+    "loading": "Zahlungen werden gesucht …",
+    "none": "Vor dieser Zahlung gibt es keinen Eingang.",
+    "noMatch": "Keine Zahlung passt dazu.",
+    "without": "Auch ohne Zuordnung zählt sie als Erstattung und senkt deine Einnahmen.",
+    "cancel": "Abbrechen",
+    "forget": "Zuordnung entfernen",
+    "proposed": "noch nicht als Erstattung bestätigt",
+    "unbooked": "Nicht als Kundenzahlung erfasst",
+    "unbookedBody": "Für diese Zahlung ist keine Einnahme erfasst. Die Erstattung senkt deshalb auch keine.",
+    "unbookedHere": "Für diese Zahlung ist keine Einnahme erfasst. Ihre Erstattung senkt deshalb auch keine.",
+    "book": "Als Kundenzahlung erfassen"
   }
 }
