@@ -97,26 +97,32 @@ pub fn principal_msat<O: Obs + ?Sized>(v: &O) -> Result<Value, String> {
 }
 
 pub(super) fn principal<O: Obs + ?Sized>(v: &O) -> Result<BigInt, String> {
-    let amount = exact(&v["amount_msat"])?;
-    let fee = exact(&v["fee_msat"])?;
-    Ok(kassiber_pydecimal::RowAmounts::from_row(
-        v["direction"].as_str().unwrap_or(""),
-        amount,
-        fee,
-        codec::truth(&v["amount_includes_fee"]),
-    )
-    .principal)
+    let includes_fee = codec::truth(&v["amount_includes_fee"]);
+    // Only a fee inside the amount matters here; another may be unknown.
+    Ok(amounts(v, includes_fee, includes_fee)?.principal)
 }
 pub(super) fn delta<O: Obs + ?Sized>(v: &O) -> Result<BigInt, String> {
-    let amount = exact(&v["amount_msat"])?;
-    let fee = exact(&v["fee_msat"])?;
+    let includes_fee = codec::truth(&v["amount_includes_fee"]);
+    // A receipt has no fee of its own, and the debit already holds one inside.
+    let on_top = v["direction"] != "inbound" && !includes_fee;
+    Ok(amounts(v, includes_fee, on_top)?.wallet_delta)
+}
+fn amounts<O: Obs + ?Sized>(
+    v: &O,
+    includes_fee: bool,
+    reads_fee: bool,
+) -> Result<kassiber_pydecimal::RowAmounts<BigInt>, String> {
+    let fee = if reads_fee {
+        exact(&v["fee_msat"])?
+    } else {
+        BigInt::from(0)
+    };
     Ok(kassiber_pydecimal::RowAmounts::from_row(
         v["direction"].as_str().unwrap_or(""),
-        amount,
+        exact(&v["amount_msat"])?,
         fee,
-        codec::truth(&v["amount_includes_fee"]),
-    )
-    .wallet_delta)
+        includes_fee,
+    ))
 }
 pub(super) struct Domain {
     pub network: String,
