@@ -968,18 +968,28 @@
       box(height:36pt,align(horizon,grid(columns:(auto,auto),column-gutter:7*pixel,
         image("kassiber.svg",width:80*pixel,alt:"Kassiber"),
         image("proof.svg",width:53*pixel,alt:"Proof"))))
-      v(10pt)
+      v(6pt)
       text(size:21pt,weight:500,fill:ink,c.claim)
       if c.below != "" {
         v(4pt)
         text(size:10pt,fill:muted,breakable(c.below))
       }
+      v(7pt)
+      text(size:10.5pt,fill:ink,c.why)
       if c.facts.len() > 0 {
-        v(14pt)
-        block(width:100%,fill:tint,inset:(x:15pt,y:17pt),radius:2pt,
-          grid(columns:c.facts.map(_ => 1fr),column-gutter:12pt,row-gutter:9pt,align:bottom,
-            ..c.facts.map(f => text(size:9pt,fill:muted,f.label)),
-            ..c.facts.map(f => text(size:17pt,weight:500,fill:ink,f.value))))
+        // Gaps get a line of their own below the three figures.
+        let (main, gaps) = (c.facts.slice(0,calc.min(3,c.facts.len())), c.facts.slice(calc.min(3,c.facts.len())))
+        let widths = if "deposit" in c { (auto,) + main.slice(1).map(_ => 1fr) } else { main.map(_ => 1fr) }
+        v(8pt)
+        block(width:100%,fill:tint,inset:(x:15pt,y:13pt),radius:2pt,{
+          grid(columns:widths,column-gutter:if "deposit" in c { 40pt } else { 12pt },row-gutter:9pt,align:bottom,
+            ..main.map(f => text(size:9pt,fill:muted,f.label)),
+            ..main.map(f => text(size:17pt,weight:500,fill:ink,f.value)))
+          if gaps.len() > 0 {
+            v(9pt,weak:true)
+            text(size:9.5pt,fill:ink,gaps.map(f => f.label + ": " + f.value).join("  ·  "))
+          }
+        })
       }
       if "deposit" in c {
         v(6pt)
@@ -991,6 +1001,8 @@
       let top-edge = 22mm
       place(top + center,dy:319pt - top-edge,box(width:200pt,height:200pt,radius:8pt,stroke:0.65pt+hairline))
       place(top + center,dy:533pt - top-edge,block(width:86%,align(center,{
+        text(size:14pt,weight:500,fill:ink,c.challenge)
+        v(10pt,weak:true)
         text(size:12pt,link("https://"+address+"/",linked(address)))
         v(9pt,weak:true)
         text(size:10pt,fill:muted,c.verify)
@@ -998,7 +1010,7 @@
         text(size:10pt,fill:muted,c.limit)
       })))
       // Small, and fading out inside the margins, because this page gets printed.
-      place(top + center,dx:4.5pt,dy:592pt - top-edge,pdf.artifact(image("horizon.png",width:290pt,scaling:"pixelated")))
+      place(top + center,dx:4.5pt,dy:612pt - top-edge,pdf.artifact(image("horizon.png",width:290pt,scaling:"pixelated")))
     }) } else { page(header:none,margin:(x:18mm,top:22mm,bottom:20mm),{
       image("kassiber.svg",width:108pt,alt:"Kassiber")
       v(14pt)

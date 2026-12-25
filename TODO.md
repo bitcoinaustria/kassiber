@@ -1221,6 +1221,8 @@ projections stay Python. Progress and remaining work for this slice:
   unmerged drafts (a16z/jolt#2659, LayerZero-Labs/akita#535).
 - [ ] Decide how to withdraw an approved proof program with a fault: a list of
   refused hashes in new checkers, or a new version.
+- [ ] Refuse a proof with unused bytes in it (up to 1.9 MB can hide there), and
+  keep the private ledger out of a core dump of `kassiber-proof`.
 - [ ] Put the hash of the browser checker into the signed release, so anyone
   can compare what kassiber.app serves.
 - [ ] Commission an outside audit of the proof system and the two programs

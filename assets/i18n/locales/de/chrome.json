@@ -606,7 +606,7 @@
       "reportOpenFailed": "Bericht konnte nicht geöffnet werden",
       "preparingExport": "Export und Prüf-QR werden erstellt…",
       "includeProof": "Kassiber Proof hinzufügen",
-      "comparePdf": "Prüfen",
+      "comparePdf": "Bericht prüfen",
       "comparePdfHelp": "PDF oder QR-Bild prüfen.",
       "choosePdf": "PDF oder ursprüngliches QR-Bild auswählen",
       "comparingPdf": "Wird geprüft…",

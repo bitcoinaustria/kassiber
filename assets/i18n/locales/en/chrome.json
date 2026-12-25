@@ -606,7 +606,7 @@
       "reportOpenFailed": "Could not open the report",
       "preparingExport": "Preparing export and QR code…",
       "includeProof": "Include Kassiber Proof",
-      "comparePdf": "Verify",
+      "comparePdf": "Verify report",
       "comparePdfHelp": "Check a PDF or QR image.",
       "choosePdf": "Choose a PDF or original QR image",
       "comparingPdf": "Verifying…",

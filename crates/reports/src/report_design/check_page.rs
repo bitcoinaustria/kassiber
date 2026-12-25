@@ -56,13 +56,16 @@ fn final_document(doc: &Document, args: &Value) -> Result<kassiber_pdf::engine::
                 .iter()
                 .any(|gap| truthy(value(facts, gap)))
         });
-        let (claim, limit) = match (funds, gaps) {
-            (true, false) => ("proof.funds.claim", "proof.funds.limit"),
-            (true, true) => ("proof.funds.gaps", "proof.funds.limit"),
-            (false, _) => ("proof.report.claim", "proof.report.limit"),
+        let claim = if gaps { "proof.gaps" } else { "proof.claim" };
+        let (why, limit) = if funds {
+            ("proof.funds.why", "proof.funds.limit")
+        } else {
+            ("proof.report.why", "proof.report.limit")
         };
         for (name, key) in [
             ("claim", claim),
+            ("why", why),
+            ("challenge", "proof.challenge"),
             ("limit", limit),
             ("verify", "proof.verify"),
         ] {
@@ -298,7 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn a_path_with_gaps_does_not_claim_that_everything_is_linked() {
+    fn a_path_with_gaps_says_so_in_its_title() {
         let model = r#"{"profile":{"tax_country":"at","fiat_currency":"EUR","label":"Test","gains_algorithm":"fifo","tax_long_term_days":365},
             "generated_at":"2026-01-02T03:04:05Z","workspace":"Example"}"#;
         let mut doc = full(&kassiber_pytext::loads(model).unwrap());
@@ -320,10 +323,10 @@ mod tests {
         };
         let t = |key: &str| doc.lang.t(key).to_owned();
         let (claim, labels) = page(0, 0, 1);
-        assert_eq!((claim, labels.len()), (t("proof.funds.claim"), 3));
+        assert_eq!((claim, labels.len()), (t("proof.claim"), 3));
         for (stated, open, label) in [(1, 0, "proof.funds.stated"), (0, 1, "proof.funds.open")] {
             let (claim, labels) = page(stated, open, 2);
-            assert_eq!(claim, t("proof.funds.gaps"));
+            assert_eq!(claim, t("proof.gaps"));
             assert_eq!(labels[3..], [t("proof.funds.origins"), t(label)]);
         }
     }
