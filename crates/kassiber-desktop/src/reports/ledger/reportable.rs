@@ -522,7 +522,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .w_full()
         .role("region")
         .label(t("journals:reportable.tableTitle"))
-        .clip_rounded(tk.r(0.75));
+        .clip_rounded(tk.card_radius());
     if wide {
         card = card.child(c::card_head(
             tk,

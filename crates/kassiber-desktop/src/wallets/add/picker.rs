@@ -134,7 +134,7 @@ pub(super) fn device_art(app: &App, cx: &Cx<App>, tk: &Tk, id: &str) -> El {
 
 fn hardware(app: &App, cx: &Cx<App>, tk: &Tk, query: &str) -> El {
     let all = super::st(app).hardware;
-    let mut grid = col().w_full().gap(tk.r(0.65));
+    let mut grid = col().w_full().gap(tk.r(0.625));
     let models: Vec<_> = devices()
         .filter(|d| {
             if all {
@@ -152,7 +152,7 @@ fn hardware(app: &App, cx: &Cx<App>, tk: &Tk, query: &str) -> El {
         1
     };
     for group in models.chunks(columns) {
-        let mut line = row().w_full().gap(tk.r(0.65));
+        let mut line = row().w_full().gap(tk.r(0.625));
         for &src in group {
             let id = src.id;
             let name = src.title();
@@ -170,10 +170,10 @@ fn hardware(app: &App, cx: &Cx<App>, tk: &Tk, query: &str) -> El {
                 .w(0.)
                 .min_w(0.)
                 .min_h(tk.r(4.5))
-                .padding(tk.r(0.85))
+                .padding(tk.r(0.875))
                 .gap(tk.r(0.75))
                 .center_y()
-                .radius(tk.r(0.65))
+                .radius(tk.r(0.625))
                 .border(1., tk.border)
                 .border_layout()
                 .hover(tk.row_hover)
@@ -182,7 +182,7 @@ fn hardware(app: &App, cx: &Cx<App>, tk: &Tk, query: &str) -> El {
                     col()
                         .grow(1.)
                         .min_w(0.)
-                        .gap(tk.r(0.2))
+                        .gap(tk.r(0.25))
                         .child(text(name).font(tk.tsm(600.)).color(tk.fg).wrap())
                         .child(text(label).font(tk.txs(400.)).color(tk.muted_fg).wrap()),
                 )
@@ -531,7 +531,7 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
                 col()
                     .w_full()
                     .padding(tk.r(1.25))
-                    .gap(tk.r(0.85))
+                    .gap(tk.r(0.875))
                     .child(row().w_full().child(super::usb::search_button(app, tk)))
                     .children(super::usb::found(app, cx, tk))
                     .child(hardware(app, cx, tk, "")),
@@ -591,7 +591,7 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
                 .focusable(true)
                 .center_y()
                 .gap(tk.r(0.75))
-                .padding(tk.r(0.65))
+                .padding(tk.r(0.625))
                 .radius(tk.r(0.5))
                 .hover(tk.row_hover)
                 .child(ic(&I::SCAN_LINE, tk.r(1.3), tk.fg))

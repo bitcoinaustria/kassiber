@@ -22,7 +22,7 @@ fn card(tk: &Tk, min_w: f32, max_w: f32, pad: f32) -> El {
         .min_w(min_w)
         .max_w(max_w)
         .padding(pad)
-        .gap(6.0)
+        .gap(tk.r(0.375))
         .radius(tk.r(0.375))
         .fill(tk.popover)
         .border(1.0, tk.border)
@@ -47,7 +47,7 @@ fn kv_quiet(tk: &Tk, label: &str, value: String, hidden: bool) -> El {
     let st = tk.t2xs(400.0).features("'tnum' 1");
     row()
         .w_full()
-        .gap(12.0)
+        .gap(tk.r(0.75))
         .justify_between()
         .child(
             text(label.to_owned())
@@ -90,7 +90,7 @@ fn kv_row(tk: &Tk, label: &str, value: El) -> El {
     row()
         .w_full()
         .min_w(0.0)
-        .gap(12.0)
+        .gap(tk.r(0.75))
         .justify_between()
         .child(
             text(label.to_owned())
@@ -106,7 +106,11 @@ fn chip(tk: &Tk, label: String) -> El {
 }
 
 fn chip_box(tk: &Tk) -> El {
-    row().px(6.0).py(1.0).radius(tk.r(0.25)).fill(tk.muted)
+    row()
+        .px(tk.r(0.375))
+        .py(1.0)
+        .radius(tk.r(0.25))
+        .fill(tk.muted)
 }
 
 /// What the view measured for the hover card: its last laid-out size and event-list height,
@@ -277,7 +281,7 @@ fn member_label(tk: &Tk, flow: String, who: &str) -> El {
     let mut r = row()
         .grow(1.0)
         .shrink()
-        .gap(4.0)
+        .gap(tk.r(0.25))
         .center_y()
         .child(text(flow).font(style).color(tk.fg).single_line());
     if !who.is_empty() {
@@ -333,7 +337,7 @@ fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
         }
     };
     let mut head_left = row()
-        .gap(6.0)
+        .gap(tk.r(0.375))
         .center_y()
         .child(dot(10.0, flow_color(tk, e.flow)))
         .child(text(e.flow.label()).font(tk.txs(600.0)).color(tk.fg));
@@ -374,7 +378,7 @@ fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
     let mut card = card(tk, 280.0, 320.0, 12.0).child(
         row()
             .w_full()
-            .gap(12.0)
+            .gap(tk.r(0.75))
             .justify_between()
             .items_start()
             .child(
@@ -391,7 +395,7 @@ fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
             .key(format!("chart-tip-list-{}", c.view as usize))
             .w_full()
             .gap(3.0)
-            .padding(8.0)
+            .padding(tk.r(0.5))
             .radius(tk.r(0.375))
             .border(1.0, tk.border)
             .child(
@@ -415,7 +419,7 @@ fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
             list = list.child(
                 row()
                     .w_full()
-                    .gap(6.0)
+                    .gap(tk.r(0.375))
                     .center_y()
                     .child(dot(6.0, flow_color(tk, me.flow)))
                     .child(label)
@@ -437,7 +441,7 @@ fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
         }
         card = card.child(list);
     }
-    let mut rows = col().w_full().gap(4.0);
+    let mut rows = col().w_full().gap(tk.r(0.25));
     if merged {
         rows = rows.child(kv(
             tk,
@@ -529,7 +533,7 @@ fn base_card(c: &Ctx, p: &Pt) -> El {
     let lead = |label: &str, value: String, hidden: bool| {
         row()
             .w_full()
-            .gap(12.0)
+            .gap(tk.r(0.75))
             .items_end()
             .justify_between()
             .child(
@@ -721,9 +725,9 @@ pub fn basis_gap_popover(tk: &Tk, s: &Snapshot, anchor: &str, layer: &mut Vec<El
     for (i, (label, link, href)) in causes.into_iter().enumerate() {
         let mut r = row()
             .w_full()
-            .px(10.0)
-            .py(6.0)
-            .gap(8.0)
+            .px(tk.r(0.625))
+            .py(tk.r(0.375))
+            .gap(tk.r(0.5))
             .justify_between()
             .center_y();
         if i > 0 {
@@ -752,8 +756,8 @@ pub fn basis_gap_popover(tk: &Tk, s: &Snapshot, anchor: &str, layer: &mut Vec<El
     let content = col()
         .key("basis-gap")
         .w(tk.r(22.0))
-        .padding(12.0)
-        .gap(8.0)
+        .padding(tk.r(0.75))
+        .gap(tk.r(0.5))
         .role("dialog")
         .label(t("overview:treasury.basisIncomplete"))
         .child(

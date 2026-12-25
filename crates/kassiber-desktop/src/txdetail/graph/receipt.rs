@@ -292,7 +292,7 @@ pub fn flow(c: &Ctx, record: &Value, receipt: Receipt, width: f32) -> El {
                 .center_y()
                 .justify_between()
                 .flex_wrap()
-                .gaps(tk.r(0.75), tk.r(0.25))
+                .gaps(tk.r(0.25), tk.r(0.75))
                 .child(
                     text(t("transactions:recordFlow.reportedFee"))
                         .font(tk.txs(400.))

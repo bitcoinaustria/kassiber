@@ -440,7 +440,7 @@ fn choices(tk: &Tk, e: &Edit, options: &[&'static str], gap: bool) -> El {
 
 fn editor(app: &App, tk: &Tk, p: &Panel, e: &Edit, body: El, op: Option<Value>) -> El {
     let applying = app.provenance.sof.review_apply.is_some();
-    let mut out = col().w_full().gap(tk.r(0.65));
+    let mut out = col().w_full().gap(tk.r(0.625));
     let mut buttons = actions(tk);
     if let Some((artifact, _)) = &e.preview {
         out = out.child(approval::proposal_view(
@@ -570,7 +570,7 @@ fn shared(app: &App, tk: &Tk, p: &Panel, case: &Value) -> El {
         }
         return card;
     };
-    let mut body = col().w_full().gap(tk.r(0.6));
+    let mut body = col().w_full().gap(tk.r(0.625));
     if suggested == "network_fee" {
         body = body.child(line(tk, t("sourceFunds:origin.suggestion")));
     }

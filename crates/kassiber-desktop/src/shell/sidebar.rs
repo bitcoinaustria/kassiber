@@ -279,11 +279,11 @@ fn group_header(
     r
 }
 
-/// The indented sub-list (`mx-3.5 border-l px-2.5 py-0.5 gap-1`).
+/// The sub-list, indented on the left only: its rows end where the main rows end.
 fn sub_list(tk: &Tk, rows: Vec<El>) -> El {
     col()
-        .mx(tk.r(0.875))
-        .px(tk.r(0.625))
+        .ml(tk.r(0.875))
+        .pl(tk.r(0.625))
         .py(tk.r(0.125))
         .gap(tk.r(0.25))
         .border_sides([0.0, 0.0, 0.0, 1.0], tk.sidebar_border)
@@ -626,7 +626,6 @@ fn main_links(app: &App, tk: &Tk, folded: bool, width: f32) -> (El, El) {
                 None => rows.push(
                     el().key(format!("sh-extras-sep{i}"))
                         .h(1.0)
-                        .w_full()
                         .mx(tk.r(0.5))
                         .my(tk.r(0.25))
                         .fill(tk.sidebar_border),

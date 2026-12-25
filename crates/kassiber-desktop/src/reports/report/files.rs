@@ -2076,7 +2076,7 @@ fn mount_export(
     if inline {
         form = form.child(scroll.child(inner)).child(
             footer
-                .padding(tk.r(1.125))
+                .padding(tk.r(1.25))
                 .border_sides([1., 0., 0., 0.], tk.border)
                 .border_layout(),
         );

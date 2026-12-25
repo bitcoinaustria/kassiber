@@ -451,10 +451,10 @@ pub(super) fn header(a: &App, tk: &Tk, id: &str, shown: usize, collapsed: bool) 
         .grow(1.)
         .w(0.)
         .center_y()
-        .gap(tk.r(0.65))
+        .gap(tk.r(0.625))
         .hover(tk.row_hover)
         .focus_highlight(tk.accent)
-        .py(tk.r(0.65))
+        .py(tk.r(0.625))
         .child(ic(&I::WALLET_CARDS, tk.r(1.3), tk.chart_btc))
         .child(
             col()
@@ -480,9 +480,9 @@ pub(super) fn header(a: &App, tk: &Tk, id: &str, shown: usize, collapsed: bool) 
     row()
         .w_full()
         .center_y()
-        .gap(tk.r(0.3))
+        .gap(tk.r(0.25))
         .fill(tk.muted.alpha(0.3))
-        .pr(tk.r(0.8))
+        .pr(tk.r(0.75))
         .child(toggle)
         .child(main)
 }
@@ -533,13 +533,13 @@ pub(super) fn panel(a: &App, tk: &Tk, layer: &mut Vec<El>, conns: &[conn::Conn])
     {
         return None;
     }
-    let mut card = ui::card(tk).padding(tk.r(0.85)).gap(tk.r(0.45)).child(
+    let mut card = ui::card(tk).padding(tk.r(0.875)).gap(tk.r(0.5)).child(
         row()
             .w_full()
             .center_y()
             .justify_between()
             .flex_wrap()
-            .gap(tk.r(0.55))
+            .gap(tk.r(0.5))
             .child(ui::card_title(tk, &key("title")))
             .child(
                 button(

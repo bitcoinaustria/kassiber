@@ -1650,7 +1650,7 @@ pub fn mount(app: &App, tk: &Tk, (win_w, win_h): (f32, f32), layer: &mut Vec<El>
                 text(t(key))
                     .font(tk.txs(400.))
                     .color(tk.muted_fg)
-                    .px(tk.r(1.125))
+                    .px(tk.r(1.25))
                     .pb(tk.r(0.5))
                     .truncate()
             }))

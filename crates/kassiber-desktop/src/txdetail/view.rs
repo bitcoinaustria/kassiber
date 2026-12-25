@@ -124,7 +124,7 @@ fn resize_handle(tk: &Tk) -> El {
         .child(
             el().w(1.0)
                 .h_full()
-                .ml(6.0)
+                .ml(tk.r(0.375))
                 .fill(Color::TRANSPARENT)
                 .hover(tk.ring),
         )
@@ -1040,7 +1040,7 @@ pub fn dock(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
                     Some(0.0),
                     Some(0.0),
                 )
-                .pl(48.0)
+                .pl(tk.r(3.0))
                 .justify_end()
                 .child(
                     panel

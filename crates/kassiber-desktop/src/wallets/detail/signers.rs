@@ -271,7 +271,7 @@ fn payment(tk: &Tk, p: &Value) -> El {
         .min_w(0.)
         .center_y()
         .gap(tk.r(0.75))
-        .py(tk.r(0.35))
+        .py(tk.r(0.375))
         .child(
             col()
                 .grow(1.)
@@ -303,7 +303,7 @@ fn payment(tk: &Tk, p: &Value) -> El {
                 .label(format!("{names}, {txid}"))
                 .focusable(true)
                 .cursor(rune::Cursor::Pointer)
-                .radius(tk.r(0.35))
+                .radius(tk.r(0.375))
                 .hover(tk.accent)
                 .focus_highlight(tk.accent)
                 .on_press(move |a: &mut App| crate::txdetail::open(a, &id, "details"))

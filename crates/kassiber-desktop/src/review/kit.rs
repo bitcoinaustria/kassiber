@@ -75,7 +75,7 @@ pub fn checkbox(
         .key(key.into())
         .size(side, side)
         .center()
-        .radius(4.0)
+        .radius(tk.r(0.25))
         .role("checkbox")
         .checked(checked)
         .label(label)

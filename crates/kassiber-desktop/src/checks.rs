@@ -6,6 +6,8 @@
 //!   `src/**/*.rs` shaped like an i18n key of a loaded namespace (`"nav:book.overview"`) must
 //!   exist in the English and the German bundle (directly, as a plural `_one`/`_other`, or as
 //!   the prefix of a nested group). Catches keys the web renamed or removed.
+//! - `spacing_stays_on_the_scale`: static, always on. Spacing in `src` uses the steps of
+//!   docs/design.md and scales with the zoom setting.
 //! - `scenes_are_accessible_and_translated`: renders every scene headless in English and German
 //!   and checks the accessibility tree and the element list the way `a11y-check.py` did
 //!   (unnamed interactive nodes, focusable elements without a name, duplicate app keys), plus
@@ -168,6 +170,82 @@ fn as_key<'a>(lit: &'a str, namespaces: &[String]) -> Option<&'a str> {
             .all(|c| c.is_ascii_alphanumeric() || c == b'.' || c == b'_' || c == b'-')
         && !path.ends_with('.');
     (plain && namespaces.iter().any(|n| n == ns)).then_some(lit)
+}
+
+/// Spacing in docs/design.md, in rem. 0.0625 and 0.1875 are the 1 and 3 px optical steps.
+const SPACING: [f32; 14] = [
+    0.0, 0.0625, 0.125, 0.1875, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0, 1.25, 1.5, 1.75,
+];
+
+/// Drawings that place their own points: their distances are geometry, not layout.
+const DRAWN: [&str; 6] = [
+    "custody/economics/track.rs",
+    "provenance/chain/graph",
+    "provenance/trail/plot.rs",
+    "transactions/timeline/board.rs",
+    "txdetail/graph",
+    "chart/plot.rs",
+];
+
+/// Off-scale spacing in `src`: `tk.r(…)` between the steps, or a bare size that ignores the
+/// zoom setting. Structural insets above 1.75 rem (room for an icon, a rail) are free.
+fn off_scale(src: &str) -> Vec<String> {
+    const CALLS: [&str; 14] = [
+        "gap", "px", "py", "pt", "pb", "pl", "pr", "padding", "mt", "mb", "ml", "mr", "mx", "my",
+    ];
+    let mut out = vec![];
+    for call in CALLS {
+        let needle = format!(".{call}(");
+        for (at, _) in src.match_indices(&needle) {
+            let arg = &src[at + needle.len()..];
+            let number = |s: &str| {
+                let end = s.find(')')?;
+                s[..end].parse::<f32>().ok().map(f32::abs)
+            };
+            let bad = match arg.strip_prefix("tk.r(") {
+                Some(rem) => number(rem).is_some_and(|v| v < 1.75 && !SPACING.contains(&v)),
+                None => number(arg).is_some_and(|v| v >= 4.0),
+            };
+            if bad {
+                let line = src[..at].matches('\n').count() + 1;
+                out.push(format!(
+                    "{line}: {needle}{}",
+                    &arg[..arg.find(')').unwrap() + 1]
+                ));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn spacing_stays_on_the_scale() {
+    assert_eq!(
+        off_scale("a.gap(tk.r(0.65)).px(12.0).py(2.0).mt(tk.r(-0.375))").len(),
+        2
+    );
+    let root = crate_dir().join("src");
+    let mut files = vec![];
+    rust_files(&root, &mut files);
+    let mut found = vec![];
+    for path in files {
+        let rel = path.strip_prefix(&root).unwrap().to_string_lossy();
+        let rel = rel.replace('\\', "/");
+        if rel == "checks.rs" || DRAWN.iter().any(|d| rel.starts_with(d)) {
+            continue;
+        }
+        let src = std::fs::read_to_string(&path).unwrap();
+        found.extend(
+            off_scale(&src)
+                .into_iter()
+                .map(|f| format!("src/{rel}:{f}")),
+        );
+    }
+    assert!(
+        found.is_empty(),
+        "spacing off the scale (docs/design.md):\n{}",
+        found.join("\n")
+    );
 }
 
 #[test]

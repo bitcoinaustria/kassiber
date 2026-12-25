@@ -128,9 +128,9 @@ pub fn watch_action(
     let small = tk.txs(400.0);
     let mut b = row()
         .w_full()
-        .my(8.0)
-        .padding(12.0)
-        .gap(8.0)
+        .my(tk.r(0.5))
+        .padding(tk.r(0.75))
+        .gap(tk.r(0.5))
         .flex_wrap()
         .center_y()
         .radius(tk.r(0.5))
@@ -188,7 +188,7 @@ pub fn watch_action(
             .map(|r| opt(*r, t(&format!("chainAnalysis:watch.rules.{r}"))))
             .collect(),
         !busy,
-        32.0,
+        tk.r(2.0),
         move |a: &mut App, v: &str| {
             let w = st(a).watch.entry(k.clone()).or_default();
             w.rule = Some(v.to_owned());
@@ -209,7 +209,7 @@ pub fn watch_action(
                 &t("chainAnalysis:watch.threshold"),
                 "1",
                 false,
-                32.0,
+                tk.r(2.0),
                 true,
                 None,
             )
@@ -340,12 +340,17 @@ pub fn inbox(app: &App, tk: &Tk) -> El {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let mut body = col().w_full().px(16.0).pb(16.0).gap(12.0).child(
-        text(t("chainAnalysis:watch.localOnly"))
-            .font(small)
-            .color(tk.muted_fg)
-            .wrap(),
-    );
+    let mut body = col()
+        .w_full()
+        .px(tk.r(1.0))
+        .pb(tk.r(1.0))
+        .gap(tk.r(0.75))
+        .child(
+            text(t("chainAnalysis:watch.localOnly"))
+                .font(small)
+                .color(tk.muted_fg)
+                .wrap(),
+        );
     if let Some(e) = &ib.error {
         body = body.child(text(e.clone()).font(small).color(tk.fg).role("alert"));
     }
@@ -400,8 +405,8 @@ pub fn inbox(app: &App, tk: &Tk) -> El {
         let removing = ib.removing.as_deref() == Some(id.as_str());
         let mut r = row()
             .w_full()
-            .py(8.0)
-            .gap(8.0)
+            .py(tk.r(0.5))
+            .gap(tk.r(0.5))
             .flex_wrap()
             .center_y()
             .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
@@ -544,8 +549,8 @@ pub fn inbox(app: &App, tk: &Tk) -> El {
         let code = ev.get("code").and_then(Value::as_str).unwrap_or("");
         let mut r = row()
             .w_full()
-            .py(8.0)
-            .gap(8.0)
+            .py(tk.r(0.5))
+            .gap(tk.r(0.5))
             .flex_wrap()
             .center_y()
             .border_sides([0.0, 0.0, 1.0, 0.0], tk.border);
@@ -562,7 +567,7 @@ pub fn inbox(app: &App, tk: &Tk) -> El {
             row()
                 .grow(1.0)
                 .min_w(0.0)
-                .gap(4.0)
+                .gap(tk.r(0.25))
                 .flex_wrap()
                 .child(
                     text(t(&format!("chainAnalysis:watch.events.{code}")))
@@ -728,7 +733,7 @@ fn report_impact(app: &App, tk: &Tk, k: &str, impact: &Value, observation: &Valu
     );
     let mut c = col()
         .w_full()
-        .padding(12.0)
+        .padding(tk.r(0.75))
         .radius(tk.r(0.5))
         .border(1.0, tk.border)
         .border_layout()
@@ -742,7 +747,7 @@ fn report_impact(app: &App, tk: &Tk, k: &str, impact: &Value, observation: &Valu
         return c;
     }
     let p = |s: String| text(s).font(small).color(tk.fg).wrap();
-    let mut body = col().mt(8.0).gap(8.0).child(p(tr(
+    let mut body = col().mt(tk.r(0.5)).gap(tk.r(0.5)).child(p(tr(
         "chainAnalysis:watch.report.evidence",
         &[("before", &evidence(&before)), ("after", &evidence(&after))],
     )));
@@ -806,7 +811,7 @@ fn report_impact(app: &App, tk: &Tk, k: &str, impact: &Value, observation: &Valu
         None => body = body.child(p(t("chainAnalysis:watch.report.pending"))),
     }
     body = body.child(p(t("chainAnalysis:watch.report.filingAuthority")));
-    let mut links = row().gap(12.0).flex_wrap();
+    let mut links = row().gap(tk.r(0.75)).flex_wrap();
     if impact
         .get("transaction_available")
         .and_then(Value::as_bool)
@@ -898,10 +903,10 @@ pub fn saved(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         &t("chainAnalysis:case.save"),
         can_save,
     );
-    let mut c = col().w_full().px(16.0).pb(16.0).child(
+    let mut c = col().w_full().px(tk.r(1.0)).pb(tk.r(1.0)).child(
         row()
             .w_full()
-            .gap(8.0)
+            .gap(tk.r(0.5))
             .flex_wrap()
             .child(
                 input(
@@ -911,7 +916,7 @@ pub fn saved(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     &t("chainAnalysis:case.name"),
                     &t("chainAnalysis:case.placeholder"),
                     false,
-                    32.0,
+                    tk.r(2.0),
                     true,
                     None,
                 )
@@ -925,7 +930,7 @@ pub fn saved(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             }),
     );
     if let Some(e) = &s.error {
-        c = c.child(kit::alert_text(tk, e.clone(), tk.tsm(400.0)).mt(12.0));
+        c = c.child(kit::alert_text(tk, e.clone(), tk.tsm(400.0)).mt(tk.r(0.75)));
     }
     let mut items = s.previous.clone();
     items.extend(
@@ -941,10 +946,10 @@ pub fn saved(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             text(t("chainAnalysis:case.empty"))
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg)
-                .mt(16.0),
+                .mt(tk.r(1.0)),
         );
     }
-    let mut list = col().w_full().mt(12.0).gap(4.0);
+    let mut list = col().w_full().mt(tk.r(0.75)).gap(tk.r(0.25));
     let n = items.len();
     for (i, item) in items.iter().enumerate() {
         let id = item
@@ -964,8 +969,8 @@ pub fn saved(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         );
         let mut r = row()
             .w_full()
-            .py(8.0)
-            .gap(8.0)
+            .py(tk.r(0.5))
+            .gap(tk.r(0.5))
             .flex_wrap()
             .center_y()
             .child(
@@ -983,11 +988,7 @@ pub fn saved(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                         .color(tk.fg)
                         .wrap(),
                     )
-                    .child(
-                        text(meta)
-                            .font(tk.px(10.0, 400.0).mono())
-                            .color(tk.muted_fg),
-                    ),
+                    .child(text(meta).font(tk.t3xs(400.0).mono()).color(tk.muted_fg)),
             );
         if i + 1 < n {
             r = r.border_sides([0.0, 0.0, 1.0, 0.0], tk.border);
@@ -1063,7 +1064,7 @@ pub fn saved(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             );
             r = r.child(
                 row()
-                    .gap(8.0)
+                    .gap(tk.r(0.5))
                     .center_y()
                     .child(
                         text(t("chainAnalysis:case.deleteConfirm"))
@@ -1141,7 +1142,7 @@ pub fn saved(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             &t("chainAnalysis:case.more"),
             !s.loading,
         );
-        c = c.child(row().mt(8.0).child(if s.loading {
+        c = c.child(row().mt(tk.r(0.5)).child(if s.loading {
             more
         } else {
             more.on_press(move |a: &mut App| {
@@ -1190,9 +1191,9 @@ fn comparison(app: &App, tk: &Tk, cmp: &Value) -> El {
     let changed = cmp.get("changed").and_then(Value::as_bool).unwrap_or(false);
     let mut c = col()
         .w_full()
-        .mt(12.0)
-        .padding(12.0)
-        .gap(12.0)
+        .mt(tk.r(0.75))
+        .padding(tk.r(0.75))
+        .gap(tk.r(0.75))
         .radius(tk.r(0.5))
         .border(1.0, tk.border)
         .border_layout()
@@ -1206,7 +1207,7 @@ fn comparison(app: &App, tk: &Tk, cmp: &Value) -> El {
             .font(tk.tsm(400.0))
             .color(tk.fg),
         );
-    let mut groups_el = col().w_full().gap(8.0);
+    let mut groups_el = col().w_full().gap(tk.r(0.5));
     for kind in [
         "nodes",
         "edges",
@@ -1243,7 +1244,7 @@ fn comparison(app: &App, tk: &Tk, cmp: &Value) -> El {
         let k = format!("cmp-{kind}");
         let mut d = col()
             .w_full()
-            .padding(12.0)
+            .padding(tk.r(0.75))
             .radius(tk.r(0.5))
             .border(1.0, tk.border)
             .border_layout()
@@ -1256,9 +1257,9 @@ fn comparison(app: &App, tk: &Tk, cmp: &Value) -> El {
                     .color(tk.fg),
             ));
         if kit::is_open(app, &k) {
-            let mut body = col().mt(12.0).gap(12.0);
+            let mut body = col().mt(tk.r(0.75)).gap(tk.r(0.75));
             for (ch, rows) in groups.iter().filter(|(_, r)| !r.is_empty()) {
-                let mut g = col().gap(8.0).child(
+                let mut g = col().gap(tk.r(0.5)).child(
                     text(crate::i18n::tc(
                         &format!("chainAnalysis:workbench.{ch}"),
                         rows.len(),
@@ -1274,7 +1275,7 @@ fn comparison(app: &App, tk: &Tk, cmp: &Value) -> El {
                             .or(row_v.get("subject"))
                             .cloned()
                             .unwrap_or(Value::Null);
-                        let mut fc = col().gap(12.0);
+                        let mut fc = col().gap(tk.r(0.75));
                         if let Some(f) = kit::fact(tk, &t("chainAnalysis:id"), &id) {
                             fc = fc.child(f);
                         }
@@ -1287,7 +1288,7 @@ fn comparison(app: &App, tk: &Tk, cmp: &Value) -> El {
                             } else {
                                 vec![row_v.clone()]
                             };
-                        let mut grid = row().w_full().gap(12.0);
+                        let mut grid = row().w_full().gap(tk.r(0.75));
                         for (si, side) in sides.iter().enumerate() {
                             let mut sc = col().grow(1.0).min_w(0.0);
                             if sides.len() > 1 {
@@ -1299,7 +1300,7 @@ fn comparison(app: &App, tk: &Tk, cmp: &Value) -> El {
                                     }))
                                     .font(tk.txs(400.0))
                                     .color(tk.muted_fg)
-                                    .mb(8.0),
+                                    .mb(tk.r(0.5)),
                                 );
                             }
                             sc = match side
@@ -1344,7 +1345,7 @@ fn comparison(app: &App, tk: &Tk, cmp: &Value) -> El {
     {
         let mut d = col()
             .w_full()
-            .padding(12.0)
+            .padding(tk.r(0.75))
             .radius(tk.r(0.5))
             .border(1.0, tk.border)
             .border_layout()
@@ -1357,7 +1358,7 @@ fn comparison(app: &App, tk: &Tk, cmp: &Value) -> El {
                     .color(tk.fg),
             ));
         if kit::is_open(app, "cmp-coverage") {
-            d = d.child(col().mt(12.0).child(kit::structured(tk, cov, 0)));
+            d = d.child(col().mt(tk.r(0.75)).child(kit::structured(tk, cov, 0)));
         }
         c = c.child(d);
     }
@@ -1507,15 +1508,15 @@ pub fn acquisition(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let b = match binding {
         Bind::Idle | Bind::Loading => {
             return col()
-                .px(16.0)
-                .pb(16.0)
+                .px(tk.r(1.0))
+                .pb(tk.r(1.0))
                 .child(text(t("common:state.loading")).font(small).color(tk.fg));
         }
         Bind::Failed(e) => {
             return col()
-                .px(16.0)
-                .pb(16.0)
-                .gap(8.0)
+                .px(tk.r(1.0))
+                .pb(tk.r(1.0))
+                .gap(tk.r(0.5))
                 .child(text(e.clone()).font(small).color(tk.fg).role("alert"))
                 .child(kit::link(
                     tk,
@@ -1547,9 +1548,9 @@ pub fn acquisition(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let domains = supported_domains(&b);
     if b.get("state").and_then(Value::as_str) != Some("bound") || domains.is_empty() {
         return col()
-            .px(16.0)
-            .pb(16.0)
-            .gap(8.0)
+            .px(tk.r(1.0))
+            .pb(tk.r(1.0))
+            .gap(tk.r(0.5))
             .child(
                 text(t("settings:bookNetwork.help"))
                     .font(small)
@@ -1599,7 +1600,7 @@ pub fn acquisition(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         &a.backend,
         opts,
         !busy,
-        32.0,
+        tk.r(2.0),
         |a: &mut App, v: &str| st(a).acquire.backend = v.to_owned(),
     );
     let chain_sel = select(
@@ -1617,10 +1618,10 @@ pub fn acquisition(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             })
             .collect(),
         !busy,
-        32.0,
+        tk.r(2.0),
         |a: &mut App, v: &str| st(a).acquire.chain = v.to_owned(),
     );
-    let mut net_col = col().gap(5.0);
+    let mut net_col = col().gap(tk.r(0.25));
     if let Some(f) = kit::fact(
         tk,
         &t("chainAnalysis:network"),
@@ -1644,10 +1645,10 @@ pub fn acquisition(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     ) {
         net_col = net_col.child(f);
     }
-    let mut grid = col().w_full().gap(12.0).child(
+    let mut grid = col().w_full().gap(tk.r(0.75)).child(
         row()
             .w_full()
-            .gap(12.0)
+            .gap(tk.r(0.75))
             .child(
                 field(tk, &t("chainAnalysis:acquire.backend"), backend_sel)
                     .w(0.0)
@@ -1664,7 +1665,7 @@ pub fn acquisition(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                         &t("chainAnalysis:acquire.subject"),
                         "",
                         true,
-                        32.0,
+                        tk.r(2.0),
                         !busy,
                         None,
                     ),
@@ -1676,7 +1677,7 @@ pub fn acquisition(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     grid = grid.child(
         row()
             .w_full()
-            .gap(12.0)
+            .gap(tk.r(0.75))
             .child(
                 field(tk, &t("chainAnalysis:chain"), chain_sel)
                     .w(0.0)
@@ -1687,7 +1688,7 @@ pub fn acquisition(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 row()
                     .w(0.0)
                     .grow(1.0)
-                    .gap(8.0)
+                    .gap(tk.r(0.5))
                     .child(
                         field(
                             tk,
@@ -1699,7 +1700,7 @@ pub fn acquisition(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                                 &t("chainAnalysis:acquire.depth"),
                                 "",
                                 false,
-                                32.0,
+                                tk.r(2.0),
                                 !busy,
                                 None,
                             ),
@@ -1718,7 +1719,7 @@ pub fn acquisition(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                                 &t("chainAnalysis:acquire.limit"),
                                 "",
                                 false,
-                                32.0,
+                                tk.r(2.0),
                                 !busy,
                                 None,
                             ),
@@ -1739,7 +1740,7 @@ pub fn acquisition(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 &t("chainAnalysis:acquire.genesis"),
                 "",
                 true,
-                32.0,
+                tk.r(2.0),
                 !busy,
                 None,
             ),
@@ -1747,8 +1748,8 @@ pub fn acquisition(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
     let mut c = col()
         .w_full()
-        .px(16.0)
-        .pb(16.0)
+        .px(tk.r(1.0))
+        .pb(tk.r(1.0))
         .child(
             text(t("chainAnalysis:acquire.description"))
                 .font(tk.txs(400.0).lh(tk.r(1.21875)))
@@ -1756,9 +1757,9 @@ pub fn acquisition(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .wrap()
                 .max_w(768.0),
         )
-        .child(grid.mt(12.0));
+        .child(grid.mt(tk.r(0.75)));
     if let Bind::Failed(e) = &app.provenance.chain.backends {
-        c = c.child(kit::alert_text(tk, e.clone(), tk.txs(400.0)).mt(12.0));
+        c = c.child(kit::alert_text(tk, e.clone(), tk.txs(400.0)).mt(tk.r(0.75)));
     }
     if backends.is_empty() && matches!(app.provenance.chain.backends, Bind::Ready(_)) {
         let to: &'static str = if chain == "liquid" {
@@ -1768,8 +1769,8 @@ pub fn acquisition(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         };
         c = c.child(
             row()
-                .mt(12.0)
-                .gap(4.0)
+                .mt(tk.r(0.75))
+                .gap(tk.r(0.25))
                 .flex_wrap()
                 .child(
                     text(t("chainAnalysis:acquire.none"))
@@ -1795,7 +1796,7 @@ pub fn acquisition(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         !busy && ready,
     );
     let (pargs, pinput) = (args.clone(), input_key.clone());
-    c = c.child(row().mt(12.0).child(if !busy && ready {
+    c = c.child(row().mt(tk.r(0.75)).child(if !busy && ready {
         preview.on_press(move |a: &mut App| {
             let s = &mut st(a).acquire;
             s.plan = None;
@@ -1827,9 +1828,9 @@ pub fn acquisition(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         let changed = input_key != a.planned_input;
         let mut pb = col()
             .w_full()
-            .mt(16.0)
-            .padding(12.0)
-            .gap(12.0)
+            .mt(tk.r(1.0))
+            .padding(tk.r(0.75))
+            .gap(tk.r(0.75))
             .radius(tk.r(0.375))
             .border(1.0, rune::color::hex("#f59e0b").unwrap().alpha(0.4))
             .border_layout()
@@ -1837,7 +1838,7 @@ pub fn acquisition(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             .child(
                 row()
                     .w_full()
-                    .gap(12.0)
+                    .gap(tk.r(0.75))
                     .child(f("backend", "/backend/name"))
                     .child(f("transactions", "/effects/max_transactions"))
                     .child(f("requests", "/effects/max_requests")),
@@ -1845,7 +1846,7 @@ pub fn acquisition(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             .child(
                 row()
                     .w_full()
-                    .gap(12.0)
+                    .gap(tk.r(0.75))
                     .child(f("deadline", "/effects/scheduling_deadline_seconds"))
                     .child(f("timeout", "/effects/request_timeout_seconds"))
                     .child(f("responseCap", "/effects/max_response_bytes")),
@@ -1895,18 +1896,23 @@ pub fn acquisition(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
     if let Some(o) = &a.outcome {
         let n = |k: &str| o.get(k).map(Value::to_string).unwrap_or_default();
-        let mut oc = col().w_full().mt(16.0).gap(4.0).role("status").child(
-            text(tr(
-                "chainAnalysis:acquire.finished",
-                &[
-                    ("count", &n("acquired_count")),
-                    ("requests", &n("request_count")),
-                ],
-            ))
-            .font(tk.txs(400.0))
-            .color(tk.fg)
-            .wrap(),
-        );
+        let mut oc = col()
+            .w_full()
+            .mt(tk.r(1.0))
+            .gap(tk.r(0.25))
+            .role("status")
+            .child(
+                text(tr(
+                    "chainAnalysis:acquire.finished",
+                    &[
+                        ("count", &n("acquired_count")),
+                        ("requests", &n("request_count")),
+                    ],
+                ))
+                .font(tk.txs(400.0))
+                .color(tk.fg)
+                .wrap(),
+            );
         if !o.get("complete").and_then(Value::as_bool).unwrap_or(false) {
             oc = oc.child(
                 text(t("chainAnalysis:acquire.incomplete"))
@@ -2090,19 +2096,25 @@ pub fn sources(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let s = &app.provenance.chain.sources;
     let busy = s.busy;
     let small = tk.tsm(400.0);
-    let mut body = col().w_full().px(16.0).pb(12.0).pt(4.0).gap(16.0).child(
-        text(t("chainAnalysis:sources.lifecycle"))
-            .font(tk.txs(400.0))
-            .color(tk.muted_fg)
-            .wrap(),
-    );
+    let mut body = col()
+        .w_full()
+        .px(tk.r(1.0))
+        .pb(tk.r(0.75))
+        .pt(tk.r(0.25))
+        .gap(tk.r(1.0))
+        .child(
+            text(t("chainAnalysis:sources.lifecycle"))
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .wrap(),
+        );
     let failed = matches!(app.provenance.chain.backends, Bind::Failed(_))
         || matches!(app.provenance.chain.binding, Bind::Failed(_))
         || s.list_error.is_some();
     if failed {
         body = body.child(
             col()
-                .gap(8.0)
+                .gap(tk.r(0.5))
                 .role("alert")
                 .child(
                     text(t("chainAnalysis:sources.loadError"))
@@ -2188,10 +2200,10 @@ pub fn sources(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             let n = x.get("name").and_then(Value::as_str).unwrap_or("");
             opt(n, n)
         }));
-        let mut form = col().w_full().gap(12.0).child(
+        let mut form = col().w_full().gap(tk.r(0.75)).child(
             row()
                 .w_full()
-                .gap(12.0)
+                .gap(tk.r(0.75))
                 .child(
                     field(
                         tk,
@@ -2205,7 +2217,7 @@ pub fn sources(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                             &s.backend,
                             opts,
                             !busy,
-                            32.0,
+                            tk.r(2.0),
                             |a: &mut App, v: &str| st(a).sources.backend = v.to_owned(),
                         ),
                     )
@@ -2228,7 +2240,7 @@ pub fn sources(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                                 opt("blocks", t("chainAnalysis:sources.blocks")),
                             ],
                             !busy,
-                            32.0,
+                            tk.r(2.0),
                             |a: &mut App, v: &str| st(a).sources.mode = v.to_owned(),
                         ),
                     )
@@ -2247,7 +2259,7 @@ pub fn sources(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     &t("chainAnalysis:sources.txid"),
                     "",
                     true,
-                    32.0,
+                    tk.r(2.0),
                     !busy,
                     None,
                 ),
@@ -2256,7 +2268,7 @@ pub fn sources(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             form.child(
                 row()
                     .w_full()
-                    .gap(12.0)
+                    .gap(tk.r(0.75))
                     .child(
                         field(
                             tk,
@@ -2268,7 +2280,7 @@ pub fn sources(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                                 &t("chainAnalysis:sources.start"),
                                 "",
                                 false,
-                                32.0,
+                                tk.r(2.0),
                                 !busy,
                                 None,
                             ),
@@ -2287,7 +2299,7 @@ pub fn sources(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                                 &t("chainAnalysis:sources.end"),
                                 &t("chainAnalysis:sources.followTip"),
                                 false,
-                                32.0,
+                                tk.r(2.0),
                                 !busy,
                                 None,
                             ),
@@ -2317,7 +2329,7 @@ pub fn sources(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                         &t(&format!("chainAnalysis:sources.{k}")),
                         "",
                         false,
-                        32.0,
+                        tk.r(2.0),
                         !busy,
                         None,
                     ),
@@ -2327,19 +2339,19 @@ pub fn sources(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             };
             budgets = budgets.child(
                 col()
-                    .mt(12.0)
-                    .gap(12.0)
+                    .mt(tk.r(0.75))
+                    .gap(tk.r(0.75))
                     .child(
                         row()
                             .w_full()
-                            .gap(12.0)
+                            .gap(tk.r(0.75))
                             .child(f("interval", "src.interval"))
                             .child(f("days", "src.days")),
                     )
                     .child(
                         row()
                             .w_full()
-                            .gap(12.0)
+                            .gap(tk.r(0.75))
                             .child(f("requests", "src.requests"))
                             .child(f("megabytes", "src.mb")),
                     ),
@@ -2423,8 +2435,8 @@ pub fn sources(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         body = body.child(
             col()
                 .w_full()
-                .padding(12.0)
-                .gap(12.0)
+                .padding(tk.r(0.75))
+                .gap(tk.r(0.75))
                 .radius(tk.r(0.375))
                 .border(1.0, tk.border)
                 .border_layout()
@@ -2501,7 +2513,7 @@ pub fn sources(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             .filter(|v| !v.is_null())
             .map(Value::to_string)
             .unwrap_or_else(|| "—".into());
-        let mut line = row().gap(8.0).child(
+        let mut line = row().gap(tk.r(0.5)).child(
             text(t(match status {
                 "active" => "chainAnalysis:sources.active",
                 "revoked" => "chainAnalysis:sources.revoked",
@@ -2519,8 +2531,8 @@ pub fn sources(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         }
         let mut r = row()
             .w_full()
-            .pt(12.0)
-            .gap(12.0)
+            .pt(tk.r(0.75))
+            .gap(tk.r(0.75))
             .flex_wrap()
             .center_y()
             .justify_between()
@@ -2528,7 +2540,7 @@ pub fn sources(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             .child(
                 col()
                     .min_w(0.0)
-                    .gap(4.0)
+                    .gap(tk.r(0.25))
                     .child(
                         text(format!(
                             "{} · {}",
@@ -2596,7 +2608,7 @@ pub fn sources(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             );
             r = r.child(
                 row()
-                    .gap(8.0)
+                    .gap(tk.r(0.5))
                     .child(if busy {
                         run
                     } else {

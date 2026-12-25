@@ -497,7 +497,7 @@ pub(super) fn entry(tk: &Tk, key: String) -> El {
         .w_full()
         .min_h(tk.r(2.25))
         .px(tk.r(0.625))
-        .py(tk.r(0.3125))
+        .py(tk.r(0.25))
         .gap(tk.r(0.625))
         .center_y()
         .radius(tk.r(0.625))

@@ -242,9 +242,9 @@ fn line(tk: &Tk, key: String, name: &str, active: bool) -> El {
         .w_full()
         .h(tk.r(2.15))
         .center_y()
-        .gap(tk.r(0.48))
-        .px(tk.r(0.48))
-        .radius(tk.r(0.43))
+        .gap(tk.r(0.5))
+        .px(tk.r(0.5))
+        .radius(tk.r(0.375))
         .fill(if active {
             tk.chart_btc.alpha(0.13)
         } else {
@@ -433,8 +433,8 @@ pub(crate) fn sidebar(
         .min_h(0.)
         .px(tk.r(0.5))
         .pt(tk.r(0.25))
-        .gap(tk.r(0.15))
-        .child(back.mb(tk.r(0.45)))
+        .gap(tk.r(0.125))
+        .child(back.mb(tk.r(0.5)))
         .scroll(ScrollSpec {
             stick_bottom: false,
         });
@@ -457,7 +457,7 @@ pub(crate) fn sidebar(
         if can_switch(a) {
             switch = switch
                 .key("wt-toggle")
-                .radius(tk.r(0.4))
+                .radius(tk.r(0.375))
                 .hover(tk.row_hover)
                 .role("button")
                 .focusable(true)
@@ -517,7 +517,7 @@ fn wallet_list(a: &App, cx: &Cx<App>, tk: &Tk, popup: bool) -> El {
             .font(tk.txs(600.))
             .color(tk.muted_fg)
             .px(tk.r(0.5))
-            .py(tk.r(0.35))
+            .py(tk.r(0.375))
             .truncate_middle()
     };
     let mut body = col()
@@ -528,9 +528,9 @@ fn wallet_list(a: &App, cx: &Cx<App>, tk: &Tk, popup: bool) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .pt(tk.r(0.4))
-        .gap(tk.r(0.12));
-    let mut wallets = col().w_full().gap(tk.r(0.12));
+        .pt(tk.r(0.375))
+        .gap(tk.r(0.125));
+    let mut wallets = col().w_full().gap(tk.r(0.125));
     let limit = PAGE + state.extra;
     let mut count = 0;
     let mut shops = false;
@@ -568,8 +568,8 @@ fn wallet_list(a: &App, cx: &Cx<App>, tk: &Tk, popup: bool) -> El {
             let mut items = col()
                 .key(format!("wt-items-{key}"))
                 .w_full()
-                .pl(tk.r(1.16))
-                .gap(tk.r(0.08));
+                .pl(tk.r(1.25))
+                .gap(tk.r(0.0625));
             for c in children {
                 count += 1;
                 let active = selected && c.id == id;
@@ -642,7 +642,7 @@ fn wallet_list(a: &App, cx: &Cx<App>, tk: &Tk, popup: bool) -> El {
             heading.on_press(go)
         });
         if selected || !q.is_empty() {
-            let mut items = col().w_full().pl(tk.r(1.16)).gap(tk.r(0.08));
+            let mut items = col().w_full().pl(tk.r(1.25)).gap(tk.r(0.0625));
             for c in children {
                 count += 1;
                 if count <= limit || c.id == id {
@@ -703,7 +703,7 @@ fn wallet_list(a: &App, cx: &Cx<App>, tk: &Tk, popup: bool) -> El {
                 .font(tk.tsm(450.))
                 .color(tk.muted_fg)
                 .wrap()
-                .padding(tk.r(0.45)),
+                .padding(tk.r(0.5)),
         );
     }
     let input = rune_kit::TextInput::new(&state.search)
@@ -741,8 +741,8 @@ fn wallet_list(a: &App, cx: &Cx<App>, tk: &Tk, popup: bool) -> El {
         .min_w(0.)
         .grow(1.)
         .center_y()
-        .gap(tk.r(0.35))
-        .px(tk.r(0.4))
+        .gap(tk.r(0.375))
+        .px(tk.r(0.375))
         .radius(tk.r(0.375))
         .fill(tk.sidebar_control)
         .child(ic(&I::SEARCH, tk.r(0.95), tk.sidebar_muted_fg))
@@ -775,7 +775,7 @@ fn wallet_list(a: &App, cx: &Cx<App>, tk: &Tk, popup: bool) -> El {
                     .w_full()
                     .center_y()
                     .mb(tk.r(0.25))
-                    .gap(tk.r(0.3))
+                    .gap(tk.r(0.25))
                     .child(field)
                     .child(
                         crate::shell::sidebar::search_shortcut(tk)
@@ -816,7 +816,7 @@ fn wallet_list(a: &App, cx: &Cx<App>, tk: &Tk, popup: bool) -> El {
         .max_h((crate::shell::window_h(a) - tk.r(7.)).clamp(tk.r(8.), tk.r(33.)))
         .min_h(0.)
         .px(tk.r(0.5))
-        .py(tk.r(0.38))
+        .py(tk.r(0.375))
         .child(header)
         .child(rune::el().w_full().h(1.).fill(tk.border));
     pane.child(body)

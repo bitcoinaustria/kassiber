@@ -387,7 +387,7 @@ fn backend_row(tk: &Tk, b: &Backend) -> El {
     .on_press(move |a: &mut App| super::backend::open_edit(a, &edit));
     row()
         .w_full()
-        .py(tk.r(0.9375))
+        .py(tk.r(0.875))
         .gap(tk.r(1.0))
         .center_y()
         .child(left)
@@ -538,7 +538,7 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 row()
                     .key("set-bn-wallets")
                     .w_full()
-                    .py(tk.r(0.9375))
+                    .py(tk.r(0.875))
                     .gap(tk.r(0.5))
                     .center_y()
                     .hover(tk.muted.alpha(0.4))
@@ -677,7 +677,7 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             g = g.row(
                 row()
                     .w_full()
-                    .py(tk.r(0.9375))
+                    .py(tk.r(0.875))
                     .gap(tk.r(0.5))
                     .justify_end()
                     .children(actions),
@@ -688,7 +688,7 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         g = g.row(
             col()
                 .w_full()
-                .py(tk.r(0.9375))
+                .py(tk.r(0.875))
                 .child(error_line(tk, e.clone())),
         );
     }
@@ -758,7 +758,7 @@ fn partition(app: &App, tk: &Tk, inv: &Value) -> El {
     let plan_busy = app.settings.is_busy("settings.part_plan");
     let can_preview = !bn.part_selected.is_empty() && !plan_busy;
     rows.push(
-        row().w_full().py(tk.r(0.9375)).justify_end().child(
+        row().w_full().py(tk.r(0.875)).justify_end().child(
             button(
                 tk,
                 "set-split-preview",
@@ -940,7 +940,7 @@ fn partition(app: &App, tk: &Tk, inv: &Value) -> El {
                 && !app.settings.is_busy("settings.part_export");
             let plan_id = p["plan_id"].as_str().unwrap_or("").to_owned();
             rows.push(
-                row().w_full().py(tk.r(0.9375)).justify_end().child(
+                row().w_full().py(tk.r(0.875)).justify_end().child(
                     button(
                         tk,
                         "set-split-export",
@@ -975,7 +975,7 @@ fn partition(app: &App, tk: &Tk, inv: &Value) -> El {
         rows.push(
             col()
                 .w_full()
-                .py(tk.r(0.9375))
+                .py(tk.r(0.875))
                 .child(error_line(tk, e.clone())),
         );
     }

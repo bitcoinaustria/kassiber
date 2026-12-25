@@ -260,6 +260,8 @@ pub fn row_of(app: &App, cx: &Cx<App>, tk: &Tk, key: &str, label: String, stats:
         let mut r = row()
             .key(format!("{key}-row-{}", it.as_slice()[0].key))
             .w_full()
+            // Beside a taller card the tiles fill the row's height.
+            .grow(1.0)
             .gap(gap)
             .items_stretch();
         for s in it.by_ref().take(count) {
@@ -392,26 +394,9 @@ fn kept_line(tk: &Tk, whole: &str, segs: &[Segment], ink: Color) -> El {
 
 fn tile(app: &App, tk: &Tk, s: Stat, style: TextStyle, inner_w: f32, room_for_spark: bool) -> El {
     let hide = app.prefs.hide_sensitive();
-    let (a, b) = if tk.dark { (0.30, 0.22) } else { (0.06, 0.07) };
-    let mut c = col()
+    let mut c = crate::ui::surface(tk)
         .key(s.key.clone())
         .min_w(0.0)
-        .radius(frame::radius(tk))
-        .continuous_corners()
-        .fill(tk.card)
-        .box_shadow(rune::Shadow {
-            y: 1.0,
-            blur: 2.0,
-            color: Color::BLACK.alpha(a),
-            ..rune::Shadow::default()
-        })
-        .box_shadow(rune::Shadow {
-            y: 8.0,
-            blur: 24.0,
-            spread: -4.0,
-            color: Color::BLACK.alpha(b),
-            ..rune::Shadow::default()
-        })
         .px(frame::pad(tk))
         .pt(frame::pad_top(tk))
         .pb(frame::pad_bottom(tk))

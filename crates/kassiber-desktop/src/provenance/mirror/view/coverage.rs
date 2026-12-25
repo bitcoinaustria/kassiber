@@ -79,7 +79,7 @@ pub(super) fn summary(app: &App, tk: &Tk, p: &Value) -> El {
     );
     surface(tk)
         .key("pm-coverage")
-        .clip_rounded(tk.r(0.75))
+        .clip_rounded(tk.card_radius())
         .child(
             disclosure(
                 tk,
@@ -116,7 +116,7 @@ pub(super) fn details(app: &App, tk: &Tk, p: &Value, compact: bool) -> El {
     let mut d = surface(tk)
         .key("pm-checks")
         .w_full()
-        .clip_rounded(tk.r(0.75))
+        .clip_rounded(tk.card_radius())
         .child(
             col()
                 .w_full()

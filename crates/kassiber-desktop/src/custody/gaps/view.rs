@@ -449,7 +449,7 @@ fn skeleton(tk: &Tk) -> El {
         .child(
             crate::ui::surface(tk)
                 .w_full()
-                .clip_rounded(tk.r(0.75))
+                .clip_rounded(tk.card_radius())
                 .child(metrics),
         )
         .child(

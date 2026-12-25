@@ -138,9 +138,9 @@ fn liquidity(app: &App, tk: &Tk, ch: &Channel) -> El {
     let amount = |msat: i64, ink: Color| sens(m::btc(msat), style, ink, hide);
     col()
         .w_full()
-        .pt(tk.r(0.4))
+        .pt(tk.r(0.375))
         .pr(tk.r(1.0))
-        .gap(tk.r(0.4))
+        .gap(tk.r(0.375))
         .child(bar(app, tk, tk.r(0.5), ch))
         .child(
             rune::row()

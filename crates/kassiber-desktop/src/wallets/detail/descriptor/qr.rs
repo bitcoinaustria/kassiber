@@ -82,7 +82,7 @@ impl Frames {
     pub(super) fn display(&self, tk: &Tk) -> El {
         let view = col()
             .w_full()
-            .gap(tk.r(0.55))
+            .gap(tk.r(0.5))
             .child(row().w_full().center().child(self.image(tk, 20.0)));
         if self.count == 1 {
             return view;

@@ -425,7 +425,7 @@ pub fn check_row(
         .size(tk.r(1.0), tk.r(1.0))
         .mt(tk.r(0.125))
         .center()
-        .radius(4.0)
+        .radius(tk.r(0.25))
         .border(1.0, if on { tk.primary } else { tk.input })
         .fill(if on {
             tk.primary
@@ -984,7 +984,7 @@ pub fn strip(tk: &Tk, labels: &[String], summaries: &[Option<String>], ui: &supe
             .key(format!("onb-step-{n}"))
             .grow(1.0)
             .min_w(0.0)
-            .py(tk.r(0.78125))
+            .py(tk.r(0.75))
             .radius(tk.r(0.25))
             .role("button")
             .label(name)

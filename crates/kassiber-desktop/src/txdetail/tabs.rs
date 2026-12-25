@@ -97,7 +97,7 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
             .key("txd-details-explorer")
             .min_w(0.)
             .center_y()
-            .gap(tk.r(0.3))
+            .gap(tk.r(0.25))
             .radius(tk.r(0.25))
             .hover(tk.accent)
             .focus_ring(2., 2., tk.ring)
@@ -125,7 +125,7 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
     } else {
         // The tags as plain labels.
         o.draft.tags.iter().fold(
-            row().gaps(tk.r(0.75), tk.r(0.25)).flex_wrap(),
+            row().gaps(tk.r(0.25), tk.r(0.75)).flex_wrap(),
             |acc, tag| {
                 acc.child(super::widgets::sens(
                     tk,

@@ -1116,7 +1116,7 @@ fn remove_badge(tk: &Tk, key: String, label: String, help: String) -> El {
         .size(20.0, 20.0)
         .offset(-6.0, -6.0)
         .center()
-        .radius(10.0)
+        .radius(tk.r(0.625))
         .border(1.0, tk.border)
         .border_layout()
         .fill(tk.background)
@@ -1634,7 +1634,7 @@ mod tests {
             compact: app.assistant.bar_unfolded,
         };
         let composer = view(app, cx, &tk, o, &mut layer);
-        rune_kit::root(col().w(420.0).padding(16.0).child(composer), layer)
+        rune_kit::root(col().w(420.0).padding(tk.r(1.0)).child(composer), layer)
     }
 
     /// The queue tray as the composer draws it, headless, in both languages: a labelled list

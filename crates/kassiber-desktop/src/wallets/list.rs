@@ -980,7 +980,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .child(
             surface(tk)
                 .w_full()
-                .clip_rounded(tk.r(0.75))
+                .clip_rounded(tk.card_radius())
                 .child(filter_header)
                 .child(table(app, cx, tk, &prepared, layer)),
         )
@@ -1217,7 +1217,7 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, conns: &[Conn], total: f64, width: 
         None => balance_text.clone(),
     };
     let button = currency_button(app, tk, "wallets-metric-balance-toggle", &label)
-        .gaps(tk.r(0.65), tk.r(0.15))
+        .gaps(tk.r(0.125), tk.r(0.75))
         .flex_wrap()
         .center_y()
         .min_w(0.);
@@ -1290,8 +1290,8 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, conns: &[Conn], total: f64, width: 
             .role("group")
             .label(label)
             .center_y()
-            .gap(tk.r(0.7))
-            .px(tk.r(0.6))
+            .gap(tk.r(0.75))
+            .px(tk.r(0.5))
             .py(tk.r(0.5))
             .radius(tk.r(0.5))
             .child(ic(glyph, tk.r(1.), tone.unwrap_or(tk.muted_fg)))
@@ -1394,7 +1394,7 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, conns: &[Conn], total: f64, width: 
             "/transactions?quick=review_queue",
         ));
     }
-    let mut facts = surface(tk).padding(tk.r(0.45)).min_w(0.).justify_center();
+    let mut facts = surface(tk).padding(tk.r(0.5)).min_w(0.).justify_center();
     for (i, stat) in stats.into_iter().enumerate() {
         if i > 0 {
             facts = facts.child(el().w_full().h(1.).fill(tk.border));
@@ -1754,11 +1754,7 @@ fn filters(app: &App, tk: &Tk, layer: &mut Vec<El>, width: f32, prepared: &Prepa
     }
     head = head.child(trigger);
     if !groups.is_empty() {
-        let mut views = row()
-            .center_y()
-            .padding(tk.r(0.125))
-            .radius(tk.r(0.5))
-            .fill(tk.muted);
+        let mut views = Vec::new();
         for (key, stores, label) in [
             ("wallets-by-wallet", false, t("connections:manage.wallets")),
             (
@@ -1767,32 +1763,22 @@ fn filters(app: &App, tk: &Tk, layer: &mut Vec<El>, width: f32, prepared: &Prepa
                 t("connections:manage.stores"),
             ),
         ] {
-            let selected = stores == st.group_by_store;
-            views = views.child(
-                crate::ui::button::button(
-                    tk,
-                    key,
-                    if selected {
-                        Variant::Outline
+            views.push(
+                crate::ui::segment(tk, key, label, stores == st.group_by_store)
+                    .role("radio")
+                    .help(t(if stores {
+                        "connections:groups.groupByStore"
                     } else {
-                        Variant::Ghost
-                    },
-                    Size::Xs,
-                    None,
-                    &label,
-                    true,
-                )
-                .role("radio")
-                .checked(selected)
-                .help(t(if stores {
-                    "connections:groups.groupByStore"
-                } else {
-                    "connections:groups.ungroup"
-                }))
-                .on_press(move |a: &mut App| a.wallets.list.group_by_store = stores),
+                        "connections:groups.ungroup"
+                    }))
+                    .on_press(move |a: &mut App| a.wallets.list.group_by_store = stores),
             );
         }
-        head = head.child(views.role("radiogroup").label(t("connections:manage.view")));
+        head = head.child(
+            crate::ui::segmented(tk, views)
+                .role("radiogroup")
+                .label(t("connections:manage.view")),
+        );
         if st.group_by_store {
             head = head.child(groups::fold_stores(app, tk, groups));
         }

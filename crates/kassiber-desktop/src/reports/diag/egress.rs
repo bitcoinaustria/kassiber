@@ -246,16 +246,19 @@ fn allowlist_detail(r: &Value) -> String {
     .join(" · ")
 }
 
+/// A cell's padding at the sides, in rem.
+const CELL_X: f32 = 0.625;
+
 /// A cell `w` of the table's width; the first and last keep the kit's edge inset (the card
 /// head's) so the columns line up with it.
-fn cell(i: usize, w: f32, total: f32, e: El) -> El {
-    let edge = 24.0;
+fn cell(tk: &Tk, i: usize, w: f32, total: f32, e: El) -> El {
+    let (edge, inner) = (tk.r(crate::ui::table::EDGE), tk.r(CELL_X));
     row()
         .w(w * total)
         .min_w(0.0)
-        .pl(if i == 0 { edge } else { 10.8 })
-        .pr(if i == 5 { edge } else { 10.8 })
-        .py(7.2)
+        .pl(if i == 0 { edge } else { inner })
+        .pr(if i == 5 { edge } else { inner })
+        .py(tk.r(0.5))
         .center_y()
         .child(e)
 }
@@ -267,8 +270,14 @@ fn columns(tk: &Tk, rows: &[&Value]) -> ([f32; 6], f32) {
     let m = |s: &str, style: rune::TextStyle| rune::text::measure(s, &[], style, None).0;
     let mono = |s: &str| m(s, tk.txs(400.0).mono());
     let xs = |s: &str| m(s, tk.txs(500.0));
-    let pad = 21.6;
-    let edge = |i: usize| if i == 0 || i == 5 { 24.0 - 10.8 } else { 0.0 };
+    let pad = 2.0 * tk.r(CELL_X);
+    let edge = |i: usize| {
+        if i == 0 || i == 5 {
+            tk.r(crate::ui::table::EDGE - CELL_X)
+        } else {
+            0.0
+        }
+    };
     let heads = [
         "review:egress.table.time",
         "review:egress.table.subsystem",
@@ -319,9 +328,15 @@ fn table(app: &App, tk: &Tk, records: &[Value], filtered: &[&Value], total_w: f3
     let (cols, _) = columns(tk, filtered);
     let th = |i: usize, key: &str, right: bool| {
         // The table kit's header label: sentence case, `text-sm` muted.
-        let r = cell(i, cols[i], total_w, crate::ui::table::th_text(tk, t(key)))
-            .h(tk.r(crate::ui::table::HEAD_H))
-            .py(0.0);
+        let r = cell(
+            tk,
+            i,
+            cols[i],
+            total_w,
+            crate::ui::table::th_text(tk, t(key)),
+        )
+        .h(tk.r(crate::ui::table::HEAD_H))
+        .py(0.0);
         if right { r.justify_end() } else { r }
     };
     let mut c = col().w_full().child(
@@ -425,8 +440,9 @@ fn table(app: &App, tk: &Tk, records: &[Value], filtered: &[&Value], total_w: f3
         }
         let last = i + 1 == n && !open;
         let mut tr_row = crate::ui::table::tr(tk, last)
-            .child(cell(0, cols[0], total_w, time_btn))
+            .child(cell(tk, 0, cols[0], total_w, time_btn))
             .child(cell(
+                tk,
                 1,
                 cols[1],
                 total_w,
@@ -436,10 +452,11 @@ fn table(app: &App, tk: &Tk, records: &[Value], filtered: &[&Value], total_w: f3
                     &capitalize(&subsystem(s(r, "subsystem"))),
                 ),
             ))
-            .child(cell(2, cols[2], total_w, dest_el))
-            .child(cell(3, cols[3], total_w, op))
+            .child(cell(tk, 2, cols[2], total_w, dest_el))
+            .child(cell(tk, 3, cols[3], total_w, op))
             .child(
                 cell(
+                    tk,
                     4,
                     cols[4],
                     total_w,
@@ -449,7 +466,7 @@ fn table(app: &App, tk: &Tk, records: &[Value], filtered: &[&Value], total_w: f3
                 )
                 .justify_end(),
             )
-            .child(cell(5, cols[5], total_w, status_badge(tk, r)));
+            .child(cell(tk, 5, cols[5], total_w, status_badge(tk, r)));
         if bad {
             tr_row = tr_row.fill(tk.destructive.alpha(0.1));
         }
@@ -700,7 +717,7 @@ fn aside_card(tk: &Tk, key: &str, glyph: &'static rune::Icon, title: String, bod
     widgets::surface(tk)
         .key(key.to_owned())
         .w_full()
-        .clip_rounded(tk.r(0.75))
+        .clip_rounded(tk.card_radius())
         .role("region")
         .label(title.clone())
         .child(
@@ -925,7 +942,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
         .grow(1.0)
         .w(0.0)
         .min_w(0.0)
-        .clip_rounded(tk.r(0.75))
+        .clip_rounded(tk.card_radius())
         .child(crate::ui::table::hscroll_if(
             "eg-table-scroll",
             t("chrome:shell.extras.egress"),

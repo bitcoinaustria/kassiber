@@ -135,7 +135,7 @@ fn summary(app: &App, c: &Settings, panel: Panel, switched: bool) -> String {
 pub(super) fn rows(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Settings, switched: bool) -> El {
     let b = &app.reports.books;
     let f = &b.form;
-    let mut list = col().w_full().key("books-profile").gap(tk.r(1.375));
+    let mut list = col().w_full().key("books-profile").gap(tk.r(1.5));
     for (heading, panels) in [
         ("tax", &[Panel::Book, Panel::Country, Panel::Year][..]),
         ("rules", &[Panel::Basis, Panel::Holding][..]),

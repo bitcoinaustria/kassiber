@@ -364,7 +364,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .min_h(tk.r(32.0))
         .role("region")
         .label(t("review:reconcile.modes.tools"))
-        .clip_rounded(tk.r(0.75));
+        .clip_rounded(tk.card_radius());
     let Some((name, _)) = &s.file else {
         // The empty picker: Review's centred state on the page, no card around it.
         let mut logos = row().gap(tk.r(0.5)).center_y();
