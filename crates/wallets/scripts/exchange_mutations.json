@@ -4449,5 +4449,15 @@
       "trade_republic_books_only_its_bitcoin_rows"
     ],
     "rule": "A Trade Republic price is stored as the total with its fee; a stored rate would price the journals without it."
+  },
+  {
+    "id": "traderepublic-cash-sign",
+    "file": "crates/wallets/src/file_import/traderepublic.rs",
+    "find": "        if positive(&gross)? && positive(&cash)? != (kind == \"sell\") {",
+    "replace": "        if false {",
+    "expect_failing": [
+      "trade_republic_stops_at_a_bitcoin_row_it_cannot_read"
+    ],
+    "rule": "A Trade Republic purchase takes cash and a sale adds it; another sign is refused."
   }
 ]

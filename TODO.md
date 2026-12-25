@@ -2740,6 +2740,16 @@ See [tax countries](docs/reference/tax-countries.md) and
 - [ ] Confirm both with a real file: Trade Republic's Bitcoin transfers, card
   payments and Saveback in Bitcoin, and a sale by an Austrian customer (`tax`);
   Relai's payout delay and Lightning payouts.
+- [ ] Order CSVs that price existing payments (Relai, Pocket Bitcoin,
+  Coinfinity, Bull Bitcoin; `exchange::enrich`): two orders that fit the same
+  payment both price it and the later one wins. Hold them as ambiguous and
+  keep the price of an order that already has the payment.
+- [ ] The same imports in full mode from the desktop go to the wallet with the
+  provider's name. Send the chosen wallet, so a renamed one is found.
+- [ ] Trade fees in Matches: a payment observed on chain keeps its own raw
+  data, so an order that prices it shows the total without the fee split.
+- [ ] Trade Republic: refuse an export whose `account_type` differs from the
+  rows the wallet holds. Today only one file with both is refused.
 - [x] Match ID-less export versions across changes to decimal padding,
   row order and equivalent timestamp offsets. Preserve the observed number
   of payments, the correct price per payment and complete swap groups.

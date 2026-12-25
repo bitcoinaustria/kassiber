@@ -2816,7 +2816,9 @@ kassiber wallets import-traderepublic --file /path/to/transactions.csv
   [amount and time](custody-resolution.md#exchange-movements-without-a-txid).
 - The total with the fee is stored without a unit rate, as for Relai.
 - `amount` does not contain the fee. A trade whose `amount` is not `shares`
-  times `price` is refused, because a changed layout would shift the cost basis.
+  times `price` to the cent, plus half a cent per bitcoin for a rounded price,
+  is refused, because a changed layout would shift the cost basis. So is a
+  price, amount or fee with the wrong sign.
 - A tax withheld on a sale stays in the row's raw data. It does not lower the
   proceeds, and Kassiber does not book it as tax paid.
 - Older rows carry the day at midnight sharp and are marked as known
