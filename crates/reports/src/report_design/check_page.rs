@@ -4,6 +4,9 @@ use super::*;
 use kassiber_verify::pdf::{fill_slot, SLOT};
 use std::io::Write;
 
+/// The document kind of Austria's tax form.
+const FORM: &str = "austrian_e1kv";
+
 pub(super) fn check_document(
     doc: &Document,
     preview: bool,
@@ -37,7 +40,7 @@ pub(crate) fn export_pdf(doc: &Document, args: &Value) -> Result<(Vec<u8>, usize
         return pdf(doc);
     }
     let input = final_document(doc, args)?;
-    let replay = if truthy(value(args, "_proof")) && doc.kind == "full" {
+    let replay = if truthy(value(args, "_proof")) && doc.kind != "source_funds" {
         super::replay::encode(&input.data).map_err(|e| AppError::new("proof_failed", e))?
     } else {
         Vec::new()
@@ -62,6 +65,7 @@ pub(super) fn final_document(
         let claim = if gaps { "proof.gaps" } else { "proof.claim" };
         let stated = facts.is_some_and(|facts| truthy(value(facts, "stated")));
         let why = match (funds, stated) {
+            (false, _) if doc.kind == FORM => "proof.form.why",
             (false, _) => "proof.report.why",
             (true, false) => "proof.funds.why",
             // The blockchain does not show that these lead to the deposit.
@@ -132,24 +136,28 @@ fn path(doc: &Document, facts: &Value) -> Value {
     Value::List(out)
 }
 
-/// The three figures a report proof covers, as the report itself prints them.
+/// The figures a report proof covers, as the report itself prints them: three
+/// totals, or every field of a tax form under its code.
 fn totals(doc: &Document) -> Option<Value> {
     let printed = print_document(doc).ok()?;
     let summary = list(&printed.data, "sections")
         .iter()
         .find(|section| text(section, "id") == "summary")?
         .clone();
-    let figures = list(list(&summary, "blocks").first()?, "items")
-        .get(3..6)?
+    let form = doc.kind == FORM;
+    let items = list(list(&summary, "blocks").first()?, "items");
+    let figures = items
+        .get(if form { 0..items.len() } else { 3..6 })?
         .to_vec();
     Some(Value::List(
         figures
             .iter()
             .map(|item| {
-                obj([
-                    ("label", s(text(item, "label"))),
-                    ("value", s(text(item, "value"))),
-                ])
+                let mut label = text(item, "label");
+                if form {
+                    label += &format!(" ({})", text(item, "detail"));
+                }
+                obj([("label", s(label)), ("value", s(text(item, "value")))])
             })
             .collect(),
     ))

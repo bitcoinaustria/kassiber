@@ -288,6 +288,7 @@ fn a_report_gives_the_totals_of_the_whole_ledger() {
     let ledger = ledger("generic-seed-2");
     let statement = Statement::Report {
         code: "KFILE1.example".into(),
+        year: None,
     };
     let input = statement.input().unwrap();
     let run = program.run(&input, &ledger).unwrap();

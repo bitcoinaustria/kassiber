@@ -438,9 +438,11 @@ manifests. Standalone CSV files omit both. These labels cannot authenticate
 a report or prove an official installation.
 
 Ordinary exports use QR comparison only. On the CLI, `--proof` on
-`reports export-pdf`, `export-xlsx`, `export-csv` and `export-source-funds-pdf`
-adds a Kassiber Proof. For a tax report it shows that Kassiber's tax engine
-calculated the totals, and it discloses the totals of all years and wallets.
+`reports export-pdf`, `export-xlsx`, `export-csv`, `export-austrian-e1kv-pdf`
+and `export-source-funds-pdf` adds a Kassiber Proof. For a tax report it shows
+that Kassiber's tax engine calculated the totals, and it discloses the totals
+of all years and wallets. For an Austrian E 1kv it covers only that year's
+figures on the form.
 For a source of funds it shows that confirmed transactions lead to the deposit
 without naming any other transaction. It names the deposit, so a case that
 hides the deposit's transaction ID gets no proof. In the assistant, set `proof`

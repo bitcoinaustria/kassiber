@@ -1901,9 +1901,10 @@ daemon broken.
 A backend with the program `kassiber-proof` beside it answers `proof: true` in
 `ui.report.blockers`. Ordinary saves create comparison codes only. Pass
 `{"proof":true}` to `ui.reports.export_pdf`, `ui.reports.export_xlsx`,
-`ui.reports.export_csv` or the source-of-funds PDF export to add a
+`ui.reports.export_csv`, `ui.reports.export_austrian_e1kv_pdf` or the
+source-of-funds PDF export to add a
 [Kassiber Proof](kassiber-proof.md) to that save. A tax proof covers the
-unfiltered book. The response names the carrier in `verify_qr.proof` as `pdf`
+unfiltered book, that of an E 1kv its one year. The response names the carrier in `verify_qr.proof` as `pdf`
 or `png`. Keep the option out of previews. Such a save runs on a worker with a
 connection of its own, so its reply can come after those of later requests.
 Only one runs at a time (`proof_busy`). Lock, a project switch and shutdown

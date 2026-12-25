@@ -2298,12 +2298,12 @@ mod proof_tests {
     use super::*;
 
     #[test]
-    fn a_proof_is_only_offered_for_the_full_report() {
+    fn a_proof_is_only_offered_where_the_file_can_carry_one() {
         fn view(app: &App, _: &mut Cx<App>) -> El {
             let kind = if app.reports.report.full_report {
-                "ui.reports.export_pdf"
-            } else {
                 "ui.reports.export_austrian_e1kv_pdf"
+            } else {
+                "ui.reports.export_austrian_e1kv_xlsx"
             };
             col()
                 .size(400., 400.)

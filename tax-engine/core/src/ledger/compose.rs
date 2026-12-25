@@ -1055,6 +1055,124 @@ mod tests {
     }
 
     #[test]
+    fn a_tax_form_states_its_own_figures_and_nothing_else() {
+        let q = 100_000_000_000;
+        let year = |request: LedgerRequest, year: i32| {
+            let response = ledger(&request).ok().unwrap();
+            let years = crate::ledger::realized::realized(&request, &response).unwrap();
+            let form = years.into_iter().find(|y| y.year == year)?.form?;
+            Some(json!(form
+                .iter()
+                .map(|(field, amount)| (*field, amount.0.to_string().parse::<f64>().unwrap()))
+                .collect::<std::collections::BTreeMap<_, _>>()))
+        };
+        let sell = |id, date, amount, fields| row(id, "A", "outbound", date, amount, fields);
+        let taxed = |rate: &str| json!({"rate": rate});
+        let rows = |old: &str| {
+            vec![
+                row("old", "B", "inbound", old, q, json!({})),
+                row("buy", "A", "inbound", "2024-01-10", q, json!({})),
+                // Two gains of half a cent, each rounded up before it is added.
+                sell("up", "2024-02-01", q / 2, taxed("4000001E-2")),
+                sell("up2", "2024-02-02", q / 10, taxed("4000005E-2")),
+                sell("down", "2024-03-01", q / 10, taxed("30000E0")),
+                sell(
+                    "mine",
+                    "2024-03-02",
+                    q / 10,
+                    json!({"taxability_off": true}),
+                ),
+                row(
+                    "earn",
+                    "A",
+                    "inbound",
+                    "2024-04-01",
+                    q / 4,
+                    json!({"kind": "staking"}),
+                ),
+            ]
+        };
+        let at = || austrian("moving_average_at", rows("2024-01-05"), vec![]);
+        assert_eq!(
+            year(at(), 2024).unwrap(),
+            json!({"172": 10_000.0, "174": 0.02, "176": 1000.0, "801": 0.0})
+        );
+        // A proof returns one year's form alone, and no form for a document
+        // that prints none.
+        let answer = |year| {
+            let (request, response) = (at(), ledger(&at()).ok().unwrap());
+            let years = crate::ledger::realized::realized(&request, &response).unwrap();
+            crate::ledger::realized::answer(&request, years, year).unwrap()
+        };
+        let one = answer(Some(2024));
+        assert_eq!(one.as_array().unwrap().len(), 1);
+        assert_eq!(one[0].as_object().unwrap().len(), 2, "{one}");
+        assert_eq!(answer(Some(2023)), json!([]));
+        assert!(answer(None)[0].get("form").is_none());
+
+        // The crypto fields begin with 2022.
+        let early = vec![
+            row("buy", "A", "inbound", "2021-04-01", q, json!({})),
+            sell("sale", "2021-05-01", q, taxed("50000E0")),
+        ];
+        assert_eq!(
+            year(austrian("moving_average_at", early, vec![]), 2021).unwrap(),
+            json!({"801": 0.0})
+        );
+
+        // Germany: what a year or longer held is not stated, a paid fee is.
+        let country = json!({"kind": "rules", "timezone": "Europe/Berlin",
+            "holding": "more_than_one_year", "fee_units": "disposal_before_sale"});
+        let mut book = rows("2022-01-01");
+        book.push(row(
+            "held",
+            "B",
+            "outbound",
+            "2024-05-01",
+            q / 2,
+            taxed("90000E0"),
+        ));
+        book.push(row(
+            "paid",
+            "A",
+            "outbound",
+            "2024-06-01",
+            q / 10,
+            json!({"rate": "60000E0", "fee_msat": q / 100}),
+        ));
+        book.push(row(
+            "block",
+            "A",
+            "inbound",
+            "2024-07-01",
+            q / 10,
+            json!({"kind": "mining"}),
+        ));
+        let mut german = book_request(country.clone(), json!("fifo"), "FIFO", book.clone(), vec![]);
+        german.policy.pool_scope = serde_json::from_value(json!("wallet")).unwrap();
+        let form = year(german, 2024).unwrap();
+        assert_eq!(
+            (&form["services"], &form["mining"]),
+            (&json!(10_000.0), &json!(4000.0))
+        );
+        // 20000.005 + 4000.005 + 3000 + 6000, and the fee's own 600.
+        assert_eq!(form["proceeds"], 33_600.01);
+        assert_eq!(form["expenses"], 600.0);
+        let sum = |keys: [&str; 3]| keys.map(|key| form[key].as_f64().unwrap());
+        let [proceeds, cost, expenses] = sum(["proceeds", "cost_basis", "expenses"]);
+        assert!((proceeds - cost - expenses - form["gain_loss"].as_f64().unwrap()).abs() < 1e-6);
+
+        // No other country's proof says anything about a form.
+        for other in [
+            json!({"kind": "generic", "long_term_days": 365}),
+            json!({"kind": "us"}),
+        ] {
+            let request = book_request(other, json!("fifo"), "FIFO", rows("2022-01-01"), vec![]);
+            assert_eq!(year(request, 2024), None);
+        }
+    }
+
+    #[test]
     fn planning_models_conserve_cost_and_reject_incomplete_elections() {
         let q = 100_000_000_000;
         let buy =

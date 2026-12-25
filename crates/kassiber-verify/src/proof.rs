@@ -22,6 +22,8 @@ const FAMILY: &[u8] = b"KASSIBER PROOF ";
 const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILAm3bbSbPI3QCjLFDrMPP1vGhqt3O3BieWJhTGToVBy kassiber-release";
 const INVALID: &str = "invalid Kassiber Proof";
 const UNKNOWN: &str = "unknown program or invalid signature";
+/// What the file code of Austria's tax form calls it.
+pub const FORM: &str = "e1kv";
 /// Keeps this signature apart from the one under a release manifest.
 const PURPOSE: &str = "kassiber-proof";
 pub const NEWER: &str = "this Kassiber Proof is newer than this checker";
@@ -30,8 +32,13 @@ pub const NEWER: &str = "this Kassiber Proof is newer than this checker";
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Statement {
-    /// Kassiber's tax engine produced these totals for the document `code`.
-    Report { code: String },
+    /// Kassiber's tax engine produced these totals for the document `code`:
+    /// those of every year, or the tax form of one `year`.
+    Report {
+        code: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        year: Option<u16>,
+    },
     /// Confirmed transactions lead to the deposit named in the document.
     Funds {
         code: String,
@@ -119,7 +126,7 @@ impl Statement {
 
     pub fn code(&self) -> &str {
         match self {
-            Self::Report { code } | Self::Funds { code, .. } => code,
+            Self::Report { code, .. } | Self::Funds { code, .. } => code,
         }
     }
 
@@ -139,7 +146,8 @@ impl Statement {
             .finalize()
             .to_vec();
         match self {
-            Self::Report { .. } => {}
+            // The year 0 stands for all of them.
+            Self::Report { year, .. } => varint(&mut out, year.unwrap_or(0).into()),
             Self::Funds {
                 chain,
                 deposit,
@@ -347,11 +355,16 @@ impl Proof {
     ) -> std::result::Result<Value, String> {
         let signer = self.approved(key)?;
         let result = self.result()?;
-        if let Statement::Report { code } = &self.statement {
+        if let Statement::Report { code, year } = &self.statement {
             let labels = ExportCheck::parse(code)?.labels();
-            let country = labels.split('|').next().unwrap_or_default();
+            let mut labels = labels.split('|');
+            let country = labels.next().unwrap_or_default();
             if !fits_country(country, &result["policy"]) {
                 return Err("the proof is not valid for this country".into());
+            }
+            // A form covers one year and a full report all of them.
+            if year.is_some() != (labels.next() == Some(FORM)) {
+                return Err("the proof is not valid for this report".into());
             }
         }
         mathematics(
@@ -514,7 +527,7 @@ mod tests {
         check.update(b"file");
         check.end_file("").unwrap();
         let code = check.finish().unwrap();
-        let proof = proof(Statement::Report { code }, vec![]);
+        let proof = proof(Statement::Report { code, year: None }, vec![]);
         proof.matches(b"file").unwrap();
         for other in [&b"File"[..], b"file ", b""] {
             assert!(proof.matches(other).is_err());
@@ -541,9 +554,35 @@ mod tests {
         ] {
             let text = format!(r#"{{"policy":{policy},"years":[{{"year":2024}}]}}"#);
             let output = [&[text.len() as u8], text.as_bytes()].concat();
-            let mut proof = proof(Statement::Report { code: code.clone() }, output);
+            let statement = Statement::Report {
+                code: code.clone(),
+                year: None,
+            };
+            let mut proof = proof(statement, output);
             proof.signature = signature(&key, PURPOSE, &proof.programs);
             assert_eq!(proof.verify_with(&public, fine).is_ok(), fits, "{policy}");
+        }
+    }
+
+    #[test]
+    fn only_a_tax_form_is_proven_for_one_year() {
+        let (key, public) = key();
+        for (labels, year, fits) in [
+            ("at|e1kv|2024|", Some(2024), true),
+            ("at|e1kv|2024|", None, false),
+            ("at|full-report||", None, true),
+            ("at|full-report||", Some(2024), false),
+        ] {
+            let mut check = ExportCheck::create(false, &[7; 16], labels).unwrap();
+            check.update(b"file");
+            check.end_file("").unwrap();
+            let code = check.finish().unwrap();
+            let text = r#"{"policy":{"kind":"at"},"years":[{"year":2024}]}"#;
+            let output = [&[text.len() as u8], text.as_bytes()].concat();
+            let mut proof = proof(Statement::Report { code, year }, output);
+            proof.signature = signature(&key, PURPOSE, &proof.programs);
+            let checked = proof.verify_with(&public, fine);
+            assert_eq!(checked.is_ok(), fits, "{labels} {year:?}");
         }
     }
 
@@ -618,8 +657,16 @@ mod tests {
         }
         // The program also reads the deposit and its output on their own.
         assert_eq!(input(&first)[96..], [&[0xab; 32][..], &[3]].concat());
-        let report = Statement::Report { code: "x".into() };
-        assert_eq!(input(&report).len(), 32);
+        // A report's program reads the year, and 0 stands for all of them.
+        let report = |year| {
+            input(&Statement::Report {
+                code: "x".into(),
+                year,
+            })
+        };
+        assert_eq!(report(None)[32..], [0]);
+        assert_eq!(report(Some(2024))[32..], [0xe8, 0x0f]);
+        assert_ne!(report(None)[..32], report(Some(2024))[..32]);
     }
 
     #[test]
@@ -644,7 +691,11 @@ mod tests {
         assert!(funds(&[0xff; 12]).is_err());
         let report = |text: &str| {
             let output = [&[text.len() as u8], text.as_bytes()].concat();
-            proof(Statement::Report { code: "x".into() }, output).result()
+            let statement = Statement::Report {
+                code: "x".into(),
+                year: None,
+            };
+            proof(statement, output).result()
         };
         assert!(report(r#"{"years":[{"year":2024}]}"#).is_ok());
         assert!(report(r#"{"years":[]}"#).is_err());

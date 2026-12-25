@@ -19,6 +19,21 @@ pub(super) fn is_funds(command: &str) -> bool {
     )
 }
 
+/// The one year of Austria's tax form, if `command` exports that as a PDF.
+fn form_year(command: &str, args: &Value) -> Result<Option<u16>, AppError> {
+    if !kassiber_reports::verify_qr::tax_form(command) {
+        return Ok(None);
+    }
+    let year = match get(args, "year") {
+        Some(Value::Int(year)) => u16::try_from(year.clone()).ok(),
+        Some(Value::Str(year)) => year.as_str().and_then(|year| year.parse().ok()),
+        _ => None,
+    };
+    let year = year.filter(|year| *year > 0);
+    year.map(Some)
+        .ok_or_else(|| AppError::new("validation", "--year must be a four-digit tax year"))
+}
+
 /// A desktop export with a proof, taken off the open book. It opens the same
 /// book once more, so the daemon can answer, lock and quit meanwhile.
 pub(super) struct Export {
@@ -153,14 +168,16 @@ pub(super) fn report(
 ) -> Result<Value, AppError> {
     // Naming the active book is no filter. Another one is.
     let active = kassiber_setup::references::scope(conn, &Value::Dict(vec![]))?;
+    let year = form_year(command, args)?;
     let filtered = FILTERS
         .iter()
         .chain(&["to"])
+        .filter(|name| year.is_none() || **name != "year")
         .any(|k| get(args, k).is_some_and(truthy));
     if filtered || kassiber_setup::references::scope(conn, args)? != active {
         return Err(AppError::new(
             "validation",
-            "A Kassiber Proof covers the full report of the active book, without filters",
+            "A Kassiber Proof covers the whole active book, without filters",
         ));
     }
     let now = ReportSources.now(conn)?;
@@ -181,12 +198,13 @@ pub(super) fn report(
         let key = ["id", "journal_input_version"]
             .map(|k| get(&profile, k).cloned().unwrap_or(Value::Null));
         let calculation =
-            kassiber_journals::process::proof_request(conn, profile, &now).map_err(|_| {
-                AppError::new(
-                    "proof_input_refused",
-                    "A Kassiber Proof needs at least one taxable entry and no quarantines",
-                )
-            })?;
+            kassiber_journals::process::proof_request(conn, profile, &now, year.map(i32::from))
+                .map_err(|_| {
+                    AppError::new(
+                        "proof_input_refused",
+                        "A Kassiber Proof needs at least one taxable entry and no quarantines",
+                    )
+                })?;
         Ok((key, calculation))
     };
     let (baseline, pending) = proof_snapshot(conn, |profile| {
@@ -197,6 +215,7 @@ pub(super) fn report(
     pending.shows(&baseline.1.totals)?;
     let statement = Statement::Report {
         code: pending.code().into(),
+        year,
     };
     let proved = pending.prove(statement, &baseline.1.ledger, stop)?;
     if stop() {

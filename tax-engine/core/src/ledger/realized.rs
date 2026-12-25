@@ -18,6 +18,7 @@ use crate::model::Dec;
 use crate::num;
 use crate::time::Timestamp;
 
+use super::form::{Filler, Form};
 use super::request::{Country, LedgerRequest, Row, Ts};
 use super::response::{EntryOut, LedgerResponse};
 use super::run::Book;
@@ -33,6 +34,9 @@ pub struct YearOut {
     /// What fees paid in the asset realized. No part of the sums above.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fees: Option<Dec>,
+    /// What the year puts on the tax form, for a country whose form we fill.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub form: Option<Form>,
 }
 
 /// The years of `response` with a sale, income or a fee that realized
@@ -53,6 +57,7 @@ pub fn realized(request: &LedgerRequest, response: &LedgerResponse) -> EngineRes
                 .tax_year(&Timestamp::from_input(&row.ts.input())?),
         }
     };
+    let filler = Filler::of(&request.policy.country);
     let mut years: BTreeMap<i32, YearOut> = BTreeMap::new();
     for entry in &response.entries {
         let EntryOut::Realized(entry) = entry else {
@@ -62,10 +67,11 @@ pub fn realized(request: &LedgerRequest, response: &LedgerResponse) -> EngineRes
             .get(entry.row.as_str())
             .ok_or_else(|| EngineError::request(format!("unknown row {:?}", entry.row)))?;
         let fee = matches!(entry.entry_type, EntryType::Fee | EntryType::TransferFee);
-        if row.taxability_off
+        let left_out = row.taxability_off
             || entry.at_category.as_deref() == Some(AtCategory::NeuSwap.as_str())
-            || (fee && entry.gain_loss.0 == num::zero())
-        {
+            || (fee && entry.gain_loss.0 == num::zero());
+        // A German form states a paid fee as a sale even without a gain.
+        if left_out && filler.as_ref().is_none_or(|filler| !filler.states(entry)) {
             continue;
         }
         let year = year(row)?;
@@ -75,7 +81,14 @@ pub fn realized(request: &LedgerRequest, response: &LedgerResponse) -> EngineRes
             cost_basis: Dec(num::zero()),
             gain_loss: Dec(num::zero()),
             fees: None,
+            form: filler.as_ref().map(|filler| filler.blank(year)),
         });
+        if let (Some(filler), Some(form)) = (&filler, &mut sums.form) {
+            filler.add(form, entry, row)?;
+        }
+        if left_out {
+            continue;
+        }
         if fee {
             let before = sums.fees.take().map_or_else(num::zero, |fees| fees.0);
             sums.fees = Some(Dec(num::add(&before, &entry.gain_loss.0)?));
@@ -90,4 +103,26 @@ pub fn realized(request: &LedgerRequest, response: &LedgerResponse) -> EngineRes
         }
     }
     Ok(years.into_values().collect())
+}
+
+/// The answer of a proof: every year's sums, or the form of one `year` alone.
+/// It holds what the document prints and no more: who gets one year's form
+/// learns nothing about another year, and Austria's full report has no form.
+pub fn answer(
+    request: &LedgerRequest,
+    mut years: Vec<YearOut>,
+    year: Option<i32>,
+) -> serde_json::Result<serde_json::Value> {
+    let Some(only) = year else {
+        if matches!(request.policy.country, Country::At { .. }) {
+            years.iter_mut().for_each(|year| year.form = None);
+        }
+        return serde_json::to_value(years);
+    };
+    let form = years.into_iter().find(|y| y.year == only);
+    let form = form.and_then(|y| y.form);
+    Ok(form.map_or_else(
+        || serde_json::json!([]),
+        |form| serde_json::json!([{"year": only, "form": form}]),
+    ))
 }

@@ -427,9 +427,10 @@ pub fn report_export_target(arguments: &Value) -> Result<(&'static str, Value), 
         "ui.reports.export_summary_pdf" => &["wallet", "wallets", "year", "draft", "privacy_mode"],
         "ui.reports.export_xlsx" => &["wallet", "verify", "draft", "privacy_mode", "proof"],
         "ui.reports.export_capital_gains_csv" => &["year", "privacy_mode"],
-        "ui.reports.export_austrian_e1kv_pdf"
-        | "ui.reports.export_austrian_e1kv_xlsx"
-        | "ui.reports.export_austrian_e1kv_csv" => &["year", "draft", "privacy_mode"],
+        "ui.reports.export_austrian_e1kv_pdf" => &["year", "draft", "privacy_mode", "proof"],
+        "ui.reports.export_austrian_e1kv_xlsx" | "ui.reports.export_austrian_e1kv_csv" => {
+            &["year", "draft", "privacy_mode"]
+        }
         "ui.reports.export_exit_tax_pdf" | "ui.reports.export_exit_tax_xlsx" => {
             &["departure_date", "destination", "draft", "privacy_mode"]
         }
@@ -450,7 +451,7 @@ pub fn report_export_target(arguments: &Value) -> Result<(&'static str, Value), 
     if get(arguments, "proof").is_some() && !allowed.contains(&"proof") {
         return Err(AppError::new(
             "validation",
-            "Only the full report and source-of-funds PDFs can carry a Kassiber Proof.",
+            "Only the full report, the Austrian E 1kv PDF and source-of-funds PDFs can carry a Kassiber Proof.",
         ));
     }
     // Filtering the generic tool arguments must never widen the selected scope.

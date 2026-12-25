@@ -109,7 +109,7 @@ fn python_catalog() -> Value {
     // Every export leaf can leave out its check code
     // (docs/reference/report-design.md#check-codes).
     for command in commands.iter_mut() {
-        let proof = matches!(get(command,"kind"),Some(Value::Str(k)) if k.is("reports.export-pdf") || k.is("reports.export-csv") || k.is("reports.export-xlsx") || k.is("reports.export-source-funds-pdf"));
+        let proof = matches!(get(command,"kind"),Some(Value::Str(k)) if k.is("reports.export-pdf") || k.is("reports.export-csv") || k.is("reports.export-xlsx") || k.is("reports.export-source-funds-pdf") || k.is("reports.export-austrian-e1kv-pdf") || k.is("reports.export-austrian"));
         let export = matches!(get(command, "kind"), Some(Value::Str(kind)) if kind.is("transactions.export")
             || kind.is("reports.cross-check")
             || kind.as_str().is_some_and(|k| k.starts_with("reports.export-")));
