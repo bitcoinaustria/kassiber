@@ -21,8 +21,10 @@ others) own the behavior both share.
   their persistence. The tax engine (`kassiber-tax-core`) consumes the
   finalized projection; it does not accept raw observations as an alternate
   accounting path.
-- Use `kassiber_custody::components::review::boundary_amounts` for principal,
-  fee, wallet movement, and wallet delta, and
+- Use `kassiber_pydecimal::RowAmounts` (and the shared SQL builders in
+  `crates/pydecimal/src/amounts.rs`, which `kassiber_custody::components::review::boundary_amounts`
+  also delegates to) for principal, fee, wallet movement, wallet delta, and
+  priced msat, and
   `kassiber_custody::quantity::allocation::allocate_msat_fifo` for ordered N:M
   reviewed allocations. Specialized transactionless route flattening may
   preserve its intermediate provenance.

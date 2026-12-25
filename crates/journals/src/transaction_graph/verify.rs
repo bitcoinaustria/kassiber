@@ -114,18 +114,19 @@ fn node_view(node: &Value, matches: &[Owned]) -> Value {
 
 /// `row_boundary_amounts(row).wallet_delta_msat`.
 fn wallet_delta(row: &Value) -> i128 {
-    let direction = lower(&strip(&text_or(g(row, "direction"))));
+    let direction = text_or(g(row, "direction"));
     let observed = int_or_none(g(row, "amount")).unwrap_or(0);
     let fee = int_or_none(g(row, "fee")).unwrap_or(0);
-    let principal = if direction == "outbound" && truthy(g(row, "amount_includes_fee")) {
-        observed - fee
+    let amounts = kassiber_pydecimal::RowAmounts::from_row(
+        &direction,
+        observed,
+        fee,
+        truthy(g(row, "amount_includes_fee")),
+    );
+    if kassiber_pydecimal::amounts::is_outbound(&direction) {
+        amounts.wallet_delta
     } else {
-        observed
-    };
-    if direction == "outbound" {
-        -(principal + fee)
-    } else {
-        observed
+        amounts.wallet_movement
     }
 }
 

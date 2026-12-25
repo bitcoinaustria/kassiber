@@ -1642,8 +1642,8 @@
   {
     "id": "commercial-principal-fee",
     "file": "crates/transactions/src/commercial.rs",
-    "find": "principal -= integer(&value(tx, \"fee\"))?;",
-    "replace": "principal += integer(&value(tx, \"fee\"))?;",
+    "find": "truthy(&value(tx, \"amount_includes_fee\")),",
+    "replace": "false,",
     "expect_failing": [
       "commercial_matching_requires_unique_in_scope_active_identifiers_and_scores_principal"
     ],

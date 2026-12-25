@@ -33,8 +33,7 @@
 
 pub mod amounts;
 pub use amounts::{
-    priced_msat_sql, principal_msat_sql, wallet_debit_msat_sql, wallet_delta_msat_sql,
-    BigRowAmounts, RowAmounts,
+    priced_msat_sql, principal_msat_sql, wallet_debit_msat_sql, wallet_delta_msat_sql, RowAmounts,
 };
 
 mod price;

@@ -98,23 +98,25 @@ pub fn principal_msat<O: Obs + ?Sized>(v: &O) -> Result<Value, String> {
 
 pub(super) fn principal<O: Obs + ?Sized>(v: &O) -> Result<BigInt, String> {
     let amount = exact(&v["amount_msat"])?;
-    Ok(
-        if v["direction"] == "outbound" && codec::truth(&v["amount_includes_fee"]) {
-            amount - exact(&v["fee_msat"])?
-        } else {
-            amount
-        },
+    let fee = exact(&v["fee_msat"])?;
+    Ok(kassiber_pydecimal::RowAmounts::from_row(
+        v["direction"].as_str().unwrap_or(""),
+        amount,
+        fee,
+        codec::truth(&v["amount_includes_fee"]),
     )
+    .principal)
 }
 pub(super) fn delta<O: Obs + ?Sized>(v: &O) -> Result<BigInt, String> {
     let amount = exact(&v["amount_msat"])?;
-    Ok(if v["direction"] == "inbound" {
-        amount
-    } else if codec::truth(&v["amount_includes_fee"]) {
-        -amount
-    } else {
-        -amount - exact(&v["fee_msat"])?
-    })
+    let fee = exact(&v["fee_msat"])?;
+    Ok(kassiber_pydecimal::RowAmounts::from_row(
+        v["direction"].as_str().unwrap_or(""),
+        amount,
+        fee,
+        codec::truth(&v["amount_includes_fee"]),
+    )
+    .wallet_delta)
 }
 pub(super) struct Domain {
     pub network: String,

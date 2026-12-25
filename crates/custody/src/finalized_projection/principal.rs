@@ -71,7 +71,7 @@ pub(super) fn slice_row_with_rows<'a, 'q>(
             } else {
                 BigInt::from(0)
             };
-            let priced = kassiber_pydecimal::BigRowAmounts::from_row(
+            let priced = kassiber_pydecimal::RowAmounts::from_row(
                 &text(&base["direction"]),
                 integer_big(original)?,
                 stored_fee,

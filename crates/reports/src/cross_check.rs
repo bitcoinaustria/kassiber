@@ -411,10 +411,13 @@ fn book_rows(
         let raw_direction = text(&r, "direction");
         let direction = kassiber_pytext::lower(kassiber_pytext::strip(&raw_direction));
         let fee = BigInt::from(int(&r, "fee"));
-        let mut amount = BigInt::from(int(&r, "amount"));
-        if direction == "outbound" && truthy(value(&r, "amount_includes_fee")) {
-            amount -= &fee;
-        }
+        let amount = kassiber_pydecimal::RowAmounts::from_row(
+            &raw_direction,
+            BigInt::from(int(&r, "amount")),
+            fee.clone(),
+            truthy(value(&r, "amount_includes_fee")),
+        )
+        .principal;
         result.push(BookRow {
             id,
             wallet: text(&r, "wallet"),

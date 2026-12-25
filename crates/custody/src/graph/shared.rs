@@ -603,14 +603,15 @@ fn rows_state_nets<R: Row>(
         let (Some(amount), Some(fee)) = (row_msat(*row, "amount"), row_msat(*row, "fee")) else {
             return Ok(false);
         };
-        let debit = if truth(row.at("amount_includes_fee")) {
-            amount
-        } else {
-            amount + fee
-        };
+        let amounts = kassiber_pydecimal::RowAmounts::from_row(
+            &direction,
+            amount,
+            fee,
+            truth(row.at("amount_includes_fee")),
+        );
         let stated = match direction.as_str() {
-            "outbound" => -debit,
-            "inbound" if fee == 0 => amount,
+            "outbound" => amounts.wallet_delta,
+            "inbound" if fee == 0 => amounts.wallet_delta,
             _ => return Ok(false),
         };
         if !current || stated != *delta || (*delta == 0 && (amount != 0 || fee != 0)) {

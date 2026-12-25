@@ -1,7 +1,6 @@
 //! Advisory candidates create independent boundary holds, never transfer edges.
 use super::{array, delta, exact, number};
 use crate::codec;
-use crate::python_text::PythonText;
 use kassiber_pyjson::BigInt;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,15 +16,13 @@ fn principal(o: &Value) -> Result<BigInt, String> {
     }
     let amount = integer(&o["amount_msat"])?;
     let fee = integer(&o["fee_msat"])?;
-    Ok(
-        if text(&o["direction"]).py_strip().py_lower() == "outbound"
-            && codec::truth(&o["amount_includes_fee"])
-        {
-            amount - fee
-        } else {
-            amount
-        },
+    Ok(kassiber_pydecimal::RowAmounts::from_row(
+        &text(&o["direction"]),
+        amount,
+        fee,
+        codec::truth(&o["amount_includes_fee"]),
     )
+    .principal)
 }
 fn text(v: &Value) -> String {
     if codec::truth(v) {

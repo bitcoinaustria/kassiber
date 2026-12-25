@@ -8,12 +8,13 @@ use serde_json::{json, Value};
 /// object.
 pub(super) fn principal<O: Obs + ?Sized>(observation: &O) -> i128 {
     let int = |v: &Value| v.as_i64().map_or_else(|| wide(v), i128::from);
-    let amount = int(&observation["amount_msat"]);
-    if observation["direction"] == "outbound" && observation["amount_includes_fee"] == true {
-        amount - int(&observation["fee_msat"])
-    } else {
-        amount
-    }
+    kassiber_pydecimal::RowAmounts::from_row(
+        observation["direction"].as_str().unwrap_or(""),
+        int(&observation["amount_msat"]),
+        int(&observation["fee_msat"]),
+        observation["amount_includes_fee"] == true,
+    )
+    .principal
 }
 
 pub(super) fn slice(hash: &Value, start: i128, end: i128) -> Value {

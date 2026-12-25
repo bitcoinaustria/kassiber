@@ -269,18 +269,19 @@ fn fee(out: &Value, inbound: &Value, kind: &str, amount: &Value) -> (Value, Valu
         return (Value::Null, Value::Null);
     }
     let split = !matches!(amount, Value::Null);
-    let a = if split {
+    let total_out = if split {
         spec::n(amount)
     } else {
-        spec::n(&value(out, "amount"))
-    };
-    let network = if split || truthy(&value(out, "amount_includes_fee")) {
-        0
-    } else {
-        spec::n(&value(out, "fee")).max(0)
+        kassiber_pydecimal::RowAmounts::from_row(
+            "outbound",
+            spec::n(&value(out, "amount")),
+            spec::n(&value(out, "fee")).max(0),
+            truthy(&value(out, "amount_includes_fee")),
+        )
+        .wallet_movement
     };
     (
-        spec::num(a - spec::n(&value(inbound, "amount")) + network),
+        spec::num(total_out - spec::n(&value(inbound, "amount"))),
         s("combined"),
     )
 }

@@ -293,9 +293,11 @@ fn quote_is_current(record: &Value) -> Result<bool> {
 // One completed payout must account for the entire principal. Keep batch
 // sends and links without a matching payment proof in the review panel.
 fn payout_description(conn: &Connection, tx: &str) -> Result<Option<Value>> {
+    let principal = kassiber_pydecimal::principal_msat_sql("t");
     let matches = rows(
         conn,
-        r#"SELECT p.payment_id, coalesce(
+        &format!(
+            r#"SELECT p.payment_id, coalesce(
             (SELECT a.label FROM btcpay_account_routes a WHERE a.profile_id=p.profile_id
              AND a.backend_name=p.backend_name AND a.store_id=p.store_id AND a.label!=''
              ORDER BY a.payment_method_id LIMIT 1),p.store_id) AS store
@@ -307,7 +309,7 @@ fn payout_description(conn: &Connection, tx: &str) -> Result<Option<Value>> {
              AND p.payment_id!='' AND p.stable_key='btcpay:'||p.store_id||':payout:'||p.payment_id
              AND t.direction='outbound' AND t.confirmed_at IS NOT NULL AND t.excluded=0
              AND t.asset='BTC' AND t.asset=p.asset AND p.amount>0
-             AND p.amount=t.amount-CASE WHEN t.amount_includes_fee THEN t.fee ELSE 0 END
+             AND p.amount={principal}
              AND length(p.txid)=64 AND p.txid NOT GLOB '*[^0-9a-fA-F]*' AND p.txid=t.external_id
              AND CASE WHEN json_valid(w.config_json) THEN
                json_extract(w.config_json,'$.sync_source')='btcpay'
@@ -316,7 +318,8 @@ fn payout_description(conn: &Connection, tx: &str) -> Result<Option<Value>> {
              AND NOT EXISTS (SELECT 1 FROM btcpay_provenance_records other
                   WHERE other.profile_id=p.profile_id AND other.record_type='payout'
                     AND other.txid=p.txid AND other.id!=p.id)
-           LIMIT 2"#,
+           LIMIT 2"#
+        ),
         [tx],
     )?;
     Ok(match matches.as_slice() {

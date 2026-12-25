@@ -188,7 +188,8 @@ fn build(
 ) -> Result<Value, String> {
     let a = amount(out)?;
     let b = amount(incoming)?;
-    let fee = if codec::truth(&out["amount_includes_fee"]) {
+    let includes_fee = codec::truth(&out["amount_includes_fee"]);
+    let fee = if includes_fee {
         BigInt::from(0)
     } else {
         let fee = match s::integer(&codec::from_json(&out["fee"])?) {
@@ -198,8 +199,10 @@ fn build(
         };
         fee.max(BigInt::from(0))
     };
+    let movement =
+        kassiber_pydecimal::RowAmounts::from_row("outbound", a, fee, includes_fee).wallet_movement;
     Ok(
-        json!({"out_id":codec::pystr(&out["id"]),"in_id":codec::pystr(&incoming["id"]),"confidence":if exact{"exact"}else{"strong"},"method":method,"default_kind":default_kind.map(str::to_owned).unwrap_or_else(||kind(out,incoming)),"swap_fee_msat":number(&(a-b+fee)),"out_occurred_at":codec::text(&out["occurred_at"])}),
+        json!({"out_id":codec::pystr(&out["id"]),"in_id":codec::pystr(&incoming["id"]),"confidence":if exact{"exact"}else{"strong"},"method":method,"default_kind":default_kind.map(str::to_owned).unwrap_or_else(||kind(out,incoming)),"swap_fee_msat":number(&(movement-b)),"out_occurred_at":codec::text(&out["occurred_at"])}),
     )
 }
 pub(super) fn suggest(rows: &[Value]) -> Result<Vec<Value>, String> {

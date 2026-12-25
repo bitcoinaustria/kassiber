@@ -203,16 +203,13 @@ pub(super) fn leg<'a>(
     let outbound = direction == "outbound";
     let fee = if outbound { fee } else { zero() };
     let amount = amount.expect("admitted positive amount");
-    let principal = if outbound && truthy(&row["amount_includes_fee"]) {
-        &amount - &fee
-    } else {
-        amount
-    };
-    let debit = if outbound {
-        &principal + &fee
-    } else {
-        principal.clone()
-    };
+    let amounts = kassiber_pydecimal::RowAmounts::from_row(
+        &direction,
+        amount,
+        fee,
+        truthy(&row["amount_includes_fee"]),
+    );
+    let (principal, fee, debit) = (amounts.principal, amounts.fee, amounts.wallet_movement);
     if principal <= zero() {
         return Ok(None);
     }
