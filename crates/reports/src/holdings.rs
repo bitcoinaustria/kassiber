@@ -14,6 +14,9 @@ fn exact(row: &Value, field: &str) -> Result<Option<Decimal>> {
         decimal(raw).map(Some)
     }
 }
+fn positive(rate: Option<Decimal>) -> Option<Decimal> {
+    rate.filter(|r| *r > Decimal::zero())
+}
 fn rates(
     conn: &Connection,
     profile: &Value,
@@ -23,10 +26,14 @@ fn rates(
     sql::visit_rows(conn,&format!("SELECT asset,fiat_rate,fiat_value,fiat_rate_exact,fiat_value_exact,{} AS amount FROM transactions WHERE profile_id=? AND excluded=0 AND {} ORDER BY {}", kassiber_pydecimal::priced_msat_sql("transactions"), kassiber_store::price_currency::price_in_book_currency_sql("transactions"), kassiber_store::transaction_order::transaction_order_sql("transactions", true)),[text(profile,"id")], |row| {
         let asset = text(row,"asset");
         if rates.contains_key(&asset) { return Ok(()); }
-        if let Some(rate) = exact(row,"fiat_rate")? { rates.insert(asset,rate); }
-        else if let Some(total) = exact(row,"fiat_value")? {
+        if let Some(rate) = positive(exact(row,"fiat_rate")?) { rates.insert(asset,rate); }
+        else if let Some(total) = positive(exact(row,"fiat_value")?) {
             let amount = int(row,"amount");
-            if amount != 0 { rates.insert(asset,total.div(&btc(amount)?,&DECIMAL).map_err(arithmetic)?); }
+            if amount != 0 {
+                if let Some(rate) = positive(Some(total.div(&btc(amount)?,&DECIMAL).map_err(arithmetic)?)) {
+                    rates.insert(asset,rate);
+                }
+            }
         }
         Ok(())
     })?;
@@ -35,10 +42,10 @@ fn rates(
         if let Some(pair) =
             kassiber_rates::transaction_rate_pair(&asset, &text(profile, "fiat_currency"))
         {
-            let rows = sql::optional_rows(conn,"SELECT rate,rate_exact FROM rates_cache WHERE pair=? ORDER BY timestamp DESC, CASE WHEN source='manual' THEN 0 ELSE 1 END ASC, fetched_at DESC, source ASC LIMIT 1",[&pair])?;
-            if let Some(row) = rows.first() {
-                if let Some(rate) = exact(row, "rate")? {
+            for row in sql::optional_rows(conn,"SELECT rate,rate_exact FROM rates_cache WHERE pair=? ORDER BY timestamp DESC, CASE WHEN source='manual' THEN 0 ELSE 1 END ASC, fetched_at DESC, source ASC",[&pair])? {
+                if let Some(rate) = positive(exact(&row, "rate")?) {
                     rates.insert(asset, rate);
+                    break;
                 }
             }
         }
@@ -241,5 +248,73 @@ mod unpriced_asset_tests {
             .find(|row| text(row, "asset") == "ETH")
             .unwrap();
         assert_eq!(value(eth, "market_value"), &Value::Null);
+    }
+
+    #[test]
+    fn non_positive_prices_are_no_price_for_holdings_and_reports() {
+        let conn = crate::same_time_rate_book();
+        // Replace seeded rows with: buy 1 BTC @ 40,000 EUR, then a newer sell @ fiat_rate = 0
+        // (and an ETH row priced solely at 0), plus a zero rates_cache entry.
+        conn.execute_batch(
+            "DELETE FROM transactions;
+             INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,fee,fiat_currency,fiat_rate,fiat_rate_exact,fiat_value,fiat_value_exact,created_at) VALUES
+                 ('b1','ws','p','w','b1','2024-01-10T10:00:00Z','inbound','BTC',100000000000,0,'EUR',40000,'40000',40000,'40000','2024-01-10'),
+                 ('s1','ws','p','w','s1','2024-06-10T10:00:00Z','outbound','BTC',50000000000,0,'EUR',0,'0',0,'0','2024-06-10'),
+                 ('e1','ws','p','w','e1','2024-06-10T10:00:00Z','inbound','ETH',100000000000,0,'EUR',0,'0',0,'0','2024-06-10');
+             INSERT INTO rates_cache(pair,timestamp,rate,rate_exact,source,fetched_at) VALUES
+                 ('BTC-EUR','2024-06-11T10:00:00Z',0,'0','manual','2024-06-11T10:00:00Z');
+             INSERT INTO journal_wallet_holdings(id,workspace_id,profile_id,wallet_id,wallet_label,account_code,asset,quantity,cost_basis,created_at) VALUES
+                 ('h1','ws','p','w','Cold','treasury','BTC',100000000000,40000,'t'),
+                 ('h2','ws','p','w','Cold','treasury','ETH',100000000000,1000,'t');
+             INSERT INTO journal_entries(id,workspace_id,profile_id,transaction_id,wallet_id,occurred_at,entry_type,asset,quantity,fiat_value,unit_cost,created_at) VALUES
+                 ('je1','ws','p','b1','w','2024-01-10T10:00:00Z','acquisition','BTC',100000000000,40000,40000,'2024-01-10');",
+        )
+        .unwrap();
+        let profile = crate::sql::rows(&conn, "SELECT * FROM profiles WHERE id='p'", [])
+            .unwrap()
+            .remove(0);
+        // Holdings: zero sell & zero cache row do not overwrite 40,000 BTC buy; zero-only ETH stays unpriced.
+        let found = rates(
+            &conn,
+            &profile,
+            &[
+                dict([("asset", s("BTC"))]),
+                dict([("asset", s("ETH"))]),
+            ],
+        )
+        .unwrap();
+        assert_eq!(found["BTC"].to_string(), "40000");
+        assert!(!found.contains_key("ETH"));
+        let Value::List(rows) = report(&conn, &profile, true).unwrap() else {
+            panic!("a list")
+        };
+        let btc_row = rows.iter().find(|r| text(r, "asset") == "BTC").unwrap();
+        assert_eq!(value(btc_row, "market_value"), &Value::Float(40_000.0));
+        assert_eq!(value(btc_row, "unrealized_pnl"), &Value::Float(0.0));
+        let eth_row = rows.iter().find(|r| text(r, "asset") == "ETH").unwrap();
+        assert_eq!(value(eth_row, "market_value"), &Value::Null);
+        assert_eq!(value(eth_row, "unrealized_pnl"), &Value::Null);
+        // exit_tax fallback_rates skips the zero sell so the earlier positive buy still applies.
+        let cutoff = kassiber_rates::time::parse("2024-06-12T00:00:00Z").unwrap();
+        let fb = crate::exit_tax::fallback_rates(&conn, &profile, cutoff).unwrap();
+        assert_eq!(fb["BTC"].0.to_string(), "40000");
+        assert!(!fb.contains_key("ETH"));
+        // history quotes skip zero transaction and zero cache entries, keeping market_value = 40,000.
+        let hist = crate::history::report_at(
+            &conn,
+            &profile,
+            &dict([
+                ("start", s("2024-06-10T00:00:00Z")),
+                ("end", s("2024-06-11T23:59:59Z")),
+                ("interval", s("day")),
+            ]),
+            Some(cutoff),
+        )
+        .unwrap();
+        assert!(!hist.is_empty());
+        assert_eq!(
+            value(hist.last().unwrap(), "market_value"),
+            &Value::Float(40_000.0)
+        );
     }
 }

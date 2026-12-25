@@ -621,6 +621,9 @@ pub fn valuations(conn: &Connection, zone: &str) -> Result<BTreeMap<(i32, String
         let source = text(row, "source");
         let estv = source == ESTV;
         let unit = exact(row, "rate")?;
+        if unit <= Decimal::zero() {
+            continue;
+        }
         let key = (year as i32, asset.to_owned());
         let at = text(row, "timestamp");
         let better = match out.get(&key) {
