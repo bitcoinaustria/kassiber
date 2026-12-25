@@ -780,7 +780,9 @@ mod tests {
             assert!(
                 matches!(e.gate, Gate::Wallet(_))
                     || intent_for_id(e.id).is_some()
+                    // `fire` handles these itself, because they need the window.
                     || [
+                        VERIFY_REPORT,
                         FULLSCREEN,
                         CLOSE,
                         MINIMIZE,
