@@ -6,7 +6,7 @@
 
 - Confirmed BTCPay sales are now revenue of the business (`customer_payment`) instead of income from crypto assets, so an Austrian report no longer states them in KZ 172. Opening a book changes the sales recorded so far ([`f9f3a6a15`](https://github.com/bitcoinaustria/kassiber/commit/f9f3a6a151edc1909cb3c0ddec2ceaa83652cd72)).
 - A BTCPay store's coins now appear after every sync. Once such a wallet has synced with this version, alpha.7 and older can no longer open the project. Back up your books before you upgrade ([`7316783bc`](https://github.com/bitcoinaustria/kassiber/commit/7316783bce493ab7d0055f4efa26e1682fa02c21)).
-- Trades from Strike, Coinfinity, Pocket, and Bull Bitcoin now count their fee, and a sale's total applies to the amount without the network fee. Tax figures of such trades change: affected books ask once to be processed again, and alpha.7 and older then refuse them ([#1236](https://github.com/bitcoinaustria/kassiber/pull/1236)).
+- Trades from Strike, Coinfinity, Pocket, and Bull Bitcoin now count their fee, and a sale's total applies to the amount without the network fee. Tax figures of such trades change: affected books ask once to be processed again, and alpha.7 and older then refuse them ([#1236](https://github.com/bitcoinaustria/kassiber/pull/1236), [#1237](https://github.com/bitcoinaustria/kassiber/pull/1237)).
 - The Austrian tax report PDF shows current holdings only on request, with `--include-snapshot` or **Show current balances** ([#1211](https://github.com/bitcoinaustria/kassiber/pull/1211)).
 
 ### Added
@@ -33,6 +33,7 @@
 - **Imports:** refuse a decimal comma instead of reading `0,01` BTC as a whole bitcoin ([#1223](https://github.com/bitcoinaustria/kassiber/pull/1223)).
 - **Imports:** count the first of two equal rows in a CoinTracking or Blockpit export ([#1229](https://github.com/bitcoinaustria/kassiber/pull/1229)).
 - **Other assets:** keep them out of Bitcoin totals and show each coin under its own name ([#1193](https://github.com/bitcoinaustria/kassiber/pull/1193), [#1225](https://github.com/bitcoinaustria/kassiber/pull/1225)).
+- **Prices:** treat a stored price of 0 as missing, and stop asking for prices of linked transfers between your own wallets ([#1238](https://github.com/bitcoinaustria/kassiber/pull/1238)).
 - **Review:** ask once for the price that explains all later sales ([#1213](https://github.com/bitcoinaustria/kassiber/pull/1213)).
 - **Transactions:** load missing details from your own server or the one you chose ([`56afc73eb`](https://github.com/bitcoinaustria/kassiber/commit/56afc73eba64c58c0d4798758276d45f6670f78e)).
 - **macOS:** let the QR scanner ask for the camera ([`44fb56ea9`](https://github.com/bitcoinaustria/kassiber/commit/44fb56ea97f05b3fc7072fedd8378d3c71bc66f9)).
@@ -41,6 +42,7 @@
 - **Books:** wait for a busy project instead of failing to open it ([`d6f079c13`](https://github.com/bitcoinaustria/kassiber/commit/d6f079c13fd547b7cd44fcc0dfdce3a2335411e6)).
 - **Display:** scale every page with the zoom setting, and draw cards, spacing, columns, and transfers the same way everywhere ([`58447b956`](https://github.com/bitcoinaustria/kassiber/commit/58447b956bff3341db1c5c6da5714c490a03886e), [`efae8383a`](https://github.com/bitcoinaustria/kassiber/commit/efae8383ad319fdb9c414eb94a23536d6023cf75), [`2b48a0a8b`](https://github.com/bitcoinaustria/kassiber/commit/2b48a0a8b5154c749988778897d47e61570120ca), [`0a55803c6`](https://github.com/bitcoinaustria/kassiber/commit/0a55803c6a9099271afcd642f18ebd1a777629ad), [`b2aa1cec4`](https://github.com/bitcoinaustria/kassiber/commit/b2aa1cec48f6a7a5ad82aa9e5976e073f8a01a0a), [`d1503ec12`](https://github.com/bitcoinaustria/kassiber/commit/d1503ec1224648353a28e551129a6aa3e658897b), [`4f6477432`](https://github.com/bitcoinaustria/kassiber/commit/4f6477432718851bbd389f842575abdd0506fe3f), [`a241f0bb6`](https://github.com/bitcoinaustria/kassiber/commit/a241f0bb6b414f3587e07159d58fa66639969c4e), [`8499511f8`](https://github.com/bitcoinaustria/kassiber/commit/8499511f85e6756ab0c2eba847fc46cf31807dfc), [`ace0cfa9b`](https://github.com/bitcoinaustria/kassiber/commit/ace0cfa9bda0f24efce0f8b80aad310a5c9c6c21)).
 - **Releases:** build faster, retry the macOS disk image, and keep a draft's tag while publishing ([#1230](https://github.com/bitcoinaustria/kassiber/pull/1230), [#1231](https://github.com/bitcoinaustria/kassiber/pull/1231), [#1219](https://github.com/bitcoinaustria/kassiber/pull/1219), [#1222](https://github.com/bitcoinaustria/kassiber/pull/1222)).
+- **Tests:** keep test servers off the port of the app's own Bitcoin node ([`4bd4f592c`](https://github.com/bitcoinaustria/kassiber/commit/4bd4f592c1b2aa40065ca143d7337efdd7c5bc70)).
 
 ## 1.0.0-alpha.7
 
