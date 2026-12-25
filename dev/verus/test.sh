@@ -76,6 +76,8 @@ reject tax "$engine/wallets.rs" 's/mul(unit, amount)?/mul(unit, unit)?/' "$wrong
 reject tax "$engine/pool.rs" 's/div(\&self.cost, \&self.qty)/div(\&self.qty, \&self.cost)/' "$wrong"
 reject tax "$engine/pool.rs" 's/mul(amount, average)/mul(amount, amount)/' "$wrong"
 reject tax "$engine/pool.rs" 's/remaining)?, \&view.crypto_in/remaining)?, remaining/' "$wrong"
+reject tax "$engine/pool.rs" 's/gt13(\&mul(\&unit, \&taken)?, cost)?/gt13(cost, \&mul(\&unit, \&taken)?)?/' "$wrong"
+reject tax "$engine/pool.rs" 's/div(cost, \&taken)?/div(\&taken, cost)?/' "$wrong"
 reject tax "$engine/pool.rs" 's/map_err(Clone::clone)? == pool/map_err(Clone::clone)? != pool/' "$wrong"
 reject tax "$engine/pool.rs" 's/lt13(needed, available)/lt13(available, needed)/' "$wrong"
 reject tax "$engine/pool.rs" 's/Regime::Neu, Some(\&pool))?/Regime::Neu, None)?/' 'missing verification anchor'

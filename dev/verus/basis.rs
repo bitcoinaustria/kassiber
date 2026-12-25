@@ -22,6 +22,7 @@ uninterp spec fn sub(a: int, b: int) -> int;
 uninterp spec fn mul(a: int, b: int) -> int;
 uninterp spec fn div(a: int, b: int) -> int;
 uninterp spec fn positive(a: int) -> bool;
+uninterp spec fn above(a: int, b: int) -> bool;
 
 spec fn average(qty: int, cost: int) -> int {
 // @average
@@ -30,6 +31,11 @@ spec fn average(qty: int, cost: int) -> int {
 spec fn deduct(qty: int, cost: int, amount: int, average: int) -> (int, int) {
 // @deduct
     (qty, cost)
+}
+
+// The unit cost at which a customer refund leaves the pool.
+spec fn refund(value: int, units: int, taken: int, cost: int) -> int {
+// @refund
 }
 
 spec fn sync(qty: int, cost: int, basis: int, remaining: int, original: int) -> (int, int) {
@@ -69,6 +75,35 @@ proof fn exact_average(q: int, c: int, a: int, unit: int)
 {
     assert(c - a * unit == (q - a) * unit) by(nonlinear_arith)
         requires q * unit == c;
+}
+
+// A refund leaves at its sale's unit value unless the pool holds less.
+proof fn refund_unit(value: int, units: int, taken: int, cost: int)
+    ensures
+        !above(mul(div(value, units), taken), cost) ==>
+            refund(value, units, taken, cost) == div(value, units),
+        above(mul(div(value, units), taken), cost) ==>
+            refund(value, units, taken, cost) == div(cost, taken),
+{}
+
+// For exact operations it takes the sale's value out of the pool, or all the
+// pool holds, and never leaves a negative cost.
+proof fn exact_refund(q: int, c: int, value: int, units: int, taken: int, unit: int, left: int)
+    requires
+        taken > 0, c >= 0, unit == div(value, units),
+        above(mul(unit, taken), c) == (mul(unit, taken) > c),
+        mul(unit, taken) == unit * taken,
+        div(c, taken) * taken == c,
+        left == refund(value, units, taken, c),
+        mul(taken, left) == taken * left,
+        sub(c, taken * left) == c - taken * left,
+    ensures
+        unit * taken <= c ==> deduct(q, c, taken, left).1 == c - unit * taken,
+        unit * taken > c ==> deduct(q, c, taken, left).1 == 0,
+        deduct(q, c, taken, left).1 >= 0,
+{
+    refund_unit(value, units, taken, c);
+    assert(taken * left == left * taken) by(nonlinear_arith);
 }
 
 spec fn accumulate(moved: int, unit: int, amount: int) -> int {
