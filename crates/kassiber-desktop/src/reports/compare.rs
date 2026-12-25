@@ -830,6 +830,8 @@ mod tests {
         form["claim"]["year"] = 2024.into();
         assert_eq!(outcome(&form), Outcome::InvalidProof);
         // The reader compares it with a report in their own language.
+        form["claim"]["year"] = 2025.into();
+        form["checked"]["compared"] = serde_json::Value::Null;
         for (lang, amount) in [
             (crate::i18n::Lang::De, "5.639,57"),
             (crate::i18n::Lang::DeCh, "5\u{2019}639.57"),
