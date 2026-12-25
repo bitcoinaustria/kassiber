@@ -3,11 +3,12 @@
 //!
 //! Opening a transaction whose stored graph lacks spent-output amounts asks the daemon for
 //! `ui.transactions.graph` with `lookup: "wallet_backend"`. The daemon contacts only the backend
-//! that wallet syncs from (never the book's default or another configured backend), and refuses
+//! that wallet syncs from; a wallet without one (BTCPay, a file import, an exchange) asks the
+//! servers the user marked as their own, else the one server chosen for the book. It refuses
 //! before any request while offline mode or `KASSIBER_NO_EGRESS` is on, when the user turned
-//! "Fill in transaction details from the wallet's backend" off, or when the wallet has no synced
+//! "Load transaction details automatically" off, or when the wallet has no synced
 //! on-chain backend (docs/reference/privacy-and-security.md). A refusal for a wallet without such
-//! a backend (or the setting off, or an older daemon) falls back to the explicit lookup button.
+//! a backend (or the setting off) falls back to the explicit lookup button.
 //!
 //! The request starts only for the transaction open in the panel, once per transaction (the
 //! cache keeps its answer, a refusal included), never for a transaction the user already left,
@@ -24,6 +25,7 @@ use super::{Entry, GraphUi, model};
 /// The daemon's refusal codes (crates/journals/src/transaction_graph/public.rs).
 const OFFLINE: &str = "wallet_backend_lookup_offline";
 const UNAVAILABLE: &str = "wallet_backend_lookup_unavailable";
+const NO_SERVER: &str = "wallet_backend_lookup_no_server";
 const DISABLED: &str = "wallet_backend_lookup_disabled";
 
 /// What the automatic lookup did for one transaction.
@@ -38,8 +40,10 @@ pub enum AutoState {
     Offline,
     /// The wallet's backend did not answer (or answered incompletely).
     Unreachable,
-    /// No automatic lookup for this row: the wallet has no synced on-chain backend, the setting is
-    /// off, or the daemon does not know the request. The explicit lookup stays available.
+    /// The wallet has no server of its own and the user chose none.
+    NoServer,
+    /// No automatic lookup for this row: its wallet never synced or it names no Bitcoin
+    /// transaction, or the setting is off. The explicit lookup stays available.
     Unavailable,
 }
 
@@ -62,9 +66,9 @@ pub fn classify(entry: Option<&Entry>) -> AutoState {
     match entry {
         None => AutoState::NotAsked,
         Some(Entry::Loading) => AutoState::Running,
-        // An older daemon refuses the unknown `lookup` field: keep the explicit path.
-        Some(Entry::Failed(_)) => AutoState::Unavailable,
+        Some(Entry::Failed(_)) => AutoState::Unreachable,
         Some(Entry::Ready(p)) if p.has_warning(OFFLINE) => AutoState::Offline,
+        Some(Entry::Ready(p)) if p.has_warning(NO_SERVER) => AutoState::NoServer,
         Some(Entry::Ready(p)) if p.has_warning(UNAVAILABLE) || p.has_warning(DISABLED) => {
             AutoState::Unavailable
         }
@@ -98,6 +102,11 @@ pub fn wanted(g: &GraphUi, reference: &str, open: Option<&str>, allowed: bool) -
         Some(Entry::Ready(p)) => !p.is_liquid() && model::lookup_can_add(p),
         _ => false,
     }
+}
+
+/// Whether the last answer was a failure: opening the transaction again, or "Try again", asks anew.
+pub fn failed(entry: &Entry) -> bool {
+    classify(Some(entry)) == AutoState::Unreachable
 }
 
 /// Answers that should be asked again once offline mode turns off.
@@ -203,6 +212,18 @@ pub fn write_at(path: &Path, enabled: bool) -> Result<(), String> {
         let _ = std::fs::remove_file(&tmp);
         e.to_string()
     })
+}
+
+/// The server list is another one, wherever it was changed: a transaction that had none to ask
+/// may have one now, so those refusals are asked again, the open transaction's at once.
+pub fn servers_changed(app: &mut crate::app::App) {
+    app.graph.cache.retain(|k, e| {
+        !(k.ends_with("|wallet")
+            && matches!(e, Entry::Ready(p) if p.has_warning(NO_SERVER) || p.has_warning(UNAVAILABLE)))
+    });
+    if let Some(id) = super::open_id(app).map(str::to_owned) {
+        super::maybe_auto(app, &id);
+    }
 }
 
 /// The Settings → Privacy switch. Turning it on forgets earlier "turned off" refusals, so the open
@@ -314,6 +335,18 @@ mod tests {
             "a refusal is remembered too"
         );
         assert!(g.begin_auto("t1").is_none());
+    }
+
+    #[test]
+    fn each_refusal_is_told_apart() {
+        let state = |code| classify(Some(&Entry::Ready(payload(true, &[code]))));
+        assert_eq!(state(NO_SERVER), AutoState::NoServer);
+        assert_eq!(state(UNAVAILABLE), AutoState::Unavailable);
+        assert_eq!(state(OFFLINE), AutoState::Offline);
+        let timeout = Entry::Ready(payload(true, &["bitcoin_reference_lookup_failed"]));
+        assert!(failed(&timeout) && failed(&Entry::Failed("x".into())));
+        assert!(!failed(&Entry::Ready(payload(true, &[NO_SERVER]))));
+        assert!(!failed(&Entry::Loading));
     }
 
     #[test]

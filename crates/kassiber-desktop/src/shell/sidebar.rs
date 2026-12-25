@@ -560,15 +560,15 @@ fn main_links(app: &App, tk: &Tk, folded: bool, width: f32) -> (El, El) {
     if folded {
         actions = actions.items_center();
     }
-    actions = actions.child(action_row(
-        app,
-        tk,
-        &t("nav:book.activity"),
-        &I::HISTORY,
-        "/activity",
-        folded,
-    ));
     if app.prefs.developer_tools {
+        actions = actions.child(action_row(
+            app,
+            tk,
+            &t("nav:book.activity"),
+            &I::HISTORY,
+            "/activity",
+            folded,
+        ));
         actions = actions.child(action_row(
             app,
             tk,

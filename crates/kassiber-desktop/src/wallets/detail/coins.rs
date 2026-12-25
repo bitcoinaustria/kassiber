@@ -4,6 +4,7 @@
 use rune::{Color, El, col, el, row, text};
 use serde_json::Value;
 
+use super::coin_help::{self, Step};
 use super::ui::{self, h};
 use super::{Read, Sort, btc, count, f, s};
 use crate::app::App;
@@ -624,26 +625,31 @@ fn sort_head(tk: &Tk, label: &str, col_: Column, cur: Sort, right: bool) -> El {
     }
 }
 
-fn empty_state(app: &App, tk: &Tk, title: &str, body: &str) -> El {
-    let running = super::sync_running(app);
-    let label = t(if running {
-        "connections:utxos.refreshing"
+/// The button that takes `step`; a sync shows that it runs.
+fn step_button(app: &App, tk: &Tk, key: &str, step: Step) -> El {
+    let running = step == Step::Sync && super::sync_running(app);
+    let label = if running {
+        t("connections:utxos.refreshing")
     } else {
-        "connections:utxos.refresh"
-    });
+        coin_help::label(step)
+    };
     let mut b = crate::ui::button::button_busy(
         tk,
-        "wd-utxo-refresh",
+        key,
         crate::ui::button::Variant::Outline,
         crate::ui::button::Size::Sm,
         running,
-        Some(&I::REFRESH_CW),
+        (step == Step::Sync).then_some(&I::REFRESH_CW),
         &label,
         !running,
     );
     if !running {
-        b = b.on_press(|a: &mut App| super::actions::sync(a, false));
+        b = b.on_press(move |a: &mut App| coin_help::take(a, step));
     }
+    b
+}
+
+fn empty_state(app: &App, tk: &Tk, title: &str, body: &str, step: Step) -> El {
     col()
         .w_full()
         .px(tk.r(1.25))
@@ -661,7 +667,7 @@ fn empty_state(app: &App, tk: &Tk, title: &str, body: &str) -> El {
                         .wrap(),
                 ),
         )
-        .child(b)
+        .child(step_button(app, tk, "wd-utxo-refresh", step))
 }
 
 fn inventory(app: &App, tk: &Tk, width: f32) -> El {
@@ -679,23 +685,13 @@ fn inventory(app: &App, tk: &Tk, width: f32) -> El {
         .unwrap_or(all.len() as f64);
     let returned = all.len() as f64;
     let truncated = returned < total;
-    let unsupported = inv.and_then(|i| {
-        i.get("support")
-            .and_then(|x| x.get("supported"))
-            .and_then(Value::as_bool)
-    }) == Some(false);
-    let liquid_blocked = inv.and_then(|i| i.get("support").and_then(|x| s(x, "status")))
-        == Some("liquid_unblind_blocked");
-    let title = t(if liquid_blocked {
-        "connections:utxos.liquidNeedsUnblinding"
-    } else {
-        "connections:utxos.unavailableTitle"
-    });
+    // Without a list, the reason and its one step take the table's place.
+    let missing = inv.filter(|_| all.is_empty()).and_then(coin_help::missing);
     let pending = all.iter().filter(|r| !confirmed(r)).count();
     let summary = match &d.utxos {
         Read::Loading => t("connections:utxos.loading"),
         Read::Failed(_) => t("connections:utxos.couldNotLoadTitle"),
-        Read::Ready(_) if unsupported => title.clone(),
+        Read::Ready(_) if missing.is_some() => String::new(),
         Read::Ready(_) if truncated => tr(
             "connections:utxos.countOf",
             &[("returned", &count(returned)), ("total", &count(total))],
@@ -733,32 +729,30 @@ fn inventory(app: &App, tk: &Tk, width: f32) -> El {
             .child(ui::skeleton(tk, None, tk.r(2.25)))
             .child(ui::skeleton(tk, None, tk.r(2.25)))
             .child(ui::skeleton(tk, Some(tk.r(30.0)), tk.r(2.25))),
-        Read::Failed(e) => empty_state(app, tk, &t("connections:utxos.couldNotLoadTitle"), e),
-        Read::Ready(i) if unsupported => {
-            let msg = i
-                .get("support")
-                .and_then(|x| s(x, "message"))
-                .map(str::to_owned)
-                .unwrap_or_else(|| t("connections:utxos.unsupportedFallback"));
-            col().w_full().px(tk.r(1.25)).py(tk.r(2.0)).child(
-                row()
-                    .gap(tk.r(0.75))
-                    .items_start()
-                    .child(ic(&I::TRIANGLE_ALERT, tk.r(1.0), h("#d97706")).mt(tk.r(0.125)))
-                    .child(
-                        col()
-                            .gap(tk.r(0.25))
-                            .child(text(title).font(tk.tsm(500.0)).color(tk.fg))
-                            .child(text(msg).font(tk.tsm(400.0)).color(tk.muted_fg).wrap()),
-                    ),
-            )
-        }
-        Read::Ready(_) if all.is_empty() => empty_state(
+        Read::Failed(e) => empty_state(
             app,
             tk,
-            &t("connections:utxos.noneTitle"),
-            &t("connections:utxos.noneBody"),
+            &t("connections:utxos.couldNotLoadTitle"),
+            e,
+            Step::Sync,
         ),
+        Read::Ready(i) if all.is_empty() => match missing {
+            Some(help) => empty_state(app, tk, &help.title, &help.body, help.step),
+            None => {
+                let name = if coin_help::never_read(i) {
+                    "none"
+                } else {
+                    "empty"
+                };
+                empty_state(
+                    app,
+                    tk,
+                    &t(&format!("connections:utxos.{name}Title")),
+                    &t(&format!("connections:utxos.{name}Body")),
+                    Step::Sync,
+                )
+            }
+        },
         Read::Ready(i) => table(app, tk, i, all, total, returned, truncated, hide, width),
     };
     card.child(content)
@@ -786,9 +780,14 @@ fn table(
         .and_then(Value::as_bool)
         == Some(true)
     {
+        let failed = coin_help::failed(inv);
+        // After a failed list the wallet's sync is newer than its coins.
         let when = inv
             .get("freshness")
-            .and_then(|x| s(x, "last_synced_at").or_else(|| s(x, "last_seen_at")))
+            .and_then(|x| match failed {
+                Some(_) => s(x, "last_seen_at"),
+                None => s(x, "last_synced_at").or_else(|| s(x, "last_seen_at")),
+            })
             .map(date_label);
         let (fill, ink) = if tk.dark {
             (h("#451a03").alpha(0.3), h("#fde68a"))
@@ -801,20 +800,33 @@ fn table(
                 .px(tk.r(1.0))
                 .py(tk.r(0.625))
                 .gap(tk.r(0.5))
-                .items_start()
+                .center_y()
                 .fill(fill)
                 .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
                 .border_layout()
-                .child(ic(&I::TRIANGLE_ALERT, tk.r(0.875), ink).mt(tk.r(0.125)))
+                .child(ic(&I::TRIANGLE_ALERT, tk.r(0.875), ink))
                 .child(
-                    text(match when {
-                        Some(w) => tr("connections:utxos.staleWithDate", &[("date", &w)]),
-                        None => t("connections:utxos.stale"),
+                    text(match (&failed, when) {
+                        (Some(help), Some(w)) => tr(
+                            "connections:utxos.failedWithDate",
+                            &[("title", &help.title), ("date", &w)],
+                        ),
+                        (Some(help), None) => help.title.clone(),
+                        (None, Some(w)) => tr("connections:utxos.staleWithDate", &[("date", &w)]),
+                        (None, None) => t("connections:utxos.stale"),
                     })
                     .font(tk.txs(400.0))
                     .color(ink)
-                    .wrap(),
-                ),
+                    .wrap()
+                    .grow(1.0)
+                    .min_w(0.0),
+                )
+                .child(step_button(
+                    app,
+                    tk,
+                    "wd-utxo-stale-step",
+                    failed.map_or(Step::Sync, |help| help.step),
+                )),
         );
     }
     // The table sits in `CardContent p-0` but the rows keep the table's `p-2` cells; widths

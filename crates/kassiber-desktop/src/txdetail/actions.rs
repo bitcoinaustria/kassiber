@@ -136,6 +136,11 @@ pub fn on_saved(app: &mut App, r: &Reply) {
         }
         return;
     }
+    let picked = app
+        .detail
+        .open
+        .as_deref()
+        .is_some_and(|o| super::loan::pending(app, o).is_some());
     let Some(o) = app.detail.open.as_mut() else {
         return;
     };
@@ -152,7 +157,8 @@ pub fn on_saved(app: &mut App, r: &Reply) {
     o.base = saved;
     // Edits made after the click were not sent: the panel stays (no close, no next row) so they
     // are not lost.
-    let kept = o.dirty().count > 0;
+    // Nor is a loan pick that still waits for its confirmation.
+    let kept = o.dirty().count > 0 || picked;
     let (close_after, next) = (o.close_after_save && !kept, o.next_after_save && !kept);
     app.refresh_reads();
     // The Review page re-reads its lists; "Save & next" picks the next row from what they return.
@@ -200,6 +206,32 @@ pub fn discard(app: &mut App) {
     o.save_error = None;
     let d = o.draft.clone();
     super::sync_edits(app, &d);
+}
+
+// ---- Stored review note ------------------------------------------------------------------------
+
+/// A review status an import, the assistant or an earlier version stored. It outranks the status
+/// Kassiber derives and can hold back a payment confirmation, so it must be removable.
+pub(super) fn review_note(r: &Value) -> bool {
+    draft::opt_s(r, "reviewStatus").is_some_and(|status| status != "completed")
+}
+
+pub(super) fn clear_review_note(app: &mut App) {
+    let Some(o) = app.detail.open.as_deref().filter(|o| !o.saving) else {
+        return;
+    };
+    let Some(r) = o.record.as_ref().filter(|r| review_note(r)) else {
+        return;
+    };
+    // A confirmed row is marked done, so importing the same file again does not flag it anew.
+    let status = if draft::f(r, "conf").is_some_and(|n| n > 0.0) {
+        json!("completed")
+    } else {
+        Value::Null
+    };
+    let args = json!({ "transaction": s(r, "id"), "review_status": status });
+    let kind = "ui.transactions.metadata.update";
+    send_for(app, kind, args, "txd.review_note", Value::Null);
 }
 
 // ---- Loans (§4.2, §4.5) ------------------------------------------------------------------------
@@ -776,6 +808,7 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
             if let Some(o) = panel_mut(app, &to) {
                 o.busy.loan = false;
             }
+            let done = err.is_none();
             match err {
                 Some(e) => toast_err(
                     app,
@@ -796,6 +829,9 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
                     "transactions:notification.loanUnmarked.title",
                     Some(t("transactions:notification.loanUnmarked.body")),
                 ),
+            }
+            if tag == "txd.loan_unmark" && done {
+                super::loan::unmarked(app, &to);
             }
             app.detail.loans = None;
             super::want_loans(app);
@@ -827,6 +863,13 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
             super::want_loans(app);
             app.refresh_reads();
         }
+        "txd.review_note" => match err {
+            Some(e) => toast_err(app, "common:state.somethingWentWrong", Some(e)),
+            None => {
+                app.refresh_reads();
+                reload_to(app, to);
+            }
+        },
         "txd.unpair" => {
             if let Some(o) = panel_mut(app, &to) {
                 o.busy.unpair = false;
@@ -1549,25 +1592,117 @@ mod tests {
     }
 }
 
-/// "Explain" on a Tax calculation row: opens the dialog and reads the tax engine's calculation
-/// (`ui.reports.explain_capital_gain`, a local read; `staleTime: 0`, so every open asks again).
-pub fn open_explanation(app: &mut App, reference: Value) {
+/// The calculations behind the journal entries `events` lists.
+pub(super) fn explained(events: Option<&Value>) -> Vec<Value> {
+    events
+        .and_then(|e| e["events"].as_array())
+        .into_iter()
+        .flatten()
+        .map(|e| &e["explanationReference"])
+        .filter(|r| !r.is_null())
+        .cloned()
+        .collect()
+}
+
+/// Unfolds a figure of the Tax tab's calculation. The first one reads the tax engine's
+/// calculation of every disposal (`ui.reports.explain_capital_gain`, a local read); one that
+/// failed is read again.
+pub fn toggle_explanation(app: &mut App, node: &str) {
     let Some(o) = app.detail.open.as_mut() else {
         return;
     };
-    o.explain = Some((reference.clone(), crate::app::Load::Loading));
-    send_for(
-        app,
-        "ui.reports.explain_capital_gain",
-        json!({ "reference": reference }),
-        "txd.explain",
-        reference,
-    );
+    crate::reports::report::extra::toggle_node(&mut o.explain_open, node);
+    let read = !o.explain.is_empty()
+        && !o
+            .explain
+            .iter()
+            .any(|(_, load)| matches!(load, crate::app::Load::Failed(_)));
+    if !read {
+        let to = o.target(Value::Null);
+        read_explanation(app, &to);
+    }
+}
+
+/// Reads the calculations the panel `to` names now lists.
+fn read_explanation(app: &mut App, to: &Target) {
+    let Some(o) = super::panel_mut(app, to) else {
+        return;
+    };
+    let references = explained(o.events.as_ref());
+    o.explain = references
+        .iter()
+        .map(|r| (r.clone(), crate::app::Load::Loading))
+        .collect();
+    for reference in references {
+        let to = Target {
+            key: reference.clone(),
+            ..to.clone()
+        };
+        super::send_to(
+            app,
+            to,
+            "ui.reports.explain_capital_gain",
+            json!({ "reference": reference }),
+            "txd.explain",
+        );
+    }
+}
+
+/// The panel's journal entries were read again. A rebuilt journal names new calculations: the
+/// unfolded ones follow it, so they never explain another figure than the one above them.
+pub(super) fn follow_explanation(app: &mut App, to: &Target) {
+    let Some(o) = super::panel_mut(app, to) else {
+        return;
+    };
+    let now = explained(o.events.as_ref());
+    if o.explain.is_empty() || o.explain.iter().map(|(r, _)| r).eq(now.iter()) {
+        return;
+    }
+    if ["proceeds", "cost"]
+        .iter()
+        .any(|node| o.explain_open.iter().any(|open| open == node))
+    {
+        read_explanation(app, to);
+    } else {
+        o.explain.clear();
+    }
 }
 
 #[cfg(test)]
 mod open_checks {
     use super::{attachment_file, external_url};
+
+    /// A rebuilt journal names a new calculation: the unfolded one is read again, so it never
+    /// stands under figures it does not explain.
+    #[test]
+    fn an_unfolded_calculation_follows_the_journal_and_a_failed_one_is_read_again() {
+        use crate::app::Load;
+        use serde_json::json;
+        let mut a = crate::app::tests::quiet_app();
+        crate::txdetail::open(&mut a, "row", "tax");
+        let events = |v: u64| json!({"events": [{"explanationReference": {"v": v}}]});
+        let asked = |a: &crate::app::App| {
+            a.sent
+                .iter()
+                .filter(|(kind, _)| kind == "ui.reports.explain_capital_gain")
+                .count()
+        };
+        a.detail.open.as_mut().unwrap().events = Some(events(1));
+        super::toggle_explanation(&mut a, "cost");
+        assert_eq!(asked(&a), 1);
+        let to = a.detail.open.as_ref().unwrap().target(json!(null));
+        super::follow_explanation(&mut a, &to);
+        assert_eq!(asked(&a), 1, "the same journal");
+        a.detail.open.as_mut().unwrap().events = Some(events(2));
+        super::follow_explanation(&mut a, &to);
+        assert_eq!(asked(&a), 2);
+        let o = a.detail.open.as_mut().unwrap();
+        assert_eq!(o.explain[0].0, json!({"v": 2}));
+        assert!(matches!(o.explain[0].1, Load::Loading));
+        o.explain[0].1 = Load::Failed("x".into());
+        super::toggle_explanation(&mut a, "cost");
+        assert_eq!(asked(&a), 3);
+    }
 
     #[test]
     fn only_plain_http_links_open() {

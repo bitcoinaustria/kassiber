@@ -198,6 +198,10 @@
     "save": "Save PDF…",
     "failed": "No confirmation is available for this entry. Check its status and network.",
     "unsplitDebit": "Only the total debit is known. Kassiber needs the payment amount before fees to issue a confirmation.",
+    "needsGraph": "BTCPay gave Kassiber one total for this payment. How much of it was the network fee is in the transaction itself, which is not loaded.",
+    "loading": "Loading the transaction…",
+    "noServer": "No Bitcoin server is chosen.",
+    "autoOff": "Loading transaction details automatically is turned off in Settings → Privacy.",
     "exists": "A file with this name already exists. Check it before saving another copy.",
     "syncFailed": "The PDF was written, but Kassiber could not confirm the folder update. Check the file before trying again.",
     "writeFailed": "Could not save the PDF. Choose a new filename ending in .pdf."
@@ -215,6 +219,15 @@
     "held": "Check the linked transactions and any difference. Final reports remain blocked.",
     "check": "Review {{amount}} from {{date}}",
     "none": "No eligible booking found. Check the send and existing links.",
+    "saveFirst": "Save your other changes first.",
+    "failed": "Could not check this transaction",
+    "failedHint": "Try again. A payment that is only a network fee cannot be collateral.",
+    "blockedBorrowed": "Remove the \"Borrowed BTC\" mark first by picking another label.",
+    "blockedHidden": "Show amounts to book loan collateral.",
+    "blockedExcluded": "Include this transaction to book it as loan collateral.",
+    "blockedLinked": "This transaction is linked as a transfer or swap, so it can't be a loan.",
+    "blockedKind": "Failed transactions and channel openings can't be loan collateral.",
+    "blockedReturn": "To book returned collateral, first mark the payment that posted it.",
     "postEffect": "You confirm that you still own {{amount}}. Its original cost and acquisition date are preserved.",
     "returnEffect": "You received {{amount}} of your collateral back. Its original cost and acquisition date are preserved.",
     "short": "{{amount}} remains outstanding. Final reports stay blocked until you reconcile the difference.",
@@ -250,6 +263,8 @@
     "layerTransition": "Bitcoin swap"
   },
   "detailHeader": {
+    "clearReviewNote": "Remove review note",
+    "clearReviewNoteHint": "Kassiber shows its own status again. Taxes do not change.",
     "rateChange": "BTC price change since transaction",
     "showAsset": "Show amounts in {{asset}}",
     "showOriginal": "Show original amounts",
@@ -286,6 +301,8 @@
     "fee": "Fee",
     "merchantPayment": "Merchant payment",
     "gift": "Gift",
+    "loanCollateral": "Loan collateral",
+    "borrowedBtc": "Borrowed BTC",
     "review": "Review",
     "other": "Other"
   },
@@ -303,6 +320,7 @@
     "hardFork": "Hard fork",
     "income": "Income",
     "interest": "Interest",
+    "lendingInterest": "Lending interest",
     "lnInvoice": "LN invoice",
     "lnPayment": "LN payment",
     "lost": "Lost",
@@ -388,7 +406,6 @@
   "tagSuggestion": {
     "revenue": "Revenue",
     "needsInvoice": "needs invoice",
-    "clientAcme": "client ACME",
     "hosting": "Hosting",
     "capex": "Capex",
     "meals": "Meals",
@@ -717,20 +734,14 @@
       "voidConfirm": "Void this transaction? This cannot be undone.",
       "excludeConfirm": "Exclude this transaction from journals and tax reports? You can include it again in transaction details.",
       "collateral": {
-        "collateralBadge": "BTC collateral posted",
-        "returnedBadge": "BTC collateral returned",
-        "principalReceivedBadge": "BTC loan received",
-        "principalRepaidBadge": "BTC loan repaid",
-        "collateralAccounting": "BTC collateral posted for fiat loan",
-        "returnedAccounting": "BTC collateral returned",
-        "principalReceivedAccounting": "BTC loan principal received",
-        "principalRepaidAccounting": "BTC loan principal repaid",
-        "markCollateral": "Mark as BTC collateral posted for fiat loan",
-        "markReturned": "Mark as BTC collateral returned",
-        "markPrincipalReceived": "Mark as BTC loan principal received",
-        "markPrincipalRepaid": "Mark as BTC loan principal repaid",
-        "changePrincipalReceived": "Change to BTC loan principal received",
-        "changePrincipalRepaid": "Change to BTC loan principal repaid",
+        "collateralBadge": "Loan collateral posted",
+        "returnedBadge": "Loan collateral returned",
+        "principalReceivedBadge": "Borrowed BTC received",
+        "principalRepaidBadge": "Borrowed BTC paid back",
+        "collateralAccounting": "Loan collateral posted",
+        "returnedAccounting": "Loan collateral returned",
+        "principalReceivedAccounting": "Borrowed BTC received",
+        "principalRepaidAccounting": "Borrowed BTC paid back",
         "unmark": "Remove loan mark"
       }
     },
@@ -1046,9 +1057,9 @@
     },
     "autoSetting": {
       "heading": "Transaction details",
-      "label": "Fill in transaction details from the wallet's backend",
-      "on": "Opening a transaction asks only the wallet's own backend for missing spent amounts, by transaction id.",
-      "off": "Off: opening a transaction sends nothing. “Look up on-chain” still asks on request.",
+      "label": "Load transaction details automatically",
+      "on": "Opening an on-chain transaction asks the wallet’s server for missing details. For a wallet without one, such as BTCPay, Kassiber asks your own servers, or else the one you chose, even if someone else runs it. That server sees the transaction ID and your IP address.",
+      "off": "Off: opening a transaction sends nothing. “Look up on-chain” is in its technical details.",
       "fixed": "On. Without a preference file it cannot be changed here.",
       "failed": "The setting could not be saved."
     },
@@ -1089,7 +1100,7 @@
         "none": "No inputs or outputs are stored for this row.",
         "loading": "Reading the local graph…",
         "error": "The local graph could not be read: {{error}}",
-        "wallet": "Filled in from this wallet's own backend, kept in this book's cache."
+        "wallet": "Filled in automatically when the transaction opened, kept in this book's cache."
       },
       "short": {
         "data": {
@@ -1099,7 +1110,7 @@
           "public": "Data: lookup",
           "none": "Data: none stored",
           "loading": "Data: loading",
-          "wallet": "Data: wallet backend"
+          "wallet": "Data: automatic lookup"
         },
         "lookup": {
           "notNeeded": "Lookup: not needed",
@@ -1127,9 +1138,6 @@
         "addsInputs_one": "the amount of {{count}} spent input, and with it the fee and fee rate.",
         "addsInputs_other": "the amounts of {{count}} spent inputs, and with them the fee and fee rate.",
         "sendsTo": "“{{button}}” sends the transaction id {{txid}}, and for missing input amounts the ids of the transactions it spends, to the first of these that answers:",
-        "asks": "“{{button}}” sends the transaction id {{txid}} to {{first}} first{{rest}}. That server sees your IP address; the approval covers this transaction only.",
-        "asksMore_one": ", then if needed {{count}} other configured backend (listed in Technical details)",
-        "asksMore_other": ", then if needed {{count}} other configured backends (listed in Technical details)",
         "footnote": "That server sees your IP address and when you asked. The approval covers this transaction only; the next one asks again.",
         "contactsNone": "No configured {{chain}} backend matches this transaction's network ({{network}}). “{{button}}” would report that without contacting anything.",
         "offline": "Offline mode is on, so the lookup is switched off and nothing is sent. Turn on “{{online}}” in the title bar's connection panel to use it.",
@@ -1140,15 +1148,21 @@
         "doneNothing": "Lookup done: the backend returned nothing this graph did not already have.",
         "failed": "Lookup failed: {{reason}} The graph stored in this book is shown unchanged.",
         "refusedOffline": "Offline mode refused it before anything was sent.",
-        "filling": "Asking this wallet's own backend for the missing amounts. No other server is asked.",
-        "filled": "Filled in from this wallet's own backend when the transaction opened (Settings → Privacy). The references stay in this book's cache.",
-        "walletOffline": "Offline mode is on, so this wallet's backend was not asked. Nothing was sent.",
-        "walletFailed": "This wallet's backend did not answer: {{reason}} No other server was asked."
+        "filling": "Asking the wallet's server for the missing details. If it has none, your own servers are asked, or else the one you chose.",
+        "filled": "Filled in when the transaction opened, from the wallet's server or, when it has none, your own or chosen server (Settings → Privacy). The references stay in this book's cache.",
+        "walletOffline": "Offline mode is on, so no server was asked. Nothing was sent.",
+        "walletFailed": "No answer: {{reason}} Only the wallet's server, your own servers or the one you chose are asked."
       },
       "quiet": {
-        "loading": "Loading input amounts…",
-        "offline": "Offline — input amounts not loaded",
-        "failed": "Input amounts unavailable: backend unreachable"
+        "loading": "Loading transaction details…",
+        "offline": "Offline — transaction details not loaded",
+        "failed": "Transaction details not loaded: the server did not answer",
+        "noServer": "Transaction details not loaded: no Bitcoin server chosen",
+        "chooseServer": "Choose server",
+        "useServer": "Use {{name}}",
+        "retry": "Try again",
+        "connection": "Open connection",
+        "privacy": "Open privacy settings"
       },
       "target": {
         "wallet": "this wallet's backend",
@@ -1269,8 +1283,8 @@
     "evidenceHint": "The proof for the price you typed — invoice number, screenshot of an OTC quote, bank receipt, or accountant note. Required for an auditable manual override.",
     "evidencePlaceholder": "BTCPay invoice, bank receipt, accountant review",
     "attachHint": "Attach the actual file or URL via the <0>Attachments</0> panel on the right.",
-    "importedPrice": "Imported price",
-    "importedPriceHint": "The price that came in with the import. Kept here as audit reference even if you override it.",
+    "importedPrice": "Price in use",
+    "importedPriceHint": "The price Kassiber calculates with. It comes from the source above.",
     "importedPriceNone": "None",
     "rateCacheSource": "Rate cache source",
     "priceSource": "Price source",
@@ -1361,10 +1375,13 @@
     "overrideCategory": "Override Austrian category…"
   },
   "classify": {
-    "labelHint": "Use the label to filter transactions. Change tax treatment under Tax.",
+    "labelHint": "Use the label to filter transactions. The two loan entries also change the tax treatment and ask you to confirm. Change other tax treatment under Tax.",
+    "showAllLabels": "Show all",
+    "labelOnlyTax": "Only a label. How this counts for tax is set under Tax.",
+    "labelOnlyLinked": "Only a label. For tax this counts once both sides are linked.",
+    "openTax": "Open Tax",
+    "openLinked": "Open Linked",
     "label": "Label",
-    "reviewStatus": "Review status",
-    "reviewStatusHint": "Local review state for filtering and audit workflow. It does not change chain confirmations.",
     "tags": "Tags",
     "removeTagAria": "Remove {{tag}} tag",
     "addTagPlaceholder": "Add tag",
@@ -1372,8 +1389,10 @@
     "suggestionPrefix": "+ {{tag}}",
     "note": "Note",
     "notePlaceholder": "Receipt, invoice, counterparty, or review context",
-    "loanRole": "Loan role",
-    "loanRoleHint": "Changes here apply immediately. See related transactions in the Linked tab."
+    "loanCollateralEffect": "You confirm that these coins are still yours. Their original cost and acquisition date are preserved.",
+    "loanReceivedEffect": "You borrowed these coins, so they are not booked as income or a purchase.",
+    "loanRepaidEffect": "You pay back borrowed coins, so this is not booked as a sale.",
+    "loanOffEffect": "The transaction is booked as a normal movement again."
   },
   "linked": {
     "pairPolicy": "Link policy",

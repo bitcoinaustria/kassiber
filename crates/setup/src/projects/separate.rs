@@ -6,7 +6,7 @@ use kassiber_store::{optional as groups, Book, OpenOptions};
 use sha2::{Digest, Sha256};
 use std::fs;
 
-type Query = (&'static str, String);
+pub(super) type Query = (&'static str, String);
 const DIRECT: &str = "
     balance_checkpoints book_network_bindings book_reset_parked_rows book_reset_transactions
     btcpay_account_routes btcpay_store_sync_states chain_analysis_cases chain_analysis_datasets
@@ -55,6 +55,7 @@ const OPTIONS: &[(&str, &[&str])] = &[
     (groups::PROVIDER_TRADE_HOLDS, &["provider_trade_holds"]),
     (groups::SHARED_ANSWERS, &["shared_transaction_answers"]),
     (groups::MERCHANT_EVIDENCE, &["merchant_evidence_records"]),
+    (groups::BTCPAY_COINS, &["btcpay_coin_reads", "btcpay_coins"]),
     (
         groups::BANK_STATEMENTS,
         &[
@@ -66,8 +67,10 @@ const OPTIONS: &[(&str, &[&str])] = &[
 ];
 const TAX_KEYS: &str = "key IN ('tax.calendar.profile.'||?1,'tax.rate_age.profile.'||?1,
     'tax.history.profile.'||?1,'tax.variants.profile.'||?1,'tax_country.ch.ks36:'||?1)";
+/// Checked last (`refuse_chats`): the only blocker the user can clear at once.
+const CHATS: &str = "ai_chat_sessions";
 const BLOCKED: &[(&str, &str)] = &[
-    ("ai_chat_sessions", "move_chats"),
+    (CHATS, "move_chats"),
     ("book_reset_parked_rows", "move_busy"),
     ("chain_analysis_acquisition_grants", "move_grants"),
     // Watches are database-bound. Filed report notices share their inbox
@@ -92,7 +95,7 @@ fn io(_: std::io::Error) -> AppError {
     AppError::new("move_io", "The new set could not be saved.")
 }
 
-fn queries(db: &Connection) -> Result<Vec<Query>> {
+pub(super) fn queries(db: &Connection) -> Result<Vec<Query>> {
     let mut list: Vec<Query> = networks::partition::scopes::SCOPES
         .iter()
         .filter(|(name, _)| *name != "workspaces")
@@ -265,7 +268,7 @@ fn transfer(
 
 fn validate(db: &Connection, id: &str) -> Result<()> {
     sensitive::require_no_legacy(db, &[id.to_owned()], "moving the book")?;
-    for (table, code) in BLOCKED {
+    for (table, code) in BLOCKED.iter().filter(|(table, _)| *table != CHATS) {
         if db
             .query_row(
                 &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE profile_id=?)"),
@@ -302,6 +305,23 @@ fn validate(db: &Connection, id: &str) -> Result<()> {
         moved_config(&text(&wallet, "config_json"))?;
     }
     check(db)
+}
+
+fn refuse_chats(db: &Connection, id: &str) -> Result<()> {
+    let saved = db
+        .query_row(
+            &format!("SELECT EXISTS(SELECT 1 FROM {CHATS} WHERE profile_id=?)"),
+            [id],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(sql_error)?;
+    if saved {
+        return Err(AppError::new(
+            "move_chats",
+            "Saved chats can quote other books and do not move.",
+        ));
+    }
+    Ok(())
 }
 
 /// Rebuild the destination config from known public keys. A backend name is
@@ -486,7 +506,7 @@ fn verify(target: &Book, id: &str, list: &[Query], digest: &str) -> Result<()> {
     Ok(())
 }
 
-fn remove_original(
+pub(super) fn remove_original(
     db: &Connection,
     id: &str,
     ws: &str,
@@ -571,6 +591,9 @@ pub fn execute(
     let source = root.parent().ok_or_else(invalid)?;
     let files = files::Files::inventory(db, &id)?;
     files.verify(source)?;
+    // Last of all: the user can let the chats go, which must not turn out to
+    // be for nothing.
+    refuse_chats(db, &id)?;
     let digest = transfer(db, &id, &list, None)?;
     let instance = setting(db, "database_instance_id")?.ok_or_else(invalid)?;
     let revision = hex(&Sha256::digest(format!(
@@ -828,6 +851,47 @@ mod tests {
         .unwrap();
         assert_eq!(saved(other.connection(), "a"), expected);
         assert!(saved(other.connection(), "b").is_empty());
+    }
+
+    #[test]
+    fn btcpay_coins_move_with_their_book_only() {
+        let (_home, ctx, book, root) = fixture();
+        let db = book.connection();
+        groups::ensure(db, groups::BTCPAY_COINS).unwrap();
+        for (profile, wallet) in [("a", "wa"), ("b", "wb")] {
+            db.execute(
+                "INSERT INTO btcpay_coin_reads(wallet_id,workspace_id,profile_id,backend_name,store_id,payment_method_id,attempted_at,read_at)
+                 SELECT ?2,workspace_id,?1,'shop','store','BTC-CHAIN','2026','2026' FROM wallets WHERE id=?2",
+                [profile, wallet],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO btcpay_coins(wallet_id,profile_id,txid,vout,asset,amount_msat,confirmations) VALUES(?2,?1,'tx',0,'BTC',1000,1)",
+                [profile, wallet],
+            )
+            .unwrap();
+        }
+        let saved = |db: &Connection, profile: &str| {
+            ["btcpay_coin_reads", "btcpay_coins"].map(|table| {
+                let sql = format!("SELECT * FROM {table} WHERE profile_id=?");
+                rows(db, &sql, [profile]).unwrap()
+            })
+        };
+        let expected = saved(db, "a");
+        assert!(expected.iter().all(|rows| rows.len() == 1));
+        let args = plan(db, &ctx, &root);
+        execute(db, &ctx, &root, &args, true).unwrap();
+        assert!(saved(db, "a").iter().all(Vec::is_empty));
+        assert!(saved(db, "b").iter().all(|rows| rows.len() == 1));
+        let target = get_project(&ctx, "destination").unwrap().path.join("data");
+        let options = OpenOptions {
+            passphrase: Some(PASS),
+            expected_database_identity: None,
+            expected_project: None,
+        };
+        let other = Book::open(&target, options).unwrap();
+        assert_eq!(saved(other.connection(), "a"), expected);
+        assert!(saved(other.connection(), "b").iter().all(Vec::is_empty));
     }
 
     #[test]

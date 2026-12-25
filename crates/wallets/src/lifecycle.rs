@@ -510,6 +510,7 @@ fn refresh(conn: &Connection, w: &Wallet, new: &Value) -> Result<(), AppError> {
             conn.execute(&format!("DELETE FROM {table} WHERE wallet_id=?"), [&w.id])
                 .map_err(database_error)?;
         }
+        crate::btcpay::coins::forget(conn, &w.id)?;
         // A change of source invalidates both views of Bark history. An
         // older book refresh must never replace a retired direct read.
         let native = (bark_history(&w.config) || bark_history(new))

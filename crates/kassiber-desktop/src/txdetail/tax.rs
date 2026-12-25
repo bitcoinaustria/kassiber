@@ -268,6 +268,10 @@ pub fn tax(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> El {
             if let Some(o) = a.detail.open.as_mut() {
                 o.draft.at_regime = o2.regime.into();
                 o.draft.at_category = o2.category.into();
+                o.draft.at_picked = o
+                    .record
+                    .as_ref()
+                    .is_none_or(|r| opt_s(r, "atCategory").is_none());
                 o.draft.taxable = o2.taxable;
             }
         });
@@ -498,7 +502,37 @@ fn effect_table(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                     .min_w(0.0),
             );
     }
-    let gain_last = !manual && refs.is_empty();
+    // A disposal's figures open in place to where they come from.
+    let explained = eff.state == "disposal" && !refs.is_empty() && !hide;
+    let figure = |node: &'static str, line: El, label: &str| -> El {
+        if !explained {
+            return line;
+        }
+        let open = o.explain_open.iter().any(|n| n == node);
+        let head = row()
+            .w_full()
+            .center_y()
+            .pl(tk.r(0.625))
+            .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
+            .child(crate::reports::report::extra::chevron(tk, open))
+            .child(line.w(0.0).grow(1.0).pl(tk.r(0.375)))
+            .key(format!("txd-explain-{node}"))
+            .role("button")
+            .label(tr(
+                "transactions:tax.explainCalculation",
+                &[("label", label)],
+            ))
+            .expanded(open)
+            .focusable(true)
+            .hover(tk.muted.alpha(0.4))
+            .on_press(move |a: &mut App| super::actions::toggle_explanation(a, node));
+        let mut out = col().w_full().child(head);
+        if open {
+            out = out.child(calculation(tk, o, node));
+        }
+        out
+    };
+    let gain_last = !manual && (refs.is_empty() || explained);
     let mut table = super::widgets::ledger_table(tk)
         .key("txd-tax-effect")
         .child(super::widgets::ledger_header(
@@ -514,20 +548,50 @@ fn effect_table(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
             }),
             None,
         ))
-        .child(line(
-            cost_label,
-            t("transactions:tax.costBasisHint"),
-            cost,
-            false,
-            false,
-        ))
-        .child(line(
-            t("transactions:tax.proceeds"),
-            t("transactions:tax.proceedsHint"),
-            proceeds,
-            false,
-            false,
-        ))
+        .child(if eff.state == "disposal" {
+            let proceeds_label = t("transactions:tax.proceeds");
+            col()
+                .w_full()
+                .child(figure(
+                    "proceeds",
+                    line(
+                        proceeds_label.clone(),
+                        t("transactions:tax.proceedsHint"),
+                        proceeds,
+                        false,
+                        explained,
+                    ),
+                    &proceeds_label,
+                ))
+                .child(figure(
+                    "cost",
+                    line(
+                        cost_label.clone(),
+                        t("transactions:tax.costBasisHint"),
+                        cost,
+                        false,
+                        explained,
+                    ),
+                    &cost_label,
+                ))
+        } else {
+            col()
+                .w_full()
+                .child(line(
+                    cost_label,
+                    t("transactions:tax.costBasisHint"),
+                    cost,
+                    false,
+                    false,
+                ))
+                .child(line(
+                    t("transactions:tax.proceeds"),
+                    t("transactions:tax.proceedsHint"),
+                    proceeds,
+                    false,
+                    false,
+                ))
+        })
         .child(line(
             t("transactions:tax.gainLoss"),
             t("transactions:tax.gainLossHint"),
@@ -546,11 +610,11 @@ fn effect_table(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
             t("transactions:pricing.evidenceHint"),
             (src, false),
             true,
-            refs.is_empty(),
+            refs.is_empty() || explained,
         ));
     }
-    // `TaxCalculationRows`: each realized disposal or income opens the tax engine's calculation
-    // (`CapitalGainExplanation`: a ghost `h-7 px-2 text-xs` "Explain" button and its dialog).
+    // Income and moves with a taxed fee: their calculation has its own page.
+    let refs = if explained { vec![] } else { refs };
     for (i, e) in refs.iter().enumerate() {
         let label = if refs.len() > 1 {
             format!("{} {}", t("transactions:tax.calculation"), i + 1)
@@ -572,7 +636,9 @@ fn effect_table(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
             "transactions:tax.explainCalculation",
             &[("label", &label)],
         ))
-        .on_press(move |a: &mut App| super::actions::open_explanation(a, reference.clone()));
+        .on_press(move |a: &mut App| {
+            a.navigate(&crate::reports::report::extra::result_link(&reference))
+        });
         table = table.child(
             row()
                 .w_full()
@@ -607,6 +673,70 @@ fn effect_table(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
         );
     }
     table
+}
+
+/// What a figure of the disposal opens to: one block per disposal of the transaction (its
+/// payment, and its network fee where the engine books that apart).
+fn calculation(tk: &Tk, o: &Open, node: &str) -> El {
+    use crate::app::Load;
+    use crate::reports::report::extra;
+    let pane = extra::Pane {
+        tk,
+        open: &o.explain_open,
+        store: |a| a.detail.open.as_mut().map(|o| &mut o.explain_open),
+    };
+    let say = |v: String| {
+        text(v)
+            .font(tk.txs(400.0))
+            .color(tk.muted_fg)
+            .wrap()
+            .w_full()
+    };
+    let mut out = col()
+        .w_full()
+        .px(tk.r(0.75))
+        .py(tk.r(0.75))
+        .gap(tk.r(1.0))
+        .fill(tk.muted.alpha(0.3))
+        .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
+        .border_layout();
+    for (i, (reference, load)) in o.explain.iter().enumerate() {
+        // Two disposals in one transaction fold on their own.
+        let prefix = if i == 0 {
+            String::new()
+        } else {
+            format!("{i}-")
+        };
+        out = out.child(match load {
+            Load::Idle | Load::Loading => say(t("journals:explanation.loading")).busy(true),
+            Load::Failed(e) if e.is_empty() => {
+                say(t("journals:explanation.unavailable")).role("alert")
+            }
+            Load::Failed(e) => say(e.clone()).role("alert"),
+            Load::Ready(d) => match extra::missing(d) {
+                Some(why) => say(why).role("alert"),
+                None if node == "proceeds" => extra::proceeds(&pane, d),
+                None => {
+                    let href = extra::result_link(reference);
+                    extra::cost(&pane, d, &prefix).child(
+                        row().mt(tk.r(0.375)).child(
+                            super::widgets::button(
+                                tk,
+                                format!("txd-explain-page-{i}"),
+                                super::widgets::Variant::Link,
+                                super::widgets::Size::Xs,
+                                None,
+                                &t("journals:explanation.link"),
+                                true,
+                            )
+                            .on_press(move |a: &mut App| a.navigate(&href)),
+                        ),
+                    )
+                }
+            },
+        });
+    }
+    out
 }
 
 // ---- Acquisition review (§5.6) ----------------------------------------------------------------

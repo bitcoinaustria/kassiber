@@ -1026,7 +1026,7 @@
     "silentPaymentsScanPathPlaceholder": "/silent-payments/scan",
     "silentPaymentsScannerConfigHint": "Gib eine Scanner-Datei auf diesem Gerät oder einen Scan-Pfad auf diesem Backend an. Gespeicherte Pfade bleiben verborgen; ein leeres Feld behält sie.",
     "infraOwnerLabel": "Wer es betreibt",
-    "infraOwnerHint": "Ändert nur, wie die Privatsphäre-Übersicht es kennzeichnet.",
+    "infraOwnerHint": "Öffnest du eine Transaktion, deren Wallet keinen Server hat, fragt Kassiber deine eigenen Server nach Details oder sonst den von dir gewählten, auch wenn ihn jemand anderes betreibt. Auch die Privatsphäre-Übersicht nutzt diese Angabe.",
     "infraOwnerMine": "Ich",
     "infraOwnerThirdParty": "Jemand anderes",
     "optionsTitle": "Optionen",

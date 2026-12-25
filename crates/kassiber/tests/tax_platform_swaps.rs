@@ -231,3 +231,77 @@ fn an_austrian_third_asset_fee_is_a_fee_only_spend() {
 fn a_generic_third_asset_fee_is_a_fee_only_spend() {
     assert_fee_only("us", "USD");
 }
+
+/// Two equal rows without an id can be one purchase told twice, or two. One
+/// counts, the other waits, and including it makes both count.
+#[test]
+fn of_equal_rows_one_counts_until_the_user_includes_the_other() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let in_book = |args: &[&str]| {
+        let mut all = args.to_vec();
+        all.extend(["--workspace", "Main", "--profile", "Book"]);
+        kassiber(root, &all)
+    };
+    kassiber(root, &["init"]);
+    kassiber(root, &["workspaces", "create", "Main"]);
+    let book = ["profiles", "create", "Book", "--workspace", "Main"];
+    kassiber(
+        root,
+        &[
+            &book[..],
+            &["--fiat-currency", "EUR", "--tax-country", "at"],
+        ]
+        .concat(),
+    );
+    in_book(&[
+        "wallets",
+        "create",
+        "--label",
+        "CT",
+        "--kind",
+        "cointracking",
+    ]);
+    let file = root.join("cointracking.csv");
+    let row = "Trade,0.01,BTC,200,EUR,,,Kraken,,,2023-02-01 10:00:00,\n";
+    std::fs::write(
+        &file,
+        format!("Type,Buy Amount,Buy Currency,Sell Amount,Sell Currency,Fee,Fee Currency,Exchange,Trade-Group,Comment,Date,Tx-ID\n{row}{row}"),
+    )
+    .unwrap();
+    let path = file.to_str().unwrap();
+    let import = [
+        "wallets",
+        "import-cointracking",
+        "--wallet",
+        "CT",
+        "--file",
+        path,
+    ];
+    let counted = || {
+        in_book(&["journals", "process"]);
+        in_book(&["reports", "balance-sheet"])[0]["quantity"].clone()
+    };
+    let imported = in_book(&import);
+    assert_eq!(imported["excluded"], 1, "{imported}");
+    assert_eq!(counted(), 0.01);
+    assert_eq!(in_book(&import)["imported"], 0);
+    assert_eq!(counted(), 0.01);
+    let rows = in_book(&["transactions", "list"]);
+    for row in rows.as_array().unwrap() {
+        let id = row["id"].as_str().unwrap();
+        let include = [
+            "metadata",
+            "records",
+            "excluded",
+            "clear",
+            "--transaction",
+            id,
+        ];
+        in_book(&include);
+    }
+    assert_eq!(counted(), 0.02, "{rows}");
+    // The user's answer outlives another import of the same file.
+    in_book(&import);
+    assert_eq!(counted(), 0.02);
+}

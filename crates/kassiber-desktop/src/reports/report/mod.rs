@@ -409,7 +409,7 @@ fn step(app: &mut App) -> bool {
         ui.year = model::year_from_route(&route);
         match model::result_param(&route) {
             Some(r) if ui.explain.as_ref().map(|(k, _)| k) != Some(&r) => {
-                ui.explain_open.clear();
+                ui.explain_open = vec!["cost".into()];
                 ask_explain(app, r);
             }
             Some(_) => {}

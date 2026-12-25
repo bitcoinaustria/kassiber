@@ -163,7 +163,9 @@ fn refusals_contact_nothing() {
     }
     fs::remove_file(preference(&desk)).unwrap();
 
-    // A wallet that never synced from a backend gets no automatic lookup.
+    // A wallet that never synced from a backend gets no automatic lookup, nor
+    // does another server get asked for it.
+    desk.change("UPDATE transactions SET external_id_kind='txid' WHERE id='t2'");
     let unsynced = graph(
         &desk,
         r#"{"transaction": "t2", "lookup": "wallet_backend"}"#,
@@ -237,4 +239,171 @@ fn a_failing_wallet_backend_does_not_fall_back() {
     );
     assert!(!home.paths().is_empty());
     assert!(other.paths().is_empty(), "no fallback to another backend");
+}
+
+const BARK_TX: &str = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2";
+const PAYMENT_HASH: &str = "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5";
+
+/// A store's BTCPay on-chain and Bark wallets and its Lightning ledger beside
+/// [`desk`]'s wallets: `pay` and `bark` name a transaction, `ark` a VTXO and
+/// `hash` a Lightning payment hash.
+fn btcpay_desk(home: &FakeService, other: &FakeService) -> Desk {
+    let mut desk = desk(home, other);
+    let wallet = |id: &str, method: &str, mode: &str| {
+        format!(
+            r#"('{id}','w','p','{id}','custom','{{"sync_source":"btcpay","backend":"shop","store_id":"s1","payment_method_id":"{method}","chain":"bitcoin","network":"main"{mode}}}','2025')"#
+        )
+    };
+    let bark = |id: &str, kind: &str, hash: &str| {
+        format!(
+            r#"('{id}','w','p','w-bark','{id}','btcpay-bark:s1:{id}',NULL,NULL,'BTC','outbound',40000000,1000000,'2025-05-01T00:00:00Z','2025','2025','withdrawal','{{"source": "btcpay_bark_wallet", "part": "principal", "kind": "{kind}", "transaction_hash": "{hash}"}}')"#
+        )
+    };
+    desk.change(&format!(
+        r#"INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES {}, {}, {};
+INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,external_id,external_id_kind,payment_hash,asset,direction,amount,fee,occurred_at,confirmed_at,created_at,kind,raw_json) VALUES
+ ('pay','w','p','w-pay','pay','{TX}','txid',NULL,'BTC','outbound',41000000,0,'2025-05-01T00:00:00Z','2025','2025','withdrawal','{{"TransactionId": "{TX}", "Amount": "-0.00041"}}'),
+ {}, {},
+ ('hash','w','p','w-ln','hash','{PAYMENT_HASH}',NULL,'{PAYMENT_HASH}','BTC','inbound',40000000,0,'2025-05-01T00:00:00Z','2025','2025','deposit','{{}}');"#,
+        wallet("w-pay", "BTC-CHAIN", ""),
+        wallet("w-bark", "BTC-ARK", ""),
+        wallet("w-ln", "BTC-LN", r#","source_mode":"payments""#),
+        bark("bark", "offboard", BARK_TX),
+        bark("ark", "ark-send", PAYMENT_HASH),
+    ));
+    desk.env.remove("KASSIBER_NO_EGRESS");
+    desk
+}
+
+fn own(desk: &Desk, name: &str) {
+    desk.change(&format!(
+        "UPDATE backends SET config_json=json_set(COALESCE(NULLIF(config_json,''),'{{}}'),'$.infrastructure_owner','self') WHERE name='{name}'"
+    ));
+}
+
+fn auto(desk: &Desk, id: &str) -> Value {
+    graph(
+        desk,
+        &format!(r#"{{"transaction": "{id}", "lookup": "wallet_backend"}}"#),
+    )
+}
+
+#[test]
+fn a_wallet_without_a_backend_asks_the_users_server_and_no_other() {
+    let (home, other) = (esplora(), esplora());
+    let mut desk = btcpay_desk(&home, &other);
+
+    // The switches come first.
+    fs::create_dir_all(preference(&desk).parent().unwrap()).unwrap();
+    fs::write(
+        preference(&desk),
+        "{\"enabled\": false, \"schema_version\": 1}\n",
+    )
+    .unwrap();
+    assert!(codes(&auto(&desk, "pay")).contains(&"wallet_backend_lookup_disabled".into()));
+    fs::remove_file(preference(&desk)).unwrap();
+    desk.env.insert("KASSIBER_NO_EGRESS".into(), "1".into());
+    assert!(codes(&auto(&desk, "pay")).contains(&"wallet_backend_lookup_offline".into()));
+    desk.env.remove("KASSIBER_NO_EGRESS");
+    // A VTXO and a payment hash are no transaction a server could know.
+    for id in ["ark", "hash"] {
+        assert!(input_sats(&auto(&desk, id)).is_none());
+    }
+    assert!(home.paths().is_empty() && other.paths().is_empty());
+
+    // The server chosen for the book, and only that one.
+    assert_eq!(
+        input_sats(&auto(&desk, "pay")),
+        Some(&Value::Int(60000.into()))
+    );
+    assert_eq!(other.paths(), vec![format!("GET /api/tx/{TX}")]);
+    assert!(home.paths().is_empty());
+    // Cached: opening it again sends nothing.
+    assert!(input_sats(&auto(&desk, "pay")).is_some());
+    assert_eq!(other.paths().len(), 1);
+
+    // A server marked as the user's own comes before it.
+    own(&desk, "home");
+    assert!(input_sats(&auto(&desk, "bark")).is_some());
+    assert_eq!(home.paths(), vec![format!("GET /api/tx/{BARK_TX}")]);
+    assert_eq!(other.paths().len(), 1);
+}
+
+#[test]
+fn a_shipped_server_nobody_chose_is_never_asked() {
+    let (home, other) = (failing(), esplora());
+    let desk = btcpay_desk(&home, &other);
+    // Someone else's server that fails: no second one is tried.
+    desk.setup_cli(&["backends", "set-default", "home"]);
+    assert!(input_sats(&auto(&desk, "pay")).is_none());
+    assert!(!home.paths().is_empty() && other.paths().is_empty());
+
+    // Only the shipped defaults left.
+    desk.change("DELETE FROM backends; DELETE FROM settings WHERE key IN ('default_backend','bootstrap_default_backend');");
+    assert!(codes(&auto(&desk, "pay")).contains(&"wallet_backend_lookup_no_server".into()));
+}
+
+#[test]
+fn several_added_servers_without_a_default_are_no_choice() {
+    let (home, other) = (esplora(), esplora());
+    let desk = btcpay_desk(&home, &other);
+    desk.change("UPDATE settings SET value='fulcrum' WHERE key IN ('default_backend','bootstrap_default_backend')");
+    assert!(codes(&auto(&desk, "pay")).contains(&"wallet_backend_lookup_no_server".into()));
+    assert!(home.paths().is_empty() && other.paths().is_empty());
+
+    // The only one left is the one they mean.
+    desk.change("UPDATE backends SET network='testnet' WHERE name='home'");
+    assert!(input_sats(&auto(&desk, "pay")).is_some());
+    assert!(home.paths().is_empty() && other.paths().len() == 1);
+}
+
+/// The seeded default, pointed at a loopback fake, as the only server.
+fn seeded_desk(home: &FakeService, other: &FakeService) -> Desk {
+    let desk = btcpay_desk(home, other);
+    desk.change(&format!(
+        "DELETE FROM backends WHERE name IN ('home','other');
+UPDATE backends SET kind='esplora', url='{}/api' WHERE name='fulcrum';
+UPDATE settings SET value='fulcrum' WHERE key IN ('default_backend','bootstrap_default_backend');",
+        other.origin()
+    ));
+    assert!(codes(&auto(&desk, "pay")).contains(&"wallet_backend_lookup_no_server".into()));
+    assert!(other.paths().is_empty(), "seeded is not chosen");
+    desk
+}
+
+#[test]
+fn choosing_the_seeded_default_is_remembered() {
+    let (home, other) = (esplora(), esplora());
+    let desk = seeded_desk(&home, &other);
+    let set = desk.ask("ui.backends.set_default", r#"{"name": "fulcrum"}"#);
+    assert_eq!(support::kind_of(&set), "ui.backends.set_default", "{set:?}");
+    assert!(input_sats(&auto(&desk, "pay")).is_some());
+    assert_eq!(other.paths(), vec![format!("GET /api/tx/{TX}")]);
+}
+
+#[test]
+fn setups_public_servers_are_a_choice() {
+    let (home, other) = (esplora(), esplora());
+    let desk = seeded_desk(&home, &other);
+    desk.change(
+        "INSERT OR REPLACE INTO settings(key,value) VALUES('backend_bootstrap_mode','public')",
+    );
+    assert!(input_sats(&auto(&desk, "pay")).is_some());
+    assert_eq!(other.paths().len(), 1);
+}
+
+#[test]
+fn a_failing_own_server_only_falls_back_to_another_own_server() {
+    let (home, other) = (esplora(), failing());
+    let desk = btcpay_desk(&home, &other);
+    own(&desk, "other");
+    let failed = auto(&desk, "pay");
+    assert!(input_sats(&failed).is_none());
+    assert!(codes(&failed)
+        .iter()
+        .any(|code| code.starts_with("bitcoin_reference_lookup_failed")));
+    assert!(!other.paths().is_empty() && home.paths().is_empty());
+
+    own(&desk, "home");
+    assert!(input_sats(&auto(&desk, "pay")).is_some());
 }

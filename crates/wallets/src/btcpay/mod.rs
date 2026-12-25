@@ -3,6 +3,7 @@
 //! run only through `kassiber_chain::btcpay` under an explicit action grant.
 pub mod args;
 pub mod bark;
+pub(crate) mod coins;
 pub mod connect;
 mod conversion;
 pub mod create;

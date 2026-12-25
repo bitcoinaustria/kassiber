@@ -15,7 +15,7 @@ use super::*;
 /// Tables that hold what a source brought for a wallet or its transactions.
 /// A reference from any other table, also one added later, is the owner's or a
 /// report's, and keeps the wallet as it is.
-const SOURCED: [&str; 12] = [
+const SOURCED: [&str; 14] = [
     "transactions",
     "transaction_tags",
     "import_batches",
@@ -25,6 +25,8 @@ const SOURCED: [&str; 12] = [
     "chain_observer_coverage",
     "wallet_utxos",
     "wallet_utxo_refreshes",
+    "btcpay_coin_reads",
+    "btcpay_coins",
     "wallet_policy_epochs",
     "wallet_policy_sources",
     // Read in `untouched`: only Kassiber's own edits are no edits.

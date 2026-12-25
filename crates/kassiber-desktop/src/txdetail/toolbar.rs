@@ -68,7 +68,10 @@ pub(super) fn attach(tk: &Tk, o: &Open) -> El {
 }
 
 fn more_available(app: &App, o: &Open, r: &Value) -> bool {
-    app.prefs.ai_features || dialogs::explorer_target(app, r).is_some() || o.visible_in_book(app)
+    app.prefs.ai_features
+        || actions::review_note(r)
+        || dialogs::explorer_target(app, r).is_some()
+        || o.visible_in_book(app)
 }
 
 pub(super) fn view(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
@@ -200,6 +203,15 @@ pub(super) fn mount(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>
                             o.explorer_error = None;
                         }
                     },
+                );
+            }
+            if actions::review_note(r) {
+                item(
+                    "txd-review-clear",
+                    &I::X,
+                    t("transactions:detailHeader.clearReviewNote"),
+                    Some(t("transactions:detailHeader.clearReviewNoteHint")),
+                    |a, _| actions::clear_review_note(a),
                 );
             }
             if app.prefs.ai_features {
