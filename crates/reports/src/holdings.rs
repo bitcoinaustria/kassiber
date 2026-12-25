@@ -277,10 +277,7 @@ mod unpriced_asset_tests {
         let found = rates(
             &conn,
             &profile,
-            &[
-                dict([("asset", s("BTC"))]),
-                dict([("asset", s("ETH"))]),
-            ],
+            &[dict([("asset", s("BTC"))]), dict([("asset", s("ETH"))])],
         )
         .unwrap();
         assert_eq!(found["BTC"].to_string(), "40000");

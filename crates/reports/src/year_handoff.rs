@@ -381,7 +381,8 @@ fn rates(
                 (Some(rate), _) => Some(rate),
                 (None, Some(cash)) if truthy(value(&row, "amount")) => Some(
                     cash.div(
-                        &Asset::new(spellings.first().unwrap()).quantity(&number(&row, "amount"))?,
+                        &Asset::new(spellings.first().unwrap())
+                            .quantity(&number(&row, "amount"))?,
                         &DECIMAL,
                     )
                     .map_err(arithmetic)?,
