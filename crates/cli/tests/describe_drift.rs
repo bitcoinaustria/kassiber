@@ -124,7 +124,20 @@ fn python_catalog() -> Value {
                 .unwrap(),
             );
             if proof {
+                let funds = get(command, "kind")
+                    == Some(&kassiber_envelope::s("reports.export-source-funds-pdf"));
+                let Value::List(arguments) = field(command, "arguments") else {
+                    panic!("arguments")
+                };
                 arguments.push(kassiber_pytext::loads(r#"{"name":"proof","flags":["--proof"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Add a Kassiber Proof made on this computer: the result can be checked without seeing what it is based on"}"#).unwrap());
+                if funds {
+                    for option in [
+                        r#"{"name":"signed_on","flags":["--signed-on"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"With --proof, also show that all coins were in own wallets before the day the tax rules ask about. YYYY-MM-DD, the day the wallets sign. Without --signature, names the address and the message for each wallet"}"#,
+                        r#"{"name":"signatures","flags":["--signature"],"positional":false,"required":false,"repeatable":true,"choices":null,"secret_input":false,"help":"A wallet's signature as WALLET_ID=SIGNATURE, in the format Standard (Electrum); repeat for each wallet"}"#,
+                    ] {
+                        arguments.push(kassiber_pytext::loads(option).unwrap());
+                    }
+                }
             }
         }
     }

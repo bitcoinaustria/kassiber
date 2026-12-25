@@ -3,6 +3,14 @@
   "pdfEnglish": "PDF auf Englisch",
   "pdfSpanish": "PDF auf Spanisch",
   "pdfJapanese": "PDF auf Japanisch",
+  "held": {
+    "option": "Alle Coins vor dem {{date}} in eigenen Wallets",
+    "about": "Deine Wallet signiert dafür eine Nachricht. Der Empfänger sieht weder die Signatur noch eine Adresse.",
+    "message": "Nachricht",
+    "address": "Mit dieser Adresse signieren",
+    "signature": "Signatur",
+    "copy": "Kopieren"
+  },
   "proof": {
     "optional": "Optional",
     "showMatches": "Übereinstimmungen und Abweichungen prüfen",

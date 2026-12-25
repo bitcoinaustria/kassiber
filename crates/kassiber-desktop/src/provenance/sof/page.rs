@@ -466,11 +466,14 @@ pub(super) fn proof_choice(app: &App, tk: &Tk, c: &super::Case) -> Option<El> {
     if c.exporting.is_some() || !super::provable(app, c, false) {
         return None;
     }
-    crate::verify_qr::choice(tk, "sof-proof", c.proof, |a| {
+    let choice = crate::verify_qr::choice(tk, "sof-proof", c.proof, |a| {
         if let Some(c) = a.provenance.sof.case.as_mut() {
             c.proof = !c.proof;
         }
-    })
+        super::held::ask(a);
+    })?;
+    let held = super::held::option(app, tk, c);
+    Some(col().gap(tk.r(0.75)).child(choice).children(held))
 }
 
 pub(super) fn save_actions(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
@@ -491,7 +494,8 @@ pub(super) fn save_actions(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         }
         if super::inline_pdf(app) {
             let done = super::completed(app).filter(|d| !d.bundle);
-            let enabled = super::preview_ready(app) && c.exporting.is_none();
+            let ready = super::preview_ready(app) && !super::unsigned(app);
+            let enabled = ready && c.exporting.is_none();
             let label = match &c.exporting {
                 Some((_, _, None)) => "sourceFunds:export.savingCase",
                 Some(_) => "sourceFunds:case.rendering",

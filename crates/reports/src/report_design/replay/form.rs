@@ -30,6 +30,57 @@ fn fact(data: &Value, label: &str) -> Result<String> {
     }
 }
 
+/// The one table of a form that holds certain figures.
+struct Table<'a, const N: usize> {
+    /// Where the columns asked for stand.
+    places: [usize; N],
+    rows: &'a [Value],
+    /// Whether each has the title Kassiber prints. Figures under another name
+    /// say something else. Ask only after comparing them: a wrong figure is
+    /// wrong under any title.
+    titled: Result<()>,
+}
+
+/// Finds the table `id`. Each of `columns` is a key and its title.
+fn table<'a, const N: usize>(
+    data: &'a Value,
+    id: &str,
+    columns: [(&str, &str); N],
+    lang: Lang,
+) -> Result<Table<'a, N>> {
+    let sections = list(data, "sections").iter();
+    let mut tables = sections
+        .flat_map(|section| list(section, "blocks"))
+        .filter(|block| text(block, "id") == id);
+    let (Some(table), None) = (tables.next(), tables.next()) else {
+        return Err(RENDER);
+    };
+    let (mut places, mut titled) = ([0; N], Ok(()));
+    for (place, (key, label)) in places.iter_mut().zip(columns) {
+        let mut found = list(table, "columns").iter().enumerate();
+        let mut found = found.by_ref().filter(|(_, c)| text(c, "key") == key);
+        let (Some((at, column)), None) = (found.next(), found.next()) else {
+            return Err(RENDER);
+        };
+        if text(column, "label") != lang.t(label) {
+            titled = Err(RENDER);
+        }
+        *place = at;
+    }
+    Ok(Table {
+        places,
+        rows: list(table, "rows"),
+        titled,
+    })
+}
+
+fn cell(row: &Value, at: usize) -> Result<String> {
+    let Value::List(cells) = row else {
+        return Err(RENDER);
+    };
+    cells.get(at).map(super::super::py_str).ok_or(RENDER)
+}
+
 impl Forms {
     pub(super) fn new(calculated: &Json) -> Result<Self> {
         let mut years = Vec::new();
@@ -65,8 +116,8 @@ impl Forms {
             .collect();
     }
 
-    /// The E 1kv is about one year. Its overview and its proof page print the
-    /// fields.
+    /// The E 1kv is about one year. Its overview, its proof page and the table
+    /// a reader copies from print the fields.
     pub(super) fn check_e1kv(&self, data: &Value, lang: Lang, country: &str) -> Result<()> {
         let [form] = self.years.as_slice() else {
             return Err(BAD);
@@ -111,58 +162,81 @@ impl Forms {
                 return Err(BAD);
             }
         }
-        Ok(())
+        let columns = [
+            ("kennzahl", "col.kennzahl"),
+            ("amount_eur", "col.amount_eur"),
+        ];
+        let table = table(data, "e1kv_kennzahlen", columns, lang)?;
+        let [code_at, amount_at] = table.places;
+        let mut seen = Vec::new();
+        for row in table.rows {
+            let (code, shown) = (cell(row, code_at)?, cell(row, amount_at)?);
+            let sum = form.fields.iter().find(|(name, _)| *name == code);
+            // Kassiber fills no other field, so another amount there is not its own.
+            let fits = match sum {
+                Some((_, sum)) => Totals::printed(sum, lang)?.contains(&shown),
+                None => shown == "\u{2014}" || shown == lang.number(&Decimal::zero(), 2),
+            };
+            if !fits || seen.contains(&code) {
+                return Err(BAD);
+            }
+            seen.push(code);
+        }
+        let fields = &mut form.fields.iter();
+        if !fields.all(|(code, _)| seen.contains(code)) {
+            return Err(BAD);
+        }
+        table.titled
     }
 
     /// Germany's form has two tables with one row for each year.
     pub(super) fn check_anlage_so(&self, data: &Value, lang: Lang) -> Result<()> {
-        for (id, columns) in [
-            (
-                "anlage_so",
-                &[
-                    ("p23_proceeds", "proceeds"),
-                    ("p23_cost", "cost_basis"),
-                    ("p23_expenses", "expenses"),
-                    ("p23_net_gain", "gain_loss"),
-                ][..],
-            ),
-            (
-                "anlage_so_leistungen",
-                &[("p22_3_total", "services"), ("mining_total", "mining")],
-            ),
-        ] {
-            let sections = list(data, "sections").iter();
-            let mut tables = sections
-                .flat_map(|section| list(section, "blocks"))
-                .filter(|block| text(block, "id") == id);
-            let table = tables.next().ok_or(RENDER)?;
-            let (names, rows) = (list(table, "columns"), list(table, "rows"));
-            if tables.next().is_some() || rows.len() != self.years.len() {
-                return Err(RENDER);
+        let year = ("tax_year", "col.tax_year");
+        let sales = [
+            year,
+            ("p23_proceeds", "de.col.proceeds"),
+            ("p23_cost", "de.col.cost"),
+            ("p23_expenses", "de.col.expenses"),
+            ("p23_net_gain", "de.col.net_gain"),
+        ];
+        let fields = ["proceeds", "cost_basis", "expenses", "gain_loss"];
+        self.yearly(table(data, "anlage_so", sales, lang)?, fields, lang)?;
+        let income = [
+            year,
+            ("p22_3_total", "de.col.p22_3_total"),
+            ("mining_total", "de.col.mining"),
+        ];
+        let fields = ["services", "mining"];
+        self.yearly(
+            table(data, "anlage_so_leistungen", income, lang)?,
+            fields,
+            lang,
+        )
+    }
+
+    /// A table with the year first and then one amount for each of `fields`.
+    fn yearly<const N: usize, const M: usize>(
+        &self,
+        table: Table<'_, N>,
+        fields: [&str; M],
+        lang: Lang,
+    ) -> Result<()> {
+        if table.rows.len() != self.years.len() {
+            return Err(RENDER);
+        }
+        for (row, form) in table.rows.iter().zip(&self.years) {
+            if cell(row, table.places[0])? != form.year.to_string() {
+                return Err(BAD);
             }
-            let at = |key: &str| {
-                let found = names.iter().position(|column| text(column, "key") == key);
-                found.ok_or(RENDER)
-            };
-            let year = at("tax_year")?;
-            for (row, form) in rows.iter().zip(&self.years) {
-                let Value::List(cells) = row else {
-                    return Err(RENDER);
-                };
-                let cell = |at: usize| cells.get(at).map(super::super::py_str).ok_or(RENDER);
-                if cell(year)? != form.year.to_string() {
+            for (at, field) in table.places[1..].iter().zip(fields) {
+                let sum = form.fields.iter().find(|(name, _)| name == field);
+                let (_, sum) = sum.ok_or(BAD)?;
+                if !Totals::printed(sum, lang)?.contains(&cell(row, *at)?) {
                     return Err(BAD);
-                }
-                for (column, field) in columns {
-                    let sum = form.fields.iter().find(|(name, _)| name == field);
-                    let (_, sum) = sum.ok_or(BAD)?;
-                    if !Totals::printed(sum, lang)?.contains(&cell(at(column)?)?) {
-                        return Err(BAD);
-                    }
                 }
             }
         }
-        Ok(())
+        table.titled
     }
 }
 
@@ -199,6 +273,14 @@ mod tests {
             let label = lang.t(&format!("at.headline.{code}"));
             json!({"label": format!("{label} ({})", field(code)), "value": euro(shown)})
         });
+        let row =
+            |code: &str, amount: String| json!([get(&format!("row {code}"), code), "", amount]);
+        let mut rows: Vec<_> = amounts
+            .iter()
+            .map(|(code, amount)| row(code, get(&format!("table {code}"), &get(code, amount))))
+            .collect();
+        rows.push(row("803", get("table 803", "0,00")));
+        rows.push(row("175", get("table 175", "\u{2014}")));
         load(json!({
             "meta": {"keywords": ["kassiber", "austrian_e1kv", get("country", "at")]},
             "sections": [
@@ -207,6 +289,11 @@ mod tests {
                     {"label": lang.t("scope.method"), "value": get("method", "FIFO")},
                 ]}]},
                 {"id": "summary", "blocks": [{"items": items}]},
+                {"id": "form", "blocks": [{"id": "e1kv_kennzahlen", "columns": [
+                    {"key": "kennzahl", "label": get("label", lang.t("col.kennzahl"))},
+                    {"key": "field", "label": lang.t("col.field")},
+                    {"key": "amount_eur", "label": lang.t("col.amount_eur")},
+                ], "rows": rows}]},
             ],
             "check": {"facts": facts},
         }))
@@ -226,12 +313,25 @@ mod tests {
             ("176", "1,00"),
             ("801", "5,00"),
             ("page 174", "9.999.999,00"),
+            // The table a reader copies from, alone.
+            ("table 174", "9.999.999,00"),
+            ("table 801", "\u{2014}"),
+            // A field Kassiber never fills, one that is missing, and one twice.
+            ("table 803", "12,00"),
+            ("table 175", "12,00"),
+            ("row 174", "999"),
+            ("row 175", "174"),
             ("year", "2024"),
             ("method", "HIFO"),
             ("country", "de"),
         ] {
             assert_eq!(check(&[change]), Err(BAD), "{change:?}");
         }
+        // Another version may name a column otherwise. The reader compares then.
+        assert_eq!(check(&[("label", "Feld")]), Err(RENDER));
+        // A wrong figure is wrong under any title.
+        let both = [("label", "Feld"), ("table 174", "9.999.999,00")];
+        assert_eq!(check(&both), Err(BAD));
         // Another year's proof, and the totals of all years, prove no form.
         let two = json!({"method": "fifo", "years":
             [calculated["years"][0], calculated["years"][0]]});
@@ -248,27 +348,47 @@ mod tests {
             "proceeds": "182001600E-4", "cost_basis": "9000", "expenses": "15E-1",
             "gain_loss": "91986600E-4", "services": "12", "mining": "0"}}]}))
         .unwrap();
-        let table = |id: &str, keys: &[&str], cells: &[&str]| {
-            let columns: Vec<_> = keys.iter().map(|key| json!({"key": key})).collect();
+        let table = |id: &str, columns: &[(&str, &str)], cells: &[&str]| {
+            let columns = columns.iter();
+            let columns: Vec<_> = columns
+                .map(|(key, label)| json!({"key": key, "label": lang.t(label)}))
+                .collect();
             json!({"id": id, "columns": columns, "rows": [cells]})
         };
-        let check = |sale: [&str; 5], income: [&str; 3]| {
-            let keys = [
-                "tax_year",
-                "p23_proceeds",
-                "p23_cost",
-                "p23_expenses",
-                "p23_net_gain",
+        let sales = [
+            ("tax_year", "col.tax_year"),
+            ("p23_proceeds", "de.col.proceeds"),
+            ("p23_cost", "de.col.cost"),
+            ("p23_expenses", "de.col.expenses"),
+            ("p23_net_gain", "de.col.net_gain"),
+        ];
+        let printed = |sales: [(&str, &str); 5], sale: [&str; 5], income: [&str; 3]| {
+            let columns = [
+                ("tax_year", "col.tax_year"),
+                ("p22_3_total", "de.col.p22_3_total"),
+                ("mining_total", "de.col.mining"),
             ];
-            let sales = table("anlage_so", &keys, &sale);
-            let keys = ["tax_year", "p22_3_total", "mining_total"];
-            let services = table("anlage_so_leistungen", &keys, &income);
+            let sales = table("anlage_so", &sales, &sale);
+            let services = table("anlage_so_leistungen", &columns, &income);
             let data = load(json!({"sections": [{"blocks": [sales, services]}]}));
             forms.check_anlage_so(&data, lang)
         };
+        let check = |sale, income| printed(sales, sale, income);
         let sale = ["2024", "18.200,16", "9.000,00", "1,50", "9.198,66"];
         let income = ["2024", "12,00", "0,00"];
         assert_eq!(check(sale, income), Ok(()));
+        // Proceeds called costs and costs called proceeds, with every figure right.
+        let mut swapped = sales;
+        (swapped[1].1, swapped[2].1) = (sales[2].1, sales[1].1);
+        assert_eq!(printed(swapped, sale, income), Err(RENDER));
+        let mut wrong = sale;
+        wrong[4] = "9.999,00";
+        assert_eq!(printed(swapped, wrong, income), Err(BAD));
+        // The columns may stand in another order.
+        let (mut order, mut cells) = (sales, sale);
+        order.swap(1, 4);
+        cells.swap(1, 4);
+        assert_eq!(printed(order, cells, income), Ok(()));
         for at in 0..5 {
             let mut other = sale;
             other[at] = "2023";
