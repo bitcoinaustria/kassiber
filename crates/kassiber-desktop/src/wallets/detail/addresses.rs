@@ -410,7 +410,7 @@ fn branch_panel(a: &App, tk: &Tk, width: f32, height: f32, branch: usize, label:
         .role("region")
         .label(t(label))
         .w_full()
-        .gap(tk.r(0.35))
+        .gap(tk.r(0.375))
         .child(tools);
     if let Some(e) = &s.error {
         card = card.child(ui::strip(tk).child(crate::ui::error_line(tk, e)));
@@ -423,7 +423,7 @@ fn branch_panel(a: &App, tk: &Tk, width: f32, height: f32, branch: usize, label:
     let wide = width >= tk.r(if assessed { 60. } else { 47. });
     let caption = |s: &str| text(t(s)).font(tk.txs(500.)).color(tk.muted_fg);
     let mut head = ui::strip(tk)
-        .py(tk.r(0.8))
+        .py(tk.r(0.75))
         .child(caption("connections:explorer.index").w(tk.r(INDEX_W)))
         .child(caption("connections:explorer.address").grow(1.));
     if wide {
@@ -470,7 +470,7 @@ fn branch_panel(a: &App, tk: &Tk, width: f32, height: f32, branch: usize, label:
     let mut nav = row()
         .w_full()
         .center_y()
-        .gap(tk.r(0.8))
+        .gap(tk.r(0.75))
         .flex_wrap()
         .child(
             text(format!("#{start}–{}", end - 1))
@@ -616,7 +616,7 @@ fn address_row(
         .center_y()
         .gap(tk.r(0.75))
         .px(tk.r(1.))
-        .py(tk.r(0.85))
+        .py(tk.r(0.875))
         .key(format!("wa-row-{branch}-{index}"))
         .border_sides([0., 0., 1., 0.], tk.border.alpha(tk.border.a * 0.55));
     let line = if i == 0
@@ -634,7 +634,7 @@ fn address_row(
             .w(tk.r(INDEX_W)),
     );
     let label = a.wallets.detail.labels.of(addr);
-    let mut middle = col().grow(1.).w(0.).min_w(0.).gap(tk.r(0.27));
+    let mut middle = col().grow(1.).w(0.).min_w(0.).gap(tk.r(0.25));
     if let Some(label) = label {
         middle = middle.child(
             revealed(label, Cut::End)

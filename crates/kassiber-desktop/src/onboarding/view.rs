@@ -1034,7 +1034,7 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                         option
                             .fill(tk.fg.alpha(if tk.dark { 0.17 } else { 0.12 }))
                             .border(1., tk.fg.alpha(0.35))
-                            .gap(tk.r(0.3))
+                            .gap(tk.r(0.25))
                             .child(ic(&I::CHECK, tk.r(0.8), tk.fg))
                     } else {
                         option

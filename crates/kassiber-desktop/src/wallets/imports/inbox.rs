@@ -453,7 +453,7 @@ fn result_row(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item, bounds: Option<(i64
             row()
                 .center()
                 .size(tk.r(2.5), tk.r(2.5))
-                .radius(tk.r(0.6))
+                .radius(tk.r(0.625))
                 .fill(ink.alpha(0.09))
                 .child(ic(glyph, tk.r(1.3), ink))
                 .a11y_hidden()
@@ -468,7 +468,7 @@ fn result_row(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item, bounds: Option<(i64
     let mut source = col()
         .min_w(0.)
         .grow(1.)
-        .gap(tk.r(0.2))
+        .gap(tk.r(0.25))
         .child(text(name).font(tk.tbase(600.)).color(tk.fg).wrap());
     if !details.is_empty() {
         source = source.child(

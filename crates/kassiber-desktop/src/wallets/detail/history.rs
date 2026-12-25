@@ -114,7 +114,7 @@ pub fn view(app: &App, tk: &Tk, c: &Conn, chart_w: f32) -> El {
     };
     let mut head_left = row()
         .min_w(0.)
-        .gap(tk.r(0.65))
+        .gap(tk.r(0.625))
         .center_y()
         .flex_wrap()
         .child(title);
@@ -149,7 +149,7 @@ pub fn view(app: &App, tk: &Tk, c: &Conn, chart_w: f32) -> El {
     }
     let mut head = row()
         .w_full()
-        .gap(tk.r(0.6))
+        .gap(tk.r(0.625))
         .flex_wrap()
         .center_y()
         .justify_between()
@@ -228,10 +228,10 @@ pub fn view(app: &App, tk: &Tk, c: &Conn, chart_w: f32) -> El {
                 .key("wd-history-stale")
                 .role("alert")
                 .color(tk.destructive)
-                .mt(tk.r(0.45)),
+                .mt(tk.r(0.5)),
         );
     }
-    panel.child(body.mt(tk.r(0.45)))
+    panel.child(body.mt(tk.r(0.5)))
 }
 /// The balance as the wallet page's step chart; a click on the amount above it changes the unit.
 #[allow(clippy::too_many_arguments)]

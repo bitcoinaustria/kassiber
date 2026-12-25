@@ -501,7 +501,7 @@ pub fn body(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -> El
             .font(frame::label(tk))
             .color(tk.muted_fg)
             .single_line()
-            .mb(tk.r(0.3125)),
+            .mb(tk.r(0.25)),
         );
     let foot = col()
         .w_full()

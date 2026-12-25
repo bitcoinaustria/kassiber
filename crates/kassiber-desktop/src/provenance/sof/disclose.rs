@@ -1866,7 +1866,7 @@ pub fn export(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .child(
             col()
                 .w_full()
-                .gap(tk.r(0.4))
+                .gap(tk.r(0.375))
                 .child(
                     text(t(if completed_pdf.is_some() {
                         "sourceFunds:journey.savedDisclosures"

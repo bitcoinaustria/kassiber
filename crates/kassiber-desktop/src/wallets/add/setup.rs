@@ -1214,9 +1214,9 @@ fn review_card(a: &App, tk: &Tk, account: &public::Account) -> El {
     }
     let mut body = col()
         .w_full()
-        .gap(tk.r(0.55))
-        .padding(tk.r(0.9))
-        .radius(tk.r(0.65))
+        .gap(tk.r(0.5))
+        .padding(tk.r(0.875))
+        .radius(tk.r(0.625))
         .border(1., tk.border)
         .border_layout()
         .fill(tk.background)
@@ -1245,7 +1245,7 @@ fn review_card(a: &App, tk: &Tk, account: &public::Account) -> El {
         body = body.child(
             col()
                 .w_full()
-                .gap(tk.r(0.15))
+                .gap(tk.r(0.125))
                 .child(text(name).font(tk.txs(400.)).color(tk.muted_fg))
                 .child(
                     crate::ui::address::text(&addr.address)
@@ -1281,7 +1281,7 @@ fn descriptor_fields(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> V
                 row()
                     .key(format!("wallet-account-{i}"))
                     .w_full()
-                    .padding(tk.r(0.6))
+                    .padding(tk.r(0.625))
                     .border(1., tk.border)
                     .border_layout()
                     .radius(tk.r(0.5))

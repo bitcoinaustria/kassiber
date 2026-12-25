@@ -450,7 +450,7 @@ impl Popup {
         let children = self.children.into_iter().map(|(i, el)| {
             let Some(index) = i else { return el };
             let item = &self.items[index];
-            let mut el = el.radius(tk.r(0.4375));
+            let mut el = el.radius(tk.r(0.375));
             if item.enabled {
                 el = el.hover(highlight).focus_highlight(highlight);
                 if self.kind == Kind::Listbox && item.selected {

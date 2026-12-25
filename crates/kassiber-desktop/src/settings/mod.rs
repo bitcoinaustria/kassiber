@@ -1130,7 +1130,7 @@ fn results_list(app: &App, tk: &Tk) -> El {
     for (n, hit) in hits.into_iter().enumerate() {
         let mut item = col()
             .w_full()
-            .gap(tk.r(0.15))
+            .gap(tk.r(0.125))
             .padding(tk.r(0.5))
             .key(format!("set-result-{n}"))
             .radius(tk.r(0.5))
@@ -1198,7 +1198,7 @@ fn rail(app: &App, tk: &Tk, active: usize, width: f32) -> El {
                 .mb(tk.r(1.))
                 .on_press(|a: &mut App| subpage::leave(a, subpage::After::Close)),
         )
-        .child(input.mb(tk.r(1.125)))
+        .child(input.mb(tk.r(1.25)))
         .child(
             col()
                 .key(if searching { "set-hits" } else { "set-groups" })

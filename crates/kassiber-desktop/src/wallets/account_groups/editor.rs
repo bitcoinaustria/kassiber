@@ -258,9 +258,9 @@ fn row_for(e: &Editor, c: &Account, tk: &Tk) -> El {
         .disabled(!c.available)
         .h(tk.r(2.6))
         .center_y()
-        .px(tk.r(0.7))
-        .gap(tk.r(0.65))
-        .radius(tk.r(0.45))
+        .px(tk.r(0.75))
+        .gap(tk.r(0.625))
+        .radius(tk.r(0.5))
         .child(ui::checkbox_box(tk, selected, c.available))
         .child(
             revealed(c.name.clone(), Cut::Middle)
@@ -305,7 +305,7 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
     };
     let mut body = col()
         .w_full()
-        .gap(tk.r(0.8))
+        .gap(tk.r(0.75))
         .child(ui::dialog_header(tk, &title, &desc));
     if e.loading.is_some() {
         body = body.child(ui::skeleton(tk, None, tk.r(3.)));

@@ -97,7 +97,7 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
             .key("txd-details-explorer")
             .min_w(0.)
             .center_y()
-            .gap(tk.r(0.3))
+            .gap(tk.r(0.25))
             .radius(tk.r(0.25))
             .hover(tk.accent)
             .focus_ring(2., 2., tk.ring)

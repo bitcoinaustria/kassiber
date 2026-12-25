@@ -106,7 +106,7 @@ fn outcome(tk: &Tk, result: &str) -> El {
         .role("status")
         .label(format!("{title}. {detail}"))
         .w_full()
-        .gap(tk.r(0.6))
+        .gap(tk.r(0.625))
         .items_start()
         .child(crate::ui::ic(glyph, tk.r(1.1), ink))
         .child(
@@ -130,7 +130,7 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
         let label = label(name);
         col()
             .w_full()
-            .gap(tk.r(0.35))
+            .gap(tk.r(0.375))
             .child(ui::label(tk, &label))
             .child(ui::textarea(
                 tk,
@@ -146,12 +146,12 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
     let address = label("address");
     let mut body = col()
         .w_full()
-        .gap(tk.r(0.9))
+        .gap(tk.r(0.875))
         .child(ui::dialog_header(tk, &title, &label("about")))
         .child(
             col()
                 .w_full()
-                .gap(tk.r(0.35))
+                .gap(tk.r(0.375))
                 .child(ui::label(tk, &address))
                 .child(ui::input(
                     tk,

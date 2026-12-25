@@ -301,7 +301,7 @@ fn flow(
             Some(path) => col()
                 .min_w(0.)
                 .shrink()
-                .gap(tk.r(0.35))
+                .gap(tk.r(0.375))
                 .children(route::endpoints(path, key).map(endpoint)),
             None => endpoint(event),
         }
@@ -468,9 +468,9 @@ fn entry(tk: &Tk, marks: AssetMarks<'_>, v: &Value, i: usize, p: &State, width: 
     } else {
         marks.provider(tk, s(v, "provider"), 1.25)
     };
-    let meta = row().center_y().gap(tk.r(0.55)).children(icon).child(
+    let meta = row().center_y().gap(tk.r(0.5)).children(icon).child(
         if open && width >= tk.r(35.) {
-            row().center_y().flex_wrap().gap(tk.r(0.55))
+            row().center_y().flex_wrap().gap(tk.r(0.5))
         } else {
             col().gap(tk.r(0.125))
         }
@@ -479,7 +479,7 @@ fn entry(tk: &Tk, marks: AssetMarks<'_>, v: &Value, i: usize, p: &State, width: 
         .child(strong(tk, label).font(tk.tsm(if open { 600. } else { 500. })))
         .child(hint(tk, stamp)),
     );
-    let mut end = row().center_y().gap(tk.r(0.65)).justify_end();
+    let mut end = row().center_y().gap(tk.r(0.625)).justify_end();
     if let Some(path) = grouped {
         let rate = open.then(|| route::rate_label(tk, path)).flatten();
         end = end
@@ -541,7 +541,7 @@ fn entry(tk: &Tk, marks: AssetMarks<'_>, v: &Value, i: usize, p: &State, width: 
         .w_full()
         .key(format!("economics-{i}"))
         .reveal_group()
-        .px(tk.r(0.65))
+        .px(tk.r(0.625))
         .py(tk.r(0.625))
         .child(body)
         .role("button")
@@ -571,7 +571,7 @@ fn entry(tk: &Tk, marks: AssetMarks<'_>, v: &Value, i: usize, p: &State, width: 
         };
         outer = outer
             .fill(tk.card)
-            .radius(tk.r(0.65))
+            .radius(tk.r(0.625))
             .child(btn)
             .child(content.key(format!("economics-detail-{i}")));
     } else {
@@ -744,7 +744,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
                 .w_full()
                 .min_h(h)
                 .center()
-                .gap(tk.r(0.65))
+                .gap(tk.r(0.625))
                 .child(ui::loading(tk.r(1.5), tk.muted_fg))
                 .child(hint(tk, t("sourceFunds:case.loading"))),
         );
@@ -824,7 +824,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
         col()
             .key("economics-history")
             .w_full()
-            .gap(tk.r(0.3))
+            .gap(tk.r(0.25))
             .child(head)
             .children(
                 (can_compare(p, data) && p.show_comparison)
@@ -880,12 +880,12 @@ fn chart(tk: &Tk, marks: AssetMarks<'_>, p: &State, groups: &[Value], wide: bool
     let mut panel = surface(tk)
         .key("economics-comparison")
         .w_full()
-        .px(tk.r(0.9))
-        .py(tk.r(0.65))
-        .gap(tk.r(0.3));
+        .px(tk.r(0.875))
+        .py(tk.r(0.625))
+        .gap(tk.r(0.25));
     let header = line(tk).child(hint(tk, pay("annual"))).child(
         row()
-            .gap(tk.r(0.9))
+            .gap(tk.r(0.875))
             .child(ui::tag(
                 tk,
                 tk.sky.text,
@@ -929,7 +929,7 @@ fn chart(tk: &Tk, marks: AssetMarks<'_>, p: &State, groups: &[Value], wide: bool
                 col()
                     .shrink()
                     .min_w(0.)
-                    .gap(tk.r(0.1))
+                    .gap(tk.r(0.125))
                     .child(strong(tk, name.clone()))
                     .child(hint(tk, details.clone())),
             );
@@ -956,8 +956,8 @@ fn chart(tk: &Tk, marks: AssetMarks<'_>, p: &State, groups: &[Value], wide: bool
         panel = panel.child(
             item.key(format!("economic-group-{i}"))
                 .px(tk.r(0.5))
-                .py(tk.r(0.35))
-                .radius(tk.r(0.4))
+                .py(tk.r(0.375))
+                .radius(tk.r(0.375))
                 .fill(if selected { tk.accent } else { tk.card })
                 .hover(tk.row_hover)
                 .focus_highlight(tk.accent)

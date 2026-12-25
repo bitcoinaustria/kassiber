@@ -470,9 +470,9 @@ pub fn panel(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
         return row()
             .key("wd-activity-first")
             .w_full()
-            .gap(tk.r(0.95))
+            .gap(tk.r(1.0))
             .center_y()
-            .py(tk.r(0.95))
+            .py(tk.r(1.0))
             .child(
                 row()
                     .size(tk.r(2.2), tk.r(2.2))
@@ -544,8 +544,8 @@ pub(in crate::wallets) fn recent(app: &App, tk: &Tk, rows: &[Value], width: f32)
             .focusable(true)
             .on_press(move |a: &mut App| crate::txdetail::open(a, &id, "details"))
             .gap(tk.r(if narrow { 0.6 } else { 0.85 }))
-            .py(tk.r(0.7))
-            .px(tk.r(0.65))
+            .py(tk.r(0.75))
+            .px(tk.r(0.625))
             .child(flow_tile(tk, r.flow));
         let title = if hide {
             sensitive(r.counterparty.clone(), tk.tsm(540.), tk.fg, true).truncate()
@@ -555,10 +555,10 @@ pub(in crate::wallets) fn recent(app: &App, tk: &Tk, rows: &[Value], width: f32)
         let mut line = row()
             .w_full()
             .min_w(0.)
-            .gap(tk.r(0.45))
+            .gap(tk.r(0.5))
             .center_y()
             .child(title.shrink());
-        let mut sub = row().w_full().min_w(0.).gap(tk.r(0.45)).center_y().child(
+        let mut sub = row().w_full().min_w(0.).gap(tk.r(0.5)).center_y().child(
             tb::cell_text(
                 r.date.clone(),
                 tk.txs(400.).features("'tnum' 1"),
@@ -578,7 +578,7 @@ pub(in crate::wallets) fn recent(app: &App, tk: &Tk, rows: &[Value], width: f32)
                 line = line.child(state);
             }
         }
-        let mut values = col().items_end().gap(tk.r(0.18)).child(sensitive(
+        let mut values = col().items_end().gap(tk.r(0.25)).child(sensitive(
             r.amount,
             tk.tsm(560.).features("'tnum' 1"),
             amount_ink(tk, r.flow),
@@ -598,7 +598,7 @@ pub(in crate::wallets) fn recent(app: &App, tk: &Tk, rows: &[Value], width: f32)
                     .w(0.)
                     .grow(1.)
                     .min_w(0.)
-                    .gap(tk.r(0.19))
+                    .gap(tk.r(0.25))
                     .child(line)
                     .child(sub),
             )
@@ -821,7 +821,7 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
             tr_ = tr_.child(
                 row().w(w_date).pl(tk.r(1.0)).pr(tk.r(0.5)).child(
                     col()
-                        .gap(tk.r(0.1))
+                        .gap(tk.r(0.125))
                         .child(
                             text(r.date.clone())
                                 .font(tk.txs(400.0).features("'tnum' 1"))

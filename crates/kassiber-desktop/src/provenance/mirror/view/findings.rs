@@ -111,7 +111,7 @@ pub(super) fn summary(app: &App, tk: &Tk, rows: &[Value], head: &str) -> El {
             .gap(tk.r(0.75))
             .radius(tk.r(0.375))
             .px(tk.r(0.375))
-            .py(tk.r(0.3125))
+            .py(tk.r(0.25))
             .child(
                 text(label.clone())
                     .w(tk.r(7.))

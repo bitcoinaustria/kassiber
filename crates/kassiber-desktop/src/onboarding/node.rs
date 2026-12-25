@@ -918,7 +918,7 @@ fn storage_row(n: &State, tk: &Tk, editable: bool) -> El {
             ));
         }
     }
-    let mut area = col().w_full().gap(tk.r(0.35)).child(line);
+    let mut area = col().w_full().gap(tk.r(0.375)).child(line);
     if n.folder_error {
         area = area.child(note(tk, &t("onboarding:node.folderError")).color(tk.warn.text));
     } else if custom && n.status["stage"] != "drive" {
@@ -1011,7 +1011,7 @@ fn options(n: &State, tk: &Tk, running: bool) -> El {
     let mut area = col()
         .key("node-options")
         .w_full()
-        .gap(tk.r(0.35))
+        .gap(tk.r(0.375))
         .child(group);
     if n.login_error {
         area = area.child(note(tk, &t("onboarding:node.loginError")).color(tk.warn.text));
@@ -1024,7 +1024,7 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
     let stage = n.status["stage"].as_str().unwrap_or("idle");
     let running = active(stage);
     let enabled = n.request.is_none();
-    let mut content = col().w_full().gap(tk.r(0.85));
+    let mut content = col().w_full().gap(tk.r(0.875));
     if settings {
         let head = row()
             .w_full()
@@ -1079,7 +1079,7 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
         };
         col()
             .w_full()
-            .gap(tk.r(0.65))
+            .gap(tk.r(0.625))
             .padding(tk.r(1.0))
             .radius(tk.r(0.75))
             .border(1., tk.border)

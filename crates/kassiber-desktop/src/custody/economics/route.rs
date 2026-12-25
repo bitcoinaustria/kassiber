@@ -62,7 +62,7 @@ pub(super) fn preview(tk: &Tk, marks: AssetMarks<'_>, path: &Value, slot: f32) -
             .w_full()
             .h_full()
             .center()
-            .gap(tk.r(0.35))
+            .gap(tk.r(0.375))
             .on_reveal()
             .group_scale(1.06)
             .a11y_hidden()
@@ -276,7 +276,7 @@ pub(super) fn view(tk: &Tk, marks: AssetMarks<'_>, v: &Value, data: &Value, widt
     col()
         .key("economics-route")
         .w_full()
-        .gap(tk.r(0.35))
+        .gap(tk.r(0.375))
         .children(head)
         .child(rows)
 }
@@ -289,11 +289,11 @@ fn timeline(tk: &Tk, marks: AssetMarks<'_>, path: &Value, v: &Value, width: f32)
         let current = path["grouped"] != true && step["id"] == v["id"];
         let mut meta = col()
             .min_w(0.)
-            .gap(tk.r(0.1))
+            .gap(tk.r(0.125))
             .child(
                 row()
                     .center_y()
-                    .gap(tk.r(0.35))
+                    .gap(tk.r(0.375))
                     .children(marks.provider(tk, s(step, "provider"), 1.))
                     .child(
                         strong(tk, title(step))
@@ -335,7 +335,7 @@ fn timeline(tk: &Tk, marks: AssetMarks<'_>, path: &Value, v: &Value, width: f32)
             row()
                 .key(format!("route-step-{i}"))
                 .w_full()
-                .gap(tk.r(0.65))
+                .gap(tk.r(0.625))
                 .child(marker(tk, i, steps.len(), current, branch))
                 .child(body),
         );

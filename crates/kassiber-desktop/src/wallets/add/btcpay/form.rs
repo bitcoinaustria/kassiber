@@ -133,7 +133,7 @@ pub fn input(
         .key(key.to_owned())
         .single_line()
         .px(tk.r(0.75))
-        .py(tk.r(0.4))
+        .py(tk.r(0.375))
         .caret(tk.fg, tk.primary.alpha(0.3))
         .label(name.to_owned())
         .on_edit(access)

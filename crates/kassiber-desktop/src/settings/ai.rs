@@ -849,7 +849,7 @@ fn card(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Value) -> El {
         .child(
             row()
                 .w_full()
-                .py(tk.r(0.9375))
+                .py(tk.r(0.875))
                 .gap(tk.r(0.75))
                 .center_y()
                 .child(head_btn)
@@ -1340,7 +1340,7 @@ fn not_set_up(app: &App, tk: &Tk, rows: &[Value]) -> El {
         row()
             .key(key)
             .w_full()
-            .py(tk.r(0.9375))
+            .py(tk.r(0.875))
             .gap(tk.r(0.75))
             .center_y()
             .hover(tk.muted.alpha(0.4))
@@ -1988,7 +1988,7 @@ fn agents(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             g = g.row(
                 row()
                     .w_full()
-                    .py(tk.r(0.9375))
+                    .py(tk.r(0.875))
                     .child(code_block(app, tk, &key, &setup, copy_label)),
             );
         }

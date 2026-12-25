@@ -23,7 +23,7 @@ pub(super) fn summary(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
     let mut card = super::ui::card(tk)
         .key("wd-wallet-balance")
         .padding(pad)
-        .gap(tk.r(0.9))
+        .gap(tk.r(0.875))
         .child(super::hero::balance(app, tk, c, super::hero::BalanceLayout::Summary).0);
     if !app.prefs.hide_sensitive()
         && (super::history::has_history(app) || app.wallets.detail.history.failed())
@@ -81,7 +81,7 @@ pub(super) fn activity(app: &App, tk: &Tk, c: &Conn, width: f32, pending: Option
     col()
         .key("wd-activity")
         .w_full()
-        .gap(tk.r(0.45))
+        .gap(tk.r(0.5))
         .child(header)
         .child(txs::panel(app, tk, c, width))
 }

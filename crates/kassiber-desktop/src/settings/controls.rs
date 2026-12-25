@@ -41,7 +41,7 @@ pub fn muted(tk: &Tk, s: impl Into<String>) -> El {
 
 /// An inline message aligned with the preference rows.
 pub fn para(tk: &Tk, s: impl Into<String>, color: Color) -> El {
-    col().w_full().py(tk.r(0.9375)).child(
+    col().w_full().py(tk.r(0.875)).child(
         text(s.into())
             .font(tk.tsm(400.0))
             .color(color)
@@ -233,7 +233,7 @@ pub fn srow_a(
         row().center_y()
     }
     .w_full()
-    .py(tk.r(0.9375))
+    .py(tk.r(0.875))
     .gap(tk.r(if stacked { 0.625 } else { 1.5 }))
     .child(left);
     if !controls.is_empty() {
