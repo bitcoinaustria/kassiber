@@ -136,6 +136,11 @@ pub fn on_saved(app: &mut App, r: &Reply) {
         }
         return;
     }
+    let picked = app
+        .detail
+        .open
+        .as_deref()
+        .is_some_and(|o| super::loan::pending(app, o).is_some());
     let Some(o) = app.detail.open.as_mut() else {
         return;
     };
@@ -152,7 +157,8 @@ pub fn on_saved(app: &mut App, r: &Reply) {
     o.base = saved;
     // Edits made after the click were not sent: the panel stays (no close, no next row) so they
     // are not lost.
-    let kept = o.dirty().count > 0;
+    // Nor is a loan pick that still waits for its confirmation.
+    let kept = o.dirty().count > 0 || picked;
     let (close_after, next) = (o.close_after_save && !kept, o.next_after_save && !kept);
     app.refresh_reads();
     // The Review page re-reads its lists; "Save & next" picks the next row from what they return.
@@ -200,6 +206,32 @@ pub fn discard(app: &mut App) {
     o.save_error = None;
     let d = o.draft.clone();
     super::sync_edits(app, &d);
+}
+
+// ---- Stored review note ------------------------------------------------------------------------
+
+/// A review status an import, the assistant or an earlier version stored. It outranks the status
+/// Kassiber derives and can hold back a payment confirmation, so it must be removable.
+pub(super) fn review_note(r: &Value) -> bool {
+    draft::opt_s(r, "reviewStatus").is_some_and(|status| status != "completed")
+}
+
+pub(super) fn clear_review_note(app: &mut App) {
+    let Some(o) = app.detail.open.as_deref().filter(|o| !o.saving) else {
+        return;
+    };
+    let Some(r) = o.record.as_ref().filter(|r| review_note(r)) else {
+        return;
+    };
+    // A confirmed row is marked done, so importing the same file again does not flag it anew.
+    let status = if draft::f(r, "conf").is_some_and(|n| n > 0.0) {
+        json!("completed")
+    } else {
+        Value::Null
+    };
+    let args = json!({ "transaction": s(r, "id"), "review_status": status });
+    let kind = "ui.transactions.metadata.update";
+    send_for(app, kind, args, "txd.review_note", Value::Null);
 }
 
 // ---- Loans (§4.2, §4.5) ------------------------------------------------------------------------
@@ -776,6 +808,7 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
             if let Some(o) = panel_mut(app, &to) {
                 o.busy.loan = false;
             }
+            let done = err.is_none();
             match err {
                 Some(e) => toast_err(
                     app,
@@ -796,6 +829,9 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
                     "transactions:notification.loanUnmarked.title",
                     Some(t("transactions:notification.loanUnmarked.body")),
                 ),
+            }
+            if tag == "txd.loan_unmark" && done {
+                super::loan::unmarked(app, &to);
             }
             app.detail.loans = None;
             super::want_loans(app);
@@ -827,6 +863,13 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
             super::want_loans(app);
             app.refresh_reads();
         }
+        "txd.review_note" => match err {
+            Some(e) => toast_err(app, "common:state.somethingWentWrong", Some(e)),
+            None => {
+                app.refresh_reads();
+                reload_to(app, to);
+            }
+        },
         "txd.unpair" => {
             if let Some(o) = panel_mut(app, &to) {
                 o.busy.unpair = false;

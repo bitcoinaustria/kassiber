@@ -604,9 +604,9 @@ fn tab_strip(cx: &mut Cx<App>, tk: &Tk, o: &Open, linked_count: usize) -> El {
             b = b.hover(tk.fg.alpha(0.05));
         }
         let dirty = match tab {
-            Tab::Classify => d.label || d.tags || d.note || d.review_status,
+            Tab::Classify => d.label || d.tags || d.note,
             Tab::Pricing => d.pricing,
-            Tab::Tax => d.excluded || d.review_status || d.taxable || d.at,
+            Tab::Tax => d.excluded || d.taxable || d.at,
             _ => false,
         };
         if dirty {
@@ -818,18 +818,12 @@ fn status_body(tk: &Tk, o: &Open) -> El {
 }
 
 thread_local! {
-    static TAB_W: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
     static SCROLL_Y: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
 }
 
 /// The panel body's scroll offset as last drawn (graph focus gives it back on the way out).
 pub fn scroll_y() -> f32 {
     SCROLL_Y.with(|c| c.get())
-}
-
-/// Width of the active tab's panel (0 before the first layout).
-pub fn tab_width() -> f32 {
-    TAB_W.with(|c| c.get())
 }
 
 fn dock_width(app: &App, cx: &Cx<App>) -> f32 {
@@ -874,13 +868,11 @@ fn body(
     let linked_count = usize::from(r.get("pair").is_some_and(|p| p.is_object()))
         + usize::from(loan.is_some())
         + linked_loans.unwrap_or(0);
-    // The tab panel's width as laid out last frame: the web's `@container` queries inside the tabs
-    // (`@2xl` = 42 rem) read it through `tab_width()`.
+    // The tab panel's width as laid out last frame.
     let w = cx
         .layout_size(&format!("txd-tabpanel-{}", o.tab.code()))
         .map(|[w, _]| w)
         .unwrap_or(0.0);
-    TAB_W.with(|c| c.set(w));
     let tab_body: El = match o.tab {
         Tab::Details => super::tabs::details(app, tk, o, r, w),
         Tab::Classify => super::tabs::classify(app, tk, o, r, layer),
@@ -903,10 +895,6 @@ fn body(
         .child(super::rail::attachments(app, tk, o))
         .child(super::rail::history(app, tk, o));
     let mut left = col().w_full().min_w(0.0).gap(tk.r(1.0));
-    // A row-menu action opens its review above the graph, in the first viewport.
-    if o.collateral_first {
-        left = left.children(super::collateral::view(app, tk, o, r));
-    }
     if let Some(b) = super::header::banner(app, tk, o, r) {
         left = left.child(b);
     }
@@ -1229,6 +1217,9 @@ mod tests {
     fn return_after_changing_a_label_confirms_instead_of_reopening_the_list() {
         let mut rt = editor_window();
         rt.click("txd-label");
+        rt.frame(1. / 60.);
+        // Showing every label keeps the list open.
+        rt.click("txd-label-more");
         rt.frame(1. / 60.);
         rt.click("txd-label-opt-Review");
         rt.frame(1. / 60.);

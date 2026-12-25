@@ -46,6 +46,19 @@ fn fixture() -> Connection {
     }
     db
 }
+fn mark(db: &Connection, id: &str, mark_as: &str, loan: Option<&str>) {
+    kassiber_transactions::loans::execute(
+        db,
+        &SCOPE,
+        &kassiber_transactions::loans::Command::Mark {
+            txid: id.into(),
+            mark_as: mark_as.into(),
+            note: kassiber_pyjson::Value::Null,
+            loan_id: loan.map(str::to_owned),
+        },
+    )
+    .unwrap();
+}
 fn review(db: &Connection, id: &str) -> Value {
     to_json(&execute(db, &SCOPE, id, None).unwrap())
 }
@@ -434,4 +447,29 @@ fn a_collateral_return_that_is_short_blocks_comparisons() {
     };
     assert_eq!(compare(BTC), Ok(()));
     assert_eq!(compare(BTC / 10 * 9), Err("comparison_blocked".to_owned()));
+}
+
+#[test]
+fn a_borrowed_mark_can_be_rebooked_as_collateral_without_joining_its_old_loan() {
+    let db = fixture();
+    mark(&db, "post", "collateral", Some("old"));
+    mark(&db, "extra", "principal-repaid", Some("old"));
+    let plan = review(&db, "extra");
+    assert_eq!(plan["choices"].as_array().unwrap().len(), 2);
+    assert_eq!(plan["choices"][0]["after_msat"], "100000000000");
+    // New collateral: the mark is replaced and the open pledge stays as it was.
+    book_choice(&db, "extra", 0);
+    let marks = rows(
+        &db,
+        "SELECT role, COALESCE(loan_id,''), 0 FROM loan_legs
+         WHERE transaction_id='extra' AND deleted_at IS NULL",
+    );
+    assert_eq!(marks.len(), 1);
+    assert_eq!(review(&db, "extra")["remaining_msat"], "100000000000");
+    assert_eq!(review(&db, "post")["remaining_msat"], "100000000000");
+    // A collateral mark, unlike a borrowed one, still reserves its transaction.
+    assert!(review(&db, "extra")["choices"]
+        .as_array()
+        .unwrap()
+        .is_empty());
 }

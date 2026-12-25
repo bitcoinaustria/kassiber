@@ -156,7 +156,10 @@ fn inbox_opens_only_the_affected_collateral_entry_for_review() {
     let detail = rt.state.detail.open.as_ref().unwrap();
     assert_eq!(detail.query, "back");
     assert_eq!(detail.tab, crate::txdetail::Tab::Classify);
-    assert!(detail.collateral_first);
+    assert_eq!(
+        detail.loan_pick,
+        Some(crate::txdetail::loan::Loan::Collateral)
+    );
     assert!(
         !rt.state
             .sent

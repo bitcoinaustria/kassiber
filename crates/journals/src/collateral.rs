@@ -49,10 +49,14 @@ fn review(conn: &Connection, scope: &Scope<'_>, id: &str) -> Result<Value> {
             |r| r.get(0),
         )
         .map_err(database)?;
+    // Its own borrowed-Bitcoin mark is no link: the booking replaces it.
     let reserved: bool = conn
         .query_row(
             &format!(
-                "SELECT EXISTS(SELECT 1 FROM ({LINKED_TRANSACTIONS}) WHERE transaction_id=?2)"
+                "SELECT (SELECT count(*) FROM ({LINKED_TRANSACTIONS}) WHERE transaction_id=?2)
+                    > (SELECT count(*) FROM loan_legs WHERE profile_id=?1 AND transaction_id=?2
+                       AND deleted_at IS NULL
+                       AND role IN ('loan_principal_received','loan_principal_repaid'))"
             ),
             [profile, id],
             |r| r.get(0),
@@ -184,6 +188,19 @@ pub fn execute(conn: &Connection, scope: &Scope<'_>, id: &str, digest: Option<&s
     } else {
         "returned"
     };
+    // Only a borrowed-Bitcoin mark can be here. Remove it first, so the booking takes
+    // the loan of the confirmed choice and never the old mark's.
+    let marked: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM loan_legs
+             WHERE profile_id=? AND transaction_id=? AND deleted_at IS NULL)",
+            [scope.profile_id, id],
+            |r| r.get(0),
+        )
+        .map_err(database)?;
+    if marked {
+        loans::execute(conn, scope, &Command::Unmark { txid: id.into() })?;
+    }
     let mark = loans::execute(
         conn,
         scope,
