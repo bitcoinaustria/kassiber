@@ -172,8 +172,8 @@ pub(crate) fn fallback_rates(
         if result.contains_key(&asset) {
             continue;
         }
-        let rate = transaction_value(&row, "fiat_rate")?;
-        let total = transaction_value(&row, "fiat_value")?;
+        let rate = transaction_value(&row, "fiat_rate")?.filter(|r| *r > Decimal::zero());
+        let total = transaction_value(&row, "fiat_value")?.filter(|v| *v > Decimal::zero());
         let rate = match rate {
             Some(rate) => Some(rate),
             None => total
@@ -183,7 +183,8 @@ pub(crate) fn fallback_rates(
                         .div(&btc(int(&row, "amount"))?, &DECIMAL)
                         .map_err(arithmetic)
                 })
-                .transpose()?,
+                .transpose()?
+                .filter(|r| *r > Decimal::zero()),
         };
         if let Some(rate) = rate {
             result.insert(
@@ -214,13 +215,14 @@ pub(crate) fn fmv(
         cached.sort_by_key(|row| {
             std::cmp::Reverse(kassiber_rates::time::parse(&text(row, "timestamp")).unwrap())
         });
-        if let Some(row) = cached.first() {
-            if let Some(rate) = exact(row, "rate")? {
+        for row in &cached {
+            if let Some(rate) = exact(row, "rate")?.filter(|r| *r > Decimal::zero()) {
                 quotes.push((
                     rate,
                     kassiber_rates::time::parse(&text(row, "timestamp")).unwrap(),
                     "cache",
                 ));
+                break;
             }
         }
     }

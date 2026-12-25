@@ -119,9 +119,7 @@ fn year_of(date: &str) -> i64 {
     date.get(..4).and_then(|y| y.parse().ok()).unwrap_or(0)
 }
 
-fn add(a: &Decimal, b: &Decimal) -> Result<Decimal> {
-    a.add(b, &DECIMAL).map_err(arithmetic)
-}
+use crate::layer_reads::exact;
 
 /// The figures of every tax year the rows, income and fees fall in, in
 /// year order.
@@ -192,15 +190,6 @@ pub fn year_json(year: &Year) -> Result<serde_json::Value> {
         "network_fee_cost": money(&year.fee_cost)?,
         "digital_asset_question": if year.digital_asset_question() { "yes" } else { "no" },
     }))
-}
-
-fn exact(row: &Value, key: &str) -> Result<Decimal> {
-    let exact = value(row, &format!("{key}_exact"));
-    if truthy(exact) {
-        decimal(exact)
-    } else {
-        decimal(value(row, key))
-    }
 }
 
 /// The UTC calendar date of a stored timestamp.

@@ -654,8 +654,8 @@
   {
     "id": "cache-source",
     "file": "crates/reports/src/holdings.rs",
-    "find": "source ASC LIMIT 1",
-    "replace": "source DESC LIMIT 1",
+    "find": "fetched_at DESC, source ASC\"",
+    "replace": "fetched_at DESC, source DESC\"",
     "expect_failing": [
       "holdings_vectors"
     ],
@@ -2194,8 +2194,8 @@
   {
     "id": "history-transaction-value-amount",
     "file": "crates/reports/src/history.rs",
-    "find": "&msat(value(row, \"amount\"))?",
-    "replace": "&decimal(value(row, \"amount\"))?",
+    "find": "let qty = msat(value(row, \"amount\")).ok()?;",
+    "replace": "let qty = decimal(value(row, \"amount\")).ok()?;",
     "expect_failing": [
       "history_quote_vectors"
     ],

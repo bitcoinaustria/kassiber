@@ -214,12 +214,30 @@ fn transaction_quotes(conn: &Connection, profile: &str, needed: bool) -> Result<
         if !needed { return Ok(()); }
         // Historical Python reads these stored numeric columns, not *_exact.
         let rate = if !matches!(value(row, "fiat_rate"), Value::Null) {
-            decimal(value(row, "fiat_rate"))?
-        } else if truthy(value(row, "amount")) {
-            decimal(value(row, "fiat_value"))?
-                .div(&msat(value(row, "amount"))?, &DECIMAL)
-                .map_err(arithmetic)?
+            let r = decimal(value(row, "fiat_rate"))?;
+            if r > Decimal::zero() {
+                Some(r)
+            } else {
+                None
+            }
         } else {
+            None
+        }
+        .or_else(|| {
+            if matches!(value(row, "fiat_value"), Value::Null) || !truthy(value(row, "amount")) {
+                return None;
+            }
+            let total = decimal(value(row, "fiat_value")).ok()?;
+            if total <= Decimal::zero() {
+                return None;
+            }
+            let qty = msat(value(row, "amount")).ok()?;
+            total
+                .div(&qty, &DECIMAL)
+                .ok()
+                .filter(|r| *r > Decimal::zero())
+        });
+        let Some(rate) = rate else {
             return Ok(());
         };
         quotes.push(Quote {
@@ -247,7 +265,9 @@ fn cached_quotes(
         for row in sql::optional_rows(conn,"SELECT timestamp,rate,rate_exact FROM rates_cache WHERE pair=? AND timestamp<=? ORDER BY timestamp ASC,CASE WHEN source='manual' THEN 1 ELSE 0 END ASC,fetched_at ASC,source DESC",[pair,stamp(end)?])? {
             let raw = if matches!(value(&row,"rate_exact"), Value::Null) { value(&row,"rate") } else { value(&row,"rate_exact") };
             if matches!(raw, Value::Null) { continue; }
-            quotes.push(Quote { at: parse(value(&row,"timestamp"),"rate_timestamp")?.unwrap(), asset: asset.clone(), rate: decimal(raw)? });
+            let rate = decimal(raw)?;
+            if rate <= Decimal::zero() { continue; }
+            quotes.push(Quote { at: parse(value(&row,"timestamp"),"rate_timestamp")?.unwrap(), asset: asset.clone(), rate });
         }
     }
     quotes.sort_by_key(|quote| quote.at);

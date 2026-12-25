@@ -955,7 +955,7 @@ fn duplicate_adjustment(
 fn latest_rate(conn: &Connection, pair: &str) -> Result<Option<Value>> {
     Ok(rows(
         conn,
-        "SELECT pair, timestamp, rate, source, fetched_at, granularity, method FROM rates_cache WHERE pair = ? \
+        "SELECT pair, timestamp, rate, source, fetched_at, granularity, method FROM rates_cache WHERE pair = ? AND rate > 0 \
          ORDER BY timestamp DESC, CASE WHEN source = 'manual' THEN 0 ELSE 1 END ASC, fetched_at DESC, source ASC LIMIT 1",
         [pair],
     )?
@@ -968,28 +968,28 @@ fn latest_transaction_rate(conn: &Connection, profile: &str, fiat: &str) -> Resu
         conn,
         &format!(
             "SELECT fiat_rate FROM transactions WHERE profile_id = ? AND excluded = 0 AND asset = 'BTC' AND fiat_currency = ? \
-             AND fiat_rate IS NOT NULL ORDER BY {} LIMIT 1",
+             AND fiat_rate > 0 ORDER BY {} LIMIT 1",
             kassiber_store::transaction_order::transaction_order_sql("transactions", true)
         ),
         [profile, fiat],
     )?
     .first()
     {
-        Some(row) => float(&val(row, "fiat_rate")),
+        Some(row) => {
+            let r = float(&val(row, "fiat_rate"))?;
+            Ok(if r.is_finite() && r > 0.0 { r } else { 0.0 })
+        }
         None => Ok(0.0),
     }
 }
-/// `_latest_rate(pair) or _latest_transaction_rate(...)`: a zero cached
+/// `_latest_rate(pair) or _latest_transaction_rate(...)`: a non-positive cached
 /// rate falls back to the transaction rate.
 fn price(conn: &Connection, pair: &str, profile: &str, fiat: &str) -> Result<f64> {
     let cached = match latest_rate(conn, pair)? {
         Some(row) => float(&val(&row, "rate"))?,
         None => 0.0,
     };
-    if cached != 0.0 && !cached.is_nan() {
-        return Ok(cached);
-    }
-    if cached.is_nan() {
+    if cached.is_finite() && cached > 0.0 {
         return Ok(cached);
     }
     latest_transaction_rate(conn, profile, fiat)
@@ -1274,11 +1274,12 @@ fn completeness(
         conn,
         &format!(
             "SELECT COUNT(*) AS count, MIN(t.occurred_at) AS earliest_at FROM transactions t WHERE t.profile_id = ? \
-             AND t.excluded = 0 AND (t.amount > 0 OR t.fee > 0) AND {} \
+             AND t.excluded = 0 AND (t.amount > 0 OR t.fee > 0) AND {} AND NOT {} \
              AND NOT EXISTS (SELECT 1 FROM journal_quarantines q WHERE q.profile_id = t.profile_id \
              AND q.transaction_id = t.id AND q.reason = 'pending_onchain_confirmation' \
              AND t.confirmed_at IS NULL AND t.asset IN ('BTC', 'LBTC') AND COALESCE(t.review_status,'') = '')",
-            kassiber_rates::missing_price_sql("t.")
+            kassiber_rates::missing_price_sql("t."),
+            kassiber_rates::own_transfer_receipt_sql("t")
         ),
         [profile],
     )?;
@@ -1843,10 +1844,15 @@ fn portfolio_series(
         };
         tx_days.insert(day.clone());
         *raw_deltas.entry(day.clone()).or_default() += signed(row)?;
-        // `_rate_from_transaction(row)`.
-        let rate = if val(row, "fiat_rate") != Value::Null {
-            Some(float(&val(row, "fiat_rate"))?)
-        } else if val(row, "fiat_value") != Value::Null {
+        // `_rate_from_transaction(row)`: a non-positive rate or value is no price.
+        let mut rate = if val(row, "fiat_rate") != Value::Null {
+            let r = float(&val(row, "fiat_rate"))?;
+            (r.is_finite() && r > 0.0).then_some(r)
+        } else {
+            None
+        };
+        if rate.is_none() && val(row, "fiat_value") != Value::Null {
+            let total = float(&val(row, "fiat_value"))?;
             let priced = kassiber_pydecimal::RowAmounts::from_row(
                 &text(row, "direction"),
                 msat(&val(row, "amount"))?,
@@ -1855,14 +1861,13 @@ fn portfolio_series(
             )
             .principal;
             let amount = btc(priced);
-            if amount != 0.0 {
-                Some(float(&val(row, "fiat_value"))?.abs() / amount)
-            } else {
-                None
+            if total.is_finite() && total > 0.0 && amount > 0.0 {
+                let derived = total / amount;
+                if derived.is_finite() && derived > 0.0 {
+                    rate = Some(derived);
+                }
             }
-        } else {
-            None
-        };
+        }
         if let Some(rate) = rate {
             rates_by_day.insert(day, rate);
         }
@@ -1891,7 +1896,7 @@ fn portfolio_series(
             conn,
             "WITH keyed AS (SELECT CASE WHEN source = 'kraken-csv' AND granularity = 'daily' AND method = 'ohlcvt_csv' \
              THEN date(timestamp, '-1 day') ELSE substr(timestamp, 1, 10) END AS rate_day, timestamp, rate, source, fetched_at, \
-             granularity, method FROM rates_cache WHERE pair = ? AND timestamp >= ?), ranked AS (SELECT rate_day, timestamp, rate, \
+             granularity, method FROM rates_cache WHERE pair = ? AND timestamp >= ? AND rate > 0), ranked AS (SELECT rate_day, timestamp, rate, \
              source, fetched_at, granularity, method, ROW_NUMBER() OVER (PARTITION BY rate_day ORDER BY CASE WHEN source = 'manual' \
              AND timestamp LIKE substr(timestamp, 1, 10) || 'T00:00:00%' THEN 0 WHEN granularity = 'daily' THEN 1 ELSE 2 END ASC, \
              timestamp DESC, CASE WHEN source = 'manual' THEN 0 ELSE 1 END ASC, fetched_at DESC, source ASC) AS rn FROM keyed) \
@@ -3727,5 +3732,53 @@ mod other_asset_tests {
         assert_eq!(val(eth, "marketValue"), Value::Float(6_000.0));
         // A partial basis gives no unrealized result.
         assert_eq!(val(eth, "unrealized"), Value::Null);
+    }
+
+    #[test]
+    fn linked_own_transfer_receipt_does_not_mark_completeness_missing_prices() {
+        let (_root, book) = book();
+        let conn = book.connection();
+        conn.execute_batch(
+            "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,fee,fiat_currency,fiat_rate,fiat_value,created_at) VALUES
+                 ('buy','ws','p','w','buy','2024-01-01T10:00:00Z','inbound','BTC',100000000000,0,'EUR',50000,50000,'t'),
+                 ('send','ws','p','w','send','2024-02-01T10:00:00Z','outbound','BTC',40000000000,10000000,'EUR',58000,23200,'t'),
+                 ('recv','ws','p','v','recv','2024-02-01T10:00:00Z','inbound','BTC',40000000000,0,NULL,NULL,NULL,'t');
+             INSERT INTO custody_components(id,lineage_id,workspace_id,profile_id,revision,component_type,conservation_mode,state,created_at) VALUES
+                 ('comp','lin','ws','p',1,'transfer','quantity','active','t');
+             INSERT INTO custody_component_legs(id,component_id,workspace_id,profile_id,ordinal,role,rail,asset,exposure,conservation_unit,amount_msat,transaction_id,anchor_transaction_id,wallet_id,created_at) VALUES
+                 ('src','comp','ws','p',0,'source','onchain','BTC','BTC','msat',40000000000,'send','send','w','t'),
+                 ('dst','comp','ws','p',1,'destination','onchain','BTC','BTC','msat',40000000000,'recv','recv','v','t');",
+        )
+        .unwrap();
+        let freshness = dict([
+            ("quarantine_count", 0.into()),
+            ("needs_processing", Value::Bool(false)),
+        ]);
+        let comp = completeness(conn, "p", &freshness, 0.9999, false).unwrap();
+        assert_eq!(val(&comp, "missingPriceCount"), Value::Int(0.into()));
+        assert_eq!(val(&comp, "state"), s("complete"));
+        assert_eq!(val(&comp, "reasons"), Value::List(vec![]));
+    }
+
+    #[test]
+    fn non_positive_prices_are_ignored_in_overview_pricing_and_series() {
+        let (_root, book) = book();
+        let conn = book.connection();
+        conn.execute_batch(
+            "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,fee,fiat_currency,fiat_rate,fiat_value,created_at) VALUES
+                 ('b1','ws','p','w','b1','2024-01-10T10:00:00Z','inbound','BTC',100000000000,0,'EUR',40000,40000,'2024-01-10'),
+                 ('s1','ws','p','w','s1','2024-06-10T10:00:00Z','outbound','BTC',50000000000,0,'EUR',0,0,'2024-06-10');
+             INSERT INTO rates_cache(pair,timestamp,rate,rate_exact,source,fetched_at) VALUES
+                 ('BTC-EUR','2024-06-11T10:00:00Z',0,'0','manual','2024-06-11T10:00:00Z');",
+        )
+        .unwrap();
+        assert!(latest_rate(conn, "BTC-EUR").unwrap().is_none());
+        assert_eq!(latest_transaction_rate(conn, "p", "EUR").unwrap(), 40_000.0);
+        assert_eq!(price(conn, "BTC-EUR", "p", "EUR").unwrap(), 40_000.0);
+        let series = portfolio_series(conn, "p", &s("EUR"), 0.0, 0.5, 20_000.0, false).unwrap();
+        assert_eq!(series.len(), 2);
+        assert_eq!(val(&series[0], "priceEur"), Value::Float(40_000.0));
+        // Zero-priced day carries forward the prior positive price instead of collapsing to 0.
+        assert_eq!(val(&series[1], "priceEur"), Value::Float(40_000.0));
     }
 }

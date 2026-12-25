@@ -340,9 +340,9 @@ fn rates(
                 .filter_map(|r| kassiber_rates::time::parse(&text(&r, "timestamp")).filter(|ts| *ts < end).map(|ts| (ts, r)))
                 .collect();
             quotes.sort_by_key(|a| std::cmp::Reverse(a.0));
-            let cached = quotes.into_iter().next().map(|(_, r)| r);
-            if let Some(row) = cached {
-                if let Some(rate) = optional(&row, "rate")? {
+            let mut found_cache = false;
+            for (_, row) in quotes {
+                if let Some(rate) = optional(&row, "rate")?.filter(|r| *r > Decimal::zero()) {
                     result.insert(
                         asset.clone(),
                         dict([
@@ -358,32 +358,37 @@ fn rates(
                             ("timestamp", value(&row, "timestamp").clone()),
                         ]),
                     );
-                    continue;
+                    found_cache = true;
+                    break;
                 }
+            }
+            if found_cache {
+                continue;
             }
         }
         let params = std::iter::once(text(profile, "id"))
             .chain(spellings.iter().cloned())
             .chain(std::iter::once(period.end.clone()));
-        let sql = format!("SELECT occurred_at,{} AS amount,fiat_rate,fiat_rate_exact,fiat_value,fiat_value_exact FROM transactions WHERE profile_id=? AND excluded=0 AND asset IN ({}) AND occurred_at<? AND (fiat_rate IS NOT NULL OR fiat_value IS NOT NULL) AND {} ORDER BY {} LIMIT 1", kassiber_pydecimal::principal_msat_sql("transactions"), vec!["?";spellings.len()].join(","), kassiber_store::price_currency::price_in_book_currency_sql("transactions"), kassiber_store::transaction_order::transaction_order_sql("transactions", true));
-        if let Some(row) = rows(
+        let sql = format!("SELECT occurred_at,{} AS amount,fiat_rate,fiat_rate_exact,fiat_value,fiat_value_exact FROM transactions WHERE profile_id=? AND excluded=0 AND asset IN ({}) AND occurred_at<? AND (fiat_rate IS NOT NULL OR fiat_value IS NOT NULL) AND {} ORDER BY {}", kassiber_pydecimal::principal_msat_sql("transactions"), vec!["?";spellings.len()].join(","), kassiber_store::price_currency::price_in_book_currency_sql("transactions"), kassiber_store::transaction_order::transaction_order_sql("transactions", true));
+        for row in rows(
             conn,
             &sql,
             kassiber_store::rusqlite::params_from_iter(params),
-        )?
-        .first()
-        {
-            let rate = optional(row, "fiat_rate")?;
-            let cash = optional(row, "fiat_value")?;
+        )? {
+            let rate = optional(&row, "fiat_rate")?.filter(|r| *r > Decimal::zero());
+            let cash = optional(&row, "fiat_value")?.filter(|v| *v > Decimal::zero());
             let rate = match (rate, cash) {
-                (None, Some(cash)) if truthy(value(row, "amount")) => Some(
+                (Some(rate), _) => Some(rate),
+                (None, Some(cash)) if truthy(value(&row, "amount")) => Some(
                     cash.div(
-                        &Asset::new(spellings.first().unwrap()).quantity(&number(row, "amount"))?,
+                        &Asset::new(spellings.first().unwrap())
+                            .quantity(&number(&row, "amount"))?,
                         &DECIMAL,
                     )
                     .map_err(arithmetic)?,
-                ),
-                (rate, _) => rate,
+                )
+                .filter(|r| *r > Decimal::zero()),
+                (None, _) => None,
             };
             if let Some(rate) = rate {
                 result.insert(
@@ -391,9 +396,10 @@ fn rates(
                     dict([
                         ("rate", s(rate.to_string())),
                         ("source", s("transaction price")),
-                        ("timestamp", value(row, "occurred_at").clone()),
+                        ("timestamp", value(&row, "occurred_at").clone()),
                     ]),
                 );
+                break;
             }
         }
     }
