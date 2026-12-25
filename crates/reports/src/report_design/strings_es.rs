@@ -99,7 +99,7 @@ pub static ES: &[(&str, &str)] = &[
     ("proof.funds.open", "Entradas no trazadas"),
     ("proof.funds.since", "Desde"),
     ("proof.funds.txid", "TXID del depósito"),
-    ("proof.challenge", "No se fíe de esta página. Compruébelo."),
+    ("proof.challenge", "Don’t Trust, Verify"),
     ("proof.verify", "Compruebe el PDF original allí o en Kassiber."),
     ("check.preview", "Solo vista previa"),
     ("check.on_export", "El código QR se genera al exportar el PDF."),

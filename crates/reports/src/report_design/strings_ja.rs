@@ -99,7 +99,7 @@ pub static JA: &[(&str, &str)] = &[
     ("proof.funds.open", "未追跡の入力"),
     ("proof.funds.since", "最も古い年"),
     ("proof.funds.txid", "入金のTXID"),
-    ("proof.challenge", "このページを信じず、ご自身で検証を。"),
+    ("proof.challenge", "Don’t Trust, Verify"),
     ("proof.verify", "元のPDFは上のページまたはKassiberで確認できます。"),
     ("check.preview", "プレビューのみ"),
     ("check.on_export", "PDFのエクスポート時にQRコードが生成されます。"),

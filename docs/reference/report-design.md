@@ -522,7 +522,8 @@ column names except the unit suffixes and the added `status` above, and every
 The default save creates only a comparison code. When the sender asks for a
 [Kassiber Proof](kassiber-proof.md), the PDF ends with a page under the Kassiber
 Proof wordmark that says in one sentence what the proof shows, prints the
-proven figures and carries the QR code. It uses
+proven figures and carries the QR code above the words *Don’t Trust, Verify*,
+which stay in English in every language. It uses
 the head, figure box and footer of the other pages. The black hole fades out
 inside the margins, so the page prints well. The proof
 itself sits after the last trailer dictionary. Workbooks and ZIPs carry it in
