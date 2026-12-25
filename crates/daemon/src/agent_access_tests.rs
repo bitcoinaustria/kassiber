@@ -1243,16 +1243,23 @@ fn an_assistant_proof_leaves_the_request_loop_free_and_ends_with_the_book() {
     let second = step(&mut daemon, JobStep::Start(&args));
     assert_eq!(second, Err("proof_busy".into()));
     finish.store(1, SeqCst);
-    let answer = loop {
-        match step(&mut daemon, JobStep::Ask(first)) {
-            Ok(Err(_)) => std::thread::sleep(std::time::Duration::from_millis(2)),
+    let answer = |daemon: &mut Daemon, id| loop {
+        match step(daemon, JobStep::Ask(id)) {
+            Ok(Err(_)) => std::thread::yield_now(),
             done => break done,
         }
     };
-    assert_eq!(answer, Ok(Ok(dict([("proof", Value::Bool(true))]))));
+    let done = Ok(Ok(dict([("proof", Value::Bool(true))])));
+    assert_eq!(answer(&mut daemon, first), done);
+    // Whoever has the answer can start the next one at once.
+    let mut last = first;
+    for _ in 0..500 {
+        last = start(&mut daemon);
+        assert_eq!(answer(&mut daemon, last), done);
+    }
     finish.store(0, SeqCst);
     // An answer is given once.
-    let again = step(&mut daemon, JobStep::Ask(first));
+    let again = step(&mut daemon, JobStep::Ask(last));
     assert_eq!(again, Err("proof_stopped".into()));
 
     // The user stops the chat.

@@ -210,27 +210,36 @@ type Job = Box<dyn FnOnce(&(dyn Fn() -> bool + Sync)) -> Result<Value, AppError>
 /// waits for each to answer. A cancelled one answers so at its next step.
 #[derive(Default)]
 pub(crate) struct Previews {
-    running: Vec<(Arc<AtomicBool>, std::thread::JoinHandle<()>)>,
+    running: Vec<Running>,
+}
+
+struct Running {
+    cancelled: Arc<AtomicBool>,
+    /// The work is over. Its answer leaves only after that, so whoever has the
+    /// answer can start the next one.
+    ended: Arc<AtomicBool>,
+    worker: std::thread::JoinHandle<()>,
 }
 
 impl Previews {
     pub(crate) fn busy(&self) -> bool {
-        self.running.iter().any(|(_, worker)| !worker.is_finished())
+        let ended = |run: &Running| run.ended.load(Ordering::SeqCst);
+        !self.running.iter().all(ended)
     }
 
     /// Cancel every running preview without waiting for it.
     pub(crate) fn cancel(&mut self) {
-        for (cancelled, _) in &self.running {
-            cancelled.store(true, Ordering::SeqCst);
+        for run in &self.running {
+            run.cancelled.store(true, Ordering::SeqCst);
         }
-        self.running.retain(|(_, worker)| !worker.is_finished());
+        self.running.retain(|run| !run.worker.is_finished());
     }
 
     /// Cancel every running preview and wait until each has answered.
     pub(crate) fn stop(&mut self) {
         self.cancel();
-        for (_, worker) in self.running.drain(..) {
-            let _ = worker.join();
+        for run in self.running.drain(..) {
+            let _ = run.worker.join();
         }
     }
 
@@ -294,16 +303,22 @@ impl Previews {
         done: impl FnOnce(std::thread::Result<Result<Value, AppError>>) + Send + 'static,
     ) -> Result<(), AppError> {
         let cancelled = Arc::new(AtomicBool::new(false));
-        let flag = cancelled.clone();
+        let ended = Arc::new(AtomicBool::new(false));
+        let (stop, over) = (cancelled.clone(), ended.clone());
         let worker = std::thread::Builder::new()
             .name("kassiber-desktop-job".into())
             .spawn(move || {
-                done(catch_unwind(AssertUnwindSafe(|| {
-                    job(&|| flag.load(Ordering::SeqCst))
-                })))
+                let job = AssertUnwindSafe(|| job(&|| stop.load(Ordering::SeqCst)));
+                let outcome = catch_unwind(job);
+                over.store(true, Ordering::SeqCst);
+                done(outcome)
             })
             .map_err(|_| AppError::new("internal_error", "Could not start the request"))?;
-        self.running.push((cancelled, worker));
+        self.running.push(Running {
+            cancelled,
+            ended,
+            worker,
+        });
         Ok(())
     }
 }
