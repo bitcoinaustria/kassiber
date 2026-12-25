@@ -19,6 +19,11 @@ Remembered column matchings use the settings key
 ignore it. It moves with a separated book. A full data wipe and deleting the
 book remove it.
 
+The settings key `import.holds.profile.<id>` keeps, for each row an import held
+for review, the transactions it may repeat. It follows the same rules. An older
+build ignores it, so including a held row there does not set the other one
+aside.
+
 This matrix defines the database-upgrade stop state for the custody-lineage
 overhaul. “Tested” means an automated test opens the fixture with current code
 and asserts the resulting behavior, not merely that schema creation succeeds.

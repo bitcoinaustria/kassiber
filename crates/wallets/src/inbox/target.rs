@@ -21,6 +21,8 @@ pub(super) struct Conflict {
     /// It moves the coins of a stored row the file does not otherwise repeat,
     /// only told differently.
     pub same_coins: bool,
+    /// The stored row it is like, where only one can be meant.
+    pub like: Option<String>,
 }
 
 #[derive(Default)]
@@ -43,6 +45,7 @@ struct Prior {
 }
 
 struct Stored {
+    id: String,
     wallet: String,
     proof: Option<repeat::Proof>,
     terms: Option<Terms>,
@@ -97,6 +100,7 @@ impl Prior {
                 .entry(Self::slot(&row))
                 .or_default()
                 .push(Stored {
+                    id: string(&row, "id"),
                     wallet: wallet.clone(),
                     proof,
                     terms: Terms::of(format.name(), &row),
@@ -259,12 +263,14 @@ pub(super) fn evidence(
             break;
         }
         let f = &record.fields;
-        let mut conflict = |wallets, reason, same_coins| {
+        let mut like = None;
+        let mut conflict = |wallets, reason, same_coins, like: &Option<String>| {
             found.conflicts.push(Conflict {
                 at: *at,
                 wallets,
                 reason,
                 same_coins,
+                like: like.clone(),
             });
         };
         let reference = swaps.conflicts(format, f);
@@ -285,7 +291,7 @@ pub(super) fn evidence(
                         one && (stored.zip(Terms::read(format, row)))
                             .is_some_and(|(stored, row)| stored.same_quantity(&row))
                     });
-                    conflict([id.clone()].into(), "changed", same);
+                    conflict([id.clone()].into(), "changed", same, &like);
                 }
             }
             if !holders.is_empty() {
@@ -309,25 +315,28 @@ pub(super) fn evidence(
         };
         if reference {
             let same = prior.same_coins(format, row, &receipts);
-            conflict(BTreeSet::new(), "reference", same);
+            conflict(BTreeSet::new(), "reference", same, &like);
             continue;
         }
         let Some(occupied) = prior.slots.get(&Prior::slot(f)) else {
             continue;
         };
         let wallets: BTreeSet<_> = occupied.iter().map(|row| row.wallet.clone()).collect();
+        if let [only] = &occupied[..] {
+            like = Some(only.id.clone());
+        }
         if let Some(ids) = proof.and_then(|key| prior.excluded.get(&key)) {
-            conflict(ids.clone(), "excluded", false);
+            conflict(ids.clone(), "excluded", false, &like);
         } else if let Some(ids) = proof.and_then(|key| prior.owners.get(&key)) {
             found.wallets.extend(ids.iter().cloned());
         } else if format == Format::LedgerLive {
             if !(prior.different_operation(f) || prior.additional_account(f)) {
                 let same = prior.same_coins(format, row, &receipts);
-                conflict(wallets, "same_time", same);
+                conflict(wallets, "same_time", same, &like);
             }
         } else if !own_id(f) {
             let same = prior.same_coins(format, row, &receipts);
-            conflict(wallets, "same_time", same);
+            conflict(wallets, "same_time", same, &like);
         }
     }
     Ok(found)
@@ -361,75 +370,57 @@ pub(super) fn same_bytes(
 /// The purchases of a tax tool's export that look like a stored purchase
 /// moved to another date: `wallet` holds one the export no longer has, and
 /// the export has one with the same details the wallet never had. Whole
-/// histories and subsets of them do neither. A transfer can recur with every
-/// detail but its date, such as one withdrawal a year, so for transfers only
-/// dates within the export's own range count as gone.
+/// histories and subsets of them do neither. Returns the stored one with each.
+/// A transfer recurs with every detail but its date, such as one withdrawal a
+/// year, so only another time of that day moves it (`gaps::shifted`).
 pub(super) fn redated(
     conn: &Connection,
     wallet: &str,
     format: Format,
     records: &[Normal],
-) -> Result<BTreeSet<usize>, AppError> {
+) -> Result<BTreeMap<usize, String>, AppError> {
     if !format.migration() {
-        return Ok(BTreeSet::new());
+        return Ok(BTreeMap::new());
     }
     #[derive(Default)]
     struct Dates {
         incoming: BTreeMap<String, usize>,
-        stored: BTreeSet<String>,
-        transfer: bool,
+        stored: BTreeMap<String, String>,
     }
     let mut purchases = BTreeMap::<repeat::Proof, Dates>::new();
-    let mut range: Option<(String, String)> = None;
     for Normal { at, record, .. } in records {
         let fields = &record.fields;
-        let date = string(fields, "occurred_at");
-        range = Some(match range {
-            None => (date.clone(), date.clone()),
-            Some((first, last)) => (first.min(date.clone()), last.max(date.clone())),
-        });
+        if ["", "deposit", "withdrawal"].contains(&&*string(fields, "kind")) {
+            continue;
+        }
         if let Some(key) = repeat::without_date(format, &string(fields, "raw_json")) {
             let dates = purchases.entry(key).or_default();
-            dates.incoming.entry(date).or_insert(*at);
-            dates.transfer = ["", "deposit", "withdrawal"].contains(&&*string(fields, "kind"));
+            dates
+                .incoming
+                .entry(string(fields, "occurred_at"))
+                .or_insert(*at);
         }
     }
-    let Some((first, last)) = range else {
-        return Ok(BTreeSet::new());
-    };
     for row in query_fields(
         conn,
-        "SELECT t.occurred_at, t.raw_json FROM transactions t
+        "SELECT t.id, t.occurred_at, t.raw_json FROM transactions t
          JOIN import_batch_transactions bt ON bt.transaction_id=t.id
          JOIN import_batches b ON b.id=bt.batch_id AND b.wallet_id=t.wallet_id
-         WHERE t.wallet_id=?1 AND b.source_format=?2 AND t.raw_json IS NOT NULL",
+         WHERE t.wallet_id=?1 AND b.source_format=?2 AND t.raw_json IS NOT NULL ORDER BY t.rowid",
         params![wallet, format.name()],
     )? {
         if let Some(dates) = repeat::without_date(format, &string(&row, "raw_json"))
             .and_then(|key| purchases.get_mut(&key))
         {
-            dates.stored.insert(string(&row, "occurred_at"));
+            let (date, id) = (string(&row, "occurred_at"), string(&row, "id"));
+            dates.stored.entry(date).or_insert(id);
         }
     }
-    let mut moved = BTreeSet::new();
-    for Dates {
-        incoming,
-        stored,
-        transfer,
-    } in purchases.into_values()
-    {
-        let gone = stored
-            .iter()
-            .filter(|at| !incoming.contains_key(*at))
-            .filter(|at| !transfer || (&first..=&last).contains(at))
-            .count();
-        moved.extend(
-            incoming
-                .into_iter()
-                .filter(|(at, _)| !stored.contains(at))
-                .map(|(_, position)| position)
-                .take(gone),
-        );
+    let mut moved = BTreeMap::new();
+    for Dates { incoming, stored } in purchases.into_values() {
+        let gone = (stored.iter().filter(|(at, _)| !incoming.contains_key(*at))).map(|(_, id)| id);
+        let new = incoming.iter().filter(|(at, _)| !stored.contains_key(*at));
+        moved.extend(new.zip(gone).map(|((_, at), id)| (*at, id.clone())));
     }
     Ok(moved)
 }

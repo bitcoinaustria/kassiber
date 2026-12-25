@@ -2789,6 +2789,7 @@ dependencies = [
  "kassiber-pyjson",
  "kassiber-pytext",
  "kassiber-store",
+ "kassiber-transactions",
  "kassiber-wallets",
  "sha2 0.11.1",
 ]

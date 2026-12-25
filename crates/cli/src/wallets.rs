@@ -11,7 +11,7 @@ use std::io::{Read, Write};
 /// The `INDEX=VALUE` answers of a Smart Import plan, one object per file.
 fn inbox_choices(namespace: &Namespace) -> Result<Value, AppError> {
     let mut choices: Vec<(i64, Value)> = Vec::new();
-    for key in ["wallet", "label", "timezone", "overlap"] {
+    for key in ["wallet", "label", "timezone", "overlap", "rows"] {
         let Some(Value::List(answers)) = namespace.get(&format!("inbox_{key}")) else {
             continue;
         };

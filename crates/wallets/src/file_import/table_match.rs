@@ -23,6 +23,7 @@ mod words;
 pub(super) use book::{remember, same_source_rows, source_key, SOURCE_ROW};
 pub use book::{settings_key, Memory};
 pub use plan::Plan;
+pub(super) use read::heading;
 
 use columns::Columns;
 use values::Order;

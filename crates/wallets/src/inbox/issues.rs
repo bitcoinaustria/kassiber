@@ -150,28 +150,26 @@ fn stopped(
     }
     // Readers that take one row at a time fail on exactly the rows they
     // cannot read alone.
-    if !format.migration()
-        && !matches!(
-            format,
-            Format::LedgerLive
-                | Format::Binance
-                | Format::Coinfinity
-                | Format::Bull
-                | Format::BullWallet
-                | Format::River
-                | Format::TwentyOne
-                | Format::Phoenix
-                | Format::BtcpayCsv
-                | Format::Bitstamp
-        )
-    {
+    if !detect::one_by_one(format) {
         return (None, reason);
     }
+    if let Some((row, topic)) = alone(format, records).next() {
+        return (Some(row), topic);
+    }
+    (None, reason)
+}
+
+/// The rows such a reader cannot read alone, each with what it is about.
+fn alone(
+    format: Format,
+    records: &[Vec<String>],
+) -> impl Iterator<Item = (usize, &'static str)> + '_ {
     let target = tax_platform::Target {
         scope: assets::Scope::Crypto,
         wallet: "",
     };
-    for (row, record) in records.iter().enumerate().skip(1) {
+    let rows = records.iter().enumerate().skip(1);
+    rows.filter_map(move |(row, record)| {
         let table = [records[0].clone(), record.clone()];
         let alone = detect::written(format, &table);
         let input = Input {
@@ -179,11 +177,15 @@ fn stopped(
             table: format.migration().then_some(&table[..]),
         };
         let outcome = read(format, input, Some(target)).and_then(Reading::normalized);
-        if let Err(error) = outcome {
-            return (Some(row), topic(&error.message));
-        }
-    }
-    (None, reason)
+        outcome.err().map(|error| (row, topic(&error.message)))
+    })
+}
+
+pub(super) fn unreadable(
+    format: Format,
+    records: &[Vec<String>],
+) -> std::collections::BTreeSet<usize> {
+    alone(format, records).map(|(row, _)| row).collect()
 }
 
 /// What the user has to decide when the import itself refuses the file.
