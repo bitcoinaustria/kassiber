@@ -577,6 +577,11 @@ fn store<O: storage::WriteObserver>(
     {
         writer.observer.wrote("schema_migration_audits")?;
     }
+    if kassiber_store::semantics::mark_stored_total_prices_current(writer.conn, &pid)
+        .map_err(|e| Refusal::new("DatabaseError", e.message))?
+    {
+        writer.observer.wrote("schema_migration_audits")?;
+    }
     if kassiber_store::semantics::mark_shared_transactions_current(writer.conn, &pid)
         .map_err(|e| Refusal::new("DatabaseError", e.message))?
     {

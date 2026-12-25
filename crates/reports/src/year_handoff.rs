@@ -365,7 +365,7 @@ fn rates(
         let params = std::iter::once(text(profile, "id"))
             .chain(spellings.iter().cloned())
             .chain(std::iter::once(period.end.clone()));
-        let sql = format!("SELECT occurred_at,amount,fiat_rate,fiat_rate_exact,fiat_value,fiat_value_exact FROM transactions WHERE profile_id=? AND excluded=0 AND asset IN ({}) AND occurred_at<? AND (fiat_rate IS NOT NULL OR fiat_value IS NOT NULL) AND {} ORDER BY {} LIMIT 1", vec!["?";spellings.len()].join(","), kassiber_store::price_currency::price_in_book_currency_sql("transactions"), kassiber_store::transaction_order::transaction_order_sql("transactions", true));
+        let sql = format!("SELECT occurred_at,{} AS amount,fiat_rate,fiat_rate_exact,fiat_value,fiat_value_exact FROM transactions WHERE profile_id=? AND excluded=0 AND asset IN ({}) AND occurred_at<? AND (fiat_rate IS NOT NULL OR fiat_value IS NOT NULL) AND {} ORDER BY {} LIMIT 1", kassiber_pydecimal::principal_msat_sql("transactions"), vec!["?";spellings.len()].join(","), kassiber_store::price_currency::price_in_book_currency_sql("transactions"), kassiber_store::transaction_order::transaction_order_sql("transactions", true));
         if let Some(row) = rows(
             conn,
             &sql,
@@ -821,11 +821,12 @@ pub(super) fn build(
             "classification",
             s(classify(fact, swaps.contains(tx.as_str()))),
         );
-        a.add_quantity(&mut output, "amount", &number(source, "amount"))?;
+        let principal = number(&amounts, "principal_msat");
+        a.add_quantity(&mut output, "amount", &principal)?;
         a.add_quantity(&mut output, "fee", &number(source, "fee"))?;
         a.add_quantity(&mut output, "net_change", &delta)?;
         for (name, units) in [
-            ("amount_sats", number(source, "amount")),
+            ("amount_sats", principal),
             ("fee_sats", number(source, "fee")),
             ("net_change_sats", delta),
         ] {

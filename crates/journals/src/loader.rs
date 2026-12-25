@@ -445,9 +445,12 @@ static RATE_ROWS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| rate
 /// with (`book_currency`) and then without the book-currency filter.
 pub(crate) fn rate_rows_sql(shape: usize, book_currency: bool) -> String {
     let columns = if shape == 2 {
-        "asset,fiat_rate,fiat_value,amount"
+        "asset,fiat_rate,fiat_value,amount".to_owned()
     } else {
-        "asset,fiat_rate,fiat_value,fiat_rate_exact,fiat_value_exact,amount"
+        format!(
+            "asset,fiat_rate,fiat_value,fiat_rate_exact,fiat_value_exact,{} AS amount",
+            kassiber_pydecimal::principal_msat_sql("transactions")
+        )
     };
     let filter = if book_currency {
         format!(

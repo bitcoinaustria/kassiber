@@ -198,23 +198,23 @@ pub(super) fn report_rows_current(
     transactions
         .into_iter()
         .map(|row| {
-            let amount = int(&row, "amount");
+            let amounts = kassiber_pydecimal::RowAmounts::from_row(
+                &text(&row, "direction"),
+                i128::from(int(&row, "amount")),
+                i128::from(int(&row, "fee")),
+                truthy(value(&row, "amount_includes_fee")),
+            );
+            let amount = i64::try_from(amounts.principal).unwrap_or_else(|_| int(&row, "amount"));
             let fee = int(&row, "fee");
+            let priced = i64::try_from(amounts.priced).unwrap_or(amount);
             let amount_btc = btc(amount)?;
             let fee_btc = btc(fee)?;
             let cash = optional(&row, "fiat_value_exact", "fiat_value")?;
             let mut price = optional(&row, "fiat_rate_exact", "fiat_rate")?;
             if price.is_none() {
                 if let Some(cash) = &cash {
-                    let denominator = if amount != 0 {
-                        Some(&amount_btc)
-                    } else if fee != 0 {
-                        Some(&fee_btc)
-                    } else {
-                        None
-                    };
-                    if let Some(denominator) = denominator {
-                        price = Some(cash.div(denominator, &DECIMAL).map_err(arithmetic)?);
+                    if priced != 0 {
+                        price = Some(cash.div(&btc(priced)?, &DECIMAL).map_err(arithmetic)?);
                     }
                 }
             }

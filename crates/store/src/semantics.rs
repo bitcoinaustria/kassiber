@@ -356,6 +356,31 @@ const RESIDUAL_NETWORK_FEE_ROW_SQL: &str = "EXISTS (SELECT 1 FROM custody_compon
       AND t.profile_id = ?1 \
       AND t.excluded = 0 \
       AND coalesce(t.fee, 0) != 0)";
+const STORED_TOTAL_PRICES: &str = "stored-total-prices-v1";
+/// Profile `?1` holds an active row whose stored total sets another price than
+/// earlier builds took. Since 2026-12-25 a total alone is the value of what a
+/// send moved, where they divided it by the whole debit; and an exchange's
+/// execution takes its total, which holds the fee, where they took the market
+/// rate stored beside it. Both price the amount without the fee, or the fee of
+/// a row that is only a fee.
+const STORED_TOTAL_PRICES_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
+    WHERE t.profile_id = ?1 \
+      AND t.excluded = 0 \
+      AND (t.fiat_value IS NOT NULL OR coalesce(t.fiat_value_exact, '') != '') \
+      AND ((lower(trim(coalesce(t.direction, ''))) = 'outbound' \
+          AND coalesce(t.fee, 0) != 0 \
+          AND coalesce(t.amount_includes_fee, 0) != 0 \
+          AND t.amount != t.fee \
+          AND t.fiat_rate IS NULL \
+          AND coalesce(t.fiat_rate_exact, '') = '') \
+        OR (t.pricing_source_kind = 'exchange_execution' \
+          AND t.fiat_rate IS NOT NULL \
+          AND abs(t.fiat_value - t.fiat_rate * (CASE \
+            WHEN lower(trim(coalesce(t.direction, ''))) != 'outbound' THEN t.amount \
+            WHEN t.amount = 0 THEN coalesce(t.fee, 0) \
+            WHEN coalesce(t.amount_includes_fee, 0) != 0 AND t.amount != coalesce(t.fee, 0) \
+              THEN t.amount - coalesce(t.fee, 0) \
+            ELSE t.amount END) / 100000000000.0) >= 0.005)))";
 const EXCHANGE_TXID_DECISION_SQL: &str = "EXISTS (SELECT 1 FROM journal_custody_decisions d \
     WHERE d.profile_id = ?1 \
       AND d.state = 'internal_verified' \
@@ -437,6 +462,7 @@ pub(crate) fn migrate_with_observer(
     own_lightning_hash(conn, observer)?;
     bark_custody_parity(conn, observer)?;
     residual_network_fee(conn, observer)?;
+    stored_total_prices(conn, observer)?;
     shared_transactions(conn, observer)?;
     same_wallets(conn, observer)?;
     customer_payments(conn, observer)?;
@@ -1063,6 +1089,14 @@ const RESIDUAL_NETWORK_FEE_LINKS: OneTime = OneTime {
     current_explanation: "Recorded after rebuilding journals with attested network fees booked beside the source's miner fee.",
 };
 
+const STORED_TOTALS: OneTime = OneTime {
+    name: STORED_TOTAL_PRICES,
+    requires: None,
+    row_sql: STORED_TOTAL_PRICES_ROW_SQL,
+    explanation: "Marks previously processed books stale whose journals took another price than the stored total says: a send priced by a total alone whose amount includes its fee, and an exchange's trade whose total holds a fee that the market rate beside it leaves out. Earlier builds divided the first by the whole debit and left the fee out of the second's cost or proceeds.",
+    current_explanation: "Recorded after rebuilding journals with the prices the stored totals set.",
+};
+
 const COINBASE_NETWORK: OneTime = OneTime {
     name: COINBASE_NETWORK_SCOPE,
     requires: None,
@@ -1240,6 +1274,22 @@ pub(crate) fn residual_network_fee(
 /// processing a profile it selects, like `mark_binance_onchain_scope_current`.
 pub fn mark_residual_network_fee_current(conn: &Connection, profile_id: &str) -> Result<bool> {
     mark_current(conn, profile_id, &RESIDUAL_NETWORK_FEE_LINKS)
+}
+
+/// One-time invalidation for previously processed books holding an active row
+/// whose stored total sets another price than earlier builds took
+/// (`STORED_TOTAL_PRICES_ROW_SQL`). Like `binance_onchain_scope`.
+pub(crate) fn stored_total_prices(
+    conn: &mut Connection,
+    observer: &mut impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    invalidate_once(conn, observer, &STORED_TOTALS)
+}
+
+/// Record `stored-total-prices-v1` when a current build finishes processing a
+/// profile it selects, like `mark_binance_onchain_scope_current`.
+pub fn mark_stored_total_prices_current(conn: &Connection, profile_id: &str) -> Result<bool> {
+    mark_current(conn, profile_id, &STORED_TOTALS)
 }
 
 /// One-time invalidation for previously processed books holding an active
@@ -2611,6 +2661,60 @@ mod tests {
             assert_eq!(stale, ["affected", "files"]);
             assert!(!mark_same_wallets_current(&book.connection, "affected").unwrap());
         }
+    }
+
+    /// `stored-total-prices-v1` invalidates, once, the processed books whose
+    /// tax result the reading of a total changes, and no other.
+    #[test]
+    fn stored_totals_invalidate_only_books_whose_result_changes_once() {
+        let current = JOURNAL_CALCULATION_SEMANTICS_VERSION;
+        let (root, book) = book();
+        let mut sql = String::from("INSERT INTO workspaces VALUES('ws','synthetic','fixed');");
+        let (none, trade) = ("NULL", "'exchange_execution'");
+        // (profile, direction, amount, fee, fee inside, rate, value, source, excluded).
+        for (profile, direction, amount, fee, inside, rate, value, source, excluded) in [
+            ("affected", "outbound", 51, 1, 1, none, "30000", none, 0),
+            ("feeonly", "outbound", 1, 1, 1, none, "600", none, 0),
+            ("sold", "outbound", 51, 1, 1, "60000", "30600", trade, 0),
+            ("traded", "inbound", 100, 0, 0, "50000", "50010", trade, 0),
+            ("agreed", "outbound", 51, 1, 1, "60000", "30000", trade, 0),
+            ("charged", "outbound", 1, 1, 1, "60000", "600", trade, 0),
+            ("excluded", "outbound", 51, 1, 1, none, "30000", none, 1),
+            ("feeless", "outbound", 50, 0, 1, none, "30000", none, 0),
+            ("ontop", "outbound", 50, 1, 0, none, "30000", none, 0),
+            ("quoted", "inbound", 100, 0, 0, "50000", "50010", none, 0),
+            ("rated", "outbound", 51, 1, 1, "60000", "30000", none, 0),
+            ("received", "inbound", 51, 1, 1, none, "30000", none, 0),
+            ("settled", "inbound", 100, 0, 0, "50010", "50010", trade, 0),
+            ("unpriced", "outbound", 51, 1, 1, none, none, none, 0),
+        ] {
+            sql.push_str(&format!(
+                "INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,gains_algorithm,last_processed_at,last_processed_tx_count,journal_semantics_version,required_journal_semantics_version,created_at) VALUES('{profile}','ws','{profile}','EUR','generic','FIFO','fixed',1,{current},{current},'fixed');
+                 INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('w-{profile}','ws','{profile}','Main','custom','fixed');
+                 INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,fee,amount_includes_fee,fiat_currency,fiat_rate,fiat_value,pricing_source_kind,excluded,created_at) VALUES('tx-{profile}','ws','{profile}','w-{profile}','f-{profile}','fixed','{direction}','BTC',{amount}000000000,{fee}000000000,{inside},'EUR',{rate},{value},{source},{excluded},'fixed');"
+            ));
+        }
+        book.connection.execute_batch(&sql).unwrap();
+        drop(book);
+        // The product open path runs the step (`compat::ordered`), once.
+        let open = || {
+            crate::Book::open_migrating(root.path(), crate::OpenOptions::default(), true).unwrap()
+        };
+        let state = |book: &crate::Book| -> (String, i64) {
+            book.connection
+                .query_row(
+                    "SELECT group_concat(CASE WHEN last_processed_at IS NULL THEN id END), SUM(journal_input_version) FROM (SELECT * FROM profiles ORDER BY id)",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap()
+        };
+        let book = open();
+        let first = state(&book);
+        assert_eq!(first.0, "affected,sold,traded");
+        assert!(!mark_stored_total_prices_current(&book.connection, "affected").unwrap());
+        drop(book);
+        assert_eq!(state(&open()), first);
     }
 
     /// `reviewed-residual-network-fee-v1` invalidates, once, the processed

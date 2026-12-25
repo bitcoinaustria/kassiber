@@ -117,11 +117,15 @@ pub(super) fn execute(
                 } else {
                     -1
                 };
-                set(
-                    &mut payload,
-                    "amountSat",
-                    render::sat(sign * num(&row, "amount")),
+                let amounts = kassiber_pydecimal::RowAmounts::from_row(
+                    text(&row, "direction"),
+                    i128::from(num(&row, "amount")),
+                    i128::from(num(&row, "fee")),
+                    truthy(&val(&row, "amount_includes_fee")),
                 );
+                let principal =
+                    i64::try_from(amounts.principal).unwrap_or_else(|_| num(&row, "amount"));
+                set(&mut payload, "amountSat", render::sat(sign * principal));
                 set(&mut payload, "feeSat", render::sat(num(&row, "fee")));
                 set(
                     &mut payload,

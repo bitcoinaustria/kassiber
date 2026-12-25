@@ -148,7 +148,9 @@ pub(super) const STATUS: &str = r#"CASE
             THEN 'pending'
           ELSE 'completed'
         END"#;
-pub(super) const AMOUNT: &str = r#"(CASE
+pub(super) static AMOUNT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "(CASE
       WHEN t.direction = 'outbound'
        AND lower(COALESCE(t.kind, '')) NOT IN (
          'chain-swap', 'consolidation', 'peg-in', 'peg-out', 'rebalance',
@@ -157,15 +159,14 @@ pub(super) const AMOUNT: &str = r#"(CASE
        )
         THEN -1
       ELSE 1
-    END) * (CASE
-      WHEN t.direction = 'outbound'
-       AND COALESCE(t.amount, 0) = 0
-       AND COALESCE(t.fee, 0) > 0
-        THEN ABS(t.fee)
-      ELSE ABS(COALESCE(t.amount, 0))
-    END)"#;
+    END) * ABS({})",
+        kassiber_pydecimal::priced_msat_sql("t")
+    )
+});
 
-pub(super) const FIAT_VALUE: &str = r#"(CASE
+pub(super) static FIAT_VALUE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "(CASE
       WHEN t.direction = 'outbound'
        AND lower(COALESCE(t.kind, '')) NOT IN (
          'chain-swap', 'consolidation', 'peg-in', 'peg-out', 'rebalance',
@@ -181,16 +182,13 @@ pub(super) const FIAT_VALUE: &str = r#"(CASE
       END,
       CASE
         WHEN CAST(t.fiat_rate AS REAL) > 0
-          THEN CAST((CASE
-      WHEN t.direction = 'outbound'
-       AND COALESCE(t.amount, 0) = 0
-       AND COALESCE(t.fee, 0) > 0
-        THEN ABS(t.fee)
-      ELSE ABS(COALESCE(t.amount, 0))
-    END) AS REAL)
+          THEN CAST(ABS({}) AS REAL)
                / 100000000000.0 * CAST(t.fiat_rate AS REAL)
       END
-    ))"#;
+    ))",
+        kassiber_pydecimal::priced_msat_sql("t")
+    )
+});
 
 pub(super) const FEE: &str = r#"COALESCE(t.fee, 0)"#;
 

@@ -227,7 +227,7 @@ fn historical_portfolio(conn: &Connection, profile: &Value, as_of: i64) -> Resul
     let id = text(profile, "id");
     let at = stamp(as_of)?;
     let entries = query(conn, "SELECT je.occurred_at,je.wallet_id,w.label AS wallet,COALESCE(a.code,a.label,'') AS account,je.asset,je.entry_type,je.quantity,je.fiat_value,COALESCE(je.cost_basis,0) AS cost_basis FROM journal_entries je JOIN wallets w ON w.id=je.wallet_id LEFT JOIN accounts a ON a.id=je.account_id WHERE je.profile_id=? AND je.occurred_at<=? ORDER BY je.occurred_at ASC,je.created_at ASC,je.id ASC", vec![Sql::Text(id.clone()), Sql::Text(at.clone())])?;
-    let rate_rows = query(conn, &format!("SELECT occurred_at,asset,amount,fiat_rate,fiat_value FROM transactions WHERE profile_id=? AND excluded=0 AND occurred_at<=? AND (fiat_rate IS NOT NULL OR fiat_value IS NOT NULL) AND {} ORDER BY occurred_at ASC,created_at ASC,id ASC", kassiber_store::price_currency::price_in_book_currency_sql("transactions")), vec![Sql::Text(id.clone()), Sql::Text(at.clone())])?;
+    let rate_rows = query(conn, &format!("SELECT occurred_at,asset,{} AS amount,fiat_rate,fiat_value FROM transactions WHERE profile_id=? AND excluded=0 AND occurred_at<=? AND (fiat_rate IS NOT NULL OR fiat_value IS NOT NULL) AND {} ORDER BY occurred_at ASC,created_at ASC,id ASC", kassiber_pydecimal::principal_msat_sql("transactions"), kassiber_store::price_currency::price_in_book_currency_sql("transactions")), vec![Sql::Text(id.clone()), Sql::Text(at.clone())])?;
     // Keys (wallet id, wallet label, account, asset) in first-seen order.
     let mut holdings: Vec<Holding> = Vec::new();
     let mut fallback: Vec<(String, Decimal)> = Vec::new();
@@ -441,7 +441,7 @@ fn py_str_or_empty(v: &Value) -> String {
 /// `latest_transaction_rates_for_profile`: the newest usable rate per asset.
 fn latest_transaction_rates(conn: &Connection, profile: &str) -> Result<Vec<(String, Decimal)>> {
     let mut rates: Vec<(String, Decimal)> = Vec::new();
-    for row in rows(conn, &format!("SELECT asset,fiat_rate,fiat_value,fiat_rate_exact,fiat_value_exact,amount FROM transactions WHERE profile_id=? AND excluded=0 AND {} ORDER BY {}", kassiber_store::price_currency::price_in_book_currency_sql("transactions"), kassiber_store::transaction_order::transaction_order_sql("transactions", true)), [profile])? {
+    for row in rows(conn, &format!("SELECT asset,fiat_rate,fiat_value,fiat_rate_exact,fiat_value_exact,{} AS amount FROM transactions WHERE profile_id=? AND excluded=0 AND {} ORDER BY {}", kassiber_pydecimal::principal_msat_sql("transactions"), kassiber_store::price_currency::price_in_book_currency_sql("transactions"), kassiber_store::transaction_order::transaction_order_sql("transactions", true)), [profile])? {
         let asset = text(&row, "asset");
         if rates.iter().any(|(a, _)| *a == asset) {
             continue;
@@ -722,7 +722,7 @@ fn flow_periods(
     let (filter, params) = bounds(profile, wallets, "t.wallet_id", start, end)?;
     // A price in another currency than the book's reads as no price.
     let book = kassiber_store::price_currency::price_in_book_currency_sql("t");
-    let rows = query(conn, &format!("SELECT t.occurred_at,t.direction,t.asset,t.amount,t.fee,CASE WHEN {book} THEN t.fiat_rate END AS fiat_rate,CASE WHEN {book} THEN t.fiat_value END AS fiat_value FROM transactions t WHERE t.profile_id=? AND {filter} AND t.excluded=0 AND t.occurred_at>=? AND t.occurred_at<=? ORDER BY t.occurred_at ASC,t.created_at ASC,t.id ASC"), params)?;
+    let rows = query(conn, &format!("SELECT t.occurred_at,t.direction,t.asset,{} AS amount,t.fee,CASE WHEN {book} THEN t.fiat_rate END AS fiat_rate,CASE WHEN {book} THEN t.fiat_value END AS fiat_value FROM transactions t WHERE t.profile_id=? AND {filter} AND t.excluded=0 AND t.occurred_at>=? AND t.occurred_at<=? ORDER BY t.occurred_at ASC,t.created_at ASC,t.id ASC", kassiber_pydecimal::principal_msat_sql("t")), params)?;
     let zero = || {
         [
             Decimal::zero(),
@@ -889,7 +889,7 @@ fn top_movements(
     let (filter, params) = bounds(profile, wallets, "t.wallet_id", start, end)?;
     // A price in another currency than the book's reads as no price.
     let book = kassiber_store::price_currency::price_in_book_currency_sql("t");
-    let rows = query(conn, &format!("SELECT t.occurred_at,t.direction,t.asset,t.amount,CASE WHEN {book} THEN t.fiat_value END AS fiat_value,CASE WHEN {book} THEN t.fiat_rate END AS fiat_rate,t.counterparty,t.description,w.label AS wallet FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE t.profile_id=? AND {filter} AND t.excluded=0 AND t.occurred_at>=? AND t.occurred_at<=?"), params)?;
+    let rows = query(conn, &format!("SELECT t.occurred_at,t.direction,t.asset,{} AS amount,CASE WHEN {book} THEN t.fiat_value END AS fiat_value,CASE WHEN {book} THEN t.fiat_rate END AS fiat_rate,t.counterparty,t.description,w.label AS wallet FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE t.profile_id=? AND {filter} AND t.excluded=0 AND t.occurred_at>=? AND t.occurred_at<=?", kassiber_pydecimal::principal_msat_sql("t")), params)?;
     let mut ranked = Vec::new();
     for row in &rows {
         let amount = msat_btc(row, "amount")?;
@@ -962,7 +962,7 @@ fn internal_transfers(
     end: i64,
 ) -> Result<Value> {
     let (filter, params) = bounds(profile, wallets, "tout.wallet_id", start, end)?;
-    let found = query(conn, &format!("SELECT COUNT(*) AS count,COALESCE(SUM(COALESCE(fiat_value,0)),0) AS fiat_volume,COALESCE(SUM(CASE WHEN UPPER(TRIM(asset)) IN ('BTC','LBTC','L-BTC') THEN amount ELSE 0 END),0) AS amount_msat FROM (SELECT DISTINCT tout.id,tout.fiat_value,tout.amount,tout.asset FROM journal_custody_decisions decision JOIN transactions tout ON tout.id=decision.source_transaction_id WHERE decision.profile_id=? AND decision.source_asset=decision.target_asset AND {filter} AND tout.occurred_at>=? AND tout.occurred_at<=?)"), params)?;
+    let found = query(conn, &format!("SELECT COUNT(*) AS count,COALESCE(SUM(COALESCE(fiat_value,0)),0) AS fiat_volume,COALESCE(SUM(CASE WHEN UPPER(TRIM(asset)) IN ('BTC','LBTC','L-BTC') THEN amount ELSE 0 END),0) AS amount_msat FROM (SELECT DISTINCT tout.id,tout.fiat_value,{} AS amount,tout.asset FROM journal_custody_decisions decision JOIN transactions tout ON tout.id=decision.source_transaction_id WHERE decision.profile_id=? AND decision.source_asset=decision.target_asset AND {filter} AND tout.occurred_at>=? AND tout.occurred_at<=?)", kassiber_pydecimal::principal_msat_sql("tout")), params)?;
     let row = &found[0];
     Ok(dict([
         ("count", Value::Int(int_or_zero(value(row, "count")).into())),
