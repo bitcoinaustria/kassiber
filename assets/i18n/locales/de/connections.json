@@ -1960,6 +1960,7 @@
       },
       "metric": {
         "rowsRead": "Gelesene Zeilen",
+        "bitcoinRowsRead": "Gelesene Bitcoin-Zeilen",
         "inserted": "Neu",
         "updated": "Aktualisiert",
         "unchanged": "Bereits im Buch",

@@ -1960,6 +1960,7 @@
       },
       "metric": {
         "rowsRead": "Rows read",
+        "bitcoinRowsRead": "Bitcoin rows read",
         "inserted": "New",
         "updated": "Updated",
         "unchanged": "Already in the book",

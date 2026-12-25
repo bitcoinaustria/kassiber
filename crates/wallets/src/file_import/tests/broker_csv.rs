@@ -278,6 +278,10 @@ fn trade_republic_stops_at_a_bitcoin_row_it_cannot_read() {
         ("0.0020000000", "\"0,002\"", "not a plain decimal"),
         // A revision that put the fee inside the amount.
         ("-100.00", "-101.00", "not shares times price"),
+        ("-100.00", "-100.02", "not shares times price"),
+        ("-100.00", "100.00", "amount whose sign does not fit"),
+        ("50000.00", "-50000.00", "no positive price"),
+        ("-1.00,,EUR", "1.00,,EUR", "a fee that pays"),
         ("-1.00,,EUR", "-1.00,-0.30,EUR", "tax on a purchase"),
         (",Note,b,", ",Note,,", "no transaction_id"),
     ] {

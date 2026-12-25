@@ -3925,7 +3925,12 @@ fn import_summary(app: &App, tk: &Tk, r: &Value) -> El {
     let changed = imported + updated.unwrap_or(0);
     let mut metrics: Vec<(String, Option<u64>)> = vec![
         (
-            t("connections:add.summary.metric.rowsRead"),
+            // This export also holds cash and securities, which are not counted.
+            t(if r.get("traderepublic_rows").is_some() {
+                "connections:add.summary.metric.bitcoinRowsRead"
+            } else {
+                "connections:add.summary.metric.rowsRead"
+            }),
             Some(rows_read),
         ),
         (t("connections:add.summary.metric.inserted"), Some(imported)),

@@ -104,12 +104,27 @@ fn record(c: &Columns, line: usize) -> Result<csv::Row, AppError> {
             format!("has shares whose sign does not fit '{label}'"),
         ));
     }
-    let fee = abs(optional("fee")?)?;
+    let fee = optional("fee")?;
+    if positive(&fee)? {
+        return Err(refuse(line, "has a fee that pays the account".into()));
+    }
+    let fee = abs(fee)?;
     let tax = optional("tax")?;
     let (value, currency) = if matches!(kind, "buy" | "sell") {
         let currency = kassiber_pytext::upper(&needed("currency")?);
-        let price = abs(signed("price")?)?;
-        let gross = abs(signed("amount")?)?;
+        let price = signed("price")?;
+        if !positive(&price)? {
+            return Err(refuse(line, "has no positive price".into()));
+        }
+        // A purchase takes cash from the account, a sale adds it.
+        let cash = signed("amount")?;
+        let gross = abs(cash.clone())?;
+        if positive(&gross)? && positive(&cash)? != (kind == "sell") {
+            return Err(refuse(
+                line,
+                format!("has an amount whose sign does not fit '{label}'"),
+            ));
+        }
         check_gross(line, &btc, &price, &gross)?;
         let value = if kind == "buy" {
             if positive(&abs(tax)?)? {
@@ -153,8 +168,8 @@ fn record(c: &Columns, line: usize) -> Result<csv::Row, AppError> {
 }
 
 /// `amount` is shares times price, with the fee beside it. A revision that
-/// put the fee inside would shift every cost basis, so the row must add up:
-/// to a cent each for rounding, plus half a cent of price per bitcoin.
+/// put the fee inside would shift every cost basis, so the row must add up to
+/// the cent. A price shown with two decimals adds up to half a cent per bitcoin.
 fn check_gross(
     line: usize,
     btc: &PriceNumber,
@@ -164,7 +179,7 @@ fn check_gross(
     let number = |text: &str| PriceNumber::import_price(text, "price");
     let expected = arithmetic(btc, price, '*')?;
     let slack = arithmetic(
-        &number("0.02")?,
+        &number("0.01")?,
         &arithmetic(btc, &number("0.005")?, '*')?,
         '+',
     )?;
