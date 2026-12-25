@@ -9,7 +9,7 @@ use rune_kit::{Placement, ScrollBar, ScrollBarStyle};
 use super::model::{self, Answer, Choice, Column, Raw};
 use super::{Menu, State, st, stm};
 use crate::app::App;
-use crate::i18n::{has, t, tr};
+use crate::i18n::{has, t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::button::{self, Variant};
@@ -22,6 +22,8 @@ use crate::ui::{ic, sensitive};
 const VIEWPORT: &str = "columns-table";
 const HEAD: f32 = 3.875;
 const ROW: f32 = 2.25;
+/// Room for the horizontal scroll bar.
+const STRIP: f32 = 0.75;
 /// Where a column's text starts: under the pill's own text.
 const INSET: f32 = 1.;
 
@@ -30,7 +32,7 @@ pub(super) fn field_label(field: &str) -> String {
     if has(&key) { t(&key) } else { field.to_owned() }
 }
 
-pub(super) fn unit_label(unit: &str) -> String {
+pub(crate) fn unit_label(unit: &str) -> String {
     match unit {
         "SATS" => "sats".into(),
         "LBTC" => "L-BTC".into(),
@@ -100,6 +102,9 @@ pub(super) fn mount(tk: &Tk, layer: &mut Vec<El>, anchor: &str, entries: Vec<Ent
     );
 }
 
+/// The one column that stands for those nobody needs.
+const FOLD: usize = usize::MAX;
+
 /// One column as it is drawn. The rows are built as they scroll into view, so they own it.
 struct Col {
     index: usize,
@@ -119,9 +124,11 @@ fn cell_style(tk: &Tk) -> rune::TextStyle {
 /// columns spreads over the page.
 fn columns(app: &App, tk: &Tk, s: &State, a: &Answer, room: f32) -> Vec<Col> {
     let hidden = app.prefs.hide_sensitive();
+    let spare = model::folded(a, &s.plan, &s.touched);
     let mut cols: Vec<Col> = a
         .columns
         .iter()
+        .filter(|c| s.all_columns || !spare.contains(&c.index))
         .map(|column| {
             let choice = model::shown(&s.plan, column);
             let label = choice_label(&choice);
@@ -152,6 +159,21 @@ fn columns(app: &App, tk: &Tk, s: &State, a: &Answer, room: f32) -> Vec<Col> {
             }
         })
         .collect();
+    if !spare.is_empty() {
+        let label = if s.all_columns {
+            t("connections:columns.fewer")
+        } else {
+            tc("connections:columns.more", spare.len(), &[])
+        };
+        let w = tb::text_width(&label, tk.txs(500.)) + tk.r(INSET + 1.75);
+        cols.push(Col {
+            index: FOLD,
+            label,
+            quiet: true,
+            pinned: false,
+            w,
+        });
+    }
     let used: f32 = cols.iter().map(|c| c.w).sum();
     if used < room {
         let wide: f32 = cols.iter().filter(|c| !c.quiet).map(|c| c.w).sum();
@@ -209,8 +231,12 @@ fn head(tk: &Tk, layer: &mut Vec<El>, s: &State, a: &Answer, cols: &[Col]) -> El
         .border_layout()
         .sticky_top(0.)
         .role("row");
-    for (c, column) in cols.iter().zip(&a.columns) {
+    for c in cols {
         let index = c.index;
+        let Some(column) = a.columns.iter().find(|column| column.index == index) else {
+            line = line.child(fold(tk, s, c));
+            continue;
+        };
         let anchor = format!("columns-pill-{index}");
         let name = if column.header.trim().is_empty() {
             tr(
@@ -268,6 +294,41 @@ fn head(tk: &Tk, layer: &mut Vec<El>, s: &State, a: &Answer, cols: &[Col]) -> El
     line
 }
 
+/// The head of the folded columns: a press shows them, or folds them again.
+fn fold(tk: &Tk, s: &State, c: &Col) -> El {
+    let open = s.all_columns;
+    let glyph = if open {
+        &I::CHEVRON_LEFT
+    } else {
+        &I::CHEVRON_RIGHT
+    };
+    row()
+        .key("columns-fold")
+        .w(c.w)
+        .h(tk.r(HEAD))
+        .center_y()
+        .pl(tk.r(INSET - 0.625))
+        .role("columnheader")
+        .child(
+            button::button_trailing(
+                tk,
+                "columns-all",
+                Variant::Link,
+                button::Size::Xs,
+                None,
+                &c.label,
+                glyph,
+                true,
+            )
+            .expanded(open)
+            .on_press(|a: &mut App| {
+                let s = stm(a);
+                s.menu = None;
+                s.all_columns = !s.all_columns;
+            }),
+        )
+}
+
 fn menu(tk: &Tk, layer: &mut Vec<El>, s: &State, column: &Column, anchor: &str) {
     let index = column.index;
     let now = model::shown(&s.plan, column);
@@ -317,6 +378,10 @@ fn raw(app: &App, tk: &Tk, cols: &[Col], i: usize) -> El {
         line = line.border_sides([0., 0., 1., 0.], rule);
     }
     for c in cols {
+        if c.index == FOLD {
+            line = line.child(row().w(c.w).h(tk.r(ROW)).role("cell"));
+            continue;
+        }
         let value = raw.cells.get(c.index).map_or("", String::as_str);
         let ink = if c.quiet {
             tk.muted_fg.alpha(tk.muted_fg.a * 0.6)
@@ -373,12 +438,22 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, a: &Answer) -> El {
         .role("table")
         .label(t("connections:columns.title"))
         .child(head)
-        .child(rows);
+        .child(rows)
+        // The scroll bar runs on a strip of its own, never over a row.
+        .children(wide.then(|| {
+            let strip = row().w_full().h(tk.r(STRIP)).fill(tk.card);
+            strip.sticky_bottom(0.).a11y_hidden()
+        }));
     // About as many rows as leave the questions and the first booked rows in view.
-    let strip = if wide { tk.r(0.75) } else { 0. };
+    let strip = if wide { tk.r(STRIP) } else { 0. };
     let full = tk.r(HEAD) + 1. + h * a.rows.len() as f32 + strip;
     let most = tk.r(HEAD) + h * 3.5 + strip;
-    let height = full.min(most.max(crate::shell::window_h(app) * 0.38));
+    let mut height = full.min(most.max(crate::shell::window_h(app) * 0.38));
+    if wide {
+        // Whole rows above the bar's strip.
+        let rows = ((height - strip - tk.r(HEAD) - 1.) / h).floor();
+        height = tk.r(HEAD) + 1. + h * rows + strip;
+    }
     let viewport = col().w_full().min_w(0.).h(height);
     let viewport = if wide {
         viewport.scroll_xy()
@@ -389,7 +464,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, a: &Answer) -> El {
     let label = tr("connections:columns.table", &[("file", &s.name)]);
     let viewport = tb::region(viewport, VIEWPORT, label, wide, true)
         .scroll_fade(ScrollFade::strength(tk.r(2.)).below_sticky())
-        .child(grid.pb(strip))
+        .child(grid)
         .scroll_bars_xy_styled(bar, bar.always_visible());
     col()
         .key("columns-file")

@@ -87,6 +87,16 @@ pub(super) fn headers(
         ))
     }
 }
+/// A plain decimal with a point, or `None`: for exports that never group
+/// thousands or name a unit in the cell, so `river::number` need not guess.
+pub(super) fn plain(raw: &str) -> Option<PriceNumber> {
+    let digits = raw.strip_prefix('-').unwrap_or(raw);
+    let known = digits.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+    match PriceNumber::parse(raw) {
+        Ok(number @ PriceNumber::Finite(_)) if known => Some(number),
+        _ => None,
+    }
+}
 pub(super) fn bitcoin(currency: Option<&str>) -> Option<&'static str> {
     match currency? {
         "BTC" | "XBT" | "XXBT" => Some("BTC"),

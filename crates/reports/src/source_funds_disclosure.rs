@@ -315,6 +315,8 @@ pub fn wallet_data_provenance(kind: &Value, config: &Value) -> String {
         "coinfinity",
         "21bitcoin",
         "pocketbitcoin",
+        "relai",
+        "traderepublic",
         "strike",
         "bisq",
         "wasabi",

@@ -837,6 +837,9 @@ projections stay Python. Progress and remaining work for this slice:
 - [ ] Bitpanda CSV follow-ups, each waiting for a real export from 2025 or
   later: a `Fee` on a buy or sell, a sale with withheld tax (`Tax Fiat`), the
   staking rows, and whether its `Transaction ID`s match the API's.
+- [ ] Bitpanda CSV: an export that ends between the two rows of a move into
+  staking holds the plain `transfer` for review. A later export with both rows
+  skips the pair but leaves that held row; name it so it can be settled.
 - [x] One [exchange contract](docs/reference/exchange-contract.md) for every
   exchange: a registry of exchanges replaces per-name dispatch, and the asset
   scope is a filter over each exchange's events. Bitpanda, Kraken and
@@ -2766,8 +2769,13 @@ See [tax countries](docs/reference/tax-countries.md) and
   consent (AI tools must not see wallet configuration, so it needs its own
   narrow tool). Bitvavo, Bitstamp, Bitfinex and Bitcoin.de are connected (API
   and CSV; see their pages for which assets each reads). Then further sources
-  from the Rotki survey: Bison, Trade Republic and Crypto.com App (CSV; need
+  from the Rotki survey: Bison and Crypto.com App (CSV; need
   real samples), Revolut, Nexo, KuCoin, Bybit and OKX.
+- [x] Relai order CSV ([spec](docs/exchanges/relai.md)) and Trade Republic
+  transaction CSV, Bitcoin rows ([spec](docs/exchanges/traderepublic.md)).
+- [ ] Confirm both with a real file: Trade Republic's Bitcoin transfers, card
+  payments and Saveback in Bitcoin, and a sale by an Austrian customer (`tax`);
+  Relai's payout delay and Lightning payouts.
 - [x] Match ID-less export versions across changes to decimal padding,
   row order and equivalent timestamp offsets. Preserve the observed number
   of payments, the correct price per payment and complete swap groups.

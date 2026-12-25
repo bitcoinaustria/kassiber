@@ -7,6 +7,7 @@ use crate::app::{
 const PLAN: &str = "ui.wallets.inbox_plan";
 const APPLY: &str = "ui.wallets.inbox_apply";
 const UNDO: &str = "ui.wallets.inbox_undo";
+const SETTLE: &str = "ui.transactions.metadata.update";
 
 fn start() -> App {
     let mut a = quiet_app();
@@ -266,11 +267,95 @@ fn the_column_page_ends_the_go_and_keeps_the_list() {
     writes_nothing(&mut a);
 }
 
-/// Held rows are excluded transactions: the review queue lists them, the Review page does not.
+/// Imported, with rows held for review.
+fn holding() -> App {
+    let mut a = two();
+    let mut answer = done(&[1, 2], "u1");
+    let row = |id: &str| {
+        json!({"transaction_id":id,"date":"2024-01-02","direction":"inbound","amount":"0.02",
+        "asset":"BTC","reason":"amount","other":{"label":"CoinTracking","date":"2024-01-02",
+        "amount":"0.0201","asset":"BTC"}})
+    };
+    answer["items"][0]["held"] = json!(3);
+    answer["items"][0]["held_rows"] = json!([row("t1"), row("t2")]);
+    answer["items"][1]["held"] = json!(1);
+    answer["items"][1]["held_rows"] = json!([row("t3")]);
+    deliver(&mut a, APPLY, answer);
+    a
+}
+
+fn held(a: &mut App) -> Vec<String> {
+    let held = st(a).held();
+    held.iter().map(|(h, _)| h.transaction_id.clone()).collect()
+}
+
+/// Each held row is one question: its answer is saved, and the row goes.
 #[test]
-fn held_rows_lead_to_the_review_queue() {
+fn held_rows_are_answered_on_the_page() {
+    let mut a = holding();
+    assert_eq!(held(&mut a), ["t1", "t2", "t3"]);
+    batch::settle(&mut a, "t1", false);
+    batch::settle(&mut a, "t1", true);
+    batch::settle(&mut a, "t3", true);
+    let scope = a.expected_scope();
+    // Beside the row it may repeat, counting it means that both are real.
+    let out = json!({"transaction":"t1","excluded":true,"expected_scope":scope});
+    let both =
+        json!({"transaction":"t3","excluded":false,"keep_other":true,"expected_scope":scope});
+    assert_eq!(sent(&a, SETTLE), vec![&out, &both]);
+    // The second answer comes first, and the first is refused: that row stays.
+    let ids = waiting(&a, SETTLE);
+    drop_answers(&mut a);
+    answer(&mut a, &ids[1], SETTLE, json!({"updated":true}));
+    refuse(&mut a, &ids[0], "conflict");
+    a.pump();
+    assert_eq!(held(&mut a), ["t1", "t2"]);
+    assert!(st(&mut a).answering.is_empty());
+    let entry = st(&mut a).results["hash-2"].as_ref().unwrap();
+    assert_eq!((entry.held, entry.held_rows.len()), (0, 0));
+    // Answered here, not in another place, and only in view.
+    a.prefs.privacy = Privacy::HideAmounts;
+    batch::settle(&mut a, "t2", false);
+    assert_eq!(sent(&a, SETTLE).len(), 2);
+    assert_eq!(sent(&a, APPLY).len(), 1);
+}
+
+/// Alone, a row just counts. Where the core set another aside for it, the user hears of it.
+#[test]
+fn a_held_row_without_another_is_simply_counted() {
+    let mut a = two();
+    let mut answer = done(&[1, 2], "u1");
+    answer["items"][0]["held"] = json!(1);
+    answer["items"][0]["held_rows"] = json!([{"transaction_id":"t1","date":"2024-01-02",
+        "direction":"inbound","amount":"0.02","asset":"BTC","reason":"covered","other":null}]);
+    deliver(&mut a, APPLY, answer);
+    batch::settle(&mut a, "t1", true);
+    let scope = a.expected_scope();
+    let args = json!({"transaction":"t1","excluded":false,"expected_scope":scope});
+    assert_eq!(sent(&a, SETTLE), vec![&args]);
+    let toasts = a.toasts.len();
+    answered(&mut a, SETTLE, json!({"updated":true,"set_aside":"t9"}));
+    assert_eq!(a.toasts.len(), toasts + 1);
+    assert!(held(&mut a).is_empty());
+}
+
+/// An answer still counts when the page was left before it came.
+#[test]
+fn a_held_row_answered_before_leaving_is_gone_on_coming_back() {
+    let mut a = holding();
+    batch::settle(&mut a, "t2", false);
+    crate::wallets::on_leave(&mut a, "/imports");
+    a.route = Route("/overview".into());
+    answered(&mut a, SETTLE, json!({"updated":true}));
+    a.route = Route("/imports".into());
+    assert_eq!(held(&mut a), ["t1", "t3"]);
+}
+
+/// Beyond the rows an answer lists, the review queue of the transactions has the rest.
+#[test]
+fn held_rows_beyond_the_list_lead_to_the_review_queue() {
     use crate::transactions::model::Quick;
-    let route = list::review_route(Some("A & B"));
+    let route = list::review_route("A & B");
     assert_eq!(
         route,
         "/transactions?period=all&quick=review_queue&wallet=A%20%26%20B#transactions-table"
@@ -458,6 +543,135 @@ fn an_answer_imports_its_file_at_once() {
     deliver(&mut a, PLAN, one_item());
     assert_eq!(sent(&a, APPLY).len(), 1);
     assert_eq!(sent(&a, APPLY)[0]["choices"], sent(&a, PLAN)[1]["choices"]);
+}
+
+/// The same contents again bring nothing new, even beside files that still ask.
+#[test]
+fn a_file_dropped_again_is_already_there() {
+    let mut a = start();
+    drop_in(&mut a, &["/one.csv", "/two.csv"]);
+    let files = json!([ready(1, "bitstamp_csv"), ready(2, "cointracking_csv")]);
+    deliver(
+        &mut a,
+        KIND,
+        json!({"files":files.clone(),"truncated":false}),
+    );
+    st(&mut a).preview.as_mut().unwrap().files[0].name = Some("one.csv".into());
+    let question = || json!({"index":2,"need":"wallet","wallets":["w1"]});
+    let first = planned(1, "bitstamp_csv", "Bitstamp", None);
+    deliver(&mut a, PLAN, plan(vec![first], vec![question()]));
+    deliver(&mut a, APPLY, done(&[1], "u1"));
+    assert_eq!(st(&mut a).total().imported, 3);
+    drop_in(&mut a, &["/one.csv"]);
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    let mut nothing = planned(1, "bitstamp_csv", "Bitstamp", Some("made"));
+    nothing["imported"] = json!(0);
+    nothing["updated"] = json!(0);
+    deliver(&mut a, PLAN, plan(vec![nothing.clone()], vec![question()]));
+    assert_eq!(sent(&a, APPLY)[1]["selected"], json!([1]));
+    deliver(&mut a, APPLY, json!({"items":[nothing],"undo":null}));
+    let total = st(&mut a).total();
+    assert_eq!((total.imported, total.updated), (0, 0));
+    assert!(st(&mut a).results["hash-1"].as_ref().unwrap().idle());
+    // The earlier import can still be undone, and then the file is new again.
+    batch::undo(&mut a);
+    deliver(&mut a, UNDO, json!({"removed":3}));
+    assert!(st(&mut a).undone.contains("hash-1"));
+}
+
+/// What a second import found in the book is gone again with the first one's Undo.
+#[test]
+fn undo_takes_an_import_that_brought_nothing_along() {
+    let mut a = half();
+    deliver(&mut a, APPLY, done(&[1], "u1"));
+    let question = json!({"index":2,"need":"wallet","wallets":["w1"]});
+    deliver(&mut a, PLAN, plan(vec![], vec![question]));
+    batch::choose(&mut a, 2, |c| c.wallet = Some("w1".into()));
+    let mut nothing = planned(2, "cointracking_csv", "Bitstamp", Some("w1"));
+    nothing["imported"] = json!(0);
+    nothing["updated"] = json!(0);
+    deliver(&mut a, PLAN, plan(vec![nothing.clone()], vec![]));
+    deliver(&mut a, APPLY, json!({"items":[nothing],"undo":null}));
+    batch::undo(&mut a);
+    deliver(&mut a, UNDO, json!({"removed":3}));
+    assert_eq!(sent(&a, UNDO).len(), 1);
+    assert_eq!(stopped(&mut a), ["hash-1", "hash-2"]);
+    assert!(st(&mut a).results.is_empty() && !st(&mut a).working());
+}
+
+#[test]
+fn undone_files_are_told_from_those_that_never_were_in() {
+    let mut a = imported();
+    batch::undo(&mut a);
+    deliver(&mut a, UNDO, json!({"removed":6}));
+    let items = || {
+        vec![
+            planned(1, "bitstamp_csv", "Bitstamp", Some("w1")),
+            planned(2, "cointracking_csv", "CoinTracking", None),
+        ]
+    };
+    deliver(&mut a, PLAN, plan(items(), vec![]));
+    assert!(st(&mut a).all_undone());
+    batch::go(&mut a);
+    reject(&mut a, APPLY, "validation");
+    assert!(st(&mut a).undone.contains("hash-1"));
+    let mut a = two();
+    reject(&mut a, APPLY, "validation");
+    let files = json!([ready(1, "bitstamp_csv"), ready(2, "cointracking_csv")]);
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    deliver(&mut a, PLAN, plan(items(), vec![]));
+    assert!(st(&mut a).left() == 2 && !st(&mut a).all_undone());
+}
+
+/// A bad row keeps its file out until the user says to go on without it.
+#[test]
+fn the_other_rows_of_a_file_are_imported_when_asked() {
+    let mut a = planning();
+    // Only where the core says that no other row depends on it.
+    let can = |a: &mut App| st(a).item(1).unwrap().can_skip;
+    assert!(!can(&mut a));
+    st(&mut a).preview.as_mut().unwrap().files[0].can_skip = true;
+    assert!(can(&mut a));
+    let bad = json!({"index":1,"need":"rows","detail":{"row":2,"reason":"date"}});
+    deliver(&mut a, PLAN, plan(vec![], vec![bad]));
+    assert!(sent(&a, APPLY).is_empty());
+    batch::choose(&mut a, 1, |c| c.skip_rows = true);
+    assert_eq!(
+        sent(&a, PLAN)[1]["choices"],
+        json!([{"index":1,"rows":"skip"}])
+    );
+    let mut item = planned(1, "bitstamp_csv", "Bitstamp", Some("w1"));
+    item["left_out"] = json!([{"reason":"unreadable","count":1}]);
+    deliver(&mut a, PLAN, plan(vec![item], vec![]));
+    assert_eq!(sent(&a, APPLY).len(), 1);
+}
+
+/// One of Bisq's exports asks for the other, which joins it; then both ask one question.
+#[test]
+fn the_missing_bisq_export_joins_the_list() {
+    let mut a = start();
+    drop_in(&mut a, &["/transactions.csv"]);
+    let files = json!([ready(1, "bisq_csv")]);
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    let alone = json!({"index":1,"need":"review","detail":{"reason":"companion"}});
+    deliver(&mut a, PLAN, plan(vec![], vec![alone]));
+    let list = st(&mut a);
+    assert!(matches!(
+        list.status(list.item(1).unwrap()),
+        batch::Status::Needs(Need::Companion, _)
+    ));
+    drop_in(&mut a, &["/tradeHistory.csv"]);
+    let both = json!({"paths":["/transactions.csv","/tradeHistory.csv"]});
+    assert_eq!(sent(&a, KIND)[1], &both);
+    let files = json!([ready(1, "bisq_csv"), ready(2, "bisq_csv")]);
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    let zones = [1, 2].map(|n| json!({"index":n,"need":"timezone","files":[1,2]}));
+    deliver(&mut a, PLAN, plan(vec![], zones.to_vec()));
+    let list = st(&mut a);
+    assert_eq!(list.questions(), 1);
+    let from = list.zone_from(list.item(2).unwrap());
+    assert_eq!(from.map(|i| i.index), Some(1));
+    assert!(list.zone_from(list.item(1).unwrap()).is_none());
 }
 
 /// Bisq's two exports ask for one time zone: one answer imports both.
@@ -720,7 +934,7 @@ fn an_import_reports_its_result_and_what_the_journals_did() {
     deliver(&mut a, APPLY, answer);
     assert!(a.shell.journals_failed.is_some() && st(&mut a).behind);
     assert!(a.sent.iter().any(|(kind, _)| kind == "status"));
-    assert_eq!((st(&mut a).total().imported, st(&mut a).held()), (3, 2));
+    assert_eq!(st(&mut a).total().imported, 3);
     assert_eq!(
         sent(&a, PLAN)[1]["files"],
         json!([{"index":2,"digest":"hash-2"}])

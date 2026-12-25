@@ -1200,7 +1200,7 @@ counts bound the balance; a capped inventory says how many coins it covers. Deta
 Samourai and BTCPay provenance panels. All of these are local display reads;
 none starts a sync.
 
-To import an existing Bitcoin wallet, open **Add wallet** and select
+To import an existing Bitcoin wallet, open **Add source** and select
 **Hardware wallet** or the wallet export option. Kassiber reads a Ledger,
 Trezor, BitBox02, COLDCARD, Jade or Specter DIY over USB. Every device in the catalog also works with an
 export.
@@ -2560,7 +2560,7 @@ scroll horizontally to reach the balances and actions. Choose
 Closing the dock restores the wider layout.
 
 ```
- Wallets & sources                   [ Smart Import ]  [ + Add wallet ]
+ Wallets & sources                   [ Smart Import ]  [ + Add source ]
  ┌────────────────────────┐ ┌──────────────────────┐
  │ Wallet balance         │ │ Transactions     128 │
  │ 1.23450000 BTC         │ │ Current        4 / 6 │
@@ -2631,7 +2631,7 @@ wallet links still exist.
   available invoice and payout counts. A failed record sync also appears
   in the store header and on linked wallets in the default view.
 - **Filters → BTCPay server** appears when stores span multiple backends.
-  It filters either view. Use **Add wallet → BTCPay Server** to import stores.
+  It filters either view. Use **Add source → BTCPay Server** to import stores.
   The book metrics remain book-wide. Choose **Wallets**
   to return to the wallet list. Changing views or filters contacts no server.
 

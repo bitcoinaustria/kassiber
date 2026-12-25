@@ -1,7 +1,7 @@
 Disclaimer: All data is without guarantee, errors and changes are reserved.;;;;;;;;;;;;;;;;;
 SAMPLE PERSON, 1990-01-02;;;;;;;;;;;;;;;;;
 sample@example.org;;;;;;;;;;;;;;;;;
-Account opened at: 2021-01-01T00:00:00+01:00;;;;;;;;;;;;;;;;;
+Account opened at: 2019-01-01T00:00:00+01:00;;;;;;;;;;;;;;;;;
 Venue: Bitpanda;;;;;;;;;;;;;;;;;
 Transaction ID;Timestamp;Transaction Type;In/Out;Amount Fiat;Fiat;Amount Asset;Asset;Asset market price;Asset market price currency;Asset class;Product ID;Fee;Fee asset;Fee percent;Spread;Spread Currency;Tax Fiat
 Fsample-1;2024-01-02T10:00:00+01:00;deposit;incoming;500.00;EUR;-;EUR;-;-;Fiat;-;0.00000000;EUR;-;-;-;0.00

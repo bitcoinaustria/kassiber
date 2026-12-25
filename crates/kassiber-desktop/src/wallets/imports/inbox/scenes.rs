@@ -26,6 +26,19 @@ fn item(index: usize, format: &str, label: &str, wallet: Option<&str>, imported:
         "left_out":[]})
 }
 
+/// Rows that wait for the user: a repeat of another source, and one nobody can place.
+fn held() -> Value {
+    let like = |label: &str, date: &str, amount: &str| json!({"label":label,"date":date,"amount":amount,"asset":"BTC"});
+    json!([
+        {"transaction_id":"h1","date":"2024-01-02T10:00:00Z","direction":"inbound","amount":"0.02000000",
+            "asset":"BTC","reason":"repeats","other":like("CoinTracking", "2024-01-02", "0.0201")},
+        {"transaction_id":"h2","date":"2024-07-09T08:12:00Z","direction":"outbound","amount":"0.00500000",
+            "asset":"BTC","reason":"other_amount","other":like("Cold Storage 2024", "2024-07-09", "0.0045")},
+        {"transaction_id":"h3","date":"2025-03-14T17:40:00Z","direction":"inbound","amount":"1.25",
+            "asset":"ETH","reason":"covered","other":null},
+    ])
+}
+
 fn wallets() -> Value {
     json!([
         {"id":"w1","label":"Bitstamp","format_match":true},
@@ -179,7 +192,7 @@ fn mixed(app: &mut App) {
         ),
         with(
             item(6, "bitstamp_csv", "Bitstamp", Some("w1"), 123),
-            json!({"updated":4,"skipped":416,"held":3}),
+            json!({"updated":4,"skipped":416,"held":3,"held_rows":held()}),
         ),
         with(
             item(7, "bitvavo_csv", "Bitvavo 2", None, 107),
@@ -261,7 +274,7 @@ fn few(app: &mut App) {
         ),
         with(
             item(2, "bitstamp_csv", "Bitstamp", Some("w1"), 123),
-            json!({"updated":4,"skipped":416,"held":3}),
+            json!({"updated":4,"skipped":416,"held":3,"held_rows":held()}),
         ),
         with(
             item(3, "bitvavo_csv", "Bitvavo 2", None, 107),
@@ -314,11 +327,70 @@ pub(in crate::wallets::imports) fn scene_rename(app: &mut App) {
     });
 }
 
+/// The rows held for review, under the headline.
+pub(in crate::wallets::imports) fn scene_review(app: &mut App) {
+    scene_result(app);
+    app.wallets.imports.inbox.reviewing = true;
+}
+
+/// The same folder dropped once more.
+pub(in crate::wallets::imports) fn scene_again(app: &mut App) {
+    few(app);
+    let st = &mut app.wallets.imports.inbox;
+    for entry in st.plan.iter_mut().flat_map(|p| &mut p.items) {
+        entry.counts = batch::Counts {
+            skipped: 40,
+            ..batch::Counts::default()
+        };
+        entry.held = 0;
+        entry.held_rows.clear();
+        entry.in_book = 0;
+        entry.new_wallet = false;
+        entry.wallet_id.get_or_insert_with(|| "w".into());
+    }
+    import(app, &[1, 2, 3, 4, 5]);
+    app.wallets.imports.inbox.runs.clear();
+}
+
+/// One of Bisq's two exports, a file with a row that cannot be read, and files that are none.
+pub(in crate::wallets::imports) fn scene_gaps(app: &mut App) {
+    let out = |index: usize, name: &str| {
+        let more = json!({"status":"unsupported","reason":"unknown","rows":null,"coverage":null,
+            "digest":null});
+        with(file(index, name, "unknown", 0, "", ""), more)
+    };
+    let names = [
+        "IMG_2041.heic",
+        "notes.md",
+        "readme.txt",
+        "logo.svg",
+        "budget.key",
+        "scan-03.tiff",
+        "scan-04.tiff",
+        "scan-05.tiff",
+    ];
+    let mut files = vec![
+        file(1, "bisq-transactions.csv", "bisq_csv", 7, "", ""),
+        with(
+            file(2, "bitstamp-2024.csv", "bitstamp_csv", 48, "", ""),
+            json!({"can_skip":true}),
+        ),
+    ];
+    files.extend((3..).zip(names).map(|(index, name)| out(index, name)));
+    let decisions = vec![
+        json!({"index":1,"need":"review","detail":{"reason":"companion"}}),
+        json!({"index":2,"need":"rows","detail":{"row":2,"reason":"date"}}),
+    ];
+    show(app, files, vec![], decisions);
+    app.wallets.imports.inbox.opened = Some("scene-2".into());
+}
+
 /// After Undo.
 pub(in crate::wallets::imports) fn scene_undone(app: &mut App) {
     few(app);
     let st = &mut app.wallets.imports.inbox;
     st.stopped = (1..=5).map(|n| format!("scene-{n}")).collect();
+    st.undone = st.stopped.clone();
     st.opened = Some("scene-3".into());
 }
 
@@ -334,6 +406,7 @@ pub(in crate::wallets::imports) fn scene_lost(app: &mut App) {
     scene_undone(app);
     let st = &mut app.wallets.imports.inbox;
     st.opened = None;
+    st.undone.clear();
     st.behind = true;
     st.notice = Some(batch::Notice::Lost);
 }

@@ -42,7 +42,6 @@
     "destination": "{{file}} geht an {{wallet}}",
     "rename": "Name der neuen Wallet",
     "pickWallet": "Wallet auswählen",
-    "companion": "Braucht beide Bisq-Exporte: Verlauf und Transaktionen",
     "held_one": "{{count}} zu prüfen",
     "held_other": "{{count}} zu prüfen",
     "prices": "Deine Transaktionen",
@@ -109,7 +108,53 @@
     "newAccount": "Neues Konto",
     "pickAccount": "Konto auswählen",
     "renameAccount": "Name des neuen Kontos",
-    "syncStopped": "Kassiber liest die gespeicherte Datei beim Aktualisieren nicht mehr ein, damit nichts doppelt gebucht wird."
+    "syncStopped": "Kassiber liest die gespeicherte Datei beim Aktualisieren nicht mehr ein, damit nichts doppelt gebucht wird.",
+    "addTrades": "Füge auch den Handelsverlauf hinzu",
+    "addTransactions": "Füge auch die Transaktionen hinzu",
+    "addOther": "Füge auch den anderen Bisq-Export hinzu",
+    "addFile": "Datei auswählen",
+    "with": "Gehört zu {{name}}",
+    "skipRows": "Die anderen importieren",
+    "why": "Warum",
+    "badRowDetail": "Zeile {{row}}: {{why}}",
+    "badRowWhy": {
+      "date": "das Datum ist nicht lesbar",
+      "amount": "der Betrag ist nicht lesbar",
+      "fee": "die Gebühr ist nicht lesbar",
+      "price": "der Preis ist nicht lesbar",
+      "asset": "der Coin ist unbekannt",
+      "type": "Kassiber kennt diese Art von Eintrag nicht",
+      "columns": "sie hat zu wenige oder zu viele Zellen",
+      "decimal_comma": "der Betrag hat ein Dezimalkomma",
+      "other": "Kassiber versteht sie nicht"
+    },
+    "leftUnreadable_one": "{{count}} nicht lesbare Zeile ausgelassen",
+    "leftUnreadable_other": "{{count}} nicht lesbare Zeilen ausgelassen",
+    "undone": "Rückgängig gemacht",
+    "undoneFiles_one": "{{count}} Datei rückgängig gemacht",
+    "undoneFiles_other": "{{count}} Dateien rückgängig gemacht",
+    "leaveOut": "Weglassen",
+    "countIt": "Zählen",
+    "heldLike": "Wohl dasselbe wie in {{label}}: {{date}}, {{amount}}",
+    "heldWhy": {
+      "other_amount": "Ein anderer Eintrag zu dieser Zeit hat einen anderen Betrag",
+      "covered": "Dein Steuerprogramm deckt diese Zeit ab, kennt das aber nicht",
+      "order": "Eine Order, deren Transaktion fehlt",
+      "spent_elsewhere": "Die Coins wurden anderswo ausgegeben",
+      "lightning_network_unproven": "Nichts belegt, in welchem Netzwerk das war",
+      "payjoin_amount_unverified": "Ein Payjoin, dessen Betrag nicht sicher ist",
+      "negative_amount": "Der Betrag ist negativ",
+      "other": "Kassiber weiß nicht, ob dein Buch das schon hat"
+    },
+    "settleFailed": "Die Antwort wurde nicht gespeichert.",
+    "more_one": "{{count}} weitere",
+    "more_other": "{{count}} weitere",
+    "showAll": "Alle anzeigen",
+    "heldAmount": "{{label}} hat zu dieser Zeit einen anderen Betrag: {{amount}}",
+    "bothReal": "Beides zählt",
+    "setAside": "Das zählt jetzt. Der Eintrag, den es wiederholt, bleibt außen vor.",
+    "leftSwap_one": "{{count}} Tausch ausgelassen, den dein Buch schon haben könnte",
+    "leftSwap_other": "{{count}} Tausche ausgelassen, die dein Buch schon haben könnte"
   },
   "accountGroups": {
     "accounts": "Konten",
@@ -218,7 +263,7 @@
   "dashboard": {
     "eyebrow": "Wallets & Quellen",
     "title": "Wallets",
-    "addWallet": "Wallet hinzufügen"
+    "addWallet": "Quelle hinzufügen"
   },
   "sidebar": {
     "shops": "Shops",
@@ -563,7 +608,7 @@
       "instance": "Instanz",
       "store": "Store",
       "paymentMethod": "Zahlungsmethode",
-      "footer": "Füge weitere Routen über <strong>Wallet hinzufügen</strong> → <em>BTCPay Server</em> → <em>Vorhandene Wallets zuordnen</em> hinzu oder via <code>kassiber wallets attach-btcpay</code>. Verwende Bearbeiten, um einzelne Routen aus dieser Wallet zu entfernen."
+      "footer": "Füge weitere Routen über <strong>Quelle hinzufügen</strong> → <em>BTCPay Server</em> → <em>Vorhandene Wallets zuordnen</em> hinzu oder via <code>kassiber wallets attach-btcpay</code>. Verwende Bearbeiten, um einzelne Routen aus dieser Wallet zu entfernen."
     },
     "recentTransactions": {
       "title": "Letzte Transaktionen",
@@ -747,7 +792,7 @@
       "provenanceRoutesHelper": "Entferne das Häkchen nur bei den Store-/Zahlungsmethoden-Verknüpfungen, mit denen diese Wallet nicht mehr angereichert werden soll.",
       "keepProvenanceRoute": "Route behalten",
       "clearProvenance": "BTCPay-Herkunftsrouten leeren",
-      "clearProvenanceHelper": "Entfernt alle {{count}} gespeicherten Routen. Guthaben kommen weiterhin aus der Wallet selbst. Routen fügst du über „Wallet hinzufügen“ erneut hinzu.",
+      "clearProvenanceHelper": "Entfernt alle {{count}} gespeicherten Routen. Guthaben kommen weiterhin aus der Wallet selbst. Routen fügst du über „Quelle hinzufügen“ erneut hinzu.",
       "saving": "Wird gespeichert…",
       "errorEnterLabel": "Gib ein Verbindungslabel ein.",
       "errorChangeNothing": "Ändere das Label oder aktualisiere mindestens ein Feld.",
@@ -1345,6 +1390,8 @@
       "coinfinityCsv": "Coinfinity CSV",
       "pocketbitcoinCsv": "Pocket Bitcoin CSV",
       "twentyonebitcoinCsv": "21bitcoin CSV",
+      "relaiCsv": "Relai CSV",
+      "traderepublicCsv": "Trade-Republic-Transaktionen (CSV)",
       "strikeCsv": "Strike CSV",
       "bitpandaCsv": "Bitpanda-CSV",
       "bitstampCsv": "Bitstamp CSV",
@@ -2345,6 +2392,8 @@
       "strike": "In Strike: Einstellungen → Berichte → Kontoaktivität, CSV.",
       "21bitcoin": "In der 21bitcoin-App: Profil → Transaktionsverlauf → Exportieren.",
       "pocketbitcoin": "In Pocket: Konto → Export → CSV.",
+      "relai": "In Relai: Transaktionen → Export (oben rechts) → CSV, für den ganzen Zeitraum.",
+      "traderepublic": "In der Trade-Republic-App: Profil → Transaktionen exportieren, CSV, für den ganzen Zeitraum.",
       "coinfinity": "In Coinfinity: Bestellungen → CSV exportieren.",
       "bitpanda": "In Bitpanda: Konto → Transaktionsverlauf → Export → Transaktionsverlauf.",
       "bullbitcoin": "In Bull Bitcoin: Orders → Export CSV.",
@@ -2623,9 +2672,17 @@
         ]
       },
       "relai": {
-        "description": "Aktivitätsimport aus einer Bitcoin-only-App.",
+        "description": "Import der Bestellhistorie mit exakten Kauf- und Verkaufspreisen.",
         "details": [
-          "Ein eigener Parser ist geplant"
+          "Bestellungen geben den Zahlungen in deiner eigenen Wallet ihren exakten Preis",
+          "Synchronisiere zuerst die Wallet, auf die Relai auszahlt, damit es passende Zahlungen gibt"
+        ]
+      },
+      "traderepublic": {
+        "description": "Bitcoin-Zeilen der Transaktions-CSV mit exakten Handelspreisen.",
+        "details": [
+          "Käufe, Verkäufe, Sparpläne und Bitcoin-Transfers werden zu Kontobewegungen",
+          "Geld, Wertpapiere und andere Kryptowerte in der Datei bleiben außen vor"
         ]
       },
       "pocket-bitcoin": {
@@ -3141,7 +3198,9 @@
       "currency": "In welcher Währung ist „{{value}}“?",
       "currencyBare": "In welcher Währung sind die Beträge?",
       "no_type": "Was sind diese Zeilen?",
-      "fee_included": "Ist die Gebühr schon in der Menge enthalten?"
+      "fee_included": "Ist die Gebühr schon in der Menge enthalten?",
+      "status": "Wurden Zeilen mit dem Status „{{value}}“ ausgeführt?",
+      "statusBare": "Wurden die Zeilen ohne Status ausgeführt?"
     },
     "option": {
       "skip": "Weglassen",
@@ -3152,7 +3211,11 @@
       "thousands": "Tausender",
       "sign": "Plus ist Eingang, Minus ist Ausgang",
       "yes": "Ja",
-      "no": "Nein"
+      "no": "Nein",
+      "in": "Eingang",
+      "out": "Ausgang",
+      "own": "Zwischen meinen eigenen",
+      "notDone": "Nein, weglassen"
     },
     "rest": "Weitere",
     "kind": {
@@ -3196,7 +3259,8 @@
       "note": "Notiz",
       "counterparty": "Gegenpartei",
       "ignore": "Ignorieren"
-    }
+    },
+    "fewer": "Weniger"
   },
   "icon": {
     "title": "Wallet-Symbol",

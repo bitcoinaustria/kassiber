@@ -10,6 +10,8 @@ const PLAN: &str = "ui.wallets.inbox_plan";
 const APPLY: &str = "ui.wallets.inbox_apply";
 const UNDO: &str = "ui.wallets.inbox_undo";
 const RENAME: &str = "ui.wallets.update";
+const SETTLE: &str = "ui.transactions.metadata.update";
+const SETTLE_TAG: &str = "wallets.inbox.settle";
 const PLAN_TAG: &str = "wallets.inbox.plan";
 const APPLY_TAG: &str = "wallets.inbox.apply";
 const UNDO_TAG: &str = "wallets.inbox.undo";
@@ -35,6 +37,9 @@ pub(super) struct Entry {
     /// Imported rows that wait for review and count nothing yet.
     #[serde(default)]
     pub held: usize,
+    /// Those rows, up to a limit, once they are in the book.
+    #[serde(default)]
+    pub held_rows: Vec<Held>,
     /// Rows of accounts the book has already, and the wallets they are in. They stay out.
     #[serde(default)]
     pub in_book: usize,
@@ -42,6 +47,29 @@ pub(super) struct Entry {
     pub in_book_wallets: Vec<String>,
     #[serde(flatten)]
     pub counts: Counts,
+}
+
+/// A row that is in the book but does not count until the user says so.
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub(super) struct Held {
+    pub transaction_id: String,
+    pub date: String,
+    pub direction: String,
+    pub amount: Value,
+    pub asset: String,
+    pub reason: String,
+    /// What it may be a repeat of.
+    pub other: Option<Other>,
+}
+
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub(super) struct Other {
+    pub label: String,
+    pub date: String,
+    pub amount: Value,
+    pub asset: String,
 }
 
 impl Entry {
@@ -112,6 +140,7 @@ impl Decision {
             "overlap" => Need::Overlap,
             "columns" => Need::Columns,
             "rows" => Need::Rows,
+            "review" if self.detail.reason == "companion" => Need::Companion,
             "review" => Need::Review,
             _ => Need::Setup,
         }
@@ -144,6 +173,12 @@ pub(super) struct Asked {
 pub(super) struct Run {
     pub undo: String,
     pub files: Vec<String>,
+}
+
+/// Whether a held row counts, on its way.
+pub(super) struct Answering {
+    ticket: Ticket,
+    pub row: String,
 }
 
 /// A new wallet's name on its way.
@@ -260,16 +295,29 @@ impl State {
     /// What the files of this list brought.
     pub(super) fn total(&self) -> Counts {
         let mut total = Counts::default();
-        for entry in self.results.values().flatten() {
+        for entry in self.results.values().flatten().filter(|e| !e.idle()) {
             total.imported += entry.counts.imported;
             total.updated += entry.counts.updated;
         }
         total
     }
 
-    /// Rows that wait in the review.
-    pub(super) fn held(&self) -> usize {
-        self.results.values().flatten().map(|e| e.held).sum()
+    /// The rows that wait for the user, and where they went.
+    pub(super) fn held(&self) -> Vec<(&Held, &str)> {
+        let entries = self.rows().into_iter();
+        let entries = entries.filter_map(|i| self.results.get(&i.key())?.as_ref());
+        entries
+            .flat_map(|e| e.held_rows.iter().map(|row| (row, e.label.as_str())))
+            .collect()
+    }
+
+    /// Whether every file left was taken out by an Undo.
+    pub(super) fn all_undone(&self) -> bool {
+        let mut left = self.planned().into_iter().filter(|e| !e.idle());
+        left.all(|e| {
+            self.item(e.index)
+                .is_some_and(|i| self.undone.contains(&i.key()))
+        })
     }
 
     /// The plan on screen no longer holds; the rows keep showing it until the next one.
@@ -318,7 +366,7 @@ impl State {
     }
 
     /// The files that ask for the same time zone: a program's exports are written on one computer.
-    fn same_zone(&self, index: usize) -> BTreeSet<usize> {
+    pub(super) fn same_zone(&self, index: usize) -> BTreeSet<usize> {
         let asks = |i: &&Item| matches!(self.status(i), Status::Needs(Need::Timezone, _));
         let Some(item) = self.item(index).filter(asks) else {
             return BTreeSet::new();
@@ -376,6 +424,9 @@ fn args(app: &App) -> Option<Value> {
         }
         if chosen.overlap {
             choice["overlap"] = json!("import");
+        }
+        if chosen.skip_rows {
+            choice["rows"] = json!("skip");
         }
         choices.push(choice);
     }
@@ -497,7 +548,8 @@ pub(super) fn go(app: &mut App) {
 
 /// Takes back everything this list imported.
 pub(super) fn undo(app: &mut App) {
-    if active(app) && !app.wallets.imports.inbox.working() {
+    let st = &app.wallets.imports.inbox;
+    if active(app) && !st.working() && !st.runs.is_empty() {
         app.wallets.imports.inbox.undoing = true;
         take_back(app);
     }
@@ -546,6 +598,9 @@ fn undone(app: &mut App, r: &Reply) {
         request(app);
         return;
     }
+    for key in &run.files {
+        st.undone.insert(key.clone());
+    }
     st.stop(run.files);
     st.behind = maint::journal_step_needs_attention(&r.data["journals"]);
     let more = !st.runs.is_empty();
@@ -576,6 +631,62 @@ fn look_again(app: &mut App) {
     app.wallets.imports.inbox.plan = None;
     app.refresh_reads_only();
     super::again(app);
+}
+
+/// The user's answer about a held row: it stays out for good, or it counts. Beside the row it may
+/// repeat, counting means both are real.
+pub(super) fn settle(app: &mut App, row: &str, counts: bool) {
+    let st = &app.wallets.imports.inbox;
+    if !active(app) || st.working() || st.answering.iter().any(|a| a.row == row) {
+        return;
+    }
+    let mut args =
+        json!({"transaction":row,"excluded":!counts,"expected_scope":app.expected_scope()});
+    let held = st.held().into_iter().find(|(h, _)| h.transaction_id == row);
+    if counts && held.is_some_and(|(h, _)| h.other.is_some()) {
+        args["keep_other"] = json!(true);
+    }
+    // Several rows are answered in a row, and each answer finds its own.
+    let (_, ticket) = app.send_independent(SETTLE, args, SETTLE_TAG);
+    let st = &mut app.wallets.imports.inbox;
+    st.notice = None;
+    st.answering.push(Answering {
+        ticket,
+        row: row.to_owned(),
+    });
+}
+
+fn settled(app: &mut App, r: &Reply) {
+    let answering = &app.wallets.imports.inbox.answering;
+    let Some(at) = answering.iter().position(|a| a.ticket.answers(app)) else {
+        return;
+    };
+    let st = &mut app.wallets.imports.inbox;
+    let done = st.answering.remove(at);
+    if let Some(error) = &r.error {
+        return app.toast(
+            ToastTone::Error,
+            &t("connections:inbox.settleFailed"),
+            Some(error.clone()),
+            Some("inbox-settle"),
+        );
+    }
+    let set_aside = r.data["set_aside"].is_string();
+    for entry in st.results.values_mut().flatten() {
+        let before = entry.held_rows.len();
+        entry.held_rows.retain(|h| h.transaction_id != done.row);
+        entry.held = entry.held.saturating_sub(before - entry.held_rows.len());
+    }
+    if set_aside {
+        // Two rows of one movement never count twice, and the user learns which way it went.
+        app.toast(
+            ToastTone::Info,
+            &t("connections:inbox.setAside"),
+            None,
+            Some("inbox-settle"),
+        );
+    }
+    app.refresh_reads();
 }
 
 /// Names a wallet this list created.
@@ -681,6 +792,7 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) -> bool {
         RENAME_TAG if st.renaming.as_ref().is_some_and(|n| n.ticket.answers(app)) => {
             renamed(app, r);
         }
+        SETTLE_TAG => settled(app, r),
         _ => return false,
     }
     true
@@ -762,6 +874,7 @@ fn applied(app: &mut App, r: &Reply) {
         if let Some(entry) = &mut entry {
             entry.new_wallet |= new;
         }
+        st.undone.remove(&key);
         st.results.insert(key.clone(), entry);
         files.push(key);
     }
@@ -770,6 +883,9 @@ fn applied(app: &mut App, r: &Reply) {
             undo: undo.to_owned(),
             files,
         });
+    } else if let Some(run) = st.runs.last_mut() {
+        // It brought nothing, so it goes with the one before it.
+        run.files.extend(files);
     }
     st.behind = maint::journal_step_needs_attention(&r.data["journals"]);
     if let Some(journals) = r.data.get("journals") {

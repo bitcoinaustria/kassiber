@@ -140,7 +140,7 @@ pub(crate) fn custody_class(kind: &str) -> &'static str {
         "exchange" | "exchange_api" | "exchange_csv" | "broker" | "custodial" | "platform"
         | "kraken" | "coinbase" | "bitpanda" | "binance" | "bitstamp" | "bitvavo" | "bitfinex"
         | "bitcoinde" | "strike" | "river" | "bullbitcoin" | "relai" | "pocket"
-        | "pocketbitcoin" | "21bitcoin" | "coinfinity" => "platform",
+        | "pocketbitcoin" | "21bitcoin" | "coinfinity" | "traderepublic" => "platform",
         "lightning" | "lnd" | "cln" | "coreln" | "nwc" | "phoenix" | "zeus" | "alby" | "breez" => {
             "self_custody_lightning"
         }

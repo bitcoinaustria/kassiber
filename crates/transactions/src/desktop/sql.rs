@@ -76,7 +76,7 @@ pub(super) const PAYMENT: &str = r#"CASE
             THEN 'Lightning'
           WHEN lower(w.kind) IN (
               'kraken', 'bitstamp', 'coinbase', 'bitpanda', 'bitvavo', 'bitfinex', 'bitcoinde', 'river', 'binance',
-              'bullbitcoin', 'coinfinity', 'strike', 'exchange', '21bitcoin', 'pocketbitcoin',
+              'bullbitcoin', 'coinfinity', 'strike', 'exchange', '21bitcoin', 'pocketbitcoin', 'relai', 'traderepublic',
               'bisq'
             )
             THEN 'Exchange'
@@ -223,7 +223,7 @@ pub(super) const UNARRIVED: &str = r#"(CASE
             AND t.direction='outbound' AND lower(trim(COALESCE(t.kind,'')))='withdrawal'
             AND lower(w.kind) IN (
               'kraken', 'bitstamp', 'coinbase', 'bitpanda', 'bitvavo', 'bitfinex', 'bitcoinde', 'river', 'binance',
-              'bullbitcoin', 'coinfinity', 'strike', 'exchange', '21bitcoin', 'pocketbitcoin')
+              'bullbitcoin', 'coinfinity', 'strike', 'exchange', '21bitcoin', 'pocketbitcoin', 'relai', 'traderepublic')
             AND trim(COALESCE(t.kind_override,''))=''
             AND t.taxability_override IS NULL
             AND trim(COALESCE(t.at_regime_override,''))='' AND trim(COALESCE(t.at_category_override,''))=''

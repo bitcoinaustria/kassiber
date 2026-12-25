@@ -353,8 +353,8 @@ fn movement(line: &Line, staked: bool) -> Result<Option<Event>, AppError> {
             .event(Kind::Movement(kind), inbound, amount, None)
             .map(Some);
     }
-    // A withdrawal's fee leaves on top of its amount: in the samples only
-    // that reading empties the balances the owner withdrew in full.
+    // A withdrawal's fee leaves on top of its amount
+    // (docs/reference/bitpanda.md#csv-export).
     let fee = match line.fee()? {
         Some((fee, asset)) if fee.is_zero() || asset == line.asset => fee,
         _ => return Err(line.refuse("does not state its fee in the withdrawn asset", RECORD)),

@@ -503,6 +503,19 @@ const SIGNATURES: &[(Format, &[&str])] = &[
         ],
     ),
     (
+        Format::Relai,
+        &[
+            "transaction type",
+            "btc amount",
+            "fiat amount (excl. fees)",
+            "operation id",
+        ],
+    ),
+    (
+        Format::TradeRepublic,
+        &["datetime", "asset_class", "shares", "transaction_id"],
+    ),
+    (
         Format::Pocket,
         &["date", "price.currency", "cost.amount", "value.amount"],
     ),
@@ -654,6 +667,7 @@ fn delimiter(format: Format) -> char {
 fn native_delimiter(format: Format, text: &str) -> char {
     match format {
         Format::Bitpanda => bitpanda::delimiter(text),
+        Format::TradeRepublic => super::super::traderepublic::delimiter(text),
         _ => delimiter(format),
     }
 }
@@ -858,6 +872,8 @@ pub(super) fn one_by_one(format: Format) -> bool {
                 | Format::Bull
                 | Format::BullWallet
                 | Format::River
+                | Format::Relai
+                | Format::TradeRepublic
                 | Format::TwentyOne
                 | Format::Phoenix
                 | Format::BtcpayCsv

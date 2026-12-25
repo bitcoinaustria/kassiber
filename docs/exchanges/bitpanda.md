@@ -13,9 +13,8 @@ open questions in TODO.md.
 - **Austrian tax:** buys and sells carry the exact cash amount. Swaps carry
   the cash value of both legs. `Tax Fiat` holds withheld KESt; no sample shows
   whether a sale's cash amount is before or after it, so such a sale refuses.
-- **Samples:** one real export (2021 to 2022, supplied by the owner, kept out
-  of the repository) and two public ones. Together they show `deposit`,
-  `withdrawal`, `buy`, `sell` and `transfer`. `reward`, `transfer(stake)`,
+- **Samples:** real exports, two of them public; none is in the repository.
+  Together they show `deposit`, `withdrawal`, `buy`, `sell` and `transfer`. `reward`, `transfer(stake)`,
   `transfer(unstake)` and `BCPEUR` are known only from other tools' tests.
   Test rows are synthetic.
 - **Still needed:** an export from 2025 or later with a `Fee` on a buy, a

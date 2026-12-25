@@ -340,17 +340,18 @@ Smart Import shares the [provider readers](imports.md) and their currency,
 fee and precision checks. It plans every export Kassiber recognizes and has a
 reader for:
 
-- Exchanges and brokers: Bitstamp, Binance transaction history, Bitvavo,
-  Bitcoin.de, Bitfinex, Strike, River and 21bitcoin. Use one account per file.
-  Bitcoin.de, Bitfinex, Strike, River and 21bitcoin read BTC only. A Bitfinex
+- Exchanges and brokers: Bitstamp, Binance transaction history, Bitpanda,
+  Bitvavo, Bitcoin.de, Bitfinex, Strike, River, 21bitcoin and Trade Republic.
+  Use one account per file. Bitcoin.de, Bitfinex, Strike, River, 21bitcoin and
+  Trade Republic read BTC only. A Bitfinex
   trades export needs the ledgers export that proves its trades; use the
   dedicated import for the two together.
 - Wallets: Ledger Live, Phoenix, coinos, Bull Bitcoin's wallet history, BTCPay
   and Wasabi's history.
 - Tax tools: CoinTracking and Blockpit. CoinTracking's own transaction export,
   whose three currency columns are all called `Cur.`, is read as well.
-- Orders that settle on chain: Bull Bitcoin, Coinfinity, Pocket Bitcoin and
-  Binance's supplemental export. They prove a price, not a holding. An order
+- Orders that settle on chain: Bull Bitcoin, Coinfinity, Pocket Bitcoin, Relai
+  and Binance's supplemental export. They prove a price, not a holding. An order
   that matches a transaction of the book prices it. Other orders are held for
   review in the provider's wallet and count nothing.
 - Bisq: the trade history and the transactions export together, with the time

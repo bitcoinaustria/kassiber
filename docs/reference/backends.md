@@ -641,7 +641,7 @@ link a wallet you already track.
 
 #### Multiple stores and keys
 
-- In the desktop, open **Add wallet → BTCPay Server**, select a saved instance or
+- In the desktop, open **Add source → BTCPay Server**, select a saved instance or
   enter a new one and press **Check key and stores**. Each batch uses one
   server and API key. Use **Change server** to start a fresh selection.
   Changing a new server URL clears the pasted key. Saved instances show

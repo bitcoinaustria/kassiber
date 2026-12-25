@@ -8,7 +8,7 @@ const OWNER: &str =
     "Disclaimer: All data is without guarantee, errors and changes are reserved.;;;;;;;;;;;;;;;;;\r
 PRIVATE PERSON, 1990-01-02;;;;;;;;;;;;;;;;;\r
 private@example.org;;;;;;;;;;;;;;;;;\r
-Account opened at: 2021-01-01T00:00:00+01:00;;;;;;;;;;;;;;;;;\r
+Account opened at: 2019-01-01T00:00:00+01:00;;;;;;;;;;;;;;;;;\r
 Venue: Bitpanda;;;;;;;;;;;;;;;;;\r\n";
 const HEADER: &str = "Transaction ID;Timestamp;Transaction Type;In/Out;Amount Fiat;Fiat;Amount Asset;Asset;Asset market price;Asset market price currency;Asset class;Product ID;Fee;Fee asset;Fee percent;Spread;Spread Currency;Tax Fiat";
 

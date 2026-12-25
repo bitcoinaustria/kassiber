@@ -153,7 +153,7 @@ pub(crate) fn amounts(app: &App, s: &Snapshot, r: &RecentRow) -> (String, String
     let cur = r.fiat_currency.clone().unwrap_or_else(|| s.fiat_currency());
     match app.prefs.currency {
         Currency::Btc => (
-            format::btc(r.amount_btc, 8, !r.moved),
+            format::coin(r.amount_btc, &r.asset, 8, !r.moved),
             r.amount_fiat
                 .map(|v| format::fiat(v.abs(), &cur))
                 .unwrap_or_else(|| t("common:state.unpriced")),
@@ -168,7 +168,7 @@ pub(crate) fn amounts(app: &App, s: &Snapshot, r: &RecentRow) -> (String, String
                     }
                 })
                 .unwrap_or_else(|| t("common:state.unpriced")),
-            format::btc(r.amount_btc, 8, false),
+            format::coin(r.amount_btc, &r.asset, 8, false),
         ),
     }
 }

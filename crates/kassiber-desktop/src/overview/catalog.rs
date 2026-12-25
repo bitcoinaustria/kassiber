@@ -759,10 +759,10 @@ pub static SOURCES: &[Source] = &[
         title: Label::Name("Relai"),
         description: "connections:catalog.sources.relai.description",
         category: "exchanges",
-        planned: true,
+        planned: false,
         dev_only: false,
         path_label: Some("connections:catalog.paths.csvImport"),
-        format_label: None,
+        format_label: Some(Label::Name("relai_csv")),
         details: "connections:catalog.sources.relai.details",
         art: Art::File(
             include_bytes!(concat!(
@@ -843,6 +843,25 @@ pub static SOURCES: &[Source] = &[
         size: Size::Square(2.0),
         frame: Frame::Default,
         docs_href: Some("https://strike.me/"),
+    },
+    Source {
+        id: "traderepublic",
+        title: Label::Name("Trade Republic"),
+        description: "connections:catalog.sources.traderepublic.description",
+        category: "exchanges",
+        planned: false,
+        dev_only: false,
+        path_label: Some("connections:catalog.paths.custodialPlatform"),
+        format_label: Some(Label::Name("traderepublic_csv")),
+        details: "connections:catalog.sources.traderepublic.details",
+        art: Art::Badge {
+            fill: "#ffffff",
+            ink: "#111111",
+            label: "TR",
+        },
+        size: Size::Natural,
+        frame: Frame::Default,
+        docs_href: Some("https://traderepublic.com/"),
     },
     // No official Bitvavo mark is bundled yet (docs/exchanges/bitvavo.md); a monogram in the
     // brand blue stands in.

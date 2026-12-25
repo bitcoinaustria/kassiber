@@ -27,7 +27,18 @@ pub(super) const FIELDS: [&str; 19] = [
     "note",
     "ignore",
 ];
-const COIN: [&str; 3] = ["BTC", "SATS", "LBTC"];
+/// What bitcoin is counted in. The daemon sends amounts in whole coins whatever the file uses.
+const COIN: [&str; 8] = [
+    "BTC", "SATS", "LBTC", "mBTC", "bits", "kSats", "msat", "1M sats",
+];
+/// The units most files use, first in a column's menu.
+const COMMON: [&str; 2] = ["BTC", "SATS"];
+
+/// The coin a unit counts: Bitcoin on Liquid, or bitcoin.
+pub(super) fn coin(unit: &str) -> Option<&'static str> {
+    let known = COIN.contains(&unit);
+    known.then_some(if unit == "LBTC" { "LBTC" } else { "BTC" })
+}
 /// Fiat codes the menu offers for a column in money.
 const CURRENCIES: usize = 6;
 
@@ -109,6 +120,10 @@ impl Booked {
     }
 }
 
+/// The answer that rows with this status happened.
+const FINAL: &str = "final";
+const MEANINGS: [&str; 3] = ["Deposit", "Withdrawal", "Transfer"];
+
 #[derive(Clone, Debug, Default, Deserialize)]
 pub(super) struct Question {
     pub id: String,
@@ -136,6 +151,31 @@ impl Question {
                 .to_vec(),
             ..Question::default()
         }
+    }
+
+    /// What a word mostly means, first: coins came in, went out, or moved between the user's own
+    /// wallets. Then the rest. Only what the daemon offers.
+    pub fn meanings(&self) -> (Vec<&Value>, Vec<&Value>) {
+        let offered = |kind: &&str| self.options.iter().find(|o| o.as_str() == Some(*kind));
+        let first: Vec<&Value> = MEANINGS.iter().filter_map(offered).collect();
+        let rest = self.options.iter().filter(|o| !first.contains(o));
+        let rest = rest.collect();
+        (first, rest)
+    }
+
+    /// Whether rows with a word in a status column happened.
+    pub fn status(word: &str) -> Self {
+        Question {
+            id: format!("status-{word}"),
+            kind: "label".into(),
+            value: Some(word.to_owned()),
+            options: [FINAL, "skip"].map(Value::from).to_vec(),
+            ..Question::default()
+        }
+    }
+
+    pub fn asks_status(&self) -> bool {
+        self.kind == "label" && self.options.iter().any(|o| o == FINAL)
     }
 
     pub fn is_about(&self, word: &str) -> bool {
@@ -241,11 +281,12 @@ pub(super) fn choices(plan: &Value, column: &Column) -> (Vec<Choice>, Vec<Choice
     };
     let unit = now.unit.as_deref();
     let other = |field: &str| choice(field, unit.filter(|u| takes(field, u)));
-    // The units of what the column is: sats stand beside BTC, the rest further down.
+    // The units of what the column is: BTC and sats at once, the rest further down.
     let fits = |u: &&str| takes(&now.field, u) && Some(*u) != unit;
     let units = column.units.iter().map(String::as_str).filter(fits);
     let (coins, fiat): (Vec<&str>, Vec<&str>) = units.partition(|u| COIN.contains(u));
-    let (beside, below): (Vec<&str>, Vec<&str>) = coins.into_iter().partition(|u| *u != "LBTC");
+    let (beside, below): (Vec<&str>, Vec<&str>) =
+        coins.into_iter().partition(|u| COMMON.contains(u));
     let below = below.into_iter().chain(fiat.into_iter().take(CURRENCIES));
 
     let mut near = vec![now.clone()];
@@ -346,6 +387,42 @@ pub(super) fn answered(plan: &Value, q: &Question) -> Option<Value> {
         kind => &plan[kind],
     };
     (!found.is_null()).then(|| found.clone())
+}
+
+/// Columns nobody needs before they fold into one.
+const SPARE: usize = 2;
+
+/// The columns the table leaves out for now: those that are ignored, unless there are few, one of
+/// them was just changed, or what the table needs is still to be found among them.
+pub(super) fn folded(
+    answer: &Answer,
+    plan: &Value,
+    touched: &std::collections::BTreeSet<usize>,
+) -> Vec<usize> {
+    let spare = |c: &&Column| shown(plan, c).field == "ignore" && !touched.contains(&c.index);
+    let spare = answer.columns.iter().filter(spare).map(|c| c.index);
+    let spare: Vec<usize> = spare.collect();
+    if answer.blocked.is_some() || spare.len() <= SPARE {
+        return Vec::new();
+    }
+    spare
+}
+
+/// Whether `word`, answered with `to` before, stands for a status and not for a kind of entry.
+pub(super) fn is_status(answer: &Answer, plan: &Value, word: &str, to: &Value) -> bool {
+    if to == FINAL {
+        return true;
+    }
+    let field = |i: usize| answer.columns.iter().find(|c| c.index == i);
+    let typed = |i: usize| field(i).is_some_and(|c| shown(plan, c).field == "type");
+    let same = |cell: &str| cell.trim().to_lowercase() == word.trim().to_lowercase();
+    let mut cells = answer.rows.iter().flat_map(|r| r.cells.iter().enumerate());
+    let found: Vec<usize> = cells
+        .by_ref()
+        .filter(|(_, cell)| same(cell))
+        .map(|(i, _)| i)
+        .collect();
+    to == "skip" && !found.is_empty() && !found.into_iter().any(typed)
 }
 
 /// The part of a booked row a field ends up in, for the highlight under the pointer.
