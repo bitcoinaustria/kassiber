@@ -291,6 +291,8 @@ pub(super) fn without_date(format: Format, raw: &str) -> Option<Proof> {
     if cells.len() == size {
         return None;
     }
+    // A note says nothing of the movement and can be edited in the tool.
+    cells.retain(|name, _| !river::column(name).starts_with("comment"));
     canonical_cells(format, &mut original);
     original.sort_all_objects();
     Some(Sha256::digest(original.to_string().as_bytes()).into())
@@ -377,7 +379,9 @@ fn same_receipt(format: Format, stored: &Fields, incoming: &Record) -> bool {
 /// of the same exchange or statement row must not invalidate journals
 /// just for writing the same values. Keep changes to quote provenance,
 /// settlement and newly learned evidence. Mapped ledger, reconciliation
-/// and document imports have separate refresh and attachment semantics.
+/// and document imports have separate refresh and attachment semantics. An
+/// import that keeps the book's rows, as Smart Import does, counts no repeat
+/// of any reader as an update.
 pub(super) fn unchanged(
     screen: Option<&changed::Screen<'_>>,
     stored: &Fields,
@@ -394,7 +398,8 @@ pub(super) fn unchanged(
             || f.migration()
             || exchange_api::file_exchange(f)
     });
-    if !(screen.sync || statement) || !incoming.binding_errors.is_empty() {
+    let keeps = screen.changed_rows == Some(ChangedRows::Skip);
+    if !(screen.sync || statement || keeps) || !incoming.binding_errors.is_empty() {
         return false;
     }
     changes.iter().all(|(field, proposed)| {

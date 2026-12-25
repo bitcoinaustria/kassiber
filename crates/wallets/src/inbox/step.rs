@@ -2,6 +2,7 @@
 //! copy of the book, the confirmation on the book itself.
 use super::super::{self as import, database_error, Connection, Py};
 use super::batch::stale;
+use super::same::Twin;
 use super::{assets::Scope, Format, Record, SelectedFile, REVIEW_TAG};
 use kassiber_custody::codec::to_json;
 use kassiber_envelope::{dict, get, s, AppError};
@@ -40,57 +41,26 @@ pub(super) enum Destination {
 
 /// A payment of the book and the purchase that prices it.
 pub(super) struct Price {
-    transaction: String,
-    /// Time, asset and amount find a payment that another file of the plan
-    /// brings, under the id it gets then.
-    key: (String, String, i64),
+    payment: Twin,
     record: Record,
 }
 
 impl Price {
-    pub(super) fn new(
-        conn: &Connection,
-        transaction: String,
-        record: Record,
-    ) -> Result<Self, AppError> {
-        let key = conn
-            .query_row(
-                "SELECT occurred_at,asset,amount FROM transactions WHERE id=?",
-                [&transaction],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .map_err(database_error)?;
-        Ok(Self {
-            transaction,
-            key,
-            record,
-        })
+    pub(super) fn new(conn: &Connection, payment: &str, record: Record) -> Result<Self, AppError> {
+        let payment = Twin::of(conn, payment)?;
+        Ok(Self { payment, record })
     }
 
     fn give(&self, conn: &Connection, profile: &str) -> Result<bool, AppError> {
-        let (at, asset, amount) = &self.key;
-        let ids: Vec<String> = conn
-            .prepare(
-                "SELECT id FROM transactions WHERE profile_id=?1 AND id=?2 UNION ALL
-                 SELECT id FROM transactions WHERE profile_id=?1 AND occurred_at=?3 AND asset=?4
-                   AND amount=?5 AND direction='inbound' AND COALESCE(excluded,0)=0
-                   AND NOT EXISTS (SELECT 1 FROM transactions WHERE profile_id=?1 AND id=?2)
-                 LIMIT 2",
-            )
-            .and_then(|mut found| {
-                found
-                    .query_map((profile, &self.transaction, at, asset, amount), |r| {
-                        r.get(0)
-                    })?
-                    .collect()
-            })
-            .map_err(database_error)?;
-        let [id] = &ids[..] else {
-            return Err(stale("plan_changed"));
-        };
-        import::exchange::price_stored(conn, profile, &self.record, id)
+        let id = (self.payment.find(conn, profile, &mut BTreeSet::new())?)
+            .ok_or_else(|| stale("plan_changed"))?;
+        import::exchange::price_stored(conn, profile, &self.record, &id)
     }
 }
+
+/// Why a swap is left out: the book may have it, and half of it cannot wait
+/// for review.
+pub(super) const UNCLEAR_SWAP: &str = "unclear_swap";
 
 /// One planned import, repeated as it is at confirmation.
 pub(super) struct Step {
@@ -122,6 +92,69 @@ pub(super) struct Effect {
     pub(super) item: Value,
     pub(super) wallet: Option<String>,
     pub(super) batch: Option<String>,
+    /// The first rows stored for review, for the answer to a confirmation.
+    pub(super) held: Vec<Value>,
+}
+
+/// How many held rows an answer lists.
+const LISTED: usize = 50;
+
+/// The held rows as the review shows them, each with the row it is like.
+fn held_rows(conn: &Connection, outcome: &Py, held: &[String]) -> Result<Vec<Value>, AppError> {
+    let Some(Py::List(inserted)) = get(outcome, "inserted_records") else {
+        return Ok(vec![]);
+    };
+    let words = |row: &Py, key: &str| get(row, key).map(to_json).unwrap_or_default();
+    let known: BTreeMap<String, &Py> = (inserted.iter())
+        .filter_map(|row| Some((words(row, "transaction_id").as_str()?.to_owned(), row)))
+        .collect();
+    let show = |id: &str| -> Result<Option<(String, Value)>, AppError> {
+        conn.query_row(
+            "SELECT w.label,t.occurred_at,t.direction,t.amount,t.asset FROM transactions t
+             JOIN wallets w ON w.id=t.wallet_id WHERE t.id=?",
+            [id],
+            |r| {
+                let row = json!({"date": r.get::<_, String>(1)?, "direction": r.get::<_, String>(2)?,
+                    "amount": coins(r.get(3)?), "asset": r.get::<_, String>(4)?});
+                Ok((r.get(0)?, row))
+            },
+        )
+        .optional()
+        .map_err(database_error)
+    };
+    let mut rows = Vec::new();
+    for id in held.iter().take(LISTED) {
+        let Some((_, mut row)) = show(id)? else {
+            continue;
+        };
+        let told = known.get(id);
+        let like = told.map(|told| words(told, "may_repeat"));
+        let like = like.as_ref().and_then(Value::as_array);
+        row["transaction_id"] = json!(id);
+        row["reason"] = match told.map(|told| words(told, "review")) {
+            Some(Value::String(reason)) => json!(reason),
+            _ => json!("order"),
+        };
+        row["other"] = Value::Null;
+        if let Some(first) = like.and_then(|like| like.first()?.as_str()) {
+            if let Some((label, mut other)) = show(first)? {
+                other["label"] = json!(label);
+                row["other"] = other;
+            }
+        }
+        rows.push(row);
+    }
+    Ok(rows)
+}
+
+/// An amount in whole coins, exactly.
+fn coins(units: i64) -> String {
+    let text = format!(
+        "{}.{:011}",
+        units / 100_000_000_000,
+        units % 100_000_000_000
+    );
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
 fn count(outcome: &Py, key: &str) -> u64 {
@@ -253,6 +286,7 @@ impl Step {
                 ),
                 wallet: None,
                 batch: None,
+                held: vec![],
             });
         };
         let outcome = self.import(conn, self.request(profile, &wallet)?)?;
@@ -294,18 +328,18 @@ impl Step {
         }
         let stored = match get(&outcome, "import_batch_id").map(to_json) {
             Some(Value::String(batch)) => queue_for_review(conn, scope, &batch)?,
-            _ => 0,
+            _ => vec![],
         };
+        let rows = held_rows(conn, &outcome, &stored)?;
         let escrow = match get(&outcome, "bisq_review_required") {
             Some(Py::List(trades)) => trades.len() as i64,
             _ => 0,
         };
-        let held = stored + escrow;
+        let held = stored.len() as i64 + escrow;
         // The importer counts every row it did not insert as skipped,
         // including rows it refreshed. The plan shows disjoint totals.
         let updated = count(&outcome, "updated");
-        let skipped =
-            count(&outcome, "skipped").saturating_sub(updated) + self.file.repeats.len() as u64;
+        let skipped = count(&outcome, "skipped").saturating_sub(updated) + self.repeated();
         let mut item = self.item(
             &wallet_label(conn, &wallet)?,
             Some(&wallet),
@@ -334,7 +368,14 @@ impl Step {
             item,
             wallet: Some(wallet),
             batch,
+            held: rows,
         })
+    }
+
+    /// The rows that stay out because the book has them.
+    fn repeated(&self) -> u64 {
+        let unclear = self.left_out.get(UNCLEAR_SWAP).copied().unwrap_or(0);
+        self.file.repeats.len() as u64 - unclear as u64
     }
 
     /// A file that brings no row of its own: the wallet that has them, and
@@ -357,13 +398,14 @@ impl Step {
             ),
             None => (provider(self.file.format).0.to_owned(), false),
         };
-        let rows = self.file.repeats.len() as u64;
+        let rows = self.repeated();
         let mut item = self.item(&label, wallet.as_deref(), crypto, [0, priced, rows]);
         item["new_wallet"] = json!(false);
         Ok(Effect {
             item,
             wallet,
             batch: None,
+            held: vec![],
         })
     }
 
@@ -403,7 +445,7 @@ fn queue_for_review(
     conn: &Connection,
     (workspace, profile): (&str, &str),
     batch: &str,
-) -> Result<i64, AppError> {
+) -> Result<Vec<String>, AppError> {
     let rows: Vec<String> = conn
         .prepare(
             "SELECT t.id FROM import_batch_transactions bt JOIN transactions t ON t.id=bt.transaction_id
@@ -428,7 +470,7 @@ fn queue_for_review(
         )
         .map_err(database_error)?;
     }
-    Ok(rows.len() as i64)
+    Ok(rows)
 }
 
 /// Whether the export has other quantities for a stored row.

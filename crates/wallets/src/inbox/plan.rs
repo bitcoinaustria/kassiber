@@ -6,10 +6,12 @@
 //! copy untouched.
 use super::super::{self as import, database_error, string, Connection};
 use super::batch::Choice;
-use super::claims::{names_shared, whole_swaps, Claims};
+use super::claims::{names_shared, Claims};
 use super::gaps::{self, Accounts, Known};
-use super::step::{provider, Destination, Price, Step, REDIRECTED};
-use super::{assets::Scope, issues, target, Format, Normal, Reading, SelectedFile};
+use super::same::Twin;
+use super::step::{provider, Destination, Price, Step, REDIRECTED, UNCLEAR_SWAP};
+use super::{assets::Scope, issues, target, wait, Format, Normal, Reading, SelectedFile};
+use super::{Waiting, COVERED, OTHER_AMOUNT, REPEATS};
 use kassiber_custody::codec::to_json;
 use kassiber_envelope::{get, AppError};
 use kassiber_store::rusqlite::OptionalExtension;
@@ -520,7 +522,7 @@ impl Planner<'_> {
             None => Default::default(),
         };
         let mut elsewhere = out.clone();
-        let mut held = BTreeSet::new();
+        let mut held = BTreeMap::<usize, Waiting>::new();
         for conflict in &found.conflicts {
             let at = conflict.at;
             let here = conflict.wallets.is_empty() || conflict.wallets.contains(&wallet);
@@ -549,21 +551,30 @@ impl Planner<'_> {
                 let files = self.sources(&wallets);
                 return Err(ask(conflict.reason, self.known(wallets), files));
             } else {
-                held.insert(at);
+                let like = conflict.like.iter().map(|id| Twin::of(self.conn, id));
+                let like = like.collect::<Result<_, _>>()?;
+                wait(&mut held, at, Waiting::new(OTHER_AMOUNT, like));
             }
         }
-        if !wallet.is_empty() {
-            for at in target::redated(self.conn, &wallet, file.format, records)? {
-                if out.contains_key(&at) {
-                    continue;
-                }
-                if decided {
-                    out.insert(at, wallet.clone());
-                } else {
-                    held.insert(at);
-                }
+        let twins = |ids: &[String]| -> Result<Vec<Twin>, AppError> {
+            ids.iter().map(|id| Twin::of(self.conn, id)).collect()
+        };
+        // What another source told before, by its own clock: a tax tool the
+        // account's rows, or this very wallet the tool's.
+        let mut touched = BTreeSet::new();
+        let mut told = if !file.format.migration() {
+            let (_, kind) = provider(file.format);
+            let heard = gaps::told(self.conn, self.profile, kind, &fields)?;
+            touched.extend(heard.tools);
+            heard.rows
+        } else if wallet.is_empty() {
+            BTreeMap::new()
+        } else {
+            for (at, id) in target::redated(self.conn, &wallet, file.format, records)? {
+                wait(&mut held, at, Waiting::new(REPEATS, twins(&[id])?));
             }
-        }
+            gaps::shifted(self.conn, &wallet, &fields)?
+        };
         let repeats = self.claims.repeats(&wallet, file.format, records, decided);
         links.extend(repeats.files);
         for (at, holder) in repeats.rows {
@@ -573,44 +584,38 @@ impl Planner<'_> {
             }
             out.entry(at).or_insert(holder);
         }
-        held.extend(repeats.partly);
-        // A tax tool told this account's movements first, by its own clock.
-        let mut told = BTreeMap::new();
-        let mut touched = BTreeSet::new();
-        if !file.format.migration() {
-            let (_, kind) = provider(file.format);
-            told = gaps::told(self.conn, self.profile, kind, &fields)?;
-            for (&at, holder) in &told {
-                touched.insert(holder.clone());
-                if out.contains_key(&at) {
-                    continue;
-                }
-                // Taking the file anyway never books them twice either.
-                if decided {
-                    out.insert(at, holder.clone());
-                } else {
-                    held.insert(at);
-                }
-            }
+        for (at, waiting) in repeats.partly {
+            wait(&mut held, at, waiting);
         }
-        held.retain(|at| !out.contains_key(at));
+        told.retain(|at, _| !out.contains_key(at));
+        touched.remove(&wallet);
+        for (&at, told) in &told {
+            let reason = if told.repeats.is_empty() {
+                COVERED
+            } else {
+                REPEATS
+            };
+            wait(&mut held, at, Waiting::new(reason, twins(&told.repeats)?));
+        }
+        held.retain(|at, _| !out.contains_key(at));
         links.extend(self.sources(&touched));
-        if !whole_swaps(&reading.rows, &fields, &mut out, &mut held, &told) {
-            let mut wallets = holders.clone();
-            wallets.extend(touched);
-            let files = self.sources(&wallets);
-            return Err(ask("partly_booked", self.known(wallets), files));
-        }
-        for (at, holder) in &told {
-            if out.get(at) == Some(holder) {
-                elsewhere.insert(*at, holder.clone());
-                holders.insert(holder.clone());
+        let before = out.len();
+        let unclear = gaps::settle_swaps(&reading.rows, &fields, &mut out, &mut held, &told);
+        if out.len() > before {
+            for (at, told) in &told {
+                if out
+                    .get(at)
+                    .is_some_and(|holder| *holder == told.wallet && *holder != wallet)
+                {
+                    elsewhere.insert(*at, told.wallet.clone());
+                    holders.insert(told.wallet.clone());
+                }
             }
         }
         // Bull Bitcoin's and Wasabi's readers route rows by what the book
         // holds, so a position names no stored row there.
         let mut unsafe_to_hold = matches!(file.format, Format::BullWallet | Format::Wasabi);
-        for &at in &held {
+        for &at in held.keys() {
             if let Some(row) = record_at(records, at).filter(|_| !unsafe_to_hold) {
                 unsafe_to_hold = names_shared(self.conn, self.profile, row)?;
             }
@@ -621,14 +626,20 @@ impl Planner<'_> {
         }
         elsewhere.retain(|at, _| out.contains_key(at));
         links.extend(self.sources(&holders));
-        let nothing = !records.is_empty() && out.len() == records.len();
+        let nothing = !records.is_empty() && out.len() + unclear.len() == records.len();
         if nothing {
             // No wallet and no run for a file that brings nothing.
             let mut votes = BTreeMap::<&String, usize>::new();
             for holder in out.values().filter(|holder| !holder.is_empty()) {
                 *votes.entry(holder).or_default() += 1;
             }
-            if let Some((holder, _)) = votes.into_iter().max_by_key(|(_, rows)| *rows) {
+            // By label where they tie: an id made in this plan orders nothing.
+            let mut named = Vec::new();
+            for (holder, rows) in votes {
+                let label = super::step::wallet_label(self.conn, holder)?;
+                named.push((std::cmp::Reverse(rows), label, holder));
+            }
+            if let Some((.., holder)) = named.into_iter().min() {
                 destination = self.existing(holder);
                 how = "matched";
             }
@@ -637,7 +648,7 @@ impl Planner<'_> {
         for (at, id) in known.map(|known| known.prices(index)).unwrap_or_default() {
             if let Some(row) = record_at(records, at).filter(|_| out.contains_key(&at)) {
                 links.extend(self.file_of(&id)?);
-                prices.push(Price::new(self.conn, id, row.record.clone())?);
+                prices.push(Price::new(self.conn, &id, row.record.clone())?);
             }
         }
         // A later refresh of the tool's file would read it whole.
@@ -648,7 +659,11 @@ impl Planner<'_> {
             .iter()
             .map(|id| super::step::wallet_label(self.conn, id))
             .collect::<Result<BTreeSet<_>, _>>()?;
-        file.repeats = out.into_keys().collect();
+        let mut left_out = reading.left_out.clone();
+        if !unclear.is_empty() {
+            left_out.insert(UNCLEAR_SWAP, unclear.len() as i64);
+        }
+        file.repeats = out.into_keys().chain(unclear).collect();
         file.held = held;
         let save_sync_path = matches!(destination, Destination::New(_))
             && file.native
@@ -669,7 +684,7 @@ impl Planner<'_> {
             in_book: (elsewhere.len(), labels.into_iter().collect()),
             stop_sync: self.synced(touched)?,
             prices,
-            left_out: reading.left_out.clone(),
+            left_out,
             save_sync_path,
             links,
             file,
@@ -889,7 +904,7 @@ impl Planner<'_> {
             step.file.format.evidence() || step.nothing,
         ) {
             let mut apart = step.file.repeats.clone();
-            apart.extend(&step.file.held);
+            apart.extend(step.file.held.keys());
             let records = &reading.records;
             (self.claims).extend(wallet, step.index, step.file.format, records, &apart);
         }

@@ -687,9 +687,11 @@ struct Record {
     btcpay_sync: bool,
     /// A row held for review: stored excluded and tagged with this reason,
     /// set only by the coinos v3 import (`coinosv3::SPENT_ELSEWHERE`), by
-    /// Smart Import (`inbox::PARTLY_BOOKED`) and by an exchange's sync
+    /// Smart Import (`inbox::HOLDS`) and by an exchange's sync
     /// (`inbox::tool_tags`).
     hold: Option<&'static str>,
+    /// The stored transactions a held row may repeat, or is like.
+    repeats: Vec<String>,
     /// The ledger row that books this provider movement back, set only by
     /// the Kraken API sync (`exchange_api::reversed`); the marker of any
     /// other input is stripped (`generic_json::REVERSED_BY`).
@@ -1240,6 +1242,7 @@ fn normalize_values(
         bark_sync: label.starts_with("btcpay-bark:"),
         btcpay_sync: label.starts_with("btcpay:"),
         hold: None,
+        repeats: vec![],
         reversed_by: None,
         fee_inclusive_repair: row.get(FEE_INCLUSIVE_REPAIR) == Some(&Json::Bool(true)),
         fee_stated: includes_fee.is_some(),
@@ -2668,7 +2671,7 @@ fn run_source(
             .collect::<Result<Vec<_>, _>>()?
     };
     if let Some(file) = reviewed {
-        file.hold(&mut records);
+        file.hold(conn, &request.profile_id, &mut records)?;
     }
     fee_convention::settle(request.format, &mut records)?;
     own_hash_sources(request.format, &mut records);
@@ -3119,6 +3122,7 @@ fn lookup(
         bark_sync: r.bark_sync,
         btcpay_sync: r.btcpay_sync,
         hold: r.hold,
+        repeats: r.repeats.clone(),
         reversed_by: r.reversed_by.clone(),
         fee_inclusive_repair: r.fee_inclusive_repair,
         fee_stated: r.fee_stated,
@@ -3213,6 +3217,7 @@ fn insert_settled_records(
     let mut unchanged = 0;
     let mut skipped = 0;
     let mut inserted_ids = Vec::new();
+    let mut holds = Vec::new();
     let mut selected = Vec::with_capacity(records.len());
     let reset_active = kassiber_setup::book_reset::has_state(conn, profile)?;
     let mut reset_rebound = 0_i64;
@@ -3699,8 +3704,13 @@ fn insert_settled_records(
             if review.is_some() || r.hold.is_some() || booked_back {
                 fields.insert("excluded".into(), Sql::Integer(1));
             }
+            let inbox = r.hold.filter(|hold| inbox::HOLDS.contains(hold));
+            if r.hold.is_some_and(|hold| hold != inbox::OTHER_AMOUNT) && !r.repeats.is_empty() {
+                holds.push((id.clone(), r.repeats.clone()));
+            }
             let in_tool = r.hold.and_then(inbox::tool_tags);
-            if in_tool.is_some() {
+            let synced = in_tool.is_some();
+            if synced {
                 fields.insert("review_status".into(), Sql::Text("review".into()));
             }
             insert(conn, "transactions", &fields)?;
@@ -3708,7 +3718,7 @@ fn insert_settled_records(
                 bull_review_tag(conn, (profile, workspace), &id, reason, ids)?;
             }
             // Smart Import tags its own held rows once the run is stored.
-            if let Some(reason) = r.hold.filter(|hold| *hold != inbox::PARTLY_BOOKED) {
+            if let Some(reason) = r.hold.filter(|_| inbox.is_none()) {
                 let tags = in_tool.unwrap_or_else(|| coinosv3::tags(reason));
                 tag_transaction(conn, (profile, workspace), &id, &tags, ids)?;
             }
@@ -3732,6 +3742,10 @@ fn insert_settled_records(
                 kassiber_envelope::set(&mut inserted, "excluded", Py::Bool(true));
                 kassiber_envelope::set(&mut inserted, "review", s(reason));
             }
+            if !synced && !r.repeats.is_empty() {
+                let rows = r.repeats.iter().map(|id| s(id.as_str())).collect();
+                kassiber_envelope::set(&mut inserted, "may_repeat", Py::List(rows));
+            }
             if booked_back {
                 kassiber_envelope::set(&mut inserted, "excluded", Py::Bool(true));
             }
@@ -3743,6 +3757,7 @@ fn insert_settled_records(
             import_progress(&wallet.label, index, total, Some((imported.len(), skipped)));
         }
     }
+    kassiber_transactions::metadata::remember_holds(conn, profile, holds)?;
     let reset = if reset_active {
         reset_rebound += kassiber_setup::book_reset::rebind_parked(conn, profile)?;
         let mut counts = kassiber_setup::book_reset::counts(conn, profile)?;

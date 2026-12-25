@@ -490,7 +490,11 @@ pub fn publish(
             if let Some((key, rows)) = kept {
                 kassiber_envelope::set(&mut result, key, rows);
             }
-            for (key, count) in [("held_for_review", told.held), ("in_tax_tool", told.out)] {
+            for (key, count) in [
+                ("held_for_review", told.held),
+                ("in_tax_tool", told.out),
+                ("unclear_swaps", told.unclear),
+            ] {
                 if count > 0 {
                     kassiber_envelope::set(&mut result, key, Py::from(count));
                 }

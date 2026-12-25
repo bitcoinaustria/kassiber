@@ -82,16 +82,18 @@ the exchange reports it.
 
 A sync compares its new rows with those a CoinTracking or Blockpit wallet
 counts, by Smart Import's [rule and code](smart-import.md#tax-tools) and in one
-place for every exchange. A row with the same asset, direction and amount
-within 26 hours is stored for review: excluded, in the review queue and tagged
-with the tool that has it (`held_for_review`). Each row of the tool answers for
-one. Both legs of a swap the tool has stay out (`in_tax_tool`). If only one leg
-agrees, the sync stores nothing and stops with `tax_tool_swap_differs`.
+place for every exchange. A row that may be one of the tool's within 26 hours is
+stored for review: excluded, in the review queue and tagged with the tool that
+has it (`held_for_review`). So is every row in the time the tool covers for this
+exchange by name. Each row of the tool answers for one. Both legs of a swap the
+tool has stay out (`in_tax_tool`). A swap it only may have is left out and
+counted (`unclear_swaps`).
 
 A row the wallet already has is never touched, so an answer stands. Rows the
 tool files under another exchange are not compared. An account name Kassiber
-does not know may be this exchange, so its rows are. Without a tax tool's
-wallet in the book the step reads nothing but that.
+does not know may be this exchange, so its rows are, but it covers no time. The
+tool's wallet stops reading its saved file once the sync brings new rows.
+Without a tax tool's wallet in the book the step reads nothing but that.
 
 ## Payment hash
 

@@ -3,7 +3,7 @@
 //! chat, database, OCR provider or sync backend participates in detection.
 use super::{
     assets, btcpay, bull_wallet, coinosv3, csv, exchange_api, ledger, normalize, platform_csv,
-    repeat, river, tax_platform, wasabi, workbook, Format, Record,
+    repeat, river, table_match, tax_platform, wasabi, workbook, Format, Record,
 };
 use kassiber_envelope::AppError;
 #[cfg(unix)]
@@ -29,6 +29,8 @@ mod issues;
 mod overlap;
 #[path = "inbox/plan.rs"]
 mod plan;
+#[path = "inbox/same.rs"]
+mod same;
 #[path = "inbox/step.rs"]
 mod step;
 #[path = "inbox/target.rs"]
@@ -75,6 +77,10 @@ struct Candidate {
     /// What an import would read and store, where the export can be planned.
     reading: Option<Reading>,
     table_hash: Option<[u8; 32]>,
+    /// The file can be taken without the rows its reader cannot read.
+    can_skip: bool,
+    /// How many of them were left out because the user asked for that.
+    unreadable: i64,
 }
 impl Candidate {
     fn new(format: &'static str, status: &'static str, reason: &'static str) -> Self {
@@ -113,10 +119,35 @@ impl Candidate {
     }
 }
 
-/// Why Smart Import stores a row for review: it agrees only partly with one
-/// the book has. Excluded and tagged like every other held row, so it counts
-/// nothing until the user takes it.
-pub(super) const PARTLY_BOOKED: &str = "partly_booked";
+/// Why Smart Import stores a row for review: another source may have told the
+/// same movement, it has another amount at that very moment, or a tax tool
+/// covers the account for that time without such a row. Excluded and tagged
+/// like every other held row, so it counts nothing until the user takes it.
+pub(super) const HOLDS: [&str; 3] = [REPEATS, OTHER_AMOUNT, COVERED];
+const REPEATS: &str = "repeats";
+pub(super) const OTHER_AMOUNT: &str = "other_amount";
+const COVERED: &str = "covered";
+
+/// Why a row waits, with the stored rows it may repeat or is like.
+#[derive(Clone)]
+struct Waiting {
+    reason: &'static str,
+    rows: Vec<same::Twin>,
+}
+
+impl Waiting {
+    fn new(reason: &'static str, rows: Vec<same::Twin>) -> Self {
+        Self { reason, rows }
+    }
+}
+
+/// Holds a row, for the reason that says most.
+fn wait(held: &mut BTreeMap<usize, Waiting>, at: usize, new: Waiting) {
+    let rank = |reason| HOLDS.iter().position(|known| *known == reason);
+    if (held.get(&at)).is_none_or(|known| rank(new.reason) < rank(known.reason)) {
+        held.insert(at, new);
+    }
+}
 
 /// The tag of every row a Smart Import stored for review, whatever held it.
 const REVIEW_TAG: &str = kassiber_transactions::metadata::HELD_TAG;
@@ -156,6 +187,12 @@ pub(super) struct Normal {
 }
 
 impl Reading {
+    fn leave_unreadable(&mut self, rows: i64) {
+        if rows > 0 {
+            self.left_out.insert("unreadable", rows);
+        }
+    }
+
     /// Normalizes the rows once. Everything after this works on the records.
     pub(super) fn normalized(mut self) -> Result<Self, AppError> {
         self.records = self
@@ -286,12 +323,14 @@ pub(super) struct SelectedFile {
     table: Option<Vec<Vec<String>>>,
     native: bool,
     crypto: bool,
+    /// Rows left out because no reader understands them, on request.
+    unreadable: i64,
     /// Bisq's second export, once the plan paired the two.
     companion: Option<String>,
     /// Read rows, by position, that the book or an earlier file already has.
     repeats: std::collections::BTreeSet<usize>,
     /// Read rows, by position, that are stored for review.
-    held: std::collections::BTreeSet<usize>,
+    held: BTreeMap<usize, Waiting>,
     /// The export as it was last read, so that a request reads and normalizes
     /// a file once.
     reading: Option<Reading>,
@@ -332,7 +371,9 @@ impl SelectedFile {
             text,
             table: self.table.as_deref(),
         };
-        read(self.format, input, target)
+        let mut reading = read(self.format, input, target)?;
+        reading.leave_unreadable(self.unreadable);
+        Ok(reading)
     }
 
     /// The normalized export for one asset scope: the reading at hand, or a
@@ -384,13 +425,28 @@ impl SelectedFile {
 
     /// Marks the rows the plan holds. `records` are the file's rows without
     /// its repeats, in order.
-    pub(super) fn hold(&self, records: &mut [Record]) {
+    pub(super) fn hold(
+        &self,
+        conn: &super::Connection,
+        profile: &str,
+        records: &mut [Record],
+    ) -> Result<(), AppError> {
         let kept = (0..).filter(|at| !self.repeats.contains(at));
+        let mut taken = std::collections::BTreeSet::new();
         for (at, record) in kept.zip(records) {
-            if self.held.contains(&at) {
-                record.hold = Some(PARTLY_BOOKED);
+            if let Some(waiting) = self.held.get(&at) {
+                record.hold = Some(waiting.reason);
+                for row in &waiting.rows {
+                    let found = if waiting.reason == REPEATS {
+                        row.find(conn, profile, &mut taken)?
+                    } else {
+                        row.find(conn, profile, &mut Default::default())?
+                    };
+                    record.repeats.extend(found);
+                }
             }
         }
+        Ok(())
     }
 
     pub(super) fn without_repeats(&self, rows: Vec<csv::Row>) -> Vec<csv::Row> {
@@ -434,6 +490,8 @@ struct Scan {
     kept: usize,
     deadline: Instant,
     batch: Option<BTreeMap<usize, SelectedFile>>,
+    /// Files the user takes without the rows no reader understands.
+    skip: std::collections::BTreeSet<usize>,
     /// The file wanted for its own review, and that file once read.
     wanted: Option<usize>,
     source: Option<ReviewedSource>,
@@ -483,6 +541,7 @@ impl Scan {
             kept: 0,
             deadline: Instant::now() + BUDGET,
             batch: batch.then(BTreeMap::new),
+            skip: Default::default(),
             wanted: None,
             source: None,
         }
@@ -636,6 +695,8 @@ impl Scan {
         }
         let item = if detect::sparrow_wallet(path, &bytes) {
             Candidate::ask("sparrow_wallet", "own_wallet_file")
+        } else if self.skip.contains(&(self.files.len() + 1)) {
+            detect::classify_readable(&bytes)
         } else {
             detect::classify(&bytes)
         };
@@ -651,6 +712,9 @@ impl Scan {
         }
         if let Some((at, reason)) = item.issue {
             row["detail"] = issues::detail(at, reason);
+        }
+        if item.can_skip {
+            row["can_skip"] = json!(true);
         }
         self.files.push(row);
         self.name(path);
@@ -738,6 +802,7 @@ impl Scan {
                     table: item.table,
                     native: item.native,
                     crypto: item.crypto,
+                    unreadable: item.unreadable,
                     companion: None,
                     repeats: Default::default(),
                     held: Default::default(),

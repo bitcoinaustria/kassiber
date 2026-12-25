@@ -140,10 +140,12 @@ pub fn execute(
         // Saved plans include lot references and financial results. Only the
         // active settings survive a wipe, as with the book's tax calendar.
         tx.execute(
-            "DELETE FROM settings WHERE key IN (?,?,?)",
+            "DELETE FROM settings WHERE key IN (?,?,?,?)",
             [
                 // Remembered column matchings hold labels of imported files.
                 format!("import.table_match.profile.{pid}"),
+                // The rows they name are gone.
+                format!("import.holds.profile.{pid}"),
                 format!("tax.variants.profile.{pid}"),
                 format!("tax.history.profile.{pid}"),
             ],

@@ -473,7 +473,7 @@ pub(super) fn update(conn: &Connection, scope: &Scope<'_>, input: &GroupedUpdate
     // Counting a row an import held, or leaving it out, answers its review.
     if input.review_status.is_none()
         && matches!(&input.excluded, Some(excluded) if !matches!(excluded, Value::Null))
-        && held_by_import(conn, &tx)?
+        && holds::waits(conn, &tx)?
     {
         updates.insert("review_status".into(), s("completed"));
     }

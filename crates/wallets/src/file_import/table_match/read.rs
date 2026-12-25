@@ -160,6 +160,23 @@ fn header(rows: &Rows, memory: &Memory) -> (Option<usize>, usize) {
     }
 }
 
+/// How many rows a text has below its heading, if it holds a table: columns
+/// of about one width with figures or dates in them.
+pub(in crate::file_import) fn rows_of(text: &str) -> Option<usize> {
+    let rows = delimited(text).ok()?;
+    let (at, _) = header(&rows, &Memory::default());
+    let below: Vec<_> = (rows.iter().skip(at.map_or(0, |at| at + 1)))
+        .filter(|row| filled(row) > 0)
+        .collect();
+    let width = match at {
+        Some(at) => filled(&rows[at]),
+        None => below.iter().map(|row| filled(row)).max()?,
+    };
+    let entry = |row: &&&Vec<String>| filled(row) >= 2 && row.iter().any(|cell| data(cell));
+    let entries = below.iter().filter(entry).count();
+    (width >= 3 && entries > 0 && 2 * entries >= below.len()).then_some(below.len())
+}
+
 pub(super) fn table(path: &str, plan: &Plan, memory: &Memory) -> Result<Table, AppError> {
     let kind = analysis::file_kind(path);
     let (mut sheet, mut sheets) = (None, vec![]);

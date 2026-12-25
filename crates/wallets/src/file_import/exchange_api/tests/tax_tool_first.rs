@@ -113,6 +113,10 @@ fn history() -> loopback::Fake {
             ("S1", row("staking", "DOT.S", "0.25", "0", "", t + 400)),
             ("L4", row("trade", "XXBT", "-0.002", "0", "T4", t + 500)),
             ("L4S", row("trade", "SOL", "2", "0", "T4", t + 500)),
+            (
+                "W1",
+                row("withdrawal", "XXBT", "-0.001", "0", "", t + 9 * 86_400),
+            ),
         ],
         vec![
             (
@@ -157,29 +161,47 @@ fn a_sync_after_a_tax_tool_counts_no_trade_twice() {
         let before = balances(&conn);
         let fake = history();
         let result = sync_kraken(&conn, &fake).unwrap();
-        // Only what the tool lacks is added: a reward and one whole swap.
+        // Named, the tool speaks for all the time it covers: what it lacks
+        // there waits too. Under another name only the rows it told do.
+        let named = account == "Kraken";
         let unit = 100_000_000_000;
         let mut expected: std::collections::BTreeMap<_, _> = before.iter().cloned().collect();
-        *expected.get_mut("BTC").unwrap() -= unit / 500;
-        *expected.get_mut("DOT").unwrap() += unit / 4;
-        expected.insert("SOL".into(), 2 * unit);
-        // The tool never told this fee, which is a row of its own.
-        expected.insert("KFEE".into(), -25 * unit);
+        // A withdrawal days later counts either way.
+        *expected.get_mut("BTC").unwrap() -= unit / 1000;
+        if !named {
+            *expected.get_mut("BTC").unwrap() -= unit / 500;
+            *expected.get_mut("DOT").unwrap() += unit / 4;
+            expected.insert("SOL".into(), 2 * unit);
+            // The tool never told this fee, which is a row of its own.
+            expected.insert("KFEE".into(), -25 * unit);
+        }
         let expected: Vec<_> = expected.into_iter().collect();
         assert_eq!(balances(&conn), expected, "{account} {result:?}");
-        // The rest waits for the user and says why. A swap the tool has whole
-        // stays out, since excluded legs cannot be paired.
+        // They say why. Excluded legs cannot be paired, so a swap the tool has
+        // stays out, and one it may have is left out by name.
         let why = "Import review, Also in CoinTracking";
-        let held = ["kraken:D1", "kraken:L1", "kraken:L2"];
-        assert_eq!(
-            waiting(&conn),
-            held.map(|id| (id.to_owned(), why.to_owned())),
-            "{account}"
+        let mut held = vec!["kraken:D1", "kraken:L1", "kraken:L2"];
+        held.extend(
+            named
+                .then_some(["kraken:L3K", "kraken:S1"])
+                .into_iter()
+                .flatten(),
         );
-        assert_eq!(at(&result, "imported"), &Py::from(7), "{result:?}");
-        assert_eq!(at(&result, "held_for_review"), &Py::from(3), "{result:?}");
-        assert_eq!(at(&result, "in_tax_tool"), &Py::from(2), "{result:?}");
-        assert_eq!(at(&result, "swap_pairs"), &Py::from(1), "{result:?}");
+        let told: Vec<_> = held
+            .iter()
+            .map(|id| (id.to_string(), why.to_owned()))
+            .collect();
+        assert_eq!(waiting(&conn), told, "{account}");
+        let count_of = |key: &str| at(&result, key).clone();
+        assert_eq!(count_of("held_for_review"), Py::from(held.len() as i64));
+        assert_eq!(count_of("in_tax_tool"), Py::from(2), "{result:?}");
+        let (unclear, pairs) = if named {
+            (Py::from(2), 0)
+        } else {
+            (Py::Null, 1)
+        };
+        assert_eq!(count_of("unclear_swaps"), unclear, "{result:?}");
+        assert_eq!(count_of("swap_pairs"), Py::from(pairs), "{result:?}");
         // The tool's file would bring them once more on its next refresh.
         let saved = "SELECT count(*) FROM wallets WHERE config_json LIKE '%source_file%'";
         assert_eq!(count(&conn, saved), 0);
@@ -193,13 +215,16 @@ fn a_sync_after_a_tax_tool_counts_no_trade_twice() {
             assert_eq!(at(&again, "imported"), &Py::from(0), "{again:?}");
             assert_eq!(at(&again, "held_for_review"), &Py::Null, "{again:?}");
             assert_eq!((stored(&conn, "kraken"), balances(&conn)), answered);
-            assert_eq!(waiting(&conn), [("kraken:L2".to_owned(), why.to_owned())]);
+            let left = told
+                .iter()
+                .filter(|(id, _)| !id.ends_with("L1") && !id.ends_with("D1"));
+            assert_eq!(waiting(&conn), left.cloned().collect::<Vec<_>>());
         }
     }
 }
 
 #[test]
-fn a_bitstamp_sync_after_a_tax_tool_holds_only_what_it_told() {
+fn a_bitstamp_sync_after_a_tax_tool_holds_the_time_it_covers() {
     let conn = super::bitstamp_api::book();
     let rows = "Trade,0.01,BTC,401.2,EUR,,,Bitstamp,,,2024-01-02 11:00:00,\nWithdrawal,,,0.0041,BTC,0.0001,BTC,Bitstamp,,,2024-01-04 13:30:00,\n";
     tool(&conn, rows);
@@ -221,15 +246,17 @@ fn a_bitstamp_sync_after_a_tax_tool_holds_only_what_it_told() {
             "2024-01-04 12:30:45",
             &[("btc", json!("-0.00400000")), ("fee", json!("0.00010000"))],
         ),
-        // A second purchase of the same amount that day is one the tool lacks.
+        // The tool covers this day but lacks a second purchase on it.
         trade(5, "2024-01-02 16:00:00", "0.01000000"),
+        // It says nothing of the next week.
+        trade(6, "2024-01-12 16:00:00", "0.01000000"),
     ];
     let fake = serve_script(Script::with(history)).0;
     let result = sync_into(&conn, &fake);
-    assert_eq!(at(&result, "held_for_review"), &Py::from(2), "{result:?}");
+    assert_eq!(at(&result, "held_for_review"), &Py::from(3), "{result:?}");
     assert_eq!(balances(&conn)[0].1, before[0].1 + 1_000_000_000);
     let first: Vec<_> = waiting(&conn).into_iter().map(|(id, _)| id).collect();
-    assert_eq!(first, [2, 4].map(|id| format!("bitstamp:{id:0>20}")));
+    assert_eq!(first, [2, 4, 5].map(|id| format!("bitstamp:{id:0>20}")));
     let kept = stored(&conn, "bitstamp");
     sync_into(&conn, &fake);
     assert_eq!(stored(&conn, "bitstamp"), kept);
@@ -276,14 +303,17 @@ fn a_sync_the_tax_tool_says_nothing_about_is_as_before() {
 }
 
 #[test]
-fn a_swap_the_tax_tool_tells_by_half_stops_the_sync() {
+fn a_swap_the_tax_tool_tells_by_half_is_left_out_by_name() {
     let conn = kraken_book();
-    tool(&conn, &told("Kraken").replace("99.9,DOT", "50,DOT"));
+    tool(
+        &conn,
+        &told("My first account").replace("99.9,DOT", "50,DOT"),
+    );
     let before = balances(&conn);
-    let fake = history();
-    let error = sync_kraken(&conn, &fake).unwrap_err();
-    assert_eq!(error.code, "tax_tool_swap_differs", "{}", error.message);
-    assert!(error.message.contains("CoinTracking"), "{}", error.message);
-    assert_eq!(stored(&conn, "kraken"), Vec::<String>::new());
-    assert_eq!(balances(&conn), before);
+    let result = sync_kraken(&conn, &history()).unwrap();
+    assert_eq!(at(&result, "unclear_swaps"), &Py::from(2), "{result:?}");
+    assert_eq!(at(&result, "in_tax_tool"), &Py::Null, "{result:?}");
+    let dot = |rows: &[(String, i64)]| rows.iter().find(|(asset, _)| asset == "DOT").unwrap().1;
+    // Only the reward was added.
+    assert_eq!(dot(&balances(&conn)), dot(&before) + 25_000_000_000);
 }
