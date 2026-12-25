@@ -121,9 +121,15 @@ fn fee_on_top_and_fee_inclusive_produce_identical_accounting() {
     let run_sale = |country: &str, mode: &str, inclusive: bool| {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let amount = if inclusive { "0.51" } else { "0.5" };
+        let (amount, kind) = match (mode, inclusive) {
+            ("fee", false) => ("0", "fee"),
+            ("fee", true) => ("0.01", "fee"),
+            (_, false) => ("0.5", "sell"),
+            (_, true) => ("0.51", "sell"),
+        };
         let flag = if inclusive { "true" } else { "false" };
         let (hdr, v1, v2) = match mode {
+            "fee" => ("fiat_currency,fiat_value", "EUR,50000", "EUR,600"),
             "value" => ("fiat_currency,fiat_value", "EUR,50000", "EUR,30000"),
             "cache" => ("fiat_currency,fiat_rate", "EUR,50000", ","),
             _ => unreachable!(),
@@ -131,7 +137,7 @@ fn fee_on_top_and_fee_inclusive_produce_identical_accounting() {
         let csv = format!(
             "occurred_at,direction,asset,amount,fee,kind,{hdr}\n\
              2025-01-10T10:00:00Z,inbound,BTC,1,0,buy,{v1}\n\
-             2025-06-10T10:00:00Z,outbound,BTC,{amount},0.01,sell,{v2}\n"
+             2025-06-10T10:00:00Z,outbound,BTC,{amount},0.01,{kind},{v2}\n"
         );
         let csv_path = root.join("tx.csv");
         std::fs::write(&csv_path, csv).unwrap();
@@ -152,7 +158,10 @@ fn fee_on_top_and_fee_inclusive_produce_identical_accounting() {
                 country,
             ],
         );
-        kassiber(root, &["wallets", "create", "--label", "A", "--kind", "custom"]);
+        kassiber(
+            root,
+            &["wallets", "create", "--label", "A", "--kind", "custom"],
+        );
         kassiber(
             root,
             &[
@@ -240,6 +249,11 @@ fn fee_on_top_and_fee_inclusive_produce_identical_accounting() {
     assert_eq!(top_cache["txs"][0]["fiat_value"], 30_000.0);
     assert_eq!(top_cache["after"]["txs"][0]["eur"], -30_000.0);
 
+    // A send that only pays a fee.
+    let (top_fee, _) = run_sale("generic", "fee", false);
+    let (incl_fee, _) = run_sale("generic", "fee", true);
+    assert_eq!(top_fee, incl_fee, "fee-only parity");
+
     // Austrian value-only: Bug 6 (E 1kv line 174 = 4,500.00 EUR)
     let (top_at, _) = run_sale("at", "value", false);
     let (incl_at, _) = run_sale("at", "value", true);
@@ -293,7 +307,10 @@ fn fee_on_top_and_fee_inclusive_produce_identical_accounting() {
             ],
         );
         for (wallet, file) in [("a", &a_csv), ("b", &b_csv)] {
-            kassiber(root, &["wallets", "create", "--label", wallet, "--kind", "custom"]);
+            kassiber(
+                root,
+                &["wallets", "create", "--label", wallet, "--kind", "custom"],
+            );
             kassiber(
                 root,
                 &[
@@ -309,7 +326,10 @@ fn fee_on_top_and_fee_inclusive_produce_identical_accounting() {
             );
         }
         let suggest = kassiber(root, &["transfers", "suggest"]);
-        kassiber(root, &["transfers", "pair", "--tx-out", &txid, "--tx-in", &txid]);
+        kassiber(
+            root,
+            &["transfers", "pair", "--tx-out", &txid, "--tx-in", &txid],
+        );
         let listed = kassiber(root, &["transfers", "list"]);
         let mut out = serde_json::json!({
             "suggest": suggest,
@@ -326,4 +346,57 @@ fn fee_on_top_and_fee_inclusive_produce_identical_accounting() {
     assert_eq!(top_txf["suggest"]["candidates"][0]["out_amount"], 0.5);
     assert_eq!(top_txf["suggest"]["candidates"][0]["swap_fee"], 0.01);
     assert_eq!(top_txf["listed"][0]["out"]["full_amount"], 0.5);
+}
+
+/// Strike, Coinfinity, Pocket and Bull Bitcoin store the market rate beside a
+/// total that holds the fee. The fee belongs to the cost and lowers the
+/// proceeds, as for a trade stored by its total alone.
+#[test]
+fn a_trade_costs_its_total_whatever_rate_stands_beside_it() {
+    let gains = |country: &str, buy_rate: &str, sell_rate: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = root.join("trades.csv");
+        std::fs::write(
+            &file,
+            format!(
+                "occurred_at,direction,asset,amount,fee,kind,fiat_currency,fiat_rate,fiat_value,pricing_source_kind,pricing_quality\n\
+                 2025-01-10T10:00:00Z,inbound,BTC,1,0,buy,EUR,{buy_rate},50010,exchange_execution,exact\n\
+                 2025-06-10T10:00:00Z,outbound,BTC,1,0,sell,EUR,{sell_rate},59990,exchange_execution,exact\n"
+            ),
+        )
+        .unwrap();
+        let file = file.to_str().unwrap();
+        for args in [
+            &["init"][..],
+            &["workspaces", "create", "W"],
+            &[
+                "profiles",
+                "create",
+                "P",
+                "--workspace",
+                "W",
+                "--fiat-currency",
+                "EUR",
+                "--tax-country",
+                country,
+            ],
+            &["wallets", "create", "--label", "A", "--kind", "custom"],
+            &["wallets", "import-csv", "--wallet", "A", "--file", file],
+            &["journals", "process"],
+        ] {
+            kassiber(root, args);
+        }
+        let row = kassiber(root, &["reports", "capital-gains"])[0].clone();
+        (row["cost_basis"].clone(), row["proceeds"].clone())
+    };
+    for country in ["at", "de", "generic"] {
+        for (buy, sell) in [("50000", "60000"), ("", "")] {
+            assert_eq!(
+                gains(country, buy, sell),
+                (50_010.0.into(), 59_990.0.into()),
+                "{country} with the rate '{buy}'"
+            );
+        }
+    }
 }

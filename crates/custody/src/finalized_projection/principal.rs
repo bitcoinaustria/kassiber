@@ -37,14 +37,15 @@ pub(super) fn slice_row_with_rows<'a, 'q>(
 ) -> Result<row::FinalizedRow<'a>, Error> {
     let quantity = quantity.into();
     let mut base = base_row_with_rows(observation, rows)?;
-    let (original, fee_val, includes_fee) = if codec::truth(&base["amount"]) {
+    // The stored total prices the principal, or the fee of a fee-only row.
+    let (original, stored_fee, includes_fee) = if codec::truth(&base["amount"]) {
         let flag = base.source().at("amount_includes_fee");
-        let inc = if flag.is_null() {
-            codec::truth(observation.at("amount_includes_fee"))
+        let flag = if flag.is_null() {
+            observation.at("amount_includes_fee")
         } else {
-            codec::truth(flag)
+            flag
         };
-        (&base["amount"], &base["fee"], inc)
+        (&base["amount"], &base["fee"], codec::truth(flag))
     } else {
         (
             &observation["amount_msat"],
@@ -52,56 +53,43 @@ pub(super) fn slice_row_with_rows<'a, 'q>(
             codec::truth(observation.at("amount_includes_fee")),
         )
     };
-    let direction = text(&base["direction"]);
-    // A machine integer decides the sign without a big integer.
-    let small_principal = match (original.as_i64(), fee_val.as_i64()) {
-        (Some(amt), Some(f)) => Some(
-            kassiber_pydecimal::RowAmounts::from_row(
-                &direction,
-                i128::from(amt),
-                i128::from(f),
-                includes_fee,
-            )
-            .principal,
-        ),
-        (Some(amt), None) if !includes_fee || !kassiber_pydecimal::amounts::is_outbound(&direction) => {
-            Some(i128::from(amt))
-        }
-        _ => None,
-    };
-    let big_principal = if small_principal.is_none() {
-        let amt = integer_big(original)?;
-        let f = if includes_fee && kassiber_pydecimal::amounts::is_outbound(&direction) {
-            integer_big(fee_val)?
-        } else {
-            BigInt::from(0)
-        };
-        Some(kassiber_pydecimal::BigRowAmounts::from_row(&direction, amt, f, includes_fee).principal)
-    } else {
-        None
-    };
-    let positive = match (&small_principal, &big_principal) {
-        (Some(p), _) => *p > 0,
-        (None, Some(p)) => p > &BigInt::from(0),
-        _ => unreachable!(),
-    };
-    if positive && money::empty(&base["fiat_rate"]) {
+    // Python admits the amount before it looks at the price; a machine
+    // integer needs no big one for that.
+    if original.as_i64().is_none() {
+        integer_big(original)?;
+    }
+    let no_rate = money::empty(&base["fiat_rate"]);
+    if codec::total_sets_price(no_rate, &base["pricing_source_kind"]) {
         let value = if money::empty(&base["fiat_value_exact"]) {
             &base["fiat_value"]
         } else {
             &base["fiat_value_exact"]
         };
         if !money::empty(value) {
-            let principal = match (small_principal, big_principal) {
-                (Some(p), _) => BigInt::from(p),
-                (None, Some(p)) => p,
-                _ => unreachable!(),
+            let stored_fee = if includes_fee {
+                integer_big(stored_fee)?
+            } else {
+                BigInt::from(0)
             };
+            let priced = kassiber_pydecimal::BigRowAmounts::from_row(
+                &text(&base["direction"]),
+                integer_big(original)?,
+                stored_fee,
+                includes_fee,
+            )
+            .priced;
             // Python catches arithmetic/parse failures here, but not base-row admission.
-            if let Ok(rate) = money::Money::finite(value).and_then(|v| v.rate(&principal)) {
+            if let (true, Ok(rate)) = (
+                priced > BigInt::from(0),
+                money::Money::finite(value).and_then(|v| v.rate(&priced)),
+            ) {
                 rate.require_finite()?;
-                base.set("fiat_rate", rate.float()?);
-                base.set("fiat_rate_exact", json!(rate.fixed()?));
+                let float = rate.float()?;
+                // A stored rate that says the same keeps its spelling.
+                if float != base["fiat_rate"] {
+                    base.set("fiat_rate", float);
+                    base.set("fiat_rate_exact", json!(rate.fixed()?));
+                }
             }
         }
     }

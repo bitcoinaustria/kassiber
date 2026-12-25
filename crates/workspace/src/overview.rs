@@ -1853,7 +1853,7 @@ fn portfolio_series(
                 msat(&val(row, "fee"))?,
                 truthy(&val(row, "amount_includes_fee")),
             )
-            .priced;
+            .principal;
             let amount = btc(priced);
             if amount != 0.0 {
                 Some(float(&val(row, "fiat_value"))?.abs() / amount)

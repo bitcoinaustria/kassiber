@@ -40,6 +40,7 @@ and asserts the resulting behavior, not merely that schema creation succeeds.
 | Platform rows beside a file-imported own-wallet row or a second platform account booked as a disposal and a new buy | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and by opening a processed book in `crates/journals/tests/exchange_recorded_counterpart.rs` | `exchange-recorded-counterpart-v1` invalidates, once, every processed book with an active platform BTC movement row beside another wallet's active BTC row that no backend observed, so the next rebuild applies the [recorded counterparts](custody-resolution.md#recorded-counterparts); no audit row in other books and no semantics bump ([recorded exchange counterparts](#recorded-exchange-counterparts)). |
 | BTCPay Bark on-chain rows held under the exchange rules' exact cases (own-wallet funding, split sends, platform and file-imported counterparts) | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/bark_parity.rs` | `bark-custody-parity-v1` invalidates, once, every processed book with an active Bark on-chain principal row, so the next rebuild applies the [Bark links](custody-resolution.md#exchange-withdrawals-that-name-their-txid); no audit row in other books and no semantics bump ([BTCPay Bark on-chain settlements](#btcpay-bark-on-chain-settlements)). |
 | Gap bridges and pairs whose owner-attested network fee replaced the source row's own miner fee | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/custody/tests/projection_cases.rs` | `reviewed-residual-network-fee-v1` invalidates, once, every processed book with an active component whose `reviewed_residual:network_fee` leg comes from a source row that records a miner fee, so the next rebuild books both fees; no audit row in other books and no semantics bump ([attested network fees beside the miner fee](#attested-network-fees-beside-the-miner-fee)). |
+| Rows whose journals took another price than their stored total: sends whose amount includes the fee, and exchange trades with a market rate beside the total | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/kassiber/tests/fee_reading_parity.rs` | `stored-total-prices-v1` invalidates, once, every processed book with such an active row, so the next rebuild takes the price the total sets; no audit row in other books and no semantics bump ([prices set by a stored total](#prices-set-by-a-stored-total)). |
 | Platform Lightning payouts or deposits booked as a disposal and a new acquisition beside the owner's Lightning wallet row naming the same payment hash | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_lightning.rs` | `exchange-lightning-hash-v1` invalidates, once, every processed book with an active platform BTC row naming a 64-character payment hash that an active row of another wallet names too, so the next rebuild applies the [exchange Lightning links](custody-resolution.md#exchange-lightning-payments); no audit row in other books and no semantics bump ([exchange Lightning payments](#exchange-lightning-payments)). |
 | Payments between two of the owner's own Lightning wallets (Bark, BTCPay Lightning ledger, LND, Core Lightning, Phoenix, NWC) booked as a disposal and a new acquisition, and BTCPay ledger or Bark hashes trusted from the wallet's configuration alone | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_lightning.rs` | `own-lightning-hash-v1` invalidates, once, every processed book with active BTC rows of two wallets naming one 64-character payment hash, so the next rebuild applies the [own-wallet payment-hash links](custody-resolution.md#exchange-lightning-payments) and the row-bound BTCPay provenance; no audit row in other books and no semantics bump ([own Lightning payments](#own-lightning-payments)). |
 | Journals built with a random same-time lot order | Not applicable | Not applicable | Tested in `test_lot_order_determinism.py` | `same-time-source-order-v1` requires calculation semantics version 8 of every processed book, once, so the next (automatic) rebuild orders same-time rows by the [source order](tax.md#same-time-order). Input markers, retained journals and filed snapshots are unchanged until then. |
@@ -682,6 +683,28 @@ refuse a book with the audit row (`schema::verify`); the released Python app
 (v0.22.78) opens it and would rebuild it with the old fee, like every
 correction since its release. The calculation semantics version is not
 bumped.
+
+## Prices set by a stored total
+
+Since 2026-12-25 journals read a stored total (`fiat_value`) the way
+[imports](imports.md#fees-on-sends) and manual prices define it:
+
+- A total without a rate is the value of what a send moved, whether the fee is
+  inside its amount or on top. Earlier builds divided it by the whole debit:
+  0.5 BTC sold for 30,000 with a fee of 0.01 BTC inside the amount reported
+  proceeds of 29,411.76.
+- An exchange's trade (`pricing_source_kind` `exchange_execution`) takes its
+  total, which holds the fee, and not the market rate stored beside it. Earlier
+  builds took the rate, so 1 BTC bought through Strike, Coinfinity, Pocket or
+  Bull Bitcoin at 50,000 plus a fee of 10 cost 50,000 instead of 50,010, and a
+  sale's fee did not lower its proceeds. The stored rate stays as it is.
+
+Opening a processed book with such an active row runs the one-time
+`stored-total-prices-v1` invalidation like the ones above. A trade whose rate
+and total agree to half a cent is not selected. A book this build processes
+records the audit itself, so reopening it changes nothing. Older builds refuse
+a book with the audit row (`schema::verify`). The calculation semantics
+version is not bumped.
 
 ## Custody authoring transaction compatibility
 

@@ -449,7 +449,7 @@ pub(crate) fn rate_rows_sql(shape: usize, book_currency: bool) -> String {
     } else {
         format!(
             "asset,fiat_rate,fiat_value,fiat_rate_exact,fiat_value_exact,{} AS amount",
-            kassiber_pydecimal::priced_msat_sql("transactions")
+            kassiber_pydecimal::principal_msat_sql("transactions")
         )
     };
     let filter = if book_currency {

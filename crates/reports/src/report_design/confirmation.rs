@@ -543,8 +543,7 @@ mod tests {
             let mut total = payment("outbound", amount_msat, inclusive);
             kassiber_envelope::set(&mut total, "fiat_currency", s("EUR"));
             kassiber_envelope::set(&mut total, "fiat_value_exact", s("21.50"));
-            let (priced, _) =
-                build(&total, Lang::En, None, String::new(), Amounts::Both).unwrap();
+            let (priced, _) = build(&total, Lang::En, None, String::new(), Amounts::Both).unwrap();
             assert_eq!(
                 detail(&priced, "eur"),
                 Some(&Cell::Text("21.50 EUR".into()))

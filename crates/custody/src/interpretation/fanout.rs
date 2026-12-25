@@ -84,9 +84,10 @@ pub(super) fn clone_base<R: Row + ?Sized>(
         raw_fee,
         codec::truth(row.at("amount_includes_fee")),
     )
-    .principal;
+    .priced;
     let absent = |v: &Value| v.is_null() || v == "";
-    if absent(row.at("fiat_rate_exact")) && absent(row.at("fiat_rate")) && full > BigInt::from(0) {
+    let no_rate = absent(row.at("fiat_rate_exact")) && absent(row.at("fiat_rate"));
+    if codec::total_sets_price(no_rate, row.at("pricing_source_kind")) && full > BigInt::from(0) {
         let value = if codec::truth(row.at("fiat_value_exact")) {
             row.at("fiat_value_exact")
         } else {

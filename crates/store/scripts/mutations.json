@@ -671,6 +671,36 @@
     "rule": "Opening a book runs the residual network-fee invalidation."
   },
   {
+    "id": "stored-total-prices-reading",
+    "file": "crates/store/src/semantics.rs",
+    "find": "AND coalesce(t.amount_includes_fee, 0) != 0 \\\n          AND t.amount != t.fee",
+    "replace": "AND t.amount != t.fee",
+    "expect_failing": [
+      "stored_totals_invalidate_only_books_whose_result_changes_once"
+    ],
+    "rule": "A total's new reading invalidates only books with a fee inside the amount."
+  },
+  {
+    "id": "stored-total-prices-on-open",
+    "file": "crates/store/src/compat_ordered.rs",
+    "find": "    crate::semantics::stored_total_prices(conn, observer)?;\n",
+    "replace": "",
+    "expect_failing": [
+      "stored_totals_invalidate_only_books_whose_result_changes_once"
+    ],
+    "rule": "Opening a book rebuilds journals that took another price than the stored total."
+  },
+  {
+    "id": "stored-total-prices-trade",
+    "file": "crates/store/src/semantics.rs",
+    "find": "OR (t.pricing_source_kind = 'exchange_execution'",
+    "replace": "OR (t.pricing_source_kind = 'never'",
+    "expect_failing": [
+      "stored_totals_invalidate_only_books_whose_result_changes_once"
+    ],
+    "rule": "Books whose exchange trades hold a fee beside a market rate are rebuilt once."
+  },
+  {
     "id": "shared-transactions-on-open",
     "file": "crates/store/src/compat_ordered.rs",
     "find": "    crate::semantics::shared_transactions(conn, observer)?;\n",

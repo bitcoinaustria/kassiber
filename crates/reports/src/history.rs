@@ -210,7 +210,7 @@ struct Quote {
 }
 fn transaction_quotes(conn: &Connection, profile: &str, needed: bool) -> Result<Vec<Quote>> {
     let mut quotes = Vec::new();
-    sql::visit_rows(conn,&format!("SELECT occurred_at,asset,{} AS amount,fiat_rate,fiat_value FROM transactions WHERE profile_id=? AND excluded=0 AND (fiat_rate IS NOT NULL OR fiat_value IS NOT NULL) AND {} ORDER BY occurred_at ASC,created_at ASC,id ASC", kassiber_pydecimal::priced_msat_sql("transactions"), kassiber_store::price_currency::price_in_book_currency_sql("transactions")),[profile], |row| {
+    sql::visit_rows(conn,&format!("SELECT occurred_at,asset,{} AS amount,fiat_rate,fiat_value FROM transactions WHERE profile_id=? AND excluded=0 AND (fiat_rate IS NOT NULL OR fiat_value IS NOT NULL) AND {} ORDER BY occurred_at ASC,created_at ASC,id ASC", kassiber_pydecimal::principal_msat_sql("transactions"), kassiber_store::price_currency::price_in_book_currency_sql("transactions")),[profile], |row| {
         if !needed { return Ok(()); }
         // Historical Python reads these stored numeric columns, not *_exact.
         let rate = if !matches!(value(row, "fiat_rate"), Value::Null) {

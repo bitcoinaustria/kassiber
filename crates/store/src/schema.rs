@@ -98,6 +98,7 @@ pub fn verify(conn: &Connection) -> Result<()> {
                     crate::semantics::OWN_LIGHTNING_HASH,
                     "bark-custody-parity-v1",
                     "reviewed-residual-network-fee-v1",
+                    "stored-total-prices-v1",
                     "shared-transactions-v1",
                     crate::semantics::SAME_WALLET_HISTORY,
                     crate::semantics::RATE_WINDOW_AUDIT,
