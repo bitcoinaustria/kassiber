@@ -432,7 +432,7 @@
       "loading": "Buch wird geprüft…",
       "invalid": "Wähle einen Setnamen und gib dieselbe Passphrase mit mindestens 12 Zeichen zweimal ein.",
       "done": "Buch ins neue Set verschoben",
-      "chats": "Dieses Buch hat gespeicherte Assistenten-Chats. Sie können Inhalte aus anderen Büchern enthalten und ziehen deshalb nicht mit um. Lösche die Chats dieses Buchs, um fortzufahren. Alles andere zieht um.",
+      "chats": "Dieses Buch hat gespeicherte Assistenten-Chats. Sie können Inhalte aus anderen Büchern enthalten und ziehen deshalb nicht mit um. Lösche die Chats dieses Buchs, um fortzufahren. Alles andere zieht um. Die Chats werden sofort gelöscht, auch wenn du den Umzug danach abbrichst.",
       "dropChats": "Chats löschen und weiter",
       "files": "Ein Anhang fehlt, wurde verändert oder ist mehrfach zugeordnet. Das Buch bleibt im bisherigen Set.",
       "cleanup": "Im alten Anhangsordner können noch Dateikopien liegen. Prüfe ihn vor dem nächsten Backup.",

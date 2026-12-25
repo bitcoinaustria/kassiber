@@ -432,7 +432,7 @@
       "loading": "Checking book…",
       "invalid": "Choose a set name and enter the same passphrase of at least 12 characters twice.",
       "done": "Book moved to the new set",
-      "chats": "This book has saved assistant chats. They can quote other books, so they cannot move along. Delete this book’s chats to continue; everything else moves.",
+      "chats": "This book has saved assistant chats. They can quote other books, so they cannot move along. Delete this book’s chats to continue; everything else moves. They are deleted right away, even if you then cancel the move.",
       "dropChats": "Delete chats and continue",
       "files": "An attachment is missing, changed or shared. The book stays in its current set.",
       "cleanup": "Some files may remain in the original attachments folder. Check it before the next backup.",
