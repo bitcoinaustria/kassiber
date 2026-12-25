@@ -280,12 +280,13 @@ fn apply(undos: &[Undo], conn: &Connection, profile: &str) -> Result<Value, AppE
         };
         let (rows, edits) = (wrote("transactions"), wrote("transaction_edit_events"));
         kassiber_transactions::metadata::withdraw_answers(&lock, profile, &rows, &edits)?;
-        if state(&lock, profile, &undo.changes)? != undo.settled {
-            return Err(refused("changed_since"));
-        }
         purge(
             "INSERT OR IGNORE INTO custody_component_purge_authorizations(profile_id) VALUES(?)",
         )?;
+        unlink(&lock, profile, &rows, &wrote("custody_components"))?;
+        if state(&lock, profile, &undo.changes)? != undo.settled {
+            return Err(refused("changed_since"));
+        }
         lock.execute_batch("PRAGMA defer_foreign_keys=ON")
             .map_err(database_error)?;
         for change in undo.changes.iter().rev() {
@@ -308,6 +309,46 @@ fn apply(undos: &[Undo], conn: &Connection, profile: &str) -> Result<Value, AppE
         ("restored", count("restored")),
         ("wallets_removed", count("wallets_removed")),
     ]))
+}
+
+/// Removes the links the journals made by the user's own rule with these rows
+/// since, such as a transfer of a held row that counts now. One the user made
+/// or changed stays, and stands in the way.
+fn unlink(
+    lock: &WriteLock<'_>,
+    profile: &str,
+    rows: &BTreeSet<i64>,
+    made: &BTreeSet<i64>,
+) -> Result<(), AppError> {
+    let linked: Vec<(i64, String, i64)> = lock
+        .prepare(
+            "SELECT DISTINCT c.rowid,c.id,t.rowid FROM custody_components c
+             JOIN custody_component_transaction_memberships m ON m.component_id=c.id
+             JOIN transactions t ON t.id=m.transaction_id
+             WHERE c.profile_id=?1
+               AND EXISTS (SELECT 1 FROM custody_component_economic_terms e
+                           WHERE e.component_id=c.id AND e.review_source='rule_auto')
+               AND NOT EXISTS (SELECT 1 FROM custody_components other
+                               WHERE other.lineage_id=c.lineage_id AND other.id<>c.id)",
+        )
+        .and_then(|mut found| {
+            found
+                .query_map([profile], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect()
+        })
+        .map_err(database_error)?;
+    for (component, id, row) in linked {
+        if rows.contains(&row) && !made.contains(&component) {
+            for sql in [
+                "DELETE FROM custody_authored_evidence_snapshots
+                 WHERE subject_kind='custody_component' AND subject_id=?",
+                "DELETE FROM custody_components WHERE id=?",
+            ] {
+                lock.execute(sql, [&id]).map_err(database_error)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Puts one row back.
