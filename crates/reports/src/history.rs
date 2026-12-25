@@ -213,32 +213,18 @@ fn transaction_quotes(conn: &Connection, profile: &str, needed: bool) -> Result<
     sql::visit_rows(conn,&format!("SELECT occurred_at,asset,{} AS amount,fiat_rate,fiat_value FROM transactions WHERE profile_id=? AND excluded=0 AND (fiat_rate IS NOT NULL OR fiat_value IS NOT NULL) AND {} ORDER BY occurred_at ASC,created_at ASC,id ASC", kassiber_pydecimal::principal_msat_sql("transactions"), kassiber_store::price_currency::price_in_book_currency_sql("transactions")),[profile], |row| {
         if !needed { return Ok(()); }
         // Historical Python reads these stored numeric columns, not *_exact.
-        let rate = if !matches!(value(row, "fiat_rate"), Value::Null) {
-            let r = decimal(value(row, "fiat_rate"))?;
-            if r > Decimal::zero() {
-                Some(r)
-            } else {
-                None
-            }
-        } else {
-            None
-        }
-        .or_else(|| {
-            if matches!(value(row, "fiat_value"), Value::Null) || !truthy(value(row, "amount")) {
-                return None;
-            }
-            let total = decimal(value(row, "fiat_value")).ok()?;
-            if total <= Decimal::zero() {
-                return None;
-            }
-            let qty = msat(value(row, "amount")).ok()?;
-            total
-                .div(&qty, &DECIMAL)
-                .ok()
-                .filter(|r| *r > Decimal::zero())
-        });
-        let Some(rate) = rate else {
-            return Ok(());
+        // A rate or total that is not positive is no price.
+        let positive = |price: Decimal| Some(price).filter(|price| *price > Decimal::zero());
+        let stored = |field: &str| match value(row, field) {
+            Value::Null => Ok(None),
+            price => decimal(price).map(positive),
+        };
+        let rate = match (stored("fiat_rate")?, stored("fiat_value")?) {
+            (Some(rate), _) => rate,
+            (None, Some(total)) if truthy(value(row, "amount")) => total
+                .div(&msat(value(row, "amount"))?, &DECIMAL)
+                .map_err(arithmetic)?,
+            _ => return Ok(()),
         };
         quotes.push(Quote {
             at: parse(value(row, "occurred_at"), "occurred_at")?.unwrap(),

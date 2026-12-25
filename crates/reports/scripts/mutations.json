@@ -2194,8 +2194,8 @@
   {
     "id": "history-transaction-value-amount",
     "file": "crates/reports/src/history.rs",
-    "find": "let qty = msat(value(row, \"amount\")).ok()?;",
-    "replace": "let qty = decimal(value(row, \"amount\")).ok()?;",
+    "find": ".div(&msat(value(row, \"amount\"))?, &DECIMAL)\n                .map_err(arithmetic)?,",
+    "replace": ".div(&Decimal::from(1), &DECIMAL)\n                .map_err(arithmetic)?,",
     "expect_failing": [
       "history_quote_vectors"
     ],
