@@ -30,8 +30,7 @@ impl Review {
 }
 
 fn eligible(app: &App, kind: &str, excluded: bool, paired: bool, status: Option<Status>) -> bool {
-    super::host_loans(app)
-        && !app.locked
+    !app.locked
         && !app.prefs.hide_sensitive()
         && !excluded
         && !paired

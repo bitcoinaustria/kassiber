@@ -23,11 +23,8 @@ pub enum Loan {
 pub const COLLATERAL: &str = "Loan collateral";
 pub const BORROWED: &str = "Borrowed BTC";
 
-/// The transaction's recorded mark, on the page that wires loan marking.
+/// The transaction's recorded mark.
 pub fn marked(app: &App, o: &Open) -> Option<Loan> {
-    if !super::host_loans(app) {
-        return None;
-    }
     let mark = super::tabs::loan_of(app, o.id()?)?;
     Some(if s(&mark, "role").starts_with("collateral_") {
         Loan::Collateral
@@ -38,9 +35,6 @@ pub fn marked(app: &App, o: &Open) -> Option<Loan> {
 
 /// The picked change that is not booked yet.
 pub fn pending(app: &App, o: &Open) -> Option<Loan> {
-    if !super::host_loans(app) {
-        return None;
-    }
     let marked = marked(app, o);
     o.loan_pick.filter(|pick| match pick {
         Loan::Off => marked.is_some(),
@@ -194,9 +188,6 @@ fn refused(app: &App, o: &Open, pick: Loan, r: &Value) -> Option<&'static str> {
 
 /// What the dropdown's loan entries need below it: a confirmation, a reason, or the state.
 pub fn view(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
-    if !super::host_loans(app) {
-        return None;
-    }
     let incoming = draft::f(r, "amountSat").unwrap_or(0.0) >= 0.0;
     let bitcoin = s(r, "asset") == "BTC";
     let Some(pick) = pending(app, o) else {
@@ -417,10 +408,15 @@ mod tests {
         unmarked(&mut app, &to);
         assert_eq!(sent(&app, "ui.transactions.metadata.update").len(), 1);
 
-        // On a page without loan marking the label stands alone, whatever was picked.
-        app.detail.open.as_mut().unwrap().loan_pick = Some(Loan::Borrowed);
-        app.navigate("/overview");
-        assert_eq!(current(&app, open(&app)), "Expense");
+        // The panel shows, offers and confirms the same next to any page.
+        for page in ["/overview", "/review"] {
+            let mark = json!({"transaction_id":"one","role":"collateral_lock"});
+            show(&mut app, "Send", -1000, vec![mark]);
+            app.navigate(page);
+            assert_eq!(current(&app, open(&app)), COLLATERAL, "{page}");
+            choose(&mut app, BORROWED);
+            assert_eq!(pending(&app, open(&app)), Some(Loan::Borrowed), "{page}");
+        }
     }
 
     #[test]

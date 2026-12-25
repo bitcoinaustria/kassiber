@@ -85,10 +85,6 @@ fn groups(app: &App, o: &Open, r: &Value) -> (Vec<Vec<&'static str>>, bool) {
                 .iter()
                 .copied()
                 .filter(|code| {
-                    // Only the Transactions page wires loan marking.
-                    if [COLLATERAL, BORROWED].contains(code) && !super::host_loans(app) {
-                        return false;
-                    }
                     let shown = o.labels_all || keep.contains(code) || fits(r, code);
                     hidden |= !shown;
                     shown
@@ -100,12 +96,8 @@ fn groups(app: &App, o: &Open, r: &Value) -> (Vec<Vec<&'static str>>, bool) {
     (groups, hidden)
 }
 
-pub fn help(app: &App) -> String {
-    t(if super::host_loans(app) {
-        "transactions:classify.labelHint"
-    } else {
-        "transactions:classify.labelHintPlain"
-    })
+pub fn help() -> String {
+    t("transactions:classify.labelHint")
 }
 
 pub fn menu(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) {
@@ -304,10 +296,9 @@ mod tests {
         ]);
         let codes = listed(&app).0.concat();
         assert!(codes.contains(&COLLATERAL) && !codes.contains(&BORROWED));
-        // Pages without loan marking never list it.
+        // The panel lists the same next to any page.
         app.navigate("/overview");
-        open(&mut app).labels_all = true;
-        assert!(!listed(&app).0.concat().contains(&COLLATERAL));
+        assert!(listed(&app).0.concat().contains(&COLLATERAL));
     }
 
     #[test]

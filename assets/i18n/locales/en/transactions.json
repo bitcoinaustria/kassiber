@@ -1369,7 +1369,6 @@
   },
   "classify": {
     "labelHint": "Use the label to filter transactions. The two loan entries also change the tax treatment and ask you to confirm. Change other tax treatment under Tax.",
-    "labelHintPlain": "Use the label to filter transactions. Change tax treatment under Tax.",
     "showAllLabels": "Show all",
     "labelOnlyTax": "Only a label. How this counts for tax is set under Tax.",
     "labelOnlyLinked": "Only a label. For tax this counts once both sides are linked.",

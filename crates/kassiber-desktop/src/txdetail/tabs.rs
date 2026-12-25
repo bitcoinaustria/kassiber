@@ -223,7 +223,7 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
         cells.push(fact(
             tk,
             &t("transactions:details.label"),
-            Some(super::label::help(app)),
+            Some(super::label::help()),
             dirt.label,
             value(tk, super::loan::label_text(label)),
         ));
@@ -334,7 +334,7 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
             field_label(
                 tk,
                 &t("transactions:classify.label"),
-                Some(super::label::help(app)),
+                Some(super::label::help()),
                 dirt.label,
             )
             .min_h(tk.r(1.)),

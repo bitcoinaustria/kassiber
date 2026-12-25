@@ -1389,7 +1389,6 @@
   },
   "classify": {
     "labelHint": "Das Label hilft beim Filtern. Die beiden Darlehenseinträge ändern auch die steuerliche Behandlung und fragen vorher nach. Alles andere zur Steuer änderst du unter „Steuer“.",
-    "labelHintPlain": "Das Label hilft beim Filtern. Die steuerliche Einordnung änderst du unter „Steuer“.",
     "showAllLabels": "Alle anzeigen",
     "labelOnlyTax": "Nur ein Label. Wie das steuerlich zählt, legst du unter „Steuer“ fest.",
     "labelOnlyLinked": "Nur ein Label. Steuerlich zählt das erst, wenn beide Seiten verknüpft sind.",

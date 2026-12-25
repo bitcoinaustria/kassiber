@@ -769,8 +769,8 @@ pub fn back(app: &mut App) {
     open_inner(app, &prev, Tab::Details, trail, None);
 }
 
-/// Whether the host wires loan marking (`onMarkLoan`/`onLinkLoan`): the Transactions page does,
-/// the Overview's detail does not.
+/// Whether the host wires loan links, unpairing and the pricing settings: the Transactions page
+/// does, the Overview's detail does not. Loan labels are offered next to every page.
 pub fn host_loans(app: &App) -> bool {
     app.route.path() == "/transactions"
 }
