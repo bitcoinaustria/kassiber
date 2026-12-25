@@ -5389,7 +5389,7 @@
   {
     "id": "exchange-platform-registry-drift",
     "file": "crates/store/src/semantics.rs",
-    "find": "'pocketbitcoin','river','strike')\"",
+    "find": "'pocketbitcoin','river','strike','traderepublic')\"",
     "replace": "'pocketbitcoin','river')\"",
     "expect_failing": [
       "the_invalidation_selects_custody_s_platform_and_movement_kinds"

@@ -105,7 +105,7 @@ backend; if none exists, route to Settings/backends. For CLI-only handoff, use
 placeholders or `--*-stdin` / `--*-fd FD` forms for secrets; do not ask users
 to paste descriptors, tokens, or credentials into chat.
 
-For a public Bitcoin export, direct the user to Add wallet in the desktop.
+For a public Bitcoin export, direct the user to Add source in the desktop.
 They can select Hardware wallet, open an export or scan a QR code, then
 compare the first addresses on the original wallet before saving. A bare
 account key requires choosing the address type. Never request an account

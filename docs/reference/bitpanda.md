@@ -340,8 +340,8 @@ consent and product decision.
 history CSV (Account → Transaction history → Export → Transaction history) as
 an active custodial ledger, into the wallet `Bitpanda` unless `--wallet` names
 another. The parser is `exchange_api/bitpanda/export.rs`. Bitpanda does not
-document the file. The layout and readings below come from one real export
-(2021 to 2022), two public ones and the tests of other tools.
+document the file. The layout and readings below come from real exports, two
+of them public, and the tests of other tools.
 
 **Layout.** Up to 20 lines come before the header. They name the owner, their
 birth date and email address, and are never parsed or stored. The header
@@ -372,10 +372,9 @@ count twice.
 `Asset class` decides what is no coin. Older exports label some coins `Fiat`;
 there the ticker decides.
 
-**Withdrawal fees.** In the real export, only a fee on top of the amount
-brings BTC and ETH to exactly zero after the owner withdrew everything. A
-public export shows the same: 0.03600652 BTC bought, then 0.03594652
-withdrawn with a fee of 0.00006.
+**Withdrawal fees.** The fee comes on top of the amount. A public export
+shows it: 0.03600652 BTC bought, then 0.03594652 withdrawn with a fee of
+0.00006.
 
 **Refused**, naming the row, and nothing is imported:
 

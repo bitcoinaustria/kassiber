@@ -400,8 +400,8 @@ fn rail_for_connection(kind: &str, label: &str) -> Group {
         "xpub" | "address" | "descriptor" | "btcpay" => return Group::Onchain,
         "core-ln" | "lnd" | "nwc" | "phoenix" => return Group::Lightning,
         "cashu" | "kraken" | "bitstamp" | "coinbase" | "bitpanda" | "bitvavo" | "bitfinex"
-        | "bitcoinde" | "coinos" | "river" | "bullbitcoin" | "coinfinity" | "strike" | "csv"
-        | "bip329" => {
+        | "bitcoinde" | "coinos" | "river" | "bullbitcoin" | "coinfinity" | "strike" | "relai"
+        | "traderepublic" | "csv" | "bip329" => {
             return Group::Other;
         }
         _ => {}

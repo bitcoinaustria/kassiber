@@ -218,7 +218,7 @@
   "dashboard": {
     "eyebrow": "Wallets & sources",
     "title": "Wallets",
-    "addWallet": "Add wallet"
+    "addWallet": "Add source"
   },
   "sidebar": {
     "shops": "Shops",
@@ -563,7 +563,7 @@
       "instance": "Instance",
       "store": "Store",
       "paymentMethod": "Payment method",
-      "footer": "Add more routes from <strong>Add wallet</strong> → <em>BTCPay Server</em> → <em>Map existing wallets</em>, or via <code>kassiber wallets attach-btcpay</code>. Use Edit to remove individual routes from this wallet."
+      "footer": "Add more routes from <strong>Add source</strong> → <em>BTCPay Server</em> → <em>Map existing wallets</em>, or via <code>kassiber wallets attach-btcpay</code>. Use Edit to remove individual routes from this wallet."
     },
     "recentTransactions": {
       "title": "Recent transactions",
@@ -747,7 +747,7 @@
       "provenanceRoutesHelper": "Uncheck only the store/payment method links this wallet should no longer enrich.",
       "keepProvenanceRoute": "Keep route",
       "clearProvenance": "Clear BTCPay provenance routes",
-      "clearProvenanceHelper": "Removes all {{count}} saved routes. Balances still come from the wallet itself. Add routes again from Add wallet.",
+      "clearProvenanceHelper": "Removes all {{count}} saved routes. Balances still come from the wallet itself. Add routes again from Add source.",
       "saving": "Saving…",
       "errorEnterLabel": "Enter a connection label.",
       "errorChangeNothing": "Change the label or update at least one field.",
@@ -1345,6 +1345,8 @@
       "coinfinityCsv": "Coinfinity CSV",
       "pocketbitcoinCsv": "Pocket Bitcoin CSV",
       "twentyonebitcoinCsv": "21bitcoin CSV",
+      "relaiCsv": "Relai CSV",
+      "traderepublicCsv": "Trade Republic transaction CSV",
       "strikeCsv": "Strike CSV",
       "bitpandaCsv": "Bitpanda CSV",
       "bitstampCsv": "Bitstamp CSV",
@@ -2345,6 +2347,8 @@
       "strike": "In Strike: Settings → Reports → Account activity, CSV.",
       "21bitcoin": "In the 21bitcoin app: Profile → Transaction history → Export.",
       "pocketbitcoin": "In Pocket: Account → Export → CSV.",
+      "relai": "In Relai: Transactions → export (top right) → CSV, for the whole period.",
+      "traderepublic": "In the Trade Republic app: Profile → export transactions, CSV, for the whole period.",
       "coinfinity": "In Coinfinity: Orders → Export CSV.",
       "bitpanda": "In Bitpanda: Account → Transaction history → Export → Transaction history.",
       "bullbitcoin": "In Bull Bitcoin: Orders → Export CSV.",
@@ -2623,9 +2627,17 @@
         ]
       },
       "relai": {
-        "description": "Bitcoin-only app activity import.",
+        "description": "Order CSV import for exact buy/sell execution pricing.",
         "details": [
-          "Dedicated parser is planned"
+          "Orders give the payments in your own wallet their exact price",
+          "Sync the wallet Relai pays to first, so there are payments to match"
+        ]
+      },
+      "traderepublic": {
+        "description": "Bitcoin rows of the transaction CSV with exact trade pricing.",
+        "details": [
+          "Buys, sales, savings plans and Bitcoin transfers become account activity",
+          "Cash, securities and other crypto in the file are left out"
         ]
       },
       "pocket-bitcoin": {

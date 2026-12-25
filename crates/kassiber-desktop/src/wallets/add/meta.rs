@@ -185,6 +185,22 @@ pub fn meta(id: &str) -> Meta {
             None,
             None,
         ),
+        "relai" => m(
+            Some(FileEnrichment),
+            Some("relai"),
+            None,
+            Some("relai_csv"),
+            None,
+            None,
+        ),
+        "traderepublic" => m(
+            Some(FileWallet),
+            Some("traderepublic"),
+            None,
+            Some("traderepublic_csv"),
+            None,
+            None,
+        ),
         "strike" => m(
             Some(FileWallet),
             Some("strike"),
@@ -353,7 +369,11 @@ pub fn is_exchange_evidence(fmt: Option<&str>) -> bool {
     matches!(
         fmt,
         Some(
-            "bullbitcoin_csv" | "coinfinity_csv" | "pocketbitcoin_csv" | "binance_supplemental_csv"
+            "bullbitcoin_csv"
+                | "coinfinity_csv"
+                | "pocketbitcoin_csv"
+                | "relai_csv"
+                | "binance_supplemental_csv"
         )
     )
 }
@@ -367,6 +387,8 @@ pub fn refresh_hint_key(id: &str) -> Option<&'static str> {
         "river" => "river",
         "bullbitcoin" => "bullbitcoin",
         "pocket-bitcoin" => "pocketbitcoin",
+        "relai" => "relai",
+        "traderepublic" => "traderepublic",
         "strike" => "strike",
         "21bitcoin" => "21bitcoin",
         "coinfinity" => "coinfinity",

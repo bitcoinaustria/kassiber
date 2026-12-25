@@ -253,8 +253,13 @@ fn read(
         | Format::Coinfinity
         | Format::Bull
         | Format::River
+        | Format::Relai
+        | Format::TradeRepublic
         | Format::TwentyOne => {
-            let rows = rows()?;
+            let rows = match format {
+                Format::TradeRepublic => super::traderepublic::rows(input.text),
+                _ => rows(),
+            }?;
             single = Some(rows.len());
             match format {
                 Format::LedgerLive => super::ledgerlive::parse(rows, scope, &mut tally),
@@ -262,6 +267,8 @@ fn read(
                 Format::Coinfinity => super::coinfinity::parse(rows, scope, &mut tally),
                 Format::Bull => super::bull::parse(rows, scope, &mut tally),
                 Format::River => river::parse(rows, &mut tally),
+                Format::Relai => super::relai::parse(rows),
+                Format::TradeRepublic => super::traderepublic::parse(rows),
                 _ => super::twentyone::parse(rows, &mut tally),
             }?
         }

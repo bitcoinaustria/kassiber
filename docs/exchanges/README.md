@@ -12,8 +12,8 @@ record of how that provider's rows are interpreted.
   [coinosv3.md](coinosv3.md),
   [bitcoinde.md](bitcoinde.md), [bitfinex.md](bitfinex.md), [bitpanda.md](bitpanda.md), [bitstamp.md](bitstamp.md),
   [bitvavo.md](bitvavo.md), [coinbase.md](coinbase.md), [coinos.md](coinos.md),
-  [kraken.md](kraken.md), and
-  [ledger-live.md](ledger-live.md).
+  [kraken.md](kraken.md), [ledger-live.md](ledger-live.md),
+  [relai.md](relai.md), and [traderepublic.md](traderepublic.md).
 - **How to add one:** copy [TEMPLATE.md](TEMPLATE.md) to
   `docs/exchanges/<slug>.md`, fill the intake sections, and use the closest
   implemented importer as the code reference.

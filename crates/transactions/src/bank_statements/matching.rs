@@ -44,6 +44,11 @@ pub const EXCHANGES: &[(&str, &str, &[&str])] = &[
     ("strike", "Strike", &["strike"]),
     ("river", "River", &["river financial", "river"]),
     ("relai", "Relai", &["relai"]),
+    (
+        "traderepublic",
+        "Trade Republic",
+        &["trade republic", "traderepublic"],
+    ),
 ];
 
 /// The first curated exchange the text names, by whole words.
@@ -235,7 +240,7 @@ fn wallet_exchange(kind: &str, label: &str) -> Option<&'static str> {
     match kind {
         "pocketbitcoin" => Some("pocket"),
         "bitpanda" | "kraken" | "coinbase" | "binance" | "bullbitcoin" | "coinfinity"
-        | "21bitcoin" | "river" | "strike" => EXCHANGES
+        | "21bitcoin" | "river" | "strike" | "relai" | "traderepublic" => EXCHANGES
             .iter()
             .find(|(id, _, _)| *id == kind)
             .map(|(id, _, _)| *id),

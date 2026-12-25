@@ -42,12 +42,14 @@ const EXCHANGE_API_KINDS: [&str; 9] = [
     "bitcoinde",
     "coinos",
 ];
-const CUSTODIAL_EXPORT_KINDS: [&str; 16] = [
+const CUSTODIAL_EXPORT_KINDS: [&str; 18] = [
     "river",
     "bullbitcoin",
     "coinfinity",
     "21bitcoin",
     "pocketbitcoin",
+    "relai",
+    "traderepublic",
     "strike",
     "bisq",
     "kraken",
