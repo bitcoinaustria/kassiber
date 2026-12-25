@@ -33,8 +33,9 @@ const HEADERS: &[&str] = &[
 ];
 
 pub(super) fn report(conn: &Connection, profile: &Value) -> Result<Value> {
-    let mut entries = rows(conn, "SELECT cl.commercial_kind,cl.reconciliation_state,
-        t.id AS transaction_id,t.external_id,t.occurred_at,t.direction,t.asset,t.amount,t.fee,
+    let principal = kassiber_pydecimal::principal_msat_sql("t");
+    let mut entries = rows(conn, &format!("SELECT cl.commercial_kind,cl.reconciliation_state,
+        t.id AS transaction_id,t.external_id,t.occurred_at,t.direction,t.asset,{principal} AS amount,t.fee,
         t.fiat_currency,t.fiat_value_exact,t.pricing_source_kind,w.label AS wallet,
         p.invoice_id,p.payment_id,p.order_id,p.payment_request_id,p.origin_kind,p.origin_label,p.stable_key,
         d.id AS document_id,d.label AS document_label,d.external_ref AS document_external_ref
@@ -43,10 +44,10 @@ pub(super) fn report(conn: &Connection, profile: &Value) -> Result<Value> {
         LEFT JOIN btcpay_provenance_records p ON p.id=cl.btcpay_record_id
         LEFT JOIN external_documents d ON d.id=cl.document_id
         WHERE cl.profile_id=? AND cl.state='reviewed'
-        ORDER BY t.occurred_at ASC,cl.created_at ASC", [text(profile, "id")])?;
+        ORDER BY t.occurred_at ASC,cl.created_at ASC"), [text(profile, "id")])?;
     let own = rows(conn, &format!("SELECT CASE {KIND} WHEN '{REFUND}' THEN 'refund' ELSE 'income' END AS commercial_kind,
         'unreviewed' AS reconciliation_state,
-        t.id AS transaction_id,t.external_id,t.occurred_at,t.direction,t.asset,t.fee,t.amount,
+        t.id AS transaction_id,t.external_id,t.occurred_at,t.direction,t.asset,t.fee,{principal} AS amount,
         t.fiat_currency,t.fiat_value_exact,t.pricing_source_kind,w.label AS wallet
         FROM transactions t JOIN wallets w ON w.id=t.wallet_id
         WHERE t.profile_id=? AND t.excluded=0 AND {KIND} IN ('{CUSTOMER_PAYMENT}','{REFUND}')

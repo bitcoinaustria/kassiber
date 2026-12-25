@@ -546,8 +546,11 @@ fn wallet_balances(
     }
     rows(
         conn,
-        "SELECT wallet_id, SUM(CASE WHEN direction = 'inbound' THEN amount WHEN direction = 'outbound' THEN -amount - fee ELSE 0 END) AS quantity \
-         FROM transactions WHERE profile_id = ? AND excluded = 0 AND asset IN ('BTC', 'LBTC') GROUP BY wallet_id",
+        &format!(
+            "SELECT wallet_id, SUM({}) AS quantity \
+             FROM transactions WHERE profile_id = ? AND excluded = 0 AND asset IN ('BTC', 'LBTC') GROUP BY wallet_id",
+            kassiber_pydecimal::wallet_delta_msat_sql("")
+        ),
         [profile],
     )?
     .iter()
@@ -1242,15 +1245,18 @@ fn completeness(
     let (inbound, outbound, earliest_quarantine, pending) = if quarantines != 0 {
         let row = rows(
             conn,
-            "SELECT COALESCE(SUM(CASE WHEN t.excluded = 0 AND t.asset IN ('BTC', 'LBTC') AND t.direction = 'inbound' \
-             THEN ABS(COALESCE(t.amount, 0)) ELSE 0 END), 0) AS inbound_msat, \
-             COALESCE(SUM(CASE WHEN t.excluded = 0 AND t.asset IN ('BTC', 'LBTC') AND t.direction = 'outbound' \
-             THEN ABS(COALESCE(t.amount, 0)) + ABS(COALESCE(t.fee, 0)) ELSE 0 END), 0) AS outbound_msat, \
-             COUNT(CASE WHEN q.reason = 'pending_onchain_confirmation' AND t.confirmed_at IS NULL \
-             AND t.profile_id = q.profile_id AND t.excluded = 0 AND t.asset IN ('BTC', 'LBTC') \
-             AND COALESCE(t.review_status,'') = '' THEN 1 END) AS pending, \
-             MIN(t.occurred_at) AS earliest_at FROM journal_quarantines q JOIN transactions t ON t.id = q.transaction_id \
-             WHERE q.profile_id = ?",
+            &format!(
+                "SELECT COALESCE(SUM(CASE WHEN t.excluded = 0 AND t.asset IN ('BTC', 'LBTC') AND t.direction = 'inbound' \
+                 THEN ABS(COALESCE(t.amount, 0)) ELSE 0 END), 0) AS inbound_msat, \
+                 COALESCE(SUM(CASE WHEN t.excluded = 0 AND t.asset IN ('BTC', 'LBTC') AND t.direction = 'outbound' \
+                 THEN ABS({}) ELSE 0 END), 0) AS outbound_msat, \
+                 COUNT(CASE WHEN q.reason = 'pending_onchain_confirmation' AND t.confirmed_at IS NULL \
+                 AND t.profile_id = q.profile_id AND t.excluded = 0 AND t.asset IN ('BTC', 'LBTC') \
+                 AND COALESCE(t.review_status,'') = '' THEN 1 END) AS pending, \
+                 MIN(t.occurred_at) AS earliest_at FROM journal_quarantines q JOIN transactions t ON t.id = q.transaction_id \
+                 WHERE q.profile_id = ?",
+                kassiber_pydecimal::wallet_debit_msat_sql("t")
+            ),
             [profile],
         )?;
         let row = &row[0];
@@ -1776,7 +1782,7 @@ fn balance_series(conn: &Connection, profile: &str, has_book_state: bool) -> Res
     }
     for row in rows(
         conn,
-        "SELECT occurred_at, direction, amount, fee FROM transactions WHERE profile_id = ? AND excluded = 0 \
+        "SELECT occurred_at, direction, amount, fee, amount_includes_fee FROM transactions WHERE profile_id = ? AND excluded = 0 \
          AND asset IN ('BTC', 'LBTC') ORDER BY occurred_at ASC, created_at ASC, id ASC",
         [profile],
     )? {
@@ -1789,15 +1795,17 @@ fn balance_series(conn: &Connection, profile: &str, has_book_state: bool) -> Res
     Ok(month_series(&by_month))
 }
 
-/// `amount if inbound else -amount - fee`, in msat.
+/// Signed wallet delta in msat from the shared row-amount definition.
 fn signed(row: &Value) -> Result<i128> {
     let amount = msat(&val(row, "amount"))?;
     let fee = msat(&val(row, "fee"))?;
-    Ok(if text(row, "direction") == "inbound" {
-        amount
-    } else {
-        -amount - fee
-    })
+    Ok(kassiber_pydecimal::RowAmounts::from_row(
+        &text(row, "direction"),
+        amount,
+        fee,
+        truthy(&val(row, "amount_includes_fee")),
+    )
+    .wallet_delta)
 }
 
 /// `_portfolio_series(...)`.
@@ -1816,7 +1824,7 @@ fn portfolio_series(
     let raw = rows(
         conn,
         &format!(
-            "SELECT occurred_at, direction, amount, fee, CASE WHEN {book} THEN fiat_rate END AS fiat_rate, \
+            "SELECT occurred_at, direction, amount, fee, amount_includes_fee, CASE WHEN {book} THEN fiat_rate END AS fiat_rate, \
              CASE WHEN {book} THEN fiat_value END AS fiat_value FROM transactions WHERE profile_id = ? \
              AND excluded = 0 AND asset IN ('BTC', 'LBTC') ORDER BY occurred_at ASC, created_at ASC, id ASC"
         ),
@@ -1838,8 +1846,15 @@ fn portfolio_series(
         // `_rate_from_transaction(row)`.
         let rate = if val(row, "fiat_rate") != Value::Null {
             Some(float(&val(row, "fiat_rate"))?)
-        } else if val(row, "fiat_value") != Value::Null && truthy(&val(row, "amount")) {
-            let amount = btc(msat(&val(row, "amount"))?);
+        } else if val(row, "fiat_value") != Value::Null {
+            let priced = kassiber_pydecimal::RowAmounts::from_row(
+                &text(row, "direction"),
+                msat(&val(row, "amount"))?,
+                msat(&val(row, "fee"))?,
+                truthy(&val(row, "amount_includes_fee")),
+            )
+            .principal;
+            let amount = btc(priced);
             if amount != 0.0 {
                 Some(float(&val(row, "fiat_value"))?.abs() / amount)
             } else {
@@ -2631,7 +2646,7 @@ fn activity_running(
     let mut output = BTreeMap::new();
     for row in rows(
         conn,
-        "SELECT t.id, t.direction, t.amount, t.fee FROM transactions t JOIN wallets w ON w.id = t.wallet_id \
+        "SELECT t.id, t.direction, t.amount, t.fee, t.amount_includes_fee FROM transactions t JOIN wallets w ON w.id = t.wallet_id \
          LEFT JOIN journal_quarantines jq ON jq.transaction_id = t.id WHERE t.profile_id = ? AND t.asset IN ('BTC', 'LBTC') AND COALESCE(t.excluded, 0) = 0 \
          ORDER BY t.occurred_at ASC, t.created_at ASC, t.id ASC",
         [profile],

@@ -923,6 +923,13 @@ pub fn number(n: &BigInt) -> Value {
     Value::Number(n.to_string().parse().expect("integer literal"))
 }
 
+/// Whether a row's stored total sets its price: without a stored rate, and
+/// for an exchange's execution, whose total holds the fee that the market
+/// rate beside it leaves out.
+pub(crate) fn total_sets_price(no_rate: bool, source_kind: &Value) -> bool {
+    no_rate || source_kind == "exchange_execution"
+}
+
 #[cfg(test)]
 mod byte_tests {
     use super::*;

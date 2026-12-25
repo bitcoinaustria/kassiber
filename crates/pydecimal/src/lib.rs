@@ -1653,6 +1653,14 @@ impl Ord for Decimal {
     }
 }
 
+// At the end: this file is compiled into Kassiber Proof's report program, and
+// lines above other code would change that program's hash.
+pub mod amounts;
+pub use amounts::{
+    priced_msat_sql, principal_msat_sql, wallet_debit_msat_sql, wallet_delta_msat_sql,
+    BigRowAmounts, RowAmounts,
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -32,7 +32,7 @@
   {
     "id": "pairing-fee-inclusive",
     "file": "crates/transfers/src/pairing/matcher.rs",
-    "find": "truthy(&value(&o.data, \"amount_includes_fee\"))",
+    "find": "truthy(&value(&data, \"amount_includes_fee\"))",
     "replace": "false",
     "expect_failing": [
       "pairing_services_match_python_seeded_complete_database_rows_and_ordered_results"

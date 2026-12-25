@@ -18215,8 +18215,8 @@
   {
     "id": "projection2-positive-original",
     "file": "crates/custody/src/finalized_projection/principal.rs",
-    "find": "        Some(original) => original > 0,\n        None => integer_big(original)? > BigInt::from(0),",
-    "replace": "        Some(original) => original < 0,\n        None => integer_big(original)? < BigInt::from(0),",
+    "find": "                priced > BigInt::from(0),",
+    "replace": "                priced < BigInt::from(0),",
     "expect_failing": [
       "projection_slice_pricing_vectors"
     ],
@@ -18243,9 +18243,19 @@
     "rule": "Exact absolute fiat values precede legacy float values."
   },
   {
+    "id": "projection2-trade-total",
+    "file": "crates/custody/src/codec.rs",
+    "find": "no_rate || source_kind == \"exchange_execution\"",
+    "replace": "no_rate || source_kind == \"never\"",
+    "expect_failing": [
+      "exchange_txid_strike_exact"
+    ],
+    "rule": "An exchange's trade takes its price from the total, which holds the fee, not from the market rate beside it."
+  },
+  {
     "id": "projection2-rate-float",
     "file": "crates/custody/src/finalized_projection/principal.rs",
-    "find": "base.set(\"fiat_rate\", rate.float()?);",
+    "find": "base.set(\"fiat_rate\", float);",
     "replace": "base.set(\"fiat_rate\", json!(0));",
     "expect_failing": [
       "projection_slice_pricing_vectors"

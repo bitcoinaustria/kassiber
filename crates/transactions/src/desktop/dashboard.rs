@@ -12,7 +12,8 @@ const AUTO_MIN_AMOUNT_MSAT: i64 = 1_000_000;
 const AUTO_MIN_TRANSACTIONS: usize = 3;
 const AUTO_MIN_BUCKETS: usize = 2;
 const SEGMENTS: [&str; 4] = ["incoming", "outgoing", "transfers", "swaps"];
-const DISPLAY_AMOUNT: &str = "CASE WHEN t.direction='outbound' AND COALESCE(t.amount,0)=0 AND COALESCE(t.fee,0)>0 THEN ABS(t.fee) ELSE ABS(COALESCE(t.amount,0)) END";
+static DISPLAY_AMOUNT: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| format!("ABS({})", kassiber_pydecimal::priced_msat_sql("t")));
 /// Microseconds from 0001-01-01 to 1970-01-01, the parser's and zone epochs.
 const UNIX_US: i64 = 719_162 * 86_400_000_000;
 const DAY: i64 = 86_400;
@@ -445,8 +446,9 @@ fn auto_period(auto: Auto<'_>) -> Result<String> {
     let found = rows(
         auto.conn,
         &format!(
-            "SELECT t.occurred_at FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE {} AND {DISPLAY_AMOUNT}>=? ORDER BY t.occurred_at",
-            auto.filters
+            "SELECT t.occurred_at FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE {} AND {}>=? ORDER BY t.occurred_at",
+            auto.filters,
+            DISPLAY_AMOUNT.as_str()
         ),
         params_from_iter(bind),
     )?;

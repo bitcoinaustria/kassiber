@@ -2,7 +2,7 @@
 # scripts/fetch-test-data.sh; never edit by hand (see
 # docs/reference/testing.md#generated-test-data). <git blob id> <path>
 branch t3code/test-data
-commit ab53084e8e5bc558b19b5e2a04a0c157a71b7e85
+commit f4d3fc01a7cdef80fcdbcd2edb4dda9bb7023682
 ab2bfbb90cc8996dcee6933efaf1a0fd9ea88f89 crates/ai/tests/data/vectors.json
 b02df587ab3b14801a923c1049f1ce4062b1188e crates/chain/fixtures/python_btcpay.json
 76906734c1ea7bd4f09690ad90894cfcadf9f333 crates/chain/fixtures/python_cln.json
@@ -29,7 +29,7 @@ deb0230bb06b68b0a62290e62faa2965f2908683 crates/journals/tests/data/prebuild-pip
 ea9c2ee2b2b3ae60ed3836ca48bea0552917a42c crates/journals/tests/data/prebuild-pricing.json
 55b65a93b6eb60508bcec87ae2b0109b51e6e345 crates/journals/tests/data/prebuild-sources.json
 a1e2ff906f10c2ed4929ee7a24f90b88be664441 crates/journals/tests/data/process-native.json
-701ad7a13f62074740b52373aa3023281098dbcd crates/journals/tests/data/process-refresh.json
+85a642dc394425363f43b134b275f3aed4ef7e0d crates/journals/tests/data/process-refresh.json
 6992f82714dcbeb88ad85144151dbdb5fe6ec8fe crates/journals/tests/data/render-branches.json
 fdf938550505a08be925287855170738c6b0320c crates/journals/tests/data/render-legacy-floats.json
 ec3184fcdc483673327eb5cace848608e356170a crates/journals/tests/data/render-native-builder.json
@@ -124,7 +124,7 @@ f6a67a55b5b0cc474ccbdd422fd403a22818aaef crates/reports/tests/data/legacy_privac
 d6807280592737a32393687126461fc5359f7ae6 crates/reports/tests/data/lightning.json
 6ed2d79352994ae54326465afb0e63f9a5f2b341 crates/reports/tests/data/liquid_confirmations.json
 8114f9739e33ced0b07f6ea50c0b7c81b468baae crates/reports/tests/data/mirror_integration.json
-7765e4f62d89fad8a97c9f8e593d7e557c7e1151 crates/reports/tests/data/platform_csv.json
+12aff43f469ee9ddf962f6fc89589b816de324f8 crates/reports/tests/data/platform_csv.json
 ade45ba95bff5108157d66aab208f5850d2de155 crates/reports/tests/data/privacy_hygiene.json
 135a46dfeab3b936032f15c4216f0941f73c71a7 crates/reports/tests/data/privacy_hygiene_seed.sql
 445d64285da61fdb60b8a3c6c1c6504f3ac1d8bc crates/reports/tests/data/psbt_history.json
@@ -151,7 +151,7 @@ b5be982cc2e823c5d4262530384e7453fb3096b3 crates/reports/tests/data/source_funds_
 4b2c8db71a48041bef8a796326515d979fe05841 crates/reports/tests/data/source_funds_traversal.json
 70c99b11797e651625df533e3f1f0bad80bb8816 crates/reports/tests/data/summary_model.json
 17239d920614742a53ec317551e1124e068ca57e crates/reports/tests/data/vectors.json
-18cd6fabab763ca41b201385a95fa8bd879177c8 crates/reports/tests/data/year_handoff.json
+f38fae06af04f26c26b19ab3840de610a6190f05 crates/reports/tests/data/year_handoff.json
 b356971470abfd48ce8e63727b8efa333837cb0d crates/runtime/tests/data/capabilities.json
 10f4b4262109f40866723bc7058e92704f280c91 crates/setup/fixtures/python_desktop.json
 55f91390a10ad4d7e53cdb8d6b1b6687644ded38 crates/setup/fixtures/python_networks.json
@@ -237,7 +237,7 @@ a5d6672855db46f87586e41e05cebb21c5ba26e6 crates/transfers/tests/dismissals.json
 abf429d891d06c6eec45815ff09d1daad8af16a1 crates/transfers/tests/gap_reads.json
 78e2f3950c7820162a071167ecac6631b8120e3d crates/transfers/tests/gaps.json
 4cd1cca9746aaaf3466f22c523559296600c472e crates/transfers/tests/pairing_matcher.json
-89477844f1747f422d7781bbbe5e6ff23531927f crates/transfers/tests/pairing_services.json
+7596a741c107d250a89c6b91e76d126aea3ef8b5 crates/transfers/tests/pairing_services.json
 d9d1a4a81deccb1be75af252eb131aa01aa2eaf5 crates/transfers/tests/pairs.json
 3f95b69b313f7fd177b832129bf37ecc61d6dd58 crates/transfers/tests/payout_create.json
 b53de6103daa8cac48dd59e5c9d7e9d03a70baf8 crates/transfers/tests/payout_delete.json
@@ -470,7 +470,7 @@ b13123ee67b9bd3b58542b528efa68a0cdfe808b tests/fixtures/custody_component_cases.
 456d241ed624d4e3122aebe86ac96cd5a42dffbc tests/fixtures/custody_consolidation_cases.json
 589051f409766d462f3ec93abe5a3620696e7a9b tests/fixtures/custody_consolidation_helpers.json
 3ec6150a811b41c27be3bf1fdf89f728e5c2e2b7 tests/fixtures/custody_evidence_cases.json
-686a9b3a5557144f801c1b5301edf48cb56a694e tests/fixtures/custody_exchange_txid_stage.json
+e1f7bf73d5aaf2fb8244c8d3b741d204ccc4c451 tests/fixtures/custody_exchange_txid_stage.json
 e75d8a2c5e0c75e995468591c27d7f9efaefc998 tests/fixtures/custody_fanout_cases.json
 90a9b47d15cfc0c5787ba49a6d3809577f1b2870 tests/fixtures/custody_fusion_builder.json
 d6f5f58eb5fc89874590fdc89e0ffabeb2076376 tests/fixtures/custody_gap_cases.json
@@ -494,7 +494,7 @@ feb558f22bfb5fd6357a0c3235c6bfc0f1386dbf tests/fixtures/custody_ownership_helper
 d5543aaac4ff1708b444ccfbe95bf41c5618ad66 tests/fixtures/custody_pipeline_helpers.json
 9d565c58cc0477d06483440991c48fa5b8360cdc tests/fixtures/custody_projection_adapter.json
 2228bbfc679dd5a29d06be157f4e7a5596c9a33b tests/fixtures/custody_projection_composition.json
-f5108d83865e3fef715f9582f278972ab883c7c8 tests/fixtures/custody_projection_primitives.json
+620ecee132033222661cf646fb5721e685add021 tests/fixtures/custody_projection_primitives.json
 95d7e7b4f69f1ebf976e97284cdfe7d582f80b9a tests/fixtures/custody_projection_quarantines.json
 1bf87c6ae727996b580857b07ef6764d14bc82b5 tests/fixtures/custody_projection_review.json
 4c540c803ed4e2971c358a17d2691a88060ddb23 tests/fixtures/custody_projection_stage.json
