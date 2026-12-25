@@ -208,7 +208,7 @@
   "dashboard": {
     "eyebrow": "Wallets & Quellen",
     "title": "Wallets",
-    "addWallet": "Wallet hinzufügen"
+    "addWallet": "Quelle hinzufügen"
   },
   "sidebar": {
     "shops": "Shops",
@@ -553,7 +553,7 @@
       "instance": "Instanz",
       "store": "Store",
       "paymentMethod": "Zahlungsmethode",
-      "footer": "Füge weitere Routen über <strong>Wallet hinzufügen</strong> → <em>BTCPay Server</em> → <em>Vorhandene Wallets zuordnen</em> hinzu oder via <code>kassiber wallets attach-btcpay</code>. Verwende Bearbeiten, um einzelne Routen aus dieser Wallet zu entfernen."
+      "footer": "Füge weitere Routen über <strong>Quelle hinzufügen</strong> → <em>BTCPay Server</em> → <em>Vorhandene Wallets zuordnen</em> hinzu oder via <code>kassiber wallets attach-btcpay</code>. Verwende Bearbeiten, um einzelne Routen aus dieser Wallet zu entfernen."
     },
     "recentTransactions": {
       "title": "Letzte Transaktionen",
@@ -737,7 +737,7 @@
       "provenanceRoutesHelper": "Entferne das Häkchen nur bei den Store-/Zahlungsmethoden-Verknüpfungen, mit denen diese Wallet nicht mehr angereichert werden soll.",
       "keepProvenanceRoute": "Route behalten",
       "clearProvenance": "BTCPay-Herkunftsrouten leeren",
-      "clearProvenanceHelper": "Entfernt alle {{count}} gespeicherten Routen. Guthaben kommen weiterhin aus der Wallet selbst. Routen fügst du über „Wallet hinzufügen“ erneut hinzu.",
+      "clearProvenanceHelper": "Entfernt alle {{count}} gespeicherten Routen. Guthaben kommen weiterhin aus der Wallet selbst. Routen fügst du über „Quelle hinzufügen“ erneut hinzu.",
       "saving": "Wird gespeichert…",
       "errorEnterLabel": "Gib ein Verbindungslabel ein.",
       "errorChangeNothing": "Ändere das Label oder aktualisiere mindestens ein Feld.",
@@ -1338,6 +1338,7 @@
       "relaiCsv": "Relai CSV",
       "traderepublicCsv": "Trade-Republic-Transaktionen (CSV)",
       "strikeCsv": "Strike CSV",
+      "bitpandaCsv": "Bitpanda-CSV",
       "bitstampCsv": "Bitstamp CSV",
       "ledgerliveCsv": "Ledger Live CSV",
       "cointrackingCsv": "CoinTracking-Transaktionen (CSV)",
@@ -1568,6 +1569,7 @@
       "walletToEnrich": "Anzureichernde Wallet",
       "walletToEnrichHelper": "Es werden nur Zeilen übernommen, die zu Transaktionen passen, die bereits in dieser Wallet sind.",
       "chooseWallet": "Wallet wählen",
+      "nothingToAdd": "Dieser Auto-Invest- oder Dividenden-Export ergänzt nur Einträge, die schon im Buch sind, und keiner passt. Importiere den Transaktionsverlauf von Binance, dort steht alles.",
       "finishedTitle": "Import abgeschlossen",
       "finishedBody": "{{scope}} hat {{updated}} Zeilen aktualisiert und {{skipped}} übersprungen.",
       "bookScope": "Buch",
@@ -2083,7 +2085,7 @@
       "blocked": "{{provider}} hat diese IP-Adresse vorübergehend gesperrt. Warte mit einem neuen Versuch, bis die Sperre abgelaufen ist.",
       "unavailable": "{{provider}} ist vorübergehend nicht verfügbar. Versuche es später erneut.",
       "credentialEcho": "Die Antwort von {{provider}} enthielt API-Zugangsdaten. Es wurde nichts importiert. Widerrufe den Key und ersetze ihn.",
-      "sourceChanged": "Die Verbindung zu {{provider}} hat sich während des Abrufs geändert. Es wurde nichts importiert. Prüfe die Wallet und den API-Key und starte den Sync erneut.",
+      "sourceChanged": "Die Verbindung zu {{provider}} hat sich während des Abrufs geändert. Es wurde nichts importiert. Prüfe die Quelle und den API-Key und starte den Sync erneut.",
       "readBusy": "Ein API-Abruf läuft bereits. Warte, bis er abgeschlossen ist.",
       "checkAgain": "Beim letzten Abruf gab es abweichende Beträge. Starte den Sync erneut, um die aktuellen Unterschiede zu prüfen.",
       "clock": "{{provider}} hat die Zeit oder Reihenfolge der Anfrage abgelehnt. Prüfe die Systemzeit und verwende für Kassiber einen eigenen Key.",
@@ -2093,7 +2095,7 @@
       "locked": "{{provider}} hat den Zugang vorübergehend gesperrt. Prüfe, ob der Key abgelaufen oder gelöscht ist, und warte das Ende der Sperre ab.",
       "coinbaseKey": "Coinbase benötigt einen ECDSA-Key aus der Coinbase Developer Platform. Füge den vollständigen Namen (organizations/…/apiKeys/…) und den gesamten privaten PEM-Key ein.",
       "krakenSecret": "Der private API-Key von Kraken ist unvollständig oder ungültig. Kopiere das gesamte API-Secret aus Kraken und füge es unverändert ein.",
-      "fullHistory": "Diese Wallet nutzt die vollständige Binance-Transaktionshistorie. Die API enthält keine passenden IDs. Verwende für dieses Konto weiter die CSV-Datei. Ein anderes Konto kannst du unter einem eigenen Namen verbinden.",
+      "fullHistory": "Diese Quelle nutzt die vollständige Binance-Transaktionshistorie. Die API enthält keine passenden IDs. Verwende für dieses Konto weiter die CSV-Datei. Ein anderes Konto kannst du unter einem eigenen Namen verbinden.",
       "reviewBookings": "{{provider}} meldet, dass bereits erfasste Buchungen den Kontostand nicht verändert haben. Prüfe die betroffenen Beträge und Gebühren, bevor du sie ausschließt und erneut synchronisierst.",
       "bitpandaWrite": "Dieser Bitpanda-Key hat Schreibrechte oder unbekannte Rechte. Erstelle einen Key nur mit „transaction“ und „trading“.",
       "bitpandaRead": "Der Bitpanda-Key benötigt beide Leserechte „transaction“ und „trading“.",
@@ -2106,10 +2108,10 @@
       "timeout": "{{provider}} hat nicht rechtzeitig geantwortet. Versuche es später erneut.",
       "network": "Kassiber konnte {{provider}} nicht erreichen. Prüfe die Netzwerkverbindung und etwaige Proxy-Einstellungen.",
       "http": "{{provider}} hat mit einem Fehler geantwortet.",
-      "conflict": "In diesem Buch gibt es schon eine Wallet mit diesem Namen. Wähle einen anderen Namen.",
+      "conflict": "Dieser Name ist in diesem Buch schon vergeben. Wähle einen anderen Namen.",
       "needsRust": "Börsenverbindungen brauchen eine neuere Kassiber-Version. Aktualisiere Kassiber oder synchronisiere über die Kommandozeile.",
-      "walletKind": "Die gewählte Wallet ist keine {{provider}}-Wallet, deshalb würden ihre Zeilen nie mit deinen eigenen Wallets verknüpft. Es wurde nichts importiert. Wähle eine {{provider}}-Verbindung oder benenne die andere Wallet um, damit Kassiber eine anlegen kann.",
-      "walletKindImport": "„{{wallet}}“ ist eine {{actual}}-Wallet, diese Zeilen gehören aber in eine {{kind}}-Wallet: Nur dort lassen sie sich mit deinen eigenen Wallets verknüpfen. Es wurde nichts importiert. Importiere in eine {{kind}}-Wallet oder benenne „{{wallet}}“ um, damit Kassiber eine anlegen kann.",
+      "walletKind": "Die gewählte Quelle stammt nicht von {{provider}}, deshalb würden ihre Zeilen nie mit deinen eigenen Wallets verknüpft. Es wurde nichts importiert. Wähle eine {{provider}}-Verbindung oder benenne die andere Quelle um, damit Kassiber eine anlegen kann.",
+      "walletKindImport": "„{{wallet}}“ ist eine {{actual}}-Quelle, diese Zeilen gehören aber in eine {{kind}}-Quelle: Nur dort lassen sie sich mit deinen eigenen Wallets verknüpfen. Es wurde nichts importiert. Importiere in eine {{kind}}-Quelle oder benenne „{{wallet}}“ um, damit Kassiber eine anlegen kann.",
       "unknown": "Die Anfrage ist fehlgeschlagen.",
       "permissions": "Noch eingeschaltete Rechte: {{list}}",
       "serverSaid": "Details: {{message}}"
@@ -2131,8 +2133,8 @@
       "balanceMatches": "{{amount}} · stimmt mit dem Buch überein",
       "balanceMismatch": "{{amount}} · das Buch zeigt {{book}}",
       "balanceUnavailable": "Aus dem Verlauf nicht eindeutig ablesbar",
-      "binanceSpotTrades": "Die Binance-API listet keine Spot-Trades. Für ein vollständiges Konto importiere stattdessen den CSV-Export des Binance-Transaktionsverlaufs in eine eigene Wallet.",
-      "balanceMismatchNote": "Buch und {{provider}} weichen ab. Prüfe ausgeschlossene Transaktionen, Transaktionen aus anderen Quellen in dieser Wallet oder {{provider}}-Verlauf, den die API nicht geliefert hat.",
+      "binanceSpotTrades": "Die Binance-API listet keine Spot-Trades. Für ein vollständiges Konto importiere stattdessen den CSV-Export des Binance-Transaktionsverlaufs als eigene Quelle.",
+      "balanceMismatchNote": "Buch und {{provider}} weichen ab. Prüfe ausgeschlossene Transaktionen, hier hinzugefügte Transaktionen aus anderen Quellen oder {{provider}}-Verlauf, den die API nicht geliefert hat.",
       "skipped_one": "{{count}} Eintrag wurde übersprungen.",
       "skipped_other": "{{count}} Einträge wurden übersprungen.",
       "unsettled_one": "{{count}} Eintrag wurde nicht gebucht, weil er nicht abgeschlossen ist.",
@@ -2324,11 +2326,13 @@
       "apiDetail": "Bleibt beim Sync von selbst aktuell.",
       "file": "Eine Datei importieren",
       "fileDetail": "Ein Snapshot, den du später neu importierst.",
+      "fileComplete": "Vollständig, mit Spot-Trades.",
       "recommended": "Empfohlen",
-      "note": "Verbinde für die laufende Nutzung; importiere eine CSV für älteren Verlauf, den die API nicht liefert. Das andere kannst du später zur selben Quelle hinzufügen."
+      "note": "Verbinde für die laufende Nutzung; importiere eine CSV für älteren Verlauf, den die API nicht liefert. Das andere kannst du später zur selben Quelle hinzufügen.",
+      "noteOne": "Nutze pro Konto nur eines davon. Kassiber kann die Einträge der Datei nicht denen des Keys zuordnen."
     },
     "attach": {
-      "body": "Eine {{provider}}-Wallet namens {{wallet}} enthält bereits CSV-Verlauf. Den Key dort hinzufügen, damit eine Quelle beides hält?",
+      "body": "Die {{provider}}-Quelle {{wallet}} enthält bereits CSV-Verlauf. Den Key dort hinzufügen, damit eine Quelle beides hält?",
       "button": "Key zu {{wallet}} hinzufügen"
     },
     "refreshHints": {
@@ -2339,6 +2343,7 @@
       "relai": "In Relai: Transaktionen → Export (oben rechts) → CSV, für den ganzen Zeitraum.",
       "traderepublic": "In der Trade-Republic-App: Profil → Transaktionen exportieren, CSV, für den ganzen Zeitraum.",
       "coinfinity": "In Coinfinity: Bestellungen → CSV exportieren.",
+      "bitpanda": "In Bitpanda: Konto → Transaktionsverlauf → Export → Transaktionsverlauf.",
       "bullbitcoin": "In Bull Bitcoin: Orders → Export CSV.",
       "binance": "In Binance: Orders → Export, für die benötigten Monate.",
       "phoenix": "In Phoenix: Einstellungen → Zahlungen exportieren (CSV).",
@@ -2386,6 +2391,7 @@
       "samouraiDescriptors": "Samourai/Whirlpool-Descriptors",
       "storesInvoicesPayouts": "Stores, Rechnungen & Auszahlungen",
       "readOnlyApiKey": "API-Key nur zum Lesen",
+      "apiKeyOrFile": "API-Key oder Datei",
       "coinosSources": "Read-only-Token · Verlauf (CSV) · Savings-Schlüssel",
       "reportFile": "Berichtsdatei",
       "coinTrackingCsv": "CoinTracking-Transaktions-CSV",
@@ -2673,11 +2679,19 @@
         ]
       },
       "bitpanda": {
-        "description": "Bitpanda-Verlauf über einen API-Key, der nur lesen darf.",
+        "description": "Bitpanda-Verlauf per Nur-Lese-Key oder CSV-Export.",
         "details": [
           "Wähle nur die Leserechte „transaction“ und „trading“. Kassiber prüft die Rechte direkt bei Bitpanda.",
           "Kassiber importiert gebuchte Käufe, Verkäufe, Ein- und Auszahlungen sowie Rewards. Du kannst neben Bitcoin weitere Krypto-Assets erfassen.",
           "Kassiber kontaktiert Bitpanda, wenn du den Key prüfst, die Vorschau aufrufst, den Verlauf importierst oder die Verbindung aktualisierst."
+        ]
+      },
+      "bitpanda-csv": {
+        "title": "Bitpanda-CSV",
+        "description": "Bitpanda-Transaktionsverlauf aus dem CSV-Export.",
+        "details": [
+          "Öffne in Bitpanda Konto → Transaktionsverlauf → Export → Transaktionsverlauf und importiere die Datei unverändert",
+          "Einfache Transfers, etwa von Bitpanda Pro, warten, bis du angibst, was sie waren"
         ]
       },
       "kraken": {
@@ -2697,8 +2711,7 @@
         ]
       },
       "binance-api": {
-        "title": "Binance-API",
-        "description": "BTC-Käufe, Übertragungen und Einkünfte von Binance über einen API-Key, der nur lesen darf.",
+        "description": "Binance-Verlauf per Nur-Lese-Key oder Export des Transaktionsverlaufs.",
         "details": [
           "Braucht einen Key nur mit Enable Reading; ein Key, der handeln, übertragen oder abheben kann, wird abgelehnt",
           "BTC-Käufe mit Fiat und Converts behalten ihren exakten Ausführungswert; Ein- und Auszahlungen sowie BTC-Einkünfte werden ebenfalls importiert",
@@ -2711,7 +2724,7 @@
         "description": "Das vollständige Binance-Konto, Spot-Trades eingeschlossen, aus dem Export des Transaktionsverlaufs.",
         "details": [
           "Exportiere unter Orders → Transaction History alle Kontoauszüge und importiere jede Datei unverändert",
-          "Spot-Trades, Converts, Ein- und Auszahlungen und Earn-Erträge werden importiert; andere Krypto-Assets folgen dem Asset-Umfang der Wallet",
+          "Spot-Trades, Converts, Ein- und Auszahlungen und Earn-Erträge werden importiert, für jeden Coin in der Datei",
           "Nutze ihn statt der Binance-API-Verbindung, nicht daneben: Der Export hat keine IDs, die zu den Zeilen der API passen"
         ]
       },
@@ -2799,7 +2812,7 @@
         ]
       },
       "bitvavo-api": {
-        "description": "Bitvavo-Verlauf über einen API-Key, der nur lesen darf.",
+        "description": "Bitvavo-Verlauf per Nur-Lese-Key oder CSV-Export.",
         "details": [
           "Braucht einen Key nur mit View access; Bitvavo verrät nicht, was ein Key darf, also lass Handel und Auszahlungen ausgeschaltet",
           "Du kannst neben Bitcoin weitere Krypto-Assets erfassen. Ein Tausch zwischen zwei Krypto-Assets benötigt beide Seiten.",
@@ -2807,12 +2820,11 @@
         ]
       },
       "bitstamp-api": {
-        "title": "Bitstamp-API",
-        "description": "Bitstamp-Verlauf und BTC-Guthaben über einen API-Key, der nur lesen darf.",
+        "description": "Bitstamp-Verlauf per Nur-Lese-Key oder CSV-Export.",
         "details": [
           "Braucht einen Key nur mit Account balance und User transactions; Bitstamp kann Kassiber nicht sagen, ob ein Key handeln darf, also lass alle anderen Berechtigungen ausgeschaltet",
           "BTC-Trades gegen Fiat behalten ihren exakten Wert; Ein- und Auszahlungen, Kontoübertragungen und Empfehlungsprämien werden ebenfalls importiert",
-          "Liest den gesamten Transaktionsverlauf, älteste Einträge zuerst; der CSV-Export lässt sich ohne Duplikate in dieselbe Wallet importieren",
+          "Liest den gesamten Transaktionsverlauf, älteste Einträge zuerst; der CSV-Export lässt sich ohne Duplikate in dieselbe Quelle importieren",
           "Kassiber kontaktiert Bitstamp, wenn du den Key prüfst, die Vorschau aufrufst, den Verlauf importierst oder die Verbindung aktualisierst."
         ]
       },
@@ -2821,12 +2833,12 @@
         "description": "Export des Bitstamp-Transaktionsverlaufs als aktives verwahrtes Konto.",
         "details": [
           "Importiere den im RFC-4180-Format exportierten Transaktionsverlauf; der alte Export hat keine Transaktions-IDs und wird abgelehnt",
-          "Die Zeilen haben dieselben IDs wie in der API, daher werden Export und API-Sync in einer Wallet dedupliziert",
+          "Die Zeilen haben dieselben IDs wie in der API, daher werden Export und API-Sync in einer Quelle dedupliziert",
           "Reine Fiat-Zeilen und Zeilen anderer Assets werden übersprungen; BTC, das gegen einen anderen Coin gehandelt wurde, wird abgelehnt"
         ]
       },
       "bitfinex": {
-        "description": "Bitfinex-BTC-Spot-Trades und -Bewegungen über einen API-Key, der nur lesen darf.",
+        "description": "Bitfinex-BTC-Spot-Trades und -Bewegungen per Nur-Lese-Key oder Reports-Export.",
         "details": [
           "Braucht einen Key nur mit Leserechten (Account History und Wallets); ein Key mit irgendeinem Schreibrecht wird abgelehnt",
           "BTC-Trades gegen USD, EUR, GBP oder JPY behalten ihren exakten Ausführungswert; BTC-Ein- und -Auszahlungen sowie Funding-Zinsen werden ebenfalls importiert",
@@ -2844,7 +2856,7 @@
         ]
       },
       "bitcoinde-api": {
-        "description": "Bitcoin.de-BTC-Kontoauszug und BTC/EUR-Trades über einen API-Key, der nur lesen darf.",
+        "description": "Bitcoin.de-BTC-Kontoauszug und Trades per Nur-Lese-Key oder CSV-Kontoauszug.",
         "details": [
           "Braucht einen Key nur mit showPermissions, showAccountLedger und showMyTrades; ein Key, der handeln oder auszahlen kann, wird abgelehnt",
           "BTC/EUR-Trades behalten die exakten Euro-Beträge, die tatsächlich geflossen sind; Einzahlungen, Auszahlungen mit ihrer Netzwerkgebühr und Gutschriften werden ebenfalls importiert",
@@ -2866,10 +2878,10 @@
   "assets": {
     "found_one": "Außerdem gefunden: {{tickers}}: {{rows}} Eintrag",
     "found_other": "Außerdem gefunden: {{tickers}}: {{rows}} Einträge",
-    "foundBody": "Diese Wallet importiert nur Bitcoin, deshalb wurden diese Kryptowährungen übersprungen.",
+    "foundBody": "Diese Quelle importiert nur Bitcoin, deshalb wurden diese Kryptowährungen übersprungen.",
     "tickersMore": "{{list}} und {{count}} weitere",
     "track": "Diese Assets auch erfassen",
-    "tracked": "Andere Kryptowährungen werden für diese Wallet erfasst.",
+    "tracked": "Andere Kryptowährungen werden für diese Quelle erfasst.",
     "untrack": "Nur Bitcoin erfassen",
     "pickAgain": "Andere Kryptowährungen werden jetzt erfasst. Wähle dieselbe Datei noch einmal und importiere sie, um sie hinzuzufügen; bereits importierte Einträge werden nicht verdoppelt.",
     "excluded_one": "Nicht importiert: {{tickers}} ({{rows}} Eintrag). Aktien, ETFs und Edelmetalle bleiben außerhalb des Buchs.",
@@ -2881,7 +2893,7 @@
     "swapPairs_one": "{{pairs}} Krypto-zu-Krypto-Tausch verknüpft",
     "swapPairs_other": "{{pairs}} Krypto-zu-Krypto-Tauschvorgänge verknüpft",
     "confirm": {
-      "trackTitle": "Andere Kryptowährungen für diese Wallet erfassen?",
+      "trackTitle": "Andere Kryptowährungen für diese Quelle erfassen?",
       "trackBody": {
         "sync": "Kassiber startet dann noch einmal einen Sync dieser Börse und übernimmt auch die anderen Kryptowährungen. Bereits importierte Einträge werden nicht verdoppelt.",
         "import": "Kassiber importiert dieselbe Datei dann noch einmal und übernimmt auch die anderen Kryptowährungen. Bereits importierte Einträge werden nicht verdoppelt.",
@@ -2931,23 +2943,16 @@
       "syncToastBody": "{{label}}: Einige Zeilen sehen aus wie Einträge, die das Buch bereits enthält. Entscheide auf der Seite der Verbindung."
     },
     "choice": {
-      "title": "Welche Assets soll diese Wallet erfassen?",
       "found_one": "Der Export enthält außerdem {{tickers}}: {{rows}} Eintrag.",
       "found_other": "Der Export enthält außerdem {{tickers}}: {{rows}} Einträge.",
-      "crypto": "Bitcoin und andere Kryptowährungen",
-      "cryptoBody": "Importiert auch diese Assets.",
-      "bitcoin": "Nur Bitcoin",
-      "bitcoinBody": "Überspringt die anderen Kryptowährungen. Du kannst sie später auf der Seite der Verbindung erfassen.",
-      "bitcoinRefused": "Für diesen Export nicht möglich: Darin wird Bitcoin gegen andere Kryptowährungen getauscht.",
-      "stocks": "Aktien, ETFs und Edelmetalle bleiben in jedem Fall außerhalb des Buchs.",
       "checking": "Kassiber prüft, welche Assets der Export enthält…",
-      "bitcoinRefusedHistory": "Für dieses Konto nicht möglich: In seinem Verlauf wird Bitcoin gegen andere Kryptowährungen getauscht.",
       "foundHistory_one": "Der Verlauf des Kontos enthält außerdem {{tickers}}: {{rows}} Eintrag.",
       "foundHistory_other": "Der Verlauf des Kontos enthält außerdem {{tickers}}: {{rows}} Einträge.",
       "checkingHistory": "Kassiber prüft, welche Assets das Konto enthält…",
       "cryptoRefused": "Diese Assets lassen sich aus diesem Export nicht erfassen, daher wird nur Bitcoin importiert: {{reason}}",
-      "stale": "Die Quelle hat sich nach der Prüfung geändert. Kassiber hat sie erneut geprüft; triff deine Auswahl für den aktuellen Inhalt.",
-      "staleImport": "Die Datei hat sich nach der Prüfung geändert und wurde nicht importiert. Wähle sie auf der Seite der Verbindung erneut, um sie zu importieren."
+      "stale": "Die Quelle hat sich nach der Prüfung geändert. Kassiber hat sie erneut geprüft.",
+      "staleImport": "Die Datei hat sich nach der Prüfung geändert und wurde nicht importiert. Wähle sie auf der Seite der Verbindung erneut, um sie zu importieren.",
+      "keepsChanging": "Die Quelle ändert sich laufend, daher wurde nichts hinzugefügt. Versuche es noch einmal."
     }
   },
   "balanceChecks": {

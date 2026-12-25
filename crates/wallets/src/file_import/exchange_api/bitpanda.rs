@@ -11,6 +11,8 @@ use super::assets::Class;
 use super::*;
 use std::collections::BTreeSet;
 
+pub(in crate::file_import) mod export;
+
 const PAGE_SIZE: usize = 100;
 /// A key the API refuses, or a scope the key lacks.
 const REFUSED: &[u16] = &[401, 403];
@@ -35,8 +37,13 @@ pub(super) static EXCHANGE: Descriptor = Descriptor {
         "non_btc_operations",
         "internal_btc_moves",
     ]),
-    files: &[],
-    shared_ids: true,
+    files: &[contract::registry::FileFormat {
+        format: Format::Bitpanda,
+        reads: contract::Reads::AllAssets,
+        load: export::load,
+    }],
+    shared_ids: false,
+    provider_ids: true,
     same_second_tags: false,
     after_insert: None,
     before_insert: None,

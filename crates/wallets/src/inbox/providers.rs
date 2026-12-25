@@ -197,3 +197,33 @@ fn tax_platform_variants_use_the_same_aliases_as_the_native_reader() {
         assert_eq!(item.status, "ready");
     }
 }
+
+/// Bitpanda names the account's owner above its header.
+#[test]
+fn a_bitpanda_history_is_recognized_below_its_owner_lines() {
+    const BITPANDA: &str =
+        include_str!("../../../kassiber/tests/fixtures/smart_providers/bitpanda.csv");
+    let dir = Folder::new();
+    let paths = [dir.put("bitpanda", BITPANDA)];
+    let result = preview(&paths);
+    let file = &result["files"][0];
+    assert_eq!(file["format"], "bitpanda_csv", "{result}");
+    assert_eq!(file["status"], "ready", "{result}");
+    assert_eq!(file["reason"], "crypto_history");
+    assert_eq!(file["rows"], 4);
+    assert!(!result.to_string().contains("sample"), "{result}");
+    let target = tax_platform::Target {
+        scope: assets::Scope::Crypto,
+        wallet: "test",
+    };
+    let captured = Scan::run(&paths, true).batch.unwrap().remove(&1).unwrap();
+    let (rows, tally) = captured.load(target).unwrap();
+    let native = Format::Bitpanda
+        .load_for(paths[0].to_str().unwrap(), target)
+        .unwrap();
+    assert_eq!(tally, native.1);
+    assert_eq!(rows.len(), 3);
+    for (a, b) in rows.iter().zip(native.0) {
+        assert_eq!(a.original, b.original);
+    }
+}

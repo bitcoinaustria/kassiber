@@ -250,6 +250,14 @@ pub fn meta(id: &str) -> Meta {
             None,
             None,
         ),
+        "bitpanda-csv" => m(
+            Some(FileWallet),
+            Some("bitpanda"),
+            None,
+            Some("bitpanda_csv"),
+            None,
+            None,
+        ),
         "bitvavo" => m(
             Some(FileWallet),
             Some("bitvavo"),
@@ -384,6 +392,7 @@ pub fn refresh_hint_key(id: &str) -> Option<&'static str> {
         "strike" => "strike",
         "21bitcoin" => "21bitcoin",
         "coinfinity" => "coinfinity",
+        "bitpanda-csv" => "bitpanda",
         "binance" => "binance",
         "cointracking" => "cointracking",
         "blockpit" => "blockpit",
@@ -391,36 +400,53 @@ pub fn refresh_hint_key(id: &str) -> Option<&'static str> {
     })
 }
 
-/// `fileSourceId`: for an exchange API source, the same exchange's file import. Only where the
-/// file lands in a wallet of the same kind, so the key can later attach to it instead of
-/// double-counting; the Add connection dialog then asks "connect with a key or import a file".
-pub fn file_source_id(id: &str) -> Option<&'static str> {
-    match id {
-        "binance-api" => Some("binance"),
-        _ => None,
+/// An exchange both an API key and its files can read: one entry in the lists (the API source),
+/// whose setup asks "connect with a key or import a file" and offers these files in this order.
+const EXCHANGE_FILES: &[(&str, &[&str])] = &[
+    ("bitpanda", &["bitpanda-csv"]),
+    ("bitvavo-api", &["bitvavo"]),
+    ("bitstamp-api", &["bitstamp"]),
+    ("bitfinex", &["bitfinex-csv"]),
+    ("bitcoinde-api", &["bitcoinde"]),
+    ("binance-api", &["binance-history"]),
+];
+
+/// The file source whose import recognises this one's export by its columns, so no list or
+/// choice offers it apart (`file_import::recognised` in the core).
+pub fn recognised_by(id: &str) -> Option<&'static str> {
+    (id == "binance").then_some("binance-history")
+}
+
+/// The API source and the file sources of the exchange `id` belongs to.
+pub fn paired_sources(id: &str) -> Option<(&'static str, &'static [&'static str])> {
+    EXCHANGE_FILES
+        .iter()
+        .find(|(api, files)| *api == id || files.contains(&id))
+        .copied()
+}
+
+/// The entry that offers this file source, where a list shows only that one.
+pub fn listed_under(id: &str) -> Option<&'static str> {
+    paired_sources(recognised_by(id).unwrap_or(id))
+        .map(|(api, _)| api)
+        .filter(|api| *api != id)
+}
+
+/// The option the choice recommends. Binance's API lacks spot trades, its history has them.
+pub fn recommended_source(api: &'static str) -> &'static str {
+    match api {
+        "binance-api" => "binance-history",
+        _ => api,
     }
 }
 
-/// `pairedSources`: the API source and the file source of one provider, when the catalog pairs
-/// them and both are ready.
-pub fn paired_sources(id: &str) -> Option<(&'static str, &'static str)> {
-    let ready = |id: &str| {
-        crate::overview::catalog::SOURCES
-            .iter()
-            .any(|s| s.id == id && !s.planned)
-    };
-    let api = crate::overview::catalog::SOURCES
-        .iter()
-        .map(|s| s.id)
-        .find(|a| *a == id && file_source_id(a).is_some())
-        .or_else(|| {
-            crate::overview::catalog::SOURCES
-                .iter()
-                .map(|s| s.id)
-                .find(|a| file_source_id(a) == Some(id))
-        })?;
-    let file = file_source_id(api)?;
-    (ready(api) && ready(file)).then_some((api, file))
+/// The choice's note (`connections:coverage.choice`). The daemon refuses the key in a wallet that
+/// holds Bitpanda's or Binance's export, because their IDs do not match the API's.
+pub fn source_mode_note(api: &str) -> &'static str {
+    match api {
+        "bitpanda" | "binance-api" => "noteOne",
+        _ => "note",
+    }
 }
 
 #[cfg(test)]
@@ -432,6 +458,36 @@ mod tests {
     fn backend_file(path: &str) -> String {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../").to_owned() + path;
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    }
+
+    /// Every exchange has one entry: a new API or file source of the same exchange must join it.
+    #[test]
+    fn an_exchange_with_a_key_and_files_is_listed_once() {
+        for (api, files) in EXCHANGE_FILES {
+            let kind = meta(api).exchange.expect("API source");
+            for id in files.iter() {
+                assert_eq!(meta(id).wallet_kind, Some(kind), "{id}");
+                assert_eq!(listed_under(id), Some(*api));
+            }
+            assert_eq!(listed_under(api), None);
+        }
+        for file in SOURCES.iter().filter(|s| !s.planned && !history_only(s.id)) {
+            let kind = meta(file.id).wallet_kind;
+            let api = SOURCES
+                .iter()
+                .find(|s| kind.is_some() && meta(s.id).exchange == kind);
+            if let Some(api) = api.filter(|api| meta(api.id).setup == Some(SetupKind::ExchangeApi))
+            {
+                assert_eq!(listed_under(file.id), Some(api.id), "{}", file.id);
+            }
+        }
+        // The daemon takes a key into a wallet with this exchange's files, except for these two.
+        let apart: Vec<_> = EXCHANGE_FILES
+            .iter()
+            .filter(|(api, _)| source_mode_note(api) == "noteOne")
+            .map(|(api, _)| *api)
+            .collect();
+        assert_eq!(apart, ["bitpanda", "binance-api"]);
     }
 
     /// The wallet kinds the daemon accepts (`crates/wallets/src/connections_catalog.json`).

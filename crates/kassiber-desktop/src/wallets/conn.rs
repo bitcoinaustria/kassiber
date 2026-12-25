@@ -363,6 +363,7 @@ fn source_format_label(fmt: &str) -> String {
         "relai_csv" => "Relai CSV",
         "traderepublic_csv" => "Trade Republic CSV",
         "strike_csv" => "Strike CSV",
+        "bitpanda_csv" => "Bitpanda CSV",
         "bitstamp_csv" => "Bitstamp CSV",
         "ledgerlive_csv" => "Ledger Live CSV",
         "binance_supplemental_csv" => return t("connections:table.sourceType.binanceSupplemental"),

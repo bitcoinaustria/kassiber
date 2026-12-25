@@ -109,11 +109,6 @@ const DEFERRED_ALLOWED: &[(&str, &str, &str)] = &[
     ),
     (
         "crates/store/src/compat_backfill.rs",
-        "bip329",
-        "one-time open migration",
-    ),
-    (
-        "crates/store/src/compat_backfill.rs",
         "inbox",
         "one-time open migration",
     ),
@@ -140,11 +135,6 @@ const DEFERRED_ALLOWED: &[(&str, &str, &str)] = &[
     (
         "crates/store/src/compat_custody.rs",
         "evidence",
-        "one-time open migration",
-    ),
-    (
-        "crates/store/src/compat_custody.rs",
-        "durable_evidence",
         "one-time open migration",
     ),
     (

@@ -31,6 +31,7 @@ pub(super) static EXCHANGE: Descriptor = Descriptor {
     skipped: None,
     files: &[],
     shared_ids: true,
+    provider_ids: true,
     same_second_tags: true,
     after_insert: None,
     before_insert: None,

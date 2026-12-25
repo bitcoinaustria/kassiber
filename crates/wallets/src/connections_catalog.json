@@ -145,9 +145,9 @@
   },
   {
     "kind": "bitpanda",
-    "summary": "Bitpanda read-only API import wallet for BTC trades and wallet movements.",
+    "summary": "Bitpanda read-only API connection and transaction-history CSV importer for trades and wallet movements.",
     "requires": "",
-    "config_fields": "backend"
+    "config_fields": "backend, source_file, source_format"
   },
   {
     "kind": "bitvavo",

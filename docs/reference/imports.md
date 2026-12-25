@@ -62,6 +62,7 @@ Format references used by the dedicated importers:
 - Trade Republic transaction CSV (in the app since April 2026), layout pinned by public samples ([spec](../exchanges/traderepublic.md))
 - Strike CSV export from Strike transaction history
 - Bisq 1 Portfolio > History and Funds > Transactions CSV exports, pinned from the source: <https://github.com/bisq-network/bisq/blob/7d6f5b089f2ef0e53d182805c74c3899f43f44ea/desktop/src/main/java/bisq/desktop/main/portfolio/closedtrades/ClosedTradesView.java> and <https://github.com/bisq-network/bisq/blob/7d6f5b089f2ef0e53d182805c74c3899f43f44ea/desktop/src/main/java/bisq/desktop/main/funds/transactions/TransactionsListItem.java> ([spec](../exchanges/bisq.md))
+- Bitpanda transaction history CSV export (Account → Transaction history → Export), undocumented, layout pinned by real exports ([Bitpanda](bitpanda.md#csv-export))
 - Bitvavo transaction-history CSV export (Transaction history → Export), layout pinned by public samples: <https://support.bitvavo.com/hc/en-us/articles/44936625205137-How-can-I-download-my-tax-report>; Bitvavo REST API: <https://docs.bitvavo.com/docs/rest-api/introduction/>
 - Bitfinex Reports CSV columns: `bfx-report` (<https://github.com/bitfinexcom/bfx-report>); API v2: <https://docs.bitfinex.com/docs/rest-auth>
 - Bitcoin.de BTC account statement CSV (mein Bitcoin.de → Kontoauszug), layout pinned by public samples; Trading API v4 as archived: <https://web.archive.org/web/20201202191159/https://www.bitcoin.de/de/api/tapi/v4/docu>
@@ -234,6 +235,13 @@ changes. Convert ambiguous slash dates and Unix times to ISO before import.
 Provider fields have their own units. Wasabi history uses seconds and
 Binance dividend `divTime` uses milliseconds. Both reject epoch conversions
 before 3 January 2009, including seconds supplied as Binance milliseconds.
+
+Binance supplemental, Bull Bitcoin, Coinfinity, Ledger Live, Pocket Bitcoin,
+River, Strike and 21bitcoin files write amounts with a decimal point. A comma
+counts only as a thousands separator, as in `1,234.50`. `0,01`, and a lone
+`1,234` that could mean either, stop the import. This happens when a
+spreadsheet saves the export with its own number format. Import the
+provider's original file. Bull Bitcoin's whole-satoshi columns accept `1,234`.
 
 ## Generic transaction imports
 
@@ -593,22 +601,25 @@ wallet exists. A file the `crypto` scope cannot read names the reason in
 `preview_token` binds the book and the file's bytes: `ui.wallets.create` and
 `ui.wallets.import_file` with it refuse a file that changed since
 (`import_preview_stale`, nothing created or imported), so the answer always
-covers what is imported. On the command line, create the wallet with
+covers what is imported. With `binance_history_csv`, both read a Binance
+Auto-Invest or dividend export as the `binance_supplemental_csv` it is: the
+preview's `source_format` says so and offers no choice, and the import defaults
+to `mode: "relevant"`, which only adds to entries the book has. On the command
+line, create the wallet with
 `--config '{"asset_scope": "crypto"}'` (or `wallets update` later).
 
-The desktop's **Add connection** asks before it creates a provider wallet
-whose file it imports right away and that holds other crypto assets, so the
-wallet is created with the chosen scope and the file is imported once:
-**Bitcoin and other crypto** (preselected) or **Bitcoin only**, naming the
-tickers and entry count and that stocks, ETFs and metals stay out either way
-(Bitcoin only is unavailable when the file trades Bitcoin against another
-coin). A file without other crypto assets asks nothing; one whose other assets
-the `crypto` scope cannot read says so with the reason before importing Bitcoin
-only. The answer stands even when the file is imported later (the box to import
+The desktop's **Add connection** runs this check before it creates a provider
+wallet from a file and asks nothing (owner decision, 2026-12-24): when the file
+holds other crypto assets the `crypto` scope can read, the wallet is created
+with that scope and keeps them all; otherwise it keeps the default. When the
+`crypto` scope cannot read them, the dialog says why before importing Bitcoin
+only. The scope holds even when the file is imported later (the box to import
 right away unticked). The import right after the create carries the preview's
-token: when the file changed after the check, the create asks again, and an
-import after the create refuses and says so. Existing wallets keep the import
-result's notice and its **Also track these assets** confirmation.
+token: when the file changed after the check, the dialog checks once more and
+then stops, and an import after the create refuses and says so. **Track Bitcoin
+only** on the connection's page turns other coins off for later imports; an
+existing `bitcoin` wallet keeps the import result's notice and its **Also track
+these assets** confirmation.
 
 ### Reconciliation with descriptor wallets
 
@@ -1448,7 +1459,8 @@ read the wallet's kind and a few facts the importer copies from the export.
 
 An exchange API sync (`wallets sync-<exchange>`) stores its rows only in a
 wallet of the exchange's kind. A platform file import (`import-21bitcoin`,
-`import-strike`, `import-traderepublic`, `import-bitvavo`, `import-bitstamp`, `import-bitfinex`,
+`import-strike`, `import-traderepublic`, `import-bitpanda`, `import-bitvavo`, `import-bitstamp`,
+`import-bitfinex`,
 `import-bitcoinde`, `import-river`, `import-binance-history`, and the
 full-mode `import-bull`, `import-coinfinity`, `import-pocket`, `import-relai` and
 `import-binance-supplemental`) never stores its rows in another platform's
@@ -3245,6 +3257,18 @@ safe. The result's `provider_balance` compares Bitpanda's own BTC
 balance, read from the fetched history, with the wallet's book balance.
 [Bitpanda](bitpanda.md) records the API, the full mapping, the balance check
 and every refusal.
+
+### Bitpanda CSV
+
+```bash
+kassiber wallets import-bitpanda --workspace W --profile P --file bitpanda-trades.csv
+```
+
+Imports the unchanged transaction history export. Buys, sells and both legs
+of a Bitpanda Swap keep their exact cash amount, and a withdrawal's fee is
+added to its amount. A plain `transfer` is held until the user records what it
+was. Use the CSV or the API sync for one account, never both.
+[Bitpanda](bitpanda.md#csv-export) records the layout, mapping and refusals.
 
 ### Bitvavo API and CSV
 

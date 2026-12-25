@@ -427,6 +427,11 @@ mod tests {
             // Rust only (docs/reference/bitpanda.md): an exchange API wallet.
             ("bitpanda", r#"{"backend":"b"}"#, "provider-api"),
             ("bitpanda", "{}", "exchange-export"),
+            (
+                "bitpanda",
+                r#"{"source_format":"bitpanda_csv"}"#,
+                "exchange-export",
+            ),
             // Rust only (docs/reference/bitvavo.md): an API connection, a CSV
             // export, or both.
             ("bitvavo", r#"{"backend":"b"}"#, "provider-api"),

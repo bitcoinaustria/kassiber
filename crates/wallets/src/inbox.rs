@@ -424,6 +424,7 @@ fn supports_handoff(format: Format) -> bool {
         Format::BinanceHistory
             | Format::Bitcoinde
             | Format::Bitfinex
+            | Format::Bitpanda
             | Format::Bitstamp
             | Format::Bitvavo
             | Format::LedgerLive

@@ -87,8 +87,8 @@ pub(super) fn headers(
         ))
     }
 }
-/// A plain decimal with a point, or `None`. The older readers drop commas as
-/// thousands separators, which reads a decimal comma as a far larger amount.
+/// A plain decimal with a point, or `None`: for exports that never group
+/// thousands or name a unit in the cell, so `river::number` need not guess.
 pub(super) fn plain(raw: &str) -> Option<PriceNumber> {
     let digits = raw.strip_prefix('-').unwrap_or(raw);
     let known = digits.bytes().all(|b| b.is_ascii_digit() || b == b'.');

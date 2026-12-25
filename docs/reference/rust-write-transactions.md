@@ -94,9 +94,13 @@ SQLCipher sessions were dropped (plan 22). It covered these flows:
 
 A daemon opens the book once, so its writes meet the held writer inside their
 own transaction. A CLI process already waits while opening the book, because
-the open takes the writer for its stored-error check. On the previous binary,
-the daemon document import and `ui.wallets.create` failed `database_busy` at
-once.
+the open takes the writer for its stored-error check. The two open steps that
+write on every open (`bip329`, `durable_evidence`) read first until
+2026-12-24, so a CLI command or a second process could end as `database_busy`
+when the desktop began a write in between. They now reserve the writer, and
+`a_current_book_opens_beside_a_busy_writer` covers the whole open pass. On the
+previous binary, the daemon document import and `ui.wallets.create` failed
+`database_busy` at once.
 
 ## Verification (2026-11-07)
 
@@ -176,8 +180,10 @@ connection can reach). Each row lists the opener as it now stands.
 | `store/src/compat_ordered.rs` | `import_batch_sequence` | `transaction()` (8f's import sequence) | open |
 | `store/src/compat_schema.rs` | `migrate_recipient_unique`, `projection_shapes`, `economic_notes`, `immutability`, `commercial`, `step` | `savepoint()` | open |
 | `store/src/compat_schema.rs` | `rebuild` | `TransactionBehavior::Immediate` | open (already) |
-| `store/src/compat_backfill.rs` | `payment_hash`, `swap_fees`, `bip329`, `inbox`, `gap_inputs`, `swap_schema` | `savepoint()` | open |
-| `store/src/compat_custody.rs` | `relation_schema`, `review_relations`, `evidence`, `durable_evidence` | `savepoint()` | open |
+| `store/src/compat_backfill.rs` | `payment_hash`, `swap_fees`, `inbox`, `gap_inputs`, `swap_schema` | `savepoint()` | open |
+| `store/src/compat_backfill.rs` | `bip329` | `write_savepoint` (was `savepoint()`) | write |
+| `store/src/compat_custody.rs` | `relation_schema`, `review_relations`, `evidence` | `savepoint()` | open |
+| `store/src/compat_custody.rs` | `durable_evidence` | `write_savepoint` (was `savepoint()`) | write |
 | `store/src/compat_liquid.rs` | `liquid` | `savepoint()` | open |
 | `store/src/compat_ownership.rs` | `instance_id`, `inline_history` | `savepoint()` | open |
 | `store/src/retired.rs` | `retire_ledger_with_observer` | `savepoint()` | open |

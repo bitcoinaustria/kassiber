@@ -8,7 +8,7 @@
 mod support;
 
 use kassiber_pyjson::Value;
-use support::{kind_of, list, path, text, Desk};
+use support::{kind_of, list, path, text, Daemon, Desk};
 
 const UPDATE: &str = "ui.wallets.update";
 const ACK: &str = r#""auth_response": {"plaintext_change_ack": "CHANGE LOCAL DATA"}"#;
@@ -143,6 +143,62 @@ fn a_preview_token_binds_the_create_and_import_to_the_previewed_file() {
         )
         .unwrap();
     assert_eq!(wallets, 0);
+}
+
+/// Binance's one "import a file": an Auto-Invest or dividend export chosen as
+/// the Transaction History is recognised by its columns and only adds to the
+/// entries the book has; it creates no wallet and no row.
+#[test]
+fn a_binance_file_is_read_as_the_export_it_is() {
+    let desk = Desk::new("desktop_asset_scope_unrecorded");
+    let before = count(&desk, "wallets") + count(&desk, "transactions");
+    let file = desk.base_path().join("binance.csv");
+    let file_path = file.to_string_lossy().into_owned();
+    let preview = || {
+        desk.ask(
+            "ui.wallets.import_preview",
+            &format!(r#"{{"source_file": "{file_path}", "source_format": "binance_history_csv"}}"#),
+        )
+    };
+    let shown = |preview: &Value| path_text(preview, &["data", "source_format"]);
+
+    std::fs::write(&file, "User_ID,UTC_Time,Account,Operation,Coin,Change,Remark\n1,2025-01-31 10:00:00,Spot,Deposit,BTC,0.02,\n").unwrap();
+    assert_eq!(shown(&preview()), "binance_history_csv");
+
+    std::fs::write(
+        &file,
+        "id,amount,asset,divTime,enInfo\nd1,0.00002,BTC,1700086400000,Staking\n",
+    )
+    .unwrap();
+    let dividends = preview();
+    assert_eq!(shown(&dividends), "binance_supplemental_csv");
+    assert_eq!(path_text(&dividends, &["data", "choice"]), "false");
+    let token = path_text(&dividends, &["data", "preview_token"]);
+    // Without a mode it stays with "relevant" (the format's own default books rows).
+    // A finished import ends the daemon session, so `ask` cannot send its shutdown.
+    let mut daemon = Daemon::spawn(&desk, &[]);
+    let args = format!(
+        r#"{{"source_file": "{file_path}", "source_format": "binance_history_csv", "preview_token": "{token}"}}"#
+    );
+    daemon.request("ui.wallets.import_file", "file", Some(&args));
+    let imported = kassiber_pytext::loads(&daemon.terminal("file")).unwrap();
+    daemon.drain();
+    assert_eq!(kind_of(&imported), "ui.wallets.import_file", "{imported:?}");
+    assert_eq!(path_text(&imported, &["data", "scope"]), "book");
+    assert_eq!(
+        path_text(&imported, &["data", "source"]),
+        "file:binance_supplemental_csv"
+    );
+    assert_eq!(
+        count(&desk, "wallets") + count(&desk, "transactions"),
+        before
+    );
+}
+
+fn count(desk: &Desk, table: &str) -> i64 {
+    desk.connection()
+        .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+        .unwrap()
 }
 
 fn path_text(value: &Value, keys: &[&str]) -> String {

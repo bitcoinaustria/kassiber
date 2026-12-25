@@ -310,7 +310,7 @@ pub struct State {
     pub setup_error: Option<String>,
     /// An import refused for rows that look like rows the book has, waiting for an answer.
     pub refused: Option<submit::Refused>,
-    /// The asset preview of the source a new provider wallet imports, and the user's answer.
+    /// The asset preview of the source a new provider wallet imports.
     pub asset_ask: Option<crate::wallets::asset_choice::Ask>,
     /// The source of the asset preview in flight.
     pub asset_ask_pending: Option<crate::wallets::asset_choice::Source>,
@@ -634,7 +634,9 @@ fn open_dialog(app: &mut App, initial_source: Option<&str>, preferred_core: Opti
         deferred,
         ..State::default()
     };
-    let resolved = initial_source.map(|s| if s == "xpub" { "descriptor" } else { s });
+    let resolved = initial_source
+        .map(|s| if s == "xpub" { "descriptor" } else { s })
+        .map(|s| meta::recognised_by(s).unwrap_or(s));
     let requested = resolved.and_then(source);
     let src = requested.unwrap_or(&crate::overview::catalog::SOURCES[0]);
     app.ov.add_category = Some(src.category);
@@ -835,6 +837,12 @@ fn setup_back(a: &mut App) {
         }
     }
     clear_api_setup(a);
+    // The list shows one entry for an exchange's key and files.
+    if !history_import(a)
+        && let Some(entry) = meta::listed_under(selected(a).id)
+    {
+        a.ov.add_selected = Some(entry);
+    }
     stm(a).step = Step::Source;
 }
 
@@ -1474,7 +1482,15 @@ pub const SCENES: &[crate::app::Scene] = &[
     // The key-or-file choice on the file side, and (SYNTHETIC: no save ran) the offer to add the
     // key to an existing CSV wallet of the same exchange.
     ("wallets-add-binance-file-choice", |a| {
-        scene_setup(a, "binance")
+        scene_setup(a, "binance-history")
+    }),
+    ("wallets-add-bitpanda", |a| scene_pick(a, "bitpanda")),
+    ("wallets-add-bitpanda-file-choice", |a| {
+        scene_setup(a, "bitpanda-csv")
+    }),
+    ("wallets-add-bitpanda-file-choice-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        scene_setup(a, "bitpanda-csv");
     }),
     ("wallets-add-exchange-binance-attach", |a| {
         scene_setup(a, "binance-api");
@@ -1724,6 +1740,16 @@ mod tests {
             assert_eq!(current.exchange, provider);
             assert!(current.api_key.is_empty());
         }
+    }
+
+    #[test]
+    fn going_back_from_a_file_selects_the_exchanges_one_entry() {
+        let mut app = crate::app::tests::quiet_app();
+        open(&mut app, Some("bitpanda"));
+        choose_source_mode(&mut app, "bitpanda-csv");
+        setup_back(&mut app);
+        assert_eq!(st(&app).step, Step::Source);
+        assert_eq!(picker::choice(&app).map(|s| s.id), Some("bitpanda"));
     }
 
     #[test]

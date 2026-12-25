@@ -224,7 +224,7 @@ pub(crate) fn bip329(
     observer: &mut impl FnMut(&str) -> Result<()>,
 ) -> Result<()> {
     let function = "_ensure_bip329_wallet_agnostic_schema";
-    let tx = conn.savepoint().map_err(map_sqlite_error)?;
+    let tx = crate::write_savepoint(conn).map_err(map_sqlite_error)?;
     let mut stmt = tx
         .prepare(statement(function, "SELECT profile_id"))
         .map_err(map_sqlite_error)?;

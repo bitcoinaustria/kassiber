@@ -190,6 +190,7 @@ pub fn execute(
         | "import-traderepublic"
         | "import-strike"
         | "import-bisq"
+        | "import-bitpanda"
         | "import-bitvavo"
         | "import-bitstamp"
         | "import-bitfinex"
@@ -225,6 +226,7 @@ pub fn execute(
                     }
                     Some("import-strike") => kassiber_wallets::file_import::Format::Strike,
                     Some("import-bisq") => kassiber_wallets::file_import::Format::Bisq,
+                    Some("import-bitpanda") => kassiber_wallets::file_import::Format::Bitpanda,
                     Some("import-bitvavo") => kassiber_wallets::file_import::Format::Bitvavo,
                     Some("import-bitstamp") => kassiber_wallets::file_import::Format::Bitstamp,
                     Some("import-bitfinex") => kassiber_wallets::file_import::Format::Bitfinex,
