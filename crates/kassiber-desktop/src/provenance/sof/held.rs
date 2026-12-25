@@ -24,6 +24,8 @@ pub(super) struct Held {
     deposit: String,
     ticket: Option<crate::app::Ticket>,
     signers: Option<Value>,
+    /// The book changed since that answer.
+    stale: bool,
     on: bool,
     signatures: [TextEdit; MOST],
 }
@@ -39,6 +41,11 @@ impl Held {
         wallets
             .filter(|wallets| wallets.len() <= MOST)
             .unwrap_or_default()
+    }
+
+    /// Asks again the next time, after a sync or a changed link.
+    pub(super) fn outdated(&mut self) {
+        self.stale = true;
     }
 
     /// Whether the wallets of the path to `deposit` sign. Another one may be on screen by now.
@@ -68,23 +75,27 @@ impl Held {
     }
 }
 
-/// Asks once per deposit. The question stays on this computer.
+/// Asks once per deposit and state of the book. The question stays on this computer.
 pub(super) fn ask(app: &mut App) {
     let deposit = selected_tx_id(app);
     let Some(c) = app.provenance.sof.case.as_ref() else {
         return;
     };
-    let known = c.held.deposit == deposit && (c.held.signers.is_some() || c.held.ticket.is_some());
+    let same = c.held.deposit == deposit;
+    let known = same && !c.held.stale && (c.held.signers.is_some() || c.held.ticket.is_some());
     if deposit.is_empty() || known {
         return;
     }
     let args = json!({"transaction": deposit, "expected_scope": app.expected_scope()});
     let ticket = app.send_ticket(KIND, args, TAG);
     if let Some(c) = app.provenance.sof.case.as_mut() {
+        // What was typed stays until the answer shows that it no longer fits.
+        let kept = std::mem::take(&mut c.held);
         c.held = Held {
             deposit,
             ticket: Some(ticket),
-            ..Held::default()
+            stale: false,
+            ..if same { kept } else { Held::default() }
         };
     }
 }
@@ -98,7 +109,13 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
     if let Some(c) = app.provenance.sof.case.as_mut() {
         c.held.ticket = None;
         // An error is no answer the user asked for: the proof works without.
-        c.held.signers = r.error.is_none().then(|| r.data.clone());
+        let signers = r.error.is_none().then(|| r.data.clone());
+        // Signatures made for another message or other wallets are void.
+        if c.held.signers.is_some() && c.held.signers != signers {
+            c.held.on = false;
+            c.held.signatures = Default::default();
+        }
+        c.held.signers = signers;
     }
 }
 
@@ -316,6 +333,39 @@ mod tests {
             other.on = true;
             assert_eq!((other.waits(""), signed(&other)), (false, plain.clone()));
         }
+    }
+
+    /// A sync can bring the coins the option waited for, or change who has to sign.
+    #[test]
+    fn a_changed_book_is_asked_again_and_voids_only_what_no_longer_fits() {
+        use crate::app::tests::{answer, drop_answers};
+        let mut app = crate::app::tests::quiet_app();
+        let mut case = Case::new(&Draft::default(), "");
+        case.held = held(1).about("deposit");
+        case.held.on = true;
+        case.held.signatures[0] = TextEdit::new("IAbc=");
+        let same = case.held.signers.clone().unwrap();
+        app.provenance.sof.case = Some(case);
+        let preview = &mut app.provenance.sof.preview;
+        preview.current = "key".into();
+        let shown = json!({"target": {"transaction_id": "deposit"}});
+        preview.cache.insert("key".into(), shown);
+        let mut answered = |data: Value| {
+            app.pending.clear();
+            ask(&mut app);
+            assert!(app.pending.is_empty(), "nothing changed yet");
+            invalidate(&mut app);
+            ask(&mut app);
+            drop_answers(&mut app);
+            let id = app.pending.keys().next().unwrap().clone();
+            answer(&mut app, &id, KIND, data);
+            app.pump();
+            let held = &app.provenance.sof.case.as_ref().unwrap().held;
+            (held.on, held.signatures[0].text.clone())
+        };
+        assert_eq!(answered(same), (true, "IAbc=".into()));
+        let other = held(2).signers.unwrap();
+        assert_eq!(answered(other), (false, String::new()));
     }
 
     /// The user goes back to the list and picks another deposit, with the proof still chosen.
