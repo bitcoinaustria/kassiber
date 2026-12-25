@@ -118,7 +118,6 @@ case "$probe" in *"no agent tooling"*) ;; *) die "unexpected answer to --tree: $
 # What the shell links: every NEEDED library must be covered by the Depends line above.
 readelf -d "$deb_root/usr/bin/kassiber-ui" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | sort > "$work/needed.txt"
 echo "kassiber-ui NEEDED:"; sed 's/^/  /' "$work/needed.txt"
-dpkg-deb --root-owner-group --build "$deb_root" "$output/kassiber-$label.deb"
 
 if [ "$appimage" -eq 1 ]; then
   command -v appimagetool >/dev/null || die "missing appimagetool (pinned download in CI)"
@@ -131,7 +130,17 @@ if [ "$appimage" -eq 1 ]; then
   cp "$crate/packaging/icons/128x128@2x.png" "$appdir/kassiber-ui.png"
   # Nothing GPU- or display-related is bundled: libvulkan, the ICD, libxkbcommon and the
   # Wayland client must come from the host (a bundled loader cannot find the host's drivers).
+  # The deb and AppImage read disjoint staged trees and write separate outputs; build them in parallel.
+  dpkg-deb --root-owner-group --build "$deb_root" "$output/kassiber-$label.deb" &
+  deb_pid=$!
   ARCH="$appimage_arch" appimagetool --no-appstream --runtime-file "$appimage_runtime" \
-    "$appdir" "$output/kassiber-$label.AppImage"
+    "$appdir" "$output/kassiber-$label.AppImage" &
+  appimage_pid=$!
+  pkg_failed=0
+  wait "$deb_pid" || pkg_failed=1
+  wait "$appimage_pid" || pkg_failed=1
+  [ "$pkg_failed" -eq 0 ]
+else
+  dpkg-deb --root-owner-group --build "$deb_root" "$output/kassiber-$label.deb"
 fi
 echo "built in $output"

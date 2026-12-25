@@ -207,7 +207,10 @@ remapped build paths, no debug info and, outside macOS, no symbols. Linux
 builds it, like the CLI, in the pinned container
 (`scripts/release-container.sh`), so `scripts/reproduce.sh` can rebuild both
 binaries byte for byte ([reproducibility](rust-packaging.md#reproducibility)).
-They package it around the sidecar the CLI leg built and smoked:
+Because compiling the desktop app does not need the CLI sidecar, `build-desktop`
+starts alongside `build-cli`, compiles Rune first, and polls only for its own
+OS's per-attempt `kassiber-desktop-sidecar-<triple>-attempt-<N>` artifact right
+before packaging. They package it around that exact sidecar:
 
 - macOS (`macos-latest`, arm64 only): `crates/kassiber-desktop/packaging/macos/build-app.sh`
   writes `Kassiber.app` and `kassiber-macos-arm64.app.zip`; the DMG is a plain
@@ -451,6 +454,13 @@ pins the output against the scripts' frozen results. Release signatures are
 verified in process, as `kassiber verify-download` does; only `manifest sign`
 still runs `ssh-keygen -Y sign` against the SSH agent. Workflows that check
 out an older release tag need that tag to contain the tool.
+
+Full-history checkouts used to verify `origin/main` ancestry in
+`prerelease-binaries.yml`, `notarize-macos.yml`, `finalize-signed-release.yml`,
+and `publish-linux-channels.yml` pass `filter: blob:none` alongside
+`fetch-depth: 0` so Git fetches commit history without pulling historical file
+blobs from unrelated branches. Release builds continue to take no Cargo cache
+([testing](testing.md#pull-request-ci)).
 
 ## Verification When Editing This Workflow
 
