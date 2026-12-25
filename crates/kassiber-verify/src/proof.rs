@@ -508,6 +508,19 @@ mod tests {
         assert!(signed.verify_with(&public, fine).is_err(), "another list");
     }
 
+    #[test]
+    fn a_proof_belongs_to_one_file() {
+        let mut check = ExportCheck::create(false, &[7; 16], "at|full-report||").unwrap();
+        check.update(b"file");
+        check.end_file("").unwrap();
+        let code = check.finish().unwrap();
+        let proof = proof(Statement::Report { code }, vec![]);
+        proof.matches(b"file").unwrap();
+        for other in [&b"File"[..], b"file ", b""] {
+            assert!(proof.matches(other).is_err());
+        }
+    }
+
     /// Every package carries the signature of its own list, or none yet.
     #[test]
     fn the_built_in_signature_fits_the_built_in_list() {

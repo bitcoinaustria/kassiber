@@ -1098,6 +1098,109 @@ mod tests {
         assert_eq!((evidence.transactions, evidence.stated), (4, 0));
     }
 
+    /// Which server may be asked and what the user paid come from the book.
+    #[test]
+    fn the_book_names_the_payments_and_the_server_each_wallet_last_used() {
+        let folder = std::env::temp_dir().join(format!("kassiber-path-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let book = kassiber_store::Book::open_migrating(&folder, Default::default(), false);
+        let book = book.unwrap();
+        let conn = book.connection();
+        let id = |n: u8| Txid::from_byte_array([n; 32]).to_string();
+        conn.execute_batch(&format!(
+            r#"INSERT INTO workspaces(id,label,created_at) VALUES('w','W','2025');
+            INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,tax_long_term_days,
+              gains_algorithm,created_at,journal_input_version,last_processed_input_version)
+              VALUES('p','w','P','EUR','at',365,'FIFO','2025',4,4);
+            INSERT INTO backends(name,kind,chain,network,url,config_json,created_at,updated_at) VALUES
+              ('one','electrum','bitcoin','main','ssl://one.example:1','{{}}','2025','2025'),
+              ('two','electrum','bitcoin','main','ssl://two.example:1','{{}}','2025','2025');
+            INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES
+              ('synced','w','p','A','address','{{"addresses":["bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu"],"chain":"bitcoin","network":"main","backend":"one","last_synced_at":"2025"}}','2025'),
+              ('moved','w','p','B','address','{{"addresses":["bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu"],"chain":"bitcoin","network":"main","backend":"two","last_synced_at":"2025"}}','2025');
+            INSERT INTO wallet_utxo_refreshes(wallet_id,workspace_id,profile_id,backend_name,backend_kind,
+              chain,network,last_seen_at) VALUES
+              ('synced','w','p','one','electrum','bitcoin','main','2025'),
+              ('moved','w','p','one','electrum','bitcoin','main','2025');
+            INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,external_id_kind,
+              fingerprint,occurred_at,direction,asset,amount,fee,created_at) VALUES
+              ('got','w','p','synced','{}','txid','1','2025','inbound','BTC',9000,0,'2025'),
+              ('paid','w','p','synced','{}','txid','2','2025','outbound','BTC',7000,1000,'2025'),
+              ('moved','w','p','moved','{}','txid','3','2025','outbound','BTC',5000,0,'2025');"#,
+            id(1),
+            id(2),
+            id(3),
+        ))
+        .unwrap();
+        let backends = Config::load(&folder.join("none.env")).unwrap();
+        let plan = || plan(conn, &backends, "p", "paid");
+        let read = plan().unwrap_or_else(|e| panic!("{}", e.message));
+        assert_eq!(read.network, "main");
+        assert_eq!(read.amounts, [7000, 6000]);
+        let known = |n: u8| {
+            let known = &read.known[&Txid::from_byte_array([n; 32])];
+            (known.server.as_deref(), known.paid, known.payer.as_deref())
+        };
+        assert_eq!(known(1), (Some("one"), false, None));
+        assert_eq!(known(2), (Some("one"), true, Some("one")));
+        // This wallet has another server since its last sync. It never saw it.
+        assert_eq!(known(3), (None, true, None));
+        // Another read of the same book is the same plan, a changed one is not.
+        assert!(plan().ok().as_ref() == Some(&read));
+        let change = |sql: &str| conn.execute_batch(sql).unwrap();
+        change("UPDATE transactions SET direction='outbound' WHERE id='got'");
+        assert!(plan().ok().as_ref() != Some(&read));
+        change("UPDATE profiles SET journal_input_version=5");
+        assert_eq!(plan().err().unwrap().code, "proof_input_refused");
+        change(
+            "UPDATE profiles SET last_processed_input_version=5; DELETE FROM wallet_utxo_refreshes",
+        );
+        assert_eq!(plan().err().unwrap().code, "proof_input_refused");
+        drop(book);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Whatever a server gets wrong ends here, not after a long proof.
+    #[test]
+    fn a_wrong_answer_ends_the_export() {
+        let first = pay(&[elsewhere(1)], &[90]);
+        let deposit = pay(&[(first.compute_txid(), 0)], &[60]);
+        let txs = [first.clone(), deposit.clone()];
+        let other = json!(hex(&serialize(&pay(&[elsewhere(2)], &[90]))));
+        let genesis = json!(hex(&serialize(&genesis_block(Network::Regtest).header)));
+        let lies = [
+            ("none", Value::Null),
+            ("blockchain.transaction.get", other),
+            ("blockchain.block.header", genesis),
+            ("blockchain.block.headers", json!({"hex": ""})),
+            (
+                "blockchain.transaction.get_merkle",
+                json!({"pos": 0, "merkle": ["00".repeat(32)]}),
+            ),
+            (
+                "blockchain.transaction.get_merkle",
+                json!({"pos": 1, "merkle": []}),
+            ),
+        ];
+        for (lie, answer) in lies {
+            let (mut ask, _) = server(&txs, true);
+            let ask = move |method: &str, params: Value| {
+                // Confirmations and the first block are asked for the same way.
+                let first = method == "blockchain.block.header" && params[0] == 0;
+                let plain = params[1] != true && !first;
+                match method == lie && plain {
+                    true => Ok(answer.clone()),
+                    false => ask(method, params),
+                }
+            };
+            let ask = RefCell::new(Some(Box::new(ask) as Ask));
+            let evidence = collect(planned(&[&first, &deposit], &[]), &|_| {
+                Ok(ask.borrow_mut().take().expect("one connection"))
+            });
+            assert_eq!(evidence.is_ok(), lie == "none", "{lie}");
+        }
+    }
+
     #[test]
     fn a_wallet_without_a_server_is_told_to_nobody() {
         let imported = pay(&[elsewhere(1)], &[90]);

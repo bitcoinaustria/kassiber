@@ -595,11 +595,13 @@ mod tests {
     fn a_newer_preview_cancels_the_running_one_and_stopping_waits_for_every_answer() {
         let lines = Lines::default();
         let output = Output::new(Box::new(lines.clone()));
+        let plan = |job: Box<dyn ReviewPlanJob>| -> Job { Box::new(move |stop| job.run(stop)) };
         let mut previews = Previews::default();
         let started = Arc::new(AtomicBool::new(false));
         previews
             .start(
-                Box::new(Endless(started.clone())),
+                "ui.review.plan",
+                plan(Box::new(Endless(started.clone()))),
                 output.clone(),
                 RequestId::Value(s("old")),
             )
@@ -610,7 +612,8 @@ mod tests {
         previews.cancel();
         previews
             .start(
-                Box::new(Planned(Default::default())),
+                "ui.review.plan",
+                plan(Box::new(Planned(Default::default()))),
                 output.clone(),
                 RequestId::Value(s("new")),
             )
@@ -618,7 +621,8 @@ mod tests {
         let last = Arc::new(AtomicBool::new(false));
         previews
             .start(
-                Box::new(Endless(last.clone())),
+                "ui.review.plan",
+                plan(Box::new(Endless(last.clone()))),
                 output,
                 RequestId::Value(s("closing")),
             )
