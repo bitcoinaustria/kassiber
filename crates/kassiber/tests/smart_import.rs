@@ -3846,3 +3846,46 @@ fn undo_takes_back_a_transfer_the_journals_made_of_an_answered_row() {
     assert_eq!(books(&desk), said);
     session.daemon.exit_cleanly();
 }
+
+#[test]
+fn of_equal_rows_in_a_tax_tools_export_the_first_counts_and_the_others_wait() {
+    let row = "Trade,0.01,BTC,200,EUR,,,Cash,,,2023-02-01T10:00:00Z,";
+    let blockpit = |rows: usize| {
+        let header = BLOCKPIT.lines().next().unwrap();
+        let row = "2023-02-01T10:00:00Z,Cash,Trade,EUR,200,BTC,0.01,,,,";
+        format!("{header}\n{}\n", vec![row; rows].join("\n"))
+    };
+    for (two, three) in [
+        (cointracking(&[row; 2]), cointracking(&[row; 3])),
+        (blockpit(2), blockpit(3)),
+    ] {
+        let desk = fresh_book();
+        let mut session = Session::new(&desk);
+        let empty = stored(&desk);
+        let first = drop_in(&desk, &mut session, "a.csv", &two);
+        assert_eq!(balance(&desk), 1_000_000_000, "{first}");
+        let held = first["items"][0]["held_rows"].as_array().unwrap();
+        assert_eq!(held.len(), 1, "{first}");
+        assert_eq!(held[0]["reason"], "repeats");
+        assert_eq!(held[0]["other"]["amount"], "0.01", "{first}");
+        // The same rows again, and one more of them.
+        drop_in(&desk, &mut session, "a.csv", &two);
+        let more = drop_in(&desk, &mut session, "b.csv", &three);
+        assert_eq!(more["items"][0]["held"], 1, "{more}");
+        assert_eq!((balance(&desk), waiting(&desk).len()), (1_000_000_000, 2));
+        // Both are real, or the one stands for the other.
+        let id = held[0]["transaction_id"].clone();
+        let both = json!({"transaction":id,"excluded":false,"keep_other":true});
+        say(&mut session, both);
+        assert_eq!(balance(&desk), 2_000_000_000);
+        say(&mut session, json!({"transaction":id,"excluded":true}));
+        let done = say(&mut session, json!({"transaction":id,"excluded":false}));
+        assert!(done["data"]["set_aside"].is_string(), "{done}");
+        assert_eq!(balance(&desk), 1_000_000_000);
+        session.undo(&more["undo"]);
+        let undone = session.undo(&first["undo"]);
+        assert_eq!(undone["data"]["removed"], 2, "{undone}");
+        assert_restored(&desk, &empty);
+        session.daemon.exit_cleanly();
+    }
+}

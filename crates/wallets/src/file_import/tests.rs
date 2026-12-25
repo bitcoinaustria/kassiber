@@ -3307,11 +3307,11 @@ fn cointracking_coordinator_reconciles_identity_economics_and_idless_collisions(
         for (key, n) in [
             ("imported", 5),
             ("matched", 1),
-            ("ambiguous", 3),
-            ("unmatched", 1),
-            ("excluded", 4),
+            ("ambiguous", 2),
+            ("unmatched", 2),
+            ("excluded", 3),
             ("reconciliation_rows", 5),
-            ("reconciliation_changed", 4),
+            ("reconciliation_changed", 3),
         ] {
             assert_eq!(
                 kassiber_envelope::get(&result, key),
@@ -3372,7 +3372,8 @@ fn cointracking_coordinator_reconciles_identity_economics_and_idless_collisions(
             ),
             2
         );
-        assert_eq!(scalar(&conn, "SELECT count(*) FROM transaction_tags"), 2);
+        // Of the two equal rows only the second still waits.
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM transaction_tags"), 1);
     }
 }
 #[test]
@@ -3544,11 +3545,11 @@ fn blockpit_coordinator_reconciles_identity_economics_and_idless_collisions() {
         for (key, n) in [
             ("imported", 5),
             ("matched", 1),
-            ("ambiguous", 3),
-            ("unmatched", 1),
-            ("excluded", 4),
+            ("ambiguous", 2),
+            ("unmatched", 2),
+            ("excluded", 3),
             ("reconciliation_rows", 5),
-            ("reconciliation_changed", 4),
+            ("reconciliation_changed", 3),
         ] {
             assert_eq!(
                 kassiber_envelope::get(&result, key),
@@ -3611,7 +3612,8 @@ fn blockpit_coordinator_reconciles_identity_economics_and_idless_collisions() {
             ),
             2
         );
-        assert_eq!(scalar(&conn, "SELECT count(*) FROM transaction_tags"), 2);
+        // Of the two equal rows only the second still waits.
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM transaction_tags"), 1);
     }
 }
 #[test]

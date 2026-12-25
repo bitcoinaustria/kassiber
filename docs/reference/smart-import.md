@@ -118,6 +118,10 @@ either happens (`sync_stopped`), because a refresh would read the file whole.
 The exchange's [API sync](exchange-contract.md#after-a-tax-tool) follows the
 same rule.
 
+Equal rows without an id in one export can be one entry twice or two purchases,
+such as partial fills. The first counts, each further one is held with the first
+as `other`.
+
 The tool's own export, made again with another time zone or comment, repeats its
 rows. They are held, not stored as new ones.
 

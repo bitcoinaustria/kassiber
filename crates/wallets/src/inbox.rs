@@ -126,7 +126,7 @@ impl Candidate {
 /// covers the account for that time without such a row. Excluded and tagged
 /// like every other held row, so it counts nothing until the user takes it.
 pub(super) const HOLDS: [&str; 3] = [REPEATS, OTHER_AMOUNT, COVERED];
-const REPEATS: &str = "repeats";
+pub(super) const REPEATS: &str = "repeats";
 pub(super) const OTHER_AMOUNT: &str = "other_amount";
 const COVERED: &str = "covered";
 
