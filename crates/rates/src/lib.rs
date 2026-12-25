@@ -19,7 +19,8 @@ pub fn bundled_seed_path(hourly: bool) -> String {
 mod providers;
 pub mod time;
 pub use providers::{
-    missing_price_sql, require_live_enabled, FetchAction, FetchConsent, Providers,
+    missing_price_sql, own_transfer_receipt_sql, require_live_enabled, FetchAction, FetchConsent,
+    Providers,
 };
 
 use kassiber_envelope::{dict, get, py_str, s, truthy, AppError};

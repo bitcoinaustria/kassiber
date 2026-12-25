@@ -151,9 +151,7 @@ pub fn lines(year: i32) -> Option<Lines> {
     }
 }
 
-fn add(a: &Decimal, b: &Decimal) -> Result<Decimal> {
-    a.add(b, &DECIMAL).map_err(arithmetic)
-}
+use crate::layer_reads::exact;
 
 fn verdict(table: &Schedule, year: i32, total: &Decimal) -> Result<Option<Verdict>> {
     let first = Date::new(year, 1, 1)
@@ -248,15 +246,6 @@ pub fn year_json(year: &Year) -> Result<serde_json::Value> {
         "p22_3_amount": amount(year.p22_3_verdict.as_ref())?,
         "mining_classification_required_total": money(&year.mining)?,
     }))
-}
-
-fn exact(row: &Value, key: &str) -> Result<Decimal> {
-    let exact = value(row, &format!("{key}_exact"));
-    if truthy(exact) {
-        decimal(exact)
-    } else {
-        decimal(value(row, key))
-    }
 }
 
 /// The book's Berlin date of a stored timestamp.

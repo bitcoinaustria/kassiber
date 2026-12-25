@@ -169,13 +169,6 @@ pub struct Year {
     pub pools: Vec<Pool>,
 }
 
-fn add(a: &Decimal, b: &Decimal) -> Result<Decimal> {
-    a.add(b, &DECIMAL).map_err(arithmetic)
-}
-fn sub(a: &Decimal, b: &Decimal) -> Result<Decimal> {
-    a.sub(b, &DECIMAL).map_err(arithmetic)
-}
-
 /// The London date of an instant; Kassiber has no London calendar before
 /// 1996, so an older instant is refused rather than given a guessed offset.
 pub fn london_date(us: i64) -> Result<Date> {

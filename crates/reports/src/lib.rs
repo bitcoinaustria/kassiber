@@ -143,6 +143,12 @@ fn decimal(v: &Value) -> Result<Decimal> {
 fn arithmetic(e: kassiber_pydecimal::DecimalError) -> AppError {
     AppError::new("internal_error", e.to_string())
 }
+fn add(a: &Decimal, b: &Decimal) -> Result<Decimal> {
+    a.add(b, &DECIMAL).map_err(arithmetic)
+}
+fn sub(a: &Decimal, b: &Decimal) -> Result<Decimal> {
+    a.sub(b, &DECIMAL).map_err(arithmetic)
+}
 fn float(d: &Decimal) -> Result<Value> {
     Ok(Value::Float(d.to_string().parse().map_err(|_| {
         AppError::new("internal_error", "invalid report decimal")

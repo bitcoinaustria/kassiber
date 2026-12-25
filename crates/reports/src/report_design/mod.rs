@@ -832,6 +832,46 @@ fn btc(v: &Value, key: &str) -> Cell {
         raw => Cell::Btc(from_float(raw)),
     }
 }
+fn exact_fiat(row: &Value, key: &str) -> Cell {
+    match value(row, key) {
+        Value::Str(raw) => raw
+            .as_str()
+            .and_then(|raw| raw.parse::<Decimal>().ok())
+            .map(Cell::Fiat)
+            .unwrap_or(Cell::Empty),
+        _ => Cell::Empty,
+    }
+}
+fn exact_btc(row: &Value, key: &str) -> Cell {
+    match exact_fiat(row, key) {
+        Cell::Fiat(d) => Cell::Btc(d),
+        other => other,
+    }
+}
+fn exact_quantity(row: &Value) -> Cell {
+    exact_btc(row, "quantity")
+}
+fn plain_table(
+    id: &'static str,
+    title: String,
+    columns: Vec<Column>,
+    rows: Vec<Vec<Cell>>,
+) -> Block {
+    Block::Table(Table {
+        id,
+        title,
+        columns,
+        rows,
+        total: None,
+        note: String::new(),
+    })
+}
+fn accent_note(text: impl Into<String>, accent: bool) -> Block {
+    Block::Note {
+        text: text.into(),
+        accent,
+    }
+}
 fn msat(cell: &Cell) -> Cell {
     match cell {
         Cell::Btc(d) => msat_of(d),

@@ -40,7 +40,7 @@ fn digits(s: &[u8]) -> Option<i64> {
 fn leap(y: i64) -> bool {
     y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
 }
-fn days(y: i64, m: i64, d: i64) -> Option<i64> {
+pub fn days(y: i64, m: i64, d: i64) -> Option<i64> {
     let lengths = [
         31,
         if leap(y) { 29 } else { 28 },
@@ -70,16 +70,25 @@ fn days(y: i64, m: i64, d: i64) -> Option<i64> {
             - 1,
     )
 }
-fn date(s: &[u8]) -> Option<(i64, usize)> {
+pub fn date_with_week_lookahead(s: &[u8], lookahead: bool) -> Option<(i64, usize)> {
     let y = digits(s.get(..4)?)?;
     let extended = s.get(4) == Some(&b'-');
     let at = if extended { 5 } else { 4 };
     if s.get(at) == Some(&b'W') {
         let week = digits(s.get(at + 1..at + 3)?)?;
         let end = at + 3;
-        let (day, used) = if extended && s.get(end) == Some(&b'-') {
+        let (day, used) = if extended
+            && s.get(end) == Some(&b'-')
+            && (!lookahead || !s.get(end + 2).is_some_and(u8::is_ascii_digit))
+        {
             (digits(s.get(end + 1..end + 2)?)?, end + 2)
-        } else if !extended && s.get(end).is_some_and(u8::is_ascii_digit) {
+        } else if !extended
+            && s.get(end).is_some_and(u8::is_ascii_digit)
+            && (!lookahead || {
+                let n = s[end..].iter().take_while(|b| b.is_ascii_digit()).count();
+                n == 1 || n % 2 == 0
+            })
+        {
             (digits(s.get(end..end + 1)?)?, end + 1)
         } else {
             (1, end)
@@ -106,8 +115,11 @@ fn date(s: &[u8]) -> Option<(i64, usize)> {
     let d = digits(s.get(day_at..day_at + 2)?)?;
     Some((days(y, m, d)?, day_at + 2))
 }
+fn date(s: &[u8]) -> Option<(i64, usize)> {
+    date_with_week_lookahead(s, false)
+}
 // ISO's fraction is a fraction of seconds even after hours or minutes in CPython.
-fn clock(s: &[u8], offset: bool) -> Option<i64> {
+pub fn clock(s: &[u8], offset: bool) -> Option<i64> {
     let hour = digits(s.get(..2)?)?;
     let mut at = 2;
     let mut minute = 0;

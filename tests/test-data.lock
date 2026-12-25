@@ -2,7 +2,7 @@
 # scripts/fetch-test-data.sh; never edit by hand (see
 # docs/reference/testing.md#generated-test-data). <git blob id> <path>
 branch t3code/test-data
-commit f4d3fc01a7cdef80fcdbcd2edb4dda9bb7023682
+commit accd59941b4c6d43eeed54c1d5ff0b0966430d13
 ab2bfbb90cc8996dcee6933efaf1a0fd9ea88f89 crates/ai/tests/data/vectors.json
 b02df587ab3b14801a923c1049f1ce4062b1188e crates/chain/fixtures/python_btcpay.json
 76906734c1ea7bd4f09690ad90894cfcadf9f333 crates/chain/fixtures/python_cln.json
@@ -117,7 +117,7 @@ df819e18d4e0e28b77a740538b6562f9e32a77c8 crates/reports/tests/data/cross_check.j
 43865a0e5f0a6526331915654558770cfbaef131 crates/reports/tests/data/exit_tax.json
 15df978faf5dee323bdb6e05180c5187b88bf108 crates/reports/tests/data/export_requests.json
 b63676fcab94da0a1a01e31e480b3f26e4e2f053 crates/reports/tests/data/export_sequences.json
-ae5775e0fa0c1b6ef5ad5c68d9b952e4d5283bf3 crates/reports/tests/data/full_pdf.json
+7bba2ef35ec992ae7785092a53774fb3e99a1bd6 crates/reports/tests/data/full_pdf.json
 4c3c24dc3e5099917f4c779013136efd6370d1b8 crates/reports/tests/data/full_xlsx.json
 8c2656833fa7d2152f07a3b42e3c3f21e05c5af9 crates/reports/tests/data/gain_reads.json
 f6a67a55b5b0cc474ccbdd422fd403a22818aaef crates/reports/tests/data/legacy_privacy.json
@@ -151,7 +151,7 @@ b5be982cc2e823c5d4262530384e7453fb3096b3 crates/reports/tests/data/source_funds_
 4b2c8db71a48041bef8a796326515d979fe05841 crates/reports/tests/data/source_funds_traversal.json
 70c99b11797e651625df533e3f1f0bad80bb8816 crates/reports/tests/data/summary_model.json
 17239d920614742a53ec317551e1124e068ca57e crates/reports/tests/data/vectors.json
-f38fae06af04f26c26b19ab3840de610a6190f05 crates/reports/tests/data/year_handoff.json
+111483ea82b048c522af8a75adce87053c787516 crates/reports/tests/data/year_handoff.json
 b356971470abfd48ce8e63727b8efa333837cb0d crates/runtime/tests/data/capabilities.json
 10f4b4262109f40866723bc7058e92704f280c91 crates/setup/fixtures/python_desktop.json
 55f91390a10ad4d7e53cdb8d6b1b6687644ded38 crates/setup/fixtures/python_networks.json
@@ -320,7 +320,7 @@ f9899db264135e0055c2a7e2abc7167b84e2cb31 crates/wallets/tests/vectors/python_str
 051c1476f8cd72c817ba56ddf4c4a6a6fcfe672e crates/wallets/tests/vectors/python_twentyone_imports.json
 0b09407ae5d10fd1487787c660d5e766240b6a7b crates/wallets/tests/vectors/python_wallet_publication.json
 37ebe3e8dd17054b2fd4b57191f14ac4000b92a2 crates/wallets/tests/vectors/python_wasabi_imports.json
-c0a5751250ab3950a8249a994d2d37fbaa9a89a7 crates/workspace/tests/data/vectors.json
+84f8c1cafbaecf6f261eb71653fdac807d17144e crates/workspace/tests/data/vectors.json
 8b6f1749d5a2c0a877063c0697df0b16a73644d6 docs/reference/tax-country-ch-vectors.json
 49b68cbf489d190802d91bd41c0feaa3a3bc4e98 docs/reference/tax-country-de-vectors.json
 1074ae18a81d71a4eaee0a72c3a7c84c4f079416 docs/reference/tax-country-es-vectors.json

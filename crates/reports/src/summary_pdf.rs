@@ -7,9 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const MONTH: &str = "month";
 
-fn add(a: &Decimal, b: &Decimal) -> Result<Decimal> {
-    a.add(b, &DECIMAL).map_err(arithmetic)
-}
 fn mul(a: &Decimal, b: &Decimal) -> Result<Decimal> {
     a.mul(b, &DECIMAL).map_err(arithmetic)
 }
@@ -232,16 +229,21 @@ fn historical_portfolio(conn: &Connection, profile: &Value, as_of: i64) -> Resul
     let mut holdings: Vec<Holding> = Vec::new();
     let mut fallback: Vec<(String, Decimal)> = Vec::new();
     for row in &rate_rows {
-        let rate = if !matches!(value(row, "fiat_rate"), Value::Null) {
-            Some(dec(row, "fiat_rate")?)
-        } else if !matches!(value(row, "fiat_value"), Value::Null) && truthy(value(row, "amount")) {
-            Some(div(
-                &dec(row, "fiat_value")?,
-                &history::msat(value(row, "amount"))?,
-            )?)
+        let mut rate = if !matches!(value(row, "fiat_rate"), Value::Null) {
+            Some(dec(row, "fiat_rate")?).filter(|r| *r > Decimal::zero())
         } else {
             None
         };
+        if rate.is_none()
+            && !matches!(value(row, "fiat_value"), Value::Null)
+            && truthy(value(row, "amount"))
+        {
+            let total = dec(row, "fiat_value")?;
+            if total > Decimal::zero() {
+                rate = Some(div(&total, &history::msat(value(row, "amount"))?)?)
+                    .filter(|r| *r > Decimal::zero());
+            }
+        }
         if let Some(rate) = rate {
             let asset = text(row, "asset");
             match fallback.iter_mut().find(|(a, _)| *a == asset) {
@@ -454,11 +456,17 @@ fn latest_transaction_rates(conn: &Connection, profile: &str) -> Result<Vec<(Str
             }
             Ok(None)
         };
-        if let Some(rate) = pick("fiat_rate_exact", "fiat_rate")? {
+        if let Some(rate) = pick("fiat_rate_exact", "fiat_rate")?.filter(|r| *r > Decimal::zero())
+        {
             rates.push((asset, rate));
-        } else if let Some(total) = pick("fiat_value_exact", "fiat_value")? {
+        } else if let Some(total) =
+            pick("fiat_value_exact", "fiat_value")?.filter(|t| *t > Decimal::zero())
+        {
             if truthy(value(&row, "amount")) {
-                rates.push((asset, div(&total, &history::msat(value(&row, "amount"))?)?));
+                let derived = div(&total, &history::msat(value(&row, "amount"))?)?;
+                if derived > Decimal::zero() {
+                    rates.push((asset, derived));
+                }
             }
         }
     }
@@ -849,11 +857,12 @@ fn realized_periods(
 }
 
 fn rate_at(conn: &Connection, pair: &str, at: &str) -> Result<Option<f64>> {
-    let found = rows(conn, "SELECT rate FROM rates_cache WHERE pair=? AND timestamp<=? ORDER BY timestamp DESC,fetched_at DESC LIMIT 1", [pair, at])?;
-    found
+    let found = rows(conn, "SELECT rate FROM rates_cache WHERE pair=? AND timestamp<=? AND rate>0 ORDER BY timestamp DESC,fetched_at DESC LIMIT 1", [pair, at])?;
+    Ok(found
         .first()
         .map(|row| full_pdf::py_float(value(row, "rate")))
-        .transpose()
+        .transpose()?
+        .filter(|r| r.is_finite() && *r > 0.0))
 }
 
 /// `_summary_pdf_benchmark`.
