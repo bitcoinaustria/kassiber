@@ -1,3 +1,4 @@
+import os
 import re
 import shutil
 import subprocess
@@ -309,9 +310,11 @@ async function runCase({ jobsByAttempt, jobsSeq, artifactsSeq, errorsSeq = [], a
   }
 })();
 """
+        node = shutil.which("node")
+        self.assertIsNotNone(node)
         completed = subprocess.run(
-            ["node", "-e", harness],
-            env={"PATH": "/usr/bin:/bin", "WAIT_SCRIPT": script},
+            [node, "-e", harness],
+            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "WAIT_SCRIPT": script},
             capture_output=True,
             text=True,
         )
