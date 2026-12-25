@@ -86,8 +86,9 @@ proof fn refund_unit(value: int, units: int, taken: int, cost: int)
             refund(value, units, taken, cost) == div(cost, taken),
 {}
 
-// For exact operations it takes the sale's value out of the pool, or all the
-// pool holds, and never leaves a negative cost.
+// If the operations are exact and the comparison agrees with exact order, it
+// takes the sale's value out of the pool, or all the pool holds, and never
+// leaves a negative cost. The comparison itself is fuzzy past 13 places.
 proof fn exact_refund(q: int, c: int, value: int, units: int, taken: int, unit: int, left: int)
     requires
         taken > 0, c >= 0, unit == div(value, units),
