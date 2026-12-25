@@ -137,12 +137,24 @@
     "countIt": "Zählen",
     "heldLike": "Wohl dasselbe wie in {{label}}: {{date}}, {{amount}}",
     "heldWhy": {
+      "other_amount": "Ein anderer Eintrag zu dieser Zeit hat einen anderen Betrag",
+      "covered": "Dein Steuerprogramm deckt diese Zeit ab, kennt das aber nicht",
+      "order": "Eine Order, deren Transaktion fehlt",
+      "spent_elsewhere": "Die Coins wurden anderswo ausgegeben",
+      "lightning_network_unproven": "Nichts belegt, in welchem Netzwerk das war",
+      "payjoin_amount_unverified": "Ein Payjoin, dessen Betrag nicht sicher ist",
+      "negative_amount": "Der Betrag ist negativ",
       "other": "Kassiber weiß nicht, ob dein Buch das schon hat"
     },
     "settleFailed": "Die Antwort wurde nicht gespeichert.",
     "more_one": "{{count}} weitere",
     "more_other": "{{count}} weitere",
-    "showAll": "Alle anzeigen"
+    "showAll": "Alle anzeigen",
+    "heldAmount": "{{label}} hat zu dieser Zeit einen anderen Betrag: {{amount}}",
+    "bothReal": "Beides zählt",
+    "setAside": "Das zählt jetzt. Der Eintrag, den es wiederholt, bleibt außen vor.",
+    "leftSwap_one": "{{count}} Tausch ausgelassen, den dein Buch schon haben könnte",
+    "leftSwap_other": "{{count}} Tausche ausgelassen, die dein Buch schon haben könnte"
   },
   "accountGroups": {
     "accounts": "Konten",

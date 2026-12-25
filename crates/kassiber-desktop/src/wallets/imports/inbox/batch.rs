@@ -47,9 +47,6 @@ pub(super) struct Entry {
     pub in_book_wallets: Vec<String>,
     #[serde(flatten)]
     pub counts: Counts,
-    /// The same contents were imported before from this page.
-    #[serde(skip)]
-    again: bool,
 }
 
 /// A row that is in the book but does not count until the user says so.
@@ -83,8 +80,7 @@ impl Entry {
 
     /// Nothing in it is new.
     pub(super) fn idle(&self) -> bool {
-        let updated = if self.again { 0 } else { self.counts.updated };
-        self.counts.imported + updated + self.held == 0
+        self.counts.imported + self.counts.updated + self.held == 0
     }
 
     fn same_wallet(&self, other: &Self) -> bool {
@@ -177,8 +173,6 @@ pub(super) struct Asked {
 pub(super) struct Run {
     pub undo: String,
     pub files: Vec<String>,
-    /// It brought something the user can see.
-    pub brought: bool,
 }
 
 /// Whether a held row counts, on its way.
@@ -317,11 +311,6 @@ impl State {
             .collect()
     }
 
-    /// Whether there is anything to take back.
-    pub(super) fn undoable(&self) -> bool {
-        self.runs.iter().any(|run| run.brought)
-    }
-
     /// Whether every file left was taken out by an Undo.
     pub(super) fn all_undone(&self) -> bool {
         let mut left = self.planned().into_iter().filter(|e| !e.idle());
@@ -329,12 +318,6 @@ impl State {
             self.item(e.index)
                 .is_some_and(|i| self.undone.contains(&i.key()))
         })
-    }
-
-    /// The same contents bring nothing a second time, whatever the import touched up.
-    fn mark(&self, entry: &mut Entry) {
-        let known = |i: &Item| self.known.contains(&i.key());
-        entry.again = entry.counts.imported == 0 && self.item(entry.index).is_some_and(known);
     }
 
     /// The plan on screen no longer holds; the rows keep showing it until the next one.
@@ -566,7 +549,7 @@ pub(super) fn go(app: &mut App) {
 /// Takes back everything this list imported.
 pub(super) fn undo(app: &mut App) {
     let st = &app.wallets.imports.inbox;
-    if active(app) && !st.working() && st.undoable() {
+    if active(app) && !st.working() && !st.runs.is_empty() {
         app.wallets.imports.inbox.undoing = true;
         take_back(app);
     }
@@ -616,7 +599,6 @@ fn undone(app: &mut App, r: &Reply) {
         return;
     }
     for key in &run.files {
-        st.known.remove(key);
         st.undone.insert(key.clone());
     }
     st.stop(run.files);
@@ -651,13 +633,19 @@ fn look_again(app: &mut App) {
     super::again(app);
 }
 
-/// The user's answer about a held row: it counts, or stays out for good.
+/// The user's answer about a held row: it stays out for good, or it counts. Beside the row it may
+/// repeat, counting means both are real.
 pub(super) fn settle(app: &mut App, row: &str, counts: bool) {
     let st = &app.wallets.imports.inbox;
     if !active(app) || st.working() || st.answering.iter().any(|a| a.row == row) {
         return;
     }
-    let args = json!({"transaction":row,"excluded":!counts,"expected_scope":app.expected_scope()});
+    let mut args =
+        json!({"transaction":row,"excluded":!counts,"expected_scope":app.expected_scope()});
+    let held = st.held().into_iter().find(|(h, _)| h.transaction_id == row);
+    if counts && held.is_some_and(|(h, _)| h.other.is_some()) {
+        args["keep_other"] = json!(true);
+    }
     // Several rows are answered in a row, and each answer finds its own.
     let (_, ticket) = app.send_independent(SETTLE, args, SETTLE_TAG);
     let st = &mut app.wallets.imports.inbox;
@@ -683,10 +671,20 @@ fn settled(app: &mut App, r: &Reply) {
             Some("inbox-settle"),
         );
     }
+    let set_aside = r.data["set_aside"].is_string();
     for entry in st.results.values_mut().flatten() {
         let before = entry.held_rows.len();
         entry.held_rows.retain(|h| h.transaction_id != done.row);
         entry.held = entry.held.saturating_sub(before - entry.held_rows.len());
+    }
+    if set_aside {
+        // Two rows of one movement never count twice, and the user learns which way it went.
+        app.toast(
+            ToastTone::Info,
+            &t("connections:inbox.setAside"),
+            None,
+            Some("inbox-settle"),
+        );
     }
     app.refresh_reads();
 }
@@ -776,9 +774,6 @@ fn checked_plan(app: &App, r: &Reply, args: Value) -> Option<Plan> {
                 return None;
             }
         }
-    }
-    for entry in &mut plan.items {
-        inbox.mark(entry);
     }
     plan.args = args;
     plan.about = sent;
@@ -878,21 +873,19 @@ fn applied(app: &mut App, r: &Reply) {
         let mut entry = answer.and_then(|i| Entry::deserialize(i).ok()).or(known);
         if let Some(entry) = &mut entry {
             entry.new_wallet |= new;
-            st.mark(entry);
         }
         st.undone.remove(&key);
-        st.known.insert(key.clone());
         st.results.insert(key.clone(), entry);
         files.push(key);
     }
     if let Some(undo) = r.data["undo"].as_str() {
-        let entries = files.iter().filter_map(|key| st.results.get(key)?.as_ref());
-        let brought = entries.into_iter().any(|e| !e.idle());
         st.runs.push(Run {
-            brought,
             undo: undo.to_owned(),
             files,
         });
+    } else if let Some(run) = st.runs.last_mut() {
+        // It brought nothing, so it goes with the one before it.
+        run.files.extend(files);
     }
     st.behind = maint::journal_step_needs_attention(&r.data["journals"]);
     if let Some(journals) = r.data.get("journals") {

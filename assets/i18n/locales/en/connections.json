@@ -137,12 +137,24 @@
     "countIt": "Count it",
     "heldLike": "Probably the same as in {{label}}: {{date}}, {{amount}}",
     "heldWhy": {
+      "other_amount": "Another entry at that time has a different amount",
+      "covered": "Your tax tool covers this time but does not have it",
+      "order": "An order whose transaction is missing",
+      "spent_elsewhere": "The coins were spent elsewhere",
+      "lightning_network_unproven": "Nothing proves which network this was on",
+      "payjoin_amount_unverified": "A Payjoin whose amount is not certain",
+      "negative_amount": "The amount is negative",
       "other": "Kassiber cannot tell whether your book has it already"
     },
     "settleFailed": "The answer was not saved.",
     "more_one": "{{count}} more",
     "more_other": "{{count}} more",
-    "showAll": "Show all"
+    "showAll": "Show all",
+    "heldAmount": "{{label}} has another amount at that time: {{amount}}",
+    "bothReal": "Both are real",
+    "setAside": "It counts now. The entry it repeats stays out.",
+    "leftSwap_one": "{{count}} swap your book may already have left out",
+    "leftSwap_other": "{{count}} swaps your book may already have left out"
   },
   "accountGroups": {
     "accounts": "Accounts",

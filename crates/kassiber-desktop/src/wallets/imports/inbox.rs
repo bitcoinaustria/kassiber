@@ -53,8 +53,6 @@ pub(super) struct State {
     stopped: BTreeSet<String>,
     /// Those of them an Undo took out of the book.
     undone: BTreeSet<String>,
-    /// Contents imported since the page was opened: they bring nothing new a second time.
-    known: BTreeSet<String>,
     /// The rows held for review are unfolded under the headline.
     reviewing: bool,
     /// Every file left out is named, however many.
@@ -129,6 +127,9 @@ struct Item {
     rows: Option<usize>,
     coverage: Option<Coverage>,
     digest: Option<String>,
+    /// Rows that cannot be read may stay out: no other row depends on them.
+    #[serde(default)]
+    can_skip: bool,
     #[serde(default)]
     overlaps: Vec<Overlap>,
 }
@@ -256,7 +257,6 @@ impl State {
             results: old.results,
             stopped: old.stopped,
             undone: old.undone,
-            known: old.known,
             reviewing: old.reviewing,
             answering: old.answering,
             runs: old.runs,
@@ -583,7 +583,6 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
     if fresh {
         *st = State {
             go: st.go.take(),
-            known: std::mem::take(&mut st.known),
             ..State::default()
         };
     } else if let Some(plan) = &mut st.plan {

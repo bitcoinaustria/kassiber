@@ -31,11 +31,11 @@ fn held() -> Value {
     let like = |label: &str, date: &str, amount: &str| json!({"label":label,"date":date,"amount":amount,"asset":"BTC"});
     json!([
         {"transaction_id":"h1","date":"2024-01-02T10:00:00Z","direction":"inbound","amount":"0.02000000",
-            "asset":"BTC","reason":"amount","other":like("CoinTracking", "2024-01-02", "0.0201")},
+            "asset":"BTC","reason":"repeats","other":like("CoinTracking", "2024-01-02", "0.0201")},
         {"transaction_id":"h2","date":"2024-07-09T08:12:00Z","direction":"outbound","amount":"0.00500000",
-            "asset":"BTC","reason":"amount","other":like("Cold Storage 2024", "2024-07-10", "0.00499")},
+            "asset":"BTC","reason":"other_amount","other":like("Cold Storage 2024", "2024-07-09", "0.0045")},
         {"transaction_id":"h3","date":"2025-03-14T17:40:00Z","direction":"inbound","amount":"1.25",
-            "asset":"ETH","reason":"unclear","other":null},
+            "asset":"ETH","reason":"covered","other":null},
     ])
 }
 
@@ -82,7 +82,6 @@ fn import(app: &mut App, files: &[usize]) {
     st.runs.push(batch::Run {
         undo: "scene".into(),
         files: keys,
-        brought: true,
     });
 }
 
@@ -372,7 +371,10 @@ pub(in crate::wallets::imports) fn scene_gaps(app: &mut App) {
     ];
     let mut files = vec![
         file(1, "bisq-transactions.csv", "bisq_csv", 7, "", ""),
-        file(2, "bitstamp-2024.csv", "bitstamp_csv", 48, "", ""),
+        with(
+            file(2, "bitstamp-2024.csv", "bitstamp_csv", 48, "", ""),
+            json!({"can_skip":true}),
+        ),
     ];
     files.extend((3..).zip(names).map(|(index, name)| out(index, name)));
     let decisions = vec![

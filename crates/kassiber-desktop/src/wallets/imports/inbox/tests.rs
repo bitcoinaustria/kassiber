@@ -298,11 +298,11 @@ fn held_rows_are_answered_on_the_page() {
     batch::settle(&mut a, "t1", true);
     batch::settle(&mut a, "t3", true);
     let scope = a.expected_scope();
-    let args = |id: &str, excluded: bool| json!({"transaction":id,"excluded":excluded,"expected_scope":scope});
-    assert_eq!(
-        sent(&a, SETTLE),
-        vec![&args("t1", true), &args("t3", false)]
-    );
+    // Beside the row it may repeat, counting it means that both are real.
+    let out = json!({"transaction":"t1","excluded":true,"expected_scope":scope});
+    let both =
+        json!({"transaction":"t3","excluded":false,"keep_other":true,"expected_scope":scope});
+    assert_eq!(sent(&a, SETTLE), vec![&out, &both]);
     // The second answer comes first, and the first is refused: that row stays.
     let ids = waiting(&a, SETTLE);
     drop_answers(&mut a);
@@ -318,6 +318,25 @@ fn held_rows_are_answered_on_the_page() {
     batch::settle(&mut a, "t2", false);
     assert_eq!(sent(&a, SETTLE).len(), 2);
     assert_eq!(sent(&a, APPLY).len(), 1);
+}
+
+/// Alone, a row just counts. Where the core set another aside for it, the user hears of it.
+#[test]
+fn a_held_row_without_another_is_simply_counted() {
+    let mut a = two();
+    let mut answer = done(&[1, 2], "u1");
+    answer["items"][0]["held"] = json!(1);
+    answer["items"][0]["held_rows"] = json!([{"transaction_id":"t1","date":"2024-01-02",
+        "direction":"inbound","amount":"0.02","asset":"BTC","reason":"covered","other":null}]);
+    deliver(&mut a, APPLY, answer);
+    batch::settle(&mut a, "t1", true);
+    let scope = a.expected_scope();
+    let args = json!({"transaction":"t1","excluded":false,"expected_scope":scope});
+    assert_eq!(sent(&a, SETTLE), vec![&args]);
+    let toasts = a.toasts.len();
+    answered(&mut a, SETTLE, json!({"updated":true,"set_aside":"t9"}));
+    assert_eq!(a.toasts.len(), toasts + 1);
+    assert!(held(&mut a).is_empty());
 }
 
 /// An answer still counts when the page was left before it came.
@@ -545,36 +564,39 @@ fn a_file_dropped_again_is_already_there() {
     assert_eq!(st(&mut a).total().imported, 3);
     drop_in(&mut a, &["/one.csv"]);
     deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
-    // The core touched a row up, which nobody can see.
     let mut nothing = planned(1, "bitstamp_csv", "Bitstamp", Some("made"));
     nothing["imported"] = json!(0);
+    nothing["updated"] = json!(0);
     deliver(&mut a, PLAN, plan(vec![nothing.clone()], vec![question()]));
     assert_eq!(sent(&a, APPLY)[1]["selected"], json!([1]));
-    deliver(&mut a, APPLY, json!({"items":[nothing],"undo":"u2"}));
+    deliver(&mut a, APPLY, json!({"items":[nothing],"undo":null}));
     let total = st(&mut a).total();
     assert_eq!((total.imported, total.updated), (0, 0));
     assert!(st(&mut a).results["hash-1"].as_ref().unwrap().idle());
-    // The earlier import can still be undone, after the one that brought nothing.
+    // The earlier import can still be undone, and then the file is new again.
     batch::undo(&mut a);
-    deliver(&mut a, UNDO, json!({"removed":0}));
     deliver(&mut a, UNDO, json!({"removed":3}));
-    assert!(st(&mut a).known.is_empty() && st(&mut a).undone.contains("hash-1"));
+    assert!(st(&mut a).undone.contains("hash-1"));
 }
 
-/// An import that brought nothing leaves nothing to take back, whatever the core calls it.
+/// What a second import found in the book is gone again with the first one's Undo.
 #[test]
-fn there_is_no_undo_for_nothing_new() {
-    let mut a = imported();
-    drop_in(&mut a, &["/exports"]);
-    let files = json!([ready(1, "bitstamp_csv")]);
-    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
-    let mut nothing = planned(1, "bitstamp_csv", "Bitstamp", Some("made"));
+fn undo_takes_an_import_that_brought_nothing_along() {
+    let mut a = half();
+    deliver(&mut a, APPLY, done(&[1], "u1"));
+    let question = json!({"index":2,"need":"wallet","wallets":["w1"]});
+    deliver(&mut a, PLAN, plan(vec![], vec![question]));
+    batch::choose(&mut a, 2, |c| c.wallet = Some("w1".into()));
+    let mut nothing = planned(2, "cointracking_csv", "Bitstamp", Some("w1"));
     nothing["imported"] = json!(0);
+    nothing["updated"] = json!(0);
     deliver(&mut a, PLAN, plan(vec![nothing.clone()], vec![]));
-    deliver(&mut a, APPLY, json!({"items":[nothing],"undo":"u2"}));
-    assert!(!st(&mut a).undoable());
+    deliver(&mut a, APPLY, json!({"items":[nothing],"undo":null}));
     batch::undo(&mut a);
-    assert!(sent(&a, UNDO).is_empty());
+    deliver(&mut a, UNDO, json!({"removed":3}));
+    assert_eq!(sent(&a, UNDO).len(), 1);
+    assert_eq!(stopped(&mut a), ["hash-1", "hash-2"]);
+    assert!(st(&mut a).results.is_empty() && !st(&mut a).working());
 }
 
 #[test]
@@ -605,6 +627,11 @@ fn undone_files_are_told_from_those_that_never_were_in() {
 #[test]
 fn the_other_rows_of_a_file_are_imported_when_asked() {
     let mut a = planning();
+    // Only where the core says that no other row depends on it.
+    let can = |a: &mut App| st(a).item(1).unwrap().can_skip;
+    assert!(!can(&mut a));
+    st(&mut a).preview.as_mut().unwrap().files[0].can_skip = true;
+    assert!(can(&mut a));
     let bad = json!({"index":1,"need":"rows","detail":{"row":2,"reason":"date"}});
     deliver(&mut a, PLAN, plan(vec![], vec![bad]));
     assert!(sent(&a, APPLY).is_empty());
@@ -837,7 +864,6 @@ fn an_undo_goes_on_only_in_view_and_never_twice() {
         batch::Run {
             undo: "u0".into(),
             files: vec![],
-            brought: true,
         },
     );
     batch::undo(&mut a);

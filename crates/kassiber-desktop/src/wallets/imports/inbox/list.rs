@@ -92,6 +92,7 @@ fn reasons(rows: &[LeftOut]) -> Vec<String> {
             "fiat_only" => "connections:inbox.leftFiat",
             "zero" => "connections:inbox.leftZero",
             "unreadable" => "connections:inbox.leftUnreadable",
+            "unclear_swap" => "connections:inbox.leftSwap",
             _ => "connections:inbox.leftOther",
         };
         tc(key, r.count, &[])
@@ -650,7 +651,7 @@ fn decide(
             .unwrap_or_else(|| t("connections:inbox.zone")),
         Need::Overlap => t("connections:inbox.take"),
         Need::Columns => t("connections:inbox.columns"),
-        Need::Rows if bad_row(decision).is_some() => t("connections:inbox.skipRows"),
+        Need::Rows if item.can_skip => t("connections:inbox.skipRows"),
         Need::Rows => t("connections:inbox.again"),
         Need::Companion => t("connections:inbox.addFile"),
         Need::Review => t("connections:inbox.review"),
@@ -664,7 +665,7 @@ fn decide(
     let anchor = format!("inbox-need-{index}");
     let action =
         pill(tk, anchor.clone(), &label, menu.is_some()).label(format!("{label} · {}", name(item)));
-    let skips = bad_row(decision).is_some();
+    let skips = item.can_skip;
     let action = match menu {
         Some(menu) => action.menu_trigger(st.menu == Some(menu), move |a: &mut App| {
             toggle_menu(a, menu)
@@ -1169,23 +1170,29 @@ fn day(date: &str) -> String {
 
 /// Why a row waits, in one sentence.
 fn held_why(row: &Held) -> String {
-    if let Some(other) = &row.other {
-        let amount = coins(&other.amount, &other.asset);
-        return tr(
-            "connections:inbox.heldLike",
-            &[
-                ("label", &other.label),
-                ("date", &day(&other.date)),
-                ("amount", &amount),
-            ],
-        );
-    }
-    let key = format!("connections:inbox.heldWhy.{}", row.reason);
-    t(if has(&key) {
-        &key
+    let words = |key: String| {
+        t(if has(&key) {
+            &key
+        } else {
+            "connections:inbox.heldWhy.other"
+        })
+    };
+    let Some(other) = &row.other else {
+        return words(format!("connections:inbox.heldWhy.{}", row.reason));
+    };
+    let key = if row.reason == "other_amount" {
+        "connections:inbox.heldAmount"
     } else {
-        "connections:inbox.heldWhy.other"
-    })
+        "connections:inbox.heldLike"
+    };
+    tr(
+        key,
+        &[
+            ("label", &other.label),
+            ("date", &day(&other.date)),
+            ("amount", &coins(&other.amount, &other.asset)),
+        ],
+    )
 }
 
 /// Rows held for review, one question each: leave it out, or count it.
@@ -1222,7 +1229,9 @@ fn held_row(st: &State, tk: &Tk, place: &str, held: &Held, label: &str) -> El {
     let said = format!("{date} · {amount} · {label}");
     let idle = !st.working() && !st.answering.iter().any(|a| a.row == *id);
     let answer = |counts: bool| {
-        let words = t(if counts {
+        let words = t(if counts && held.other.is_some() {
+            "connections:inbox.bothReal"
+        } else if counts {
             "connections:inbox.countIt"
         } else {
             "connections:inbox.leaveOut"
@@ -1407,7 +1416,7 @@ fn summary(app: &App, tk: &Tk) -> El {
     if imported && total.imported > 0 {
         actions = actions.child(transactions(st, tk));
     }
-    if st.undoable() {
+    if !st.runs.is_empty() {
         actions = actions.child(
             button(
                 tk,
