@@ -49,7 +49,7 @@ blockchain first and only counts the link as stated if it finds none.
 - That a chosen policy fits the taxpayer.
 
 So no checker calls a report genuine or unchanged. It says which totals are
-right, for which file the proof was made, and what it did not check.
+right and what it did not check, and refuses a proof made for another file.
 
 ## Checking one
 

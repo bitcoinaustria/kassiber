@@ -576,7 +576,6 @@ fn facts(proven: &Proven, hidden: bool) -> Vec<Fact> {
     if proven.test_network {
         facts.push(fact(false, "proofTestNetwork", vec![]));
     }
-    facts.push(fact(true, "proofFile", vec![say("proofFileOnly")]));
     facts
 }
 
