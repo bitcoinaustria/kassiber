@@ -743,18 +743,13 @@ pub fn report(
             let amount = i128::from(int(row, "amount"));
             let fee = i128::from(int(row, "fee"));
             let includes_fee = int(row, "amount_includes_fee") != 0;
-            let direction = text(row, "direction").trim().to_ascii_lowercase();
-            let delta = match direction.as_str() {
-                "inbound" => amount,
-                "outbound" => {
-                    if includes_fee {
-                        -amount
-                    } else {
-                        -amount - fee
-                    }
-                }
-                _ => 0,
-            };
+            let delta = kassiber_pydecimal::RowAmounts::from_row(
+                &text(row, "direction"),
+                amount,
+                fee,
+                includes_fee,
+            )
+            .wallet_delta;
             *wallet_qty.entry((wallet_id, asset.clone())).or_insert(0) += delta;
             *global_asset_qty.entry(asset).or_insert(0) += delta;
         }

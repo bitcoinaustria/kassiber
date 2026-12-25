@@ -15,16 +15,9 @@ pub(crate) fn collect(
     crate::jp_tax::model(conn, profile, wallet)
 }
 
-fn exact(row: &Value, key: &str) -> Cell {
-    match value(row, key) {
-        Value::Str(raw) => raw
-            .as_str()
-            .and_then(|raw| raw.parse::<Decimal>().ok())
-            .map(Cell::Fiat)
-            .unwrap_or(Cell::Empty),
-        _ => Cell::Empty,
-    }
-}
+use super::{
+    accent_note as note, exact_btc as quantity, exact_fiat as exact, plain_table as table,
+};
 
 /// A whole-yen figure of the return, as an integer.
 fn yen(row: &Value, key: &str) -> Cell {
@@ -36,31 +29,6 @@ fn yen(row: &Value, key: &str) -> Cell {
             .map(Cell::Count)
             .unwrap_or(Cell::Fiat(d)),
         other => other,
-    }
-}
-
-fn quantity(row: &Value, key: &str) -> Cell {
-    match exact(row, key) {
-        Cell::Fiat(d) => Cell::Btc(d),
-        other => other,
-    }
-}
-
-fn table(id: &'static str, title: String, columns: Vec<Column>, rows: Vec<Vec<Cell>>) -> Block {
-    Block::Table(Table {
-        id,
-        title,
-        columns,
-        rows,
-        total: None,
-        note: String::new(),
-    })
-}
-
-fn note(text: impl Into<String>, accent: bool) -> Block {
-    Block::Note {
-        text: text.into(),
-        accent,
     }
 }
 

@@ -241,14 +241,16 @@ pub(super) fn validate(
     result.insert("transaction_coverage".into(), Value::Array(coverage));
     Ok(Value::Object(result))
 }
-pub(super) fn principal(row: &Value) -> Result<BigInt, Error> {
+pub(super) fn amounts(row: &Value) -> Result<kassiber_pydecimal::RowAmounts<BigInt>, Error> {
     let amount = big(&integer(or(&row["amount"], &json!(0)))?);
     let fee = big(&integer(or(&row["fee"], &json!(0)))?);
-    if text(&row["direction"]).py_strip().py_lower() == "outbound"
-        && truth(&row["amount_includes_fee"])
-    {
-        Ok(amount - fee)
-    } else {
-        Ok(amount)
-    }
+    Ok(kassiber_pydecimal::RowAmounts::from_row(
+        &text(&row["direction"]),
+        amount,
+        fee,
+        truth(&row["amount_includes_fee"]),
+    ))
+}
+pub(super) fn principal(row: &Value) -> Result<BigInt, Error> {
+    Ok(amounts(row)?.principal)
 }

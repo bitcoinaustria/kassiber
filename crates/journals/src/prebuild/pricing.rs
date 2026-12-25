@@ -794,7 +794,7 @@ fn counter_legs(
     ))?;
     // A pair that converts only part of its source transaction (a reviewed
     // `out_amount`): the counter-leg is no copy of the whole leg's value.
-    let mut partial = conn.prepare_cached(
+    let mut partial = conn.prepare_cached(&format!(
         "SELECT EXISTS(SELECT 1 FROM custody_component_economic_terms term
             JOIN custody_component_legs source ON source.id=term.source_leg_id
             JOIN custody_component_legs target ON target.id=term.target_leg_id
@@ -803,10 +803,9 @@ fn counter_legs(
             AND COALESCE(source.anchor_transaction_id,source.transaction_id)=?
             AND COALESCE(target.anchor_transaction_id,target.transaction_id)=?
             AND term.reviewed_source_amount_msat IS NOT NULL
-            AND term.reviewed_source_amount_msat != CASE
-                WHEN tx.direction='outbound' AND COALESCE(tx.amount_includes_fee,0)!=0
-                THEN tx.amount-COALESCE(tx.fee,0) ELSE tx.amount END)",
-    )?;
+            AND term.reviewed_source_amount_msat != {})",
+        kassiber_pydecimal::principal_msat_sql("tx")
+    ))?;
     let mut update = conn.prepare_cached("UPDATE transactions SET fiat_rate=?,fiat_value=?,fiat_price_source='rates_cache',fiat_rate_exact=?,fiat_value_exact=?,
         pricing_source_kind=?,pricing_provider=?,pricing_pair=?,pricing_timestamp=?,pricing_fetched_at=?,
         pricing_granularity=?,pricing_method='swap_counter_leg',pricing_external_ref=NULL,pricing_quality=? WHERE id=?")?;

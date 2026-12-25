@@ -154,7 +154,7 @@ pub fn coverage_settling(conn: &Connection, args: &Value, settled: &Settled<'_>)
             |r| r.get(0),
         )
         .map_err(sql_error)?;
-    let mut rows=query(conn,&format!("SELECT t.id,t.external_id,t.occurred_at,t.direction,t.asset,t.amount,t.fiat_currency,w.label AS wallet FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE t.profile_id=? AND t.excluded=0 AND (t.amount>0 OR t.fee>0) AND {} ORDER BY t.occurred_at,t.created_at,t.id",providers::missing_price_sql("t.")),[&profile])?;
+    let mut rows=query(conn,&format!("SELECT t.id,t.external_id,t.occurred_at,t.direction,t.asset,t.amount,t.fiat_currency,w.label AS wallet FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE t.profile_id=? AND t.excluded=0 AND (t.amount>0 OR t.fee>0) AND {} AND NOT {} ORDER BY t.occurred_at,t.created_at,t.id",providers::missing_price_sql("t."),providers::own_transfer_receipt_sql("t")),[&profile])?;
     let missing: std::collections::BTreeSet<String> = rows
         .iter()
         .filter_map(|row| text(row, "id").map(str::to_owned))

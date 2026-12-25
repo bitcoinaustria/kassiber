@@ -447,11 +447,13 @@ fn build<F: crate::fields::Fields + ?Sized>(
     } else {
         Direction::Inbound
     };
-    let principal = if direction == Direction::Outbound && includes_fee {
-        &amount - &fee
-    } else {
-        amount.clone()
-    };
+    let principal = kassiber_pydecimal::RowAmounts::from_row(
+        direction.text(),
+        amount.clone(),
+        fee.clone(),
+        includes_fee,
+    )
+    .principal;
     Ok(Observation {
         transaction: pool.string(&transaction),
         event: pool.event(key),

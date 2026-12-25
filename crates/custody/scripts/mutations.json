@@ -8385,8 +8385,8 @@
   {
     "id": "native11-fee-amount",
     "file": "crates/custody/src/interpretation/matcher.rs",
-    "find": "number(&(a-b+fee))",
-    "replace": "number(&(a-b))",
+    "find": "kassiber_pydecimal::RowAmounts::from_row(\"outbound\", a, fee, includes_fee).wallet_movement;",
+    "replace": "kassiber_pydecimal::RowAmounts::from_row(\"outbound\", a, fee, includes_fee).principal;",
     "expect_failing": [
       "native_matcher_helper_vectors"
     ],
@@ -8485,8 +8485,8 @@
   {
     "id": "native11-fee-included",
     "file": "crates/custody/src/interpretation/matcher.rs",
-    "find": "if codec::truth(&out[\"amount_includes_fee\"]) {",
-    "replace": "if false {",
+    "find": "let includes_fee = codec::truth(&out[\"amount_includes_fee\"]);",
+    "replace": "let includes_fee = false;",
     "expect_failing": [
       "native_matcher_helper_vectors"
     ],
@@ -8545,8 +8545,8 @@
   {
     "id": "REC-RECONCILIATION-01",
     "file": "crates/custody/src/interpretation/reconciliation.rs",
-    "find": "observation[\"direction\"] == \"outbound\"",
-    "replace": "observation[\"direction\"] != \"outbound\"",
+    "find": "observation[\"direction\"].as_str().unwrap_or(\"\"),",
+    "replace": "\"inbound\",",
     "rule": "Invert the Python admission or allocation branch: observation[\"direction\"] == \"outbound\".",
     "expect_failing": [
       "reconciliation_helper_vectors"
@@ -9535,8 +9535,8 @@
   {
     "id": "REC-RECONCILIATION-43",
     "file": "crates/custody/src/interpretation/reconciliation.rs",
-    "find": "&& codec::truth(&observation[\"amount_includes_fee\"])",
-    "replace": "&& !codec::truth(&observation[\"amount_includes_fee\"])",
+    "find": "let includes_fee = codec::truth(&observation[\"amount_includes_fee\"]);",
+    "replace": "let includes_fee = !codec::truth(&observation[\"amount_includes_fee\"]);",
     "rule": "Subtract included fees only for fee-inclusive outbound principal.",
     "expect_failing": [
       "reconciliation_helper_vectors"
@@ -9875,8 +9875,8 @@
   {
     "id": "GAP-014",
     "file": "crates/custody/src/gaps/normalize.rs",
-    "find": "outbound && truthy(&row[\"amount_includes_fee\"])",
-    "replace": "outbound && !truthy(&row[\"amount_includes_fee\"])",
+    "find": "truthy(&row[\"amount_includes_fee\"]),",
+    "replace": "!truthy(&row[\"amount_includes_fee\"]),",
     "rule": "Subtract included fees exactly once from the source principal.",
     "expect_failing": [
       "gaps_search_vectors"
@@ -9885,8 +9885,8 @@
   {
     "id": "GAP-015",
     "file": "crates/custody/src/gaps/normalize.rs",
-    "find": "&principal + &fee",
-    "replace": "principal.clone()",
+    "find": "let (principal, fee, debit) = (amounts.principal, amounts.fee, amounts.wallet_movement);",
+    "replace": "let (principal, fee, debit) = (amounts.principal.clone(), amounts.fee, amounts.principal);",
     "rule": "Keep the wallet debit equal to principal plus its known fee.",
     "expect_failing": [
       "gaps_search_vectors"
@@ -11005,8 +11005,8 @@
   {
     "id": "quantity-admission-included-principal",
     "file": "crates/custody/src/quantity/mod.rs",
-    "find": "\n            amount - exact(&v[\"fee_msat\"])?",
-    "replace": "amount + exact(&v[\"fee_msat\"])?",
+    "find": "Ok(amounts(v, includes_fee, includes_fee)?.principal)",
+    "replace": "Ok(amounts(v, includes_fee, includes_fee)?.wallet_movement)",
     "expect_failing": [
       "quantity_arbitration_vectors"
     ],
@@ -11015,8 +11015,8 @@
   {
     "id": "quantity-admission-inbound-delta",
     "file": "crates/custody/src/quantity/mod.rs",
-    "find": "if v[\"direction\"] == \"inbound\" {\n        amount",
-    "replace": "if v[\"direction\"] == \"inbound\" {\n        -amount",
+    "find": "Ok(amounts(v, includes_fee, on_top)?.wallet_delta)",
+    "replace": "Ok(-amounts(v, includes_fee, on_top)?.wallet_delta)",
     "expect_failing": [
       "quantity_arbitration_vectors"
     ],
@@ -11025,8 +11025,8 @@
   {
     "id": "quantity-admission-inclusive-delta",
     "file": "crates/custody/src/quantity/mod.rs",
-    "find": "} else if codec::truth(&v[\"amount_includes_fee\"]) {\n        -amount",
-    "replace": "} else if codec::truth(&v[\"amount_includes_fee\"]) {\n        -amount - exact(&v[\"fee_msat\"])?",
+    "find": "Ok(amounts(v, includes_fee, on_top)?.wallet_delta)",
+    "replace": "Ok(amounts(v, false, true)?.wallet_delta)",
     "expect_failing": [
       "quantity_arbitration_vectors"
     ],
@@ -11035,8 +11035,8 @@
   {
     "id": "quantity-admission-exclusive-delta",
     "file": "crates/custody/src/quantity/mod.rs",
-    "find": "\n        -amount - exact(&v[\"fee_msat\"])?",
-    "replace": "-amount + exact(&v[\"fee_msat\"])?",
+    "find": "let on_top = v[\"direction\"] != \"inbound\" && !includes_fee;",
+    "replace": "let on_top = v[\"direction\"] == \"never\" && !includes_fee;",
     "expect_failing": [
       "quantity_arbitration_vectors"
     ],
@@ -17175,8 +17175,8 @@
   {
     "id": "R2-review-audit-holds-21",
     "file": "crates/custody/src/quantity/holds.rs",
-    "find": "if text(&o[\"direction\"]).py_strip().py_lower() == \"outbound\"",
-    "replace": "if text(&o[\"direction\"]).py_strip().py_lower() != \"outbound\"",
+    "find": "&text(&o[\"direction\"]),",
+    "replace": "\"inbound\",",
     "expect_failing": [
       "quantity_operator_audit_vectors"
     ],
@@ -17805,8 +17805,8 @@
   {
     "id": "R2-review-audit-mod-34",
     "file": "crates/custody/src/quantity/mod.rs",
-    "find": "if v[\"direction\"] == \"outbound\" && codec::truth(&v[\"amount_includes_fee\"]) {",
-    "replace": "if v[\"direction\"] != \"outbound\" && codec::truth(&v[\"amount_includes_fee\"]) {",
+    "find": "Ok(amounts(v, includes_fee, includes_fee)?.principal)",
+    "replace": "Ok(amounts(v, !includes_fee, true)?.principal)",
     "expect_failing": [
       "quantity_operator_audit_vectors"
     ],
@@ -17815,8 +17815,8 @@
   {
     "id": "R2-review-audit-mod-43",
     "file": "crates/custody/src/quantity/mod.rs",
-    "find": "Ok(if v[\"direction\"] == \"inbound\" {",
-    "replace": "Ok(if v[\"direction\"] != \"inbound\" {",
+    "find": "let on_top = v[\"direction\"] != \"inbound\" && !includes_fee;",
+    "replace": "let on_top = v[\"direction\"] == \"inbound\" && !includes_fee;",
     "expect_failing": [
       "quantity_operator_audit_vectors"
     ],
@@ -18325,8 +18325,8 @@
   {
     "id": "projection2-included-principal",
     "file": "crates/custody/src/finalized_projection/payouts.rs",
-    "find": "amount - fee",
-    "replace": "amount + fee",
+    "find": "codec::truth(&row[\"amount_includes_fee\"]),",
+    "replace": "false,",
     "expect_failing": [
       "projection_payout_admission_vectors"
     ],
@@ -20887,8 +20887,8 @@
   {
     "id": "native-support-principal",
     "file": "crates/custody/src/components/commitments.rs",
-    "find": "&amount - &fee",
-    "replace": "amount.clone()",
+    "find": "        includes_fee,\n    )\n    .principal;",
+    "replace": "        false,\n    )\n    .principal;",
     "expect_failing": [
       "native_support_preserves_observation_admission_and_hashes"
     ],
@@ -21780,8 +21780,8 @@
   {
     "id": "exact-duplicate-fee-fold",
     "file": "crates/custody/src/evidence.rs",
-    "find": "Some(crate::quantity::number(&(amount + fee)))",
-    "replace": "Some(crate::quantity::number(&amount))",
+    "find": "                    .wallet_movement;\n                    result[i].amount = Some(crate::quantity::number(&movement));",
+    "replace": "                    .principal;\n                    result[i].amount = Some(crate::quantity::number(&movement));",
     "expect_failing": [
       "duplicate_fee_keeper"
     ],

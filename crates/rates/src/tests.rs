@@ -832,3 +832,62 @@ fn archive_member_reader_matches_file_names_and_refuses_duplicates() {
     .unwrap();
     assert!(read_kraken_archive_member(&path, "XBTEUR_60.csv").is_err());
 }
+
+#[test]
+fn own_transfer_receipt_is_not_missing_price_in_coverage_but_still_syncs_rates() {
+    let (_r, b) = book();
+    let c = b.connection();
+    c.execute_batch(
+        "INSERT INTO workspaces(id,label,created_at) VALUES('w','W','now');
+         INSERT INTO profiles(id,workspace_id,label,fiat_currency,created_at) VALUES('p','w','P','EUR','now');
+         INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES
+             ('a','w','p','A','custom','{}','now'),
+             ('b','w','p','B','custom','{}','now');
+         INSERT INTO settings(key,value) VALUES('context_profile','p'),('context_workspace','w');
+         INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,fingerprint,occurred_at,confirmed_at,direction,asset,amount,fee,fiat_currency,fiat_rate,fiat_value,kind,created_at) VALUES
+             ('buy','w','p','a','tx1','fp1','2024-01-01T10:00:00Z','2024-01-01T10:00:00Z','inbound','BTC',100000000000,0,'EUR',50000,50000,'buy','now'),
+             ('send','w','p','a','tx2','fp2','2024-02-01T10:00:00Z','2024-02-01T10:00:00Z','outbound','BTC',40000000000,20000000,'EUR',58000,23200,'withdrawal','now'),
+             ('recv','w','p','b','tx2','fp3','2024-02-01T10:00:00Z','2024-02-01T10:00:00Z','inbound','BTC',40000000000,0,NULL,NULL,NULL,'deposit','now');
+         INSERT INTO custody_components(id,lineage_id,workspace_id,profile_id,revision,component_type,conservation_mode,state,created_at) VALUES
+             ('comp','lin','w','p',1,'transfer','quantity','active','now');
+         INSERT INTO custody_component_legs(id,component_id,workspace_id,profile_id,ordinal,role,rail,asset,exposure,conservation_unit,amount_msat,transaction_id,anchor_transaction_id,wallet_id,created_at) VALUES
+             ('leg-src','comp','w','p',0,'source','onchain','BTC','BTC','msat',40000000000,'send','send','a','now'),
+             ('leg-dst','comp','w','p',1,'destination','onchain','BTC','BTC','msat',40000000000,'recv','recv','b','now');",
+    )
+    .unwrap();
+    // Coverage / report readiness must not flag the linked own-transfer receipt as missing a price.
+    let cov = coverage(c, &args([("limit", Value::from(10))])).unwrap();
+    let summary = get(&cov, "summary").unwrap();
+    assert_eq!(
+        get(summary, "missing_price_transactions"),
+        Some(&Value::from(0))
+    );
+    assert_eq!(
+        get(summary, "cache_uncovered_missing"),
+        Some(&Value::from(0))
+    );
+    // Rate sync and history needs must still include the unpriced receipt so market rates get fetched.
+    let needs = history::needs(c, "p", 3_600_000_000, &|_, _| Ok(Default::default())).unwrap();
+    assert_eq!(needs.len(), 1);
+    assert_eq!(needs[0].pair, "BTC-EUR");
+    assert_eq!(needs[0].transactions, 1);
+    let minutes = providers::needed_minutes(c, &["BTC-EUR".to_string()]).unwrap();
+    assert_eq!(minutes["BTC-EUR"].len(), 1);
+    // Cross-asset swap receipt (conversion mode) still counts as missing a price.
+    c.execute_batch(
+        "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,fingerprint,occurred_at,confirmed_at,direction,asset,amount,fee,fiat_currency,fiat_rate,fiat_value,kind,created_at) VALUES
+             ('swap_out','w','p','a','tx3','fp4','2024-03-01T10:00:00Z','2024-03-01T10:00:00Z','outbound','BTC',10000000000,0,'EUR',60000,6000,'swap','now'),
+             ('swap_in','w','p','b','tx4','fp5','2024-03-01T10:00:00Z','2024-03-01T10:00:00Z','inbound','ETH',200000000000,0,NULL,NULL,NULL,'swap','now');
+         INSERT INTO custody_components(id,lineage_id,workspace_id,profile_id,revision,component_type,conservation_mode,state,created_at) VALUES
+             ('comp-swap','lin-swap','w','p',1,'conversion','conversion','active','now');
+         INSERT INTO custody_component_legs(id,component_id,workspace_id,profile_id,ordinal,role,rail,asset,exposure,conservation_unit,amount_msat,transaction_id,anchor_transaction_id,wallet_id,created_at) VALUES
+             ('swap-src','comp-swap','w','p',0,'source','onchain','BTC','BTC','msat',10000000000,'swap_out','swap_out','a','now'),
+             ('swap-dst','comp-swap','w','p',1,'destination','onchain','ETH','ETH','msat',200000000000,'swap_in','swap_in','b','now');",
+    )
+    .unwrap();
+    let cov = coverage(c, &args([("limit", Value::from(10))])).unwrap();
+    assert_eq!(
+        get(get(&cov, "summary").unwrap(), "missing_price_transactions"),
+        Some(&Value::from(1))
+    );
+}

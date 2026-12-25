@@ -78,7 +78,7 @@ pub(super) fn clone_base<R: Row + ?Sized>(
     let mut base = row.json().into_owned();
     let raw_amount = amount(row, "amount")?;
     let raw_fee = amount(row, "fee")?;
-    let full = kassiber_pydecimal::BigRowAmounts::from_row(
+    let full = kassiber_pydecimal::RowAmounts::from_row(
         &codec::text(row.at("direction")),
         raw_amount,
         raw_fee,

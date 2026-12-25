@@ -340,9 +340,9 @@ fn rates(
                 .filter_map(|r| kassiber_rates::time::parse(&text(&r, "timestamp")).filter(|ts| *ts < end).map(|ts| (ts, r)))
                 .collect();
             quotes.sort_by_key(|a| std::cmp::Reverse(a.0));
-            let cached = quotes.into_iter().next().map(|(_, r)| r);
-            if let Some(row) = cached {
-                if let Some(rate) = optional(&row, "rate")? {
+            let mut found_cache = false;
+            for (_, row) in quotes {
+                if let Some(rate) = optional(&row, "rate")?.filter(|r| *r > Decimal::zero()) {
                     result.insert(
                         asset.clone(),
                         dict([
@@ -358,32 +358,37 @@ fn rates(
                             ("timestamp", value(&row, "timestamp").clone()),
                         ]),
                     );
-                    continue;
+                    found_cache = true;
+                    break;
                 }
+            }
+            if found_cache {
+                continue;
             }
         }
         let params = std::iter::once(text(profile, "id"))
             .chain(spellings.iter().cloned())
             .chain(std::iter::once(period.end.clone()));
-        let sql = format!("SELECT occurred_at,{} AS amount,fiat_rate,fiat_rate_exact,fiat_value,fiat_value_exact FROM transactions WHERE profile_id=? AND excluded=0 AND asset IN ({}) AND occurred_at<? AND (fiat_rate IS NOT NULL OR fiat_value IS NOT NULL) AND {} ORDER BY {} LIMIT 1", kassiber_pydecimal::principal_msat_sql("transactions"), vec!["?";spellings.len()].join(","), kassiber_store::price_currency::price_in_book_currency_sql("transactions"), kassiber_store::transaction_order::transaction_order_sql("transactions", true));
-        if let Some(row) = rows(
+        let sql = format!("SELECT occurred_at,{} AS amount,fiat_rate,fiat_rate_exact,fiat_value,fiat_value_exact FROM transactions WHERE profile_id=? AND excluded=0 AND asset IN ({}) AND occurred_at<? AND (fiat_rate IS NOT NULL OR fiat_value IS NOT NULL) AND {} ORDER BY {}", kassiber_pydecimal::principal_msat_sql("transactions"), vec!["?";spellings.len()].join(","), kassiber_store::price_currency::price_in_book_currency_sql("transactions"), kassiber_store::transaction_order::transaction_order_sql("transactions", true));
+        for row in rows(
             conn,
             &sql,
             kassiber_store::rusqlite::params_from_iter(params),
-        )?
-        .first()
-        {
-            let rate = optional(row, "fiat_rate")?;
-            let cash = optional(row, "fiat_value")?;
+        )? {
+            let rate = optional(&row, "fiat_rate")?.filter(|r| *r > Decimal::zero());
+            let cash = optional(&row, "fiat_value")?.filter(|v| *v > Decimal::zero());
             let rate = match (rate, cash) {
-                (None, Some(cash)) if truthy(value(row, "amount")) => Some(
+                (Some(rate), _) => Some(rate),
+                (None, Some(cash)) if truthy(value(&row, "amount")) => Some(
                     cash.div(
-                        &Asset::new(spellings.first().unwrap()).quantity(&number(row, "amount"))?,
+                        &Asset::new(spellings.first().unwrap())
+                            .quantity(&number(&row, "amount"))?,
                         &DECIMAL,
                     )
                     .map_err(arithmetic)?,
-                ),
-                (rate, _) => rate,
+                )
+                .filter(|r| *r > Decimal::zero()),
+                (None, _) => None,
             };
             if let Some(rate) = rate {
                 result.insert(
@@ -391,9 +396,10 @@ fn rates(
                     dict([
                         ("rate", s(rate.to_string())),
                         ("source", s("transaction price")),
-                        ("timestamp", value(row, "occurred_at").clone()),
+                        ("timestamp", value(&row, "occurred_at").clone()),
                     ]),
                 );
+                break;
             }
         }
     }
@@ -752,17 +758,18 @@ pub(super) fn build(
         }
         let a = asset(&text(source, "asset"));
         let key = (text(source, "wallet"), a.id.clone());
-        let input = serde_json::json!({"direction":text(source,"direction"),"amount":int(source,"amount"),"fee":int(source,"fee"),"amount_includes_fee":truthy(value(source,"amount_includes_fee"))});
-        let amounts = kassiber_custody::components::review::boundary_amounts(&input)
-            .map_err(|e| AppError::new(e.code, e.message))?;
-        let amounts = kassiber_pytext::loads(&amounts.to_string()).unwrap();
-        let outbound =
-            kassiber_pytext::strip(&text(source, "direction")).to_lowercase() == "outbound";
-        let movement = number(&amounts, "wallet_movement_msat");
+        let direction = text(source, "direction");
+        let amounts = kassiber_pydecimal::RowAmounts::from_row(
+            &direction,
+            BigInt::from(int(source, "amount")),
+            BigInt::from(int(source, "fee")),
+            truthy(value(source, "amount_includes_fee")),
+        );
+        let outbound = kassiber_pydecimal::amounts::is_outbound(&direction);
         let delta = if outbound {
-            -movement.clone()
+            -amounts.wallet_movement.clone()
         } else {
-            movement.clone()
+            amounts.wallet_movement.clone()
         };
         if position < 0 {
             *observed_open.entry(key).or_default() += delta;
@@ -771,10 +778,10 @@ pub(super) fn build(
         act.count += 1;
         let flow = flows.entry(key).or_default();
         if outbound {
-            *flow.entry("outflow".into()).or_default() += number(&amounts, "principal_msat");
-            *flow.entry("fee".into()).or_default() += number(&amounts, "fee_msat");
+            *flow.entry("outflow".into()).or_default() += amounts.principal.clone();
+            *flow.entry("fee".into()).or_default() += amounts.fee;
         } else {
-            *flow.entry("inflow".into()).or_default() += movement;
+            *flow.entry("inflow".into()).or_default() += amounts.wallet_movement;
         }
         let tx = text(source, "id");
         let empty = Facts::default();
@@ -821,7 +828,7 @@ pub(super) fn build(
             "classification",
             s(classify(fact, swaps.contains(tx.as_str()))),
         );
-        let principal = number(&amounts, "principal_msat");
+        let principal = amounts.principal;
         a.add_quantity(&mut output, "amount", &principal)?;
         a.add_quantity(&mut output, "fee", &number(source, "fee"))?;
         a.add_quantity(&mut output, "net_change", &delta)?;

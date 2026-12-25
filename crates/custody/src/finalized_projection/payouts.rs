@@ -15,13 +15,13 @@ pub(super) fn valid(records: &Value, rows: &dyn Rows) -> Result<Value, String> {
         // Normalize amount then fee even on an inbound or fee-exclusive row.
         let amount = integer_big(&row["amount"])?;
         let fee = integer_big(&row["fee"])?;
-        let principal = if text(&row["direction"]).py_strip().py_lower() == "outbound"
-            && codec::truth(&row["amount_includes_fee"])
-        {
-            amount - fee
-        } else {
-            amount
-        };
+        let principal = kassiber_pydecimal::RowAmounts::from_row(
+            &text(&row["direction"]),
+            amount,
+            fee,
+            codec::truth(&row["amount_includes_fee"]),
+        )
+        .principal;
         let reviewed = if empty(&record["out_amount"]) {
             principal.clone()
         } else {

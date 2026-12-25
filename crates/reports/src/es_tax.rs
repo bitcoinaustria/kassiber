@@ -114,12 +114,8 @@ pub fn casilla(kind: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-fn add(a: &Decimal, b: &Decimal) -> Result<Decimal> {
-    a.add(b, &DECIMAL).map_err(arithmetic)
-}
-fn sub(a: &Decimal, b: &Decimal) -> Result<Decimal> {
-    a.sub(b, &DECIMAL).map_err(arithmetic)
-}
+use crate::layer_reads::exact;
+
 fn min(a: &Decimal, b: &Decimal) -> Decimal {
     if a < b {
         a.clone()
@@ -425,15 +421,6 @@ fn instant(raw: &str, zone: &calendar::Zone) -> Result<(i64, Date)> {
         .local_date(us)
         .map_err(|error| AppError::new("internal_error", error.to_string()))?;
     Ok((us, date))
-}
-
-fn exact(row: &Value, key: &str) -> Result<Decimal> {
-    let exact = value(row, &format!("{key}_exact"));
-    if truthy(exact) {
-        decimal(exact)
-    } else {
-        decimal(value(row, key))
-    }
 }
 
 /// An outbound kind that pays for goods or services rather than selling.

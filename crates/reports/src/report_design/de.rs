@@ -15,37 +15,10 @@ pub(crate) fn collect(
     crate::de_tax::model(conn, profile, wallet)
 }
 
-fn exact(row: &Value, key: &str) -> Cell {
-    match value(row, key) {
-        Value::Str(raw) => raw
-            .as_str()
-            .and_then(|raw| raw.parse::<Decimal>().ok())
-            .map(Cell::Fiat)
-            .unwrap_or(Cell::Empty),
-        _ => Cell::Empty,
-    }
-}
-
-fn quantity(row: &Value) -> Cell {
-    match exact(row, "quantity") {
-        Cell::Fiat(d) => Cell::Btc(d),
-        other => other,
-    }
-}
-
-fn table(id: &'static str, title: String, columns: Vec<Column>, rows: Vec<Vec<Cell>>) -> Block {
-    Block::Table(Table {
-        id,
-        title,
-        columns,
-        rows,
-        total: None,
-        note: String::new(),
-    })
-}
+use super::{exact_fiat as exact, exact_quantity as quantity, plain_table as table};
 
 fn note(text: String, accent: bool) -> Block {
-    Block::Note { text, accent }
+    accent_note(text, accent)
 }
 
 /// A verdict's text, `—` for an unknown year.

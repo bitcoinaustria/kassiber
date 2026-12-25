@@ -52,23 +52,24 @@ pub(super) fn num(v: i128) -> Value {
     Value::Int(v.into())
 }
 pub(super) fn principal(row: &Value) -> i128 {
-    let amount = n(&value(row, "amount"));
-    if kassiber_pytext::lower(kassiber_pytext::strip(&text(row, "direction"))) == "outbound"
-        && truthy(&value(row, "amount_includes_fee"))
-    {
-        amount - n(&value(row, "fee"))
-    } else {
-        amount
-    }
+    kassiber_pydecimal::RowAmounts::from_row(
+        &text(row, "direction"),
+        n(&value(row, "amount")),
+        n(&value(row, "fee")),
+        truthy(&value(row, "amount_includes_fee")),
+    )
+    .principal
 }
 /// `row_boundary_amounts(row).wallet_movement_msat`: an outbound row's
 /// complete debit (principal plus fee); any other row's observed amount.
 fn wallet_movement(row: &Value) -> i128 {
-    if kassiber_pytext::lower(kassiber_pytext::strip(&text(row, "direction"))) == "outbound" {
-        principal(row) + n(&value(row, "fee"))
-    } else {
-        n(&value(row, "amount"))
-    }
+    kassiber_pydecimal::RowAmounts::from_row(
+        &text(row, "direction"),
+        n(&value(row, "amount")),
+        n(&value(row, "fee")),
+        truthy(&value(row, "amount_includes_fee")),
+    )
+    .wallet_movement
 }
 fn tx(row: &Value, prefix: &str) -> Value {
     dict([

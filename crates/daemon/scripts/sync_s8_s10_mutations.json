@@ -223,8 +223,8 @@
     "id": "verify-delta-includes-fee",
     "rule": "An outbound row's wallet delta includes its fee.",
     "file": "crates/journals/src/transaction_graph/verify.rs",
-    "find": "        -(principal + fee)\n",
-    "replace": "        -principal\n",
+    "find": "amounts.wallet_delta",
+    "replace": "-amounts.principal",
     "expect_failing": [
       "kassiber/black_box:test_stored_graphs_match_bytes"
     ]
@@ -233,8 +233,8 @@
     "id": "verify-amount-includes-fee",
     "rule": "A fee already included in the amount is not counted twice.",
     "file": "crates/journals/src/transaction_graph/verify.rs",
-    "find": "if direction == \"outbound\" && truthy(g(row, \"amount_includes_fee\")) {",
-    "replace": "if false {",
+    "find": "truthy(g(row, \"amount_includes_fee\")),",
+    "replace": "false,",
     "expect_failing": [
       "kassiber/black_box:test_stored_graphs_match_bytes"
     ]
