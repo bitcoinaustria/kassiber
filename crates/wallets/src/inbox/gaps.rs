@@ -6,7 +6,8 @@ use super::super::{
     csv, database_error, fingerprint, integer_or_zero, lookup, query_fields, reviewed, string,
     table_match, text, Fields, Record,
 };
-use super::same::{apart, exchange, opposite, plain, same_name, Lookup, Movement, WINDOW};
+use super::same::{apart, exchange, movement, one_account, opposite, plain, same_name};
+use super::same::{Lookup, Movement, WINDOW};
 use super::{Normal, REVIEW_TAG};
 use kassiber_envelope::AppError;
 use kassiber_store::rusqlite::Connection;
@@ -90,7 +91,7 @@ impl Book {
             for name in names {
                 book.names.entry(name).or_insert_with(|| wallet.clone());
             }
-            let Some(movement) = Movement::of(fields)? else {
+            let Some(movement) = movement(fields)? else {
                 continue;
             };
             let index = book.rows.len();
@@ -171,7 +172,7 @@ impl Accounts {
     pub(super) fn add(&mut self, file: usize, records: &[Normal]) -> Result<(), AppError> {
         for row in records {
             let fields = &row.record.fields;
-            if let Some(movement) = Movement::of(fields)? {
+            if let Some(movement) = movement(fields)? {
                 let line = Line {
                     file,
                     at: row.at,
@@ -351,7 +352,7 @@ fn stored(conn: &Connection, filter: &str, scope: &str) -> Result<Vec<Theirs>, A
     )?;
     let mut found = Vec::new();
     for fields in &rows {
-        if let Some(movement) = Movement::of(fields)? {
+        if let Some(movement) = movement(fields)? {
             let account = string(fields, "counterparty");
             found.push(Theirs {
                 id: string(fields, "id"),
@@ -429,7 +430,7 @@ fn pair_up(
 fn movements(records: &[(usize, &Fields)]) -> Result<Vec<(usize, Movement)>, AppError> {
     let mut found = Vec::new();
     for (at, fields) in records {
-        found.extend(Movement::of(fields)?.map(|movement| (*at, movement)));
+        found.extend(movement(fields)?.map(|movement| (*at, movement)));
     }
     Ok(found)
 }
@@ -515,7 +516,7 @@ fn told_by_tables(
             }
             continue;
         }
-        if let Some(movement) = Movement::of(fields)? {
+        if let Some(movement) = movement(fields)? {
             let account = string(fields, "counterparty");
             let named = kind.and_then(exchange).or_else(|| exchange(&account));
             names.insert(*at, named);
@@ -570,12 +571,10 @@ fn told_by_tools(
         return Ok(Heard::default());
     }
     let mut found = BTreeMap::new();
-    // A wallet's own history is no exchange's: coins that only pass through it
-    // arrive at the exchange with the same amount.
     let own = exchange(kind);
     let kinds = "t.profile_id=? AND w.kind IN ('cointracking','blockpit')";
     let mut theirs = stored(conn, kinds, profile)?;
-    theirs.retain(|row| !apart(exchange(&row.account), own.or(Some("wallet"))));
+    theirs.retain(|row| one_account(exchange(&row.account), own));
     let ours = movements(records)?;
     let mut back = [Lookup::default(), Lookup::default()];
     for (index, (_, movement)) in ours.iter().enumerate() {

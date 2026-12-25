@@ -12,6 +12,8 @@ pub struct GroupedUpdate {
     pub note: Option<Value>,
     pub tags: Option<Value>,
     pub excluded: Option<Value>,
+    /// Count a held row beside the one it may repeat: both are real.
+    pub keep_other: bool,
     pub pricing: Option<PricingUpdate>,
     pub review_status: Option<Value>,
     pub taxable: Option<Value>,

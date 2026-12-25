@@ -2,6 +2,7 @@
 //! it sets the row it repeats aside in the same edit, and taking that back
 //! counts the other one again, so the coins and their cost count once.
 use super::*;
+use crate::same;
 
 /// The tag of a row an import stored for review. It is excluded and in the
 /// review queue until the user says whether it counts.
@@ -71,53 +72,58 @@ pub(super) fn waits(conn: &Connection, tx: &Value) -> Result<bool> {
     Ok(tags.iter().any(|tag| text(tag, "code") == HELD_TAG))
 }
 
+const ASIDE: &str = "Set aside: transaction ";
+const AGAIN: &str = "Counts again: transaction ";
+
 /// The reason of the edit that sets a row aside for another. It ties the two
 /// together, so only that edit is ever taken back.
 fn aside(id: &str) -> String {
-    format!("Set aside: transaction {id} counts instead")
+    format!("{ASIDE}{id} counts instead")
 }
 
 fn again(id: &str) -> String {
-    format!("Counts again: transaction {id} was taken back")
+    format!("{AGAIN}{id} was taken back")
 }
 
 /// Takes back what the user answered about held rows, before the import that
-/// brought them is undone: the rows wait again, and a row one of them set
-/// aside counts again. `kept` are the edits that import made itself. A row
-/// with any other edit is left as it is.
+/// brought `new` rows is undone: its held rows wait again and a row one of them
+/// set aside counts again. A row of the import that was itself set aside goes,
+/// and the held row that counts instead stays. `kept` are the edits that import
+/// made itself. A row with any other edit is left as it is.
 pub fn withdraw_answers(
     conn: &Connection,
     profile: &str,
-    held: &BTreeSet<i64>,
+    new: &BTreeSet<i64>,
     kept: &BTreeSet<i64>,
 ) -> Result<()> {
     let edits = rows(
         conn,
-        "SELECT t.rowid AS at,t.id,e.rowid AS edit,f.field,f.before_value FROM tags g
-         JOIN transaction_tags tt ON tt.tag_id=g.id JOIN transactions t ON t.id=tt.transaction_id
-         JOIN transaction_edit_events e ON e.transaction_id=t.id
+        "SELECT t.rowid AS at,t.id,e.rowid AS edit,e.reason,f.field,f.before_value,
+                EXISTS (SELECT 1 FROM transaction_tags tt JOIN tags g ON g.id=tt.tag_id
+                        WHERE tt.transaction_id=t.id AND g.code=?2) AS held
+         FROM transaction_edit_events e JOIN transactions t ON t.id=e.transaction_id
          JOIN transaction_edit_fields f ON f.event_id=e.id
-         WHERE g.profile_id=? AND g.code=? AND t.profile_id=g.profile_id
-         ORDER BY t.rowid,e.rowid",
+         WHERE e.profile_id=?1 ORDER BY t.rowid,e.rowid",
         [profile, HELD_TAG],
     )?;
-    let mut answers = BTreeMap::<String, Vec<&Value>>::new();
-    for edit in &edits {
-        if held.contains(&int(edit, "at")) && !kept.contains(&int(edit, "edit")) {
-            answers
-                .entry(text(edit, "id").to_owned())
-                .or_default()
-                .push(edit);
-        }
-    }
-    for (id, edits) in answers {
-        if edits
-            .iter()
-            .any(|edit| !["excluded", "review_status"].contains(&text(edit, "field")))
-        {
+    let edits: Vec<&Value> = (edits.iter())
+        .filter(|edit| new.contains(&int(edit, "at")) && !kept.contains(&int(edit, "edit")))
+        .collect();
+    for edits in edits.chunk_by(|a, b| text(a, "id") == text(b, "id")) {
+        let id = text(edits[0], "id");
+        let answer = |edit: &&Value| {
+            if int(edit, "held") != 0 {
+                ["excluded", "review_status"].contains(&text(edit, "field"))
+            } else {
+                let reason = text(edit, "reason");
+                reason.starts_with(ASIDE) || reason.starts_with(AGAIN)
+            }
+        };
+        if !edits.iter().all(answer) {
             continue;
         }
-        take_back(conn, &id, &edits)?;
+        take_back(conn, id, edits)?;
+        let ours = [aside(id), again(id)];
         let others = rows(
             conn,
             "SELECT t.id,e.rowid AS edit,e.reason,f.field,f.before_value FROM transactions t
@@ -126,15 +132,11 @@ pub fn withdraw_answers(
              WHERE t.id IN (SELECT transaction_id FROM transaction_edit_events
                             WHERE profile_id=?1 AND reason IN (?2,?3))
              ORDER BY t.id,e.rowid",
-            [profile, &aside(&id), &again(&id)],
+            [profile, &ours[0], &ours[1]],
         )?;
         // Only the last ones: what the user said of that row since stands.
         for edits in others.chunk_by(|a, b| text(a, "id") == text(b, "id")) {
-            let ours = |edit: &&Value| {
-                [aside(&id), again(&id)]
-                    .iter()
-                    .any(|reason| text(edit, "reason") == reason)
-            };
+            let ours = |edit: &&Value| ours.iter().any(|reason| text(edit, "reason") == reason);
             let mut last: Vec<&Value> = edits.iter().rev().take_while(ours).collect();
             last.reverse();
             if !last.is_empty() {
@@ -185,79 +187,246 @@ fn take_back(conn: &Connection, id: &str, edits: &[&Value]) -> Result<()> {
 }
 
 /// Runs one edit of `reference`, and keeps its counterpart in step where the
-/// edit decided which of the two counts.
+/// edit decided which of the two counts. `both`: the user says that they are
+/// two movements, so both count.
 pub(super) fn paired(
     conn: &Connection,
     scope: &Scope<'_>,
     reference: &str,
     source: &str,
+    both: bool,
     edit: impl FnOnce(&Connection) -> Result<Value>,
 ) -> Result<Value> {
-    let links = links(conn, scope.profile_id)?;
-    if links.is_empty() {
+    let profile = scope.profile_id;
+    let links = links(conn, profile)?;
+    let tagged =
+        "SELECT tt.transaction_id AS id FROM tags g JOIN transaction_tags tt ON tt.tag_id=g.id
+                  WHERE g.profile_id=? AND g.code=?";
+    let mut held: BTreeSet<String> = rows(conn, tagged, [profile, HELD_TAG])?
+        .iter()
+        .map(|row| text(row, "id").to_owned())
+        .collect();
+    held.extend(links.keys().cloned());
+    if held.is_empty() {
         return edit(conn);
     }
     let lock = kassiber_store::WriteLock::begin(conn, "held_row_edit").map_err(error)?;
     let conn = lock.conn();
-    let tx = transaction(conn, scope.profile_id, reference)?;
+    let tx = transaction(conn, profile, reference)?;
     let id = text(&tx, "id").to_owned();
+    let counted = int(&tx, "excluded") == 0;
+    let because = last_reason(conn, &id)?;
     let mut result = edit(conn)?;
-    let counts = |id: &str| -> Result<Option<bool>> {
-        let found = rows(
-            conn,
-            "SELECT excluded FROM transactions WHERE id=? AND profile_id=?",
-            [id, scope.profile_id],
-        )?;
-        Ok(found.first().map(|row| int(row, "excluded") == 0))
+    let Some(counts) = counts(conn, profile, &id)? else {
+        return Err(AppError::new("not_found", "The transaction is gone"));
     };
-    let now = counts(&id)?;
-    if now != Some(int(&tx, "excluded") == 0) {
-        // The rows it may repeat, or the held rows that may repeat it.
-        let known = links.get(&id).cloned();
-        let others = known.unwrap_or_else(|| {
-            let of = links
-                .iter()
-                .filter(|(_, repeats)| **repeats == [id.clone()]);
-            of.map(|(held, _)| held.clone()).collect()
-        });
-        let mut counted = Vec::new();
-        for other in &others {
-            if counts(other)? == Some(true) {
-                counted.push(other.clone());
+    let mut set_aside = None;
+    if counts && !both && !counted {
+        // The row this one was set aside for steps back again.
+        let mut instead = None;
+        for other in &held {
+            if because == aside(other) && self::counts(conn, profile, other)? == Some(true) {
+                instead = Some(other.clone());
             }
         }
-        if now == Some(true) && links.contains_key(&id) && others.len() > 1 {
-            // Excluding one of them already said which it was.
-            if counted.len() == others.len() {
-                return Err(AppError::new(
-                    "held_row_unclear",
-                    format!(
-                        "This row could repeat any of {} counted transactions",
-                        others.len()
-                    ),
-                )
-                .with_hint("Exclude the one it stands for first, then include this row.")
-                .with_details(dict([(
-                    "transactions",
-                    Value::List(others.iter().map(|id| s(id.as_str())).collect()),
-                )])));
-            }
-        } else if now == Some(true) {
-            for other in &counted {
-                count(conn, scope, other, false, source, &aside(&id))?;
-                kassiber_envelope::set(&mut result, "set_aside", s(other.as_str()));
-            }
-        } else {
-            for other in &others {
-                if counts(other)? == Some(false) && last_reason(conn, other)? == aside(&id) {
-                    count(conn, scope, other, true, source, &again(&id))?;
-                    kassiber_envelope::set(&mut result, "counts_again", s(other.as_str()));
-                }
-            }
+        set_aside = match instead {
+            Some(other) => Some(other),
+            None if held.contains(&id) => repeated(conn, profile, &tx, &links, &held)?,
+            None => None,
+        };
+    } else if both || !counts && counted {
+        for other in aside_for(conn, profile, &id)? {
+            count(conn, scope, &other, true, source, &again(&id))?;
+            kassiber_envelope::set(&mut result, "counts_again", s(other.as_str()));
         }
+    }
+    if let Some(other) = set_aside {
+        count(conn, scope, &other, false, source, &aside(&id))?;
+        kassiber_envelope::set(&mut result, "set_aside", s(other.as_str()));
     }
     lock.commit().map_err(error)?;
     Ok(result)
+}
+
+fn counts(conn: &Connection, profile: &str, id: &str) -> Result<Option<bool>> {
+    let found = rows(
+        conn,
+        "SELECT excluded FROM transactions WHERE id=? AND profile_id=?",
+        [id, profile],
+    )?;
+    Ok(found.first().map(|row| int(row, "excluded") == 0))
+}
+
+/// The rows that count nothing only because `id` counts.
+fn aside_for(conn: &Connection, profile: &str, id: &str) -> Result<Vec<String>> {
+    let reason = aside(id);
+    let found = rows(
+        conn,
+        "SELECT DISTINCT t.id FROM transaction_edit_events e JOIN transactions t ON t.id=e.transaction_id
+         JOIN transaction_edit_fields f ON f.event_id=e.id AND f.field='excluded'
+         WHERE e.profile_id=? AND e.reason=? AND t.excluded<>0 AND f.before_value='false'",
+        [profile, &reason],
+    )?;
+    let mut waiting = Vec::new();
+    for row in &found {
+        if last_reason(conn, text(row, "id"))? == reason {
+            waiting.push(text(row, "id").to_owned());
+        }
+    }
+    Ok(waiting)
+}
+
+/// The row a held one repeats, in the book as it is now: what was found when
+/// it was held, and what came since. An error if it could be several.
+fn repeated(
+    conn: &Connection,
+    profile: &str,
+    tx: &Value,
+    links: &Links,
+    held: &BTreeSet<String>,
+) -> Result<Option<String>> {
+    let id = text(tx, "id");
+    let known = links.get(id).map(Vec::as_slice).unwrap_or_default();
+    let Some(at) = time::instant(text(tx, "occurred_at")) else {
+        return Ok(None);
+    };
+    let bound = |at: i64| Ok::<_, AppError>(time::format_timestamp(at.max(0))?[..10].to_owned());
+    const SELECT: &str =
+        "SELECT t.id,t.wallet_id,t.occurred_at,t.direction,t.asset,t.amount,t.fee,t.kind,t.counterparty,
+                t.external_id,t.excluded,t.created_at,w.kind AS wallet_kind,
+                EXISTS (SELECT 1 FROM import_batch_transactions bt
+                        JOIN import_batches b ON b.id=bt.batch_id
+                        WHERE bt.transaction_id=t.id AND b.source_format='generic_ledger') AS from_table
+         FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE t.profile_id=?1 AND";
+    let mut near = rows(
+        conn,
+        &format!(
+            "{SELECT} t.asset=?2 AND t.occurred_at>=?3 AND t.occurred_at<?4
+             ORDER BY t.occurred_at,t.rowid"
+        ),
+        [
+            profile,
+            text(tx, "asset"),
+            &bound(at - 2 * DAY)?,
+            &bound(at + 3 * DAY)?,
+        ],
+    )?;
+    // A purchase the tax tool moved can be found at any date.
+    for other in known {
+        if !near.iter().any(|row| text(row, "id") == other) {
+            near.extend(rows(conn, &format!("{SELECT} t.id=?2"), [profile, other])?);
+        }
+    }
+    let rows: Vec<(&Value, same::Row)> = near
+        .iter()
+        .filter_map(|row| Some((row, told(row)?)))
+        .collect();
+    let Some((this, own)) = rows.iter().find(|(row, _)| text(row, "id") == id) else {
+        return Ok(None);
+    };
+    // Coins that arrived somewhere and left it again the same day only passed
+    // through it, so the other row is another leg of their way.
+    let passes = |row: &Value| {
+        rows.iter().any(|(other, told)| {
+            text(other, "wallet_id") == text(row, "wallet_id")
+                && told.movement.transfer
+                && told.movement.direction == same::opposite(&own.movement.direction)
+                && told.movement.fits(&own.movement)
+                && int(other, "excluded") == 0
+        })
+    };
+    // What another held row repeats is taken, unless that one counts itself.
+    let mut taken = BTreeSet::new();
+    for (other, repeats) in links.iter().filter(|(other, _)| *other != id) {
+        if counts(conn, profile, other)? == Some(false) {
+            taken.extend(repeats.first().map(String::as_str));
+        }
+    }
+    let mut found = Vec::new();
+    for (row, told) in &rows {
+        let other = text(row, "id");
+        let linked = known.iter().any(|known| known == other);
+        let leg = own.movement.transfer && told.movement.transfer && passes(row) != passes(this);
+        if other != id
+            && (linked
+                || own.may_repeat(told)
+                    && text(row, "wallet_id") != text(this, "wallet_id")
+                    && !leg
+                    && !taken.contains(other))
+        {
+            found.push(((told.movement.at - own.movement.at).abs(), other, *row));
+        }
+    }
+    found.sort_by_key(|(apart, ..)| *apart);
+    // The user already said which one it was, by excluding it since.
+    for (_, other, row) in &found {
+        if int(row, "excluded") != 0
+            && !held.contains(*other)
+            && answered(conn, other, id, text(this, "created_at"))?
+        {
+            return Ok(Some((*other).to_owned()));
+        }
+    }
+    found.retain(|(.., row)| int(row, "excluded") == 0);
+    if found.len() > 1 {
+        return Err(AppError::new(
+            "held_row_unclear",
+            format!(
+                "This row could repeat any of {} counted transactions",
+                found.len()
+            ),
+        )
+        .with_hint("Exclude the one it stands for first, then include this row. If it repeats none, include it with keep_other.")
+        .with_details(dict([(
+            "transactions",
+            Value::List(found.iter().map(|(_, id, _)| s(*id)).collect()),
+        )])));
+    }
+    Ok(found.first().map(|(_, id, _)| (*id).to_owned()))
+}
+
+const DAY: i64 = 86_400_000_000;
+
+fn told(row: &Value) -> Option<same::Row> {
+    let kind = text(row, "wallet_kind");
+    let table = int(row, "from_table") != 0;
+    let tool = table || matches!(kind, "cointracking" | "blockpit");
+    // Who sent coins to a table's owner is not whose table it is.
+    let trade = !matches!(text(row, "kind"), "" | "deposit" | "withdrawal");
+    Some(same::Row {
+        movement: same::Movement::new(
+            time::instant(text(row, "occurred_at"))?,
+            text(row, "asset").to_owned(),
+            text(row, "direction").to_owned(),
+            [int(row, "amount"), int(row, "fee")],
+            text(row, "kind"),
+        ),
+        tool,
+        exchange: same::exchange(match (tool, table) {
+            (true, true) if !trade => "",
+            (true, _) => text(row, "counterparty"),
+            _ => kind,
+        }),
+        external_id: text(row, "external_id").to_owned(),
+    })
+}
+
+/// Whether the user excluded `other` since the held row `id` is in the book,
+/// and not for another row already.
+fn answered(conn: &Connection, other: &str, id: &str, since: &str) -> Result<bool> {
+    let reason = last_reason(conn, other)?;
+    if reason.starts_with(ASIDE) {
+        return Ok(reason == aside(id));
+    }
+    let last = rows(
+        conn,
+        "SELECT e.changed_at FROM transaction_edit_events e JOIN transaction_edit_fields f ON f.event_id=e.id
+         WHERE e.transaction_id=? AND f.field='excluded' ORDER BY e.rowid DESC LIMIT 1",
+        [other],
+    )?;
+    Ok(last
+        .first()
+        .is_some_and(|edit| time::instant(text(edit, "changed_at")) >= time::instant(since)))
 }
 
 fn count(
@@ -268,7 +437,7 @@ fn count(
     source: &str,
     reason: &str,
 ) -> Result<()> {
-    if !counts {
+    if !counts && self::counts(conn, scope.profile_id, id)? == Some(true) {
         guard_exclusion(conn, scope.profile_id, id)?;
     }
     let tx = transaction(conn, scope.profile_id, id)?;
@@ -277,7 +446,9 @@ fn count(
         params![!counts, id],
     )
     .map_err(error)?;
-    let change = [("excluded", Value::Bool(counts), Value::Bool(!counts))];
+    // A row the user had excluded keeps that, tied to the one it stands for.
+    let before = Value::Bool(int(&tx, "excluded") != 0);
+    let change = [("excluded", before, Value::Bool(!counts))];
     append_fields(conn, scope, &tx, &change, source, Some(reason))?;
     Ok(())
 }

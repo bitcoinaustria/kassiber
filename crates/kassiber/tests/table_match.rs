@@ -270,6 +270,46 @@ fn a_table_and_the_exchanges_own_export_count_a_purchase_once() {
 }
 
 #[test]
+fn a_held_row_counts_in_place_of_the_one_it_repeats() {
+    let held = |desk: &Desk| -> String {
+        let sql = "SELECT id FROM transactions WHERE excluded<>0 AND review_status='review'";
+        desk.connection().query_row(sql, [], |r| r.get(0)).unwrap()
+    };
+    let hour_off = TABLE.replace("10:00:00", "11:00:00");
+    // The table's row waits, and stands for the exchange's once it is counted.
+    let desk = book();
+    let native = file(&desk, "exchange.csv", EXCHANGE);
+    let table = file(&desk, "table.csv", &hour_off);
+    drop(&desk, &[&native], json!([]));
+    drop(&desk, &[&table], json!([{"index": 1, "columns": {}}]));
+    let count = json!({"transaction": held(&desk), "excluded": false});
+    let done = ask(&desk, "ui.transactions.metadata.update", &count);
+    assert!(done["data"]["set_aside"].is_string(), "{done}");
+    assert_eq!(counted(&desk), 0.03);
+    // Dropped again, the answer stands.
+    drop(&desk, &[&table], json!([{"index": 1, "columns": {}}]));
+    drop(&desk, &[&native], json!([]));
+    assert_eq!(counted(&desk), 0.03);
+
+    // A row held for another reason meets the table that came after it.
+    let desk = book();
+    let native = file(&desk, "exchange.csv", EXCHANGE);
+    let wallet = "Operation Date,Currency Ticker,Operation Type,Operation Amount,Operation Fees,Operation Hash\n2024-01-02T10:00:00Z,BTC,IN,0.03,0,\n";
+    let wallet = file(&desk, "wallet.csv", wallet);
+    let table = "Date,Type,Amount BTC\n2024-01-02 11:00,Deposit,0.03\n";
+    let table = file(&desk, "table.csv", table);
+    drop(&desk, &[&native], json!([]));
+    drop(&desk, &[&wallet], json!([]));
+    let waits = held(&desk);
+    drop(&desk, &[&table], json!([{"index": 1, "columns": {}}]));
+    assert_eq!(counted(&desk), 0.05);
+    let count = json!({"transaction": waits, "excluded": false});
+    let done = ask(&desk, "ui.transactions.metadata.update", &count);
+    assert!(done["data"]["set_aside"].is_string(), "{done}");
+    assert_eq!(counted(&desk), 0.05);
+}
+
+#[test]
 fn coins_that_were_sent_on_are_no_repeat() {
     let desk = book();
     // Bought and paid out: the wallet's receipt is the end of that way.

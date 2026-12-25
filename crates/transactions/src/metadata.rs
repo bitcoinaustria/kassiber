@@ -449,8 +449,16 @@ fn record(conn: &Connection, tx: &Value) -> Result<Value> {
 
 pub fn execute(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Result<Value> {
     // The edits that can change whether a row counts.
+    let mut both = false;
     let (transaction, source) = match command {
-        Command::Update(update) if update.excluded.is_some() => {
+        Command::Update(update) if update.keep_other || update.excluded.is_some() => {
+            both = update.keep_other;
+            if both && !matches!(update.excluded, Some(Value::Bool(false))) {
+                return Err(AppError::new(
+                    "validation",
+                    "keep_other counts a held row, so it needs excluded=false",
+                ));
+            }
             (&update.transaction, update.source.as_str())
         }
         Command::Excluded { transaction, .. } => (transaction, "cli"),
@@ -471,7 +479,7 @@ pub fn execute(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Resul
         } => (transaction, source.as_str()),
         _ => return run(conn, scope, command),
     };
-    holds::paired(conn, scope, transaction, source, |conn| {
+    holds::paired(conn, scope, transaction, source, both, |conn| {
         run(conn, scope, command)
     })
 }

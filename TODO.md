@@ -2660,8 +2660,6 @@ See [tax countries](docs/reference/tax-countries.md) and
   source's setup), which still compares ids only.
 - [ ] Hold a swap the book may have for review instead of leaving it out by name,
   which needs a pair that can wait for its legs to be included.
-- [ ] Let a held row set a row aside that a later import brought. Today it knows
-  only the rows that were in the book when it was held.
 - [ ] When the exchange's own data matches a tax tool's rows one to one, exclude
   the tool's rows in the same transaction.
 - [ ] Read older years of an exchange known only from a date, only with an exact
