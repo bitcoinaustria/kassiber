@@ -189,6 +189,7 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
             "note",
             "tags",
             "excluded",
+            "keep_other",
             "source",
             "reason",
             "fiat_currency",
@@ -283,6 +284,7 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
                 note: get(args, "note").cloned(),
                 tags: get(args, "tags").cloned(),
                 excluded: get(args, "excluded").cloned(),
+                keep_other: flag(args, "keep_other", false)?,
                 pricing: pricing_fields
                     .iter()
                     .any(|key| get(args, key).is_some())

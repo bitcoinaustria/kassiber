@@ -56,9 +56,13 @@ you answer for that file, and the rest goes on without it.
   later import changes it. Orders and rows a provider's reader holds wait there
   too.
 - **Including a held row sets the one it repeats aside** in the same edit, so
-  the coins and their cost count once. Taking that back, or excluding the row
-  again, counts the other one again. If it could repeat several, the row stays
-  held (`held_row_unclear`) until you exclude the one it stands for.
+  the coins and their cost count once. That one is looked up in the book as it
+  is then, so it can also have come from a later file. Taking the answer back,
+  or excluding the row again, counts the other one again. If it could repeat
+  several, the row stays held (`held_row_unclear`) until you exclude the one it
+  stands for.
+- **Both are real** counts both (`keep_other`), where two purchases only look
+  alike. The desktop offers it for a row that is like another one.
 - **Two different exchanges never tell one trade.** However alike two of their
   rows are, both count.
 - **A swap is never held.** Its two legs and its fee stay together: out if the
@@ -189,7 +193,8 @@ run again.
 
 It is refused, and changes nothing, once anything rests on that import: a note,
 a tag or another decision on one of its transactions (but not your answer to a
-held row, which is taken back with it), a link, an attachment or
+held row, or a transfer your own rule made of it since: both go with it), a
+link you made, an attachment or
 a checkpoint, another transaction in a new wallet, a later file import that
 brought something, or a later sync of a wallet it wrote to. A new name for a
 source, prices the rates cache filled in and rebuilt journals are no reason.

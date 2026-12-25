@@ -1500,7 +1500,7 @@ the active books/profile. The daemon persists the note, replaces the
 transaction tag set (creating missing tag rows), updates the exclusion flag, and
 invalidates processed journals so reports are rebuilt before use.
 
-The same grouped save accepts `review_status`, `taxable`, `at_regime`,
+The same grouped save accepts `keep_other`, `review_status`, `taxable`, `at_regime`,
 `at_category`, `kind`, `source`, `reason`, and pricing fields `fiat_currency`,
 `fiat_rate`, `fiat_value`, `pricing_source_kind`, `pricing_quality` and
 `pricing_external_ref`. Omitted fields preserve authored state; explicit null
@@ -1619,7 +1619,8 @@ An edit that includes or excludes a row
 [held by an import](smart-import.md#rows-the-book-already-has) can change a
 second transaction. The answer names it: `set_aside` or `counts_again`. If the
 row could repeat several, the edit is refused with `held_row_unclear` and
-`details.transactions`.
+`details.transactions`. `keep_other: true` with `excluded: false` says that both
+are real and leaves the second one counting, or brings it back.
 
 `ui.reports.private_origins` requires `expected_scope` with the open workspace
 and profile IDs. The daemon checks the scope again in the report's SQLite
