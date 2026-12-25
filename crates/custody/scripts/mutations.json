@@ -17805,8 +17805,8 @@
   {
     "id": "R2-review-audit-mod-34",
     "file": "crates/custody/src/quantity/mod.rs",
-    "find": "pub(super) fn principal<O: Obs + ?Sized>(v: &O) -> Result<BigInt, String> {\n    let amount = exact(&v[\"amount_msat\"])?;\n    let fee = exact(&v[\"fee_msat\"])?;\n    Ok(kassiber_pydecimal::RowAmounts::from_row(\n        v[\"direction\"].as_str().unwrap_or(\"\"),",
-    "replace": "pub(super) fn principal<O: Obs + ?Sized>(v: &O) -> Result<BigInt, String> {\n    let amount = exact(&v[\"amount_msat\"])?;\n    let fee = exact(&v[\"fee_msat\"])?;\n    Ok(kassiber_pydecimal::RowAmounts::from_row(\n        if v[\"direction\"] == \"outbound\" { \"inbound\" } else { \"outbound\" },",
+    "find": "Ok(amounts(v, includes_fee, includes_fee)?.principal)",
+    "replace": "Ok(amounts(v, !includes_fee, true)?.principal)",
     "expect_failing": [
       "quantity_operator_audit_vectors"
     ],
@@ -17815,8 +17815,8 @@
   {
     "id": "R2-review-audit-mod-43",
     "file": "crates/custody/src/quantity/mod.rs",
-    "find": "pub(super) fn delta<O: Obs + ?Sized>(v: &O) -> Result<BigInt, String> {\n    let amount = exact(&v[\"amount_msat\"])?;\n    let fee = exact(&v[\"fee_msat\"])?;\n    Ok(kassiber_pydecimal::RowAmounts::from_row(\n        v[\"direction\"].as_str().unwrap_or(\"\"),",
-    "replace": "pub(super) fn delta<O: Obs + ?Sized>(v: &O) -> Result<BigInt, String> {\n    let amount = exact(&v[\"amount_msat\"])?;\n    let fee = exact(&v[\"fee_msat\"])?;\n    Ok(kassiber_pydecimal::RowAmounts::from_row(\n        if v[\"direction\"] == \"inbound\" { \"outbound\" } else { \"inbound\" },",
+    "find": "let on_top = v[\"direction\"] != \"inbound\" && !includes_fee;",
+    "replace": "let on_top = v[\"direction\"] == \"inbound\" && !includes_fee;",
     "expect_failing": [
       "quantity_operator_audit_vectors"
     ],
