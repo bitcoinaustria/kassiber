@@ -3536,6 +3536,60 @@ fn equal_rows_an_older_build_held_stay_held_when_the_file_comes_again() {
     assert_eq!(scalar(&conn, "SELECT count(*) FROM transaction_tags"), 2);
 }
 
+/// One of the equal rows counts, whichever import brought it and also after
+/// an undo took the first away. A row the user answered for lets no new one in.
+#[test]
+fn of_equal_rows_one_counts_however_often_and_in_whatever_order_they_come() {
+    let row = "Deposit,0.004,BTC,,,,,2025-01-04,,three\n";
+    let one = format!("{COINTRACKING_HEADER}{row}");
+    let two = format!("{one}{row}");
+    let counted = |conn: &Connection| {
+        (
+            scalar(conn, "SELECT count(*) FROM transactions"),
+            scalar(conn, "SELECT count(*) FROM transactions WHERE excluded=0"),
+        )
+    };
+    let conn = cointracking_fixture(false);
+    import_kind(&conn, &one, Format::CoinTracking).unwrap();
+    import_kind(&conn, &two, Format::CoinTracking).unwrap();
+    assert_eq!(counted(&conn), (2, 1));
+    // The first import is undone and made again: its row steps in once more.
+    let undone = "PRAGMA foreign_keys=OFF; DELETE FROM transactions WHERE excluded=0;";
+    conn.execute_batch(undone).unwrap();
+    import_kind(&conn, &two, Format::CoinTracking).unwrap();
+    assert_eq!(counted(&conn), (2, 1));
+
+    // The user left the held one out for good, so the new one waits.
+    conn.execute_batch(undone).unwrap();
+    conn.execute_batch(
+        "INSERT INTO transaction_edit_events(id,workspace_id,profile_id,transaction_id,source,changed_at)
+         SELECT 'e',workspace_id,profile_id,id,'gui','2025-02-01T00:00:00Z' FROM transactions;
+         INSERT INTO transaction_edit_fields(id,event_id,field,before_value,after_value)
+         VALUES('f','e','excluded','false','true');",
+    )
+    .unwrap();
+    import_kind(&conn, &two, Format::CoinTracking).unwrap();
+    assert_eq!(counted(&conn), (2, 0));
+}
+
+#[test]
+fn rows_of_one_moment_that_differ_in_kind_or_value_all_wait() {
+    for (a, b) in [
+        ("Deposit,0.004,BTC,,,", "Income,0.004,BTC,,,"),
+        ("Trade,0.004,BTC,200,USD,", "Trade,0.004,BTC,201,USD,"),
+    ] {
+        let conn = cointracking_fixture(false);
+        let rows = format!("{a},,2025-01-04,,x\n{b},,2025-01-04,,x\n");
+        let body = format!("{COINTRACKING_HEADER}{rows}");
+        import_kind(&conn, &body, Format::CoinTracking).unwrap();
+        assert_eq!(
+            scalar(&conn, "SELECT sum(excluded) FROM transactions"),
+            2,
+            "{a}"
+        );
+    }
+}
+
 #[test]
 fn python_blockpit_import_vectors() {
     let cases: Json = serde_json::from_str(include_str!(

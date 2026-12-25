@@ -636,10 +636,11 @@ provider import and after an authoritative descriptor/xpub sync:
 CoinTracking's standard transaction CSV may omit its optional `Tx-ID` column.
 Those rows still import, but an exact economic collision is held for review
 instead of being treated as a proven chain duplicate. If the source itself
-contains multiple identical ID-less rows, Kassiber stores each occurrence. The
-first counts and each further one is held for review; include it if both are
-real. Equal rows an older version held stay held until you include one. The same
-file is still recognized on a repeat import.
+contains multiple identical ID-less rows, Kassiber stores each occurrence. One
+counts and each further one is held for review; include it if both are real.
+Rows of the same moment and amount that differ in kind or value are all held.
+Rows the book already holds stay held until you include one, and the same file
+is still recognized on a repeat import.
 
 This cross-wallet pass complements the normal wallet-local fingerprint dedupe,
 so importing the same CSV again remains harmless while a later descriptor sync
