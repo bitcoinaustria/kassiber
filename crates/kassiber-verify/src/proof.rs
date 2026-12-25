@@ -554,9 +554,35 @@ mod tests {
         ] {
             let text = format!(r#"{{"policy":{policy},"years":[{{"year":2024}}]}}"#);
             let output = [&[text.len() as u8], text.as_bytes()].concat();
-            let mut proof = proof(Statement::Report { code: code.clone() }, output);
+            let statement = Statement::Report {
+                code: code.clone(),
+                year: None,
+            };
+            let mut proof = proof(statement, output);
             proof.signature = signature(&key, PURPOSE, &proof.programs);
             assert_eq!(proof.verify_with(&public, fine).is_ok(), fits, "{policy}");
+        }
+    }
+
+    #[test]
+    fn only_a_tax_form_is_proven_for_one_year() {
+        let (key, public) = key();
+        for (labels, year, fits) in [
+            ("at|e1kv|2024|", Some(2024), true),
+            ("at|e1kv|2024|", None, false),
+            ("at|full-report||", None, true),
+            ("at|full-report||", Some(2024), false),
+        ] {
+            let mut check = ExportCheck::create(false, &[7; 16], labels).unwrap();
+            check.update(b"file");
+            check.end_file("").unwrap();
+            let code = check.finish().unwrap();
+            let text = r#"{"policy":{"kind":"at"},"years":[{"year":2024}]}"#;
+            let output = [&[text.len() as u8], text.as_bytes()].concat();
+            let mut proof = proof(Statement::Report { code, year }, output);
+            proof.signature = signature(&key, PURPOSE, &proof.programs);
+            let checked = proof.verify_with(&public, fine);
+            assert_eq!(checked.is_ok(), fits, "{labels} {year:?}");
         }
     }
 
@@ -631,8 +657,16 @@ mod tests {
         }
         // The program also reads the deposit and its output on their own.
         assert_eq!(input(&first)[96..], [&[0xab; 32][..], &[3]].concat());
-        let report = Statement::Report { code: "x".into() };
-        assert_eq!(input(&report).len(), 32);
+        // A report's program reads the year, and 0 stands for all of them.
+        let report = |year| {
+            input(&Statement::Report {
+                code: "x".into(),
+                year,
+            })
+        };
+        assert_eq!(report(None)[32..], [0]);
+        assert_eq!(report(Some(2024))[32..], [0xe8, 0x0f]);
+        assert_ne!(report(None)[..32], report(Some(2024))[..32]);
     }
 
     #[test]
@@ -657,7 +691,11 @@ mod tests {
         assert!(funds(&[0xff; 12]).is_err());
         let report = |text: &str| {
             let output = [&[text.len() as u8], text.as_bytes()].concat();
-            proof(Statement::Report { code: "x".into() }, output).result()
+            let statement = Statement::Report {
+                code: "x".into(),
+                year: None,
+            };
+            proof(statement, output).result()
         };
         assert!(report(r#"{"years":[{"year":2024}]}"#).is_ok());
         assert!(report(r#"{"years":[]}"#).is_err());
