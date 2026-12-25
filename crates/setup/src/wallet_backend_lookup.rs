@@ -1,6 +1,6 @@
 //! Machine-wide preference for the desktop's automatic transaction-graph
-//! lookup from a wallet's own sync backend ("Fill in transaction details from
-//! the wallet's backend", Settings → Privacy). On by default, as the owner
+//! lookup from a wallet's own sync backend ("Load transaction details
+//! automatically", Settings → Privacy). On by default, as the owner
 //! chose: the user already syncs that wallet through that backend. Offline
 //! mode and `KASSIBER_NO_EGRESS` override it; the daemon reads all three
 //! before any request. The desktop writes this owner-only file itself, as it

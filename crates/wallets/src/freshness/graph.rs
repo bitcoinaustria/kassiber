@@ -60,6 +60,43 @@ pub fn cached_reference(
     references::cached(conn, chain, network, txid)
 }
 
+/// What the references the book holds say about a wallet's net debit in one
+/// Bitcoin transaction.
+pub enum StoredPayment {
+    /// The debit is a payment plus this miner fee.
+    Split { fee_msat: i64 },
+    /// They say anything else: a shared transaction, or copies that disagree.
+    Refused,
+    /// The book lacks the transaction, or its spent amounts.
+    Unknown,
+}
+
+/// Splits the net debit of `debit_msat` into the payment and the miner fee,
+/// from stored references alone; no request. It is payment plus fee only when
+/// the wallet funded the whole transaction, so the payment must be what the
+/// outputs say: all of them (a sweep), all but one (its change), or one.
+pub fn stored_payment(
+    conn: &Connection,
+    profile: &str,
+    network: &str,
+    txid: &str,
+    debit_msat: i64,
+) -> Result<StoredPayment> {
+    let raw = match references::local(conn, profile, "bitcoin", network, txid, &Json::Null)? {
+        references::Local::Conflict => return Ok(StoredPayment::Refused),
+        references::Local::Payload(raw) if references::complete(&raw) => raw,
+        _ => match references::cached(conn, "bitcoin", network, txid)? {
+            Some(raw) if references::complete(&raw) => raw,
+            _ => return Ok(StoredPayment::Unknown),
+        },
+    };
+    Ok(
+        references::payment_fee(&raw, debit_msat).map_or(StoredPayment::Refused, |fee_msat| {
+            StoredPayment::Split { fee_msat }
+        }),
+    )
+}
+
 pub const MAX_ROWS: usize = 1_000;
 pub const MAX_TRANSACTIONS: usize = 50;
 pub const MAX_PREVOUTS: usize = 250;

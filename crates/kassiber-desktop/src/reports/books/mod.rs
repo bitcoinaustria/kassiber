@@ -18,6 +18,7 @@
 //! local): the rows show a tax year that doesn't start on the country's default day.
 
 pub mod birds_eye;
+mod delete;
 pub mod dialogs;
 pub mod kit;
 pub mod list;
@@ -56,6 +57,11 @@ pub enum Dialog {
         id: String,
         previous: String,
     },
+    /// Delete a book with everything in it (`delete`).
+    DeleteBook {
+        id: String,
+        label: String,
+    },
     RenameSet {
         id: String,
         previous: String,
@@ -77,6 +83,9 @@ pub struct Ui {
     book_menu_at: Option<(f32, f32)>,
     pub dialog: Option<Dialog>,
     separate: separate::Form,
+    /// The set's passphrase in the delete dialog.
+    delete_pass: TextEdit,
+    delete_ticket: Option<crate::app::Ticket>,
     /// The name field of whichever dialog is open.
     pub name: TextEdit,
     pub error: Option<String>,
@@ -200,6 +209,7 @@ pub fn leave(app: &mut App) {
     if !ui.submitting {
         ui.dialog = None;
         ui.separate = Default::default();
+        ui.delete_pass = TextEdit::new("");
         ui.name = TextEdit::new("");
         ui.error = None;
     }
@@ -210,7 +220,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         return;
     }
     match tag {
-        "reports.books.move_plan" | "reports.books.move" => separate::reply(app, tag, r),
+        "reports.books.move_plan" | "reports.books.move" | "reports.books.move_chats" => {
+            separate::reply(app, tag, r)
+        }
+        "reports.books.delete" => delete::reply(app, r),
         "reports.books.switch" => list::on_switched(app, r),
         "reports.books.settings_read" => {
             if let (None, Some(s)) = (&r.error, settings_model::Settings::parse(&r.data)) {
@@ -482,6 +495,10 @@ pub const SCENES: &[super::Scene] = &[
         {
             a.reports.books.popup = Some(format!("book:{}", pr.id));
         }
+    }),
+    ("reports-books-delete", |a| {
+        scene_books(a);
+        delete::request(a, "book", "Test1");
     }),
     ("reports-books-rename-book", |a| {
         scene_books(a);

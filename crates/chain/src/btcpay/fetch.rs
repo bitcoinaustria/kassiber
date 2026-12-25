@@ -89,21 +89,49 @@ fn store_path(store_id: &str) -> String {
     format!("/api/v1/stores/{}", quote(store_id))
 }
 
-fn wallet_transactions_path(store_id: &str, method: &str, legacy: bool) -> String {
+fn wallet_path(store_id: &str, method: &str, legacy: bool, list: &str) -> String {
     if legacy {
         let (currency, _) = methods::split(method);
         format!(
-            "{}/payment-methods/onchain/{}/wallet/transactions",
+            "{}/payment-methods/onchain/{}/wallet/{list}",
             store_path(store_id),
             quote(&currency)
         )
     } else {
         format!(
-            "{}/payment-methods/{}/wallet/transactions",
+            "{}/payment-methods/{}/wallet/{list}",
             store_path(store_id),
             quote(method)
         )
     }
+}
+
+fn wallet_transactions_path(store_id: &str, method: &str, legacy: bool) -> String {
+    wallet_path(store_id, method, legacy, "transactions")
+}
+
+/// The on-chain wallet's unspent outputs, as BTCPay lists them in one
+/// answer. The key that reads the wallet's history reads them too.
+/// `pagination` is the history read's, which knows a BTCPay 1.x server.
+pub fn wallet_utxos(
+    reads: Reads<'_>,
+    store_id: &PyStr,
+    method: &str,
+    pagination: &Value,
+) -> Result<Vec<Value>> {
+    let method = methods::require_settlement(method, method)?;
+    let legacy = truthy(field(pagination, "legacy_wallet_paths"));
+    let store = super::url::from_py(store_id);
+    let answer = reads.json(
+        &wallet_path(&store, &method, legacy, "utxos"),
+        &[],
+        Context {
+            context: Some("wallet coins"),
+            permission_hint: Some(WALLET_HISTORY_PERMISSION_HINT),
+            not_found_hint: None,
+        },
+    )?;
+    json_array(answer, "wallet coins")
 }
 
 /// One wallet-history page (`_wallet_page_fetcher`), falling back to the

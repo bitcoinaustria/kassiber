@@ -387,6 +387,19 @@
       "fixed": "Für ein neues Set starte Kassiber ohne festen Datenordner oder Demo.",
       "group": "Neue Gruppe"
     },
+    "delete": {
+      "action": "Löschen…",
+      "heading": "„{{name}}“ löschen?",
+      "description": "Das entfernt das Buch mit Wallets, Transaktionen, Berichten, Chats und angehängten Dateien. Es lässt sich nicht rückgängig machen. Andere Bücher und vorhandene Backups bleiben.",
+      "passLabel": "Passphrase dieses Sets",
+      "submit": "Buch löschen",
+      "running": "Wird gelöscht…",
+      "done": "Buch gelöscht",
+      "filesLeft": "Einige angehängte Dateien konnten nicht entfernt werden. Prüfe den Ordner mit den Anhängen.",
+      "failed": "Das Buch konnte nicht gelöscht werden. Es wurde nichts entfernt.",
+      "authFailed": "Die Passphrase stimmt nicht. Es wurde nichts entfernt.",
+      "last": "Das ist das einzige Buch im Set. Lösche stattdessen das ganze Set in den Einstellungen."
+    },
     "move": {
       "action": "In eigenes Set verschieben…",
       "title": "Buch in ein eigenes Set verschieben",
@@ -419,7 +432,8 @@
       "loading": "Buch wird geprüft…",
       "invalid": "Wähle einen Setnamen und gib dieselbe Passphrase mit mindestens 12 Zeichen zweimal ein.",
       "done": "Buch ins neue Set verschoben",
-      "chats": "Das Buch enthält gespeicherte Chats. Sie können Inhalte anderer Bücher enthalten. Das Buch bleibt im bisherigen Set.",
+      "chats": "Dieses Buch hat gespeicherte Assistenten-Chats. Sie können Inhalte aus anderen Büchern enthalten und ziehen deshalb nicht mit um. Lösche die Chats dieses Buchs, um fortzufahren. Alles andere zieht um. Die Chats werden sofort gelöscht, auch wenn du den Umzug danach abbrichst.",
+      "dropChats": "Chats löschen und weiter",
       "files": "Ein Anhang fehlt, wurde verändert oder ist mehrfach zugeordnet. Das Buch bleibt im bisherigen Set.",
       "cleanup": "Im alten Anhangsordner können noch Dateikopien liegen. Prüfe ihn vor dem nächsten Backup.",
       "localFiles": "Dateianhänge liegen auch im neuen Set unverschlüsselt außerhalb der Datenbank.",
@@ -900,7 +914,7 @@
       "yourServer": "Dein Server"
     },
     "when": {
-      "sync": "beim Sync",
+      "sync": "beim Sync und beim Öffnen einer Transaktion",
       "assistant": "wenn du den Assistenten nutzt",
       "updates": "beim Start, dann täglich"
     },

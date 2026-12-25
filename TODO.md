@@ -954,6 +954,10 @@ projections stay Python. Progress and remaining work for this slice:
 - [x] Compare a CoinTracking or Blockpit export with the book in every crypto
   asset ([opt-in](docs/reference/imports.md#other-crypto-assets-in-the-comparison),
   #1060).
+- [ ] Run the tax tools' reconciliation after a descriptor or xpub sync too, as
+  [imports](docs/reference/imports.md#reconciliation-with-descriptor-wallets)
+  says. Today only an import runs it, so a CoinTracking or Blockpit row without
+  an id keeps counting beside the same payment a later sync finds.
 - [ ] Confirm with a real CoinTracking export whether it writes the site's
   numbered codes (`SOL2`, `DOT2`, `UNI2`). Then map them once in the
   CoinTracking reader, so import and comparison agree.
@@ -3251,8 +3255,10 @@ Remaining:
 - [ ] Add a book-set treasury CSV/PDF export with BTC holdings/activity,
   per-book fiat rows, and a readiness manifest. Keep tax lots, transfers,
   capital gains, and mixed-fiat semantics book-scoped.
-- [ ] Add destructive single-book deletion UX and a scoped `ui.profiles.delete`
+- [x] Add destructive single-book deletion UX and a scoped `ui.profiles.delete`
   contract. Resetting book data and deleting a workspace are separate actions.
+- [ ] Remove the attachment files when a whole books group is deleted
+  (`ui.workspace.delete`), as deleting one book does.
 - [ ] Add scoped handoff import, selected-books audit-package export, and an
   actionable restricted technical-wallet-evidence path. Single-book audit export
   already exists; do not widen default disclosure when adding these paths.

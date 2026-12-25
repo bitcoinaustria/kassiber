@@ -794,29 +794,6 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 })
                 .unwrap_or_default();
         }
-        "txs.loan_mark" | "txs.loan_unmark" => {
-            match &r.error {
-                Some(e) => app.toast(
-                    ToastTone::Error,
-                    &t("transactions:notification.loanMarkFailed.title"),
-                    Some(e.clone()),
-                    Some("loan-mark"),
-                ),
-                None if tag == "txs.loan_mark" => app.toast(
-                    ToastTone::Success,
-                    &t("transactions:notification.loanMarked.title"),
-                    Some(t("transactions:notification.loanMarked.body")),
-                    Some("loan-mark"),
-                ),
-                None => app.toast(
-                    ToastTone::Success,
-                    &t("transactions:notification.loanUnmarked.title"),
-                    Some(t("transactions:notification.loanUnmarked.body")),
-                    Some("loan-mark"),
-                ),
-            }
-            refresh_all(app);
-        }
         "txs.exclude" => {
             match crate::txdetail::exclusion::error_text(r) {
                 Some(e) => app.toast(

@@ -240,7 +240,11 @@ fn utxo_metric(app: &App) -> (String, Option<String>) {
 }
 
 /// `inventory.freshness.active_count ?? inventory.summary.count`.
+/// Nothing where the coins were never read: that is no zero.
 pub fn active_count(inv: &Value) -> Option<f64> {
+    if super::coin_help::never_read(inv) {
+        return None;
+    }
     inv.get("freshness")
         .and_then(|x| f(x, "active_count"))
         .or_else(|| inv.get("summary").and_then(|x| f(x, "count")))

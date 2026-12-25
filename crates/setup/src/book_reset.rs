@@ -931,20 +931,28 @@ pub fn held_quarantines(conn: &Connection, profile_id: &str) -> Result<Vec<Value
 
 /// `parked_attachment_relpaths`: managed files of parked attachments.
 pub fn parked_attachment_relpaths(conn: &Connection) -> Result<BTreeSet<String>> {
+    Ok(parked_attachment_owners(conn)?
+        .into_iter()
+        .map(|(_, path)| path)
+        .collect())
+}
+
+/// The same files, each with the book it is parked for.
+pub(crate) fn parked_attachment_owners(conn: &Connection) -> Result<Vec<(String, String)>> {
     if !tables_present(conn)? {
-        return Ok(BTreeSet::new());
+        return Ok(vec![]);
     }
     let (_, rows) = raw_rows(
         conn,
-        "SELECT row_json FROM book_reset_parked_rows WHERE table_name = 'attachments'",
+        "SELECT row_json, profile_id FROM book_reset_parked_rows WHERE table_name = 'attachments'",
         [],
     )?;
-    let mut paths = BTreeSet::new();
+    let mut owners = vec![];
     for row in &rows {
         if let Some(path) = get(&loads(&sql_text(&row[0]))?, "stored_relpath").filter(|v| truthy(v))
         {
-            paths.insert(py_str(path));
+            owners.push((sql_text(&row[1]), py_str(path)));
         }
     }
-    Ok(paths)
+    Ok(owners)
 }

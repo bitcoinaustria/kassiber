@@ -2,7 +2,8 @@
 //! (`build_wallet_utxos_snapshot` in `core/ui_snapshot.py`).
 //!
 //! A local read: it classifies the wallet against its configured backend and
-//! reads `wallet_utxos`; it never refreshes the inventory or contacts the
+//! reads `wallet_utxos`, or for a BTCPay store's on-chain wallet the coins its
+//! last sync listed (`btcpay::coins`); it never refreshes the inventory or contacts the
 //! backend. Wallet configuration (descriptors, xpubs) is only classified,
 //! never projected.
 use crate::publication::row::{field, first, rows, Result};
@@ -193,6 +194,10 @@ pub(crate) fn support(
 ) -> Result<Value> {
     if string_or_empty(field(config, "source_format")) == "wasabi_bundle" {
         return Ok(status(true, "supported", "wasabi_import", ""));
+    }
+    // BTCPay lists the coins of a store's on-chain wallet (`btcpay::coins`).
+    if crate::btcpay::coins::listed(config).is_some() {
+        return Ok(status(true, "supported", "btcpay", ""));
     }
     if ![
         "backend_descriptor",
@@ -569,12 +574,17 @@ fn list(
          ORDER BY u.asset ASC, CASE WHEN u.block_height IS NULL OR u.block_height <= 0 THEN 1 ELSE 0 END ASC, \
          u.block_height ASC, u.txid ASC, u.vout ASC, u.id ASC"
     );
-    let mut output = vec![];
-    for row in rows(
+    projected(rows(
         conn,
         &sql,
         kassiber_store::rusqlite::params_from_iter(params),
-    )? {
+    )?)
+}
+
+/// The inventory's entries from its stored rows.
+fn projected(rows: Vec<Value>) -> Result<Vec<Value>> {
+    let mut output = vec![];
+    for row in rows {
         let msat = int(field(&row, "amount"))?;
         let history = match loads(field(&row, "anon_history_json"), "[]") {
             Some(list @ Value::List(_)) => list,
@@ -687,22 +697,25 @@ fn totals(
 ) -> Result<Vec<Value>> {
     let (source_where, params) = filter_sql(filter, "");
     let params = std::iter::once(Sql::Text(wallet.to_owned())).chain(params);
-    rows(
+    summed(rows(
         conn,
         &format!(
             "SELECT asset, SUM(amount) AS amount_msat FROM wallet_utxos WHERE wallet_id = ? \
              AND spent_at IS NULL{source_where} GROUP BY asset ORDER BY asset ASC"
         ),
         kassiber_store::rusqlite::params_from_iter(params),
-    )?
-    .into_iter()
-    .map(|row| {
-        let msat = int(field(&row, "amount_msat"))?;
-        let mut item = vec![("asset", field(&row, "asset").clone())];
-        item.extend(amounts(msat));
-        Ok(dict(item))
-    })
-    .collect()
+    )?)
+}
+
+fn summed(rows: Vec<Value>) -> Result<Vec<Value>> {
+    rows.into_iter()
+        .map(|row| {
+            let msat = int(field(&row, "amount_msat"))?;
+            let mut item = vec![("asset", field(&row, "asset").clone())];
+            item.extend(amounts(msat));
+            Ok(dict(item))
+        })
+        .collect()
 }
 
 /// The `UnicodeEncodeError` text CPython's strict UTF-8 encoder raises for
@@ -874,7 +887,20 @@ fn inventory(
         ),
         _ => return Err(AppError::new("validation", "Invalid inventory page")),
     };
-    let (rows, totals, last_seen, count) = if supported {
+    let btcpay = crate::btcpay::coins::listed(&config);
+    let mut failure = None;
+    let (rows, totals, last_seen, count) = if let Some(method) = &btcpay {
+        let page = offset.unwrap_or(0);
+        let stored =
+            crate::btcpay::coins::stored(conn, &wallet_id, &config, method, ROW_LIMIT, page)?;
+        failure = stored.failure;
+        (
+            projected(stored.rows)?,
+            summed(stored.totals)?,
+            stored.read_at,
+            stored.count,
+        )
+    } else if supported {
         let filter = source_filter(&config, &summary, configured.as_ref());
         let rows = list(conn, &wallet_id, &filter, offset.unwrap_or(0))?;
         let (count, last_seen) = self::summary(conn, &wallet_id, &filter)?;
@@ -890,6 +916,10 @@ fn inventory(
     };
     let freshness = if !supported {
         field(&support, "status").clone()
+    } else if btcpay.is_some() && failure.is_some() {
+        s("stale")
+    } else if btcpay.is_some() && !truthy(&last_seen) {
+        s("never_refreshed")
     } else if truthy(&last_seen) {
         s("current")
     } else if truthy(&last_synced) {
@@ -967,6 +997,14 @@ fn inventory(
             ]),
         ),
     ]);
+    if let Some(reason) = failure {
+        if let Value::Dict(fields) = &mut result {
+            if let Some((_, freshness)) = fields.iter_mut().find(|(k, _)| *k == "freshness".into())
+            {
+                kassiber_envelope::set(freshness, "failure", s(reason));
+            }
+        }
+    }
     if let Some(offset) = offset {
         kassiber_envelope::set(
             &mut result,

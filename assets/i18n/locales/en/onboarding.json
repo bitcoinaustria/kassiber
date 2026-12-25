@@ -387,6 +387,19 @@
       "fixed": "To create a set, launch Kassiber outside a demo or a fixed data folder.",
       "group": "New group"
     },
+    "delete": {
+      "action": "Delete…",
+      "heading": "Delete “{{name}}”?",
+      "description": "This removes the book with its wallets, transactions, reports, chats and attached files. It cannot be undone. Other books and existing backups stay.",
+      "passLabel": "Passphrase of this set",
+      "submit": "Delete book",
+      "running": "Deleting…",
+      "done": "Book deleted",
+      "filesLeft": "Some attached files could not be removed. Check the attachments folder.",
+      "failed": "The book could not be deleted. Nothing was removed.",
+      "authFailed": "That passphrase is not right. Nothing was removed.",
+      "last": "This is the only book in the set. Delete the whole set in Settings instead."
+    },
     "move": {
       "action": "Move to a new set…",
       "title": "Move book to a new set",
@@ -419,7 +432,8 @@
       "loading": "Checking book…",
       "invalid": "Choose a set name and enter the same passphrase of at least 12 characters twice.",
       "done": "Book moved to the new set",
-      "chats": "Saved chats may include content from other books. This book stays in its current set.",
+      "chats": "This book has saved assistant chats. They can quote other books, so they cannot move along. Delete this book’s chats to continue; everything else moves. They are deleted right away, even if you then cancel the move.",
+      "dropChats": "Delete chats and continue",
       "files": "An attachment is missing, changed or shared. The book stays in its current set.",
       "cleanup": "Some files may remain in the original attachments folder. Check it before the next backup.",
       "localFiles": "File attachments remain outside the encrypted database as unencrypted files.",
@@ -900,7 +914,7 @@
       "yourServer": "Your server"
     },
     "when": {
-      "sync": "when you sync",
+      "sync": "when you sync or open a transaction",
       "assistant": "when you use the assistant",
       "updates": "at launch, then daily"
     },

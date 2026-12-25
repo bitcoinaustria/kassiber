@@ -954,8 +954,19 @@ usable EUR price or value on that entry. The receipt reports the local
 confirmation without a network check. It cannot authorize a payment.
 
 In a narrow transaction panel, the tabs sit above the flow. **Details** starts
-with the graph. **Classify** puts the label and review status above tags and
-notes. **Pricing** selects the valuation source. The headline, unit prices and
+with the graph. **Classify** puts the label above tags and notes.
+Kassiber derives the status in the header; a stored review status can be removed
+in the header's menu. The label list shows what fits the direction, in fixed groups. **Show
+all** lists the rest, and a label that is set always stays listed. Labels only
+help to filter. One that sounds like a tax treatment, such as a gift or an
+unlinked transfer, points to the tab that decides it.
+On the Transactions page the list also has **Loan collateral** and **Borrowed
+BTC**. These do change the tax treatment, so each asks for a confirmation below
+the list instead of waiting for Save. The direction decides whether it means
+posted or returned, received or paid back. Picking another label removes the
+loan mark after the same confirmation. A linked transfer or swap cannot be a
+loan.
+**Pricing** selects the valuation source. The headline, unit prices and
 currency toggle use the transaction's asset. Bitcoin and L-BTC can show the
 current value at the book's Bitcoin rate. Other assets show their recorded
 value only. The signed percentage compares Bitcoin rates in the same currency
@@ -1044,14 +1055,20 @@ could still add something: a row with no local graph, or a Bitcoin graph whose
 spent outputs lack their amounts, mostly rows without a synced wallet or left
 incomplete by the pass's limits or a backend failure; a local Liquid graph is
 never replaced. Opening the panel starts no network request, with one
-owner-approved exception: while **Settings → Privacy → Fill in transaction
-details from the wallet's backend** is on (the default) and offline mode is off,
+owner-approved exception: while **Settings → Privacy → Load transaction
+details automatically** is on (the default) and offline mode is off,
 opening a Bitcoin transaction whose spent amounts are missing asks the backend
 its own wallet syncs from, and nothing else, for them (`lookup:
-"wallet_backend"`; see [privacy and security](privacy-and-security.md#external-requests-complete-list)).
-Such rows show no lookup notice or button, only a subtle loading line, and one
-quiet line when the amounts could not be loaded ("Offline — input amounts not
-loaded", "Input amounts unavailable: backend unreachable").
+"wallet_backend"`). A transaction whose wallet has
+no server of its own (BTCPay, a file import, an exchange) asks your servers whose
+**Who runs it** is **Me**, or with none marked the one Bitcoin server you chose
+(see [privacy and security](privacy-and-security.md#external-requests-complete-list)).
+Nothing on the surface asks for a lookup: there is a subtle loading line, and one
+quiet line when the details could not be loaded, with the step that helps: **Try
+again**, **Choose server** (**Use** and its name, right there, when only the shipped
+default is left to choose) or **Open connection** while offline. **Look up
+on-chain** stays in the technical details. A payment confirmation that needs the
+transaction waits for it and continues by itself.
 Manual lookups use the wallet's own backend first and never a server
 Kassiber merely ships as a default, so the panel follows whatever observes the
 wallet and stays silent instead of reaching for third-party infrastructure; with
@@ -1288,9 +1305,12 @@ the branch and index.
 The breakdown above the table describes the first page and indicates when
 that sample is partial. Selecting a coin looks up its transaction locally.
 Hiding values masks labels and identifiers and removes the copy controls.
-Unsupported file/BTCPay/Lightning-style sources show an unsupported state, and
-Liquid sources show an unblind blocker unless Kassiber has descriptor material
-that can unblind outputs locally.
+The coins of a [BTCPay store's wallet](backends.md#coins-of-a-btcpay-wallet)
+come with each sync. Sources that hold no coins to list (file imports,
+exchange accounts, Bark wallets and payment ledgers) have no Coins tab.
+Where a list is missing for another reason, the tab names it and offers the
+step that changes it: refresh, replace the BTCPay key, choose a server, or
+edit the wallet, for example to add a Liquid blinding key.
 
 On an active Bitcoin descriptor wallet, open **Addresses** to browse the
 receive and change branches independently. This requires a bound book, matching

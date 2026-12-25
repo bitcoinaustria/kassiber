@@ -183,6 +183,7 @@ pub fn tabs(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
     for tab in Tab::ALL {
         if tab != tab.for_connection(c)
             || (tab == Tab::Addresses && !super::addresses::available(app, c))
+            || (tab == Tab::Coins && !super::coin_help::offered(app, c))
         {
             continue;
         }
@@ -207,7 +208,7 @@ pub fn tabs(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
             used = 4.;
         }
         used += w;
-        let selected = d.tab.for_connection(c) == tab;
+        let selected = super::shown_tab(app, c) == tab;
         let label = n.map_or_else(|| name.clone(), |v| format!("{name} {}", count(v)));
         let item = crate::ui::segment(tk, &format!("wd-tab-{}", tab.key()), name, selected)
             .gap(tk.r(0.375))

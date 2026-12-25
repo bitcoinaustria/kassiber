@@ -205,14 +205,8 @@ pub fn network_label(r: &Value) -> String {
     }
 }
 
-/// `displayedTransactionStatus`.
-pub fn displayed_status(o: &Open, r: &Value) -> String {
-    let authored = opt_s(r, "reviewStatus")
-        .or_else(|| opt_s(r, "status"))
-        .unwrap_or_default();
-    if o.draft.review_status != authored && !o.draft.review_status.is_empty() {
-        return o.draft.review_status.clone();
-    }
+/// The status Kassiber derives; a note someone stored counts only where nothing else does.
+pub fn displayed_status(r: &Value) -> String {
     opt_s(r, "queueStatus")
         .or_else(|| opt_s(r, "reviewStatus"))
         .or_else(|| opt_s(r, "status"))
@@ -323,7 +317,7 @@ pub fn header(
         top = top.child(super::exclusion::status(tk, o));
     }
     // Review has a separate banner. Keep chain warnings distinct from the summary.
-    let status = displayed_status(o, r);
+    let status = displayed_status(r);
     let conf = f(r, "conf").unwrap_or(0.0);
     if !(status == "completed" || status == "review" || (status == "pending" && conf <= 0.0)) {
         let (glyph, tone) = if status == "failed" {
