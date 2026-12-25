@@ -1576,8 +1576,9 @@ with `import_preview_stale`. Only direct desktop requests resolve `inbox`.
 Planning and importing require `expected_scope`, the same `paths` and `files`
 containing the reviewed `{index, digest}` pairs, ready or not. Both take
 optional `choices`, one object per file: `index` and any of `wallet` (an ID or
-`"new"`), `label`, `timezone`, `overlap` (`"import"` or `"skip"`) and `rows`
-(`"skip"`, for a file with `can_skip`).
+`"new"`), `label`, `timezone`, `overlap` (`"import"` or `"skip"`), `rows`
+(`"skip"`, for a file with `can_skip`) and `columns`, a
+[plan](#matching-a-table) that reads the file as a table.
 `ui.wallets.inbox_plan` simulates the imports locally and returns the fresh
 scan, a `token` and
 
@@ -1774,10 +1775,11 @@ date or amount column is missing, `blocked`. A question names its `column`
 where one is meant. The answer to `unit` and `currency` is that column's `unit`;
 `fee_included` takes the options `false` and `true`.
 
-`ui.wallets.import_file` takes the same `plan` with `source_format:
-"generic_ledger"`, and optionally the answer's `digest`: another file is then
-refused with `import_preview_stale`. Its result adds `left_out:
-[{reason, count}]`. The kind is no chat or MCP tool.
+To import it, send the plan as `columns` in the file's choice to
+`ui.wallets.inbox_plan` and `ui.wallets.inbox_apply`. The answer's `digest` is
+the one `files` binds, also for a file whose preview had none. The `token`
+binds the plan. `ui.wallets.import_file` refuses a `plan`. The kind is no chat
+or MCP tool.
 
 ### Extension pages
 

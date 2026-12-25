@@ -75,6 +75,15 @@ One rule says when two rows may be the same movement, for files, tax tools and
 direction, and an amount that is equal with or without the fee, to the eighth
 decimal or to the decimals the shorter one has.
 
+### Tables with matched columns
+
+A table no reader knows is imported once its
+[columns are matched](imports.md#matching-the-columns-of-any-table), as a file
+of the drop like any other. It names no source, so it goes after the exports
+that do, into the wallet you choose or a new one, and every row is compared with
+the whole book by near amount within 26 hours. A later export or API sync is
+compared with the table the same way. What may be the same is held.
+
 ### Tax tools
 
 A CoinTracking or Blockpit export lists every account of the taxpayer. In an
@@ -117,9 +126,9 @@ rows. They are held, not stored as new ones.
 | Need | What it means | Answer |
 | --- | --- | --- |
 | `wallet` | Several wallets fit, or the one that holds the records cannot take the file. | An existing wallet or `new`, with an optional name. |
-| `overlap` | The export has another amount for a trade the wallet holds under the same id (`changed`, `changed_rows`, `reference`, `conflict`), or a partly matching row cannot be held (`partly_booked`): a row naming a CoinJoin the book has, or a row of a Bull Bitcoin or Wasabi wallet history. | `import` or `skip`. |
+| `overlap` | The export has another amount for a trade the wallet holds under the same id, or a table is read another way than before (`changed`, `changed_rows`, `reference`, `conflict`), or a partly matching row cannot be held (`partly_booked`): a row naming a CoinJoin the book has, or a row of a Bull Bitcoin or Wasabi wallet history. | `import` or `skip`. |
 | `timezone` | The export states no time zone (Bisq). Asked once: the trades of the first import prove it for the next. A chain transaction does not, since Bisq shows when it first saw one and the book when a block took it. | An IANA zone. |
-| `columns` | A table Kassiber does not know, two columns for one value, or numbers a spreadsheet rewrote with a decimal comma (`decimal_comma`). | Map the columns in the setup, which opens with the file. |
+| `columns` | A table Kassiber does not know, two columns for one value, or numbers a spreadsheet rewrote with a decimal comma (`decimal_comma`). Also a matching under which no row is ready. | Match the columns, which opens with the file. |
 | `rows` | A row cannot be read. `detail` gives its number and what is wrong with it. | Fix the export. Where the file has `can_skip`, `rows: "skip"` imports the others. Until you say so nothing of the file is imported. |
 | `review` | The file has its own review (a statement, a wallet export, labels), misses its second export or has nothing to import. | Open its review. |
 
@@ -251,7 +260,8 @@ kassiber --machine wallets inbox-plan --path ./exports \
 ```
 
 `--wallet` takes a wallet ID or `new`, `--overlap` takes `import` or `skip`,
-`--rows` takes `skip`.
+`--rows` takes `skip`. `--columns 3=match.json` reads file 3 as a table, with the
+plan of `wallets analyze-file --plan`.
 An item with `save_sync_path` set to `true` will save the selected file path
 for future sync. Changing a folder argument to a file requires a new plan,
 even if both selections yield the same export.

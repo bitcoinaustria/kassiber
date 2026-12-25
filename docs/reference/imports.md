@@ -846,7 +846,12 @@ is, asks what the file leaves open, and shows each row as it would be booked.
 kassiber wallets analyze-file --file export.csv --plan '{}' > match.json      # suggest, no DB
 kassiber wallets import-ledger ... --file export.csv --plan @match.json --dry-run
 kassiber wallets import-ledger ... --file export.csv --plan @match.json
+kassiber wallets inbox-plan --path export.csv --columns 1=match.json          # or as a file of a drop
 ```
+
+The import is the one of [Smart Import](smart-import.md): the same comparison
+with the book, the same review for rows that may repeat one, the same undo in
+the desktop.
 
 It finds the sheet, the delimiter, the encoding and the header row below a
 title by itself. Columns are matched by their header (English and German) and
@@ -892,9 +897,17 @@ Times without an offset are read as UTC unless the plan names a `timezone`.
 
 **Counted once.** Importing the file again, or after answering a question, adds
 only the missing rows. Every booked row keeps a digest of its file row. The
-same row under another reading (sats for BTC, day for month) is met as a
-[changed row](#re-importing-a-newer-export): nothing is imported until the user
-decides. To take the new reading, roll back the first import.
+same row under another reading (sats for BTC, day for month) stops the import
+with an `overlap` decision: `import` keeps the book's version, on the command
+line `--changed-rows skip`. To take the new reading, undo or roll back the first
+import.
+
+A table does not say which account it is from, or whose clock it kept. So each
+row is compared with the whole book, the wallet it goes to included: the same
+direction and a near amount within 26 hours is held for review with the row it
+may repeat. Exports and API syncs that come later are compared with the table
+the same way. A purchase the table itself shows leaving again, and coins that
+only passed through a wallet, are no repeat.
 
 **Remembered.** A finished import keeps the matching in the encrypted book,
 under the names and order of the header: columns, units and labels, no rows.
