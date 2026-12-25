@@ -23,12 +23,17 @@ release-manifest signing; older unsigned downloads are not retroactively signed.
 
 The read-only job `proof-programs` also runs on a requested `ci-full` packaging
 check. It rebuilds the two programs of [Kassiber Proof](kassiber-proof.md),
-compares them with the pinned list and runs their tests. A run that publishes
-also needs the [signature](release-signing.md#approving-the-proof-programs)
-of that list. All CLI and desktop jobs build `kassiber-proof` with those
-programs and package it beside `kassiber`. Each CLI job makes a fresh proof
-and checks that a changed export fails. The release carries the programs, the
-list and its signature as `kassiber-proof-programs.tar.gz`.
+compares them with the pinned list and uploads `kassiber-proof-programs` right
+away so proof tests and platform builds overlap instead of waiting serially. A
+run that publishes also needs the
+[signature](release-signing.md#approving-the-proof-programs) of that list.
+`proof-exports` runs both the program proof suite and the black-box report
+export proof tests against that artifact without compiling `kassiber-proof`
+twice. Each OS builds `kassiber-proof` in `build-proof` in parallel with
+`build-cli` (`kassiber`) and `build-desktop` (Rune); `build-cli` waits for its
+matching `kassiber-proof` binary before smoking, offline-proving, packaging and
+staging the desktop sidecar. The release carries the programs, the list and its
+signature as `kassiber-proof-programs.tar.gz`.
 
 Keep the packaging workflow's pull-request path filter narrow. For one-off
 branch artifacts outside those paths, use a manual workflow run instead.
