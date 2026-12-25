@@ -295,6 +295,20 @@ pub fn send(app: &mut App, kind: &str, args: Value, tag: &'static str) -> bool {
     }
 }
 
+/// Makes `name` the default server, as **Set as default** in its form does.
+pub fn choose_default(app: &mut App, name: String) {
+    if app.settings.setting_default.is_none()
+        && send(
+            app,
+            "ui.backends.set_default",
+            json!({ "name": name }),
+            "settings.set_default",
+        )
+    {
+        app.settings.setting_default = Some(name);
+    }
+}
+
 /// Whether a disclosure or expander is open (`default` until toggled).
 pub fn is_open(app: &App, key: &str, default: bool) -> bool {
     app.settings.open.get(key).copied().unwrap_or(default)
@@ -552,6 +566,8 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             let name = app.settings.setting_default.take().unwrap_or_default();
             match &r.error {
                 None => {
+                    // The list may read the same: only now is the seeded default a choice.
+                    crate::txdetail::graph::auto::servers_changed(app);
                     let display = model::backends(app.read("ui.backends.settings.list"), None)
                         .into_iter()
                         .find(|b| b.id == name)

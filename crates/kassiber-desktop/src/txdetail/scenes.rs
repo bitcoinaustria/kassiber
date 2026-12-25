@@ -440,6 +440,25 @@ pub const SCENES: &[Scene] = &[
         open(a, fx("graphless"));
         online(a);
     }),
+    ("txd-src-graphless-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        open(a, fx("graphless"));
+        online(a);
+    }),
+    // SYNTHETIC: a graphless mainnet row whose first server is a public one.
+    ("txd-src-graphless-mainnet", |a| {
+        open(a, fx("graphless"));
+        online(a);
+        mainnet(a);
+        a.graph.details_open = false;
+    }),
+    // SYNTHETIC: a BTCPay send whose transaction no chosen server can load: no confirmation.
+    ("txd-confirmation-needs-graph", |a| {
+        open(a, fx("graphless"));
+        online(a);
+        mainnet(a);
+        super::confirmation::scene_needs_graph(a);
+    }),
     // Liquid: a local graph is never replaced; confidential amounts.
     ("txd-src-liquid", |a| open(a, fx("liquid"))),
     // SYNTHETIC: a Lightning debit with a sub-sat fee. The list supplies a

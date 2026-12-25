@@ -198,6 +198,10 @@
     "save": "PDF speichern …",
     "failed": "Für diesen Eintrag ist keine Bestätigung verfügbar. Prüfe den Buchungsstatus und das Netzwerk.",
     "unsplitDebit": "Nur die gesamte Abbuchung ist bekannt. Für eine Bestätigung braucht Kassiber den Zahlungsbetrag ohne Gebühr.",
+    "needsGraph": "BTCPay hat Kassiber für diese Zahlung nur eine Gesamtsumme gegeben. Wie viel davon Netzwerkgebühr war, steht in der Transaktion selbst, und die ist nicht geladen.",
+    "loading": "Transaktion wird geladen…",
+    "noServer": "Es ist kein Bitcoin-Server gewählt.",
+    "autoOff": "Das automatische Laden von Transaktionsdetails ist unter Einstellungen → Privatsphäre ausgeschaltet.",
     "exists": "Eine Datei mit diesem Namen ist schon vorhanden. Prüfe sie, bevor du eine weitere Kopie speicherst.",
     "syncFailed": "Die PDF wurde geschrieben. Kassiber konnte das Speichern im Ordner nicht bestätigen. Prüfe die Datei vor einem erneuten Versuch.",
     "writeFailed": "Die PDF konnte nicht gespeichert werden. Wähle einen neuen Dateinamen mit der Endung .pdf."
@@ -1073,9 +1077,9 @@
     },
     "autoSetting": {
       "heading": "Transaktionsdetails",
-      "label": "Transaktionsdetails vom Backend der Wallet ergänzen",
-      "on": "Beim Öffnen einer Transaktion wird nur das eigene Backend der Wallet nach fehlenden Beträgen gefragt, per Transaktions-ID.",
-      "off": "Aus: Beim Öffnen einer Transaktion wird nichts gesendet. „On-Chain nachschlagen“ funktioniert weiterhin auf Klick.",
+      "label": "Transaktionsdetails automatisch laden",
+      "on": "Beim Öffnen einer On-Chain-Transaktion wird der Server der Wallet nach fehlenden Details gefragt. Hat sie keinen, wie bei BTCPay, fragt Kassiber deine eigenen Server oder sonst den von dir gewählten, auch wenn ihn jemand anderes betreibt. Dieser Server sieht die Transaktions-ID und deine IP-Adresse.",
+      "off": "Aus: Beim Öffnen einer Transaktion wird nichts gesendet. „On-Chain nachschlagen“ findest du in ihren technischen Details.",
       "fixed": "Aktiviert. Ohne Einstellungsdatei lässt sich diese Einstellung hier nicht ändern.",
       "failed": "Die Einstellung konnte nicht gespeichert werden."
     },
@@ -1116,7 +1120,7 @@
         "none": "Für diese Zeile sind keine Inputs oder Outputs gespeichert.",
         "loading": "Lokaler Graph wird gelesen…",
         "error": "Der lokale Graph konnte nicht gelesen werden: {{error}}",
-        "wallet": "Vom Backend dieser Wallet ergänzt, im Cache dieses Buchs gespeichert."
+        "wallet": "Beim Öffnen der Transaktion automatisch ergänzt, im Cache dieses Buchs gespeichert."
       },
       "short": {
         "data": {
@@ -1126,7 +1130,7 @@
           "public": "Daten: Abfrage",
           "none": "Daten: nichts gespeichert",
           "loading": "Daten: wird geladen",
-          "wallet": "Daten: Wallet-Backend"
+          "wallet": "Daten: automatische Abfrage"
         },
         "lookup": {
           "notNeeded": "Abfrage: nicht nötig",
@@ -1154,9 +1158,6 @@
         "addsInputs_one": "den Betrag von {{count}} ausgegebenem Input und damit Gebühr und Gebührenrate",
         "addsInputs_other": "die Beträge von {{count}} ausgegebenen Inputs und damit Gebühr und Gebührenrate",
         "sendsTo": "„{{button}}“ sendet die Transaktions-ID {{txid}} und für fehlende Input-Beträge die IDs der ausgegebenen Transaktionen an den ersten dieser Server, der antwortet:",
-        "asks": "„{{button}}“ sendet die Transaktions-ID {{txid}} zuerst an {{first}}{{rest}}. Dieser Server sieht deine IP-Adresse; die Freigabe gilt nur für diese Transaktion.",
-        "asksMore_one": ", bei Bedarf danach an {{count}} weiteres konfiguriertes Backend (siehe Technische Details)",
-        "asksMore_other": ", bei Bedarf danach an {{count}} weitere konfigurierte Backends (siehe Technische Details)",
         "footnote": "Dieser Server sieht deine IP-Adresse und den Zeitpunkt der Anfrage. Die Freigabe gilt nur für diese Transaktion; die nächste fragt erneut.",
         "contactsNone": "Kein konfiguriertes {{chain}}-Backend passt zum Netzwerk dieser Transaktion ({{network}}). „{{button}}“ würde das melden, ohne etwas zu kontaktieren.",
         "offline": "Der Offline-Modus ist an, daher ist die Abfrage ausgeschaltet und es wird nichts gesendet. Schalte im Verbindungsbereich der Titelleiste „{{online}}“ ein, um sie zu nutzen.",
@@ -1167,15 +1168,21 @@
         "doneNothing": "Abfrage abgeschlossen: Das Backend lieferte nichts, was dieser Graph nicht schon hatte.",
         "failed": "Abfrage fehlgeschlagen: {{reason}} Der in diesem Buch gespeicherte Graph wird unverändert gezeigt.",
         "refusedOffline": "Der Offline-Modus hat sie abgelehnt, bevor etwas gesendet wurde.",
-        "filling": "Das Backend dieser Wallet wird nach den fehlenden Beträgen gefragt. Kein anderer Server wird gefragt.",
-        "filled": "Beim Öffnen der Transaktion vom Backend dieser Wallet ergänzt (Einstellungen → Privatsphäre). Die Referenzen bleiben im Cache dieses Buchs.",
-        "walletOffline": "Der Offline-Modus ist an, daher wurde das Backend dieser Wallet nicht gefragt. Es wurde nichts gesendet.",
-        "walletFailed": "Das Backend dieser Wallet hat nicht geantwortet: {{reason}} Kein anderer Server wurde gefragt."
+        "filling": "Der Server der Wallet wird nach den fehlenden Details gefragt. Hat sie keinen, werden deine eigenen Server gefragt oder sonst der von dir gewählte.",
+        "filled": "Beim Öffnen der Transaktion vom Server der Wallet ergänzt oder, wenn sie keinen hat, von deinem eigenen oder gewählten Server (Einstellungen → Privatsphäre). Die Referenzen bleiben im Cache dieses Buchs.",
+        "walletOffline": "Der Offline-Modus ist an, daher wurde kein Server gefragt. Es wurde nichts gesendet.",
+        "walletFailed": "Keine Antwort: {{reason}} Gefragt werden nur der Server der Wallet, deine eigenen Server oder der von dir gewählte."
       },
       "quiet": {
-        "loading": "Input-Beträge werden geladen…",
-        "offline": "Offline – Input-Beträge nicht geladen",
-        "failed": "Input-Beträge nicht verfügbar: Backend nicht erreichbar"
+        "loading": "Transaktionsdetails werden geladen…",
+        "offline": "Offline – Transaktionsdetails nicht geladen",
+        "failed": "Transaktionsdetails nicht geladen: Der Server hat nicht geantwortet",
+        "noServer": "Transaktionsdetails nicht geladen: kein Bitcoin-Server gewählt",
+        "chooseServer": "Server wählen",
+        "useServer": "{{name}} verwenden",
+        "retry": "Erneut versuchen",
+        "connection": "Verbindung öffnen",
+        "privacy": "Privatsphäre öffnen"
       },
       "target": {
         "wallet": "Backend dieser Wallet",

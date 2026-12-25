@@ -459,13 +459,21 @@ transaction (it conflicts with `allowPublicLookup: true`; `"none"` or absent is
 a local read). It asks only the backend the transaction's own wallet syncs from,
 and only for a Bitcoin on-chain wallet whose history an on-chain backend sync
 observes and that has synced at least once; it never falls back to the book's
-default or another configured backend, and has a 6-second budget. Before any
+default or another configured backend, and has a 6-second budget. A wallet
+without such a backend (BTCPay's wallet history, a file import, an exchange) is
+looked up when the row names its Bitcoin transaction: the backends marked
+`infrastructure_owner = self`, the book's default first, then explorers,
+Electrum and Bitcoin Core; with none marked, the one server the user chose (the
+default, else the only one they added) and no second. A shipped backend counts as
+chosen once picked in setup or through `ui.backends.set_default`, which records it
+(`settings.default_backend_chosen`); one nobody chose is never asked. Before any
 request it refuses, answering the local graph with an info warning, when offline
 mode or `KASSIBER_NO_EGRESS` is on (`wallet_backend_lookup_offline`), when the
-"Fill in transaction details from the wallet's backend" preference is off
-(`wallet_backend_lookup_disabled`), or when the wallet has no such backend,
-including Liquid, file-import, BTCPay, Lightning, exchange and never-synced
-wallets (`wallet_backend_lookup_unavailable`). Stored, local and cached
+"Load transaction details automatically" preference is off
+(`wallet_backend_lookup_disabled`), when the
+wallet never synced, is a Liquid wallet, or the row names no Bitcoin transaction
+(`wallet_backend_lookup_unavailable`), or when there is no server to ask
+(`wallet_backend_lookup_no_server`). Stored, local and cached
 references answer first, as for the explicit lookup. The preference is a
 machine-wide owner-only file, `<state root>/config/wallet-backend-lookup.json`
 (`KASSIBER_WALLET_BACKEND_LOOKUP_FILE` overrides the path), holding

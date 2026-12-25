@@ -111,6 +111,33 @@ fn coinbase(entry: &Value) -> bool {
             && integer(&entry["vout"]) == Some(json!(u32::MAX))
 }
 
+/// The miner fee inside a wallet's net debit of `debit_msat`, from one
+/// complete Bitcoin graph; `None` unless the rest is what its outputs paid
+/// ([`super::StoredPayment`]).
+pub(super) fn payment_fee(raw: &Value, debit_msat: i64) -> Option<i64> {
+    let msat = |entry: &Value| -> Option<i128> {
+        let sats: i128 = value_sats(entry).ok()??.to_string().parse().ok()?;
+        (sats >= 0).then_some(sats * 1000)
+    };
+    let (vin, vout) = (raw["vin"].as_array()?, raw["vout"].as_array()?);
+    if vin.is_empty() || vout.is_empty() || vin.iter().any(coinbase) {
+        return None;
+    }
+    let spent: i128 = vin.iter().map(|v| msat(&v["prevout"])).sum::<Option<_>>()?;
+    let outputs = vout.iter().map(msat).collect::<Option<Vec<_>>>()?;
+    let total: i128 = outputs.iter().sum();
+    let fee = spent - total;
+    let paid = i128::from(debit_msat) - fee;
+    let stated = paid == total
+        || outputs
+            .iter()
+            .any(|&output| output > 0 && (paid == output || paid == total - output));
+    if fee <= 0 || paid <= 0 || !stated {
+        return None;
+    }
+    fee.try_into().ok()
+}
+
 fn value_script(entry: &Value, include_n: bool) -> Map<String, Value> {
     let mut result = Map::new();
     if include_n {
