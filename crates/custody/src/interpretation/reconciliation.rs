@@ -16,12 +16,18 @@ type Credits = Vec<(String, BigInt)>;
 
 pub(super) fn principal(observation: &Value) -> Result<BigInt, String> {
     let amt = amount(&observation["amount_msat"])?;
-    let fee = amount(&observation["fee_msat"])?;
+    let includes_fee = codec::truth(&observation["amount_includes_fee"]);
+    // Only a fee inside the amount matters here; another may be unknown.
+    let fee = if includes_fee {
+        amount(&observation["fee_msat"])?
+    } else {
+        BigInt::from(0)
+    };
     Ok(kassiber_pydecimal::RowAmounts::from_row(
         observation["direction"].as_str().unwrap_or(""),
         amt,
         fee,
-        codec::truth(&observation["amount_includes_fee"]),
+        includes_fee,
     )
     .principal)
 }
