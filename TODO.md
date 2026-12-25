@@ -1205,23 +1205,29 @@ projections stay Python. Progress and remaining work for this slice:
 - [x] Add [Kassiber Proof](docs/reference/kassiber-proof.md) to tax reports and
   source-of-funds PDFs: made and checked on the user's own computer, in a
   separate program, with programs the release key signs.
+- [x] Prove the figures of the tax form itself: Austria's E 1kv for one year,
+  and Germany's Anlage SO in the full report.
 - [ ] Replace what the sender claims by evidence, in this order (owner,
-  2026-12-25):
-  1. Check every on-chain entry of a tax report against the known blocks, and
-     say how many entries are in the blockchain and how many were typed in.
-  2. Prove that the holder has the keys of the wallets, with a message their
-     hardware wallet signs. A program for confirmed coins was written and tested
+  2026-12-25, after a second agent's vibe check):
+  1. Old holdings, for an exchange or a bank: coins have been under the
+     holder's own keys since before a date, 1 March 2021 for Austria and one
+     year for Germany. A message their hardware wallet signs shows that they
+     have the keys today. A program for confirmed coins was written and tested
      (`crates/kassiber-proof/guests/owned` in commit 6d4c21a461); about 0.42M
-     steps for each signature. Never show a public key.
-  3. Prove that coins have stayed in the holder's own wallets since before a
-     date: 1 March 2021 for Austria, one year for Germany. The proof derives
-     the addresses from the private descriptors. Find out first what exchanges
-     and tax offices accept.
-  4. Prove that the prices come from the bundled price list.
-  5. Name the SHA-256 of each imported exchange file (`file_sha256`), so a
-     recipient can ask for that file. Exports are not signed by the exchange, so
-     this shows which file was used, not that its content is true.
-  6. Answer a recipient's question "is this address part of it?" with a proof.
+     steps for each signature. Never show a public key. Find out first what
+     exchanges and tax offices accept, and say that a signature of today does
+     not show who had the keys then.
+  2. Trades: emails an exchange signs (DKIM) and signed PDFs, checked against a
+     bundled list of keys. CSV exports are not signed. Find out which exchanges
+     sign something usable.
+  3. Name the SHA-256 of each imported exchange file (`file_sha256`), so a
+     recipient can ask for that file.
+  4. Answer a recipient's question "is this address part of it?" with a proof.
+
+  Left out on purpose: how many entries are in the blockchain. Trades on an
+  exchange never are, so honest users would look suspect, and dust would raise
+  the number.
+- [ ] Prove the forms of other countries, and an E 1kv workbook or CSV export.
 - [ ] Add a Stop button to a running proof. Locking or quitting stops it.
 - [ ] Offer proofs of a single tax year and chain the years, so a later report
   builds on the closing lots of the one before (wanted by the owner, 2026-12-25).

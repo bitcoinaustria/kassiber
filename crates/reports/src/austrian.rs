@@ -1,5 +1,6 @@
 //! Annual Austrian mappings over stored categories; no tax interpretation.
 use super::*;
+use kassiber_tax_core::ledger::form;
 use std::sync::OnceLock;
 
 pub fn metadata() -> &'static Value {
@@ -44,13 +45,7 @@ fn zero() -> Value {
     Value::Int(0.into())
 }
 pub(super) fn mapping(category: &str) -> Option<i64> {
-    match category {
-        "income_general" | "income_capital_yield" => Some(172),
-        "neu_gain" => Some(174),
-        "neu_loss" => Some(176),
-        "alt_spekulation" => Some(801),
-        _ => None,
-    }
+    form::kennzahl(category).and_then(|code| code.parse().ok())
 }
 
 // The E 1kv's crypto Kennzahlen and their 27.5 % rate cover income and
@@ -59,7 +54,7 @@ pub(super) fn mapping(category: &str) -> Option<i64> {
 // option, so the whole of 2022 is under the new rules. Earlier rows followed
 // the old rules; Kassiber states them in no crypto field. KZ 801 (E 1) is
 // unaffected, and the classification stays the tax engine's.
-pub(super) const E1KV_FIRST_TAX_YEAR: i64 = 2022;
+pub(super) const E1KV_FIRST_TAX_YEAR: i64 = form::E1KV_FIRST_YEAR as i64;
 const E1KV_KENNZAHLEN: [i64; 3] = [172, 174, 176];
 /// What Kassiber assumes for 2022, said wherever that year is reported.
 pub(crate) const OPTION_2022: &str = "January and February 2022 are stated under the new rules, as if the taxpayer opted for them (§ 124b Z 384 lit. c EStG). Without that option, those months followed the old rules: a Neubestand sale was a Spekulationsgeschäft (E 1, KZ 801). A Steuerberater confirms the choice.";

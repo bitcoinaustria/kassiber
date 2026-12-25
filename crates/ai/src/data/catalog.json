@@ -5879,7 +5879,7 @@
       "type": "boolean"
      },
      "proof": {
-      "description": "Add a Kassiber Proof to a full pdf, xlsx or csv report. It shows that Kassiber's tax engine calculated the totals and discloses the totals of all years and wallets. Only on explicit request.",
+      "description": "Add a Kassiber Proof to a full pdf, xlsx or csv report or to an austrian_e1kv pdf. It shows that Kassiber's tax engine calculated the totals. A full report discloses the totals of all years and wallets, an E 1kv only its year's figures. Only on explicit request.",
       "type": "boolean"
      }
     }

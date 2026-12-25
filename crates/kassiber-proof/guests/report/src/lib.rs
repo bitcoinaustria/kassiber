@@ -4,7 +4,10 @@ extern crate alloc;
 
 use jolt::UntrustedAdvice;
 use kassiber_tax_core::{
-    ledger::{realized::realized, request::LedgerRequest},
+    ledger::{
+        realized::{answer, realized},
+        request::LedgerRequest,
+    },
     ledger_typed, sequential,
 };
 use serde_json::{json, to_string};
@@ -14,7 +17,8 @@ mod bytes;
 use bytes::Bytes;
 
 /// `binding` ties the proof to one document and has no part in the
-/// calculation. The years always cover the whole ledger.
+/// calculation. The answer covers every year, or only the tax form of `year`
+/// if it is not 0. The calculation always covers the whole ledger.
 #[jolt::provable(
     max_input_size = 4096,
     max_output_size = 32768,
@@ -23,7 +27,7 @@ use bytes::Bytes;
     stack_size = 1048576,
     max_trace_length = 134217728
 )]
-fn report(ledger: UntrustedAdvice<Bytes>, binding: [u8; 32]) -> String {
+fn report(ledger: UntrustedAdvice<Bytes>, binding: [u8; 32], year: u16) -> String {
     let _ = binding;
     let input: LedgerRequest = serde_json::from_slice(&ledger.0).expect("ledger");
     let result = sequential(|| ledger_typed(&input))
@@ -31,7 +35,9 @@ fn report(ledger: UntrustedAdvice<Bytes>, binding: [u8; 32]) -> String {
         .expect("calculation refused");
     assert!(result.ok && result.quarantines.is_empty());
     let years = realized(&input, &result).ok().expect("totals");
-    assert!(!years.is_empty());
+    let year = (year != 0).then_some(i32::from(year));
+    let years = answer(&input, years, year).expect("totals");
+    assert!(years.as_array().is_some_and(|years| !years.is_empty()));
     to_string(&json!({
         "engine": result.engine_version,
         "policy": input.policy.country,

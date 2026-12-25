@@ -26,6 +26,8 @@ base64 = "0.22"
 zip = { version = "=9.1.3", default-features = false, features = ["deflate"] }
 csv = "1.4"
 roxmltree = "0.21"
+# Which field of a tax form an entry belongs to; a proof uses the same rule.
+kassiber-tax-core = { path = "../../tax-engine/core" }
 kassiber-tax-countries = { path = "../tax-countries" }
 kassiber-rates = { path = "../rates" }
 kassiber-custody = { path = "../custody" }
@@ -56,7 +58,6 @@ sha2 = "0.10"
 unsafe_code = "forbid"
 
 [dev-dependencies]
-kassiber-tax-core = { path = "../../tax-engine/core" }
 tempfile = "3"
 # Reads the codes back as the public verifier does.
 kassiber-verify = { path = "../kassiber-verify", features = ["proof", "qr", "scan"] }

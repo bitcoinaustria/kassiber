@@ -195,7 +195,7 @@ If the PNG carries a proof, it must be valid and agree with the visible QR
 before the app asks for the export.
 The packaged app saves a comparison code by default. Choose
 **Include Kassiber Proof** to add a [Kassiber Proof](kassiber-proof.md) to one
-save of a tax report or a source-of-funds PDF. Its info icon says what the
+save of a full report, an E 1kv PDF or a source-of-funds PDF. Its info icon says what the
 proof covers. Changing the scope clears the choice, and the option is missing
 when the program `kassiber-proof` is not beside the app. The progress
 notification remains until proof creation finishes and counts the real time.

@@ -7,11 +7,13 @@ use kassiber_pdf::engine;
 use kassiber_verify::{
     export::ExportCheck,
     pdf,
-    proof::{fits_country, Proof, Statement},
+    proof::{fits_country, Proof, Statement, FORM},
     Result,
 };
 use serde_json::{json, Value as Json};
 mod archive;
+mod form;
+use form::Forms;
 
 const BAD: &str = "report does not reproduce the proven figures";
 /// No word against the file: another version may lay it out in another way.
@@ -276,7 +278,7 @@ fn amount(raw: &str) -> Result<Decimal> {
 pub fn check_figures(proof: &Proof, bytes: &[u8]) -> Result<Json> {
     proof.matches(bytes)?;
     match &proof.statement {
-        Statement::Report { code } => check_report(&proof.result()?, code, bytes),
+        Statement::Report { code, .. } => check_report(&proof.result()?, code, bytes),
         Statement::Funds { .. } => Ok(json!({"file":true,"calculated_fields":[]})),
     }
 }
@@ -288,13 +290,26 @@ pub fn check_report(calculated: &Json, code: &str, bytes: &[u8]) -> Result<Json>
     let labels = ExportCheck::parse(code)?.labels();
     let mut fields = labels.split('|');
     let country = fields.next().ok_or(BAD)?;
-    if fields.next() != Some("full-report") {
-        return Err(BAD);
-    }
+    let form = match fields.next() {
+        Some("full-report") => false,
+        Some(FORM) => true,
+        _ => return Err(BAD),
+    };
     if !fits_country(country, &calculated["policy"]) {
         return Err(BAD);
     }
     let lang = Lang::for_country(country);
+    let forms = Forms::new(calculated)?;
+    if form {
+        if pdf::pdf_labels(&pdf::embedded_code(bytes)?)? != labels {
+            return Err(BAD);
+        }
+        forms.check_e1kv(&replay(bytes)?, lang, country)?;
+        checked["pdf_render"] = json!(true);
+        checked["source"] = json!({"section":"summary","unit_label":"EUR"});
+        forms.show(&mut checked);
+        return Ok(checked);
+    }
     let totals = Totals::new(calculated)?;
     if bytes.starts_with(b"%PDF-") {
         if pdf::pdf_labels(&pdf::embedded_code(bytes)?)? != labels {
@@ -304,6 +319,10 @@ pub fn check_report(calculated: &Json, code: &str, bytes: &[u8]) -> Result<Json>
         checked["source"] =
             json!({"section":"summary","unit_label":totals.check_pdf(&data, lang, country)?});
         checked["pdf_render"] = json!(true);
+        if country == "de" {
+            forms.check_anlage_so(&data, lang)?;
+            forms.show(&mut checked);
+        }
     } else {
         checked["source"] = archive::check(bytes, &totals, lang, country)?;
     }
@@ -317,7 +336,11 @@ pub fn check_report(calculated: &Json, code: &str, bytes: &[u8]) -> Result<Json>
 /// was proven and leaves the comparison to the reader.
 fn uncompared(proof: &Proof) -> Result<Json> {
     let mut checked = json!({"file":true,"compared":false});
-    Totals::new(&proof.result()?)?.show(&mut checked);
+    let (result, forms) = (proof.result()?, Forms::new(&proof.result()?)?);
+    if matches!(proof.statement, Statement::Report { year: None, .. }) {
+        Totals::new(&result)?.show(&mut checked);
+    }
+    forms.show(&mut checked);
     Ok(checked)
 }
 

@@ -853,10 +853,11 @@ fn apply_proof_options(ui: &mut Ui, kind: &str, draft: bool, args: &mut Value) {
     }
 }
 
-/// A proof covers the final full report of a book without open issues.
+/// A proof covers the final full report of a book without open issues, or
+/// Austria's tax form as a PDF.
 fn can_prove(ui: &Ui, kind: &str, draft: bool) -> bool {
     !draft
-        && supports_totals(kind)
+        && (supports_totals(kind) || kind == "ui.reports.export_austrian_e1kv_pdf")
         && ui
             .blockers
             .ready()
@@ -2105,7 +2106,11 @@ mod transient_tests {
                     ui.include_proof = chosen;
                     let (kind, mut args) = request(&ui, fmt, 2025, austrian, draft);
                     apply_proof_options(&mut ui, kind, draft, &mut args);
-                    let full = matches!(fmt, Fmt::Pdf | Fmt::Xlsx | Fmt::Csv) && !austrian;
+                    let full = match fmt {
+                        Fmt::Pdf => true,
+                        Fmt::Xlsx | Fmt::Csv => !austrian,
+                        _ => false,
+                    };
                     let proven = ready && available && chosen && full && !draft;
                     assert_eq!(args["proof"] == true, proven);
                     assert!(!ui.include_proof);

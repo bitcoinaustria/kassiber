@@ -30,13 +30,24 @@ pub enum Verification {
     Prove,
 }
 
-/// The exports a proof can cover: the full report with its totals, and the
-/// source-of-funds PDF with its payment path.
-pub fn provable(command: &str) -> bool {
+/// Whether `command` saves Austria's tax form of one year as a PDF.
+pub fn tax_form(command: &str) -> bool {
     matches!(
-        report_type(&canonical(command)),
-        Some(("full-report" | "source-of-funds", _))
+        command,
+        "ui.reports.export_austrian_e1kv_pdf"
+            | "reports.export-austrian-e1kv-pdf"
+            | "reports.export-austrian"
     )
+}
+
+/// The exports a proof can cover: the full report with its totals, a tax form
+/// with its figures, and the source-of-funds PDF with its payment path.
+pub fn provable(command: &str) -> bool {
+    tax_form(command)
+        || matches!(
+            report_type(&canonical(command)),
+            Some(("full-report" | "source-of-funds", _))
+        )
 }
 
 pub fn verification(command: &str, args: &Value) -> Result<Verification> {
@@ -47,7 +58,7 @@ pub fn verification(command: &str, args: &Value) -> Result<Verification> {
     {
         return Err(AppError::new(
             "validation",
-            "A Kassiber Proof needs a full report or a source-of-funds PDF, with its QR code",
+            "A Kassiber Proof needs a full report, an E 1kv PDF or a source-of-funds PDF, with its QR code",
         ));
     }
     if proof && kassiber_verify::helper::find().is_none() {
@@ -515,6 +526,9 @@ mod tests {
             (kind, true),
             ("reports.export-xlsx", true),
             ("ui.source_funds.export_pdf", true),
+            ("reports.export-austrian", true),
+            ("ui.reports.export_austrian_e1kv_pdf", true),
+            ("ui.reports.export_austrian_e1kv_xlsx", false),
             ("ui.source_funds.export_bundle", false),
             ("transactions.export", false),
         ] {

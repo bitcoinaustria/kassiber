@@ -5,7 +5,10 @@ use kassiber_custody::{
     snapshot::Snapshot, Stages,
 };
 use kassiber_store::rusqlite::Connection;
-use kassiber_tax_core::ledger::{realized::realized, request::LedgerRequest};
+use kassiber_tax_core::ledger::{
+    realized::{answer, realized},
+    request::LedgerRequest,
+};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -676,11 +679,13 @@ pub struct Calculation {
     pub totals: Value,
 }
 
-/// The caller holds a read snapshot.
+/// The caller holds a read snapshot. `year` asks for that year's tax form
+/// instead of every year's totals.
 pub fn proof_request(
     conn: &Connection,
     profile: kassiber_pyjson::Value,
     as_of: &str,
+    year: Option<i32>,
 ) -> Result<Calculation, Refusal> {
     let snapshot = loader::load_read_snapshot(conn, profile, as_of)
         .map_err(load_error)?
@@ -699,9 +704,10 @@ pub fn proof_request(
         let ledger = ledger_request::request_json(request).into_bytes();
         let typed: LedgerRequest = serde_json::from_slice(&ledger)
             .map_err(|_| Refusal::new("AppError", "invalid ledger"))?;
-        let years =
-            realized(&typed, response).map_err(|_| Refusal::new("AppError", "no totals"))?;
-        if years.is_empty() {
+        let refused = || Refusal::new("AppError", "no totals");
+        let years = realized(&typed, response).map_err(|_| refused())?;
+        let years = answer(&typed, years, year).map_err(|_| refused())?;
+        if years.as_array().is_none_or(Vec::is_empty) {
             return Err(Refusal::new("AppError", "nothing was realized"));
         }
         Ok(Calculation {

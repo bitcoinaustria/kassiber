@@ -20,6 +20,7 @@
 pub(crate) mod carry;
 pub(crate) mod compose;
 pub(crate) mod describe;
+pub mod form;
 pub(crate) mod normalize;
 pub(crate) mod order;
 pub mod realized;

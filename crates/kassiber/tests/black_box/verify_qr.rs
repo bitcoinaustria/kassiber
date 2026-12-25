@@ -459,6 +459,9 @@ fn a_desktop_proof_leaves_the_daemon_free_and_ends_with_a_lock() {
         // Germany taxes what a paid fee realizes. The report's totals do not
         // hold it, and the check says so.
         assert_eq!(claims["checked"]["fees"], "1.47");
+        // Only the PDF is compared with the German form too.
+        let forms = claims["checked"]["forms"].as_array().map_or(0, Vec::len);
+        assert_eq!(forms, if companion.is_empty() { 3 } else { 0 }, "{claims}");
     }
     let before = names(&exports);
     export(&mut desk, "late", "ui.reports.export_pdf");
@@ -469,10 +472,62 @@ fn a_desktop_proof_leaves_the_daemon_free_and_ends_with_a_lock() {
     assert_eq!(names(&exports), before);
 }
 
+/// The form an Austrian hands in is about one year. Its proof says nothing
+/// about the others, and it holds the very figures the form command prints.
+#[test]
+fn the_austrian_form_is_proven_for_its_own_year() {
+    let mut book = demo_book("at");
+    if !prover(&mut book) {
+        return;
+    }
+    let export = |year: &str, name: &str| {
+        let path = book.path(name);
+        let args = ["reports", "export-austrian-e1kv-pdf", "--year", year];
+        let file = ["--file", path.to_str().unwrap(), "--proof"];
+        (book.machine(&[&args[..], &file].concat()), path)
+    };
+    let mut seen = Vec::new();
+    for year in ["2023", "2024", "2025"] {
+        let (made, path) = export(year, &format!("form-{year}.pdf"));
+        assert_eq!(made.code, 0, "{}", made.text());
+        assert_eq!(made.json()["data"]["proof"], true);
+        let mut file = std::fs::read(&path).unwrap();
+        let claims = open(&book, &[], &file);
+        let number: i64 = year.parse().unwrap();
+        assert_eq!(claims["claim"]["year"], number, "{claims}");
+        let years = claims["result"]["years"].as_array().unwrap();
+        assert_eq!(years.len(), 1);
+        let mut keys: Vec<_> = years[0].as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["form", "year"], "nothing else leaves the proof");
+        let shown = &claims["checked"]["forms"];
+        assert_eq!(shown[0]["year"], number);
+        let printed = book.machine(&["reports", "austrian-e1kv", "--year", year]);
+        let printed = printed.json()["data"]["kennzahl_totals"].clone();
+        for field in shown[0]["fields"].as_array().unwrap() {
+            let amount = field[1].as_str().unwrap().replace([',', '.'], "");
+            let cents = &printed[field[0].as_str().unwrap()]["amount_eur_cents"];
+            assert_eq!(amount.parse::<i64>().unwrap(), cents.as_i64().unwrap());
+        }
+        seen.push(shown[0]["fields"].clone());
+        let middle = file.len() / 2;
+        file[middle] ^= 1;
+        assert_eq!(open(&book, &[], &file)["invalid"], true);
+    }
+    assert!(seen[0] != seen[1] && seen[1] != seen[2]);
+    let (nothing, path) = export("2026", "empty.pdf");
+    assert_eq!(nothing.json()["error"]["code"], "proof_input_refused");
+    assert!(!path.exists());
+}
+
 const GERMAN: [&str; 3] = ["28,932.19", "15,531.82", "13,397.46"];
 
 /// Seven rows with network fees, which Germany and Britain count as sales.
 fn german_book() -> Sandbox {
+    demo_book("de")
+}
+
+fn demo_book(country: &str) -> Sandbox {
     let book = Sandbox::empty();
     let run = |argv: &[&str]| {
         let output = book.machine(argv);
@@ -488,7 +543,7 @@ fn german_book() -> Sandbox {
         "--fiat-currency",
         "EUR",
         "--tax-country",
-        "de",
+        country,
         "Anna",
     ]);
     run(&[

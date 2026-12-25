@@ -11,18 +11,27 @@ registry.
 | Report | The recipient learns | It stays private |
 | --- | --- | --- |
 | Tax reports (PDF, XLSX, CSV ZIP) | With the rules of the report's country and its method, Kassiber's tax engine calculates these three totals from the holder's entries: proceeds, cost basis and gain, for every tax year | Every entry, wallet and price |
+| Austria's E 1kv (PDF) | With Austria's rules and the report's method, Kassiber's tax engine calculates these figures of the form for this one year: KZ 172, 174 and 176, and 801 of the E 1 | Every entry, wallet and price, and every other year |
 | [Source of funds](source-of-funds-review.md) PDF | The named deposit is a confirmed transaction of this amount, and confirmed transactions lead to it: how many, from how many starting points, since which year | Every other transaction ID, address and amount on the path |
 
 "Private" is about the proof. The report around it still shows what it shows,
 for example a list of sales.
 
+Germany hands in Anlage SO, which is part of its full report. The proof of that
+report returns the form's figures too: for each year the sales within the
+one-year period with their costs, income from services, and block rewards.
+
+A proof returns what its document prints and no more. The one of an E 1kv says
+nothing about another year, and Austria's full report returns no form.
+
 A tax proof needs a book without open reviews, like every tax export, and at
-least one disposal or income entry. One proof holds
-about 380 entries, and about 250 where paying a fee counts as a sale. The exact
-limit is the number of steps the calculation takes. A larger book is refused
-after some seconds (`proof_too_large`) and nothing is saved. The proof counts what the full report counts: taxable sales and income. Where paying a network fee is
-itself a sale, as in Germany and Britain, the report leaves its gain out of the
-three totals. The proof returns that gain apart, and every checker shows it.
+least one disposal or income entry. One proof holds about 380 entries, and
+about 250 where paying a fee counts as a sale. The exact limit is the number of
+steps the calculation takes. A larger book is refused after some seconds
+(`proof_too_large`) and nothing is saved. The proof counts what the full report
+counts: taxable sales and income. Where paying a network fee is itself a sale,
+as in Germany and Britain, the report leaves its gain out of the three totals.
+The proof returns that gain apart, and every checker shows it.
 
 A source of funds starts from journals that are up to date. The path goes back
 only through payments the user made: what someone else paid them is a starting
@@ -75,20 +84,21 @@ The result is one of these:
 | Not finished | This computer had no memory or no temporary folder for the check. It says nothing about the file |
 | Newer | The proof has a higher version. Update Kassiber or use the page |
 
-Kassiber compares proceeds, cost basis, gain and method in a tax report with
-the proven ones (PDF, XLSX and CSV ZIP, with or without names) and refuses a
-file that shows others, in its summary or on its proof page. A report from
-another version may be laid out differently. When Kassiber cannot read the
-totals in a file, it shows the proven ones and asks the reader to compare them. The browser shows the proven totals and leaves that
-comparison to the reader. Both refuse a proof made with another country's rules
-than the report's. For a source of funds both show the proven deposit, for the
-reader to compare with the one in the report.
+Kassiber compares proceeds, cost basis, gain and method in a tax report, and
+the year and every figure of a form, with the proven ones (PDF, XLSX and CSV
+ZIP, with or without names) and refuses a file that shows others, in its
+summary or on its proof page. A report from another version may be laid out
+differently. When Kassiber cannot read the totals in a file, it shows the
+proven ones and asks the reader to compare them. The browser shows the proven
+totals and leaves that comparison to the reader. Both refuse a proof made with
+another country's rules than the report's. For a source of funds both show the
+proven deposit, for the reader to compare with the one in the report.
 
 ## Making one
 
 Tick **Include Kassiber Proof** in the export, or pass `--proof` to `reports
-export-pdf`, `export-xlsx`, `export-csv` or `export-source-funds-pdf`. An
-ordinary export makes no proof.
+export-pdf`, `export-xlsx`, `export-csv`, `export-austrian-e1kv-pdf` or
+`export-source-funds-pdf`. An ordinary export makes no proof.
 
 On a 24-core desktop a tax report with 19 rows takes about 5 seconds, 95 rows
 11 seconds (4 GB of memory) and 380 rows 33 seconds (14 GB). A source of funds
@@ -120,8 +130,10 @@ Two small programs ([`crates/kassiber-proof/guests`](../../crates/kassiber-proof
 run inside a virtual machine whose every step is proven with zero knowledge:
 
 - `report` runs Kassiber's own tax engine, the same crate the app uses, over
-  the private ledger and returns the yearly totals. The app adds them up with
-  the same function and compares them with the report before it starts a proof.
+  the private ledger and returns the yearly totals, or the form of one year.
+  The app adds them up with the same functions
+  (`tax-engine/core/src/ledger/{realized,form}.rs`) and compares them with the
+  report before it starts a proof.
 - `funds` recomputes the ID of every transaction on the path, checks that each
   spends an output of the one before, and that each, the deposit included, is
   in a block of the [known list](#known-blocks) or in a later one with enough

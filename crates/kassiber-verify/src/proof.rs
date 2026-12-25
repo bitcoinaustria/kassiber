@@ -22,6 +22,8 @@ const FAMILY: &[u8] = b"KASSIBER PROOF ";
 const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILAm3bbSbPI3QCjLFDrMPP1vGhqt3O3BieWJhTGToVBy kassiber-release";
 const INVALID: &str = "invalid Kassiber Proof";
 const UNKNOWN: &str = "unknown program or invalid signature";
+/// What the file code of Austria's tax form calls it.
+pub const FORM: &str = "e1kv";
 /// Keeps this signature apart from the one under a release manifest.
 const PURPOSE: &str = "kassiber-proof";
 pub const NEWER: &str = "this Kassiber Proof is newer than this checker";
@@ -30,8 +32,13 @@ pub const NEWER: &str = "this Kassiber Proof is newer than this checker";
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Statement {
-    /// Kassiber's tax engine produced these totals for the document `code`.
-    Report { code: String },
+    /// Kassiber's tax engine produced these totals for the document `code`:
+    /// those of every year, or the tax form of one `year`.
+    Report {
+        code: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        year: Option<u16>,
+    },
     /// Confirmed transactions lead to the deposit named in the document.
     Funds {
         code: String,
@@ -119,7 +126,7 @@ impl Statement {
 
     pub fn code(&self) -> &str {
         match self {
-            Self::Report { code } | Self::Funds { code, .. } => code,
+            Self::Report { code, .. } | Self::Funds { code, .. } => code,
         }
     }
 
@@ -139,7 +146,8 @@ impl Statement {
             .finalize()
             .to_vec();
         match self {
-            Self::Report { .. } => {}
+            // The year 0 stands for all of them.
+            Self::Report { year, .. } => varint(&mut out, year.unwrap_or(0).into()),
             Self::Funds {
                 chain,
                 deposit,
@@ -347,11 +355,16 @@ impl Proof {
     ) -> std::result::Result<Value, String> {
         let signer = self.approved(key)?;
         let result = self.result()?;
-        if let Statement::Report { code } = &self.statement {
+        if let Statement::Report { code, year } = &self.statement {
             let labels = ExportCheck::parse(code)?.labels();
-            let country = labels.split('|').next().unwrap_or_default();
+            let mut labels = labels.split('|');
+            let country = labels.next().unwrap_or_default();
             if !fits_country(country, &result["policy"]) {
                 return Err("the proof is not valid for this country".into());
+            }
+            // A form covers one year and a full report all of them.
+            if year.is_some() != (labels.next() == Some(FORM)) {
+                return Err("the proof is not valid for this report".into());
             }
         }
         mathematics(
@@ -514,7 +527,7 @@ mod tests {
         check.update(b"file");
         check.end_file("").unwrap();
         let code = check.finish().unwrap();
-        let proof = proof(Statement::Report { code }, vec![]);
+        let proof = proof(Statement::Report { code, year: None }, vec![]);
         proof.matches(b"file").unwrap();
         for other in [&b"File"[..], b"file ", b""] {
             assert!(proof.matches(other).is_err());
