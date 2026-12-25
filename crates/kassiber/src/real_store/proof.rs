@@ -148,32 +148,42 @@ pub(super) fn signs(args: &Value) -> bool {
         .any(|key| get(args, key).is_some_and(truthy))
 }
 
+type Signatures = std::collections::BTreeMap<String, String>;
+
 /// The `signatures` an export came with, each as `WALLET_ID=SIGNATURE`, and
 /// the day in their message, `signed_on`. The day alone asks what to sign.
+fn given(args: &Value) -> Result<Option<(String, Signatures)>, AppError> {
+    let entries = match get(args, "signatures") {
+        Some(Value::List(entries)) => entries.as_slice(),
+        None | Some(Value::Null) => &[],
+        // Never leave a signature out that somebody gave.
+        Some(_) => return Err(AppError::new("validation", "signatures must be a list")),
+    };
+    let day = get(args, "signed_on").filter(|day| truthy(day)).map(py_str);
+    if entries.is_empty() && day.is_none() {
+        return Ok(None);
+    }
+    let signatures = entries.iter().map(|entry| {
+        let entry = py_str(entry);
+        let (wallet, signature) = entry.split_once('=')?;
+        Some((wallet.to_owned(), signature.to_owned()))
+    });
+    let signatures = signatures
+        .collect::<Option<_>>()
+        .ok_or_else(|| AppError::new("validation", "Give each signature as WALLET_ID=SIGNATURE"))?;
+    Ok(Some((day.unwrap_or_default(), signatures)))
+}
+
+/// What the wallets signed for, checked against the path itself.
 fn holding(
     conn: &Connection,
     profile: &str,
     plan: &payment_path::Plan,
     args: &Value,
 ) -> Result<Option<payment_path::Holding>, AppError> {
-    let given = match get(args, "signatures") {
-        Some(Value::List(given)) => given.as_slice(),
-        _ => &[],
-    };
-    let day = get(args, "signed_on").filter(|day| truthy(day)).map(py_str);
-    if given.is_empty() && day.is_none() {
+    let Some((day, signatures)) = given(args)? else {
         return Ok(None);
-    }
-    let day = day.unwrap_or_default();
-    let signatures = given
-        .iter()
-        .map(|entry| {
-            let entry = py_str(entry);
-            let (wallet, signature) = entry.split_once('=')?;
-            Some((wallet.to_owned(), signature.to_owned()))
-        })
-        .collect::<Option<_>>()
-        .ok_or_else(|| AppError::new("validation", "Give each signature as WALLET_ID=SIGNATURE"))?;
+    };
     let held = payment_path::held(conn, profile, plan)?.ok_or_else(|| {
         AppError::new(
             "proof_input_refused",
@@ -336,4 +346,33 @@ pub(super) fn report(
         }
         proved.publish(conn, &ReportSources)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_signature_somebody_gave_is_taken_or_refused_but_never_left_out() {
+        let args = |signatures: Value, day: Value| {
+            given(&dict([("signatures", signatures), ("signed_on", day)]))
+        };
+        let text = |text: &str| kassiber_envelope::s(text);
+        let list = |entry: &str| Value::List(vec![text(entry)]);
+        assert_eq!(given(&dict::<&str>([])).unwrap(), None);
+        assert_eq!(args(Value::Null, Value::Null).unwrap(), None);
+        assert_eq!(args(Value::List(vec![]), Value::Null).unwrap(), None);
+        // The day alone asks what to sign.
+        let day = "2026-12-25";
+        let asked = args(Value::Null, text(day)).unwrap().unwrap();
+        assert_eq!(asked, (day.into(), Signatures::new()));
+        // A signature ends in the sign that parts it from the wallet.
+        let (_, signed) = args(list("w=IAbc="), text(day)).unwrap().unwrap();
+        assert_eq!(signed["w"], "IAbc=");
+        let without_day = args(list("w=IAbc="), Value::Null).unwrap().unwrap();
+        assert_eq!(without_day.0, "", "refused later, as no day");
+        for (signatures, day) in [(text("w=IAbc="), Value::Null), (list("IAbc"), text(day))] {
+            assert_eq!(args(signatures, day).unwrap_err().code, "validation");
+        }
+    }
 }

@@ -30,15 +30,24 @@ fn fact(data: &Value, label: &str) -> Result<String> {
     }
 }
 
-/// The rows of the one table `id`, and where its `columns` stand. Each column
-/// is a key and the text a reader sees above it: figures under another name
-/// would say something else.
+/// The one table of a form that holds certain figures.
+struct Table<'a, const N: usize> {
+    /// Where the columns asked for stand.
+    places: [usize; N],
+    rows: &'a [Value],
+    /// Whether each has the title Kassiber prints. Figures under another name
+    /// say something else. Ask only after comparing them: a wrong figure is
+    /// wrong under any title.
+    titled: Result<()>,
+}
+
+/// Finds the table `id`. Each of `columns` is a key and its title.
 fn table<'a, const N: usize>(
     data: &'a Value,
     id: &str,
     columns: [(&str, &str); N],
     lang: Lang,
-) -> Result<([usize; N], &'a [Value])> {
+) -> Result<Table<'a, N>> {
     let sections = list(data, "sections").iter();
     let mut tables = sections
         .flat_map(|section| list(section, "blocks"))
@@ -46,7 +55,7 @@ fn table<'a, const N: usize>(
     let (Some(table), None) = (tables.next(), tables.next()) else {
         return Err(RENDER);
     };
-    let mut places = [0; N];
+    let (mut places, mut titled) = ([0; N], Ok(()));
     for (place, (key, label)) in places.iter_mut().zip(columns) {
         let mut found = list(table, "columns").iter().enumerate();
         let mut found = found.by_ref().filter(|(_, c)| text(c, "key") == key);
@@ -54,11 +63,15 @@ fn table<'a, const N: usize>(
             return Err(RENDER);
         };
         if text(column, "label") != lang.t(label) {
-            return Err(RENDER);
+            titled = Err(RENDER);
         }
         *place = at;
     }
-    Ok((places, list(table, "rows")))
+    Ok(Table {
+        places,
+        rows: list(table, "rows"),
+        titled,
+    })
 }
 
 fn cell(row: &Value, at: usize) -> Result<String> {
@@ -153,9 +166,10 @@ impl Forms {
             ("kennzahl", "col.kennzahl"),
             ("amount_eur", "col.amount_eur"),
         ];
-        let ([code_at, amount_at], rows) = table(data, "e1kv_kennzahlen", columns, lang)?;
+        let table = table(data, "e1kv_kennzahlen", columns, lang)?;
+        let [code_at, amount_at] = table.places;
         let mut seen = Vec::new();
-        for row in rows {
+        for row in table.rows {
             let (code, shown) = (cell(row, code_at)?, cell(row, amount_at)?);
             let sum = form.fields.iter().find(|(name, _)| *name == code);
             // Kassiber fills no other field, so another amount there is not its own.
@@ -172,7 +186,7 @@ impl Forms {
         if !fields.all(|(code, _)| seen.contains(code)) {
             return Err(BAD);
         }
-        Ok(())
+        table.titled
     }
 
     /// Germany's form has two tables with one row for each year.
@@ -203,18 +217,18 @@ impl Forms {
     /// A table with the year first and then one amount for each of `fields`.
     fn yearly<const N: usize, const M: usize>(
         &self,
-        (places, rows): ([usize; N], &[Value]),
+        table: Table<'_, N>,
         fields: [&str; M],
         lang: Lang,
     ) -> Result<()> {
-        if rows.len() != self.years.len() {
+        if table.rows.len() != self.years.len() {
             return Err(RENDER);
         }
-        for (row, form) in rows.iter().zip(&self.years) {
-            if cell(row, places[0])? != form.year.to_string() {
+        for (row, form) in table.rows.iter().zip(&self.years) {
+            if cell(row, table.places[0])? != form.year.to_string() {
                 return Err(BAD);
             }
-            for (at, field) in places[1..].iter().zip(fields) {
+            for (at, field) in table.places[1..].iter().zip(fields) {
                 let sum = form.fields.iter().find(|(name, _)| name == field);
                 let (_, sum) = sum.ok_or(BAD)?;
                 if !Totals::printed(sum, lang)?.contains(&cell(row, *at)?) {
@@ -222,7 +236,7 @@ impl Forms {
                 }
             }
         }
-        Ok(())
+        table.titled
     }
 }
 
@@ -315,6 +329,9 @@ mod tests {
         }
         // Another version may name a column otherwise. The reader compares then.
         assert_eq!(check(&[("label", "Feld")]), Err(RENDER));
+        // A wrong figure is wrong under any title.
+        let both = [("label", "Feld"), ("table 174", "9.999.999,00")];
+        assert_eq!(check(&both), Err(BAD));
         // Another year's proof, and the totals of all years, prove no form.
         let two = json!({"method": "fifo", "years":
             [calculated["years"][0], calculated["years"][0]]});
@@ -364,6 +381,9 @@ mod tests {
         let mut swapped = sales;
         (swapped[1].1, swapped[2].1) = (sales[2].1, sales[1].1);
         assert_eq!(printed(swapped, sale, income), Err(RENDER));
+        let mut wrong = sale;
+        wrong[4] = "9.999,00";
+        assert_eq!(printed(swapped, wrong, income), Err(BAD));
         // The columns may stand in another order.
         let (mut order, mut cells) = (sales, sale);
         order.swap(1, 4);

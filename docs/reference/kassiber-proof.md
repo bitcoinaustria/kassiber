@@ -71,8 +71,10 @@ Kassiber only offers this when it would hold:
 The day counts from its first time zone on, less two hours for slow block
 clocks, so coins of the last 16 hours before it are left out.
 
-The message is `Kassiber Proof 2026-12-25, deposit 1a2b3c4d5e6f`: the day of
-signing and the first digits of the deposit's transaction ID. A checker builds
+The message is `Kassiber Proof 2026-12-25, deposit 1a2b3c4d5e6f`: a day and the
+first digits of the deposit's transaction ID. The app takes the day it asks on,
+but it is the sender's word. The proof shows that a wallet signed this text, not
+when. A checker builds
 this text itself, so a sender cannot add words of their own. The wallet signs
 with its first receive address in the format most wallets call *Standard* or
 *Electrum* (BIP 137), not BIP 322.
@@ -88,8 +90,8 @@ With the day the proof no longer names the year of the oldest coin.
   own making. The signature approves the program.
 - That any other figure or text in the report is right.
 - Who owned the coins on a path, unless its wallets signed. A signature shows
-  who has the keys on the day of signing, not who had them years ago: a wallet
-  can change hands together with its keys.
+  that whoever made it has the keys, not who had them years ago: a wallet can
+  change hands together with its keys.
 - When coins were bought, for how much, or what they are in tax law. Which
   coins a sale uses up is a rule of each country.
 - That coins are unspent today. Offline, nobody can know that.
