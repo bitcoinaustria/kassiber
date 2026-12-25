@@ -7,9 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const MONTH: &str = "month";
 
-fn add(a: &Decimal, b: &Decimal) -> Result<Decimal> {
-    a.add(b, &DECIMAL).map_err(arithmetic)
-}
 fn mul(a: &Decimal, b: &Decimal) -> Result<Decimal> {
     a.mul(b, &DECIMAL).map_err(arithmetic)
 }

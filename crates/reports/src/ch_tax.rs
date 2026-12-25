@@ -201,9 +201,7 @@ pub struct Year {
     pub ks36: Ks36,
 }
 
-fn add(a: &Decimal, b: &Decimal) -> Result<Decimal> {
-    a.add(b, &DECIMAL).map_err(arithmetic)
-}
+use crate::layer_reads::exact;
 
 fn year_of(date: &str) -> i32 {
     date.get(..4).and_then(|y| y.parse().ok()).unwrap_or(0)
@@ -507,15 +505,6 @@ pub fn year_json(year: &Year) -> Result<serde_json::Value> {
             "overall": ks.overall,
         },
     }))
-}
-
-fn exact(row: &Value, key: &str) -> Result<Decimal> {
-    let exact = value(row, &format!("{key}_exact"));
-    if truthy(exact) {
-        decimal(exact)
-    } else {
-        decimal(value(row, key))
-    }
 }
 
 fn kind_of(raw: &str) -> String {

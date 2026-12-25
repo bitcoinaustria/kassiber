@@ -171,12 +171,7 @@ pub struct Year {
     pub exemption: Option<Decimal>,
 }
 
-fn ctx_add(a: &Decimal, b: &Decimal) -> Result<Decimal> {
-    a.add(b, &DECIMAL).map_err(arithmetic)
-}
-fn ctx_sub(a: &Decimal, b: &Decimal) -> Result<Decimal> {
-    a.sub(b, &DECIMAL).map_err(arithmetic)
-}
+use super::{add as ctx_add, sub as ctx_sub};
 fn ctx_mul(a: &Decimal, b: &Decimal) -> Result<Decimal> {
     a.mul(b, &DECIMAL).map_err(arithmetic)
 }

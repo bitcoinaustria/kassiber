@@ -14,23 +14,7 @@ pub(crate) fn collect(
     crate::us_tax::model(conn, profile, wallet)
 }
 
-fn exact(row: &Value, key: &str) -> Cell {
-    match value(row, key) {
-        Value::Str(raw) => raw
-            .as_str()
-            .and_then(|raw| raw.parse::<Decimal>().ok())
-            .map(Cell::Fiat)
-            .unwrap_or(Cell::Empty),
-        _ => Cell::Empty,
-    }
-}
-
-fn quantity(row: &Value) -> Cell {
-    match exact(row, "quantity") {
-        Cell::Fiat(d) => Cell::Btc(d),
-        other => other,
-    }
-}
+use super::{exact_fiat as exact, exact_quantity as quantity};
 
 fn table(
     id: &'static str,

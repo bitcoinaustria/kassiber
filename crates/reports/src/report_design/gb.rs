@@ -16,23 +16,7 @@ pub(crate) fn collect(
     crate::gb_tax::model(conn, profile, wallet)
 }
 
-fn exact(row: &Value, key: &str) -> Cell {
-    match value(row, key) {
-        Value::Str(raw) => raw
-            .as_str()
-            .and_then(|raw| raw.parse::<Decimal>().ok())
-            .map(Cell::Fiat)
-            .unwrap_or(Cell::Empty),
-        _ => Cell::Empty,
-    }
-}
-
-fn btc(row: &Value, key: &str) -> Cell {
-    match exact(row, key) {
-        Cell::Fiat(d) => Cell::Btc(d),
-        other => other,
-    }
-}
+use super::{accent_note as note, exact_btc as btc, exact_fiat as exact, plain_table as table};
 
 /// A box: whole pounds, the pence dropped (Q1).
 fn pounds(row: &Value, key: &str) -> Cell {
@@ -45,24 +29,6 @@ fn pounds(row: &Value, key: &str) -> Cell {
             .map(Cell::Fiat)
             .unwrap_or(Cell::Empty),
         _ => Cell::Empty,
-    }
-}
-
-fn table(id: &'static str, title: String, columns: Vec<Column>, rows: Vec<Vec<Cell>>) -> Block {
-    Block::Table(Table {
-        id,
-        title,
-        columns,
-        rows,
-        total: None,
-        note: String::new(),
-    })
-}
-
-fn note(text: impl Into<String>, accent: bool) -> Block {
-    Block::Note {
-        text: text.into(),
-        accent,
     }
 }
 

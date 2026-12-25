@@ -15,41 +15,9 @@ pub(crate) fn collect(
     crate::es_tax::model(conn, profile, wallet)
 }
 
-fn exact(row: &Value, key: &str) -> Cell {
-    match value(row, key) {
-        Value::Str(raw) => raw
-            .as_str()
-            .and_then(|raw| raw.parse::<Decimal>().ok())
-            .map(Cell::Fiat)
-            .unwrap_or(Cell::Empty),
-        _ => Cell::Empty,
-    }
-}
-
-fn quantity(row: &Value) -> Cell {
-    match exact(row, "quantity") {
-        Cell::Fiat(d) => Cell::Btc(d),
-        other => other,
-    }
-}
-
-fn table(id: &'static str, title: String, columns: Vec<Column>, rows: Vec<Vec<Cell>>) -> Block {
-    Block::Table(Table {
-        id,
-        title,
-        columns,
-        rows,
-        total: None,
-        note: String::new(),
-    })
-}
-
-fn note(text: impl Into<String>, accent: bool) -> Block {
-    Block::Note {
-        text: text.into(),
-        accent,
-    }
-}
+use super::{
+    accent_note as note, exact_fiat as exact, exact_quantity as quantity, plain_table as table,
+};
 
 /// The label of a stored code, `es.<group>.<code>`, or the code itself.
 fn label(lang: Lang, group: &str, code: &str) -> String {
