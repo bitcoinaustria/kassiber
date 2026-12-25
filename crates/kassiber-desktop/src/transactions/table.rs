@@ -847,7 +847,7 @@ fn row_menu(app: &App, tk: &Tk, id: &str, layer: &mut Vec<El>) {
     }
     let list = col()
         .min_w(240.0)
-        .padding(4.0)
+        .padding(tk.r(0.25))
         .label(row_actions_label(app, r));
     p.mount(
         tk,

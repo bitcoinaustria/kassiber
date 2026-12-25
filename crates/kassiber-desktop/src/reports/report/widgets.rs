@@ -246,7 +246,7 @@ pub fn info_note(
 /// shadcn `Checkbox`: `size-4 rounded-[4px] border border-input shadow-xs`, checked
 /// `bg-primary` with a `size-3.5` check; decorative here (the label row is the control).
 pub fn checkbox(tk: &Tk, on: bool) -> El {
-    let b = row().size(tk.r(1.0), tk.r(1.0)).center().radius(4.0);
+    let b = row().size(tk.r(1.0), tk.r(1.0)).center().radius(tk.r(0.25));
     if on {
         b.fill(tk.primary)
             .border(1.0, tk.primary)

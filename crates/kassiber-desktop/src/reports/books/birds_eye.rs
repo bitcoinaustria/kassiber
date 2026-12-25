@@ -782,7 +782,7 @@ fn refresh_panel(tk: &Tk, s: &State, win: f32) -> El {
                 .min_w(0.0)
                 .px(tk.r(0.75))
                 .py(tk.r(0.5))
-                .gap(4.0),
+                .gap(tk.r(0.25)),
         );
         for (i, (part, how)) in progress_parts(p).into_iter().enumerate() {
             let (font, color) = if i == 0 {

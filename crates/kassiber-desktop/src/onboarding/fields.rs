@@ -425,7 +425,7 @@ pub fn check_row(
         .size(tk.r(1.0), tk.r(1.0))
         .mt(tk.r(0.125))
         .center()
-        .radius(4.0)
+        .radius(tk.r(0.25))
         .border(1.0, if on { tk.primary } else { tk.input })
         .fill(if on {
             tk.primary

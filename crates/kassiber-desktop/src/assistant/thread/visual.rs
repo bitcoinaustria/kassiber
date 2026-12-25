@@ -957,7 +957,7 @@ fn axis_chart(
                 c = c.child(
                     el().absolute(x - 5.0, y - 5.0)
                         .size(10.0, 10.0)
-                        .radius(5.0)
+                        .radius(tk.r(0.3125))
                         .fill(s.color)
                         .border(2.0, tk.card)
                         .inert(),
@@ -2407,8 +2407,8 @@ fn allocation(app: &App, tk: &Tk, v: &Visual, key: &str, wide: bool) -> El {
             .w_full()
             .h(12.0)
             .gap(2.0)
-            .radius(6.0)
-            .clip_rounded(6.0)
+            .radius(tk.r(0.375))
+            .clip_rounded(tk.r(0.375))
             .role("img")
             .label(t("assistant:visual.allocation.share"));
         for (i, g) in groups.iter().enumerate() {
@@ -2634,7 +2634,7 @@ fn tax_years(app: &App, tk: &Tk, v: &Visual, key: &str, expanded: bool) -> El {
                     let bar = el()
                         .w(24.0_f32.min(tk.r(1.5)))
                         .h(hpx)
-                        .radius(4.0)
+                        .radius(tk.r(0.25))
                         .fill(color_for(val).alpha(if on { 1.0 } else { 0.25 }));
                     let c = col().w_full().h(height + 2.0 * lbl_h).items_center();
                     if val >= 0.0 {
@@ -3332,7 +3332,12 @@ fn flow(app: &App, tk: &Tk, v: &Visual) -> El {
                         row()
                             .gap(tk.r(0.375))
                             .center_y()
-                            .child(el().size(8.0, 8.0).radius(4.0).fill(color).a11y_hidden())
+                            .child(
+                                el().size(8.0, 8.0)
+                                    .radius(tk.r(0.25))
+                                    .fill(color)
+                                    .a11y_hidden(),
+                            )
                             .child(
                                 text(label_of(n))
                                     .font(tk.txs(500.0))

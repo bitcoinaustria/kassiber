@@ -1150,13 +1150,13 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
                     .w_full()
                     .key("node-meter")
                     .h(5.)
-                    .radius(4.)
+                    .radius(tk.r(0.25))
                     .fill(tk.border)
                     .child(
                         rune::el()
                             .h(5.)
                             .grow(pct as f32)
-                            .radius(4.)
+                            .radius(tk.r(0.25))
                             .fill(tk.good.text),
                     )
                     .child(rune::el().grow(100. - pct as f32)),

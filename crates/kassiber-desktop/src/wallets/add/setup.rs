@@ -160,7 +160,7 @@ fn textarea(
 
 /// shadcn `Checkbox` box.
 pub(super) fn checkbox_box(tk: &Tk, on: bool) -> El {
-    let b = row().size(tk.r(1.0), tk.r(1.0)).center().radius(4.0);
+    let b = row().size(tk.r(1.0), tk.r(1.0)).center().radius(tk.r(0.25));
     if on {
         b.fill(tk.primary)
             .child(ic(&I::CHECK, tk.r(0.875), tk.primary_fg))

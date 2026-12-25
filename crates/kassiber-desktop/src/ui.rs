@@ -626,10 +626,10 @@ pub fn typo_page(tk: &Tk) -> El {
     ];
     const SIZES: [f32; 5] = [10.0, 10.8, 12.6, 14.4, 18.0];
     const WEIGHTS: [f32; 4] = [400.0, 500.0, 600.0, 700.0];
-    let mut page = col().padding(8.0).gap(0.0);
+    let mut page = col().padding(tk.r(0.5)).gap(0.0);
     for (si, s) in SIZES.iter().enumerate() {
         for (wi, w) in WEIGHTS.iter().enumerate() {
-            let mut r = row().gap(6.0);
+            let mut r = row().gap(tk.r(0.375));
             for (i, word) in WORDS.iter().enumerate() {
                 r = r.child(
                     text(*word)
@@ -699,9 +699,8 @@ pub fn switch(tk: &Tk, key: &str, checked: bool, label: &str) -> El {
 pub fn button_gallery(app: &crate::app::App) -> El {
     use crate::icons as I;
     use button::{Size, Variant};
-    fn line(items: Vec<El>) -> El {
-        row().gap(8.0).center_y().wrap().children(items)
-    }
+    let gap = app.prefs.scale * 8.0;
+    let line = |items: Vec<El>| -> El { row().gap(gap).center_y().wrap().children(items) };
     let half = |dark: bool| -> El {
         let tk = Tk::new(dark, app.prefs.scale);
         let t = if dark { "d" } else { "l" };
@@ -728,8 +727,8 @@ pub fn button_gallery(app: &crate::app::App) -> El {
             (Variant::Link, "Link"),
         ];
         let mut c = col()
-            .gap(10.0)
-            .padding(20.0)
+            .gap(tk.r(0.625))
+            .padding(tk.r(1.25))
             .fill(tk.background)
             .grow(1.0)
             .min_w(0.0);
@@ -837,7 +836,7 @@ pub fn button_gallery(app: &crate::app::App) -> El {
             .child(heading("In context"))
             .child(
                 row()
-                    .gap(8.0)
+                    .gap(tk.r(0.5))
                     .center_y()
                     .child(
                         text("Wallet export".to_owned())

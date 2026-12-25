@@ -1615,7 +1615,7 @@ mod tests {
         crate::i18n::set_lang(app.prefs.lang);
         let tk = app.tk();
         let mut layer = vec![];
-        let mut c = col().w_full().padding(16.0);
+        let mut c = col().w_full().padding(tk.r(1.0));
         for r in &app.assistant.pending_consents {
             c = c.child(super::super::approval::pending_row(app, &tk, r, &mut layer));
         }

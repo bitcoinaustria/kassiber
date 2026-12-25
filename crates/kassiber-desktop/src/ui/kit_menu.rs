@@ -191,7 +191,7 @@ fn mount_level(
                     .key(format!("label{i}"))
                     .center_y()
                     .h(28.0)
-                    .px(12.0)
+                    .px(tk.r(0.75))
                     .child(text(l).font(k.ty.small_medium).color(c.text_faint)),
             ),
             Entry::Item(it) => {
@@ -204,7 +204,7 @@ fn mount_level(
                 let mut content = row()
                     .key("content")
                     .shrink()
-                    .gap(8.0)
+                    .gap(tk.r(0.5))
                     .center_y()
                     .a11y_hidden();
                 if let Some(g) = it.icon {
@@ -294,7 +294,7 @@ fn mount_level(
                             .a11y_hidden()
                             .key("badge")
                             .h(16.0)
-                            .px(4.0)
+                            .px(tk.r(0.25))
                             .center()
                             .radius(2.0)
                             .fill(c.layer_02)

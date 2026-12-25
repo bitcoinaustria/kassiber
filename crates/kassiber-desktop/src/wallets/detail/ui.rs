@@ -249,7 +249,7 @@ pub fn checkbox_box(tk: &Tk, on: bool, enabled: bool) -> El {
     let b = row()
         .size(tk.r(1.0), tk.r(1.0))
         .center()
-        .radius(4.0)
+        .radius(tk.r(0.25))
         .opacity(if enabled { 1.0 } else { 0.5 });
     if on {
         b.fill(tk.primary)
