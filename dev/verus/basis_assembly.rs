@@ -44,15 +44,31 @@ pub(super) fn build() -> String {
     );
     // The local contracts below rely on these call sites. Force a review
     // when the ordering, pool, recipient, lot id or amount changes.
-    unique(
+    let refund = section(
         &pool,
-        "let average = self.pool_average(pool)?;
-        let taken = consumed(needed, &amount)?;
+        "        let taken = consumed(needed, &amount)?;
+        let average = if event.country.returned {\n",
+        "
+        } else {
+            self.pool_average(pool)?
+        };
         self.pools
             .entry(pool.to_owned())
             .or_default()
             .deduct(&taken, &average)?;
         state.partial[lot] = Some(zero());",
+    );
+    insert(
+        &mut proof,
+        "refund",
+        &expression(refund)
+            .replace("event.fiat_taxable_amount()", "value")
+            .replace("event.crypto_balance_change()", "units")
+            .replace(
+                "self.pools.entry(pool.to_owned()).or_default().cost",
+                "cost",
+            )
+            .replace("gt13(", "above("),
     );
     unique(
         &wallets,

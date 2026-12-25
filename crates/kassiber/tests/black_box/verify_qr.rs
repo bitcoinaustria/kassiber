@@ -379,7 +379,10 @@ fn a_proven_report_opens_again_and_a_changed_one_does_not() {
         let claims = open(&book, &companion, &file);
         assert_eq!(claims["version"], 1);
         assert_eq!(claims["claim"]["kind"], "report");
-        assert!(claims["signed_by"].is_null(), "nobody signed this build");
+        // Null only while nobody has signed the list this build carries.
+        let key = "SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M";
+        let signer = (!kassiber_verify::proof::SIGNATURE.is_empty()).then_some(key);
+        assert_eq!(claims["signed_by"].as_str(), signer);
         assert_eq!(
             claims["checked"]["calculated_fields"]
                 .as_array()

@@ -285,6 +285,24 @@ node crates/kassiber-proof/browser/check.mjs /tmp/browser
 Its build widens two lengths in the proof library that overflow 32 bits, and
 turns on overflow checks, so a length that still does not fit fails the check.
 
+Jolt and Akita are pinned to commits of unmerged drafts. Bitcoin Austria keeps
+forks of both, with a tag on each pinned commit (`kassiber-proof-<commit>`). If
+a commit disappears upstream, Git can take it from there. The URLs in
+`Cargo.toml` stay as they are:
+
+```bash
+export CARGO_NET_GIT_FETCH_WITH_CLI=true
+git config --global url."https://github.com/bitcoinaustria/jolt".insteadOf \
+  "https://www.github.com/a16z/jolt"
+git config --global url."https://github.com/bitcoinaustria/akita".insteadOf \
+  "https://github.com/LayerZero-Labs/akita"
+```
+
+A build from these forks gave the same two programs (2026-12-25). After moving
+a pin, tag the new commit in the fork. The other sources have no copy yet:
+a16z's arkworks fork, ZeroOS with its musl archive, `reth`, which Jolt names,
+and the submodules.
+
 ### Changing a program
 
 A changed tax engine or guest changes the program's hash, and the packaging
