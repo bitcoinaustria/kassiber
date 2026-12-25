@@ -86,7 +86,8 @@ const CLI_OPERATOR_PATHS: &str = "
     wallets.import-phoenix wallets.import-coinosv3 wallets.import-wasabi wallets.import-river
     wallets.import-bull wallets.import-bullbitcoin wallets.import-coinfinity
     wallets.import-21bitcoin wallets.import-pocket wallets.import-pocketbitcoin
-    wallets.import-strike wallets.import-bisq wallets.import-bitvavo
+    wallets.import-relai wallets.import-traderepublic
+    wallets.import-strike wallets.import-bisq wallets.import-bitpanda wallets.import-bitvavo
     wallets.import-bitstamp wallets.import-bitfinex
     wallets.import-ledger-live wallets.inbox-apply
     wallets.import-cointracking wallets.import-blockpit

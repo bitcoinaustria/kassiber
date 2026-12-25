@@ -244,6 +244,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
     let shown: Vec<&'static Source> = items(app)
         .into_iter()
         .filter(|s| s.category == act)
+        // An exchange's files share its entry; Smart Import still finds them in `items`.
+        .filter(|s| crate::wallets::add::meta::listed_under(s.id).is_none())
         .collect();
     let mut grid = col().key("imports-grid").w_full().gap(gap);
     for chunk in shown.chunks(cols) {

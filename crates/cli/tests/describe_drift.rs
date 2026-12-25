@@ -22,6 +22,7 @@ const RUST_ONLY_SIBLINGS: &[(&str, &str)] = &[
     ("import-binance-history", "import-river"),
     ("sync-bitvavo", "sync-bitpanda"),
     ("import-bitvavo", "import-strike"),
+    ("import-bitpanda", "import-strike"),
     ("sync-bitstamp", "sync-bitvavo"),
     ("import-bitstamp", "import-bitvavo"),
     ("sync-bitfinex", "sync-bitstamp"),
@@ -29,6 +30,8 @@ const RUST_ONLY_SIBLINGS: &[(&str, &str)] = &[
     ("sync-bitcoinde", "sync-bitfinex"),
     ("import-bitcoinde", "import-bitfinex"),
     ("sync-coinos", "sync-bitcoinde"),
+    ("import-relai", "import-coinfinity"),
+    ("import-traderepublic", "import-strike"),
 ];
 /// Rust-only leaves with a grammar of their own and the Python leaf they
 /// follow: Python has nothing to compare, so they describe themselves.

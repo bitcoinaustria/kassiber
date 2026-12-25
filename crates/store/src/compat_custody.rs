@@ -410,7 +410,7 @@ pub(crate) fn durable_evidence(
     // Python's ensure_column commits occurred_at before the grouped backfill.
     ensure_column(conn, "custody_component_legs", "occurred_at", "TEXT")?;
     observer("durable-evidence.after_occurred_at")?;
-    let tx = conn.savepoint().map_err(map_sqlite_error)?;
+    let tx = crate::write_savepoint(conn).map_err(map_sqlite_error)?;
     let added_anchor = ensure_column(
         &tx,
         "custody_component_legs",

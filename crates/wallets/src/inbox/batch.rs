@@ -35,6 +35,7 @@ fn provider(format: Format) -> Result<(&'static str, &'static str), AppError> {
         Format::Bitstamp
         | Format::Bitcoinde
         | Format::Bitfinex
+        | Format::Bitpanda
         | Format::Bitvavo
         | Format::BinanceHistory => {
             let (label, kind, _) = format.provider();

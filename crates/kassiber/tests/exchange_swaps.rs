@@ -134,7 +134,8 @@ struct Book<'a> {
 impl Book<'_> {
     const IN_BOOK: [&'static str; 4] = ["--workspace", "Main", "--profile", "Book"];
 
-    fn new<'a>(root: &'a Path, scope: &str, url: &str) -> Book<'a> {
+    /// An Austrian EUR book without a wallet.
+    fn empty(root: &Path) -> Book<'_> {
         let book = Book { root };
         book.run(&["init"]);
         book.run(&["workspaces", "create", "Main"]);
@@ -149,6 +150,11 @@ impl Book<'_> {
             "--tax-country",
             "at",
         ]);
+        book
+    }
+
+    fn new<'a>(root: &'a Path, scope: &str, url: &str) -> Book<'a> {
+        let book = Self::empty(root);
         book.run(&[
             "backends",
             "create",
@@ -982,4 +988,70 @@ fn a_price_given_by_hand_prices_no_counter_leg() {
     );
     book.ok(&["journals", "process"]);
     assert_eq!(counter_leg(&book, "L4S"), json!([null, null]));
+}
+
+/// Imports `rows` with `wallets <command>`.
+fn import_rows(book: &Book<'_>, command: &str, wallet: Option<&str>, rows: &str) -> Value {
+    let file = book.root.join(format!("{command}.csv"));
+    std::fs::write(&file, rows).unwrap();
+    let mut args = vec!["wallets", command, "--file", file.to_str().unwrap()];
+    args.extend(wallet.iter().flat_map(|wallet| ["--wallet", wallet]));
+    book.ok(&args)
+}
+
+/// Cost, proceeds and gain of the book's one sale.
+fn the_sale(book: &Book<'_>) -> [f64; 3] {
+    assert_eq!(book.ok(&["journals", "process"])["quarantined"], 0);
+    let gains = book.ok(&["reports", "capital-gains"]);
+    let [sale] = gains.as_array().unwrap().as_slice() else {
+        panic!("{gains}")
+    };
+    ["cost_basis", "proceeds", "gain_loss"].map(|key| sale[key].as_f64().unwrap())
+}
+
+/// The journals price a trade from what it cost or paid out, fee included,
+/// not from the market rate the export shows beside it.
+#[test]
+fn a_trade_republic_fee_reaches_the_gain() {
+    let home = tempfile::tempdir().unwrap();
+    let book = Book::empty(home.path());
+    import_rows(
+        &book,
+        "import-traderepublic",
+        None,
+        "datetime,account_type,category,type,asset_class,symbol,shares,price,amount,fee,tax,currency,transaction_id\n\
+         2024-01-10T10:00:00Z,DEFAULT,TRADING,BUY,CRYPTO,BTC,0.1,50000,-5000.00,-10.00,,EUR,b\n\
+         2025-01-10T10:00:00Z,DEFAULT,TRADING,SELL,CRYPTO,BTC,-0.1,60000,6000.00,-10.00,-3.00,EUR,s\n",
+    );
+    assert_eq!(the_sale(&book), [5010., 5990., 980.]);
+}
+
+/// The same for payments Relai's orders price, also where a payment had a
+/// market rate before.
+#[test]
+fn a_relai_fee_reaches_the_gain_of_the_payments_it_prices() {
+    let home = tempfile::tempdir().unwrap();
+    let book = Book::empty(home.path());
+    book.ok(&["wallets", "create", "--label", "Cold", "--kind", "custom"]);
+    import_rows(
+        &book,
+        "import-csv",
+        Some("Cold"),
+        "date,txid,direction,asset,amount,fiat_rate,fiat_currency\n\
+         2024-01-10T12:00:00Z,in-1,inbound,BTC,0.1,,\n\
+         2024-02-10T12:00:00Z,in-2,inbound,BTC,0.2,40000,EUR\n\
+         2025-01-10T08:00:00Z,out-1,outbound,BTC,0.3,,\n",
+    );
+    let priced = import_rows(
+        &book,
+        "import-relai",
+        None,
+        "Date,Transaction Type,BTC Amount,BTC Price,Currency Pair,Fiat Amount (excl. fees),Fiat Currency,Fee,Fee Currency,Destination,Operation ID,Counterparty\n\
+         2024-01-10T10:00:00Z,Buy,0.1,50000,BTC/EUR,5000.00,EUR,10.00,EUR,,a,Relai\n\
+         2024-02-10T10:00:00Z,Buy,0.2,50000,BTC/EUR,10000.00,EUR,20.00,EUR,,b,Relai\n\
+         2025-01-10T10:00:00Z,Sell,0.3,60000,BTC/EUR,18000.00,EUR,30.00,EUR,,c,Relai\n",
+    );
+    assert_eq!(priced["matched"], 3, "{priced}");
+    assert_eq!(book.transactions(), 3);
+    assert_eq!(the_sale(&book), [15030., 17970., 2940.]);
 }

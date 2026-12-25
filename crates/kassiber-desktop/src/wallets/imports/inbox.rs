@@ -188,6 +188,7 @@ impl Item {
         if matches!(
             self.format.as_str(),
             "bitstamp_csv"
+                | "bitpanda_csv"
                 | "bitvavo_csv"
                 | "binance_history_csv"
                 | "bitcoinde_csv"

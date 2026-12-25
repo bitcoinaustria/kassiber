@@ -1212,7 +1212,11 @@ wallet takes them ([imports](imports.md#provider-wallet-kind)).
 contract, uses a default `Pocket Bitcoin` wallet in full mode, and returns
 `pocketbitcoin_rows`. Because Pocket's CSV does not expose the blockchain txid,
 relevant-mode matching uses the net BTC amount, direction, asset, and nearby
-timestamp. `source_format="strike_csv"` imports active Strike platform ledger
+timestamp. `source_format="relai_csv"` follows the same
+mode contract and returns `relai_rows`. `source_format="traderepublic_csv"`
+imports the Bitcoin rows of a Trade Republic export as active ledger rows into
+the selected or default `Trade Republic` wallet and returns
+`traderepublic_rows`. `source_format="strike_csv"` imports active Strike platform ledger
 rows into the selected or default `Strike` wallet, including exchange buy/sell
 rows plus Lightning and on-chain wallet activity. It keeps Lightning payment
 hashes when exported, skips fiat-only platform rows, and returns `strike_rows`.
@@ -1231,7 +1235,7 @@ With `record_run: true` an inline Wasabi bundle records an import run that can
 be undone.
 The result also includes `matched`, `skipped_unmatched`, and
 `skipped_ambiguous` in relevant mode, or `matched`, `unmatched`, `ambiguous`,
-`excluded`, and `reconciliation_records` in Bull Bitcoin/Coinfinity/Pocket full
+`excluded`, and `reconciliation_records` in Bull Bitcoin/Coinfinity/Pocket/Relai full
 mode.
 
 No desktop screen starts this flow since the Transactions page's photo/PDF

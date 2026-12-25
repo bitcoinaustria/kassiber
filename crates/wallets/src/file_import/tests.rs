@@ -6482,6 +6482,7 @@ fn asset_scope_is_validated_and_defaults_to_bitcoin() {
 }
 
 mod binance_history;
+mod bitpanda_csv;
 mod coinosv3;
 mod fee_convention;
 mod fee_inclusive;
@@ -7266,6 +7267,7 @@ fn bark_ledger_switch_keeps_the_sync_provenance_on_on_chain_rows() {
 
 #[rustfmt::skip]
 mod bitcoinde_csv;
+mod broker_csv;
 mod transfer_markers;
 pub(super) use bitcoinde_csv::{import_bitcoinde, BITCOINDE_CSV};
 /// Codex 4660357770: a run records the file as it was parsed. The snapshot

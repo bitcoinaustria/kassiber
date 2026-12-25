@@ -937,6 +937,87 @@
     "rule": "Another crypto asset's amount must be positive and at most 11 decimal places."
   },
   {
+    "id": "bitpanda-csv-withdrawal-fee-on-top",
+    "file": "crates/wallets/src/file_import/exchange_api/bitpanda/export.rs",
+    "find": "fee: PriceNumber::Finite(fee),",
+    "replace": "fee: PriceNumber::Finite(Decimal::zero()),",
+    "expect_failing": [
+      "bitpanda_csv_books_every_row_type_and_pairs_a_swap"
+    ],
+    "rule": "A Bitpanda CSV withdrawal's fee leaves on top of its amount."
+  },
+  {
+    "id": "bitpanda-csv-swap-needs-equal-cash",
+    "file": "crates/wallets/src/file_import/exchange_api/bitpanda/export.rs",
+    "find": "return a.cash().is_some() && a.cash() == b.cash();",
+    "replace": "return a.cash().is_some();",
+    "expect_failing": [
+      "bitpanda_csv_pairs_swaps_only_when_their_cash_matches"
+    ],
+    "rule": "Only a sell and a buy for the same cash amount are one Bitpanda Swap."
+  },
+  {
+    "id": "bitpanda-csv-open-swap-refused",
+    "file": "crates/wallets/src/file_import/exchange_api/bitpanda/export.rs",
+    "find": "if let Some(other) = unpaired {",
+    "replace": "if let Some(other) = unpaired.filter(|_| false) {",
+    "expect_failing": [
+      "bitpanda_csv_pairs_swaps_only_when_their_cash_matches"
+    ],
+    "rule": "A sell and a buy written together that do not pair refuse the import, never two guessed trades."
+  },
+  {
+    "id": "bitpanda-csv-transfer-held",
+    "file": "crates/wallets/src/file_import/exchange_api/bitpanda/export.rs",
+    "find": "\"transfer\" => (line.incoming(), UNCLASSIFIED_MOVEMENT_KIND),",
+    "replace": "\"transfer\" => (line.incoming(), \"deposit\"),",
+    "expect_failing": [
+      "bitpanda_csv_books_every_row_type_and_pairs_a_swap",
+      "bitpanda_csv_holds_a_plain_transfer_it_cannot_explain"
+    ],
+    "rule": "A plain Bitpanda transfer is held for review, never booked by its sign."
+  },
+  {
+    "id": "bitpanda-csv-withheld-tax-refused",
+    "file": "crates/wallets/src/file_import/exchange_api/bitpanda/export.rs",
+    "find": ".is_none_or(|tax| !tax.is_zero())",
+    "replace": ".is_none()",
+    "expect_failing": [
+      "bitpanda_csv_refuses_a_sale_with_withheld_tax"
+    ],
+    "rule": "A sale with withheld tax refuses while its cash amount's meaning is unknown."
+  },
+  {
+    "id": "bitpanda-csv-trade-fee-refused",
+    "file": "crates/wallets/src/file_import/exchange_api/bitpanda/export.rs",
+    "find": "Some((fee, asset)) if !fee.is_zero() => Err(",
+    "replace": "Some((fee, asset)) if !fee.is_zero() && false => Err(",
+    "expect_failing": [
+      "bitpanda_csv_refuses_what_it_cannot_read_by_name"
+    ],
+    "rule": "A fee the amounts may already include refuses the import."
+  },
+  {
+    "id": "bitpanda-csv-own-ids",
+    "file": "crates/wallets/src/file_import/exchange_api/bitpanda/export.rs",
+    "find": "format!(\"bitpanda:csv:{}\", self.id).into(),",
+    "replace": "format!(\"bitpanda:{}\", self.id).into(),",
+    "expect_failing": [
+      "bitpanda_csv_books_every_row_type_and_pairs_a_swap"
+    ],
+    "rule": "The export's records keep ids apart from the API's."
+  },
+  {
+    "id": "bitpanda-csv-fund-is-no-coin",
+    "file": "crates/wallets/src/file_import/exchange_api/bitpanda/export.rs",
+    "find": "\"cryptocurrency\" | \"fiat\" if !fund =>",
+    "replace": "\"cryptocurrency\" | \"fiat\" if !fund || fund =>",
+    "expect_failing": [
+      "bitpanda_csv_pairs_swaps_only_when_their_cash_matches"
+    ],
+    "rule": "Bitpanda's Cash Plus funds are no coin, whatever their label."
+  },
+  {
     "id": "exchange-provider-balance-book-sum",
     "file": "crates/wallets/src/file_import/exchange_api.rs",
     "find": "WHEN direction = 'outbound' THEN -amount - fee ELSE 0 END), 0) \\\n",
@@ -4258,5 +4339,125 @@
       "counterparts_are_the_txids_no_owned_wallet_observes"
     ],
     "rule": "A txid stored in upper case by an import still explains a Coinos counterpart."
+  },
+ {
+  "id": "relai-fee-in-cost",
+  "file": "crates/wallets/src/file_import/relai.rs",
+  "find": "        arithmetic(&gross, &fee, '+')?",
+  "replace": "        gross.clone()",
+  "expect_failing": [
+   "relai_prices_the_payment_and_adds_none"
+  ],
+  "rule": "A Relai fee is part of what the purchase cost."
+ },
+ {
+  "id": "relai-fee-off-proceeds",
+  "file": "crates/wallets/src/file_import/relai.rs",
+  "find": "        nonnegative(arithmetic(&gross, &fee, '-')?)?",
+  "replace": "        gross.clone()",
+  "expect_failing": [
+   "relai_reads_a_sale_net_of_its_fee_and_refuses_what_it_does_not_know"
+  ],
+  "rule": "A Relai fee lowers what a sale brought."
+ },
+ {
+  "id": "relai-fee-currency",
+  "file": "crates/wallets/src/file_import/relai.rs",
+  "find": "        if unit != fiat {",
+  "replace": "        if false {",
+  "expect_failing": [
+   "relai_reads_a_sale_net_of_its_fee_and_refuses_what_it_does_not_know"
+  ],
+  "rule": "A Relai fee in another currency than the order is refused."
+ },
+ {
+  "id": "traderepublic-only-bitcoin",
+  "file": "crates/wallets/src/file_import/traderepublic.rs",
+  "find": "        if class != \"CRYPTO\" || symbol != \"BTC\" {",
+  "replace": "        if class != \"CRYPTO\" {",
+  "expect_failing": [
+   "trade_republic_books_only_its_bitcoin_rows"
+  ],
+  "rule": "Only Trade Republic's Bitcoin rows are read."
+ },
+ {
+  "id": "traderepublic-one-account",
+  "file": "crates/wallets/src/file_import/traderepublic.rs",
+  "find": "        if *account.get_or_insert_with(|| holder.clone()) != holder {",
+  "replace": "        if account.get_or_insert_with(|| holder.clone()).is_empty() {",
+  "expect_failing": [
+   "trade_republic_stops_at_a_bitcoin_row_it_cannot_read"
+  ],
+  "rule": "A child's Trade Republic account never joins the parent's."
+ },
+ {
+  "id": "traderepublic-gross-adds-up",
+  "file": "crates/wallets/src/file_import/traderepublic.rs",
+  "find": "        check_gross(line, &btc, &price, &gross)?;",
+  "replace": "        let _ = check_gross(line, &btc, &price, &gross);",
+  "expect_failing": [
+   "trade_republic_stops_at_a_bitcoin_row_it_cannot_read"
+  ],
+  "rule": "A Trade Republic amount that is not shares times price is refused."
+ },
+ {
+  "id": "traderepublic-share-sign",
+  "file": "crates/wallets/src/file_import/traderepublic.rs",
+  "find": "    if positive(&shares)? != (direction == \"inbound\") {",
+  "replace": "    if false {",
+  "expect_failing": [
+   "trade_republic_stops_at_a_bitcoin_row_it_cannot_read"
+  ],
+  "rule": "Trade Republic shares must have the sign of their type."
+ },
+ {
+  "id": "traderepublic-day-only",
+  "file": "crates/wallets/src/file_import/traderepublic.rs",
+  "find": "    if day_only {",
+  "replace": "    if false {",
+  "expect_failing": [
+   "trade_republic_marks_a_booking_known_only_to_the_day"
+  ],
+  "rule": "A Trade Republic booking at midnight sharp is known only to the day."
+ },
+  {
+    "id": "binance-file-recognised",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "if source_format == Format::BinanceHistory.name() && binance::is_export(file) {",
+    "replace": "if source_format == Format::BinanceHistory.name() && false {",
+    "expect_failing": [
+      "a_supplemental_export_chosen_as_the_history_is_recognised"
+    ],
+    "rule": "A Binance Auto-Invest or dividend export chosen as the Transaction History is read as the export it is."
+  },
+  {
+    "id": "relai-total-not-rate",
+    "file": "crates/wallets/src/file_import/relai.rs",
+    "find": "\"fiat_value\":repr(&value),",
+    "replace": "\"fiat_rate\":c.opt(&[\"BTC Price\"]),\"fiat_value\":repr(&value),",
+    "expect_failing": [
+      "relai_prices_the_payment_and_adds_none"
+    ],
+    "rule": "A Relai price is stored as the total with its fee; a stored rate would price the journals without it."
+  },
+  {
+    "id": "traderepublic-total-not-rate",
+    "file": "crates/wallets/src/file_import/traderepublic.rs",
+    "find": "\"fiat_value\":value.as_ref().map(repr),",
+    "replace": "\"fiat_rate\":value.as_ref().and_then(|_| c.opt(&[\"price\"])),\"fiat_value\":value.as_ref().map(repr),",
+    "expect_failing": [
+      "trade_republic_books_only_its_bitcoin_rows"
+    ],
+    "rule": "A Trade Republic price is stored as the total with its fee; a stored rate would price the journals without it."
+  },
+  {
+    "id": "traderepublic-cash-sign",
+    "file": "crates/wallets/src/file_import/traderepublic.rs",
+    "find": "        if positive(&gross)? && positive(&cash)? != (kind == \"sell\") {",
+    "replace": "        if false {",
+    "expect_failing": [
+      "trade_republic_stops_at_a_bitcoin_row_it_cannot_read"
+    ],
+    "rule": "A Trade Republic purchase takes cash and a sale adds it; another sign is refused."
   }
 ]

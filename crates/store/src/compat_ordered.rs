@@ -375,6 +375,39 @@ fn transaction_page_index(
 mod tests {
     use super::*;
 
+    /// Another process that writes in short bursts, as the desktop's syncs do,
+    /// may delay opening a current book but never refuse it. A step that read
+    /// before its first write failed at once when a burst fell in between.
+    #[test]
+    fn a_current_book_opens_beside_a_busy_writer() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        use std::time::Duration;
+        let root = tempfile::tempdir().unwrap();
+        let mut book = crate::Book::create(root.path(), None).unwrap();
+        let path = book.database().to_owned();
+        let done = AtomicBool::new(false);
+        let opened = std::thread::scope(|threads| {
+            threads.spawn(|| {
+                let writer = Connection::open(path).unwrap();
+                writer.busy_timeout(Duration::from_secs(30)).unwrap();
+                while !done.load(SeqCst) {
+                    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+                    std::thread::sleep(Duration::from_micros(200));
+                    writer.execute_batch("COMMIT").unwrap();
+                    std::thread::sleep(Duration::from_micros(50));
+                }
+            });
+            // Either step alone was refused in about every second opening.
+            let opened = (0..12).try_for_each(|_| {
+                let mut uuid = |_: &Connection| Ok("0".repeat(32));
+                migrate(&mut book.connection, &mut uuid, &mut |_| Ok(()))
+            });
+            done.store(true, SeqCst);
+            opened
+        });
+        opened.unwrap();
+    }
+
     /// A current book taken back to main #654's storage: no accepted coarse
     /// price, no provider `agent_access`, no `ai_provider_checks` and the
     /// narrow custody AI consent CHECK, with one audit row. It also lacks

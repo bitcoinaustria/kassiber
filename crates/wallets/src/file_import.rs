@@ -34,6 +34,7 @@ mod markers;
 mod phoenix;
 pub(crate) mod platform_csv;
 mod pocket;
+mod relai;
 mod repeat;
 mod river;
 pub mod samourai;
@@ -44,6 +45,7 @@ pub use changed::{ChangedRows, HINT as CHANGED_ROWS_HINT};
 pub use synthetic::synthetic_csv_identity;
 mod tax_platform;
 pub use tax_platform::{platform_booked_fees, platform_comparison_legs, ComparisonLeg};
+mod traderepublic;
 mod twentyone;
 mod unclassified;
 pub use unclassified::{
@@ -101,12 +103,15 @@ pub enum Format {
     TwentyOne,
     Strike,
     Pocket,
+    Relai,
+    TradeRepublic,
     LedgerLive,
     CoinTracking,
     Blockpit,
     Binance,
     Bisq,
     BinanceHistory,
+    Bitpanda,
     Bitvavo,
     Bitstamp,
     Bitfinex,
@@ -142,11 +147,14 @@ impl Format {
             "coinfinity_csv" => Self::Coinfinity,
             "21bitcoin_csv" => Self::TwentyOne,
             "pocketbitcoin_csv" => Self::Pocket,
+            "relai_csv" => Self::Relai,
+            "traderepublic_csv" => Self::TradeRepublic,
             "strike_csv" => Self::Strike,
             "ledgerlive_csv" => Self::LedgerLive,
             "binance_supplemental_csv" => Self::Binance,
             "bisq_csv" => Self::Bisq,
             "binance_history_csv" => Self::BinanceHistory,
+            "bitpanda_csv" => Self::Bitpanda,
             "bitvavo_csv" => Self::Bitvavo,
             "bitstamp_csv" => Self::Bitstamp,
             "bitfinex_csv" => Self::Bitfinex,
@@ -175,12 +183,15 @@ impl Format {
             Self::TwentyOne => "21bitcoin_csv",
             Self::Strike => "strike_csv",
             Self::Pocket => "pocketbitcoin_csv",
+            Self::Relai => "relai_csv",
+            Self::TradeRepublic => "traderepublic_csv",
             Self::LedgerLive => "ledgerlive_csv",
             Self::CoinTracking => "cointracking_csv",
             Self::Blockpit => "blockpit_csv",
             Self::Binance => "binance_supplemental_csv",
             Self::Bisq => "bisq_csv",
             Self::BinanceHistory => "binance_history_csv",
+            Self::Bitpanda => "bitpanda_csv",
             Self::Bitvavo => "bitvavo_csv",
             Self::Bitstamp => "bitstamp_csv",
             Self::Bitfinex => "bitfinex_csv",
@@ -192,6 +203,7 @@ impl Format {
         match self {
             // Exchange exports: the registry names each one's parser.
             Self::BinanceHistory
+            | Self::Bitpanda
             | Self::Bitvavo
             | Self::Bitstamp
             | Self::Bitfinex
@@ -221,6 +233,8 @@ impl Format {
             Self::TwentyOne => twentyone::parse(csv::load(file)?),
             Self::Strike => strike::parse(csv::load(file)?),
             Self::Pocket => pocket::parse(csv::load(file)?),
+            Self::Relai => relai::parse(csv::load(file)?),
+            Self::TradeRepublic => traderepublic::load(file),
             Self::LedgerLive => ledgerlive::parse(csv::load(file)?, None, &mut Default::default()),
             Self::Ledger => ledger::load(file, None),
         }
@@ -293,7 +307,7 @@ impl Format {
     fn evidence(self) -> bool {
         matches!(
             self,
-            Self::Bull | Self::Coinfinity | Self::Pocket | Self::Binance
+            Self::Bull | Self::Coinfinity | Self::Pocket | Self::Relai | Self::Binance
         )
     }
     fn migration(self) -> bool {
@@ -306,8 +320,9 @@ impl Format {
         }
     }
     fn active(self) -> bool {
-        matches!(self, Self::TwentyOne | Self::Strike)
+        matches!(self, Self::TwentyOne | Self::Strike | Self::TradeRepublic)
             || self == Self::Bisq
+            || self == Self::Bitpanda
             || self == Self::Bitvavo
             || self == Self::Bitstamp
             || self == Self::Bitfinex
@@ -316,6 +331,7 @@ impl Format {
     fn provider(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Self::Binance => ("Binance", "binance", "binance_rows"),
+            Self::Bitpanda => ("Bitpanda", "bitpanda", "bitpanda_rows"),
             Self::Bitvavo => ("Bitvavo", "bitvavo", "bitvavo_rows"),
             Self::Bitstamp => ("Bitstamp", "bitstamp", "bitstamp_rows"),
             Self::Bitfinex => ("Bitfinex", "bitfinex", "bitfinex_rows"),
@@ -323,6 +339,8 @@ impl Format {
             Self::Coinfinity => ("Coinfinity", "coinfinity", "coinfinity_rows"),
             Self::Pocket => ("Pocket Bitcoin", "pocketbitcoin", "pocketbitcoin_rows"),
             Self::TwentyOne => ("21bitcoin", "21bitcoin", "twentyonebitcoin_rows"),
+            Self::Relai => ("Relai", "relai", "relai_rows"),
+            Self::TradeRepublic => ("Trade Republic", "traderepublic", "traderepublic_rows"),
             Self::Strike => ("Strike", "strike", "strike_rows"),
             Self::Bisq => ("Bisq", "bisq", "bisq_rows"),
             Self::River => ("River", "river", "river_rows"),
@@ -2190,6 +2208,23 @@ pub fn execute_wasabi_payload(
         items.retain(|(key, _)| *key != kassiber_pyjson::Key::from("file"));
     }
     Ok(result)
+}
+
+/// The `source_format` the file itself shows, where a provider's one "import a
+/// file" takes several exports: an Auto-Invest or dividend export chosen as
+/// Binance's Transaction History.
+pub fn recognised<'a>(source_format: &'a str, file: &str) -> &'a str {
+    if source_format == Format::BinanceHistory.name() && binance::is_export(file) {
+        Format::Binance.name()
+    } else {
+        source_format
+    }
+}
+
+/// The preview of an export that only adds to entries the book has: it creates
+/// no wallet, so there is no asset scope to choose.
+pub fn preview_without_wallet(format: Format) -> Py {
+    assets::Preview::default().envelope(("source_format", format.name()))
 }
 
 /// `ui.wallets.import_preview`: which other crypto assets a provider file
