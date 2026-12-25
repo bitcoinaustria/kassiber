@@ -1010,11 +1010,9 @@
         text(size:12pt,link("https://"+address+"/",linked(address)))
         v(9pt,weak:true)
         text(size:10pt,fill:muted,c.verify)
-        v(7pt,weak:true)
-        text(size:10pt,fill:muted,c.limit)
       })))
       // Small, and fading out inside the margins, because this page gets printed.
-      place(top + center,dx:4.5pt,dy:612pt - top-edge,pdf.artifact(image("horizon.png",width:290pt,scaling:"pixelated")))
+      place(top + center,dx:4.5pt,dy:602pt - top-edge,pdf.artifact(image("horizon.png",width:290pt,scaling:"pixelated")))
     }) } else { page(header:none,margin:(x:18mm,top:22mm,bottom:20mm),{
       image("kassiber.svg",width:108pt,alt:"Kassiber")
       v(14pt)

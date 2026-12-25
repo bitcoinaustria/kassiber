@@ -57,16 +57,15 @@ fn final_document(doc: &Document, args: &Value) -> Result<kassiber_pdf::engine::
                 .any(|gap| truthy(value(facts, gap)))
         });
         let claim = if gaps { "proof.gaps" } else { "proof.claim" };
-        let (why, limit) = if funds {
-            ("proof.funds.why", "proof.funds.limit")
+        let why = if funds {
+            "proof.funds.why"
         } else {
-            ("proof.report.why", "proof.report.limit")
+            "proof.report.why"
         };
         for (name, key) in [
             ("claim", claim),
             ("why", why),
             ("challenge", "proof.challenge"),
-            ("limit", limit),
             ("verify", "proof.verify"),
         ] {
             replace(&mut copy, name, s(doc.lang.t(key)));
