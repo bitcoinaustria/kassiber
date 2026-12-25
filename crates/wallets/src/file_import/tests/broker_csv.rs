@@ -70,7 +70,7 @@ fn relai_prices_the_payment_and_adds_none() {
     let result = relevant(&conn, &content).unwrap();
     assert_eq!(count(&result, "matched"), 1);
     assert_eq!(count(&result, "relai_rows"), 1);
-    let priced = "SELECT count(*) FROM transactions WHERE external_id='observed' AND amount=200000000 AND fee=0 AND CAST(fiat_value_exact AS REAL)=100.9 AND pricing_provider='Relai'";
+    let priced = "SELECT count(*) FROM transactions WHERE external_id='observed' AND amount=200000000 AND fee=0 AND CAST(fiat_value_exact AS REAL)=100.9 AND fiat_rate_exact IS NULL AND pricing_provider='Relai'";
     assert_eq!(scalar(&conn, priced), 1);
     assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 1);
     assert_eq!(count(&relevant(&conn, &content).unwrap(), "matched"), 1);
@@ -216,8 +216,8 @@ fn trade_republic_books_only_its_bitcoin_rows() {
         assert_eq!(scalar(&conn, &sql), 1, "{id}");
     };
     // The fee belongs to the cost, and lowers the proceeds; a tax does not.
-    row("b", "kind='buy' AND amount=200000000 AND CAST(fiat_value_exact AS REAL)=101 AND occurred_at='2025-01-02T10:11:12Z'");
-    row("s", "kind='sell' AND direction='outbound' AND amount=50000000 AND CAST(fiat_value_exact AS REAL)=29");
+    row("b", "kind='buy' AND amount=200000000 AND CAST(fiat_value_exact AS REAL)=101 AND fiat_rate_exact IS NULL AND occurred_at='2025-01-02T10:11:12Z'");
+    row("s", "kind='sell' AND direction='outbound' AND amount=50000000 AND CAST(fiat_value_exact AS REAL)=29 AND fiat_rate_exact IS NULL");
     row("w", "kind='withdrawal' AND direction='outbound' AND amount=100000000 AND fiat_value_exact IS NULL");
     row(
         "d",

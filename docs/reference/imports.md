@@ -2787,7 +2787,8 @@ excluded from accounting, with `relai-matched`, `relai-wallet-gap` and
 `relai-ambiguous` tags, as for [Pocket Bitcoin](#pocket-bitcoin).
 
 - The fee is added to the cost of a purchase and taken from the proceeds of a
-  sale.
+  sale. The total is stored without a unit rate, because journals price from a
+  stored rate first and `BTC Price` leaves the fee out.
 - Payments the user makes from the wallet are not in the export. The wallet
   itself shows them.
 - Another order type, a fee in another currency than the order, a missing
@@ -2813,6 +2814,7 @@ kassiber wallets import-traderepublic --file /path/to/transactions.csv
 
 - The export names no txid. Transfers link to an own wallet by
   [amount and time](custody-resolution.md#exchange-movements-without-a-txid).
+- The total with the fee is stored without a unit rate, as for Relai.
 - `amount` does not contain the fee. A trade whose `amount` is not `shares`
   times `price` is refused, because a changed layout would shift the cost basis.
 - A tax withheld on a sale stays in the row's raw data. It does not lower the

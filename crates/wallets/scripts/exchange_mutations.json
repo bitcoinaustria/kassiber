@@ -4429,5 +4429,25 @@
       "a_supplemental_export_chosen_as_the_history_is_recognised"
     ],
     "rule": "A Binance Auto-Invest or dividend export chosen as the Transaction History is read as the export it is."
+  },
+  {
+    "id": "relai-total-not-rate",
+    "file": "crates/wallets/src/file_import/relai.rs",
+    "find": "\"fiat_value\":repr(&value),",
+    "replace": "\"fiat_rate\":c.opt(&[\"BTC Price\"]),\"fiat_value\":repr(&value),",
+    "expect_failing": [
+      "relai_prices_the_payment_and_adds_none"
+    ],
+    "rule": "A Relai price is stored as the total with its fee; a stored rate would price the journals without it."
+  },
+  {
+    "id": "traderepublic-total-not-rate",
+    "file": "crates/wallets/src/file_import/traderepublic.rs",
+    "find": "\"fiat_value\":value.as_ref().map(repr),",
+    "replace": "\"fiat_rate\":value.as_ref().and_then(|_| c.opt(&[\"price\"])),\"fiat_value\":value.as_ref().map(repr),",
+    "expect_failing": [
+      "trade_republic_books_only_its_bitcoin_rows"
+    ],
+    "rule": "A Trade Republic price is stored as the total with its fee; a stored rate would price the journals without it."
   }
 ]

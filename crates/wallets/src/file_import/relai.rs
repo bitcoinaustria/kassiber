@@ -9,7 +9,6 @@ const REQUIRED: &[&str] = &[
     "Date",
     "Transaction Type",
     "BTC Amount",
-    "BTC Price",
     "Fiat Amount (excl. fees)",
     "Fiat Currency",
     "Fee",
@@ -59,7 +58,6 @@ fn record(row: &csv::Row, index: usize) -> Result<csv::Row, AppError> {
     if !positive(&btc)? {
         return Err(refuse("has no bitcoin amount".into()));
     }
-    let price = amount("BTC Price")?;
     let gross = amount("Fiat Amount (excl. fees)")?;
     let fee = match c.opt(&["Fee"]) {
         Some(_) => amount("Fee")?,
@@ -81,12 +79,14 @@ fn record(row: &csv::Row, index: usize) -> Result<csv::Row, AppError> {
     } else {
         nonnegative(arithmetic(&gross, &fee, '-')?)?
     };
+    // Only the total: journals price from a stored rate first, and the
+    // export's `BTC Price` does not hold the fee.
     let occurred = needed("Date")?;
     let reference = needed("Operation ID")?;
     Ok(csv::Row {
         headers: vec![],
         rest: None,
         original: None,
-        data: json!({"txid":format!("relai:{reference}"),"occurred_at":occurred,"direction":direction,"asset":"BTC","amount":repr(&btc),"fee":"0","fiat_rate":repr(&price),"fiat_value":repr(&value),"fiat_currency":fiat,"pricing_source_kind":"exchange_execution","pricing_provider":"Relai","pricing_pair":format!("BTC-{fiat}"),"pricing_timestamp":occurred,"pricing_method":"relai_csv","pricing_external_ref":reference,"pricing_quality":"exact","kind":kind,"description":format!("Relai {kind}"),"counterparty":"Relai","_exchange_evidence_match_by_economics":true,"_exchange_evidence_match_time_tolerance_seconds":TOLERANCE,"raw_json":config::stored_json(&c.json())}),
+        data: json!({"txid":format!("relai:{reference}"),"occurred_at":occurred,"direction":direction,"asset":"BTC","amount":repr(&btc),"fee":"0","fiat_value":repr(&value),"fiat_currency":fiat,"pricing_source_kind":"exchange_execution","pricing_provider":"Relai","pricing_pair":format!("BTC-{fiat}"),"pricing_timestamp":occurred,"pricing_method":"relai_csv","pricing_external_ref":reference,"pricing_quality":"exact","kind":kind,"description":format!("Relai {kind}"),"counterparty":"Relai","_exchange_evidence_match_by_economics":true,"_exchange_evidence_match_time_tolerance_seconds":TOLERANCE,"raw_json":config::stored_json(&c.json())}),
     })
 }

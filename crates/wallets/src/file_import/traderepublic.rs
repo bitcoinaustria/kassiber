@@ -106,7 +106,7 @@ fn record(c: &Columns, line: usize) -> Result<csv::Row, AppError> {
     }
     let fee = abs(optional("fee")?)?;
     let tax = optional("tax")?;
-    let (value, rate, currency) = if matches!(kind, "buy" | "sell") {
+    let (value, currency) = if matches!(kind, "buy" | "sell") {
         let currency = kassiber_pytext::upper(&needed("currency")?);
         let price = abs(signed("price")?)?;
         let gross = abs(signed("amount")?)?;
@@ -120,9 +120,11 @@ fn record(c: &Columns, line: usize) -> Result<csv::Row, AppError> {
             // A tax withheld is paid from the proceeds, it does not lower them.
             nonnegative(arithmetic(&gross, &fee, '-')?)?
         };
-        (Some(value), Some(price), Some(currency))
+        // Only the total: journals price from a stored rate first, and the
+        // export's `price` does not hold the fee.
+        (Some(value), Some(currency))
     } else {
-        (None, None, None)
+        (None, None)
     };
     let source = value.as_ref().map(|_| "exchange_execution");
     let id = needed("transaction_id")?;
@@ -142,7 +144,7 @@ fn record(c: &Columns, line: usize) -> Result<csv::Row, AppError> {
         headers: vec![],
         rest: None,
         original: None,
-        data: json!({"txid":format!("traderepublic:{id}"),"occurred_at":occurred,"direction":direction,"asset":"BTC","amount":repr(&btc),"fee":"0","fiat_rate":rate.as_ref().map(repr),"fiat_value":value.as_ref().map(repr),"fiat_currency":currency,"pricing_source_kind":source,"pricing_provider":"Trade Republic","pricing_pair":currency.as_ref().map(|c| format!("BTC-{c}")),"pricing_method":source.map(|_| "traderepublic_csv"),"pricing_external_ref":id,"pricing_quality":source.map(|_| "exact"),"kind":kind,"description":description,"counterparty":"Trade Republic","raw_json":config::stored_json(&c.json())}),
+        data: json!({"txid":format!("traderepublic:{id}"),"occurred_at":occurred,"direction":direction,"asset":"BTC","amount":repr(&btc),"fee":"0","fiat_value":value.as_ref().map(repr),"fiat_currency":currency,"pricing_source_kind":source,"pricing_provider":"Trade Republic","pricing_pair":currency.as_ref().map(|c| format!("BTC-{c}")),"pricing_method":source.map(|_| "traderepublic_csv"),"pricing_external_ref":id,"pricing_quality":source.map(|_| "exact"),"kind":kind,"description":description,"counterparty":"Trade Republic","raw_json":config::stored_json(&c.json())}),
     };
     if day_only {
         markers::hand(&mut row.data, TIME_PRECISION, "day");
