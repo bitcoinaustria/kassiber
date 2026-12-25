@@ -8,9 +8,23 @@ use std::sync::{
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+/// Where the app runs its own Bitcoin node (`MANAGED_CORE_URL` in
+/// `kassiber-paths`). A sync treats whatever answers there as that node.
+const MANAGED_CORE_PORT: u16 = 38329;
+
+/// A free loopback port that is never the one of the app's own node.
+fn listen() -> std::io::Result<TcpListener> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    if listener.local_addr()?.port() == MANAGED_CORE_PORT {
+        // The first listener still holds that port, so this one gets another.
+        return TcpListener::bind("127.0.0.1:0");
+    }
+    Ok(listener)
+}
+
 /// Answer a single SOCKS5 greeting on loopback. Never forwards traffic.
 pub fn socks_greeting(accept: bool) -> std::io::Result<(u16, JoinHandle<()>)> {
-    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let listener = listen()?;
     let port = listener.local_addr()?.port();
     listener.set_nonblocking(true)?;
     let handle = thread::spawn(move || {
@@ -67,7 +81,7 @@ impl FakeProvider {
     /// Explicit headers permit deterministic Retry-After and redirect fixtures.
     pub fn script(replies: Vec<HttpReply>) -> std::io::Result<Self> {
         assert!(!replies.is_empty());
-        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let listener = listen()?;
         listener.set_nonblocking(true)?;
         let base = format!("http://{}", listener.local_addr()?);
         let hits = Arc::new(Mutex::new(Vec::new()));
@@ -170,7 +184,7 @@ impl FakeElectrum {
     /// connection are recorded in one list.
     pub fn sessions(sessions: Vec<Vec<(usize, String)>>) -> std::io::Result<Self> {
         use std::io::{BufRead, BufReader};
-        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let listener = listen()?;
         listener.set_nonblocking(true)?;
         let url = format!("tcp://{}", listener.local_addr()?);
         let hits = Arc::new(Mutex::new(Vec::new()));
@@ -428,7 +442,7 @@ pub struct ScriptedProvider {
 
 impl ScriptedProvider {
     pub fn new() -> std::io::Result<Self> {
-        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let listener = listen()?;
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
         let script = Arc::new(Mutex::new(Script::default()));
@@ -662,7 +676,7 @@ impl HandledProvider {
     pub fn start(
         handler: impl Fn(&HandledRequest) -> (u16, String) + Send + 'static,
     ) -> std::io::Result<Self> {
-        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let listener = listen()?;
         listener.set_nonblocking(true)?;
         let base = format!("http://{}", listener.local_addr()?);
         let stop = Arc::new(AtomicBool::new(false));
@@ -773,7 +787,7 @@ impl FakeService {
     pub fn start(
         handler: impl Fn(&HandledRequest) -> Reply + Send + Sync + 'static,
     ) -> std::io::Result<Self> {
-        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let listener = listen()?;
         Self::serve(listener, Arc::new(handler), false)
     }
 
@@ -781,7 +795,7 @@ impl FakeService {
     pub fn start_keep_alive(
         handler: impl Fn(&HandledRequest) -> Reply + Send + Sync + 'static,
     ) -> std::io::Result<Self> {
-        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let listener = listen()?;
         Self::serve(listener, Arc::new(handler), true)
     }
 
@@ -965,7 +979,7 @@ impl FakeTls {
         reply: impl Fn(&[u8]) -> Vec<u8> + Send + 'static,
     ) -> std::io::Result<Self> {
         use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
-        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let listener = listen()?;
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
         let identity = Arc::new(Mutex::new((identity.0.to_vec(), identity.1.to_vec())));
