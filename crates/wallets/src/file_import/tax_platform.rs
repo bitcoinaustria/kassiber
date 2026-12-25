@@ -1503,7 +1503,7 @@ pub(super) fn reconcile(
         )
         .map_err(database_error)?;
     let authoritative = query(conn,"SELECT t.external_id,t.occurred_at,t.direction,t.asset,t.amount FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE t.profile_id=? AND w.kind IN ('descriptor','silent-payment','xpub')",&[Sql::Text(request.profile_id.clone())])?;
-    let rows = query(conn,"SELECT t.id,t.external_id,t.occurred_at,t.direction,t.asset,t.amount,t.fee,t.excluded FROM transactions t WHERE t.wallet_id=? ORDER BY t.occurred_at,t.created_at,t.id",&[Sql::Text(wallet.id.clone())])?;
+    let rows = query(conn,"SELECT t.rowid AS position,t.id,t.external_id,t.occurred_at,t.direction,t.asset,t.amount,t.fee,t.excluded,t.kind,t.fiat_currency,t.fiat_value,t.fiat_value_exact FROM transactions t WHERE t.wallet_id=? ORDER BY t.occurred_at,t.created_at,t.id",&[Sql::Text(wallet.id.clone())])?;
     let edits = query(conn,"SELECT e.transaction_id,f.after_value FROM transaction_edit_events e JOIN transaction_edit_fields f ON f.event_id=e.id JOIN transactions t ON t.id=e.transaction_id WHERE t.wallet_id=? AND f.field='excluded' ORDER BY e.transaction_id,e.journal_input_version_after DESC,e.changed_at DESC,e.id DESC,f.id DESC",&[Sql::Text(wallet.id.clone())])?;
     let mut authored = BTreeMap::new();
     for edit in edits {
@@ -1533,22 +1533,27 @@ pub(super) fn reconcile(
         .iter()
         .map(|r| (string(r, "code"), string(r, "id")))
         .collect();
-    let affected: std::collections::BTreeSet<String> = result
-        .iter()
-        .filter(|(key, _)| ["inserted_records", "updated_records"].contains(key))
-        .flat_map(|(_, value)| {
-            if let Py::List(rows) = value {
-                rows.iter().collect()
-            } else {
-                vec![]
-            }
-        })
-        .filter_map(|row| {
-            kassiber_envelope::get(row, "transaction_id")
-                .and_then(|v| if let Py::Str(s) = v { s.as_str() } else { None })
-                .map(str::to_owned)
-        })
-        .collect();
+    let named = |bucket: &str| -> std::collections::BTreeSet<String> {
+        result
+            .iter()
+            .filter(|(key, _)| *key == bucket)
+            .flat_map(|(_, value)| {
+                if let Py::List(rows) = value {
+                    rows.iter().collect()
+                } else {
+                    vec![]
+                }
+            })
+            .filter_map(|row| {
+                kassiber_envelope::get(row, "transaction_id")
+                    .and_then(|v| if let Py::Str(s) = v { s.as_str() } else { None })
+                    .map(str::to_owned)
+            })
+            .collect()
+    };
+    let inserted = named("inserted_records");
+    let mut affected = named("updated_records");
+    affected.extend(inserted.iter().cloned());
     let mut by_txid = BTreeMap::new();
     let mut by_economics = std::collections::BTreeSet::new();
     for row in &authoritative {
@@ -1559,7 +1564,6 @@ pub(super) fn reconcile(
         }
         by_economics.insert(economic(row));
     }
-    let mut source_counts = BTreeMap::new();
     let string_fee = |row: &Fields| {
         if let Sql::Integer(fee) = row["fee"] {
             fee
@@ -1567,11 +1571,42 @@ pub(super) fn reconcile(
             0
         }
     };
+    // Equal rows without an id can be one purchase told twice, or two. One
+    // counts and each further one waits for the user. A row the book has stays
+    // as it is. Of the new ones the first counts, if none does yet, the user
+    // answered for none, and the new ones agree in kind and value.
+    let mut equals = BTreeMap::<_, Vec<&Fields>>::new();
     for row in &rows {
         if string(row, "external_id").is_empty() {
-            *source_counts
-                .entry((economic(row), string_fee(row)))
-                .or_insert(0) += 1;
+            let group = equals.entry((economic(row), string_fee(row)));
+            group.or_default().push(row);
+        }
+    }
+    let is_new = |row: &Fields| inserted.contains(&string(row, "id"));
+    let told = |row: &Fields| {
+        ["kind", "fiat_currency", "fiat_value", "fiat_value_exact"].map(|key| row.get(key).cloned())
+    };
+    let mut firsts = std::collections::BTreeSet::new();
+    let mut several = std::collections::BTreeSet::new();
+    for group in equals.values().filter(|group| group.len() > 1) {
+        several.extend(group.iter().map(|row| string(row, "id")));
+        let counts = |row: &&Fields| !is_new(row) && integer_or_zero(row.get("excluded")) == 0;
+        firsts.extend(
+            group
+                .iter()
+                .copied()
+                .filter(|row| counts(row))
+                .map(|row| string(row, "id")),
+        );
+        let answered = |row: &&Fields| authored.contains_key(&string(row, "id"));
+        // Only the new ones are compared: a stored row can have a price since.
+        let new: Vec<&Fields> = group.iter().copied().filter(|row| is_new(row)).collect();
+        let alike = new.iter().all(|row| told(row) == told(new[0]));
+        if alike && !group.iter().any(|row| counts(row) || answered(row)) {
+            let first = new
+                .iter()
+                .min_by_key(|row| integer_or_zero(row.get("position")));
+            firsts.extend(first.map(|row| string(row, "id")));
         }
     }
     let (
@@ -1598,19 +1633,16 @@ pub(super) fn reconcile(
                     .copied()
             })
             .unwrap_or(0);
-        let collision = string(row, "external_id").is_empty()
-            && source_counts
-                .get(&(economic(row), string_fee(row)))
-                .copied()
-                .unwrap_or(0)
-                > 1;
+        let current = query(conn,"SELECT tags.code FROM transaction_tags tt JOIN tags ON tags.id=tt.tag_id WHERE tt.transaction_id=? AND tags.profile_id=? AND tags.code IN (?,?)",&[Sql::Text(id.clone()),tag_args[0].clone(),tag_args[1].clone(),tag_args[2].clone()])?;
+        let is_excluded = row.get("excluded") != Some(&Sql::Integer(0));
+        let repeats = several.contains(&id) && !firsts.contains(&id);
         let status = if matches > 0 {
             if matches == 1 {
                 "matched"
             } else {
                 "ambiguous"
             }
-        } else if collision || by_economics.contains(&economic(row)) {
+        } else if repeats || by_economics.contains(&economic(row)) {
             "ambiguous"
         } else {
             "unmatched"
@@ -1620,8 +1652,6 @@ pub(super) fn reconcile(
             "ambiguous" => ambiguous += 1,
             _ => unmatched += 1,
         };
-        let current = query(conn,"SELECT tags.code FROM transaction_tags tt JOIN tags ON tags.id=tt.tag_id WHERE tt.transaction_id=? AND tags.profile_id=? AND tags.code IN (?,?)",&[Sql::Text(id.clone()),tag_args[0].clone(),tag_args[1].clone(),tag_args[2].clone()])?;
-        let is_excluded = row.get("excluded") != Some(&Sql::Integer(0));
         let choice = authored.get(&id).copied().flatten();
         if status == "unmatched" {
             if !current.is_empty() {
