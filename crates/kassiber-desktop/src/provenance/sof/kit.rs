@@ -307,7 +307,7 @@ pub fn checkbox(tk: &Tk, key: &str, on: bool, l: &str, toggle: impl Fn(&mut App)
     let b = row()
         .size(tk.r(1.0), tk.r(1.0))
         .center()
-        .radius(4.0)
+        .radius(tk.r(0.25))
         .border(1.0, if on { tk.primary } else { tk.input })
         .border_layout();
     let b = if on {

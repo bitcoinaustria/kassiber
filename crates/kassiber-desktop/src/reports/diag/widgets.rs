@@ -369,7 +369,7 @@ pub fn confirm(
         .w(420.0)
         .padding(tk.r(1.25))
         .gap(tk.r(1.0))
-        .radius(tk.r(0.75))
+        .radius(tk.r(1.0))
         .fill(tk.popover)
         .border(1.0, tk.border)
         .role("alertdialog")

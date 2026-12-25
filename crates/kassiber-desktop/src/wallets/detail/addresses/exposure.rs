@@ -347,10 +347,10 @@ pub(super) fn indicator(
         .w(w)
         .min_w(w)
         .center_y()
-        .gap(tk.r(0.4))
-        .py(tk.r(0.35))
+        .gap(tk.r(0.375))
+        .py(tk.r(0.375))
         .px(tk.r(0.375))
-        .radius(tk.r(0.4));
+        .radius(tk.r(0.375));
     let Some(item) = s.lookup(&pages.pages[branch], r) else {
         return Some(
             cell.child(text("—").font(tk.txs(400.)).color(tk.muted_fg))

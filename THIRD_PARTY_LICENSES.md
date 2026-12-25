@@ -41,7 +41,13 @@ development. Neither tool ships in Kassiber.
 proof system, a16z's fork of [arkworks](https://github.com/a16z/arkworks-algebra)
 (MIT or Apache-2.0) for curve arithmetic, bincode and postcard (MIT or
 Apache-2.0) for bounded encodings and tempfile for the public tables. The
-standard library provides no zero-knowledge virtual machine. The tax program
+standard library provides no zero-knowledge virtual machine. To check a
+wallet's signature and derive its addresses, the source-of-funds program uses
+Jolt's own secp256k1 arithmetic (`jolt-inlines-secp256k1`, MIT or Apache-2.0),
+the only one the virtual machine runs fast, and RustCrypto's `ripemd` and
+`sha2` (MIT or Apache-2.0) for RIPEMD-160 and SHA-512, which neither Jolt nor
+the standard library has. Its tests derive the same keys with `bitcoin`
+(CC0-1.0), which Kassiber already ships. The tax program
 links [ZeroOS](https://github.com/LayerZero-Labs/ZeroOS) (MIT or Apache-2.0)
 and [musl](https://musl.libc.org) (MIT) as its C library. The proof programs
 travel inside every proof. The browser build applies

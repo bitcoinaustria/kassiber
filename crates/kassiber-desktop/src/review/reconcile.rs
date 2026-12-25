@@ -804,9 +804,9 @@ fn input_section(app: &App, tk: &Tk, hidden: bool, busy: bool, side_by_side: boo
         .key("rc-input-section")
         .role("region")
         .label(title)
-        .clip_rounded(tk.r(0.75))
+        .clip_rounded(tk.card_radius())
         .child(head)
-        .child(col().w_full().px(tk.r(0.75)).py(tk.r(0.25)).child(area));
+        .child(col().w_full().px(tk.card_pad()).py(tk.r(0.75)).child(area));
     if let Some(name) = &rc.csv_name {
         sec = sec.child(
             row().w_full().px(tk.card_pad()).pb(tk.r(0.75)).child(
@@ -857,7 +857,8 @@ fn input_section(app: &App, tk: &Tk, hidden: bool, busy: bool, side_by_side: boo
     if !busy {
         import = import.on_press(import_csv);
     }
-    bar = bar.child(import);
+    // The ghost button's glyph, not its hover fill, sits on the card's edge.
+    bar = bar.child(import.ml(-tk.r(0.75)));
     if has_input {
         let mut clear = btn::button(
             tk,
@@ -917,17 +918,14 @@ fn input_section(app: &App, tk: &Tk, hidden: bool, busy: bool, side_by_side: boo
     sec.child(
         col()
             .w_full()
-            .pl(tk.r(1.0))
-            .pr(tk.r(0.75))
-            .pt(tk.r(0.625))
-            .pb(tk.r(0.75))
+            .px(tk.card_pad())
+            .py(tk.r(0.75))
             .gap(tk.r(0.5))
             .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
             .child(bar)
             .child(
                 row()
                     .w_full()
-                    .pl(tk.r(0.5))
                     .gap(tk.r(0.375))
                     .items_start()
                     .child(
@@ -1421,7 +1419,7 @@ fn results_column(
             .w_full()
             .role("region")
             .label(t("review:reconcile.resultsTitle"))
-            .clip_rounded(tk.r(0.75))
+            .clip_rounded(tk.card_radius())
             .child(toolbar)
             .child(table)
             .child(foot),

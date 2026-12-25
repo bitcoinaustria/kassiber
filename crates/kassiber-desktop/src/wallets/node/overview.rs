@@ -89,7 +89,10 @@ pub fn bar(app: &App, tk: &Tk, height: f32, ch: &Channel) -> El {
 pub fn view(app: &App, tk: &Tk, c: &Conn, w: f32, page_h: f32) -> El {
     let page = col().w_full().gap(tk.section_gap());
     let pad = tk.card_pad();
-    let card = ui::card(tk).key("node-result").padding(pad).gap(tk.r(0.9));
+    let card = ui::card(tk)
+        .key("node-result")
+        .padding(pad)
+        .gap(tk.r(0.875));
     let report = match &app.wallets.node.result.report.read {
         Read::Loading => {
             let line = |w: f32, h: f32| ui::skeleton(tk, Some(tk.r(w)), tk.r(h));
@@ -177,10 +180,10 @@ fn head(app: &App, tk: &Tk, now: &Now) -> El {
             .color(tk.muted_fg);
         facts = facts.child(
             col()
-                .gap(tk.r(0.1))
+                .gap(tk.r(0.125))
                 .child(
                     row()
-                        .gap(tk.r(0.4))
+                        .gap(tk.r(0.375))
                         .center_y()
                         .children(ink.map(|ink| dot(tk.r(0.5), ink)))
                         .child(label),
@@ -204,7 +207,7 @@ fn result(app: &App, tk: &Tk, report: &Report, chart_w: f32) -> El {
     let total = &report.total;
     let mut left = row()
         .min_w(0.0)
-        .gap(tk.r(0.65))
+        .gap(tk.r(0.625))
         .center_y()
         .flex_wrap()
         .child(
@@ -264,7 +267,7 @@ fn result(app: &App, tk: &Tk, report: &Report, chart_w: f32) -> El {
     let out = col().w_full().min_w(0.0).child(
         row()
             .w_full()
-            .gap(tk.r(0.6))
+            .gap(tk.r(0.625))
             .flex_wrap()
             .center_y()
             .justify_between()
@@ -272,7 +275,7 @@ fn result(app: &App, tk: &Tk, report: &Report, chart_w: f32) -> El {
             .child(chips),
     );
     if !report.covered {
-        return out.child(note(tk, t("connections:node.result.notCovered")).mt(tk.r(0.45)));
+        return out.child(note(tk, t("connections:node.result.notCovered")).mt(tk.r(0.5)));
     }
     // A fee nobody knows is not nothing: then only the line below says so.
     let mut out = out;
@@ -282,11 +285,11 @@ fn result(app: &App, tk: &Tk, report: &Report, chart_w: f32) -> El {
             .gap(tk.r(1.5))
             .center_y()
             .flex_wrap()
-            .mt(tk.r(0.35));
+            .mt(tk.r(0.375));
         for (key, msat) in total.parts() {
             parts = parts.child(
                 row()
-                    .gap(tk.r(0.4))
+                    .gap(tk.r(0.375))
                     .center_y()
                     .child(
                         text(t(&format!("connections:node.result.{key}")))
@@ -303,10 +306,10 @@ fn result(app: &App, tk: &Tk, report: &Report, chart_w: f32) -> El {
         // A single step is said in full by the line above and the parts below.
         let line = report.steps.len() > 1;
         out = out
-            .children(line.then(|| chart::view(app, tk, chart_w, report).mt(tk.r(0.45))))
+            .children(line.then(|| chart::view(app, tk, chart_w, report).mt(tk.r(0.5))))
             .child(parts);
     } else if total.unknown == 0 {
-        out = out.child(note(tk, t("connections:node.result.nothing")).mt(tk.r(0.45)));
+        out = out.child(note(tk, t("connections:node.result.nothing")).mt(tk.r(0.5)));
     }
     if total.unknown > 0 {
         let n = total.unknown as usize;
@@ -333,7 +336,7 @@ fn heading(tk: &Tk, title: String, about: Option<String>, more: Option<El>) -> E
         .justify_between()
         .child(
             row()
-                .gap(tk.r(0.65))
+                .gap(tk.r(0.625))
                 .center_y()
                 .child(text(title).font(tk.tsm(600.0)).color(tk.fg).role("heading"))
                 .children(about.map(|s| text(s).font(tk.txs(400.0)).color(tk.muted_fg))),
@@ -368,7 +371,7 @@ fn channels(app: &App, tk: &Tk, report: &Report, width: f32, most: usize) -> El 
     }
     let all = (!report.channels.is_empty())
         .then(|| more(tk, "node-all-channels", |a| open_tab(a, Tab::Channels)));
-    let list = col().key("node-channels").min_w(0.0).gap(tk.r(0.45));
+    let list = col().key("node-channels").min_w(0.0).gap(tk.r(0.5));
     let title = t("connections:node.channels.title");
     if open.is_empty() {
         return list
@@ -391,7 +394,7 @@ fn channel(app: &App, tk: &Tk, ch: &Channel, width: f32, last: bool) -> El {
     let mut name = row()
         .w_full()
         .min_w(0.0)
-        .gap(tk.r(0.45))
+        .gap(tk.r(0.5))
         .center_y()
         .child(tb::cell_text(ch.name(hide).to_owned(), tk.tsm(540.0), tk.fg).shrink());
     if !ch.connected {
@@ -402,7 +405,7 @@ fn channel(app: &App, tk: &Tk, ch: &Channel, width: f32, last: bool) -> El {
         let date = crate::wallets::detail::hero::month_year(at);
         tr("connections:node.result.since", &[("date", &date)])
     });
-    let who = col().min_w(0.0).gap(tk.r(0.19)).child(name).child(
+    let who = col().min_w(0.0).gap(tk.r(0.25)).child(name).child(
         tb::cell_text(
             since.unwrap_or_else(|| "–".into()),
             tabular(tk.txs(400.0)),
@@ -416,7 +419,7 @@ fn channel(app: &App, tk: &Tk, ch: &Channel, width: f32, last: bool) -> El {
         None => text("–").font(small).color(tk.muted_fg),
     };
     let liquidity = col()
-        .gap(tk.r(0.4))
+        .gap(tk.r(0.375))
         .child(bar(app, tk, tk.r(0.5), ch))
         .child(
             row()
@@ -431,7 +434,7 @@ fn channel(app: &App, tk: &Tk, ch: &Channel, width: f32, last: bool) -> El {
         n if n > 0 => m::ink_emerald(tk),
         _ => m::ink_red(tk),
     };
-    let mut earned = col().items_end().gap(tk.r(0.18)).child(sens(
+    let mut earned = col().items_end().gap(tk.r(0.25)).child(sens(
         match result {
             0 => "–".into(),
             _ => m::btc_signed(result),
@@ -463,10 +466,10 @@ fn channel(app: &App, tk: &Tk, ch: &Channel, width: f32, last: bool) -> El {
         ))
         .focusable(true)
         .on_press(move |a: &mut App| a.wallets.node.open_channel = Some(id.clone()))
-        .py(tk.r(0.7))
-        .px(tk.r(0.65));
+        .py(tk.r(0.75))
+        .px(tk.r(0.625));
     if narrow {
-        line.child(col().w_full().gap(tk.r(0.6)).child(top).child(liquidity))
+        line.child(col().w_full().gap(tk.r(0.625)).child(top).child(liquidity))
     } else {
         line.child(top)
     }
@@ -484,7 +487,7 @@ fn activity(app: &App, tk: &Tk, c: &Conn, width: f32, most: usize) -> El {
     let list = col()
         .key("node-activity")
         .min_w(0.0)
-        .gap(tk.r(0.45))
+        .gap(tk.r(0.5))
         .child(heading(tk, title, None, all));
     let why = match read {
         Read::Loading => "common:state.loading",

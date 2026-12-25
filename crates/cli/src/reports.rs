@@ -230,7 +230,14 @@ pub fn execute(book: &mut dyn Book, command: &str, args: &Namespace) -> Result<V
             | "transactions.export"
             | "reports.export-year-handoff"
     ) {
-        return book.reports(command, &with_code(export_request(args), args));
+        let mut request = with_code(export_request(args), args);
+        if command == "reports.export-source-funds-pdf" {
+            for key in ["signed_on", "signatures"] {
+                let given = args.get(key).cloned().unwrap_or(Value::Null);
+                kassiber_envelope::set(&mut request, key, given);
+            }
+        }
+        return book.reports(command, &request);
     }
     if command == "reports.filed-snapshots.create" {
         return book.reports(command, &snapshot_request(args));

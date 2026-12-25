@@ -389,7 +389,7 @@ pub(in crate::wallets) fn amount(
     let balance = match layout {
         BalanceLayout::Right => col().items_end(),
         BalanceLayout::Summary | BalanceLayout::Inline => {
-            row().gap(tk.r(0.6)).center_y().flex_wrap()
+            row().gap(tk.r(0.625)).center_y().flex_wrap()
         }
         BalanceLayout::Hero => col().child(
             text(t("connections:detail.metric.balance"))

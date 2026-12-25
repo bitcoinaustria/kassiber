@@ -407,7 +407,7 @@ fn line(tk: &Tk, when: El, amount: String, (value, ink): (String, Color)) -> El 
     let right = |v: El, w: f32| row().w(tk.r(w)).min_w(tk.r(w)).justify_end().child(v);
     row()
         .w_full()
-        .py(tk.r(0.3125))
+        .py(tk.r(0.25))
         .gap(tk.r(0.75))
         .center_y()
         .radius(tk.r(0.25))

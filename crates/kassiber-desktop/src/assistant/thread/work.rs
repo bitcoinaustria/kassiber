@@ -836,8 +836,8 @@ fn step(
         icons = icons.child(
             el().w(1.0)
                 .grow(1.0)
-                .mt(4.0)
-                .mb(4.0)
+                .mt(tk.r(0.25))
+                .mb(tk.r(0.25))
                 .fill(tk.border)
                 .a11y_hidden(),
         );

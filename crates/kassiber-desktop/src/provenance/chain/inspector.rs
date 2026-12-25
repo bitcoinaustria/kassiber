@@ -31,7 +31,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, stacked: bool) -> Option<El
         .min_w(0.0)
         .h_full()
         .max_h(HEIGHT)
-        .padding(16.0)
+        .padding(tk.r(1.0))
         .border_sides(
             if stacked {
                 [1., 0., 0., 0.]
@@ -136,7 +136,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, stacked: bool) -> Option<El
     c = c.child(
         row()
             .w_full()
-            .gap(8.0)
+            .gap(tk.r(0.5))
             .items_start()
             .justify_between()
             .child(
@@ -161,7 +161,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, stacked: bool) -> Option<El
                     tk.fg,
                     hide,
                 )
-                .mt(4.0),
+                .mt(tk.r(0.25)),
             );
         }
         let back = button(
@@ -203,12 +203,12 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, stacked: bool) -> Option<El
         c = c.child(
             col()
                 .w_full()
-                .my(16.0)
-                .gap(8.0)
+                .my(tk.r(1.0))
+                .gap(tk.r(0.5))
                 .child(
                     row()
                         .w_full()
-                        .gap(8.0)
+                        .gap(tk.r(0.5))
                         .child(if busy {
                             back.grow(1.0)
                         } else {
@@ -225,7 +225,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, stacked: bool) -> Option<El
                 .child(target),
         );
         if let Some(links) = neighbors(app, tk, r, &n.id) {
-            c = c.child(links.mb(16.));
+            c = c.child(links.mb(tk.r(1.0)));
         }
         let status = n.status.as_ref().map(|s| translated_status(s));
         let mut facts = vec![
@@ -259,7 +259,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, stacked: bool) -> Option<El
         c = c.child(
             col()
                 .w_full()
-                .gap(12.0)
+                .gap(tk.r(0.75))
                 .children(facts.into_iter().flatten()),
         );
         let key = if hide {
@@ -275,7 +275,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, stacked: bool) -> Option<El
             None,
         ));
         if let Some(f) = r.features(&n.id) {
-            c = c.child(features(app, tk, &format!("feat-{key}"), f).mt(20.0));
+            c = c.child(features(app, tk, &format!("feat-{key}"), f).mt(tk.r(1.25)));
         }
     }
     if let Some(e) = edge {
@@ -312,7 +312,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, stacked: bool) -> Option<El
             let id = if hide { r.private_ref(&to) } else { to.clone() };
             facts.push(
                 col()
-                    .gap(4.0)
+                    .gap(tk.r(0.25))
                     .child(kit::detail_key(tk, &t(&format!("chainAnalysis:{k}"))))
                     .child(
                         kit::underlined(&id, tk.txs(400.0).mono(), tk.fg)
@@ -325,7 +325,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, stacked: bool) -> Option<El
                     ),
             );
         }
-        c = c.child(col().w_full().mt(16.0).gap(12.0).children(facts));
+        c = c.child(col().w_full().mt(tk.r(1.0)).gap(tk.r(0.75)).children(facts));
         c = c.child(kit::evidence(
             tk,
             app,
@@ -396,7 +396,7 @@ fn neighbors(app: &App, tk: &Tk, r: &model::AResult, id: &str) -> Option<El> {
     if links.is_empty() {
         return None;
     }
-    let mut list = col().w_full().gap(4.);
+    let mut list = col().w_full().gap(tk.r(0.25));
     let title = kit::detail_key(
         tk,
         &format!("{} ({})", t("chainAnalysis:graph.connections"), links.len()),
@@ -438,7 +438,7 @@ fn neighbors(app: &App, tk: &Tk, r: &model::AResult, id: &str) -> Option<El> {
                 .focusable(true)
                 .cursor(rune::Cursor::Pointer)
                 .label(format!("{info} · {identity}"))
-                .py(4.)
+                .py(tk.r(0.25))
                 .w_full()
                 .child(text(info).font(tk.txs(400.)).color(tk.muted_fg).wrap())
                 .child(
@@ -490,7 +490,7 @@ pub fn features(app: &App, tk: &Tk, k: &str, snapshot: &Value) -> El {
             app,
             &key,
             row()
-                .gap(12.0)
+                .gap(tk.r(0.75))
                 .child(
                     text(code.replace('_', " "))
                         .font(tk.txs(500.0))
@@ -521,7 +521,11 @@ pub fn features(app: &App, tk: &Tk, k: &str, snapshot: &Value) -> El {
             } else {
                 kit::structured(tk, f.get("value").unwrap_or(&Value::Null), 0)
             };
-            let mut body = col().px(12.0).pb(12.0).gap(8.0).child(value);
+            let mut body = col()
+                .px(tk.r(0.75))
+                .pb(tk.r(0.75))
+                .gap(tk.r(0.5))
+                .child(value);
             if let Some(l) = kit::code_list(
                 tk,
                 &t("chainAnalysis:entropyPanel.assumptions"),
@@ -535,7 +539,7 @@ pub fn features(app: &App, tk: &Tk, k: &str, snapshot: &Value) -> El {
     }
     let mut c = col()
         .w_full()
-        .gap(12.0)
+        .gap(tk.r(0.75))
         .child(
             text(t("chainAnalysis:workbench.features"))
                 .font(tk.tsm(500.0))
@@ -545,7 +549,7 @@ pub fn features(app: &App, tk: &Tk, k: &str, snapshot: &Value) -> El {
         )
         .child(
             text(format!("{} · {}", s("extractor_version"), s("source")))
-                .font(tk.px(10.0, 400.0))
+                .font(tk.t3xs(400.0))
                 .color(tk.muted_fg),
         )
         .child(list);

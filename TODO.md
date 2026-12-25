@@ -1209,14 +1209,10 @@ projections stay Python. Progress and remaining work for this slice:
   and Germany's Anlage SO in the full report.
 - [ ] Replace what the sender claims by evidence, in this order (owner,
   2026-12-25, after a second agent's vibe check):
-  1. Old holdings, for an exchange or a bank: coins have been under the
-     holder's own keys since before a date, 1 March 2021 for Austria and one
-     year for Germany. A message their hardware wallet signs shows that they
-     have the keys today. A program for confirmed coins was written and tested
-     (`crates/kassiber-proof/guests/owned` in commit 6d4c21a461); about 0.42M
-     steps for each signature. Never show a public key. Find out first what
-     exchanges and tax offices accept, and say that a signature of today does
-     not show who had the keys then.
+  1. [x] [Coins held since before a day](docs/reference/kassiber-proof.md#coins-held-since-before-a-day),
+     signed by the wallets on the path. Still missing: multisig and Taproot
+     wallets, BIP 322 signatures, and wallets that sync without a stored
+     history. Ask Austrian exchanges whether they accept it.
   2. Trades: emails an exchange signs (DKIM) and signed PDFs, checked against a
      bundled list of keys. CSV exports are not signed. Find out which exchanges
      sign something usable.

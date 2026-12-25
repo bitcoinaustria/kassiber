@@ -1331,7 +1331,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .clip_rounded(tk.r(0.75));
+        .clip_rounded(tk.card_radius());
     if !s.redacted {
         let time = s
             .raw_until

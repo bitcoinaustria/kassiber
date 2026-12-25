@@ -252,7 +252,7 @@ fn marks(app: &App, tk: &Tk, key: &'static str, coins: &Coins) -> El {
         .gap(tk.r(0.375))
         .flex_wrap()
         .center_y()
-        .pb(tk.r(0.9375));
+        .pb(tk.r(0.875));
     for (coin, count) in &coins[..shown] {
         line = line.child(
             row()
@@ -348,7 +348,7 @@ pub fn view(app: &App, tk: &Tk) -> Option<El> {
         g = g.row(row);
     }
     if let Some(error) = &state.error {
-        g = g.row(error_line(tk, error.clone()).py(tk.r(0.9375)));
+        g = g.row(error_line(tk, error.clone()).py(tk.r(0.875)));
     }
     Some(g.build(app, tk))
 }

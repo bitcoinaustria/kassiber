@@ -383,7 +383,7 @@ fn fields(app: &App, tk: &Tk, f: &Form) -> El {
     };
     col()
         .w_full()
-        .gap(tk.r(1.125))
+        .gap(tk.r(1.25))
         .child(
             col()
                 .w_full()
@@ -559,7 +559,7 @@ pub(super) fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     } else {
         t("onboarding:books.move.title")
     };
-    let mut body = col().w_full().gap(tk.r(1.375));
+    let mut body = col().w_full().gap(tk.r(1.5));
     if ready {
         body = body.child(heading(tk, &title, &f.plan)).child(if f.review {
             review(app, tk, f)

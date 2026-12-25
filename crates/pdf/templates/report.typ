@@ -977,28 +977,34 @@
       v(7pt)
       text(size:10.5pt,fill:ink,c.why)
       if c.facts.len() > 0 {
-        // Gaps get a line of their own below the three figures.
-        let (main, gaps) = (c.facts.slice(0,calc.min(3,c.facts.len())), c.facts.slice(calc.min(3,c.facts.len())))
-        let figure(f) = text(size:17pt,weight:500,fill:ink,f.value)
-        v(8pt)
-        block(width:100%,fill:tint,inset:(x:15pt,y:13pt),radius:2pt,{
-          layout(size => {
-            // A third each, or more for a long amount of bitcoin.
-            let third = (size.width - 24pt) / 3
-            let first = if "deposit" in c { calc.max(third,measure(figure(main.first())).width + 12pt) } else { third }
-            grid(columns:(first,) + main.slice(1).map(_ => 1fr),column-gutter:12pt,row-gutter:9pt,align:bottom,
-              ..main.map(f => text(size:9pt,fill:muted,f.label)), ..main.map(figure))
-          })
-          if gaps.len() > 0 {
-            v(9pt,weak:true)
-            text(size:9.5pt,fill:ink,gaps.map(f => f.label + ": " + f.value).join("  ·  "))
-          }
-        })
-      }
-      if "deposit" in c {
+        // The figures that matter on top, all of a report's and a payment's
+        // first three. Below a line its details, small and on the same tracks.
+        let across = if "deposit" in c { 3 } else { c.facts.len() }
+        let (main, details) = (c.facts.slice(0,across), c.facts.slice(across))
+        // A form's code goes below the name of its field.
+        let name(label) = if across > 3 { label.split(" (").join(linebreak() + "(") } else { label }
+        let figure(f) = text(size:if across > 3 { 14pt } else { 17pt },weight:500,fill:ink,f.value)
         v(6pt)
-        text(size:8.5pt,fill:muted,c.txid + "  ")
-        text(size:8pt,font:mono,fill:muted,c.deposit)
+        block(width:100%,fill:tint,inset:14pt,radius:2pt,layout(size => {
+          // A third each, or more for a long amount of bitcoin.
+          let track = (size.width - 14pt * (across - 1)) / across
+          let first = calc.max(track,measure(figure(main.first())).width + 6pt)
+          let columns = (first,) + (1fr,) * (across - 1)
+          grid(columns:columns,column-gutter:14pt,row-gutter:7pt,align:bottom,
+            ..main.map(f => text(size:8.5pt,fill:muted,name(f.label))),..main.map(figure))
+          if "deposit" in c {
+            v(12pt,weak:true)
+            line(length:100%,stroke:0.5pt+hairline)
+            v(10pt,weak:true)
+            if details.len() > 0 {
+              grid(columns:columns,column-gutter:14pt,
+                ..details.map(f => text(size:8.5pt,{ text(fill:muted,f.label + "  "); text(fill:ink,f.value) })))
+              v(9pt,weak:true)
+            }
+            text(size:8.5pt,fill:muted,c.txid + "  ")
+            text(size:8pt,font:mono,fill:ink,c.deposit)
+          }
+        }))
       }
       // KPDF1 reserves 180 pt centred at (297.64, 423) from the bottom left of
       // the sheet for this page.

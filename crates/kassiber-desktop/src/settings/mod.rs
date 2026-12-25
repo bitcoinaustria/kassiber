@@ -960,7 +960,7 @@ pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .grow(1.)
                 .min_w(0.)
                 .h_full()
-                .pt(40.)
+                .pt(tk.r(2.5))
                 .fill(tk.background)
                 .radius(tk.r(0.875))
                 .clip_rounded(tk.r(0.875))
@@ -1130,7 +1130,7 @@ fn results_list(app: &App, tk: &Tk) -> El {
     for (n, hit) in hits.into_iter().enumerate() {
         let mut item = col()
             .w_full()
-            .gap(tk.r(0.15))
+            .gap(tk.r(0.125))
             .padding(tk.r(0.5))
             .key(format!("set-result-{n}"))
             .radius(tk.r(0.5))
@@ -1188,7 +1188,7 @@ fn rail(app: &App, tk: &Tk, active: usize, width: f32) -> El {
         .key("set-rail")
         .w(width)
         .h_full()
-        .pt(40.)
+        .pt(tk.r(2.5))
         .px(tk.r(0.625))
         .role("navigation")
         .label(t("settings:nav.ariaLabel"))
@@ -1198,7 +1198,7 @@ fn rail(app: &App, tk: &Tk, active: usize, width: f32) -> El {
                 .mb(tk.r(1.))
                 .on_press(|a: &mut App| subpage::leave(a, subpage::After::Close)),
         )
-        .child(input.mb(tk.r(1.125)))
+        .child(input.mb(tk.r(1.25)))
         .child(
             col()
                 .key(if searching { "set-hits" } else { "set-groups" })

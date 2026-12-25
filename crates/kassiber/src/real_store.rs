@@ -1370,7 +1370,14 @@ impl RealBook {
                     }
                 }
             }
-            if verification == kassiber_reports::verify_qr::Verification::Prove {
+            let prove = verification == kassiber_reports::verify_qr::Verification::Prove;
+            if !prove && proof::is_funds(command) && proof::signs(&args) {
+                return Err(AppError::new(
+                    "validation",
+                    "A wallet's signature is part of a Kassiber Proof. Add --proof.",
+                ));
+            }
+            if prove {
                 let root = &paths.exports_root;
                 if proof::is_funds(command) {
                     let conn = self.conn()?;
@@ -2451,6 +2458,9 @@ impl Book for RealBook {
         }
         if operation == kassiber_wallets::transaction_bytes::KIND {
             return self.raw_transaction(args);
+        }
+        if operation == kassiber_wallets::payment_path::SIGNERS {
+            return proof::signers(self.conn()?, &self.backends, args);
         }
         if operation == "ui.wallets.output_descriptor" {
             return kassiber_wallets::descriptors::output_descriptor(self.conn()?, args);

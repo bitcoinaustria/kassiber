@@ -36,6 +36,9 @@ transport or adding a desktop-invoked kind.
 
 ## Interaction and localization
 
+- Before changing how a screen looks, read [the design rules](docs/design.md) and follow
+  [the design skill](../../skills/kassiber-desktop-design/SKILL.md): render the screen and look at it
+  before calling it done.
 - Every user-facing string goes through `src/i18n.rs`. Update the English and Austrian German
   bundles in `assets/i18n/locales/` together, follow
   [the localization workflow](../../docs/reference/i18n.md) and

@@ -1866,7 +1866,7 @@ pub fn export(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .child(
             col()
                 .w_full()
-                .gap(tk.r(0.4))
+                .gap(tk.r(0.375))
                 .child(
                     text(t(if completed_pdf.is_some() {
                         "sourceFunds:journey.savedDisclosures"
@@ -1986,6 +1986,7 @@ pub fn export(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         "sourceFunds:export.saveAndExport"
     });
     let can = exportable && running.is_none();
+    let can_pdf = can && !super::unsigned(app);
     let pdf_btn = button(
         tk,
         "sof-export-pdf",
@@ -1997,9 +1998,9 @@ pub fn export(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         Size::Sm,
         Some(&I::FILE_DOWN),
         &pdf_label,
-        can,
+        can_pdf,
     );
-    let pdf_btn = if can {
+    let pdf_btn = if can_pdf {
         pdf_btn.on_press(|a: &mut App| super::export(a, false))
     } else {
         pdf_btn

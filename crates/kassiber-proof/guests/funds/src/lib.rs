@@ -6,6 +6,10 @@
 //! does not show. All are in the blockchain, the deposit too, and every one
 //! leads on to the deposit. The result counts stated links apart from proven
 //! ones.
+//!
+//! A signed message can say whose coins they are. Then the path has no gap,
+//! and every coin on it was paid to a wallet that signed, the last one before
+//! a given time.
 #![cfg_attr(feature = "guest", no_std)]
 extern crate alloc;
 
@@ -17,6 +21,7 @@ use jolt::UntrustedAdvice;
 mod bytes;
 #[path = "../../chain.rs"]
 mod chain;
+mod wallet;
 use bytes::Bytes;
 use chain::{year, Chain, Reader, Tx};
 
@@ -27,8 +32,12 @@ const OPEN: u16 = u16::MAX;
 /// back in time than this.
 const CLOCK: u32 = 2 * 60 * 60;
 
+/// `digest` is the hash of the signed message and `before` the time by which
+/// the wallets held every coin. Both are zero without a signature.
+///
 /// Returns the number of transactions, origins, stated links and unexplained
-/// inputs, the year of the oldest block and the deposited amount.
+/// inputs, the year of the oldest block, or 0 where `before` stands for all of
+/// them, and the deposited amount.
 #[jolt::provable(
     max_input_size = 4096,
     max_output_size = 4096,
@@ -44,6 +53,8 @@ fn funds(
     target: [u8; 32],
     deposit: [u8; 32],
     vout: u32,
+    digest: [u8; 32],
+    before: u32,
 ) -> (u32, u32, u32, u32, u32, u64) {
     let _ = binding;
     let chain = Chain { checkpoint, target };
@@ -52,16 +63,20 @@ fn funds(
     assert!(count > 0 && count < usize::from(OPEN));
     let mut ids: Vec<[u8; 32]> = Vec::new();
     let mut times: Vec<u32> = Vec::new();
+    let mut outputs: Vec<Vec<(u64, &[u8])>> = Vec::new();
+    let mut coins: Vec<&[u8]> = Vec::new();
+    let mut held = 0;
     let mut leads_on = vec![false; count];
     let (mut origins, mut stated, mut open, mut value) = (0, 0, 0, 0);
     for index in 0..count {
         let tx = Tx::read(&mut input);
         let mut latest = 0;
-        if input.u8() == 1 {
+        let origin = input.u8() == 1;
+        if origin {
             origins += 1;
         } else {
             let mut unexplained = 0;
-            for (id, _) in &tx.outpoints {
+            for (id, output) in &tx.outpoints {
                 let from = input.u16();
                 if from == OPEN {
                     unexplained += 1;
@@ -70,6 +85,7 @@ fn funds(
                 let from = usize::from(from);
                 assert!(ids[from] == *id, "the transactions are not linked");
                 leads_on[from] = true;
+                coins.push(outputs[from][*output as usize].1);
             }
             let links = u32::from(input.u8());
             for _ in 0..links {
@@ -99,14 +115,27 @@ fn funds(
             "a link goes back in time"
         );
         assert!(!ids.contains(&tx.id), "a transaction is listed twice");
+        if origin {
+            held = held.max(time);
+        }
         times.push(time);
         ids.push(tx.id);
+        outputs.push(tx.outputs);
+    }
+    if digest != [0; 32] {
+        assert!(stated == 0 && open == 0, "the path has gaps");
+        wallet::check(&coins, &digest, &mut input);
+        assert!(before == 0 || held < before, "a coin came later");
+    } else {
+        assert!(before == 0, "nobody signed");
     }
     assert!(input.0.is_empty());
     assert!(
         leads_on.iter().all(|on| *on),
         "a transaction leads elsewhere"
     );
-    let since = times.iter().min().map_or(0, |oldest| year(*oldest));
+    // With a day for all coins the document does not name the oldest one's year.
+    let oldest = times.iter().min().filter(|_| before == 0);
+    let since = oldest.map_or(0, |oldest| year(*oldest));
     (count as u32, origins, stated, open, since, value)
 }

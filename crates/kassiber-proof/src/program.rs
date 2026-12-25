@@ -76,9 +76,12 @@ impl Loaded {
             .into_iter()
             .find(|program| program.name == name)
             .ok_or("unknown program")?;
-        // The crate registers instructions for hashes when it is linked.
-        // Without a use of its code the linker drops them.
-        std::hint::black_box(jolt_inlines_sha2::store_inlines as fn() -> _);
+        // Both crates register instructions for hashes and signatures when
+        // they are linked. Without a use of their code the linker drops them.
+        std::hint::black_box((
+            jolt_inlines_sha2::store_inlines as fn() -> _,
+            jolt_inlines_secp256k1::store_inlines as fn() -> _,
+        ));
         let code = jolt_program::build_jolt_program_with_inline_provider(
             elf,
             &mut TracerInlineExpansionProvider::new(),

@@ -1915,7 +1915,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
 
     // Connection: name, then the endpoint.
     let locked = f.source == "preset" && !d.editing;
-    let mut fields = col().w_full().py(tk.r(0.9375)).gap(tk.r(0.75)).child(field(
+    let mut fields = col().w_full().py(tk.r(0.875)).gap(tk.r(0.75)).child(field(
         tk,
         &f.name,
         "set-be-name",
@@ -2091,7 +2091,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
             opts = opts.row(
                 col()
                     .w_full()
-                    .py(tk.r(0.9375))
+                    .py(tk.r(0.875))
                     .gap(tk.r(0.75))
                     .child(muted(
                         tk,
@@ -2265,7 +2265,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                     },
                 )],
             ));
-            let mut cert = col().w_full().py(tk.r(0.9375)).gap(tk.r(0.5)).child(field(
+            let mut cert = col().w_full().py(tk.r(0.875)).gap(tk.r(0.5)).child(field(
                 tk,
                 &f.certificate,
                 "set-be-cert",
@@ -2299,7 +2299,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                     },
                 )],
             ));
-            let mut cert = col().w_full().py(tk.r(0.9375)).gap(tk.r(0.5)).child(field(
+            let mut cert = col().w_full().py(tk.r(0.875)).gap(tk.r(0.5)).child(field(
                 tk,
                 &f.certificate,
                 "set-be-http-cert",
@@ -2320,7 +2320,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                 rows.push(
                     col()
                         .w_full()
-                        .py(tk.r(0.9375))
+                        .py(tk.r(0.875))
                         .child(
                             text(t("settings:backendModal.onionDetectedTitle"))
                                 .font(tk.tsm(500.0))
@@ -2350,7 +2350,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                 rows.push(
                     row()
                         .w_full()
-                        .py(tk.r(0.9375))
+                        .py(tk.r(0.875))
                         .gap(tk.r(0.75))
                         .child(
                             field(
@@ -2409,7 +2409,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
 
     // LND TLS.
     if d.is_lnd {
-        let mut cert = col().w_full().py(tk.r(0.9375)).gap(tk.r(0.5)).child(field(
+        let mut cert = col().w_full().py(tk.r(0.875)).gap(tk.r(0.5)).child(field(
             tk,
             &f.certificate,
             "set-be-lnd-cert",
@@ -2491,28 +2491,24 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                 } else {
                     "sk_live_...".into()
                 };
-                let mut c = col()
-                    .w_full()
-                    .py(tk.r(0.9375))
-                    .gap(tk.r(0.375))
-                    .child(field(
-                        tk,
-                        &f.auth_val,
-                        "set-be-apikey",
-                        &label,
-                        &ph,
-                        true,
-                        true,
-                        false,
-                        |a| &mut a.settings.backend.auth_val,
-                    ));
+                let mut c = col().w_full().py(tk.r(0.875)).gap(tk.r(0.375)).child(field(
+                    tk,
+                    &f.auth_val,
+                    "set-be-apikey",
+                    &label,
+                    &ph,
+                    true,
+                    true,
+                    false,
+                    |a| &mut a.settings.backend.auth_val,
+                ));
                 if keep {
                     c = c.child(muted(tk, t("settings:backendModal.apiKeyKeepHint")));
                 }
                 g = g.row(c);
             }
             "bearer" => {
-                g = g.row(col().w_full().py(tk.r(0.9375)).child(field(
+                g = g.row(col().w_full().py(tk.r(0.875)).child(field(
                     tk,
                     &f.auth_val,
                     "set-be-bearer",
@@ -2528,7 +2524,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                 g = g.row(
                     row()
                         .w_full()
-                        .py(tk.r(0.9375))
+                        .py(tk.r(0.875))
                         .gap(tk.r(0.75))
                         .child(
                             field(

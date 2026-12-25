@@ -249,8 +249,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                         tk.muted_fg,
                         |a: &mut App| st(a).error = None,
                     )
-                    .mt(-4.0)
-                    .mr(-4.0),
+                    .mt(-tk.r(0.25))
+                    .mr(-tk.r(0.25)),
                 ),
         );
     }
@@ -290,8 +290,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                         tk.muted_fg,
                         |a: &mut App| st(a).notice = None,
                     )
-                    .mt(-4.0)
-                    .mr(-4.0),
+                    .mt(-tk.r(0.25))
+                    .mr(-tk.r(0.25)),
                 ),
         );
     }
@@ -359,7 +359,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .child(w::spinner(tk, tk.r(0.75)))
                 .child(
                     text(t("chainAnalysis:running"))
-                        .font(tk.px(11.0, 500.0))
+                        .font(tk.t2xs(500.0))
                         .color(tk.muted_fg),
                 ),
         );
@@ -400,7 +400,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
     .w_full()
     .min_h(tk.r(2.75))
-    .px(tk.r(0.75))
+    .px(tk.card_pad())
     .py(tk.r(0.375))
     .fill(tk.muted.alpha(0.3))
     .border_sides([0., 0., 1., 0.], tk.border);
@@ -455,7 +455,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     };
     let mut legend = row()
         .w_full()
-        .px(tk.r(0.75))
+        .px(tk.card_pad())
         .py(tk.r(0.5))
         .gap(tk.r(1.0))
         .flex_wrap()
@@ -476,7 +476,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .child(kit::swatch(color, dashed, 24.0))
                 .child(
                     text(t(&format!("chainAnalysis:{item}")))
-                        .font(tk.px(11.0, 400.0))
+                        .font(tk.t2xs(400.0))
                         .color(tk.muted_fg),
                 ),
         );
@@ -490,7 +490,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             })
             .wrap()
             .min_w(0.)
-            .font(tk.px(11.0, 400.0))
+            .font(tk.t2xs(400.0))
             .color(tk.muted_fg),
         );
     }
@@ -514,7 +514,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let frame = crate::ui::surface(tk)
         .key("ca-result")
         .w_full()
-        .clip_rounded(tk.r(0.75))
+        .clip_rounded(tk.card_radius())
         .role("region")
         .label(t("chainAnalysis:workbench.graph"))
         .child(band)
@@ -886,7 +886,7 @@ fn tools_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
 /// within observed coverage) the coverage chip that opens the Coverage results.
 fn strip(tk: &Tk, q: &model::Query, coverage: &Value, nodes: usize, edges: usize) -> El {
     let (relations, hypotheses) = q.effective_layers();
-    let style = tk.px(11.0, 400.0);
+    let style = tk.t2xs(400.0);
     let mut r = row()
         .key("ca-query-strip")
         .w_full()
@@ -897,7 +897,7 @@ fn strip(tk: &Tk, q: &model::Query, coverage: &Value, nodes: usize, edges: usize
         .label(t("chainAnalysis:resultQuery"))
         .child(
             text(t(&format!("chainAnalysis:{}", q.observer)))
-                .font(tk.px(11.0, 600.0))
+                .font(tk.t2xs(600.0))
                 .color(tk.fg)
                 .help(t("chainAnalysis:observer")),
         );
@@ -1023,7 +1023,7 @@ fn filters(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                         .map(|d| opt(*d, t(&format!("chainAnalysis:{d}"))))
                         .collect(),
                     true,
-                    32.0,
+                    tk.r(2.0),
                     |a: &mut App, v: &str| st(a).query.direction = v.to_owned(),
                 ),
             ),
@@ -1046,7 +1046,7 @@ fn filters(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .map(|d| opt(*d, t(&format!("chainAnalysis:{d}"))))
                     .collect(),
                 true,
-                32.0,
+                tk.r(2.0),
                 |a: &mut App, v: &str| st(a).query.observer = v.to_owned(),
             ),
         ),
@@ -1068,7 +1068,7 @@ fn filters(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .map(|d| opt(*d, t(&format!("chainAnalysis:{d}"))))
                     .collect(),
                 true,
-                32.0,
+                tk.r(2.0),
                 |a: &mut App, v: &str| st(a).query.mode = v.to_owned(),
             ),
         ),
@@ -1086,7 +1086,7 @@ fn filters(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                     &t("chainAnalysis:target"),
                     &t("chainAnalysis:targetPlaceholder"),
                     true,
-                    32.0,
+                    tk.r(2.0),
                     true,
                     Some(super::on_filters),
                 ),
@@ -1111,7 +1111,7 @@ fn filters(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                     opt("liquid", "Liquid"),
                 ],
                 true,
-                32.0,
+                tk.r(2.0),
                 |a: &mut App, v: &str| st(a).query.chain = (!v.is_empty()).then(|| v.to_owned()),
             ),
         ),
@@ -1136,7 +1136,7 @@ fn filters(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 q.network.as_deref().unwrap_or(""),
                 nets,
                 true,
-                32.0,
+                tk.r(2.0),
                 |a: &mut App, v: &str| st(a).query.network = (!v.is_empty()).then(|| v.to_owned()),
             ),
         ),
@@ -1158,7 +1158,7 @@ fn filters(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                     &t(&format!("chainAnalysis:{label}")),
                     "",
                     false,
-                    32.0,
+                    tk.r(2.0),
                     true,
                     Some(super::on_filters),
                 ),
@@ -1177,7 +1177,7 @@ fn filters(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 &t("chainAnalysis:minAmount"),
                 "",
                 true,
-                32.0,
+                tk.r(2.0),
                 true,
                 Some(super::on_filters),
             ),
@@ -1196,7 +1196,7 @@ fn filters(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                     &t(&format!("chainAnalysis:{label}")),
                     "YYYY-MM-DDTHH:MM",
                     false,
-                    32.0,
+                    tk.r(2.0),
                     true,
                     Some(super::on_filters),
                 ),
@@ -1206,15 +1206,15 @@ fn filters(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
     let check = |k: &str, on: bool, label: String, f: fn(&mut App)| {
         row()
-            .gap(8.0)
+            .gap(tk.r(0.5))
             .center_y()
             .child(crate::settings::controls::checkbox(tk, k, on, &label, f))
             .child(text(label).font(tk.txs(400.0)).color(tk.fg))
     };
-    c.child(grid(cols, 12.0, items)).child(
+    c.child(grid(cols, tk.r(0.75), items)).child(
         row()
-            .mt(12.0)
-            .gap(20.0)
+            .mt(tk.r(0.75))
+            .gap(tk.r(1.25))
             .flex_wrap()
             .child(check(
                 "q-relations",

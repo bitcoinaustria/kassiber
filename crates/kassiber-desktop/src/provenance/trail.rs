@@ -254,7 +254,7 @@ fn reference(id: &str) -> String {
 fn explanation(tk: &Tk, title: String, body: String) -> El {
     col()
         .w_full()
-        .gap(tk.r(0.35))
+        .gap(tk.r(0.375))
         .child(text(title).font(tk.tsm(600.)).color(tk.fg).wrap().w_full())
         .child(
             text(body)
@@ -368,7 +368,7 @@ pub(super) fn mirror(app: &App, tk: &Tk, payload: &Value, width: f32) -> Option<
     let body = col()
         .w_full()
         .padding(tk.card_pad())
-        .gap(tk.r(0.65))
+        .gap(tk.r(0.625))
         .child(bar)
         .child(
             text(label(&format!("{scenario}Title")))
@@ -534,7 +534,7 @@ pub(super) fn workbench(app: &App, tk: &Tk, width: f32) -> El {
         .key("ca-trail")
         .w_full()
         .padding(tk.r(1.))
-        .gap(tk.r(0.7));
+        .gap(tk.r(0.75));
     let mut heading = row().w_full().center_y().flex_wrap().gap(tk.r(0.5)).child(
         text(title)
             .font(tk.tsm(600.))
@@ -699,14 +699,14 @@ fn related(app: &App, tk: &Tk, p: &Path) -> El {
     let hidden = app.prefs.hide_sensitive();
     let mut body = col()
         .w_full()
-        .gap(tk.r(0.65))
+        .gap(tk.r(0.625))
         .pt(tk.r(0.75))
         .border_sides([1., 0., 0., 0.], tk.border);
     let Some(result) = &app.provenance.chain.result else {
         return body;
     };
     let render_group = |name: String, ids: &[String], key: &str| {
-        let mut line = row().w_full().center_y().flex_wrap().gap(tk.r(0.45)).child(
+        let mut line = row().w_full().center_y().flex_wrap().gap(tk.r(0.5)).child(
             text(name.clone())
                 .font(tk.txs(500.))
                 .color(tk.muted_fg)

@@ -1,7 +1,7 @@
 //! Exports that carry a Kassiber Proof. A proof is part of the export or
 //! there is no export: a refused proof never leaves an ordinary file behind.
 use super::*;
-use kassiber_envelope::{get, truthy};
+use kassiber_envelope::{get, py_str, truthy};
 use kassiber_reports::export_request::{prepare_proof, proof_snapshot};
 use kassiber_setup::Sources;
 use kassiber_verify::proof::Statement;
@@ -24,14 +24,15 @@ fn form_year(command: &str, args: &Value) -> Result<Option<u16>, AppError> {
     if !kassiber_reports::verify_qr::tax_form(command) {
         return Ok(None);
     }
-    let year = match get(args, "year") {
-        Some(Value::Int(year)) => u16::try_from(year.clone()).ok(),
-        Some(Value::Str(year)) => year.as_str().and_then(|year| year.parse().ok()),
-        _ => None,
-    };
-    let year = year.filter(|year| *year > 0);
-    year.map(Some)
-        .ok_or_else(|| AppError::new("validation", "--year must be a four-digit tax year"))
+    use kassiber_reports::verify_qr::{form_year, FIRST_FORM_YEAR};
+    let year = form_year(get(args, "year").unwrap_or(&Value::Null))?;
+    if year < i64::from(FIRST_FORM_YEAR) {
+        return Err(AppError::new(
+            "proof_input_refused",
+            format!("The E 1kv has had fields for crypto assets since {FIRST_FORM_YEAR}. Export this year without a proof."),
+        ));
+    }
+    Ok(u16::try_from(year).ok())
 }
 
 /// A desktop export with a proof, taken off the open book. It opens the same
@@ -90,6 +91,113 @@ fn stopped() -> AppError {
     AppError::new("proof_stopped", kassiber_verify::helper::STOPPED)
 }
 
+/// The wallets that can sign for the path to a deposit, with the address and
+/// the message for each, or none. Reads the book and asks no server.
+pub(super) fn signers(
+    conn: &Connection,
+    backends: &kassiber_setup::backends::Config,
+    args: &Value,
+) -> Result<Value, AppError> {
+    let (profile, row) = match get(args, "transaction") {
+        Some(row) => {
+            let (_, profile) = kassiber_setup::references::scope(conn, args)?;
+            let id = get(&profile, "id").map(py_str).unwrap_or_default();
+            (id, py_str(row))
+        }
+        _ => kassiber_reports::source_funds_pdf::target(conn, args, &ReportSources)?,
+    };
+    // What a proof could not follow, nobody can sign for either.
+    let held = match payment_path::plan(conn, backends, &profile, &row) {
+        Ok(plan) => payment_path::held(conn, &profile, &plan)?,
+        Err(refused) if refused.code == "proof_input_refused" => None,
+        Err(error) => return Err(error),
+    };
+    match held {
+        Some(held) => describe(&held, &today()),
+        None => Ok(dict([("wallets", Value::List(vec![]))])),
+    }
+}
+
+/// What to sign on the day `day`, and with which wallets.
+fn describe(held: &payment_path::Held, day: &str) -> Result<Value, AppError> {
+    let text = |text: String| kassiber_envelope::s(text);
+    let wallets = held.signers.iter().map(|signer| {
+        dict([
+            ("wallet_id", text(signer.wallet.clone())),
+            ("label", text(signer.label.clone())),
+            ("address", text(signer.address.clone())),
+            ("path", signer.path.clone().map_or(Value::Null, text)),
+        ])
+    });
+    Ok(dict([
+        ("wallets", Value::List(wallets.collect())),
+        ("before", text(held.before.clone())),
+        ("message", text(held.message(day)?)),
+        ("signed_on", text(day.to_owned())),
+    ]))
+}
+
+fn today() -> String {
+    kassiber_rates::time::iso_now()[..10].to_owned()
+}
+
+/// Whether the export names a day or a signature.
+pub(super) fn signs(args: &Value) -> bool {
+    ["signed_on", "signatures"]
+        .iter()
+        .any(|key| get(args, key).is_some_and(truthy))
+}
+
+type Signatures = std::collections::BTreeMap<String, String>;
+
+/// The `signatures` an export came with, each as `WALLET_ID=SIGNATURE`, and
+/// the day in their message, `signed_on`. The day alone asks what to sign.
+fn given(args: &Value) -> Result<Option<(String, Signatures)>, AppError> {
+    let entries = match get(args, "signatures") {
+        Some(Value::List(entries)) => entries.as_slice(),
+        None | Some(Value::Null) => &[],
+        // Never leave a signature out that somebody gave.
+        Some(_) => return Err(AppError::new("validation", "signatures must be a list")),
+    };
+    let day = get(args, "signed_on").filter(|day| truthy(day)).map(py_str);
+    if entries.is_empty() && day.is_none() {
+        return Ok(None);
+    }
+    let signatures = entries.iter().map(|entry| {
+        let entry = py_str(entry);
+        let (wallet, signature) = entry.split_once('=')?;
+        Some((wallet.to_owned(), signature.to_owned()))
+    });
+    let signatures = signatures
+        .collect::<Option<_>>()
+        .ok_or_else(|| AppError::new("validation", "Give each signature as WALLET_ID=SIGNATURE"))?;
+    Ok(Some((day.unwrap_or_default(), signatures)))
+}
+
+/// What the wallets signed for, checked against the path itself.
+fn holding(
+    conn: &Connection,
+    profile: &str,
+    plan: &payment_path::Plan,
+    args: &Value,
+) -> Result<Option<payment_path::Holding>, AppError> {
+    let Some((day, signatures)) = given(args)? else {
+        return Ok(None);
+    };
+    let held = payment_path::held(conn, profile, plan)?.ok_or_else(|| {
+        AppError::new(
+            "proof_input_refused",
+            "The wallets of this book cannot sign for the path to this deposit",
+        )
+    })?;
+    match held.signed(&day, &signatures) {
+        Err(missing) if missing.code == "proof_signature_missing" => {
+            Err(missing.with_details(describe(&held, &day)?))
+        }
+        signed => signed.map(Some),
+    }
+}
+
 /// Follows the explained payment back through the book and proves the path.
 /// The servers these wallets sync from supply what the book does not hold.
 pub(super) fn funds(
@@ -103,10 +211,18 @@ pub(super) fn funds(
     let read = || {
         let (profile, row) =
             kassiber_reports::source_funds_pdf::target(conn, args, &ReportSources)?;
-        payment_path::plan(conn, backends, &profile, &row)
+        let plan = payment_path::plan(conn, backends, &profile, &row)?;
+        Ok::<_, AppError>((profile, plan))
     };
-    let plan = read()?;
-    let evidence = payment_path::gather(plan.clone(), &lightning::network_gate(), stop)?;
+    let (profile, plan) = read()?;
+    // A wrong signature is said before any server is asked.
+    let holding = holding(conn, &profile, &plan, args)?;
+    let gate = lightning::network_gate();
+    let evidence = payment_path::gather(plan.clone(), holding.as_ref(), &gate, stop)?;
+    let signed = holding.map(|holding| holding.signed);
+    let shown = |text: Option<String>| text.map_or(Value::Null, kassiber_envelope::s);
+    let before = signed.as_ref().and_then(|signed| signed.before.clone());
+    let signed_on = signed.as_ref().map(|signed| signed.on.clone());
     let facts = dict([
         ("sats", Value::Int(evidence.sats.into())),
         ("transactions", Value::Int(evidence.transactions.into())),
@@ -115,12 +231,14 @@ pub(super) fn funds(
         ("open", Value::Int(evidence.open.into())),
         ("since", Value::Int(evidence.since.into())),
         ("deposit", kassiber_envelope::s(evidence.deposit_id())),
+        ("before", shown(before)),
+        ("signed_on", shown(signed_on)),
     ]);
     let pending = kassiber_reports::export_request::admitted(conn, || {
         prepare_proof(conn, command, args, root, &ReportSources, Some(facts))
     })?;
     // The page was made after the path. Both must come from the same book.
-    if read()? != plan {
+    if read()?.1 != plan {
         return Err(stale());
     }
     let statement = Statement::Funds {
@@ -128,13 +246,14 @@ pub(super) fn funds(
         chain: evidence.chain,
         deposit: evidence.deposit,
         vout: evidence.vout,
+        signed,
     };
     let proved = pending.prove(statement, &evidence.private, stop)?;
     if stop() {
         return Err(stopped());
     }
     kassiber_reports::export_request::admitted(conn, || {
-        if read()? != plan {
+        if read()?.1 != plan {
             return Err(stale());
         }
         proved.publish(conn, &ReportSources)
@@ -227,4 +346,33 @@ pub(super) fn report(
         }
         proved.publish(conn, &ReportSources)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_signature_somebody_gave_is_taken_or_refused_but_never_left_out() {
+        let args = |signatures: Value, day: Value| {
+            given(&dict([("signatures", signatures), ("signed_on", day)]))
+        };
+        let text = |text: &str| kassiber_envelope::s(text);
+        let list = |entry: &str| Value::List(vec![text(entry)]);
+        assert_eq!(given(&dict::<&str>([])).unwrap(), None);
+        assert_eq!(args(Value::Null, Value::Null).unwrap(), None);
+        assert_eq!(args(Value::List(vec![]), Value::Null).unwrap(), None);
+        // The day alone asks what to sign.
+        let day = "2026-12-25";
+        let asked = args(Value::Null, text(day)).unwrap().unwrap();
+        assert_eq!(asked, (day.into(), Signatures::new()));
+        // A signature ends in the sign that parts it from the wallet.
+        let (_, signed) = args(list("w=IAbc="), text(day)).unwrap().unwrap();
+        assert_eq!(signed["w"], "IAbc=");
+        let without_day = args(list("w=IAbc="), Value::Null).unwrap().unwrap();
+        assert_eq!(without_day.0, "", "refused later, as no day");
+        for (signatures, day) in [(text("w=IAbc="), Value::Null), (list("IAbc"), text(day))] {
+            assert_eq!(args(signatures, day).unwrap_err().code, "validation");
+        }
+    }
 }

@@ -690,7 +690,7 @@ fn checkbox(
         .key(key.to_owned())
         .size(tk.r(1.0), tk.r(1.0))
         .center()
-        .radius(4.0)
+        .radius(tk.r(0.25))
         .border(1.0, if on { tk.primary } else { tk.input })
         .fill(if on {
             tk.primary

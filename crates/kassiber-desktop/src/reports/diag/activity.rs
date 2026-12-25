@@ -1020,7 +1020,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let mut card = widgets::surface(tk)
         .key("act-card")
         .w_full()
-        .clip_rounded(tk.r(0.75))
+        .clip_rounded(tk.card_radius())
         .role("region")
         .label(t("review:activity.provenance"))
         .child(crate::reports::ledger::common::card_head(

@@ -147,6 +147,16 @@ pub const SCENES: &[crate::app::Scene] = &[
         story(a);
         super::questions::scene_batch(a, false);
     }),
+    // A path only this book's wallets paid, held since before the day its tax rules name.
+    ("provenance-sof-story-signature", |a| {
+        story(a);
+        super::forward(a);
+        // A proof names the deposit's transaction ID.
+        with(a, |c| c.summary_target_id = true);
+        super::forward(a);
+        super::prime(a);
+        super::held::scene(a);
+    }),
     ("provenance-sof-story-preview", |a| {
         story(a);
         super::questions::scene_batch(a, true);

@@ -2,10 +2,15 @@
 //! `KASSIBER_PROOF_PROGRAMS`, as in the job that rebuilds them. Without it
 //! only the stored proof is checked.
 
+use bitcoin::{
+    bip32::{ChildNumber, Xpriv, Xpub},
+    secp256k1::{All, Message, Secp256k1},
+    CompressedPublicKey, NetworkKind, ScriptBuf,
+};
 use kassiber_proof::{program::Loaded, verify::Schedules, PROGRAMS, TABLES};
 use kassiber_verify::{
-    chain::{branch, double_sha, funds, Block, Step, GROUP},
-    proof::{hex, Chain, Proof, Statement},
+    chain::{branch, double_sha, funds, Block, Owners, Step, Wallet, GROUP},
+    proof::{hex, message, message_digest, Chain, Proof, Signed, Statement},
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -139,6 +144,7 @@ fn path() -> (Vec<Vec<u8>>, Statement, World) {
         chain: world.chain(),
         deposit: hex(&double_sha(&raws[4])),
         vout: 0,
+        signed: None,
     };
     (raws, statement, world)
 }
@@ -182,7 +188,7 @@ fn a_payment_path_must_be_whole() {
     };
     let (raws, statement, world) = path();
     let input = statement.input().unwrap();
-    let good = funds(steps(&raws, &world)).unwrap();
+    let good = funds(steps(&raws, &world), None).unwrap();
     let run = program.run(&input, &good).unwrap();
     // Five transactions, two origins, one open input, 2019, the amount.
     let expected = postcard::to_stdvec(&(5u32, 2u32, 0u32, 1u32, 2019u32, 99_970_000u64)).unwrap();
@@ -219,7 +225,7 @@ fn a_payment_path_must_be_whole() {
             )
         }),
     ] {
-        if let Ok(private) = funds(path) {
+        if let Ok(private) = funds(path, None) {
             refuses(&program, &statement, &private);
         }
     }
@@ -241,6 +247,7 @@ fn a_payment_path_must_be_whole() {
             chain: chain.clone(),
             deposit,
             vout,
+            signed: None,
         };
         refuses(&program, &other, &good);
     }
@@ -265,19 +272,176 @@ fn a_stated_link_carries_the_path_on_and_is_counted_apart() {
         path
     };
     let input = statement.input().unwrap();
-    let run = program.run(&input, &funds(gap(&[0, 1])).unwrap()).unwrap();
+    let run = program
+        .run(&input, &funds(gap(&[0, 1]), None).unwrap())
+        .unwrap();
     let expected = postcard::to_stdvec(&(4u32, 2u32, 2u32, 0u32, 2019u32, 99_970_000u64)).unwrap();
     assert_eq!(run.device.outputs[..expected.len()], expected);
     // One origin would lead nowhere, and without a link the path ends.
-    refuses(&program, &statement, &funds(gap(&[0])).unwrap());
-    refuses(&program, &statement, &funds(gap(&[])).unwrap());
+    refuses(&program, &statement, &funds(gap(&[0]), None).unwrap());
+    refuses(&program, &statement, &funds(gap(&[]), None).unwrap());
     // A link cannot point to something that happened later.
     let mut back = steps(&raws, &world);
     back.swap(0, 1);
     back[0].origin = true;
     back[1].origin = false;
     back[1].stated = vec![double_sha(&raws[1])];
-    refuses(&program, &statement, &funds(back).unwrap());
+    refuses(&program, &statement, &funds(back, None).unwrap());
+}
+
+/// An account of a wallet, with rust-bitcoin's key derivation as reference.
+struct Account(Secp256k1<All>, Xpriv);
+
+impl Account {
+    fn new(seed: u8) -> Self {
+        let key = Xpriv::new_master(NetworkKind::Test, &[seed; 32]).unwrap();
+        Self(Secp256k1::new(), key)
+    }
+
+    fn key(&self, (branch, index): (u32, u32)) -> Xpriv {
+        let steps = [branch, index].map(|i| ChildNumber::from_normal_idx(i).unwrap());
+        self.1.derive_priv(&self.0, &steps).unwrap()
+    }
+
+    /// The address at `at`: native, nested or from before SegWit.
+    fn script(&self, at: (u32, u32), kind: usize) -> Vec<u8> {
+        let key = CompressedPublicKey(Xpub::from_priv(&self.0, &self.key(at)).public_key);
+        let native = ScriptBuf::new_p2wpkh(&key.wpubkey_hash());
+        let script = match kind {
+            0 => native,
+            1 => ScriptBuf::new_p2sh(&native.script_hash()),
+            _ => ScriptBuf::new_p2pkh(&key.pubkey_hash()),
+        };
+        script.into_bytes()
+    }
+
+    fn sign(&self, signer: (u32, u32), message: &str) -> Wallet {
+        let account = Xpub::from_priv(&self.0, &self.1);
+        let digest = Message::from_digest(message_digest(message));
+        let key = self.key(signer).private_key;
+        Wallet {
+            point: account.public_key.serialize_uncompressed()[1..]
+                .try_into()
+                .unwrap(),
+            code: account.chain_code.to_bytes(),
+            signer,
+            signature: self.0.sign_ecdsa(&digest, &key).serialize_compact(),
+        }
+    }
+}
+
+/// Two coins from others, joined, moved on and then deposited, each at an
+/// address of one of two wallets.
+fn held() -> (Vec<Step>, Statement, Owners) {
+    let accounts = [Account::new(1), Account::new(2)];
+    let at = [(0, 0), (0, 7), (1, 3), (1, 2_147_483_647)];
+    let script = |n: usize| accounts[n % 2].script(at[n], n % 3);
+    let first = transaction(&[(filler("coin", 0), 1)], &[(70, script(0)), (5, vec![81])]);
+    let second = transaction(&[(filler("coin", 1), 0)], &[(30, script(1))]);
+    let joined = transaction(
+        &[(double_sha(&first), 0), (double_sha(&second), 0)],
+        &[(1, vec![81]), (90, script(2))],
+    );
+    let moved = transaction(&[(double_sha(&joined), 1)], &[(80, script(3))]);
+    let deposit = transaction(&[(double_sha(&moved), 0)], &[(75, vec![82])]);
+    let raws = [first, second, joined, moved, deposit];
+    let world = World::new(&raws);
+    let statement = Statement::Funds {
+        code: "KFILE1.example".into(),
+        chain: world.chain(),
+        deposit: hex(&double_sha(&raws[4])),
+        vout: 0,
+        signed: Some(Signed {
+            on: "2026-12-25".into(),
+            before: Some("2019-09-22".into()),
+        }),
+    };
+    let message = message(&hex(&double_sha(&raws[4])), "2026-12-25").unwrap();
+    let owners = Owners {
+        wallets: vec![
+            accounts[0].sign((0, 0), &message),
+            accounts[1].sign((1, 5), &message),
+        ],
+        scripts: (0..4)
+            .map(|n| (script(n), ((n % 2) as u8, at[n].0, at[n].1)))
+            .collect(),
+    };
+    (steps(&raws, &world), statement, owners)
+}
+
+#[test]
+fn a_signature_shows_whose_coins_the_path_moves() {
+    let Some(program) = loaded("funds") else {
+        return;
+    };
+    let (path, statement, owners) = held();
+    let private = funds(path, Some(&owners)).unwrap();
+    let run = program.run(&statement.input().unwrap(), &private).unwrap();
+    let expected = |since: u32| postcard::to_stdvec(&(5u32, 2u32, 0u32, 0u32, since, 75u64));
+    let shows = |outputs: &[u8], since| {
+        let expected = expected(since).unwrap();
+        assert_eq!(outputs[..expected.len()], expected);
+    };
+    // The day before which all coins came stands for the oldest one's year.
+    shows(&run.device.outputs, 0);
+    println!("{} steps", run.dimensions.trace_length);
+
+    // Another message, another day, or none of it.
+    let other = |on: &str, before: Option<&str>| {
+        let mut other = statement.clone();
+        let Statement::Funds { signed, .. } = &mut other else {
+            unreachable!()
+        };
+        *signed = Some(Signed {
+            on: on.into(),
+            before: before.map(Into::into),
+        });
+        other
+    };
+    let on = "2026-12-25";
+    refuses(&program, &other("2026-12-26", None), &private);
+    // The later coin came on 20 September 2019, the other one in June.
+    for day in ["2019-09-21", "2019-07-01"] {
+        refuses(&program, &other(on, Some(day)), &private);
+    }
+    let dayless = other(on, None).input().unwrap();
+    let run = program.run(&dayless, &private).unwrap();
+    shows(&run.device.outputs, 2019);
+    let mut unsigned = statement.clone();
+    if let Statement::Funds { signed, .. } = &mut unsigned {
+        *signed = None;
+    }
+    refuses(&program, &unsigned, &private);
+
+    // Every key, signature and address counts.
+    let forged = |change: &dyn Fn(&mut Owners)| {
+        let (path, _, mut owners) = held();
+        change(&mut owners);
+        refuses(&program, &statement, &funds(path, Some(&owners)).unwrap());
+    };
+    forged(&|o| o.wallets[0].signature[40] ^= 1);
+    forged(&|o| o.wallets[0].signer.1 += 1);
+    forged(&|o| o.wallets[1].code[5] ^= 1);
+    forged(&|o| o.wallets[1].point[63] ^= 1);
+    forged(&|o| o.wallets[1].signer.0 = 1 << 31);
+    forged(&|o| o.wallets.swap(0, 1));
+    forged(&|o| o.wallets.truncate(1));
+    forged(&|o| o.scripts.values_mut().for_each(|(wallet, ..)| *wallet = 0));
+    // Someone else's old coin, with an own signature.
+    for n in 0..4 {
+        forged(&|o| {
+            let place = o.scripts.values_mut().nth(n).unwrap();
+            place.2 = (place.2 + 1) % (1 << 31);
+        });
+    }
+
+    // A path with a gap says nothing about whose coins came through it.
+    let (mut path, _, owners) = held();
+    path.remove(1);
+    refuses(&program, &statement, &funds(path, Some(&owners)).unwrap());
+    let (mut path, _, owners) = held();
+    path[3].stated = vec![double_sha(&path[0].raw)];
+    refuses(&program, &statement, &funds(path, Some(&owners)).unwrap());
 }
 
 #[test]
@@ -314,7 +478,7 @@ fn proofs_check_and_every_change_breaks_them() {
     }
     let tables = Schedules::open(folder.path()).unwrap();
     let (raws, statement, world) = path();
-    let private = funds(steps(&raws, &world)).unwrap();
+    let private = funds(steps(&raws, &world), None).unwrap();
     let made = program
         .prove(&tables, &statement.input().unwrap(), &private)
         .unwrap();

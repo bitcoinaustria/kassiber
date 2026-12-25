@@ -195,7 +195,7 @@ pub fn row_hint(
 
 /// `.kb-surface overflow-hidden`.
 pub fn surface(tk: &Tk) -> El {
-    crate::ui::surface(tk).clip_rounded(tk.r(0.75))
+    crate::ui::surface(tk).clip_rounded(tk.card_radius())
 }
 
 /// `SurfaceCardHeader`: `sm:py-3.5` and the card padding at the sides (for `sm:px-6`), the title (`text-sm font-medium
@@ -226,6 +226,8 @@ pub fn card_header(
     let mut r = row()
         .w_full()
         .px(tk.card_pad())
+        // As tall without an action as with one, so neighbouring cards line up.
+        .min_h(tk.r(3.5))
         .py(tk.r(0.875))
         .gap(tk.r(1.0))
         .center_y()

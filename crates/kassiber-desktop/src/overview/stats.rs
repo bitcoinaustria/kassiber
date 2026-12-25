@@ -88,6 +88,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     app.refresh_reads();
 }
 
+/// The figure size of every stat (`grid::stat`), so neighbouring cards share a baseline.
+const FIGURE: f32 = 1.75;
+
 /// One figure: its label, the figure, a caption.
 fn block(tk: &Tk, key: String, label: El, figure: El, caption: El) -> El {
     col()
@@ -103,7 +106,7 @@ fn block(tk: &Tk, key: String, label: El, figure: El, caption: El) -> El {
 /// sparkline takes whatever the row gives beyond that).
 pub fn natural(tk: &Tk) -> f32 {
     let block = frame::label(tk).size * 1.5
-        + tk.r(2.0) * 1.15
+        + tk.r(FIGURE) * 1.15
         + tk.txs(400.0).size * 1.5
         + 2.0 * tk.r(0.125);
     block + tk.r(0.5) + tk.r(2.5)
@@ -134,7 +137,7 @@ pub fn body(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -> El
         label(t("overview:stats.bitcoinBalance")),
         sensitive(
             mask(format::btc(hm::display_balance_btc(s, x), 3, false), hide),
-            frame::figure(tk, if big { 2.5 } else { 2.0 }),
+            frame::figure(tk, if big { 2.5 } else { FIGURE }),
             tk.fg,
             hide,
         )
@@ -189,7 +192,7 @@ pub fn body(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -> El
     if slot.size == Size::Small {
         return out
             .child(balance)
-            .child(spark(spark_h(block_h(2.0) + tk.r(0.5))));
+            .child(spark(spark_h(block_h(FIGURE) + tk.r(0.5))));
     }
 
     // BTC price: a button that fetches the latest rate (only from a click).
@@ -217,7 +220,7 @@ pub fn body(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -> El
         );
     }
     let disabled = refreshing || app.busy.rate_refresh;
-    let small = if big { 1.5 } else { 2.0 };
+    let small = if big { 1.5 } else { FIGURE };
     let mut price_el = block(
         tk,
         slot.key("stat-price"),
@@ -255,7 +258,7 @@ pub fn body(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -> El
                     .child(balance.grow(1.0).w(0.0))
                     .child(price_el.grow(1.0).w(0.0)),
             )
-            .child(spark(spark_h(block_h(2.0) + tk.r(0.5))));
+            .child(spark(spark_h(block_h(FIGURE) + tk.r(0.5))));
     }
 
     // Portfolio value: its status replaces the percent while the basis is in doubt.

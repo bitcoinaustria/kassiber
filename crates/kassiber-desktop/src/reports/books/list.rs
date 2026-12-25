@@ -137,11 +137,16 @@ pub fn skeleton(app: &App, tk: &Tk, metrics: usize, title_w: f32) -> El {
                         .child(bar(tk.r(7.0), tk.r(2.0))),
                 ),
         )
-        .child(surface(tk).w_full().clip_rounded(tk.r(0.75)).child(strip))
         .child(
             surface(tk)
                 .w_full()
-                .clip_rounded(tk.r(0.75))
+                .clip_rounded(tk.card_radius())
+                .child(strip),
+        )
+        .child(
+            surface(tk)
+                .w_full()
+                .clip_rounded(tk.card_radius())
                 .child(
                     col()
                         .w_full()

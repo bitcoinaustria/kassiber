@@ -64,9 +64,12 @@ pub(super) fn final_document(
         });
         let claim = if gaps { "proof.gaps" } else { "proof.claim" };
         let stated = facts.is_some_and(|facts| truthy(value(facts, "stated")));
+        let before = facts.and_then(|facts| get(facts, "before"));
+        let before = before.filter(|day| truthy(day)).map(py_str);
         let why = match (funds, stated) {
             (false, _) if doc.kind == FORM => "proof.form.why",
             (false, _) => "proof.report.why",
+            (true, false) if before.is_some() => "proof.funds.own",
             (true, false) => "proof.funds.why",
             // The blockchain does not show that these lead to the deposit.
             (true, true) => "proof.funds.partly",
@@ -77,7 +80,9 @@ pub(super) fn final_document(
             ("challenge", "proof.challenge"),
             ("verify", "proof.verify"),
         ] {
-            replace(&mut copy, name, s(doc.lang.t(key)));
+            let day = before.as_deref().map(|day| doc.lang.date(day));
+            let text = doc.lang.t(key).replace("{date}", &day.unwrap_or_default());
+            replace(&mut copy, name, s(text));
         }
         // A payment's own label may name a wallet. The page leaves it out.
         let below = if funds { "" } else { &doc.period };
@@ -109,18 +114,23 @@ fn path(doc: &Document, facts: &Value) -> Value {
     let btc = btc.parse().unwrap_or_else(|_| Decimal::zero());
     let fact =
         |label: &str, shown: String| obj([("label", s(doc.lang.t(label))), ("value", s(shown))]);
-    let mut out = vec![
-        fact(
-            "proof.funds.deposit",
-            format!("{} BTC", doc.lang.number(&btc, places as _)),
-        ),
-        fact(
-            "proof.funds.transactions",
-            number("transactions").to_string(),
-        ),
-    ];
+    let mut out = vec![fact(
+        "proof.funds.deposit",
+        format!("{} BTC", doc.lang.number(&btc, places as _)),
+    )];
+    let day = |key| get(facts, key).filter(|day| truthy(day)).map(py_str);
+    let held = day("before").zip(day("signed_on"));
+    if let Some((before, on)) = &held {
+        out.push(fact("proof.funds.held", doc.lang.date(before)));
+        out.push(fact("proof.funds.signed", doc.lang.date(on)));
+    }
+    out.push(fact(
+        "proof.funds.transactions",
+        number("transactions").to_string(),
+    ));
     let since = kassiber_rates::time::epoch(number("since") as i64);
-    if let Some(year) = since.as_deref().and_then(|time| time.get(..4)) {
+    if let (None, Some(year)) = (held, since.as_deref().and_then(|time| time.get(..4))) {
+        // The oldest coin. With a day for all of them this would only confuse.
         out.push(fact("proof.funds.since", year.to_owned()));
     }
     // Many beginnings, and what the blockchain does not show.
@@ -335,6 +345,28 @@ mod tests {
             (text(&check, "claim"), labels.collect::<Vec<_>>(), why)
         };
         let t = |key: &str| doc.lang.t(key).to_owned();
+        // A day for every coin takes the place of the oldest one's year.
+        let facts = dict([
+            ("sats", Value::Int(1.into())),
+            ("since", Value::Int(1_231_731_025.into())),
+            ("before", s("2021-03-01")),
+            ("signed_on", s("2026-12-25")),
+        ]);
+        let shown = path(&doc, &facts);
+        let Value::List(shown) = &shown else {
+            unreachable!()
+        };
+        let shown: Vec<_> = shown
+            .iter()
+            .map(|fact| (text(fact, "label"), text(fact, "value")))
+            .collect();
+        assert_eq!(
+            shown[1..3],
+            [
+                ("In eigenen Wallets vor dem".into(), "01.03.2021".into()),
+                ("Wallet-Signatur".into(), "25.12.2026".into())
+            ]
+        );
         let (claim, labels, why) = page(0, 0, 1);
         assert_eq!((claim, labels.len()), (t("proof.claim"), 3));
         assert_eq!(why, t("proof.funds.why"));

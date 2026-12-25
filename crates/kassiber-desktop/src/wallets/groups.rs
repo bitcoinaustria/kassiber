@@ -308,7 +308,7 @@ pub fn header_at(
         .key(format!("wallets-group-{}", g.key))
         .min_w(0.)
         .padding(tk.r(0.5))
-        .gaps(tk.r(0.75), tk.r(0.375))
+        .gaps(tk.r(0.375), tk.r(0.75))
         .hover(tk.muted.alpha(0.5))
         .role("button")
         .label(tr(
@@ -442,7 +442,7 @@ pub fn additional_methods(m: &Member, category: &str) -> String {
 pub fn member_line(tk: &Tk, m: &Member, mut meta: Vec<String>) -> El {
     let mut r = row()
         .w_full()
-        .gaps(tk.r(0.375), tk.r(0.25))
+        .gaps(tk.r(0.25), tk.r(0.375))
         .center_y()
         .flex_wrap()
         .mt(tk.r(0.125));

@@ -52,9 +52,9 @@ pub fn mount(
     let head = col()
         .w_full()
         .px(tk.r(1.25))
-        .pt(tk.r(1.1))
+        .pt(tk.r(1.0))
         .pr(tk.r(3.5))
-        .gap(tk.r(0.2))
+        .gap(tk.r(0.25))
         .child(
             text(ch.name(hide).to_owned())
                 .font(tk.tlg(600.0))
@@ -73,7 +73,7 @@ pub fn mount(
         col()
             .w_full()
             .gap(tk.r(0.625))
-            .pt(tk.r(1.1))
+            .pt(tk.r(1.0))
             .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
             .child(heading(tk, &heading_text))
             .children(rows)
@@ -82,11 +82,11 @@ pub fn mount(
         let label = t(&format!("connections:node.channelDetail.{key}"));
         detail_row(app, tk, &format!("sheet-{key}"), &label, value, copy)
     };
-    let mut body = col().w_full().px(tk.r(1.25)).pb(tk.r(1.5)).gap(tk.r(1.1));
+    let mut body = col().w_full().px(tk.r(1.25)).pb(tk.r(1.5)).gap(tk.r(1.0));
     if let (Some(send), Some(receive)) = (ch.send, ch.receive) {
         let side = |key: &str, msat: i64, ink: Color| {
             col()
-                .gap(tk.r(0.1))
+                .gap(tk.r(0.125))
                 .child(
                     text(t(&format!("connections:node.overview.{key}")))
                         .font(tk.txs(400.0))
@@ -102,7 +102,7 @@ pub fn mount(
         body = body.child(
             col()
                 .w_full()
-                .gap(tk.r(0.6))
+                .gap(tk.r(0.625))
                 .child(
                     row()
                         .w_full()
