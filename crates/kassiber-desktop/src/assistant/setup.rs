@@ -162,7 +162,6 @@ pub fn view(app: &App, tk: &Tk, host: Host, layer: &mut Vec<El>) -> El {
             col()
                 .w_full()
                 .gap(tk.r(0.125))
-                .px(tk.r(0.25))
                 .pb(tk.r(0.25))
                 .child(
                     text(t("assistant:setup.title"))

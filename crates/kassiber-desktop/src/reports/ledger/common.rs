@@ -540,6 +540,8 @@ pub fn card_head(tk: &Tk, title: String, desc: Option<String>, actions: Option<E
         .w_full()
         .min_w(0.0)
         .px(tk.r(crate::ui::table::EDGE))
+        // As tall without an action as with one, so neighbouring cards line up.
+        .min_h(tk.r(3.5))
         .py(tk.r(0.875))
         .gap(tk.r(1.0))
         .center_y()

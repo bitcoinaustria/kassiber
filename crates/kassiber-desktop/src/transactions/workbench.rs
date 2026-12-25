@@ -885,7 +885,7 @@ fn chart(app: &App, cx: &mut Cx<App>, tk: &Tk, d: &super::Dash, layer: &mut Vec<
                     col()
                         .min_w(0.0)
                         .shrink()
-                        .child(text(title).font(tk.tsm(600.0)).color(tk.fg).truncate())
+                        .child(text(title).font(tk.tbase(500.0)).color(tk.fg).truncate())
                         .child(
                             text(subtitle)
                                 .font(tk.txs(400.0))

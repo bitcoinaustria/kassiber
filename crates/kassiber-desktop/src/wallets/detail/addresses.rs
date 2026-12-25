@@ -399,6 +399,9 @@ pub(super) fn panel(a: &App, tk: &Tk, width: f32) -> El {
         .child(ui::helper(tk, &t("connections:explorer.privacy")))
 }
 
+/// The index column, in the header and the rows alike.
+const INDEX_W: f32 = 5.5;
+
 fn branch_panel(a: &App, tk: &Tk, width: f32, height: f32, branch: usize, label: &str) -> El {
     let s = &a.wallets.detail.addresses.pages[branch];
     let tools = ui::card_title(tk, &t(label));
@@ -421,7 +424,7 @@ fn branch_panel(a: &App, tk: &Tk, width: f32, height: f32, branch: usize, label:
     let caption = |s: &str| text(t(s)).font(tk.txs(500.)).color(tk.muted_fg);
     let mut head = ui::strip(tk)
         .py(tk.r(0.8))
-        .child(caption("connections:explorer.index").w(tk.r(5.5)))
+        .child(caption("connections:explorer.index").w(tk.r(INDEX_W)))
         .child(caption("connections:explorer.address").grow(1.));
     if wide {
         head = head
@@ -628,7 +631,7 @@ fn address_row(
         text(format!("#{index}"))
             .font(tk.txs(500.).mono())
             .color(tk.muted_fg)
-            .w(tk.r(6.3)),
+            .w(tk.r(INDEX_W)),
     );
     let label = a.wallets.detail.labels.of(addr);
     let mut middle = col().grow(1.).w(0.).min_w(0.).gap(tk.r(0.27));

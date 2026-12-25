@@ -260,6 +260,8 @@ pub fn row_of(app: &App, cx: &Cx<App>, tk: &Tk, key: &str, label: String, stats:
         let mut r = row()
             .key(format!("{key}-row-{}", it.as_slice()[0].key))
             .w_full()
+            // Beside a taller card the tiles fill the row's height.
+            .grow(1.0)
             .gap(gap)
             .items_stretch();
         for s in it.by_ref().take(count) {

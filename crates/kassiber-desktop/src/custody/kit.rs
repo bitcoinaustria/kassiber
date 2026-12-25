@@ -226,6 +226,8 @@ pub fn card_header(
     let mut r = row()
         .w_full()
         .px(tk.card_pad())
+        // As tall without an action as with one, so neighbouring cards line up.
+        .min_h(tk.r(3.5))
         .py(tk.r(0.875))
         .gap(tk.r(1.0))
         .center_y()

@@ -192,7 +192,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
         row()
             .w_full()
             .gap(tk.r(0.75))
-            .items_start()
+            .center_y()
             .justify_between()
             .child(intro)
             .child(back)
