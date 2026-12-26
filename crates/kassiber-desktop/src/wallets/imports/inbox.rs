@@ -505,43 +505,94 @@ fn retry(app: &mut App) {
     }
 }
 
-fn picked(app: &mut App, token: Arc<()>, selection: rune::FileDialogFilesResult) {
+enum Pick {
+    Files,
+    Folder,
+    /// Explicit column matching is preview-only, even for a recognizable export.
+    Table(Option<String>),
+}
+
+fn picked(
+    app: &mut App,
+    token: Arc<()>,
+    scope: Value,
+    mode: Pick,
+    selection: rune::FileDialogFilesResult,
+) {
     let st = &mut app.wallets.imports.inbox;
     if !st.picker.as_ref().is_some_and(|p| Arc::ptr_eq(p, &token)) {
         return;
     }
     st.picker = None;
-    if active(app) {
-        match selection {
-            Ok(Some(paths)) => inspect(app, &paths),
-            Ok(None) => (),
-            Err(_) => app.wallets.imports.inbox.failed = true,
+    if !active(app) || scope != app.expected_scope() {
+        return;
+    }
+    match (mode, selection) {
+        (Pick::Table(wallet), Ok(Some(paths))) => {
+            let [path] = paths.as_slice() else { return };
+            let Some(path) = path.to_str() else {
+                app.wallets.imports.inbox.failed = true;
+                return;
+            };
+            columns::open(app, columns::Source::File(path.to_owned()), wallet);
         }
+        (_, Ok(Some(paths))) => inspect(app, &paths),
+        (_, Ok(None)) => (),
+        (_, Err(_)) => app.wallets.imports.inbox.failed = true,
     }
 }
 
 pub(super) fn pick(app: &mut App, tx: &mut Tx, folder: bool) {
-    if !active(app) || app.wallets.imports.inbox.working() {
+    choose(app, tx, if folder { Pick::Folder } else { Pick::Files });
+}
+
+/// Come here only after closing the source picker, so the system chooser
+/// and the column page never share the screen with a connection dialog.
+pub(crate) fn pick_table(app: &mut App, tx: &mut Tx, wallet: Option<String>) {
+    choose(app, tx, Pick::Table(wallet));
+}
+
+fn choose(app: &mut App, tx: &mut Tx, mode: Pick) {
+    if !free(app)
+        || app.wallets.imports.inbox.working()
+        || app.wallets.imports.inbox.statement.is_some()
+    {
         return;
     }
+    if matches!(mode, Pick::Table(_)) {
+        app.navigate("/imports");
+    }
+    if !active(app) {
+        return;
+    }
+    let scope = app.expected_scope();
     let token = Arc::new(());
     app.wallets.imports.inbox.picker = Some(token.clone());
     let opts = FileDialogOptions {
-        title: t(if folder {
-            "connections:inbox.folder"
-        } else {
-            "connections:inbox.files"
+        title: t(match mode {
+            Pick::Folder => "connections:inbox.folder",
+            Pick::Files => "connections:inbox.files",
+            Pick::Table(_) => "connections:catalog.sources.generic-ledger.title",
         }),
         ..Default::default()
     };
+    let folder = matches!(mode, Pick::Folder);
+    let multiple = matches!(mode, Pick::Files);
+    let accept = move |a: &mut App, answer, _: &mut Tx| picked(a, token, scope, mode, answer);
+    if multiple {
+        return tx.open_files(opts, accept);
+    }
+    let one = move |a: &mut App, answer: rune::FileDialogResult, tx: &mut Tx| {
+        accept(a, answer.map(|one| one.map(|p| vec![p])), tx)
+    };
     if folder {
-        tx.open_folder(opts, move |a: &mut App, answer, _: &mut Tx| {
-            picked(a, token, answer.map(|one| one.map(|p| vec![p])))
-        });
+        tx.open_folder(opts, one);
     } else {
-        tx.open_files(opts, move |a: &mut App, answer, _: &mut Tx| {
-            picked(a, token, answer)
-        });
+        let opts = opts.filter(
+            t("connections:catalog.formats.csvTsvExcel"),
+            &["csv", "tsv", "xlsx"],
+        );
+        tx.open_file(opts, one);
     }
 }
 

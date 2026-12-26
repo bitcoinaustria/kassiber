@@ -2,7 +2,8 @@
   "inbox": {
     "title": "Smart Import",
     "drop": "Drop files or a folder here",
-    "formats": "Kassiber imports them right away. You can undo it.",
+    "formats": "Recognized exports import immediately. For custom tables, check the columns first.",
+    "chooseTable": "Choose file",
     "files": "Choose files",
     "folder": "Choose folder",
     "add": "Add files",
@@ -1472,6 +1473,7 @@
       "optionalHelper": "Only needed when sends in the file carry a fee: is the amount the whole debit with the fee in it (most wallet exports write it so), or was the fee paid on top? A file with such sends and no answer is not imported."
     },
     "genericLedger": {
+      "template": "Use Kassiber template",
       "downloadXlsx": "Download a blank template",
       "downloadCsv": "As CSV",
       "templateWorking": "Preparing…",
@@ -2492,9 +2494,9 @@
       "reportFile": "Report file",
       "coinTrackingCsv": "CoinTracking transaction CSV",
       "blockpitCsv": "Blockpit transaction CSV",
-      "excelOrCsv": "Excel (.xlsx) or CSV",
+      "excelOrCsv": "Match columns",
       "csvTsvExcel": "CSV, TSV or Excel export",
-      "genericCsvJson": "generic csv/json"
+      "genericCsvJson": "Kassiber CSV / JSON"
     },
     "sources": {
       "descriptor": {
@@ -2858,12 +2860,11 @@
         ]
       },
       "generic-ledger": {
-        "title": "Generic ledger",
-        "description": "Any Excel or CSV table, or the blank template filled in.",
+        "title": "Custom CSV / Excel",
+        "description": "Choose a CSV, TSV or Excel (.xlsx) file containing your transactions.",
         "details": [
-          "Kassiber matches the columns and asks only what is unclear",
-          "One Bitcoin leg per row; Buy/Sell/Income/Mining/Gift and more",
-          "Amounts in BTC (or SATS); fiat columns in your book's currency"
+          "Kassiber suggests how to match the columns.",
+          "Check the preview and destination wallet before importing."
         ]
       },
       "custom-import": {

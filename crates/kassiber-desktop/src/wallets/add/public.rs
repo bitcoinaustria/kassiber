@@ -190,12 +190,18 @@ pub(super) fn pick(a: &mut App, tx: &mut Tx) {
     if !editable(a) {
         return;
     }
-    let binding = |a: &App| (a.book_generation, st(a).form_gen, st(a).preview_gen);
+    let Some(token) = super::begin_file_dialog(a) else {
+        return;
+    };
+    let binding = |a: &App| (a.book_generation, st(a).preview_gen);
     let initial = binding(a);
     tx.open_file(
         rune::FileDialogOptions::default(),
         move |a: &mut App, result, _: &mut Tx| {
-            if initial == binding(a) && !matches!(result, Ok(None)) {
+            if super::finish_file_dialog(a, token)
+                && initial == binding(a)
+                && !matches!(result, Ok(None))
+            {
                 file(a, result.ok().flatten().as_deref());
             }
         },

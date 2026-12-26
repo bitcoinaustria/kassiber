@@ -379,6 +379,92 @@ fn hidden_amounts_and_names_are_neither_drawn_nor_read_out() {
     assert!(!all.contains("otc-trades") && !all.contains("03.04.2025"));
 }
 
+#[cfg(feature = "tooling")]
+#[test]
+fn custom_table_buttons_open_one_picker_then_only_the_preview() {
+    use crate::wallets::add;
+    for button in ["inbox-table", "add-source-generic-ledger", "add-continue"] {
+        let spec = rune::AppSpec {
+            poll: Some(crate::poll),
+            ..rune::AppSpec::new("tables", (1440., 900.), book, crate::view)
+        };
+        let mut rt = rune::App::new(spec).headless_runtime((1440., 900.), rune::Env::new(true, 1.));
+        let history = button != "inbox-table";
+        rt.state
+            .navigate(if history { "/review" } else { "/imports" });
+        if history {
+            add::open_history(&mut rt.state, Some("wallet-7".to_owned()));
+        }
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        assert!(rt.find(button).is_some(), "{button}");
+        for old in [
+            "add-source-custom-import",
+            "add-source-csv",
+            "imports-source-csv",
+            "imports-source-custom-import",
+            "imports-source-generic-ledger",
+        ] {
+            assert!(rt.find(old).is_none(), "{old}");
+        }
+        rt.click(button);
+        assert!(!rt.state.ov.add_open, "{button}");
+        assert_eq!(rt.state.route.path(), "/imports");
+        assert!(
+            rt.file_dialog().is_some() && !rt.file_dialog_multiple(),
+            "{button}"
+        );
+        rt.resolve_file_dialog(Some("/synthetic/own.tsv".into()))
+            .unwrap();
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.route.path(), ROUTE, "{button}");
+        assert!(!rt.state.ov.add_open && rt.file_dialog().is_none());
+        assert_eq!(
+            sent(&rt.state, KIND)[0]["source_file"],
+            "/synthetic/own.tsv"
+        );
+        assert!(sent(&rt.state, PLAN).is_empty());
+        assert!(sent(&rt.state, "ui.wallets.inbox_apply").is_empty());
+        if history {
+            assert!(matches!(target(&rt.state), Target::Wallet(id) if id == "wallet-7"));
+        }
+    }
+}
+
+#[cfg(feature = "tooling")]
+#[test]
+fn fixed_format_picker_replaces_the_form_and_cancel_restores_it() {
+    use crate::wallets::add;
+    let spec = rune::AppSpec {
+        poll: Some(crate::poll),
+        ..rune::AppSpec::new("tables", (1440., 900.), book, crate::view)
+    };
+    let mut rt = rune::App::new(spec).headless_runtime((1440., 900.), rune::Env::new(true, 1.));
+    rt.state.navigate("/connections");
+    add::open_files(&mut rt.state);
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    rt.click("add-template");
+    rt.frame(1. / 60.);
+    assert!(rt.find("add-template-xlsx").is_some());
+    assert!(rt.find("add-template-csv").is_some());
+    rt.click("add-back");
+    rt.frame(1. / 60.);
+    rt.click("add-fixed-format");
+    rt.frame(1. / 60.);
+    assert_eq!(add::selected(&rt.state).id, "csv");
+    rt.click("connection-source-browse");
+    rt.frame(1. / 60.);
+    assert!(rt.file_dialog().is_some());
+    assert!(rt.find("add-connection-dialog").is_none());
+    rt.resolve_file_dialog(None).unwrap();
+    rt.frame(1. / 60.);
+    assert!(rt.find("connection-source-browse").is_some());
+    assert!(add::st(&rt.state).form.source_file.text.is_empty());
+}
+
 #[test]
 fn a_table_that_is_not_the_template_opens_the_matcher_for_the_chosen_wallet() {
     use crate::wallets::add::ledger_preview as ledger;

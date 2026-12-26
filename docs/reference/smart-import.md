@@ -84,6 +84,12 @@ decimal or to the decimals the shorter one has.
 
 ### Tables with matched columns
 
+Choose **Custom CSV / Excel** on Smart Import or under **Add source → Files**
+to preview one CSV, TSV or XLSX file. This always opens the column matcher,
+even for a recognized export. The source picker closes before you choose a
+file. Check the destination wallet and the rows, then press **Import**.
+Cancelling the file picker leaves Smart Import open and imports nothing.
+
 Drop one readable CSV with unfamiliar columns to open its column preview
 directly. For a folder or several files, choose **Assign columns** beside
 the file. Check the proposed mapping and answer any remaining questions

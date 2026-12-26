@@ -1,4 +1,4 @@
-//! Every source Kassiber knows, grouped, below the drop area: what works today, what is still
+//! Sources below the drop area (custom tables already have a button there): what works today, what is still
 //! early (its switch is in the developer settings) and what is planned.
 use rune::{Cx, El, Tx, col, row, text};
 
@@ -30,6 +30,7 @@ pub(super) fn entry_of(src: &'static Source) -> &'static Source {
 fn listed(app: &App, category: &str) -> Vec<&'static Source> {
     let sources = SOURCES
         .iter()
+        .filter(|s| !add::meta::table_source(s.id))
         .filter(|s| !add::meta::history_only(s.id) && add::meta::listed_under(s.id).is_none())
         .chain(DEVICES);
     let mut all: Vec<_> = sources.filter(|s| s.category == category).collect();
@@ -193,7 +194,9 @@ mod tests {
         let ids: Vec<_> = groups.map(|s| s.id).collect();
         for src in SOURCES.iter().chain(DEVICES) {
             let entry = ids.iter().filter(|id| **id == src.id).count();
-            let own = !add::meta::history_only(src.id) && entry_of(src).id == src.id;
+            let own = !add::meta::table_source(src.id)
+                && !add::meta::history_only(src.id)
+                && entry_of(src).id == src.id;
             assert_eq!(entry, usize::from(own), "{}", src.id);
         }
         // An early source leads to its switch, a planned one nowhere, the others to their setup.

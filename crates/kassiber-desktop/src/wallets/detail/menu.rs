@@ -506,10 +506,10 @@ mod tests {
         assert_eq!(a.wallets.detail.tab, Tab::Transactions);
         assert!(a.sent.is_empty());
         shortcut(&mut a, 'i', true);
-        assert_eq!(a.ov.add_selected, Some("csv"));
+        assert_eq!(a.ov.add_selected, Some("generic-ledger"));
         shortcut(&mut a, 'a', true);
         assert!(a.wallets.add.deferred.is_none());
-        assert_eq!(a.ov.add_selected, Some("csv"));
+        assert_eq!(a.ov.add_selected, Some("generic-ledger"));
         assert!(
             !a.sent
                 .iter()
@@ -593,6 +593,6 @@ mod tests {
         a.locked = false;
         fire(&mut a, &mut tx, "kassiber:workflow:connections-imports");
         assert!(a.ov.add_open);
-        assert_eq!(a.ov.add_selected, Some("csv"));
+        assert_eq!(a.ov.add_selected, Some("generic-ledger"));
     }
 }

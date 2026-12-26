@@ -17,7 +17,7 @@ pub struct State {
     inbox: inbox::State,
 }
 
-pub(super) use inbox::{Table, import_table, importing_table};
+pub(super) use inbox::{Table, import_table, importing_table, pick_table};
 pub(crate) use inbox::{dropping_on_list, finished, review_card};
 
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {

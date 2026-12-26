@@ -1814,6 +1814,18 @@ fn start(app: &App, tk: &Tk) -> El {
                     .on_press(move |a: &mut App, tx: &mut Tx| pick(a, tx, folder)),
             );
         }
+        actions = actions.child(
+            button(
+                tk,
+                "inbox-table",
+                Variant::Outline,
+                Size::Sm,
+                Some(&I::FILE_SPREADSHEET),
+                &t("connections:catalog.sources.generic-ledger.title"),
+                true,
+            )
+            .on_press(|a: &mut App, tx: &mut Tx| super::pick_table(a, tx, None)),
+        );
     }
     col()
         .key("inbox-drop")
@@ -1832,7 +1844,7 @@ fn start(app: &App, tk: &Tk) -> El {
             col()
                 .items_center()
                 .gap(tk.r(1.25))
-                .max_w(tk.r(34.))
+                .max_w(tk.r(40.))
                 .child(words)
                 .child(actions),
         )

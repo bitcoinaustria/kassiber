@@ -1184,13 +1184,40 @@ fn a_running_import_outlives_the_page() {
 }
 
 #[test]
+fn custom_table_cancel_changed_book_or_privacy_never_read_or_import() {
+    for case in ["cancel", "profile", "privacy", "dismissed"] {
+        let mut a = start();
+        let token = Arc::new(());
+        st(&mut a).picker = Some(token.clone());
+        let mut scope = a.expected_scope();
+        let mut files = Some(vec![PathBuf::from("/example.csv")]);
+        match case {
+            "cancel" => files = None,
+            "profile" => scope["profile_id"] = json!("previous"),
+            "privacy" => a.prefs.privacy = Privacy::HideAll,
+            _ => assert!(dismiss(&mut a)),
+        }
+        picked(&mut a, token, scope, Pick::Table(None), Ok(files));
+        assert_eq!(a.route.path(), "/imports");
+        assert!(a.sent.is_empty() && !a.ov.add_open && !st(&mut a).working());
+    }
+}
+
+#[test]
 fn private_and_stale_selections_are_ignored_and_leaving_discards_answers() {
     let mut a = start();
     let token = Arc::new(());
     st(&mut a).picker = Some(token.clone());
     assert!(dismiss(&mut a) && !dismiss(&mut a));
     st(&mut a).picker = Some(Arc::new(()));
-    picked(&mut a, token, Ok(Some(vec![PathBuf::from("/old")])));
+    let scope = a.expected_scope();
+    picked(
+        &mut a,
+        token,
+        scope,
+        Pick::Files,
+        Ok(Some(vec![PathBuf::from("/old")])),
+    );
     assert!(dismiss(&mut a));
     a.prefs.privacy = Privacy::HideAll;
     drop_in(&mut a, &["/hidden"]);

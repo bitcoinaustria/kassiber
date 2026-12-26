@@ -2607,7 +2607,14 @@ answer waits for **Import again**; an import already sent still finishes. Privac
 shows only each file's provider and asks for no plan.
 
 A table Kassiber does not know opens **its columns** (`/imports/columns`,
-`src/wallets/columns/`), from the list or from the Generic ledger setup. The page shows the file as
+`src/wallets/columns/`). **Custom CSV / Excel** on the drop area or in
+**Add source → Files** opens that same preview directly after file selection.
+Review's **Import history** keeps the chosen wallet as the destination.
+For a file with Kassiber's fixed transaction fields, choose **Kassiber CSV / JSON**
+in the footer of the Files picker. **Use Kassiber template** opens the
+template reader in the same window.
+
+The column preview shows the table as
 it is, with a pill above every column for what Kassiber reads it as; the pill's menu holds the likely
 fields and units first and the others under **More**. The date column stays in place while the rest
 scrolls sideways. Below are the questions only you can settle and the rows as they will be booked.
@@ -2622,7 +2629,7 @@ nothing open, the table folds into one line.
 
 From there the table is a file of the list like any other: the plan goes out as its `columns` choice
 on `ui.wallets.inbox_plan` and `ui.wallets.inbox_apply`, for this one file, and the wallet is made by
-that import. A table from the Generic ledger setup becomes a drop of that one file, or joins a list
+that import. A table from **Custom CSV / Excel** becomes a drop of that one file, or joins a list
 that is still open. When the book has some of its rows with other values, the page asks before
 anything is stored; **Import the others** leaves the book's rows as they are. A refusal stays on the
 page. After the import the list is back with the table's row opened: what it brought, the rows left

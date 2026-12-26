@@ -376,7 +376,10 @@ fn browse(
     on_pick: fn(&mut App, String),
 ) -> El {
     button(tk, key, Variant::Outline, Size::Sm, None, &label, true).on_press(
-        move |_a: &mut App, tx: &mut Tx| {
+        move |a: &mut App, tx: &mut Tx| {
+            let Some(token) = super::begin_file_dialog(a) else {
+                return;
+            };
             let mut opts = rune::FileDialogOptions {
                 title: title.clone(),
                 ..Default::default()
@@ -384,9 +387,11 @@ fn browse(
             for (n, exts) in &filters {
                 opts = opts.filter(n.clone(), exts);
             }
-            tx.open_file(
-                opts,
-                move |a: &mut App, result, _tx: &mut Tx| match result {
+            tx.open_file(opts, move |a: &mut App, result, _tx: &mut Tx| {
+                if !super::finish_file_dialog(a, token) {
+                    return;
+                }
+                match result {
                     Ok(Some(p)) => on_pick(a, p.to_string_lossy().into_owned()),
                     Ok(None) => {}
                     Err(e) => a.toast(
@@ -398,8 +403,8 @@ fn browse(
                         )),
                         Some("file-picker"),
                     ),
-                },
-            );
+                }
+            });
         },
     )
 }
@@ -601,6 +606,7 @@ fn template_links(tk: &Tk, busy: bool) -> El {
         "connections:add.genericLedger.downloadXlsx"
     };
     row()
+        .flex_wrap()
         .gap(tk.r(1.))
         .child(link("add-template-xlsx", first, "xlsx"))
         .child(link(
@@ -3287,7 +3293,9 @@ fn core_auth_label(c: &Value) -> String {
 }
 
 fn pick_core_folder(a: &mut App, tx: &mut rune::Tx) {
-    let generation = st(a).form_gen;
+    let Some(token) = super::begin_file_dialog(a) else {
+        return;
+    };
     tx.open_folder(
         rune::FileDialogOptions {
             title: t("connections:add.core.pickDataTitle"),
@@ -3295,7 +3303,7 @@ fn pick_core_folder(a: &mut App, tx: &mut rune::Tx) {
         },
         move |a: &mut App, result: rune::FileDialogResult, _: &mut rune::Tx| {
             // The answer may arrive after the form closed or changed.
-            if !a.ov.add_open || st(a).form_gen != generation || st(a).core_detect_pending {
+            if !super::finish_file_dialog(a, token) || st(a).core_detect_pending {
                 return;
             }
             if let Ok(Some(path)) = result

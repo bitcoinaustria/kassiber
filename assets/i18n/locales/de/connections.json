@@ -2,7 +2,8 @@
   "inbox": {
     "title": "Smart Import",
     "drop": "Dateien oder einen Ordner hier ablegen",
-    "formats": "Kassiber importiert sie sofort. Du kannst es rückgängig machen.",
+    "formats": "Erkannte Exporte werden sofort importiert. Bei eigenen Tabellen prüfst du zuerst die Spalten.",
+    "chooseTable": "Datei auswählen",
     "files": "Dateien auswählen",
     "folder": "Ordner auswählen",
     "add": "Dateien hinzufügen",
@@ -1472,6 +1473,7 @@
       "optionalHelper": "Nur nötig, wenn Ausgänge in der Datei eine Gebühr haben: Ist der Betrag die ganze Abbuchung samt Gebühr (so schreiben es die meisten Wallet-Exporte), oder wurde die Gebühr zusätzlich bezahlt? Eine Datei mit solchen Ausgängen ohne Antwort wird nicht importiert."
     },
     "genericLedger": {
+      "template": "Kassiber-Vorlage verwenden",
       "downloadXlsx": "Leere Vorlage herunterladen",
       "downloadCsv": "Als CSV",
       "templateWorking": "Wird vorbereitet…",
@@ -2492,9 +2494,9 @@
       "reportFile": "Berichtsdatei",
       "coinTrackingCsv": "CoinTracking-Transaktions-CSV",
       "blockpitCsv": "Blockpit-Transaktions-CSV",
-      "excelOrCsv": "Excel (.xlsx) oder CSV",
+      "excelOrCsv": "Spalten zuordnen",
       "csvTsvExcel": "CSV-, TSV- oder Excel-Export",
-      "genericCsvJson": "generisches CSV/JSON"
+      "genericCsvJson": "Kassiber-CSV / JSON"
     },
     "sources": {
       "descriptor": {
@@ -2858,12 +2860,11 @@
         ]
       },
       "generic-ledger": {
-        "title": "Allgemeines Journal",
-        "description": "Jede Excel- oder CSV-Tabelle, oder die ausgefüllte Vorlage.",
+        "title": "Eigene CSV / Excel",
+        "description": "Wähle eine CSV-, TSV- oder Excel-Datei (.xlsx) mit deinen Transaktionen.",
         "details": [
-          "Kassiber ordnet die Spalten zu und fragt nur, was unklar ist",
-          "Eine Bitcoin-Buchung pro Zeile; Buy/Sell/Income/Mining/Gift und mehr",
-          "Beträge in BTC (oder SATS); Fiat-Spalten in der Währung deines Buchs"
+          "Kassiber schlägt vor, wie die Spalten zusammenpassen.",
+          "Prüfe die Vorschau und das Zielwallet, bevor du importierst."
         ]
       },
       "custom-import": {

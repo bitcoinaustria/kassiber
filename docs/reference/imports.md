@@ -790,10 +790,11 @@ these limits return validation errors before importing observations.
 `--dry-run` previews what would import (also a no-DB read): it returns
 `{rows_read, mapped, errors, problems[], preview[], confident, detected[]}` and
 persists nothing, collecting a row-numbered problem for every rejected row at
-once (the real import stops at the first bad row). In the desktop UI the same
-flow is **Add connection → Files → Generic ledger**: after you choose the filled
-file, a preview (backed by the `ui.wallets.ledger_preview` daemon kind) shows the
-detected rows + any problems so you can confirm before importing.
+once (the real import stops at the first bad row). In the desktop, open
+**Add source → Files → Use Kassiber template** to download or import a
+template. The template reader preserves fields such as payment hashes and
+transaction IDs. For other tables, **Custom CSV / Excel** opens the
+[column preview](#matching-the-columns-of-any-table) directly.
 
 ### Bring your own file (auto-detected columns)
 

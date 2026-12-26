@@ -2742,6 +2742,8 @@ See [tax countries](docs/reference/tax-countries.md) and
 - [ ] Make 50,000-row exports faster and lighter. A release build plans one in
   about 14 seconds and 1.6 GB, growing with the rows alone, and confirming
   plans it again before it stores it.
+- [x] Open one custom table in the column preview from Smart Import, Add source
+  or Review, preserving an explicit wallet. See [Smart Import](docs/reference/smart-import.md#tables-with-matched-columns).
 - [ ] Column matcher: offer "between my own" for a row type like `Umbuchung`. Without a sign the
   row has no direction, which a held row needs too.
 - [ ] Smart Import, still separate: exports inside a `.zip`, Bitfinex's trades,
