@@ -232,8 +232,8 @@
   {
     "id": "W-epoch-identity",
     "file": "crates/wallets/src/lifecycle.rs",
-    "find": "if config::policy_identity(new) != config::policy_identity(&w.config) {",
-    "replace": "if false && config::policy_identity(new) != config::policy_identity(&w.config) {",
+    "find": "if policy_changed {",
+    "replace": "if false && policy_changed {",
     "expect_failing": [
       "policy_rotation_retains_material_and_is_atomic"
     ],
