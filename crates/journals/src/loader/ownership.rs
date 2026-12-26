@@ -505,9 +505,14 @@ fn wasabi_legs(
     // A chain refresh replaces the wallet's inventory authority but can
     // leave historical file coins in storage. Only a replacement retires
     // them. Missing refreshes and stale coins in a live bundle still veto.
+    // Wasabi deduplicates outpoints before writing the refresh. Every coin
+    // it listed has that timestamp, including spent inputs. If an omitted
+    // coin shares the timestamp, the set is larger than observed_count and
+    // we cannot identify the current legs, even in a pre-upgrade book.
     let sql = "SELECT u.wallet_id,u.txid,u.vout,u.outpoint,u.amount,u.spent_by,u.address,
         u.script_pubkey,u.chain,u.network,u.asset,
-        r.backend_kind=u.backend_kind AND r.last_seen_at=u.last_seen_at AS current
+        r.backend_kind=u.backend_kind AND r.last_seen_at=u.last_seen_at
+          AND r.observed_count=count(*) OVER (PARTITION BY u.wallet_id,u.last_seen_at) AS current
         FROM wallet_utxos u LEFT JOIN wallet_utxo_refreshes r
           ON r.wallet_id=u.wallet_id AND r.profile_id=u.profile_id
           AND r.chain='bitcoin' AND r.network IN ('main','mainnet','bitcoin')

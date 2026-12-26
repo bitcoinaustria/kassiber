@@ -1132,10 +1132,11 @@ pub(super) fn apply(
     }
     // A wallet kind alone does not establish a watch key. Only a usable
     // mainnet watch plan can take file inventory before its first sync.
+    let wallet_config = serde_json::from_str::<Json>(&original).ok();
     let can_watch = || {
-        serde_json::from_str::<Json>(&original)
-            .ok()
-            .and_then(|cfg| crate::descriptors::load(&cfg).ok().flatten())
+        wallet_config
+            .as_ref()
+            .and_then(|cfg| crate::descriptors::load(cfg).ok().flatten())
             .is_some_and(|plan| plan.chain == "bitcoin" && plan.network == "main")
     };
     let has_observer = "SELECT EXISTS(
@@ -1151,33 +1152,42 @@ pub(super) fn apply(
                 .map_err(database_error)?);
     let mut refreshed_keyed_inventory = false;
     if bundle.coin_sections && file_inventory {
-        let original = kassiber_pytext::loads(&original)
-            .map_err(|e| AppError::new("internal_error", e.to_string()))?;
-        let chain = first(&original, &["chain"]);
-        let chain = if truthy(&chain) {
-            py_str(&chain)
-        } else {
-            "bitcoin".into()
-        };
-        let network = first(&original, &["network"]);
-        // coin() stores Bitcoin mainnet as "mainnet". The inventory
-        // reconciles missing outpoints by the exact stored network name.
-        let network = match py_str(&network).as_str() {
-            "main" | "bitcoin" => "mainnet".into(),
-            value if truthy(&network) => value.to_owned(),
-            _ => "mainnet".into(),
-        };
+        // A coin-only import has no transaction to trigger the book guard.
+        // Check the wallet and the book against the scope coin() stores,
+        // then use that exact spelling when reconciling omitted outputs.
+        let cfg = wallet_config
+            .as_ref()
+            .filter(|v| v.is_object())
+            .ok_or_else(|| {
+                AppError::new("validation", "Cannot read the Wasabi wallet configuration.")
+            })?;
+        network::guard_import(
+            conn,
+            &request.profile_id,
+            &kind,
+            cfg,
+            &json!({"chain":"bitcoin","network":"mainnet"}),
+            "BTC",
+        )?;
+        if !config::live_chain(cfg).is_ok_and(|scope| {
+            scope.is_none_or(|(chain, network)| chain == "bitcoin" && network == "main")
+        }) {
+            return Err(AppError::new(
+                "validation",
+                "Wasabi coins require a Bitcoin mainnet wallet.",
+            ));
+        }
         let inventory = crate::publication::inventory::update(
             conn,
             &crate::publication::inventory::Source {
                 workspace_id: &workspace,
                 profile_id: &request.profile_id,
                 wallet_id: &wallet.id,
-                wallet_config_json: &original,
+                wallet_config_json: &before,
                 backend_name: "wasabi",
                 backend_kind: "wasabi_bundle",
-                chain: &chain,
-                network: &network,
+                chain: "bitcoin",
+                network: "mainnet",
             },
             &bundle.coins,
             &ids.time(conn)?,

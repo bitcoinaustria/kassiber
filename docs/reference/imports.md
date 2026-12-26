@@ -2100,7 +2100,11 @@ unavailable sections. Each list must contain only objects, and `wallet_json`
 must be an object. A missing coin list leaves the inventory unchanged.
 A `null` list, malformed entry or conflicting aliases for a coin list
 abort the import. An explicit empty list such as `{"listcoins":[]}`
-reports no remaining coins.
+reports no remaining coins. Wasabi coin lists require Bitcoin mainnet.
+For ownership checks the stored coins matching the refresh time must also
+match the number of distinct outputs in that import, including spent inputs.
+If overlapping imports leave that set ambiguous, reimport the complete coin
+list and rebuild the journals.
 
 Wasabi RPC is off by default. Its default endpoint is `127.0.0.1:37128`.
 [Wasabi 2.8.2 and later](https://github.com/WalletWasabi/WalletWasabi/blob/v2.8.2/WalletWasabi/Rpc/JsonRpcServer.cs)

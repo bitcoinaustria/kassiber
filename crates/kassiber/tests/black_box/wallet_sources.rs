@@ -1970,7 +1970,7 @@ fn file_coin(n: usize, sats: i64, address: &str, spent: Option<usize>) -> Value 
 fn wasabi_coin_refresh_retires_omitted_outputs_and_reports_invalidation() {
     let book = home();
     let keys = keyed(&book, "Wasabi", SEGWIT, "wpkh");
-    book.sql("UPDATE wallets SET config_json=json_set(config_json,'$.network','main') WHERE label='Wasabi'");
+    book.sql("UPDATE wallets SET config_json=json_set(config_json,'$.chain','btc','$.network',' Main ') WHERE label='Wasabi'");
     file_coins(
         &book,
         "Wasabi",
@@ -2057,7 +2057,47 @@ fn wasabi_superseded_inventory_does_not_veto_either_side_of_a_chain_transfer() {
         book.sql("UPDATE wallet_utxos SET amount=amount-1000 WHERE wallet_id IN (SELECT wallet_id FROM wallet_utxo_refreshes WHERE backend_kind='wasabi_bundle');
                   DELETE FROM wallet_utxo_refreshes WHERE backend_kind='wasabi_bundle'");
         assert!(verified().is_empty());
+        // A changed scan drops its refresh. Its superseded file coins
+        // must not turn back into live (or unexplained) evidence.
+        run(
+            &book,
+            &[
+                "wallets",
+                "update",
+                "--wallet",
+                observed,
+                "--gap-limit",
+                "8",
+            ],
+        );
+        assert!(book.query_strings(&format!(
+            "SELECT u.id FROM wallet_utxos u JOIN wallets w ON w.id=u.wallet_id WHERE w.label='{observed}'"
+        )).is_empty());
     }
+}
+
+#[test]
+fn offline_wasabi_same_second_omissions_cannot_confirm_a_remix() {
+    let book = home();
+    let keys = keyed(&book, "Wasabi", SEGWIT, "wpkh");
+    let coins = vec![
+        file_coin(0, 10000, &keys[0].1, Some(1)),
+        file_coin(1, 10000, &keys[1].1, None),
+    ];
+    let unresolved = || {
+        run(&book, &["journals", "process"]);
+        book.query_strings("SELECT reason FROM journal_quarantines")
+            .contains(&"privacy_hop_unresolved".to_owned())
+    };
+    file_coins(&book, "Wasabi", &[10000, 0], coins.clone(), true);
+    assert!(!unresolved());
+    file_coins(&book, "Wasabi", &[], vec![], false);
+    // Reproduce a whole-second collision in an existing book regardless
+    // of how long the CLI processes took.
+    book.sql("UPDATE wallet_utxos SET last_seen_at=(SELECT last_seen_at FROM wallet_utxo_refreshes WHERE wallet_id=wallet_utxos.wallet_id)");
+    assert!(unresolved());
+    file_coins(&book, "Wasabi", &[], coins, false);
+    assert!(!unresolved());
 }
 
 #[test]

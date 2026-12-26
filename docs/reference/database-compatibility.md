@@ -19,6 +19,13 @@ The one-time
 history on descriptor or xpub wallets stale for a rebuild. The check uses
 the existing coin inventory and adds no columns.
 
+If you may need to return to an earlier Rust build, back up the database
+before opening it with this version. Opening an affected database or
+processing a qualifying book can commit the Wasabi audit. Earlier builds
+that do not recognize it then refuse the entire database, including other
+books in it. Use a build that recognizes the audit to keep later edits.
+Restoring the pre-upgrade backup loses changes made after that backup.
+
 This matrix defines the database-upgrade stop state for the custody-lineage
 overhaul. “Tested” means an automated test opens the fixture with current code
 and asserts the resulting behavior, not merely that schema creation succeeds.

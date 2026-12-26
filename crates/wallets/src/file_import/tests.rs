@@ -4645,6 +4645,50 @@ fn python_wasabi_import_vectors() {
 }
 
 #[test]
+fn wasabi_file_inventory_reconciles_mainnet_aliases_and_refuses_other_scopes() {
+    let conn = fixture();
+    conn.execute_batch(
+        r#"UPDATE wallets SET config_json='{"chain":" OnChain ","network":"BITCOIN"}'"#,
+    )
+    .unwrap();
+    import_kind(&conn, WASABI_HISTORY, Format::Wasabi).unwrap();
+    import_kind(&conn, r#"{"listcoins":[]}"#, Format::Wasabi).unwrap();
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM wallet_utxos WHERE spent_at IS NOT NULL"
+        ),
+        1
+    );
+    // Omit history so the per-transaction network guard cannot mask an
+    // inventory write to an incompatible wallet.
+    let history: Json = serde_json::from_str(WASABI_HISTORY).unwrap();
+    let coins = json!({"listcoins": history["listcoins"]}).to_string();
+    for (chain, network) in [("btc", "testnet"), ("liquid", "main"), ("other", "main")] {
+        conn.execute(
+            "UPDATE wallets SET config_json=json_object('chain',?,'network',?)",
+            [chain, network],
+        )
+        .unwrap();
+        let err = import_kind(&conn, &coins, Format::Wasabi).unwrap_err();
+        assert_eq!(err.code, "book_network_mismatch");
+        assert_eq!(
+            scalar(&conn, "SELECT observed_count FROM wallet_utxo_refreshes"),
+            0
+        );
+    }
+    conn.execute_batch("UPDATE wallets SET config_json='{}';
+        INSERT INTO book_network_bindings(profile_id,environment_id,environment,domains_json,acknowledgements_json,inventory_digest,created_at)
+        VALUES('p','env','test','[]','[]','','2025-01-01')").unwrap();
+    let err = import_kind(&conn, &coins, Format::Wasabi).unwrap_err();
+    assert_eq!(err.code, "book_network_mismatch");
+    assert_eq!(
+        scalar(&conn, "SELECT observed_count FROM wallet_utxo_refreshes"),
+        0
+    );
+}
+
+#[test]
 fn wasabi_coordinator_preserves_review_notes_inventory_and_identities() {
     for encrypted in [false, true] {
         let conn = fixture_codec(encrypted);
