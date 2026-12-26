@@ -2077,6 +2077,75 @@ fn wasabi_superseded_inventory_does_not_veto_either_side_of_a_chain_transfer() {
 }
 
 #[test]
+fn unkeyed_wasabi_coin_import_reopens_a_competing_wallets_round() {
+    let book = home();
+    let keys = keyed(&book, "Keys", SEGWIT, "wpkh");
+    run(
+        &book,
+        &["wallets", "create", "--kind", "wasabi", "--label", "File"],
+    );
+    file_coins(
+        &book,
+        "Keys",
+        &[10000, 0],
+        vec![
+            file_coin(0, 10000, &keys[0].1, Some(1)),
+            file_coin(1, 10000, &keys[1].1, None),
+        ],
+        true,
+    );
+    let rebuild = || {
+        run(&book, &["journals", "process"]);
+        book.query_strings("SELECT reason FROM journal_quarantines WHERE profile_id IN (SELECT id FROM profiles WHERE label='Home')")
+    };
+    assert!(rebuild().is_empty());
+    let version = || {
+        book.query_strings("SELECT journal_input_version||'' FROM profiles WHERE label='Home'")[0]
+            .parse::<i64>()
+            .unwrap()
+    };
+    let initial = version();
+    let path = book.path("competing.json");
+    // A shared address could join the two wallets. Use an independent
+    // outpoint claiming to be another input of the same round instead.
+    let import = |spent: Option<usize>| {
+        std::fs::write(
+            &path,
+            json!({"listcoins":[file_coin(2, 500, LEDGER, spent)]}).to_string(),
+        )
+        .unwrap();
+        run(
+            &book,
+            &[
+                "wallets",
+                "import-wasabi",
+                "--wallet",
+                "File",
+                "--file",
+                path.to_str().unwrap(),
+            ],
+        )["journal_invalidated"]
+            .clone()
+    };
+    let changed = import(Some(1));
+    let stale = book
+        .query_strings("SELECT (last_processed_at IS NULL)||'' FROM profiles WHERE label='Home'");
+    let reasons = rebuild();
+    assert!(
+        reasons.contains(&"privacy_hop_unresolved".to_owned()),
+        "{reasons:?}"
+    );
+    assert_eq!(changed, true);
+    assert_eq!(stale, ["1"]);
+    assert_eq!(version(), initial + 1);
+    assert_eq!(import(Some(1)), false);
+    assert_eq!(version(), initial + 1);
+    assert_eq!(import(None), true);
+    assert_eq!(version(), initial + 2);
+    assert!(rebuild().is_empty());
+}
+
+#[test]
 fn offline_wasabi_same_second_omissions_cannot_confirm_a_remix() {
     let book = home();
     let keys = keyed(&book, "Wasabi", SEGWIT, "wpkh");

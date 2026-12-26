@@ -2106,6 +2106,12 @@ match the number of distinct outputs in that import, including spent inputs.
 If overlapping imports leave that set ambiguous, reimport the complete coin
 list and rebuild the journals.
 
+An addressless duplicate cannot erase a previously supplied address or
+hide a conflicting amount or spending transaction from a later addressed
+coin. A change to a file wallet's coins can also make another wallet's
+ownership ambiguous. In that case Kassiber marks the book's journals stale
+even when the file wallet has no watch keys and the import adds no transactions.
+
 Wasabi RPC is off by default. Its default endpoint is `127.0.0.1:37128`.
 [Wasabi 2.8.2 and later](https://github.com/WalletWasabi/WalletWasabi/blob/v2.8.2/WalletWasabi/Rpc/JsonRpcServer.cs)
 require Basic Auth with `JsonRpcUser` and `JsonRpcPassword`. Older versions
