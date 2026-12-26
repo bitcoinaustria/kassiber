@@ -161,7 +161,7 @@ fn offline_enabled(context: &Context) -> Result<bool> {
 /// one-off check (`kassiber update --once`, the desktop's Check for Updates)
 /// is its own explicit trigger and needs no standing consent, but offline
 /// mode and `KASSIBER_DISABLE_UPDATE_CHECK` still stop it.
-fn require_enabled(context: &Context, once: bool) -> Result<()> {
+pub(crate) fn require_enabled(context: &Context, once: bool) -> Result<()> {
     if offline_enabled(context)? {
         return Err(AppError::new(
             "network_egress_disabled",
@@ -585,6 +585,26 @@ mod tests {
             environ,
         };
         (dir, context)
+    }
+
+    #[test]
+    fn offline_or_disabled_download_is_refused_before_staging_or_requesting_a_file() {
+        let (dir, mut context) = scratch("disabled-download");
+        let attempt = |c: &Context| {
+            crate::download::download(c, "0.1.0", "1.0.0", "kassiber-linux-x64.deb", &dir, |_| {
+                panic!("unexpected transfer")
+            })
+        };
+        let offline = dir.join("offline.json");
+        std::fs::write(&offline, r#"{"enabled":true,"schema_version":1}"#).unwrap();
+        assert_eq!(attempt(&context), Err(crate::download::Failure::Offline));
+        std::fs::remove_file(offline).unwrap();
+        context
+            .environ
+            .insert("KASSIBER_DISABLE_UPDATE_CHECK".into(), "1".into());
+        assert_eq!(attempt(&context), Err(crate::download::Failure::Offline));
+        assert!(!dir.join(crate::download::PART).exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

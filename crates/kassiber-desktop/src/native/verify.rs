@@ -86,7 +86,7 @@ pub struct State {
     /// Install was pressed: the dialog asks to close Kassiber.
     pub confirm_install: bool,
     /// The second check before the installer opens, with the SHA-256 the first one found.
-    pub installing: Option<String>,
+    pub installing: Option<Verified>,
     /// Linux: the installer was handed to the system and Kassiber stays open.
     pub installer_opened: bool,
     /// "Check it yourself": the commands for this system, without Kassiber's checker.
@@ -220,17 +220,7 @@ pub fn manual_steps(os: Os, version: &str, file: &str, saved: &str) -> Vec<Manua
 
 /// The installers a release ships for the platform this build runs on, as the manifest names
 /// them. A portable archive, the AppImage or another platform's file has no Install.
-fn installers() -> &'static [&'static str] {
-    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        &["kassiber-macos-arm64.dmg"]
-    } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-        &["kassiber-windows-x64.msi", "kassiber-windows-x64.exe"]
-    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        &["kassiber-linux-x64.deb", "kassiber-linux-x64.rpm"]
-    } else {
-        &[]
-    }
-}
+use kassiber_paths::desktop_package::installers;
 
 /// Whether Kassiber quits after handing over the installer: a running app blocks the macOS and
 /// Windows installers from replacing it; a Linux package manager does not need it closed.
@@ -359,7 +349,7 @@ fn start(app: &mut App, file: PathBuf) {
     st.file = Some(file.clone());
     st.outcome = None;
     st.job = Some(rx);
-    if rune::is_headless() || cfg!(test) {
+    if crate::persist::file::tooling_run() {
         // Never from agent tooling or tests: no process.
         let _ = send.send(Outcome::Refused {
             code: "headless".into(),
@@ -397,14 +387,14 @@ fn choose(_: &mut App, tx: &mut Tx) {
 }
 
 /// The user's Downloads folder, where a browser saves the release, when it exists.
-fn dirs_downloads() -> Option<PathBuf> {
+pub(super) fn dirs_downloads() -> Option<PathBuf> {
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
     let downloads = PathBuf::from(home).join("Downloads");
     downloads.is_dir().then_some(downloads)
 }
 
 /// Install, confirmed: check the same file again, then hand it to the system and quit.
-fn install(app: &mut App) {
+pub(super) fn install(app: &mut App) {
     let st = &mut app.native.verify;
     let (Some(Outcome::Verified(v)), Some(file)) = (&st.outcome, &st.file) else {
         return;
@@ -412,9 +402,19 @@ fn install(app: &mut App) {
     if !can_install(v) {
         return;
     }
-    let (sha, file) = (v.sha256.clone(), file.clone());
-    st.installing = Some(sha);
+    let (expected, file) = (v.clone(), file.clone());
+    st.installing = Some(expected);
+    super::update::invalidate_download(app, &file);
     start(app, file);
+}
+
+fn same_installer(expected: &Verified, checked: &Verified) -> bool {
+    checked.built_in_key
+        && checked.signer_fingerprint == RELEASE_FINGERPRINT
+        && checked.version == expected.version
+        && checked.artifact == expected.artifact
+        && checked.sha256 == expected.sha256
+        && can_install(checked)
 }
 
 /// Every frame: take a finished check; after a confirmed Install, open the installer and quit
@@ -429,7 +429,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
             st.job = None;
             if let Some(expected) = st.installing.take() {
                 let same = matches!(&outcome, Outcome::Verified(v)
-                    if v.sha256 == expected && can_install(v));
+                    if same_installer(&expected, v));
                 if let (true, Some(file)) = (same, st.file.clone()) {
                     st.outcome = Some(outcome);
                     // The user confirmed: the system opens the installer. On macOS and Windows
@@ -1264,6 +1264,18 @@ mod tests {
         assert!(!can_install(&v));
         v.newer_than_running = true;
         assert_eq!(can_install(&v), installable(scene_installer()));
+        if installable(scene_installer()) {
+            let expected = v.clone();
+            assert!(same_installer(&expected, &v));
+            v.version.push_str("-rc.1");
+            assert!(!same_installer(&expected, &v));
+            v = expected.clone();
+            v.sha256.push('0');
+            assert!(!same_installer(&expected, &v));
+            v = expected.clone();
+            v.built_in_key = false;
+            assert!(!same_installer(&expected, &v));
+        }
     }
 
     #[test]
@@ -1305,6 +1317,11 @@ mod tests {
                 .unwrap();
         assert!(
             matches!(from_envelope(&body), Outcome::Refused { code, .. } if code == "release_manifest_not_found")
+        );
+        write_executable(&fake, "#!/bin/sh\nprintf '%s' '{\"kind\":\"verify-download\",\"data\":{\"verified\":true}}'\nexit 1\n").unwrap();
+        assert_eq!(
+            super::super::update::run_cli_json(&fake, &dir, &args, None, &[], VERIFY_TIMEOUT, None),
+            Err(super::super::update::UpdateError::RunFailed)
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

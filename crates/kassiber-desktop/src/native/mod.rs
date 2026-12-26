@@ -409,7 +409,28 @@ pub static SCENES: &[crate::app::Scene] = &[
             current: "0.22.78".into(),
             latest: "0.99.0".into(),
             url: "https://github.com/bitcoinaustria/kassiber/releases/tag/v0.99.0".into(),
+            package: Some(verify::scene_installer()),
         });
+    }),
+    ("native-update-choose", |a| {
+        scene(a, "native-update-dialog");
+        update::scene(a, "choose");
+    }),
+    ("native-update-progress", |a| {
+        scene(a, "native-update-dialog");
+        update::scene(a, "progress");
+    }),
+    ("native-update-background", |a| {
+        scene(a, "native-update-dialog");
+        update::scene(a, "background");
+    }),
+    ("native-update-ready", |a| {
+        scene(a, "native-update-dialog");
+        update::scene(a, "ready");
+    }),
+    ("native-update-mismatch", |a| {
+        scene(a, "native-update-dialog");
+        update::scene(a, "mismatch");
     }),
     ("native-update-unverified", |a| {
         consent_scene(a);

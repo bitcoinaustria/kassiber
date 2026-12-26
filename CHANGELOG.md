@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Desktop updates** suggest a package for your computer. Click **Download & verify** to follow its progress and check the file against the signed release. Opening the installer takes a separate click.
+
 ## 1.0.0-alpha.8
 
 ### Breaking changes

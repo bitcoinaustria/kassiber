@@ -189,6 +189,13 @@ left out of `kassiber update --help`'s usage.
 
 ## User verification
 
+In the desktop update dialog, **Download & verify** checks the release
+signature with the built-in key, downloads the chosen package and checks
+its SHA-256 against the entry for that exact filename. A mismatch stops the
+transfer and discards the file. The signed manifest and signature stay
+beside a verified download for an independent check. Opening the installer
+requires a separate click and a fresh local check.
+
 With Kassiber installed, put the manifest and its `.sig` from the release
 page next to the download (or check for updates first) and run:
 

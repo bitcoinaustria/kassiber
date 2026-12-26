@@ -6,6 +6,8 @@
 //! fingerprint, checks the OpenSSH signature the way `ssh-keygen -Y verify`
 //! does with one canonical allowed-signers entry, and then checks the
 //! artifact against the authenticated SHA-256 manifest.
+#[cfg(feature = "update")]
+pub mod download;
 pub mod publish;
 pub mod signed;
 #[cfg(feature = "update")]

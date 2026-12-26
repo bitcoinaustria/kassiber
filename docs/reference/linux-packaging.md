@@ -60,8 +60,11 @@ The release workflow enforces the first gate for tag and publishing runs.
 
 ## Package-manager upgrade guidance is deliberately absent
 
-The update checker treats Linux `.deb`/`.rpm` installs as manual: it shows the
-GitHub release link and never an `apt`/`dnf` command. Package contents cannot
+The CLI shows the GitHub release link. The desktop can suggest a package
+from the distribution or the running AppImage. A click downloads and verifies
+it, and a separate click opens a verified `.deb` or `.rpm` in the system
+installer. AppImage users replace the file themselves. Neither interface
+offers an `apt` or `dnf` command. Package contents cannot
 prove how a package was obtained — a directly downloaded GitHub `.deb` and the
 byte-identical artifact later indexed by a repository are the same bytes — and
 the local package database has only `/var/lib/dpkg/status`-level provenance.
