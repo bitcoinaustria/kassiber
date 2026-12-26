@@ -2106,9 +2106,11 @@ match the number of distinct outputs in that import, including spent inputs.
 If overlapping imports leave that set ambiguous, reimport the complete coin
 list and rebuild the journals.
 
-An addressless duplicate cannot erase a previously supplied address or
-hide a conflicting amount or spending transaction from a later addressed
-coin. A change to a file wallet's coins can also make another wallet's
+An addressless duplicate cannot erase a previously supplied address.
+Conflicting addresses or spending transactions abort the import, as do
+different amounts when any record for that output has an address. For
+display-only duplicates with no addresses, the last amount wins.
+A change to a file wallet's coins can also make another wallet's
 ownership ambiguous. In that case Kassiber marks the book's journals stale
 even when the file wallet has no watch keys and the import adds no transactions.
 

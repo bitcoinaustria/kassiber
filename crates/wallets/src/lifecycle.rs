@@ -467,7 +467,18 @@ fn delete_freshness(
     }
     Ok(())
 }
-fn refresh(conn: &Connection, w: &Wallet, new: &Value) -> Result<(), AppError> {
+/// Either observer table is enough to supersede the imported inventory.
+/// A reconfiguration can remove the refresh independently of old coins.
+pub(crate) fn has_observer_inventory(conn: &Connection, wallet: &str) -> Result<bool, AppError> {
+    conn.query_row(
+        "SELECT EXISTS(
+         SELECT 1 FROM wallet_utxo_refreshes WHERE wallet_id=?1 AND backend_kind IS NOT 'wasabi_bundle'
+         UNION ALL SELECT 1 FROM wallet_utxos WHERE wallet_id=?1 AND backend_kind IS NOT 'wasabi_bundle')",
+        [wallet], |r| r.get(0),
+    ).map_err(database_error)
+}
+
+fn refresh(conn: &Connection, w: &Wallet, new: &Value, key_change: bool) -> Result<(), AppError> {
     if w.config.get("btcpay_provenance") != new.get("btcpay_provenance") {
         let before = config::provenance(&w.config["btcpay_provenance"])?;
         let after = config::provenance(&new["btcpay_provenance"])?;
@@ -490,7 +501,8 @@ fn refresh(conn: &Connection, w: &Wallet, new: &Value) -> Result<(), AppError> {
             }
         }
     }
-    if config::policy_identity(new) != config::policy_identity(&w.config) {
+    let policy_changed = config::policy_identity(new) != config::policy_identity(&w.config);
+    if policy_changed {
         roll_epoch(conn, w, new)?;
     }
     let bark_history = |cfg: &Value| {
@@ -509,18 +521,14 @@ fn refresh(conn: &Connection, w: &Wallet, new: &Value) -> Result<(), AppError> {
         // Adding a watch key preserves file evidence for rechecking. If
         // a chain refresh already superseded it, clear both inventories
         // together before deleting the only record of that replacement.
-        let keep_bundle = config::live_chain(new).is_ok_and(|scope| {
-            scope.is_none_or(|(chain, network)| chain == "bitcoin" && network == "main")
-        }) && !conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM wallet_utxo_refreshes
-                 WHERE wallet_id=? AND profile_id=? AND chain='bitcoin'
-                   AND network IN ('main','mainnet','bitcoin')
-                   AND backend_kind NOT IN ('','wasabi_bundle'))",
-                params![w.id, w.profile_id],
-                |r| r.get::<_, bool>(0),
-            )
-            .map_err(database_error)?;
+        let same_source = ["source_file", "source_format", "sync_source"]
+            .iter()
+            .all(|field| w.config[*field] == new[*field]);
+        let keep_bundle = (key_change || (same_source && !policy_changed))
+            && config::live_chain(new).is_ok_and(|scope| {
+                scope.is_none_or(|(chain, network)| chain == "bitcoin" && network == "main")
+            })
+            && !has_observer_inventory(conn, &w.id)?;
         for table in ["wallet_utxos", "wallet_utxo_refreshes"] {
             conn.execute(
                 &format!(
@@ -806,7 +814,7 @@ fn write(
             let label = label.unwrap_or_else(|| w.label.clone());
             conn.execute("UPDATE wallets SET label=?,account_id=?,config_json=? WHERE id=?",params![label,account,config::stored_json(&config),w.id]).map_err(|e|if matches!(e,kassiber_store::rusqlite::Error::SqliteFailure(ref e,_) if e.code==kassiber_store::rusqlite::ErrorCode::ConstraintViolation){conflict(conn,&profile_id,&label,true)}else{database_error(e)})?;
             keys::mark(conn, &profile_id, &config)?;
-            refresh(conn, &w, &config)?;
+            refresh(conn, &w, &config, false)?;
             invalidate_journals(conn, &profile_id)?;
             details(&load(conn, &profile_id, &w.id)?)
         }

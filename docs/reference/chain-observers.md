@@ -574,6 +574,10 @@ on-chain Bitcoin wallets that fill from files or keys. A wallet filled from a
 file keeps its transactions, labels, tags and Wasabi inventory when it gets
 its first key. Before the first chain refresh, a new Wasabi coin list can
 update the file inventory for [offline checks](custody-resolution.md#wasabi-wallet-legs).
+On a watch wallet without a backend, that inventory supplies no chain
+balance or chain checkpoint. Replacing the wallet policy, sync source,
+source file or format through `wallets update` clears the old inventory.
+Adding a key retains it even when the key replaces file sync.
 After a chain refresh replaces that inventory, changing sync settings clears
 the superseded file coins along with the old scan. The chain states amounts,
 fees and dates, and a file only adds what the chain does not know.

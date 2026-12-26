@@ -226,14 +226,14 @@
         "provide": "Synchronisiere alle beteiligten Liquid-Wallets oder verbinde die Wallet, die den Rest erhalten hat."
       },
       "recordedAuthorityConflict": {
-        "title": "Eine Seite stammt aus einer Datei, die andere aus der Blockchain",
-        "why": "Nur eine Seite dieser Übertragung ist durch einen Sync aus der Blockchain bestätigt; die andere ist ein importierter Eintrag. Darum bucht Kassiber von sich aus weder eine Zahlung noch eine Bewegung zwischen deinen Wallets.",
-        "provide": "Verknüpfe sie in den Abgleich-Werkzeugen mit dem passenden Eingang. Ist die Seite aus der Datei veraltet, kann ein Sync dieser Wallet sie aus der Blockchain bestätigen."
+        "title": "Für diese Übertragung fehlen Nachweise",
+        "why": "Aus den Einträgen geht nicht eindeutig hervor, welcher Betrag zwischen deinen Wallets übertragen wurde. Eine Differenz kann eine Zahlung oder eine Gebühr enthalten.",
+        "provide": "Prüfe Ausgang und Eingang, bevor du sie verknüpfst. Hat eine Wallet ein Sync-Backend für die Blockchain, synchronisiere sie, um Beträge und Gebühr zu prüfen."
       },
       "unlinkedAutomaticPair": {
-        "title": "Du hast die Verknüpfung dieses Ausgangs von {{wallet}} aufgehoben",
-        "why": "Du hast die automatische Verknüpfung entfernt. Die Coins kamen in einer Wallet an, die dir gehört. Darum kann Kassiber sie nicht als Zahlung buchen, und Steuerberichte warten, bis du den Vorgang einordnest.",
-        "provide": "War es deine eigene Bewegung, verknüpfe sie wieder. Kam sie woanders an, verknüpfe sie mit diesem Eingang."
+        "title": "Du hast die Verknüpfung dieser Übertragung bei {{wallet}} aufgehoben",
+        "why": "Du hast die automatische Verknüpfung zwischen Ausgang und Eingang entfernt. Die Steuerberichte warten, bis du die Bewegung der Coins bestätigst.",
+        "provide": "Stelle die Verknüpfung wieder her, wenn sie richtig war, oder wähle die passende Transaktion."
       },
       "chronologyMismatch": {
         "title": "Übertragung kommt an, bevor sie abgeht",
@@ -463,7 +463,7 @@
       "ownedFanout": {
         "title": "Zahlung an mehrere eigene Wallets geht nicht auf",
         "why": "Diese Transaktion sendet an mehrere deiner Wallets, aber die erfassten Eingänge passen nicht zu den Beträgen.",
-        "provide": "Synchronisiere oder verbinde alle empfangenden Wallets oder verknüpfe die Eingänge in den Abgleich-Werkzeugen."
+        "provide": "Synchronisiere oder verbinde alle beteiligten Wallets oder verknüpfe die Eingänge in den Abgleich-Werkzeugen."
       },
       "pairAmbiguous": {
         "title": "Die Verknüpfung ist nicht eindeutig",

@@ -164,6 +164,14 @@ ownership index is projected by its shape: map keys and the id in scoped
 wallet_label]` pairs pseudonymize both, match records have their own field
 list, unknown sections are dropped.
 
+For offline Wasabi verification the projection keeps the history marker,
+height, signed satoshi amount and CoinJoin flag. The history transaction,
+wallet and outpoints in the verified legs use the same pseudonyms as their
+other references. Each leg retains its input flag and integer msat amount.
+An empty list still marks an event with contradictory evidence. The fee
+on an automatic transfer retains its slice offset, amount and ordinal.
+Both transaction IDs in the fee location are pseudonymized.
+
 `crates/replay/tests/projection_coverage.rs` keeps the schema complete: every
 column of the tables the loader reads with `SELECT *` (from the current
 schema fixture) and every field the loader emits for the frozen test books

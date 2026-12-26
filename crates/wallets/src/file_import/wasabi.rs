@@ -864,28 +864,28 @@ pub(super) fn load_payload(payload: Py) -> Result<Bundle, AppError> {
         .iter()
         .chain(list(&payload, UNSPENT)?.iter())
     {
-        let row = coin(row)?;
+        let mut row = coin(row)?;
         if let Some(i) = coins.iter().position(|c| {
             field(c, "txid") == field(&row, "txid") && field(c, "vout") == field(&row, "vout")
         }) {
-            // The last row wins for display. An addressless row must not
-            // erase an earlier address or hide a change in amount or spend
-            // before a later row offers this outpoint as ownership evidence.
-            let (address, changed) = duplicates
-                .entry(i)
-                .or_insert_with(|| (field(&coins[i], "address").clone(), false));
-            *changed |= ["amount_sats", "spent_by"]
-                .iter()
-                .any(|key| field(&coins[i], key) != field(&row, key));
+            // Only wholly addressless display rows retain legacy amount
+            // precedence. Preserve every spend assertion and never let a
+            // final addressless row erase ownership evidence.
+            let changed = duplicates.entry(i).or_insert(false);
+            *changed |= field(&coins[i], "amount_sats") != field(&row, "amount_sats");
+            let address = field(&coins[i], "address");
             let next = field(&row, "address");
-            if truthy(next) {
-                if *changed || (truthy(address) && address != next) {
-                    return Err(AppError::new(
-                        "validation",
-                        "Conflicting Wasabi coin records for the same output.",
-                    ));
-                }
-                *address = next.clone();
+            if field(&coins[i], "spent_by") != field(&row, "spent_by")
+                || (*changed && (truthy(address) || truthy(next)))
+                || (truthy(address) && truthy(next) && address != next)
+            {
+                return Err(AppError::new(
+                    "validation",
+                    "Conflicting Wasabi coin records for the same output.",
+                ));
+            }
+            if truthy(address) && !truthy(next) {
+                set(&mut row, "address", address.clone());
             }
             coins[i] = row;
         } else {
@@ -1166,19 +1166,14 @@ pub(super) fn apply(
             .and_then(|cfg| crate::descriptors::load(cfg).ok().flatten())
             .is_some_and(|plan| plan.chain == "bitcoin" && plan.network == "main")
     };
-    let has_observer = "SELECT EXISTS(
-        SELECT 1 FROM wallet_utxo_refreshes WHERE wallet_id=?1 AND backend_kind IS NOT 'wasabi_bundle'
-        UNION ALL SELECT 1 FROM wallet_utxos WHERE wallet_id=?1 AND backend_kind IS NOT 'wasabi_bundle')";
     let file_inventory = !synced
         || (bundle.coin_sections
             && matches!(kind.as_str(), "descriptor" | "xpub")
             && !truthy(field(&config, "last_synced_at"))
             && can_watch()
-            && !conn
-                .query_row(has_observer, [&wallet.id], |r| r.get::<_, bool>(0))
-                .map_err(database_error)?);
+            && !crate::lifecycle::has_observer_inventory(conn, &wallet.id)?);
     let mut inventory_changed = false;
-    if bundle.coin_sections && file_inventory {
+    if bundle.coin_sections && (file_inventory || bundle.records.is_empty()) {
         // A coin-only import has no transaction to trigger the book guard.
         // Check the wallet and the book against the scope coin() stores,
         // then use that exact spelling when reconciling omitted outputs.
@@ -1204,7 +1199,9 @@ pub(super) fn apply(
                 "Wasabi coins require a Bitcoin mainnet wallet.",
             ));
         }
-        let compare = !synced && !truthy(field(&result, "journal_invalidated"));
+    }
+    if bundle.coin_sections && file_inventory {
+        let compare = !truthy(field(&result, "journal_invalidated"));
         let previous = compare
             .then(|| inventory_evidence(conn, &wallet.id))
             .transpose()?;

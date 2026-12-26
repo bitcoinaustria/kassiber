@@ -192,6 +192,12 @@ fn block_pair(
         let row = &pair[side];
         let id = anchor(row);
         let mut detail = detail.clone();
+        if reason == "recorded_transfer_authority_conflict" {
+            // Neither file is authoritative. Name the other leg so review
+            // can find an explicit dismissal without asserting authority.
+            detail["counterpart_transaction_id"] =
+                json!(anchor(&pair[if paired { "out" } else { "in" }]));
+        }
         if paired {
             detail["paired_leg"] = json!(true);
         }
@@ -425,7 +431,11 @@ pub(super) fn compile_with_scopes(
         let exact_fanout = name == "recorded_fanout" && fanout.contains(&text(&pair["group_id"]));
         // An exchange move whose proof fails, alone or as a group, keeps the
         // hold of the row match it was promoted from.
+        // A batched send with an outside payee can reach the ownership
+        // deriver instead of recorded fan-out. A real Wasabi receipt still
+        // needs the same proof, or the whole send must stay under review.
         let chain_candidate = (matches!(name.as_str(), "row_matched" | "recorded_fanout")
+            || (name == "ownership_derived" && super::wasabi::keyed(incoming))
             || (name == exchange::SOURCE && !exact_exchange)
             || (name == bark::SOURCE && !exact_bark)
             || (name == btcpay_chain::SOURCE && !exact_btcpay))

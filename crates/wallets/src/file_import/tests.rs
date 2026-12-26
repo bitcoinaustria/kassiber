@@ -4810,6 +4810,38 @@ fn wasabi_late_failure_rolls_back_transactions_metadata_inventory_and_readiness(
 }
 
 #[test]
+fn wasabi_trailing_addressless_coin_cannot_erase_evidence() {
+    let first = json!({"txid":"a".repeat(64),"vout":0,"amount":500,"address":"bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu","spentBy":"b".repeat(64)});
+    let load = |last: &Json| {
+        let payload = json!({"listcoins":[first],"listunspentcoins":[last]});
+        wasabi::load_payload(kassiber_pytext::loads(&payload.to_string()).unwrap())
+    };
+    let mut last = first.clone();
+    last.as_object_mut().unwrap().remove("address");
+    let parsed = load(&last).unwrap();
+    assert_eq!(
+        kassiber_envelope::get(&parsed.coins[0], "address"),
+        Some(&s(first["address"].as_str().unwrap()))
+    );
+    last["amount"] = json!(501);
+    assert!(matches!(load(&last), Err(e) if e.code=="validation"));
+    last["amount"] = json!(500);
+    last.as_object_mut().unwrap().remove("spentBy");
+    assert!(matches!(load(&last), Err(e) if e.code=="validation"));
+}
+
+#[test]
+fn wasabi_coin_only_import_rejects_an_incompatible_watch_wallet() {
+    let conn = fixture();
+    conn.execute_batch(r#"UPDATE wallets SET kind='descriptor',config_json='{"chain":"bitcoin","network":"signet"}'"#).unwrap();
+    let history: Json = serde_json::from_str(WASABI_HISTORY).unwrap();
+    let coins = json!({"listcoins": history["listcoins"]}).to_string();
+    let err = import_kind(&conn, &coins, Format::Wasabi).unwrap_err();
+    assert_eq!(err.code, "book_network_mismatch");
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM wallet_utxos"), 0);
+}
+
+#[test]
 fn wasabi_rejects_conflicting_addressed_coins() {
     let coin = json!({"txid":"a".repeat(64),"vout":0,"amount":500,"address":"bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu"});
     for intervening in [false, true] {

@@ -927,13 +927,25 @@ network fee unknown. A gain asks for an acquisition kind. No participant,
 payment or fee split is inferred.
 
 Two keyed Wasabi histories naming the same transaction can prove an internal
-move when both inventories exactly support opposite net amounts. For one
-history and one authoritative observation, a full graph must establish both
+move when both inventories exactly support equal and opposite net amounts.
+If the sender's debit includes a fee, the two files alone cannot prove
+whether the difference paid a miner or another recipient. Both sides stay
+under review.
+
+For one history and one authoritative observation, a full graph must establish both
 wallet deltas, the fee and unique ownership, including current derivations
-on the file side. Any supplied file legs must agree. The pair compiler
-rechecks the evidence and quantities on every build. The result uses
+on the file side. Any supplied file legs must agree. If a batch includes
+an unverified keyed Wasabi send or receipt, the whole batch stays under
+review, including any outside payment. Scripts on observed parents and
+spends must agree with the inventory even outside the file's history.
+The pair compiler rechecks the evidence and quantities on every build. The result uses
 `wasabi_key_confirmed_counterpart`. The file remains a record and cannot
 supply chain provenance or trigger a sync.
+
+Unlinking the automatic match in Matches or with `transfers dismiss`
+returns it to review. For two file wallets either side can restore the
+pairing. Restoring removes the dismissal and the next rebuild checks the
+evidence again.
 
 ## Why a transaction is quarantined
 
@@ -1066,14 +1078,15 @@ owner knows the shortfall was fees (a Lightning channel close swept to an
 own wallet), `classify_pair_residual` books it as an attested network fee
 instead; see [a channel close to your own wallet](custody-components.md#a-channel-close-to-your-own-wallet).
 
-A `recorded_transfer_authority_conflict` hold (a platform or Bark statement
-and an owned wallet's chain observation of one transaction) is a
-`needs_decision` row: syncing cannot turn a statement into an observation, so
-its actions are `pair_transfer` and then `sync_wallet`, which helps only when
-the held row is a stale chain observation. When an active (unexpired)
-dismissal names exactly the held row's pair, the row's outbound and inbound
-legs taken from the row's direction and `detail.authoritative_transaction_id`,
-the first action is `restore_pairing` with that `dismissal_id` and both
+A `recorded_transfer_authority_conflict` hold is a `needs_decision` row.
+It can involve a statement and a chain observation or two Wasabi files.
+The actions are `pair_transfer` and then `sync_wallet`. Sync can help if
+a wallet can supply a current chain observation. The row's direction and
+`detail.authoritative_transaction_id` identify the outbound and inbound
+legs. For two Wasabi files, `detail.counterpart_transaction_id` identifies
+the other leg without granting chain authority to either file.
+When one active dismissal names exactly that pair, the first action is
+`restore_pairing` with that `dismissal_id` and both
 `out_transaction_id` and `in_transaction_id`. That is an undone automatic
 pairing: restoring it deletes the dismissal (`ui.transfers.dismissals.delete`
 with the id, or `transfers dismissals delete --id <id>`), and the next

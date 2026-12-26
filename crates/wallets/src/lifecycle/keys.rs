@@ -551,7 +551,7 @@ pub(super) fn store(
     )
     .map_err(database_error)?;
     kassiber_store::semantics::mark_wallet_keys(conn, &w.profile_id).map_err(database_error)?;
-    refresh(conn, w, &config)?;
+    refresh(conn, w, &config, true)?;
     invalidate_journals(conn, &w.profile_id)?;
     details(&load(conn, &w.profile_id, &w.id)?)
 }

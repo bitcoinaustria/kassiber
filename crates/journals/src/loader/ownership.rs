@@ -421,7 +421,7 @@ pub(super) fn load(
         .filter_map(|row| {
             row.get("external_id")?
                 .as_str()
-                .map(str::to_ascii_lowercase)
+                .map(|s| kassiber_pytext::strip(s).to_ascii_lowercase())
         })
         .collect();
     if !chain && wasabi.is_empty() {
@@ -435,23 +435,35 @@ pub(super) fn load(
         if let Some(graph) =
             kassiber_custody::journal_support::parsed(&native).map_err(Error::Invalid)?
         {
-            // If another wallet observed this event, verify the inventory
-            // against the very same script, even within a multi-key wallet.
-            if let Some(id) = row
-                .get("external_id")
-                .and_then(|v| v.as_str())
-                .map(str::to_ascii_lowercase)
-                .filter(|id| wasabi.contains(id))
-            {
+            // A coin's parent or spender can be outside the file's history.
+            // Check every observed assertion about the same outpoint.
+            if !wasabi.is_empty() {
+                let id = graph["txid"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| row.get("external_id")?.as_str())
+                    .map(|s| kassiber_pytext::strip(s).to_ascii_lowercase());
                 for side in ["inputs", "outputs"] {
                     for leg in graph[side].as_array().into_iter().flatten() {
                         let point = if side == "inputs" {
-                            leg["outpoint"].as_str().map(str::to_owned)
+                            leg["outpoint"].as_str().map(str::to_ascii_lowercase)
                         } else {
-                            leg["n"].as_u64().map(|n| format!("{id}:{n}"))
+                            id.as_ref()
+                                .zip(leg["n"].as_u64())
+                                .map(|(id, n)| format!("{id}:{n}"))
                         };
                         if let (Some(point), Some(script)) = (point, leg["script"].as_str()) {
-                            graph_scripts.insert(point, script.to_ascii_lowercase());
+                            // A disagreement survives every later assertion,
+                            // independent of source order.
+                            let script = script.to_ascii_lowercase();
+                            graph_scripts
+                                .entry(point)
+                                .and_modify(|prior: &mut Option<String>| {
+                                    if prior.as_ref() != Some(&script) {
+                                        *prior = None;
+                                    }
+                                })
+                                .or_insert(Some(script));
                         }
                     }
                 }
@@ -498,7 +510,7 @@ fn wasabi_legs(
     profile: &str,
     index: &Index,
     wanted: &BTreeSet<String>,
-    graph_scripts: &BTreeMap<String, String>,
+    graph_scripts: &BTreeMap<String, Option<String>>,
 ) -> Result<Option<Value>> {
     let mut events = BTreeMap::<String, Vec<Value>>::new();
     let mut invalid = BTreeSet::new();
@@ -510,12 +522,11 @@ fn wasabi_legs(
     // coin shares the timestamp, the set is larger than observed_count and
     // we cannot identify the current legs, even in a pre-upgrade book.
     let sql = "SELECT u.wallet_id,u.txid,u.vout,u.outpoint,u.amount,u.spent_by,u.address,
-        u.script_pubkey,u.chain,u.network,u.asset,
+        u.script_pubkey,u.chain,u.network,u.asset,r.chain AS refresh_chain,r.network AS refresh_network,
         r.backend_kind=u.backend_kind AND r.last_seen_at=u.last_seen_at
           AND r.observed_count=count(*) OVER (PARTITION BY u.wallet_id,u.last_seen_at) AS current
         FROM wallet_utxos u LEFT JOIN wallet_utxo_refreshes r
           ON r.wallet_id=u.wallet_id AND r.profile_id=u.profile_id
-          AND r.chain='bitcoin' AND r.network IN ('main','mainnet','bitcoin')
         WHERE u.profile_id=? AND u.backend_kind='wasabi_bundle'
           AND coalesce(r.backend_kind,'') IN ('','wasabi_bundle')
         ORDER BY u.outpoint,u.wallet_id";
@@ -531,6 +542,8 @@ fn wasabi_legs(
         let script = bitcoin_address_script(&text(addr)).unwrap_or_default();
         let owns = |m: &Value| text(get(m, "wallet_id")) == wallet;
         let valid = truth(get(&row, "current"))
+            && chain_network(get(&row, "refresh_chain"), get(&row, "refresh_network"))
+                == ("bitcoin".into(), "main".into())
             && text(get(&row, "asset")) == "BTC"
             && chain_network(get(&row, "chain"), get(&row, "network"))
                 == ("bitcoin".into(), "main".into())
@@ -540,7 +553,9 @@ fn wasabi_legs(
             && integer(get(&row, "vout"))
                 .and_then(|n| u32::try_from(n).ok())
                 .is_some_and(|n| outpoint == format!("{txid}:{n}"))
-            && graph_scripts.get(&outpoint).is_none_or(|s| *s == script)
+            && graph_scripts
+                .get(&outpoint)
+                .is_none_or(|s| s.as_ref() == Some(&script))
             && !script.is_empty()
             && (!truth(get(&row, "script_pubkey"))
                 || normalized_script(get(&row, "script_pubkey")).as_ref() == Some(&script))
