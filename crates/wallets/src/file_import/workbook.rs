@@ -258,6 +258,8 @@ pub struct Sheet {
     pub merged: Vec<Range>,
     /// Rows the file marks hidden; they are read like any other.
     pub hidden_rows: usize,
+    /// The hidden rows that hold a value.
+    pub(super) hidden_data_rows: Vec<usize>,
     /// A table handoff needs one visible value per position. Evidence
     /// inspection still shows the cells from irregular worksheets.
     pub(super) plain_grid: bool,
@@ -278,6 +280,7 @@ impl Sheet {
             comments: vec![],
             merged: vec![],
             hidden_rows: 0,
+            hidden_data_rows: vec![],
             plain_grid: true,
             not_read: vec![],
             structure: Default::default(),
@@ -518,9 +521,10 @@ pub(super) fn table_text(bytes: &[u8]) -> Result<(String, &'static str), AppErro
     Ok((csv::utf8(bytes)?.to_owned(), "utf-8"))
 }
 
-/// Only the evidence viewer can label an unsigned workbook as an assumed
-/// encoding. A ledger never books rows on that assumption.
-fn decoded(bytes: &[u8]) -> Result<(String, &'static str), AppError> {
+/// Text whose encoding is assumed where the file states none. Only for
+/// readers that show the text before anything is booked: the evidence viewer
+/// and the column matcher. The ledger never books rows on that assumption.
+pub(super) fn decoded(bytes: &[u8]) -> Result<(String, &'static str), AppError> {
     if bytes.starts_with(b"\xef\xbb\xbf")
         || bytes.starts_with(b"\xff\xfe")
         || bytes.starts_with(b"\xfe\xff")
@@ -744,9 +748,8 @@ fn worksheet(
         let next = row.integer("r", current + 1)?;
         sheet.plain_grid &= next > current;
         current = next;
-        if ["1", "true"].contains(&row.attr("hidden")) {
-            sheet.hidden_rows += 1;
-        }
+        let hidden = ["1", "true"].contains(&row.attr("hidden"));
+        sheet.hidden_rows += usize::from(hidden);
         let mut column = 0usize;
         for c in row.children("c") {
             let (r, at) = if c.attr("r").is_empty() {
@@ -754,7 +757,7 @@ fn worksheet(
             } else {
                 coordinate(c.attr("r")).ok_or_else(|| xlsx::error("Invalid cell coordinates"))?
             };
-            sheet.plain_grid &= r == current && at > column && c.child("f").is_none();
+            sheet.plain_grid &= r == current && at > column;
             column = at;
             if r == 0 || r > MAX_ROW || column > MAX_COLUMN {
                 return Err(xlsx::error("Invalid cell coordinates"));
@@ -783,6 +786,9 @@ fn worksheet(
                 continue;
             }
             sheet.rows.entry(r).or_default().insert(column, cell);
+        }
+        if hidden && sheet.rows.contains_key(&current) {
+            sheet.hidden_data_rows.push(current);
         }
     }
     for (row, column, shared) in dependents {

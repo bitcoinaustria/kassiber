@@ -10,7 +10,7 @@ description = "Kassiber SQLite/SQLCipher storage and durable book creation"
 
 [features]
 # Explicitly enabled only for the development probe and parity tests.
-test-hooks = ["rusqlite/hooks"]
+test-hooks = []
 # Test builds only: KASSIBER_RUST_TEST_VERSION sets the version the product
 # reports (src/version.rs), so recorded sessions replay across version bumps.
 test-version = []
@@ -31,9 +31,9 @@ tempfile = "3"
 # SQLCipher's amalgamation selects CommonCrypto on Apple; Linux and Windows
 # compile OpenSSL from source rather than requiring a system crypto library.
 [target.'cfg(target_os = "macos")'.dependencies]
-rusqlite = { version = "=0.44.0", features = ["bundled-sqlcipher", "backup", "functions"] }
+rusqlite = { version = "=0.44.0", features = ["bundled-sqlcipher", "backup", "functions", "hooks"] }
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-rusqlite = { version = "=0.44.0", features = ["bundled-sqlcipher-vendored-openssl", "backup", "functions"] }
+rusqlite = { version = "=0.44.0", features = ["bundled-sqlcipher-vendored-openssl", "backup", "functions", "hooks"] }
 
 [dev-dependencies]
 kassiber-secrets = { path = "../secrets" }

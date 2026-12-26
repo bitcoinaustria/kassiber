@@ -2567,9 +2567,65 @@ behind the assistant's consent gate like every mutating tool.
 
 ### Wallets & sources list
 
-Choose **Smart Import** to [inspect local exports](smart-import.md), compare
-overlaps and review destinations before confirming a selection. The same
-page offers individual sources for manual setup.
+Choose **Smart Import** to bring in [local exports](smart-import.md). Drop files
+or a folder anywhere on the page, or choose them. Dropping is the go: the files are
+read on this computer, planned and imported at once, and every file is one row of
+one list, those with a question first:
+
+```
+ Smart Import                                    Clear   [ folder ]   [ + Add files ]
+
+ 17 new · 10 to decide    2 for review ⌄                 Show transactions   [ Undo ]
+
+ Bisq                     7 rows ······· →  [ Choose a time zone ⌄ ]
+ Bitstamp                 Row 2 cannot be read → [ Import the others ]             ⌄
+ otc.csv                  5 rows ······· →  [ Assign columns ]
+ CoinTracking             12 new ─────── →  CoinTracking                           ⌄
+ 1 file not imported      backup.dat · May hold keys or a wallet backup
+```
+
+- A file that needs a decision shows that one control: a wallet, a time zone,
+  **Import too** for one that another file covers, **Import the others** when a row
+  cannot be read, **Assign columns** or **Review**. Its answer is the go for that file.
+  It never holds up the others.
+- Opening a row shows the file, the rows already in the book, those left out and why,
+  and those held for review. A new wallet is renamed there.
+- Rows **for review** are in the book but count nothing until you answer: **Leave out**,
+  **Count it**, or **Both are real** beside the row they may repeat.
+- **Undo** takes back everything the list imported, newest first. The files stay in the
+  list and wait for **Import again**, with what you answered.
+- **Assign columns**, **Review** and **Set up** open the setup with the file
+  already chosen. A bank statement has a small dialog of its own.
+- **Add files** and further drops join a list that still waits for you and replace a
+  finished one. **Clear** forgets it.
+
+One go is one import, for the book it was given in. It ends with the page, a dialog over
+it, or privacy mode, so coming back never imports anything. A refused import or a lost
+answer waits for **Import again**; an import already sent still finishes. Privacy mode
+shows only each file's provider and asks for no plan.
+
+A table Kassiber does not know opens **its columns** (`/imports/columns`,
+`src/wallets/columns/`), from the list or from the Generic ledger setup. The page shows the file as
+it is, with a pill above every column for what Kassiber reads it as; the pill's menu holds the likely
+fields and units first and the others under **More**. The date column stays in place while the rest
+scrolls sideways. Below are the questions only you can settle and the rows as they will be booked.
+Every change sends the whole plan to `ui.wallets.table_match`, a local read: the page keeps the old
+rows until the answer is in, drops answers to earlier changes, and parses no cell itself. A suggested
+answer books nothing until it is pressed.
+
+**Import N rows** takes the ready rows and leaves open ones out, counted. They go into the wallet the
+dialog was opened for, else the one the same file or the same columns went into before, else a new one
+named after the file; the pill beside the button changes that. When a remembered matching leaves
+nothing open, the table folds into one line.
+
+From there the table is a file of the list like any other: the plan goes out as its `columns` choice
+on `ui.wallets.inbox_plan` and `ui.wallets.inbox_apply`, for this one file, and the wallet is made by
+that import. A table from the Generic ledger setup becomes a drop of that one file, or joins a list
+that is still open. When the book has some of its rows with other values, the page asks before
+anything is stored; **Import the others** leaves the book's rows as they are. A refusal stays on the
+page. After the import the list is back with the table's row opened: what it brought, the rows left
+out, and **Back to the columns** to settle them. The rows already in come in once, and the list's
+**Undo** takes back every one of these imports.
 
 The balance card shows BTC and its fiat value when a market rate is available.
 Select the amount to switch the main currency. The second card shows transaction

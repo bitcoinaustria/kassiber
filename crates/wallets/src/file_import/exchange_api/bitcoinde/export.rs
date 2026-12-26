@@ -60,6 +60,8 @@ pub(super) fn load(source: ExportSource<'_>, mapper: &mut Mapper) -> Result<(), 
             }
         }
     }
+    let registrations = lines.iter().filter(|line| line.cashflow.is_zero()).count();
+    mapper.left_out("zero", registrations);
     for event in records(&lines)?.records {
         mapper.push(event)?;
     }

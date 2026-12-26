@@ -56,6 +56,19 @@ fn doubled(chars: &[char], quote: char, delimiter: char) -> bool {
 fn sniff(text: &str) -> Dialect {
     sniff_decided(text).0
 }
+/// [`text_rows`] with a delimiter the caller has settled.
+pub(super) fn rows_with(text: &str, delimiter: char) -> Result<Vec<Vec<String>>, AppError> {
+    let dialect = Dialect {
+        delimiter,
+        quote: '"',
+        double: true,
+        spaces: false,
+    };
+    match parse(text, dialect, true) {
+        (records, None) => Ok(records),
+        (_, Some(error)) => Err(error),
+    }
+}
 /// `csv.Sniffer().sniff(text[:8192], delimiters=",;\t|").delimiter`, or
 /// `None` where the Sniffer raises "Could not determine delimiter".
 pub(crate) fn sniffed_delimiter(text: &str) -> Option<char> {

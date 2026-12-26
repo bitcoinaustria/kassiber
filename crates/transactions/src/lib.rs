@@ -15,6 +15,7 @@ pub mod merchant_evidence;
 pub mod metadata;
 mod mime;
 pub mod refunds;
+pub mod same;
 mod sql;
 
 pub use sql::Scope;

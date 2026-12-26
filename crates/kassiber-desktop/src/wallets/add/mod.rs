@@ -25,9 +25,11 @@ pub mod picker;
 mod public;
 pub mod scanner;
 mod setup;
-mod submit;
+pub(super) mod submit;
 mod usb;
 mod wasabi_connect;
+
+pub(in crate::wallets) use submit::existing_wallets;
 
 use crate::gpu::Frost;
 use std::collections::HashMap;
@@ -94,6 +96,8 @@ pub struct Form {
     pub gap_limit: TextEdit,
     pub target_wallet: String,
     pub source_file: TextEdit,
+    /// The Smart Import file this setup was opened with.
+    pub inbox: Option<InboxFile>,
     /// Bisq's Funds > Transactions export, read beside the trade history.
     pub companion_file: TextEdit,
     /// The IANA zone of the computer that wrote a local-time export (Bisq).
@@ -216,6 +220,7 @@ impl Form {
             gap_limit: te("40"),
             target_wallet: String::new(),
             source_file: te(""),
+            inbox: None,
             companion_file: te(""),
             source_timezone: te(&local_time_zone()),
             amount_includes_fee: None,
@@ -575,14 +580,90 @@ pub fn open(app: &mut App, initial_source: Option<&str>) {
     open_dialog(app, initial_source, None);
 }
 
+/// A file Smart Import opens in a setup: what its field shows, and how the daemon finds it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InboxFile {
+    /// Its name in the import list, told when it was imported.
+    pub key: String,
+    /// The path in the file field; only the file's name when it was found in a folder.
+    pub shown: String,
+    /// Sent as `inbox` in place of a path the page does not have. The daemon reads the
+    /// selection again and refuses other bytes.
+    pub selection: Option<Value>,
+}
+
+impl Form {
+    /// The Smart Import file, unless the user picked another one since.
+    fn inbox_file(&self) -> Option<&InboxFile> {
+        self.inbox.as_ref().filter(|f| {
+            f.shown.is_empty()
+                || [&self.source_file, &self.bip329_file]
+                    .iter()
+                    .any(|e| e.text == f.shown)
+        })
+    }
+
+    /// Names a file from a folder by its selection instead of a path.
+    fn inbox_args(&self, args: &mut Value) {
+        let Some(file) = self.inbox_file() else {
+            return;
+        };
+        let (Some(selection), Some(args)) = (&file.selection, args.as_object_mut()) else {
+            return;
+        };
+        for field in ["source_file", "file"] {
+            if args.get(field).and_then(Value::as_str) == Some(file.shown.as_str()) {
+                args.remove(field);
+                args.insert("inbox".into(), selection.clone());
+            }
+        }
+    }
+}
+
 /// Smart Import found a public wallet export: the setup's own review of that
 /// file, read again by the daemon. The path stays with the preview.
-pub(super) fn open_inbox_export(app: &mut App, selection: Value) {
+pub(super) fn open_inbox_export(app: &mut App, selection: Value, key: String) {
     if app.locked || app.prefs.hide_sensitive() || app.ov.add_open || submitting(app) {
         return;
     }
     open(app, Some("descriptor"));
     public::from_inbox(app, selection);
+    stm(app).form.inbox = Some(InboxFile {
+        key,
+        shown: String::new(),
+        selection: None,
+    });
+}
+
+/// The setup of `source_id` with a Smart Import file already chosen.
+pub(super) fn open_inbox_file(app: &mut App, source_id: &'static str, file: Option<InboxFile>) {
+    if app.locked || app.ov.add_open || submitting(app) {
+        return;
+    }
+    open(app, Some(source_id));
+    let kind = meta(source_id);
+    if kind.source_format == Some("wasabi_bundle") {
+        stm(app).form.wasabi_mode = "bundle-file";
+    }
+    let Some(file) = file else { return };
+    let (shown, selection) = (file.shown.clone(), file.selection.clone());
+    stm(app).form.inbox = Some(file);
+    if kind.setup == Some(SetupKind::Bip329) {
+        stm(app).form.bip329_file = TextEdit::new(&shown);
+    } else if kind.source_format == Some("generic_ledger") {
+        setup::load_ledger_file(app, shown, selection);
+    } else {
+        stm(app).form.source_file = TextEdit::new(&shown);
+    }
+}
+
+/// The setup of a hardware wallet brand, as the picker's own tile opens it.
+pub(super) fn open_brand(app: &mut App, id: &'static str) {
+    if submitting(app) {
+        return;
+    }
+    open(app, None);
+    picker::open_device(app, id);
 }
 
 /// Whether [`open_addresses`] can take this address.
@@ -1505,9 +1586,6 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("wallets-add-ledger-preview", |a| {
         scene_ledger(a, "ledger.csv")
-    }),
-    ("wallets-add-ledger-preview-unrecognized", |a| {
-        scene_ledger(a, "unknown.csv")
     }),
     ("wallets-add-ledger-preview-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;

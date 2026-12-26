@@ -41,6 +41,7 @@ pub mod samourai;
 mod strike;
 mod swaps;
 mod synthetic;
+pub mod table_match;
 pub use changed::{ChangedRows, HINT as CHANGED_ROWS_HINT};
 pub use synthetic::synthetic_csv_identity;
 mod tax_platform;
@@ -226,13 +227,13 @@ impl Format {
             )),
             Self::Phoenix => phoenix::parse(csv::load(file)?),
             Self::CoinosV3 => coinosv3::read(file).map(|(rows, _)| rows),
-            Self::River => river::parse(csv::load(file)?),
+            Self::River => river::parse(csv::load(file)?, &mut Default::default()),
             Self::Bull => bull::parse(csv::load(file)?, None, &mut Default::default()),
             Self::BullWallet => bull_wallet::parse(csv::load(file)?),
             Self::Coinfinity => coinfinity::parse(csv::load(file)?, None, &mut Default::default()),
-            Self::TwentyOne => twentyone::parse(csv::load(file)?),
-            Self::Strike => strike::parse(csv::load(file)?),
-            Self::Pocket => pocket::parse(csv::load(file)?),
+            Self::TwentyOne => twentyone::parse(csv::load(file)?, &mut Default::default()),
+            Self::Strike => strike::parse(csv::load(file)?, &mut Default::default()),
+            Self::Pocket => pocket::parse(csv::load(file)?, &mut Default::default()),
             Self::Relai => relai::parse(csv::load(file)?),
             Self::TradeRepublic => traderepublic::load(file),
             Self::LedgerLive => ledgerlive::parse(csv::load(file)?, None, &mut Default::default()),
@@ -696,9 +697,13 @@ struct Record {
     /// True only for rows normalized inside BTCPay on-chain wallet sync
     /// (`import_records` with a `btcpay:` label).
     btcpay_sync: bool,
-    /// A coinos v3 row held for review: stored excluded and tagged with
-    /// this reason (`coinosv3::SPENT_ELSEWHERE`), set only by that import.
+    /// A row held for review: stored excluded and tagged with this reason,
+    /// set only by the coinos v3 import (`coinosv3::SPENT_ELSEWHERE`), by
+    /// Smart Import (`inbox::HOLDS`) and by an exchange's sync
+    /// (`inbox::tool_tags`).
     hold: Option<&'static str>,
+    /// The stored transactions a held row may repeat, or is like.
+    repeats: Vec<String>,
     /// The ledger row that books this provider movement back, set only by
     /// the Kraken API sync (`exchange_api::reversed`); the marker of any
     /// other input is stripped (`generic_json::REVERSED_BY`).
@@ -1249,6 +1254,7 @@ fn normalize_values(
         bark_sync: label.starts_with("btcpay-bark:"),
         btcpay_sync: label.starts_with("btcpay:"),
         hold: None,
+        repeats: vec![],
         reversed_by: None,
         fee_inclusive_repair: row.get(FEE_INCLUSIVE_REPAIR) == Some(&Json::Bool(true)),
         fee_stated: includes_fee.is_some(),
@@ -2499,7 +2505,10 @@ fn run(
     };
     let bundle = match inline {
         Some(payload) => Some(wasabi::load_payload(payload)?),
-        None if request.format == Format::Wasabi => Some(wasabi::load(&request.file)?),
+        None if request.format == Format::Wasabi => Some(match reviewed {
+            Some(file) => wasabi::load_text(file.text()?)?,
+            None => wasabi::load(&request.file)?,
+        }),
         None => None,
     };
     let mut bisq_escrow = None;
@@ -2513,14 +2522,23 @@ fn run(
     };
     let mut voided: Vec<kassiber_pyjson::PyStr> = vec![];
     let mut coinos = None;
+    // The records Smart Import already normalized, in step with the rows.
+    let mut normalized = None;
     let (rows, tally) = if let Some(bundle) = &bundle {
         (wasabi::rows(&bundle.records)?, None)
-    } else if request.format == Format::Ledger {
+    } else if request.format == Format::Ledger && reviewed.is_none() {
         (ledger::load_table(&request.file, column_map, table)?, None)
     } else if request.format == Format::BullWallet {
-        (bull_wallet::parse_all(csv::load(&request.file)?)?, None)
+        let rows = match reviewed {
+            Some(file) => csv::rows(file.text()?)?,
+            None => csv::load(&request.file)?,
+        };
+        (bull_wallet::parse_all(rows)?, None)
     } else if request.format == Format::CoinosV3 {
-        let (rows, skipped) = coinosv3::read(&request.file)?;
+        let (rows, skipped) = match reviewed {
+            Some(file) => coinosv3::read_text(file.text()?)?,
+            None => coinosv3::read(&request.file)?,
+        };
         coinos = Some(skipped);
         (rows, None)
     } else if request.format == Format::Bisq {
@@ -2536,8 +2554,15 @@ fn run(
                 escrow: &wallet.id,
                 timezone: request.timezone.as_deref(),
             },
-            &request.file,
-            request.companion.as_deref(),
+            |companion| match (reviewed, companion) {
+                (Some(file), false) => csv::rows(file.text()?).map(Some),
+                (Some(file), true) => file.companion_text()?.map(csv::rows).transpose(),
+                (None, false) => csv::load(&request.file).map(Some),
+                (None, true) => (request.companion.as_deref())
+                    .filter(|file| !file.is_empty())
+                    .map(csv::load)
+                    .transpose(),
+            },
         )?;
         let rows = std::mem::take(&mut parsed.rows);
         bisq_escrow = Some(parsed);
@@ -2548,16 +2573,33 @@ fn run(
             scope,
             wallet: &wallet.label,
         };
-        if let Some(reviewed) = reviewed {
-            reviewed.check_scope(target.scope)?;
-            reviewed.load(target)?
-        } else {
-            let (rows, tally, ids) = request.format.load_for_voided(&request.file, target)?;
-            voided = ids;
-            (rows, tally)
-        }
+        let (rows, tally, ids) = match reviewed {
+            Some(file) => {
+                let load = file.load(target)?;
+                normalized = load.records;
+                (load.rows, load.tally, load.voided)
+            }
+            None => request.format.load_for_voided(&request.file, target)?,
+        };
+        voided = ids;
+        (rows, tally)
     } else {
-        (request.format.load(&request.file)?, None)
+        match reviewed {
+            Some(file) => {
+                let load = file.load(tax_platform::Target {
+                    scope: assets::Scope::Bitcoin,
+                    wallet: "",
+                })?;
+                normalized = load.records;
+                (load.rows, None)
+            }
+            None => (request.format.load(&request.file)?, None),
+        }
+    };
+    // Rows the plan found in another wallet or file stay out, by position.
+    let rows = match (reviewed, &normalized) {
+        (Some(file), None) => file.without_repeats(rows),
+        _ => rows,
     };
     // A Bull Bitcoin wallet imports only the rows of its configured network,
     // and Lightning rows only where the book proves their network.
@@ -2584,17 +2626,22 @@ fn run(
     // a matched price refusal precedes normalization of any later row.
     let mut records = if mode == Some("relevant") {
         Vec::new()
+    } else if let Some(records) = normalized {
+        records
     } else {
         let generic = matches!(request.format, Format::Csv | Format::Json);
         rows.iter()
             .map(|row| normalize_labeled(row, "", generic))
             .collect::<Result<Vec<_>, _>>()?
     };
+    if let Some(file) = reviewed {
+        file.hold(conn, &request.profile_id, &mut records)?;
+    }
     fee_convention::settle(request.format, &mut records)?;
     own_hash_sources(request.format, &mut records);
     if request.format == Format::CoinosV3 {
         for (record, row) in records.iter_mut().zip(&rows) {
-            record.hold = coinosv3::hold(&row.data);
+            record.hold = coinosv3::hold(&row.data).or(record.hold);
             coinosv3::stamp(record)?;
         }
     }
@@ -2705,7 +2752,11 @@ fn run(
             &rows,
             &records,
             &mut ids,
-            ledger::table::stored_plan(column_map, table).as_deref(),
+            match reviewed {
+                Some(file) => file.stored_plan(),
+                None => ledger::table::stored_plan(column_map, table),
+            }
+            .as_deref(),
             None,
             parsed_file,
             &mut selected,
@@ -3028,6 +3079,7 @@ fn lookup(
         bark_sync: r.bark_sync,
         btcpay_sync: r.btcpay_sync,
         hold: r.hold,
+        repeats: r.repeats.clone(),
         reversed_by: r.reversed_by.clone(),
         fee_inclusive_repair: r.fee_inclusive_repair,
         fee_stated: r.fee_stated,
@@ -3122,6 +3174,7 @@ fn insert_settled_records(
     let mut unchanged = 0;
     let mut skipped = 0;
     let mut inserted_ids = Vec::new();
+    let mut holds = Vec::new();
     let mut selected = Vec::with_capacity(records.len());
     let reset_active = kassiber_setup::book_reset::has_state(conn, profile)?;
     let mut reset_rebound = 0_i64;
@@ -3608,18 +3661,23 @@ fn insert_settled_records(
             if review.is_some() || r.hold.is_some() || booked_back {
                 fields.insert("excluded".into(), Sql::Integer(1));
             }
+            let inbox = r.hold.filter(|hold| inbox::HOLDS.contains(hold));
+            if r.hold.is_some_and(|hold| hold != inbox::OTHER_AMOUNT) && !r.repeats.is_empty() {
+                holds.push((id.clone(), r.repeats.clone()));
+            }
+            let in_tool = r.hold.and_then(inbox::tool_tags);
+            let synced = in_tool.is_some();
+            if synced {
+                fields.insert("review_status".into(), Sql::Text("review".into()));
+            }
             insert(conn, "transactions", &fields)?;
             if let Some(reason) = review {
                 bull_review_tag(conn, (profile, workspace), &id, reason, ids)?;
             }
-            if let Some(reason) = r.hold {
-                tag_transaction(
-                    conn,
-                    (profile, workspace),
-                    &id,
-                    &coinosv3::tags(reason),
-                    ids,
-                )?;
+            // Smart Import tags its own held rows once the run is stored.
+            if let Some(reason) = r.hold.filter(|_| inbox.is_none()) {
+                let tags = in_tool.unwrap_or_else(|| coinosv3::tags(reason));
+                tag_transaction(conn, (profile, workspace), &id, &tags, ids)?;
             }
             let review = review.or(r.hold);
             if booked_back {
@@ -3641,6 +3699,10 @@ fn insert_settled_records(
                 kassiber_envelope::set(&mut inserted, "excluded", Py::Bool(true));
                 kassiber_envelope::set(&mut inserted, "review", s(reason));
             }
+            if !synced && !r.repeats.is_empty() {
+                let rows = r.repeats.iter().map(|id| s(id.as_str())).collect();
+                kassiber_envelope::set(&mut inserted, "may_repeat", Py::List(rows));
+            }
             if booked_back {
                 kassiber_envelope::set(&mut inserted, "excluded", Py::Bool(true));
             }
@@ -3652,6 +3714,7 @@ fn insert_settled_records(
             import_progress(&wallet.label, index, total, Some((imported.len(), skipped)));
         }
     }
+    kassiber_transactions::metadata::remember_holds(conn, profile, holds)?;
     let reset = if reset_active {
         reset_rebound += kassiber_setup::book_reset::rebind_parked(conn, profile)?;
         let mut counts = kassiber_setup::book_reset::counts(conn, profile)?;

@@ -66,7 +66,8 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ),
 ];
 const TAX_KEYS: &str = "key IN ('tax.calendar.profile.'||?1,'tax.rate_age.profile.'||?1,
-    'tax.history.profile.'||?1,'tax.variants.profile.'||?1,'tax_country.ch.ks36:'||?1)";
+    'tax.history.profile.'||?1,'tax.variants.profile.'||?1,'tax_country.ch.ks36:'||?1,
+    'import.table_match.profile.'||?1,'import.holds.profile.'||?1)";
 /// Checked last (`refuse_chats`): the only blocker the user can clear at once.
 const CHATS: &str = "ai_chat_sessions";
 const BLOCKED: &[(&str, &str)] = &[

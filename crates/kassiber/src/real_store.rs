@@ -22,7 +22,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use kassiber_envelope::{dict, s, AppError};
+use kassiber_envelope::{dict, s, set, AppError};
+use kassiber_imports::undo::{Undo, Undos};
 use kassiber_ownership::{OwnerLease, OwnerNamespace};
 use kassiber_paths::{Context, ResolveOptions};
 use kassiber_pyjson::Value;
@@ -30,6 +31,7 @@ use kassiber_runtime::store::*;
 use kassiber_secrets::{NativeCredentialReader, UnlockOptions, UnlockSession};
 use kassiber_store::rusqlite::{Connection, OptionalExtension};
 use kassiber_store::{map_sqlite_error, Book as StoredBook, OpenOptions};
+use kassiber_wallets::inbox::trace::Trace;
 
 #[cfg(feature = "test-harness")]
 struct FixedSyncSources {
@@ -249,6 +251,14 @@ impl ProjectOwner for RealOwner {
         }
         Ok(())
     }
+}
+
+/// The book in memory, where a plan runs its imports.
+fn private_copy(conn: &Connection) -> Result<Connection, AppError> {
+    kassiber_journals::pipeline::memory_snapshot(conn, || {
+        Ok(conn.query_row("SELECT lower(hex(randomblob(32)))", [], |row| row.get(0))?)
+    })
+    .map_err(kassiber_journals::service::application_error)
 }
 
 impl BookStore for RealStore {
@@ -855,6 +865,7 @@ impl BookStore for RealStore {
             exchange_syncs: Default::default(),
             connection_reads: Default::default(),
             wasabi_read: None,
+            inbox_undos: Undos::default(),
             sale_plan: None,
             opened: OPENED_BOOKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }))
@@ -1124,6 +1135,9 @@ struct RealBook {
     /// The last history read from Wasabi, until it is imported, another one
     /// is read or the book closes. Never stored.
     wasabi_read: Option<WasabiRead>,
+    /// This session's Smart Imports, until their undo or the book closes. They
+    /// hold earlier values of the rows those imports changed. Never stored.
+    inbox_undos: Undos,
     /// The book a planned sale loaded, for the next question about it. It holds
     /// transactions, so it goes when the book closes or locks. Never stored.
     sale_plan: Option<kassiber_journals::comparison::Prepared>,
@@ -1912,6 +1926,27 @@ impl RealBook {
         self.book
             .as_ref()
             .map(StoredBook::connection)
+            .ok_or_else(|| AppError::new("internal_error", "book is closed"))
+    }
+
+    /// Plans, or confirms, the selected exports.
+    fn inbox_run(
+        &self,
+        profile: &str,
+        args: &Value,
+        apply: bool,
+    ) -> Result<(Value, Connection), AppError> {
+        let conn = self.conn()?;
+        // Simulate with the real provider readers on a private copy. No
+        // live write lock is held while looking through a selected folder.
+        let copy = private_copy(conn)?;
+        kassiber_wallets::inbox::batch::keeping(conn, copy, profile, args, apply)
+    }
+
+    fn conn_mut(&mut self) -> Result<&mut Connection, AppError> {
+        self.book
+            .as_mut()
+            .map(StoredBook::connection_mut)
             .ok_or_else(|| AppError::new("internal_error", "book is closed"))
     }
 
@@ -3792,6 +3827,26 @@ impl Book for RealBook {
             identity.as_ref(),
         )
     }
+    fn import_table(
+        &mut self,
+        profile_id: &str,
+        wallet: &str,
+        file: std::path::PathBuf,
+        plan: kassiber_wallets::file_import::table_match::Plan,
+        keep: bool,
+    ) -> Result<Value, AppError> {
+        let conn = self.conn()?;
+        let copy = private_copy(conn)?;
+        kassiber_wallets::inbox::batch::import_table(
+            conn, copy, profile_id, file, wallet, plan, keep,
+        )
+    }
+    fn table_memory(
+        &self,
+        profile_id: &str,
+    ) -> Result<kassiber_wallets::file_import::table_match::Memory, AppError> {
+        kassiber_wallets::file_import::table_match::Memory::of(self.conn()?, profile_id)
+    }
     fn import_samourai(
         &mut self,
         request: kassiber_wallets::file_import::samourai::Request,
@@ -3961,19 +4016,36 @@ impl Book for RealBook {
     }
     fn inbox_batch(&mut self, args: &Value, apply: bool) -> Result<Value, AppError> {
         let (_, profile) = self.resolve_scope(None, None)?;
+        let trace = match apply {
+            true => Some(Trace::start(self.conn_mut()?)?),
+            false => None,
+        };
+        let Some(trace) = trace else {
+            return Ok(self.inbox_run(&profile, args, false)?.0);
+        };
+        // The journal step belongs to the import: it links and prices what
+        // the files brought.
+        let result = self
+            .inbox_run(&profile, args, true)
+            .and_then(|(result, before)| Ok((self.finish_import(result, &profile)?, before)));
+        Trace::stop(self.conn_mut()?)?;
+        let (mut result, before) = result?;
+        // The import is in the book by now. Without this record, the undo of
+        // its single runs remains.
         let conn = self.conn()?;
-        // Simulate with the real provider readers on a private copy. No
-        // live write lock is held while looking through a selected folder.
-        let copy = kassiber_journals::pipeline::memory_snapshot(conn, || {
-            Ok(conn.query_row("SELECT lower(hex(randomblob(32)))", [], |row| row.get(0))?)
-        })
-        .map_err(kassiber_journals::service::application_error)?;
-        let result = kassiber_wallets::inbox::batch::execute(conn, copy, &profile, args, apply)?;
-        if apply {
-            self.finish_import(result, &profile)
-        } else {
-            Ok(result)
-        }
+        let changes = trace.changes(conn, &before).unwrap_or_default();
+        let undo =
+            changes.and_then(|changes| Undo::settle(conn, &profile, changes).unwrap_or_default());
+        let id = self.inbox_undos.push(undo);
+        set(&mut result, "undo", id.map_or(Value::Null, s));
+        Ok(result)
+    }
+    fn inbox_undo(&mut self, id: &str) -> Result<Value, AppError> {
+        let (_, profile) = self.resolve_scope(None, None)?;
+        let mut undos = std::mem::take(&mut self.inbox_undos);
+        let result = (self.conn()).and_then(|conn| undos.undo(conn, &profile, id));
+        self.inbox_undos = undos;
+        self.finish_import(result?, &profile)
     }
     fn desktop_import(
         &mut self,
@@ -4367,6 +4439,7 @@ impl Book for RealBook {
     }
     fn close(&mut self) -> Result<(), AppError> {
         self.sale_plan = None;
+        self.inbox_undos = Undos::default();
         if let Some(book) = self.book.take() {
             if let Err(failure) = book.close() {
                 self.book = Some(*failure.resource);

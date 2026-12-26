@@ -268,6 +268,8 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.wallets.document_import.import",
     "ui.wallets.import_samourai",
     "ui.wallets.ledger_preview",
+    // Any table's columns, matched locally before an import ("/imports/columns").
+    "ui.wallets.table_match",
     "ui.extensions.inspect",
     "ui.extensions.run",
     "ui.extensions.preview",
@@ -280,6 +282,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.wallets.inbox_preview",
     "ui.wallets.inbox_plan",
     "ui.wallets.inbox_apply",
+    "ui.wallets.inbox_undo",
     "ui.imports.list",
     "ui.imports.rollback",
     "ui.wallets.preview_descriptor",

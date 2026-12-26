@@ -268,7 +268,7 @@ pub(super) fn require_platform(
 /// imports into them. A document import still can, but its rows never
 /// carry a payment hash, and custody's `coinos_api` hash provenance also
 /// needs the sync's mark (docs/reference/coinos.md#lightning-payment-hashes).
-const API_ONLY_KINDS: [&str; 1] = ["coinos"];
+pub(super) const API_ONLY_KINDS: [&str; 1] = ["coinos"];
 
 /// Refuses any file import into an [`API_ONLY_KINDS`] wallet.
 pub(super) fn refuse_api_only(conn: &Connection, wallet: &crate::Wallet) -> Result<(), AppError> {
@@ -458,6 +458,44 @@ fn validate_price(currency: &str, r: &Record) -> Result<(), AppError> {
     }
     Ok(())
 }
+/// Gives one stored payment the price of the purchase behind it, and the
+/// seller's name where it has none. A price it already has stays.
+pub(super) fn price_stored(
+    conn: &Connection,
+    profile: &str,
+    r: &Record,
+    id: &str,
+) -> Result<bool, AppError> {
+    let mut rows = query_fields(
+        conn,
+        "SELECT t.*,p.fiat_currency AS book_currency FROM transactions t
+         JOIN profiles p ON p.id=t.profile_id WHERE t.id=?1 AND t.profile_id=?2",
+        [id, profile],
+    )?;
+    let Some(stored) = rows.pop() else {
+        return Ok(false);
+    };
+    // What the rates cache filled in is an estimate, not a price it was
+    // given (`merge` replaces it with an execution too).
+    let priced = string(&stored, "fiat_price_source") != "rates_cache"
+        && PRICE[..4]
+            .iter()
+            .any(|key| stored.get(*key).is_some_and(|v| *v != Sql::Null));
+    if priced {
+        return Ok(false);
+    }
+    validate_price(&string(&stored, "book_currency"), r)?;
+    let mut changes = Fields::new();
+    for key in PRICE {
+        changes.insert((*key).into(), r.fields[*key].clone());
+    }
+    if string(&stored, "counterparty").is_empty() {
+        changes.insert("counterparty".into(), r.fields["counterparty"].clone());
+    }
+    update(conn, "transactions", id, &changes)?;
+    Ok(true)
+}
+
 pub(super) fn enrich(
     conn: &Connection,
     request: &Request,
@@ -486,7 +524,10 @@ pub(super) fn enrich(
                 &|| reviewed(conn, &string(&existing, "id")),
                 &|| Ok(false),
             )?;
-            if changes.is_empty() {
+            // The same order again proposes the price the book took from it.
+            let keeps = request.changed_rows == Some(ChangedRows::Skip);
+            let same = |(field, value): (&String, &Sql)| existing.get(field) == Some(value);
+            if changes.is_empty() || keeps && changes.iter().all(same) {
                 unchanged += 1;
             } else {
                 let id = string(&existing, "id");
@@ -549,6 +590,24 @@ fn set(value: &mut Py, key: &str, item: Py) {
         }
     }
 }
+/// What the user last said about counting one transaction, if anything.
+fn authored_exclusion(conn: &Connection, id: &str) -> Result<Option<bool>, AppError> {
+    let value: Option<Option<String>> = conn
+        .query_row(
+            "SELECT f.after_value FROM transaction_edit_events e
+             JOIN transaction_edit_fields f ON f.event_id=e.id
+             WHERE e.transaction_id=? AND f.field='excluded' ORDER BY e.rowid DESC LIMIT 1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(database_error)?;
+    Ok(value
+        .flatten()
+        .and_then(|value| serde_json::from_str::<Json>(&value).ok())
+        .and_then(|value| value.as_bool()))
+}
+
 pub(super) fn reconcile(
     conn: &Connection,
     request: &Request,
@@ -566,6 +625,21 @@ pub(super) fn reconcile(
         )
         .map_err(database_error)?;
     let mut reconciled = Vec::new();
+    // Where the result lists each transaction, so that no row searches it.
+    let mut listed = BTreeMap::<String, Vec<(usize, usize)>>::new();
+    for (bucket, (key, values)) in result.iter().enumerate() {
+        if !["inserted_records", "updated_records"].contains(key) {
+            continue;
+        }
+        if let Py::List(values) = values {
+            for (at, row) in values.iter().enumerate() {
+                if let Some(Py::Str(id)) = kassiber_envelope::get(row, "transaction_id") {
+                    let id = id.as_str().unwrap_or_default().to_owned();
+                    listed.entry(id).or_default().push((bucket, at));
+                }
+            }
+        }
+    }
     let (provider, slug, _) = request.format.provider();
     let mut excluded = 0;
     for (r, (existing, status)) in records.iter().zip(matches) {
@@ -607,9 +681,13 @@ pub(super) fn reconcile(
                 .map_err(database_error)?;
             }
         }
-        conn.execute("UPDATE transactions SET excluded=1 WHERE id=?", [&id])
-            .map_err(database_error)?;
-        excluded += 1;
+        // One the user took from the review keeps counting.
+        let taken = authored_exclusion(conn, &id)? == Some(false);
+        if !taken {
+            conn.execute("UPDATE transactions SET excluded=1 WHERE id=?", [&id])
+                .map_err(database_error)?;
+            excluded += 1;
+        }
         let mut record = change(&id, &wallet.label, r, vec!["reconciliation".into()]);
         set(&mut record, "status", s(*status));
         if let Some(existing) = existing {
@@ -625,18 +703,12 @@ pub(super) fn reconcile(
             );
         }
         let mut changed = false;
-        for (bucket, values) in result
-            .iter_mut()
-            .filter(|(k, _)| ["inserted_records", "updated_records"].contains(k))
-        {
-            let _ = bucket;
-            if let Py::List(values) = values {
-                for row in values.iter_mut().filter(|row| {
-                    kassiber_envelope::get(row, "transaction_id") == Some(&s(id.as_str()))
-                }) {
+        for &(bucket, at) in listed.get(&id).into_iter().flatten() {
+            if let Py::List(values) = &mut result[bucket].1 {
+                if let Some(row) = values.get_mut(at) {
                     changed = true;
                     set(row, "status", s(*status));
-                    set(row, "excluded", Py::Bool(true));
+                    set(row, "excluded", Py::Bool(!taken));
                     set(
                         row,
                         "matched_wallet",

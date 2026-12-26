@@ -166,6 +166,12 @@ pub fn rust_only_new(dotted: &str) -> bool {
         .any(|c| dotted == *c || (c.ends_with('.') && dotted.starts_with(c)))
 }
 
+/// `wallets import-ledger --plan`
+/// (docs/reference/imports.md#matching-the-columns-of-any-table).
+pub const IMPORT_PLAN_HELP: &str = "Match the columns of any table: the plan of wallets analyze-file --plan '{}', with your answers in it. Rows that are still open stay out and are counted. @path reads the JSON from a file.";
+/// `wallets analyze-file --plan`.
+pub const ANALYZE_PLAN_HELP: &str = "Match the columns of any table and show how every row would be booked. '{}' suggests everything; send the returned plan back with your changes. @path reads the JSON from a file.";
+
 /// `--changed-rows`, a flag only the Rust backend accepts, on these file
 /// imports and exchange syncs (docs/reference/imports.md#re-importing-a-newer-export).
 pub const CHANGED_ROWS_LEAVES: &[&str] = &[

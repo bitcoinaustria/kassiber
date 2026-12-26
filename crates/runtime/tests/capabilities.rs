@@ -187,6 +187,7 @@ fn tables_match_python() {
         ),
         // The asset preview of a provider file before its wallet exists.
         ("ui.wallets.import_preview", "ui.wallets.ledger_preview"),
+        ("ui.wallets.table_match", "ui.wallets.ledger_preview"),
         ("ui.wallets.read_public_export", "wallets.reveal_descriptor"),
         ("ui.wallets.output_descriptor", "wallets.reveal_descriptor"),
         // A desktop-only read that can ask the wallet's own server.
@@ -223,6 +224,7 @@ fn tables_match_python() {
             "ui.wallets.ledger_preview",
         ),
         ("ui.wallets.inbox_apply", "ui.wallets.import_file"),
+        ("ui.wallets.inbox_undo", "ui.wallets.import_file"),
         ("ui.sources.coverage", "ui.wallets.list"),
         ("ui.sources.groups", "ui.wallets.list"),
         ("ui.report.blockers.snapshot", "ui.journals.snapshot"),

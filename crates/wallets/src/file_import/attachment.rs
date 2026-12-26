@@ -691,6 +691,36 @@ pub fn with_checked_table<T>(
     action(&path)
 }
 
+/// [`with_checked_table`] for the column matcher, whose tables stay on this
+/// device: a column of row types is no recovery phrase
+/// (`keys::repeated_labels`). Everything else is screened as there.
+pub(super) fn with_matched_table<T>(
+    source: &str,
+    action: impl FnOnce(&str) -> Result<T, AppError>,
+) -> Result<T, AppError> {
+    use super::workbook::{keys, Artifacts, Workbook};
+    let file = snapshot(source)?;
+    let path = file.path.to_string_lossy();
+    if let Err(refusal) = reject_wallet_material(&path) {
+        let named = keys::masked(basename(&path)) != basename(&path);
+        if refusal.code != "workbook_contains_wallet_material" || named {
+            return Err(refusal);
+        }
+        let mut workbook = Workbook::read(&path)?;
+        for sheet in &mut workbook.sheets {
+            for (row, column) in keys::repeated_labels(sheet) {
+                if let Some(cell) = sheet.rows.get_mut(&row).and_then(|r| r.get_mut(&column)) {
+                    cell.text.clear();
+                }
+            }
+        }
+        if Artifacts::extract(&workbook).contains_wallet_material(&workbook) {
+            return Err(refusal);
+        }
+    }
+    action(&path)
+}
+
 fn reject_wallet_material(path: &str) -> Result<(), AppError> {
     use super::workbook::{Artifacts, Workbook};
     let sensitive = if analysis::file_kind(path) == "delimited" {

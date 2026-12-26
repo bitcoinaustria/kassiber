@@ -716,6 +716,10 @@ pub trait Book: Send {
     fn inbox_batch(&mut self, _args: &Value, _apply: bool) -> Result<Value, AppError> {
         Err(not_implemented("wallets", "Smart Import"))
     }
+    /// Takes back the last confirmed group while this process remembers it.
+    fn inbox_undo(&mut self, _id: &str) -> Result<Value, AppError> {
+        Err(not_implemented("wallets", "Smart Import"))
+    }
     /// `ui.wallets.import_file` / `ui.wallets.import_samourai`: the import,
     /// then the local journal step for the book captured before it.
     fn desktop_import(
@@ -857,6 +861,26 @@ pub trait Book: Send {
         _column_map: Option<kassiber_wallets::file_import::ledger::ColumnMap>,
     ) -> Result<Value, AppError> {
         Err(not_implemented("wallets", "generic ledger import"))
+    }
+    /// One table with matched columns into a named wallet
+    /// (docs/reference/imports.md#matching-the-columns-of-any-table).
+    fn import_table(
+        &mut self,
+        _profile_id: &str,
+        _wallet: &str,
+        _file: std::path::PathBuf,
+        _plan: kassiber_wallets::file_import::table_match::Plan,
+        _keep: bool,
+    ) -> Result<Value, AppError> {
+        Err(not_implemented("wallets", "matched table import"))
+    }
+    /// What the active book knows about matching a table: its currency and
+    /// its remembered matchings.
+    fn table_memory(
+        &self,
+        _profile_id: &str,
+    ) -> Result<kassiber_wallets::file_import::table_match::Memory, AppError> {
+        Err(not_implemented("wallets", "table matching"))
     }
     fn document_target(
         &self,

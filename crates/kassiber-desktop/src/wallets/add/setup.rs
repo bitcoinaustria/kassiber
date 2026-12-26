@@ -500,12 +500,28 @@ fn set_ledger_file(a: &mut App, path: String) {
             a,
             Some(ledger_preview::Source {
                 filename: path,
-                bytes_b64: b64(&bytes),
+                content: ledger_preview::Content::Bytes(b64(&bytes)),
                 importable: true,
             }),
         ),
         Err(e) => stm(a).setup_error = Some(e.to_string()),
     }
+}
+
+/// A Smart Import file: by its path, or by the selection it was found in.
+pub(super) fn load_ledger_file(a: &mut App, shown: String, selection: Option<Value>) {
+    let Some(selection) = selection else {
+        return set_ledger_file(a, shown);
+    };
+    set_source_file(a, shown.clone());
+    ledger_preview::set_source(
+        a,
+        Some(ledger_preview::Source {
+            filename: shown,
+            content: ledger_preview::Content::Inbox(selection),
+            importable: true,
+        }),
+    );
 }
 
 /// `renderSourceFileSetup`.
@@ -568,66 +584,7 @@ fn source_file_setup(app: &App, tk: &Tk, sync_label: Option<String>) -> Vec<El> 
         out.extend(bisq_fields(app, tk));
     }
     if ledger {
-        let busy = st(app).template_pending;
-        out.push(
-            // `flex flex-wrap justify-between gap-2`: the hint is wider than the line, so the
-            // buttons wrap under it.
-            col()
-                .w_full()
-                .px(tk.r(0.75))
-                .py(tk.r(0.5))
-                .gap(tk.r(0.5))
-                .radius(tk.r(0.375))
-                .border(1.0, tk.border.alpha(tk.border.a * 0.7))
-                .border_layout()
-                .child(
-                    text(t("connections:add.genericLedger.templateHint"))
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg)
-                        .wrap()
-                        .w_full(),
-                )
-                .child(
-                    row()
-                        .gap(tk.r(0.5))
-                        .child({
-                            let b = button(
-                                tk,
-                                "add-template-xlsx",
-                                Variant::Outline,
-                                Size::Sm,
-                                None,
-                                &t(if busy {
-                                    "connections:add.genericLedger.templateWorking"
-                                } else {
-                                    "connections:add.genericLedger.downloadXlsx"
-                                }),
-                                !busy,
-                            );
-                            if busy {
-                                b
-                            } else {
-                                b.on_press(|a: &mut App| submit::download_template(a, "xlsx"))
-                            }
-                        })
-                        .child({
-                            let b = button(
-                                tk,
-                                "add-template-csv",
-                                Variant::Ghost,
-                                Size::Sm,
-                                None,
-                                &t("connections:add.genericLedger.downloadCsv"),
-                                !busy,
-                            );
-                            if busy {
-                                b
-                            } else {
-                                b.on_press(|a: &mut App| submit::download_template(a, "csv"))
-                            }
-                        }),
-                ),
-        );
+        out.push(template_links(tk, st(app).template_pending));
         if let Some(p) = ledger_preview::view(app, tk) {
             out.push(p);
         }
@@ -642,6 +599,31 @@ fn source_file_setup(app: &App, tk: &Tk, sync_label: Option<String>) -> Vec<El> 
         out.push(sync_after(app, tk, &l));
     }
     out
+}
+
+/// The blank template, for who has no file yet.
+fn template_links(tk: &Tk, busy: bool) -> El {
+    let link = |key: &str, label: &str, format: &'static str| {
+        let b = button(tk, key, Variant::Link, Size::Xs, None, &t(label), !busy);
+        if busy {
+            b
+        } else {
+            b.on_press(move |a: &mut App| submit::download_template(a, format))
+        }
+    };
+    let first = if busy {
+        "connections:add.genericLedger.templateWorking"
+    } else {
+        "connections:add.genericLedger.downloadXlsx"
+    };
+    row()
+        .gap(tk.r(1.))
+        .child(link("add-template-xlsx", first, "xlsx"))
+        .child(link(
+            "add-template-csv",
+            "connections:add.genericLedger.downloadCsv",
+            "csv",
+        ))
 }
 
 /// The generic formats whose files say whether a send's amount includes its fee

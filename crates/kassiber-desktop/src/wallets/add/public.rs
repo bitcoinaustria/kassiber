@@ -450,10 +450,10 @@ mod tests {
         a.route = crate::app::Route("/imports".into());
         a.locked = false;
         a.prefs.privacy = Privacy::HideAll;
-        super::super::open_inbox_export(&mut a, json!({}));
+        super::super::open_inbox_export(&mut a, json!({}), String::new());
         assert!(!a.ov.add_open);
         a.prefs.privacy = Privacy::Normal;
-        super::super::open_inbox_export(&mut a, json!({}));
+        super::super::open_inbox_export(&mut a, json!({}), String::new());
         assert!(st(&a).preview_pending && st(&a).job.is_none());
         let id = request_id(&a);
         result(&mut a, &id, json!([account()]));

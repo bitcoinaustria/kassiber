@@ -815,6 +815,9 @@ pub(super) fn map(
     let paired = cancellations(unique, &admitted)?;
     let mut mapped = vec![];
     for (index, event) in unique.iter().enumerate() {
+        if event.cancelled {
+            mapper.left_out("cancelled", 1);
+        }
         if !admitted[index] {
             continue;
         }

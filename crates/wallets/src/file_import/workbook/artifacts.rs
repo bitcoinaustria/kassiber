@@ -313,6 +313,48 @@ impl Artifacts {
         out.masked_cells = scan.keys.masked_cells;
         out
     }
+    /// Whether the workbook holds material that can spend bitcoin, in a cell,
+    /// a sheet name, a comment, a link or spread over adjoining cells.
+    /// `spends` judges one text.
+    pub(crate) fn holds_signing_material(
+        &self,
+        workbook: &Workbook,
+        spends: impl Fn(&str) -> bool,
+    ) -> bool {
+        self.signing
+            .iter()
+            .any(|found| found.kind != "bip39_word_list")
+            || workbook.sheets.iter().any(|sheet| {
+                let mut spread = String::new();
+                for (sheet_index, row, column) in &self.masked_cells {
+                    if *sheet_index == sheet.index {
+                        if let Some(cell) = sheet.cell(*row, *column) {
+                            spread.push_str(&cell.text);
+                            spread.push(' ');
+                        }
+                    }
+                }
+                super::keys::recovery_phrase(&spread)
+                    || spends(&sheet.name)
+                    || sheet.comments.iter().any(|comment| {
+                        spends(&comment.text) || comment.by.as_deref().is_some_and(&spends)
+                    })
+                    || sheet.hyperlinks.iter().any(|link| {
+                        [&link.target, &link.location]
+                            .into_iter()
+                            .flatten()
+                            .any(|text| spends(text))
+                            || spends(&link.display)
+                    })
+                    || sheet
+                        .rows
+                        .values()
+                        .flat_map(|row| row.values())
+                        .any(|cell| {
+                            spends(&cell.text) || cell.formula.as_deref().is_some_and(&spends)
+                        })
+            })
+    }
     /// Copies and ledger imports retain original bytes or unmasked text.
     /// Include non-cell text that does not participate in key matching.
     pub(crate) fn contains_wallet_material(&self, workbook: &Workbook) -> bool {

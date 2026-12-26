@@ -1523,6 +1523,7 @@ impl App {
                     | "wallets.detail.txs_more"
             )
             && !kind.starts_with("ui.wallets.inbox_")
+            && kind != "ui.wallets.table_match"
             && kind != "ui.reports.preview_layout"
             && kind != "ui.wallets.read_public_export"
             && kind != "ui.reports.private_origins"
@@ -2671,7 +2672,15 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn refuse(app: &mut App, id: &str, code: &str) {
-        let env = json!({"kind": "error", "schema_version": 1, "request_id": id, "error": {"code": code, "message": "The active book changed before the requested input was supplied", "retryable": true}});
+        refuse_as(
+            app,
+            id,
+            json!({"code": code, "message": "The active book changed before the requested input was supplied", "retryable": true}),
+        );
+    }
+
+    pub(crate) fn refuse_as(app: &mut App, id: &str, error: Value) {
+        let env = json!({"kind": "error", "schema_version": 1, "request_id": id, "error": error});
         app.local.push_back((
             0,
             Incoming::Record {

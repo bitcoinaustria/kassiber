@@ -807,7 +807,7 @@ Rows without an explicit type become `Buy`/`Sell` when a cash counterleg is
 present, or `Deposit`/`Withdrawal` by direction when only a valuation price/value
 is present. When the columns can't
 be recognized the import returns a `ledger_unrecognized` error (the desktop
-preview shows it and points you back at the template); the dry-run/preview
+opens the file's [columns](desktop.md) to match them); the dry-run/preview
 returns `confident: false` with the detected columns instead of raising. Template
 files are unaffected — they still take the native path.
 
@@ -834,13 +834,96 @@ rather than importing a satoshi column 1e8 too high. Headers that do name the
 unit (`BTC Amount`, `Sats Amount`, `L-BTC Amount`) are believed and converted;
 otherwise map an asset column or pass `amount_header_asset`.
 
-**A file that opens with a preamble cannot be mapped.** Kassiber takes the first
+**A file that opens with a preamble cannot be mapped by name.** Kassiber takes the first
 non-empty row as the header, so a bank-style export whose first line is the
 account holder or a date range has its columns misread. `analyze-file` detects
 this structurally (the row is narrower than the rows below it), reports
 `header_is_preamble: true` with `next_step.action = strip_preamble`, and withholds
 that row from an off-device model — its cells are a person's name and an account
-number, not column names. Delete the lines above the real header and re-run.
+number, not column names. Delete the lines above the real header and re-run,
+or [match the columns](#matching-the-columns-of-any-table), which looks below them.
+
+### Matching the columns of any table
+
+`ui.wallets.table_match` ([daemon](daemon.md#matching-a-table)) and `--plan` on
+the CLI read any CSV, TSV or XLSX table. Kassiber suggests what every column
+is, asks what the file leaves open, and shows each row as it would be booked.
+
+```
+kassiber wallets analyze-file --file export.csv --plan '{}' > match.json      # suggest, no DB
+kassiber wallets import-ledger ... --file export.csv --plan @match.json --dry-run
+kassiber wallets import-ledger ... --file export.csv --plan @match.json
+kassiber wallets inbox-plan --path export.csv --columns 1=match.json          # or as a file of a drop
+```
+
+The import is the one of [Smart Import](smart-import.md): the same comparison
+with the book, the same review for rows that may repeat one, the same undo in
+the desktop.
+
+It finds the sheet, the delimiter, the encoding and the header row below a
+title by itself. Columns are matched by their header (English and German) and
+by their cells. The figures go through the same normalizer as the template.
+
+**Asked, never assumed.** Rows stay `open` and out of the import until the plan
+answers:
+
+| Question | When |
+| --- | --- |
+| `date_order` | `03/04/2025`, and no day past the 12th in the column |
+| `decimal` | `1.820`, and neither the column nor another one's marks settle it |
+| `unit` | whole amounts from 21 up without a sats header, sats below 1, a unit Kassiber does not know, or a fee that could be coins or money |
+| `currency` | money without a currency |
+| `label` | a row type Kassiber does not know, a transfer without a sign, or an unknown status |
+| `no_type` | no column says what a row is |
+| `fee_included` | nothing shows whether an amount has its fee in it |
+
+**Units.** BTC, sats, mBTC, bits (µBTC), kSats and msat are converted exactly
+when the header, a unit column or the cell names them. Any other word for
+bitcoin (`nBTC`, `MSats`, `Tsd. Sats`) is asked, with no suggestion. An amount
+finer than 1 msat in a unit other than BTC or L-BTC stays out (`amount`).
+
+**Status.** With a status column only final rows are booked (`Completed`,
+`Ausgeführt`). Anything else Kassiber knows (`Pending`, `In Bearbeitung`,
+`Refunded`, `Cancelled`) is skipped. An unknown status, a blank or a number is
+a `label` question with the options `final` and `skip`; its `column` is the
+status column and the answer goes to `kinds`.
+
+A price per coin settles `fee_included` for fees in money: 0.01 x 60,000 is
+600, so a total of 601.20 has the fee of 1.20 in it. A plan that is sent back
+holds only what is settled, so it never answers a question by accident.
+
+**Left out**, and counted in `left_out`:
+
+- other coins and rows against a stablecoin (`unsupported_asset`);
+- rows priced in another currency than the book's (`currency`). Set the total,
+  the price and the fee to `ignore` to import them without a price;
+- a sign against the row's type (`no_direction`);
+- rows whose status is not final, and closing totals (`other`).
+
+Times without an offset are read as UTC unless the plan names a `timezone`.
+
+**Counted once.** Importing the file again, or after answering a question, adds
+only the missing rows. Every booked row keeps a digest of its file row. The
+same row under another reading (sats for BTC, day for month) stops the import
+with an `overlap` decision: `import` keeps the book's version, on the command
+line `--changed-rows skip`. To take the new reading, undo or roll back the first
+import.
+
+A table does not say which account it is from, or whose clock it kept. So each
+row is compared with the whole book, the wallet it goes to included: the same
+direction and a near amount within 26 hours is held for review with the row it
+may repeat. Exports and API syncs that come later are compared with the table
+the same way. A purchase the table itself shows leaving again, and coins that
+only passed through a wallet, are no repeat.
+
+**Remembered.** A finished import keeps the matching in the encrypted book,
+under the names and order of the header: columns, units and labels, no rows.
+The next file with these columns asks nothing, unless its figures contradict
+it. The last 64 are kept; wiping a book's data deletes them.
+
+Files with keys or recovery words are refused. A column that only repeats a
+few words (`Deposit`, `Sell`) is not taken for a phrase here. A run of five or
+more different words with a valid checksum is.
 
 ### Mapping the columns yourself (`--column-map`)
 
@@ -2091,8 +2174,8 @@ responses into the same sanitized bundle shape internally. A prebuilt local
 bundle file is still accepted for advanced/import-script workflows.
 A file may also contain a bare history list or a successful RPC `result`
 with nonempty Wasabi history rows (`tx`, `datetime`, `amount`). For an empty
-history use `{"gethistory":[]}`. Smart Import recognizes native history rows
-and opens manual file setup. Select the destination wallet and file there.
+history use `{"gethistory":[]}`. Smart Import plans a file with native history
+rows, into the wallet that already has its transactions if there is one.
 Native Wallet.json backups and RPC errors are refused. A failed optional
 `getwalletinfo` alongside usable history sets `wasabi_wallet_info_unavailable`
 in the result. A bundle needs at least one recognized section. Omit

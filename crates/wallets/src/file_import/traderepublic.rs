@@ -21,15 +21,22 @@ const REQUIRED: &[&str] = &[
     "transaction_id",
 ];
 
-/// The export came with commas and, for a while, with semicolons.
 pub(super) fn load(file: &str) -> Result<Vec<csv::Row>, AppError> {
-    read_text(&csv::read_text(file)?)
+    parse(rows(&csv::read_text(file)?)?)
 }
 
-fn read_text(text: &str) -> Result<Vec<csv::Row>, AppError> {
+/// The export came with commas and, for a while, with semicolons.
+pub(super) fn delimiter(text: &str) -> char {
     let header = text.lines().next().unwrap_or_default();
-    let delimiter = if header.contains(';') { ';' } else { ',' };
-    parse(csv::rows_delimited(text, delimiter)?)
+    if header.contains(';') {
+        ';'
+    } else {
+        ','
+    }
+}
+
+pub(super) fn rows(text: &str) -> Result<Vec<csv::Row>, AppError> {
+    csv::rows_delimited(text, delimiter(text))
 }
 
 pub(super) fn parse(rows: Vec<csv::Row>) -> Result<Vec<csv::Row>, AppError> {

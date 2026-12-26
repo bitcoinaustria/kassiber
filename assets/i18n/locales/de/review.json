@@ -1150,11 +1150,9 @@
   },
   "imports": {
     "connections": "Wallets & Quellen",
-    "sourcesHeading": "Verbindungsquellen",
-    "sourcesSubHeading": "Wähle den Quelltyp. Nur Watch-only- oder Read-only-Abläufe gehören hierher.",
-    "actionConfigure": "Konfigurieren",
-    "actionSetup": "Einrichten",
-    "actionPlanned": "Geplant"
+    "actionPlanned": "Geplant",
+    "early": "Im Aufbau",
+    "statementHint": "CSV oder CAMT.053, als Beleg für deine Käufe"
   },
   "inbox": {
     "updating": "Buchhaltung wird aktualisiert…",

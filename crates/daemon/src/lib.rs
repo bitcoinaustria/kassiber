@@ -163,9 +163,11 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.source_funds.evidence.inspect",
     "ui.diagnostics.replay_bundle.export",
     "ui.wallets.import_preview",
+    onboarding::TABLE_MATCH,
     "ui.wallets.inbox_preview",
     "ui.wallets.inbox_plan",
     "ui.wallets.inbox_apply",
+    "ui.wallets.inbox_undo",
     "ui.wallets.output_descriptor",
     "ui.wallets.read_public_export",
     kassiber_wallets::transaction_bytes::KIND,
@@ -364,6 +366,7 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.push("ui.wallets.import_samourai");
     kinds.push("ui.wallets.ledger_preview");
     kinds.push("ui.wallets.import_preview");
+    kinds.push(onboarding::TABLE_MATCH);
     kinds.push("ui.wallets.analyze_file");
     kinds.extend(imports::KINDS);
     kinds.extend(wallets::KINDS.iter().copied().filter(|k| {
@@ -1122,6 +1125,7 @@ impl Daemon {
                     | "ui.wallets.addresses"
                     | "ui.wallets.inbox_plan"
                     | "ui.wallets.inbox_apply"
+                    | "ui.wallets.inbox_undo"
                     | "ui.reports.private_origins"
                     | kassiber_wallets::transaction_bytes::KIND
                     | kassiber_wallets::payment_path::SIGNERS
@@ -1209,6 +1213,7 @@ impl Daemon {
                 false,
             ));
         }
+        args = imports::resolve_inbox(&kind_text, args)?;
         if extensions::KINDS.contains(&kind_text.as_str()) {
             let payload = extensions::handle(&kind_text, args.as_ref())?;
             return Ok((
