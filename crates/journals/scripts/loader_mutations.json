@@ -1382,8 +1382,8 @@
   {
     "id": "JL-owned-activation",
     "file": "crates/journals/src/loader/ownership.rs",
-    "find": "if !rows.iter().any(|row| {",
-    "replace": "if rows.iter().any(|row| {",
+    "find": "if !chain && wasabi.is_empty() {",
+    "replace": "if chain && wasabi.is_empty() {",
     "expect_failing": [
       "native_loader_matches_python_database_bytes"
     ],
@@ -1502,8 +1502,8 @@
   {
     "id": "JL-owned-derived-source",
     "file": "crates/journals/src/loader/ownership.rs",
-    "find": "\"derived\"",
-    "replace": "\"derived_history\"",
+    "find": "} else {\n                    \"derived\"\n                },",
+    "replace": "} else {\n                    \"derived_history\"\n                },",
     "expect_failing": [
       "native_loader_matches_python_database_bytes"
     ],

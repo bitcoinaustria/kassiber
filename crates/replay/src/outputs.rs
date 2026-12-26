@@ -109,6 +109,8 @@ const QUARANTINE_REASONS: &[&str] = &[
     "rail_policy_required",
     "source_overlap_quantity_unresolved",
     "transfer_pair_dependency_blocked",
+    "recorded_transfer_authority_conflict",
+    "owned_fanout_unresolved",
     "custody_gap_review_required",
     "custody_interpreter_blocked",
     "capacity_source_suspense_required",
@@ -347,22 +349,33 @@ impl Context<'_, '_, '_> {
             return Ok((*constant).to_owned());
         }
         let parts: Vec<&str> = text.split(':').collect();
-        // A shared residual or answer names a particular slice of a sender.
-        // Recreate the structure from validated fields. Both the original
-        // transaction and the answer id are private identifiers.
-        let start = |s: &str| {
+        // Rebuild slice locations from pseudonymous identifiers and
+        // canonical unsigned integers. Never copy an entire claim id.
+        let number = |s: &str| {
             s.parse::<u64>()
                 .ok()
                 .filter(|n| n.to_string() == s)
                 .ok_or_else(|| self.refuse())
         };
         match parts.as_slice() {
+            // An automatic transfer with an explicit fee slice
+            // (custody/src/interpretation/pairs.rs).
+            ["pair", out, incoming, ordinal, "fee", offset, amount] => {
+                return Ok(format!(
+                    "pair:{}:{}:{}:fee:{}:{}",
+                    self.id(out)?,
+                    self.id(incoming)?,
+                    number(ordinal)?,
+                    number(offset)?,
+                    number(amount)?
+                ));
+            }
             ["shared", txid, "residual", hash, offset] => {
                 return Ok(format!(
                     "shared:{}:residual:{}:{}",
                     self.id(txid)?,
                     self.digest(hash)?,
-                    start(offset)?
+                    number(offset)?
                 ));
             }
             ["shared-answer", answer, hash, offset] => {
@@ -370,7 +383,7 @@ impl Context<'_, '_, '_> {
                     "shared-answer:{}:{}:{}",
                     self.id(answer)?,
                     self.digest(hash)?,
-                    start(offset)?
+                    number(offset)?
                 ));
             }
             _ => {}
@@ -672,6 +685,42 @@ mod tests {
             )])],
         )];
         assert!(project(&recomputed, &Mode::Validate(&generated)).is_ok());
+    }
+
+    #[test]
+    fn automatic_transfer_fee_locations_validate_both_ids_and_the_slice() {
+        let p = Pseudonymizer::new([3; 32]);
+        let projection = Projection::new(&p);
+        let context = Context {
+            mode: &Mode::Map(&projection),
+            table: "journal_quantity_balances",
+            column: "location_id",
+        };
+        let mapped = context
+            .location("pair:send:receive:0:fee:10000000:100000")
+            .unwrap();
+        assert_eq!(
+            mapped,
+            format!(
+                "pair:{}:{}:0:fee:10000000:100000",
+                p.id("send"),
+                p.id("receive")
+            )
+        );
+        let check = Context {
+            mode: &Mode::Validate(&projection.generated()),
+            ..context
+        };
+        assert_eq!(check.location(&mapped).unwrap(), mapped);
+        assert!(check
+            .location(&mapped.replace(&p.id("send"), "send"))
+            .is_err());
+        assert!(check
+            .location(&mapped.replace(&p.id("receive"), "receive"))
+            .is_err());
+        assert!(context
+            .location("pair:send:receive:0:fee:private:100000")
+            .is_err());
     }
 
     #[test]

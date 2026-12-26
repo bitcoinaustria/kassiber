@@ -433,6 +433,14 @@ fn source_filter(
 /// `_source_filter_sql`: `_filter_values` drops blanks and duplicates.
 fn filter_sql(filter: &SourceFilter, params: &mut Vec<SqlValue>) -> String {
     let mut clauses = Vec::new();
+    // An offline watch wallet can now hold file coins. An empty backend
+    // filter must not present them as an observer's sync or checkpoint.
+    if !filter
+        .iter()
+        .any(|(key, values)| *key == "backend_kind" && values.iter().any(|v| v == "wasabi_bundle"))
+    {
+        clauses.push("backend_kind IS NOT 'wasabi_bundle'".to_owned());
+    }
     for (column, values) in filter {
         let mut normalized: Vec<String> = Vec::new();
         for value in values {

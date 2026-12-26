@@ -11,6 +11,10 @@ lane to inspect events. A gap counts a documented missing-history reason.
 An idle period or a zero gap count cannot establish coverage or tax readiness.
 Paired movements count once across lanes. Use the bucket totals.
 
+Wasabi history with matching watch keys and a current coin list can explain
+an own-wallet remix offline. Ask the owner about residuals or receipts.
+Never infer payments or other participants from the round.
+
 ## Processing order
 
 Standard sequence:

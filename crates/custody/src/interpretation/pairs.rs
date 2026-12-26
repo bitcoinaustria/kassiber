@@ -192,6 +192,12 @@ fn block_pair(
         let row = &pair[side];
         let id = anchor(row);
         let mut detail = detail.clone();
+        if reason == "recorded_transfer_authority_conflict" {
+            // Neither file is authoritative. Name the other leg so review
+            // can find an explicit dismissal without asserting authority.
+            detail["counterpart_transaction_id"] =
+                json!(anchor(&pair[if paired { "out" } else { "in" }]));
+        }
         if paired {
             detail["paired_leg"] = json!(true);
         }
@@ -249,6 +255,7 @@ pub(super) fn compile_with_proofs(
             proofs,
             exchange_proofs,
             &Default::default(),
+            &Default::default(),
         );
     }
     let endpoints: BTreeSet<_> = pairs
@@ -274,8 +281,10 @@ pub(super) fn compile_with_proofs(
         proofs,
         exchange_proofs,
         &exchange_lightning::imports(snapshot),
+        &super::wasabi::proofs(snapshot, context)?,
     )
 }
+#[allow(clippy::too_many_arguments)]
 pub(super) fn compile_with_scopes(
     pairs: &[&Value],
     context: &Context,
@@ -284,6 +293,7 @@ pub(super) fn compile_with_scopes(
     proofs: &BTreeMap<(String, String), NativeTransitionProof>,
     exchange_proofs: &exchange::Proofs,
     imports: &exchange_lightning::Imports,
+    wasabi: &super::wasabi::Proofs,
 ) -> Result<Value, String> {
     let _span = crate::timing::span("interpretation.pairs");
     let fanout = exact_fanout(pairs, context, scopes)?;
@@ -360,6 +370,17 @@ pub(super) fn compile_with_scopes(
             continue;
         }
         let name = source_name(pair);
+        let wasabi_fee = wasabi
+            .get(&(out_id.clone(), in_id.clone()))
+            .filter(|(sh, th, _)| {
+                !inconsistent.contains(&out_id)
+                    && !failed.contains(&out_id)
+                    && name == "row_matched"
+                    && absent(requested(pair))
+                    && *sh == source["quantity_hash"]
+                    && *th == target["quantity_hash"]
+            })
+            .map(|(_, _, fee)| *fee);
         let exact_transition = name == "native_htlc_transition"
             && proofs
                 .get(&(out_id.clone(), in_id.clone()))
@@ -410,7 +431,11 @@ pub(super) fn compile_with_scopes(
         let exact_fanout = name == "recorded_fanout" && fanout.contains(&text(&pair["group_id"]));
         // An exchange move whose proof fails, alone or as a group, keeps the
         // hold of the row match it was promoted from.
+        // A batched send with an outside payee can reach the ownership
+        // deriver instead of recorded fan-out. A real Wasabi receipt still
+        // needs the same proof, or the whole send must stay under review.
         let chain_candidate = (matches!(name.as_str(), "row_matched" | "recorded_fanout")
+            || (name == "ownership_derived" && super::wasabi::keyed(incoming))
             || (name == exchange::SOURCE && !exact_exchange)
             || (name == bark::SOURCE && !exact_bark)
             || (name == btcpay_chain::SOURCE && !exact_btcpay))
@@ -421,6 +446,7 @@ pub(super) fn compile_with_scopes(
                 Some("bitcoin" | "liquid")
             );
         if chain_candidate
+            && wasabi_fee.is_none()
             && source["authoritative_chain_observation"]
                 != target["authoritative_chain_observation"]
         {
@@ -432,11 +458,11 @@ pub(super) fn compile_with_scopes(
                 };
             quarantines.push(quarantine(row,id,"recorded_transfer_authority_conflict",&json!({"pairing_source":name,"authoritative_transaction_id":authoritative,"observation_authority_reason":observation["observation_authority_reason"],"required_for":"authoritative_same_event_wallet_observation"}))?);
             blocked.insert(id.clone());
-            // A Bark or coinos v3 on-chain move is the other half of the
-            // observed transaction: neither leg books alone until reviewed.
+            // Neither half of these same-event moves can book alone.
             if crate::graph::is_bark_onchain_row(out)
                 || crate::graph::is_bark_onchain_row(incoming)
                 || coinosv3_row(row)
+                || super::wasabi::keyed(row)
             {
                 quarantines.push(quarantine(
                     authoritative_row,
@@ -449,6 +475,27 @@ pub(super) fn compile_with_scopes(
                 )?);
                 blocked.insert(authoritative.clone());
             }
+            continue;
+        }
+        // A stale observation must not fall through as a file-to-file
+        // match just because it has lost chain authority.
+        if chain_candidate
+            && wasabi_fee.is_none()
+            && !truth(&source["authoritative_chain_observation"])
+            && !truth(&target["authoritative_chain_observation"])
+            && ((super::wasabi::keyed(out)
+                && (super::wasabi::keyed(incoming)
+                    || !incoming["observation_authority_version"].is_null()))
+                || (super::wasabi::keyed(incoming)
+                    && !out["observation_authority_version"].is_null()))
+        {
+            block_pair(
+                pair,
+                "recorded_transfer_authority_conflict",
+                json!({"pairing_source":name,"required_for":"verified_wallet_legs"}),
+                &mut blocked,
+                &mut quarantines,
+            )?;
             continue;
         }
         if chain_candidate
@@ -488,6 +535,7 @@ pub(super) fn compile_with_scopes(
             continue;
         }
         if name != "channel_lifecycle"
+            && wasabi_fee.is_none()
             && !exact_recorded
             && !exact_fanout
             && !exact_native
@@ -535,7 +583,9 @@ pub(super) fn compile_with_scopes(
                 | "submarine-swap"
                 | "swap-refund"
         );
-        let requested = if absent(requested(pair)) {
+        let requested = if let Some(fee) = wasabi_fee {
+            available_target + fee
+        } else if absent(requested(pair)) {
             if transition_kind {
                 available_source
             } else {
@@ -622,7 +672,9 @@ pub(super) fn compile_with_scopes(
             slice(&source["quantity_hash"], ss, ss + amount),
             "internal_verified",
             true,
-            if name.is_empty() {
+            if wasabi_fee.is_some() {
+                "wasabi_key_confirmed_counterpart"
+            } else if name.is_empty() {
                 "row_matched"
             } else {
                 &name
@@ -818,6 +870,7 @@ mod tests {
             &scopes,
             &proofs,
             &BTreeMap::new(),
+            &Default::default(),
             &Default::default(),
         )
         .unwrap_or_else(|code| json!({"error_code":code}));
