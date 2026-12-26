@@ -1130,12 +1130,25 @@ pub(super) fn apply(
     ] {
         set(&mut result, key, Py::from(n));
     }
-    // Until the first chain refresh, a keyed Wasabi wallet still has a
-    // file inventory. Never let a bundle replace an observer's inventory.
-    let file_inventory = !synced || (matches!(kind.as_str(), "descriptor" | "xpub")
-        && !truthy(field(&config, "last_synced_at"))
-        && !conn.query_row("SELECT EXISTS(SELECT 1 FROM wallet_utxo_refreshes WHERE wallet_id=?1 AND backend_kind IS NOT 'wasabi_bundle'
-            UNION ALL SELECT 1 FROM wallet_utxos WHERE wallet_id=?1 AND backend_kind IS NOT 'wasabi_bundle')", [&wallet.id], |r| r.get::<_,bool>(0)).map_err(database_error)?);
+    // A wallet kind alone does not establish a watch key. Only a usable
+    // mainnet watch plan can take file inventory before its first sync.
+    let can_watch = || {
+        serde_json::from_str::<Json>(&original)
+            .ok()
+            .and_then(|cfg| crate::descriptors::load(&cfg).ok().flatten())
+            .is_some_and(|plan| plan.chain == "bitcoin" && plan.network == "main")
+    };
+    let has_observer = "SELECT EXISTS(
+        SELECT 1 FROM wallet_utxo_refreshes WHERE wallet_id=?1 AND backend_kind IS NOT 'wasabi_bundle'
+        UNION ALL SELECT 1 FROM wallet_utxos WHERE wallet_id=?1 AND backend_kind IS NOT 'wasabi_bundle')";
+    let file_inventory = !synced
+        || (bundle.coin_sections
+            && matches!(kind.as_str(), "descriptor" | "xpub")
+            && !truthy(field(&config, "last_synced_at"))
+            && can_watch()
+            && !conn
+                .query_row(has_observer, [&wallet.id], |r| r.get::<_, bool>(0))
+                .map_err(database_error)?);
     if bundle.coin_sections && file_inventory {
         let original = kassiber_pytext::loads(&original)
             .map_err(|e| AppError::new("internal_error", e.to_string()))?;
