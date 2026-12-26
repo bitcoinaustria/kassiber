@@ -280,6 +280,12 @@ pub(super) fn header(field: Field, words: &[String]) -> i32 {
 pub(super) fn quiet(words: &[String]) -> bool {
     any(QUIET, words)
 }
+/// An asset class is a guard on the ticker, never the ticker itself.
+pub(super) fn asset_class(words: &[String]) -> bool {
+    matches!(words, [a, b] if a == "asset" && (b == "class" || b == "type"))
+        || matches!(words, [s] if s == "anlageklasse")
+}
+
 /// The coin or currency a header names (`Betrag BTC`, `Fee (EUR)`).
 pub(super) fn unit(words: &[String]) -> Option<String> {
     if odd_unit(words) {

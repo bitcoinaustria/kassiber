@@ -2725,10 +2725,10 @@
         ]
       },
       "traderepublic": {
-        "description": "Bitcoin-Zeilen der Transaktions-CSV mit exakten Handelspreisen.",
+        "description": "Kryptotransaktionen mit Ticker und Handelspreis aus der CSV.",
         "details": [
-          "Käufe, Verkäufe, Sparpläne und Bitcoin-Transfers werden zu Kontobewegungen",
-          "Geld, Wertpapiere und andere Kryptowerte in der Datei bleiben außen vor"
+          "Käufe, Verkäufe, Sparpläne und Krypto-Transfers werden zu Kontobewegungen",
+          "Geld und Wertpapiere bleiben außen vor"
         ]
       },
       "pocket-bitcoin": {
@@ -3273,7 +3273,7 @@
       "date": "Datum nicht lesbar",
       "amount": "Menge fehlt oder ist nicht lesbar",
       "asset": "Coin nicht lesbar",
-      "unsupported_asset": "Anderer Coin",
+      "unsupported_asset": "Coin oder Handelspaar nicht unterstützt",
       "zero": "Menge ist null",
       "no_direction": "Eingang oder Ausgang unklar",
       "currency": "Währung unbekannt",

@@ -2725,10 +2725,10 @@
         ]
       },
       "traderepublic": {
-        "description": "Bitcoin rows of the transaction CSV with exact trade pricing.",
+        "description": "Crypto transactions with tickers and trade prices from the CSV.",
         "details": [
-          "Buys, sales, savings plans and Bitcoin transfers become account activity",
-          "Cash, securities and other crypto in the file are left out"
+          "Buys, sales, savings plans and crypto transfers become account activity",
+          "Cash and securities are left out"
         ]
       },
       "pocket-bitcoin": {
@@ -3273,7 +3273,7 @@
       "date": "Date not readable",
       "amount": "Amount missing or not readable",
       "asset": "Coin not readable",
-      "unsupported_asset": "Another coin",
+      "unsupported_asset": "Unsupported asset or pair",
       "zero": "Amount is zero",
       "no_direction": "In or out is not clear",
       "currency": "Currency unknown",

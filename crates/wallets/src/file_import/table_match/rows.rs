@@ -1,6 +1,6 @@
 //! Every row of the table: as it would be booked, or why it stays out.
 //!
-//! The figures go to [`ledger::record`] as text on the ledger's own row
+//! The figures go to [`ledger::record_for`] as text on the ledger's own row
 //! shape; this module only decides which cell is which.
 use super::*;
 use columns::Unit;
@@ -179,8 +179,16 @@ struct Leg {
     negative: bool,
 }
 impl Leg {
-    fn bitcoin(&self) -> bool {
-        values::bitcoin(&self.code)
+    fn asset(&self) -> &str {
+        if self.code == "SATS" {
+            "BTC"
+        } else {
+            &self.code
+        }
+    }
+
+    fn crypto(&self) -> bool {
+        assets::accepts_crypto_ticker(self.asset())
     }
 }
 
@@ -404,12 +412,6 @@ impl Reader<'_> {
             return Ok(None);
         };
         let named = self.columns.row_asset(line, field);
-        // Another coin's row asks nothing.
-        if let Some(code) = &named {
-            if field == Field::Amount && !values::bitcoin(code) {
-                return Err(Stop::Skip("unsupported_asset"));
-            }
-        }
         let Some((number, text)) = self.figure(line, field, "amount", asks)? else {
             return Ok(None);
         };
@@ -417,6 +419,33 @@ impl Reader<'_> {
             return Ok(None);
         }
         let negative = number.negative();
+        let column = &self.columns.list[at].unit;
+        let stated = match column {
+            Unit::Is(code) => Some(code),
+            _ => None,
+        };
+        if named.is_none() && number.unit.is_none() && self.at(Field::Asset).is_some() {
+            return Err(Stop::Fail("asset"));
+        }
+        let header = self.columns.header_unit(at);
+        check_units(
+            [
+                named.as_ref(),
+                number.unit.as_ref(),
+                stated,
+                header.as_ref(),
+            ],
+            "asset",
+        )?;
+        if let Some(at) = self.at(Field::Pair) {
+            let (base, quote) = values::pair(line.get(Some(at))).ok_or(Stop::Fail("asset"))?;
+            if !values::fiat(&quote) {
+                return Err(Stop::Skip("unsupported_asset"));
+            }
+            if field == Field::Amount && named.as_ref() != Some(&base) {
+                return Err(Stop::Fail("asset"));
+            }
+        }
         // The row's own word counts for what the coin is; for how it is
         // counted the cell's comes first, then a counting unit of the row,
         // then the column's.
@@ -442,6 +471,12 @@ impl Reader<'_> {
             _ => return Err(Stop::Fail("asset")),
         };
         if !values::bitcoin(&unit) {
+            if !values::fiat(&unit) {
+                if !assets::accepts_crypto_ticker(&unit) {
+                    return Err(Stop::Fail("asset"));
+                }
+                check_quantity(&text, &unit, "amount")?;
+            }
             return Ok(Some(Leg {
                 text,
                 code: unit.clone(),
@@ -698,6 +733,14 @@ impl Reader<'_> {
         if !dated && first.is_some_and(|c| words::sum_line(c)) {
             return Err(Stop::Skip("other"));
         }
+        if let Some(at) = self.columns.asset_class {
+            if !matches!(
+                line.get(Some(at)).to_ascii_uppercase().as_str(),
+                "CRYPTO" | "CRYPTOCURRENCY" | "KRYPTO"
+            ) {
+                return Err(Stop::Skip("unsupported_asset"));
+            }
+        }
         let mut unknown = None;
         for &at in &self.columns.status {
             let status = line.get(Some(at));
@@ -718,11 +761,15 @@ impl Reader<'_> {
             let sent = self.leg(line, Field::Sent, asks)?;
             match (received, sent) {
                 (None, None) => return Err(Stop::Skip("zero")),
-                (Some(a), Some(b)) if a.bitcoin() && b.bitcoin() => {
-                    return Err(Stop::Fail("other"))
+                (Some(a), Some(b)) if a.crypto() && b.crypto() => {
+                    return Err(if a.asset() == b.asset() {
+                        Stop::Fail("other")
+                    } else {
+                        Stop::Skip("unsupported_asset")
+                    })
                 }
-                (Some(a), other) if a.bitcoin() => (a, other, Some(true)),
-                (other, Some(b)) if b.bitcoin() => (b, other, Some(false)),
+                (Some(a), other) if a.crypto() => (a, other, Some(true)),
+                (other, Some(b)) if b.crypto() => (b, other, Some(false)),
                 _ => return Err(Stop::Skip("unsupported_asset")),
             }
         } else {
@@ -734,7 +781,7 @@ impl Reader<'_> {
                     Stop::Skip("zero")
                 });
             };
-            if !leg.bitcoin() {
+            if !leg.crypto() {
                 return Err(Stop::Skip("unsupported_asset"));
             }
             let way = self.columns.signed.then_some(!leg.negative);
@@ -759,7 +806,7 @@ impl Reader<'_> {
         }
         // Shown even while a question holds the row back.
         row.unit = Some(leg.unit.clone());
-        row.asset = Some(if leg.code == "LBTC" { "LBTC" } else { "BTC" }.into());
+        row.asset = Some(leg.asset().into());
         if !leg.text.is_empty() && !asks.iter().any(|(_, q)| q.kind == "unit") {
             row.amount = coins(&leg.text, &leg.code);
         }
@@ -838,8 +885,17 @@ impl Reader<'_> {
         out[format!("{side} Amount")] = json!(leg.text);
         let mut cash = money.clone();
         if let Some((text, code)) = &fee {
-            if values::bitcoin(code) {
-                if !inbound {
+            let mut charge = text.as_str();
+            if !values::fiat(code) {
+                if inbound && !values::bitcoin(code) {
+                    // The file may already show the net quantity received.
+                    match self.columns.given.amount_includes_fee {
+                        Some(true) => charge = "0",
+                        Some(false) if !less(text, code, &leg) => return Err(Stop::Fail("fee")),
+                        Some(false) => (),
+                        None => asks.push(("fee", fee_question(self.at(Field::Fee)))),
+                    }
+                } else if !inbound {
                     match self.columns.given.amount_includes_fee {
                         Some(included) => {
                             if included && !less(text, code, &leg) {
@@ -877,7 +933,7 @@ impl Reader<'_> {
                     None => asks.push(("fee", fee_question(self.at(Field::Fee)))),
                 }
             }
-            out["Fee Amount"] = json!(text);
+            out["Fee Amount"] = json!(charge);
             out["Fee Asset"] = json!(code);
         }
         if let Some((total, currency, from_price)) = cash {
@@ -911,7 +967,8 @@ impl Reader<'_> {
             rest: None,
             original: None,
         };
-        let record = ledger::record(input, line.at).map_err(|error| Stop::Fail(reason(&error)))?;
+        let record = ledger::record_for(input, line.at, Some(leg.asset()))
+            .map_err(|error| Stop::Fail(reason(&error)))?;
         // What the import does next, so that no row can fail the whole file.
         normalize(&record).map_err(|error| Stop::Fail(reason(&error)))?;
         row.amount = record.data["amount"].as_str().and_then(plain);
@@ -934,11 +991,28 @@ impl Reader<'_> {
         }
         let at = self.at(Field::Fee).expect("a figure has a column");
         let cell = line.get(self.at(Field::FeeAsset));
+        let named = if cell.is_empty() {
+            None
+        } else {
+            Some(values::declared(cell).ok_or(Stop::Fail("fee"))?)
+        };
+        let stated = match &self.columns.list[at].unit {
+            Unit::Is(code) | Unit::Row(Some(code)) => Some(code),
+            _ => None,
+        };
+        let header = self.columns.header_unit(at);
+        check_units(
+            [
+                named.as_ref(),
+                number.unit.as_ref(),
+                stated,
+                header.as_ref(),
+            ],
+            "fee",
+        )?;
         let code = match (&number.unit, &self.columns.list[at].unit) {
             (Some(unit), _) | (_, Unit::Is(unit)) => unit.clone(),
-            (_, Unit::Row(_)) if !cell.is_empty() => {
-                values::ticker(cell).ok_or(Stop::Fail("fee"))?
-            }
+            (_, Unit::Row(_)) if named.is_some() => named.ok_or(Stop::Fail("fee"))?,
             (_, Unit::Row(Some(unit))) => unit.clone(),
             (_, Unit::Coins) => leg.unit.clone(),
             (_, Unit::Open(options, likely)) => {
@@ -951,6 +1025,7 @@ impl Reader<'_> {
                 ));
                 return Ok(None);
             }
+            (_, Unit::Row(None)) => return Err(Stop::Fail("fee")),
             // The trade's currency; a fee in money needs one.
             _ => match currency {
                 Some(code) => code.clone(),
@@ -959,15 +1034,49 @@ impl Reader<'_> {
             },
         };
         if values::bitcoin(&code) {
-            return in_coins(text, &code, "BTC")
+            if !values::bitcoin(leg.asset())
+                || (code == "LBTC") != (leg.asset() == "LBTC")
+                    && values::per_coin(&code) == Some("1")
+            {
+                return Err(Stop::Fail("fee"));
+            }
+            return in_coins(text, &code, leg.asset())
                 .map(Some)
                 .ok_or(Stop::Fail("fee"));
         }
         if !values::fiat(&code) {
-            return Err(Stop::Fail("fee"));
+            if code != leg.asset() {
+                return Err(Stop::Fail("fee"));
+            }
+            check_quantity(&text, &code, "fee")?;
         }
         Ok(Some((text, code)))
     }
+}
+
+/// A Bitcoin denomination can refine BTC, but an amount or fee cannot
+/// change its ticker between the column, the asset cell and the number.
+fn check_units(codes: [Option<&String>; 4], reason: &'static str) -> Result<(), Stop> {
+    let mut codes = codes.into_iter().flatten();
+    if let Some(first) = codes.next() {
+        if codes.any(|other| first != other && !(values::bitcoin(first) && values::bitcoin(other)))
+        {
+            return Err(Stop::Fail(reason));
+        }
+    }
+    Ok(())
+}
+
+/// Check before ledger arithmetic can shorten the original digits.
+fn check_quantity(text: &str, code: &str, field: &'static str) -> Result<(), Stop> {
+    if text.is_empty() {
+        return Ok(());
+    }
+    let Some(PriceNumber::Finite(amount)) = parse(text) else {
+        return Err(Stop::Fail(field));
+    };
+    assets::exact_units(code, field, &amount).map_err(|_| Stop::Fail(field))?;
+    Ok(())
 }
 
 fn line_header(columns: &Columns, at: usize) -> String {

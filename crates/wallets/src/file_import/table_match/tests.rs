@@ -212,10 +212,10 @@ fn a_fee_is_counted_once() {
 }
 
 #[test]
-fn other_coins_and_currencies_stay_out_without_a_question() {
-    let coins = suggest("Date,Type,Coin,Amount,Total EUR\n2025-01-02,Buy,BTC,0.01,600\n2025-01-03,Buy,ETH,1000,3000\n2025-01-04,Stake,ETH,2,\n");
-    assert_eq!(booked(&coins, "status"), ["ready", "skipped", "skipped"]);
-    assert_eq!(booked(&coins, "reason")[1], "unsupported_asset");
+fn crypto_trades_keep_their_asset_but_swaps_and_foreign_cash_stay_out() {
+    let coins = suggest("Date,Type,Coin,Amount,Total EUR\n2025-01-02,Buy,BTC,0.01,600\n2025-01-03,Buy,ETH,1000,3000\n");
+    assert_eq!(booked(&coins, "status"), ["ready", "ready"]);
+    assert_eq!(booked(&coins, "asset"), ["BTC", "ETH"]);
     assert_eq!(questions(&coins), Vec::<&str>::new());
     let pairs = suggest("Date,Side,Pair,Filled,Total\n2025-01-02,buy,BTC/EUR,0.01,600\n2025-01-03,buy,BTC/USDT,0.01,600\n");
     assert_eq!(booked(&pairs, "status"), ["ready", "skipped"]);
@@ -223,6 +223,87 @@ fn other_coins_and_currencies_stay_out_without_a_question() {
     let dollars = suggest("Date,Type,BTC,Total USD\n2025-01-02,Buy,0.01,600\n");
     assert_eq!(booked(&dollars, "reason"), ["currency"]);
     assert_eq!(suggest(NO_CURRENCY)["questions"][0]["suggestion"], "EUR");
+}
+
+#[test]
+fn explicit_crypto_units_survive_preview_and_plan_replay() {
+    for (heading, cells, expected) in [
+        ("Amount ETH", "0.12", "ETH"),
+        ("ETH", "0.12", "ETH"),
+        ("Amount,Asset Class,Symbol", "0.12,CRYPTO,SOL", "SOL"),
+        ("Amount (NEAR)", "0.12", "NEAR"),
+        ("Amount", "0.12 SOL", "SOL"),
+        ("Amount", "0.12 NEAR", "NEAR"),
+        ("Amount,Ticker", "0.12,near", "NEAR"),
+        ("Amount,Symbol", "0.12,eth", "ETH"),
+        ("Amount,Asset", "0.12,1000SHIB", "1000SHIB"),
+        ("Amount", "0.12 1000SHIB", "1000SHIB"),
+        ("Amount (1000SHIB)", "0.12", "1000SHIB"),
+        ("Amount,Currency", "0.12,ETH", "ETH"),
+    ] {
+        let text = format!("Date,Type,{heading}\n2025-01-03,Deposit,{cells}\n");
+        let preview = suggest(&text);
+        for found in [&preview, &ask(&text, preview["plan"].clone(), &euro())] {
+            assert_eq!(booked(found, "status"), ["ready"], "{text} {found}");
+            assert_eq!(booked(found, "asset"), [expected], "{text} {found}");
+            assert_eq!(booked(found, "amount"), ["0.12"]);
+        }
+    }
+    let signed = suggest("Date,Amount,Ticker\n2025-01-03,0.12,ETH\n2025-01-04,-42,SOL\n");
+    assert_eq!(
+        booked(&signed, "direction"),
+        ["inbound", "outbound"],
+        "{signed}"
+    );
+    let cash = suggest("Date,Received Amount,Received Currency,Sent Amount,Sent Currency\n2025-01-03,2,ETH,600,EUR\n2025-01-04,500,EUR,1,SOL\n");
+    assert_eq!(booked(&cash, "asset"), ["ETH", "SOL"], "{cash}");
+    assert_eq!(booked(&cash, "type"), ["Buy", "Sell"]);
+}
+
+#[test]
+fn crypto_tickers_cannot_disagree_or_turn_other_fees_into_coins() {
+    for (heading, cells) in [
+        ("Amount ETH,Ticker", "0.12,SOL"),
+        ("Amount XAU", "0.12"),
+        ("Amount,Asset Class,Symbol", "0.12,STOCK,BTC"),
+        ("Amount,Pair", "0.12,ETH/BTC"),
+        ("Amount,Pair", "0.12,???"),
+        ("Amount,Ticker", "0.12 ETH,SOL"),
+        ("Amount,Ticker", "0.12,"),
+        ("Amount,Ticker", "0.12,bad code"),
+        ("Amount,Ticker", "0.12,XAU"),
+        ("Amount,Ticker", "0.000000000001,ETH"),
+        ("Amount ETH,Fee BTC", "0.12,0.01"),
+        ("Amount ETH,Fee SOL", "0.12,0.01"),
+        ("Amount ETH,Fee ETH", "0.12,0.000000000001"),
+        ("Amount ETH,Fee ETH", "0.12,0.12"),
+        ("Amount ETH,Fee,Fee Asset", "0.12,0.01 ETH,SOL"),
+    ] {
+        let text = format!("Date,Type,{heading}\n2025-01-03,Deposit,{cells}\n");
+        let found = suggest(&text);
+        assert_ne!(booked(&found, "status"), ["ready"], "{text} {found}");
+    }
+    let text = "Date,Type,Amount ETH,Fee ETH\n2025-01-03,Deposit,0.12,0.00000000001\n";
+    assert_eq!(questions(&suggest(text)), ["fee_included"]);
+    let included = answered(text, "amount_includes_fee", json!(true));
+    assert_eq!(booked(&included, "amount"), ["0.12"]);
+    let net = answered(text, "amount_includes_fee", json!(false));
+    assert_eq!(booked(&net, "amount"), ["0.11999999999"], "{net}");
+    assert_eq!(booked(&net, "fee_asset"), ["ETH"]);
+    let excessive = answered(
+        &text.replace("0.00000000001", "0.12"),
+        "amount_includes_fee",
+        json!(false),
+    );
+    assert_eq!(booked(&excessive, "reason"), ["fee"]);
+    let priced = suggest("Date,Type,Amount ETH,Price EUR\n2025-01-03,Buy,100,45\n");
+    assert_eq!(booked(&priced, "total"), ["4500"]);
+    let ambiguous = suggest("Date,Type,Amount ETH,Total EUR,Fee\n2025-01-03,Buy,100,100,1\n");
+    assert_eq!(
+        ambiguous["questions"][0]["options"],
+        json!(["EUR", "ETH"]),
+        "{ambiguous}"
+    );
 }
 
 #[test]

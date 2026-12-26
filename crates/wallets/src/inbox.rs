@@ -227,11 +227,20 @@ fn matched(
 ) -> Result<(Reading, usize, table_match::Settled), AppError> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let found = table_match::import(bytes, &name, plan, memory)?;
+    let scope = if found.rows.iter().any(|row| {
+        row.data["asset"]
+            .as_str()
+            .is_some_and(|asset| assets::class(asset) == assets::Class::Crypto)
+    }) {
+        assets::Scope::Crypto
+    } else {
+        assets::Scope::Bitcoin
+    };
     let reading = Reading {
         rows: found.rows,
         records: vec![],
         format: Format::Ledger,
-        scope: assets::Scope::Bitcoin,
+        scope,
         tally: None,
         voided: vec![],
         left_out: found.left_out,
@@ -292,7 +301,7 @@ fn read(
                 Format::Bull => super::bull::parse(rows, scope, &mut tally),
                 Format::River => river::parse(rows, &mut tally),
                 Format::Relai => super::relai::parse(rows),
-                Format::TradeRepublic => super::traderepublic::parse(rows),
+                Format::TradeRepublic => super::traderepublic::parse(rows, scope, &mut tally),
                 _ => super::twentyone::parse(rows, &mut tally),
             }?
         }

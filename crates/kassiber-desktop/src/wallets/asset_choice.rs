@@ -44,7 +44,8 @@ impl CannotKeep {
 
 /// File formats whose provider wallet may hold other crypto assets (Bitfinex and Bitcoin.de
 /// read only Bitcoin; the exchange-evidence formats import into the book's provider wallet).
-pub const FILE_FORMATS: [&str; 7] = [
+pub const FILE_FORMATS: [&str; 8] = [
+    "traderepublic_csv",
     "binance_history_csv",
     "ledgerlive_csv",
     "bitpanda_csv",

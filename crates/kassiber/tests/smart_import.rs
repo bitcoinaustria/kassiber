@@ -731,6 +731,28 @@ fn only_delimited_exports_become_repeat_sync_sources() {
 }
 
 #[test]
+fn trade_republic_detects_a_crypto_only_export_without_a_scope_question() {
+    let desk = fresh_book();
+    let file = desk.base_path().join("transactions.csv");
+    fs::write(&file, TRADEREPUBLIC.replace("Bitcoin;BTC", "Ethereum;ETH")).unwrap();
+    let preview = ask(
+        &desk,
+        "ui.wallets.import_preview",
+        &json!({
+            "source_file": file, "source_format": "traderepublic_csv", "label": "Trade Republic"
+        }),
+    );
+    assert_eq!(preview["data"]["other_assets"]["ETH"], 1, "{preview}");
+    assert_eq!(preview["data"]["choice"], true, "{preview}");
+    let (plan, args) = folder_plan(&desk, &file);
+    assert_eq!(plan["items"][0]["crypto"], true, "{plan}");
+    let result = apply_folder(&desk, &args);
+    assert_eq!(result["data"]["imported"], 1, "{result}");
+    let count: i64 = desk.connection().query_row("SELECT count(*) FROM transactions WHERE asset='ETH' AND amount=200000000 AND pricing_pair='ETH-EUR' AND CAST(fiat_value_exact AS REAL)=101", [], |row| row.get(0)).unwrap();
+    assert_eq!(count, 1);
+}
+
+#[test]
 fn historical_swaps_infer_scope_and_never_invent_prices() {
     let csv = include_str!("fixtures/smart_import/mixed.csv");
     let xlsx = trade_workbook(csv);

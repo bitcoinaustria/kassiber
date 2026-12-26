@@ -415,6 +415,9 @@ impl Planner<'_> {
         // A wallet that keeps only bitcoin takes the bitcoin of the export.
         if let Destination::Existing(id) = &destination {
             let scope = Scope::of_wallet(self.conn, id)?;
+            if file.matched.is_some() && scope == Scope::Bitcoin && own == Scope::Crypto {
+                return Err(Decision::new("wallet", "asset_scope").into());
+            }
             if scope != own && file.format.scoped() {
                 read = self
                     .read(&mut file, digest, scope)

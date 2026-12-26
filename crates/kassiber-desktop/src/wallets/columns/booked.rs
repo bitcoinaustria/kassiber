@@ -65,14 +65,16 @@ impl Line {
             _ => String::new(),
         };
         let fee = match (b.fee.as_deref(), b.fee_asset.as_deref()) {
-            (Some(raw), Some(unit)) if model::coin(unit).is_some() => match coins(raw) {
-                (Some(units), _) if units != 0 => {
-                    let a = model::coin(unit).unwrap_or("BTC");
-                    let shown = amount_text(Some(units), a);
-                    shown.trim_start_matches(['+', ' ']).to_owned()
+            (Some(raw), Some(unit)) if unit == asset || model::coin(unit).is_some() => {
+                match coins(raw) {
+                    (Some(units), _) if units != 0 => {
+                        let a = model::coin(unit).unwrap_or(unit);
+                        let shown = amount_text(Some(units), a);
+                        shown.trim_start_matches(['+', ' ']).to_owned()
+                    }
+                    _ => String::new(),
                 }
-                _ => String::new(),
-            },
+            }
             (raw, currency) => money(raw, currency.or(b.currency.as_deref())),
         };
         let why = match (b.status.as_str(), b.reason.as_deref().unwrap_or("other")) {

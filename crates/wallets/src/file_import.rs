@@ -275,6 +275,15 @@ impl Format {
             Self::CoinTracking | Self::Blockpit => {
                 tax_platform::load_for(file, self, target).map(|(rows, tally)| (rows, Some(tally)))
             }
+            Self::TradeRepublic => {
+                let mut tally = assets::Tally::default();
+                let rows = traderepublic::parse(
+                    traderepublic::rows(&csv::read_text(file)?)?,
+                    Some(target.scope),
+                    &mut tally,
+                )?;
+                Ok((rows, Some(tally)))
+            }
             Self::Binance | Self::Coinfinity | Self::LedgerLive => {
                 let parse = match self {
                     Self::Binance => binance::parse,
@@ -302,6 +311,7 @@ impl Format {
                 | Self::Binance
                 | Self::Coinfinity
                 | Self::LedgerLive
+                | Self::TradeRepublic
                 | Self::Bull
         ) || exchange_api::file_exchange(self)
     }

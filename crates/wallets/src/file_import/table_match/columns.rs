@@ -37,6 +37,7 @@ pub(super) struct Columns {
     pub list: Vec<Column>,
     /// The headers as the file writes them.
     pub headers: Vec<String>,
+    pub asset_class: Option<usize>,
     /// The user's plan over the remembered one.
     pub given: Plan,
     pub order: Option<Order>,
@@ -75,7 +76,7 @@ fn fits(field: Field, shape: &Shape) -> bool {
         Field::Asset | Field::ReceivedAsset | Field::SentAsset | Field::FeeAsset => {
             shape.mostly(shape.codes) && (field != Field::Asset || shape.fiat < shape.codes)
         }
-        Field::Currency => shape.mostly(shape.codes) && shape.bitcoin == 0,
+        Field::Currency => shape.mostly(shape.codes) && shape.bitcoin == 0 && shape.fiat > 0,
         Field::Pair => shape.mostly(shape.pairs),
         Field::Txid => shape.mostly(shape.txids),
         Field::Note | Field::Counterparty => {
@@ -88,16 +89,41 @@ fn fits(field: Field, shape: &Shape) -> bool {
 /// How well a column fits `field`; 0 for not at all. The bool: its header
 /// says so.
 fn score(field: Field, words: &[String], shape: &Shape, unit: Option<&str>) -> (i32, bool) {
-    if !fits(field, shape) {
+    if words::asset_class(words) {
         return (0, false);
     }
     let mut named = words::header(field, words);
+    // Keep an explicit ticker column even if some codes are missing, malformed
+    // or unfamiliar. Ignoring it would turn those rows into guessed BTC.
+    let declared = named > 0
+        && (field == Field::Pair
+            && matches!(words.join(" ").as_str(), "pair" | "market" | "markt")
+            || matches!(
+                field,
+                Field::SentAsset | Field::ReceivedAsset | Field::FeeAsset
+            )
+            || field == Field::Asset
+                && matches!(
+                    words.join(" ").as_str(),
+                    "asset" | "ticker" | "symbol" | "coin" | "base currency"
+                ));
+    if !fits(field, shape) && !declared {
+        return (0, false);
+    }
     let figure = field.coins() || field.money() || field == Field::Fee;
     if figure && words::quiet(words) {
         return (0, false);
     }
     match unit {
         Some(unit) if field.coins() && values::fiat(unit) => return (0, false),
+        Some(unit)
+            if field == Field::Amount
+                && words.len() == 1
+                && assets::accepts_crypto_ticker(unit)
+                && words::unit(words).is_some() =>
+        {
+            named = named.max(65)
+        }
         Some(unit) if field.money() && values::bitcoin(unit) => {
             // `Price BTC` is the price of a bitcoin, not one in bitcoin.
             // A price for another unit is no price per coin.
@@ -327,6 +353,7 @@ impl Columns {
             })
             .collect();
         let mut columns = Self {
+            asset_class: list.iter().position(|c| words::asset_class(&c.words)),
             list,
             headers: table.headers.clone(),
             given,
@@ -508,8 +535,11 @@ impl Columns {
                 })
                 .filter_map(|line| line.number(Some(at)))
                 .collect();
-            self.signed |=
-                field == Field::Amount && numbers.iter().any(|n| n.negative() && !n.zero());
+            self.signed |= field == Field::Amount
+                && table
+                    .lines()
+                    .filter_map(|line| line.number(Some(at)))
+                    .any(|n| n.negative() && !n.zero());
             if !from_user(at) {
                 self.list[at].unit = self.coin_unit(table, at, field, &numbers);
             }
@@ -551,6 +581,36 @@ impl Columns {
         }
     }
 
+    pub fn header_unit(&self, at: usize) -> Option<String> {
+        let words = &self.list[at].words;
+        if words::odd_unit(words) {
+            return None;
+        }
+        words::unit(words).or_else(|| {
+            // A short, uppercase ticker next to an amount, e.g. Amount (NEAR).
+            let raw = self.headers[at].trim();
+            let bracketed = raw.ends_with([')', ']']);
+            let raw = raw.trim_end_matches([')', ']']);
+            let code = raw.rsplit([' ', '(', '[', '_']).next()?;
+            if code == raw
+                || matches!(
+                    code,
+                    "NET" | "GROSS" | "TOTAL" | "FEE" | "AMOUNT" | "VALUE" | "IN" | "OUT"
+                )
+            {
+                return None;
+            }
+            let explicit = bracketed || code.starts_with(|c: char| c.is_ascii_digit());
+            let ticker = explicit
+                && code.len() <= 20
+                && code.bytes().any(|c| c.is_ascii_uppercase())
+                && code
+                    .bytes()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
+            (ticker || values::code_shaped(code)).then(|| code.to_owned())
+        })
+    }
+
     /// BTC or sats. A header or an asset column is believed unless its
     /// figures speak against it; a factor of 100 million is never guessed.
     fn coin_unit(&self, table: &read::Table, at: usize, field: Field, numbers: &[Number]) -> Unit {
@@ -561,8 +621,14 @@ impl Columns {
             .collect();
         let stated = match &self.list[at].unit {
             Unit::Is(unit) => Some(unit.clone()),
-            _ => words::unit(&self.list[at].words).filter(|unit| values::bitcoin(unit)),
+            _ => self.header_unit(at),
         };
+        if stated
+            .as_deref()
+            .is_some_and(|s| values::declared(s).is_none())
+        {
+            return Unit::Row(None);
+        }
         let whole = numbers.iter().all(|n| {
             n.ambiguous.is_none()
                 && n.text
@@ -636,7 +702,7 @@ impl Columns {
             return;
         };
         let scale = match &self.list[amount].unit {
-            Unit::Is(unit) => values::share(unit),
+            Unit::Is(unit) if values::bitcoin(unit) => values::share(unit),
             _ => return,
         };
         let price = |figure: f64| (2_000. ..2_000_000.).contains(&figure);
@@ -702,7 +768,7 @@ impl Columns {
             })
             .collect();
         if self.list[at].unit == Unit::None {
-            let named = words::unit(&self.list[at].words);
+            let named = self.header_unit(at);
             let symbols = table
                 .lines()
                 .any(|line| line.number(Some(at)).is_some_and(|n| n.unit.is_some()));
@@ -714,7 +780,12 @@ impl Columns {
                 fee_money &= total.is_some_and(|total| share(*fee, total));
                 fee_coins &= coins.is_some_and(|coins| share(*fee * scale, coins));
             }
-            self.list[at].unit = if named.is_none() && words::odd_unit(&self.list[at].words) {
+            self.list[at].unit = if named
+                .as_deref()
+                .is_some_and(|s| values::declared(s).is_none())
+            {
+                Unit::Row(None)
+            } else if named.is_none() && words::odd_unit(&self.list[at].words) {
                 Unit::Open(values::COIN_UNITS.map(String::from).to_vec(), None)
             } else if self.at(Field::FeeAsset).is_some() {
                 Unit::Row(named)
@@ -734,13 +805,24 @@ impl Columns {
                     _ => table.lines().find_map(|line| self.row_currency(&line)),
                 };
                 let currency = currency.or(memory.currency.clone());
-                Unit::Open(
-                    currency
-                        .into_iter()
-                        .chain(["BTC".into(), "SATS".into()])
-                        .collect(),
-                    None,
-                )
+                let mut options = BTreeSet::new();
+                for line in table.lines() {
+                    let unit = line
+                        .number(amount)
+                        .and_then(|n| n.unit)
+                        .or_else(|| self.row_asset(&line, Field::Amount))
+                        .or_else(|| match &self.list[amount?].unit {
+                            Unit::Is(code) => Some(code.clone()),
+                            _ => None,
+                        });
+                    if let Some(code) = unit.filter(|code| assets::accepts_crypto_ticker(code)) {
+                        options.insert(code);
+                    }
+                }
+                if options.is_empty() || options.contains("BTC") {
+                    options.extend(["BTC".into(), "SATS".into()]);
+                }
+                Unit::Open(currency.into_iter().chain(options).collect(), None)
             };
         }
         // 0.01 BTC at 60 000 is 600: a total of 600 leaves a fee of 1.20

@@ -166,7 +166,18 @@ fn get<'a>(row: &'a csv::Row, names: &[&str]) -> &'a Json {
 /// its principal.
 pub(super) const RATE_GIVEN: &str = "__rate_given";
 
-pub(super) fn record(mut row: csv::Row, index: usize) -> Result<csv::Row, AppError> {
+pub(super) fn record(row: csv::Row, index: usize) -> Result<csv::Row, AppError> {
+    record_for(row, index, None)
+}
+
+/// The column matcher has checked a single crypto leg and its fee. The fixed
+/// template still accepts only its original Bitcoin denominations.
+pub(super) fn record_for(
+    mut row: csv::Row,
+    index: usize,
+    matched: Option<&str>,
+) -> Result<csv::Row, AppError> {
+    let crypto = |code: &str| crypto(code) || matched == Some(code);
     let rate_given = row
         .data
         .as_object_mut()
@@ -283,7 +294,7 @@ pub(super) fn record(mut row: csv::Row, index: usize) -> Result<csv::Row, AppErr
     {
         return Err(fail(format!("{label}: unrecognized cash currency '{asset}'"),"Use a supported fiat code such as EUR, USD, or CHF on the cash side. For a separately valued Bitcoin leg, omit the opposing asset and amount and enter its reviewed Fiat Value in the book currency."));
     }
-    let amount = btc(amount, original)?;
+    let mut amount = btc(amount, original)?;
     let asset = canonical(original);
     let type_direction = entry[0].as_str().unwrap();
     if type_direction != direction {
@@ -305,6 +316,12 @@ pub(super) fn record(mut row: csv::Row, index: usize) -> Result<csv::Row, AppErr
                 }
                 cash_fee = fee;
             }
+        }
+    }
+    if inbound && matched.is_some() {
+        if let Some(net) = assets::net_inbound(asset, &amount, &network_fee, &label)? {
+            amount = net;
+            network_fee = zero();
         }
     }
     let priced = cash.is_some() && cash_asset.is_some();

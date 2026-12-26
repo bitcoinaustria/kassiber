@@ -341,6 +341,34 @@ fn coins_that_were_sent_on_are_no_repeat() {
 }
 
 #[test]
+fn matched_tickers_set_a_new_wallet_scope_and_respect_an_existing_one() {
+    let desk = book();
+    let table = file(
+        &desk,
+        "coins.csv",
+        "Date,Type,Amount,Ticker\n2025-01-03,Deposit,0.12,ETH\n2025-01-04,Deposit,2,SOL\n",
+    );
+    let existing = drop(
+        &desk,
+        &[&table],
+        json!([{"index":1,"wallet":"otc","columns":{}}]),
+    );
+    assert_eq!(
+        existing["decisions"][0]["detail"]["reason"], "asset_scope",
+        "{existing}"
+    );
+    let new = drop(
+        &desk,
+        &[&table],
+        json!([{"index":1,"wallet":"new","label":"Coins","columns":{}}]),
+    );
+    assert_eq!(new["imported"], 2, "{new}");
+    let conn = desk.connection();
+    let count: i64 = conn.query_row("SELECT count(*) FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE w.label='Coins' AND json_extract(w.config_json,'$.asset_scope')='crypto' AND ((t.asset='ETH' AND t.amount=12000000000) OR (t.asset='SOL' AND t.amount=200000000000))", [], |row| row.get(0)).unwrap();
+    assert_eq!(count, 2);
+}
+
+#[test]
 fn undo_takes_a_table_back_with_its_wallet_and_its_matching() {
     let desk = book();
     let native = file(&desk, "exchange.csv", EXCHANGE);

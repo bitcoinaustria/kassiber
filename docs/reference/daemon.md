@@ -1239,7 +1239,7 @@ contract, uses a default `Pocket Bitcoin` wallet in full mode, and returns
 relevant-mode matching uses the net BTC amount, direction, asset, and nearby
 timestamp. `source_format="relai_csv"` follows the same
 mode contract and returns `relai_rows`. `source_format="traderepublic_csv"`
-imports the Bitcoin rows of a Trade Republic export as active ledger rows into
+imports the in-scope crypto rows of a Trade Republic export as active ledger rows into
 the selected or default `Trade Republic` wallet and returns
 `traderepublic_rows`. `source_format="strike_csv"` imports active Strike platform ledger
 rows into the selected or default `Strike` wallet, including exchange buy/sell

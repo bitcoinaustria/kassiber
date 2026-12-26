@@ -11,8 +11,9 @@
 - **Custodial.** Coins stay at Trade Republic until the user sends them out.
 - **Integration shape:** active custodial ledger.
 - **Mirror importer:** 21bitcoin.
-- **Assets:** only rows with `asset_class` `CRYPTO` and `symbol` `BTC`. Cash,
-  securities (Bitcoin ETPs included) and other crypto are left out.
+- **Assets:** Only rows with `asset_class` `CRYPTO` enter the ledger. The ticker
+  comes from `symbol`. The wallet's `asset_scope` determines which coins it
+  keeps. Cash and securities (including Bitcoin ETPs) stay out.
 
 ## 2. Austrian tax notes
 
@@ -29,7 +30,7 @@
 | `TRADING` / `SELL` | sale | `sell` | outbound | import | sample (other coins) |
 | `DELIVERY` / `FREE_DELIVERY` | sent to another wallet | `withdrawal` | outbound | import | docs |
 | `DELIVERY` / `FREE_RECEIPT` | received | `deposit` | inbound | import | docs |
-| other, on a Bitcoin row | unknown | none | none | refuse, naming the line | none |
+| other, on an admitted crypto row | unknown | none | none | refuse, naming the line | none |
 
 `DELIVERY` / `MIGRATION` is said to be an internal move in two opposite rows.
 It is refused until a real file shows it.

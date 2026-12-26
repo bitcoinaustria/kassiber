@@ -154,9 +154,10 @@ impl Plan {
         let unit = match &column["unit"] {
             Json::Null => None,
             Json::String(unit) => Some(
-                values::ticker(unit)
+                values::declared(unit)
                     .filter(|unit| {
-                        (values::bitcoin(unit) && !field.money())
+                        ((values::bitcoin(unit) || assets::accepts_crypto_ticker(unit))
+                            && !field.money())
                             || (values::fiat(unit) && !field.coins())
                     })
                     .ok_or_else(|| invalid("columns.unit"))?,

@@ -2835,7 +2835,7 @@ See [tax countries](docs/reference/tax-countries.md) and
   from the Rotki survey: Bison and Crypto.com App (CSV; need
   real samples), Revolut, Nexo, KuCoin, Bybit and OKX.
 - [x] Relai order CSV ([spec](docs/exchanges/relai.md)) and Trade Republic
-  transaction CSV, Bitcoin rows ([spec](docs/exchanges/traderepublic.md)).
+  transaction CSV, crypto rows by ticker ([spec](docs/exchanges/traderepublic.md)).
 - [ ] Confirm both with a real file: Trade Republic's Bitcoin transfers, card
   payments and Saveback in Bitcoin, and a sale by an Austrian customer (`tax`);
   Relai's payout delay and Lightning payouts.

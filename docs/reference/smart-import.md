@@ -366,8 +366,8 @@ reader for:
 
 - Exchanges and brokers: Bitstamp, Binance transaction history, Bitpanda,
   Bitvavo, Bitcoin.de, Bitfinex, Strike, River, 21bitcoin and Trade Republic.
-  Use one account per file. Bitcoin.de, Bitfinex, Strike, River, 21bitcoin and
-  Trade Republic read BTC only. A Bitfinex
+  Use one account per file. Trade Republic reads the ticker of each crypto
+  row. Bitcoin.de, Bitfinex, Strike, River and 21bitcoin read BTC only. A Bitfinex
   trades export needs the ledgers export that proves its trades; use the
   dedicated import for the two together.
 - Wallets: Ledger Live, Phoenix, coinos, Bull Bitcoin's wallet history, BTCPay

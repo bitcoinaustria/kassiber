@@ -30,7 +30,7 @@ requires explicit confirmation before saving the selected files together.
 - 21bitcoin transaction CSV exports
 - Pocket Bitcoin account CSV exports
 - Relai order history CSV exports
-- Trade Republic transaction CSV exports (Bitcoin rows)
+- Trade Republic transaction CSV exports (crypto rows)
 - Strike CSV exports
 - Bisq 1 trade history and Funds > Transactions CSV exports (escrow ledger)
 - Bitvavo transaction-history CSV exports and the Bitvavo read-only API sync
@@ -878,6 +878,21 @@ answers:
 | `no_type` | no column says what a row is |
 | `fee_included` | nothing shows whether an amount has its fee in it |
 
+**Crypto tickers.** The matcher reads a ticker from an asset, coin, symbol or
+ticker column, from the base of a trading pair, or alongside the number in
+a heading or cell (`Amount ETH`, `0.12 ETH`). A table with an asset class
+must identify the row as crypto. A ticker alone cannot distinguish a token
+from a security, so check the preview of a file without an asset class.
+A new Smart Import wallet keeps the recognized crypto assets. An existing
+Bitcoin-only wallet needs a different destination or an explicit change of
+scope before it can take a matched table containing other coins.
+
+A row can have one crypto leg and an optional fiat leg. For other crypto assets,
+the matcher asks whether an incoming amount already includes its fee in
+that coin. Only a gross amount needs the fee deducted. The matcher checks
+the amount and fee separately to 11 decimal places before subtraction.
+Conflicting units and fees in a third coin stay out for correction.
+
 **Units.** BTC, sats, mBTC, bits (µBTC), kSats and msat are converted exactly
 when the header, a unit column or the cell names them. Any other word for
 bitcoin (`nBTC`, `MSats`, `Tsd. Sats`) is asked, with no suggestion. An amount
@@ -895,7 +910,7 @@ holds only what is settled, so it never answers a question by accident.
 
 **Left out**, and counted in `left_out`:
 
-- other coins and rows against a stablecoin (`unsupported_asset`);
+- crypto-to-crypto trades, including trades against a stablecoin, and rows classified as non-crypto (`unsupported_asset`);
 - rows priced in another currency than the book's (`currency`). Set the total,
   the price and the fee to `ignore` to import them without a price;
 - a sign against the row's type (`no_direction`);
@@ -2888,8 +2903,10 @@ excluded from accounting, with `relai-matched`, `relai-wallet-gap` and
 ## Trade Republic
 
 Trade Republic exports one file for cash, securities and crypto. Kassiber reads
-its Bitcoin rows (`asset_class` `CRYPTO`, `symbol` `BTC`) as a custodial ledger
-and leaves the other rows out:
+the `symbol` of each `CRYPTO` row as the asset of a custodial ledger entry.
+Cash and securities, including Bitcoin ETPs, stay out. Smart Import and Add
+connection keep readable crypto assets in a new wallet. An existing wallet
+uses its `asset_scope` and reports skipped crypto rows by ticker.
 
 ```bash
 kassiber wallets import-traderepublic --file /path/to/transactions.csv
@@ -2906,14 +2923,14 @@ kassiber wallets import-traderepublic --file /path/to/transactions.csv
   [amount and time](custody-resolution.md#exchange-movements-without-a-txid).
 - The total with the fee is stored without a unit rate, as for Relai.
 - `amount` does not contain the fee. A trade whose `amount` is not `shares`
-  times `price` to the cent, plus half a cent per bitcoin for a rounded price,
+  times `price` to the cent (plus half a cent per unit for Bitcoin only),
   is refused, because a changed layout would shift the cost basis. So is a
   price, amount or fee with the wrong sign.
 - A tax withheld on a sale stays in the row's raw data. It does not lower the
   proceeds, and Kassiber does not book it as tax paid.
 - Older rows carry the day at midnight sharp and are marked as known
   [only to the day](#transfer-markers).
-- Any other type of Bitcoin row, and Bitcoin rows of two accounts in one file
+- Any other type of admitted crypto row, and admitted rows of two accounts in one file
   (a child's account belongs to another taxpayer), stop the import.
 - Files with commas and with semicolons both work.
 

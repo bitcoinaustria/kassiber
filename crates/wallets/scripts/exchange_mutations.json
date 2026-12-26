@@ -4371,14 +4371,14 @@
   "rule": "A Relai fee in another currency than the order is refused."
  },
  {
-  "id": "traderepublic-only-bitcoin",
+  "id": "traderepublic-crypto-class",
   "file": "crates/wallets/src/file_import/traderepublic.rs",
-  "find": "        if class != \"CRYPTO\" || symbol != \"BTC\" {",
-  "replace": "        if class != \"CRYPTO\" {",
+  "find": "        if class != \"CRYPTO\" {",
+  "replace": "        if class != \"CRYPTO\" && symbol != \"BTC\" {",
   "expect_failing": [
-   "trade_republic_books_only_its_bitcoin_rows"
+   "trade_republic_books_only_crypto_rows_in_scope"
   ],
-  "rule": "Only Trade Republic's Bitcoin rows are read."
+  "rule": "Trade Republic only imports crypto rows, even when a security uses a Bitcoin ticker."
  },
  {
   "id": "traderepublic-one-account",
@@ -4393,8 +4393,8 @@
  {
   "id": "traderepublic-gross-adds-up",
   "file": "crates/wallets/src/file_import/traderepublic.rs",
-  "find": "        check_gross(line, &btc, &price, &gross)?;",
-  "replace": "        let _ = check_gross(line, &btc, &price, &gross);",
+  "find": "        check_gross(line, asset, &quantity, &price, &gross)?;",
+  "replace": "        let _ = check_gross(line, asset, &quantity, &price, &gross);",
   "expect_failing": [
    "trade_republic_stops_at_a_bitcoin_row_it_cannot_read"
   ],
@@ -4446,7 +4446,7 @@
     "find": "\"fiat_value\":value.as_ref().map(repr),",
     "replace": "\"fiat_rate\":value.as_ref().and_then(|_| c.opt(&[\"price\"])),\"fiat_value\":value.as_ref().map(repr),",
     "expect_failing": [
-      "trade_republic_books_only_its_bitcoin_rows"
+      "trade_republic_books_only_crypto_rows_in_scope"
     ],
     "rule": "A Trade Republic price is stored as the total with its fee; a stored rate would price the journals without it."
   },

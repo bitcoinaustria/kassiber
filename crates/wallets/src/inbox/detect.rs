@@ -168,6 +168,7 @@ pub(super) fn matched_table(
         return Ok(Candidate::blocked("limit"));
     }
     Ok(Candidate {
+        crypto: reading.scope == assets::Scope::Crypto,
         reading: Some(reading),
         matched: Some(settled),
         ..Candidate::new(Format::Ledger.name(), "ready", "recognized").with_rows(rows)

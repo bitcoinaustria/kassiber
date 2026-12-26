@@ -80,6 +80,22 @@ pub(super) fn number(raw: &str) -> Option<Number> {
             unit = Some(code.to_owned());
         }
     }
+    // A numeric prefix can belong to a ticker. Do not join the digits of
+    // "0.12 1000SHIB" to the amount before looking at the unit.
+    if let Some((amount, code)) = body.trim().rsplit_once(char::is_whitespace) {
+        if code.starts_with(|c: char| c.is_ascii_digit())
+            && code.bytes().any(|c| c.is_ascii_uppercase())
+            && code
+                .bytes()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        {
+            if unit.is_some() {
+                return None;
+            }
+            unit = Some(declared(code)?);
+            body = amount.to_owned();
+        }
+    }
     let letters: String = body
         .chars()
         .filter(|c| c.is_alphabetic() || (*c == '-' && body.contains("L-BTC")))
@@ -87,7 +103,11 @@ pub(super) fn number(raw: &str) -> Option<Number> {
     let word = letters.trim_matches('-').to_owned();
     if !word.is_empty() && !matches!(word.as_str(), "e" | "E") {
         // One unit, before or after the digits.
-        let code = ticker(&word)?;
+        let code = ticker(&word).or_else(|| {
+            (code_shaped(&word) && !odd_unit(&word))
+                .then(|| declared(&word))
+                .flatten()
+        })?;
         if unit.is_some() {
             return None;
         }
@@ -260,6 +280,13 @@ pub(super) fn ticker(raw: &str) -> Option<String> {
     ];
     (fiat(code) || known.contains(&code)).then(|| code.to_owned())
 }
+/// Use the shared ticker rules for a declared asset, but never treat an
+/// arbitrary word from a description as a unit.
+pub(super) fn declared(raw: &str) -> Option<String> {
+    let code = ticker(raw).unwrap_or_else(|| raw.trim().to_ascii_uppercase());
+    (bitcoin(&code) || fiat(&code) || assets::accepts_crypto_ticker(&code)).then_some(code)
+}
+
 /// A cell that could name a coin this module does not know.
 pub(super) fn code_shaped(raw: &str) -> bool {
     (2..=6).contains(&raw.len())
