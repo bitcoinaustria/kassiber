@@ -6012,12 +6012,12 @@
   {
     "id": "R2c-receipt-authority",
     "file": "crates/custody/src/interpretation/privacy.rs",
-    "find": "if codec::truth(&observation[\"authoritative_chain_observation\"])\n            && (proven || observation[\"fee_attribution\"] == \"implicit_wallet_delta\")",
-    "replace": "if true\n            && (proven || observation[\"fee_attribution\"] == \"implicit_wallet_delta\")",
+    "find": "|| (codec::truth(&observation[\"authoritative_chain_observation\"])\n                && observation[\"fee_attribution\"] == \"implicit_wallet_delta\")",
+    "replace": "|| observation[\"fee_attribution\"] == \"implicit_wallet_delta\"",
     "expect_failing": [
       "a_provable_receipt_without_an_acquisition_kind_says_it_can_be_classified"
     ],
-    "rule": "A collaborative receipt needs a current authoritative chain observation."
+    "rule": "Without a separate proof of the wallet's own legs, a collaborative receipt needs a current authoritative chain observation."
   },
   {
     "id": "R2c-receipt-acquisition-kind",
@@ -6052,12 +6052,12 @@
   {
     "id": "R2c-receipt-loader-candidates",
     "file": "crates/custody/src/interpretation/mod.rs",
-    "find": ".filter(|row| privacy::may_be_shared(*row))",
+    "find": ".filter(|row| privacy::may_be_shared(*row) || wasabi::keyed(*row))",
     "replace": ".filter(|_| true)",
     "expect_failing": [
       "excluded_txids_include_only_shared_transactions"
     ],
-    "rule": "The loader reports excluded txids only for a possible shared transaction."
+    "rule": "The loader reports excluded txids only for a possible shared transaction or keyed Wasabi history."
   },
   {
     "id": "R2c-receipt-loader-shared",
