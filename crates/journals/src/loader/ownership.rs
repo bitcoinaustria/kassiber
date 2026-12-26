@@ -502,10 +502,18 @@ fn wasabi_legs(
 ) -> Result<Option<Value>> {
     let mut events = BTreeMap::<String, Vec<Value>>::new();
     let mut invalid = BTreeSet::new();
-    let sql = "SELECT wallet_id,txid,vout,outpoint,amount,spent_by,address,script_pubkey,chain,network,asset,
-        EXISTS(SELECT 1 FROM wallet_utxo_refreshes r WHERE r.wallet_id=u.wallet_id
-        AND r.profile_id=u.profile_id AND r.backend_kind=u.backend_kind AND r.last_seen_at=u.last_seen_at) AS current
-        FROM wallet_utxos u WHERE profile_id=? AND backend_kind='wasabi_bundle' ORDER BY outpoint,wallet_id";
+    // A chain refresh replaces the wallet's inventory authority but can
+    // leave historical file coins in storage. Only a replacement retires
+    // them. Missing refreshes and stale coins in a live bundle still veto.
+    let sql = "SELECT u.wallet_id,u.txid,u.vout,u.outpoint,u.amount,u.spent_by,u.address,
+        u.script_pubkey,u.chain,u.network,u.asset,
+        r.backend_kind=u.backend_kind AND r.last_seen_at=u.last_seen_at AS current
+        FROM wallet_utxos u LEFT JOIN wallet_utxo_refreshes r
+          ON r.wallet_id=u.wallet_id AND r.profile_id=u.profile_id
+          AND r.chain='bitcoin' AND r.network IN ('main','mainnet','bitcoin')
+        WHERE u.profile_id=? AND u.backend_kind='wasabi_bundle'
+          AND coalesce(r.backend_kind,'') IN ('','wasabi_bundle')
+        ORDER BY u.outpoint,u.wallet_id";
     for row in query(conn, sql, [profile])? {
         let txid = text(get(&row, "txid")).to_ascii_lowercase();
         let spend = text(get(&row, "spent_by")).to_ascii_lowercase();

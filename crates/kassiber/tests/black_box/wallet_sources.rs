@@ -1967,6 +1967,100 @@ fn file_coin(n: usize, sats: i64, address: &str, spent: Option<usize>) -> Value 
 }
 
 #[test]
+fn wasabi_coin_refresh_retires_omitted_outputs_and_reports_invalidation() {
+    let book = home();
+    let keys = keyed(&book, "Wasabi", SEGWIT, "wpkh");
+    book.sql("UPDATE wallets SET config_json=json_set(config_json,'$.network','main') WHERE label='Wasabi'");
+    file_coins(
+        &book,
+        "Wasabi",
+        &[10000],
+        vec![file_coin(0, 10000, &keys[0].1, None)],
+        false,
+    );
+    run(&book, &["journals", "process"]);
+    let path = book.path("coins.json");
+    std::fs::write(&path, r#"{"listcoins":[]}"#).unwrap();
+    let result = run(
+        &book,
+        &[
+            "wallets",
+            "import-wasabi",
+            "--wallet",
+            "Wasabi",
+            "--file",
+            path.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(result["wasabi_coins_marked_spent"], 1);
+    assert_eq!(result["journal_invalidated"], true);
+    assert_eq!(book.query_strings("SELECT count(*)||'' FROM wallet_utxos WHERE backend_kind='wasabi_bundle' AND spent_at IS NULL"), ["0"]);
+    assert_eq!(
+        book.query_strings(
+            "SELECT (last_processed_at IS NULL)||'' FROM profiles WHERE label='Home'"
+        ),
+        ["1"]
+    );
+}
+
+#[test]
+fn wasabi_superseded_inventory_does_not_veto_either_side_of_a_chain_transfer() {
+    for observed in ["Sender", "Recipient"] {
+        let book = home();
+        let a = keyed(&book, "Sender", SEGWIT, "wpkh");
+        let b = keyed(&book, "Recipient", TAPROOT, "tr");
+        file_coins(
+            &book,
+            "Sender",
+            &[10100, -10100],
+            vec![file_coin(0, 10100, &a[0].1, Some(1))],
+            false,
+        );
+        bundle(&book, "Recipient", &[(1, 10000)], &[(1, 0, 10000, &b[0].1)]);
+        // Both outputs have been spent on chain. The observer publishes no
+        // active coins, leaving its earlier file row in the database.
+        let node = server(vec![
+            (
+                vec![(99, 0, FOREIGN.into(), 11000)],
+                vec![(a[0].0.clone(), 10100)],
+            ),
+            (
+                vec![(0, 0, a[0].0.clone(), 10100)],
+                vec![(b[0].0.clone(), 10000)],
+            ),
+            (
+                vec![(1, 0, b[0].0.clone(), 10000)],
+                vec![(FOREIGN.into(), 9900)],
+            ),
+        ]);
+        synced(&book, node.base(), &[observed]);
+        priced(&book);
+        let retired = book.query_strings(
+            "SELECT w.label FROM wallet_utxos u JOIN wallets w ON u.wallet_id=w.id
+             JOIN wallet_utxo_refreshes r ON r.wallet_id=w.id
+             WHERE u.backend_kind='wasabi_bundle' AND r.backend_kind!='wasabi_bundle'",
+        );
+        assert_eq!(retired, [observed]);
+        let verified = || {
+            run(&book, &["journals", "process"]);
+            book.query_strings(
+                "SELECT state FROM journal_custody_decisions WHERE state='internal_verified'",
+            )
+        };
+        assert_eq!(verified(), ["internal_verified"], "{observed}");
+        book.sql("UPDATE wallet_utxos SET amount=amount+1000 WHERE wallet_id IN (SELECT wallet_id FROM wallet_utxo_refreshes WHERE backend_kind='wasabi_bundle')");
+        assert!(verified().is_empty());
+        assert!(book
+            .query_strings("SELECT reason FROM journal_quarantines")
+            .contains(&"recorded_transfer_authority_conflict".to_owned()));
+        // A missing refresh is not proof that another source took over.
+        book.sql("UPDATE wallet_utxos SET amount=amount-1000 WHERE wallet_id IN (SELECT wallet_id FROM wallet_utxo_refreshes WHERE backend_kind='wasabi_bundle');
+                  DELETE FROM wallet_utxo_refreshes WHERE backend_kind='wasabi_bundle'");
+        assert!(verified().is_empty());
+    }
+}
+
+#[test]
 fn offline_wasabi_rounds_recheck_the_inventory() {
     for delta_sats in [0, -500, 500] {
         let mut book = home();

@@ -1149,6 +1149,7 @@ pub(super) fn apply(
             && !conn
                 .query_row(has_observer, [&wallet.id], |r| r.get::<_, bool>(0))
                 .map_err(database_error)?);
+    let mut refreshed_keyed_inventory = false;
     if bundle.coin_sections && file_inventory {
         let original = kassiber_pytext::loads(&original)
             .map_err(|e| AppError::new("internal_error", e.to_string()))?;
@@ -1159,10 +1160,12 @@ pub(super) fn apply(
             "bitcoin".into()
         };
         let network = first(&original, &["network"]);
-        let network = if truthy(&network) {
-            py_str(&network)
-        } else {
-            "mainnet".into()
+        // coin() stores Bitcoin mainnet as "mainnet". The inventory
+        // reconciles missing outpoints by the exact stored network name.
+        let network = match py_str(&network).as_str() {
+            "main" | "bitcoin" => "mainnet".into(),
+            value if truthy(&network) => value.to_owned(),
+            _ => "mainnet".into(),
         };
         let inventory = crate::publication::inventory::update(
             conn,
@@ -1179,9 +1182,7 @@ pub(super) fn apply(
             &bundle.coins,
             &ids.time(conn)?,
         )?;
-        if synced {
-            crate::invalidate_journals(conn, &request.profile_id)?;
-        }
+        refreshed_keyed_inventory = synced;
         for (key, source) in [
             ("wasabi_coins_observed", "observed"),
             ("wasabi_coins_active", "active"),
@@ -1209,7 +1210,9 @@ pub(super) fn apply(
             Py::Bool(true),
         );
     }
-    if !truthy(field(&result, "journal_invalidated")) && notes + added + marked + cleared > 0 {
+    if !truthy(field(&result, "journal_invalidated"))
+        && (refreshed_keyed_inventory || notes + added + marked + cleared > 0)
+    {
         invalidate_journals(conn, &request.profile_id)?;
         set(&mut result, "journal_invalidated", Py::Bool(true));
     }
