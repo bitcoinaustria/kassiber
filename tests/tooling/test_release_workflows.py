@@ -55,20 +55,25 @@ def _checkout_with_blocks(workflow_text: str) -> list[dict[str, str]]:
     return blocks
 
 
-def _extract_wait_sidecar_script(workflow_text: str) -> str:
-    marker = "      - name: Wait for desktop CLI sidecar\n"
-    section = workflow_text.split(marker, 1)[1]
-    script_marker = "          script: |\n"
-    after = section.split(script_marker, 1)[1]
+def _extract_wait_action_script(action_text: str) -> str:
+    marker = "        script: |\n"
+    after = action_text.split(marker, 1)[1]
     lines: list[str] = []
     for line in after.splitlines():
         if line == "":
             lines.append("")
-        elif line.startswith("            "):
-            lines.append(line[12:])
+        elif line.startswith("          "):
+            lines.append(line[10:])
         else:
             break
     return "\n".join(lines)
+
+
+def _job_block(workflow_text: str, job_id: str) -> str:
+    marker = f"\n  {job_id}:\n"
+    after = workflow_text.split(marker, 1)[1]
+    match = re.search(r"\n  [a-z0-9_-]+:\n", after)
+    return after[: match.start()] if match else after
 
 
 class ReleaseWorkflowPerformanceAndSafetyTest(unittest.TestCase):
@@ -107,54 +112,127 @@ class ReleaseWorkflowPerformanceAndSafetyTest(unittest.TestCase):
         active = "\n".join(non_comment_lines)
         for forbidden in ("cache-key:", "save-cache:", "actions/cache", "Swatinem/rust-cache"):
             self.assertNotIn(forbidden, active)
-        build_desktop = workflow.split("\n  build-desktop:\n", 1)[1].split(
-            "\n  publish:\n", 1
-        )[0]
-        self.assertIn(
-            "if: runner.os != 'Linux'\n        uses: ./.github/actions/setup-rust",
-            build_desktop,
-        )
+        for job_id in ("build-proof", "build-desktop"):
+            job = _job_block(workflow, job_id)
+            self.assertIn(
+                "if: runner.os != 'Linux'\n        uses: ./.github/actions/setup-rust",
+                job,
+                f"{job_id} should skip unused host setup-rust on Linux",
+            )
 
-    def test_desktop_builds_overlap_cli_and_bind_sidecar_by_attempt_and_id(self):
+    def test_proof_and_platform_builds_overlap_cleanly(self):
         workflow = (ROOT / ".github/workflows/prerelease-binaries.yml").read_text(
             encoding="utf-8"
         )
-        build_cli = workflow.split("\n  build-cli:\n", 1)[1].split(
-            "\n  build-desktop:\n", 1
-        )[0]
-        build_desktop = workflow.split("\n  build-desktop:\n", 1)[1].split(
-            "\n  publish:\n", 1
-        )[0]
-
+        action = (ROOT / ".github/actions/wait-run-artifact/action.yml").read_text(
+            encoding="utf-8"
+        )
         header = workflow.split("\njobs:\n", 1)[0]
-        self.assertIn("actions: read", header)
+        proof_programs = _job_block(workflow, "proof-programs")
+        proof_exports = _job_block(workflow, "proof-exports")
+        build_proof = _job_block(workflow, "build-proof")
+        build_cli = _job_block(workflow, "build-cli")
+        build_desktop = _job_block(workflow, "build-desktop")
+        publish = _job_block(workflow, "publish")
 
-        # CLI packaging finishes before the sidecar upload so a failed CLI
-        # package step cannot leave a mismatched sidecar on a partial re-run.
+        # Every build and proof-test checkout must pin manual branch dispatches
+        # to immutable github.sha so parallel jobs never mix commits when a
+        # branch advances mid-run.
+        expected_build_ref = (
+            "${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha"
+            " || github.event_name == 'workflow_dispatch' && inputs.tag_name"
+            " || github.sha }}"
+        )
+        for job_id, job_text in (
+            ("proof-programs", proof_programs),
+            ("proof-exports", proof_exports),
+            ("build-proof", build_proof),
+            ("build-cli", build_cli),
+            ("build-desktop", build_desktop),
+        ):
+            checkouts = _checkout_with_blocks(job_text)
+            self.assertEqual(len(checkouts), 1, f"expected 1 checkout in {job_id}")
+            self.assertEqual(
+                checkouts[0].get("ref"),
+                expected_build_ref,
+                f"{job_id} must pin non-tag branch dispatches to github.sha",
+            )
+
+        # Only pull_request runs cancel superseded attempts; tags and manual runs never do.
+        self.assertIn(
+            "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
+            header,
+        )
+        # Least-privilege permissions: top-level is contents: read only, while
+        # build-cli and build-desktop request actions: read for artifact polling.
+        self.assertNotIn("actions: read", header)
+        self.assertIn("actions: read", build_cli)
+        self.assertIn("actions: read", build_desktop)
+        self.assertIn('".github/actions/wait-run-artifact/**"', header)
+
+        # proof-programs uploads the checked guest ELFs immediately without running
+        # the 13-minute host proof test suite; proof-exports runs both test suites
+        # sequentially against the same KASSIBER_PROOF_PROGRAMS path so it only
+        # compiles crates/kassiber-proof once.
+        self.assertNotIn("cargo test", proof_programs)
+        self.assertIn("name: kassiber-proof-programs", proof_programs)
+        self.assertIn("needs: proof-programs", proof_exports)
+        self.assertIn("name: Run, prove and change them", proof_exports)
+        self.assertIn("name: Export, open again and change them", proof_exports)
+        self.assertEqual(
+            proof_exports.count('KASSIBER_PROOF_PROGRAMS="$PWD/build/proof-programs"'),
+            2,
+        )
+
+        # build-proof compiles kassiber-proof per OS once guest ELFs are ready.
+        self.assertIn("needs: proof-programs", build_proof)
+        self.assertIn(
+            "name: kassiber-proof-binary-${{ matrix.triple }}-attempt-${{ github.run_attempt }}",
+            build_proof,
+        )
+
+        # build-cli and build-desktop start at t=0 (no needs:) so kassiber and Rune
+        # compile while proof-programs and build-proof run.
+        needs_re = re.compile(r"^    needs:", re.MULTILINE)
+        self.assertIsNone(needs_re.search(build_cli))
+        self.assertIsNone(needs_re.search(build_desktop))
+
+        # build-cli builds kassiber first, then waits for its matching build-proof
+        # job (aware of proof-programs as prereq-job), verifies the binary, smokes,
+        # packages and uploads the sidecar last.
+        self.assertIn("--no-install-recommends cpio rpm", build_cli)
+        self.assertLess(
+            build_cli.index("name: Build the Rust kassiber binary"),
+            build_cli.index("name: Wait for proof program binary"),
+        )
+        self.assertLess(
+            build_cli.index("name: Wait for proof program binary"),
+            build_cli.index("name: Download proof program binary"),
+        )
+        self.assertLess(
+            build_cli.index("name: Download proof program binary"),
+            build_cli.index("name: Verify proof program binary"),
+        )
         self.assertLess(
             build_cli.index("name: Package CLI-only release"),
             build_cli.index("name: Upload desktop sidecar"),
+        )
+        self.assertIn("prereq-job: Rebuild the proof programs the release signs", build_cli)
+        self.assertIn(
+            "artifact-ids: ${{ steps.wait_proof.outputs.artifact_id }}",
+            build_cli,
         )
         self.assertIn(
             "name: kassiber-desktop-sidecar-${{ matrix.triple }}-attempt-${{ github.run_attempt }}",
             build_cli,
         )
 
-        # build-desktop runs alongside build-cli with the same PR label gate and
-        # enough job timeout to cover both compilation and the wait step.
-        self.assertNotIn("needs:\n      - build-cli", build_desktop)
-        # Jobs that still wait for another one are not in the list the wait
-        # step reads. Both jobs start together, or it gives up too early.
-        needs = re.compile(r"^    needs: (.+)$", re.MULTILINE)
-        self.assertEqual(needs.findall(build_cli), ["proof-programs"])
-        self.assertEqual(needs.findall(build_desktop), ["proof-programs"])
+        # build-desktop compiles Rune before waiting for its matching build-cli leg.
         self.assertIn(
             "if: github.event_name != 'pull_request' || github.event.label.name == 'ci-full'",
             build_desktop,
         )
         self.assertIn("timeout-minutes: 90", build_desktop)
-
-        # Desktop compiles Rune before waiting for and downloading the sidecar.
         self.assertLess(
             build_desktop.index("name: Build the desktop app"),
             build_desktop.index("name: Wait for desktop CLI sidecar"),
@@ -167,9 +245,20 @@ class ReleaseWorkflowPerformanceAndSafetyTest(unittest.TestCase):
             "artifact-ids: ${{ steps.wait_sidecar.outputs.artifact_id }}",
             build_desktop,
         )
+        self.assertIn("digest-mismatch: error", build_cli)
         self.assertIn("digest-mismatch: error", build_desktop)
+        # Composite action exposes the exact output name callers reference.
+        self.assertIn("\n  artifact_id:\n", action)
 
-        # Every build-desktop cli_job matches a real build-cli matrix job name.
+        # Every build-cli proof_job matches a real build-proof matrix job name, and
+        # every build-desktop cli_job matches a real build-cli matrix job name.
+        proof_labels = re.findall(r"^\s+-\s+label:\s+(.+)$", build_proof, re.MULTILINE)
+        expected_proof_jobs = {f"Build {label.strip()} proof program" for label in proof_labels}
+        cli_proof_jobs = set(
+            re.findall(r"^\s+proof_job:\s+(.+)$", build_cli, re.MULTILINE)
+        )
+        self.assertEqual(cli_proof_jobs, expected_proof_jobs)
+
         cli_labels = re.findall(r"^\s+-\s+label:\s+(.+)$", build_cli, re.MULTILINE)
         expected_cli_jobs = {f"Build {label.strip()} CLI" for label in cli_labels}
         desktop_cli_jobs = set(
@@ -177,18 +266,43 @@ class ReleaseWorkflowPerformanceAndSafetyTest(unittest.TestCase):
         )
         self.assertEqual(desktop_cli_jobs, expected_cli_jobs)
 
+        # publish gates on every build and proof verification job.
+        for required_need in (
+            "- build-cli",
+            "- build-proof",
+            "- build-desktop",
+            "- proof-programs",
+            "- proof-exports",
+        ):
+            self.assertIn(required_need, publish)
+
     @unittest.skipUnless(shutil.which("node"), "node is required to execute the wait script")
-    def test_wait_sidecar_script_handles_reruns_and_api_errors(self):
-        workflow = (ROOT / ".github/workflows/prerelease-binaries.yml").read_text(
+    def test_wait_run_artifact_action_handles_prereqs_reruns_and_api_errors(self):
+        action = (ROOT / ".github/actions/wait-run-artifact/action.yml").read_text(
             encoding="utf-8"
         )
-        script = _extract_wait_sidecar_script(workflow)
+        script = _extract_wait_action_script(action)
         harness = r"""
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const script = process.env.WAIT_SCRIPT;
 const fn = new AsyncFunction('github', 'context', 'core', 'setTimeout', script);
 
-async function runCase({ jobsByAttempt, jobsSeq, artifactsSeq, errorsSeq = [], attempt = '2' }) {
+let fakeNow = Date.parse('2026-12-25T11:00:00Z');
+Date.now = () => fakeNow;
+
+async function runCase({
+  jobsByAttempt,
+  jobsByAttemptSeq,
+  jobsSeq,
+  artifactsSeq,
+  errorsSeq = [],
+  attempt = '2',
+  targetJob = 'Build Linux x86_64 CLI',
+  prereqJob = '',
+  artifactPrefix = 'kassiber-desktop-sidecar-x86_64-unknown-linux-gnu-attempt-',
+  timeoutMinutes = '50',
+}) {
+  fakeNow = Date.parse('2026-12-25T11:00:00Z');
   let poll = 0;
   const outputs = {};
   const failed = [];
@@ -199,6 +313,10 @@ async function runCase({ jobsByAttempt, jobsSeq, artifactsSeq, errorsSeq = [], a
     paginate: async (endpoint, params) => {
       if (errorsSeq[poll]) throw errorsSeq[poll];
       if (endpoint === listJobs) {
+        if (jobsByAttemptSeq) {
+          const table = jobsByAttemptSeq[Math.min(poll, jobsByAttemptSeq.length - 1)];
+          return table[params.attempt_number] ?? [];
+        }
         if (jobsByAttempt) return jobsByAttempt[params.attempt_number] ?? [];
         return jobsSeq[Math.min(poll, jobsSeq.length - 1)];
       }
@@ -218,10 +336,17 @@ async function runCase({ jobsByAttempt, jobsSeq, artifactsSeq, errorsSeq = [], a
     setOutput: (k, v) => { outputs[k] = v; },
     setFailed: (msg) => { failed.push(msg); },
   };
-  const fastTimeout = (cb) => { poll += 1; cb(); };
+  const fastTimeout = (cb, ms = 30_000) => {
+    poll += 1;
+    fakeNow += ms;
+    if (poll > 200) throw new Error('infinite poll loop');
+    cb();
+  };
   process.env.GITHUB_RUN_ATTEMPT = attempt;
-  process.env.CLI_JOB = 'Build Linux x86_64 CLI';
-  process.env.ARTIFACT_PREFIX = 'kassiber-desktop-sidecar-x86_64-unknown-linux-gnu-attempt-';
+  process.env.TARGET_JOB = targetJob;
+  process.env.PREREQ_JOB = prereqJob;
+  process.env.ARTIFACT_PREFIX = artifactPrefix;
+  process.env.TIMEOUT_MINUTES = timeoutMinutes;
   await fn(github, { repo: { owner: 'o', repo: 'r' }, runId: 1 }, core, fastTimeout);
   return { outputs, failed, warnings, polls: poll };
 }
@@ -229,7 +354,7 @@ async function runCase({ jobsByAttempt, jobsSeq, artifactsSeq, errorsSeq = [], a
 (async () => {
   const prefix = 'kassiber-desktop-sidecar-x86_64-unknown-linux-gnu-attempt-';
 
-  // 1. Normal arrival after one poll while CLI job is running.
+  // 1. Normal arrival after one poll while target job is running.
   let r = await runCase({
     jobsSeq: [[{ name: 'Build Linux x86_64 CLI', started_at: '2026-12-25T10:00:00Z', conclusion: null }]],
     artifactsSeq: [
@@ -266,8 +391,8 @@ async function runCase({ jobsByAttempt, jobsSeq, artifactsSeq, errorsSeq = [], a
     throw new Error('failed-jobs rerun failed: ' + JSON.stringify(r));
   }
 
-  // 4. Failed-jobs re-run falls back to earlier attempt when attempt 2 omits
-  // the previously succeeded CLI job.
+  // 4. Failed-jobs re-run falls back to earlier attempt after two consecutive
+  // misses when attempt 2 omits the previously succeeded target job.
   r = await runCase({
     jobsByAttempt: {
       2: [{ name: 'Build Linux desktop preview', started_at: '2026-12-25T11:00:00Z', conclusion: null }],
@@ -275,20 +400,121 @@ async function runCase({ jobsByAttempt, jobsSeq, artifactsSeq, errorsSeq = [], a
     },
     artifactsSeq: [[{ id: 15, name: `${prefix}1`, created_at: '2026-12-25T10:12:00Z', expired: false }]],
   });
-  if (r.outputs.artifact_id !== '15' || r.failed.length || r.polls !== 0) {
+  if (r.outputs.artifact_id !== '15' || r.failed.length || r.polls !== 1) {
     throw new Error('earlier-attempt fallback failed: ' + JSON.stringify(r));
   }
 
-  // 5. Matching CLI job fails -> fails fast on poll 0.
+  // 5. Full re-run where attempt 2's job registers after 1 poll does NOT pick
+  // up attempt 1's stale artifact on poll 0.
+  r = await runCase({
+    jobsByAttemptSeq: [
+      {
+        2: [{ name: 'Build Linux desktop preview', started_at: '2026-12-25T11:00:00Z', conclusion: null }],
+        1: [{ name: 'Build Linux x86_64 CLI', started_at: '2026-12-25T10:00:00Z', conclusion: 'success' }],
+      },
+      {
+        2: [{ name: 'Build Linux x86_64 CLI', started_at: '2026-12-25T11:00:05Z', conclusion: null }],
+        1: [{ name: 'Build Linux x86_64 CLI', started_at: '2026-12-25T10:00:00Z', conclusion: 'success' }],
+      },
+    ],
+    artifactsSeq: [
+      [{ id: 15, name: `${prefix}1`, created_at: '2026-12-25T10:12:00Z', expired: false }],
+      [
+        { id: 15, name: `${prefix}1`, created_at: '2026-12-25T10:12:00Z', expired: false },
+        { id: 88, name: `${prefix}2`, created_at: '2026-12-25T11:15:00Z', expired: false },
+      ],
+    ],
+  });
+  if (r.outputs.artifact_id !== '88' || r.failed.length || r.polls !== 1) {
+    throw new Error('full rerun lag guard failed: ' + JSON.stringify(r));
+  }
+
+  // 6. Prerequisite job still running in attempt 1 -> waits without failing,
+  // then picks up target job once prereq finishes.
+  const proofPrefix = 'kassiber-proof-binary-x86_64-unknown-linux-gnu-attempt-';
+  r = await runCase({
+    attempt: '1',
+    targetJob: 'Build Linux x86_64 proof program',
+    prereqJob: 'Rebuild the proof programs the release signs',
+    artifactPrefix: proofPrefix,
+    jobsSeq: [
+      [{ name: 'Rebuild the proof programs the release signs', started_at: '2026-12-25T10:00:00Z', conclusion: null }],
+      [
+        { name: 'Rebuild the proof programs the release signs', started_at: '2026-12-25T10:00:00Z', conclusion: 'success' },
+        { name: 'Build Linux x86_64 proof program', started_at: '2026-12-25T10:07:00Z', conclusion: 'success' },
+      ],
+    ],
+    artifactsSeq: [
+      [],
+      [{ id: 301, name: `${proofPrefix}1`, created_at: '2026-12-25T10:20:00Z', expired: false }],
+    ],
+  });
+  if (r.outputs.artifact_id !== '301' || r.failed.length || r.polls !== 1) {
+    throw new Error('prereq waiting case failed: ' + JSON.stringify(r));
+  }
+
+  // 7. Prerequisite job fails -> fails fast on poll 0.
+  r = await runCase({
+    attempt: '1',
+    targetJob: 'Build Linux x86_64 proof program',
+    prereqJob: 'Rebuild the proof programs the release signs',
+    artifactPrefix: proofPrefix,
+    jobsSeq: [
+      [{ name: 'Rebuild the proof programs the release signs', started_at: '2026-12-25T10:00:00Z', conclusion: 'failure' }],
+    ],
+    artifactsSeq: [[]],
+  });
+  if (!r.failed[0]?.includes('ended (failure)') || r.polls !== 0) {
+    throw new Error('prereq failure case failed: ' + JSON.stringify(r));
+  }
+
+  // 8. Prerequisite job ran and succeeded in attempt 2 (full re-run) -> never
+  // falls back to attempt 1's target job even across multiple misses.
+  r = await runCase({
+    attempt: '2',
+    targetJob: 'Build Linux x86_64 proof program',
+    prereqJob: 'Rebuild the proof programs the release signs',
+    artifactPrefix: proofPrefix,
+    jobsByAttemptSeq: [
+      {
+        2: [{ name: 'Rebuild the proof programs the release signs', started_at: '2026-12-25T11:00:00Z', conclusion: 'success' }],
+        1: [{ name: 'Build Linux x86_64 proof program', started_at: '2026-12-25T10:07:00Z', conclusion: 'success' }],
+      },
+      {
+        2: [{ name: 'Rebuild the proof programs the release signs', started_at: '2026-12-25T11:00:00Z', conclusion: 'success' }],
+        1: [{ name: 'Build Linux x86_64 proof program', started_at: '2026-12-25T10:07:00Z', conclusion: 'success' }],
+      },
+      {
+        2: [
+          { name: 'Rebuild the proof programs the release signs', started_at: '2026-12-25T11:00:00Z', conclusion: 'success' },
+          { name: 'Build Linux x86_64 proof program', started_at: '2026-12-25T11:07:00Z', conclusion: 'success' },
+        ],
+        1: [{ name: 'Build Linux x86_64 proof program', started_at: '2026-12-25T10:07:00Z', conclusion: 'success' }],
+      },
+    ],
+    artifactsSeq: [
+      [{ id: 301, name: `${proofPrefix}1`, created_at: '2026-12-25T10:20:00Z', expired: false }],
+      [{ id: 301, name: `${proofPrefix}1`, created_at: '2026-12-25T10:20:00Z', expired: false }],
+      [
+        { id: 301, name: `${proofPrefix}1`, created_at: '2026-12-25T10:20:00Z', expired: false },
+        { id: 302, name: `${proofPrefix}2`, created_at: '2026-12-25T11:20:00Z', expired: false },
+      ],
+    ],
+  });
+  if (r.outputs.artifact_id !== '302' || r.failed.length || r.polls !== 2) {
+    throw new Error('prereq full-rerun isolation failed: ' + JSON.stringify(r));
+  }
+
+  // 9. Matching target job fails -> fails fast on poll 0.
   r = await runCase({
     jobsSeq: [[{ name: 'Build Linux x86_64 CLI', started_at: '2026-12-25T10:00:00Z', conclusion: 'failure' }]],
     artifactsSeq: [[]],
   });
   if (!r.failed[0]?.includes('ended (failure)') || r.polls !== 0) {
-    throw new Error('cli failure case failed: ' + JSON.stringify(r));
+    throw new Error('target failure case failed: ' + JSON.stringify(r));
   }
 
-  // 6. Permanent HTTP 403 -> fails immediately instead of looping.
+  // 10a. Permission HTTP 403 -> fails immediately instead of looping.
   r = await runCase({
     jobsSeq: [[]],
     artifactsSeq: [[]],
@@ -298,7 +524,28 @@ async function runCase({ jobsByAttempt, jobsSeq, artifactsSeq, errorsSeq = [], a
     throw new Error('permanent 403 case failed: ' + JSON.stringify(r));
   }
 
-  // 7. Transient HTTP 502 retries and succeeds on next poll.
+  // 10b. Rate-limit HTTP 403 -> warns and retries instead of failing fast.
+  r = await runCase({
+    jobsSeq: [
+      [],
+      [{ name: 'Build Linux x86_64 CLI', started_at: '2026-12-25T10:00:00Z', conclusion: 'success' }],
+    ],
+    artifactsSeq: [
+      [],
+      [{ id: 66, name: `${prefix}2`, created_at: '2026-12-25T10:15:00Z', expired: false }],
+    ],
+    errorsSeq: [
+      Object.assign(new Error('API rate limit exceeded'), {
+        status: 403,
+        response: { status: 403, headers: { 'x-ratelimit-remaining': '0' } },
+      }),
+    ],
+  });
+  if (r.outputs.artifact_id !== '66' || r.warnings.length !== 1 || r.failed.length) {
+    throw new Error('rate-limit 403 retry case failed: ' + JSON.stringify(r));
+  }
+
+  // 11. Transient HTTP 502 retries and succeeds on next poll.
   r = await runCase({
     jobsSeq: [
       [],
@@ -313,6 +560,69 @@ async function runCase({ jobsByAttempt, jobsSeq, artifactsSeq, errorsSeq = [], a
   if (r.outputs.artifact_id !== '77' || r.warnings.length !== 1 || r.failed.length) {
     throw new Error('transient 502 case failed: ' + JSON.stringify(r));
   }
+
+  // 12. Failed producer is rejected even if an artifact exists after its start.
+  r = await runCase({
+    jobsSeq: [[{ name: 'Build Linux x86_64 CLI', started_at: '2026-12-25T10:00:00Z', conclusion: 'failure' }]],
+    artifactsSeq: [[{ id: 81, name: `${prefix}2`, created_at: '2026-12-25T10:12:00Z', expired: false }]],
+  });
+  if (!r.failed[0]?.includes('ended (failure)') || r.outputs.artifact_id || r.polls !== 0) {
+    throw new Error('failed producer with artifact must fail fast: ' + JSON.stringify(r));
+  }
+
+  // 13. Carried-forward succeeded producer rejects a newer artifact created
+  // outside its [started_at, completed_at] window (e.g. an intervening failed attempt).
+  r = await runCase({
+    attempt: '3',
+    jobsSeq: [[{
+      name: 'Build Linux x86_64 CLI',
+      started_at: '2026-12-25T10:00:00Z',
+      completed_at: '2026-12-25T10:15:00Z',
+      conclusion: 'success',
+    }]],
+    artifactsSeq: [[
+      { id: 10, name: `${prefix}1`, created_at: '2026-12-25T10:14:00Z', expired: false },
+      { id: 20, name: `${prefix}2`, created_at: '2026-12-25T10:30:00Z', expired: false },
+    ]],
+  });
+  if (r.outputs.artifact_id !== '10' || r.failed.length || r.polls !== 0) {
+    throw new Error('completed_at window guard failed: ' + JSON.stringify(r));
+  }
+
+  // 14. Producer succeeded without publishing an artifact -> fails after 2 min.
+  r = await runCase({
+    jobsSeq: [[{
+      name: 'Build Linux x86_64 CLI',
+      started_at: '2026-12-25T10:00:00Z',
+      completed_at: '2026-12-25T10:15:00Z',
+      conclusion: 'success',
+    }]],
+    artifactsSeq: [[]],
+  });
+  if (!r.failed[0]?.includes('succeeded without publishing') || r.polls !== 4) {
+    throw new Error('after-success deadline failed: ' + JSON.stringify(r));
+  }
+
+  // 15. Missing target job fails after 5 min.
+  r = await runCase({
+    attempt: '1',
+    jobsSeq: [[]],
+    artifactsSeq: [[]],
+  });
+  if (!r.failed[0]?.includes('appeared in this run attempt') || r.polls !== 10) {
+    throw new Error('missing-job deadline failed: ' + JSON.stringify(r));
+  }
+
+  // 16. Overall timeout-minutes deadline triggers when job stays in progress.
+  r = await runCase({
+    attempt: '1',
+    timeoutMinutes: '2',
+    jobsSeq: [[{ name: 'Build Linux x86_64 CLI', started_at: '2026-12-25T10:00:00Z', conclusion: null }]],
+    artifactsSeq: [[]],
+  });
+  if (!r.failed[0]?.includes('Timed out after 2m') || r.polls !== 4) {
+    throw new Error('overall timeout deadline failed: ' + JSON.stringify(r));
+  }
 })();
 """
         node = shutil.which("node")
@@ -322,6 +632,7 @@ async function runCase({ jobsByAttempt, jobsSeq, artifactsSeq, errorsSeq = [], a
             env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "WAIT_SCRIPT": script},
             capture_output=True,
             text=True,
+            timeout=15,
         )
         self.assertEqual(
             completed.returncode,
