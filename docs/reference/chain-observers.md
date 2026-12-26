@@ -571,8 +571,10 @@ one movement of one wallet. There is no second or hidden wallet.
 `wallets add-key`, `wallets keys` and `wallets remove-key` (daemon:
 `ui.wallets.add_key`, `ui.wallets.keys`, `ui.wallets.remove_key`) work on
 on-chain Bitcoin wallets that fill from files or keys. A wallet filled from a
-file keeps its transactions, labels and tags when it gets its first key. From
-then on the chain states amounts, fees and dates, and a file only adds what the
+file keeps its transactions, labels, tags and Wasabi inventory when it gets
+its first key. Before the first chain refresh, a new Wasabi coin list can
+update the file inventory for [offline checks](custody-resolution.md#wasabi-wallet-legs).
+Once observed, the chain states amounts, fees and dates, and a file only adds what the
 chain does not know. An export that states a send with the fee inside matches
 the observed send with the fee apart.
 

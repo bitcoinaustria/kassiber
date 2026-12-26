@@ -34,7 +34,7 @@ fn script_hash(script: &str) -> String {
 }
 
 /// The owner confirms that the round's loss was the mining fee.
-fn answer(book: &Sandbox, input: &str, output: &str) {
+fn answer(book: &Sandbox, n: usize, input: &str, output: &str) {
     use kassiber_transfers::{shared_answers, Scope, SystemSources};
     let conn =
         kassiber_store::rusqlite::Connection::open(book.root.join("kassiber.sqlite3")).unwrap();
@@ -53,7 +53,7 @@ fn answer(book: &Sandbox, input: &str, output: &str) {
             profile_id: &profile,
         },
         &shared_answers::Answer {
-            txid: txid(2),
+            txid: txid(n),
             own_inputs: vec![input.into()],
             own_outputs: vec![output.into()],
             residual_msat: 500_000,
@@ -366,7 +366,12 @@ fn one_wallet_takes_a_wasabi_history_and_both_of_its_keys_in_either_order() {
                 .all(|h| h.starts_with("2a") || h.ends_with("custody_basis_barrier")),
             "{asked:?}"
         );
-        answer(&book, &format!("{}:0", txid(0)), &format!("{}:0", txid(2)));
+        answer(
+            &book,
+            2,
+            &format!("{}:0", txid(0)),
+            &format!("{}:0", txid(2)),
+        );
         assert_eq!(held(), Vec::<String>::new());
         let lines =
             book.daemon(&[json!({"request_id": "r", "kind": "ui.overview.snapshot", "args": {}})]);
@@ -1925,4 +1930,274 @@ fn undoing_a_joined_import_keeps_the_older_rows() {
     settles(&book, 800_000, "undone");
     let note = book.query_strings("SELECT note FROM transactions WHERE note LIKE 'mine%'");
     assert_eq!(note, ["mine in First"]);
+}
+
+fn file_coins(book: &Sandbox, label: &str, changes: &[i64], coins: Vec<Value>, round: bool) {
+    let history: Vec<_> = changes
+        .iter()
+        .enumerate()
+        .map(|(n, amount)| {
+            json!({
+                "tx":txid(n),"datetime":1_736_000_000 + n*86_400,"height":878_000+n,
+                "amount":amount,"islikelycoinjoin":round && n>0
+            })
+        })
+        .collect();
+    let path = book.path("rounds.json");
+    std::fs::write(
+        &path,
+        json!({"gethistory":history,"listcoins":coins}).to_string(),
+    )
+    .unwrap();
+    run(
+        book,
+        &[
+            "wallets",
+            "import-wasabi",
+            "--wallet",
+            label,
+            "--file",
+            path.to_str().unwrap(),
+        ],
+    );
+    priced(book);
+}
+fn file_coin(n: usize, sats: i64, address: &str, spent: Option<usize>) -> Value {
+    json!({"txid":txid(n),"index":0,"amount":sats,"address":address,"confirmed":true,"confirmations":9,"spentBy":spent.map(txid)})
+}
+
+#[test]
+fn offline_wasabi_rounds_recheck_the_inventory() {
+    for net in [0, -500, 500] {
+        let mut book = home();
+        book.set("KASSIBER_NO_EGRESS", "1");
+        let keys = keyed(&book, "Wasabi", SEGWIT, "wpkh");
+        file_coins(
+            &book,
+            "Wasabi",
+            &[10000, net],
+            vec![
+                file_coin(0, 10000, &keys[0].1, Some(1)),
+                file_coin(1, 10000 + net, &keys[1].1, None),
+            ],
+            true,
+        );
+        let holds = || {
+            run(&book, &["journals", "process"]);
+            book.query_strings("SELECT reason||' '||detail_json FROM journal_quarantines WHERE profile_id IN (SELECT id FROM profiles WHERE label='Home') ORDER BY reason")
+        };
+        let result = holds();
+        match net {
+            0 => {
+                assert!(result.is_empty(), "{result:?}");
+                assert!(book.query_strings("SELECT j.id FROM journal_entries j JOIN transactions t ON t.id=j.transaction_id WHERE t.kind='coinjoin'").is_empty());
+            }
+            -500 => {
+                assert!(
+                    result.iter().any(|r| r
+                        .starts_with("shared_transaction_residual_unclassified")
+                        && r.contains("\"total_fee_msat\":null")
+                        && r.contains("\"residual_msat\":500000")),
+                    "{result:?}"
+                );
+            }
+            _ => assert!(
+                result
+                    .iter()
+                    .any(|r| r.contains("\"classifiable_receipt\":true")),
+                "{result:?}"
+            ),
+        }
+        if net < 0 {
+            answer(
+                &book,
+                1,
+                &format!("{}:0", txid(0)),
+                &format!("{}:0", txid(1)),
+            );
+            assert!(holds().is_empty());
+        } else if net > 0 {
+            book.sql(
+                "UPDATE transactions SET kind_override='income' WHERE privacy_boundary='coinjoin'",
+            );
+            assert!(holds().is_empty());
+            assert_eq!(book.query_strings("SELECT j.entry_type FROM journal_entries j JOIN transactions t ON j.transaction_id=t.id WHERE t.privacy_boundary='coinjoin' ORDER BY j.entry_type"),["acquisition","income"]);
+        }
+        book.sql("UPDATE wallet_utxos SET amount=amount+1000 WHERE spent_by IS NOT NULL");
+        assert!(holds()
+            .iter()
+            .any(|r| r.starts_with("privacy_hop_unresolved")));
+        book.sql(
+            "UPDATE wallet_utxos SET amount=amount-1000,address=NULL WHERE spent_by IS NOT NULL",
+        );
+        assert!(holds()
+            .iter()
+            .any(|r| r.starts_with("privacy_hop_unresolved")));
+    }
+}
+
+#[test]
+fn offline_wasabi_pairs_require_exact_current_legs() {
+    for observed in [false, true] {
+        let book = home();
+        let a = keyed(&book, "A", SEGWIT, "wpkh");
+        let b = keyed(&book, "B", TAPROOT, "tr");
+        let debit = if observed { 10100 } else { 10000 };
+        file_coins(
+            &book,
+            "A",
+            &[debit, -debit],
+            vec![file_coin(0, debit, &a[0].1, Some(1))],
+            false,
+        );
+        if observed {
+            let node = server(vec![
+                (
+                    vec![(99, 0, FOREIGN.into(), 11000)],
+                    vec![(a[0].0.clone(), debit)],
+                ),
+                (
+                    vec![(0, 0, a[0].0.clone(), debit)],
+                    vec![(b[0].0.clone(), 10000)],
+                ),
+            ]);
+            synced(&book, node.base(), &["B"]);
+        } else {
+            bundle(&book, "B", &[(1, 10000)], &[(1, 0, 10000, &b[0].1)]);
+        }
+        priced(&book);
+        let decisions = || {
+            run(&book, &["journals", "process"]);
+            book.query_strings("SELECT state FROM journal_custody_decisions")
+        };
+        assert_eq!(
+            decisions(),
+            ["internal_verified"],
+            "observed={observed} {:?}",
+            book.query_strings("SELECT reason FROM journal_quarantines")
+        );
+        book.sql("UPDATE wallet_utxos SET amount=amount+1000 WHERE backend_kind='wasabi_bundle' AND spent_by IS NOT NULL");
+        assert!(decisions().is_empty());
+        book.sql("UPDATE wallet_utxos SET amount=amount-1000 WHERE backend_kind='wasabi_bundle' AND spent_by IS NOT NULL");
+        assert_eq!(decisions(), ["internal_verified"]);
+        book.sql("UPDATE transactions SET amount=amount+1000 WHERE direction='outbound'");
+        assert!(decisions().is_empty());
+        assert!(book
+            .query_strings("SELECT reason FROM journal_quarantines")
+            .contains(&"recorded_transfer_authority_conflict".to_owned()));
+    }
+}
+
+#[test]
+fn offline_wasabi_file_first_needs_unique_current_keys_and_both_legs() {
+    let mut book = home();
+    book.set("KASSIBER_NO_EGRESS", "1");
+    run(
+        &book,
+        &["wallets", "create", "--label", "Wasabi", "--kind", "wasabi"],
+    );
+    let addr = "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu";
+    let coins = || {
+        vec![
+            file_coin(0, 10000, addr, Some(1)),
+            file_coin(1, 10000, addr, None),
+        ]
+    };
+    file_coins(&book, "Wasabi", &[10000, 0], coins(), true);
+    let unresolved = || {
+        run(&book, &["journals", "process"]);
+        book.query_strings(
+            "SELECT reason FROM journal_quarantines WHERE reason='privacy_hop_unresolved'",
+        )
+        .len()
+    };
+    assert_eq!(unresolved(), 1);
+    let add = |key: &str, kind: &str| {
+        let p = book.path("key.txt");
+        std::fs::write(&p, key).unwrap();
+        run(
+            &book,
+            &[
+                "wallets",
+                "add-key",
+                "--wallet",
+                "Wasabi",
+                "--descriptor-file",
+                p.to_str().unwrap(),
+                "--script-type",
+                kind,
+            ],
+        );
+    };
+    add(TAPROOT, "p2tr");
+    assert_eq!(unresolved(), 1);
+    add(SEGWIT, "p2wpkh");
+    assert_eq!(unresolved(), 0);
+    assert_eq!(
+        book.query_strings(
+            "SELECT count(*)||'' FROM wallet_utxos WHERE backend_kind='wasabi_bundle'"
+        ),
+        ["2"]
+    );
+    file_coins(
+        &book,
+        "Wasabi",
+        &[10000, 0],
+        vec![coins().pop().unwrap()],
+        true,
+    );
+    assert_eq!(unresolved(), 1);
+    file_coins(&book, "Wasabi", &[10000, 0], coins(), true);
+    assert_eq!(unresolved(), 0);
+    book.sql("INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+        SELECT 'overlap',workspace_id,profile_id,'Overlap',kind,config_json,created_at FROM wallets WHERE label='Wasabi'");
+    assert_eq!(unresolved(), 1);
+}
+
+#[test]
+fn offline_wasabi_receipt_needs_the_complete_observed_sender_graph() {
+    let book = home();
+    let a = keyed(&book, "Sender", SEGWIT, "wpkh");
+    let b = keyed(&book, "Recipient", TAPROOT, "tr");
+    exported(&book, "Recipient", &[(1, 10000)]);
+    let node = server(vec![
+        (
+            vec![(99, 0, FOREIGN.into(), 11000)],
+            vec![(a[0].0.clone(), 10100)],
+        ),
+        (
+            vec![(0, 0, a[0].0.clone(), 10100)],
+            vec![(b[0].0.clone(), 10000)],
+        ),
+    ]);
+    synced(&book, node.base(), &["Sender"]);
+    priced(&book);
+    run(&book, &["journals", "process"]);
+    assert_eq!(
+        book.query_strings("SELECT state FROM journal_custody_decisions"),
+        ["internal_verified"]
+    );
+    book.sql("UPDATE transactions SET raw_json=json_remove(raw_json,'$.vin[0].prevout','$.tx.vin[0].prevout') WHERE direction='outbound' AND wallet_id IN (SELECT id FROM wallets WHERE label='Sender')");
+    run(&book, &["journals", "process"]);
+    assert!(book
+        .query_strings("SELECT state FROM journal_custody_decisions")
+        .is_empty());
+    let stale = book.query_strings("SELECT reason FROM journal_quarantines WHERE profile_id IN (SELECT id FROM profiles WHERE label='Home')");
+    // Model an observer that provided the incomplete graph itself.
+    // The graph commitment now agrees but the input is still unproven.
+    let raw = book.query_strings("SELECT raw_json FROM transactions WHERE direction='outbound' AND wallet_id IN (SELECT id FROM wallets WHERE label='Sender')");
+    let hash = kassiber_custody::evidence::graph_hash(&json!(raw[0]))
+        .unwrap()
+        .0;
+    book.sql(&format!("UPDATE chain_observation_provenance SET graph_hash='{hash}' WHERE transaction_id IN (SELECT id FROM transactions WHERE direction='outbound' AND wallet_id IN (SELECT id FROM wallets WHERE label='Sender'))"));
+    run(&book, &["journals", "process"]);
+    assert!(book
+        .query_strings("SELECT state FROM journal_custody_decisions")
+        .is_empty());
+    let holds = book.query_strings("SELECT reason FROM journal_quarantines WHERE profile_id IN (SELECT id FROM profiles WHERE label='Home')");
+    assert!(
+        holds.contains(&"recorded_transfer_authority_conflict".to_owned()),
+        "{holds:?} {stale:?}"
+    );
+    assert!(!stale.is_empty());
 }

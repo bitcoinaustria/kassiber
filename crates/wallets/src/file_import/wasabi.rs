@@ -867,6 +867,20 @@ pub(super) fn load_payload(payload: Py) -> Result<Bundle, AppError> {
         if let Some(i) = coins.iter().position(|c| {
             field(c, "txid") == field(&row, "txid") && field(c, "vout") == field(&row, "vout")
         }) {
+            // Preserve the unspent list's precedence for display-only
+            // coins. An address-bearing replacement could prove ownership,
+            // so reject contradictory evidence before accepting that leg.
+            if truthy(field(&row, "address"))
+                && ["amount_sats", "spent_by", "address"].iter().any(|key| {
+                    let (a, b) = (field(&coins[i], key), field(&row, key));
+                    a != b && (*key != "address" || (truthy(a) && truthy(b)))
+                })
+            {
+                return Err(AppError::new(
+                    "validation",
+                    "Conflicting Wasabi coin records for the same output.",
+                ));
+            }
             coins[i] = row;
         } else {
             coins.push(row);
@@ -1116,7 +1130,13 @@ pub(super) fn apply(
     ] {
         set(&mut result, key, Py::from(n));
     }
-    if bundle.coin_sections && !synced {
+    // Until the first chain refresh, a keyed Wasabi wallet still has a
+    // file inventory. Never let a bundle replace an observer's inventory.
+    let file_inventory = !synced || (matches!(kind.as_str(), "descriptor" | "xpub")
+        && !truthy(field(&config, "last_synced_at"))
+        && !conn.query_row("SELECT EXISTS(SELECT 1 FROM wallet_utxo_refreshes WHERE wallet_id=?1 AND backend_kind IS NOT 'wasabi_bundle'
+            UNION ALL SELECT 1 FROM wallet_utxos WHERE wallet_id=?1 AND backend_kind IS NOT 'wasabi_bundle')", [&wallet.id], |r| r.get::<_,bool>(0)).map_err(database_error)?);
+    if bundle.coin_sections && file_inventory {
         let original = kassiber_pytext::loads(&original)
             .map_err(|e| AppError::new("internal_error", e.to_string()))?;
         let chain = first(&original, &["chain"]);
@@ -1146,6 +1166,9 @@ pub(super) fn apply(
             &bundle.coins,
             &ids.time(conn)?,
         )?;
+        if synced {
+            crate::invalidate_journals(conn, &request.profile_id)?;
+        }
         for (key, source) in [
             ("wasabi_coins_observed", "observed"),
             ("wasabi_coins_active", "active"),

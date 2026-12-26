@@ -14,6 +14,11 @@ Policy history and saved comparison revisions stay with the original book.
 A reset that keeps decisions preserves them. A full data wipe deletes
 them, while the active settings survive.
 
+The one-time
+`wasabi-owned-legs-v1` audit marks processed books with active Wasabi
+history on descriptor or xpub wallets stale for a rebuild. The check uses
+the existing coin inventory and adds no columns.
+
 This matrix defines the database-upgrade stop state for the custody-lineage
 overhaul. “Tested” means an automated test opens the fixture with current code
 and asserts the resulting behavior, not merely that schema creation succeeds.

@@ -4766,6 +4766,28 @@ fn wasabi_late_failure_rolls_back_transactions_metadata_inventory_and_readiness(
 }
 
 #[test]
+fn wasabi_rejects_conflicting_addressed_coins() {
+    let coin = serde_json::json!({"txid":"a".repeat(64),"vout":0,"amount":500,"address":"bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu"});
+    let load = |other: Json| {
+        let payload = serde_json::json!({"listcoins":[coin],"listunspentcoins":[other]});
+        wasabi::load_payload(kassiber_pytext::loads(&payload.to_string()).unwrap())
+    };
+    assert_eq!(load(coin.clone()).unwrap().coins.len(), 1);
+    for (field, value) in [
+        ("amount", Json::from(501)),
+        ("address", Json::from("other")),
+        ("spentBy", Json::from("b".repeat(64))),
+    ] {
+        let mut other = coin.clone();
+        other[field] = value;
+        assert!(
+            matches!(load(other), Err(e) if e.code == "validation"),
+            "{field}"
+        );
+    }
+}
+
+#[test]
 fn wasabi_bundle_metadata_vectors() {
     let cases: Json = serde_json::from_str(include_str!(
         "../../tests/vectors/python_wasabi_imports.json"

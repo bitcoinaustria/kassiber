@@ -913,6 +913,28 @@ not automatically used as one. Samourai's public Deposit/Badbank/Premix/Postmix/
 Ricochet sources help organize the ownership history; native observations and
 the same quantity checks still establish movements.
 
+### Wasabi wallet legs
+
+For confirmed Bitcoin mainnet Wasabi history on a wallet with current watch
+keys, journal processing checks the file's signed amount against the wallet's
+own coins. Outputs name the transaction, inputs name it in `spentBy`.
+Each coin must match a current derivation and have one unambiguous owner.
+Stale, contradictory or incomplete evidence cannot confirm a round.
+
+A single-wallet CoinJoin needs both inputs and outputs. A zero net movement
+creates no entry. A loss asks how to classify the residual with the total
+network fee unknown. A gain asks for an acquisition kind. No participant,
+payment or fee split is inferred.
+
+Two keyed Wasabi histories naming the same transaction can prove an internal
+move when both inventories exactly support opposite net amounts. For one
+history and one authoritative observation, a full graph must establish both
+wallet deltas, the fee and unique ownership, including current derivations
+on the file side. Any supplied file legs must agree. The pair compiler
+rechecks the evidence and quantities on every build. The result uses
+`wasabi_key_confirmed_counterpart`. The file remains a record and cannot
+supply chain provenance or trigger a sync.
+
 ## Why a transaction is quarantined
 
 A quarantine holds a transaction out of the tax journals because the evidence
