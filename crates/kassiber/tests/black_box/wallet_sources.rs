@@ -1968,17 +1968,17 @@ fn file_coin(n: usize, sats: i64, address: &str, spent: Option<usize>) -> Value 
 
 #[test]
 fn offline_wasabi_rounds_recheck_the_inventory() {
-    for net in [0, -500, 500] {
+    for delta_sats in [0, -500, 500] {
         let mut book = home();
         book.set("KASSIBER_NO_EGRESS", "1");
         let keys = keyed(&book, "Wasabi", SEGWIT, "wpkh");
         file_coins(
             &book,
             "Wasabi",
-            &[10000, net],
+            &[10000, delta_sats],
             vec![
                 file_coin(0, 10000, &keys[0].1, Some(1)),
-                file_coin(1, 10000 + net, &keys[1].1, None),
+                file_coin(1, 10000 + delta_sats, &keys[1].1, None),
             ],
             true,
         );
@@ -1987,7 +1987,7 @@ fn offline_wasabi_rounds_recheck_the_inventory() {
             book.query_strings("SELECT reason||' '||detail_json FROM journal_quarantines WHERE profile_id IN (SELECT id FROM profiles WHERE label='Home') ORDER BY reason")
         };
         let result = holds();
-        match net {
+        match delta_sats {
             0 => {
                 assert!(result.is_empty(), "{result:?}");
                 assert!(book.query_strings("SELECT j.id FROM journal_entries j JOIN transactions t ON t.id=j.transaction_id WHERE t.kind='coinjoin'").is_empty());
@@ -2008,7 +2008,7 @@ fn offline_wasabi_rounds_recheck_the_inventory() {
                 "{result:?}"
             ),
         }
-        if net < 0 {
+        if delta_sats < 0 {
             answer(
                 &book,
                 1,
@@ -2016,7 +2016,7 @@ fn offline_wasabi_rounds_recheck_the_inventory() {
                 &format!("{}:0", txid(1)),
             );
             assert!(holds().is_empty());
-        } else if net > 0 {
+        } else if delta_sats > 0 {
             book.sql(
                 "UPDATE transactions SET kind_override='income' WHERE privacy_boundary='coinjoin'",
             );

@@ -43,10 +43,15 @@ fn history(row: &Value, txid: &str) -> Option<i128> {
     {
         return None;
     }
-    let net = i128::from(raw["amount_sats"].as_i64()?) * 1000;
-    (i128::from(row["amount"].as_i64()?) == net.abs()
-        && row["direction"] == if net > 0 { "inbound" } else { "outbound" })
-    .then_some(net)
+    let delta_msat = i128::from(raw["amount_sats"].as_i64()?) * 1000;
+    (i128::from(row["amount"].as_i64()?) == delta_msat.abs()
+        && row["direction"]
+            == if delta_msat > 0 {
+                "inbound"
+            } else {
+                "outbound"
+            })
+    .then_some(delta_msat)
 }
 
 fn inventory(index: &Value, txid: &str, wallets: &[&str]) -> Option<Shared> {
@@ -144,7 +149,7 @@ pub(crate) fn rounds(snapshot: &Snapshot) -> BTreeMap<String, Shared> {
         {
             continue;
         }
-        let Some(net) = history(row, &txid) else {
+        let Some(delta_msat) = history(row, &txid) else {
             continue;
         };
         let wallet = text(&row["wallet_id"]);
@@ -153,7 +158,7 @@ pub(crate) fn rounds(snapshot: &Snapshot) -> BTreeMap<String, Shared> {
         };
         if proof.inputs.is_empty()
             || proof.outputs.is_empty()
-            || proof.nets.get(&wallet) != Some(&net)
+            || proof.nets.get(&wallet) != Some(&delta_msat)
         {
             continue;
         }
