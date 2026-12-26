@@ -59,6 +59,34 @@ pub enum Lang {
 }
 
 impl Lang {
+    /// Rune reads the user's preferred UI languages on Windows, macOS and Linux.
+    /// Only the first preference decides. Unsupported languages fall back to English.
+    pub fn system() -> Self {
+        static SYSTEM: OnceLock<Lang> = OnceLock::new();
+        *SYSTEM.get_or_init(|| {
+            // Unit-test scenes have a fixed starting language on every build host.
+            if cfg!(test) {
+                return Self::En;
+            }
+            Self::from_system_tag(rune::system_languages().first().map(String::as_str))
+        })
+    }
+
+    fn from_system_tag(tag: Option<&str>) -> Self {
+        let Some(tag) = tag else { return Self::En };
+        // Rune strips POSIX encodings. BCP 47 may also include a script or extensions.
+        let mut parts = tag.split(['-', '_']);
+        let language = parts.next().unwrap_or_default();
+        let mut region = parts.next();
+        if region.is_some_and(|part| part.len() == 4) {
+            region = parts.next();
+        }
+        region
+            .and_then(|r| Self::parse(&format!("{language}-{r}")))
+            .or_else(|| Self::parse(language))
+            .unwrap_or(Self::En)
+    }
+
     /// Stored preference / CLI code (`"en"`, `"de"`, `"de-DE"`, `"de-CH"`).
     pub fn code(self) -> &'static str {
         match self {

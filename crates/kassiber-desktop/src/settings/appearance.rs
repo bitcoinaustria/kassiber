@@ -108,15 +108,13 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         layer,
         "set-lang",
         &t("settings:appearance.language.title"),
-        app.prefs.lang.code(),
-        Lang::ALL.iter().map(|l| opt(l.code(), l.label())).collect(),
+        app.prefs.language_choice.map_or("system", Lang::code),
+        std::iter::once(opt("system", t("settings:appearance.language.system")))
+            .chain(Lang::ALL.iter().map(|l| opt(l.code(), l.label())))
+            .collect(),
         true,
         None,
-        |a, v| {
-            if let Some(l) = Lang::ALL.iter().find(|l| l.code() == v) {
-                a.prefs.lang = *l;
-            }
-        },
+        |a, v| a.prefs.choose_language(Lang::parse(v)),
     );
     let display = group()
         .title(t("settings:appearance.displayGroup"))

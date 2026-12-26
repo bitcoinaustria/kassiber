@@ -337,7 +337,7 @@ fn language_select(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .hover(tk.accent)
                     .focus_highlight(tk.accent)
                     .on_press(move |a: &mut App| {
-                        a.prefs.lang = lang;
+                        a.prefs.choose_language(Some(lang));
                         a.onboarding.lang_open = false;
                     })
                     .child(

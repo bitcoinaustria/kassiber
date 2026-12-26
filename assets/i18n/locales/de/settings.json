@@ -148,6 +148,7 @@
     },
     "language": {
       "title": "Sprache",
+      "system": "System",
       "description": "Die Sprache der Oberfläche."
     }
   },

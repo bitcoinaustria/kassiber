@@ -68,15 +68,14 @@ the result and check the file before choosing **Dismiss status**. If the
 connection was interrupted, the result can be unknown. In particular, a
 plaintext export might already exist. Quitting the app clears this status.
 
-The desktop UI is bilingual — English and Austrian German (informal `du`) —
-through `src/i18n.rs`, a subset of i18next over the shared bundles. The active
-language is the app preference `lang` (the single source of truth, kept in the
-desktop preferences file) and is switchable from Settings → Appearance or the
-setup screen's language select; first run defaults to English. The CLI and
-daemon stay English and machine-deterministic (the UI translates their stable codes). For how
-translations are organized and the workflow for keeping English/German in sync,
-see [i18n.md](i18n.md); for the Austrian-German terminology (Bitcoin jargon kept
-English, BMF tax wording, `du` register), see [i18n-glossary.md](i18n-glossary.md).
+The desktop starts in the operating system's primary language, with English
+as the fallback. It supports English and German (Austria, Germany and
+Switzerland). Choose a language during setup or in Settings → Appearance
+to keep that choice across launches. Select **System** in Appearance to
+follow the operating system again. The CLI and daemon stay in English.
+The desktop translates their stable codes. See [i18n.md](i18n.md) for the
+translation workflow and [i18n-glossary.md](i18n-glossary.md) for Austrian
+German terminology and the informal `du` register.
 
 The shell assistant opens in the right panel, laid out after T3 Code's: it
 docks beside the page, which keeps working at its width minus the panel's (at

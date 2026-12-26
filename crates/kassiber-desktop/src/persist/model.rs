@@ -70,7 +70,7 @@ pub const TABLES: [(&str, &[&str]); 3] = [
 /// The `kb.ui` fields the Rune app has (see the module docs for what is left out and why).
 #[derive(Clone, Debug, PartialEq)]
 pub struct UiPrefs {
-    pub lang: Lang,
+    pub lang: Option<Lang>,
     pub currency: Currency,
     pub theme: ThemeMode,
     pub privacy: Privacy,
@@ -161,7 +161,7 @@ pub const MAX_BOOKS: usize = 64;
 impl Default for UiPrefs {
     fn default() -> Self {
         UiPrefs {
-            lang: Lang::En,
+            lang: None,
             currency: Currency::Btc,
             theme: ThemeMode::Dark,
             privacy: Privacy::Normal,
@@ -357,7 +357,7 @@ impl UiPrefs {
             }
         }
         UiPrefs {
-            lang: ui["lang"].as_str().and_then(Lang::parse).unwrap_or(d.lang),
+            lang: ui["lang"].as_str().and_then(Lang::parse),
             currency: match ui["currency"].as_str() {
                 Some("eur") => Currency::Fiat,
                 Some("btc") => Currency::Btc,
@@ -489,7 +489,9 @@ impl UiPrefs {
     pub fn write(&self, doc: &mut Map<String, Value>) {
         let mut ui = Map::new();
         let s = |v: &str| Value::String(v.to_owned());
-        ui.insert("lang".into(), s(self.lang.code()));
+        if let Some(lang) = self.lang {
+            ui.insert("lang".into(), s(lang.code()));
+        }
         ui.insert(
             "currency".into(),
             s(if self.currency == Currency::Fiat {
@@ -865,7 +867,7 @@ mod tests {
     #[test]
     fn every_field_round_trips() {
         let mut p = UiPrefs {
-            lang: Lang::De,
+            lang: Some(Lang::De),
             currency: Currency::Fiat,
             theme: ThemeMode::Light,
             privacy: Privacy::HideAll,

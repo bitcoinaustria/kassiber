@@ -7,6 +7,26 @@ use std::path::PathBuf;
 
 use super::*;
 
+#[test]
+fn primary_os_language_selects_a_regional_bundle_or_english() {
+    for (tag, expected) in [
+        ("de", Lang::De),
+        ("de-AT", Lang::De),
+        ("de-DE", Lang::DeDe),
+        ("DE_ch", Lang::DeCh),
+        ("de-Latn-CH", Lang::DeCh),
+        ("de-DE-u-co-phonebk", Lang::DeDe),
+        ("de-LI", Lang::De),
+        ("en-CA", Lang::En),
+        ("fr-CH", Lang::En),
+        ("den", Lang::En),
+        ("", Lang::En),
+    ] {
+        assert_eq!(Lang::from_system_tag(Some(tag)), expected, "{tag}");
+    }
+    assert_eq!(Lang::from_system_tag(None), Lang::En);
+}
+
 fn locales_dir() -> PathBuf {
     PathBuf::from(concat!(
         env!("CARGO_MANIFEST_DIR"),
