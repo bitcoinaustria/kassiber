@@ -135,6 +135,29 @@ class ReleaseWorkflowPerformanceAndSafetyTest(unittest.TestCase):
         build_desktop = _job_block(workflow, "build-desktop")
         publish = _job_block(workflow, "publish")
 
+        # Every build and proof-test checkout must pin manual branch dispatches
+        # to immutable github.sha so parallel jobs never mix commits when a
+        # branch advances mid-run.
+        expected_build_ref = (
+            "${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha"
+            " || github.event_name == 'workflow_dispatch' && inputs.tag_name"
+            " || github.sha }}"
+        )
+        for job_id, job_text in (
+            ("proof-programs", proof_programs),
+            ("proof-exports", proof_exports),
+            ("build-proof", build_proof),
+            ("build-cli", build_cli),
+            ("build-desktop", build_desktop),
+        ):
+            checkouts = _checkout_with_blocks(job_text)
+            self.assertEqual(len(checkouts), 1, f"expected 1 checkout in {job_id}")
+            self.assertEqual(
+                checkouts[0].get("ref"),
+                expected_build_ref,
+                f"{job_id} must pin non-tag branch dispatches to github.sha",
+            )
+
         # Only pull_request runs cancel superseded attempts; tags and manual runs never do.
         self.assertIn(
             "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
@@ -264,6 +287,9 @@ const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const script = process.env.WAIT_SCRIPT;
 const fn = new AsyncFunction('github', 'context', 'core', 'setTimeout', script);
 
+let fakeNow = Date.parse('2026-12-25T11:00:00Z');
+Date.now = () => fakeNow;
+
 async function runCase({
   jobsByAttempt,
   jobsByAttemptSeq,
@@ -274,7 +300,9 @@ async function runCase({
   targetJob = 'Build Linux x86_64 CLI',
   prereqJob = '',
   artifactPrefix = 'kassiber-desktop-sidecar-x86_64-unknown-linux-gnu-attempt-',
+  timeoutMinutes = '50',
 }) {
+  fakeNow = Date.parse('2026-12-25T11:00:00Z');
   let poll = 0;
   const outputs = {};
   const failed = [];
@@ -308,12 +336,17 @@ async function runCase({
     setOutput: (k, v) => { outputs[k] = v; },
     setFailed: (msg) => { failed.push(msg); },
   };
-  const fastTimeout = (cb) => { poll += 1; cb(); };
+  const fastTimeout = (cb, ms = 30_000) => {
+    poll += 1;
+    fakeNow += ms;
+    if (poll > 200) throw new Error('infinite poll loop');
+    cb();
+  };
   process.env.GITHUB_RUN_ATTEMPT = attempt;
   process.env.TARGET_JOB = targetJob;
   process.env.PREREQ_JOB = prereqJob;
   process.env.ARTIFACT_PREFIX = artifactPrefix;
-  process.env.TIMEOUT_MINUTES = '50';
+  process.env.TIMEOUT_MINUTES = timeoutMinutes;
   await fn(github, { repo: { owner: 'o', repo: 'r' }, runId: 1 }, core, fastTimeout);
   return { outputs, failed, warnings, polls: poll };
 }
@@ -527,6 +560,69 @@ async function runCase({
   if (r.outputs.artifact_id !== '77' || r.warnings.length !== 1 || r.failed.length) {
     throw new Error('transient 502 case failed: ' + JSON.stringify(r));
   }
+
+  // 12. Failed producer is rejected even if an artifact exists after its start.
+  r = await runCase({
+    jobsSeq: [[{ name: 'Build Linux x86_64 CLI', started_at: '2026-12-25T10:00:00Z', conclusion: 'failure' }]],
+    artifactsSeq: [[{ id: 81, name: `${prefix}2`, created_at: '2026-12-25T10:12:00Z', expired: false }]],
+  });
+  if (!r.failed[0]?.includes('ended (failure)') || r.outputs.artifact_id || r.polls !== 0) {
+    throw new Error('failed producer with artifact must fail fast: ' + JSON.stringify(r));
+  }
+
+  // 13. Carried-forward succeeded producer rejects a newer artifact created
+  // outside its [started_at, completed_at] window (e.g. an intervening failed attempt).
+  r = await runCase({
+    attempt: '3',
+    jobsSeq: [[{
+      name: 'Build Linux x86_64 CLI',
+      started_at: '2026-12-25T10:00:00Z',
+      completed_at: '2026-12-25T10:15:00Z',
+      conclusion: 'success',
+    }]],
+    artifactsSeq: [[
+      { id: 10, name: `${prefix}1`, created_at: '2026-12-25T10:14:00Z', expired: false },
+      { id: 20, name: `${prefix}2`, created_at: '2026-12-25T10:30:00Z', expired: false },
+    ]],
+  });
+  if (r.outputs.artifact_id !== '10' || r.failed.length || r.polls !== 0) {
+    throw new Error('completed_at window guard failed: ' + JSON.stringify(r));
+  }
+
+  // 14. Producer succeeded without publishing an artifact -> fails after 2 min.
+  r = await runCase({
+    jobsSeq: [[{
+      name: 'Build Linux x86_64 CLI',
+      started_at: '2026-12-25T10:00:00Z',
+      completed_at: '2026-12-25T10:15:00Z',
+      conclusion: 'success',
+    }]],
+    artifactsSeq: [[]],
+  });
+  if (!r.failed[0]?.includes('succeeded without publishing') || r.polls !== 4) {
+    throw new Error('after-success deadline failed: ' + JSON.stringify(r));
+  }
+
+  // 15. Missing target job fails after 5 min.
+  r = await runCase({
+    attempt: '1',
+    jobsSeq: [[]],
+    artifactsSeq: [[]],
+  });
+  if (!r.failed[0]?.includes('appeared in this run attempt') || r.polls !== 10) {
+    throw new Error('missing-job deadline failed: ' + JSON.stringify(r));
+  }
+
+  // 16. Overall timeout-minutes deadline triggers when job stays in progress.
+  r = await runCase({
+    attempt: '1',
+    timeoutMinutes: '2',
+    jobsSeq: [[{ name: 'Build Linux x86_64 CLI', started_at: '2026-12-25T10:00:00Z', conclusion: null }]],
+    artifactsSeq: [[]],
+  });
+  if (!r.failed[0]?.includes('Timed out after 2m') || r.polls !== 4) {
+    throw new Error('overall timeout deadline failed: ' + JSON.stringify(r));
+  }
 })();
 """
         node = shutil.which("node")
@@ -536,6 +632,7 @@ async function runCase({
             env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "WAIT_SCRIPT": script},
             capture_output=True,
             text=True,
+            timeout=15,
         )
         self.assertEqual(
             completed.returncode,

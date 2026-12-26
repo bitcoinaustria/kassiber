@@ -126,19 +126,30 @@ runs:
               } else {
                 missingSince = null;
                 missingPolls = 0;
+                if (job.conclusion && job.conclusion !== 'success') {
+                  return core.setFailed(
+                    `${targetJobName} ended (${job.conclusion}), so ${artifactPrefix}* will not arrive.`,
+                  );
+                }
                 if (job.started_at) {
                   const artifacts = await github.paginate(
                     github.rest.actions.listWorkflowRunArtifacts,
                     run,
                   );
                   const expectedName = `${artifactPrefix}${selectedAttempt}`;
+                  // A carried-forward succeeded job in attempt_number keeps its
+                  // original attempt suffix in the artifact name while GitHub
+                  // preserves its [started_at, completed_at] window.
+                  const allowCarriedForwardSuffix =
+                    job.conclusion === 'success' && selectedAttempt === attempt_number;
                   const found = artifacts
                     .filter(
                       ({ name, created_at, expired }) =>
                         !expired &&
                         (name === expectedName ||
-                          (job.conclusion === 'success' && name.startsWith(artifactPrefix))) &&
-                        created_at >= job.started_at,
+                          (allowCarriedForwardSuffix && name.startsWith(artifactPrefix))) &&
+                        created_at >= job.started_at &&
+                        (!job.completed_at || created_at <= job.completed_at),
                     )
                     .sort((a, b) => {
                       if (b.created_at !== a.created_at) {
@@ -153,12 +164,7 @@ runs:
                     return core.setOutput('artifact_id', String(found.id));
                   }
                 }
-                if (job.conclusion) {
-                  if (job.conclusion !== 'success') {
-                    return core.setFailed(
-                      `${targetJobName} ended (${job.conclusion}), so ${artifactPrefix}* will not arrive.`,
-                    );
-                  }
+                if (job.conclusion === 'success') {
                   afterSuccessDeadline ??= Date.now() + 2 * 60_000;
                   if (Date.now() >= afterSuccessDeadline) {
                     return core.setFailed(

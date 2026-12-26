@@ -106,7 +106,9 @@ The publish job intentionally waits for every CLI and desktop matrix leg. A
 failed macOS, Linux, or Windows leg blocks the prerelease instead of shipping a
 partial artifact set. Re-run the failed workflow/job after fixing runner or
 packaging failures; do not create a partial release unless the user explicitly
-asks for one.
+asks for one. Intermediate proof-binary and desktop-sidecar artifacts expire
+after 7 days, so retrying a failed CLI or desktop leg after that retention
+window requires starting a fresh workflow run on the intended ref.
 
 ## Artifact Set
 
