@@ -18,7 +18,7 @@ pub struct State {
 }
 
 pub(super) use inbox::{Table, import_table, importing_table};
-pub(crate) use inbox::{dropping_on_list, finished};
+pub(crate) use inbox::{dropping_on_list, finished, review_card};
 
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let back = button::icon_button(
@@ -101,6 +101,10 @@ pub const SCENES: &[crate::app::Scene] = &[
     ),
     ("wallets-smart-import-table", inbox::scene_table),
     ("wallets-smart-import-review", inbox::scene_review),
+    ("review-after-import", |a| {
+        inbox::scene_result(a);
+        crate::review::scene_after_import(a);
+    }),
     ("wallets-smart-import-review-light", |a| {
         a.prefs.theme = crate::app::ThemeMode::Light;
         inbox::scene_review(a);

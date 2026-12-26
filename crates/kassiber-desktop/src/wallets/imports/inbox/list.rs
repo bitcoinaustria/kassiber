@@ -790,7 +790,7 @@ fn destined(tk: &Tk, place: Place, label: String, new: bool, quiet: bool) -> El 
             col()
                 .min_w(0.)
                 .shrink()
-                .gap(tk.r(0.1))
+                .gap(tk.r(0.125))
                 .child(
                     revealed(label, Cut::Middle)
                         .font(tk.tsm(500.))
@@ -943,7 +943,7 @@ fn file_row(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, item: &Item, 
     let mut end = row()
         .center_y()
         .justify_end()
-        .gap(tk.r(0.65))
+        .gap(tk.r(0.625))
         .children(aside.map(|s| {
             // One line, however little room there is.
             revealed(s, Cut::End)
@@ -997,7 +997,7 @@ fn file_row(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, item: &Item, 
         .w_full()
         .min_h(tk.r(3.5))
         .center_y()
-        .px(tk.r(0.65))
+        .px(tk.r(0.625))
         .py(tk.r(0.625))
         .child(body);
     if entry.is_some() {
@@ -1024,7 +1024,7 @@ fn file_row(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, item: &Item, 
     }
     if let Some(bad) = bad.filter(|_| opened) {
         let why = strong(tk, bad_row_text(bad)).pl(tk.r(3.275));
-        let why = why.pr(tk.r(0.65)).pb(tk.r(0.875));
+        let why = why.pr(tk.r(0.625)).pb(tk.r(0.875));
         line = line.fill(tk.card).radius(tk.r(0.65)).child(why);
     }
     line
@@ -1133,7 +1133,7 @@ fn details(app: &App, tk: &Tk, layer: &mut Vec<El>, item: &Item, entry: &Entry, 
         .w_full()
         // Under the name, past the logo.
         .pl(tk.r(3.275))
-        .pr(tk.r(0.65))
+        .pr(tk.r(0.625))
         .pb(tk.r(0.875))
         .gap(tk.r(0.625))
         .child(layout.w_full().children(facts))
@@ -1240,13 +1240,17 @@ fn held_rows<'a>(
     list
 }
 
-fn held_row(st: &State, tk: &Tk, place: &str, held: &Held, label: &str) -> El {
-    let id = &held.transaction_id;
+fn signed_amount(held: &Held) -> String {
     let sign = match held.direction.as_str() {
         "outbound" | "out" | "outgoing" => "− ",
         _ => "+ ",
     };
-    let amount = format!("{sign}{}", coins(&held.amount, &held.asset));
+    format!("{sign}{}", coins(&held.amount, &held.asset))
+}
+
+fn held_row(st: &State, tk: &Tk, place: &str, held: &Held, label: &str) -> El {
+    let id = &held.transaction_id;
+    let amount = signed_amount(held);
     let date = day(&held.date);
     let said = format!("{date} · {amount} · {label}");
     let idle = !st.working() && !st.answering.iter().any(|a| a.row == *id);
@@ -1345,7 +1349,7 @@ fn summary(app: &App, tk: &Tk) -> El {
         .key("inbox-summary")
         .w_full()
         .min_h(tk.r(2.5))
-        .px(tk.r(0.65))
+        .px(tk.r(0.625))
         .flex_wrap()
         .center_y()
         .gap(tk.r(0.75));
@@ -1435,6 +1439,21 @@ fn summary(app: &App, tk: &Tk) -> El {
     );
     let mut actions = row().key("inbox-actions").center_y().gap(tk.r(0.75));
     let idle = !st.working();
+    if imported && idle {
+        actions = actions.child(
+            button(
+                tk,
+                "inbox-open-review",
+                Variant::Link,
+                Size::Sm,
+                Some(&I::LIST_CHECKS),
+                &t("reports:readiness.openReview"),
+                true,
+            )
+            .role("link")
+            .on_press(|a: &mut App| a.navigate("/review")),
+        );
+    }
     if imported && total.imported > 0 {
         actions = actions.child(transactions(st, tk));
     }
@@ -1563,7 +1582,7 @@ fn foot(app: &App, tk: &Tk) -> Option<El> {
         col()
             .key("inbox-foot")
             .w_full()
-            .px(tk.r(0.65))
+            .px(tk.r(0.625))
             .gap(tk.r(0.25))
             .children(lines.into_iter().map(|line| muted(tk, line)))
             .children((many && !st.all_named).then(|| {
@@ -1590,7 +1609,7 @@ fn alert(tk: &Tk, key: &str, ink: rune::Color, words: &str, action: Option<El>) 
     row()
         .key(format!("inbox-{key}"))
         .w_full()
-        .px(tk.r(0.65))
+        .px(tk.r(0.625))
         .center_y()
         .gap(tk.r(0.625))
         .role("alert")
@@ -1855,7 +1874,7 @@ pub(in crate::wallets::imports) fn view(
         col()
             .key("inbox-reviewing")
             .w_full()
-            .px(tk.r(0.65))
+            .px(tk.r(0.625))
             .radius(tk.r(0.65))
             .fill(tk.card)
             .child(held_rows(app, tk, "all", held.into_iter()))
@@ -1922,4 +1941,103 @@ fn drop_target(tk: &Tk, page: El, over: bool) -> El {
             )
             .a11y_hidden(),
     )
+}
+
+/// The receipt is owned by Smart Import. Review can show its first question,
+/// but only the original page handles decisions and the undo for this drop.
+pub(crate) fn review_card(app: &App, tk: &Tk) -> Option<El> {
+    let st = &app.wallets.imports.inbox;
+    if app.route.path() != "/review" || app.locked || app.switching() || st.undoing {
+        return None;
+    }
+    let rows = st.held();
+    // The receipt lists at most 50 questions per file. Further rows may
+    // already have been answered elsewhere, so link to the live queue.
+    let more = st
+        .rows()
+        .iter()
+        .filter_map(|i| st.results.get(&i.key())?.as_ref())
+        .any(|e| e.held > e.held_rows.len());
+    if rows.is_empty() && !more {
+        return None;
+    }
+    let hidden = app.prefs.hide_sensitive();
+    let title = if rows.is_empty() {
+        t("review:checks.importOverflow")
+    } else {
+        tc("review:checks.imports", rows.len(), &[])
+    };
+    let mut card = crate::ui::surface(tk)
+        .key("rv-import-questions")
+        .w_full()
+        .padding(tk.card_pad())
+        .gap(tk.r(0.5))
+        .child(
+            text(title)
+                .role("heading")
+                .level(2)
+                .font(tk.tbase(600.))
+                .color(tk.fg)
+                .wrap(),
+        );
+    if hidden {
+        return Some(card);
+    }
+    if let Some(&(first, wallet)) = rows.first() {
+        let detail = format!(
+            "{} · {} · {}",
+            wallet,
+            day(&first.date),
+            signed_amount(first)
+        );
+        card = card
+            .child(strong(tk, detail).wrap())
+            .child(muted(tk, held_why(first)).wrap())
+            .child(
+                row().child(
+                    button_trailing(
+                        tk,
+                        "rv-open-import",
+                        Variant::Outline,
+                        Size::Sm,
+                        None,
+                        &t("review:checks.openImport"),
+                        &I::ARROW_RIGHT,
+                        true,
+                    )
+                    .role("link")
+                    .on_press(open_review),
+                ),
+            );
+    }
+    if more {
+        card = card.child(
+            row().child(
+                button_trailing(
+                    tk,
+                    "rv-import-overflow",
+                    Variant::Link,
+                    Size::Sm,
+                    None,
+                    &t("review:checks.moreImports"),
+                    &I::ARROW_RIGHT,
+                    true,
+                )
+                .px(0.)
+                .role("link")
+                .on_press(|a: &mut App| a.navigate(crate::review::REVIEW_QUEUE)),
+            ),
+        );
+    }
+    Some(card)
+}
+
+pub(super) fn open_review(app: &mut App) {
+    if app.route.path() == "/review"
+        && super::free(app)
+        && !app.wallets.imports.inbox.held().is_empty()
+    {
+        app.wallets.imports.inbox.reviewing = true;
+        app.navigate("/imports");
+    }
 }

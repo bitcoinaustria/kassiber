@@ -1656,3 +1656,54 @@ fn files_that_cannot_be_imported_send_nothing_and_keep_no_path() {
     assert!(st(&mut a).paths.is_empty());
     assert!(st(&mut a).rows().is_empty() && st(&mut a).go.is_none());
 }
+
+#[test]
+fn review_keeps_a_route_to_rows_beyond_the_receipt_and_masks_details() {
+    let size = (810., 600.);
+    let spec = rune::AppSpec::new("questions", size, holding, |a, _| {
+        list::review_card(a, &a.tk()).unwrap_or_else(rune::col)
+    });
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.update(|a, _| a.route = Route("/review".into()));
+    rt.frame(1. / 60.);
+    assert!(rt.find("rv-open-import").is_some());
+    assert!(rt.find("rv-import-overflow").is_some());
+    rt.update(|a, _| a.prefs.privacy = Privacy::HideAmounts);
+    rt.frame(1. / 60.);
+    assert!(rt.find("rv-open-import").is_none());
+    assert!(rt.find("rv-import-overflow").is_none());
+    let tree = rt.accessibility_json().to_string();
+    assert!(!tree.contains("CoinTracking") && !tree.contains("BTC"));
+    rt.update(|a, _| {
+        a.prefs.privacy = Privacy::Normal;
+        for entry in st(a).results.values_mut().flatten() {
+            entry.held -= entry.held_rows.len();
+            entry.held_rows.clear();
+        }
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("rv-open-import").is_none());
+    assert!(rt.find("rv-import-overflow").is_some());
+    rt.update(|a, _| st(a).results.clear());
+    rt.frame(1. / 60.);
+    assert!(rt.find("rv-import-questions").is_none());
+}
+
+#[test]
+fn review_reopens_the_same_questions_without_another_import() {
+    let mut a = holding();
+    a.onboarding.identity = Some(Default::default());
+    a.navigate("/review");
+    assert!(list::review_card(&a, &a.tk()).is_some());
+    a.prefs.privacy = Privacy::HideAmounts;
+    list::open_review(&mut a);
+    assert_eq!(a.route.path(), "/review");
+    a.prefs.privacy = Privacy::Normal;
+    list::open_review(&mut a);
+    assert_eq!(a.route.path(), "/imports");
+    assert!(st(&mut a).reviewing);
+    assert_eq!(held(&mut a), ["t1", "t2", "t3"]);
+    assert!(st(&mut a).go.is_none());
+    assert_eq!(sent(&a, APPLY).len(), 1);
+    assert!(sent(&a, SETTLE).is_empty());
+}

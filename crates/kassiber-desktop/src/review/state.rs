@@ -156,6 +156,9 @@ struct UndoRun {
 /// The transfer list (`ReviewTransfers`).
 #[derive(Default)]
 pub struct Transfers {
+    /// Order only for this visit. Skipping a question never records a dismissal.
+    later: Vec<String>,
+    pub page: usize,
     pub live: Option<Vec<Value>>,
     pub loading: bool,
     pub failed: bool,
@@ -174,7 +177,7 @@ pub struct Transfers {
     sq: VecDeque<(u64, Option<u64>)>,
     pending: VecDeque<Pending>,
     undo_run: Option<UndoRun>,
-    /// Suggestions ticked to set aside together, by key.
+    /// Suggestions ticked for a preview or dismissal, across all pages.
     pub selected: HashSet<String>,
     /// "Set N aside": the ticked suggestions still to send, one at a time.
     dismiss_run: Option<DismissRun>,
@@ -192,7 +195,7 @@ struct DismissRun {
 }
 
 impl Transfers {
-    /// Each candidate once: an undone one first, then the list as read, less the decided.
+    /// Open candidates once each, with questions first and postponed ones last.
     pub fn candidates(&self) -> Vec<Value> {
         let mut seen = HashSet::new();
         let mut out = vec![];
@@ -203,7 +206,45 @@ impl Transfers {
                 out.push(c.clone());
             }
         }
+        // Put exceptions in front of the question queue. Exact matches have a
+        // separate one-step preview, even while the list is folded.
+        out.sort_by_key(model::exact_candidate);
+        if !self.later.is_empty() {
+            let later: HashMap<_, _> = self
+                .later
+                .iter()
+                .enumerate()
+                .map(|(i, k)| (k, i + 1))
+                .collect();
+            out.sort_by_cached_key(|c| {
+                later
+                    .get(&model::candidate_key(c))
+                    .copied()
+                    .unwrap_or_default()
+            });
+        }
         out
+    }
+    pub fn postpone(&mut self, key: &str) {
+        let cands = self.candidates();
+        let mut queue = cands.iter();
+        let grouped = batch(&cands).len() > 1;
+        let mut visible = queue
+            .by_ref()
+            .filter(|c| !grouped || !model::exact_candidate(c));
+        if visible
+            .next()
+            .is_none_or(|c| model::candidate_key(c) != key)
+            || visible.next().is_none()
+        {
+            return;
+        }
+        self.later.retain(|k| k != key);
+        self.later.push(key.to_owned());
+        self.focus_row = self
+            .candidates()
+            .iter()
+            .position(|c| !grouped || !model::exact_candidate(c));
     }
 }
 
@@ -280,6 +321,7 @@ pub struct Review {
     pub tr: Transfers,
     pub cards: HashMap<String, Card>,
     pub all_causes: bool,
+    pub report_details: bool,
     pub locked_gap: Option<String>,
     pub fix: Option<Fix>,
     /// The detail panel's "Save & next" waiting for the re-read: (saved row, the queue it was
@@ -642,11 +684,16 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     if app.route.path() != "/review" {
         return changed;
     }
-    // Focus goes to the row now in the decided one's place (its first button, not its tick).
+    // In selection mode the checkbox stays mounted across changes to the selection.
     if let Some(i) = rv(app).tr.focus_row.take() {
         let cands = app.review.rv.tr.candidates();
         if let Some(c) = cands.get(i.min(cands.len().saturating_sub(1))) {
-            tx.focus(super::inbox::primary_key(c), true);
+            let key = if app.review.rv.tr.expanded {
+                format!("rv-select-{}", model::candidate_key(c))
+            } else {
+                super::inbox::primary_key(c)
+            };
+            tx.focus(key, true);
         }
         changed = true;
     }
@@ -946,7 +993,9 @@ fn hide(app: &mut App, keys: &[String], on: bool) {
         }
         for k in keys {
             tr.hidden.insert(k.clone());
+            tr.selected.remove(k);
         }
+        tr.later.retain(|key| !keys.contains(key));
     } else {
         let back: Vec<Value> = keys
             .iter()
@@ -981,8 +1030,6 @@ pub fn decide(app: &mut App, c: &Value, pair: bool) {
         vec![key]
     };
     hide(app, &keys, true);
-    // A decided row is no longer ticked, so an undo does not bring it back selected.
-    rv(app).tr.selected.retain(|k| !keys.contains(k));
     let label = if pair {
         tr(
             "review:inbox.transfers.paired",
@@ -1083,7 +1130,10 @@ pub fn toggle_selected(app: &mut App, key: &str) {
 /// all of them.
 pub fn dismiss_selected(app: &mut App) {
     let chosen = chosen(&app.review.rv.tr);
-    if chosen.is_empty() || app.review.rv.tr.dismiss_run.is_some() {
+    if chosen.is_empty()
+        || chosen.len() != app.review.rv.tr.selected.len()
+        || app.review.rv.tr.dismiss_run.is_some()
+    {
         return;
     }
     rv(app).tr.error = None;
@@ -1306,11 +1356,44 @@ fn finish_undo(app: &mut App, error: Option<String>) {
 }
 
 // ---- A batch of exact matches ------------------------------------------------------------------
+pub const MAX_BATCH: usize = 250;
+
+pub fn select_exact(app: &mut App) {
+    let tr = &mut rv(app).tr;
+    tr.selected = batch(&tr.candidates())
+        .into_iter()
+        .map(model::candidate_key)
+        .collect();
+    tr.expanded = true;
+    tr.page = 0;
+}
+
+/// A selection is all-or-nothing. Never drop changed, ineligible or excess
+/// rows from it, or fall back from an empty explicit choice to all matches.
+pub fn exact_selection<'a>(tr: &Transfers, candidates: &'a [Value]) -> Vec<&'a Value> {
+    if !tr.expanded {
+        return batch(candidates);
+    }
+    let chosen: Vec<_> = candidates
+        .iter()
+        .filter(|c| tr.selected.contains(&model::candidate_key(c)))
+        .collect();
+    if chosen.len() != tr.selected.len()
+        || chosen.len() > MAX_BATCH
+        || chosen.iter().any(|c| !model::exact_candidate(c))
+    {
+        return vec![];
+    }
+    chosen
+}
 
 /// The matches one press links: the core names them, and it checks them again.
 pub fn batch(candidates: &[Value]) -> Vec<&Value> {
-    let named = candidates.iter().filter(|c| c["batch_kind"].is_string());
-    named.collect()
+    candidates
+        .iter()
+        .filter(|c| model::exact_candidate(c))
+        .take(MAX_BATCH)
+        .collect()
 }
 
 /// Reads the list a batch came from again: one of its matches changed.
@@ -1331,7 +1414,15 @@ pub fn link_exact(app: &mut App) {
         ("/transfers", app.custody.sugg.candidates())
     };
     let reason = t("review:inbox.transfers.bulk.reason");
-    let matches: Vec<Value> = batch(&candidates).into_iter().cloned().collect();
+    let chosen = if from == "/review" {
+        if Review::refreshing(app) || app.review.rv.tr.saving != 0 {
+            return;
+        }
+        exact_selection(&app.review.rv.tr, &candidates)
+    } else {
+        batch(&candidates)
+    };
+    let matches: Vec<Value> = chosen.into_iter().cloned().collect();
     if matches.is_empty() {
         rv(app).prop = None;
         return;
@@ -1613,6 +1704,75 @@ mod remount_tests {
         assert_eq!(undo.label, "new");
         assert!(matches!(&undo.decisions[..], [Decision::Dismiss { id, .. }] if id == "d-new"));
         assert_eq!(app.review.rv.tr.saving, 0);
+    }
+
+    #[test]
+    fn exact_selection_spans_pages_without_silently_substituting_entries() {
+        let mut a = crate::app::tests::quiet_app();
+        a.review.rv.tr.live = Some(
+            (0..270)
+                .map(|i| {
+                    json!({
+                        "out_id":format!("s{i}"), "in_id":format!("r{i}"),
+                        "batch_kind":"chain-swap","confidence":"exact","conflict_size":1,"default_policy":"carrying-value",
+                        "method":"provider_swap_id","default_kind":"chain-swap"
+                    })
+                })
+                .collect(),
+        );
+        select_exact(&mut a);
+        let mut rows = a.review.rv.tr.candidates();
+        assert_eq!(exact_selection(&a.review.rv.tr, &rows).len(), 250);
+        a.review.rv.tr.page = 3;
+        toggle_selected(&mut a, &model::candidate_key(&rows[65]));
+        let tr = &mut a.review.rv.tr;
+        let selection = exact_selection(tr, &rows);
+        assert_eq!(selection.len(), 249);
+        assert!(!selection.contains(&&rows[65]));
+        assert!(!selection.contains(&&rows[250]));
+        rows[70]["batch_kind"] = Value::Null;
+        assert!(exact_selection(tr, &rows).is_empty());
+        rows.remove(70);
+        assert!(exact_selection(tr, &rows).is_empty());
+        tr.selected.clear();
+        assert!(exact_selection(tr, &rows).is_empty());
+    }
+
+    #[test]
+    fn later_changes_only_this_visits_order_and_undo_returns_the_question() {
+        let mut a = crate::app::tests::quiet_app();
+        let first = json!({"out_id":"o","in_id":"i"});
+        let second = json!({"out_id":"other","in_id":"next"});
+        let tr = &mut a.review.rv.tr;
+        tr.live = Some(vec![first.clone(), second.clone()]);
+        tr.postpone("o->i");
+        assert_eq!(tr.candidates(), vec![second.clone(), first.clone()]);
+        tr.postpone("o->i");
+        assert_eq!(tr.candidates()[0], second);
+        assert!(tr.hidden.is_empty() && tr.decided.is_empty() && tr.undo.is_none());
+        let keys = vec!["o->i".to_owned()];
+        hide(&mut a, &keys, true);
+        hide(&mut a, &keys, false);
+        assert_eq!(a.review.rv.tr.candidates(), vec![first, second]);
+    }
+    #[test]
+    fn preview_uses_only_ticked_pairs_and_never_substitutes_a_new_match() {
+        let mut a = crate::app::tests::quiet_app();
+        a.route.0 = "/review".into();
+        let candidate = |n: usize| json!({"out_id":format!("s{n}"), "in_id":format!("r{n}"),"batch_kind":"manual"});
+        rv(&mut a).tr.live = Some(vec![candidate(1), candidate(2)]);
+        select_exact(&mut a);
+        toggle_selected(&mut a, "s1->r1");
+        link_exact(&mut a);
+        let preview = rv(&mut a).prop.take().unwrap();
+        assert_eq!(preview.ops.len(), 1);
+        assert_eq!(preview.ops[0]["out_transaction_id"], "s2");
+        assert_eq!(preview.ops[0]["in_transaction_id"], "r2");
+        rv(&mut a).tr.live = Some(vec![candidate(1), candidate(3)]);
+        let before = a.sent.len();
+        link_exact(&mut a);
+        assert!(rv(&mut a).prop.is_none());
+        assert_eq!(a.sent.len(), before);
     }
 
     /// One press links what the core named, "Check again" what it names by then, and one

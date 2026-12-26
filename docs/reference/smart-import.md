@@ -5,17 +5,16 @@ transaction exports with **Choose files** or **Choose folder**, or drop them
 on the page. Put only exports in the folder. Leave out wallet backups, keys,
 recovery words and unrelated private files.
 
-Inspection reads the files locally. It never uploads them, runs OCR, calls
-an AI provider, fetches prices or starts a sync. It saves no attachment,
-wallet or transaction. **Clear preview** returns to the manual source catalog.
+Choosing or dropping files in the desktop starts an import. Kassiber first
+inspects the files locally. Inspection never uploads them, runs OCR, calls
+an AI provider, fetches prices or starts a sync.
 
 ## What Kassiber decides
 
-Choosing the files is the go-ahead in the desktop: Kassiber imports what it
-can, leaves out what the book has, says what it did and offers one **Undo** for
-the whole drop. The command line shows the same plan first and waits for
-`--confirm`. Either way what Kassiber can know it decides. What it cannot know
-you answer for that file, and the rest goes on without it.
+The desktop imports what it can, skips records already in the book and shows
+what changed. **Undo** reverses the whole drop. The command line shows the
+same plan first and waits for `--confirm`. If a file needs a decision, you
+can answer for just that file while the rest continue.
 
 1. The preview lists each file with its format, UTC date range and asset
    count. A date range describes the rows present. It cannot prove the export
@@ -37,6 +36,14 @@ you answer for that file, and the rest goes on without it.
 3. Answer the files that need a decision, or leave them out. Every changed
    answer makes a new plan.
 4. Files that depend on each other are imported together.
+
+After importing, choose **Open review** for transfer suggestions and journal issues.
+While the current import list is available, Review also shows the first
+question from its receipt. **Review in Smart Import** opens the same rows
+without importing again. The receipt lists up to 50 questions per file.
+If the import held back more rows, a separate link opens the transaction
+review queue. When the receipt is gone, use **Tools** in Review
+to open the transaction review queue across all dates.
 
 ### Rows the book already has
 

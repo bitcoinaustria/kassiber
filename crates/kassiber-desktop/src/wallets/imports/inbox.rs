@@ -26,8 +26,8 @@ mod statement;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use list::dropping_on_list;
 pub(super) use list::{actions, dropping, listing, view};
+pub(crate) use list::{dropping_on_list, review_card};
 pub(super) use scenes::*;
 
 const KIND: &str = "ui.wallets.inbox_preview";

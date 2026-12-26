@@ -2646,6 +2646,9 @@ See [tax countries](docs/reference/tax-countries.md) and
   "Recalculate", "Process ledger"), and a book with any quarantine shows the
   first-sync card on every refresh. Done when the bell carries events only and
   one verb is used everywhere.
+- [x] Group exact transfers in Review, preview selected matches across pages,
+  and ask about individual exceptions one at a time. Smart Import and Review
+  link to each other. See [desktop](docs/reference/desktop.md).
 - [ ] Finish folding the old review pages into Review and its neighbours: the
   sidebar's Tools group is gone (its pages sit under Extras), but paired-transfer
   history still lives on Transfers rather than as a Transactions

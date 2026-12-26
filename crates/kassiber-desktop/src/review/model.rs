@@ -65,7 +65,6 @@ pub struct Item {
     pub is_downstream: bool,
     pub blocks_reports: bool,
     pub group_key: Option<String>,
-    pub created_at: String,
 }
 
 impl Item {
@@ -84,7 +83,6 @@ impl Item {
             is_downstream: v["is_downstream"].as_bool().unwrap_or(false),
             blocks_reports: v["blocks_reports"].as_bool().unwrap_or(false),
             group_key: opt(v, "group_key"),
-            created_at: s(v, "created_at"),
             v: v.clone(),
         }
     }
@@ -1367,25 +1365,13 @@ pub fn move_type(c: &Value) -> &'static str {
     "swap"
 }
 
-pub const BITCOIN_ASSETS: [&str; 5] = ["BTC", "XBT", "XXBT", "LBTC", "L-BTC"];
-
-pub fn is_bitcoin(asset: &str) -> bool {
-    BITCOIN_ASSETS.contains(&asset.trim().to_uppercase().as_str())
+/// Only the matcher may opt a candidate into a batch. Confidence alone
+/// misses earlier unlinks, rules and competing receipts.
+pub fn exact_candidate(c: &Value) -> bool {
+    c["batch_kind"].is_string()
 }
 
-/// `legAmount`: ₿ for bitcoin on any rail, the asset's own unit otherwise (msat scale).
-pub fn leg_amount(msat: f64, asset: &str) -> String {
-    let q = msat.abs() / 100_000_000_000.0;
-    if is_bitcoin(asset) {
-        crate::format::btc(q, 8, false)
-    } else {
-        let s = format!("{q:.8}");
-        let s = s.trim_end_matches('0').trim_end_matches('.').to_owned();
-        format!("{s} {asset}")
-    }
-}
-
-// ---- Review artifacts (reviewWorkflow.ts) -------------------------------------------------------
+// ---- Review artifacts
 
 const REVIEW_OPERATION_TYPES: [&str; 16] = [
     "pair",

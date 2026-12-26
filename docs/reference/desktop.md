@@ -1726,8 +1726,11 @@ one asks first. The
 pages with the remaining full tools (Journals, Reconcile and
 Source Funds) sit under Extras above the calculators; the fold opens and is
 marked whenever one of its pages is open, however you got there.
-**Moves between your wallets** comes first, because linking a move often
-clears a quarantine cause with it. **Can't be booked yet** holds the
+**Review** shows questions from the current Smart Import receipt first.
+It then shows transfers, since linking a move can also resolve a quarantine. The **Tools** menu opens Smart Import, the transaction review
+queue, manual linking, address checks and tax export comparisons. The clock
+opens routine report blockers. Processing failures and transaction-specific
+fixes stay visible during rechecks. **Can't be booked yet** holds the
 quarantine causes, as [custody resolution](custody-resolution.md#why-a-transaction-is-quarantined)
 describes, with the journal freshness warning above them. Each cause card
 keeps the full instruction behind its info button where its buttons already
@@ -1744,28 +1747,25 @@ was read. Rate fields and their confirmation name each transaction's own
 asset, including when a cause holds several assets. Up to 50 typed prices go
 through one previewed step as
 `price_override` operations, each saved as exact and revertible from the
-transaction's history. **Moves between your wallets** lists the transfer
-and swap candidates from `ui.transfers.suggest` as table rows with the same
-edges in every row: the date, the route between the two wallets with their
-rails' logos (chain, Lightning, Liquid), one amount with the fee under it
-(instead of the fee, what arrived, for a swap into another asset or when no
-positive fee is left, as when more came in than left), and what linking records:
-a plain transfer quietly, a Bitcoin swap or a swap into another asset (Different asset) as a chip with its default
-treatment (tax-neutral carrying value or taxable), with how sure the match is.
-The rows size themselves by the list's width, not the window's, so a docked
-assistant gets the narrow layout: two lines, with the route and amount above
-the date, kind and buttons. A long wallet name is cut short with the full name
-on hover.
+transaction's history.
+
+Review shows one open transfer question with the two wallets, amounts,
+matching evidence and any fee. **Later** moves it to the end of this visit's
+queue without recording a decision. Several eligible transfers share a
+summary. With no exceptions, it shows the date range and totals each side
+only if the amounts are known and use the same asset. **Edit selection**
+opens the list in pages of 20. Tick or untick matches across pages. Closing
+the list clears the selection. **Preview** requires every selected match to
+still qualify. The menu can also set selected suggestions aside.
 The decision status masks wallet names while sensitive details are hidden.
 An exact match without competitors has Link, which links it with its default
 kind and policy, or a matching rule's; a likely match or one with competitors
 has Review…, which opens Link manually on its send with the alternatives as the
 choice. A menu holds Not my transfer, which sets it aside, and Choose another
-receipt. **Link N exact matches** previews up to 250 of them in one step: the
+receipt. **Preview** shows up to 250 matches in one step, including the
 routes with their amounts, the transactions on hold and the tax by year, before
 and after. The core names the matches (`batch_kind` of `ui.transfers.suggest`
-with `batch: true`); Review and Transfers share the button's step and its
-preview. A match the owner unlinked before is never among them, nor is a
+with `batch: true`). Review and Transfers use the same preview. A match the owner unlinked before is never among them, nor is a
 taxable or competing one or an ownership proof; those are linked one at a time.
 The confirmation applies [exactly the preview](custody-resolution.md#a-batch-of-exact-matches). A decision can be undone for 20 seconds
 (`ui.transfers.unpair`, or `ui.transfers.dismissals.delete` for a dismissal).
