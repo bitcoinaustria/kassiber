@@ -500,28 +500,12 @@ fn set_ledger_file(a: &mut App, path: String) {
             a,
             Some(ledger_preview::Source {
                 filename: path,
-                content: ledger_preview::Content::Bytes(b64(&bytes)),
+                bytes_base64: b64(&bytes),
                 importable: true,
             }),
         ),
         Err(e) => stm(a).setup_error = Some(e.to_string()),
     }
-}
-
-/// A Smart Import file: by its path, or by the selection it was found in.
-pub(super) fn load_ledger_file(a: &mut App, shown: String, selection: Option<Value>) {
-    let Some(selection) = selection else {
-        return set_ledger_file(a, shown);
-    };
-    set_source_file(a, shown.clone());
-    ledger_preview::set_source(
-        a,
-        Some(ledger_preview::Source {
-            filename: shown,
-            content: ledger_preview::Content::Inbox(selection),
-            importable: true,
-        }),
-    );
 }
 
 /// `renderSourceFileSetup`.

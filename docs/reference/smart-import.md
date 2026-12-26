@@ -84,6 +84,12 @@ decimal or to the decimals the shorter one has.
 
 ### Tables with matched columns
 
+Drop one readable CSV with unfamiliar columns to open its column preview
+directly. For a folder or several files, choose **Assign columns** beside
+the file. Check the proposed mapping and answer any remaining questions
+before importing. Returning to the list leaves the file there. Files Kassiber
+cannot read as tables stay out of the import.
+
 A table no reader knows is imported once its
 [columns are matched](imports.md#matching-the-columns-of-any-table), as a file
 of the drop like any other. It names no source, so it goes after the exports

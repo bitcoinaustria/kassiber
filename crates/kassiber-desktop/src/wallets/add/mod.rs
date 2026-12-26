@@ -646,12 +646,10 @@ pub(super) fn open_inbox_file(app: &mut App, source_id: &'static str, file: Opti
         stm(app).form.wasabi_mode = "bundle-file";
     }
     let Some(file) = file else { return };
-    let (shown, selection) = (file.shown.clone(), file.selection.clone());
+    let shown = file.shown.clone();
     stm(app).form.inbox = Some(file);
     if kind.setup == Some(SetupKind::Bip329) {
         stm(app).form.bip329_file = TextEdit::new(&shown);
-    } else if kind.source_format == Some("generic_ledger") {
-        setup::load_ledger_file(app, shown, selection);
     } else {
         stm(app).form.source_file = TextEdit::new(&shown);
     }

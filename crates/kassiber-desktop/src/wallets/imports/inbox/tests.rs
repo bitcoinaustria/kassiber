@@ -1321,6 +1321,79 @@ fn a_setup_opens_with_the_file_already_in_it() {
     assert_eq!(a.wallets.add.form.bip329_file.text, "labels.jsonl");
 }
 
+#[test]
+fn dropping_a_single_unfamiliar_csv_goes_straight_to_columns_without_a_connection() {
+    for route in ["/imports", "/connections"] {
+        let mut a = start();
+        a.onboarding.identity = Some(Default::default());
+        a.navigate(route);
+        list::dropped(&mut a, &[PathBuf::from("/files/otc.csv")]);
+        let file = json!({"index":1,"name":"otc.csv","format":"generic_ledger",
+            "status":"needs_input","reason":"map_columns","digest":"hash-1"});
+        deliver(&mut a, KIND, json!({"files":[file],"truncated":false}));
+        assert_eq!(a.route.path(), columns::ROUTE);
+        assert_eq!(
+            sent(&a, "ui.wallets.table_match"),
+            [&json!({"source_file":"/files/otc.csv"})]
+        );
+        assert!(!a.ov.add_open && st(&mut a).go.is_none());
+        assert!(sent(&a, "ui.wallets.ledger_preview").is_empty());
+        assert!(sent(&a, PLAN).is_empty() && sent(&a, APPLY).is_empty());
+        a.navigate("/imports");
+        assert!(!poll(&mut a));
+        assert!(st(&mut a).item(1).is_some());
+        assert_eq!(sent(&a, "ui.wallets.table_match").len(), 1);
+        assert!(sent(&a, APPLY).is_empty());
+    }
+}
+
+#[test]
+fn generic_review_and_missing_decisions_never_route_to_the_custom_connection_form() {
+    for format in ["unknown", "generic_ledger", "csv"] {
+        for decisions in [vec![], vec![json!({"index":1,"need":"review"})]] {
+            let mut a = start();
+            a.onboarding.identity = Some(Default::default());
+            drop_in(&mut a, &["/exports"]);
+            let file = json!({"index":1,"name":"otc.csv","format":format,
+                "status":"needs_input","reason":"ambiguous","digest":"hash-1"});
+            deliver(&mut a, KIND, json!({"files":[file],"truncated":false}));
+            deliver(&mut a, PLAN, plan(vec![], decisions));
+            let list = st(&mut a);
+            assert!(matches!(
+                list.status(list.item(1).unwrap()),
+                batch::Status::Needs(Need::Columns, _)
+            ));
+            assert_eq!(a.route.path(), "/imports");
+            open_file(&mut a, 1);
+            assert_eq!(a.route.path(), columns::ROUTE);
+            assert!(!a.ov.add_open);
+            let selection = json!({"paths":["/exports"],"index":1,"digest":"hash-1"});
+            assert_eq!(
+                sent(&a, "ui.wallets.table_match"),
+                [&json!({"inbox":selection})]
+            );
+            assert!(sent(&a, APPLY).is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_rejected_file_cannot_open_an_importer_even_with_a_csv_name() {
+    for status in ["unsupported", "blocked"] {
+        let mut a = start();
+        a.onboarding.identity = Some(Default::default());
+        drop_in(&mut a, &["/files/backup.csv"]);
+        let file = json!({"index":1,"name":"backup.csv","format":"unknown",
+            "status":status,"reason":"unknown"});
+        deliver(&mut a, KIND, json!({"files":[file],"truncated":false}));
+        open_file(&mut a, 1);
+        assert_eq!(a.route.path(), "/imports");
+        assert!(!a.ov.add_open && st(&mut a).paths.is_empty());
+        assert!(sent(&a, "ui.wallets.table_match").is_empty());
+        assert!(sent(&a, PLAN).is_empty() && sent(&a, APPLY).is_empty());
+    }
+}
+
 /// An unknown table opens the column page with the file already read.
 #[test]
 fn an_unknown_table_opens_its_columns() {

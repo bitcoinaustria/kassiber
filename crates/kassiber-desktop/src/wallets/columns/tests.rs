@@ -387,7 +387,7 @@ fn a_table_that_is_not_the_template_opens_the_matcher_for_the_chosen_wallet() {
     std::fs::write(&path, "foo,bar\n1,2\n").unwrap();
     let source = ledger::Source {
         filename: path.to_string_lossy().into_owned(),
-        content: ledger::Content::Bytes(String::new()),
+        bytes_base64: String::new(),
         importable: true,
     };
     let preview = |app: &mut App, confident: bool| {

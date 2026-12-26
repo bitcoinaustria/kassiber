@@ -25,16 +25,9 @@ use crate::wallets::columns::Source as Table;
 #[derive(Clone, Debug)]
 pub struct Source {
     pub filename: String,
-    pub content: Content,
+    pub bytes_base64: String,
     /// False for a browser-picked file the daemon cannot read by path: previewable, not importable.
     pub importable: bool,
-}
-
-/// What the daemon reads: the file's bytes, or the Smart Import selection it finds it in.
-#[derive(Clone, Debug)]
-pub enum Content {
-    Bytes(String),
-    Inbox(Value),
 }
 
 #[derive(Default)]
@@ -75,10 +68,7 @@ pub fn set_source(app: &mut App, source: Option<Source>) {
     app.wallets.add.form.amount_includes_fee = None;
     let Some(src) = source else { return };
     let generation = st.generation;
-    let args = match src.content {
-        Content::Bytes(bytes) => json!({"filename": src.filename, "source_bytes_base64": bytes}),
-        Content::Inbox(selection) => json!({"inbox": selection}),
-    };
+    let args = json!({"filename": src.filename, "source_bytes_base64": src.bytes_base64});
     if app
         .send("ui.wallets.ledger_preview", args, "wallets.ledger.preview")
         .is_some()
@@ -148,13 +138,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
 /// the dialog was opened for.
 fn match_columns(app: &mut App) {
     let source = app.wallets.add.ledger.source.as_ref();
-    let Some(source) = source.filter(|s| s.importable).map(|s| match &s.content {
-        Content::Bytes(_) => Table::File(s.filename.clone()),
-        Content::Inbox(selection) => Table::Inbox {
-            name: s.filename.clone(),
-            selection: selection.clone(),
-        },
-    }) else {
+    let Some(source) = source
+        .filter(|s| s.importable)
+        .map(|s| Table::File(s.filename.clone()))
+    else {
         return;
     };
     if !app.ov.add_open || super::submitting(app) {

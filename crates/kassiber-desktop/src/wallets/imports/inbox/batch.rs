@@ -259,7 +259,11 @@ impl State {
                 return Status::Planned(entry);
             }
             if let Some(d) = plan.decisions.iter().find(|d| d.index == item.index) {
-                return Status::Needs(d.need(), Some(d));
+                let need = match d.need() {
+                    Need::Review | Need::Setup if item.generic_table() => Need::Columns,
+                    other => other,
+                };
+                return Status::Needs(need, Some(d));
             }
         }
         if let Some(need) = item.apart().filter(|_| !self.matched(item)) {
@@ -269,7 +273,14 @@ impl State {
         if self.binding(item).is_some() && !asked.is_some_and(|p| p.about.contains(&item.index)) {
             Status::Waiting
         } else {
-            Status::Needs(Need::Setup, None)
+            Status::Needs(
+                if item.generic_table() {
+                    Need::Columns
+                } else {
+                    Need::Setup
+                },
+                None,
+            )
         }
     }
 

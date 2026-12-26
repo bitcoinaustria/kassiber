@@ -2594,8 +2594,10 @@ one list, those with a question first:
   **Count it**, or **Both are real** beside the row they may repeat.
 - **Undo** takes back everything the list imported, newest first. The files stay in the
   list and wait for **Import again**, with what you answered.
-- **Assign columns**, **Review** and **Set up** open the setup with the file
-  already chosen. A bank statement has a small dialog of its own.
+- **Assign columns** opens the table inside Smart Import. A single unfamiliar
+  table selected directly opens there immediately. Only specialized reviews
+  such as public wallet exports use the connection dialog. A bank statement
+  has a small dialog of its own.
 - **Add files** and further drops join a list that still waits for you and replace a
   finished one. **Clear** forgets it.
 

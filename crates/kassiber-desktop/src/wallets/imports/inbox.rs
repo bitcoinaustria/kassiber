@@ -581,6 +581,12 @@ impl Item {
         matches!(self.format.as_str(), "bank_csv" | "camt053")
     }
 
+    /// A table without a provider belongs to Smart Import's column page,
+    /// even if the plan only says "review" or offers no action.
+    fn generic_table(&self) -> bool {
+        matches!(self.format.as_str(), "generic_ledger" | "csv" | "unknown")
+    }
+
     /// The digest that binds a file the plan can take.
     fn binding(&self) -> Option<&str> {
         self.digest
@@ -632,11 +638,14 @@ fn own_path<'a>(st: &'a State, item: &Item) -> Option<&'a String> {
     named.next().is_none().then_some(path)
 }
 
-/// Opens what a file outside the plan needs: a statement's own dialog, or the source's setup
-/// with this file already in it.
+/// Only known, specialized sources can open a connection setup. Tables stay
+/// in Smart Import, including when a file came from a folder.
 fn open_file(app: &mut App, index: usize) {
     let st = &app.wallets.imports.inbox;
-    let Some(item) = st.item(index).filter(|_| active(app) && !st.working()) else {
+    let Some(item) = st
+        .item(index)
+        .filter(|i| i.candidate() && active(app) && !st.working())
+    else {
         return;
     };
     let (key, format) = (item.key(), item.format.clone());
@@ -658,7 +667,10 @@ fn open_file(app: &mut App, index: usize) {
     let name = item.name.clone();
     let chosen = st.chosen(item);
     let matched = chosen.columns.clone();
-    if matched.is_some() || matches!(st.status(item), batch::Status::Needs(Need::Columns, _)) {
+    if item.generic_table()
+        || matched.is_some()
+        || matches!(st.status(item), batch::Status::Needs(Need::Columns, _))
+    {
         let source = match (path, name, selection) {
             (Some(path), ..) => columns::Source::File(path.clone()),
             (None, Some(name), Some(selection)) => columns::Source::Inbox { name, selection },
@@ -684,8 +696,9 @@ fn open_file(app: &mut App, index: usize) {
         }),
         _ => None,
     };
-    let id = source(app, &format).map_or("generic-ledger", |s| s.id);
-    add::open_inbox_file(app, id, file);
+    if let Some(src) = source(app, &format) {
+        add::open_inbox_file(app, src.id, file);
+    }
 }
 
 /// A setup opened from this list imported its file.
@@ -725,6 +738,7 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
         return;
     }
     let visible = active(app);
+    let may_go = batch::may_go(app);
     let st = &mut app.wallets.imports.inbox;
     let Some(Reading {
         paths,
@@ -781,6 +795,23 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
         } else {
             batch::unmatched(app, None);
         };
+    }
+    // A single, directly chosen table can go straight to its read-only
+    // preview. Never navigate on a retry, a folder scan or a mixed drop.
+    if fresh
+        && may_go
+        && let Some(preview) = &st.preview
+        && !preview.truncated
+        && let [item] = preview.files.as_slice()
+        && item.candidate()
+        && item.apart() == Some(Need::Columns)
+        && item.digest.as_deref().is_some_and(|d| !d.is_empty())
+        && st.paths.len() == 1
+        && own_path(st, item).is_some()
+    {
+        let index = item.index;
+        st.go = None;
+        return open_file(app, index);
     }
     if !batch::request(app) {
         app.wallets.imports.inbox.go = None;
