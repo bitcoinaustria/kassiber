@@ -32,6 +32,7 @@ on:
       - "rust-toolchain.toml"
       - ".github/actions/setup-rust/**"
       - ".github/actions/release-tool/**"
+      - ".github/actions/wait-run-artifact/**"
       - "packaging/linux/**"
       - "packaging/release/**"
       # The desktop app (crates/kassiber-desktop) is covered by "crates/**";
@@ -66,9 +67,6 @@ on:
       - "v*"
 
 permissions:
-  # build-desktop polls this run's jobs and artifacts to overlap desktop
-  # compilation with build-cli and wait only for its own OS's sidecar.
-  actions: read
   contents: read
 
 env:
@@ -80,8 +78,10 @@ env:
 
 concurrency:
   # Another label's run does nothing; it must not displace a requested run.
+  # Cancel a superseded pull-request run when `ci-full` is applied again, but
+  # never cancel tag or manual release runs.
   group: prerelease-binaries-${{ (github.event_name == 'pull_request' && github.event.label.name != 'ci-full' && format('other-label-{0}', github.run_id)) || github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   proof-programs:
@@ -91,13 +91,13 @@ jobs:
     # The pinned RISC-V tools need glibc 2.38. What they build runs only inside
     # a proof, so the age of this system does not matter.
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 30
     if: github.event_name != 'pull_request' || github.event.label.name == 'ci-full'
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref }}
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'workflow_dispatch' && inputs.tag_name || github.sha }}
       - uses: ./.github/actions/setup-rust
       # The signed list names each program by its SHA-256, so anyone can repeat
       # this. docs/reference/kassiber-proof.md has the commands.
@@ -119,11 +119,8 @@ jobs:
           if [ "$PUBLISHES" = true ]; then
             crates/kassiber-proof/guests/check-signature.sh
           fi
-      # The only place where the program tests run on the programs themselves.
-      - name: Run, prove and change them
-        run: |
-          KASSIBER_PROOF_PROGRAMS="$RUNNER_TEMP/proof-build" cargo test --release --locked \
-            --manifest-path crates/kassiber-proof/Cargo.toml
+      # Upload immediately after guest compilation (~7 min) so build-proof and
+      # proof-exports start without waiting for host proof tests.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kassiber-proof-programs
@@ -142,7 +139,7 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref }}
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'workflow_dispatch' && inputs.tag_name || github.sha }}
       - uses: ./.github/actions/setup-rust
       - name: Fetch the test data
         run: scripts/fetch-test-data.sh
@@ -150,6 +147,13 @@ jobs:
         with:
           name: kassiber-proof-programs
           path: build/proof-programs
+      # The only place where the program tests run on the programs themselves.
+      # Keeps the same KASSIBER_PROOF_PROGRAMS path as the next step so the
+      # release binary reuses the compiled crates without rebuilding twice.
+      - name: Run, prove and change them
+        run: |
+          KASSIBER_PROOF_PROGRAMS="$PWD/build/proof-programs" cargo test --release --locked \
+            --manifest-path crates/kassiber-proof/Cargo.toml
       # Without KASSIBER_PROOF_TEST these tests do nothing, as in ci.yml.
       - name: Export, open again and change them
         run: |
@@ -158,14 +162,84 @@ jobs:
           KASSIBER_PROOF_TEST="$PWD/crates/kassiber-proof/target/release/kassiber-proof" \
             cargo test --locked -p kassiber --features test-harness --test black_box verify_qr
 
-  build-cli:
+  # Built in its own Cargo workspace (`crates/kassiber-proof`) so compiling the
+  # proof system overlaps `build-cli` (`kassiber`) and `build-desktop` (Rune).
+  build-proof:
     needs: proof-programs
+    name: Build ${{ matrix.label }} proof program
+    permissions:
+      contents: read
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-full'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS arm64
+            os: macos-latest
+            triple: aarch64-apple-darwin
+            exe_ext: ""
+          - label: Linux x86_64
+            os: ubuntu-22.04
+            triple: x86_64-unknown-linux-gnu
+            exe_ext: ""
+          - label: Windows x86_64
+            os: windows-latest
+            triple: x86_64-pc-windows-msvc
+            exe_ext: ".exe"
+
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'workflow_dispatch' && inputs.tag_name || github.sha }}
+
+      # Linux compiles inside the pinned release container (which ships Rust in
+      # /opt/rustup) and never invokes a host Cargo toolchain here.
+      - name: Set up Rust
+        if: runner.os != 'Linux'
+        uses: ./.github/actions/setup-rust
+
+      - name: Download the checked proof programs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kassiber-proof-programs
+          path: build/proof-programs
+
+      # A program of its own beside the CLI: the proof system never links into
+      # kassiber. Linux builds in the pinned release container.
+      - name: Build the proof program
+        shell: bash
+        run: |
+          set -euo pipefail
+          in_container=()
+          if [ "$RUNNER_OS" = "Linux" ]; then in_container=(scripts/release-container.sh); fi
+          ${in_container[@]+"${in_container[@]}"} scripts/build-proof.sh \
+            --target "${{ matrix.triple }}" \
+            --programs build/proof-programs \
+            --output dist
+
+      - name: Upload proof program binary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kassiber-proof-binary-${{ matrix.triple }}-attempt-${{ github.run_attempt }}
+          path: dist/kassiber-proof${{ matrix.exe_ext }}
+          if-no-files-found: error
+          retention-days: 7
+
+  build-cli:
     name: Build ${{ matrix.label }} CLI
+    permissions:
+      # Polls this run's jobs and artifacts to overlap kassiber compilation
+      # with proof-programs and build-proof.
+      actions: read
+      contents: read
     # Stacked pull requests (based on another pull request's branch) skip the
     # package builds; they run once the layer targets main (ci.yml lane note).
     if: github.event_name != 'pull_request' || github.event.label.name == 'ci-full'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 100
+    timeout-minutes: 90
     # The CLI and the desktop sidecar are the Rust `kassiber` binary (plan 21,
     # stage 7); the job needs no Python. See docs/reference/rust-packaging.md.
     strategy:
@@ -178,6 +252,7 @@ jobs:
             triple: aarch64-apple-darwin
             exe_ext: ""
             archive: tar
+            proof_job: Build macOS arm64 proof program
           # Ubuntu 22.04 is the glibc 2.35 floor the AppImage, deb and rpm
           # declare; scripts/build-rust-cli.sh refuses a binary above it.
           - label: Linux x86_64
@@ -186,18 +261,20 @@ jobs:
             triple: x86_64-unknown-linux-gnu
             exe_ext: ""
             archive: tar
+            proof_job: Build Linux x86_64 proof program
           - label: Windows x86_64
             os: windows-latest
             target: windows-x64
             triple: x86_64-pc-windows-msvc
             exe_ext: ".exe"
             archive: zip
+            proof_job: Build Windows x86_64 proof program
 
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref }}
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'workflow_dispatch' && inputs.tag_name || github.sha }}
 
       - name: Set up Rust
         uses: ./.github/actions/setup-rust
@@ -211,7 +288,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y cpio rpm
+          sudo apt-get install -y --no-install-recommends cpio rpm
 
       - name: Write packaged build identity
         shell: bash
@@ -265,12 +342,6 @@ jobs:
           echo "PACKAGE_COMMIT=$package_commit" >> "$GITHUB_ENV"
           echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" >> "$GITHUB_ENV"
 
-      - name: Download the checked proof programs
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: kassiber-proof-programs
-          path: build/proof-programs
-
       # One executable serves the downloadable CLI and the desktop sidecar, on
       # every platform: no one-file extraction, no one-dir payload. Linux builds
       # in the pinned container, so anyone can rebuild the same bytes with
@@ -287,18 +358,36 @@ jobs:
             --commit "$PACKAGE_COMMIT" \
             --output dist
 
-      # A program of its own beside the CLI: the proof system never links into
-      # kassiber. Linux builds in the same pinned container.
-      - name: Build the proof program
+      # Polls instead of `needs: [build-proof]` so kassiber compilation starts
+      # at t=0 and overlaps proof-programs + build-proof on each OS.
+      - name: Wait for proof program binary
+        id: wait_proof
+        timeout-minutes: 55
+        uses: ./.github/actions/wait-run-artifact
+        with:
+          job-name: ${{ matrix.proof_job }}
+          prereq-job: Rebuild the proof programs the release signs
+          artifact-prefix: kassiber-proof-binary-${{ matrix.triple }}-attempt-
+          timeout-minutes: "50"
+          github-token: ${{ github.token }}
+
+      - name: Download proof program binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.wait_proof.outputs.artifact_id }}
+          github-token: ${{ github.token }}
+          path: dist
+          digest-mismatch: error
+
+      - name: Verify proof program binary
         shell: bash
         run: |
           set -euo pipefail
-          in_container=()
-          if [ "$RUNNER_OS" = "Linux" ]; then in_container=(scripts/release-container.sh); fi
-          ${in_container[@]+"${in_container[@]}"} scripts/build-proof.sh \
-            --target "${{ matrix.triple }}" \
-            --programs build/proof-programs \
-            --output dist
+          proof="dist/kassiber-proof${{ matrix.exe_ext }}"
+          test -f "$proof"
+          chmod 755 "$proof"
+          # The program must know the very list the release signs.
+          "$proof" programs | tr -d '\r' | cmp - crates/kassiber-verify/data/programs-v1.txt
 
       - name: Smoke packaged CLI
         shell: bash
@@ -430,8 +519,11 @@ jobs:
   # packaging (never blocked by another OS's CLI leg).
   build-desktop:
     name: Build ${{ matrix.label }} desktop preview
-    # build-cli starts after these programs, and its jobs are not listed before.
-    needs: proof-programs
+    permissions:
+      # Polls this run's jobs and artifacts to overlap desktop compilation with
+      # build-cli and wait only for its own OS's sidecar.
+      actions: read
+      contents: read
     if: github.event_name != 'pull_request' || github.event.label.name == 'ci-full'
     runs-on: ${{ matrix.os }}
     # Covers desktop compilation (~15 min) plus waiting for the matching CLI leg.
@@ -474,7 +566,7 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref }}
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'workflow_dispatch' && inputs.tag_name || github.sha }}
 
       # Linux compiles inside the pinned release container (which ships Rust in
       # /opt/rustup) and never invokes a host Cargo toolchain here.
@@ -543,101 +635,13 @@ jobs:
       # already-succeeded CLI leg immediately.
       - name: Wait for desktop CLI sidecar
         id: wait_sidecar
-        timeout-minutes: 50
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
-        env:
-          CLI_JOB: ${{ matrix.cli_job }}
-          ARTIFACT_PREFIX: kassiber-desktop-sidecar-${{ matrix.triple }}-attempt-
+        timeout-minutes: 55
+        uses: ./.github/actions/wait-run-artifact
         with:
-          script: |
-            const run = { ...context.repo, run_id: context.runId, per_page: 100 };
-            const attempt_number = Number(process.env.GITHUB_RUN_ATTEMPT);
-            const cliJobName = process.env.CLI_JOB;
-            const artifactPrefix = process.env.ARTIFACT_PREFIX;
-            const permanentStatuses = new Set([401, 403, 404]);
-            let missingSince = null;
-            let afterSuccessDeadline = null;
-            while (true) {
-              try {
-                const jobs = await github.paginate(
-                  github.rest.actions.listJobsForWorkflowRunAttempt,
-                  { ...run, attempt_number },
-                );
-                let job = jobs.find(({ name }) => name === cliJobName);
-                // Prefer the current attempt (rejecting stale artifacts on full
-                // re-runs); fall back to earlier attempts if a partial re-run
-                // omits a previously succeeded CLI job from attempt_number.
-                if (!job && attempt_number > 1) {
-                  for (let prev = attempt_number - 1; prev >= 1 && !job; prev -= 1) {
-                    const prevJobs = await github.paginate(
-                      github.rest.actions.listJobsForWorkflowRunAttempt,
-                      { ...run, attempt_number: prev },
-                    );
-                    job = prevJobs.find(
-                      ({ name, conclusion }) =>
-                        name === cliJobName && conclusion === 'success',
-                    );
-                  }
-                }
-                if (!job) {
-                  missingSince ??= Date.now();
-                  if (Date.now() - missingSince >= 5 * 60_000) {
-                    return core.setFailed(
-                      `No job named '${cliJobName}' appeared in this run attempt, so ${artifactPrefix}* will not arrive.`,
-                    );
-                  }
-                } else {
-                  missingSince = null;
-                  if (job.started_at) {
-                    const artifacts = await github.paginate(
-                      github.rest.actions.listWorkflowRunArtifacts,
-                      run,
-                    );
-                    const sidecar = artifacts
-                      .filter(
-                        ({ name, created_at, expired }) =>
-                          !expired &&
-                          name.startsWith(artifactPrefix) &&
-                          created_at >= job.started_at,
-                      )
-                      .sort((a, b) => {
-                        if (b.created_at !== a.created_at) {
-                          return b.created_at.localeCompare(a.created_at);
-                        }
-                        return b.id - a.id;
-                      })[0];
-                    if (sidecar) {
-                      core.info(
-                        `Found ${sidecar.name} (artifact ${sidecar.id}) from ${cliJobName}.`,
-                      );
-                      return core.setOutput('artifact_id', String(sidecar.id));
-                    }
-                  }
-                  if (job.conclusion) {
-                    if (job.conclusion !== 'success') {
-                      return core.setFailed(
-                        `${cliJobName} ended (${job.conclusion}), so ${artifactPrefix}* will not arrive.`,
-                      );
-                    }
-                    afterSuccessDeadline ??= Date.now() + 2 * 60_000;
-                    if (Date.now() >= afterSuccessDeadline) {
-                      return core.setFailed(
-                        `${cliJobName} succeeded without publishing ${artifactPrefix}*.`,
-                      );
-                    }
-                  }
-                }
-              } catch (error) {
-                const status = error?.status ?? error?.response?.status;
-                if (permanentStatuses.has(status)) {
-                  return core.setFailed(
-                    `GitHub API returned ${status} while waiting for ${cliJobName}: ${error.message}`,
-                  );
-                }
-                core.warning(`Could not read this run's jobs or artifacts: ${error.message}`);
-              }
-              await new Promise((resolve) => setTimeout(resolve, 30_000));
-            }
+          job-name: ${{ matrix.cli_job }}
+          artifact-prefix: kassiber-desktop-sidecar-${{ matrix.triple }}-attempt-
+          timeout-minutes: "50"
+          github-token: ${{ github.token }}
 
       - name: Download desktop CLI sidecar
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -792,6 +796,7 @@ jobs:
       contents: write
     needs:
       - build-cli
+      - build-proof
       - build-desktop
       - proof-programs
       - proof-exports
