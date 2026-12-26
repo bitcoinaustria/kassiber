@@ -80,11 +80,11 @@ fn field(result: &Py, key: &str) -> String {
 const BUY_ROW: &str =
     "bitpanda:csv:T02 BTC inbound buy 1000000000 fee=0 EUR 400.00 2024-01-02T09:05:00Z";
 const BTC_ROWS: [&str; 5] = [
-    "bitpanda:csv:06 BTC inbound income 1000000 fee=0 unpriced 2024-03-01T09:00:00Z",
-    "bitpanda:csv:07 BTC inbound unclassified_movement 100000000 fee=0 unpriced 2024-03-02T09:00:00Z",
+    "bitpanda:csv:06 BTC inbound income 1000000 fee=0 EUR 0.6000000000 2024-03-01T09:00:00Z",
+    "bitpanda:csv:07 BTC inbound unclassified_movement 100000000 fee=0 EUR 60.0000000000 2024-03-02T09:00:00Z",
     "bitpanda:csv:T10 BTC outbound sell 200000000 fee=0 EUR 120.00 2024-07-01T08:00:00Z",
     "bitpanda:csv:C11 BTC outbound withdrawal 1395000000 fee=6000000 unpriced 2024-07-02T08:00:00Z",
-    "bitpanda:csv:C12 BTC inbound deposit 100000000 fee=0 unpriced 2024-07-03T08:00:00Z",
+    "bitpanda:csv:C12 BTC inbound deposit 100000000 fee=0 EUR 60.0000000000 2024-07-03T08:00:00Z",
 ];
 
 #[test]
@@ -123,6 +123,73 @@ fn bitpanda_csv_books_every_row_type_and_pairs_a_swap() {
         assert_eq!(field(&load(&conn, &again).unwrap(), "imported"), "0");
     }
     assert_eq!(stored(&conn), expected);
+}
+
+#[test]
+fn bitpanda_csv_uses_movement_quotes_only_as_market_samples() {
+    let conn = book("crypto");
+    let stable = "S1;2024-01-02T10:00:00+01:00;deposit;incoming;90.00;EUR;100;USDC;0.90;EUR;Cryptocurrency;7;-;-;-;-;-;-";
+    let reward = "S2;2024-01-03T10:00:00+01:00;reward;incoming;0.00;EUR;0.001;SOL;1.23;EUR;Cryptocurrency;8;-;-;-;-;-;-";
+    let only_total = RECEIVED.replace("60000.00;EUR", "-;-");
+    let with_fee = WITHDRAWAL.replace("0.00;-;", "60000.00;EUR;");
+    load(&conn, &csv(&[stable, reward, &only_total, &with_fee])).unwrap();
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM transactions WHERE pricing_source_kind='fmv_provider'
+        AND pricing_quality='provider_sample' AND pricing_provider='Bitpanda'
+        AND pricing_method='bitpanda_csv_market' AND pricing_timestamp=occurred_at
+        AND pricing_pair=asset||'-EUR' AND fiat_currency='EUR'"
+        ),
+        4
+    );
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM transactions WHERE
+        (asset='USDC' AND fiat_rate_exact='0.90' AND fiat_value=90)
+        OR (asset='SOL' AND fiat_value_exact='0.00123')
+        OR (kind='deposit' AND asset='BTC' AND fiat_rate=60000 AND fiat_value_exact='60.00')
+        OR (kind='withdrawal' AND fee=6000000 AND fiat_value=837)"
+        ),
+        4
+    );
+}
+
+#[test]
+fn bitpanda_csv_does_not_guess_a_missing_or_conflicting_quote() {
+    let conn = book("crypto");
+    let rows = [
+        RECEIVED.replace("EUR", "USD"),
+        RECEIVED.replace("60.00;EUR", "62.00;EUR"),
+        RECEIVED
+            .replace("60.00;EUR", "-;-")
+            .replace("60000.00", "-1"),
+        RECEIVED
+            .replace("60.00;EUR", "-;-")
+            .replace("60000.00", "0"),
+        RECEIVED
+            .replace("60.00;EUR", "-;-")
+            .replace("60000.00", "10000000000000000000"),
+    ];
+    let rows: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, row)| row.replace("C12;", &format!("C{i};")))
+        .collect();
+    load(
+        &conn,
+        &csv(&rows.iter().map(String::as_str).collect::<Vec<_>>()),
+    )
+    .unwrap();
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM transactions WHERE fiat_rate IS NULL
+        AND fiat_value IS NULL AND pricing_source_kind IS NULL"
+        ),
+        5
+    );
 }
 
 #[test]
@@ -212,7 +279,7 @@ fn bitpanda_csv_holds_a_plain_transfer_it_cannot_explain() {
     load(&conn, &csv(&[STAKE[1]])).unwrap();
     assert_eq!(
         stored(&conn),
-        ["bitpanda:csv:09 ETH outbound unclassified_movement 10000000000 fee=0 unpriced 2024-03-03T09:00:01Z"]
+        ["bitpanda:csv:09 ETH outbound unclassified_movement 10000000000 fee=0 EUR 200.0000000000 2024-03-03T09:00:01Z"]
     );
     assert_eq!(unclassified::quarantines(&conn, "p").unwrap().len(), 1);
     // Another amount is not the stake row's other side.

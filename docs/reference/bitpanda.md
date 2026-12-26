@@ -363,7 +363,7 @@ count twice.
 | a `sell` and a `buy` of two coins at most two seconds apart with the same `Amount Fiat` | one Bitpanda Swap: two paired `swap` rows, each valued at that cash amount |
 | `deposit` of a coin | `deposit` |
 | `withdrawal` | `withdrawal` of `Amount Asset`, with `Fee` on top |
-| `reward`, `rewards` | `income`, unpriced as from the API |
+| `reward`, `rewards` | `income` |
 | `transfer(stake)`, `transfer(unstake)`, and the plain `transfer` of the same amount the other way at most two seconds apart | nothing: the coins stay the owner's |
 | any other `transfer` of a coin | [`unclassified_movement`](imports.md#kraken-transfers), held for review. Bitpanda uses this type for moves from and to Bitpanda Pro, bonuses and older rewards. `Amount Fiat` is only the market value, never a purchase price |
 | cash rows | skipped |
@@ -371,6 +371,20 @@ count twice.
 
 `Asset class` decides what is no coin. Older exports label some coins `Fiat`;
 there the ticker decides.
+
+**Market values in the CSV.** For deposits, withdrawals, rewards and
+unclassified transfers, Kassiber uses a positive `Asset market price` in
+the book currency, multiplied by `Amount Asset` before any withdrawal
+fee. This works even when the fiat total rounds to zero. A positive
+`Amount Fiat` in the book currency can supply the value if the unit
+quote is unavailable. If both are positive and differ by more than half
+a cent, or neither is usable, the movement stays unpriced. Stablecoins
+have no assumed exchange rate.
+
+These values are market observations (`fmv_provider`, `provider_sample`,
+`bitpanda_csv_market`). They establish neither ownership nor acquisition
+cost. Reimporting the same CSV into the same wallet fills missing prices
+and preserves manual overrides. The API mapping is unchanged.
 
 **Withdrawal fees.** The fee comes on top of the amount. A public export
 shows it: 0.03600652 BTC bought, then 0.03594652 withdrawn with a fee of

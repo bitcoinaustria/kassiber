@@ -2740,6 +2740,18 @@ fn run(
             &mut records,
         )?;
     }
+    if request.format == Format::Bitpanda {
+        // Only the destination knows which of the export's market quotes
+        // are usable. The file-only preview has no book currency.
+        let currency: String = lock
+            .query_row(
+                "SELECT fiat_currency FROM profiles WHERE id=?",
+                [&request.profile_id],
+                |row| row.get(0),
+            )
+            .map_err(database_error)?;
+        exchange_api::bitpanda::export::price_movements(&mut records, &currency)?;
+    }
     // A replacement wallet may share none of the still-active rows.
     if let (false, Some(wallet)) = (voided.is_empty(), &wallet) {
         exchange_api::guard_voided(

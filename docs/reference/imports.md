@@ -3377,8 +3377,11 @@ kassiber wallets import-bitpanda --workspace W --profile P --file bitpanda-trade
 
 Imports the unchanged transaction history export. Buys, sells and both legs
 of a Bitpanda Swap keep their exact cash amount, and a withdrawal's fee is
-added to its amount. A plain `transfer` is held until the user records what it
-was. Use the CSV or the API sync for one account, never both.
+added to its amount. Deposits, withdrawals, rewards and transfers keep
+usable market values from the CSV in the book currency. Reimporting the
+file can fill missing prices. A plain `transfer` is held until the user
+records what it was, even if priced. Use the CSV or the API sync for one
+account, never both.
 [Bitpanda](bitpanda.md#csv-export) records the layout, mapping and refusals.
 
 ### Bitvavo API and CSV

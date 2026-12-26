@@ -1343,6 +1343,46 @@ fn every_recognized_export_joins_the_plan_and_a_second_run_adds_nothing() {
 }
 
 #[test]
+fn bitpanda_reimport_fills_missing_market_values_without_replacing_manual_prices() {
+    let desk = fresh_book();
+    let header = BITPANDA
+        .lines()
+        .find(|line| line.starts_with("Transaction ID;"))
+        .unwrap();
+    let file = desk.base_path().join("bitpanda.csv");
+    fs::write(&file, format!("{header}\n\
+        A1;2022-01-28T10:31:00+01:00;transfer;incoming;329.69;EUR;329.691978;ADA;1.00;EUR;Cryptocurrency;7;-;-;-;-;-;-\n\
+        A2;2022-02-01T10:31:00+01:00;deposit;incoming;90.00;EUR;100;USDC;0.90;EUR;Cryptocurrency;8;-;-;-;-;-;-\n"
+    )).unwrap();
+    let (_, args) = folder_plan(&desk, &file);
+    assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 2);
+    // An older import left one price empty and the user supplied the other.
+    desk.change("UPDATE transactions SET fiat_value=NULL, fiat_value_exact=NULL, fiat_rate=NULL,
+        fiat_rate_exact=NULL, fiat_price_source=NULL, pricing_source_kind=NULL, pricing_provider=NULL,
+        pricing_quality=NULL, pricing_timestamp=NULL, pricing_external_ref=NULL, pricing_method=NULL,
+        pricing_pair=NULL WHERE asset='ADA';
+        UPDATE transactions SET pricing_source_kind='manual_override', fiat_price_source='manual',
+        fiat_rate=0.91, fiat_rate_exact='0.91', fiat_value=91, fiat_value_exact='91' WHERE asset='USDC';");
+    let (plan, args) = folder_plan(&desk, &file);
+    assert_eq!(plan["items"][0]["new_wallet"], false, "{plan}");
+    let result = apply_folder(&desk, &args);
+    assert_eq!(result["data"]["imported"], 0, "{result}");
+    assert_eq!(counted(&desk).0, 2);
+    let correct: i64 = desk
+        .connection()
+        .query_row(
+            "SELECT count(*) FROM transactions WHERE
+          (asset='ADA' AND kind='unclassified_movement' AND pricing_source_kind='fmv_provider'
+           AND pricing_method='bitpanda_csv_market' AND fiat_value_exact='329.69197800')
+          OR (asset='USDC' AND pricing_source_kind='manual_override' AND fiat_rate_exact='0.91')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(correct, 2);
+}
+
+#[test]
 fn coinos_history_and_its_held_coin_import_without_the_savings_rows() {
     let desk = fresh_book();
     let path = folder(&desk, &[COINOS]);
