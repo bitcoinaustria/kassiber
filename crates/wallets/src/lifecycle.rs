@@ -506,9 +506,29 @@ fn refresh(conn: &Connection, w: &Wallet, new: &Value) -> Result<(), AppError> {
             [&w.id, &w.id],
         )
         .map_err(database_error)?;
+        // Adding a watch key preserves file evidence for rechecking. If
+        // a chain refresh already superseded it, clear both inventories
+        // together before deleting the only record of that replacement.
+        let keep_bundle = config::live_chain(new).is_ok_and(|scope| {
+            scope.is_none_or(|(chain, network)| chain == "bitcoin" && network == "main")
+        }) && !conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM wallet_utxo_refreshes
+                 WHERE wallet_id=? AND profile_id=? AND chain='bitcoin'
+                   AND network IN ('main','mainnet','bitcoin')
+                   AND backend_kind NOT IN ('','wasabi_bundle'))",
+                params![w.id, w.profile_id],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(database_error)?;
         for table in ["wallet_utxos", "wallet_utxo_refreshes"] {
-            conn.execute(&format!("DELETE FROM {table} WHERE wallet_id=?"), [&w.id])
-                .map_err(database_error)?;
+            conn.execute(
+                &format!(
+                    "DELETE FROM {table} WHERE wallet_id=? AND (NOT ? OR backend_kind IS NOT 'wasabi_bundle')"
+                ),
+                params![w.id, keep_bundle],
+            )
+            .map_err(database_error)?;
         }
         crate::btcpay::coins::forget(conn, &w.id)?;
         // A change of source invalidates both views of Bark history. An

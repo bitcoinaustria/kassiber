@@ -4645,6 +4645,50 @@ fn python_wasabi_import_vectors() {
 }
 
 #[test]
+fn wasabi_file_inventory_reconciles_mainnet_aliases_and_refuses_other_scopes() {
+    let conn = fixture();
+    conn.execute_batch(
+        r#"UPDATE wallets SET config_json='{"chain":" OnChain ","network":"BITCOIN"}'"#,
+    )
+    .unwrap();
+    import_kind(&conn, WASABI_HISTORY, Format::Wasabi).unwrap();
+    import_kind(&conn, r#"{"listcoins":[]}"#, Format::Wasabi).unwrap();
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM wallet_utxos WHERE spent_at IS NOT NULL"
+        ),
+        1
+    );
+    // Omit history so the per-transaction network guard cannot mask an
+    // inventory write to an incompatible wallet.
+    let history: Json = serde_json::from_str(WASABI_HISTORY).unwrap();
+    let coins = json!({"listcoins": history["listcoins"]}).to_string();
+    for (chain, network) in [("btc", "testnet"), ("liquid", "main"), ("other", "main")] {
+        conn.execute(
+            "UPDATE wallets SET config_json=json_object('chain',?,'network',?)",
+            [chain, network],
+        )
+        .unwrap();
+        let err = import_kind(&conn, &coins, Format::Wasabi).unwrap_err();
+        assert_eq!(err.code, "book_network_mismatch");
+        assert_eq!(
+            scalar(&conn, "SELECT observed_count FROM wallet_utxo_refreshes"),
+            0
+        );
+    }
+    conn.execute_batch("UPDATE wallets SET config_json='{}';
+        INSERT INTO book_network_bindings(profile_id,environment_id,environment,domains_json,acknowledgements_json,inventory_digest,created_at)
+        VALUES('p','env','test','[]','[]','','2025-01-01')").unwrap();
+    let err = import_kind(&conn, &coins, Format::Wasabi).unwrap_err();
+    assert_eq!(err.code, "book_network_mismatch");
+    assert_eq!(
+        scalar(&conn, "SELECT observed_count FROM wallet_utxo_refreshes"),
+        0
+    );
+}
+
+#[test]
 fn wasabi_coordinator_preserves_review_notes_inventory_and_identities() {
     for encrypted in [false, true] {
         let conn = fixture_codec(encrypted);
@@ -4761,6 +4805,36 @@ fn wasabi_late_failure_rolls_back_transactions_metadata_inventory_and_readiness(
             for table in ["transactions","tags","transaction_tags","wallet_utxos","wallet_utxo_refreshes","import_batches"] {assert_eq!(scalar(&conn,&format!("SELECT count(*) FROM {table}")),0,"{table}");}
             assert_eq!(scalar(&conn,"SELECT journal_input_version FROM profiles WHERE id='p'"),0);
             let config:String=conn.query_row("SELECT config_json FROM wallets",[],|r|r.get(0)).unwrap();assert_eq!(config,"{}");
+        }
+    }
+}
+
+#[test]
+fn wasabi_rejects_conflicting_addressed_coins() {
+    let coin = json!({"txid":"a".repeat(64),"vout":0,"amount":500,"address":"bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu"});
+    for intervening in [false, true] {
+        let load = |other: Json| {
+            let mut rows = vec![coin.clone()];
+            if intervening {
+                let mut middle = other.clone();
+                middle.as_object_mut().unwrap().remove("address");
+                rows.push(middle);
+            }
+            let payload = json!({"listcoins":rows,"listunspentcoins":[other]});
+            wasabi::load_payload(kassiber_pytext::loads(&payload.to_string()).unwrap())
+        };
+        assert_eq!(load(coin.clone()).unwrap().coins.len(), 1);
+        for (field, value) in [
+            ("amount", Json::from(501)),
+            ("address", Json::from("other")),
+            ("spentBy", Json::from("b".repeat(64))),
+        ] {
+            let mut other = coin.clone();
+            other[field] = value;
+            assert!(
+                matches!(load(other), Err(e) if e.code == "validation"),
+                "{field}, intervening={intervening}"
+            );
         }
     }
 }

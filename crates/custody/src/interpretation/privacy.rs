@@ -198,8 +198,9 @@ fn receipts<R: Row>(
         let Some(observation) = context.observations.get(&anchor(row)) else {
             continue;
         };
-        if codec::truth(&observation["authoritative_chain_observation"])
-            && (proven || observation["fee_attribution"] == "implicit_wallet_delta")
+        if (proven
+            || (codec::truth(&observation["authoritative_chain_observation"])
+                && observation["fee_attribution"] == "implicit_wallet_delta"))
             && observation["direction"] == "inbound"
             && super::claims::principal(observation) > 0
         {

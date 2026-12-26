@@ -587,6 +587,11 @@ fn store<O: storage::WriteObserver>(
     {
         writer.observer.wrote("schema_migration_audits")?;
     }
+    if kassiber_store::semantics::mark_wasabi_legs_current(writer.conn, &pid)
+        .map_err(|e| Refusal::new("DatabaseError", e.message))?
+    {
+        writer.observer.wrote("schema_migration_audits")?;
+    }
     if kassiber_store::semantics::mark_same_wallets_current(writer.conn, &pid)
         .map_err(|e| Refusal::new("DatabaseError", e.message))?
     {

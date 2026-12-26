@@ -403,19 +403,59 @@ pub(super) fn load(
     profile_id: &str,
     rows: &[kassiber_custody::snapshot::Record],
 ) -> Result<(Value, Vec<Value>)> {
-    if !rows.iter().any(|row| {
+    let chain = rows.iter().any(|row| {
         row.get("observation_authority_version")
             .is_some_and(|v| !v.is_null())
-    }) {
+    });
+    let wasabi: BTreeSet<_> = rows
+        .iter()
+        .filter(|row| {
+            matches!(
+                row.get("wallet_kind").and_then(|v| v.as_str()),
+                Some("descriptor" | "xpub")
+            ) && row
+                .get("raw_json")
+                .and_then(|v| v.as_str())
+                .is_some_and(|s| s.contains("wasabi_gethistory"))
+        })
+        .filter_map(|row| {
+            row.get("external_id")?
+                .as_str()
+                .map(str::to_ascii_lowercase)
+        })
+        .collect();
+    if !chain && wasabi.is_empty() {
         return Ok((Value::Null, vec![]));
     }
     let (index, warnings) = build(conn, profile_id, false, None)?;
+    let mut graph_scripts = BTreeMap::new();
     let mut references = BTreeSet::new();
     for row in rows {
         let native = serde_json::json!({"raw_json":row.get("raw_json")});
         if let Some(graph) =
             kassiber_custody::journal_support::parsed(&native).map_err(Error::Invalid)?
         {
+            // If another wallet observed this event, verify the inventory
+            // against the very same script, even within a multi-key wallet.
+            if let Some(id) = row
+                .get("external_id")
+                .and_then(|v| v.as_str())
+                .map(str::to_ascii_lowercase)
+                .filter(|id| wasabi.contains(id))
+            {
+                for side in ["inputs", "outputs"] {
+                    for leg in graph[side].as_array().into_iter().flatten() {
+                        let point = if side == "inputs" {
+                            leg["outpoint"].as_str().map(str::to_owned)
+                        } else {
+                            leg["n"].as_u64().map(|n| format!("{id}:{n}"))
+                        };
+                        if let (Some(point), Some(script)) = (point, leg["script"].as_str()) {
+                            graph_scripts.insert(point, script.to_ascii_lowercase());
+                        }
+                    }
+                }
+            }
             for entry in graph["inputs"]
                 .as_array()
                 .into_iter()
@@ -435,7 +475,110 @@ pub(super) fn load(
             }
         }
     }
-    Ok((index.encode(&references), warnings))
+    let coins = if wasabi.is_empty() {
+        None
+    } else {
+        wasabi_legs(conn, profile_id, &index, &wasabi, &graph_scripts)?
+    };
+    if !chain && coins.is_none() {
+        return Ok((Value::Null, vec![]));
+    }
+    let mut owned = index.encode(&references);
+    if let Some(coins) = coins {
+        set(&mut owned, "wasabi_legs", coins);
+    }
+    Ok((owned, warnings))
+}
+
+/// File inventory is an assertion, never its own proof. Only a current
+/// derivation can confirm the address. Any rejected leg vetoes its entire
+/// event, even when the remaining legs happen to sum to the same amount.
+fn wasabi_legs(
+    conn: &Connection,
+    profile: &str,
+    index: &Index,
+    wanted: &BTreeSet<String>,
+    graph_scripts: &BTreeMap<String, String>,
+) -> Result<Option<Value>> {
+    let mut events = BTreeMap::<String, Vec<Value>>::new();
+    let mut invalid = BTreeSet::new();
+    // A chain refresh replaces the wallet's inventory authority but can
+    // leave historical file coins in storage. Only a replacement retires
+    // them. Missing refreshes and stale coins in a live bundle still veto.
+    // Wasabi deduplicates outpoints before writing the refresh. Every coin
+    // it listed has that timestamp, including spent inputs. If an omitted
+    // coin shares the timestamp, the set is larger than observed_count and
+    // we cannot identify the current legs, even in a pre-upgrade book.
+    let sql = "SELECT u.wallet_id,u.txid,u.vout,u.outpoint,u.amount,u.spent_by,u.address,
+        u.script_pubkey,u.chain,u.network,u.asset,
+        r.backend_kind=u.backend_kind AND r.last_seen_at=u.last_seen_at
+          AND r.observed_count=count(*) OVER (PARTITION BY u.wallet_id,u.last_seen_at) AS current
+        FROM wallet_utxos u LEFT JOIN wallet_utxo_refreshes r
+          ON r.wallet_id=u.wallet_id AND r.profile_id=u.profile_id
+          AND r.chain='bitcoin' AND r.network IN ('main','mainnet','bitcoin')
+        WHERE u.profile_id=? AND u.backend_kind='wasabi_bundle'
+          AND coalesce(r.backend_kind,'') IN ('','wasabi_bundle')
+        ORDER BY u.outpoint,u.wallet_id";
+    for row in query(conn, sql, [profile])? {
+        let txid = text(get(&row, "txid")).to_ascii_lowercase();
+        let spend = text(get(&row, "spent_by")).to_ascii_lowercase();
+        if !wanted.contains(&txid) && !wanted.contains(&spend) {
+            continue;
+        }
+        let wallet = text(get(&row, "wallet_id"));
+        let outpoint = text(get(&row, "outpoint"));
+        let addr = get(&row, "address");
+        let script = bitcoin_address_script(&text(addr)).unwrap_or_default();
+        let owns = |m: &Value| text(get(m, "wallet_id")) == wallet;
+        let valid = truth(get(&row, "current"))
+            && text(get(&row, "asset")) == "BTC"
+            && chain_network(get(&row, "chain"), get(&row, "network"))
+                == ("bitcoin".into(), "main".into())
+            && txid.len() == 64
+            && txid.bytes().all(|c| c.is_ascii_hexdigit())
+            && txid != spend
+            && integer(get(&row, "vout"))
+                .and_then(|n| u32::try_from(n).ok())
+                .is_some_and(|n| outpoint == format!("{txid}:{n}"))
+            && graph_scripts.get(&outpoint).is_none_or(|s| *s == script)
+            && !script.is_empty()
+            && (!truth(get(&row, "script_pubkey"))
+                || normalized_script(get(&row, "script_pubkey")).as_ref() == Some(&script))
+            && index.addresses.matches(&address_key(addr)).iter().any(|m| {
+                owns(m)
+                    && text(get(m, "source")) == "derived"
+                    && text(get(m, "chain")) == "bitcoin"
+                    && text(get(m, "network")) == "main"
+            })
+            && index.scripts.matches(&script).iter().all(owns)
+            && index.outpoints.matches(&outpoint).iter().all(owns);
+        for (event, input) in [(&txid, false), (&spend, true)] {
+            if !wanted.contains(event) {
+                continue;
+            }
+            if !valid {
+                invalid.insert(event.clone());
+                continue;
+            }
+            events.entry(event.clone()).or_default().push(dict([
+                ("wallet", Value::from(wallet.clone())),
+                ("input", Value::Bool(input)),
+                ("outpoint", Value::from(outpoint.clone())),
+                ("msat", get(&row, "amount").clone()),
+            ]));
+        }
+    }
+    for id in invalid {
+        events.insert(id, vec![]);
+    }
+    Ok((!events.is_empty()).then(|| {
+        Value::Dict(
+            events
+                .into_iter()
+                .map(|(id, legs)| (Key::from(id.as_str()), list(legs)))
+                .collect(),
+        )
+    }))
 }
 
 /// `build_owned_index(conn, profile_id, load_profile_wallets(...))` for a

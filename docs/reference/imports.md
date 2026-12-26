@@ -2100,7 +2100,17 @@ unavailable sections. Each list must contain only objects, and `wallet_json`
 must be an object. A missing coin list leaves the inventory unchanged.
 A `null` list, malformed entry or conflicting aliases for a coin list
 abort the import. An explicit empty list such as `{"listcoins":[]}`
-reports no remaining coins.
+reports no remaining coins. Wasabi coin lists require Bitcoin mainnet.
+For ownership checks the stored coins matching the refresh time must also
+match the number of distinct outputs in that import, including spent inputs.
+If overlapping imports leave that set ambiguous, reimport the complete coin
+list and rebuild the journals.
+
+An addressless duplicate cannot erase a previously supplied address or
+hide a conflicting amount or spending transaction from a later addressed
+coin. A change to a file wallet's coins can also make another wallet's
+ownership ambiguous. In that case Kassiber marks the book's journals stale
+even when the file wallet has no watch keys and the import adds no transactions.
 
 Wasabi RPC is off by default. Its default endpoint is `127.0.0.1:37128`.
 [Wasabi 2.8.2 and later](https://github.com/WalletWasabi/WalletWasabi/blob/v2.8.2/WalletWasabi/Rpc/JsonRpcServer.cs)
@@ -2160,14 +2170,22 @@ Behavior:
   PayJoin, or sweep evidence as `privacy_hop_unresolved` until the user adds
   explicit user-owned provenance
 
-A bundle has no proof of which inputs and outputs of a CoinJoin are yours. Add
-the wallet's public keys to the same wallet to get it
+A bundle alone cannot prove which inputs and outputs you own. With
+`listcoins` (including spent coins and their `spentBy` fields), Kassiber can
+[check the wallet's own legs offline](custody-resolution.md#wasabi-wallet-legs).
+Add the wallet's public keys to the same wallet
 ([several keys](chain-observers.md#several-keys-in-one-wallet)). Wasabi has two,
 SegWit and Taproot:
 
 ```bash
 kassiber wallets add-key --wallet wasabi --script-type p2wpkh --descriptor-file segwit-xpub.txt
 kassiber wallets add-key --wallet wasabi --script-type p2tr --descriptor-file taproot-xpub.txt
+kassiber journals process
+```
+
+For a separate chain observation, configure and sync the wallet's backend.
+
+```bash
 kassiber wallets update --wallet wasabi --backend my-server
 kassiber wallets sync --wallet wasabi
 ```
