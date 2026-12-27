@@ -2307,6 +2307,46 @@ fn a_transfer_that_recurs_every_year_is_no_changed_one() {
 }
 
 #[test]
+fn a_transit_wallet_at_the_exact_deposit_time_does_not_hide_other_purchases() {
+    for history in [
+        blockpit(&[
+            "2022-05-01T18:00:00Z,Kraken,Deposit,,,BTC,0.01,,,,",
+            "2022-06-01T10:00:00Z,Kraken,Trade,EUR,350,BTC,0.011,,,,",
+        ]),
+        cointracking(&[
+            "Deposit,0.01,BTC,,,,,Kraken,,,2022-05-01T18:00:00Z,",
+            "Trade,0.011,BTC,350,EUR,,,Kraken,,,2022-06-01T10:00:00Z,",
+        ]),
+    ] {
+        let desk = fresh_book();
+        add_wallet(&desk, "cold", "Cold", "address");
+        received(&desk, "in", "cold", "2022-05-01T18:00:00Z", 1_000_000_000);
+        moved(
+            &desk,
+            "out",
+            "cold",
+            "outbound",
+            "2022-05-01T18:10:00Z",
+            1_000_000_000,
+        );
+        let path = folder(&desk, &[&history]);
+        let receipt = import(&desk, json!([path]), json!([]));
+        assert_eq!(receipt["imported"], 2, "{receipt}");
+        assert_eq!(balance(&desk), 2_100_000_000);
+        let cost: String = desk
+            .connection()
+            .query_row(
+                "SELECT fiat_value_exact FROM transactions WHERE amount=1100000000
+             AND asset='BTC' AND fiat_currency='EUR' AND excluded=0",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(cost, "350");
+    }
+}
+
+#[test]
 fn a_payment_passed_on_the_same_day_does_not_hide_the_exchange_it_came_from() {
     let desk = fresh_book();
     add_wallet(&desk, "cold", "Cold", "address");
@@ -3678,6 +3718,47 @@ fn any_readable_table_can_be_matched_by_its_columns() {
     }
 }
 
+// An earlier transaction keeps its exclusion and reinstatement, including
+// when the user had already brought it back before undoing the import.
+fn assert_review_undo(desk: &Desk, before: &BTreeMap<String, Vec<String>>, pairs: usize) {
+    let after = stored(desk);
+    for (table, rows) in &after {
+        if matches!(
+            table.as_str(),
+            "transaction_edit_events" | "transaction_edit_fields"
+        ) {
+            assert_eq!(rows.len(), before[table].len() + pairs * 2, "{table}");
+            assert!(before[table].iter().all(|row| rows.contains(row)));
+        } else {
+            assert_eq!(rows, &before[table], "{table}");
+        }
+    }
+    let sql = "SELECT e.transaction_id, f.before_value, f.after_value
+               FROM transaction_edit_events e JOIN transaction_edit_fields f ON f.event_id=e.id
+               JOIN transactions t ON t.id=e.transaction_id
+               WHERE f.field='excluded' ORDER BY e.transaction_id,e.rowid";
+    let history: Vec<(String, String, String)> = desk
+        .connection()
+        .prepare(sql)
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(history.len(), pairs * 2);
+    for [excluded, restored] in history.as_chunks::<2>().0 {
+        assert_eq!(excluded.0, restored.0);
+        assert_eq!(
+            (excluded.1.as_str(), excluded.2.as_str()),
+            ("false", "true")
+        );
+        assert_eq!(
+            (restored.1.as_str(), restored.2.as_str()),
+            ("true", "false")
+        );
+    }
+}
+
 #[test]
 fn undo_takes_the_answers_about_held_rows_back_too() {
     let tool = cointracking(&[
@@ -3707,7 +3788,7 @@ fn undo_takes_the_answers_about_held_rows_back_too() {
     assert_eq!(balance(&desk), 6_000_000_000);
     let done = session.undo(&receipt["undo"]);
     assert_eq!(done["data"]["removed"], 3, "{done}");
-    assert_restored(&desk, &before);
+    assert_review_undo(&desk, &before, 2);
     assert_eq!(books(&desk), said);
 
     // Any other edit of a held row, or of the one it set aside, still stands
@@ -3721,6 +3802,29 @@ fn undo_takes_the_answers_about_held_rows_back_too() {
     let refused = session.undo(&receipt["undo"]);
     assert_eq!(refused["error"]["details"]["cause"], "changed_since");
     assert_eq!(desk.tables(), now);
+    session.daemon.exit_cleanly();
+}
+
+#[test]
+fn undo_preserves_a_manual_exclusion_between_two_answers() {
+    let desk = fresh_book();
+    let tool = cointracking(&["Trade,0.02,BTC,590,EUR,,,Bitstamp,,,2024-01-02T11:00:00Z,"]);
+    one_by_one(&desk, &[&tool]);
+    let mut session = Session::new(&desk);
+    let receipt = drop_in(&desk, &mut session, "own.csv", BITSTAMP);
+    let held = waiting(&desk);
+    let include = json!({"transaction":held[0],"excluded":false});
+    let first = say(&mut session, include.clone());
+    let other = first["data"]["set_aside"].as_str().unwrap();
+    say(&mut session, json!({"transaction":held[0],"excluded":true}));
+    assert_eq!(balance(&desk), 2_000_000_000);
+    say(&mut session, json!({"transaction":other,"excluded":true}));
+    assert_eq!(balance(&desk), 0);
+    let second = say(&mut session, include);
+    assert_eq!(second["data"]["set_aside"], other, "{second}");
+    let undone = session.undo(&receipt["undo"]);
+    assert_eq!(undone["data"]["removed"], 1, "{undone}");
+    assert_eq!(balance(&desk), 0);
     session.daemon.exit_cleanly();
 }
 
@@ -3855,7 +3959,7 @@ fn both_purchases_count_once_the_user_says_so() {
     }
     let undone = session.undo(&receipt["undo"]);
     assert_eq!(undone["data"]["removed"], 1, "{undone}");
-    assert_restored(&desk, &before);
+    assert_review_undo(&desk, &before, 1);
     assert_eq!(books(&desk), said);
     session.daemon.exit_cleanly();
 }
@@ -3957,7 +4061,7 @@ fn undo_takes_back_a_transfer_the_journals_made_of_an_answered_row() {
     let undone = session.undo(&receipt["undo"]);
     assert_eq!(undone["data"]["removed"], 1, "{undone}");
     assert_eq!(links(), 0);
-    assert_restored(&desk, &before);
+    assert_review_undo(&desk, &before, 1);
     assert_eq!(books(&desk), said);
     session.daemon.exit_cleanly();
 }

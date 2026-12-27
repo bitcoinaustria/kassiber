@@ -98,7 +98,7 @@ pub fn withdraw_answers(
 ) -> Result<()> {
     let edits = rows(
         conn,
-        "SELECT t.rowid AS at,t.id,e.rowid AS edit,e.reason,f.field,f.before_value,
+        "SELECT t.rowid AS at,t.id,t.workspace_id,e.rowid AS edit,e.reason,f.field,f.before_value,
                 EXISTS (SELECT 1 FROM transaction_tags tt JOIN tags g ON g.id=tt.tag_id
                         WHERE tt.transaction_id=t.id AND g.code=?2) AS held
          FROM transaction_edit_events e JOIN transactions t ON t.id=e.transaction_id
@@ -109,6 +109,7 @@ pub fn withdraw_answers(
     let edits: Vec<&Value> = (edits.iter())
         .filter(|edit| new.contains(&int(edit, "at")) && !kept.contains(&int(edit, "edit")))
         .collect();
+    let removing: BTreeSet<_> = edits.iter().map(|edit| text(edit, "id")).collect();
     for edits in edits.chunk_by(|a, b| text(a, "id") == text(b, "id")) {
         let id = text(edits[0], "id");
         let answer = |edit: &&Value| {
@@ -122,33 +123,24 @@ pub fn withdraw_answers(
         if !edits.iter().all(answer) {
             continue;
         }
-        take_back(conn, id, edits)?;
-        let ours = [aside(id), again(id)];
-        let others = rows(
-            conn,
-            "SELECT t.id,e.rowid AS edit,e.reason,f.field,f.before_value FROM transactions t
-             JOIN transaction_edit_events e ON e.transaction_id=t.id
-             JOIN transaction_edit_fields f ON f.event_id=e.id AND f.field='excluded'
-             WHERE t.id IN (SELECT transaction_id FROM transaction_edit_events
-                            WHERE profile_id=?1 AND reason IN (?2,?3))
-             ORDER BY t.id,e.rowid",
-            [profile, &ours[0], &ours[1]],
-        )?;
-        // Only the last ones: what the user said of that row since stands.
-        for edits in others.chunk_by(|a, b| text(a, "id") == text(b, "id")) {
-            let ours = |edit: &&Value| ours.iter().any(|reason| text(edit, "reason") == reason);
-            let mut last: Vec<&Value> = edits.iter().rev().take_while(ours).collect();
-            last.reverse();
-            if !last.is_empty() {
-                take_back(conn, text(last[0], "id"), &last)?;
+        reset_removed_row(conn, id, edits)?;
+        let scope = Scope {
+            workspace_id: text(edits[0], "workspace_id"),
+            profile_id: profile,
+        };
+        // A surviving transaction keeps its history. As with reversing the
+        // answer directly, only undo an exclusion that still belongs to it.
+        for other in aside_for(conn, profile, id)? {
+            if !removing.contains(other.as_str()) {
+                count(conn, &scope, &other, true, "gui", &again(id))?;
             }
         }
     }
     Ok(())
 }
 
-/// Removes these edits of a row and puts back what the first ones replaced.
-fn take_back(conn: &Connection, id: &str, edits: &[&Value]) -> Result<()> {
+/// Restore the import snapshot only for a row this undo will delete.
+fn reset_removed_row(conn: &Connection, id: &str, edits: &[&Value]) -> Result<()> {
     let mut before = BTreeMap::new();
     for edit in edits {
         before
@@ -259,21 +251,23 @@ fn counts(conn: &Connection, profile: &str, id: &str) -> Result<Option<bool>> {
 
 /// The rows that count nothing only because `id` counts.
 fn aside_for(conn: &Connection, profile: &str, id: &str) -> Result<Vec<String>> {
-    let reason = aside(id);
+    // The same pair can be reviewed repeatedly. Check the reason and the
+    // previous value on the very same, most recent exclusion edit. A user
+    // may have excluded the row independently between two answers.
     let found = rows(
         conn,
-        "SELECT DISTINCT t.id FROM transaction_edit_events e JOIN transactions t ON t.id=e.transaction_id
+        "SELECT t.id FROM transaction_edit_events e JOIN transactions t ON t.id=e.transaction_id
          JOIN transaction_edit_fields f ON f.event_id=e.id AND f.field='excluded'
-         WHERE e.profile_id=? AND e.reason=? AND t.excluded<>0 AND f.before_value='false'",
-        [profile, &reason],
+         WHERE e.profile_id=?1 AND t.profile_id=?1 AND e.reason=?2
+           AND t.excluded<>0 AND f.before_value='false'
+           AND NOT EXISTS (
+               SELECT 1 FROM transaction_edit_events newer
+               JOIN transaction_edit_fields changed ON changed.event_id=newer.id
+               WHERE newer.transaction_id=t.id AND newer.rowid>e.rowid AND changed.field='excluded'
+           )",
+        [profile, &aside(id)],
     )?;
-    let mut waiting = Vec::new();
-    for row in &found {
-        if last_reason(conn, text(row, "id"))? == reason {
-            waiting.push(text(row, "id").to_owned());
-        }
-    }
-    Ok(waiting)
+    Ok(found.iter().map(|row| text(row, "id").to_owned()).collect())
 }
 
 /// The row a held one repeats, in the book as it is now: what was found when

@@ -153,7 +153,7 @@ own exports in the same selection go first.
   hours. Two different exchanges are never taken for one account. The wallet
   the file goes into does not count, another wallet of the same tool does.
 - A payment that only passed through a wallet, or that the export's own
-  withdrawal explains, is no such sign.
+  withdrawal explains, is no such sign, even when the timestamps match.
 - A purchase paid out straight to a wallet stays out and gives that payment its
   price. The payment must have the exact amount, be the only one that fits, not
   be earlier than the purchase by more than two hours, and have no price but an
@@ -269,8 +269,10 @@ saved. Check journal status before reporting.
 **Undo** takes back a drop whole: the new transactions and wallets, the runs,
 prices and labels given to earlier transactions, and the links the journals
 made. Answering a question about a file is an import of its own. Each is undone
-in one transaction, newest first. The book is then as it was, and the journals
-run again.
+in one transaction, newest first. The journals run again. If counting a held
+row set an earlier transaction aside, Undo counts that transaction again
+and records the reversal in its history. An earlier reversal or a later
+decision about that transaction stays in place.
 
 It is refused, and changes nothing, once anything rests on that import: a note,
 a tag or another decision on one of its transactions (but not your answer to a

@@ -215,15 +215,6 @@ impl Accounts {
             for line in rows {
                 let movement = &line.movement;
                 let (asset, direction) = (&movement.asset, &movement.direction);
-                let same = (line.id.as_ref())
-                    .and_then(|id| {
-                        let key = (id.clone(), asset.clone(), direction.clone());
-                        book.references.get(&key)?.iter().find(|i| one(i))
-                    })
-                    .or_else(|| {
-                        let key = (movement.at, asset.clone(), direction.clone());
-                        book.instants.get(&key)?.iter().find(|i| one(i))
-                    });
                 // Coins bought here and sent on arrive in another wallet with
                 // the amount of the purchase. The export's own withdrawal
                 // explains that arrival.
@@ -245,18 +236,31 @@ impl Accounts {
                                 && other.movement.fits(movement)
                         })
                 };
-                let near = book.amounts.near(movement, direction).into_iter();
-                let near: Vec<usize> = near
-                    .filter(|&i| {
-                        let booked = &book.rows[i].movement;
-                        one(&i)
-                            && movement.fits(booked)
-                            && if movement.transfer {
-                                own(movement) || !passed_on(i)
-                            } else {
-                                !booked.transfer || !own(booked)
-                            }
+                // A shared reference identifies the transaction. A timestamp
+                // or an amount alone still has to rule out a transfer leg.
+                let same_account = |i: usize| {
+                    let booked = &book.rows[i].movement;
+                    one(&i)
+                        && if movement.transfer {
+                            own(movement) || !passed_on(i)
+                        } else {
+                            !booked.transfer || !own(booked)
+                        }
+                };
+                let same = (line.id.as_ref())
+                    .and_then(|id| {
+                        let key = (id.clone(), asset.clone(), direction.clone());
+                        book.references.get(&key)?.iter().find(|i| one(i))
                     })
+                    .or_else(|| {
+                        let key = (movement.at, asset.clone(), direction.clone());
+                        book.instants.get(&key)?.iter().find(|&&i| same_account(i))
+                    });
+                let near: Vec<usize> = book
+                    .amounts
+                    .near(movement, direction)
+                    .into_iter()
+                    .filter(|&i| movement.fits(&book.rows[i].movement) && same_account(i))
                     .collect();
                 if let Some(&i) = same.or(near.first()) {
                     shared.insert(book.rows[i].wallet.clone());
