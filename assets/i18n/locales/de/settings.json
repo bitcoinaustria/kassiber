@@ -1225,7 +1225,6 @@
       "recovery": "Wiederherstellung und automatisches Rückgängigmachen sind beide fehlgeschlagen. Behalte die Wiederherstellungskopie und spiele sie ein, bevor du diese Bücher wieder öffnest.",
       "failedLocked": "Die Wiederherstellung ist fehlgeschlagen, nachdem deine Bücher geschlossen wurden. Prüfe den Datenordner und die Wiederherstellungskopie, bevor du entsperrst."
     },
-    "recoverySaved": "Deine Sicherung vor der Wiederherstellung liegt unter {{path}}.",
     "scope": "Das Backup umfasst alle Bücher dieses Sets, den gesamten Anhangsordner und die Einstellungen. Exportierte Berichte und Schlüsselbund-Einträge sind ausgenommen.",
     "exportLabel": "Verschlüsseltes Backup",
     "exportDescription": "Sichere das gesamte Set mit einer eigenen Backup-Passphrase.",

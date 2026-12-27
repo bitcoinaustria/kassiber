@@ -1773,6 +1773,23 @@ pub const SCENES: &[crate::app::Scene] = &[
         a.lock.attempt = 1;
         a.lock.error = Some(t("chrome:lock.touchIdFailed"));
     }),
+    // Lock screen after a backup restore: done, and failed with the undo failed too.
+    ("secrets-lock-restored", |a| {
+        lock_scene(a);
+        a.lock.restore = Some(crate::shell::overlays::Restore {
+            ok: true,
+            text: t("chrome:lock.restored"),
+            copy: Some("/data/recovery".into()),
+        });
+    }),
+    ("secrets-lock-restore-failed", |a| {
+        lock_scene(a);
+        a.lock.restore = Some(crate::shell::overlays::Restore {
+            ok: false,
+            text: t("settings:backup.errors.recovery"),
+            copy: Some("/data/recovery".into()),
+        });
+    }),
     // Lock screen while the Touch ID sheet is up.
     ("secrets-lock-waiting", |a| {
         fake(a, Ok(()), true, true);

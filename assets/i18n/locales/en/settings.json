@@ -1225,7 +1225,6 @@
       "recovery": "Restore and the automatic undo both failed. Keep the recovery copy and restore it before you open these books again.",
       "failedLocked": "Restore failed after your books were closed. Check the data folder and the recovery copy before unlocking."
     },
-    "recoverySaved": "Your pre-restore recovery copy is at {{path}}.",
     "scope": "The backup includes all books in this set, the entire attachments folder and settings. It excludes exported reports and keychain entries.",
     "exportLabel": "Encrypted backup",
     "exportDescription": "Back up the entire set with a separate backup passphrase.",
