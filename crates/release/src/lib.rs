@@ -8,8 +8,10 @@
 //! artifact against the authenticated SHA-256 manifest.
 #[cfg(feature = "update")]
 pub mod download;
+pub mod provenance;
 pub mod publish;
 pub mod signed;
+pub mod signers;
 #[cfg(feature = "update")]
 pub mod update;
 pub mod verify;

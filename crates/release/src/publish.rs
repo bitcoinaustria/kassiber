@@ -1,5 +1,5 @@
 //! Release publication: the deterministic SHA-256 manifest, its OpenSSH
-//! signature through the agent, the code-reviewed signing policy, and the
+//! signature through the agent (by a signer of `crate::signers`' policy), and the
 //! checks that a release directory matches its authenticated manifest.
 //! Ported from `scripts/release_manifest.py` and the parts of
 //! `kassiber/release_verification.py` it used; `kassiber-release manifest`
@@ -17,17 +17,16 @@ use std::time::{Duration, Instant};
 use kassiber_envelope::{dict, s, AppError};
 use kassiber_pyjson::Value;
 
+use crate::signers::TrustedKeys;
 use crate::verify::{
-    expand, fingerprint, key_fields, manifest_entries, manifest_line, manifest_version, name,
-    normalize_fingerprint, parse_public_key, release_version, sha256_file, single_key_line,
-    small_file, verify_signature, MANIFEST_HEADER, MANIFEST_VERSION_PREFIX, MAX_MANIFEST_BYTES,
+    expand, fingerprint, manifest_entries, manifest_line, manifest_version, name,
+    normalize_fingerprint, parse_public_key, release_version, sha256_file, small_file,
+    verify_signature, MANIFEST_HEADER, MANIFEST_VERSION_PREFIX, MAX_MANIFEST_BYTES,
     MAX_PUBLIC_KEY_BYTES, MAX_SIGNATURE_BYTES, NAMESPACE, PRINCIPAL,
 };
-use crate::{strip, Result};
+use crate::Result;
 
 pub const SIGNATURE_SUFFIX: &str = ".sig";
-const MAX_SIGNING_POLICY_BYTES: u64 = 64 * 1024;
-const SIGNING_POLICY_SCHEMA_VERSION: i64 = 2;
 /// Generous: the Bitwarden SSH agent waits for a per-use approval click.
 const SIGNING_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -327,13 +326,12 @@ fn signature_result(signer: String) -> [(&'static str, Value); 3] {
 
 /// `manifest announce`: the release notes with the signed manifest block
 /// (`crate::signed`) the update check believes. The signature must verify
-/// with the policy's key first; the notes keep everything else and lose only
+/// with a trusted key first; the notes keep everything else and lose only
 /// an earlier block.
 pub fn announce(
     manifest: &Path,
     signature: &Path,
-    public_key: &Path,
-    expected: &str,
+    keys: &TrustedKeys,
     notes: &Path,
     output: &Path,
 ) -> Result<Vec<(&'static str, Value)>> {
@@ -349,12 +347,7 @@ pub fn announce(
         signature: small_file(signature, MAX_SIGNATURE_BYTES, "release signature")?,
         name: manifest_file.clone(),
     };
-    let key = crate::signed::TrustedKey {
-        public_key: small_file(public_key, MAX_PUBLIC_KEY_BYTES, "release public key")?,
-        fingerprint: expected.to_owned(),
-        built_in: false,
-    };
-    let entries = crate::signed::authenticate(&signed, &key)?;
+    let (entries, signer) = crate::signed::authenticate(&signed, keys)?;
     let version = manifest_version(&manifest_file)?;
     let current = std::fs::read(notes).map_err(|e| {
         AppError::new(
@@ -378,7 +371,15 @@ pub fn announce(
             "The signed manifest does not read back from the rendered release notes",
         ));
     }
-    crate::signed::verified_notes(&rendered, &version, &entries)?;
+    if let Some(body) = crate::signed::verified_notes(&rendered, &version, &entries)? {
+        let input = current.replace("\r\n", "\n");
+        if input != body && input != rendered {
+            return Err(AppError::new(
+                "release_notes_mismatch",
+                "Draft must contain exactly the signed notes or the complete signed announcement",
+            ));
+        }
+    }
     std::fs::write(output, rendered.as_bytes()).map_err(|e| {
         AppError::new(
             "release_notes_unwritable",
@@ -390,6 +391,7 @@ pub fn announce(
         ("manifest", s(manifest_file)),
         ("version", s(version)),
         ("entries", Value::Int(entries.len().into())),
+        ("signer_fingerprint", s(signer)),
     ])
 }
 
@@ -398,8 +400,7 @@ pub fn verify_release(
     release_dir: &Path,
     manifest: &Path,
     signature: &Path,
-    public_key: &Path,
-    expected: &str,
+    keys: &TrustedKeys,
     require_complete: bool,
 ) -> Result<Vec<(&'static str, Value)>> {
     if !(same_dir(manifest, release_dir) && same_dir(signature, release_dir)) {
@@ -417,178 +418,12 @@ pub fn verify_release(
     }
     let manifest_bytes = small_file(manifest, MAX_MANIFEST_BYTES, "release manifest")?;
     let signature_bytes = small_file(signature, MAX_SIGNATURE_BYTES, "release signature")?;
-    let public_key_bytes = small_file(public_key, MAX_PUBLIC_KEY_BYTES, "release public key")?;
-    let signer = verify_signature(
-        &manifest_bytes,
-        &signature_bytes,
-        &public_key_bytes,
-        expected,
-    )?;
-    let entries = entries(
-        &manifest_bytes,
-        &text(manifest),
-        &manifest_version(&manifest_file)?,
-    )?;
+    let version = manifest_version(&manifest_file)?;
+    let signer = keys.verify(&manifest_bytes, &signature_bytes, &version)?;
+    let entries = entries(&manifest_bytes, &text(manifest), &version)?;
     let mut result = verify_entries(release_dir, &entries, &manifest_file, require_complete)?;
     result.push(("signature", s(name(signature))));
     result.extend(signature_result(signer));
-    Ok(result)
-}
-
-fn policy_error(message: impl Into<String>) -> AppError {
-    AppError::new("invalid_release_signing_policy", message)
-}
-
-/// `_policy_path(root, value, label)`.
-fn policy_path(root: &Path, value: &str, label: &str) -> Result<PathBuf> {
-    let relative = Path::new(value);
-    if relative.is_absolute() {
-        return Err(policy_error(format!(
-            "Release {label} path must be repository-relative"
-        )));
-    }
-    let resolved = resolve(&root.join(relative));
-    if !resolved.starts_with(root) {
-        return Err(policy_error(format!(
-            "Release {label} path escapes the repository"
-        )));
-    }
-    Ok(resolved)
-}
-
-/// `_parse_allowed_signers(raw)`.
-fn allowed_signers(raw: &[u8]) -> Result<(String, Vec<u8>)> {
-    let line = single_key_line(
-        raw,
-        "release allowed_signers file",
-        "invalid_release_signing_policy",
-    )?;
-    let tokens: Vec<&str> = line
-        .split(crate::is_space)
-        .filter(|t| !t.is_empty())
-        .collect();
-    if tokens.len() < 4
-        || tokens[0] != PRINCIPAL
-        || tokens[1] != format!("namespaces=\"{NAMESPACE}\"")
-    {
-        return Err(policy_error(
-            "Release allowed_signers entry must name only the release principal and namespace",
-        ));
-    }
-    key_fields(tokens[2], tokens[3])
-        .map(|blob| (tokens[2].to_owned(), blob))
-        .ok_or_else(|| {
-            policy_error("Release allowed_signers entry has no valid OpenSSH Ed25519 key")
-        })
-}
-
-fn field<'a>(payload: &'a Value, key: &str) -> Option<&'a Value> {
-    kassiber_envelope::get(payload, key)
-}
-
-fn nonempty_str(value: Option<&Value>) -> Option<String> {
-    match value {
-        Some(Value::Str(text)) => text.as_str().filter(|t| !t.is_empty()).map(str::to_owned),
-        _ => None,
-    }
-}
-
-/// `load_release_signing_policy(path, repository_root, require_enabled)`.
-pub fn load_policy(
-    path: &Path,
-    repository_root: &Path,
-    require_enabled: bool,
-) -> Result<Vec<(&'static str, Value)>> {
-    let raw = small_file(path, MAX_SIGNING_POLICY_BYTES, "release signing policy")?;
-    let payload = std::str::from_utf8(&raw)
-        .ok()
-        .and_then(|text| kassiber_pytext::loads(text).ok())
-        .ok_or_else(|| policy_error("Release signing policy is not valid JSON"))?;
-    let schema_ok = matches!(&payload, Value::Dict(_))
-        && matches!(field(&payload, "schema_version"), Some(Value::Int(n)) if *n == SIGNING_POLICY_SCHEMA_VERSION.into());
-    if !schema_ok {
-        return Err(policy_error(
-            "Release signing policy has no supported schema",
-        ));
-    }
-    let enabled = match field(&payload, "enabled") {
-        Some(Value::Bool(enabled)) => Some(*enabled),
-        _ => None,
-    };
-    let fingerprint_value = match field(&payload, "fingerprint") {
-        Some(Value::Str(text)) => text.as_str().map(str::to_owned),
-        _ => None,
-    };
-    let public_key_value = nonempty_str(field(&payload, "public_key_path"));
-    let allowed_value = nonempty_str(field(&payload, "allowed_signers_path"));
-    let (Some(enabled), Some(fingerprint_value), Some(public_key_value), Some(allowed_value)) =
-        (enabled, fingerprint_value, public_key_value, allowed_value)
-    else {
-        return Err(policy_error("Release signing policy fields are invalid"));
-    };
-    if field(&payload, "namespace") != Some(&s(NAMESPACE))
-        || field(&payload, "principal") != Some(&s(PRINCIPAL))
-    {
-        return Err(policy_error(
-            "Release signing policy must use the Kassiber release namespace and principal",
-        )
-        .with_details(dict([
-            ("expected_namespace", s(NAMESPACE)),
-            ("expected_principal", s(PRINCIPAL)),
-        ])));
-    }
-    let root = resolve(&user_path(&repository_root.to_string_lossy()));
-    let public_key_path = policy_path(&root, &public_key_value, "public key")?;
-    let allowed_path = policy_path(&root, &allowed_value, "allowed_signers")?;
-    let mut result = vec![
-        ("enabled", Value::Bool(enabled)),
-        ("fingerprint", s("")),
-        ("namespace", s(NAMESPACE)),
-        ("principal", s(PRINCIPAL)),
-        ("public_key_path", s(text(&public_key_path))),
-        ("allowed_signers_path", s(text(&allowed_path))),
-    ];
-    if !enabled {
-        if !strip(&fingerprint_value).is_empty() {
-            return Err(policy_error(
-                "Disabled release signing policy must not carry a fingerprint",
-            ));
-        }
-        if require_enabled {
-            return Err(AppError::new(
-                "release_signing_not_enabled",
-                "Signed release publication is not enabled",
-            )
-            .with_hint(
-                "Publish the release key and enable the code-reviewed signing policy first.",
-            ));
-        }
-        return Ok(result);
-    }
-    let normalized = normalize_fingerprint(&fingerprint_value)?;
-    let (public_type, public_blob) = parse_public_key(&small_file(
-        &public_key_path,
-        MAX_PUBLIC_KEY_BYTES,
-        "release public key",
-    )?)?;
-    if fingerprint(&public_blob) != normalized {
-        return Err(policy_error(
-            "Release public key does not match the pinned policy fingerprint",
-        )
-        .with_details(dict([("expected_fingerprint", s(normalized.as_str()))])));
-    }
-    let (allowed_type, allowed_blob) = allowed_signers(&small_file(
-        &allowed_path,
-        MAX_PUBLIC_KEY_BYTES,
-        "release allowed_signers file",
-    )?)?;
-    if allowed_type != public_type || allowed_blob != public_blob {
-        return Err(policy_error(
-            "Release allowed_signers key does not match the pinned public key",
-        )
-        .with_details(dict([("expected_fingerprint", s(normalized.as_str()))])));
-    }
-    result[1].1 = s(normalized);
     Ok(result)
 }
 
@@ -640,17 +475,28 @@ fn signing_failed(message: &str) -> AppError {
     AppError::new("release_signing_failed", message)
 }
 
-/// `sign_manifest(manifest, public_key, expected_fingerprint, ...)`.
+/// A `--public-key` file's bytes.
+pub fn public_key(path: &Path) -> Result<Vec<u8>> {
+    small_file(path, MAX_PUBLIC_KEY_BYTES, "release public key")
+}
+
+/// The version a manifest's filename carries.
+pub fn version_of(manifest: &Path) -> Result<String> {
+    manifest_version(&name(manifest))
+}
+
+/// Sign only the complete snapshot for the approved tag and reviewed changelog.
 pub fn sign(
     manifest: &Path,
     public_key: &Path,
-    expected_fingerprint: &str,
+    reviewed_notes: &str,
     output: Option<&Path>,
     ssh_keygen_executable: Option<&str>,
     overwrite: bool,
+    source: &crate::provenance::Source,
 ) -> Result<PathBuf> {
-    let expected = normalize_fingerprint(expected_fingerprint)?;
-    let public_key_bytes = small_file(public_key, MAX_PUBLIC_KEY_BYTES, "release public key")?;
+    let expected = normalize_fingerprint(&source.signer)?;
+    let public_key_bytes = self::public_key(public_key)?;
     if fingerprint(&parse_public_key(&public_key_bytes)?.1) != expected {
         return Err(AppError::new(
             "release_fingerprint_mismatch",
@@ -659,8 +505,15 @@ pub fn sign(
         .with_hint("Select the Kassiber release public key named in the signing policy.")
         .with_details(dict([("expected_fingerprint", s(expected.as_str()))])));
     }
-    parse_manifest(manifest)?;
     let manifest_bytes = small_file(manifest, MAX_MANIFEST_BYTES, "release manifest")?;
+    let dir = manifest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    source.check(dir, &manifest_bytes, &expected)?;
+    source.check_notes(&manifest_bytes, reviewed_notes)?;
+    let entries = entries(&manifest_bytes, &text(manifest), &source.version)?;
+    verify_entries(dir, &entries, &name(manifest), true)?;
     let signature = match output {
         Some(path) => path.to_path_buf(),
         None => manifest.with_file_name(format!("{}{SIGNATURE_SUFFIX}", name(manifest))),
@@ -690,8 +543,9 @@ pub fn sign(
     let mut child =
         spawned.map_err(|_| signing_failed("ssh-keygen could not sign the release manifest"))?;
     let mut stdin = child.stdin.take().unwrap();
+    let payload = manifest_bytes.clone();
     let writer = std::thread::spawn(move || {
-        let _ = stdin.write_all(&manifest_bytes);
+        let _ = stdin.write_all(&payload);
     });
     let started = Instant::now();
     let status = loop {
@@ -736,7 +590,9 @@ pub fn sign(
             "ssh-keygen produced an unexpectedly large signature",
         ));
     }
-    let manifest_bytes = small_file(manifest, MAX_MANIFEST_BYTES, "release manifest")?;
+    if small_file(manifest, MAX_MANIFEST_BYTES, "release manifest")? != manifest_bytes {
+        return Err(signing_failed("Release manifest changed during signing"));
+    }
     if let Err(error) = verify_signature(
         &manifest_bytes,
         &signature_bytes,
@@ -789,12 +645,12 @@ pub fn sign(
 }
 
 /// `manifest check-notes`: published release notes carry a block that reads back as a manifest
-/// the policy key signed for `version`, exactly as the update check will read it.
+/// a policy key signed for `version`, exactly as the update check will read it.
 pub fn check_notes(
     notes: &Path,
     version: &str,
-    public_key: &Path,
-    expected: &str,
+    keys: &TrustedKeys,
+    release_dir: Option<&Path>,
 ) -> Result<Vec<(&'static str, Value)>> {
     let version = crate::verify::release_version(version)?;
     let raw = std::fs::read(notes).map_err(|e| {
@@ -811,17 +667,28 @@ pub fn check_notes(
             "The release notes carry no signed manifest block",
         )
     })?;
-    let key = crate::signed::TrustedKey {
-        public_key: small_file(public_key, MAX_PUBLIC_KEY_BYTES, "release public key")?,
-        fingerprint: expected.to_owned(),
-        built_in: false,
-    };
-    let entries = crate::signed::authenticate(&signed, &key)?;
+    let (entries, signer) = crate::signed::authenticate(&signed, keys)?;
     crate::signed::verified_notes(&text, &version, &entries)?;
+    if let Some(dir) = release_dir {
+        if signed.manifest != small_file(&dir.join(&signed.name), MAX_MANIFEST_BYTES, "manifest")?
+            || signed.signature
+                != small_file(
+                    &dir.join(format!("{}.sig", signed.name)),
+                    MAX_SIGNATURE_BYTES,
+                    "signature",
+                )?
+        {
+            return Err(AppError::new(
+                "release_notes_mismatch",
+                "Announcement differs from the downloaded manifest or signature",
+            ));
+        }
+    }
     Ok(vec![
         ("manifest", s(signed.name)),
         ("version", s(version)),
         ("entries", Value::Int(entries.len().into())),
+        ("signer_fingerprint", s(signer)),
     ])
 }
 
@@ -843,35 +710,34 @@ mod tests {
         let notes = dir.join("notes.md");
         std::fs::write(&notes, "### Fixed\n\n- Something.\n").unwrap();
         let output = dir.join("out.md");
-        let key = root.join("packaging/release/kassiber-release.pub");
-        let fingerprint = crate::signed::RELEASE_FINGERPRINT;
-        announce(&manifest, &signature, &key, fingerprint, &notes, &output).unwrap();
+        let keys = &crate::signers::load_policy(
+            &root.join("packaging/release/signing-policy.json"),
+            &root,
+            true,
+        )
+        .unwrap()
+        .trusted();
+        announce(&manifest, &signature, keys, &notes, &output).unwrap();
         let written = std::fs::read_to_string(&output).unwrap();
         assert!(written
             .starts_with("### Fixed\n\n- Something.\n\n<!-- kassiber-signed-manifest:begin -->"));
         assert_eq!(
-            crate::signed::notes_status(
-                &written,
-                "1.0.0-alpha.2",
-                &crate::signed::TrustedKey::built_in()
-            )
-            .0,
+            crate::signed::notes_status(&written, "1.0.0-alpha.2", keys).0,
             "verified"
         );
-        let entries = check_notes(&output, "v1.0.0-alpha.2", &key, fingerprint).unwrap();
+        let entries = check_notes(&output, "v1.0.0-alpha.2", keys, None).unwrap();
         assert_eq!(entries[2].1, Value::Int(12.into()));
         // A block GitHub (or anyone) altered no longer passes.
         let altered = output.with_extension("altered.md");
         std::fs::write(&altered, written.replace("b46be99a", "b46be99b")).unwrap();
-        assert!(check_notes(&altered, "1.0.0-alpha.2", &key, fingerprint).is_err());
+        assert!(check_notes(&altered, "1.0.0-alpha.2", keys, None).is_err());
         std::fs::write(&altered, "### Fixed\n").unwrap();
-        assert!(check_notes(&altered, "1.0.0-alpha.2", &key, fingerprint).is_err());
+        assert!(check_notes(&altered, "1.0.0-alpha.2", keys, None).is_err());
         let mut forged = std::fs::read(&manifest).unwrap();
         forged[100] ^= 1;
         std::fs::write(&manifest, forged).unwrap();
         std::fs::remove_file(&output).unwrap();
-        let error =
-            announce(&manifest, &signature, &key, fingerprint, &notes, &output).unwrap_err();
+        let error = announce(&manifest, &signature, keys, &notes, &output).unwrap_err();
         assert_eq!(error.code, "release_signature_verification_failed");
         assert!(!output.exists());
         let _ = std::fs::remove_dir_all(&dir);

@@ -109,10 +109,19 @@ pub struct Change {
     pub text: String,
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum UpgradeWarning {
+    Notice(String),
+    Backup,
+    Unavailable,
+}
+
 /// `AppUpdateCheck`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppUpdate {
     pub offer_id: String,
+    pub warning: Option<UpgradeWarning>,
     pub changelog: Arc<[Change]>,
     pub current_version: String,
     pub latest_version: Option<String>,
@@ -137,6 +146,7 @@ struct CliData {
     offer_id: String,
     #[serde(default)]
     verified_changelog: Vec<Change>,
+    upgrade_warning: Option<UpgradeWarning>,
     current_version: String,
     latest_version: String,
     update_available: bool,
@@ -196,6 +206,7 @@ pub fn from_envelope(body: &[u8]) -> Result<AppUpdate, UpdateError> {
     }
     Ok(AppUpdate {
         offer_id: d.offer_id,
+        warning: d.upgrade_warning,
         changelog: d.verified_changelog.into(),
         current_version: d.current_version,
         latest_version: Some(d.latest_version),
@@ -352,6 +363,7 @@ pub enum Dialog {
     /// A newer release the release key signed: the guided Download, Verify and Install steps.
     Available {
         offer_id: String,
+        warning: Option<UpgradeWarning>,
         changelog: Arc<[Change]>,
         reading: bool,
         current: String,
@@ -384,6 +396,7 @@ impl Dialog {
     ) -> Self {
         Self::Available {
             offer_id: u.offer_id.clone(),
+            warning: u.warning.clone(),
             changelog: u.changelog.clone(),
             reading: false,
             current: u.current_version.clone(),
@@ -924,7 +937,11 @@ mod tests {
 
     #[test]
     fn forwards_an_available_update_with_its_trusted_release_url() {
-        let r = from_envelope(br#"{"kind":"update","schema_version":1,"data":{"changelog":[{"section":"added","text":"Untrusted"}],"verified_changelog":[{"section":"fixed","text":"Repair"}],"current_version":"0.22.55","latest_version":"0.22.56","update_available":true,"offer_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","prerelease":false,"release_url":"https://github.com/bitcoinaustria/kassiber/releases/tag/v0.22.56","checked_at":"2026-07-23T08:30:00Z","install_method":"manual","update_command":null}}"#).unwrap();
+        let r = from_envelope(br#"{"kind":"update","schema_version":1,"data":{"changelog":[{"section":"added","text":"Untrusted"}],"upgrade_warning":{"notice":"Back up first."},"verified_changelog":[{"section":"fixed","text":"Repair"}],"current_version":"0.22.55","latest_version":"0.22.56","update_available":true,"offer_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","prerelease":false,"release_url":"https://github.com/bitcoinaustria/kassiber/releases/tag/v0.22.56","checked_at":"2026-07-23T08:30:00Z","install_method":"manual","update_command":null}}"#).unwrap();
+        assert_eq!(
+            r.warning,
+            Some(UpgradeWarning::Notice("Back up first.".into()))
+        );
         assert_eq!(r.changelog[0].text, "Repair");
         assert!(r.update_available && !r.prerelease);
         assert_eq!(r.latest_version.as_deref(), Some("0.22.56"));

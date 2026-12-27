@@ -85,6 +85,8 @@ crates/wallets/tests/freshness/main.rs|run_taped|let mut command = Command::new(
 # handoff, through one launcher, as the Python release scripts did; `publish
 # sign` asks the agent-only `ssh-keygen -Y sign -U` over stdin and stdout.
 # Release operators run these explicitly; tests use the launcher's fake.
+# Release-only Git plumbing for signed source verification, lazy fetching disabled.
+crates/release/src/bin/kassiber-release/source.rs|git|let output = Command::new("git")
 crates/release/src/bin/kassiber-release/macos.rs|capture|let output = Command::new(&args[0])
 crates/release/src/publish.rs|sign|let spawned = Command::new(&keygen)
 crates/release/tests/tool.rs|release_tool_matches_the_python_scripts|let mut command = Command::new(env!("CARGO_BIN_EXE_kassiber-release"));
@@ -119,6 +121,10 @@ crates/kassiber/tests/btcpay_cashu.rs|output|let mut child = Command::new(env!("
 crates/kassiber-desktop/src/daemon.rs|migrate_default_state_root|let mut c = Command::new(&cmd.program);
 crates/kassiber-desktop/src/daemon.rs|spawn|let mut c = Command::new(&cmd.program);
 crates/kassiber-desktop/src/demo/mod.rs|run_create|let mut c = Command::new(&cmd.program);
+# Linux installer only, after the click, recheck and private copy. Wait on the worker.
+crates/kassiber-desktop/src/native/verify/handoff.rs|open_linux|&& std::process::Command::new("xdg-open")
+# Test only: verify the manual commands against a published release.
+crates/kassiber-desktop/src/native/verify.rs|the_manual_commands_verify_a_published_release|let output = std::process::Command::new("sh")
 crates/kassiber-desktop/src/native/cli.rs|forwarded|let mut process = Command::new(&cmd.program);
 crates/kassiber-desktop/src/native/update.rs|run_cli_json|let mut cmd = Command::new(program);
 crates/kassiber-desktop/src/native/update/transfer.rs|run|let mut child = Command::new(&resolved.program)

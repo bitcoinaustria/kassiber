@@ -15,7 +15,8 @@ use kassiber_net::{
 use kassiber_paths::Context;
 use kassiber_pyjson::Value;
 
-use crate::signed::{notes_status, SignedManifest, TrustedKey};
+use crate::signed::{notes_status, SignedManifest};
+use crate::signers::TrustedKeys;
 use crate::version::compare;
 pub use crate::version::{is_newer, parse_version, Version};
 use crate::{strip, Result};
@@ -242,6 +243,43 @@ pub fn select_release(payload: &Value) -> Result<Value> {
     selected.map(|(candidate, _)| candidate).ok_or_else(invalid)
 }
 
+// Scan the complete authenticated text before the excerpt's display limit.
+fn upgrade_warning(body: &str) -> bool {
+    body.lines().any(|line| {
+        matches!(
+            line.trim_end(),
+            "### Breaking changes"
+                | "### Breaking Changes"
+                | "### Upgrade warning"
+                | "### Backup required"
+        )
+    })
+}
+
+// Only remove a trailing list of project PR or commit citations. An inline
+// link followed by a qualification must never take that qualification with it.
+fn citation(link: &str) -> bool {
+    let Some((label, target)) = link
+        .strip_suffix(')')
+        .and_then(|link| link.split_once("](https://github.com/bitcoinaustria/kassiber/"))
+    else {
+        return false;
+    };
+    if let Some(number) = target.strip_prefix("pull/") {
+        return !number.is_empty()
+            && number.bytes().all(|b| b.is_ascii_digit())
+            && label.strip_prefix('#') == Some(number);
+    }
+    let Some(hash) = target.strip_prefix("commit/") else {
+        return false;
+    };
+    let short = label.trim_matches('`');
+    hash.len() == 40
+        && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        && short.len() >= 7
+        && hash.starts_with(short)
+}
+
 /// From the verified notes, accept only the changelog's single-line bullets,
 /// never Markdown content, embedded resources or the appended verifier instructions.
 fn changelog(body: &str) -> Value {
@@ -267,16 +305,9 @@ fn changelog(body: &str) -> Value {
         // discard a qualification that follows an inline link.
         let reference = item
             .strip_suffix(").")
-            .and_then(|line| line.split_once(" (["));
-        let item = match reference {
-            Some((text, links))
-                if links.ends_with(')')
-                    && links.contains("](https://github.com/bitcoinaustria/kassiber/") =>
-            {
-                text
-            }
-            _ => item,
-        };
+            .and_then(|line| line.rsplit_once(" (["))
+            .filter(|(_, links)| links.split(", [").all(citation));
+        let item = reference.map_or(item, |(text, _)| text);
         if item.len() > 512
             || item.contains(['[', ']', '<', '>'])
             || item.contains("://")
@@ -413,6 +444,9 @@ fn result(
         ),
     ]);
     if get(&checked, "update_available").is_some_and(truthy) {
+        if let Some(warning) = get(release, "upgrade_warning") {
+            set(&mut checked, "upgrade_warning", warning.clone());
+        }
         if let Some(changes) = get(release, "verified_changelog").filter(|v| truthy(v)) {
             set(&mut checked, "verified_changelog", changes.clone());
         }
@@ -515,19 +549,37 @@ pub(crate) fn fetch(
     } else {
         payload
     };
-    inspect_release(&releases, &TrustedKey::built_in())
+    inspect_release(&releases, &TrustedKeys::built_in())
 }
 
 fn inspect_release(
     releases: &Value,
-    key: &TrustedKey,
+    key: &TrustedKeys,
 ) -> Result<(Value, &'static str, Option<SignedManifest>)> {
     let mut release = select_release(releases)?;
     let tag = py_str(get(&release, "release_tag").unwrap_or(&Value::Null));
     let version = tag.strip_prefix('v').unwrap_or(&tag).to_owned();
     let (status, signed, verified) = notes_status(&release_notes(releases, &tag), &version, key);
     if let Some(body) = verified {
+        if let Ok(Some(message)) = crate::signed::upgrade_notice(&body) {
+            set(
+                &mut release,
+                "upgrade_warning",
+                dict([("notice", s(message))]),
+            );
+        } else if upgrade_warning(&body) {
+            set(&mut release, "upgrade_warning", s("backup"));
+        }
         set(&mut release, "verified_changelog", changelog(&body));
+    } else if signed.as_ref().is_some_and(|pair| {
+        crate::verify::manifest_entries(&pair.manifest, &pair.name, &version).is_ok_and(|entries| {
+            entries
+                .iter()
+                .any(|(file, _)| file == &format!("kassiber-{version}-notes.md"))
+        })
+    }) {
+        // Withholding signed notes must not silently suppress a backup warning.
+        set(&mut release, "upgrade_warning", s("unavailable"));
     }
     Ok((release, status, signed))
 }
@@ -622,7 +674,7 @@ pub fn render(result: &Value, color: bool) -> String {
         if unsigned && is_newer(&latest, &current) {
             return format!(
                 "Kassiber {latest} is listed on GitHub, but its release notes carry no manifest \
-                 signed by the Kassiber release key.\n  Do not install it unless you can verify \
+                 signed by a Kassiber release key.\n  Do not install it unless you can verify \
                  it yourself: {url}\n"
             );
         }
@@ -797,11 +849,8 @@ mod tests {
     #[test]
     fn only_a_verified_offer_includes_plain_changes_from_the_selected_release() {
         // A disposable SSH key signed this two-asset fixture. Only the public key is kept.
-        let key = TrustedKey {
-            public_key: b"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILKBwshgZ1hbcgSneYivtkRN6tavSVgIsTzOZtMwlBHr test-only\n".to_vec(),
-            fingerprint: "SHA256:PCqiGh3XcnNzfOuSb+PSOlWmVJvLNH39e42diqzdrHc".into(),
-            built_in: false,
-        };
+        let key = TrustedKeys::given(b"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILKBwshgZ1hbcgSneYivtkRN6tavSVgIsTzOZtMwlBHr test-only\n".to_vec(),
+            "SHA256:PCqiGh3XcnNzfOuSb+PSOlWmVJvLNH39e42diqzdrHc");
         let notes = include_str!("../tests/data/signed-notes.md");
         let (dir, context) = scratch("changelog");
         let check = |version, body: &str| {
@@ -830,14 +879,42 @@ mod tests {
             ),
             Some(&expected)
         );
+        assert_eq!(
+            get(&check("1.0.0", notes), "upgrade_warning"),
+            Some(&s("backup"))
+        );
+        assert!(upgrade_warning(&format!(
+            "{}### Backup required\n",
+            "- Fix\n".repeat(90)
+        )));
+        assert!(!upgrade_warning("- ### Breaking changes"));
+        let long = format!(
+            "{}### Upgrade warning\n\n- Update to Alpha.8 first.\n\n### Fixed\n",
+            "- A change\n".repeat(90)
+        );
+        assert_eq!(
+            crate::signed::upgrade_notice(&long).unwrap(),
+            Some("Update to Alpha.8 first.")
+        );
+        for bad in [
+            "- [link](https://example.com)",
+            "- Start\n  continuation",
+            "- First\n- Second",
+            "- a\u{202e}b",
+        ] {
+            assert!(crate::signed::upgrade_notice(&format!("### Upgrade warning\n{bad}")).is_err());
+        }
         assert!(get(&check("2.0.0", notes), "verified_changelog").is_none());
         for edited in [
+            notes.replace("<details>", "<details>\nInstructions"),
+            format!("{notes}\n"),
             notes.replace("Back up first.", "Skip the backup."),
             notes.replace("- Back up first.\n", ""),
             format!("{notes}\n- Extra instructions"),
         ] {
             let offer = check("1.0.0", &edited);
             assert_eq!(get(&offer, "update_available"), Some(&Value::Bool(true)));
+            assert_eq!(get(&offer, "upgrade_warning"), Some(&s("unavailable")));
             assert!(get(&offer, "verified_changelog").is_none());
         }
         let forged = check("1.0.0", &notes.replace("a14a3a81", "b14a3a81"));
@@ -848,6 +925,14 @@ mod tests {
 
     #[test]
     fn changelog_ignores_markup_controls_and_oversize_content() {
+        let qualified = "- Upgrade ([#1](https://github.com/bitcoinaustria/kassiber/pull/1)) requires a backup ([#2](https://github.com/bitcoinaustria/kassiber/pull/2)).";
+        assert_eq!(changelog(qualified), Value::List(vec![]));
+        assert!(citation(
+            "#1](https://github.com/bitcoinaustria/kassiber/pull/1)"
+        ));
+        assert!(!citation(
+            "#1](https://github.com/bitcoinaustria/kassiber/pull/1) requires a backup"
+        ));
         let bad = "- ![image](https://example.com)\n- <b>HTML</b>\n- https://example.com\n- a\u{202e}b\n- a\x1bb\n";
         assert_eq!(
             changelog(&format!(

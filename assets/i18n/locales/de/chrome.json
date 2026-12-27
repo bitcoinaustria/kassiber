@@ -92,13 +92,15 @@
         "runFailed": "Die Update-Prüfung der Kassiber-CLI konnte nicht ausgeführt werden.",
         "headless": "Update-Prüfungen laufen im Headless-Modus nicht."
       },
-      "unverified": "Kassiber v{{version}} ist auf GitHub gelistet, aber die Release-Notizen enthalten kein Manifest, das mit dem Kassiber-Release-Schlüssel signiert ist. Installiere es nur, wenn du es selbst prüfen kannst.",
+      "unverified": "Kassiber v{{version}} ist auf GitHub gelistet, aber die Release-Notizen enthalten kein Manifest, das mit einem Kassiber-Release-Schlüssel signiert ist. Installiere es nur, wenn du es selbst prüfen kannst.",
       "availableTitle": "Eine neue Version von Kassiber ist da",
       "signed": "Vom Kassiber-Team signiert",
       "currentTitle": "Du bist auf dem neuesten Stand",
       "failedTitle": "Update-Prüfung fehlgeschlagen",
       "unverifiedTitle": "Dieses Release ist nicht geprüft",
-      "signedHelp": "Kassiber hat die Paketliste mit dem in die App eingebauten Release-Schlüssel geprüft.",
+      "signedHelp": "Kassiber hat die Paketliste mit den in die App eingebauten Release-Schlüsseln geprüft.",
+      "backup": "Sichere deine Bücher vor dem Update. Diese Version enthält wichtige Änderungen.",
+      "notesUnavailable": "Versionshinweise konnten nicht geprüft werden. Sichere deine Bücher vor dem Update.",
       "howItWorks": "Mit „Laden und prüfen“ lädt Kassiber diese Datei von GitHub und prüft sie anhand der signierten Version. Du entscheidest, wann du sie öffnest.",
       "checkDownload": "Download prüfen",
       "download": "Laden und prüfen",
@@ -152,13 +154,13 @@
     "verify": {
       "title": "Download prüfen",
       "open": "Download prüfen",
-      "intro": "Prüfe einen Kassiber-Download, bevor du ihn installierst. Kassiber vergleicht die Datei mit dem Release-Manifest, das mit dem in diese App eingebauten Kassiber-Release-Schlüssel signiert ist. Die Datei bleibt auf deinem Computer; Kassiber öffnet sie nur, wenn du auf Installieren drückst.",
+      "intro": "Prüfe einen Kassiber-Download, bevor du ihn installierst. Kassiber vergleicht die Datei mit dem Release-Manifest, das mit einem in diese App eingebauten Kassiber-Release-Schlüssel signiert ist. Die Datei bleibt auf deinem Computer; Kassiber öffnet sie nur, wenn du auf Installieren drückst.",
       "dropHint": "Heruntergeladene Datei hier ablegen",
       "choose": "Datei auswählen",
       "chooseAnother": "Andere Datei auswählen",
       "pickTitle": "Kassiber-Download zum Prüfen auswählen",
       "running": "Datei wird geprüft…",
-      "signedBuiltIn": "Signiert mit dem Kassiber-Release-Schlüssel",
+      "signedBuiltIn": "Signiert mit einem Kassiber-Release-Schlüssel",
       "signedGiven": "Signiert mit dem angegebenen Release-Schlüssel",
       "fromUpdateCheck": "Manifest aus der letzten Update-Prüfung",
       "fromFolder": "Manifest aus dem Ordner des Downloads",
@@ -183,7 +185,7 @@
           "body": "Such zuerst nach Updates oder speichere die Datei kassiber-…-manifest.txt und ihre .sig von der Release-Seite neben den Download und versuch es erneut."
         },
         "badSignature": {
-          "title": "Das Release-Manifest ist nicht mit dem Kassiber-Release-Schlüssel signiert",
+          "title": "Das Release-Manifest ist nicht mit einem Kassiber-Release-Schlüssel signiert",
           "body": "Die Datei nicht installieren oder ausführen. Lade das Release erneut von der Kassiber-Release-Seite herunter."
         },
         "unreadable": {
@@ -236,6 +238,7 @@
         "signatureBodyWindows": "Braucht den OpenSSH-Client 8.1 oder neuer: Einstellungen → System → Optionale Features. Führe das in PowerShell aus.",
         "keyTitle": "Schlüssel vergleichen",
         "keyBody": "Der Fingerabdruck in dieser Antwort muss {{fingerprint}} sein. Vergleiche ihn auch mit der Kassiber-Website oder dem Repository, nicht nur mit dieser App.",
+        "keyBodyAnyOf": "Der Fingerabdruck in dieser Antwort muss einer von diesen sein: {{fingerprints}}. Vergleiche ihn auch mit der Kassiber-Website oder dem Repository, nicht nur mit dieser App.",
         "hashTitle": "Datei prüfen",
         "hashBody": "Hat dein Browser den Download umbenannt, benenne ihn zuerst zurück in {{file}}.",
         "hashBodyWindows": "Vergleiche den Hash deines Downloads mit der Zeile für {{file}} im Manifest.",

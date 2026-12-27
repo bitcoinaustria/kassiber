@@ -59,6 +59,7 @@ pub(super) fn offer(app: &App, tk: &Tk, card: El, dialog: &Dialog) -> El {
         url,
         package,
         changelog,
+        warning,
         reading,
         ..
     } = dialog
@@ -116,6 +117,36 @@ pub(super) fn offer(app: &App, tk: &Tk, card: El, dialog: &Dialog) -> El {
                         .on_press(|a: &mut App| changes::read_changes(a, true))
                 }),
         );
+    if let Some(warning) = warning {
+        let message = match warning {
+            super::UpgradeWarning::Notice(text) => text.clone(),
+            super::UpgradeWarning::Backup => t("chrome:shell.version.backup"),
+            super::UpgradeWarning::Unavailable => t("chrome:shell.version.notesUnavailable"),
+        };
+        card = card.child(
+            row()
+                .key("update-warning")
+                .w_full()
+                .center_y()
+                .gap(tk.r(0.5))
+                .child(
+                    ic(
+                        &I::SHIELD_ALERT,
+                        tk.r(1.0),
+                        crate::custody::kit::amber_icon(tk),
+                    )
+                    .a11y_hidden(),
+                )
+                .child(
+                    text(message)
+                        .font(tk.tsm(500.0))
+                        .color(tk.fg)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .wrap_anywhere(),
+                ),
+        );
+    }
     let choices: &[&'static str] = if cfg!(target_os = "linux") {
         &[DEB, RPM, APP_IMAGE]
     } else {

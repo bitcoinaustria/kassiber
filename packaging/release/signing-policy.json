@@ -1,9 +1,15 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "enabled": true,
-  "fingerprint": "SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M",
   "namespace": "kassiber-release",
   "principal": "release@kassiber",
-  "public_key_path": "packaging/release/kassiber-release.pub",
-  "allowed_signers_path": "packaging/release/allowed_signers"
+  "allowed_signers_path": "packaging/release/allowed_signers",
+  "signers": [
+    {
+      "name": "kassiber-release",
+      "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILAm3bbSbPI3QCjLFDrMPP1vGhqt3O3BieWJhTGToVBy",
+      "fingerprint": "SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M",
+      "last_version": null
+    }
+  ]
 }

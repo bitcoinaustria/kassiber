@@ -485,7 +485,7 @@ pub static SCENES: &[crate::app::Scene] = &[
             file: verify::scene_installer().replace('.', " (1)."),
             sha256: "b46be99a55a9c9d0c6d21acf2cf81ea20e819e4ca0fcafa57f75d8009abe1786".into(),
             version: "0.99.0".into(),
-            signer_fingerprint: verify::RELEASE_FINGERPRINT.into(),
+            signer_fingerprint: verify::signers()[0].fingerprint.clone(),
             built_in_key: true,
             manifest_source: "update_check".into(),
             newer_than_running: true,
@@ -567,6 +567,7 @@ fn synthetic_download() -> std::path::PathBuf {
 fn synthetic_update() -> update::AppUpdate {
     update::AppUpdate {
         offer_id: "a".repeat(64),
+        warning: Some(update::UpgradeWarning::Backup),
         changelog: [
             (update::Section::Added, "chrome:shell.changes.sampleWallet"),
             (update::Section::Added, "chrome:shell.changes.sampleImport"),

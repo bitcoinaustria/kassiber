@@ -7,6 +7,14 @@ on:
         description: "Existing draft release tag"
         required: true
         type: string
+      approved_commit:
+        description: "Full commit ID recorded before signing (required from Alpha.9)"
+        required: false
+        type: string
+      approved_tag_object:
+        description: "Full signed tag object ID recorded before pushing (required from Alpha.9)"
+        required: false
+        type: string
       release_channel:
         description: "Publish as a prerelease or stable release"
         required: true
@@ -81,15 +89,11 @@ jobs:
           major="${BASH_REMATCH[1]}"
           minor="${BASH_REMATCH[2]}"
           (( major > 8 || (major == 8 && minor >= 1) ))
-      - name: Load enabled release signing policy
-        id: release-signing
+      - name: Require an enabled release signing policy
         run: |
-          set -euo pipefail
-          policy_json="$("$KASSIBER_RELEASE_TOOL" manifest policy \
+          "$KASSIBER_RELEASE_TOOL" manifest policy \
             --policy packaging/release/signing-policy.json \
-            --require-enabled)"
-          echo "fingerprint=$(jq -r '.fingerprint' <<< "$policy_json")" >> "$GITHUB_OUTPUT"
-          echo "public_key_path=$(jq -r '.public_key_path' <<< "$policy_json")" >> "$GITHUB_OUTPUT"
+            --require-enabled
       - name: Inspect and download existing release assets
         id: release
         env:
@@ -123,7 +127,7 @@ jobs:
           # by its numeric id and require the id to still carry this tag.
           test "$(gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" --jq .tag_name)" = "$RELEASE_TAG_NAME"
           gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" \
-            --jq '[.assets[] | {id, name, size, digest}] | sort_by(.name)' > release-assets.json
+            | jq -c '[.assets[] | {id, name, size, digest}] | sort_by(.name)' > release-assets.json
           mkdir release
           gh release download "$RELEASE_TAG_NAME" \
             --repo "$GITHUB_REPOSITORY" --dir release
@@ -144,15 +148,27 @@ jobs:
         env:
           RELEASE_MANIFEST: ${{ steps.release.outputs.manifest }}
           RELEASE_SIGNATURE: ${{ steps.release.outputs.signature }}
-          RELEASE_PUBLIC_KEY_PATH: ${{ steps.release-signing.outputs.public_key_path }}
-          RELEASE_SIGNING_FINGERPRINT: ${{ steps.release-signing.outputs.fingerprint }}
         run: |
           "$KASSIBER_RELEASE_TOOL" manifest verify-release \
             --release-dir release \
             --manifest "$RELEASE_MANIFEST" \
             --signature "$RELEASE_SIGNATURE" \
-            --public-key "$RELEASE_PUBLIC_KEY_PATH" \
-            --fingerprint "$RELEASE_SIGNING_FINGERPRINT"
+            --policy packaging/release/signing-policy.json
+      - name: Bind the signed manifest to the approved tag and source
+        env:
+          TAG: ${{ inputs.tag_name }}
+          DRAFT: ${{ steps.release.outputs.draft }}
+          COMMIT: ${{ inputs.approved_commit }}
+          OBJECT: ${{ inputs.approved_tag_object }}
+        run: |
+          set -euo pipefail
+          # Never exempt a draft. Published historical releases retain their old format.
+          if [ "$DRAFT" = false ] && [[ "$TAG" =~ ^v(0\.[0-9]+\.[0-9]+|1\.0\.0-alpha\.[0-8])$ ]]; then
+            exit 0
+          fi
+          "$KASSIBER_RELEASE_TOOL" manifest source --version "$TAG" --verify-dir release \
+            --commit "$COMMIT" --tag-object "$OBJECT" \
+            --policy packaging/release/signing-policy.json
       - name: Verify actual macOS release bytes before publication
         env:
           RELEASE_TAG_NAME: ${{ inputs.tag_name }}
@@ -198,69 +214,33 @@ jobs:
             --sha256-macos-arm64 "$(release_sha256 kassiber-cli-macos-arm64.tar.gz)" \
             --sha256-linux-x64 "$(release_sha256 kassiber-cli-linux-x64.tar.gz)" \
             --output "homebrew-tap/${HOMEBREW_FORMULA_PATH}"
-      - name: Require unchanged release assets and tag
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG_NAME: ${{ inputs.tag_name }}
-          RELEASE_WAS_DRAFT: ${{ steps.release.outputs.draft }}
-          RELEASE_ID: ${{ steps.release.outputs.release_id }}
-        run: |
-          set -euo pipefail
-          test "$(gh release view "$RELEASE_TAG_NAME" --json isDraft --jq .isDraft)" = "$RELEASE_WAS_DRAFT"
-          test "$(gh release view "$RELEASE_TAG_NAME" --json databaseId --jq .databaseId)" = "$RELEASE_ID"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq .tag_name)" = "$RELEASE_TAG_NAME"
-          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
-            --jq '[.assets[] | {id, name, size, digest}] | sort_by(.name)' > current-assets.json
-          cmp release-assets.json current-assets.json
-          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG_NAME" --jq .sha)" = \
-            "$(git rev-parse "refs/tags/$RELEASE_TAG_NAME^{commit}")"
-      - name: Attach the signed manifest to the release notes
-        # The update check reports a release only when its notes carry this
-        # manifest with a signature from the release key built into Kassiber
-        # (docs/reference/release-signing.md#signed-release-notes). Idempotent:
-        # an earlier block is replaced, the rest of the notes is kept, and notes
-        # that already carry this block are not written again (a rerun that only
-        # retries the tap push does not touch the public release). The write goes
-        # to the release ID read and checked above, not to a fresh tag lookup.
+      - name: Attach the signed manifest to the verified draft
+        if: steps.release.outputs.draft == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG_NAME: ${{ inputs.tag_name }}
           RELEASE_ID: ${{ steps.release.outputs.release_id }}
-          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          RELEASE_IS_PRERELEASE: ${{ steps.release.outputs.prerelease }}
           RELEASE_MANIFEST: ${{ steps.release.outputs.manifest }}
           RELEASE_SIGNATURE: ${{ steps.release.outputs.signature }}
-          RELEASE_PUBLIC_KEY_PATH: ${{ steps.release-signing.outputs.public_key_path }}
-          RELEASE_SIGNING_FINGERPRINT: ${{ steps.release-signing.outputs.fingerprint }}
         run: |
           set -euo pipefail
+          bash scripts/check-release-snapshot.sh "$RELEASE_TAG_NAME" "$RELEASE_ID" true "$RELEASE_IS_PRERELEASE" before-announce
           announce() {
             "$KASSIBER_RELEASE_TOOL" manifest announce \
               --manifest "$RELEASE_MANIFEST" \
               --signature "$RELEASE_SIGNATURE" \
-              --public-key "$RELEASE_PUBLIC_KEY_PATH" \
-              --fingerprint "$RELEASE_SIGNING_FINGERPRINT" \
+              --policy packaging/release/signing-policy.json \
               --notes "$1" --output "$2"
           }
-          # `jq -j`: the body exactly, without the newline `--jq` would add.
-          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" | jq -j '.body // ""' \
-            > "$RUNNER_TEMP/notes.md"
-          announce "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/notes-signed.md"
-          if ! cmp -s "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/notes-signed.md"; then
+          announce "$RUNNER_TEMP/notes-published.md" "$RUNNER_TEMP/notes-signed.md"
+          if ! cmp -s "$RUNNER_TEMP/notes-published.md" "$RUNNER_TEMP/notes-signed.md"; then
             # Name the tag: without it GitHub turns the draft into an untagged one.
             jq -n --rawfile body "$RUNNER_TEMP/notes-signed.md" \
               --arg tag "$RELEASE_TAG_NAME" '{tag_name: $tag, body: $body}' \
               | gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
                   --input - > /dev/null
           fi
-          # Read the notes back as the update check will: the published block itself must
-          # authenticate for this version.
-          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq .body \
-            > "$RUNNER_TEMP/notes-published.md"
-          "$KASSIBER_RELEASE_TOOL" manifest check-notes \
-            --notes "$RUNNER_TEMP/notes-published.md" \
-            --version "$RELEASE_VERSION" \
-            --public-key "$RELEASE_PUBLIC_KEY_PATH" \
-            --fingerprint "$RELEASE_SIGNING_FINGERPRINT"
       - name: Publish the verified draft
         if: steps.release.outputs.draft == 'true'
         env:
@@ -272,13 +252,16 @@ jobs:
         # its ID, not a fresh tag lookup.
         run: |
           set -euo pipefail
-          actual_tag="$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --jq .tag_name)"
-          if [ "$actual_tag" != "$RELEASE_TAG_NAME" ]; then
-            echo "The draft no longer carries $RELEASE_TAG_NAME (found $actual_tag); not publishing." >&2
-            exit 1
-          fi
+          bash scripts/check-release-snapshot.sh "$RELEASE_TAG_NAME" "$RELEASE_ID" true "$RELEASE_IS_PRERELEASE"
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
             -f tag_name="$RELEASE_TAG_NAME" -F draft=false -F prerelease="$RELEASE_IS_PRERELEASE" > /dev/null
+      - name: Recheck the public release before promoting it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag_name }}
+          RELEASE_ID: ${{ steps.release.outputs.release_id }}
+          PRERELEASE: ${{ steps.release.outputs.prerelease }}
+        run: bash scripts/check-release-snapshot.sh "$TAG" "$RELEASE_ID" false "$PRERELEASE"
       - name: Commit Homebrew tap update
         if: inputs.publish_homebrew == true
         working-directory: homebrew-tap

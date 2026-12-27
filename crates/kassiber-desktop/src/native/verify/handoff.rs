@@ -84,6 +84,28 @@ impl Installer {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    pub(super) fn open_linux(self) -> Option<std::sync::mpsc::Receiver<bool>> {
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("kassiber-open-installer".into())
+            .spawn(move || {
+                let opened = self.intact()
+                    && !crate::persist::file::tooling_run()
+                    && std::process::Command::new("xdg-open")
+                        .arg(&self.path)
+                        .status()
+                        .is_ok_and(|status| status.success());
+                if opened {
+                    let _ = self.dir.keep();
+                }
+                let _ = send.send(opened);
+            })
+            .ok()?;
+        Some(receive)
+    }
+
+    #[cfg(not(target_os = "linux"))]
     pub(super) fn open(self) -> bool {
         if !self.intact() || !crate::txdetail::open_external(&self.path) {
             return false;
