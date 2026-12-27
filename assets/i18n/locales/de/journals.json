@@ -157,6 +157,7 @@
       "journalProcessing": "Berechnet durch Journalverarbeitung"
     }
   },
+  "pendingBasis": "Die Anschaffungskosten bleiben vorläufig, bis die frühere Transaktion geklärt ist. Du kannst diese Zahlung schon klassifizieren.",
   "quarantine": {
     "unavailable": {
       "title": "Quarantäne nicht verfügbar",
@@ -376,9 +377,9 @@
         "provide": "Öffne die Transaktion; die fehlende Wallet zu verbinden oder den Weg zu prüfen löst das."
       },
       "basisBarrier": {
-        "title": "Zuerst muss eine frühere Transaktion geprüft werden",
-        "why": "Eine frühere Transaktion ({{root}}) ist ungeklärt, daher sind die Anschaffungskosten ab dort nicht endgültig.",
-        "provide": "Hier ist nichts zu tun. Das löst sich, sobald die frühere Transaktion geklärt ist."
+        "title": "Anschaffungskosten vorläufig",
+        "why": "Kläre die frühere Transaktion ({{root}}), damit die Anschaffungskosten für diese und spätere Transaktionen feststehen.",
+        "provide": "Klassifizieren bleibt möglich."
       },
       "pairDependency": {
         "title": "Teil einer blockierten Übertragungskette",

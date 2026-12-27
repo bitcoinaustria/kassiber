@@ -157,6 +157,7 @@
       "journalProcessing": "Computed by journal processing"
     }
   },
+  "pendingBasis": "Cost basis stays provisional until the earlier transaction is resolved. You can classify this payment now.",
   "quarantine": {
     "unavailable": {
       "title": "Quarantine unavailable",
@@ -376,9 +377,9 @@
         "provide": "Open the transaction; connecting the missing wallet or reviewing the route resolves it."
       },
       "basisBarrier": {
-        "title": "An earlier transaction needs review first",
-        "why": "An earlier transaction ({{root}}) is unresolved, so cost basis from that point on can't be final.",
-        "provide": "Nothing to do here. This clears once the earlier transaction is resolved."
+        "title": "Cost basis pending",
+        "why": "Resolve the earlier transaction ({{root}}) to finalize the cost basis for this and later transactions.",
+        "provide": "You can still classify this transaction."
       },
       "pairDependency": {
         "title": "Part of a blocked transfer chain",

@@ -990,6 +990,11 @@ transaction ID can still appear in any mode. Both euro options require a
 usable EUR price or value on that entry. The receipt reports the local
 confirmation without a network check. It cannot authorize a payment.
 
+When another transaction holds up cost basis, **Pricing** and **Tax** show
+a note with a link to the earlier transaction or **Review**. This leaves
+classification available. Strict reports still require the underlying issue
+to be resolved.
+
 In a narrow transaction panel, the tabs sit above the flow. **Details** starts
 with the graph. **Classify** puts the label above tags and notes.
 Kassiber derives the status in the header; a stored review status can be removed
