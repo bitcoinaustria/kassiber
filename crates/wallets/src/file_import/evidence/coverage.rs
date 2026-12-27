@@ -20,14 +20,17 @@ impl Table {
         };
         let mut preamble = Sha256::new();
         preamble.update(&text.as_bytes()[..text.len() - body.len()]);
-        let delimiter = platform_csv::sniffed_delimiter(body).unwrap_or(',');
+        let delimiter = if format == Format::Ledger {
+            platform_csv::table_delimiter(body)
+        } else {
+            platform_csv::inbox_delimiter(body)
+        };
         let mut header = None;
         let mut rows = Vec::new();
         // Keep spaces, empty fields and all unused columns. A physical line
         // inside a quoted field is not a separate record.
-        platform_csv::visit_inbox(body, 256, Some(delimiter), |row| {
-            // The reader emits a spacer for the LF in CRLF. A quoted
-            // empty field still has a column and remains part of the data.
+        platform_csv::visit_inbox(body, Some(delimiter), |row| {
+            // A quoted empty field has a column and remains part of the data.
             if row.is_empty() {
                 return Ok(());
             }
@@ -37,9 +40,6 @@ impl Table {
             } else if header.is_none() {
                 header = Some(row);
             } else {
-                if rows.len() >= 500_000 {
-                    return Err(unavailable());
-                }
                 let mut digest = Sha256::new();
                 for value in row {
                     digest.update((value.len() as u64).to_le_bytes());

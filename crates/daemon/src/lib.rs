@@ -670,6 +670,7 @@ pub(crate) struct Daemon {
     ownership_generation: String,
     /// The passphrase that unlocked the book, for later background opens.
     unlocked_passphrase: Option<Secret>,
+    table_cache: kassiber_wallets::file_import::table_match::Cache,
     backup_sessions: kassiber_backup::desktop::Sessions,
     /// Chain Analysis receipts and staged sources, cleared at book boundaries.
     analysis: Arc<kassiber_wallets::analysis_index::runtime::Runtime>,
@@ -720,6 +721,7 @@ impl Daemon {
             retired: Vec::new(),
             ownership_generation: format!("desktop-{}-{}", std::process::id(), token_hex8()),
             unlocked_passphrase: None,
+            table_cache: Default::default(),
             backup_sessions: Default::default(),
             analysis: Default::default(),
             watch_worker: None,
@@ -1093,6 +1095,10 @@ impl Daemon {
             );
             return Ok((Some(record), false));
         };
+        // Raw table cells belong only to consecutive mapping previews.
+        if kind_text != onboarding::TABLE_MATCH {
+            self.table_cache = Default::default();
+        }
         let kind_text = kind_text.to_owned();
         if !supported_kinds().contains(&kind_text.as_str()) {
             let details = dict([("kind", s(kind_text.as_str()))]);
@@ -2279,6 +2285,7 @@ impl Daemon {
         }
         self.release_owner()?;
         self.unlocked_passphrase = None;
+        self.table_cache = Default::default();
         self.backup_sessions.clear();
         self.document_sessions.clear();
         lease_result
@@ -2376,6 +2383,7 @@ impl Daemon {
         let _ = self.stop_watch_worker(false);
         self.analysis.clear();
         let _ = self.agent_access.end_lease(false);
+        self.table_cache = Default::default();
         self.backup_sessions.clear();
         self.unlocked_passphrase = None;
         if self.reap_freshness(true).is_err() {

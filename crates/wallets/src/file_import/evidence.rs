@@ -278,7 +278,71 @@ fn export(path: &str, bytes: &[u8]) -> Result<Json, AppError> {
     Ok(json!({"saved":true}))
 }
 
-/// Private native desktop only. Re-resolve the transaction and document
+/// Direct imports belong to one wallet. A price-only run has no wallet
+/// and needs a live evidence link to a payment in the requested wallet.
+/// Neither case confers any authority to roll back a payment.
+fn wallet_sources(
+    conn: &Connection,
+    profile: &str,
+    wallet: &str,
+    batch: Option<&str>,
+) -> Result<Vec<Json>, AppError> {
+    if !encrypted(conn).map_err(database_error)?
+        || !optional::present(conn, optional::IMPORT_EVIDENCE).map_err(store_error)?
+    {
+        return Ok(vec![]);
+    }
+    let mut statement = conn
+        .prepare(
+            "WITH direct AS (
+            SELECT id,profile_id,source_format,imported_at,0 AS prices FROM import_batches
+            WHERE profile_id=?1 AND wallet_id=?2 AND (?3 IS NULL OR id=?3)
+            ORDER BY imported_at DESC,id DESC LIMIT 200
+         ), linked AS (
+            SELECT b.id,b.profile_id,b.source_format,b.imported_at,1 AS prices FROM import_batches b
+            WHERE b.profile_id=?1 AND b.wallet_id IS NULL AND (?3 IS NULL OR b.id=?3)
+            AND EXISTS (
+                SELECT 1 FROM import_evidence_links l
+                JOIN transactions t ON t.id=l.transaction_id AND t.profile_id=l.profile_id
+                WHERE l.profile_id=b.profile_id AND l.batch_id=b.id AND t.wallet_id=?2
+            )
+            ORDER BY b.imported_at DESC,b.id DESC LIMIT 200
+         ), runs AS (SELECT * FROM direct UNION ALL SELECT * FROM linked)
+         SELECT b.id,b.source_format,s.filename,s.sha256,b.prices,b.imported_at FROM runs b
+         JOIN import_sources s ON s.batch_id=b.id AND s.profile_id=b.profile_id
+         JOIN wallets w ON w.id=?2 AND w.profile_id=b.profile_id
+         ORDER BY b.imported_at DESC,b.id DESC,s.filename,s.sha256",
+        )
+        .map_err(database_error)?;
+    let rows = statement
+        .query_map(params![profile, wallet, batch], |r| {
+            Ok(json!({
+                "batch":r.get::<_,String>(0)?, "format":r.get::<_,String>(1)?,
+                "name":r.get::<_,String>(2)?, "sha256":r.get::<_,String>(3)?,
+                "prices":r.get::<_,bool>(4)?, "date":r.get::<_,String>(5)?
+            }))
+        })
+        .map_err(database_error)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(database_error)
+}
+
+fn verified_bytes(conn: &Connection, profile: &str, hash: &str) -> Result<Vec<u8>, AppError> {
+    let bytes: Vec<u8> = conn
+        .query_row(
+            "SELECT content FROM import_originals WHERE profile_id=? AND sha256=?",
+            [profile, hash],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(database_error)?
+        .ok_or_else(unavailable)?;
+    if sha256_hex(&bytes) != hash {
+        return Err(unavailable());
+    }
+    Ok(bytes)
+}
+
+/// Private native desktop only. Re-resolve the wallet, transaction or document
 /// in the active profile for every page, export and recovery.
 pub fn execute(
     conn: &Connection,
@@ -292,6 +356,31 @@ pub fn execute(
             .filter(|v| !v.is_empty())
             .ok_or_else(unavailable)
     };
+    if args.get("wallet").is_some() {
+        if args.get("transaction").is_some()
+            || args.get("attachment").is_some()
+            || args.get("document").is_some()
+        {
+            return Err(unavailable());
+        }
+        let wallet = arg("wallet")?;
+        if kind == "ui.attachments.import_sources" {
+            let sources = wallet_sources(conn, profile, wallet, None)?;
+            return Ok(json!({"sources":sources}));
+        }
+        if kind != "ui.attachments.preview_original" {
+            return Err(unavailable());
+        }
+        let hash = arg("sha256")?;
+        let batch = arg("batch")?;
+        let sources = wallet_sources(conn, profile, wallet, Some(batch))?;
+        let item = sources
+            .iter()
+            .find(|f| f["batch"] == batch && f["sha256"] == hash)
+            .ok_or_else(unavailable)?;
+        let bytes = verified_bytes(conn, profile, hash)?;
+        return preview::wallet_page(&bytes, item, args);
+    }
     if kind == "ui.attachments.export_evidence" && args["attachment"].is_string() {
         let id = arg("attachment")?;
         let belongs: bool = match (args.get("transaction"), args.get("document")) {
@@ -352,16 +441,7 @@ pub fn execute(
     if !storing || item["saved"] != true {
         return Err(unavailable());
     }
-    let bytes: Vec<u8> = conn
-        .query_row(
-            "SELECT content FROM import_originals WHERE profile_id=? AND sha256=?",
-            [profile, hash],
-            |r| r.get(0),
-        )
-        .map_err(database_error)?;
-    if sha256_hex(&bytes) != hash {
-        return Err(unavailable());
-    }
+    let bytes = verified_bytes(conn, profile, hash)?;
     match kind {
         "ui.attachments.export_evidence" => export(arg("path")?, &bytes),
         "ui.attachments.preview_original" => {

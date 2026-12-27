@@ -321,13 +321,15 @@ fn match_table(daemon: &mut Daemon, args: &Value) -> Result<Value, AppError> {
             .file_name()
             .unwrap_or_default()
             .to_string_lossy();
-        return table_match::answer_upload(&source.bytes, &name, &plan, limit, &memory);
+        return daemon
+            .table_cache
+            .upload(&source.bytes, &name, &plan, limit, &memory);
     }
     // The picked file itself, as the import takes it: a request line holds
     // no more than about 700 KB of a file's bytes.
     if let Some(file) = crate::wallets::source_file(args)? {
         let memory = table_memory(daemon)?;
-        return table_match::answer(&file, &plan, limit, &memory);
+        return daemon.table_cache.answer(&file, &plan, limit, &memory);
     }
     let Some(encoded) = optional_string(args, "source_bytes_base64")? else {
         return Err(AppError::new(
@@ -342,7 +344,9 @@ fn match_table(daemon: &mut Daemon, args: &Value) -> Result<Value, AppError> {
             .with_hint("Choose the file again and retry.")
     })?;
     let memory = table_memory(daemon)?;
-    table_match::answer_upload(&bytes, &filename, &plan, limit, &memory)
+    daemon
+        .table_cache
+        .upload(&bytes, &filename, &plan, limit, &memory)
 }
 
 fn table_memory(daemon: &mut Daemon) -> Result<table_match::Memory, AppError> {

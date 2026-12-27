@@ -1596,7 +1596,10 @@ It does not open a database, move files, select a set or change credentials.
 [Smart Import](smart-import.md) has four native desktop operations.
 `ui.wallets.inbox_preview` accepts `paths`, a list of selected files and
 folders, and returns numbered `files` and `truncated`. Each file has its base
-`name`, which the CLI omits. Files eligible for planning or review have
+`name`, which the CLI omits. A refusal with `reason: "limit"` can include
+`detail.reason` (`columns`, `rows`, `cells`, `file_mib`, `batch_mib`, `headings_mib`,
+`depth` or `line_bytes`) and its numeric `detail.maximum`.
+Files eligible for planning or review have
 a SHA-256 `digest`. Static file histories return a provider-specific
 `history_*` format for inbox planning and application only. They never
 offer to save a sync path. The formats `barclays_smart_investor`,
@@ -1823,11 +1826,21 @@ rows ([rules](imports.md#matching-the-columns-of-any-table)). It writes nothing.
   (`[{index, field, unit?}]`, 0-based), `kinds` (row label to ledger Type or
   `skip`), `date_order`, `decimal`, `timezone`, `no_type`,
   `amount_includes_fee`. What is absent is suggested.
+- A numeric edit uses `corrections: {digest, cells: [{row, column, value}]}`.
+  Give the original file digest, one-based record number, zero-based column
+  and decimal string without grouping. At most 256 distinct cells are
+  accepted. The edits belong to this run only.
+- If the inbox marks a provider file `can_repair`, start with
+  `{"repair":"<digest>"}` and add only `corrections`. The preview shows the
+  affected row with up to two neighbors on either side. The same provider
+  must accept the complete result before it can enter an inbox plan.
 - **`limit`** (optional): sample rows, 50 by default, at most 200.
 
 The answer has `file`, `header_row`, `digest`, the effective `plan`,
 `remembered`, `columns`, `rows`, `booked`, `questions`, `counts` and, while a
-date or amount column is missing, `blocked`. A question names its `column`
+date or amount column is missing or ambiguous, `blocked`. For `amount_choice`
+or `asset_choice`, the competing columns carry `candidate: true`. Assign one
+the `amount` or `asset` field before planning. A question names its `column`
 where one is meant. The answer to `unit` and `currency` is that column's `unit`;
 `fee_included` takes the options `false` and `true`.
 
@@ -2406,7 +2419,13 @@ freshness work.
 
 The desktop uses `ui.attachments.import_sources` to list references and
 `ui.attachments.preview_original` for one page. Both require the current
-`expected_scope` and the transaction ID. The preview, `export_evidence` and
+`expected_scope` and one of `transaction` or `wallet`. A wallet preview binds
+`batch` and `sha256` to that connection. It takes an optional one-based
+`start` and a zero-based CSV `member` for Bitfinex Reports archives.
+Wallet requests are read-only. Files marked `prices` belong to a profile-wide
+price import linked to a payment in the wallet. They confer no rollback rights.
+The wallet list covers up to 200 recent direct runs and 200 recent linked
+price imports. For transactions the preview, `export_evidence` and
 `restore_original` operations also bind the batch and SHA-256 to that
 transaction. A managed attachment export names its attachment ID and
 exactly one owner in the active book. Use `transaction` for a payment or

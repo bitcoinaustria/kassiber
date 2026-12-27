@@ -35,6 +35,8 @@ pub(super) struct Column {
 
 pub(super) struct Columns {
     pub list: Vec<Column>,
+    /// Equally strong named candidates that still need a user choice.
+    choices: BTreeMap<Field, Vec<usize>>,
     /// The headers as the file writes them.
     pub headers: Vec<String>,
     pub asset_class: Option<usize>,
@@ -89,11 +91,16 @@ fn fits(field: Field, shape: &Shape) -> bool {
 
 /// How well a column fits `field`; 0 for not at all. The bool: its header
 /// says so.
-fn score(field: Field, words: &[String], shape: &Shape, unit: Option<&str>) -> (i32, bool) {
+fn score(
+    field: Field,
+    mut named: i32,
+    words: &[String],
+    shape: &Shape,
+    unit: Option<&str>,
+) -> (i32, bool) {
     if words::asset_class(words) {
         return (0, false);
     }
-    let mut named = words::header(field, words);
     // Keep an explicit ticker column even if some codes are missing, malformed
     // or unfamiliar. Ignoring it would turn those rows into guessed BTC.
     let declared = named > 0
@@ -108,7 +115,17 @@ fn score(field: Field, words: &[String], shape: &Shape, unit: Option<&str>) -> (
                     words.join(" ").as_str(),
                     "asset" | "ticker" | "symbol" | "coin" | "base currency"
                 ));
-    if !fits(field, shape) && !declared {
+    // A broken value in a short export must not hide an explicitly
+    // named amount column. Each row still has to parse and balance.
+    let amount = field == Field::Amount
+        && named >= 70
+        && shape.filled > 0
+        && (shape.numbers > 0
+            || matches!(
+                words.first().map(String::as_str),
+                Some("amount" | "quantity" | "menge" | "betrag")
+            ));
+    if !fits(field, shape) && !declared && !amount {
         return (0, false);
     }
     let figure = field.coins() || field.money() || field == Field::Fee;
@@ -228,14 +245,29 @@ impl Columns {
         let width = table.headers.len();
         let words: Vec<_> = table.headers.iter().map(|h| words::split(h)).collect();
         let shapes: Vec<_> = (0..width).map(|at| Shape::of(table.column(at))).collect();
+        // A paired export names its two sides even when one has only bad
+        // amounts or happens to hold fiat throughout the sample.
+        let paired = ["buy asset", "buy amount", "sell asset", "sell amount"]
+            .iter()
+            .all(|header| words.iter().any(|w| w.join(" ") == *header));
         let mut ranked: Ranked = (0..width)
             .map(|at| {
                 let unit = unit_hint(at, &words, &shapes);
+                let header = words::header(&words[at]);
                 let mut list: Vec<_> = FIELDS
                     .iter()
                     .filter(|(f, _)| *f != Field::Ignore)
                     .filter_map(|(f, _)| {
-                        let (score, named) = score(*f, &words[at], &shapes[at], unit.as_deref());
+                        if paired
+                            && matches!(
+                                (*f, words[at].join(" ").as_str()),
+                                (Field::Received, "buy amount") | (Field::Sent, "sell amount")
+                            )
+                        {
+                            return Some((*f, 125, true));
+                        }
+                        let (score, named) =
+                            score(*f, header(*f), &words[at], &shapes[at], unit.as_deref());
                         (score > 0).then_some((*f, score, named))
                     })
                     .collect();
@@ -282,7 +314,43 @@ impl Columns {
             }
         }
         taken.remove(&Field::Ignore);
-        let open: Vec<bool> = fields.iter().map(Option::is_none).collect();
+        let mut open: Vec<bool> = fields.iter().map(Option::is_none).collect();
+        // Column order cannot decide which of two equally well supported
+        // quantities or tickers the user meant. Check even on a round trip
+        // with both marked "ignore" in the pending plan.
+        let mut choices = BTreeMap::new();
+        for field in [Field::Amount, Field::Asset] {
+            if taken.contains(&field)
+                || field == Field::Amount
+                    && (taken.contains(&Field::Sent) || taken.contains(&Field::Received))
+                || !suggested.contains(&Some((field, true)))
+            {
+                continue;
+            }
+            let candidates: Vec<_> = ranked
+                .iter()
+                .enumerate()
+                .filter_map(|(i, list)| {
+                    let &(first, score, named) = list.first()?;
+                    (first == field && named && shapes[i].filled > 0).then_some((i, score))
+                })
+                .collect();
+            let Some(best) = candidates.iter().map(|(_, score)| *score).max() else {
+                continue;
+            };
+            let tied: Vec<_> = candidates
+                .into_iter()
+                .filter_map(|(i, s)| (s == best).then_some(i))
+                .collect();
+            if tied.len() > 1 {
+                // Do not repurpose the unchosen amount as a price or total.
+                for &index in &tied {
+                    open[index] = false;
+                }
+                taken.insert(field);
+                choices.insert(field, tied);
+            }
+        }
         let rest = assign(&ranked, &open, &mut taken);
         let remembered = |at: usize, field: Field| {
             stored.is_some_and(|s| s.columns.iter().any(|(i, f, _)| *i == at && *f == field))
@@ -354,6 +422,7 @@ impl Columns {
             })
             .collect();
         let mut columns = Self {
+            choices,
             asset_class: list.iter().position(|c| words::asset_class(&c.words)),
             headers: table.headers.clone(),
             given,
@@ -397,7 +466,11 @@ impl Columns {
     }
 
     pub fn blocked(&self) -> Option<&'static str> {
-        if self.at(Field::Date).is_none() {
+        if self.choices.contains_key(&Field::Amount) {
+            Some("amount_choice")
+        } else if self.choices.contains_key(&Field::Asset) {
+            Some("asset_choice")
+        } else if self.at(Field::Date).is_none() {
             Some("date")
         } else if [Field::Amount, Field::Received, Field::Sent]
             .iter()
@@ -909,7 +982,7 @@ impl Columns {
             .all(|(label, kind)| self.given.kinds.get(label).is_some_and(|k| k.1 == kind.1))
     }
 
-    pub fn to_json(&self, table: &read::Table, rows: &[rows::Row], memory: &Memory) -> Json {
+    pub fn to_json(&self, table: &read::Table, summary: &rows::Summary, memory: &Memory) -> Json {
         self.list
             .iter()
             .enumerate()
@@ -952,7 +1025,7 @@ impl Columns {
                 let unit = match &column.unit {
                     Unit::Is(unit) => Some(unit.clone()),
                     Unit::Open(..) | Unit::None => None,
-                    _ => rows::common_unit(rows, column.field),
+                    _ => summary.common_unit(column.field),
                 };
                 let mut choices: Vec<String> = match column.field {
                     f if f.coins() => ["BTC", "SATS", "LBTC"].map(String::from).to_vec(),
@@ -980,6 +1053,9 @@ impl Columns {
                     "fields": fields,
                     "units": choices,
                 });
+                if self.choices.values().any(|indices| indices.contains(&at)) {
+                    out["candidate"] = json!(true);
+                }
                 if let Some(unit) = unit {
                     out["unit"] = json!(unit);
                 }

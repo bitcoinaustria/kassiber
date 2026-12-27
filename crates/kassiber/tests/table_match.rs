@@ -654,3 +654,134 @@ fn the_command_line_matches_and_books_the_same_rows() {
     );
     assert_eq!(planned["data"]["items"][0]["skipped"], 4, "{planned}");
 }
+
+#[test]
+fn fixed_and_per_row_altcoins_import_once_without_sync() {
+    for (header, quantity, unit) in [
+        ("Amount", "0.12000000001", true),
+        ("Amount,Ticker", "0.12000000001,PEPE", false),
+    ] {
+        let mut desk = book();
+        desk.encrypt("evidence-fixture");
+        // encrypt() creates a new database from the seed, without book()'s later changes.
+        desk.change(
+            "INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,asset,created_at)
+             VALUES('treasury','w','p','treasury','Treasury','asset','BTC','fixed')",
+        );
+        // Put both the fixed and per-row units at the far end of a full
+        // width export. Its header alone exceeds the former 4 KiB limit.
+        let extra = if unit { 509 } else { 508 };
+        let headings = (0..extra)
+            .map(|i| format!("metadata_{i},"))
+            .collect::<String>();
+        let values = (0..extra).map(|i| format!("zz{i},")).collect::<String>();
+        let body = format!("{headings}Date,Type,{header}\n{values}2025-01-03,Deposit,{quantity}\n");
+        let path = file(&desk, "coins.csv", &body);
+        let mut session = Session::new(&desk);
+        session.ask(
+            "daemon.unlock",
+            &json!({"auth_response":{"passphrase_secret":"evidence-fixture"}}),
+        );
+        let mut plan = session.ask(MATCH, &json!({"source_file":path}))["data"]["plan"].clone();
+        if unit {
+            plan["columns"][extra + 2]["unit"] = json!("PEPE");
+        }
+        let result = session.ask(MATCH, &json!({"source_file":path,"plan":plan}));
+        assert_eq!(result["data"]["booked"][0]["asset"], "PEPE", "{result}");
+        let choice = json!([{"index":1,"columns":plan,"wallet":"new","label":"Tokens"}]);
+        let done = session.drop(&[&path], choice);
+        assert_eq!(done["imported"], 1, "{done}");
+        let conn = desk.connection();
+        let (wallet, asset, quantity, path_config): (String, String, i64, Option<String>) = conn
+            .query_row(
+                "SELECT w.id,t.asset,t.amount,json_extract(w.config_json,'$.source_file')
+                 FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE w.label='Tokens'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (asset.as_str(), quantity, path_config),
+            ("PEPE", 12_000_000_001, None)
+        );
+        let mut args =
+            json!({"wallet":wallet,"expected_scope":{"workspace_id":"w","profile_id":"p"}});
+        let refs = session.ask("ui.attachments.import_sources", &args);
+        let source = &refs["data"]["sources"][0];
+        assert_eq!(source["name"], "coins.csv", "{refs}");
+        args["batch"] = source["batch"].clone();
+        args["sha256"] = source["sha256"].clone();
+        let preview = session.ask("ui.attachments.preview_original", &args);
+        let row = &preview["data"]["rows"][0];
+        assert_eq!(row["cells"][extra + 2], "0.12000000001", "{preview}");
+        // An entered ticker belongs to the booking, never the source file.
+        assert_eq!(
+            row["cells"][extra + 3],
+            if unit { Value::Null } else { json!("PEPE") }
+        );
+        let again = session.drop(
+            &[&path],
+            json!([{"index":1,"columns":plan,"wallet":wallet}]),
+        );
+        assert_ne!(again["imported"], 1, "{again}");
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM transactions", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
+}
+
+#[test]
+fn numeric_repair_uses_the_provider_and_keeps_the_exact_original() {
+    let desk = book();
+    let source = include_str!("../../../docs/exchanges/samples/21bitcoin/tax-report.csv");
+    let broken = source.replace("0.002", "broken");
+    let path = file(&desk, "tax-report.csv", &broken);
+    let digest = bound(&[&path])[0]["digest"].clone();
+    let mut session = Session::new(&desk);
+    let read = |session: &mut Session, plan: &Value| {
+        session.ask(MATCH, &json!({"source_file":path,"plan":plan}))
+    };
+    let mut plan = json!({"repair":digest});
+    let open = read(&mut session, &plan);
+    assert_eq!(open["data"]["repair_row"], 2, "{open}");
+    assert_eq!(open["data"]["counts"]["ready"], 0);
+    assert_eq!(open["data"]["plan"], plan);
+    plan["corrections"] = json!({"digest":digest,"cells":[{"row":2,"column":3,"value":"0,002"}]});
+    let fixed = read(&mut session, &plan);
+    assert_eq!(fixed["data"]["counts"]["ready"], 1, "{fixed}");
+    assert_eq!(fixed["data"]["rows"][0]["cells"][3], "broken");
+    for (key, value) in [("column", 0), ("column", 9), ("row", 1), ("row", 200)] {
+        let mut invalid = plan.clone();
+        invalid["corrections"]["cells"][0][key] = json!(value);
+        assert!(read(&mut session, &invalid)["error"].is_object());
+    }
+    let accepted = session.drop(&[&path], json!([{"index":1,"columns":plan}]));
+    assert_eq!(accepted["imported"], 1, "{accepted}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+    let conn = desk.connection();
+    let (id, amount, format): (String, i64, String) = conn
+        .query_row(
+            "SELECT external_id,amount,(SELECT source_format FROM import_batches LIMIT 1)
+             FROM transactions",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        (id.as_str(), amount, format.as_str()),
+        ("21bitcoin:one", 200_000_000, "21bitcoin_csv")
+    );
+    std::fs::write(&path, source).unwrap();
+    assert!(read(&mut session, &plan)["error"].is_object());
+    let again = session.drop(&[&path], json!([]));
+    assert_ne!(again["imported"], 1, "{again}");
+    assert_eq!(
+        conn.query_row("SELECT COUNT(*) FROM transactions", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+}

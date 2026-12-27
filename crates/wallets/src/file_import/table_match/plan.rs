@@ -23,6 +23,10 @@ pub struct Plan {
     pub(super) timezone: Option<String>,
     pub(super) no_type: Option<NoType>,
     pub(super) amount_includes_fee: Option<bool>,
+    // Numeric corrections apply to one exact export only, never its successors.
+    pub(in crate::file_import) repair: Option<String>,
+    pub(in crate::file_import) edits: BTreeMap<(usize, usize), String>,
+    pub(super) digest: Option<String>,
 }
 
 /// The answer that a status means the row happened.
@@ -90,6 +94,49 @@ impl Plan {
             };
             let text = || value.as_str().ok_or_else(|| invalid(key));
             match key.as_str() {
+                "repair" => {
+                    let hash = text()?;
+                    if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return Err(invalid(key));
+                    }
+                    plan.repair = Some(hash.into());
+                }
+                "corrections" => {
+                    let edits = value["cells"]
+                        .as_array()
+                        .filter(|v| !v.is_empty() && v.len() <= 256)
+                        .ok_or_else(|| invalid(key))?;
+                    let digest = value["digest"]
+                        .as_str()
+                        .filter(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+                        .ok_or_else(|| invalid(key))?;
+                    plan.digest = Some(digest.into());
+                    for item in edits {
+                        let row = item["row"]
+                            .as_u64()
+                            .filter(|r| (1..=1_048_576).contains(r))
+                            .ok_or_else(|| invalid(key))?
+                            as usize;
+                        let col = item["column"]
+                            .as_u64()
+                            .filter(|c| *c < read::MAX_COLUMNS as u64)
+                            .ok_or_else(|| invalid(key))?
+                            as usize;
+                        let replacement = item["value"].as_str().ok_or_else(|| invalid(key))?;
+                        let unsigned = replacement.strip_prefix('-').unwrap_or(replacement);
+                        let mut parts = unsigned.split(['.', ',']);
+                        let digits =
+                            |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+                        if replacement.len() > 60
+                            || !digits(parts.next().unwrap_or_default())
+                            || !parts.next().is_none_or(digits)
+                            || parts.next().is_some()
+                            || plan.edits.insert((row, col), replacement.into()).is_some()
+                        {
+                            return Err(invalid(key));
+                        }
+                    }
+                }
                 "sheet" => plan.sheet = Some(number(1)?),
                 "header_row" => plan.header_row = Some(number(0)?),
                 "columns" => {
@@ -139,7 +186,41 @@ impl Plan {
                 _ => return Err(invalid(&format!("unknown part '{key}'"))),
             }
         }
+        if plan.repair.is_some()
+            && object
+                .keys()
+                .any(|k| !matches!(k.as_str(), "repair" | "corrections"))
+        {
+            return Err(invalid("provider repair cannot remap columns"));
+        }
         Ok(plan)
+    }
+
+    pub(in crate::file_import) fn check_digest(&self, digest: &str) -> Result<(), AppError> {
+        if self.digest.iter().chain(&self.repair).any(|d| d != digest) {
+            return Err(invalid("corrections require the same file"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_edits(&self, table: &read::Table) -> Result<(), AppError> {
+        for &(row, col) in self.edits.keys() {
+            if self.sheet != table.sheet
+                || self.header_row != Some(table.header_row)
+                || !self
+                    .columns
+                    .iter()
+                    .any(|(i, f, _)| *i == col && (f.coins() || f.money() || *f == Field::Fee))
+                || table
+                    .rows
+                    .binary_search_by_key(&row, |r| r.0)
+                    .ok()
+                    .is_none_or(|i| col >= table.rows[i].1.len())
+            {
+                return Err(invalid("corrections need a numeric column and a data row"));
+            }
+        }
+        Ok(())
     }
 
     fn column(&mut self, column: &Json) -> Result<(), AppError> {
@@ -177,6 +258,20 @@ impl Plan {
 
     pub(in crate::file_import) fn to_json(&self) -> Json {
         let mut out = json!({});
+        if let Some(hash) = &self.repair {
+            out["repair"] = json!(hash);
+        }
+        if !self.edits.is_empty() {
+            let cells: Vec<_> = self
+                .edits
+                .iter()
+                .map(|(&(row, column), value)| json!({"row":row,"column":column,"value":value}))
+                .collect();
+            out["corrections"] = json!({"digest":self.digest,"cells":cells});
+        }
+        if self.repair.is_some() {
+            return out;
+        }
         if let Some(sheet) = self.sheet {
             out["sheet"] = json!(sheet);
         }

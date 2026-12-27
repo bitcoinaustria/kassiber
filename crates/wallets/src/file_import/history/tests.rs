@@ -31,7 +31,7 @@ fn every_signature_has_a_working_example() {
         assert_eq!(sig[0].0, Format::History(source));
         missing.retain(|s| *s != sig[0]);
         let mut table = vec![];
-        super::super::platform_csv::visit_inbox(export, 128, Some(','), |row| {
+        super::super::platform_csv::visit_inbox(export, Some(','), |row| {
             table.push(row);
             Ok(())
         })
@@ -177,7 +177,7 @@ fn every_history_refuses_unsettled_rows_even_with_all_required_columns() {
         let export = sample.csv;
         let source = by_name(&format!("history_{}", sample.source)).unwrap();
         let mut table = vec![];
-        super::super::platform_csv::visit_inbox(export, 128, Some(','), |row| {
+        super::super::platform_csv::visit_inbox(export, Some(','), |row| {
             table.push(row);
             Ok(())
         })

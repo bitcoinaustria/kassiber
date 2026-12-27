@@ -18,7 +18,6 @@ pub(super) enum Status {
     Error,
 }
 
-#[derive(Clone, Debug)]
 pub(super) struct Row {
     pub at: usize,
     pub status: Status,
@@ -38,7 +37,7 @@ pub(super) struct Row {
     fee: Option<String>,
     fee_asset: Option<String>,
     /// The normalized ledger row of a ready row.
-    pub record: Option<csv::Row>,
+    pub record: Option<Box<(csv::Row, Record)>>,
 }
 
 #[derive(Clone, Debug)]
@@ -120,46 +119,86 @@ impl Row {
     }
 }
 
-/// The unit all rows share for a column that takes it from the row.
-pub(super) fn common_unit(rows: &[Row], field: Field) -> Option<String> {
-    let units: BTreeSet<&String> = rows
-        .iter()
-        .filter(|row| matches!(row.status, Status::Ready | Status::Open))
-        .filter_map(|row| match field {
-            Field::Amount => row.unit.as_ref(),
-            f if f.money() => row.currency.as_ref(),
-            Field::Fee => row.fee_asset.as_ref(),
-            _ => None,
-        })
-        .collect();
-    (units.len() == 1).then(|| units.first().map(|u| (*u).clone()))?
+/// Only retain a bounded sample while previewing. Keep totals and unit
+/// agreement over *all* rows, including those outside the visible window.
+#[derive(Default)]
+pub(super) struct Summary {
+    counts: BTreeMap<Status, usize>,
+    units: [BTreeSet<String>; 3],
+}
+impl Summary {
+    fn observe(&mut self, row: &Row) {
+        *self.counts.entry(row.status).or_default() += 1;
+        if matches!(row.status, Status::Ready | Status::Open) {
+            for (known, value) in
+                self.units
+                    .iter_mut()
+                    .zip([&row.unit, &row.currency, &row.fee_asset])
+            {
+                if known.len() < 2 {
+                    known.extend(value.iter().cloned());
+                }
+            }
+        }
+    }
+    fn merge(&mut self, other: Self) {
+        for (status, n) in other.counts {
+            *self.counts.entry(status).or_default() += n;
+        }
+        for (known, more) in self.units.iter_mut().zip(other.units) {
+            known.extend(more);
+        }
+    }
+    pub fn count(&self, status: Status) -> usize {
+        self.counts.get(&status).copied().unwrap_or_default()
+    }
+    pub fn common_unit(&self, field: Field) -> Option<String> {
+        let at = match field {
+            Field::Amount => 0,
+            f if f.money() => 1,
+            Field::Fee => 2,
+            _ => return None,
+        };
+        let u = &self.units[at];
+        (u.len() == 1).then(|| u.first().cloned())?
+    }
+}
+
+fn kind(row: &Row) -> (Status, Option<&'static str>, String) {
+    let label = if row.reason == Some("label") {
+        format!("{:?}{}", row.status_text, ledger::key(&row.label))
+    } else {
+        String::new()
+    };
+    (row.status, row.reason, label)
 }
 
 /// The first rows, and one of every kind of row that stays out.
 pub(super) fn sample(rows: &[Row], limit: usize) -> Vec<&Row> {
-    let kind = |row: &Row| {
-        let label = if row.reason == Some("label") {
-            format!("{:?}{}", row.status_text, ledger::key(&row.label))
-        } else {
-            String::new()
-        };
-        (row.status, row.reason, label)
-    };
     let mut seen = BTreeSet::new();
-    let rare: Vec<usize> = rows
-        .iter()
-        .enumerate()
-        .filter(|(_, row)| row.status != Status::Ready && seen.insert(kind(row)))
-        .map(|(at, _)| at)
-        .filter(|at| *at >= limit)
-        .take(limit)
-        .collect();
-    (0..rows.len().min(limit - rare.len()))
-        .chain(rare)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .map(|at| &rows[at])
-        .collect()
+    // Reserve room for errors before questions, then fill with the
+    // earliest rows. Preserve file order in the returned sample.
+    let mut selected = BTreeSet::new();
+    for errors in [true, false] {
+        for (i, row) in rows.iter().enumerate() {
+            if selected.len() == limit {
+                break;
+            }
+            if row.status != Status::Ready
+                && (row.status == Status::Error) == errors
+                && seen.insert(kind(row))
+            {
+                selected.insert(i);
+            }
+        }
+    }
+    for i in 0..rows.len().min(limit) {
+        if selected.len() == limit {
+            break;
+        }
+        selected.insert(i);
+    }
+    selected.into_iter().map(|at| &rows[at]).collect()
 }
 
 /// Why a row stays out. Another coin or a void row comes before a failure,
@@ -203,7 +242,8 @@ pub(super) fn book(
     table: &read::Table,
     columns: &Columns,
     memory: &Memory,
-) -> Result<(Vec<Row>, Vec<Question>), AppError> {
+    keep_records: bool,
+) -> Result<(Vec<Row>, Vec<Question>, Summary), AppError> {
     let zone = columns
         .given
         .timezone
@@ -215,7 +255,7 @@ pub(super) fn book(
     let lines: Vec<_> = table.lines().collect();
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
     let part = lines.len().div_ceil(threads).max(500);
-    let parts: Vec<(Vec<Row>, Vec<Question>)> = std::thread::scope(|scope| {
+    let parts: Vec<_> = std::thread::scope(|scope| {
         let running: Vec<_> = lines
             .chunks(part)
             .map(|lines| {
@@ -227,8 +267,33 @@ pub(super) fn book(
                         zone: zone.as_ref(),
                         questions: vec![],
                     };
-                    let rows = lines.iter().map(|line| reader.row(line)).collect();
-                    (rows, reader.questions)
+                    let mut rows = Vec::new();
+                    let mut summary = Summary::default();
+                    let mut seen = BTreeSet::new();
+                    let mut errors = BTreeSet::new();
+                    for chunk in lines.chunks(1024) {
+                        for line in chunk {
+                            let mut row = reader.row(line);
+                            if !keep_records {
+                                summary.observe(&row);
+                                let seen = if row.status == Status::Error {
+                                    &mut errors
+                                } else {
+                                    &mut seen
+                                };
+                                if rows.len() >= MAX_SAMPLE
+                                    && (row.status == Status::Ready
+                                        || seen.len() >= MAX_SAMPLE
+                                        || !seen.insert(kind(&row)))
+                                {
+                                    continue;
+                                }
+                                row.record = None;
+                            }
+                            rows.push(row);
+                        }
+                    }
+                    (rows, reader.questions, summary)
                 })
             })
             .collect();
@@ -240,7 +305,9 @@ pub(super) fn book(
     .map_err(|_| AppError::new("internal_error", "Could not read the table"))?;
     let mut rows = vec![];
     let mut questions: Vec<Question> = vec![];
-    for (part, asked) in parts {
+    let mut summary = Summary::default();
+    for (part, asked, counts) in parts {
+        summary.merge(counts);
         rows.extend(part);
         for question in asked {
             join(&mut questions, question);
@@ -272,7 +339,7 @@ pub(super) fn book(
         "fee_included",
     ];
     questions.sort_by_key(|q| rank.iter().position(|kind| *kind == q.kind));
-    Ok((rows, questions))
+    Ok((rows, questions, summary))
 }
 
 fn join(questions: &mut Vec<Question>, asked: Question) {
@@ -356,6 +423,18 @@ impl Reader<'_> {
     ) -> Result<Option<(values::Number, String)>, Stop> {
         let at = self.at(field);
         let cell = line.get(at);
+        if let Some(edit) = at.and_then(|i| self.columns.given.edits.get(&(line.at, i))) {
+            // An explicit numeric edit always states a decimal, not grouping.
+            // Retain any denomination printed in the original cell.
+            let mut number = values::number(&edit.replace(',', ".")).ok_or(Stop::Fail(reason))?;
+            number.unit = line.number(at).and_then(|n| n.unit);
+            number.ambiguous = None;
+            number.text = edit.replace(',', ".");
+            return Ok(Some((
+                number,
+                edit.trim_start_matches('-').replace(',', "."),
+            )));
+        }
         if blank(cell) {
             return Ok(None);
         }
@@ -739,7 +818,7 @@ impl Reader<'_> {
         line: &Line<'_>,
         row: &mut Row,
         asks: &mut Vec<(&'static str, Question)>,
-    ) -> Result<Option<csv::Row>, Stop> {
+    ) -> Result<Option<Box<(csv::Row, Record)>>, Stop> {
         let first = line.cells.iter().find(|c| !c.is_empty());
         let dated = values::when(line.get(self.at(Field::Date))).is_some();
         if !dated && first.is_some_and(|c| words::sum_line(c)) {
@@ -1007,9 +1086,9 @@ impl Reader<'_> {
         let record = ledger::record_for(input, line.at, Some(leg.asset()))
             .map_err(|error| Stop::Fail(reason(&error)))?;
         // What the import does next, so that no row can fail the whole file.
-        normalize(&record).map_err(|error| Stop::Fail(reason(&error)))?;
+        let normalized = normalize(&record).map_err(|error| Stop::Fail(reason(&error)))?;
         row.amount = record.data["amount"].as_str().and_then(plain);
-        Ok(Some(record))
+        Ok(Some(Box::new((record, normalized))))
     }
 
     /// The row's fee and its unit; `None` for no fee.

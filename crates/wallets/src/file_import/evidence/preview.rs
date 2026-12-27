@@ -20,9 +20,14 @@ fn table(bytes: &[u8], format: Format) -> Result<Table, AppError> {
         if sheets.next().is_some() {
             return Err(unavailable());
         }
+        let mut total = 0;
         for (n, row) in &sheet.rows {
             let width = row.keys().next_back().copied().unwrap_or_default();
-            if width > 256 || rows.len() > 50000 {
+            total += width;
+            if width > inbox::MAX_COLUMNS
+                || rows.len() >= inbox::MAX_ROWS + inbox::MAX_TITLE_ROWS
+                || total > inbox::MAX_CELLS
+            {
                 return Err(unavailable());
             }
             let cells = (1..=width)
@@ -36,18 +41,16 @@ fn table(bytes: &[u8], format: Format) -> Result<Table, AppError> {
         }
     } else {
         let (text, _) = workbook::decoded(bytes)?;
+        if format == Format::Ledger {
+            return table_match::original_rows(&text);
+        }
         let mut body = text.as_str();
         if format == Format::Bitpanda {
             body = exchange_api::bitpanda::export::table(body).unwrap_or(body);
         }
         let mut ordinal = text[..text.len() - body.len()].lines().count();
-        let mut cells = 0;
-        platform_csv::visit_inbox(body, 256, None, |row| {
+        platform_csv::visit_inbox(body, None, |row| {
             ordinal += 1;
-            cells += row.len();
-            if cells > 2_000_000 || ordinal > 50021 {
-                return Err(unavailable());
-            }
             if !row.is_empty() {
                 rows.push((ordinal, row));
             }
@@ -220,6 +223,33 @@ fn clipped(s: &str) -> String {
     out
 }
 
+pub(in crate::file_import) fn wallet_page(
+    bytes: &[u8],
+    item: &Json,
+    args: &Json,
+) -> Result<Json, AppError> {
+    let format = Format::from_source_format(item["format"].as_str().ok_or_else(unavailable)?)
+        .ok_or_else(unavailable)?;
+    let table = if format == Format::Bitfinex && bytes.starts_with(b"PK\x03\x04") {
+        let archive = ledger::xlsx::unpack(bytes.to_vec()).map_err(|_| unavailable())?;
+        let mut files = archive
+            .into_iter()
+            .filter(|(name, _)| name.to_ascii_lowercase().ends_with(".csv"))
+            .collect::<Vec<_>>();
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        let member = args["member"].as_u64().unwrap_or_default() as usize;
+        let (_, body) = files.get(member).ok_or_else(unavailable)?;
+        let table = table(body, format).map_err(|_| unavailable())?;
+        let mut page = page(&table, &[], args)?;
+        page["members"] = json!(files.len());
+        page["member"] = json!(member);
+        return Ok(page);
+    } else {
+        table(bytes, format).map_err(|_| unavailable())?
+    };
+    page(&table, &[], args)
+}
+
 pub(in crate::file_import) fn show(
     bytes: &[u8],
     item: &Json,
@@ -257,6 +287,13 @@ pub(in crate::file_import) fn show(
         facts,
         row_hash,
     );
+    page(&table, &hits, args)
+}
+
+fn page(table: &Table, hits: &[usize], args: &Json) -> Result<Json, AppError> {
+    if table.len() < 2 {
+        return Err(unavailable());
+    }
     let focus = hits.first().copied().unwrap_or(1);
     let last = table.len() - 1;
     let start = args["start"]
@@ -277,6 +314,26 @@ pub(in crate::file_import) fn show(
 mod tests {
     use super::*;
     #[test]
+    fn custom_csv_keeps_the_first_booking_with_or_without_a_title_and_heading() {
+        let file = json!({"format": "generic_ledger"});
+        for (text, number, name) in [
+            ("2025-01-03;Deposit;0,2;ETH\n", 1, ""),
+            (
+                "Overview\nDate;Type;Amount;Ticker\n2025-01-03;Deposit;0,2;ETH\n",
+                3,
+                "Date",
+            ),
+        ] {
+            let page = wallet_page(text.as_bytes(), &file, &Json::Null).unwrap();
+            assert_eq!(page["header"][0], name);
+            assert_eq!(page["header"].as_array().unwrap().len(), 4);
+            assert_eq!(page["rows"][0]["number"], number);
+            assert_eq!(page["rows"][0]["cells"][2], "0,2");
+            assert_eq!(page["total"], 1);
+        }
+    }
+
+    #[test]
     fn native_pages_keep_record_numbers_and_refuse_ambiguous_ids() {
         let mut text = "txid,comment\r\n".to_owned();
         for n in 1..=25 {
@@ -291,6 +348,18 @@ mod tests {
         assert_eq!(focused["rows"][3]["number"], 18);
         assert_eq!(focused["rows"][3]["hit"], true);
         assert_eq!(page(&text, json!({"start":1}))["rows"][0]["number"], 2);
+        let file = json!({"format":"csv"});
+        let browse = wallet_page(text.as_bytes(), &file, &json!({"start":10})).unwrap();
+        assert_eq!(browse["total"], 25);
+        assert_eq!(browse["matched"], 0);
+        assert_eq!(browse["rows"][0]["number"], 11);
+        assert_eq!(browse["rows"][8]["number"], 19);
+        assert_eq!(browse["rows"][0]["cells"][1], "line one line two");
+        assert!(browse["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["hit"] == false));
         text.push_str("17,another\r\n");
         assert_eq!(page(&text, Json::Null)["matched"], 0);
     }
@@ -336,6 +405,13 @@ mod tests {
         .unwrap();
         assert_eq!(page["matched"], 1);
         assert_eq!(page["rows"][0]["cells"][0], "301");
+        let file = json!({"format":"bitfinex_csv"});
+        let page = wallet_page(&archive, &file, &Json::Null).unwrap();
+        assert_eq!(page["members"], 2);
+        assert_eq!(page["matched"], 0);
+        let other = wallet_page(&archive, &file, &json!({"member":1})).unwrap();
+        assert_ne!(other["header"], page["header"]);
+        assert!(wallet_page(&archive, &file, &json!({"member":2})).is_err());
     }
     #[test]
     fn no_bearer_token_in_unused_columns_or_other_encodings() {

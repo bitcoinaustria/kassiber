@@ -4466,6 +4466,31 @@ fn encrypted_original_links_the_two_kraken_legs_and_survives_source_deletion() {
     let preview = ask(&desk, "ui.attachments.preview_original", &args);
     assert_eq!(preview["data"]["matched"], 2, "{preview}");
     assert_eq!(preview["data"]["first"], 3);
+    let wallet: String = desk
+        .connection()
+        .query_row(
+            "SELECT wallet_id FROM import_batches WHERE id=?",
+            [args["batch"].as_str().unwrap()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let mut browse = json!({"wallet":wallet,"expected_scope":args["expected_scope"]});
+    let refs = ask(&desk, "ui.attachments.import_sources", &browse);
+    assert_eq!(refs["data"]["sources"][0]["sha256"], source["sha256"]);
+    browse["batch"] = source["batch"].clone();
+    browse["sha256"] = source["sha256"].clone();
+    let page = ask(&desk, "ui.attachments.preview_original", &browse);
+    assert_eq!(page["data"]["matched"], 0, "{page}");
+    assert_eq!(page["data"]["rows"][0]["number"], 2);
+    for field in ["batch", "wallet", "sha256", "transaction", "expected_scope"] {
+        let mut bad = browse.clone();
+        bad[field] = json!("wrong");
+        assert!(
+            ask(&desk, "ui.attachments.preview_original", &bad)["error"].is_object(),
+            "{field}"
+        );
+    }
+    assert!(ask(&desk, "ui.attachments.export_evidence", &browse)["error"].is_object());
     args["path"] = json!(dest);
     let result = ask(&desk, "ui.attachments.export_evidence", &args);
     assert_eq!(result["data"]["saved"], true, "{result}");
@@ -4655,9 +4680,22 @@ fn encrypted_repeat_and_undo_do_not_leave_orphan_originals() {
             .unwrap()
     };
     assert_eq!(count(), 1);
+    let wallet: String = desk
+        .connection()
+        .query_row("SELECT wallet_id FROM import_batches LIMIT 1", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let mut args = json!({"wallet":wallet,"expected_scope":{"workspace_id":"w","profile_id":"p"}});
+    let refs = session.ask("ui.attachments.import_sources", &args);
+    let item = &refs["data"]["sources"][0];
+    args["batch"] = item["batch"].clone();
+    args["sha256"] = item["sha256"].clone();
+    assert!(session.ask("ui.attachments.preview_original", &args)["data"]["rows"].is_array());
     let undone = session.undo(&receipt["undo"]);
     assert_eq!(undone["kind"], UNDO, "{undone}");
     assert_eq!(count(), 0);
+    assert!(session.ask("ui.attachments.preview_original", &args)["error"].is_object());
     session.daemon.exit_cleanly();
 }
 
@@ -4683,6 +4721,16 @@ fn plain_books_keep_only_the_import_reference() {
     let list = ask(&desk, "ui.attachments.import_sources", &args);
     assert_eq!(list["data"]["encrypted"], false, "{list}");
     assert_eq!(list["data"]["sources"][0]["saved"], false);
+    let wallet: String = conn
+        .query_row("SELECT wallet_id FROM import_batches LIMIT 1", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let args = json!({"wallet":wallet,"expected_scope":args["expected_scope"]});
+    assert_eq!(
+        ask(&desk, "ui.attachments.import_sources", &args)["data"]["sources"],
+        json!([])
+    );
 }
 
 #[test]
@@ -4728,6 +4776,28 @@ fn encrypted_prices_open_the_order_that_enriched_a_payment() {
         let page = ask(&desk, "ui.attachments.preview_original", &args);
         assert_eq!(page["data"]["matched"], 1, "{page}");
         assert_eq!(page["data"]["first"], 2);
+        let wallet: String = desk
+            .connection()
+            .query_row("SELECT wallet_id FROM transactions WHERE id=?", [tx], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        args.as_object_mut().unwrap().remove("transaction");
+        args["wallet"] = json!(wallet);
+        let refs = ask(&desk, "ui.attachments.import_sources", &args);
+        assert!(
+            refs["data"]["sources"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["batch"] == args["batch"] && s["prices"] == true),
+            "{refs}"
+        );
+        let page = ask(&desk, "ui.attachments.preview_original", &args);
+        assert_eq!(page["data"]["matched"], 0, "{page}");
+        add_wallet(&desk, "other", "Other", "address");
+        args["wallet"] = json!("other");
+        assert!(ask(&desk, "ui.attachments.preview_original", &args)["error"].is_object());
     }
 }
 

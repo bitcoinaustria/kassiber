@@ -910,7 +910,8 @@ the same in-memory copy of each confirmed file. The writer never reopens
 the source to record the run. The book stores file names, hashes and original
 provider rows. A new wallet saves a path for repeat sync only for a directly
 selected delimited file. A later sync can read changed content at that path.
-Files discovered in folders and workbooks are one-time imports. If a folder
+Folder imports, workbooks, matched tables, repaired exports and imports
+that include altcoins leave no new sync path. If a folder
 copy duplicates a directly selected delimited file, the latter supplies the
 reviewed path, bytes and file number in either selection order. The plan
 binds how each file was selected and shows whether it will save a path.
@@ -922,7 +923,14 @@ table such as Bitpanda's account header, and any extra sheets in a workbook.
 On re-import, a [complete export](imports.md#re-importing-a-newer-export)
 can replace a redundant copy inside the book. Keep the files on disk if
 you need the exact bytes of every earlier export.
-The desktop reads a bounded preview only when the file is expanded. No
+The desktop reads a bounded preview only when the file is expanded
+in a transaction or connection. The connection must own the import batch or,
+for a profile-wide price import, have a payment linked to that exact batch.
+For consecutive column previews the daemon keeps one screened table in RAM.
+Each request rechecks the full file digest, name, profile, stored mappings,
+sheet and header. Another request kind or closing the book clears the cache.
+The final import reads and validates the file independently. Numeric corrections
+are recorded with the import mapping and never modify the saved bytes. No
 original or preview is sent to chat or MCP. **Save an unencrypted copy**
 writes a new plaintext file at the chosen destination. Treat it as sensitive.
 Neither import nor migration removes the file selected by the user.

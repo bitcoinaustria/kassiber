@@ -144,7 +144,7 @@ pub(in crate::file_import) fn load(
     source: ExportSource<'_>,
     mapper: &mut Mapper,
 ) -> Result<(), AppError> {
-    parse(&csv::rows(&source.text()?)?, mapper)
+    parse(&csv::export_rows(&source.text()?, ',')?, mapper)
 }
 
 fn parse(rows: &[csv::Row], mapper: &mut Mapper) -> Result<(), AppError> {

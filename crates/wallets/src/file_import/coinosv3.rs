@@ -167,10 +167,7 @@ fn refuse(row: usize, message: String) -> AppError {
 }
 
 /// The header the app writes; the fiat column names the chosen currency.
-fn check_header(text: &str) -> Result<(), AppError> {
-    let line = text.split(['\r', '\n']).next().unwrap_or_default();
-    let line = line.strip_prefix('\u{feff}').unwrap_or(line);
-    let cells: Vec<&str> = line.split(',').collect();
+fn check_header(cells: &[String]) -> Result<(), AppError> {
     let fiat = |cell: &str| {
         cell.strip_prefix("Net (")
             .and_then(|rest| rest.strip_suffix(" at the time)"))
@@ -454,7 +451,9 @@ pub(super) fn read(file: &str) -> Result<(Vec<csv::Row>, Skipped), AppError> {
 
 /// [`read`] over a history that is already decoded.
 pub(super) fn read_text(text: &str) -> Result<(Vec<csv::Row>, Skipped), AppError> {
-    check_header(text)?;
+    let input = csv::export_records(text, ',')?;
+    check_header(input.first().map_or(&[], Vec::as_slice))?;
+    let input = csv::dictionaries(input)?;
     let mut skipped = Skipped::default();
     let mut rows: Vec<csv::Row> = Vec::new();
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
@@ -466,7 +465,7 @@ pub(super) fn read_text(text: &str) -> Result<(Vec<csv::Row>, Skipped), AppError
         data[MARK]["row"] = Json::Null;
         data
     };
-    for (index, row) in csv::rows(text)?.iter().enumerate() {
+    for (index, row) in input.iter().enumerate() {
         let n = index + 1;
         let row = match record(row, n)? {
             Read::Book(row) => row,

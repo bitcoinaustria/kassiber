@@ -49,21 +49,26 @@ const MAX_DEPTH: usize = 8;
 const MAX_LISTED: usize = 65_536;
 const BUDGET: Duration = Duration::from_secs(60);
 /// Data rows, columns and cells of one table.
-const MAX_ROWS: usize = 50_000;
-const MAX_COLUMNS: usize = 256;
-const MAX_CELLS: usize = 2_000_000;
+// Bounded by MAX_FILE and MAX_CELLS independently. The older 50k ceiling
+// remains for workbooks and non-tabular exports.
+pub(super) const MAX_ROWS: usize = 50_000;
+pub(super) const CSV_ROWS: usize = 200_000;
+pub(super) const MAX_COLUMNS: usize = 512;
+pub(super) const MAX_CELLS: usize = 2_000_000;
 /// Every row repeats the headings while a reader works on it.
-const MAX_HEADINGS: usize = 64 * 1024 * 1024;
-/// Normalized rows one request holds at a time, across its files.
+pub(super) const MAX_HEADINGS: usize = 64 * 1024 * 1024;
+/// Budget across files. The first file can use its own full row limit.
 const MAX_KEPT: usize = 60_000;
 /// Rows of title or notes an export may carry above its headings.
-const MAX_TITLE_ROWS: usize = 20;
+pub(super) const MAX_TITLE_ROWS: usize = 20;
 
 #[derive(Default)]
 struct Candidate {
     format: &'static str,
     status: &'static str,
     reason: &'static str,
+    /// Keep the stable `limit` refusal, with a specific remedy for the desktop.
+    limit: Option<(&'static str, usize)>,
     rows: Option<usize>,
     /// The first row no reader understands, and why the file is held.
     issue: Option<(Option<usize>, &'static str)>,
@@ -83,6 +88,7 @@ struct Candidate {
     plain_header: Option<String>,
     /// The file can be taken without the rows its reader cannot read.
     can_skip: bool,
+    can_repair: bool,
     /// How many of them were left out because the user asked for that.
     unreadable: i64,
 }
@@ -98,6 +104,13 @@ impl Candidate {
 
     fn blocked(reason: &'static str) -> Self {
         Self::new("unknown", "blocked", reason)
+    }
+
+    fn limited(kind: &'static str, maximum: usize) -> Self {
+        Self {
+            limit: Some((kind, maximum)),
+            ..Self::blocked("limit")
+        }
     }
 
     fn ask(format: &'static str, reason: &'static str) -> Self {
@@ -241,14 +254,27 @@ fn matched(
     };
     let reading = Reading {
         rows: found.rows,
-        records: vec![],
+        records: found
+            .records
+            .into_iter()
+            .enumerate()
+            .map(|(at, record)| {
+                let (proof, account) = repeat::receipt(Format::Ledger, &record.fields);
+                Normal {
+                    at,
+                    record,
+                    proof,
+                    account,
+                }
+            })
+            .collect(),
         format: Format::Ledger,
         scope,
         tally: None,
         voided: vec![],
         left_out: found.left_out,
     };
-    Ok((reading.normalized()?, found.total, found.settled))
+    Ok((reading, found.total, found.settled))
 }
 
 /// The rows of a reading that one import stores, without the plan's repeats.
@@ -276,7 +302,8 @@ fn read(
     let mut single = None;
     let rows = match format {
         Format::History(source) => {
-            let (rows, counted) = super::history::parse(source, rows()?, target)?;
+            let (rows, counted) =
+                super::history::parse(source, csv::history_rows(input.text)?, target)?;
             tally = counted;
             rows
         }
@@ -672,10 +699,7 @@ impl Scan {
     }
 
     fn reject(&mut self, path: &Path, reason: &'static str) {
-        let index = self.files.len() + 1;
-        self.name(path);
-        self.files
-            .push(json!({"index":index,"format":"unknown","status":"blocked","reason":reason}));
+        self.record(Candidate::blocked(reason), path, &[], false);
     }
 
     fn name(&mut self, path: &Path) {
@@ -697,7 +721,7 @@ impl Scan {
         if meta.is_dir() {
             if depth >= MAX_DEPTH {
                 self.truncated = true;
-                return self.reject(path, "limit");
+                return self.record(Candidate::limited("depth", MAX_DEPTH), path, &[], false);
             }
             #[cfg(unix)]
             let entries = checked.children();
@@ -745,7 +769,17 @@ impl Scan {
             return self.reject(path, "unsafe_path");
         }
         if meta.len() > self.remaining.min(MAX_FILE) {
-            return self.reject(path, "limit");
+            let (kind, bytes) = if meta.len() > MAX_FILE {
+                ("file_mib", MAX_FILE)
+            } else {
+                ("batch_mib", MAX_BATCH)
+            };
+            return self.record(
+                Candidate::limited(kind, (bytes >> 20) as usize),
+                path,
+                &[],
+                false,
+            );
         }
         let Ok(file) = checked.reader() else {
             return self.reject(path, "unsafe_path");
@@ -813,6 +847,12 @@ impl Scan {
         if let Some((at, reason)) = item.issue {
             row["detail"] = issues::detail(at, reason);
         }
+        if let Some((reason, maximum)) = item.limit {
+            row["detail"] = json!({"reason":reason, "maximum":maximum});
+        }
+        if item.can_repair {
+            row["can_repair"] = json!(true);
+        }
         if item.can_skip {
             row["can_skip"] = json!(true);
         }
@@ -866,9 +906,16 @@ impl Scan {
                     inspected: None,
                 };
                 if let Some(reading) = &item.reading {
+                    // A long parse can outlast the walk. Give the current file
+                    // its own bounded comparison time without extending the walk.
+                    let deadline = if item.rows.is_some_and(|n| n > MAX_ROWS) {
+                        Instant::now() + BUDGET
+                    } else {
+                        self.deadline
+                    };
                     match self
                         .overlap
-                        .inspect(item.format, &reading.records, self.deadline)
+                        .inspect(item.format, &reading.records, deadline)
                     {
                         Ok(inspected) => {
                             source.plannable = true;
@@ -890,7 +937,7 @@ impl Scan {
         }
         if let Some(batch) = &mut self.batch {
             let rows = item.reading.as_ref().map_or(0, |read| read.rows.len());
-            let keep = self.kept + rows <= MAX_KEPT;
+            let keep = self.kept == 0 || self.kept + rows <= MAX_KEPT;
             self.kept += if keep { rows } else { 0 };
             batch.insert(
                 index,
@@ -904,7 +951,11 @@ impl Scan {
                     native: item.native,
                     crypto: item.crypto,
                     unreadable: item.unreadable,
-                    columns: (self.columns.get(&index)).map(|p| (p.clone(), self.memory.clone())),
+                    columns: self
+                        .columns
+                        .get(&index)
+                        .filter(|p| p.repair.is_none())
+                        .map(|p| (p.clone(), self.memory.clone())),
                     matched: item.matched,
                     companion: None,
                     paired_original: None,

@@ -729,6 +729,7 @@ impl Planner<'_> {
         file.held = held;
         let save_sync_path = matches!(destination, Destination::New(_))
             && file.native
+            && !file.crypto
             && file.repeats.is_empty()
             && file.held.is_empty()
             && !decided

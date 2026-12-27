@@ -12,8 +12,9 @@ const REMEMBERED: usize = 64;
 
 /// What the book knows before a file is read: its currency and its
 /// remembered matchings. Empty without a book.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Memory {
+    profile: Option<String>,
     pub(super) currency: Option<String>,
     layouts: Vec<(String, Json)>,
 }
@@ -27,6 +28,7 @@ impl Memory {
             )
             .map_err(database_error)?;
         Ok(Self {
+            profile: Some(profile_id.to_owned()),
             currency: Some(currency.to_uppercase()),
             layouts: layouts(conn, profile_id)?,
         })

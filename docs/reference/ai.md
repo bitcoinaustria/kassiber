@@ -2348,7 +2348,9 @@ counts. The consent digest includes the core rollback scope, which the writer
 checks again before deleting.
 No tool takes a path,
 and results never carry one. A restricted provider gets counts and the column
-plan, without dates, amounts or the filename. Descriptor, xpub, address and
+plan, without dates, amounts or the filename. Import lists and rollback
+previews also omit manual cell edits and their file binding for restricted
+providers. Descriptor, xpub, address and
 credential-backed connections are never created by the assistant:
 `ui_wallets_request_input` returns a typed handoff the desktop shows as a setup
 button. `ui_wallets_list` gives each wallet a `completeness_class` and

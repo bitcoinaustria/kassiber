@@ -252,6 +252,9 @@ fn phrase(pattern: &str, words: &[String]) -> bool {
     if let Some(whole) = pattern.strip_prefix('=') {
         return words.len() == 1 && words[0] == whole;
     }
+    if !pattern.contains(' ') {
+        return words.iter().any(|w| word_matches(pattern, w));
+    }
     let parts: Vec<&str> = pattern.split(' ').collect();
     words
         .windows(parts.len())
@@ -262,10 +265,11 @@ fn any(list: &str, words: &[String]) -> bool {
 }
 /// How well a header names `field`: 0 for not at all. A phrase that covers
 /// the whole header beats the same phrase inside a longer one.
-pub(super) fn header(field: Field, words: &[String]) -> i32 {
+/// Strip units once per column, even when comparing every possible role.
+pub(super) fn header(words: &[String]) -> impl Fn(Field) -> i32 + '_ {
     let units = |w: &&String| values::ticker(w).is_none();
     let bare: Vec<String> = words.iter().filter(units).cloned().collect();
-    let hit = |list: &[String]| {
+    let hit = |field: Field, list: &[String]| {
         HEADERS
             .iter()
             .filter(|(f, ..)| *f == field)
@@ -278,7 +282,14 @@ pub(super) fn header(field: Field, words: &[String]) -> i32 {
             .max()
             .unwrap_or(0)
     };
-    hit(words).max(hit(&bare))
+    move |field| {
+        let score = hit(field, words);
+        if bare.len() == words.len() {
+            score
+        } else {
+            score.max(hit(field, &bare))
+        }
+    }
 }
 pub(super) fn quiet(words: &[String]) -> bool {
     any(QUIET, words)

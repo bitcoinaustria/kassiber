@@ -227,11 +227,13 @@ payment that received a price conveys no rollback authority over that
 payment. Attaching an original supplies no tax, custody or ownership decision.
 
 [Transaction details](smart-import.md#finding-a-transaction-in-its-original-file)
-show the linked originals. The preview uses up to nine rows at a time,
-shortens long cells and never executes formulas. It requires a supported
-table of at most 32 MiB, about 50,000 rows, 256 columns and two million CSV
-cells. A workbook needs one nonempty visible sheet. Larger archived files
-can still be saved using the download action.
+show the linked originals. In connection details, expanding a saved file
+under **Imports** opens the same table from the first record. The preview
+uses up to nine rows at a time, shortens long cells and never executes
+formulas. It requires a supported table of at most 32 MiB, 200,000 CSV
+rows or 50,000 workbook rows, 512 columns and two million CSV cells.
+A workbook needs one nonempty visible sheet. Larger archived files can
+still be saved from transaction details using the download action.
 
 Only regular, hashed files up to 256 MiB qualify. API traffic, inline input,
 JSON, wallet backups and files containing recognized signing material or
@@ -251,6 +253,13 @@ or surrounding or repeated whitespace, can hide a fee or change an asset.
 Kassiber refuses these tables before mapping rows. Empty spacer columns in a
 ledger sheet or CSV are ignored. Multiple unnamed CSV columns containing data
 need unique headings.
+
+Smart Import checks the full width of every record before a provider uses
+its own columns. The fixed layouts for Binance Transaction History,
+Bitcoin.de, Bitfinex Reports, coinos v3 and Wirex also accept annotation
+columns such as `Metadata`, `Export label` and numbered `Extra` fields.
+The original keeps those cells. Missing required columns, shifted values
+and additional financial or status fields still go through provider checks.
 
 The generic ledger also accepts UTF-16LE and UTF-16BE with a BOM. A malformed
 signed file is refused. The workbook evidence viewer can label an unsigned
@@ -927,7 +936,9 @@ the desktop.
 
 It finds the sheet, the delimiter, the encoding and the header row below a
 title by itself. Columns are matched by their header (English and German) and
-by their cells. The figures go through the same normalizer as the template.
+by their cells. When named columns tie for the amount or coin, pick the
+correct column. The plan leaves those candidates unassigned until you choose.
+The figures go through the same normalizer as the template.
 
 **Asked, never assumed.** Rows stay `open` and out of the import until the plan
 answers:
@@ -941,6 +952,12 @@ answers:
 | `label` | a row type Kassiber does not know, a transfer without a sign, or an unknown status |
 | `no_type` | no column says what a row is |
 | `fee_included` | nothing shows whether an amount has its fee in it |
+
+**Fixed ticker.** Set `unit` on an amount column to use a single coin, for
+example `{"index":2,"field":"amount","unit":"PEPE"}`. The amount stays exact
+to eleven decimal places. A contradictory ticker keeps the row out. A fixed
+altcoin supplied for an unlabeled column is local to that import. Reusing the
+same headings in another export cannot transfer that ticker.
 
 **Crypto tickers.** The matcher reads a ticker from an asset, coin, symbol or
 ticker column, from the base of a trading pair, or alongside the number in
@@ -3774,8 +3791,8 @@ kassiber wallets import-binance-history --workspace W --profile P \
   --wallet Binance --file /path/to/binance-transaction-history.csv
 ```
 
-The columns must be exactly `User_ID,UTC_Time,Account,Operation,Coin,Change,Remark`
-and `UTC_Time` a `YYYY-MM-DD HH:MM:SS` UTC time. Keep one Binance user
+Keep the required columns `User_ID,UTC_Time,Account,Operation,Coin,Change,Remark`
+in that order, with `UTC_Time` a `YYYY-MM-DD HH:MM:SS` UTC time. Keep one Binance user
 per wallet. The importer checks `User_ID` within the export and against
 earlier Binance Transaction History rows linked to their import runs
 that still have a readable `User_ID`. Check the account yourself for

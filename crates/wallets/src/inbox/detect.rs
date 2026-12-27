@@ -97,11 +97,14 @@ fn spreadsheet(book: workbook::Workbook, skip: bool, path: &Path) -> Candidate {
     let Some(width) = sheet.used_range().map(|range| range.last_column) else {
         return mapping();
     };
-    if width > MAX_COLUMNS
-        || sheet.rows.len() > MAX_ROWS + MAX_TITLE_ROWS
-        || width * sheet.rows.len() > MAX_CELLS
-    {
-        return Candidate::blocked("limit");
+    if width > MAX_COLUMNS {
+        return Candidate::limited("columns", MAX_COLUMNS);
+    }
+    if sheet.rows.len() > MAX_ROWS + MAX_TITLE_ROWS {
+        return Candidate::limited("rows", MAX_ROWS);
+    }
+    if width * sheet.rows.len() > MAX_CELLS {
+        return Candidate::limited("cells", MAX_CELLS);
     }
     let mut records = Vec::with_capacity(sheet.rows.len());
     let mut budget = MAX_FILE as usize;
@@ -179,13 +182,26 @@ pub(super) fn matched_table(
     plan: &table_match::Plan,
     memory: &table_match::Memory,
 ) -> Result<Candidate, AppError> {
+    if plan.repair.is_some() {
+        let (mut candidate, _) = repair::repaired(bytes, path, plan, false)?;
+        if candidate.status != "ready" || plan.edits.is_empty() {
+            return Err(super::super::preview_stale("corrections"));
+        }
+        candidate.matched = Some(table_match::Settled::repair(plan));
+        return Ok(candidate);
+    }
     let plain = classify(bytes);
     if matches!(plain.reason, "private_material" | "limit") {
         return Ok(plain);
     }
     let (reading, rows, settled) = matched(bytes, path, plan, memory)?;
-    if rows > MAX_ROWS {
-        return Ok(Candidate::blocked("limit"));
+    let maximum = if has_zip_header(bytes) {
+        MAX_ROWS
+    } else {
+        CSV_ROWS
+    };
+    if rows > maximum {
+        return Ok(Candidate::limited("rows", maximum));
     }
     Ok(Candidate {
         crypto: reading.scope == assets::Scope::Crypto,
@@ -255,8 +271,11 @@ fn classify_text(text: &str, skip: bool, path: &Path) -> Candidate {
     if trimmed.starts_with('{') {
         let mut count = 0;
         for line in trimmed.lines().filter(|l| !l.trim().is_empty()) {
-            if line.len() > 65536 || count >= MAX_ROWS {
-                return Candidate::blocked("limit");
+            if line.len() > 65536 {
+                return Candidate::limited("line_bytes", 65536);
+            }
+            if count >= MAX_ROWS {
+                return Candidate::limited("rows", MAX_ROWS);
             }
             let Ok(item) = serde_json::from_str::<Value>(line) else {
                 return unknown();
@@ -288,7 +307,7 @@ fn classify_text(text: &str, skip: bool, path: &Path) -> Candidate {
 fn wasabi(text: &str, count: usize) -> Candidate {
     let format = Format::Wasabi;
     if count > MAX_ROWS {
-        return Candidate::blocked("limit");
+        return Candidate::limited("rows", MAX_ROWS);
     }
     let input = Input { text, table: None };
     match read(format, input, None).and_then(Reading::normalized) {
@@ -320,12 +339,7 @@ fn delimited(text: &str, skip: bool, path: &Path) -> Candidate {
     // Bitpanda writes the owner's name and email address above its header.
     let text = bitpanda::table(text).unwrap_or(text);
     let mut records = Vec::new();
-    let mut cells = 0;
-    if let Err(error) = platform_csv::visit_inbox(text, MAX_COLUMNS, None, |row| {
-        cells += row.len();
-        if records.len() > MAX_ROWS || cells > MAX_CELLS {
-            return Err(workbook::too_large());
-        }
+    if let Err(error) = platform_csv::visit_inbox(text, None, |row| {
         if !row.is_empty() {
             records.push(row);
         }
@@ -334,10 +348,20 @@ fn delimited(text: &str, skip: bool, path: &Path) -> Candidate {
         if error.code == "inbox_invalid_quotes" {
             return Candidate::ask("unknown", "review_rows");
         }
-        return Candidate::blocked("limit");
+        let details = error.details.as_ref().map(kassiber_custody::codec::to_json);
+        return match details.as_ref().and_then(|d| d["limit"].as_str()) {
+            Some("columns") => Candidate::limited("columns", MAX_COLUMNS),
+            Some("rows") => Candidate::limited("rows", CSV_ROWS),
+            Some("cells") => Candidate::limited("cells", MAX_CELLS),
+            _ => Candidate::blocked("limit"),
+        };
     }
     table(Some(text), records, skip, path)
 }
+
+#[path = "repair.rs"]
+mod repair;
+pub(in crate::file_import) use repair::repair_preview;
 
 const NON_SPOT: &[(&str, &str, &[&str])] = &[
     (
@@ -476,17 +500,12 @@ fn native_delimiter(format: Format, text: &str) -> char {
 /// Whether the provider's own reader splits this file into the same records.
 fn native(format: Format, text: &str, records: &[Vec<String>]) -> bool {
     let mut expected = records.iter();
-    platform_csv::visit_inbox(
-        text,
-        MAX_COLUMNS,
-        Some(native_delimiter(format, text)),
-        |row| {
-            if !row.is_empty() && expected.next() != Some(&row) {
-                return Err(workbook::too_large());
-            }
-            Ok(())
-        },
-    )
+    platform_csv::visit_inbox(text, Some(native_delimiter(format, text)), |row| {
+        if !row.is_empty() && expected.next() != Some(&row) {
+            return Err(workbook::too_large());
+        }
+        Ok(())
+    })
     .is_ok()
         && expected.next().is_none()
         && !text.starts_with(['\r', '\n'])
@@ -539,10 +558,6 @@ fn table(text: Option<&str>, mut records: Vec<Vec<String>>, skip: bool, path: &P
     let Some(header) = records.first() else {
         return unknown();
     };
-    let size: usize = header.iter().map(String::len).sum();
-    if size > 4096 || size * records.len() > MAX_HEADINGS {
-        return Candidate::blocked("limit");
-    }
     let names = names(header);
     let count = records.len() - 1;
     let recognized = recognize(&names);
@@ -578,6 +593,10 @@ fn table(text: Option<&str>, mut records: Vec<Vec<String>>, skip: bool, path: &P
             };
         }
     };
+    // Only the provider readers copy the header into every row.
+    if csv::check_expansion(header, count).is_err() {
+        return Candidate::limited("headings_mib", MAX_HEADINGS >> 20);
+    }
     let width = header.len();
     let blanks = header
         .iter()
@@ -630,7 +649,9 @@ fn table(text: Option<&str>, mut records: Vec<Vec<String>>, skip: bool, path: &P
         }
     }
     let hash = Some(table_hash(&records));
-    let can_skip = one_by_one(format);
+    let can_skip = |records: &[Vec<String>], bad| {
+        one_by_one(format) && issues::has_other_movement(format, records, bad)
+    };
     let mut unreadable = 0;
     let mut drop = |records: &mut Vec<Vec<String>>, rows: &BTreeSet<usize>| {
         let mut at = 0..;
@@ -638,6 +659,7 @@ fn table(text: Option<&str>, mut records: Vec<Vec<String>>, skip: bool, path: &P
         unreadable += rows.len();
     };
     if let Some(&first) = shifted.first() {
+        let can_skip = can_skip(&records, first);
         if !(skip && can_skip) {
             return Candidate {
                 table_hash: hash,
@@ -648,6 +670,9 @@ fn table(text: Option<&str>, mut records: Vec<Vec<String>>, skip: bool, path: &P
         drop(&mut records, &shifted);
         trimmed = true;
     }
+    // Retry at most once through the same provider. Keep the original file,
+    // hash and row identities, and never save the edited dialect for sync.
+    let mut retried = false;
     let mut item = loop {
         let own = text.filter(|text| {
             !trimmed
@@ -661,12 +686,25 @@ fn table(text: Option<&str>, mut records: Vec<Vec<String>>, skip: bool, path: &P
             let text = rewritten.as_deref().or(own).unwrap_or_default();
             validate(format, text, &records)
         };
+        if !retried
+            && item.reason == "map_columns"
+            && item
+                .issue
+                .is_some_and(|(_, why)| why == issues::DECIMAL_COMMA)
+            && issues::decimal_columns(&mut records)
+        {
+            trimmed = true;
+            retried = true;
+            continue;
+        }
         item.native = own.is_some() && !matches!(format, Format::History(_));
         item.text = rewritten;
         // A row is only left out alone where no other row belongs to it.
-        item.can_skip = can_skip
-            && item.reason == "review_rows"
-            && item.issue.is_some_and(|(row, _)| row.is_some());
+        item.can_skip = item.reason == "review_rows"
+            && item
+                .issue
+                .and_then(|(row, _)| row)
+                .is_some_and(|row| can_skip(&records, row));
         if !(skip && item.can_skip) {
             break item;
         }
@@ -675,6 +713,13 @@ fn table(text: Option<&str>, mut records: Vec<Vec<String>>, skip: bool, path: &P
         drop(&mut records, if alone.is_empty() { &named } else { &alone });
         trimmed = true;
     };
+    item.can_repair = text.is_some()
+        && !skip
+        && !format.migration()
+        && item.issue.is_some_and(|(at, why)| {
+            at.is_some() && matches!(why, "amount" | "fee" | "price" | issues::DECIMAL_COMMA)
+        })
+        && records[0].iter().any(|name| issues::decimal_header(name));
     item.table_hash = hash;
     item.unreadable = unreadable as i64;
     if let Some(reading) = &mut item.reading {
@@ -789,7 +834,8 @@ fn every_csv_provider_has_a_recognized_example() {
                 continue;
             }
             let name = path.file_name().unwrap().to_str().unwrap();
-            let item = inspect(&fs::read(&path).unwrap(), false, &path);
+            let bytes = fs::read(&path).unwrap();
+            let item = inspect(&bytes, false, &path);
             let expected = match (slug, name) {
                 ("binance", "history.csv") => "binance_history_csv".to_owned(),
                 ("binance", _) => "binance_supplemental_csv".to_owned(),
@@ -808,8 +854,109 @@ fn every_csv_provider_has_a_recognized_example() {
                 _ => "ready",
             };
             assert_eq!(item.status, status, "{slug}/{name} ({})", item.reason);
+            let page = super::super::evidence::preview::wallet_page(
+                &bytes,
+                &serde_json::json!({"format": item.format}),
+                &serde_json::Value::Null,
+            )
+            .unwrap_or_else(|err| panic!("{slug}/{name}: {err:?}"));
+            assert!(page["header"][0].is_string(), "{slug}/{name}");
+            assert!(page["rows"][0]["number"].is_number(), "{slug}/{name}");
+            assert_eq!(page["matched"], 0, "{slug}/{name}");
+            assert!(
+                page["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|row| row["hit"] == false),
+                "{slug}/{name}"
+            );
+            check_extra_columns(&path, &bytes, &item);
             missing.remove(item.format);
         }
     }
     assert!(missing.is_empty(), "Missing sample CSVs for {missing:?}");
+}
+
+#[cfg(test)]
+fn check_extra_columns(path: &Path, bytes: &[u8], original: &Candidate) {
+    let source = csv::utf8(bytes).unwrap();
+    let body = bitpanda::table(source).unwrap_or(source);
+    let mut table = vec![];
+    platform_csv::visit_inbox(body, None, |row| {
+        if !row.is_empty() {
+            table.push(row);
+        }
+        Ok(())
+    })
+    .unwrap();
+    let delimiter = platform_csv::inbox_delimiter(body);
+    let width = table[0].len();
+    let facts = |item: &Candidate| {
+        item.reading.as_ref().map(|reading| {
+            let records = reading
+                .records
+                .iter()
+                .map(|row| {
+                    let fields = &row.record.fields;
+                    [
+                        "occurred_at",
+                        "asset",
+                        "amount",
+                        "kind",
+                        "direction",
+                        "fee",
+                        "amount_includes_fee",
+                        "fiat_currency",
+                        "fiat_value_exact",
+                        "fiat_rate_exact",
+                        "excluded",
+                        "external_id",
+                    ]
+                    .map(|name| fields.get(name).cloned())
+                })
+                .collect::<Vec<_>>();
+            (records, reading.left_out.clone())
+        })
+    };
+    for columns in [width + 1, MAX_COLUMNS] {
+        let mut extended = source[..source.len() - body.len()].to_owned();
+        for (i, line) in body.lines().enumerate() {
+            extended.push_str(line);
+            for j in width..columns {
+                extended.push(delimiter);
+                extended.push_str(&if i == 0 {
+                    format!("metadata_{j}")
+                } else {
+                    format!("zz{j}")
+                });
+            }
+            extended.push('\n');
+        }
+        let item = inspect(extended.as_bytes(), false, path);
+        assert_eq!(
+            (
+                item.format,
+                item.status,
+                item.reason,
+                item.rows,
+                item.issue,
+                item.crypto
+            ),
+            (
+                original.format,
+                original.status,
+                original.reason,
+                original.rows,
+                original.issue,
+                original.crypto
+            ),
+            "{path:?} at {columns} columns"
+        );
+        assert_eq!(
+            facts(&item),
+            facts(original),
+            "{path:?} at {columns} columns"
+        );
+    }
 }

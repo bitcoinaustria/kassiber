@@ -748,3 +748,207 @@ fn kraken_spot_ledger_never_suggests_booking_trade_legs_separately() {
         }
     }
 }
+
+#[test]
+fn skipping_requires_another_independent_movement() {
+    let source = include_str!("../../../../docs/exchanges/samples/21bitcoin/tax-report.csv");
+    let mut rows = source.lines();
+    let header = rows.next().unwrap();
+    let good = rows.next().unwrap();
+    let fiat = rows.next().unwrap();
+    for bad in [good.replace("0.002", "broken"), format!("{good},shifted")] {
+        for rest in ["", fiat, &bad] {
+            let file = format!("{header}\n{bad}\n{rest}\n");
+            let candidate = detect::classify(file.as_bytes());
+            assert_eq!(candidate.reason, "review_rows");
+            assert!(!candidate.can_skip);
+            assert_eq!(candidate.can_repair, bad.contains("broken"));
+        }
+        let file = format!("{header}\n{bad}\n{bad}\n{fiat}\n{fiat}\n{good}\n");
+        assert!(detect::classify(file.as_bytes()).can_skip);
+        let partial = detect::classify_readable(file.as_bytes());
+        assert_eq!(partial.stored(), 1);
+        assert_eq!(partial.unreadable, 2);
+    }
+}
+
+#[test]
+fn a_decimal_repair_only_changes_unambiguous_amount_fields() {
+    let source = include_str!("../../../../docs/exchanges/samples/21bitcoin/tax-report.csv");
+    let csv = source.replace(',', ";").replace("0.002", "0,002");
+    let checked = detect::classify(csv.as_bytes());
+    assert_eq!(checked.status, "ready", "{:?}", checked.issue);
+    assert_eq!(checked.format, "21bitcoin_csv");
+    assert!(!checked.native);
+    let ambiguous = detect::classify(csv.replace("0,002", "1,234").as_bytes());
+    assert_ne!(ambiguous.status, "ready");
+    let mut records = vec![
+        [
+            "id",
+            "note",
+            "fee_id",
+            "amount_sats",
+            "buy_amount",
+            "sell_amount",
+            "fee",
+            "amount",
+            "date",
+        ]
+        .map(String::from)
+        .to_vec(),
+        [
+            "0,12",
+            "0,02",
+            "0,11",
+            "1,20",
+            "0,002",
+            "1,234",
+            "-1,01",
+            "1,234,000",
+            "1,1",
+        ]
+        .map(String::from)
+        .to_vec(),
+    ];
+    records.push(
+        [
+            "",
+            "",
+            "",
+            "",
+            "1.234,56",
+            "1.2,3",
+            "-3.456.789,91",
+            "1,234.56",
+            "",
+        ]
+        .map(String::from)
+        .to_vec(),
+    );
+    assert!(issues::decimal_columns(&mut records));
+    assert_eq!(
+        &records[2][4..8],
+        ["1234.56", "1.2,3", "-3456789.91", "1,234.56"]
+    );
+    assert_eq!(
+        records[1],
+        [
+            "0,12",
+            "0,02",
+            "0,11",
+            "1,20",
+            "0.002",
+            "1,234",
+            "-1.01",
+            "1,234,000",
+            "1,1"
+        ]
+    );
+}
+
+#[test]
+fn refusals_name_the_limit_without_disclosing_a_cell_or_path() {
+    let folder = Folder::new();
+    let wide = folder.put("private.csv", "private,".repeat(MAX_COLUMNS));
+    let cells = folder.put(
+        "cells.csv",
+        format!("{}\n", ",".repeat(MAX_COLUMNS - 1)).repeat(MAX_CELLS / MAX_COLUMNS + 1),
+    );
+    let large = folder.put("large.csv", []);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&large)
+        .unwrap()
+        .set_len(MAX_FILE + 1)
+        .unwrap();
+    let result = preview(&[wide, cells, large]);
+    assert!(!result.to_string().contains("private"));
+    for (row, (reason, maximum)) in result["files"].as_array().unwrap().iter().zip([
+        ("columns", MAX_COLUMNS),
+        ("cells", MAX_CELLS),
+        ("file_mib", 32),
+    ]) {
+        assert_eq!(row["status"], "blocked");
+        assert_eq!(row["reason"], "limit");
+        assert_eq!(row["detail"], json!({"reason": reason, "maximum": maximum}));
+    }
+    assert_eq!(result["files"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn csv_row_limit_is_checked_before_normalization() {
+    let rows = format!(
+        "Date,Type,Amount\n{}",
+        "2024-01-02,Deposit,1\n".repeat(CSV_ROWS + 1)
+    );
+    let result = detect::classify(rows.as_bytes());
+    assert_eq!(result.reason, "limit");
+    assert_eq!(result.limit, Some(("rows", CSV_ROWS)));
+}
+
+#[test]
+fn metadata_never_hides_a_shifted_row_or_an_unknown_financial_field() {
+    let source = "User_ID,UTC_Time,Account,Operation,Coin,Change,Remark\n100,2025-01-08 10:00:00,Spot,Deposit,ETH,0.5,sample-note\n";
+    let extra = |heading: &str| {
+        source
+            .replace("Coin,Change", &format!("Coin,{heading},Change"))
+            .replace("ETH,0.5", "ETH,cancelled,0.5")
+    };
+    let extended = extra("Export label");
+    assert_eq!(detect::classify(extended.as_bytes()).status, "ready");
+    for invalid in [
+        extra("Payment Status"),
+        extra("Extra fee"),
+        extra("Change"),
+        extended.replace("ETH,cancelled,", "ETH,"),
+        extended.replace("ETH,", "ETH,extra,"),
+    ] {
+        assert_ne!(
+            detect::classify(invalid.as_bytes()).status,
+            "ready",
+            "{invalid}"
+        );
+    }
+    for (header, row) in [
+        (
+            "#,Metadata,,Time,Amount,Available",
+            "test,foo,In,2024-01-03,1 BTC,1 BTC",
+        ),
+        (
+            "#,,Metadata,Time,Amount,Available",
+            "test,In,foo,2024-01-03,1 BTC,1 BTC",
+        ),
+    ] {
+        let wirex = format!("{header}\n{row}\n");
+        assert_eq!(detect::classify(wirex.as_bytes()).status, "ready");
+        let conflict = wirex.replace("Metadata", "Transfer direction");
+        assert_ne!(detect::classify(conflict.as_bytes()).status, "ready");
+    }
+}
+
+#[test]
+fn wide_tables_share_limits_and_keep_the_original_columns() {
+    for delimiter in [",", ";", "\t", "|"] {
+        let headings = (0..MAX_COLUMNS)
+            .map(|i| format!("long_export_column_{i}"))
+            .collect::<Vec<_>>()
+            .join(delimiter);
+        let values = (0..MAX_COLUMNS)
+            .map(|i| format!("v{i}"))
+            .collect::<Vec<_>>()
+            .join(delimiter);
+        let valid = format!("{headings}\r\n{values}\r\n");
+        assert_ne!(detect::classify(valid.as_bytes()).reason, "limit");
+        assert_eq!(
+            platform_csv::text_rows(&valid).unwrap()[0].len(),
+            MAX_COLUMNS
+        );
+        let original = table_match::original_rows(&valid).unwrap();
+        assert_eq!(original.last().unwrap().1[MAX_COLUMNS - 1], "v511");
+        let oversize = format!("{headings}{delimiter}one_more\n{values}{delimiter}extra");
+        assert_eq!(detect::classify(oversize.as_bytes()).reason, "limit");
+        assert!(platform_csv::text_rows(&oversize).is_err());
+        let error = table_match::original_rows(&oversize).unwrap_err();
+        assert!(error.message.contains("512 columns"));
+    }
+}

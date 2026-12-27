@@ -2,7 +2,7 @@
 use super::*;
 use crate::file_import::workbook;
 
-pub(super) const MAX_COLUMNS: usize = 512;
+pub(super) use inbox::MAX_COLUMNS;
 /// Rows searched for the header, below a title or an account's own lines.
 const HEADER_WITHIN: usize = 60;
 const MAX_SHEETS: usize = 12;
@@ -73,32 +73,55 @@ type Rows = Vec<Vec<String>>;
 
 /// A delimited file, by the delimiter that splits most of its rows into the
 /// same number of cells. A sniffer reads `600,00;1,20` rows as commas.
+fn delimited_rows(text: &str) -> Result<Rows, AppError> {
+    let mut rows = vec![];
+    platform_csv::visit_inbox(text, Some(platform_csv::table_delimiter(text)), |row| {
+        rows.push(row);
+        Ok(())
+    })?;
+    Ok(rows)
+}
+
+/// Use the same dialect and heading detection for a saved custom CSV.
+/// The original cells stay intact, including whitespace and record numbers.
+pub(in crate::file_import) fn original_rows(
+    text: &str,
+) -> Result<Vec<(usize, Vec<String>)>, AppError> {
+    let rows = delimited_rows(text)?;
+    let (at, _) = header(&rows, &Memory::default());
+    let mut table = Vec::new();
+    if at.is_none() {
+        table.push((0, Vec::new()));
+    }
+    table.extend(
+        rows.into_iter()
+            .enumerate()
+            .skip(at.unwrap_or(0))
+            .filter(|(_, row)| filled(row) > 0)
+            .map(|(i, row)| (i + 1, row)),
+    );
+    let width = table
+        .iter()
+        .map(|(_, row)| row.len())
+        .max()
+        .unwrap_or_default();
+    if let Some((_, header)) = table.first_mut() {
+        header.resize(width, String::new());
+    }
+    Ok(table)
+}
+
 fn delimited(text: &str) -> Result<Rows, AppError> {
-    let sample: String = text.split_inclusive('\n').take(200).collect();
-    let score = |delimiter: char| {
-        let rows = platform_csv::rows_with(&sample, delimiter).unwrap_or_default();
-        let mut widths: BTreeMap<usize, usize> = BTreeMap::new();
-        for row in rows.iter().filter(|row| row.len() > 1) {
-            *widths.entry(row.len()).or_default() += 1;
-        }
-        widths.into_iter().map(|(width, n)| (n, width)).max()
-    };
-    let mut best = (',', None);
-    for delimiter in [',', ';', '\t', '|'] {
-        let found = score(delimiter);
-        if found > best.1 {
-            best = (delimiter, found);
+    let mut rows = delimited_rows(text)?;
+    for row in &mut rows {
+        for cell in row {
+            let clean = kassiber_pytext::strip(cell);
+            if clean.len() != cell.len() {
+                *cell = clean.to_owned();
+            }
         }
     }
-    let rows = platform_csv::rows_with(text, best.0)?;
-    Ok(rows
-        .into_iter()
-        .map(|row| {
-            row.iter()
-                .map(|cell| kassiber_pytext::strip(cell).to_owned())
-                .collect()
-        })
-        .collect())
+    Ok(rows)
 }
 
 fn data(cell: &str) -> bool {
@@ -143,7 +166,8 @@ fn header(rows: &Rows, memory: &Memory) -> (Option<usize>, usize) {
             .iter()
             .filter(|cell| {
                 let words = words::split(cell);
-                FIELDS.iter().any(|(f, _)| words::header(*f, &words) >= 60)
+                let score = words::header(&words);
+                FIELDS.iter().any(|(f, _)| score(*f) >= 60)
             })
             .count();
         if !data_seen {
@@ -291,6 +315,12 @@ pub(super) fn table(path: &str, plan: &Plan, memory: &Memory) -> Result<Table, A
             format!("This table has more than {MAX_COLUMNS} columns"),
             "Export the transactions alone.",
         ));
+    }
+    // Shape analysis scans each column even for short, sparse rows.
+    if width.saturating_mul(body.len()) > inbox::MAX_CELLS
+        || sheet.is_some() && body.len() > inbox::MAX_ROWS
+    {
+        return Err(workbook::too_large());
     }
     headers.resize(width, String::new());
     Ok(Table {

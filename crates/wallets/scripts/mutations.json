@@ -591,9 +591,9 @@
   },
   {
     "id": "W-csv-field-limit",
-    "file": "crates/wallets/src/file_import/csv.rs",
-    "find": "count > 131_072",
-    "replace": "count > 131_073",
+    "file": "crates/wallets/src/file_import/platform_csv.rs",
+    "find": "count > 131072",
+    "replace": "count > 131073",
     "expect_failing": [
       "python_file_import_vectors"
     ],
@@ -5070,8 +5070,8 @@
   {
     "id": "W-cointracking-delimiter",
     "file": "crates/wallets/src/file_import/platform_csv.rs",
-    "find": "    match parse(text, sniff(text), true) {",
-    "replace": "    match parse(text, Dialect {delimiter: ',',quote:'\"',double:true,spaces:false}, true) {",
+    "find": "bounded(text, inbox_dialect(text), false, |row| {",
+    "replace": "bounded(text, fixed(','), false, |row| {",
     "expect_failing": [
       "python_cointracking_import_vectors"
     ],
@@ -5460,8 +5460,8 @@
   {
     "id": "W-cointracking-cr-refusal",
     "file": "crates/wallets/src/file_import/platform_csv.rs",
-    "find": "    match parse(text, sniff(text), true) {",
-    "replace": "    match parse(text, sniff(text), false) {",
+    "find": "visit(text, dialect, true, inbox::MAX_COLUMNS, strict, |row| {",
+    "replace": "visit(text, dialect, false, inbox::MAX_COLUMNS, strict, |row| {",
     "expect_failing": [
       "python_cointracking_import_vectors"
     ],
@@ -5500,8 +5500,8 @@
   {
     "id": "W-blockpit-delimiter",
     "file": "crates/wallets/src/file_import/platform_csv.rs",
-    "find": "    match parse(text, sniff(text), true) {",
-    "replace": "    match parse(text, Dialect {delimiter: ',',quote:'\"',double:true,spaces:false}, true) {",
+    "find": "bounded(text, inbox_dialect(text), false, |row| {",
+    "replace": "bounded(text, fixed(','), false, |row| {",
     "expect_failing": [
       "python_blockpit_import_vectors"
     ],
@@ -5850,8 +5850,8 @@
   {
     "id": "W-blockpit-cr-refusal",
     "file": "crates/wallets/src/file_import/platform_csv.rs",
-    "find": "    match parse(text, sniff(text), true) {",
-    "replace": "    match parse(text, sniff(text), false) {",
+    "find": "visit(text, dialect, true, inbox::MAX_COLUMNS, strict, |row| {",
+    "replace": "visit(text, dialect, false, inbox::MAX_COLUMNS, strict, |row| {",
     "expect_failing": [
       "python_blockpit_import_vectors"
     ],

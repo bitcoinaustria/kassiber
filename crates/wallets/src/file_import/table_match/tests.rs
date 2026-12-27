@@ -801,3 +801,122 @@ fn an_explicit_kind_wins_over_direction_and_balances_never_price_the_trade() {
         assert_eq!(booked(&reply, "total"), ["-"]);
     }
 }
+
+#[test]
+fn fixed_tickers_do_not_spill_into_the_next_export_or_override_a_row() {
+    let csv = "Date,Type,Amount\n2025-01-03,Deposit,0.12\n";
+    for code in ["eth", "USDT", "PEPE", "1000SHIB", "NEWCOIN"] {
+        let answer = with_unit(csv, 2, code);
+        assert_eq!(booked(&answer, "asset"), [code.to_uppercase()], "{answer}");
+        assert_eq!(answer["counts"]["ready"], 1, "{answer}");
+        let memory = remembering(csv, &answer["plan"]);
+        assert_eq!(ask(csv, json!({}), &memory)["remembered"], false);
+    }
+    for (header, quantity) in [
+        ("Amount,Ticker", "0.12,SOL"),
+        ("Amount,Ticker", "0.12,"),
+        ("Amount", "0.000000000001"),
+        ("Amount SOL", "0.12"),
+    ] {
+        let text = format!("Date,Type,{header}\n2025-01-03,Deposit,{quantity}\n");
+        let answer = with_unit(&text, 2, "ETH");
+        assert_eq!(answer["counts"]["ready"], 0, "{answer}");
+    }
+}
+
+#[test]
+fn preview_cache_reuses_only_the_same_screened_table_and_never_rewrites_it() {
+    let csv="Date,Type,Amount ETH\n2025-01-03,Deposit,0.12\n2025-01-04,Deposit,bad\n2025-01-05,Deposit,0.3\n";
+    on_disk(csv.as_bytes(), |path| {
+        let mut cache = Cache::default();
+        let first = json_of(&cache.answer(path, &Plan::default(), None, &euro()).unwrap());
+        assert_eq!(first["counts"]["error"], 1, "{first}");
+        let held = Arc::clone(&cache.0.as_ref().unwrap().table);
+        let mut plan = first["plan"].clone();
+        plan["corrections"] =
+            json!({"digest":first["digest"],"cells":[{"row":3,"column":2,"value":"0,123"}]});
+        let p = Plan::parse(&plan).unwrap();
+        let next = json_of(&cache.answer(path, &p, None, &euro()).unwrap());
+        assert!(Arc::ptr_eq(&held, &cache.0.as_ref().unwrap().table));
+        assert_eq!(next["counts"]["ready"], 3, "{next}");
+        assert_eq!(next["rows"][1]["cells"][2], "bad");
+        assert_eq!(next["booked"][1]["amount"], "0.123");
+        assert_eq!(next["plan"], plan);
+        let done = import_table(csv.as_bytes(), "a.csv", &p, &euro()).unwrap();
+        assert_eq!(done.rows.len(), 3);
+        assert!(done.settled.key.is_none());
+        for (row, col) in [(1, 2), (4, 1), (3, 3), (5, 2)] {
+            let mut bad = p.clone();
+            bad.edits.insert((row, col), "7".into());
+            assert!(cache.answer(path, &bad, None, &euro()).is_err());
+        }
+        for value in ["1,2.3", "1e5", "--1", "NaN", "1 SOL", ""] {
+            plan["corrections"]["cells"][0]["value"] = json!(value);
+            assert!(Plan::parse(&plan).is_err());
+        }
+        let other = csv.replace("bad", "1.5");
+        std::fs::write(path, &other).unwrap();
+        assert!(cache.answer(path, &p, None, &euro()).is_err());
+        assert!(import_table(other.as_bytes(), "a.csv", &p, &euro()).is_err());
+        let next = json_of(&cache.answer(path, &Plan::default(), None, &euro()).unwrap());
+        assert_ne!(first["digest"], next["digest"]);
+        assert_eq!(next["booked"][1]["amount"], "1.5");
+    })
+}
+
+#[test]
+fn errors_have_a_place_even_when_questions_would_fill_the_sample() {
+    let csv = "Date,Type,Amount BTC\n2025-01-03,Umbuchung,1\n2025-01-04,Deposit,bad\n2025-01-05,Verwahrung,2\n";
+    on_disk(csv.as_bytes(), |path| {
+        let sample = |n| json_of(&answer(path, &Plan::default(), Some(n), &euro()).unwrap());
+        assert_eq!(sample(1)["booked"][0]["row"], 3);
+        assert_eq!(booked(&sample(2), "status"), ["open", "error"]);
+    });
+}
+
+#[test]
+fn chunked_preview_keeps_late_errors_and_checks_units_beyond_the_sample() {
+    let csv = format!(
+        "Date,Type,Amount,Ticker\n{}2025-01-04,Deposit,2,SOL\n2025-01-05,Deposit,bad,ETH\n",
+        "2025-01-03,Deposit,0.12,ETH\n".repeat(4097)
+    );
+    let answer = suggest(&csv);
+    assert_eq!(answer["counts"]["ready"], 4098);
+    assert_eq!(answer["counts"]["error"], 1);
+    assert_eq!(answer["booked"][SAMPLE - 1]["row"], 4100);
+    assert!(answer["columns"][2]["unit"].is_null());
+}
+
+#[test]
+fn equally_plausible_columns_wait_for_an_explicit_choice() {
+    for (header, row, role, selected) in [
+        (
+            "Date,Type,Amount,Change,Ticker",
+            "2025-01-03,Deposit,1,2,PEPE",
+            "amount",
+            3,
+        ),
+        (
+            "Date,Type,Asset,Ticker,Amount",
+            "2025-01-03,Deposit,ETH,PEPE,2",
+            "asset",
+            3,
+        ),
+    ] {
+        let text = format!("{header}\n{row}\n");
+        let preview = suggest(&text);
+        assert_eq!(preview["blocked"], format!("{role}_choice"), "{preview}");
+        for index in [2, 3] {
+            assert_eq!(preview["columns"][index]["candidate"], true);
+        }
+        let mut plan = preview["plan"].clone();
+        assert_eq!(field(&preview, 2), "ignore");
+        assert_eq!(field(&preview, 3), "ignore");
+        assert_eq!(ask(&text, plan.clone(), &euro())["counts"]["ready"], 0);
+        plan["columns"][selected]["field"] = json!(role);
+        let picked = ask(&text, plan, &euro());
+        assert_eq!(picked["counts"]["ready"], 1, "{picked}");
+        assert_eq!(booked(&picked, "asset"), ["PEPE"]);
+        assert_eq!(booked(&picked, "amount"), ["2"]);
+    }
+}

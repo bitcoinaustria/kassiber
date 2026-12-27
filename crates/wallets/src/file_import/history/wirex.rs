@@ -11,10 +11,19 @@ pub(super) const PROVIDER: Provider = Provider {
 
 fn normalize_header(header: &mut [String]) -> Checked<()> {
     let expected = ["#", "", "time", "amount", "available"];
-    if !header.iter().map(|s| river::column(s)).eq(expected) {
+    if !header
+        .iter()
+        .filter(|s| !csv::annotation(s))
+        .map(|s| river::column(s))
+        .eq(expected)
+    {
         return Err("columns");
     }
-    header[1] = "transfer direction".into();
+    let direction = header
+        .iter_mut()
+        .find(|h| river::column(h).is_empty())
+        .ok_or("columns")?;
+    *direction = "transfer direction".into();
     Ok(())
 }
 

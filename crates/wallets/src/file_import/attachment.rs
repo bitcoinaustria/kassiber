@@ -635,14 +635,14 @@ pub fn batch_effects(
 
 /// `_file_snapshot(source_file)`: one read of the staged file's bytes,
 /// hashed and copied under its own basename into a private directory.
-struct FileSnapshot {
-    path: std::path::PathBuf,
-    sha256: String,
+pub(super) struct FileSnapshot {
+    pub(super) path: std::path::PathBuf,
+    pub(super) sha256: String,
     size: usize,
     _temp: Temp,
 }
 
-fn snapshot(source_file: &str) -> Result<FileSnapshot, AppError> {
+pub(super) fn snapshot(source_file: &str) -> Result<FileSnapshot, AppError> {
     let limit = analysis::MAX_ANALYZE_BYTES;
     let mut payload = Vec::new();
     std::fs::File::open(source_file)
@@ -698,8 +698,14 @@ pub(super) fn with_matched_table<T>(
     source: &str,
     action: impl FnOnce(&str) -> Result<T, AppError>,
 ) -> Result<T, AppError> {
+    checked_snapshot(&snapshot(source)?, action)
+}
+
+pub(super) fn checked_snapshot<T>(
+    file: &FileSnapshot,
+    action: impl FnOnce(&str) -> Result<T, AppError>,
+) -> Result<T, AppError> {
     use super::workbook::{keys, Artifacts, Workbook};
-    let file = snapshot(source)?;
     let path = file.path.to_string_lossy();
     if let Err(refusal) = reject_wallet_material(&path) {
         let named = keys::masked(basename(&path)) != basename(&path);
