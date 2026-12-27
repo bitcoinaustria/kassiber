@@ -62,6 +62,7 @@ fn names(dir: &Path) -> Vec<String> {
 #[test]
 fn cli_exports_carry_a_code_and_refused_ones_leave_nothing() {
     let book = sandbox("reports");
+    book.sql("DELETE FROM journal_quarantines");
     let out = book.path("out");
     std::fs::create_dir(&out).unwrap();
     let mut kinds = Vec::new();
@@ -244,6 +245,7 @@ fn no_export_kind_is_left_out() {
 #[test]
 fn disabling_qr_also_omits_the_embedded_page() {
     let book = sandbox("reports");
+    book.sql("DELETE FROM journal_quarantines");
     let file = book.path("plain.pdf");
     let output = book.machine(&[
         "reports",

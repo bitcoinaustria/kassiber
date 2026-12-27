@@ -149,7 +149,7 @@ fn merge(row: &mut Value, fields: Value) {
         }
     }
 }
-struct Period {
+pub(super) struct Period {
     year: i64,
     /// The book calendar's zone; `None` is UTC.
     zone: Option<&'static str>,
@@ -166,7 +166,7 @@ impl Period {
     }
     /// The handoff period of the book `profile`: its own tax year when it
     /// has one.
-    fn of(conn: &Connection, profile: &Value, year: i64) -> Result<Self> {
+    pub(super) fn of(conn: &Connection, profile: &Value, year: i64) -> Result<Self> {
         Self::with_book(profile, year, crate::tax_years::book_cut(conn, profile)?)
     }
     fn with_book(
@@ -228,7 +228,7 @@ impl Period {
             .ok_or_else(|| AppError::new("internal_error", "date value out of range"))?;
         Ok((date[..4].parse().unwrap(), date[..10].into()))
     }
-    fn position(&self, raw: &str) -> Result<i64> {
+    pub(super) fn position(&self, raw: &str) -> Result<i64> {
         Ok((self.date(raw)?.0 - self.year).signum())
     }
 }

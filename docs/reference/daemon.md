@@ -96,6 +96,13 @@ export kinds (`export_pdf`, `export_xlsx`, `export_csv`, `export_summary_pdf`,
 Rendered wealth statements show provisional figures when selected
 sources fall short of the cutoff. The read model's `isDraft` still reports
 draft admission separately.
+Final exports of the full, summary, Austrian and capital-gains reports fail with
+`report_quarantined` while a quarantined transaction dated up to the report's
+last day is missing from the figures. An earlier year's blocks as well, because
+its cost basis carries forward; a later one does not. A payment without a
+confirmation blocks no period. The details hold the `count` and up to 20
+`transactions`. The CLI and `ui.reports.preview_layout` refuse alike. A draft is
+not refused and lists them among its open issues.
 For `ui.reports.export_exit_tax_pdf`, a managed filename includes `-draft`
 when the estimate has missing market prices or quarantined rows. This
 reflects the PDF watermark. Only an explicit draft request allows draft

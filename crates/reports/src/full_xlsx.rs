@@ -317,6 +317,8 @@ mod tests {
              VALUES('sp','ws','p','Silent','silent-payment','{\"sp_descriptor\":\"sp(material)\"}','fixed')",
         )
         .unwrap();
+        conn.execute_batch("DELETE FROM journal_quarantines")
+            .unwrap();
         let args = dict::<&str>([]);
         let export =
             || export_request::execute(conn, "ui.reports.export_xlsx", &args, root.path(), &Fixed);
@@ -357,6 +359,8 @@ mod tests {
         conn.execute_batch(include_str!("../tests/data/book.sql"))
             .unwrap();
         conn.execute_batch("UPDATE profiles SET tax_country='at' WHERE id='p'")
+            .unwrap();
+        conn.execute_batch("DELETE FROM journal_quarantines")
             .unwrap();
         let args = dict::<&str>([]);
         let result =
