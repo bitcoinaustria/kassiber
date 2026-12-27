@@ -73,10 +73,13 @@ pub fn recorded<'a>(app: &App, o: &'a Open) -> &'a str {
     code(marked(app, o), o)
 }
 
-pub fn label_text(code: &str) -> String {
+pub fn label_text(code: &str, r: &Value) -> String {
+    let incoming = draft::f(r, "amountSat").is_some_and(|n| n > 0.);
     match code {
+        COLLATERAL if incoming => t("transactions:collateral.received"),
         COLLATERAL => t("transactions:classification.loanCollateral"),
-        BORROWED => t("transactions:classification.borrowedBtc"),
+        BORROWED if incoming => t("transactions:table.row.collateral.principalReceivedAccounting"),
+        BORROWED => t("transactions:table.row.collateral.principalRepaidAccounting"),
         code => draft::label_text(code),
     }
 }
@@ -125,6 +128,8 @@ fn confirm(app: &mut App, serial: u64, pick: Loan, role: Option<&'static str>) {
         || o.saving
         || o.busy.loan
         || pending(app, o) != Some(pick)
+        || (marked(app, o) == Some(Loan::Collateral)
+            && o.record.as_ref().is_some_and(|r| s(r, "asset") == "BTC"))
         || o.record
             .as_ref()
             .is_none_or(|r| refused(app, o, pick, r).is_some())
@@ -156,6 +161,10 @@ pub(super) fn unmarked(app: &mut App, to: &super::Target) {
 }
 
 pub(super) fn panel(tk: &Tk, title: String) -> El {
+    panel_frame(tk).child(text(title).font(tk.tsm(600.0)).color(tk.fg).wrap())
+}
+
+pub(super) fn panel_frame(tk: &Tk) -> El {
     col()
         .key("txd-loan-panel")
         .w_full()
@@ -163,7 +172,6 @@ pub(super) fn panel(tk: &Tk, title: String) -> El {
         .padding(tk.r(0.75))
         .radius(tk.r(0.625))
         .border(1.0, tk.border)
-        .child(text(title).font(tk.tsm(600.0)).color(tk.fg).wrap())
 }
 
 pub(super) fn hint(tk: &Tk, msg: String) -> El {
@@ -187,13 +195,13 @@ fn refused(app: &App, o: &Open, pick: Loan, r: &Value) -> Option<&'static str> {
 }
 
 /// What the dropdown's loan entries need below it: a confirmation, a reason, or the state.
-pub fn view(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
+pub fn view(app: &App, tk: &Tk, o: &Open, r: &Value, footer: &mut Option<El>) -> Option<El> {
     let incoming = draft::f(r, "amountSat").unwrap_or(0.0) >= 0.0;
     let bitcoin = s(r, "asset") == "BTC";
     let Some(pick) = pending(app, o) else {
         // Collateral shows its balance; an unmarked receipt may be offered as a return.
         let review = (marked(app, o) != Some(Loan::Borrowed))
-            .then(|| collateral::view(app, tk, o, r))
+            .then(|| collateral::view(app, tk, o, r, footer))
             .flatten();
         return review.or_else(|| {
             let mark = super::tabs::loan_of(app, o.id()?)?;
@@ -203,10 +211,10 @@ pub fn view(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
     if let Some(reason) = refused(app, o, pick, r) {
         return Some(hint(tk, t(reason)));
     }
-    if pick == Loan::Collateral && bitcoin {
+    if bitcoin && (pick == Loan::Collateral || marked(app, o) == Some(Loan::Collateral)) {
         return match collateral::unavailable(app, o, r) {
             Some(reason) => Some(hint(tk, t(reason))),
-            None => collateral::view(app, tk, o, r),
+            None => collateral::view(app, tk, o, r, footer),
         };
     }
     let (role, title, effect, action) = match (pick, incoming) {
@@ -320,6 +328,7 @@ mod tests {
                 o,
                 o.record.as_ref().unwrap(),
                 &mut Vec::new(),
+                &mut None,
             )
         });
         let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));

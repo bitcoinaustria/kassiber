@@ -8,7 +8,7 @@ use super::Open;
 use super::draft::{self, f, opt_s, s};
 use crate::app::App;
 use crate::format;
-use crate::i18n::{t, tr};
+use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::ic;
@@ -57,6 +57,7 @@ pub fn linked(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
     // Unpair, pairing review and loan links are wired by the Transactions page; the Review page
     // wires pairing review always and Unpair only for a pair that is one of its cases.
     let host = super::host_loans(app);
+    let loan = super::tabs::loan_of(app, s(r, "id")).filter(|_| host);
     let review = super::review_host(app).is_some();
     // `space-y-3`.
     let mut body = col().key("txd-linked").w_full().gap(tk.r(0.75));
@@ -207,6 +208,8 @@ pub fn linked(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
             }
             body = body.child(c);
         }
+        // A marked loan has its own linking controls. Pairing would conflict with the mark.
+        None if loan.is_some() => {}
         None => {
             // One line: no pair (what a pair is behind the info mark), and the way to link one.
             let id = s(r, "id").to_owned();
@@ -258,7 +261,7 @@ pub fn linked(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
         }
     }
     // Loan legs (the Transactions page passes `loanMark`).
-    if let Some(mark) = super::tabs::loan_of(app, s(r, "id")).filter(|_| host) {
+    if let Some(mark) = loan.filter(|_| !hide) {
         let loan_id = s(&mark, "loan_id").to_owned();
         let all = app.detail.loans.clone().unwrap_or_default();
         let linked: Vec<&Value> = all
@@ -271,22 +274,25 @@ pub fn linked(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
             .collect();
         let mut c = ledger_table(tk)
             .key("txd-loan")
-            .child(ledger_header(
-                tk,
-                &I::COINS,
-                &t("transactions:linked.loanLegs"),
-                None,
-                (!loan_id.is_empty()).then(|| {
-                    outline_badge_2xs(
-                        tk,
-                        &tr(
-                            "transactions:linked.loanId",
-                            &[("id", &short_loan(&loan_id))],
+            .child(
+                ledger_header(
+                    tk,
+                    &I::COINS,
+                    &tc("transactions:linked.loanLegs", linked.len() + 1, &[]),
+                    None,
+                    (!loan_id.is_empty()).then(|| {
+                        outline_badge_2xs(
+                            tk,
+                            &tr(
+                                "transactions:linked.loanId",
+                                &[("id", &short_loan(&loan_id))],
+                            )
+                            .to_uppercase(),
                         )
-                        .to_uppercase(),
-                    )
-                }),
-            ))
+                    }),
+                )
+                .flex_wrap(),
+            )
             .child(ledger_row(
                 tk,
                 &t("transactions:linked.loanThisLeg"),
@@ -300,7 +306,10 @@ pub fn linked(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                 "{}{}",
                 opt_s(m, "description").unwrap_or_else(|| short_loan(s(m, "transaction_id"))),
                 opt_s(m, "occurred_at")
-                    .map(|d| format!(" · {d}"))
+                    .map(|d| format!(
+                        " · {}",
+                        format::Day::parse(&d).map_or(d, |day| day.long_ui())
+                    ))
                     .unwrap_or_default()
             );
             col()
@@ -330,7 +339,8 @@ pub fn linked(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                     .child(
                         text(t("transactions:linked.noLoanLinks"))
                             .font(tk.txs(400.0))
-                            .color(tk.muted_fg),
+                            .color(tk.muted_fg)
+                            .wrap(),
                     ),
             );
         }
@@ -347,13 +357,18 @@ pub fn linked(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                     .child(outline_badge_2xs(tk, &t("transactions:linked.loanLinked"))),
             );
         }
+        // BTC collateral uses the reviewed Classify flow. Other assets and
+        // principal payments can still link an unassigned leg of the same kind.
+        let principal = s(&mark, "role").starts_with("loan_principal_");
         let candidates: Vec<&Value> = all
             .iter()
             .filter(|m| {
-                s(m, "transaction_id") != s(r, "id")
-                    && (loan_id.is_empty() || s(m, "loan_id") != loan_id)
+                (principal || s(r, "asset") != "BTC")
+                    && s(m, "role").starts_with("loan_principal_") == principal
+                    && s(m, "asset") == s(&mark, "asset")
+                    && s(m, "transaction_id") != s(r, "id")
+                    && (loan_id.is_empty() || s(m, "loan_id").is_empty())
             })
-            .take(6)
             .collect();
         if !candidates.is_empty() {
             // `border-t bg-muted/30 px-3 py-2`, cards `rounded-md border bg-background px-2 py-1.5`.
@@ -407,6 +422,28 @@ pub fn linked(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                 );
             }
             c = c.child(cand);
+        }
+        if s(&mark, "role").starts_with("collateral_") && s(r, "asset") == "BTC" {
+            c = c.child(
+                row().padding(tk.r(0.5)).child(
+                    crate::ui::button::button_trailing(
+                        tk,
+                        "txd-loan-classify",
+                        super::widgets::Variant::Ghost,
+                        super::widgets::Size::Sm,
+                        None,
+                        &t("transactions:collateral.viewLoan"),
+                        &I::ARROW_RIGHT,
+                        true,
+                    )
+                    .on_press(|a: &mut App| {
+                        if let Some(o) = a.detail.open.as_mut() {
+                            o.tab = super::Tab::Classify;
+                            o.collateral.expanded = true;
+                        }
+                    }),
+                ),
+            );
         }
         body = body.child(c);
     }

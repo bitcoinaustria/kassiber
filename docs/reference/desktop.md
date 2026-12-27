@@ -997,12 +997,31 @@ in the header's menu. The label list shows what fits the direction, in fixed gro
 all** lists the rest, and a label that is set always stays listed. Labels only
 help to filter. One that sounds like a tax treatment, such as a gift or an
 unlinked transfer, points to the tab that decides it.
-On the Transactions page the list also has **Loan collateral** and **Borrowed
-BTC**. These do change the tax treatment, so each asks for a confirmation below
-the list instead of waiting for Save. The direction decides whether it means
-posted or returned, received or paid back. Picking another label removes the
-loan mark after the same confirmation. A linked transfer or swap cannot be a
-loan.
+For outgoing BTC, choose **Loan collateral** or **Borrowed BTC paid back**.
+For incoming BTC, choose **Collateral returned** or **Borrowed BTC received**.
+These entries affect tax treatment. A linked transfer or swap cannot be a loan.
+
+For collateral, use the **Loan** field to select an existing loan or choose
+**+ New loan** for a separate pledge. A new pledge can have a name. Selecting
+an existing loan for an outgoing payment adds to its collateral. For a return,
+check the loan even when the amount matches or the local transaction graph
+suggests one. Longer lists offer search by name, date or amount.
+
+A saved payment shows the outstanding collateral below **Loan**. Expand
+**Loan history** to see payments in date order, open another payment, or edit
+the name. The signs show changes in pledged collateral. A fully returned
+pledge shows a confirmation when its history balances without a review flag.
+**Linked** opens related payments in **Classify**.
+
+Choose another **Loan** to move a payment, or change **Label** to remove the
+mark. Only confirmation changes the book. When a return depends on that
+payment, its loan field appears alongside the preview. Expand **Loan history**
+to include other payments. Each payment moves in full. All payments set to
+**New loan** go to one new loan. Unchanged payments stay with the original
+loan. A warning identifies the first unfunded return and the amount missing.
+Review the affected balances and confirm at the bottom of the panel.
+Cancelling discards the draft.
+
 **Pricing** selects the valuation source. The headline, unit prices and
 currency toggle use the transaction's asset. Bitcoin and L-BTC can show the
 current value at the book's Bitcoin rate. Other assets show their recorded

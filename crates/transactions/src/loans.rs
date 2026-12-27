@@ -95,6 +95,54 @@ fn validate_direction(role: &str, direction: &str) -> Result<()> {
 }
 
 pub fn execute(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Result<Value> {
+    if matches!(command, Command::List { .. }) {
+        return dispatch(conn, scope, command);
+    }
+    // Reads deciding whether a leg can be linked belong under the same writer lock.
+    atomic(conn, || dispatch(conn, scope, command))
+}
+
+fn protect_assignment(mark: &Value, chosen: &str) -> Result<()> {
+    let old = text(mark, "loan_id");
+    if !old.is_empty() && old != chosen && text(mark, "role").starts_with("collateral_") {
+        return Err(AppError::new(
+            "loan_review_required",
+            "Review the collateral assignment before moving it to another loan.",
+        ));
+    }
+    Ok(())
+}
+
+fn protect_removal(
+    conn: &Connection,
+    profile: &str,
+    id: &str,
+    mark: &Value,
+    replacing: bool,
+) -> Result<()> {
+    if !text(mark, "role").starts_with("collateral_") || text(mark, "loan_id").is_empty() {
+        return Ok(());
+    }
+    let groups = collateral(conn, profile)?;
+    let group = groups
+        .iter()
+        .find(|g| g.history.iter().any(|leg| leg.id == id));
+    if group.is_none_or(|g| {
+        if replacing {
+            g.history.len() > 1 || g.name.is_some()
+        } else {
+            g.without(id).is_none()
+        }
+    }) {
+        return Err(AppError::new(
+            "loan_review_required",
+            "Review the existing collateral and its returns before changing this mark.",
+        ));
+    }
+    Ok(())
+}
+
+fn dispatch(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Result<Value> {
     match command {
         Command::List { include_roles } => {
             let marks = rows(conn, "SELECT ll.transaction_id, ll.loan_id, ll.role, ll.note, ll.created_at, t.direction, t.asset, t.amount, t.occurred_at, t.description FROM loan_legs ll JOIN transactions t ON t.id=ll.transaction_id WHERE ll.profile_id=? AND ll.deleted_at IS NULL ORDER BY t.occurred_at DESC, ll.created_at DESC", [scope.profile_id])?;
@@ -138,7 +186,7 @@ pub fn execute(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Resul
                 )
                 .map_err(error)?;
             validate_direction(role, &direction)?;
-            let existing = rows(conn, "SELECT loan_id FROM loan_legs WHERE profile_id=? AND transaction_id=? AND deleted_at IS NULL", [scope.profile_id, &id])?;
+            let existing = rows(conn, "SELECT loan_id,role FROM loan_legs WHERE profile_id=? AND transaction_id=? AND deleted_at IS NULL", [scope.profile_id, &id])?;
             let chosen = loan_id
                 .as_deref()
                 .map(strip)
@@ -151,6 +199,12 @@ pub fn execute(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Resul
                         .filter(|x| !x.is_empty())
                         .map(str::to_owned)
                 });
+            if let Some(mark) = existing.first() {
+                protect_assignment(mark, chosen.as_deref().unwrap_or_default())?;
+                if text(mark, "role") != role {
+                    protect_removal(conn, scope.profile_id, &id, mark, true)?;
+                }
+            }
             let leg_id = uuid(conn)?;
             let timestamp = now(conn)?;
             let note = match note {
@@ -161,17 +215,14 @@ pub fn execute(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Resul
                 ),
                 _ => return Err(AppError::new("validation", "note must be a string or null")),
             };
-            atomic(conn, || {
-                conn.execute("UPDATE loan_legs SET deleted_at=? WHERE profile_id=? AND transaction_id=? AND deleted_at IS NULL", [&timestamp, scope.profile_id, &id]).map_err(error)?;
-                conn.execute("INSERT INTO loan_legs(id,workspace_id,profile_id,transaction_id,loan_id,role,note,deleted_at,created_at) VALUES(?,?,?,?,?,?,?,NULL,?)", params![leg_id, scope.workspace_id, scope.profile_id, id, chosen, role, note, timestamp]).map_err(error)?;
-                invalidate(conn, scope.profile_id)?;
-                Ok(())
-            })?;
+            conn.execute("UPDATE loan_legs SET deleted_at=? WHERE profile_id=? AND transaction_id=? AND deleted_at IS NULL", [&timestamp, scope.profile_id, &id]).map_err(error)?;
+            conn.execute("INSERT INTO loan_legs(id,workspace_id,profile_id,transaction_id,loan_id,role,note,deleted_at,created_at) VALUES(?,?,?,?,?,?,?,NULL,?)", params![leg_id, scope.workspace_id, scope.profile_id, id, chosen, role, note, timestamp]).map_err(error)?;
+            invalidate(conn, scope.profile_id)?;
             Ok(rows(conn, "SELECT * FROM loan_legs WHERE id=?", [&leg_id])?.remove(0))
         }
         Command::Unmark { txid } => {
             let id = resolve(conn, scope.profile_id, txid)?;
-            let existing = rows(conn, "SELECT id FROM loan_legs WHERE profile_id=? AND transaction_id=? AND deleted_at IS NULL", [scope.profile_id, &id])?;
+            let existing = rows(conn, "SELECT id,loan_id,role FROM loan_legs WHERE profile_id=? AND transaction_id=? AND deleted_at IS NULL", [scope.profile_id, &id])?;
             let Some(row) = existing.first() else {
                 return Err(AppError::new(
                     "not_found",
@@ -179,14 +230,19 @@ pub fn execute(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Resul
                 )
                 .with_details(dict([("transaction_id", s(id))])));
             };
-            atomic(conn, || {
-                conn.execute(
-                    "UPDATE loan_legs SET deleted_at=? WHERE id=?",
-                    [now(conn)?.as_str(), text(row, "id")],
-                )
-                .map_err(error)?;
-                invalidate(conn, scope.profile_id)
-            })?;
+            protect_removal(conn, scope.profile_id, &id, row, false)?;
+            conn.execute(
+                "UPDATE loan_legs SET deleted_at=? WHERE id=?",
+                [now(conn)?.as_str(), text(row, "id")],
+            )
+            .map_err(error)?;
+            invalidate(conn, scope.profile_id)?;
+            let loan = text(row, "loan_id");
+            if !loan.is_empty() {
+                conn.execute("DELETE FROM settings WHERE key='loan.name.'||hex(?1)||'.'||hex(?2)
+                  AND NOT EXISTS(SELECT 1 FROM loan_legs WHERE profile_id=?1 AND loan_id=?2 AND deleted_at IS NULL)",
+                  [scope.profile_id, loan]).map_err(error)?;
+            }
             Ok(dict([("unmarked", s(id))]))
         }
         Command::Link { txids, loan_id } => {
@@ -205,7 +261,7 @@ pub fn execute(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Resul
                 )
                 .with_details(dict([("transaction_ids", ids)])));
             }
-            let marks = rows(conn, "SELECT transaction_id,loan_id FROM loan_legs WHERE profile_id=? AND deleted_at IS NULL", [scope.profile_id])?;
+            let marks = rows(conn, "SELECT transaction_id,loan_id,role FROM loan_legs WHERE profile_id=? AND deleted_at IS NULL", [scope.profile_id])?;
             let missing: Vec<_> = unique
                 .iter()
                 .filter(|id| !marks.iter().any(|r| text(r, "transaction_id") == *id))
@@ -237,15 +293,69 @@ pub fn execute(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Resul
                     })
                 })
                 .map_or_else(|| uuid(conn), Ok)?;
-            atomic(conn, || {
-                for id in &unique {
-                    conn.execute("UPDATE loan_legs SET loan_id=? WHERE profile_id=? AND transaction_id=? AND deleted_at IS NULL", [&chosen, scope.profile_id, id]).map_err(error)?;
+            for mark in &marks {
+                if unique.iter().any(|id| id == text(mark, "transaction_id")) {
+                    protect_assignment(mark, &chosen)?;
                 }
-                invalidate(conn, scope.profile_id)
-            })?;
+            }
+            for id in &unique {
+                conn.execute("UPDATE loan_legs SET loan_id=? WHERE profile_id=? AND transaction_id=? AND deleted_at IS NULL", [&chosen, scope.profile_id, id]).map_err(error)?;
+            }
+            invalidate(conn, scope.profile_id)?;
             Ok(dict([("loan_id", s(chosen)), ("transaction_ids", ids)]))
         }
     }
+}
+
+/// Display metadata belongs to the group, independent of the first payment
+/// and its note. Give a standalone pledge a stable identity on first naming.
+pub fn name_group(conn: &Connection, profile: &str, id: &str, name: &str) -> Result<()> {
+    if name.chars().count() > 80 || name.chars().any(char::is_control) {
+        return Err(AppError::new(
+            "validation",
+            "Use a single line of up to 80 characters.",
+        ));
+    }
+    atomic(conn, || {
+        let loan: Option<String> = conn.query_row(
+            "SELECT NULLIF(loan_id,'') FROM loan_legs WHERE profile_id=? AND transaction_id=? AND deleted_at IS NULL AND role='collateral_lock'",
+            [profile,id], |r| r.get(0)).map_err(error)?;
+        let loan = match loan {
+            Some(loan) => loan,
+            None if name.trim().is_empty() => return Ok(()),
+            None => {
+                let loan = uuid(conn)?;
+                conn.execute("UPDATE loan_legs SET loan_id=? WHERE profile_id=? AND transaction_id=? AND deleted_at IS NULL",
+                    [&loan,profile,id]).map_err(error)?;
+                loan
+            }
+        };
+        if name.trim().is_empty() {
+            conn.execute(
+                "DELETE FROM settings WHERE key='loan.name.'||hex(?)||'.'||hex(?)",
+                [profile, &loan],
+            )
+            .map_err(error)?;
+        } else {
+            conn.execute(
+                "INSERT INTO settings(key,value) VALUES('loan.name.'||hex(?)||'.'||hex(?),?)
+              ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                [profile, &loan, name.trim()],
+            )
+            .map_err(error)?;
+        }
+        invalidate(conn, profile)
+    })
+}
+
+#[derive(Clone)]
+pub struct Leg {
+    pub id: String,
+    pub date: String,
+    pub amount: Option<i128>,
+    at: Option<i64>,
+    valid: bool,
+    pub lock: bool,
 }
 
 /// A balance is a reconciliation check over marks. It never grants ownership,
@@ -254,6 +364,8 @@ pub fn execute(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Resul
 pub struct Collateral {
     pub asset: String,
     pub loan: Option<String>,
+    pub name: Option<String>,
+    pub history: Vec<Leg>,
     pub locks: Vec<String>,
     pub returns: Vec<String>,
     pub remaining: i128,
@@ -264,6 +376,82 @@ pub struct Collateral {
 }
 
 impl Collateral {
+    /// Reconcile a proposed set of existing payments with the same ordering
+    /// and balance checks as the saved book. Returns precede simultaneous locks.
+    pub fn regroup(mut legs: Vec<Leg>) -> Self {
+        legs.sort_by(|a, b| {
+            (a.at.is_none(), a.at, a.lock, &a.id).cmp(&(b.at.is_none(), b.at, b.lock, &b.id))
+        });
+        let mut group = Self::default();
+        for leg in legs {
+            group.push(leg);
+        }
+        group
+    }
+
+    pub fn valid_movements(&self) -> bool {
+        self.history
+            .iter()
+            .all(|l| l.valid && l.at.is_some() && l.amount.is_some())
+    }
+
+    pub fn shortfall(&self) -> Option<(&Leg, i128)> {
+        let i = self.balances.iter().position(|(_, balance)| *balance < 0)?;
+        self.valid_movements()
+            .then(|| (&self.history[i], -self.balances[i].1))
+    }
+
+    pub fn kind(&self, leg: &Leg) -> &'static str {
+        if !leg.lock {
+            "return"
+        } else if self.locks.first() == Some(&leg.id) {
+            "initial"
+        } else {
+            "topup"
+        }
+    }
+
+    fn push(&mut self, leg: Leg) {
+        if leg.lock {
+            self.locks.push(leg.id.clone());
+        } else {
+            self.returns.push(leg.id.clone());
+        }
+        if let (Some(amount), Some(at)) = (leg.amount, leg.at) {
+            self.remaining += if leg.lock { amount } else { -amount };
+            self.balances.push((at, self.remaining));
+        } else {
+            self.invalid = true;
+        }
+        self.invalid |= !leg.valid || self.remaining < 0;
+        if self.invalid {
+            self.invalid_transaction
+                .get_or_insert_with(|| leg.id.clone());
+        }
+        self.history.push(leg);
+    }
+
+    /// Removing a return only increases later balances. This also lets a
+    /// reviewer fix several excessive returns one at a time. Removing a
+    /// pledge must leave every remaining return funded at its timestamp.
+    pub fn without(&self, id: &str) -> Option<Self> {
+        let removed = self.history.iter().find(|leg| leg.id == id)?;
+        let mut rest = Self {
+            asset: self.asset.clone(),
+            loan: self.loan.clone(),
+            name: self.name.clone(),
+            ..Self::default()
+        };
+        for leg in self.history.iter().filter(|l| l.id != id) {
+            rest.push(leg.clone());
+        }
+        (!removed.lock || !rest.invalid).then_some(rest)
+    }
+
+    pub fn outstanding(&self) -> bool {
+        self.invalid || self.remaining != 0
+    }
+
     /// An earlier return reduces every subsequent balance. At a tied instant
     /// returns precede locks, so a simultaneous top-up cannot fund a return.
     pub fn can_book(&self, at: i64, amount: i128, send: bool) -> bool {
@@ -296,12 +484,21 @@ impl Collateral {
 
 /// Movement at the wallet boundary, excluding a separately identified miner fee.
 pub fn movement(row: &Value) -> Option<(i128, i64)> {
+    let (amount, at) = movement_parts(row);
+    amount.zip(at)
+}
+
+// Keep a known date even when the amount needs review. A broken top-up
+// must not move ahead of the first pledge or supply a usable balance.
+fn movement_parts(row: &Value) -> (Option<i128>, Option<i64>) {
     use kassiber_custody::{codec, components::review};
     let row = codec::to_json(row);
-    let at = review::instant_micros(&row["occurred_at"]).ok()??;
-    let amounts = review::boundary_amounts(&row).ok()?;
-    let amount = codec::checked_wide(&amounts["principal_msat"])?;
-    (amount > 0 && amounts["fee_msat"].as_i64()? >= 0).then_some((amount, at))
+    let at = review::instant_micros(&row["occurred_at"]).ok().flatten();
+    let amount = review::boundary_amounts(&row).ok().and_then(|amounts| {
+        let principal = codec::checked_wide(&amounts["principal_msat"])?;
+        (principal > 0 && amounts["fee_msat"].as_i64()? >= 0).then_some(principal)
+    });
+    (amount, at)
 }
 
 /// Unlinked marks stand alone. A receipt must not silently close a different
@@ -310,17 +507,17 @@ pub fn collateral(conn: &Connection, profile: &str) -> Result<Vec<Collateral>> {
     let rows = rows(
         conn,
         "SELECT l.transaction_id,l.loan_id,l.role,t.amount,t.fee,t.amount_includes_fee,
-        t.direction,t.asset,t.occurred_at,t.excluded FROM loan_legs l JOIN transactions t
+        t.direction,t.asset,t.occurred_at,t.excluded,
+        (SELECT value FROM settings WHERE key='loan.name.'||hex(l.profile_id)||'.'||hex(l.loan_id)) AS loan_name
+        FROM loan_legs l JOIN transactions t
         ON t.profile_id=l.profile_id AND t.id=l.transaction_id
         WHERE l.profile_id=? AND l.deleted_at IS NULL AND l.role IN ('collateral_lock','collateral_release')
-        ORDER BY l.role DESC,t.id",
+        ORDER BY t.id",
         [profile],
     )?;
     let mut groups = BTreeMap::<_, Collateral>::new();
-    let mut ordered: Vec<_> = rows.iter().map(|r| (movement(r), r)).collect();
-    // At a tied instant a release can only draw on earlier locks.
-    ordered.sort_by_key(|(leg, _)| leg.map(|(_, at)| at));
-    for (leg, row) in ordered {
+    for row in &rows {
+        let (amount, at) = movement_parts(row);
         let id = text(row, "transaction_id");
         let loan = text(row, "loan_id");
         let linked = !loan.is_empty();
@@ -329,30 +526,26 @@ pub fn collateral(conn: &Connection, profile: &str) -> Result<Vec<Collateral>> {
         group.asset = text(row, "asset").to_owned();
         group.loan = linked.then(|| loan.to_owned());
         let lock = text(row, "role") == "collateral_lock";
-        if lock {
-            group.locks.push(id.to_owned())
-        } else {
-            group.returns.push(id.to_owned())
-        }
-        let Some((amount, at)) = leg else {
-            group.invalid = true;
-            group
-                .invalid_transaction
-                .get_or_insert_with(|| id.to_owned());
-            continue;
-        };
-        group.invalid |= get(row, "excluded") != Some(&Value::from(0))
-            || text(row, "direction") != if lock { "outbound" } else { "inbound" };
-        group.remaining += if lock { amount } else { -amount };
-        group.invalid |= group.remaining < 0;
-        if group.invalid {
-            group
-                .invalid_transaction
-                .get_or_insert_with(|| id.to_owned());
-        }
-        group.balances.push((at, group.remaining));
+        group.name = get(row, "loan_name").and_then(string).map(str::to_owned);
+        group.history.push(Leg {
+            id: id.into(),
+            date: text(row, "occurred_at").into(),
+            amount,
+            at,
+            valid: get(row, "excluded") == Some(&Value::from(0))
+                && text(row, "direction") == if lock { "outbound" } else { "inbound" },
+            lock,
+        });
     }
-    Ok(groups.into_values().collect())
+    Ok(groups
+        .into_values()
+        .map(|g| Collateral {
+            asset: g.asset,
+            loan: g.loan,
+            name: g.name,
+            ..Collateral::regroup(g.history)
+        })
+        .collect())
 }
 
 pub fn needs_review(conn: &Connection, profile: &str) -> Result<bool> {
@@ -368,7 +561,7 @@ pub fn first_unresolved(conn: &Connection, profile: &str) -> Result<Option<Colla
 fn open_locks(conn: &Connection, profile: &str, marks: &[Value]) -> Result<Vec<Value>> {
     let mut open = BTreeMap::new();
     for group in collateral(conn, profile)? {
-        if group.remaining != 0 || group.invalid {
+        if group.outstanding() {
             for id in group.locks {
                 open.insert(id, group.remaining);
             }

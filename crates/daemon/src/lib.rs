@@ -1546,7 +1546,21 @@ impl Daemon {
             if let Some(locked) = self.open_lazily(&request_id)? {
                 return Ok((Some(locked), false));
             }
-            let payload = loans::execute(self.book_mut()?.as_mut(), &kind_text, args.as_ref())?;
+            let payload = if matches!(kind_text.as_str(), "ui.loans.review" | "ui.loans.apply")
+                && args.as_ref().and_then(|a| get(a, "correction")).is_some()
+            {
+                let scope = checked_scope.as_ref().ok_or_else(|| {
+                    AppError::new("validation", "Expected book scope is required")
+                })?;
+                loans::correction(
+                    self.book_mut()?.as_mut(),
+                    &kind_text,
+                    args.as_ref().unwrap(),
+                    scope,
+                )?
+            } else {
+                loans::execute(self.book_mut()?.as_mut(), &kind_text, args.as_ref())?
+            };
             return Ok((
                 Some(with_request_id(success(&kind_text, payload), &request_id)),
                 false,

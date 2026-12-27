@@ -251,7 +251,15 @@ fn connector(c: &Ctx, receipt: &Receipt, width: f32, record: &Value) -> El {
         .a11y_hidden()
 }
 
-pub fn flow(c: &Ctx, record: &Value, receipt: Receipt, width: f32) -> El {
+pub fn flow(c: &Ctx, record: &Value, mut receipt: Receipt, width: f32) -> El {
+    // A trade-like source label cannot turn a marked loan into a sale or a purchase.
+    if matches!(receipt.kind, Kind::Buy | Kind::Sell)
+        && field(record, "id")
+            .and_then(|id| crate::txdetail::tabs::loan_of(c.app, id))
+            .is_some()
+    {
+        receipt.kind = Kind::Exchange;
+    }
     let tk = c.tk;
     let Details { sides: [a, b], fee } = receipt.details(record, c.hide);
     let side = |s: Side, right: bool| {

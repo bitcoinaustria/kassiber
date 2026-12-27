@@ -51,13 +51,20 @@ establish a fee, sale or liquidation. Monitor the loan on its platform.
 
 ## Booking a security deposit and its return
 
-Open the outgoing BTC transaction in **Transactions → Classify**, choose the
-label **Loan collateral**, review the amount and confirm either a new pledge or
-a top-up. Open the receipt to confirm its source. Any active BTC movement
-qualifies, whatever its displayed type, unless it is linked as a transfer or
-swap, failed or opens a channel. A borrowed BTC mark can be changed to
-collateral in the same review. Existing marks can be grouped under **Linked**
-or with `loans link`. Review partial returns in
+Open the outgoing BTC transaction in **Transactions → Classify**. Post
+collateral for a new loan or choose an existing pledge to top up. A name is
+optional and never selects a group. An active BTC movement qualifies
+regardless of displayed type unless it is linked as a transfer or swap,
+failed or opens a channel. A borrowed BTC mark can be changed to collateral
+in the same review. Open the receipt to confirm its source.
+
+**Classify** shows the chronological history and balance. Changing a
+payment's assignment previews the effect on each affected group.
+The desktop can correct a pledge, its top-ups and its returns together.
+All affected returns must be funded in the resulting history before the
+group of changes can be confirmed. Individual removal still supports
+repairing excessive returns one at a time. The CLI can link
+unassigned marks with `loans link`. Review partial returns in
 any order. Each return must fit the balance at its timestamp and leave every
 later balance nonnegative. A top-up must precede the return it covers.
 
@@ -81,7 +88,7 @@ per-asset pool, so no per-account balance can go negative.
 ## Surface
 
 - Storage: one row per mark in `loan_legs` (`transaction_id`, `role`, optional
-  `loan_id`); journal processing reads only `(transaction_id → role)`.
+  `loan_id`). Optional names use local settings keyed by the book and stable loan ID.
   Reconciliation uses `loan_id` and asset to check [report readiness](../reference/tax.md#loan-collateral).
 - Engine: none. Custody interpretation (`crates/custody/src/interpretation/`)
   reports marked legs as non-event transactions, which the finalized tax

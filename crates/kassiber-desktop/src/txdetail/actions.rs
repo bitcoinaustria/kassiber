@@ -819,6 +819,9 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
                         e
                     }),
                 ),
+                None if r.data["corrected"] == true => {
+                    toast_ok(app, "transactions:correction.saved", None)
+                }
                 None if tag == "txd.loan_mark" => toast_ok(
                     app,
                     "transactions:notification.loanMarked.title",
