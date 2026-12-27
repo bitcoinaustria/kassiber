@@ -78,7 +78,12 @@ fn state(t: &mut Transcript, sandbox: &Sandbox, keys: &[(&str, &str)], explicit:
             format!("{:?}\n", std::fs::read(&database).unwrap())
         } else {
             let key = keys.iter().find(|(p, _)| *p == name).map(|(_, k)| *k);
-            dump_at(&data, key)
+            let rows = dump_at(&data, key);
+            if key.is_some() {
+                crate::shell::check_new_encrypted_project(&rows)
+            } else {
+                rows
+            }
         };
         t.section(&format!("project {name}"), &sandbox.scrub(&body));
     }
