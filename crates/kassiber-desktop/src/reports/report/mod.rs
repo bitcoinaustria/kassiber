@@ -17,7 +17,7 @@ pub(crate) mod blockers;
 pub(super) mod country;
 pub(crate) use country::disclosure;
 pub mod extra;
-mod files;
+pub(in crate::reports) mod files;
 pub mod model;
 pub(crate) mod print;
 mod view;
@@ -144,6 +144,27 @@ pub enum StatusTone {
 pub struct Quarantine {
     pub count: usize,
     pub rows: Vec<Value>,
+}
+
+impl Quarantine {
+    /// The transactions a refused export or preview names.
+    pub fn refused(error: &Value) -> Option<Quarantine> {
+        matches!(
+            error["code"].as_str(),
+            Some(
+                "transaction_export_quarantined"
+                    | "year_handoff_quarantined"
+                    | "report_quarantined"
+            )
+        )
+        .then(|| Quarantine {
+            count: error["details"]["count"].as_u64().unwrap_or(0) as usize,
+            rows: error["details"]["transactions"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default(),
+        })
+    }
 }
 
 /// `ReportExportStatus`: the last export's outcome, kept beside the files.
@@ -1033,17 +1054,7 @@ fn on_export(app: &mut App, r: &Reply) {
     if let Some(message) = &r.error {
         let e = &r.error_detail;
         let code = e["code"].as_str().unwrap_or("");
-        let quarantine = matches!(
-            code,
-            "transaction_export_quarantined" | "year_handoff_quarantined"
-        )
-        .then(|| Quarantine {
-            count: e["details"]["count"].as_u64().unwrap_or(0) as usize,
-            rows: e["details"]["transactions"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default(),
-        });
+        let quarantine = Quarantine::refused(e);
         let title = t(if quarantine.is_some() {
             "chrome:notifications.feedback.reportExportBlocked"
         } else {
@@ -1064,6 +1075,7 @@ fn on_export(app: &mut App, r: &Reply) {
                 "report_freshness_blocked"
                     | "year_handoff_quarantined"
                     | "transaction_export_quarantined"
+                    | "report_quarantined"
                     | "custody_quantity_unresolved"
                     | "custody_component_incomplete"
             ) || lower.contains("fresh journals")
@@ -1537,8 +1549,8 @@ fn scene_blocked(a: &mut App) {
         quarantine: Some(Quarantine {
             count: 2,
             rows: vec![
-                json!({"transaction_id": "5f0db9cd8a1b2c3d4e5f60718293a4b5c6d7e8f9", "wallet": "Spending", "occurred_at": "2025-03-02T10:00:00Z", "reason": "missing_price"}),
-                json!({"transaction_id": "ef6b457e9a8b7c6d5e4f30211203f4e5d6c7b8a9", "wallet": "Treasury", "occurred_at": "2025-04-11T08:15:00Z", "reason": "unpaired_transfer"}),
+                json!({"transaction_id": "5f0db9cd8a1b2c3d4e5f60718293a4b5c6d7e8f9", "wallet": "Spending", "occurred_at": "2025-03-02T10:00:00Z", "reason": "missing_spot_price"}),
+                json!({"transaction_id": "ef6b457e9a8b7c6d5e4f30211203f4e5d6c7b8a9", "wallet": "Treasury", "occurred_at": "2025-04-11T08:15:00Z", "reason": "ownership_transfer_source_missing"}),
             ],
         }),
     });
@@ -1715,8 +1727,8 @@ pub const SCENES: &[super::Scene] = &[
             quarantine: Some(Quarantine {
                 count: 2,
                 rows: vec![
-                    json!({"transaction_id": "5f0db9cd8a1b2c3d4e5f60718293a4b5c6d7e8f9", "wallet": "Spending", "occurred_at": "2025-03-02T10:00:00Z", "reason": "missing_price"}),
-                    json!({"transaction_id": "ef6b457e9a8b7c6d5e4f30211203f4e5d6c7b8a9", "wallet": "Treasury", "occurred_at": "2025-04-11T08:15:00Z", "reason": "unpaired_transfer"}),
+                    json!({"transaction_id": "5f0db9cd8a1b2c3d4e5f60718293a4b5c6d7e8f9", "wallet": "Spending", "occurred_at": "2025-03-02T10:00:00Z", "reason": "missing_spot_price"}),
+                    json!({"transaction_id": "ef6b457e9a8b7c6d5e4f30211203f4e5d6c7b8a9", "wallet": "Treasury", "occurred_at": "2025-04-11T08:15:00Z", "reason": "ownership_transfer_source_missing"}),
                 ],
             }),
         });

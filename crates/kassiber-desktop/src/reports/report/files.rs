@@ -1329,7 +1329,12 @@ fn txid_el(tk: &Tk, id: &str, hidden: bool) -> El {
 const TXID_MAX_REM: f32 = 9.0;
 
 /// `QuarantineExportBlockNotice`.
-fn quarantine_notice(tk: &Tk, q: &super::Quarantine, draft_fmt: Option<Fmt>, hidden: bool) -> El {
+pub(in crate::reports) fn quarantine_notice(
+    tk: &Tk,
+    q: &super::Quarantine,
+    draft_fmt: Option<Fmt>,
+    hidden: bool,
+) -> El {
     let amber = hexc(if tk.dark { "#fbbf24" } else { "#d97706" });
     let mut c = col()
         .w_full()
@@ -1384,37 +1389,45 @@ fn quarantine_notice(tk: &Tk, q: &super::Quarantine, draft_fmt: Option<Fmt>, hid
             .filter(|s| !s.is_empty())
             .or_else(|| tx["transaction_ref"].as_str())
             .unwrap_or("");
+        let line = row()
+            .w_full()
+            .gap(tk.r(0.75))
+            .center_y()
+            .child(
+                text(medium_date(tx["occurred_at"].as_str().unwrap_or("")))
+                    .font(super::widgets::tnum(tk.txs(400.0)))
+                    .color(tk.muted_fg),
+            )
+            .child(
+                row()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(tk.r(0.5))
+                    .child(
+                        revealed(tx["wallet"].as_str().unwrap_or(""), Cut::Middle)
+                            .font(tk.txs(500.0))
+                            .color(tk.fg),
+                    )
+                    .child(txid_el(tk, id, hidden)),
+            );
+        // The cause has a line of its own: beside the wallet it would cut the name.
+        let cause = text(crate::review::model::reason_title(
+            tx["reason"].as_str().unwrap_or(""),
+        ))
+        .font(tk.txs(400.0))
+        .color(tk.muted_fg)
+        .wrap()
+        .w_full();
         list = list.child(
-            row()
+            col()
                 .w_full()
                 .px(tk.r(0.5))
                 .py(tk.r(0.375))
-                .gap(tk.r(0.75))
-                .center_y()
+                .gap(tk.r(0.125))
                 .radius(tk.r(0.375))
                 .fill(tk.background.alpha(0.6))
-                .child(
-                    text(medium_date(tx["occurred_at"].as_str().unwrap_or("")))
-                        .font(super::widgets::tnum(tk.txs(400.0)))
-                        .color(tk.muted_fg),
-                )
-                .child(
-                    row()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(tk.r(0.5))
-                        .child(
-                            revealed(tx["wallet"].as_str().unwrap_or(""), Cut::Middle)
-                                .font(tk.txs(500.0))
-                                .color(tk.fg),
-                        )
-                        .child(txid_el(tk, id, hidden)),
-                )
-                .child(
-                    text(tx["reason"].as_str().unwrap_or("").to_owned())
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg),
-                ),
+                .child(line)
+                .child(cause),
         );
     }
     c = c.child(list);

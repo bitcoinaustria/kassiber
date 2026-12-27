@@ -459,6 +459,14 @@ fn reason_cause(reason: &str) -> Option<&'static str> {
     })
 }
 
+/// The cause's title alone, for a list outside Review.
+pub fn reason_title(reason: &str) -> String {
+    t(&match reason_cause(reason) {
+        Some(cause) => format!("journals:quarantine.cause.{cause}.title"),
+        None => "journals:quarantine.cause.category.needs_decision.title".to_owned(),
+    })
+}
+
 fn blocker_cause(code: &str) -> Option<&'static str> {
     Some(match code {
         "custody_gap_review_required" => "gapHold",

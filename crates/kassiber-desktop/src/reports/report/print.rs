@@ -714,6 +714,9 @@ pub(crate) fn reply(app: &mut App, r: &Reply) {
         && let Some(p) = app.reports.print.as_mut()
     {
         p.viewer = viewer;
+        if let Form::Report(fmt, false) = p.selection.form {
+            p.viewer.draft = Some(fmt);
+        }
     }
 }
 fn request(app: &mut App, page: u64) {
@@ -3529,6 +3532,31 @@ mod tests {
         super::super::on_export(&mut app, &reply);
         assert!(app.reports.report.pending_save.is_some());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A final preview refused for quarantined transactions names them and offers the draft.
+    #[test]
+    fn a_refused_preview_names_the_transactions_and_the_draft() {
+        let mut app = summary_app();
+        open(&mut app, Fmt::SummaryPdf, false);
+        let id = app.pending.keys().next().unwrap().clone();
+        let detail = json!({"code": "report_quarantined", "details": {"count": 2, "transactions": [
+            {"transaction_ref": "t1", "reason": "missing_spot_price"}]}});
+        app.deliver_as(
+            "reports.print.layout",
+            &id,
+            Reply {
+                kind: "ui.reports.preview_layout".into(),
+                data: Value::Null,
+                error: Some("blocked".into()),
+                error_detail: detail,
+                elapsed: Default::default(),
+            },
+        );
+        let viewer = &active(&app).unwrap().viewer;
+        assert!(viewer.failed());
+        assert_eq!(viewer.quarantine.as_ref().map(|q| q.count), Some(2));
+        assert_eq!(viewer.draft, Some(Fmt::SummaryPdf));
     }
 
     #[test]

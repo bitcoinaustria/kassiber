@@ -1688,10 +1688,12 @@ fn quarantine_notice(tk: &Tk, err: &Value) -> El {
                         ),
                 )
                 .child(
-                    text(tx["reason"].as_str().unwrap_or("").to_owned())
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg)
-                        .single_line(),
+                    text(crate::review::model::reason_title(
+                        tx["reason"].as_str().unwrap_or(""),
+                    ))
+                    .font(tk.txs(400.0))
+                    .color(tk.muted_fg)
+                    .single_line(),
                 ),
         );
     }

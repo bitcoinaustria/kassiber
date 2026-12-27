@@ -524,12 +524,12 @@
         "done": "Labels exported"
       },
       "blocked": {
-        "title_one": "{{count}} quarantined transaction blocks this export",
-        "title_other": "{{count}} quarantined transactions block this export",
-        "body": "A quarantined row has no booking yet. Resolve or exclude it, process journals again, then export.",
+        "title_one": "{{count}} transaction needs an answer first",
+        "title_other": "{{count}} transactions need an answer first",
+        "body": "Without them, the figures would be wrong.",
         "more_one": "and {{count}} more",
         "more_other": "and {{count}} more",
-        "review": "Review in Quarantine"
+        "review": "Open Review"
       },
       "summary": {
         "transactions": "{{wallet}} · {{format}}",
