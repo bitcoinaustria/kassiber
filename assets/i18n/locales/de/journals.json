@@ -23,6 +23,27 @@
     },
     "retry": "Erneut versuchen"
   },
+  "prices": {
+    "title": "Kursprüfung",
+    "description": "Vergleiche gespeicherte Kurse mit einer anderen lokalen Quelle. Für den Buchungswert kann ein erfasster Gesamtbetrag maßgeblich sein. Wähle eine Zeile zur Prüfung. Zeiten in UTC.",
+    "filter": "Nur manuelle und geschätzte Kurse",
+    "page": "Seite {{page}}",
+    "transaction": "Transaktion",
+    "source": "Kursquelle",
+    "recorded": "Gespeichert",
+    "comparison": "Vergleichskurs",
+    "difference": "Abweichung",
+    "manual": "Manuell",
+    "coarse": "Geschätzt",
+    "swap": "Aus {{pair}}",
+    "unknown": "Unbekannte Quelle",
+    "noQuote": "Kein Vergleichskurs",
+    "open": "Kurs der Transaktion vom {{date}} prüfen",
+    "noneFlagged": "Keine manuellen oder geschätzten Kurse in den aktuellen Journalen.",
+    "empty": "Keine verarbeiteten Transaktionen mit erfasstem Kurs.",
+    "stale": "Verarbeite die Journale, um die Kurse der aktuellen Transaktionen zu prüfen.",
+    "failed": "Die Kurse der Journale konnten nicht geladen werden."
+  },
   "ledger": {
     "tabs": {
       "state": "Status",

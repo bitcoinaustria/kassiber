@@ -768,6 +768,9 @@ understood it and a passphrase entered twice (at least 8 characters), and then
 calls `ui.diagnostics.replay_bundle.export`. The daemon writes the encrypted file
 under `exports/diagnostics/` and returns its path; the app never names a path.
 
+**Journals → Price check** compares stored transaction rates with quotes already
+in the local cache. Open a row to inspect the transaction's pricing evidence.
+
 ### Transactions and timeline
 
 Use the icons at the right of the **Transactions** toolbar to switch between

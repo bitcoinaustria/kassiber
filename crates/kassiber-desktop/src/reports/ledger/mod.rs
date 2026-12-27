@@ -4,12 +4,13 @@
 //!
 //! - `journals`: the State tab (metrics, entry mix, latest rows);
 //! - `reportable`: the Ledger entries tab (the `ReviewDataTable` "journal-events" worklist);
+//! - `prices`: local comparisons for the recorded unit prices of journaled transactions;
 //! - `exit_tax`: the Wegzugsbesteuerung estimate, its departure day and destination controls
 //!   and the PDF/XLSX handoff with the native Save As;
 //! - `common`: the page frame, column widths, tabs, tones and skeleton both screens draw with.
 //!
 //! Reads (local only, on mount, as the web's `useDaemon` hooks): `ui.journals.snapshot`,
-//! `ui.journals.events.list {limit: 500}` (Ledger entries tab only) and
+//! `ui.journals.events.list` (Ledger entries or Price check tab) and
 //! `ui.reports.exit_tax_preview`. Writes, from a press only: `ui.journals.process` (through the
 //! shared `App::process_journals`) and `ui.reports.export_exit_tax_{pdf,xlsx}`, which write into
 //! the book's exports folder. Tags start with `"reports.ledger."`.
@@ -17,6 +18,7 @@
 pub(crate) mod common;
 pub(crate) mod exit_tax;
 mod journals;
+mod prices;
 mod reportable;
 mod verify;
 
@@ -59,6 +61,7 @@ pub fn leave(app: &mut App, from: &str) {
     let j = &mut app.reports.ledger.journals;
     j.tab = Default::default();
     j.filter = None;
+    j.prices = Default::default();
     j.table = reportable::TableUi {
         desc: j.table.desc,
         ..Default::default()
@@ -123,6 +126,8 @@ fn invalidate_on_change(app: &mut App) -> bool {
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if tag == verify::TAG {
         verify::on_reply(app, r);
+    } else if tag == prices::TAG {
+        prices::on_reply(app, r);
     } else if tag.starts_with("reports.ledger.journals") || tag.starts_with("reports.ledger.events")
     {
         journals::on_reply(app, tag, r);
@@ -184,6 +189,11 @@ pub const SCENES: &[super::Scene] = &[
     ("reports-journals-reportable", |a| {
         open(a, "/journals");
         a.reports.ledger.journals.tab = journals::Tab::Reportable;
+        journals::prime(a);
+    }),
+    ("reports-journals-prices", |a| {
+        open(a, "/journals");
+        a.reports.ledger.journals.tab = journals::Tab::Prices;
         journals::prime(a);
     }),
     ("reports-journals-reportable-hidden", |a| {

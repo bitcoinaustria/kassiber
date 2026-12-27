@@ -552,6 +552,14 @@ fn frozen_residuals(definition: &mut Value) {
                 }
             }
         }
+        "journals_events_list" => {
+            let check = field(properties, "price_check");
+            assert_eq!(field(check, "type"), &s("object"));
+            assert_eq!(field(check, "additionalProperties"), &Value::Bool(false));
+            if let Value::Dict(fields) = properties {
+                fields.retain(|(key, _)| *key != Key::from("price_check"));
+            }
+        }
         "custody_review_plan" | "custody_review_apply" => {
             drop_choice(properties, "classification", "network_fee")
         }
