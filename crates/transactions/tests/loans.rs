@@ -385,3 +385,157 @@ fn link_and_remark_cannot_take_collateral_from_another_loan() {
     .unwrap();
     assert_eq!(list(&book, "open_locks").len(), 1);
 }
+
+#[test]
+fn outstanding_filter_counts_before_paging_and_binds_the_cursor() {
+    use kassiber_transactions::desktop;
+    let (_tmp, book) = book();
+    let db = book.connection();
+    let page = |open, cursor, fees| {
+        let args = kassiber_envelope::dict([
+            ("openCollateral", Value::Bool(open)),
+            ("limit", Value::from(1)),
+            ("cursor", cursor),
+            ("withFees", Value::Bool(fees)),
+        ]);
+        desktop::execute(
+            db,
+            &scope(),
+            desktop::Projection::from_kind("ui.transactions.list").unwrap(),
+            Some(&args),
+            &|_, _| unreachable!(),
+        )
+    };
+    assert_eq!(
+        get(&page(true, Value::Null, false).unwrap(), "total"),
+        Some(&Value::from(0))
+    );
+    mark(&book, "tx1", "collateral", Some("a"));
+    mark(&book, "tx3", "collateral", Some("b"));
+    let first = page(true, Value::Null, false).unwrap();
+    assert_eq!(get(&first, "total"), Some(&Value::from(2)));
+    let cursor = get(&first, "nextCursor").unwrap().clone();
+    assert_ne!(cursor, Value::Null);
+    let next = page(true, cursor.clone(), false).unwrap();
+    assert_eq!(get(&next, "hasMore"), Some(&Value::Bool(false)));
+    assert!(page(false, cursor, false).is_err());
+    assert_eq!(
+        get(&page(true, Value::Null, true).unwrap(), "total"),
+        Some(&Value::from(0))
+    );
+    mark(&book, "tx2", "returned", Some("a"));
+    let open = page(true, Value::Null, false).unwrap();
+    assert_eq!(get(&open, "total"), Some(&Value::from(1)));
+    let Some(Value::List(rows)) = get(&open, "txs") else {
+        panic!()
+    };
+    assert_eq!(get(&rows[0], "id"), Some(&s("tx3")));
+}
+
+fn groups(book: &Book) -> Vec<Value> {
+    let v = kassiber_transactions::loans::overview(book.connection(), scope().profile_id).unwrap();
+    let Some(Value::List(groups)) = get(&v, "groups") else {
+        panic!()
+    };
+    groups.clone()
+}
+
+#[test]
+fn overview_keeps_topups_together_and_names_private() {
+    let (_tmp, book) = book();
+    let conn = book.connection();
+    conn.execute_batch(
+        "UPDATE transactions SET fee=12,amount_includes_fee=1 WHERE id='tx1';
+        INSERT INTO settings(key,value) VALUES('loan.name.'||hex('p1')||'.'||hex('a'),'Private');",
+    )
+    .unwrap();
+    mark(&book, "tx1", "collateral", Some("a"));
+    mark(&book, "tx2", "principal-received", Some("a"));
+    mark(&book, "tx3", "collateral", Some("a"));
+    let overview = groups(&book);
+    assert_eq!(overview.len(), 1);
+    let g = &overview[0];
+    assert_eq!(get(g, "name"), Some(&s("Private")));
+    assert_eq!(get(g, "payments"), Some(&Value::from(2)));
+    let Some(Value::List(history)) = get(g, "history") else {
+        panic!()
+    };
+    assert_eq!(history.len(), 2);
+    assert_eq!(get(&history[0], "kind"), Some(&s("initial")));
+    assert_eq!(get(&history[1], "kind"), Some(&s("topup")));
+    assert_eq!(get(&history[1], "transaction"), Some(&s("tx3")));
+    assert_eq!(get(g, "transaction"), Some(&s("tx1")));
+    assert_eq!(get(g, "status"), Some(&s("open")));
+    assert_eq!(get(g, "remaining_msat"), Some(&s("199999999990")));
+    for include_roles in [false, true] {
+        let v = execute(conn, &scope(), &Command::List { include_roles }).unwrap();
+        assert!(get(&v, "groups").is_none());
+        assert!(!format!("{v:?}").contains("Private"));
+    }
+}
+
+#[test]
+fn malformed_topup_preserves_dates_and_blocks_the_balance() {
+    let (_tmp, book) = book();
+    mark(&book, "tx1", "collateral", Some("a"));
+    mark(&book, "tx3", "collateral", Some("a"));
+    book.connection()
+        .execute_batch("UPDATE transactions SET amount=0 WHERE id='tx3'")
+        .unwrap();
+    let rows = groups(&book);
+    let g = &rows[0];
+    assert_eq!(get(g, "remaining_msat"), Some(&Value::Null));
+    assert_eq!(get(g, "transaction"), Some(&s("tx3")));
+    let Some(Value::List(history)) = get(g, "history") else {
+        panic!()
+    };
+    assert_eq!(get(&history[0], "transaction"), Some(&s("tx1")));
+    assert_eq!(get(&history[1], "kind"), Some(&s("topup")));
+}
+
+#[test]
+fn overview_distinguishes_returned_partial_and_invalid_pledges() {
+    let (_tmp, book) = book();
+    let conn = book.connection();
+    mark(&book, "tx1", "collateral", Some("a"));
+    mark(&book, "tx2", "returned", Some("a"));
+    mark(&book, "tx3", "collateral", None);
+    let rows = groups(&book);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(get(&rows[0], "transaction"), Some(&s("tx3")));
+    assert_eq!(get(&rows[1], "status"), Some(&s("returned")));
+    assert_eq!(get(&rows[1], "remaining_msat"), Some(&s("0")));
+    conn.execute_batch("UPDATE transactions SET amount=amount-1 WHERE id='tx2'")
+        .unwrap();
+    let rows = groups(&book);
+    assert_eq!(get(&rows[0], "status"), Some(&s("review")));
+    assert_eq!(get(&rows[0], "transaction"), Some(&s("tx2")));
+    let Some(Value::List(history)) = get(&rows[0], "history") else {
+        panic!()
+    };
+    assert_eq!(get(&history[0], "kind"), Some(&s("initial")));
+    assert_eq!(get(&history[1], "kind"), Some(&s("return")));
+    assert_eq!(get(&rows[0], "remaining_msat"), Some(&s("1")));
+    conn.execute_batch(
+        "UPDATE transactions SET amount=amount+1,occurred_at='2024-01-01T00:00:00Z' WHERE id='tx2'",
+    )
+    .unwrap();
+    let rows = groups(&book);
+    assert_eq!(get(&rows[0], "status"), Some(&s("review")));
+    assert_eq!(get(&rows[0], "remaining_msat"), Some(&Value::Null));
+}
+
+#[test]
+fn unlinked_return_cannot_close_a_matching_pledge() {
+    let (_tmp, book) = book();
+    mark(&book, "tx1", "collateral", None);
+    mark(&book, "tx2", "returned", None);
+    mark(&book, "tx3", "collateral", None);
+    let rows = groups(&book);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(get(&rows[0], "transaction"), Some(&s("tx2")));
+    assert_eq!(get(&rows[0], "status"), Some(&s("review")));
+    assert!(rows[1..]
+        .iter()
+        .all(|r| get(r, "status") == Some(&s("open"))));
+}

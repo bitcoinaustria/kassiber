@@ -141,6 +141,10 @@
       "type": "string",
       "description": "Optional wallet network/chain/payment method filter."
      },
+     "openCollateral": {
+      "type": "boolean",
+      "description": "Only show collateral postings for outstanding or unresolved groups."
+     },
      "withFees": {
       "type": "boolean",
       "description": "Only return transactions with a non-zero fee."

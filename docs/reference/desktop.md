@@ -1022,6 +1022,22 @@ loan. A warning identifies the first unfunded return and the amount missing.
 Review the affected balances and confirm at the bottom of the panel.
 Cancelling discards the draft.
 
+In the standard **Transactions** view, expand **Loans** beside the timeline
+button to see BTC collateral across all periods in this book. The button
+appears once the book has collateral marks and hides in privacy mode.
+Each row counts the original pledge, top-ups and returns. **Returned** means
+the recorded collateral balances to zero. **Review** flags an unmatched or
+partial return or an inconsistent history. A dash means the balance is
+unknown. Select a row to open its payment history in **Classify**, even if
+the transaction falls outside the current filters.
+
+In the transaction list, each BTC collateral payment shows its loan name
+and whether it is the first pledge, a top-up or a return. Privacy mode hides loan names.
+
+Use **Transactions → Filters → Open collateral** to find postings on loans
+with outstanding or unresolved collateral. The selected period and other
+filters still apply. Choose **All** to include earlier years.
+
 **Pricing** selects the valuation source. The headline, unit prices and
 currency toggle use the transaction's asset. Bitcoin and L-BTC can show the
 current value at the book's Bitcoin rate. Other assets show their recorded

@@ -489,8 +489,16 @@ fn frozen_residuals(definition: &mut Value) {
                 matches!(description, Value::Str(text) if text.as_str().unwrap().contains("timeline"))
             );
             *description = s("Maximum number of transactions to return.");
+            assert_eq!(
+                field(field(properties, "openCollateral"), "type"),
+                &s("boolean")
+            );
             if let Value::Dict(fields) = properties {
-                fields.retain(|(k, _)| *k != Key::from("timeline") && *k != Key::from("cursor"));
+                fields.retain(|(k, _)| {
+                    *k != Key::from("timeline")
+                        && *k != Key::from("cursor")
+                        && *k != Key::from("openCollateral")
+                });
             }
         }
         "read_skill_reference" => {

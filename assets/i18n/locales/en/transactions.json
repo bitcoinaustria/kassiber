@@ -1,4 +1,19 @@
 {
+  "loans": {
+    "toggle": "Loans ({{count}})",
+    "title": "Loan collateral",
+    "scope": "All periods",
+    "loan": "Loan",
+    "amount": "BTC held",
+    "payments": "Payments",
+    "status": "Status",
+    "unnamed": "Unnamed loan",
+    "open": "Open",
+    "returned": "Returned",
+    "review": "Review",
+    "count_one": "{{count}} payment",
+    "count_other": "{{count}} payments"
+  },
   "timeline": {
     "title": "Timeline",
     "table": "Table",
@@ -688,6 +703,8 @@
     "title": "Book transactions",
     "filters": "Filters:",
     "clearAll": "Clear all",
+    "openCollateral": "Open collateral",
+    "clearCollateral": "Clear open collateral filter",
     "withFees": "With fees",
     "expand": {
       "expand": "Expand",

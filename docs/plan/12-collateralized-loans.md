@@ -95,9 +95,9 @@ per-asset pool, so no per-account balance can go negative.
   projection leaves out, so the tax engine sees at most their network fee.
 - CLI: `kassiber loans mark|link|unmark|list`.
 - Daemon: `ui.loans.{list,link,mark,unmark,review,apply}`.
-- GUI: two entries in the Classify tab's label list + an understated badge on the
-  Transactions screen, with linked loan legs shown in the transaction detail sheet
-  (no dedicated route).
+- GUI: direction-specific actions in Classify, a book-wide BTC collateral
+  overview and a period-sensitive open collateral filter in Transactions.
+  Selecting a pledge opens its history in the transaction detail sheet.
 
 ## Resilience precursor (also shipped)
 

@@ -353,6 +353,10 @@ answers, and is refused offline and under `KASSIBER_NO_EGRESS`. See
 
 ### Filtered transaction timeline
 
+On `ui.transactions.list`, `openCollateral: true` selects posting rows for
+groups with outstanding or invalid collateral using the same reconciliation
+as `open_locks`. It applies before counts and pagination and binds the cursor.
+
 The optional `timeline` object on `ui.transactions.list` uses the list's
 filters and chronological UTC periods. Omit it for ordinary list results.
 Retained offsets are normalized before grouping and filtering a window.
@@ -1717,6 +1721,17 @@ The wealth and exit-tax PDF export replies include a `missing_rates`
 boolean derived from the report used to write the file. The desktop
 uses that value for the confirmation even if the earlier preview
 used different market data.
+
+The desktop requests `ui.loans.list` with `overview: true` and a required
+`expected_scope` for the Transactions page. The store verifies that scope
+again in the read snapshot. It reads transaction IDs and roles (`marks`) and reconciled
+BTC collateral (`groups`) in one snapshot. Groups carry a local display name,
+first date, payment count, exact `remaining_msat` string (null for invalid
+histories), status (`open`, `returned`, `review`) and the transaction to open.
+The chronological `history` identifies each `transaction` and its `kind`
+(`initial`, `topup` or `return`). The review target can differ from the
+first payment.
+The default list for the detail panel, review and AI omits groups and names.
 
 `ui.loans.review` reads one local BTC transaction by internal `transaction` id.
 It returns available choices with exact msat strings and a `plan_digest` per

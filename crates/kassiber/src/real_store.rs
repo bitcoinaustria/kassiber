@@ -3568,6 +3568,13 @@ impl Book for RealBook {
             name,
         )
     }
+    fn loan_overview(&self, expected: &BookContext) -> Result<Value, AppError> {
+        let conn = self.conn()?;
+        kassiber_setup::networks::read_snapshot(conn, || {
+            self.check_loan_scope(expected)?;
+            kassiber_transactions::loans::overview(conn, &expected.profile_id)
+        })
+    }
     fn loans(
         &mut self,
         workspace: Option<&Value>,

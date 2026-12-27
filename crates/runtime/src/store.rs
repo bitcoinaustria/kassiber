@@ -703,6 +703,10 @@ pub trait Book: Send {
     ) -> Result<Value, AppError> {
         Err(not_implemented("loans", "collateral review"))
     }
+    /// Named pledges for the desktop, bound to the checked book.
+    fn loan_overview(&self, _scope: &BookContext) -> Result<Value, AppError> {
+        Err(not_implemented("loans", "loan overview"))
+    }
     /// Local loan marks, shared by CLI and daemon transports.
     fn loans(
         &mut self,

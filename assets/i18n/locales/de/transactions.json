@@ -1,4 +1,19 @@
 {
+  "loans": {
+    "toggle": "Kredite ({{count}})",
+    "title": "Kreditsicherheiten",
+    "scope": "Alle Zeiträume",
+    "loan": "Kredit",
+    "amount": "Gebundene BTC",
+    "payments": "Zahlungen",
+    "status": "Status",
+    "unnamed": "Ohne Namen",
+    "open": "Offen",
+    "returned": "Zurückerhalten",
+    "review": "Prüfen",
+    "count_one": "{{count}} Zahlung",
+    "count_other": "{{count}} Zahlungen"
+  },
   "timeline": {
     "title": "Zeitachse",
     "table": "Tabelle",
@@ -688,6 +703,8 @@
     "title": "Transaktionen im Buch",
     "filters": "Filter:",
     "clearAll": "Alle zurücksetzen",
+    "openCollateral": "Offene Sicherheiten",
+    "clearCollateral": "Filter für offene Sicherheiten entfernen",
     "withFees": "Mit Gebühren",
     "expand": {
       "expand": "Erweitern",
