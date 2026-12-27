@@ -40,7 +40,8 @@ impl Lookup {
         if let Some(rows) = self.0.get(&slot) {
             for amount in movement.amounts {
                 let reach = EIGHTH.max(amount / 5_000);
-                let range = (amount - reach, 0)..=(amount + reach, usize::MAX);
+                let range =
+                    (amount.saturating_sub(reach), 0)..=(amount.saturating_add(reach), usize::MAX);
                 let rows = rows.range(range).filter(|(other, _)| alike(amount, *other));
                 found.extend(rows.map(|(_, index)| *index));
             }

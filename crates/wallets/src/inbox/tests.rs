@@ -4,6 +4,17 @@ use std::fs;
 #[path = "providers.rs"]
 mod providers;
 
+#[test]
+fn amount_lookup_finds_the_largest_supported_quantity() {
+    let movement =
+        |amount| same::Movement::new(0, "ETH".into(), "inbound".into(), [amount, 0], "deposit");
+    let mut lookup = same::Lookup::default();
+    lookup.add(0, &movement(1));
+    lookup.add(1, &movement(i64::MAX - 1));
+    lookup.add(2, &movement(i64::MAX));
+    assert_eq!(lookup.near(&movement(i64::MAX), "inbound"), [1, 2].into());
+}
+
 impl Candidate {
     /// The rows an import would store.
     fn stored(&self) -> usize {
