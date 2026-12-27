@@ -11,10 +11,14 @@ written.
 ## Supported import paths
 
 For several local exports or a folder, start with
-[Smart Import](smart-import.md). It checks formats and overlap offline,
-previews the destination of each eligible export in the active book and
-requires explicit confirmation before saving the selected files together.
+[Smart Import](smart-import.md). It checks formats, overlap and destinations
+offline. The desktop imports eligible files on drop and offers Undo.
+The CLI requires confirmation. After a changed import the desktop loads
+[missing prices from Kraken](price-history.md) automatically when online.
 
+- [Smart Import file histories](../exchanges/history.md#implemented-coverage),
+  including BittyTax transaction records, Coinbase retail activity, Coinbase
+  Pro fills, Crypto.com, Koinly, CoinTracker, Exodus and Trezor Suite
 - generic JSON / CSV transaction files
 - generic ledger: a fill-in Excel (`.xlsx`) or CSV/TSV template for manual entry
 - local-AI photo/PDF OCR drafts (`wallets preview-document` / `wallets import-document`)
@@ -211,6 +215,32 @@ too-narrow range, or another degraded state, Kassiber records partial success,
 blocks report readiness for that source, and does not apply a full UTXO
 snapshot update until the range completes.
 
+## Import originals
+
+Encrypted books retain exact transaction export bytes in SQLCipher on a
+successful file import. This covers Smart Import, provider CSV readers,
+generic tables and workbooks. A paired Bisq import retains both files. The Bitfinex Reports ZIP preview
+chooses the CSV by transaction type and report number.
+Each book stores identical bytes once by SHA-256. A [later export](#re-importing-a-newer-export)
+can replace a saved copy when it contains all its data. A link to an existing
+payment that received a price conveys no rollback authority over that
+payment. Attaching an original supplies no tax, custody or ownership decision.
+
+[Transaction details](smart-import.md#finding-a-transaction-in-its-original-file)
+show the linked originals. The preview uses up to nine rows at a time,
+shortens long cells and never executes formulas. It requires a supported
+table of at most 32 MiB, about 50,000 rows, 256 columns and two million CSV
+cells. A workbook needs one nonempty visible sheet. Larger archived files
+can still be saved using the download action.
+
+Only regular, hashed files up to 256 MiB qualify. API traffic, inline input,
+JSON, wallet backups and files containing recognized signing material or
+Cashu tokens are excluded.
+Bank statements and document images use managed attachments. Old imports
+need their original bytes and recorded hash for recovery. See
+[privacy and security](privacy-and-security.md#selected-exports) before
+choosing a folder or sharing an export.
+
 ## Text files and dates
 
 Wallet transaction CSV and JSON files accept UTF-8 with or without one
@@ -242,6 +272,34 @@ counts only as a thousands separator, as in `1,234.50`. `0,01`, and a lone
 `1,234` that could mean either, stop the import. This happens when a
 spreadsheet saves the export with its own number format. Import the
 provider's original file. Bull Bitcoin's whole-satoshi columns accept `1,234`.
+
+## Checking settlement before booking
+
+An extra status can change the meaning of an otherwise familiar row.
+Generic CSV, JSON and ledger files and the provider readers that accept
+additional columns check explicit transaction, order and payment statuses
+and cancellation flags before discarding unmapped fields. A pending,
+cancelled, conflicting or unknown status stops automatic booking. A provider
+with its own cancellation, reversal or confirmation rules still applies
+those rules to its native fields. An absent optional column does not prompt
+for a status. In JSON this check concerns the transaction object itself,
+leaving nested evidence alone.
+
+[File histories](../exchanges/history.md) also check independent execution
+prices against the corresponding gross leg. River Account Activity checks
+a stated cash total including fees, its currency and sign, and the execution
+price even without a total. A market estimate on a transfer has no such authority.
+21bitcoin checks the trade type and fee currency. Bull Bitcoin and Pocket
+check the exchange amounts before matching payments. Coinfinity compares
+the rate with both gross and net cash. A sale fee exceeding the proceeds
+stops booking instead of creating a zero-value disposal. Kraken API
+preview and sync require positive sale proceeds. Without a cash ledger
+leg a quoted fee can represent crypto, so zero does not establish a payout.
+
+A generic CSV or JSON transaction that supplies both a rate and a value
+must price the same principal with both. For mapped trades the column
+matcher removes any included cash fee before checking the unit price
+against the total. Contradictions stay out of automatic booking.
 
 ## Generic transaction imports
 
@@ -793,8 +851,9 @@ persists nothing, collecting a row-numbered problem for every rejected row at
 once (the real import stops at the first bad row). In the desktop, open
 **Add source → Files → Use Kassiber template** to download or import a
 template. The template reader preserves fields such as payment hashes and
-transaction IDs. For other tables, **Custom CSV / Excel** opens the
-[column preview](#matching-the-columns-of-any-table) directly.
+transaction IDs. Drop or select an unfamiliar table in Smart Import to open
+the [column preview](#matching-the-columns-of-any-table) directly. To force a
+preview for a known format, use **Add source → Files → Custom CSV / Excel**.
 
 ### Bring your own file (auto-detected columns)
 
@@ -887,9 +946,9 @@ A new Smart Import wallet keeps the recognized crypto assets. An existing
 Bitcoin-only wallet needs a different destination or an explicit change of
 scope before it can take a matched table containing other coins.
 
-A row can have one crypto leg and an optional fiat leg. For other crypto assets,
-the matcher asks whether an incoming amount already includes its fee in
-that coin. Only a gross amount needs the fee deducted. The matcher checks
+A row can have one crypto leg and an optional fiat leg. For a receipt
+with a fee in the same asset, including BTC, the matcher asks whether
+the amount already includes the fee if the saved mapping leaves this open. Only a gross amount needs the fee deducted. The matcher checks
 the amount and fee separately to 11 decimal places before subtraction.
 Conflicting units and fees in a third coin stay out for correction.
 
@@ -902,7 +961,8 @@ finer than 1 msat in a unit other than BTC or L-BTC stays out (`amount`).
 `Ausgeführt`). Anything else Kassiber knows (`Pending`, `In Bearbeitung`,
 `Refunded`, `Cancelled`) is skipped. An unknown status, a blank or a number is
 a `label` question with the options `final` and `skip`; its `column` is the
-status column and the answer goes to `kinds`.
+status column and the answer goes to `kinds`. A column mapped to a date
+or time can be named `Completed` or `Confirmed` without becoming a flag.
 
 A price per coin settles `fee_included` for fees in money: 0.01 x 60,000 is
 600, so a total of 601.20 has the fee of 1.20 in it. A plan that is sent back
@@ -934,8 +994,10 @@ only passed through a wallet, are no repeat.
 
 **Remembered.** A finished import keeps the matching in the encrypted book,
 under the names and order of the header: columns, units and labels, no rows.
-The next file with these columns asks nothing, unless its figures contradict
-it. The last 64 are kept; wiping a book's data deletes them.
+Smart Import reuses a complete mapping automatically when previously
+imported cells also establish the destination. A shared header alone only
+suggests the mapping. See [tables with matched columns](smart-import.md#tables-with-matched-columns).
+The book keeps the latest 64 mappings. Wiping its data deletes them.
 
 Files with keys or recovery words are refused. A column that only repeats a
 few words (`Deposit`, `Sell`) is not taken for a phrase here. A run of five or
@@ -1413,6 +1475,22 @@ account statement. Leave the old rows in the file. The importer adds only
 new occurrences and can fill missing details on matched transactions.
 `updated_records` lists those changes and `updated` gives a nonzero count.
 
+In an encrypted book, a complete export replaces earlier saved copies for
+the same wallet, reader and column mapping. For example, importing the whole
+year after January leaves one file under **Source**. Importing January again
+keeps the full year. A file still needed by another wallet stays in the book.
+The files on disk and the name and hash recorded for each run stay unchanged.
+Smart Import's **Undo** restores the previous evidence with the transactions.
+
+Kassiber checks the accepted transaction links and the contents of the
+exports. CSV headers, account details and every occurrence of each row must
+match, including unused fields. Rows can move. Both Bisq files must match.
+For Bitfinex archives, every earlier report must be present. For Excel,
+Kassiber checks cells in place across all sheets and preserves separate
+copies when it cannot account for changes to other workbook data.
+Corrections, partial overlaps and separate periods keep their own files.
+If the comparison is uncertain or exceeds its limits, both copies stay.
+
 For exchange syncs, exchange exports, Ledger Live, CoinTracking, Blockpit
 and generic CSV and JSON files, a repeated quote alone leaves the transaction and
 journal inputs unchanged. A change of pricing source, new evidence or a
@@ -1652,7 +1730,7 @@ and is not marked:
 | CoinTracking, Blockpit | UTC (`Date (UTC)`) |
 | Bitcoin.de CSV | Europe/Berlin; a time the clock change skips or repeats is refused |
 | Bitvavo CSV | Europe/Amsterdam or UTC as the export states |
-| Bisq | the `--timezone` given at import |
+| Bisq | explicit `--timezone`, otherwise the matching trades’ zone or the system zone |
 
 Rows imported before these markers do not gain them from a plain
 re-import: a re-import rewrites a stored row's raw object only when it
@@ -3033,14 +3111,18 @@ Kassiber reads Bisq 1 trades as an escrow ledger: each completed BTC/fiat
 trade becomes `bisq:<trade id>:deposit|trade|payout` rows in a `bisq` wallet
 that net to zero, with only the trade row priced (exact contract volume and
 price). Sync the watch-only Bisq wallet first (xpubs under Account > Wallet
-info), then import both exports with the exporting computer's time zone:
+info), then import both exports together.
 
 ```bash
 kassiber wallets import-bisq \
   --file /path/to/tradeHistory.csv \
-  --transactions /path/to/transactions.csv \
-  --timezone Europe/Vienna
+  --transactions /path/to/transactions.csv
 ```
+
+Kassiber reuses the time zone recorded for matching trades. With no prior
+match it uses the system zone. Pass `--timezone Europe/Vienna` if the export
+was made in a different zone. Conflicting clocks and skipped or repeated
+local times require review.
 
 Escrow rows are dated by the deposit and payout transactions and paired with
 the wallet rows whose txids Bisq names (`bisq_pairs_created`); the deposit's
@@ -3049,7 +3131,7 @@ inconsistent trades are held (`bisq_review_required`) and quarantine their
 transactions as `bisq_trade_review_required`; altcoin markets, inexact rows and
 exports that contradict stored legs refuse the import by trade id. A file
 wallet can import on sync with `source_file`, `source_format` `bisq_csv`,
-`source_companion_file` and `source_timezone`. The
+`source_companion_file` and optional `source_timezone`. The
 [Bisq spec](../exchanges/bisq.md) has the rules, holds and refusals.
 
 ## Ledger Live
@@ -3114,6 +3196,23 @@ descriptor 3 and the secret from standard input. Use owner-only files or
 equivalent streams from a password manager. Neither value belongs in the
 command line. Unexpected HTTP responses expose the status only.
 
+### Kraken Spot Ledger CSV
+
+Drop the Spot **Ledgers** CSV in Smart Import. Include every currency for
+the period. Kassiber reads the UTC clock, groups trades by `refid` and uses
+the ledger `txid` as the same record ID as the API. Only a separate funding
+lookup in an API sync can identify an on-chain transaction. The CSV works
+offline without credentials. A missing trade leg, duplicate ledger ID or
+inconsistent fee currency stops the file for review. The optional USD
+estimate columns never set an execution value.
+
+A cash purchase costs the amount paid plus its cash fee. A sale earns the
+amount received less its cash fee. If the trade used another currency,
+the original execution stays in the source evidence. The book needs a price
+in its own currency. [Public Kraken prices](price-history.md) can supply
+a historical market price, which is distinct from converting the original
+execution at the exchange rate. Offline, missing prices remain open.
+
 ### Kraken API
 
 Use a dedicated [Kraken API key](../exchanges/kraken.md#reading-the-history)
@@ -3139,8 +3238,11 @@ signature. Exhaustion returns `rate_limited` with scrubbed
 BTC/LBTC deposits and withdrawals as wallet movement, and imports fiat-quoted
 BTC/LBTC trades as exact `exchange_execution` pricing (`pricing_method =
 "kraken_api"`). BTC trades without matching trade history or without a fiat
-quote fail safe. A trade row without `price` takes its cost / volume, which is
-what Kraken's price is; one without a cost stays unpriced, and `journals
+quote fail safe. When the ledger includes the cash leg, its currency must
+match the quote. The cash fee increases purchase cost or reduces proceeds,
+as in the CSV. Kraken's quoted fee alone cannot prove which asset paid it.
+Without a cash leg, a trade row without `price` uses cost / volume.
+One without a cost stays unpriced, and `journals
 process` holds it as `missing_spot_price`.
 
 **Other crypto assets** follow the wallet's `asset_scope`
@@ -3165,9 +3267,9 @@ a third asset (`KFEE`) is left out and counted, as before. The mapping:
 | Ledger rows | Imported as |
 | --- | --- |
 | `deposit`, `withdrawal` | wallet movement, unpriced, fee in the row's asset |
-| `trade` rows sharing a `refid`, one crypto leg | buy or sell priced from `TradesHistory`, exactly as for BTC; a crypto leg whose pair is not fiat-quoted is refused |
+| `trade` rows sharing a `refid`, one crypto leg | buy or sell priced from the cash leg when present, otherwise from `TradesHistory`; a crypto leg whose pair is not fiat-quoted is refused |
 | `trade` rows sharing a `refid`, two crypto legs (one out, one in) | `crypto` scope: two `swap` rows with `swap_ref` `kraken:<refid>`, paired by the import; unpriced, each with its own fee. `bitcoin` scope: a BTC leg against another crypto asset is refused |
-| `spend` + `receive` (Buy Crypto) sharing a `refid` | a buy valued at the fiat spent, or a sell valued at the fiat received net of its fee; two crypto legs are a swap |
+| `spend` + `receive` (Buy Crypto) sharing a `refid` | a buy valued at the fiat spent plus its cash fee, or a sell valued at the fiat received net of its fee; two crypto legs are a swap |
 | a trade row with no amount and a fee in a third asset (`KFEE` fee credits) | `crypto` scope: its own outbound `fee` row in that asset; `bitcoin` scope: left out and counted, unless the fee is in BTC. The scope filters a trade by the assets it trades, never by such a fee row: another asset's trade with a BTC fee row books only that BTC `fee` row in the `bitcoin` scope, the same row the `crypto` scope books next to the trade |
 | `staking`, `earn` or `transfer` with subtype `reward` | `income`, unpriced until reviewed |
 | `transfer` (`spottostaking`, `stakingfromspot`, `stakingtospot`, `spotfromstaking`, `useraccounttransfer`), `earn` or `transfer` (`allocation`, `deallocation`, `autoallocation`, `migration`) | skipped: moves between the user's own Kraken balances or accounts, counted in `skipped.internal_moves`; one that charges a fee is refused. See [transfers](#kraken-transfers) for a missing or differing side |
@@ -3178,7 +3280,7 @@ a third asset (`KFEE`) is left out and counted, as before. The mapping:
 The ledger grouped by `refid` is the base because it is Kraken's complete
 account history: every balance change, including staking, earn, Buy Crypto
 and fee credits, has a ledger row, while `TradesHistory` only covers order
-book trades. `TradesHistory` still prices a fiat-quoted trade, so a BTC trade
+book trades. `TradesHistory` verifies the pair, so a BTC trade
 gets the same row in both scopes and turning the scope on re-imports nothing
 that was already stored. A BTC row of a type the table does not map is refused
 with the reference's own message (`Kraken BTC ledger row ... has unsupported

@@ -78,20 +78,18 @@ translations are organized and the workflow for keeping English/German in sync,
 see [i18n.md](i18n.md); for the Austrian-German terminology (Bitcoin jargon kept
 English, BMF tax wording, `du` register), see [i18n-glossary.md](i18n-glossary.md).
 
-The shell assistant opens in the right panel, laid out after T3 Code's: it
-docks beside the page, which keeps working at its width minus the panel's (at
-least 480px), and carries a tab per open thing: the assistant, the panel's own
-surfaces, and open transactions' details, which open as tabs instead of a
-second sheet. Every tab shares one width, dragged at the panel's left edge,
-so switching tabs resizes neither the panel nor the page and does not fold or
-unfold the side nav. The surfaces are the review queue (the causes the journals hold
-transactions for, transfers still to match, and journals waiting to be
-processed, read with the same daemon calls as the Review screen and the
-sidebar's Review badge), Changes (recent edit history as a diff, with undo, from
-the Activity page's history read) and Logs (a live tail of the redacted
-in-memory log). Changes and Logs open only while developer tools are on,
-like their pages, and close when they are turned off. A surface reads
-nothing until it is opened. A transaction a page opens is that page's
+The button next to the lock in the upper right and Mod+I toggle the side
+panel. They work with **Use the assistant** turned off. The panel restores
+the last available tab, including any open transaction and unsaved edits.
+With no tab to restore, it opens the assistant if enabled. Otherwise
+**Quick access** offers Review (Q), Smart Import (I) and Transactions (T).
+Choosing a page closes Quick access. The chat tab and composer stay hidden
+and the panel makes no AI requests while the assistant is off.
+
+The panel docks beside the page and gives the page at least 480 pt.
+Review opens its full page. Changes (recent edit history with undo) and
+Logs (the redacted in-memory log) open as tabs only with developer tools
+on. Turning developer tools off closes those tabs. A transaction a page opens is that page's
 preview tab (in italics), replaced by the next one the page opens. Double-click
 the tab or right-click it and choose **Pin tab** to keep it open. Shift+F10
 opens the same menu on a focused tab. Choose **Close tab** to close either a
@@ -103,13 +101,8 @@ only that tab. `+` in the tab bar adds a surface, and a panel whose last tab
 closed shows a launcher of them instead. Each launcher row answers to a
 single key (A for the assistant, Q for the review queue, H for Changes, L for
 Logs, D for the latest detail) while no field, dialog or menu has the
-keyboard; a row that cannot open says why. The title-bar toggle shows and
-hides the panel and keeps all its tabs, including transaction details and
-their unsaved edits, for when it reopens; explicitly closing a detail that
-opened the panel closes it again. Reopening does not repeat a public graph
-lookup: it needs another explicit ask. Mod+I shows the panel with the
-assistant in front, brings it forward from another tab, or hides the panel
-while the assistant is in view. The tab bar's maximize button gives the
+keyboard. Closing a detail that opened the panel closes it again.
+Reopening a tab does not repeat a public graph lookup. The tab bar's maximize button gives the
 panel the whole page column; the page stays mounted underneath. Details
 remember one width and the assistant and the surfaces another, dragged from
 the panel's left edge. Below 1024px the panel is a sheet over the page instead: it slides in
@@ -1726,13 +1719,17 @@ one asks first. The
 pages with the remaining full tools (Journals, Reconcile and
 Source Funds) sit under Extras above the calculators; the fold opens and is
 marked whenever one of its pages is open, however you got there.
-**Review** shows questions from the current Smart Import receipt first.
+**Review** lets you answer the first three questions from the current Smart
+Import receipt directly. The remaining questions open in Smart Import.
 It then shows transfers, since linking a move can also resolve a quarantine. The **Tools** menu opens Smart Import, the transaction review
 queue, manual linking, address checks and tax export comparisons. The clock
 opens routine report blockers. Processing failures and transaction-specific
 fixes stay visible during rechecks. **Can't be booked yet** holds the
 quarantine causes, as [custody resolution](custody-resolution.md#why-a-transaction-is-quarantined)
-describes, with the journal freshness warning above them. Each cause card
+describes, with the journal freshness warning above them. Report blockers
+and causes affecting more transactions come first. Pending confirmations
+come last. Several missing spot prices share one expandable card with
+[automatic Kraken prices](price-history.md) and manual entry. Each cause card
 keeps the full instruction behind its info button where its buttons already
 say what to do. Each card lists its
 transactions folded to three, with one Show more that shows the rest of the
@@ -1781,8 +1778,8 @@ candidates than are open. One number counts what is left: `ui.review.badges`
 The sidebar's Review badge, the bell and search show it, in red while a
 quarantine holds rows back from the reports, and so does Overview's readiness
 pill while a quarantine is open and nothing more pressing is. Stale journals
-with nothing else open show a dot. The side panel's Review queue counts
-causes and transactions as the screen does and opens Review; a dismissal is
+with nothing else open show a dot. The side panel's Review shortcut opens
+the same Review page. A dismissal is
 stored with an English reason whatever the app's language, like accepted and
 entered prices. `/quarantine` and `kassiber://quarantine`
 open Review, and the native menu's Review item keeps Quarantine's shortcut.
@@ -2567,22 +2564,15 @@ behind the assistant's consent gate like every mutating tool.
 
 ### Wallets & sources list
 
-Choose **Smart Import** to bring in [local exports](smart-import.md). Drop files
-or a folder anywhere on the page, or choose them. Dropping is the go: the files are
-read on this computer, planned and imported at once, and every file is one row of
-one list, those with a question first:
+Choose **Smart Import** to bring in [local exports](smart-import.md). Choose
+files or a folder, or drop them anywhere on the page. The desktop imports
+recognized files immediately. **Wallets & sources → Add source** has the
+provider catalog and API connections.
 
-```
- Smart Import                                    Clear   [ folder ]   [ + Add files ]
-
- 17 new · 10 to decide    2 for review ⌄                 Show transactions   [ Undo ]
-
- Bisq                     7 rows ······· →  [ Choose a time zone ⌄ ]
- Bitstamp                 Row 2 cannot be read → [ Import the others ]             ⌄
- otc.csv                  5 rows ······· →  [ Assign columns ]
- CoinTracking             12 new ─────── →  CoinTracking                           ⌄
- 1 file not imported      backup.dat · May hold keys or a wallet backup
-```
+The result shows the number of new and updated transactions. Open **Details**
+to inspect completed files and their destinations. Pending decisions stay
+visible. The menu beside the file picker offers **Add folder**, **Open review**
+and, while files are pending, **Clear**.
 
 - A file that needs a decision shows that one control: a wallet, a time zone,
   **Import too** for one that another file covers, **Import the others** when a row
@@ -2590,26 +2580,39 @@ one list, those with a question first:
   It never holds up the others.
 - Opening a row shows the file, the rows already in the book, those left out and why,
   and those held for review. A new wallet is renamed there.
-- Rows **for review** are in the book but count nothing until you answer: **Leave out**,
-  **Count it**, or **Both are real** beside the row they may repeat.
+- Bisq files use the clock of matching trades or the system zone. Their
+  details show the time zone. **Undo** reopens the files for corrections
+  before **Import again**. In the separate Bisq setup, **Advanced** allows
+  an explicit override.
+- When online, a changed import or a decision to count a held row automatically
+  loads [missing Kraken prices](price-history.md) for the active book.
+  Offline mode shows a short notice and skips the download.
+- Rows **for review** are stored but do not count yet. For a possible
+  duplicate, choose **Keep existing only** or **Count both**. Other held
+  rows offer **Leave out** or **Count it**. A date range in a tax export
+  alone never creates a question.
 - **Undo** takes back everything the list imported, newest first. The files stay in the
   list and wait for **Import again**, with what you answered.
-- **Assign columns** opens the table inside Smart Import. A single unfamiliar
-  table selected directly opens there immediately. Only specialized reviews
-  such as public wallet exports use the connection dialog. A bank statement
-  has a small dialog of its own.
+- The file row shows the first unreadable row and its cause directly.
+  Provider export errors stay on this page. Only specialized reviews such
+  as public wallet exports use the connection dialog. A bank statement has
+  a small dialog of its own. Empty exports appear with the skipped files.
+- **Assign columns** opens the table inside Smart Import. A previously matched
+  table continues automatically when its layout and earlier rows identify the
+  same wallet and every row is ready. A single unfamiliar table selected
+  directly opens the column preview after planning.
 - **Add files** and further drops join a list that still waits for you and replace a
   finished one. **Clear** forgets it.
 
 One go is one import, for the book it was given in. It ends with the page, a dialog over
 it, or privacy mode, so coming back never imports anything. A refused import or a lost
 answer waits for **Import again**; an import already sent still finishes. Privacy mode
-shows only each file's provider and asks for no plan.
+hides the receipt and asks for no plan.
 
-A table Kassiber does not know opens **its columns** (`/imports/columns`,
-`src/wallets/columns/`). **Custom CSV / Excel** on the drop area or in
-**Add source → Files** opens that same preview directly after file selection.
-Review's **Import history** keeps the chosen wallet as the destination.
+Dropping or selecting a single unfamiliar table opens its column preview
+(`/imports/columns`, `src/wallets/columns/`). **Add source → Files → Custom CSV / Excel**
+opens that preview even for a recognized export. Review's **Import history**
+opens Smart Import for file detection.
 For a file with Kassiber's fixed transaction fields, choose **Kassiber CSV / JSON**
 in the footer of the Files picker. **Use Kassiber template** opens the
 template reader in the same window.

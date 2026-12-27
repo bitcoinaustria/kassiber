@@ -84,9 +84,13 @@ A sync compares its new rows with those a CoinTracking or Blockpit wallet
 counts, by Smart Import's [rule and code](smart-import.md#tax-tools) and in one
 place for every exchange. A row that may be one of the tool's within 26 hours is
 stored for review: excluded, in the review queue and tagged with the tool that
-has it (`held_for_review`). So is every row in the time the tool covers for this
-exchange by name. Each row of the tool answers for one. Both legs of a swap the
-tool has stay out (`in_tax_tool`). A swap it only may have is left out and
+has it (`held_for_review`). A conflicting amount for the same asset and
+direction at the same instant on a named exchange also waits. A missing
+transaction counts even within the period the tool exported. Each tool row
+matches at most one incoming row. A unique withdrawal at the same exchange
+and instant with identical principal and stated fee stays out even if one
+source includes the fee in the amount. Such withdrawals and both legs of a
+swap the tool has count towards `in_tax_tool`. A swap it only may have is left out and
 counted (`unclear_swaps`).
 
 A row the wallet already has is never touched, so an answer stands. Rows the
@@ -134,6 +138,11 @@ the sync.
 the registered reader. The dedicated import can also supply a file path
 for formats such as Bitfinex archives. Both paths use the same event mapper
 and compare voided payments with the wallet.
+
+[Standalone histories](../exchanges/history.md) use the inbox and a named
+file wallet. Their `history_*` formats retain normalized transaction evidence
+and separate identities per leg. They have no API account binding or saved
+sync path. The table overlap check also compares them with later API syncs.
 
 An exchange's file exports are `FileFormat`s in its `Descriptor`: the import
 format, which assets the parser reads (an export may hold every asset where

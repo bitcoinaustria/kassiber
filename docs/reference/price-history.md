@@ -8,6 +8,15 @@ coins come from Kraken's hourly history, or as approximate prices from DefiLlama
 
 ## Loading missing prices
 
+After a desktop Smart Import adds or updates transactions, Kassiber
+automatically checks the open book for missing prices. It does the same
+when you count a held import row. For pairs Kraken can cover, it loads
+public history and recalculates the journals. No Kraken account is needed.
+Opening a page, previewing a file, importing only duplicates and leaving
+a row out do not start a download. Offline imports stay local. Going back
+online does not replay them. You can load the remaining prices in Review
+or Settings. DefiLlama always requires a separate action.
+
 Settings → Market data shows **Missing prices** when the open book has
 transactions without a price and without a cached one to take. A missing-price
 card in Review offers the same. One press (`ui.rates.history.fetch`, CLI

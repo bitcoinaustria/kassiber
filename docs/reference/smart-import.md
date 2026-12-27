@@ -9,10 +9,37 @@ Choosing or dropping files in the desktop starts an import. Kassiber first
 inspects the files locally. Inspection never uploads them, runs OCR, calls
 an AI provider, fetches prices or starts a sync.
 
+When an import adds or updates transactions, the desktop automatically
+loads [missing prices from Kraken](price-history.md) for the open book.
+Counting a held row also checks for gaps. Kraken sees your IP address and
+the requested currency pairs. It receives no files, transaction dates,
+amounts or identifiers. In offline mode, the import completes locally.
+You can load prices later in Review.
+
+## Finding a transaction in its original file
+
+In **Transaction → Details**, click the spreadsheet icon beside **Source**.
+The latest saved export opens immediately. A complete export can
+[replace earlier copies](imports.md#re-importing-a-newer-export).
+If separate files still apply, click a file name to switch. For a paired
+Bisq export, select the trades or transactions file.
+The preview opens near the matching record and highlights it. A Kraken trade
+can highlight both the outgoing and incoming rows. Row numbers count CSV
+records including the header. Quoted line breaks stay in one record. When
+several rows could fit, Kassiber leaves them unmarked. You can scroll across
+the columns and page through the surrounding records.
+
+Encrypted books retain accepted [import originals](imports.md#import-originals)
+automatically. Use the download icon to save an **unencrypted** copy. For an
+older import with a recorded hash, **Locate original** accepts an exact copy,
+even under another name. An edited or re-exported file may have a different
+hash. Unencrypted books keep the run reference only.
+
 ## What Kassiber decides
 
 The desktop imports what it can, skips records already in the book and shows
-what changed. **Undo** reverses the whole drop. The command line shows the
+what changed. Open **Details** for completed files, their destinations and
+rows left out. Pending decisions stay visible. **Undo** reverses the whole drop. The command line shows the
 same plan first and waits for `--confirm`. If a file needs a decision, you
 can answer for just that file while the rest continue.
 
@@ -32,15 +59,19 @@ can answer for just that file while the rest continue.
    - `chosen`: you picked it.
 
    A wallet of the provider without transactions, the only one, receives the
-   first export. All files of a tax tool go into its one wallet.
+   first export. When several wallets fit a Binance history, a matching
+   Binance user ID takes precedence over an empty wallet. A label such as
+   “Main Account” cannot resolve this choice. All files of a tax tool go
+   into its one wallet.
 3. Answer the files that need a decision, or leave them out. Every changed
    answer makes a new plan.
 4. Files that depend on each other are imported together.
 
-After importing, choose **Open review** for transfer suggestions and journal issues.
-While the current import list is available, Review also shows the first
-question from its receipt. **Review in Smart Import** opens the same rows
-without importing again. The receipt lists up to 50 questions per file.
+After importing, choose **Open review** from the menu for transfer suggestions and journal issues.
+Smart Import expands up to three questions automatically when they all fit.
+While the receipt is available, you can answer the first three directly in
+Review. **Review in Smart Import** opens the longer list without importing
+again. The receipt lists up to 50 questions per file.
 If the import held back more rows, a separate link opens the transaction
 review queue. When the receipt is gone, use **Tools** in Review
 to open the transaction review queue across all dates.
@@ -49,9 +80,10 @@ to open the transaction review queue across all dates.
 
 - **The same coins stay out.** That is a row with the same time, asset,
   direction and quantity, or with the provider's own id and the same quantity,
-  whatever its price, label, date, id notation or fee convention. The book
-  keeps its own version. A file with nothing new makes no wallet and no import
-  run.
+  even when labels or prices differ. For withdrawals with a fee, compare
+  principal and fee separately. A total debit of 0.0201 BTC including a
+  0.0001 BTC fee matches a withdrawal of 0.02 BTC plus that fee. A conflicting
+  fee still needs review. The book keeps its own version.
 - **What you excluded stays excluded**, in that wallet and in any other.
 - **Rows that may be the same are held for review**: a near amount told by
   another source, another amount at the same moment, or a row a tax tool's
@@ -68,8 +100,8 @@ to open the transaction review queue across all dates.
   or excluding the row again, counts the other one again. If it could repeat
   several, the row stays held (`held_row_unclear`) until you exclude the one it
   stands for.
-- **Both are real** counts both (`keep_other`), where two purchases only look
-  alike. The desktop offers it for a row that is like another one.
+- **Count both** includes both entries (`keep_other`) when two purchases
+  only look alike. **Keep existing only** confirms the new row stays out.
 - **Two different exchanges never tell one trade.** However alike two of their
   rows are, both count.
 - **A swap is never held.** Its two legs and its fee stay together: out if the
@@ -84,17 +116,21 @@ decimal or to the decimals the shorter one has.
 
 ### Tables with matched columns
 
-Choose **Custom CSV / Excel** on Smart Import or under **Add source → Files**
-to preview one CSV, TSV or XLSX file. This always opens the column matcher,
-even for a recognized export. The source picker closes before you choose a
-file. Check the destination wallet and the rows, then press **Import**.
-Cancelling the file picker leaves Smart Import open and imports nothing.
+Drop a CSV, TSV or XLSX file on Smart Import or use **Choose files**.
+The book can recognize a continuation of a table you already imported.
+It needs the same confirmed mapping, a header in the first row, one visible
+sheet for Excel, and a complete reading with no skipped rows. Previously
+imported cells under that mapping must identify a single wallet. When those
+checks pass, the table joins the import automatically, even in a folder.
 
-Drop one readable CSV with unfamiliar columns to open its column preview
-directly. For a folder or several files, choose **Assign columns** beside
-the file. Check the proposed mapping and answer any remaining questions
-before importing. Returning to the list leaves the file there. Files Kassiber
-cannot read as tables stay out of the import.
+A single unfamiliar table opens the column preview directly. For a folder
+or several files, choose **Assign columns** beside the unresolved file. Check the proposed mapping, the destination wallet
+and the rows before pressing **Import**. Returning to the list leaves the file
+there. Files Kassiber cannot read as tables stay out of the import.
+
+To check the columns yourself even for a recognized export, choose
+**Add source → Files → Custom CSV / Excel**. The source picker closes before
+you choose a file. Cancelling leaves Smart Import open and imports nothing.
 
 A table no reader knows is imported once its
 [columns are matched](imports.md#matching-the-columns-of-any-table), as a file
@@ -127,15 +163,20 @@ own exports in the same selection go first.
 An account the book has only in part stays out too. Compare the file under
 [Reconcile](imports.md#checking-cointracking-or-blockpit-against-the-book).
 
-If the tool came first and the exchange's own export comes later, each row that
-may be one of the tool's within 26 hours is held for review. Where the tool
-names the exchange, it speaks for all the time from its first to its last row
-of that account: whatever the exchange tells there is held, whether or not its
-amount fits. Earlier and later rows count. `overlap: import` changes none of
-this. A tool's wallet that read its file again by itself stops doing so once
-either happens (`sync_stopped`), because a refresh would read the file whole.
-The exchange's [API sync](exchange-contract.md#after-a-tax-tool) follows the
-same rule.
+If the tool came first, a later exchange export can add missing transactions
+even between the first and last dates that the tool lists for that exchange.
+A date range alone never sends a row to Review. A possible repeat within
+26 hours or a conflicting amount at the same instant still needs review.
+Each tool row can match one incoming row. A uniquely matched withdrawal
+at the same exchange and instant counts once when both sources state the
+same principal and fee, even if only one includes the fee in its amount.
+Kassiber never infers a fee from the difference alone.
+
+A saved tax export stops refreshing automatically when the exchange adds
+rows for an account the tool names or matches. Otherwise a refresh could
+bring the same rows back. The exchange's
+[API sync](exchange-contract.md#after-a-tax-tool) follows the same rule.
+Existing review decisions and previously held rows stay as they were.
 
 Equal rows without an id in one export can be one entry twice or two purchases,
 such as partial fills. One counts when the rows agree in kind and value. The
@@ -151,10 +192,10 @@ rows. They are held, not stored as new ones.
 | --- | --- | --- |
 | `wallet` | Several wallets fit, or the one that holds the records cannot take the file. | An existing wallet or `new`, with an optional name. |
 | `overlap` | The export has another amount for a trade the wallet holds under the same id, or a table is read another way than before (`changed`, `changed_rows`, `reference`, `conflict`), or a partly matching row cannot be held (`partly_booked`): a row naming a CoinJoin the book has, or a row of a Bull Bitcoin or Wasabi wallet history. | `import` or `skip`. |
-| `timezone` | The export states no time zone (Bisq). Asked once: the trades of the first import prove it for the next. A chain transaction does not, since Bisq shows when it first saw one and the book when a block took it. | An IANA zone. |
+| `timezone` | The Bisq files disagree with earlier trades, the local clock is unknown, or a time is ambiguous. A chain confirmation alone cannot establish the export clock. | An IANA zone. |
 | `columns` | A table Kassiber does not know, two columns for one value, or numbers a spreadsheet rewrote with a decimal comma (`decimal_comma`). Also a matching under which no row is ready. | Match the columns, which opens with the file. |
 | `rows` | A row cannot be read. `detail` gives its number and what is wrong with it. | Fix the export. Where the file has `can_skip`, `rows: "skip"` imports the others. Until you say so nothing of the file is imported. |
-| `review` | The file has its own review (a statement, a wallet export, labels), misses its second export or has nothing to import. | Open its review. |
+| `review` | A statement, public wallet export or label file needs its own review. A provider export can also need a companion file or a correction. | Open the specific review or follow the instructions beside the file. |
 
 `import` never counts coins twice either. It keeps the book's version of a
 corrected row, leaves out what a tax tool told, and counts a movement with
@@ -173,8 +214,7 @@ After a confirmation `held_rows` lists up to 50 of them: `transaction_id`,
 `date`, `direction`, `amount`, `asset`, `reason` and `other`, the row it is like
 (`label`, `date`, `direction`, `amount`, `asset`) or null. The reasons are
 `repeats` (another source may have told it), `other_amount` (another amount at
-that moment), `covered` (a tax tool has the account for that time, without such
-a row, so `other` is null), `order` (an order without its transaction),
+that moment), `order` (an order without its transaction),
 `possible_duplicate` and `spent_elsewhere` (coinos), and
 `lightning_network_unproven`, `payjoin_amount_unverified` and `negative_amount`
 (Bull Bitcoin's wallet history).
@@ -198,6 +238,14 @@ in parts, since half a trade would be booked as something else.
 
 A mixed export goes into a new wallet that keeps every supported coin. An
 existing wallet keeps its own asset scope and takes only what fits it.
+If reading all the coins fails, Smart Import asks about the error. It never
+silently retries just the Bitcoin rows. In Binance's seven-column history
+only the final empty Remark can be absent.
+
+[Kraken Spot Ledgers](imports.md#kraken-spot-ledger-csv) must include both
+sides of a trade. Export all currencies for the same period. Kassiber groups
+the rows locally and uses their UTC dates without asking for a time zone. For other tables, an explicit `kind` takes precedence over
+direction and balance columns such as `balanceusd` stay out of amounts.
 
 Confirming files found in a folder or its subfolders authorizes a one-time
 import. Only a delimited file selected directly can become a new wallet's
@@ -318,8 +366,9 @@ desktop also shows the base name of each file you chose.
 | --- | --- |
 | `ready` | A provider reader validated the export. Check the destination and overlap findings before confirming. |
 | `needs_input` | The file is readable and needs a decision. For an unreadable row, `detail` gives its number and a reason. |
+| `skipped` | A recognized export has only headings (`empty`), or all its rows are fiat-only, cancelled or zero movements (`no_movements`). No wallet is created. |
 | `duplicate` | See `duplicate_of` for the chosen copy, which may have a later file number. The same bytes or identical validated tables or wallet accounts count once. |
-| `unsupported` | The content could not be identified. |
+| `unsupported` | The content could not be identified or the report covers securities or futures. Those reports have no crypto column mapping. |
 | `blocked` | The file was unsafe, unreadable, opaque, over a limit, or holds key material. |
 
 A table comparison includes the provider, heading, all cells and row order.
@@ -364,7 +413,15 @@ Smart Import shares the [provider readers](imports.md) and their currency,
 fee and precision checks. It plans every export Kassiber recognizes and has a
 reader for:
 
-- Exchanges and brokers: Bitstamp, Binance transaction history, Bitpanda,
+- [Additional transaction histories](../exchanges/history.md#implemented-coverage)
+  include Coinbase, Crypto.com, Revolut, Koinly, CoinTracker, Exodus, Trezor
+  Suite and BittyTax transaction files. Drop the original CSV or workbook
+  directly. Each reader handles specific layouts. A BittyTax transaction
+  export is also an option for a source already converted independently.
+  Kassiber reads the exported file locally. It never runs BittyTax.
+  Check the [file naming details](../exchanges/history.md#file-context)
+  if a legacy file omits its currency or account.
+- Exchanges and brokers: Kraken Spot Ledgers, Bitstamp, Binance transaction history, Bitpanda,
   Bitvavo, Bitcoin.de, Bitfinex, Strike, River, 21bitcoin and Trade Republic.
   Use one account per file. Trade Republic reads the ticker of each crypto
   row. Bitcoin.de, Bitfinex, Strike, River and 21bitcoin read BTC only. A Bitfinex
@@ -379,9 +436,13 @@ reader for:
   that matches a transaction of the book prices it. Other orders are held for
   review in the provider's wallet and count nothing.
 - Bisq: the trade history and the transactions export together, with the time
-  zone of the computer that wrote them.
+  zone of the computer that wrote them. When a matching trade already proves
+  the zone, Kassiber reuses it. For new trades it uses the system time zone.
+  The file details show the zone. If the export used a different clock,
+  undo the import, change the zone in the file details and import again.
+  A conflict or a repeated or skipped local time still needs review.
 
-Any other readable table opens the column mapping (`map_columns`), also below
+The preview marks other readable tables for column mapping (`map_columns`), also below
 title lines.
 
 A delimited file may use another delimiter, blank lines or a title above the
@@ -391,21 +452,24 @@ matter. Stored values determine amounts. Hidden rows with data, hidden
 columns, merged cells in the table, failed formulas and formulas without a
 result leave the workbook to the column mapping.
 
-Missing prices stay unresolved. No blockchain observer is created. An export
-priced in another currency than the book's cannot be imported.
+Prices still missing after a [Kraken download](price-history.md) stay
+unresolved. No blockchain observer is created. An export priced in another
+currency than the book's cannot be imported.
 
-A file is blocked only for material that can spend bitcoin: an extended
+Smart Import also blocks files containing sensitive material such as an extended
 private key or part of one, a WIF or BIP38 key, a Nostr secret key, a BIP39
 phrase in one cell or spread over several, or a JSON wallet file with a field
 for a seed, key or password. The word "password" or "seed" in a note blocks
 nothing. An error never repeats what the file holds. Screening cannot prove an
 arbitrary file safe.
 
-Try the [synthetic exports](../../crates/kassiber/tests/fixtures/smart_import)
-in a disposable EUR book. Blockpit covers the two purchases found separately
-in Bitstamp and CoinTracking. The other CoinTracking export contains swaps
-and a fee in a third asset. A second import of the same files should add no
-transactions.
+Try the [CSV examples by provider](../exchanges/samples/README.md) in a disposable
+book. In a EUR book, [Blockpit](../exchanges/samples/blockpit/transactions.csv)
+covers the purchases found separately in [Bitstamp](../exchanges/samples/bitstamp/purchase.csv)
+and [CoinTracking](../exchanges/samples/cointracking/transactions.csv).
+The [second CoinTracking example](../exchanges/samples/cointracking/mixed.csv)
+contains swaps and a fee in a third asset. Importing the same files again
+should add no transactions.
 
 ## Limits
 

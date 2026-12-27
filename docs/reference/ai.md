@@ -349,6 +349,12 @@ row's id and amounts). Attached images and PDFs are not shown to a restricted
 provider at all. A provider on this device (kind `local` at a
 loopback URL) always has full access.
 
+An [import original](imports.md#import-originals) saved with a transaction
+is separate from a file attached to chat. Neither access level gives the
+assistant or MCP the desktop's original-file listing, preview, export or
+recovery operations. To discuss an export with a provider, explicitly
+attach the file to the conversation.
+
 Set it in the provider form (**Restrict what the assistant can use**) or with
 `kassiber ai providers create|update --agent-access full|restricted`. The
 daemon decides it once per chat in `_provider_has_full_agent_access`; a direct

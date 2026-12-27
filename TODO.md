@@ -707,11 +707,11 @@ starts from `0d4fbc28`; the complete service slice remains open.
 - [x] Add [encrypted AI restore points](docs/reference/privacy-and-security.md#automatic-ai-restore-points)
   for chat and MCP writes, desktop preview and removal, and per-turn history
   with navigation to transaction edits.
-- [ ] Encrypt managed evidence for encrypted projects. Keep file keys and
-  references in SQLCipher, stream authenticated files through a shared store,
-  and verify migration, crash recovery, backup, rotation and deletion. Preserve
-  independent attachment identities. Measure duplicate bytes before sharing
-  immutable encrypted files across restore points. Keep explicit exports portable.
+- [x] Store managed attachments and import originals inside SQLCipher for
+  encrypted projects. Verify legacy files before cleanup and preserve
+  independent attachment identities. Show matching rows in transaction details.
+- [ ] Stream oversized managed evidence, verify rotation and backup across
+  platforms, and measure duplicate bytes across restore points.
 - [ ] Consider attachment content hashes in a future backup format/product
   change. The current Python-compatible manifest records only file counts;
   this Rust port deliberately retains that behavior.
@@ -2716,10 +2716,11 @@ See [tax countries](docs/reference/tax-countries.md) and
   matching rows are held for review, tax tools fill gaps account by account, and
   one Undo takes back the whole drop
   ([rules](docs/reference/smart-import.md#what-kassiber-decides)).
-- [x] Tax tool first, exchange API later: a sync holds the rows the tool told
-  ([rule](docs/reference/exchange-contract.md#after-a-tax-tool)).
-- [ ] Hold them in an exchange's own file import too (`wallets import-*` and the
-  source's setup), which still compares ids only.
+- [x] After a tax export, Smart Import and exchange syncs count missing
+  transactions even inside the exported period. Match withdrawals across fee
+  conventions and [keep genuine conflicts for review](docs/reference/exchange-contract.md#after-a-tax-tool).
+- [ ] Apply the same checks to direct exchange file imports
+  (`wallets import-*` and the source's setup), which still compare IDs only.
 - [ ] Hold a swap the book may have for review instead of leaving it out by name,
   which needs a pair that can wait for its legs to be included.
 - [ ] When the exchange's own data matches a tax tool's rows one to one, exclude
@@ -2728,22 +2729,28 @@ See [tax countries](docs/reference/tax-countries.md) and
   opening balance.
 - [ ] Fill empty comments from a tax tool, without its tax marker tokens, and show
   type differences in Reconcile without applying them.
-- [ ] Read Coinpanda's documented CSV. Koinly needs a real file first.
+- [ ] Read Coinpanda's documented CSV. Verify Koinly history and bulk-edit
+  layouts against original exports, including two-wallet transfers.
 - [ ] Keep a tax tool's lots and cost basis as evidence only.
 - [ ] Read Ledger Live exports with a filled `Account xpub` column.
 - [ ] Read UTF-16 exports with a byte order mark. Latin-1 needs an owner decision.
-- [ ] Read Kraken's `ledgers.csv` through the API's ledger mapping, once the ids are
-  known to match.
-- [ ] Read Coinbase's CSV (three lines above the header) and Binance's
-  `User ID,Time` layout.
+- [x] Read Kraken's `ledgers.csv` through the API's ledger mapping, including
+  the 16-column layout. Verify identical IDs and one booking across both import
+  orders. See the [BittyTax importer survey](docs/plan/24-crypto-assets.md#bittytax-importer-survey)
+  for other missing formats.
+- [x] Read Coinbase retail activity with title rows, Coinbase Pro fills,
+  selected Binance.US `User ID,Time` transactions and additional
+  [Smart Import histories](docs/exchanges/history.md#implemented-coverage).
+- [ ] Verify those layouts with original exports. Extend split account
+  records, internal transfers and localized variants with independent samples.
 - [ ] Read Relai and Bison exports, which need real files first.
-- [ ] Recognize Sparrow, Electrum, BitBox and Trezor histories and open the
-  watch-only setup instead of importing their rows.
+- [ ] Offer watch-only setup for BitBox and wallet exports missing the
+  units needed to import a standalone history.
 - [ ] Make 50,000-row exports faster and lighter. A release build plans one in
   about 14 seconds and 1.6 GB, growing with the rows alone, and confirming
   plans it again before it stores it.
-- [x] Open one custom table in the column preview from Smart Import, Add source
-  or Review, preserving an explicit wallet. See [Smart Import](docs/reference/smart-import.md#tables-with-matched-columns).
+- [x] Open a single unfamiliar table directly from the usual Smart Import
+  picker or drop target. Keep the explicit preview under Add source. See [Smart Import](docs/reference/smart-import.md#tables-with-matched-columns).
 - [ ] Column matcher: offer "between my own" for a row type like `Umbuchung`. Without a sign the
   row has no direction, which a held row needs too.
 - [ ] Smart Import, still separate: exports inside a `.zip`, Bitfinex's trades,

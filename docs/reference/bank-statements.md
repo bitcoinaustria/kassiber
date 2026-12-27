@@ -232,8 +232,9 @@ and MCP tools see masked IBANs, a counterparty only as a curated exchange
 name, and no remittance text, bank references, previews or column plans
 (`ai_projection`, `ai_project_bank_evidence`); accept and reject go through
 the usual plan and consent gates. Bank lines never enter diagnostics, logs
-or support bundles. Statement files live in the attachments directory,
-outside SQLCipher, like every attachment.
+or support bundles. Encrypted books store statement attachments in SQLCipher. Unencrypted
+books keep them in the attachments directory. Protect the original download
+and any older backups separately.
 
 ## Surfaces
 

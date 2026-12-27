@@ -344,7 +344,7 @@ document the file. The layout and readings below come from real exports, two
 of them public, and the tests of other tools.
 
 **Layout.** Up to 20 lines come before the header. They name the owner, their
-birth date and email address, and are never parsed or stored. The header
+birth date and email address. The transaction reader and preview skip those lines. An encrypted [original](imports.md#import-originals) includes the entire file. The header
 starts with `Transaction ID` and `Timestamp`. Fields are separated by `;` or
 `,`, decimals use a dot, `-` marks an empty cell, and times carry an offset.
 `Fee percent` and `Tax Fiat` are missing in older exports. The older export

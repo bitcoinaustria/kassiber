@@ -1045,6 +1045,21 @@ null; this adds no database or product format. See the
 
 ## Opt-in schema groups
 
+Encrypted projects create `managed_evidence` when storing a managed file
+or migrating an existing one. `attachment_contents` follows the attachment
+identity. A keep-decisions reset moves those bytes to
+`parked_attachment_contents` until the corresponding decision rebinds.
+The `import_evidence` group stores `import_originals` by profile and digest,
+`import_sources` by run and digest, and `import_evidence_links` for transactions
+including previously existing payments. After a [re-import](imports.md#re-importing-a-newer-export),
+an earlier run's `import_sources` row can point to a more complete export.
+`import_batches` retains the name and digest of the actual input. The book
+removes the old bytes only after the last source releases them.
+A full wipe clears the profile's
+evidence. Project separation transfers these tables. Network partition
+refuses profiles with binary evidence. Older Rust builds that do not know
+these groups refuse to open the project database after first use.
+
 The first successful [Bitcoin account group](desktop.md#bitcoin-account-groups)
 save creates `bitcoin_account_memberships` and `idx_bitcoin_accounts_group`
 atomically. The schema and network-bound account identity hashes match the
