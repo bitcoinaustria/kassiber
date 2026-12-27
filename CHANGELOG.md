@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- **Desktop updates** show verified release notes and suggest a package for your computer. Click **Download & verify** to follow its progress and check the file against the signed release. Opening the installer takes a separate click.
+- **Desktop updates** show verified release notes and suggest a package for your computer. Click **Download & verify** to follow its progress and check the file against the signed release. Opening the installer takes a separate click. Important upgrades show a backup reminder.
+- **Release verification** covers the signed Git tag, exact source revision, changelog, proof archive and all packages. Each release uses the same authorized key for the tag and manifest.
 
 ## 1.0.0-alpha.8
 

@@ -318,6 +318,8 @@ natively; generic `cancel` keeps Python's refusal.
   database-header proof over `kassiber-net`'s ledger.
 - [x] Port `update` and `verify-download` with Python's signature verification;
   fetch only after the explicit update action, through `kassiber-net`.
+- [x] Bind Alpha.9 packages, approved source and changelog to the signed
+  tag and manifest, with click-only desktop download and installer handoff.
 - [x] Verify release signatures in process with `ssh-key` instead of the
   `ssh-keygen` subprocess, with 106 frozen `ssh-keygen` verdicts.
 - [x] Mirror the round-5h/5i redaction scanner in `kassiber-envelope` and the

@@ -525,11 +525,11 @@ additional process-level override that suppresses automatic and explicit checks
 even when persisted consent is enabled.
 
 A newer release counts only when its release notes carry its manifest with a
-signature from the release key built into every Kassiber build
-(`SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M`, see
+signature from one of the [release signers](release-signing.md#release-signers)
+built into every Kassiber build (see
 [signed release notes](release-signing.md#signed-release-notes)), and the
 manifest's signed version matches the tag. Someone who controls the GitHub
-repository or the connection but not the key cannot announce a fake update:
+repository or the connection but not a release key cannot announce a fake update:
 an unsigned or forged announcement is reported as unverified, never as an
 update. They can still hold back news of a real one, as anyone who blocks the
 request can. A check reads release metadata only. Opening a notification or
@@ -540,6 +540,11 @@ makes no request. The update cache omits this text. The CLI authenticates
 the complete notes against the SHA-256 in the signed manifest before
 extracting the excerpt. If the digest is missing or the text differs,
 the app hides the excerpt and can still offer the verified package.
+An authenticated critical heading shows the signed short instruction or
+a built-in backup warning. A
+signed notes entry with missing or altered prose triggers a local caution.
+The update check never invokes Git or fetches a tag, source JSON or notes
+asset. Those are for independent verification and release operators.
 Text from the notes cannot create links, load images, select a package or
 change the verification result. A separate link opens the official release
 page in the browser on request.
@@ -588,30 +593,31 @@ installer of a newer release. On macOS and Windows Kassiber then quits so the
 installer can replace it; on Linux it stays open, since the package manager
 replaces it while it runs. Any other verified file offers only its folder.
 **Check it yourself** shows the OpenSSH and SHA-256 commands for macOS,
-Windows and Linux, with the release key and the expected answers, so a user
+Windows and Linux, with the release keys and the expected answers, so a user
 can check a download without trusting the app.
 
 The release workflow generates a Sparrow-style versioned SHA-256 manifest, and
 `kassiber verify-download` authenticates its detached OpenSSH signature before
 checking an artifact hash. Without `--public-key`/`--fingerprint` it uses the
-built-in release key; without `--manifest` it tries the signed manifests next
-to the download, then the one the last update check kept. Releases published before the SSH release key
-(`SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M`) carry no signature and
+built-in release keys; without `--manifest` it tries the signed manifests next
+to the download, then the one the last update check kept. Releases published before SSH release
+signing carry no signature and
 remain unauthenticated. A key given with `--public-key` needs its full SHA256
-fingerprint obtained independently; the built-in key is pinned in the build. It hashes the key and pins the fingerprint, checks the SSHSIG
+fingerprint obtained independently; the built-in keys are pinned in the build. It hashes the key and pins the fingerprint, checks the SSHSIG
 signature in process with the rules of `ssh-keygen -Y verify` (no external
 program, shell or network lookup), and only then hashes the selected
 artifact. See [release signing](release-signing.md).
 
 Release finalization and external Linux channel publication use the same
-code-reviewed public key and fingerprint from the enabled signing policy. The
-release private key never enters CI; it stays in the owner's password-manager
+code-reviewed list of signers from the enabled signing policy; one signature
+from any of them is enough. Release
+private keys never enter CI. The owner's stays in their password-manager
 vault and signs only through its SSH agent with per-use approval. The owner
 accepted on 2026-09-30 that this key is not offline, so a compromised vault
 account or unlocked workstation could forge a release signature. A separate
 protected OpenPGP archive key signs mutable APT/DNF metadata and RPMs. It
 cannot produce a release-manifest signature, and the channel workflow refuses
-an archive key that reuses the release key material.
+an archive key that reuses the key material of any release signer.
 
 On Linux, the desktop can hand a verified `.deb` or `.rpm` to the system
 installer. The CLI shows the GitHub release link. Package contents cannot

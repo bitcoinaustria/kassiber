@@ -709,7 +709,7 @@ opening the installer each take a separate click.
   demo session's offline mode counts), and `KASSIBER_DISABLE_UPDATE_CHECK`
   stops it before the CLI starts.
 - **Signed announcements.** The CLI reports an update only when the release
-  notes carry the release manifest signed by the release key built into
+  notes carry the release manifest signed by a release key built into
   Kassiber ([signed release notes](release-signing.md#signed-release-notes)).
   An unsigned or forged announcement shows as an unverified release, never as
   an update. The app also refuses any release URL outside the official
@@ -719,7 +719,12 @@ opening the installer each take a separate click.
   a notes digest and edited notes have no in-app excerpt. The text stays
   in the language of the GitHub release. Long
   lists scroll under the title, with compatibility changes first under
-  **Important**. The buttons stay in view.
+  **Important**. The buttons stay in view. A signed migration warning shows
+  a backup reminder or the full short instruction on the offer even beyond
+  the 48-entry excerpt. If the
+  signed notes cannot be authenticated the offer shows a local caution.
+  Linux waits for the package opener to succeed and allows another verified
+  attempt if it fails.
   **Back to update** keeps your package selection. The GitHub link opens
   the full notes in your browser and is also available when there is no excerpt.
 - **Download & verify.** The dialog shows the version and suggests a desktop
