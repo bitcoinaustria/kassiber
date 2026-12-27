@@ -169,6 +169,9 @@ pub(crate) fn create(
     }
     configure_pragmas(&conn, passphrase.is_some())?;
     install(&mut conn, identity, observer)?;
+    if passphrase.is_some() {
+        crate::upgrade::record(&conn)?;
+    }
     let checkpoint: i64 = conn
         .query_row("PRAGMA wal_checkpoint(FULL)", [], |r| r.get(0))
         .map_err(map_sqlite_error)?;
