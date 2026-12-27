@@ -127,6 +127,13 @@ jobs:
           mkdir release
           gh release download "$RELEASE_TAG_NAME" \
             --repo "$GITHUB_REPOSITORY" --dir release
+          # A new draft must include the notes in the authenticated asset set.
+          # Existing public releases may predate this file.
+          if [ "$actual_draft" = true ]; then
+            jq -e --arg notes "kassiber-${version}-notes.md" \
+              '[.[] | select(.name == $notes and .size > 0)] | length == 1' \
+              release-assets.json > /dev/null
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "manifest=release/kassiber-${version}-manifest.txt" >> "$GITHUB_OUTPUT"
           echo "signature=release/kassiber-${version}-manifest.txt.sig" >> "$GITHUB_OUTPUT"

@@ -9,13 +9,13 @@ Kassiber follows Sparrow's release-verification shape: one versioned SHA-256
 manifest covers every downloadable artifact, and one detached signature
 authenticates that manifest. The signature is an OpenSSH signature
 (`ssh-keygen -Y sign`) in the `kassiber-release` namespace. The signed manifest
-header also binds the semantic version because Kassiber's public artifact
+header also binds the semantic version because Kassiber's installer
 filenames deliberately omit it, so an old signed manifest cannot be renamed
 into a newer release.
 
-This is separate from the update notification and from platform code signing.
-The notification only links to GitHub. The manifest signature lets a user
-authenticate bytes after downloading them; Apple notarization and Windows
+Kassiber verifies the announcement and release notes before displaying them.
+It checks the package against the same manifest after a download.
+Apple notarization and Windows
 Authenticode satisfy their operating systems' execution policies.
 
 It is also separate from the Linux archive key. PR #465's APT/DNF publisher
@@ -106,7 +106,9 @@ report, or about its private data.
 
 The GitHub workflow builds the artifacts and deterministically creates the
 manifest. On the signing workstation, verify the tag and source commit,
-download the manifest, and inspect its complete artifact list. Then point the
+download the manifest, and inspect its complete artifact list. Review
+`kassiber-<version>-notes.md` against the tagged changelog and any appended
+reproduction instructions. Check its SHA-256 against the manifest. Then point the
 shell at the Bitwarden agent, confirm the agent offers the release key, and
 run the repository helper (build it first with
 `cargo build --locked --release -p kassiber-release --no-default-features`):
@@ -156,6 +158,12 @@ check is a second boundary, not a substitute for protected tag administration.
 
 ## Signed release notes
 
+The build saves the Markdown used for the draft as
+`kassiber-<version>-notes.md` before generating the manifest. The ordinary
+file entry binds the text to the release version and signer without changing
+the manifest format. New drafts require this asset. The finalizer authenticates
+the complete set, including the notes, before publication.
+
 Finalization appends the authenticated manifest and its signature to the
 release notes (`kassiber-release manifest announce`), between
 `<!-- kassiber-signed-manifest:begin -->` and `:end -->` markers, in two
@@ -164,10 +172,13 @@ signature with the policy key before writing and replaces an earlier block.
 The workflow writes to the release ID it verified (not a fresh tag lookup),
 names the tag in every write because GitHub otherwise untags a draft, skips the write when the notes already carry this block, so a rerun that only
 retries the Homebrew push leaves the public release alone, and reads the
-published notes back and authenticates their block for that version
+published notes back and authenticates their block and text for that version
 (`kassiber-release manifest check-notes`), as the update check will.
-No second signature is needed: the block is the manifest the owner already
-signed.
+Both steps reject a mismatch with the signed notes file. The check normalizes
+GitHub CRLF to LF and removes the blank separator and final manifest block.
+The SHA-256 covers the entire remaining Markdown, including its final LF.
+Correct a draft by restoring the signed text. Changing the reviewed file
+requires generating and signing a new manifest.
 
 Every build carries the release public key and its fingerprint
 (`crates/release/src/signed.rs`; a test keeps them equal to
@@ -187,11 +198,12 @@ a verified newer release. `verify-download` without every input also reports
 `update_check`), `built_in_key` and `newer_than_running`. `update --once` is
 left out of `kassiber update --help`'s usage.
 
-For a verified newer release, the JSON result can include a `changelog`
+For a verified newer release, the JSON result can include a `verified_changelog`
 array of up to 48 plain-text entries from that tag's GitHub notes. Each
 entry has a `section` (`breaking`, `added`, `fixed` or `other`) and `text`.
-This unsigned excerpt is for display only. It plays no part in the offer
-identifier, package selection or signature checks.
+Only text matching the signed digest reaches the excerpt parser. If the
+notes change or a legacy manifest lacks the file, the update check omits
+the excerpt and still offers independently authenticated packages.
 
 ## User verification
 

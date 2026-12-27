@@ -3649,8 +3649,8 @@ demo** ([demo book](docs/reference/demo.md)).
 
 - [x] Suggest a desktop package, download and verify on request, show progress
   in the sidebar and require a separate click to open the installer.
-- [x] Let users read changes for the offered release before downloading, using
-  the notes already returned by the update check.
+- [x] Show changes before download only when the notes already returned by
+  the update check match the digest in the signed release manifest.
 
 - [ ] Show the last update-check result (the CLI cache) at desktop launch,
   without a request, so the sidebar pill appears before the first check. The

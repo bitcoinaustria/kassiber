@@ -715,7 +715,9 @@ opening the installer each take a separate click.
   an update. The app also refuses any release URL outside the official
   repository.
 - **What’s new?** Read an excerpt for the offered version in the update
-  dialog. The text stays in the language of the GitHub release. Long
+  dialog when the notes match the signed manifest. Older releases without
+  a notes digest and edited notes have no in-app excerpt. The text stays
+  in the language of the GitHub release. Long
   lists scroll under the title, with compatibility changes first under
   **Important**. The buttons stay in view.
   **Back to update** keeps your package selection. The GitHub link opens

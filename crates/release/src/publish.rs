@@ -378,6 +378,7 @@ pub fn announce(
             "The signed manifest does not read back from the rendered release notes",
         ));
     }
+    crate::signed::verified_notes(&rendered, &version, &entries)?;
     std::fs::write(output, rendered.as_bytes()).map_err(|e| {
         AppError::new(
             "release_notes_unwritable",
@@ -816,6 +817,7 @@ pub fn check_notes(
         built_in: false,
     };
     let entries = crate::signed::authenticate(&signed, &key)?;
+    crate::signed::verified_notes(&text, &version, &entries)?;
     Ok(vec![
         ("manifest", s(signed.name)),
         ("version", s(version)),
@@ -848,7 +850,12 @@ mod tests {
         assert!(written
             .starts_with("### Fixed\n\n- Something.\n\n<!-- kassiber-signed-manifest:begin -->"));
         assert_eq!(
-            crate::signed::notes_status(&written, "1.0.0-alpha.2").0,
+            crate::signed::notes_status(
+                &written,
+                "1.0.0-alpha.2",
+                &crate::signed::TrustedKey::built_in()
+            )
+            .0,
             "verified"
         );
         let entries = check_notes(&output, "v1.0.0-alpha.2", &key, fingerprint).unwrap();

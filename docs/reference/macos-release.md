@@ -79,7 +79,9 @@ release; include each merged PR once. Commit it with the version bump. The
 publish job reads the changelog from the tagged source and copies that section
 unchanged into the GitHub draft. For tags with `scripts/reproduce.sh` it
 appends [Linux binary verification instructions](rust-packaging.md#reproducibility)
-with the tag and channel. Missing, duplicate or empty sections stop
+with the tag and channel. The workflow saves the draft text as
+`kassiber-<VERSION>-notes.md` and includes its hash in the manifest.
+Keep this file with the packages during notarization. Missing, duplicate or empty sections stop
 publication. Keep transient CI/notarization status out of this historical text.
 Preview the changelog section locally with `target/release/kassiber-release release-notes --version v<VERSION>
 --output /private/tmp/kassiber-release-notes.md`. No personal skill is required.

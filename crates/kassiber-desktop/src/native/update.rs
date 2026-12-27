@@ -102,7 +102,7 @@ pub enum Section {
     Other,
 }
 
-/// Display-only GitHub text. The signature covers the manifest alone.
+/// Display-only excerpt from notes the bundled CLI checked against the signed manifest.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Change {
     pub section: Section,
@@ -136,7 +136,7 @@ struct CliData {
     #[serde(default)]
     offer_id: String,
     #[serde(default)]
-    changelog: Vec<Change>,
+    verified_changelog: Vec<Change>,
     current_version: String,
     latest_version: String,
     update_available: bool,
@@ -196,7 +196,7 @@ pub fn from_envelope(body: &[u8]) -> Result<AppUpdate, UpdateError> {
     }
     Ok(AppUpdate {
         offer_id: d.offer_id,
-        changelog: d.changelog.into(),
+        changelog: d.verified_changelog.into(),
         current_version: d.current_version,
         latest_version: Some(d.latest_version),
         release_url: d.update_available.then_some(d.release_url),
@@ -924,7 +924,7 @@ mod tests {
 
     #[test]
     fn forwards_an_available_update_with_its_trusted_release_url() {
-        let r = from_envelope(br#"{"kind":"update","schema_version":1,"data":{"changelog":[{"section":"fixed","text":"Repair"}],"current_version":"0.22.55","latest_version":"0.22.56","update_available":true,"offer_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","prerelease":false,"release_url":"https://github.com/bitcoinaustria/kassiber/releases/tag/v0.22.56","checked_at":"2026-07-23T08:30:00Z","install_method":"manual","update_command":null}}"#).unwrap();
+        let r = from_envelope(br#"{"kind":"update","schema_version":1,"data":{"changelog":[{"section":"added","text":"Untrusted"}],"verified_changelog":[{"section":"fixed","text":"Repair"}],"current_version":"0.22.55","latest_version":"0.22.56","update_available":true,"offer_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","prerelease":false,"release_url":"https://github.com/bitcoinaustria/kassiber/releases/tag/v0.22.56","checked_at":"2026-07-23T08:30:00Z","install_method":"manual","update_command":null}}"#).unwrap();
         assert_eq!(r.changelog[0].text, "Repair");
         assert!(r.update_available && !r.prerelease);
         assert_eq!(r.latest_version.as_deref(), Some("0.22.56"));

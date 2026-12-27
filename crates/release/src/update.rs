@@ -15,7 +15,7 @@ use kassiber_net::{
 use kassiber_paths::Context;
 use kassiber_pyjson::Value;
 
-use crate::signed::{notes_status, SignedManifest};
+use crate::signed::{notes_status, SignedManifest, TrustedKey};
 use crate::version::compare;
 pub use crate::version::{is_newer, parse_version, Version};
 use crate::{strip, Result};
@@ -211,7 +211,7 @@ pub fn select_release(payload: &Value) -> Result<Value> {
     let Value::List(items) = payload else {
         return Err(invalid());
     };
-    let mut selected: Option<(Value, Version, &Value)> = None;
+    let mut selected: Option<(Value, Version)> = None;
     for item in items {
         if !matches!(item, Value::Dict(_)) || get(item, "draft").is_some_and(truthy) {
             continue;
@@ -234,23 +234,15 @@ pub fn select_release(payload: &Value) -> Result<Value> {
         ]);
         if selected
             .as_ref()
-            .is_none_or(|(_, best, _)| compare(&parsed, best) == std::cmp::Ordering::Greater)
+            .is_none_or(|(_, best)| compare(&parsed, best) == std::cmp::Ordering::Greater)
         {
-            selected = Some((candidate, parsed, item));
+            selected = Some((candidate, parsed));
         }
     }
-    let (mut candidate, _, item) = selected.ok_or_else(invalid)?;
-    if let Some(Value::Str(body)) = get(item, "body") {
-        set(
-            &mut candidate,
-            "changelog",
-            changelog(body.as_str().unwrap_or_default()),
-        );
-    }
-    Ok(candidate)
+    selected.map(|(candidate, _)| candidate).ok_or_else(invalid)
 }
 
-/// GitHub prose is unsigned. Accept only the changelog's single-line bullets,
+/// From the verified notes, accept only the changelog's single-line bullets,
 /// never Markdown content, embedded resources or the appended verifier instructions.
 fn changelog(body: &str) -> Value {
     let mut section = "other";
@@ -421,8 +413,8 @@ fn result(
         ),
     ]);
     if get(&checked, "update_available").is_some_and(truthy) {
-        if let Some(changes) = get(release, "changelog").filter(|v| truthy(v)) {
-            set(&mut checked, "changelog", changes.clone());
+        if let Some(changes) = get(release, "verified_changelog").filter(|v| truthy(v)) {
+            set(&mut checked, "verified_changelog", changes.clone());
         }
     }
     checked
@@ -523,10 +515,20 @@ pub(crate) fn fetch(
     } else {
         payload
     };
-    let release = select_release(&releases)?;
+    inspect_release(&releases, &TrustedKey::built_in())
+}
+
+fn inspect_release(
+    releases: &Value,
+    key: &TrustedKey,
+) -> Result<(Value, &'static str, Option<SignedManifest>)> {
+    let mut release = select_release(releases)?;
     let tag = py_str(get(&release, "release_tag").unwrap_or(&Value::Null));
     let version = tag.strip_prefix('v').unwrap_or(&tag).to_owned();
-    let (status, signed) = notes_status(&release_notes(&releases, &tag), &version);
+    let (status, signed, verified) = notes_status(&release_notes(releases, &tag), &version, key);
+    if let Some(body) = verified {
+        set(&mut release, "verified_changelog", changelog(&body));
+    }
     Ok((release, status, signed))
 }
 
@@ -794,12 +796,21 @@ mod tests {
 
     #[test]
     fn only_a_verified_offer_includes_plain_changes_from_the_selected_release() {
-        let releases = kassiber_pytext::loads(r####"[{"tag_name":"v3.0.0","draft":true,"body":"- Draft"},
-            {"tag_name":"v2.0.0","body":"### Breaking changes\r\n- Back up first.\n### Added\n- **New:** `BTC` view ([#1](https://github.com/bitcoinaustria/kassiber/pull/1)).\n<!-- kassiber-signed-manifest:begin -->\n- Hidden"},
-            {"tag_name":"v2.0.0","body":"- Other"}]"####).unwrap();
-        let selected = select_release(&releases).unwrap();
+        // A disposable SSH key signed this two-asset fixture. Only the public key is kept.
+        let key = TrustedKey {
+            public_key: b"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILKBwshgZ1hbcgSneYivtkRN6tavSVgIsTzOZtMwlBHr test-only\n".to_vec(),
+            fingerprint: "SHA256:PCqiGh3XcnNzfOuSb+PSOlWmVJvLNH39e42diqzdrHc".into(),
+            built_in: false,
+        };
+        let notes = include_str!("../tests/data/signed-notes.md");
         let (dir, context) = scratch("changelog");
-        let check = |version, status| {
+        let check = |version, body: &str| {
+            let releases = Value::List(vec![
+                dict([("tag_name", s("v3.0.0")), ("draft", Value::Bool(true))]),
+                dict([("tag_name", s("v2.0.0")), ("body", s(body))]),
+                dict([("tag_name", s("v2.0.0")), ("body", s(notes))]),
+            ]);
+            let (selected, status, _) = inspect_release(&releases, &key).unwrap();
             result(
                 &context,
                 &Build {
@@ -813,11 +824,25 @@ mod tests {
         };
         let expected = kassiber_pytext::loads(r#"[{"section":"breaking","text":"Back up first."},{"section":"added","text":"New: BTC view."}]"#).unwrap();
         assert_eq!(
-            get(&check("1.0.0", "verified"), "changelog"),
+            get(
+                &check("1.0.0", &notes.replace('\n', "\r\n")),
+                "verified_changelog"
+            ),
             Some(&expected)
         );
-        assert!(get(&check("1.0.0", "invalid"), "changelog").is_none());
-        assert!(get(&check("2.0.0", "verified"), "changelog").is_none());
+        assert!(get(&check("2.0.0", notes), "verified_changelog").is_none());
+        for edited in [
+            notes.replace("Back up first.", "Skip the backup."),
+            notes.replace("- Back up first.\n", ""),
+            format!("{notes}\n- Extra instructions"),
+        ] {
+            let offer = check("1.0.0", &edited);
+            assert_eq!(get(&offer, "update_available"), Some(&Value::Bool(true)));
+            assert!(get(&offer, "verified_changelog").is_none());
+        }
+        let forged = check("1.0.0", &notes.replace("a14a3a81", "b14a3a81"));
+        assert_eq!(get(&forged, "update_available"), Some(&Value::Bool(false)));
+        assert!(get(&forged, "verified_changelog").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -108,7 +108,6 @@
     "changes": {
       "open": "Was ist neu?",
       "title": "Was ist neu in v{{version}}?",
-      "source": "Auszug aus den GitHub-Release-Notizen · Nicht signiert",
       "breaking": "Wichtig",
       "added": "Neu",
       "fixed": "Behoben",

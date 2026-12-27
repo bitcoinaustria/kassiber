@@ -18,7 +18,8 @@ release-manifest signing; older unsigned downloads are not retroactively signed.
   and stage the resulting artifacts in a GitHub draft. The draft includes the
   reviewed changelog section and instructions for an optional
   [Linux x86-64 rebuild check](rust-packaging.md#reproducibility)
-  for the standalone CLI, desktop UI and bundled CLI. Only
+  for the standalone CLI, desktop UI and bundled CLI. The same text ships
+  as `kassiber-<version>-notes.md` in the signed artifact set. Only
   `finalize-signed-release.yml` publishes after verification.
 
 The read-only job `proof-programs` also runs on a requested `ci-full` packaging

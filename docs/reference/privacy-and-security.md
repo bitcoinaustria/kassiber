@@ -536,8 +536,10 @@ request can. A check reads release metadata only. Opening a notification or
 choosing a package never requests installer bytes.
 
 **What’s new?** uses plain text from the same metadata response. Opening it
-makes no request. The update cache omits this text. The release signature
-covers the manifest only, so the dialog labels the excerpt as unsigned.
+makes no request. The update cache omits this text. The CLI authenticates
+the complete notes against the SHA-256 in the signed manifest before
+extracting the excerpt. If the digest is missing or the text differs,
+the app hides the excerpt and can still offer the verified package.
 Text from the notes cannot create links, load images, select a package or
 change the verification result. A separate link opens the official release
 page in the browser on request.

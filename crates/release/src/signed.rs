@@ -93,7 +93,7 @@ pub fn notes_with_block(notes: &str, signed: &SignedManifest) -> Option<String> 
         }
         kept.replace_range(start..end + BLOCK_END.len(), "");
     }
-    let kept = kept.trim_end();
+    let kept = kept.trim_end_matches('\n');
     Some(if kept.is_empty() {
         render_block(signed)
     } else {
@@ -155,15 +155,62 @@ pub fn authenticate(signed: &SignedManifest, key: &TrustedKey) -> Result<Vec<(St
     Ok(entries)
 }
 
-/// Whether release notes announce `version` with a manifest the built-in key
-/// signed: `verified`, `missing` (no block) or `invalid`.
-pub fn notes_status(notes: &str, version: &str) -> (&'static str, Option<SignedManifest>) {
-    let Some(signed) = block_from_notes(notes, version) else {
-        return ("missing", None);
+/// Check the exact text to be displayed against the already authenticated
+/// asset list. Older releases have no notes asset. The finalizer appends a
+/// blank line and the manifest block to the LF-terminated Markdown file.
+pub(crate) fn verified_notes(
+    notes: &str,
+    version: &str,
+    entries: &[(String, String)],
+) -> Result<Option<String>> {
+    use sha2::{Digest, Sha256};
+    let file = format!("kassiber-{version}-notes.md");
+    let Some((_, expected)) = entries.iter().find(|(name, _)| name == &file) else {
+        return Ok(None);
     };
-    match authenticate(&signed, &TrustedKey::built_in()) {
-        Ok(_) => ("verified", Some(signed)),
-        Err(_) => ("invalid", None),
+    let mismatch = || {
+        AppError::new(
+            "release_notes_mismatch",
+            format!("Release notes do not match {file} in the signed manifest"),
+        )
+    };
+    let normalized = notes.replace("\r\n", "\n");
+    let (prefix, block) = normalized.split_once(BLOCK_BEGIN).ok_or_else(mismatch)?;
+    let body = prefix.strip_suffix('\n').ok_or_else(mismatch)?;
+    let block = block
+        .trim_end_matches('\n')
+        .strip_suffix(BLOCK_END)
+        .ok_or_else(mismatch)?;
+    let digest: String = Sha256::digest(body.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if !body.ends_with('\n')
+        || block.contains(BLOCK_BEGIN)
+        || block.contains(BLOCK_END)
+        || digest != *expected
+    {
+        return Err(mismatch());
+    }
+    Ok(Some(body.to_owned()))
+}
+
+/// A mismatch in the notes suppresses the excerpt alone. The manifest
+/// still authenticates the packages independently.
+pub fn notes_status(
+    notes: &str,
+    version: &str,
+    key: &TrustedKey,
+) -> (&'static str, Option<SignedManifest>, Option<String>) {
+    let Some(signed) = block_from_notes(notes, version) else {
+        return ("missing", None, None);
+    };
+    match authenticate(&signed, key) {
+        Ok(entries) => {
+            let body = verified_notes(notes, version, &entries).ok().flatten();
+            ("verified", Some(signed), body)
+        }
+        Err(_) => ("invalid", None, None),
     }
 }
 
@@ -418,12 +465,17 @@ mod tests {
 
     #[test]
     fn the_notes_block_round_trips_and_replaces_an_earlier_one() {
+        let notes_status = |notes: &str, version: &str| {
+            super::notes_status(notes, version, &TrustedKey::built_in())
+        };
         let notes = notes_with_block("### Added\n\n- A thing.\n", &real()).unwrap();
         assert!(
             notes.starts_with("### Added\n\n- A thing.\n\n<!-- kassiber-signed-manifest:begin -->")
         );
         assert_eq!(block_from_notes(&notes, "1.0.0-alpha.2"), Some(real()));
-        assert_eq!(notes_status(&notes, "1.0.0-alpha.2").0, "verified");
+        let (status, _, excerpt) = notes_status(&notes, "1.0.0-alpha.2");
+        assert_eq!(status, "verified");
+        assert_eq!(excerpt, None, "legacy manifest cannot authenticate prose");
         // GitHub's web editor stores CRLF; the signed bytes are LF.
         assert_eq!(
             notes_status(&notes.replace('\n', "\r\n"), "1.0.0-alpha.2").0,

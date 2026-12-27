@@ -1,5 +1,5 @@
 //! Plain-text release notes share the offer's lifetime and never start a job.
-use super::view::{github, note};
+use super::view::github;
 use super::{Change, Dialog, Section};
 use crate::app::App;
 use crate::i18n::{t, tr};
@@ -109,18 +109,12 @@ pub(super) fn render(
         .role("dialog")
         .label(title.clone())
         .child(
-            col()
+            text(title)
                 .key("update-notes-header")
-                .w_full()
-                .gap(tk.r(0.375))
-                .child(
-                    text(title)
-                        .font(tk.tlg(600.0))
-                        .color(tk.fg)
-                        .wrap_anywhere()
-                        .w_full(),
-                )
-                .child(note(tk, t("chrome:shell.changes.source"))),
+                .font(tk.tlg(600.0))
+                .color(tk.fg)
+                .wrap_anywhere()
+                .w_full(),
         )
         .child(body)
         .child(
