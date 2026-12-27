@@ -1286,10 +1286,111 @@ pub(super) fn timeline_answer(a: &mut App, data: Value) {
     a.pump();
 }
 
+fn load_loans(a: &mut App) {
+    let mut reply = Reply {
+        kind: "ui.profiles.snapshot".into(),
+        data: json!({"activeProfileId":"p","activeWorkspaceId":"w"}),
+        error: None,
+        error_detail: Value::Null,
+        elapsed: Default::default(),
+    };
+    a.reads.insert(reply.kind.clone(), reply.clone());
+    assert!(transactions::loans::poll(a));
+    let id = a
+        .pending
+        .iter()
+        .find(|(_, (tag, _, _))| *tag == "txs.loans")
+        .unwrap()
+        .0
+        .clone();
+    reply.kind = "ui.loans.list".into();
+    reply.data = json!({"groups":[
+        {"transaction":"first","name":"private-pledge","payments":2,"date":"2025-01-01","status":"open",
+         "history":[{"transaction":"first","kind":"initial"},{"transaction":"added","kind":"topup"}]},
+        {"transaction":"other","name":"private-pledge","payments":1,"date":"2025-02-01","status":"open",
+         "history":[{"transaction":"other","kind":"initial"}]}
+    ]});
+    a.deliver_as("txs.loans", &id, reply);
+}
+
+#[test]
+fn unnamed_collateral_still_identifies_the_outgoing_payment() {
+    let mut rt = scene(1000., Lang::De);
+    rt.update(|a, _| {
+        page(
+            a,
+            json!([{"id":"first","date":"2025-01-01","account":"A","asset":"BTC","amountSat":-5000}]),
+            false,
+        );
+        load_loans(a);
+        a.txs.loans.groups[0].name = None;
+    });
+    settle(&mut rt);
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains(&format!(
+        "{} · {} ·",
+        t("transactions:timeline.destinations"),
+        t("transactions:collateral.initial")
+    )));
+}
+
+#[test]
+fn timeline_keeps_same_name_loans_separate_and_opens_only_the_filtered_payment() {
+    let mut rt = scene(1000., Lang::De);
+    rt.update(|a, _| {
+        page(
+            a,
+            json!([
+                {"id":"first","date":"2025-01-01","account":"A"},
+                {"id":"added","date":"2025-02-01","account":"B"},
+                {"id":"other","date":"2025-02-02","account":"B"}
+            ]),
+            false,
+        );
+        load_loans(a);
+    });
+    settle(&mut rt);
+    for key in ["history-loan-0-0", "history-loan-0-1", "history-loan-1-1"] {
+        assert!(rt.find(key).is_some(), "{key}");
+    }
+    press(&mut rt, "history-year");
+    assert!(rt.find("history-loan-0-1").is_none());
+    assert!(rt.find("history-loan-1-0").is_some());
+    assert!(
+        rt.accessibility_json()
+            .to_string()
+            .contains(&tc("transactions:loans.count", 2, &[]))
+    );
+    for privacy in [Privacy::HideAmounts, Privacy::HideAll] {
+        rt.update(|a, _| a.prefs.privacy = privacy);
+        settle(&mut rt);
+        assert!(rt.find("history-loans").is_none());
+        assert!(
+            !rt.accessibility_json()
+                .to_string()
+                .contains("private-pledge")
+        );
+    }
+    rt.update(|a, _| {
+        a.prefs.privacy = Privacy::Normal;
+        a.txs.filters.txids = vec!["added".into()];
+        a.txs.refilter(false);
+    });
+    settle(&mut rt);
+    assert!(rt.find("history-loan-1-0").is_none());
+    press(&mut rt, "history-loan-0-0");
+    let detail = rt.state.detail.open.as_ref().unwrap();
+    assert_eq!(detail.query, "added");
+    assert_eq!(rt.state.detail.nav, ["added"]);
+    assert_eq!(detail.tab, crate::txdetail::Tab::Classify);
+}
+
 #[test]
 fn whole_history_skips_the_table_cursor_and_opens_an_unloaded_gap_in_a_dense_year() {
     let mut rt = scene(870., Lang::De);
     rt.update(|a, _| {
+        load_loans(a);
+        a.sent.clear();
         begin_stream(a);
         assert!(poll(a));
         assert!(!poll(a));
@@ -1319,15 +1420,17 @@ fn whole_history_skips_the_table_cursor_and_opens_an_unloaded_gap_in_a_dense_yea
         assert!(poll(a));
         let sent=&a.sent.last().unwrap().1;
         assert_eq!(sent["timeline"]["slots"][0],"2013-01");
+        assert_eq!(sent["timeline"]["collateral"],true);
         assert_eq!(sent["timeline"]["snapshot"],"snapshot");
         assert!(sent.get("cursor").is_none());
         assert!(!sent["timeline"]["slots"].as_array().unwrap().contains(&json!("2026-01")));
         timeline_answer(a,json!({"snapshot":"snapshot","scale":"month","cells":[
-            {"slot":"2013-01","lane":"Phoenix","count":10000,"firstGap":7000,"review":1,"jumpGap":7000,"jumpReview":7000,"id":"gap"}
+            {"slot":"2013-01","lane":"Phoenix","count":10000,"firstGap":7000,"review":1,"jumpGap":7000,"jumpReview":7000,"id":"gap","collateral":["added"]}
         ],"txs":[{"id":"gap","date":"2013-01-02","account":"Phoenix","queueStatus":"review","quarantineReason":"missing_cost_basis"}]}));
         assert_eq!(a.txs.timeline.event_pos,7000);
     });
     settle(&mut rt);
+    assert!(rt.find("history-loan-0-0").is_some());
     assert!(rt.find("history-recover-7000").is_some());
     rt.update(|a,_|{
         assert!(poll(a));

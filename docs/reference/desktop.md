@@ -1032,7 +1032,12 @@ unknown. Select a row to open its payment history in **Classify**, even if
 the transaction falls outside the current filters.
 
 In the transaction list, each BTC collateral payment shows its loan name
-and whether it is the first pledge, a top-up or a return. Privacy mode hides loan names.
+and whether it is the first pledge, a top-up or a return. The timeline
+connects payments on a separate row for each loan in the filtered window.
+Matching names never link payments. Select a marker to open **Classify**.
+When several payments share a period, the marker shows their count and
+opens the first visible payment in that period with the full loan history.
+Privacy mode hides loan names and timeline rows.
 
 Use **Transactions → Filters → Open collateral** to find postings on loans
 with outstanding or unresolved collateral. The selected period and other

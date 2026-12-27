@@ -188,6 +188,7 @@ impl Calendar {
             index.matches += b.matches;
             index.missing += b.missing;
             index.columns.push(Column {
+                collateral: Vec::new(),
                 slot: b.slot,
                 through_events: total,
                 through_gaps: index.gaps,
@@ -227,6 +228,14 @@ impl Calendar {
                 ..Default::default()
             };
             activity.rows.push(row);
+            index.columns[col].collateral.extend(
+                cell["collateral"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned),
+            );
             activity.flows[self.previews[row].flow as usize] = true;
             index.columns[col].lanes.insert(lane, activity);
             if let Some(pos) = number(&cell["jumpGap"]) {
@@ -329,6 +338,7 @@ impl Calendar {
         match &page.read {
             Read::Overview => {}
             Read::Window(range) => {
+                opts["collateral"] = json!(true);
                 opts["slots"] = json!(
                     self.buckets
                         .get(range.clone())?
