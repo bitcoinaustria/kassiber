@@ -1,0 +1,2 @@
+type,amount,currency,crypto_amount,crypto_currency,balance_crypto,transaction_id,trade_hash,time
+Cryptocurrency purchased,20000,EUR,1,BTC,1,example,hash,2024-01-03

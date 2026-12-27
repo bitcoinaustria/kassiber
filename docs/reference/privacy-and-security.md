@@ -172,7 +172,7 @@ omits the original quantity, fee and total debit. The receipt omits wallet
 labels, balances, addresses, notes, Lightning payment hashes and provider
 IDs. Generating it makes no external request.
 
-**Open** hands a saved file or a managed attachment to the system's default
+**Open** hands a saved file or a filesystem attachment to the system's default
 application on request. That application has its own permissions and network
 policy.
 
@@ -334,7 +334,7 @@ Changing the connection invalidates any pending test result.
 | `wallets sync` for a `silent-payment` wallet with a local scanner file | local filesystem path configured by you | local file read | no network request by Kassiber; scanner output and detected Taproot outputs stay local; on POSIX the scanner file must be user-owned and `0600` |
 | `wallets sync` for a `silent-payment` wallet in server-assisted mode | your explicitly configured HTTP(S) SP-capable backend URL/path | HTTP(S) POST through that backend's proxy setting, if any | IP, User-Agent, scan request timing, scan birthday/range, the watch-only `sp()` scan material needed by that backend, and scan completeness depends on that backend not omitting candidates |
 | Explicit CLI `rates sync`; desktop **Refresh BTC price** / **Rebuild pricing cache** / the Exit tax page's **Fetch current price** (shown only when today's BTC price is missing) after **Settings → Market data → Allow live minute-rate lookups** is enabled; or background freshness after that same narrowly scoped setting enables it | configured provider (`mempool` backend, Coinbase Exchange, or CoinGecko) | unauthenticated HTTP(S) GET | IP, User-Agent, which fiat pair and window. Dashboard display, report generation, and cached-rate reads never fetch a rate |
-| Desktop **Load prices** (Settings → Market data) or **Load prices from Kraken** (a missing-price card in Review), `ui.rates.history.fetch`, CLI `rates sync --source kraken`, or the assistant's `ui.rates.history.fetch` after the user approves that call, allowed the tool for the chat or gave full access ([price history](price-history.md)) | `assets.kraken.com`, then `api.kraken.com` | unauthenticated HTTPS range requests for the price archive's directory and the hourly files of the coins concerned, then public candles of each coin | IP, User-Agent, request timing, and which coins and currency; no date, amount or identifier of a transaction. Showing which coins lack a price reads the book only; offline mode and `KASSIBER_NO_EGRESS` refuse it before any connection |
+| Desktop **Load prices** (Settings → Market data), **Load prices from Kraken** (Review or Smart Import), or automatically after Smart Import adds or updates transactions or the owner counts a held import row (online only, for missing prices in the same book), `ui.rates.history.fetch`, CLI `rates sync --source kraken`, or the assistant's `ui.rates.history.fetch` after the user approves that call, allowed the tool for the chat or gave full access ([price history](price-history.md)) | `assets.kraken.com`, then `api.kraken.com` | unauthenticated HTTPS range requests for the price archive's directory and the hourly files of the coins concerned, then public candles of each coin | IP, User-Agent, request timing, and which coins and currency; no date, amount or identifier of a transaction. Showing which coins lack a price reads the book only; offline mode and `KASSIBER_NO_EGRESS` refuse it before any connection |
 | Desktop **Load approximate prices** (Settings → Market data, or a missing-price card in Review, once Kraken has none), `ui.rates.history.fetch` with `provider: "defillama"`, CLI `rates sync --source defillama`, or the assistant's call after the user approves it ([price history](price-history.md#coins-kraken-has-no-price-for)) | `coins.llama.fi` | unauthenticated HTTPS requests for each coin's prices since 2017, and for a euro token's in a euro book | IP, User-Agent, request timing, and which coins; every request covers the same span, so no date, amount or identifier of a transaction. Never asked without this press; offline mode and `KASSIBER_NO_EGRESS` refuse it before any connection |
 | Explicit exchange API import/sync after configuring that exchange connection: CLI `wallets sync-<kind>`, desktop **Sync now** (also right after **Create connection** when its import box is ticked), or an explicit active-book refresh (Entire book or Rescan entire book in the title-bar menu, Cmd/Ctrl+R, Cmd/Ctrl+Shift+R or the command palette's refresh and rescan actions), which syncs every exchange wallet with a key after the book refresh (Rust backend) | the configured Kraken, Coinbase, Binance, Bitpanda, Bitvavo, Bitstamp, Bitfinex, Bitcoin.de, or Coinos API | authenticated HTTPS (plain `http://` only to this computer, or to a `.onion` address through a proxy on this computer; see "BTCPay and exchange keys never go over plain HTTP" below); read-only signed requests (Bitfinex: signed POSTs to its read-only `/v2/auth/r/` endpoints; Coinos: `GET /payments`, then `GET /invoices` (stored as [merchant evidence](coinos.md#merchant-invoices); never in the key check), with the read-only token as a bearer token, sent only after its decoded payload shows the read-only id, so the main token never leaves the machine; its error answers are reported by status alone, never by body), bounded in pages, rows and one hour. Coinbase sends a fresh short-lived ES256 bearer JWT bound to the method, authority and path. Its private PEM stays local. Bitpanda first reads the key's scopes (`GET /v1/api-keys/current`), then assets, currencies and operations. If a booked transaction names an unlisted asset, Kassiber can resend its asset UUID in a batch to the same `/v1/assets?id=…` endpoint. A Binance sync checks `/sapi/v1/account/apiRestrictions` before history and reads card buys and BTC's deposit, withdrawal and dividend history and the Convert history (`/sapi/v1/convert/tradeFlow`) in Binance's time windows, about 220 signed `GET`s from July 2017 to now, then the spot account (`/api/v3/account`). A Kraken sync whose ledger has a BTC deposit or withdrawal with a `refid` then reads Kraken's BTC funding status (`/0/private/WithdrawStatus` and `/0/private/DepositStatus`, each `asset=XBT` paged by cursor) for their on-chain txids and Lightning rail; a key without those permissions only leaves the rows without them ([Kraken API](imports.md#kraken-api)). A Bitstamp sync whose history has a BTC deposit or withdrawal then reads its crypto transactions (`/api/v2/crypto-transactions/`, paged by `offset`, 1,000 a page) for their on-chain txids and withdrawal destinations; a key Bitstamp refuses them only leaves the rows without them ([Bitstamp](bitstamp.md#crypto-transactions)). A Bitvavo sync (never the desktop's asset preview or key check) whose history has a BTC deposit (or withdrawal) then reads `/v2/depositHistory` (or `/v2/withdrawalHistory`) for BTC, paged by `end` in 1,000s, after the balance, for the chain txid and payout address of a uniquely correlated row; a history the sync refuses never reaches those reads ([Bitvavo](bitvavo.md#api-sync)) | IP, account/API-key identity, request timing, and the account-history range requested; Bitvavo's sync also reads the BTC spot balance (`/v2/balance?symbol=BTC`), Bitstamp's the account's BTC balance, Bitfinex's its wallets (`/v2/auth/r/wallets`), after the history, Bitcoin.de's the key's granted methods (`/v4/permissions`). A failed page can be [retried](rust-exchange-sync.md#retrying-a-page) within the same action and budget. Saving a key alone, the wallet page, coverage reads, startup, timers, opening the refresh menu, background freshness and the assistant send nothing (only an explicit full-book refresh includes exchanges). See [exchange connections in the desktop](exchange-desktop.md) |
 | Desktop **Test connection** in an exchange API setup (Rust backend) | the chosen exchange's API | authenticated HTTPS (the same plain-`http://` exceptions as the sync): Kraken's first `TradesHistory` and `Ledgers` pages, Coinbase's first accounts page using a signed JWT, Binance's `apiRestrictions`, Bitpanda's `GET /v1/api-keys/current` scope check, currencies and one operations row, Bitvavo's BTC balance and one history row, Bitstamp's BTC balance and one user transaction, Bitfinex's permissions, one BTC ledger entry and its wallets, Bitcoin.de's permissions and one statement page, or Coinos's `GET /payments?limit=1` and `GET /me` (which the read-only token must be refused) | IP, API-key identity, request timing and the sampled reads, with [bounded retries](rust-exchange-sync.md#retrying-a-page). Bitpanda's label, IP list and shortened key are discarded. The check saves nothing and offline mode prevents all requests |
@@ -884,22 +884,58 @@ chosen by the user in the native desktop or named on the CLI. Keep backups,
 signing material and unrelated private data out of the selection. Inspection
 is bounded and offline. It never runs OCR, calls a model, starts a sync or
 attaches the file. The result uses file numbers and omits paths, file names
-and raw rows. Treat the returned content digests as sensitive.
+and raw rows. Only the desktop's own preview adds the base name of each
+file, for the person who chose it. The CLI, MCP and AI never return one.
+Treat the returned content digests as sensitive.
 
-Planning uses a temporary in-memory copy of the active book. The desktop
+A few [static histories](../exchanges/history.md#file-context) use the
+selected base name locally for the reported currency or the direction of
+a transfer. Only the derived unit or direction enters the screened table.
+The stored history evidence contains normalized legs, fees, time, venue
+and transaction reference. A file selection grants no access to the
+provider and establishes no ownership of addresses.
+
+Planning uses a temporary in-memory copy of the active book. The column
+matcher reads a private temporary copy of the selected bytes and removes
+it afterwards. Planning can invoke it when a plain table has a header the
+book remembers, or when the user explicitly assigns columns. The desktop
 keeps paths, wallet labels and the plan token in the import screen and
 discards the selection on navigation. No path-based inbox operation is
-available to chat or MCP. Confirmation scans the selection again and checks
+available to chat or MCP. For Undo, the daemon keeps the changes of the
+session's last 32 imports in memory: row numbers, and the earlier values of
+rows they updated. They are never stored or logged and go with a lock or the
+process. The `undo` id says nothing about them. Confirmation scans the selection again and checks
 it against the plan. The provider rows, file size and hash all come from
 the same in-memory copy of each confirmed file. The writer never reopens
 the source to record the run. The book stores file names, hashes and original
 provider rows. A new wallet saves a path for repeat sync only for a directly
 selected delimited file. A later sync can read changed content at that path.
-Files discovered in folders and workbooks are one-time imports. If a folder
+Folder imports, workbooks, matched tables, repaired exports and imports
+that include altcoins leave no new sync path. If a folder
 copy duplicates a directly selected delimited file, the latter supplies the
 reviewed path, bytes and file number in either selection order. The plan
 binds how each file was selected and shows whether it will save a path.
 Existing wallets keep their sync settings.
+
+After confirmation, encrypted books retain the complete [import original](imports.md#import-originals)
+inside SQLCipher. This includes unused columns, personal information above a
+table such as Bitpanda's account header, and any extra sheets in a workbook.
+On re-import, a [complete export](imports.md#re-importing-a-newer-export)
+can replace a redundant copy inside the book. Keep the files on disk if
+you need the exact bytes of every earlier export.
+The desktop reads a bounded preview only when the file is expanded
+in a transaction or connection. The connection must own the import batch or,
+for a profile-wide price import, have a payment linked to that exact batch.
+For consecutive column previews the daemon keeps one screened table in RAM.
+Each request rechecks the full file digest, name, profile, stored mappings,
+sheet and header. Another request kind or closing the book clears the cache.
+The final import reads and validates the file independently. Numeric corrections
+are recorded with the import mapping and never modify the saved bytes. No
+original or preview is sent to chat or MCP. **Save an unencrypted copy**
+writes a new plaintext file at the chosen destination. Treat it as sensitive.
+Neither import nor migration removes the file selected by the user.
+Older builds may refuse to open a project after its first encrypted original
+or attachment. See [database compatibility](database-compatibility.md#opt-in-schema-groups).
 
 On Unix, Smart Import opens each path component relative to its open parent
 without following links. It lists folders through those handles and checks
@@ -933,8 +969,7 @@ until that process stops. `kassiber status` reports the effective root.
 **Moving a book.** The explicit move in [Manage books](desktop.md) creates
 a fresh encrypted database under a new public catalog name. The selected
 book keeps its history, tax settings, wallet data and evidence. Only files
-referenced by that book are copied, with size and digest checks. Files
-remain outside SQLCipher in the attachments directory. Shared servers,
+referenced by that book are copied, with size and digest checks. Database-backed attachments and import originals move inside SQLCipher. Shared servers,
 credentials from backend configuration, AI settings and shared rates (including
 manually entered rates) stay behind. The book keeps its Swiss KS 36 inputs,
 wallet sync times and transaction prices. The copy drops wallet backend
@@ -1147,8 +1182,19 @@ review and send only the required report and specific supporting evidence.
   information. The database holds the relative path, size, SHA-256 digest
   and links. Reusing an attachment makes an independent copy so removal
   cannot break another transaction. URL attachments remain literal references
-  in the database and are never fetched. Managed file contents are plaintext
-  unless the user protects the project directory with OS or volume encryption.
+  in the database and are never fetched. Unencrypted projects keep files here.
+  Encrypted projects store managed files up to 256 MiB in SQLCipher. On
+  authenticated startup Kassiber checks each legacy copy's path, size and
+  SHA-256, commits the encrypted bytes, and verifies them against the file
+  again before removing it. An interrupted cleanup retries on the next open.
+  Missing, changed, unsafe or oversized files cannot migrate automatically.
+  To keep the database within the 4 GiB backup member limit, evidence writes
+  reserve 256 MiB for other records. A legacy copy that does not fit remains
+  in the attachments folder. New evidence that would exceed this budget
+  stops the write before it commits.
+  Check attachment verification for remaining unencrypted files. Protect
+  this folder, old backups, snapshots and exports with disk encryption.
+  Removing a file does not erase copies or guarantee physical erasure.
 - `<state-root>/projects/<project>/exports/` — generated reports and handoff
   artifacts. These are plaintext user outputs and are outside SQLCipher.
   The exception is `exports/diagnostics/*.kassiber-replay`: replay bundles
@@ -1192,9 +1238,8 @@ personal financial data:
 - Kassiber reads only files the user downloaded and never connects to a bank
   (no FinTS/HBCI, PSD2 or aggregator); importing, matching and reporting
   open no connection.
-- The statement file is a managed attachment in the attachments directory,
-  outside SQLCipher like every attachment; protect it as you would the
-  statements. Its original file name is never stored or echoed.
+- The statement file follows the managed attachment storage rules above.
+  Its original file name is never stored or echoed.
 - Counterparty IBANs are stored masked only; the own account is stored in
   full, like addresses. Outputs show bank free text with every IBAN in it
   masked; other account numbers inside free text are not recognized.

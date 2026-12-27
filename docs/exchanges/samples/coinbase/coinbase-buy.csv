@@ -1,0 +1,2 @@
+ID,Timestamp,Transaction Type,Asset,Quantity Transacted,Price Currency,Subtotal,Total (inclusive of fees and/or spread),Fees and/or Spread,Notes
+example,2024-01-03 02:00:00 UTC,Buy,BTC,1,EUR,€20000,€20001,€1,private-note

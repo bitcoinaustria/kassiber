@@ -11,6 +11,7 @@ use crate::logos::{self, Logo};
 use crate::overview::add_connection::{Art, Category, Frame, Source};
 use crate::overview::catalog::{CATEGORIES, DEVICES, SOURCES};
 use crate::theme::Tk;
+use crate::ui::button::{Size, Variant, button};
 use crate::ui::ic;
 
 fn h(s: &str) -> Color {
@@ -27,8 +28,9 @@ fn visible(app: &App) -> Vec<&'static Source> {
     let query = app.ov.add_search.text.trim().to_lowercase();
     let category = app.ov.add_category.unwrap_or("wallets");
     let device_group = available(app) && query.is_empty();
-    SOURCES
+    let mut shown: Vec<_> = SOURCES
         .iter()
+        .filter(|s| !super::meta::table_source(s.id) || s.id == "generic-ledger")
         .filter(|s| app.prefs.developer_tools || !s.dev_only)
         .filter(|s| !device_group || s.id == "ledger" || app.ov.add_selected == Some(s.id) || !hardware_brand(s.id))
         .filter(|s| !super::history_import(app) || super::is_history_source(s))
@@ -46,16 +48,25 @@ fn visible(app: &App) -> Vec<&'static Source> {
             } else {
                 // An exchange's one entry is found by its files' names too.
                 let files = super::meta::paired_sources(s.id).map_or(&[][..], |(_, files)| files);
+                let aliases = if s.id == "generic-ledger" {
+                    &["custom-import", "csv"][..]
+                } else {
+                    &[]
+                };
                 std::iter::once(*s)
                     .chain(files.iter().filter_map(|id| super::source(id)))
+                    .chain(aliases.iter().filter_map(|id| super::source(id)))
                     .map(|s| format!("{} {} {} ", s.title(), s.description(), s.id))
                     .collect::<String>()
                     .to_lowercase()
                     .contains(&query)
+                || (s.id=="generic-ledger" && "allgemeines journal generic ledger custom csv csv-import tsv xlsx json".contains(&query))
                 || (s.id=="descriptor" && "wallet import qr bbqr xpub ypub zpub bsms output descriptor bitcoin core electrum caravan multisig".contains(&query))
             }
         })
-        .collect()
+        .collect();
+    shown.sort_by_key(|s| s.id != "generic-ledger");
+    shown
 }
 
 /// Continue only with a visible source. In particular a search must not
@@ -70,7 +81,10 @@ fn selected_visible(app: &App, shown: &[&'static Source]) -> Option<&'static Sou
     shown
         .iter()
         .copied()
-        .find(|s| s.id == selected(app).id)
+        .find(|s| {
+            s.id == selected(app).id
+                || s.id == "generic-ledger" && super::meta::table_source(selected(app).id)
+        })
         .or_else(|| shown.first().copied())
 }
 
@@ -360,7 +374,11 @@ fn source_row(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source, is_selecte
         .label(format!("{title} {detail}"))
         .help(src.description())
         .focusable(true)
-        .on_press(move |a: &mut App| {
+        .on_press(move |a: &mut App, tx: &mut Tx| {
+            if id == "generic-ledger" {
+                super::choose_table(a, tx);
+                return;
+            }
             super::mark_history_chosen(a);
             a.ov.add_selected = Some(id);
         })
@@ -386,7 +404,7 @@ fn source_row(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source, is_selecte
     if src.planned {
         r = r.child(planned_badge(tk));
     }
-    if app.shell.window_w > 0. && app.shell.window_w < tk.r(40.) {
+    if cx.window_size().0 < tk.r(40.) {
         return r;
     }
     // The palette's right-aligned detail column (`ml-auto max-w-[45%] truncate text-xs`).
@@ -402,6 +420,20 @@ fn source_row(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source, is_selecte
 /// A muted "planned" label.
 fn planned_badge(tk: &Tk) -> El {
     crate::ui::tag(tk, tk.muted_fg, None, t("connections:add.plannedLabel"))
+}
+
+/// The template reader preserves additional identifiers such as payment hashes.
+fn template(tk: &Tk) -> El {
+    button(
+        tk,
+        "add-template",
+        Variant::Link,
+        Size::Sm,
+        None,
+        &t("connections:add.genericLedger.template"),
+        true,
+    )
+    .on_press(|a: &mut App| super::select_source_for_setup(a, "generic-ledger"))
 }
 
 /// `renderSourceSummary` for `src`.
@@ -498,6 +530,10 @@ pub fn summary_of(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source) -> El 
                 .wrap(),
         )
         .child(details)
+        .children(
+            (src.id == "generic-ledger" && super::st(app).step == super::Step::Source)
+                .then(|| template(tk)),
+        )
         .child(
             col()
                 .w_full()
@@ -518,8 +554,7 @@ pub fn summary_of(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source) -> El 
 pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
     let shown = visible(app);
     let query = app.ov.add_search.text.trim().to_lowercase();
-    let width = app.shell.window_w;
-    let narrow = width > 0. && width < tk.r(56.);
+    let narrow = cx.window_size().0 < tk.r(56.);
     if super::st(app).hardware && available(app) {
         return col()
             .w_full()
@@ -633,6 +668,9 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
             s,
             active.is_some_and(|v| v.id == s.id),
         ));
+    }
+    if narrow && active.is_some_and(|s| s.id == "generic-ledger") {
+        list = list.child(template(tk));
     }
     let middle = col()
         .h_full()

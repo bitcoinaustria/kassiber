@@ -6,6 +6,49 @@ fn digest(plan: &Value) -> String {
 }
 
 #[test]
+fn rollback_binds_restored_originals_and_only_removes_the_last_copy() {
+    let conn = fixture(1);
+    let old = digest(&plan(&conn, "p", "b").unwrap());
+    kassiber_store::optional::ensure(&conn, kassiber_store::optional::IMPORT_EVIDENCE).unwrap();
+    conn.execute_batch(
+        "INSERT INTO import_originals VALUES ('p','a',x'01'),('p','unused',x'02');
+        INSERT INTO import_sources VALUES ('p','b','a','private.csv')",
+    )
+    .unwrap();
+    assert_eq!(
+        rollback(&conn, "p", "b", &old).unwrap_err().code,
+        "rollback_plan_stale"
+    );
+    let only = plan(&conn, "p", "b").unwrap();
+    assert_eq!(
+        get(&only, "import_originals_removed"),
+        Some(&Value::from(1))
+    );
+    assert!(!format!("{only:?}").contains("private.csv"));
+    conn.execute_batch("INSERT INTO import_sources VALUES ('p','c','a','second.csv')")
+        .unwrap();
+    assert_eq!(
+        rollback(&conn, "p", "b", &digest(&only)).unwrap_err().code,
+        "rollback_plan_stale"
+    );
+    let shared = plan(&conn, "p", "b").unwrap();
+    assert!(get(&shared, "import_originals_removed").is_none());
+    rollback(&conn, "p", "b", &digest(&shared)).unwrap();
+    assert_eq!(count(&conn, "import_originals"), 2);
+    let last = plan(&conn, "p", "c").unwrap();
+    let receipt = rollback(&conn, "p", "c", &digest(&last)).unwrap();
+    assert_eq!(
+        get(&receipt, "import_originals_removed"),
+        Some(&Value::from(1))
+    );
+    assert_eq!(count(&conn, "import_originals"), 1);
+    let remaining: String = conn
+        .query_row("SELECT sha256 FROM import_originals", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(remaining, "unused");
+}
+
+#[test]
 fn rollback_refuses_new_and_replaced_attachments_and_stale_inputs() {
     let conn = fixture(2);
     for edit in [

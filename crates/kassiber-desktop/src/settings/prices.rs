@@ -1,7 +1,6 @@
-//! Prices for coins without one (docs/reference/price-history.md): one press loads them from
-//! Kraken's public archive, a second one approximate prices of the coins Kraken has none of.
-//! Offered where the gap shows, in Review and in Settings › Market data; opening either contacts
-//! nobody.
+//! Smart Import fills missing prices from Kraken after a changed import.
+//! Approximate DefiLlama prices require a separate request. Opening Review or
+//! Settings only checks local prices (docs/reference/price-history.md).
 
 use std::collections::BTreeMap;
 
@@ -33,6 +32,9 @@ pub struct Prices {
     /// The claims on the newest status and on the running download, with the source it asks. A
     /// new book drops both, and with them the answers of the old one.
     status: Option<Ticket>,
+    /// A one-shot check after committing an import.
+    /// A display refresh alone never arms this.
+    after_import: Option<String>,
     running: Option<(Source, Ticket)>,
 }
 
@@ -144,10 +146,149 @@ pub fn load(app: &mut App) {
     app.settings.prices.status = Some(ticket);
 }
 
+/// Capture the book before an import write. Check it again after commit and
+/// after the local price lookup. Offline work never queues a later download.
+pub(crate) fn online_book(app: &App) -> Option<String> {
+    let network_state = app.read("ui.network.offline")?;
+    if app.locked
+        || app.switching()
+        || app.demo.preview
+        || app.demo.active.is_some()
+        || network_state["offline"] != false
+        || network_state["environment_blocked"] != false
+    {
+        return None;
+    }
+    crate::app::book_key(app.daemon.data_root(), app.read("ui.profiles.snapshot")?)
+}
+
+pub(crate) fn after_import(app: &mut App, book: Option<String>) {
+    if book.is_some() && book == online_book(app) {
+        load(app);
+        app.settings.prices.after_import = book;
+    }
+}
+
+/// Keep the drop target clear while online. An offline import stays local.
+pub(crate) fn offline_note(app: &App, tk: &Tk) -> Option<El> {
+    crate::shell::offline(app).then(|| {
+        text(t("settings:marketData.autoKrakenOffline"))
+            .key("import-prices-offline")
+            .font(tk.txs(400.))
+            .color(tk.muted_fg)
+            .wrap()
+    })
+}
+
+/// Remaining gaps can be retried manually. Never start a download from a view.
+pub(crate) fn automatic(app: &App, tk: &Tk, show_pairs: bool) -> Option<El> {
+    price_status(app, tk, show_pairs, true)
+}
+
+/// Only explain paused downloads on the receipt when price work remains.
+pub(crate) fn import_status(app: &App, tk: &Tk) -> Option<El> {
+    price_status(app, tk, true, false)
+}
+
+fn price_status(
+    app: &App,
+    tk: &Tk,
+    show_pairs: bool,
+    show_offline_without_gaps: bool,
+) -> Option<El> {
+    if app.demo.preview || app.demo.active.is_some() || app.prefs.hide_sensitive() {
+        return None;
+    }
+    let st = &app.settings.prices;
+    let offline = crate::shell::offline(app);
+    let pending = st.running.is_some() || st.after_import.is_some();
+    let gaps = show_pairs && st.scope == app.expected_scope() && !st.needs.is_empty();
+    if !(offline && show_offline_without_gaps) && !pending && !gaps && st.error.is_none() {
+        return None;
+    }
+    let mut panel = col()
+        .w_full()
+        .gap(tk.r(0.25))
+        .children(offline_note(app, tk));
+    if !offline && pending {
+        panel = panel.child(
+            text(t("settings:marketData.historyPending"))
+                .role("status")
+                .font(tk.txs(400.))
+                .color(tk.muted_fg)
+                .wrap(),
+        );
+    }
+    if let Some(error) = &st.error {
+        panel = panel.child(error_line(tk, error.clone()));
+    }
+    if gaps && !pending {
+        let (open, rough, closed) = st.split();
+        let mut actions = row().center_y().flex_wrap().gap(tk.r(0.5));
+        if !offline && !open.is_empty() {
+            actions = actions.child(load_button(
+                app,
+                tk,
+                "import-kraken-once".into(),
+                Source::Kraken,
+                "settings:marketData.historyCardButton",
+            ));
+        } else if !offline && !rough.is_empty() {
+            actions = actions
+                .child(load_button(
+                    app,
+                    tk,
+                    "import-rough-once".into(),
+                    Source::DefiLlama,
+                    "settings:marketData.historyRoughButton",
+                ))
+                .child(
+                    text(t("settings:marketData.historyRoughDescription"))
+                        .font(tk.txs(400.))
+                        .color(tk.muted_fg)
+                        .wrap(),
+                );
+        }
+        let coins = coins(st.needs.iter());
+        // This is a book-wide lookup. Earlier gaps can still be here even
+        // when every transaction in the latest drop already has a price.
+        if !show_offline_without_gaps {
+            panel = panel.child(
+                text(tc("connections:inbox.priceGaps", total(&coins), &[]))
+                    .key("inbox-price-gaps")
+                    .role("status")
+                    .font(tk.tsm(500.))
+                    .color(tk.fg)
+                    .wrap(),
+            );
+            if !closed.is_empty() {
+                actions = actions.child(
+                    button(
+                        tk,
+                        "inbox-review-prices",
+                        Variant::Outline,
+                        Size::Sm,
+                        None,
+                        &t("reports:readiness.openReview"),
+                        true,
+                    )
+                    .role("link")
+                    .on_press(|a: &mut App| a.navigate("/review")),
+                );
+            }
+        }
+        panel = panel
+            .child(marks(app, tk, "import-price-coins", &coins))
+            .child(actions);
+    }
+    Some(panel)
+}
+
 fn start(app: &mut App, source: Source) {
     if app.settings.prices.running.is_some() {
         return;
     }
+    app.settings.prices.after_import = None;
     app.settings.prices.error = None;
     let args = json!({"expected_scope": app.expected_scope(), "provider": source.name()});
     let ticket = app.send_ticket("ui.rates.history.fetch", args, LOAD);
@@ -166,7 +307,22 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         _ => return,
     }
     match (tag, &r.error) {
-        (STATUS, None) => app.settings.prices.update(pairs(&r.data)),
+        (STATUS, None) => {
+            let state = &mut app.settings.prices;
+            state.update(pairs(&r.data));
+            if state.running.is_none()
+                && let Some(book) = state.after_import.take()
+                && !state.split().0.is_empty()
+                && online_book(app) == Some(book)
+            {
+                start(app, Source::Kraken);
+            }
+        }
+        (STATUS, Some(error)) => {
+            if app.settings.prices.after_import.take().is_some() {
+                app.settings.prices.error = Some(error.clone());
+            }
+        }
         (LOAD, None) => {
             let rows = pairs(&r.data);
             let of = |status: &'static str| rows.iter().filter(move |row| row["status"] == status);
@@ -203,11 +359,15 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     (priced > 0).then(|| tc("settings:marketData.historyPriced", priced, &[])),
                     Some("price-history"),
                 );
+                crate::review::prices_loaded(app);
                 app.refresh_reads();
             }
             load(app);
         }
-        (LOAD, Some(error)) => app.settings.prices.error = Some(error.clone()),
+        (LOAD, Some(error)) => {
+            app.settings.prices.after_import = None;
+            app.settings.prices.error = Some(error.clone());
+        }
         _ => {}
     }
 }
@@ -357,6 +517,9 @@ pub fn view(app: &App, tk: &Tk) -> Option<El> {
 /// actions who learns what. Approximate prices once Kraken has none of them; `None` when no
 /// source has.
 pub fn offer(app: &App, tk: &Tk, key: &str, assets: &[&str]) -> Option<(El, El)> {
+    if crate::shell::offline(app) {
+        return None;
+    }
     let state = &app.settings.prices;
     let (open, rough, closed) = state.split();
     let any = |of: &Coins| of.iter().any(|(coin, _)| assets.contains(&coin.as_str()));
@@ -395,6 +558,15 @@ pub fn offer(app: &App, tk: &Tk, key: &str, assets: &[&str]) -> Option<(El, El)>
         note = note.child(error_line(tk, error.clone()));
     }
     Some((load, note))
+}
+
+/// SYNTHETIC: the three unpriced transactions on the Review page.
+pub(crate) fn scene_gaps(app: &mut App) {
+    app.settings.prices.status = None;
+    app.settings.prices.scope = app.expected_scope();
+    app.settings.prices.needs = ["ETH", "SOL", "DOGE"]
+        .map(|coin| json!({"pair":format!("{coin}-EUR"), "transactions":1, "available":true}))
+        .into();
 }
 
 /// SYNTHETIC: `n` coins without a price; Kraken cannot answer for the last four, nobody for the

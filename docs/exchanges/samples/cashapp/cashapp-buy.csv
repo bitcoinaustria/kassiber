@@ -1,0 +1,2 @@
+Date,Transaction ID,Transaction Type,Currency,Amount,Fee,Net Amount,Asset Type,Asset Amount,Status
+2024-01-03 12:00:00 EST,example,Bitcoin Buy,USD,-$20000,$1,-$20001,BTC,1,COMPLETE

@@ -159,6 +159,24 @@ pub fn fiat(value: f64, cur: &str) -> String {
     currency_with(value, cur, loc(cur).decimals, 0)
 }
 
+/// Unit quotes can be smaller than a cent. Show up to four significant
+/// digits below one currency unit, keeping the usual minimum decimals.
+pub fn unit_price(value: f64, cur: &str) -> String {
+    if !value.is_finite() || value == 0.0 || value.abs() >= 1.0 {
+        return fiat(value, cur);
+    }
+    let digits = (3.0 - value.abs().log10().floor()) as usize;
+    if digits > 16 {
+        return format!("{value:.3e} {cur}");
+    }
+    let (int, mut fraction) = split(value, digits);
+    let minimum = loc(cur).decimals;
+    while fraction.len() > minimum && fraction.ends_with('0') {
+        fraction.pop();
+    }
+    currency_parts(value < 0.0, &int, &fraction, cur, 0)
+}
+
 /// `formatWholeFiatAmount`: no fraction digits.
 pub fn fiat_whole(value: f64, cur: &str) -> String {
     if !value.is_finite() {
@@ -634,6 +652,15 @@ pub fn compact_id(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_unit_prices_remain_visible_without_changing_money_totals() {
+        assert_eq!(unit_price(0.0000123456, "USD"), "$0.00001235");
+        assert_eq!(unit_price(0.90123, "EUR"), "€\u{a0}0,9012");
+        assert_eq!(unit_price(0.9, "EUR"), fiat(0.9, "EUR"));
+        assert_eq!(unit_price(12345.6, "USD"), fiat(12345.6, "USD"));
+        assert_eq!(fiat(0.0000123456, "USD"), "$0.00");
+    }
 
     #[test]
     fn only_bitcoin_carries_the_bitcoin_sign() {

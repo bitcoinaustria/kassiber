@@ -1,0 +1,2 @@
+Tx number,Effect,Ticker,Amount fiat (USD),Asset rate (USD),Type,Date,Transaction hash
+1,1,BTC,20000,20000,External receiving,2024-01-03,example

@@ -635,14 +635,14 @@ pub fn batch_effects(
 
 /// `_file_snapshot(source_file)`: one read of the staged file's bytes,
 /// hashed and copied under its own basename into a private directory.
-struct FileSnapshot {
-    path: std::path::PathBuf,
-    sha256: String,
+pub(super) struct FileSnapshot {
+    pub(super) path: std::path::PathBuf,
+    pub(super) sha256: String,
     size: usize,
     _temp: Temp,
 }
 
-fn snapshot(source_file: &str) -> Result<FileSnapshot, AppError> {
+pub(super) fn snapshot(source_file: &str) -> Result<FileSnapshot, AppError> {
     let limit = analysis::MAX_ANALYZE_BYTES;
     let mut payload = Vec::new();
     std::fs::File::open(source_file)
@@ -688,6 +688,42 @@ pub fn with_checked_table<T>(
     let file = snapshot(source)?;
     let path = file.path.to_string_lossy();
     reject_wallet_material(&path)?;
+    action(&path)
+}
+
+/// [`with_checked_table`] for the column matcher, whose tables stay on this
+/// device: a column of row types is no recovery phrase
+/// (`keys::repeated_labels`). Everything else is screened as there.
+pub(super) fn with_matched_table<T>(
+    source: &str,
+    action: impl FnOnce(&str) -> Result<T, AppError>,
+) -> Result<T, AppError> {
+    checked_snapshot(&snapshot(source)?, action)
+}
+
+pub(super) fn checked_snapshot<T>(
+    file: &FileSnapshot,
+    action: impl FnOnce(&str) -> Result<T, AppError>,
+) -> Result<T, AppError> {
+    use super::workbook::{keys, Artifacts, Workbook};
+    let path = file.path.to_string_lossy();
+    if let Err(refusal) = reject_wallet_material(&path) {
+        let named = keys::masked(basename(&path)) != basename(&path);
+        if refusal.code != "workbook_contains_wallet_material" || named {
+            return Err(refusal);
+        }
+        let mut workbook = Workbook::read(&path)?;
+        for sheet in &mut workbook.sheets {
+            for (row, column) in keys::repeated_labels(sheet) {
+                if let Some(cell) = sheet.rows.get_mut(&row).and_then(|r| r.get_mut(&column)) {
+                    cell.text.clear();
+                }
+            }
+        }
+        if Artifacts::extract(&workbook).contains_wallet_material(&workbook) {
+            return Err(refusal);
+        }
+    }
     action(&path)
 }
 

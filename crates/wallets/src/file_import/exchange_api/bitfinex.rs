@@ -12,6 +12,38 @@ use super::*;
 use bitcoin::hashes::sha384;
 use std::sync::Mutex;
 
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts = &[
+    &[
+        "#",
+        "description",
+        "currency",
+        "amount",
+        "balance",
+        "date",
+        "wallet",
+    ],
+    &[
+        "#",
+        "started",
+        "updated",
+        "currency",
+        "status",
+        "amount",
+        "fees",
+        "transaction id",
+    ],
+    &[
+        "#",
+        "pair",
+        "amount",
+        "price",
+        "fee perc",
+        "fee currency",
+        "date",
+        "order id",
+    ],
+];
+
 mod export;
 pub(super) mod mapping;
 use mapping::{map, Sources};

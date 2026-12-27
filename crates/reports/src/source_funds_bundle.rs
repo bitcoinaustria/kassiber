@@ -184,7 +184,7 @@ pub fn export(
             }
             let found = rows(
                 conn,
-                "SELECT original_filename,stored_relpath,source_url FROM attachments WHERE id=?",
+                "SELECT profile_id,original_filename,stored_relpath,source_url FROM attachments WHERE id=?",
                 [id],
             )?;
             if let Some(row) = found.into_iter().next() {
@@ -222,7 +222,22 @@ pub fn export(
         } else {
             None
         };
-        let path = info.and_then(|(_, path)| path.as_ref());
+        let sealed = if let Some((row, _)) = info {
+            kassiber_transactions::attachments::sealed(
+                conn,
+                &text(row, "profile_id"),
+                &text(item, "id"),
+            )?
+        } else {
+            None
+        };
+        let original =
+            info.map(|(row, _)| std::path::PathBuf::from(text(row, "original_filename")));
+        let path = if sealed.is_some() {
+            original.as_ref()
+        } else {
+            info.and_then(|(_, path)| path.as_ref())
+        };
         let expected = kassiber_pytext::lower(&or(value(item, "sha256"), ""));
         if !expected.is_empty() && path.is_none() {
             return Err(evidence_error(
@@ -249,13 +264,17 @@ pub fn export(
                     &mut used,
                 )
             };
-            let bytes = std::fs::read(path).map_err(|_| {
-                evidence_error(
-                    "A disclosed evidence file could not be read",
-                    "source_funds_evidence_unavailable",
-                    item,
-                )
-            })?;
+            let bytes = if let Some(bytes) = sealed {
+                bytes
+            } else {
+                std::fs::read(path).map_err(|_| {
+                    evidence_error(
+                        "A disclosed evidence file could not be read",
+                        "source_funds_evidence_unavailable",
+                        item,
+                    )
+                })?
+            };
             let sha = format!("{:x}", Sha256::digest(&bytes));
             let well_formed = expected.len() == 64
                 && expected

@@ -50,6 +50,18 @@ const INDIRECT: &[(&str, &str, &str)] = &[
     ),
 ];
 const OPTIONS: &[(&str, &[&str])] = &[
+    (
+        groups::MANAGED_EVIDENCE,
+        &["attachment_contents", "parked_attachment_contents"],
+    ),
+    (
+        groups::IMPORT_EVIDENCE,
+        &[
+            "import_originals",
+            "import_sources",
+            "import_evidence_links",
+        ],
+    ),
     (groups::BITCOIN_ACCOUNTS, &["bitcoin_account_memberships"]),
     (groups::BITCOIN_SIGNERS, &["bitcoin_signer_events"]),
     (groups::PROVIDER_TRADE_HOLDS, &["provider_trade_holds"]),
@@ -66,7 +78,8 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ),
 ];
 const TAX_KEYS: &str = "key IN ('tax.calendar.profile.'||?1,'tax.rate_age.profile.'||?1,
-    'tax.history.profile.'||?1,'tax.variants.profile.'||?1,'tax_country.ch.ks36:'||?1)";
+    'tax.history.profile.'||?1,'tax.variants.profile.'||?1,'tax_country.ch.ks36:'||?1,
+    'import.table_match.profile.'||?1,'import.holds.profile.'||?1)";
 /// Checked last (`refuse_chats`): the only blocker the user can clear at once.
 const CHATS: &str = "ai_chat_sessions";
 const BLOCKED: &[(&str, &str)] = &[

@@ -321,6 +321,20 @@ pub const SCENES: &[Scene] = &[
         });
     }),
     ("txd-open", open_args),
+    ("txd-original-collapsed", |a| {
+        open_args(a);
+        if let Some(o) = a.detail.open.as_mut() {
+            super::originals::scene(o);
+            o.originals.close();
+        }
+    }),
+    // SYNTHETIC: two rows of one spot trade, with adjacent funding rows.
+    ("txd-original", |a| {
+        open_args(a);
+        if let Some(o) = a.detail.open.as_mut() {
+            super::originals::scene(o);
+        }
+    }),
     // Keep an ordinary send available for exclusion alongside a reviewed swap.
     ("txd-swap-exclusion", |a| {
         super::open(a, fx("full"), "details");

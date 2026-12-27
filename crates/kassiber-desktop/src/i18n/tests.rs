@@ -208,6 +208,7 @@ fn import_rollback_blockers_resolve_without_english_fallback() {
         for code in [
             "nothing_to_roll_back",
             "rollback_removes_reviewed_work",
+            "rollback_removes_import_originals",
             "rollback_detaches_custody_legs",
             "rollback_detaches_checkpoint_attachments",
         ] {

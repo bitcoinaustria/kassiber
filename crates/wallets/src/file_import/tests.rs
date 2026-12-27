@@ -571,10 +571,146 @@ fn refused_wasabi_vector(name: &str) -> bool {
         )
 }
 
+// Frozen numeric probes change one cell of a 0.002 BTC / EUR 100
+// execution while leaving the other two fixed. These formerly successful
+// probes now have a specific refusal. Keep the full comparison for coherent
+// rows, equivalent units and cells rejected during decimal parsing.
+fn settlement_refusal(case: &Json, name: &str) -> Option<&'static str> {
+    let number = |prefix: &str| name.starts_with(prefix) && !name.ends_with("bad");
+    if number("bull:number-EXCHANGE_RATE_AMOUNT") {
+        return Some("Bull Bitcoin exchange rate disagrees");
+    }
+    if number("coinfinity:number-Rate EUR") {
+        return Some("Coinfinity rate disagrees");
+    }
+    if number("strike:number-BTC Price")
+        && (case["records"].is_array()
+            || name.ends_with("1e309")
+            || case["error"]["message"]
+                .as_str()
+                .is_some_and(|s| s.contains("derived fiat_value")))
+        && !matches!(
+            name,
+            "strike:number-BTC Price0" | "strike:number-BTC Price-0"
+        )
+    {
+        return Some("disagrees with BTC Price");
+    }
+    if number("pocket:number-price.amount")
+        || (number("pocket:number-cost.amount") || number("pocket:number-value.amount"))
+            && !name.ends_with("sNaN")
+            && name != "pocket:number-value.amount 0.002 LBTC "
+        || matches!(
+            name,
+            // sell-floor reports 1 EUR for 0.002 BTC at 50,000 EUR/BTC.
+            "pocket:currency-cost.currencyUSD"
+                | "pocket:currency-cost.currencyETH"
+                | "pocket:sell-floor"
+        )
+    {
+        return Some("Pocket price disagrees");
+    }
+    if matches!(
+        name,
+        "ledger:sell-fee-exceeds-value"
+            | "blockpit:sell-net"
+            | "coinfinity:sell-fee-floor"
+            | "coinfinity:sell-number-Total Fee EUR($1,234.50)"
+            | "coinfinity:sell-number-Total Fee EUR$ EUR 1,234.50"
+            | "coinfinity:sell-number-Total Fee EURInfinity"
+            | "coinfinity:sell-number-Total Fee EUR-Infinity"
+            | "coinfinity:sell-number-Total Fee EUR1e309"
+            | "river:sell-fee-101"
+            | "river:sell-fee--101"
+            | "river:sell-fee-Infinity"
+    ) {
+        return Some("Sale fee exceeds the gross proceeds");
+    }
+    if (number("river:number-Sent Amount-") || number("river:number-Received Amount-"))
+        && !name.ends_with("sNaN")
+        || number("river:number-Bitcoin Price Amount-")
+        || name.starts_with("river:blank-Fee Currency-")
+        || name.starts_with("river:currency-Bitcoin Price Currency-")
+            && !name.ends_with("-EUR")
+            && !name.ends_with('-')
+        || [
+            "river:currency-Sent Currency-",
+            "river:currency-Fee Currency-",
+        ]
+        .iter()
+        .any(|prefix| {
+            name.strip_prefix(prefix)
+                .is_some_and(|s| matches!(s, "L-BTC" | "LBTC" | "USD" | "ETH"))
+        })
+        || matches!(
+            name,
+            "river:currency-Fee Currency-"
+                | "river:sell-fee-1"
+                | "river:sell-fee-100"
+                | "river:contextual-tag"
+        )
+    {
+        return Some("River trade has conflicting");
+    }
+    if name == "twentyone:currency-sell_assetETH" {
+        return Some("21bitcoin trade needs a fiat counter currency");
+    }
+    if name.starts_with("twentyone:blank-fee_asset")
+        || name.starts_with("twentyone:blank-sell_asset")
+        || matches!(
+            name,
+            "twentyone:currency-sell_asset"
+                | "twentyone:in-kind-deposit"
+                | "twentyone:out-kind-withdrawal"
+                | "twentyone:in-kind-income"
+                | "twentyone:in-kind-trade"
+                | "twentyone:out-kind-trade"
+                | "twentyone:in-kind- TRADE "
+                | "twentyone:out-kind- TRADE "
+                | "twentyone:in-kind-"
+                | "twentyone:out-kind-"
+        )
+        || matches!(
+            name,
+            "twentyone:currency-sell_assetUSD"
+                | "twentyone:currency-fee_assetLBTC"
+                | "twentyone:currency-fee_assetL-BTC"
+                | "twentyone:currency-fee_assetUSD"
+                | "twentyone:currency-fee_assetETH"
+                | "twentyone:currency-fee_asset"
+        )
+    {
+        return Some("21bitcoin fee does not match");
+    }
+    if matches!(
+        name,
+        "twentyone:sell-kind-overrides"
+            | "twentyone:out-kind-deposit"
+            | "twentyone:in-kind-withdrawal"
+            | "twentyone:out-kind-income"
+            | "twentyone:in-kind-new type"
+            | "twentyone:out-kind-new type"
+    ) {
+        return Some("21bitcoin transaction type");
+    }
+    None
+}
+
 fn assert_import_vectors(cases: &Json) {
     for case in cases.as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let outcome = import_vector_outcome(case);
+        if let Some(reason) = settlement_refusal(case, name) {
+            assert_eq!(outcome["error"]["code"], "validation", "{name}: {outcome}");
+            assert!(
+                outcome["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains(reason),
+                "{name}: {outcome}"
+            );
+            continue;
+        }
         if refused_wasabi_vector(name) {
             assert_eq!(outcome["error"]["code"], "validation", "{name}: {outcome}");
             continue;
@@ -2183,7 +2319,7 @@ fn twentyone_legacy_fallback_preserves_scope_identity_and_unrelated_exclusions()
         "INSERT INTO transaction_tags(transaction_id,tag_id) SELECT id,'legacy' FROM transactions;",
     )
     .unwrap();
-    let rows = twentyone::parse(csv::rows(&first).unwrap()).unwrap();
+    let rows = twentyone::parse(csv::rows(&first).unwrap(), &mut Default::default()).unwrap();
     let mut record = normalize(&rows[0]).unwrap();
     let request = Request {
         profile_id: "p".into(),
@@ -2259,7 +2395,11 @@ fn python_pocket_import_vectors() {
 const POCKET_HEADER: &str = "type,date,reference,price.currency,price.amount,cost.currency,cost.amount,fee.currency,fee.amount,value.currency,value.amount\n";
 const POCKET_PAIR: &str = "exchange,2025-01-02,order,EUR,,EUR,100,EUR,1.2,BTC,0.002\nwithdrawal,2025-01-03,withdraw,EUR,,EUR,0,BTC,0.00001,BTC,0.00199\n";
 fn pocket(conn: &Connection, mode: &str) -> Py {
-    let rows = pocket::parse(csv::rows(&format!("{POCKET_HEADER}{POCKET_PAIR}")).unwrap()).unwrap();
+    let rows = pocket::parse(
+        csv::rows(&format!("{POCKET_HEADER}{POCKET_PAIR}")).unwrap(),
+        &mut Default::default(),
+    )
+    .unwrap();
     let records = rows
         .iter()
         .map(normalize)
@@ -2436,7 +2576,7 @@ fn pocket_reimport_matches_provider_identity_when_fee_changes() {
             .replace("0.002\n", "0.00201\n")
             .replace("0.00001,BTC", "0.00002,BTC")
     );
-    let rows = pocket::parse(csv::rows(&changed).unwrap()).unwrap();
+    let rows = pocket::parse(csv::rows(&changed).unwrap(), &mut Default::default()).unwrap();
     let records = rows
         .iter()
         .map(normalize)
@@ -2734,6 +2874,63 @@ fn strike_activity_export_books_sales_once_and_sends_fee_inclusive() {
         2
     );
 }
+#[test]
+fn execution_totals_refuse_inconsistent_rates_and_net_cash() {
+    for fee in ["", "1"] {
+        let row = format!("order,8/22/2026 9:39,Purchase,-2,{fee},1,,20000,,,,");
+        let text = strike_rows(&[&row]);
+        assert!(strike::parse(csv::rows(&text).unwrap(), &mut Default::default()).is_err());
+    }
+    let text = "Date,Sent Amount,Sent Currency,Received Amount,Received Currency,Fee Amount,Fee Currency,Total Amount,Total Currency,Bitcoin Price Amount,Bitcoin Price Currency,Tag\n2024-01-03,100,EUR,0.002,BTC,1,EUR,-101,EUR,50000,EUR,Buy";
+    let parse = |text: &str| river::parse(csv::rows(text).unwrap(), &mut Default::default());
+    assert_eq!(parse(text).unwrap().len(), 1);
+    let simple = text
+        .replace("Total Amount,Total Currency,", "")
+        .replace("-101,EUR,", "")
+        .replace("Tag", "Transaction Type");
+    assert_eq!(parse(&simple).unwrap().len(), 1);
+    for bad in [
+        simple.replace("50000", "20"),
+        simple.replace("Buy", "CANCELLED"),
+        simple.replace("Buy", "Sell"),
+        simple.replace("1,EUR,", "1,USD,"),
+        text.replace("-101", "101"),
+        text.replace("-101", "-2"),
+        text.replace("50000", "20"),
+    ] {
+        assert!(parse(&bad).is_err());
+    }
+}
+
+#[test]
+fn contradictory_prices_and_types_do_not_change_the_book() {
+    let conn = fixture();
+    for (format, text) in [
+        (Format::Csv, "txid,occurred_at,direction,amount,fiat_rate,fiat_value,fiat_currency,kind\nid,2024-01-03,inbound,1,20000,2,EUR,buy"),
+        (Format::Json, r#"[{"txid":"id","occurred_at":"2024-01-03","direction":"inbound","amount":"1","fiat_rate":"20000","fiat_value":"2","fiat_currency":"EUR","kind":"buy","failed":null}]"#),
+        (Format::Ledger, "Date,Type,Amount BTC,Price,Total Value,Currency\n2024-01-03,Buy,1,20000,2,EUR"),
+    ] {
+        let error = import_kind(&conn, text, format).unwrap_err();
+        assert!(error.message.contains("disagrees"), "{format:?} {error:?}");
+    }
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 0);
+    for row in [
+        "row,02.01.2022,,,BTC,0.01,,0.001,withdrawal,missing fee unit".to_owned(),
+        "row,02.01.2022,,,BTC,0.01,USD,0.001,withdrawal,foreign fee".to_owned(),
+        "row,02.01.2022,,,BTC,0.01,,,deposit,wrong direction".to_owned(),
+        "row,02.01.2022,BTC,0.01,,,,,withdrawal,wrong direction".to_owned(),
+        TWENTYONE_BUY.replace("trade", "REVERSED"),
+        TWENTYONE_BUY.replace("trade", "expired"),
+        TWENTYONE_BUY.replace("EUR,1,trade", "USD,1,trade"),
+    ] {
+        assert!(twentyone::parse(
+            csv::rows(&format!("{TWENTYONE_HEADER}{row}")).unwrap(),
+            &mut Default::default()
+        )
+        .is_err());
+    }
+}
+
 #[test]
 fn strike_sale_and_buy_fiat_read_the_fee_their_price_shows() {
     let conn = fixture();
@@ -3888,7 +4085,8 @@ fn python_binance_import_vectors() {
     assert_import_vectors(&cases);
 }
 
-const BINANCE_AUTO: &str = "timestamp UTC,base asset symbol,quote asset amount + symbol,trading fee (in quote asset),base asset amount + symbol,source of funds\n2025-01-02 03:04:05,BTC,100.00 EUR,1.00 EUR,0.002 BTC,Spot Wallet\n";
+const BINANCE_AUTO: &str =
+    include_str!("../../../../docs/exchanges/samples/binance/auto-invest.csv");
 const BINANCE_REF: &str = "binance-supplemental:autoinvest:economic:21289c95049c68b07fe8e59a91647df8732abcd79ff602f39291ebe6b0f23f41:1";
 fn binance_import(
     conn: &Connection,
@@ -6039,16 +6237,9 @@ fn bisq_holds_unshapeable_trades_and_refuses_inexact_rows() {
 fn bisq_reads_german_exports_and_zero_deposits() {
     let conn = bisq_book();
     bisq_onchain(&conn, "aa 2024-03-15T14:40:00Z outbound 0 0.0001");
-    let trades = "Handels-ID,Datum/Zeit,Markt,Preis,Abweichung,Betrag in BTC,Betrag,Währung,Transaktionsgebühr,Handelsgebühr BTC,Handelsgebühr BSQ,Käufer-Kaution,Verkäufer-Kaution,Angebotstyp,Status\n\
-        0a0b0c0d,15.03.2024 14:30:45,BTC/EUR,60000.0000,1.00%,0.01,600,EUR,0.00005,0.00007,,0,0.006,BTC kaufen,Abgeschlossen\n\
-        0a0b0c0e,16.03.2024 08:00:00,BTC/EUR,60000.0000,1.00%,0.01,600,EUR,0.00005,0.00007,,0.006,0.006,BTC verkaufen,Abgebrochen\n";
-    let (aa, bb) = (bisq_txid("aa"), bisq_txid("bb"));
-    let transactions = format!(
-        "Datum/Zeit,Handels-ID,Details,Adresse,Transaktions-ID,Betrag in BTC,Notiz,Bestätigungen\n\
-        15.03.2024 14:40:00,0a0b0c0d-1,Multisig deposit,,{aa},-0.0001,,1\n\
-        16.03.2024 09:00:00,0a0b0c0d-1,Multisig payout,,{bb},0.01,,1\n"
-    );
-    let result = import_bisq_files(&conn, trades, Some(&transactions)).unwrap();
+    let trades = include_str!("../../../../docs/exchanges/samples/bisq/tradeHistory-de.csv");
+    let transactions = include_str!("../../../../docs/exchanges/samples/bisq/transactions-de.csv");
+    let result = import_bisq_files(&conn, trades, Some(transactions)).unwrap();
     assert_eq!(bisq_get(&result, "bisq_canceled_skipped"), "1");
     // A zero buyer deposit writes no deposit leg.
     assert_eq!(
@@ -6180,7 +6371,7 @@ fn bisq_reads_local_time_in_the_named_zone() {
     );
     let conn = bisq_book();
     bisq_onchain(&conn, "0b 2024-12-31T22:20:00Z outbound 0.0061 0");
-    let error = import_bisq_in(&conn, &trades, Some(&transactions), None).unwrap_err();
+    let error = import_bisq_in(&conn, &trades, Some(&transactions), Some("")).unwrap_err();
     assert!(error.hint.unwrap().contains("--timezone"));
     let mars = import_bisq_in(&conn, &trades, Some(&transactions), Some("Mars/Olympus"));
     assert_eq!(
@@ -6202,6 +6393,8 @@ bisq:0b0c0d0e:payout outbound withdrawal 1600000000 2025-01-02T08:00:00Z"
     let raw: Json = serde_json::from_str(&raw).unwrap();
     assert_eq!(raw["bisq_contract_time"], json!("2024-12-31T22:10:00Z"));
     assert_eq!(raw["bisq_timezone"], json!("Europe/Vienna"));
+    // Matching trades prove the clock even without an explicit override.
+    import_bisq_in(&conn, &trades, Some(&transactions), None).unwrap();
     for (date, needle) in [
         ("Oct 27, 2024 2:30:00 AM", "showed twice"),
         ("Mar 31, 2024 2:30:00 AM", "skipped"),

@@ -1,0 +1,2 @@
+DateTime,Transactions_ID,Currency_Pair,Transaction_Type,Amount,Amount_Currency,Trade_Price_Currency,Total,Fee,Fee_Currency
+2024-01-03,example,BTC/EUR,buy,1,BTC,EUR,20000,1,EUR

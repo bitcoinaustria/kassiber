@@ -14,7 +14,17 @@ const REQUIRED: &[&str] = &[
     "transaction_type",
 ];
 
-pub(super) fn parse(mut rows: Vec<csv::Row>) -> Result<Vec<csv::Row>, AppError> {
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts = &[&[
+    "transaction_date",
+    "buy_asset",
+    "sell_asset",
+    "transaction_type",
+]];
+
+pub(super) fn parse(
+    mut rows: Vec<csv::Row>,
+    tally: &mut assets::Tally,
+) -> Result<Vec<csv::Row>, AppError> {
     rows.retain(|r| {
         r.rest.is_some()
             || r.data.as_object().unwrap().values().any(|v| {
@@ -24,7 +34,7 @@ pub(super) fn parse(mut rows: Vec<csv::Row>) -> Result<Vec<csv::Row>, AppError> 
     });
     exchange::headers(&rows, REQUIRED, "21bitcoin")?;
     rows.into_iter()
-        .filter_map(|r| record(r).transpose())
+        .filter_map(|r| record(r, tally).transpose())
         .collect()
 }
 /// The row's UTC time; `day_only` says whether the export gave no clock.
@@ -123,7 +133,7 @@ fn kind(tag: &str, direction: &str) -> String {
         _ => tag.replace(' ', "_"),
     }
 }
-fn record(row: csv::Row) -> Result<Option<csv::Row>, AppError> {
+fn record(row: csv::Row, tally: &mut assets::Tally) -> Result<Option<csv::Row>, AppError> {
     let c = Columns::new(&row);
     let id = c.opt(&["id"]).ok_or_else(|| {
         AppError::new(
@@ -150,6 +160,47 @@ fn record(row: csv::Row) -> Result<Option<csv::Row>, AppError> {
     let tag = c
         .opt(&["transaction_type"])
         .unwrap_or_else(|| "transaction".into());
+    if matches!(
+        river::column(&tag).as_str(),
+        "cancelled" | "canceled" | "failed" | "pending" | "rejected" | "storniert"
+    ) {
+        tally.leave(assets::unsettled(&tag), 1);
+        return Ok(None);
+    }
+    if crypto(&buy) != crypto(&sell) {
+        let action = river::column(&tag);
+        let valid = match action.as_str() {
+            "trade" | "transaction" => true,
+            "buy" | "purchase" => crypto(&buy),
+            "sell" | "sale" => crypto(&sell),
+            "deposit" | "income" | "reward" => sell.is_none(),
+            "withdrawal" => buy.is_none(),
+            "transfer" => buy.is_none() || sell.is_none(),
+            _ => false,
+        };
+        if !valid {
+            return Err(AppError::new(
+                "validation",
+                "21bitcoin transaction type does not match the trade",
+            ));
+        }
+        let counter = if crypto(&buy) { &sell } else { &buy };
+        if counter
+            .as_deref()
+            .is_some_and(|code| tax_platform::ticker(code) != tax_platform::Ticker::Fiat)
+        {
+            return Err(AppError::new(
+                "validation",
+                "21bitcoin trade needs a fiat counter currency",
+            ));
+        }
+        if truth(&fee) && (fee_currency.is_none() || fee_currency != buy && fee_currency != sell) {
+            return Err(AppError::new(
+                "validation",
+                "21bitcoin fee does not match either trade currency",
+            ));
+        }
+    }
     let (direction, asset, amount, fiat, value, kind) = match (crypto(&buy), crypto(&sell)) {
         (true, false) => {
             let amount = abs(buy_amount.ok_or_else(|| {
@@ -207,7 +258,11 @@ fn record(row: csv::Row) -> Result<Option<csv::Row>, AppError> {
                 kind,
             )
         }
-        _ => return Ok(None),
+        (false, false) => {
+            tally.leave("fiat_only", 1);
+            return Ok(None);
+        }
+        (true, true) => return Ok(None),
     };
     let btc_fee = if fee_currency.as_deref() == Some(&asset) {
         fee

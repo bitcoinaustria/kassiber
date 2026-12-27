@@ -6,7 +6,7 @@ use serde_json::Value as J;
 
 /// A Kraken that answers `Ledgers` with `ledger` and `TradesHistory` with
 /// `trades`, each in one page.
-fn kraken(ledger: Vec<(&str, J)>, trades: Vec<(&str, J)>) -> loopback::Fake {
+pub(super) fn kraken(ledger: Vec<(&str, J)>, trades: Vec<(&str, J)>) -> loopback::Fake {
     let page = |rows: &[(&str, J)]| {
         let rows: serde_json::Map<String, J> = rows
             .iter()
@@ -29,7 +29,7 @@ fn kraken(ledger: Vec<(&str, J)>, trades: Vec<(&str, J)>) -> loopback::Fake {
 }
 
 /// A ledger row at `time`.
-fn row(kind: &str, asset: &str, amount: &str, fee: &str, refid: &str, time: i64) -> J {
+pub(super) fn row(kind: &str, asset: &str, amount: &str, fee: &str, refid: &str, time: i64) -> J {
     let mut row = json!({"type": kind, "asset": asset, "amount": amount, "fee": fee, "time": time, "aclass": "currency"});
     if !refid.is_empty() {
         row["refid"] = json!(refid);
@@ -42,7 +42,7 @@ fn with(mut row: J, key: &str, value: &str) -> J {
 }
 
 /// The Kraken wallet a sync finds by label, in `scope`.
-fn wallet(scope: &'static str) -> impl Fn(&Connection) {
+pub(super) fn wallet(scope: &'static str) -> impl Fn(&Connection) {
     move |conn: &Connection| {
         conn.execute(
             "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('kw','ws','p','Kraken','kraken',?,'2025-01-01')",
@@ -260,7 +260,7 @@ fn kraken_crypto_scope_maps_trades_swaps_rewards_fees_and_internal_moves() {
             "buy".into(),
             unit / 100,
             0,
-            Some("400.00".into())
+            Some("401.2".into())
         )
     );
     assert_eq!(
@@ -350,7 +350,7 @@ fn kraken_crypto_scope_maps_trades_swaps_rewards_fees_and_internal_moves() {
             "buy".into(),
             unit / 2,
             0,
-            Some("100".into())
+            Some("101.5".into())
         )
     );
     // Staking and earn rewards are income in the base asset, unpriced.
@@ -400,7 +400,7 @@ fn kraken_crypto_scope_maps_trades_swaps_rewards_fees_and_internal_moves() {
             |r| r.get(0),
         )
         .unwrap();
-    assert!(rate.starts_with("200"), "{rate}");
+    assert!(rate.starts_with("203"), "{rate}");
     let listed = pairs(conn);
     assert!(listed.contains(r#""pair_source": "provider""#), "{listed}");
     assert!(listed.contains(r#""policy": "carrying-value""#), "{listed}");
@@ -467,6 +467,21 @@ fn refused(ledger: Vec<(&str, J)>, trades: Vec<(&str, J)>, message: &str) {
 }
 
 #[test]
+fn kraken_refuses_an_unproven_payout_before_writing_any_rows() {
+    refused(
+        vec![
+            ("D", row("deposit", "XXBT", "1", "0", "fund", 1_700_000_000)),
+            (
+                "S",
+                row("trade", "XXBT", "-0.001", "0", "order", 1_700_000_001),
+            ),
+        ],
+        vec![("order", json!({"pair":"XXBTZEUR","cost":"10","fee":"20"}))],
+        "no confirmed positive proceeds",
+    );
+}
+
+#[test]
 fn kraken_crypto_scope_refuses_rows_it_cannot_map_exactly() {
     let t = 1_700_000_000;
     refused(
@@ -491,6 +506,14 @@ fn kraken_crypto_scope_refuses_rows_it_cannot_map_exactly() {
         )],
         vec![],
         "Kraken ledger row 'C1' has asset class 'futures'",
+    );
+    refused(
+        vec![
+            ("A", row("trade", "XXBT", "0.01", "0", "T1", t)),
+            ("B", row("trade", "ZUSD", "-400", "1.2", "T1", t)),
+        ],
+        fiat_trade(),
+        "conflicting quote currencies",
     );
     // A swap is one asset out and another in, and nothing else.
     refused(
@@ -559,7 +582,7 @@ fn kraken_crypto_scope_refuses_rows_it_cannot_map_exactly() {
             ("C", row("spend", "ZUSD", "-10", "0", "B", t)),
         ],
         vec![],
-        "Kraken trade 'B' has 2 fiat legs; Buy Crypto has one",
+        "Kraken trade 'B' has 2 moving fiat legs; expected one",
     );
     refused(
         vec![("S", row("staking", "DOT.S", "-1", "0", "", t))],
@@ -1777,6 +1800,66 @@ fn kraken_own_moves_are_skipped_only_when_nothing_goes_missing() {
                 2,
                 "{kind} {back:?}"
             );
+        }
+    }
+}
+
+#[test]
+fn kraken_spot_csv_and_api_share_ids_and_charge_cash_fees_once() {
+    let csv = "txid,refid,time,type,aclass,asset,amount,fee,balance\n\
+        cash,order,2023-11-14 22:13:20,spend,currency,EUR,-100,1,0\n\
+        coin,order,2023-11-14 22:13:20,receive,currency,BTC,0.001,0,0.001\n";
+    for order_book in [false, true] {
+        let (debit, credit, history) = if order_book {
+            (
+                "trade",
+                "trade",
+                vec![(
+                    "order",
+                    json!({"pair":"XXBTZEUR","cost":"100","fee":"1","price":"100000"}),
+                )],
+            )
+        } else {
+            ("spend", "receive", vec![])
+        };
+        let csv = csv.replace("spend", debit).replace("receive", credit);
+        for csv_first in [true, false] {
+            let conn = crate::file_import::tests::fixture();
+            conn.execute_batch("UPDATE profiles SET fiat_currency='EUR';
+            INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,asset,created_at)
+            VALUES('treasury','ws','p','treasury','Treasury','asset','BTC','fixed');").unwrap();
+            let fake = kraken(
+                vec![
+                    ("cash", row(debit, "ZEUR", "-100", "1", "order", 1700000000)),
+                    (
+                        "coin",
+                        row(credit, "XXBT", "0.001", "0", "order", 1700000000),
+                    ),
+                ],
+                history.clone(),
+            );
+            let file =
+                || crate::file_import::tests::import_into(&conn, &csv, Format::Kraken, "").unwrap();
+            let api = || {
+                loopback::sync(
+                    &conn,
+                    &backend("kraken", &fake.url),
+                    "kraken",
+                    "",
+                    true,
+                    online(),
+                )
+                .unwrap()
+            };
+            let (first, second) = if csv_first {
+                (file(), api())
+            } else {
+                (api(), file())
+            };
+            assert_eq!(at(&first, "imported"), &Py::from(1));
+            assert_eq!(at(&second, "imported"), &Py::from(0));
+            assert_eq!(count(&conn, "SELECT count(*) FROM transactions"), 1);
+            assert_eq!(stored(&conn, "kraken:coin").5.as_deref(), Some("101"));
         }
     }
 }

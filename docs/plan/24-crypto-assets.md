@@ -246,6 +246,32 @@ fiat code, each refusal naming the row.
    (Rotki is AGPL; Kassiber reimplements from public API docs and samples,
    never from its code).
 
+### BittyTax importer survey
+
+[BittyTax at 69dff8d](https://github.com/BittyTax/BittyTax/tree/69dff8dfe114c482d9eba2388838650f96268e7b/src/bittytax/conv/parsers)
+has 99 top-level parser modules excluding the package initializer. A module
+may cover multiple export versions, a wallet, a bank or a tax tool. The
+[history readers](../exchanges/history.md#implemented-coverage) add 87
+sources to the eight already represented by Binance, Bitfinex, Bitpanda,
+Bitstamp, Blockpit, CoinTracking, Kraken and Ledger Live. The count includes
+BittyTax’s common transaction format as one module. It measures sources
+with at least one supported layout. It says nothing about untested versions
+or unsupported actions. The table below lists verification priorities.
+BittyTax is [AGPLv3](https://github.com/BittyTax/BittyTax/blob/69dff8dfe114c482d9eba2388838650f96268e7b/LICENSE).
+
+| Priority | Candidate | What to verify before importing |
+| --- | --- | --- |
+| 1 | [Kraken Ledgers](https://github.com/BittyTax/BittyTax/blob/69dff8dfe114c482d9eba2388838650f96268e7b/src/bittytax/conv/parsers/kraken.py#L711-L851) | [Spot Ledger CSV](../reference/imports.md#kraken-spot-ledger-csv) now reads the 16-column layout and older core columns. Both import orders share ledger IDs with the API. Check additional historical variants against original exports. |
+| 2 | [Coinbase](https://github.com/BittyTax/BittyTax/blob/69dff8dfe114c482d9eba2388838650f96268e7b/tests/parsers/test_coinbase.py) and Coinbase Pro | Retail header versions, optional address fields and missing prices. Separate Pro accounts from fills. Check overlap with the existing API wallet. |
+| 3 | [Crypto.com App](https://github.com/BittyTax/BittyTax/blob/69dff8dfe114c482d9eba2388838650f96268e7b/src/bittytax/conv/parsers/cryptocom.py) and [Revolut](https://github.com/BittyTax/BittyTax/blob/69dff8dfe114c482d9eba2388838650f96268e7b/src/bittytax/conv/parsers/revolut.py) | Distinguish transfers from trades by transaction kind. Check fiat symbols, locale, fee currency and whether the value includes fees. |
+| 4 | [Koinly](https://github.com/BittyTax/BittyTax/blob/69dff8dfe114c482d9eba2388838650f96268e7b/tests/parsers/test_koinly.py) and CoinTracker | Distinguish history and bulk-edit exports. Test tags, rewards and wallet names against overlapping exchange history. Keep prior tax results separate from transaction evidence. |
+| 5 | KuCoin, OKX, Bybit, MEXC | Start with spot trades and funding. Check split fills, symbols, fees and duplicate activity in account history. Keep derivatives out of spot balances. |
+
+The remaining modules are Barclays Smart Investor, CGTCalculator,
+Interactive Investor and Jupiter Futures. Equity positions and leveraged
+contract results need their own accounting model before ingestion. Never
+infer a crypto ticker from an equity symbol or book futures P&L as a spot trade.
+
 ## Verification
 
 Each importer: loopback or fixture tests for every mapped row type, the

@@ -1,0 +1,2 @@
+tradeCreatedAt,orderId,symbol,side,price,size,funds,fee,liquidity,feeCurrency,orderType
+2024-01-03,example,BTC-EUR,buy,20000,1,20000,1,taker,EUR,market

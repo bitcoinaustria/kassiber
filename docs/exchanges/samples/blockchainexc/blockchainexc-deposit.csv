@@ -1,0 +1,2 @@
+date_time_utc,transaction_type,asset,quantity_transacted,counter_asset,counter_amount,fee_asset,fee_amount,order_id,transaction_id,tx_hash
+2024-01-03,DEPOSIT,BTC,1,,,,,,example,

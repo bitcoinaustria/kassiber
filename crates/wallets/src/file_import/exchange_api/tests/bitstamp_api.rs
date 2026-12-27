@@ -12,7 +12,7 @@ use std::sync::Mutex;
 
 /// A user transaction as Bitstamp lists it: every currency key the account
 /// knows, zero unless it moved (`usd` as a JSON number, as Bitstamp sends some).
-fn tx(id: i64, kind: &str, at: &str, fields: &[(&str, J)]) -> J {
+pub(super) fn tx(id: i64, kind: &str, at: &str, fields: &[(&str, J)]) -> J {
     let mut row = json!({"id": id, "datetime": at, "type": kind, "fee": "0.00", "usd": 0.0,
         "eur": "0.00", "btc": "0.00000000", "eth": "0.00000000", "order_id": null});
     for (key, value) in fields {
@@ -46,7 +46,7 @@ const BALANCE: &str = r#"{"currency": "btc", "total": "0.00851000", "available":
 
 /// The scripted server: Bitstamp's `since_id` cursor over `rows`.
 #[derive(Clone)]
-struct Script {
+pub(super) struct Script {
     rows: Vec<J>,
     /// Replies served instead of the scripted one, by request ordinal.
     faults: Vec<(usize, u16, String)>,
@@ -59,7 +59,7 @@ impl Script {
     fn new() -> Self {
         Self::with(history())
     }
-    fn with(rows: Vec<J>) -> Self {
+    pub(super) fn with(rows: Vec<J>) -> Self {
         Self { rows, faults: vec![], crypto: json!({"deposits": [], "withdrawals": [], "ripple_iou_transactions": []}), crypto_later: vec![] }
     }
     fn reply(&self, ordinal: usize, target: &str) -> (u16, String) {
@@ -91,7 +91,7 @@ impl Script {
 }
 
 /// The fake, and every request's `X-Auth-Nonce`.
-fn serve_script(script: Script) -> (loopback::Fake, Arc<Mutex<Vec<String>>>) {
+pub(super) fn serve_script(script: Script) -> (loopback::Fake, Arc<Mutex<Vec<String>>>) {
     let (script, nonces) = (Mutex::new(script), Arc::new(Mutex::new(vec![])));
     let seen = nonces.clone();
     let fake = loopback::serve_seeing("bitstamp", move |ordinal, _, target, headers| {
@@ -115,13 +115,13 @@ fn refusal(script: Script) -> AppError {
     run.result.unwrap_err()
 }
 /// A EUR book with a BTC account, for syncs and imports into one wallet.
-fn book() -> Connection {
+pub(super) fn book() -> Connection {
     let conn = crate::file_import::tests::fixture();
     conn.execute_batch("UPDATE profiles SET fiat_currency='EUR';
         INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,asset,created_at) VALUES('treasury','ws','p','treasury','Treasury','asset','BTC','fixed');").unwrap();
     conn
 }
-fn sync_into(conn: &Connection, fake: &loopback::Fake) -> Py {
+pub(super) fn sync_into(conn: &Connection, fake: &loopback::Fake) -> Py {
     let gate = Gate::new(|| kassiber_net::Offline::Online, kassiber_net::Ledger::default());
     let consent = &mut |route: &Route| Some(Consent::explicit_trigger(route.request()));
     execute(conn, "p", "", &backend("bitstamp", &fake.url), "bitstamp", &gate, "test", consent, None).unwrap()

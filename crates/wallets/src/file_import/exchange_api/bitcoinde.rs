@@ -12,6 +12,11 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts = &[
+    &["datum", "zu- / abgang", "menge nach bitcoin.de-gebühr"],
+    &["date", "incoming / outgoing", "amount after bitcoin.de-fee"],
+];
+
 mod export;
 
 const PROVIDER: &str = "Bitcoin.de";

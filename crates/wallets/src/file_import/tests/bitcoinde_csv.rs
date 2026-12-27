@@ -61,12 +61,7 @@ fn bitcoinde_csv_imports_the_statement_in_full_mode_once() {
 #[test]
 fn bitcoinde_csv_reads_both_layouts_and_the_proven_order() {
     let conn = book();
-    let content = concat!(
-        "date;Booking type;currency;reference;BTC-Address;Rate;unit (rate);BTC before fee;amount before fee;unit (amount before fee);BTC excl. Bitcoin.de fee;amount after Bitcoin.de-fee;unit (amount after Bitcoin.de-fee);EUR excl. Bitcoin.de and Fidor fee;incoming / outgoing;balance;comment\n",
-        "2024-07-01 12:00:00;Sale;BTC;TRADE9;;50000.00;BTC / EUR;0.10000000;5000.00;EUR;0.09900000;4975.00;EUR;;-0.10000000;0.19900000;\n",
-        "2024-06-30 12:00:00;Purchase;BTC;TRADE8;;50000.00;BTC / EUR;0.20000000;10000.00;EUR;0.20000000;9950.00;EUR;;0.20000000;0.29900000;note\n",
-        "2024-06-30 12:00:00;Purchase;BTC;EXPR1;;9000.00;BTC / EUR;0.10000000;900.00;EUR;0.09900000;895.50;EUR;895.95;0.09900000;0.09900000;\n",
-    );
+    let content = include_str!("../../../../../docs/exchanges/samples/bitcoinde/transactions-en.csv");
     import_bitcoinde(&conn, content).unwrap();
     assert_eq!(rows(&conn), [
         // 12:00 German summer time is 10:00 UTC; EXPR1 starts at zero, so it came first.

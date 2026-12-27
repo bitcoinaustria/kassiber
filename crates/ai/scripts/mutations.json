@@ -1389,8 +1389,8 @@
   {
     "id": "S12-rollback-withholds-filename",
     "file": "crates/ai/src/import_runs.rs",
-    "find": "    if !full_access {\n        payload = without_filename(&payload);",
-    "replace": "    if false {\n        payload = without_filename(&payload);",
+    "find": "    if !full_access {\n        payload = restricted_run(&payload);",
+    "replace": "    if false {\n        payload = restricted_run(&payload);",
     "expect_failing": [
       "a_rollback_runs_only_on_the_plan_the_user_saw"
     ],

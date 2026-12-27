@@ -1,0 +1,2 @@
+reference,direction,status,coin,coinAmount,fiatCurrency,fiatCurrencyAmount,endedTime
+example,BUY,RECEIVED,BTC,1,EUR,20000,2024-01-03

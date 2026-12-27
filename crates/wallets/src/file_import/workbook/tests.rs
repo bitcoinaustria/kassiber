@@ -2088,14 +2088,72 @@ fn inbox_tax_sheet_shares_csv_identity_validation_and_reviewed_cells() {
         assert_eq!(files[0]["status"], "ready", "{preview}");
         assert_eq!(files[0]["format"], format.name());
         assert_eq!(files[1]["duplicate_of"], 1, "{preview}");
-        for (case, invalid) in [
+        // What changes no value the table holds is no reason to refuse it.
+        let titled = |rows: &str| {
+            let cells = |row: usize| {
+                data.split_once(&format!(r#"<row r="{row}">"#))
+                    .unwrap()
+                    .1
+                    .split_once("</row>")
+                    .unwrap()
+                    .0
+                    .to_owned()
+            };
+            let moved = |row: usize| {
+                let to = row + 2;
+                let cells = regex::Regex::new(&format!(r#"r="([A-Z]+){row}""#))
+                    .unwrap()
+                    .replace_all(&cells(row), format!(r#"r="${{1}}{to}""#))
+                    .into_owned();
+                format!(r#"<row r="{to}">{cells}</row>"#)
+            };
+            data.split_once("<sheetData>").unwrap().0.to_owned()
+                + "<sheetData>"
+                + rows
+                + &moved(1)
+                + &moved(2)
+                + "</sheetData>"
+                + data.split_once("</sheetData>").unwrap().1
+        };
+        let title = format!(r#"<row r="1">{}</row>"#, text("A1", "Account history"));
+        let notes = sheet(&[(1, vec![text("A1", "Exported for my records")])], "");
+        for (case, accepted) in [
             archive(data.replace("example", "password")),
+            archive(data.replace("<v>210</v>", "<f>200+10</f><v>210</v>")),
+            archive(data.replace("</sheetData>", r#"<row r="9" hidden="1"/></sheetData>"#)),
+            build_xlsx(
+                &[("Trades", "", data.clone()), ("Notes", "", notes)],
+                &[],
+                false,
+            ),
+            build_xlsx(
+                &[("Trades", "", data.clone()), ("Empty", "", sheet(&[], ""))],
+                &[],
+                false,
+            ),
+            xlsx(&[("Trades", "", data.clone())], &[]),
+            archive(titled(&title)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            std::fs::write(&path, accepted).unwrap();
+            let preview = inbox::preview(&[path.clone().into(), csv_path.clone().into()]);
+            let files = &preview["files"];
+            assert_eq!(files[0]["status"], "ready", "case {case} {preview}");
+            if case > 0 {
+                assert_eq!(files[1]["duplicate_of"], 1, "case {case} {preview}");
+            }
+        }
+        for (case, invalid) in [
             archive(data.replace(r#"<row r="2">"#, r#"<row r="2" hidden="1">"#)),
             archive(data.replace(
                 "<sheetData>",
                 r#"<cols><col min="2" max="2" hidden="1"/></cols><sheetData>"#,
             )),
-            archive(data.replace("<v>210</v>", "<f>200+10</f><v>210</v>")),
+            // A formula without its result, and one that failed.
+            archive(data.replace("<v>210</v>", "<f>200+10</f>")),
+            archive(data.replace("<v>210</v>", "<v>oops</v>")),
             archive(
                 data.replace("<v>210</v>", "<v>0.000000000001</v>")
                     .replace("0.01000000001", "0.000000000001"),
@@ -2108,15 +2166,14 @@ fn inbox_tax_sheet_shares_csv_identity_validation_and_reviewed_cells() {
                 &[],
                 false,
             ),
-            xlsx(&[("Trades", "", data.clone())], &[]),
         ]
         .into_iter()
         .enumerate()
         {
             std::fs::write(&path, invalid).unwrap();
             let preview = inbox::preview(&[path.clone().into()]);
-            assert!(
-                preview["files"][0].get("digest").is_none(),
+            assert_ne!(
+                preview["files"][0]["status"], "ready",
                 "case {case} {preview}"
             );
         }

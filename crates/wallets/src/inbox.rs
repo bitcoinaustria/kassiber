@@ -2,7 +2,8 @@
 //! The native parsers consume the same bytes we inspect. No wallet, attachment,
 //! chat, database, OCR provider or sync backend participates in detection.
 use super::{
-    assets, csv, exchange_api, ledger, platform_csv, river, tax_platform, workbook, Format,
+    assets, btcpay, bull_wallet, coinosv3, csv, exchange_api, ledger, normalize, platform_csv,
+    repeat, river, table_match, tax_platform, wasabi, workbook, Format, Record,
 };
 use kassiber_envelope::AppError;
 #[cfg(unix)]
@@ -16,30 +17,80 @@ use std::time::{Duration, Instant};
 
 #[path = "inbox/batch.rs"]
 pub mod batch;
+#[path = "inbox/claims.rs"]
+mod claims;
 #[path = "inbox/detect.rs"]
-mod detect;
+pub(super) mod detect;
+#[path = "inbox/gaps.rs"]
+mod gaps;
+#[path = "inbox/issues.rs"]
+mod issues;
 #[path = "inbox/overlap.rs"]
 mod overlap;
+#[path = "inbox/plan.rs"]
+mod plan;
+#[path = "inbox/same.rs"]
+mod same;
+#[path = "inbox/step.rs"]
+mod step;
 #[path = "inbox/target.rs"]
 mod target;
 #[cfg(test)]
 #[path = "inbox/tests.rs"]
 mod tests;
+#[path = "inbox/trace.rs"]
+pub mod trace;
 
-const MAX_FILE: u64 = 8 * 1024 * 1024;
-const MAX_BATCH: u64 = 32 * 1024 * 1024;
+const MAX_FILE: u64 = 32 * 1024 * 1024;
+const MAX_BATCH: u64 = 128 * 1024 * 1024;
 pub(crate) const MAX_ENTRIES: usize = 512;
 const MAX_DEPTH: usize = 8;
-const BUDGET: Duration = Duration::from_secs(30);
+/// Names read from one folder before the entry limit picks the first ones.
+const MAX_LISTED: usize = 65_536;
+const BUDGET: Duration = Duration::from_secs(60);
+/// Data rows, columns and cells of one table.
+// Bounded by MAX_FILE and MAX_CELLS independently. The older 50k ceiling
+// remains for workbooks and non-tabular exports.
+pub(super) const MAX_ROWS: usize = 50_000;
+pub(super) const CSV_ROWS: usize = 200_000;
+pub(super) const MAX_COLUMNS: usize = 512;
+pub(super) const MAX_CELLS: usize = 2_000_000;
+/// Every row repeats the headings while a reader works on it.
+pub(super) const MAX_HEADINGS: usize = 64 * 1024 * 1024;
+/// Budget across files. The first file can use its own full row limit.
+const MAX_KEPT: usize = 60_000;
+/// Rows of title or notes an export may carry above its headings.
+pub(super) const MAX_TITLE_ROWS: usize = 20;
 
+#[derive(Default)]
 struct Candidate {
     format: &'static str,
     status: &'static str,
     reason: &'static str,
+    /// Keep the stable `limit` refusal, with a specific remedy for the desktop.
+    limit: Option<(&'static str, usize)>,
     rows: Option<usize>,
-    tax_table: Option<Vec<Vec<String>>>,
-    parsed: Vec<csv::Row>,
+    /// The first row no reader understands, and why the file is held.
+    issue: Option<(Option<usize>, &'static str)>,
+    /// A tax tool's checked table, which its reader takes as it is.
+    table: Option<Vec<Vec<String>>>,
+    /// The checked table in the reader's own dialect, where the file's differs.
+    text: Option<String>,
+    /// The provider's reader splits the file itself the same way.
+    native: bool,
+    crypto: bool,
+    /// What an import would read and store, where the export can be planned.
+    reading: Option<Reading>,
     table_hash: Option<[u8; 32]>,
+    /// The columns the user matched for a table no provider's reader knows.
+    matched: Option<table_match::Settled>,
+    /// A plain table, never a provider or workbook that failed its checks.
+    plain_header: Option<String>,
+    /// The file can be taken without the rows its reader cannot read.
+    can_skip: bool,
+    can_repair: bool,
+    /// How many of them were left out because the user asked for that.
+    unreadable: i64,
 }
 impl Candidate {
     fn new(format: &'static str, status: &'static str, reason: &'static str) -> Self {
@@ -47,10 +98,7 @@ impl Candidate {
             format,
             status,
             reason,
-            rows: None,
-            tax_table: None,
-            parsed: Vec::new(),
-            table_hash: None,
+            ..Self::default()
         }
     }
 
@@ -58,8 +106,28 @@ impl Candidate {
         Self::new("unknown", "blocked", reason)
     }
 
+    fn limited(kind: &'static str, maximum: usize) -> Self {
+        Self {
+            limit: Some((kind, maximum)),
+            ..Self::blocked("limit")
+        }
+    }
+
     fn ask(format: &'static str, reason: &'static str) -> Self {
         Self::new(format, "needs_input", reason)
+    }
+
+    /// A recognized export that cannot be imported whole. `row` counts data
+    /// rows from one.
+    fn issue(format: Format, count: usize, row: Option<usize>, reason: &'static str) -> Self {
+        let ask = match reason {
+            issues::DECIMAL_COMMA => "map_columns",
+            _ => "review_rows",
+        };
+        Self {
+            issue: Some((row, reason)),
+            ..Self::ask(format.name(), ask).with_rows(count)
+        }
     }
 
     fn with_rows(mut self, count: usize) -> Self {
@@ -68,14 +136,421 @@ impl Candidate {
     }
 }
 
+/// A held movement may repeat another row or disagree on the amount at
+/// the same instant. An overlap in calendar dates alone is not evidence.
+pub(super) const HOLDS: [&str; 2] = [REPEATS, OTHER_AMOUNT];
+pub(super) const REPEATS: &str = "repeats";
+pub(super) const OTHER_AMOUNT: &str = "other_amount";
+
+/// Why a row waits, with the stored rows it may repeat or is like.
+#[derive(Clone)]
+struct Waiting {
+    reason: &'static str,
+    rows: Vec<same::Twin>,
+}
+
+impl Waiting {
+    fn new(reason: &'static str, rows: Vec<same::Twin>) -> Self {
+        Self { reason, rows }
+    }
+}
+
+/// Holds a row, for the reason that says most.
+fn wait(held: &mut BTreeMap<usize, Waiting>, at: usize, new: Waiting) {
+    let rank = |reason| HOLDS.iter().position(|known| *known == reason);
+    if (held.get(&at)).is_none_or(|known| rank(new.reason) < rank(known.reason)) {
+        held.insert(at, new);
+    }
+}
+
+/// The tag of every row a Smart Import stored for review, whatever held it.
+const REVIEW_TAG: &str = kassiber_transactions::metadata::HELD_TAG;
+
+pub(super) use gaps::{settle_sync, tool_tags};
+
+/// What a provider's reader is handed: the screened text, and for a tax tool
+/// its checked table. Never a path.
+#[derive(Clone, Copy)]
+struct Input<'a> {
+    text: &'a str,
+    table: Option<&'a [Vec<String>]>,
+}
+
+/// One export as its provider's reader understands it.
+pub(super) struct Reading {
+    pub(super) rows: Vec<csv::Row>,
+    /// The rows an import may store, normalized, with their position among
+    /// `rows`. Bull Bitcoin's reader also returns rows it only counts.
+    pub(super) records: Vec<Normal>,
+    format: Format,
+    /// The assets the rows were read for.
+    scope: assets::Scope,
+    pub(super) tally: Option<assets::Tally>,
+    voided: Vec<kassiber_pyjson::PyStr>,
+    /// Source rows the reader knowingly does not book, by reason.
+    pub(super) left_out: BTreeMap<&'static str, i64>,
+}
+
+/// One normalized row and what its evidence says, worked out once.
+pub(super) struct Normal {
+    /// Its position among the read rows.
+    pub(super) at: usize,
+    pub(super) record: Record,
+    pub(super) proof: Option<repeat::Proof>,
+    pub(super) account: String,
+}
+
+impl Reading {
+    fn leave_unreadable(&mut self, rows: i64) {
+        if rows > 0 {
+            self.left_out.insert("unreadable", rows);
+        }
+    }
+
+    /// Normalizes the rows once. Everything after this works on the records.
+    pub(super) fn normalized(mut self) -> Result<Self, AppError> {
+        self.records = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.data[bull_wallet::MARK]["skip"].is_null())
+            .map(|(at, row)| {
+                let record = if matches!(self.format, Format::Csv | Format::Json) {
+                    super::normalize_labeled(row, "", true)?
+                } else {
+                    normalize(row)?
+                };
+                let (proof, account) = repeat::receipt(self.format, &record.fields);
+                Ok(Normal {
+                    at,
+                    record,
+                    proof,
+                    account,
+                })
+            })
+            .collect::<Result<_, AppError>>()?;
+        Ok(self)
+    }
+}
+
+/// A table read by the columns the user matched. From here on it is an export
+/// like any other.
+fn matched(
+    bytes: &[u8],
+    path: &Path,
+    plan: &table_match::Plan,
+    memory: &table_match::Memory,
+) -> Result<(Reading, usize, table_match::Settled), AppError> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let found = table_match::import_table(bytes, &name, plan, memory)?;
+    let scope = if found.rows.iter().any(|row| {
+        row.data["asset"]
+            .as_str()
+            .is_some_and(|asset| assets::class(asset) == assets::Class::Crypto)
+    }) {
+        assets::Scope::Crypto
+    } else {
+        assets::Scope::Bitcoin
+    };
+    let reading = Reading {
+        rows: found.rows,
+        records: found
+            .records
+            .into_iter()
+            .enumerate()
+            .map(|(at, record)| {
+                let (proof, account) = repeat::receipt(Format::Ledger, &record.fields);
+                Normal {
+                    at,
+                    record,
+                    proof,
+                    account,
+                }
+            })
+            .collect(),
+        format: Format::Ledger,
+        scope,
+        tally: None,
+        voided: vec![],
+        left_out: found.left_out,
+    };
+    Ok((reading, found.total, found.settled))
+}
+
+/// The rows of a reading that one import stores, without the plan's repeats.
+pub(super) struct Load {
+    pub(super) rows: Vec<csv::Row>,
+    pub(super) tally: Option<assets::Tally>,
+    pub(super) voided: Vec<kassiber_pyjson::PyStr>,
+    /// The normalized rows, in step with `rows`; `None` leaves that and the
+    /// repeats to the import.
+    pub(super) records: Option<Vec<Record>>,
+}
+
+/// Inspection, plan and import share this one mapping to the providers'
+/// readers. A format without its own reader here has no batch import.
+fn read(
+    format: Format,
+    input: Input<'_>,
+    target: Option<tax_platform::Target<'_>>,
+) -> Result<Reading, AppError> {
+    let rows = || csv::rows(input.text);
+    let scope = target.map(|target| target.scope);
+    let mut tally = assets::Tally::default();
+    let mut voided = vec![];
+    // Readers that turn one source row into at most one stored row.
+    let mut single = None;
+    let rows = match format {
+        Format::History(source) => {
+            let (rows, counted) =
+                super::history::parse(source, csv::history_rows(input.text)?, target)?;
+            tally = counted;
+            rows
+        }
+        Format::Blockpit | Format::CoinTracking => {
+            let table = input
+                .table
+                .ok_or_else(|| super::preview_stale("selection"))?;
+            let (rows, counted) =
+                tax_platform::parse_table(platform_csv::table(table.to_vec())?, format, target)?;
+            tally = counted;
+            rows
+        }
+        Format::LedgerLive
+        | Format::Binance
+        | Format::Coinfinity
+        | Format::Bull
+        | Format::River
+        | Format::Relai
+        | Format::TradeRepublic
+        | Format::TwentyOne => {
+            let rows = match format {
+                Format::TradeRepublic => super::traderepublic::rows(input.text),
+                _ => rows(),
+            }?;
+            single = Some(rows.len());
+            match format {
+                Format::LedgerLive => super::ledgerlive::parse(rows, scope, &mut tally),
+                Format::Binance => super::binance::parse(rows, scope, &mut tally),
+                Format::Coinfinity => super::coinfinity::parse(rows, scope, &mut tally),
+                Format::Bull => super::bull::parse(rows, scope, &mut tally),
+                Format::River => river::parse(rows, &mut tally),
+                Format::Relai => super::relai::parse(rows),
+                Format::TradeRepublic => super::traderepublic::parse(rows, scope, &mut tally),
+                _ => super::twentyone::parse(rows, &mut tally),
+            }?
+        }
+        Format::Strike => super::strike::parse(rows()?, &mut tally)?,
+        Format::Pocket => super::pocket::parse(rows()?, &mut tally)?,
+        Format::Phoenix => super::phoenix::parse(rows()?)?,
+        Format::BtcpayCsv => btcpay::rows(rows()?)?,
+        Format::BullWallet => {
+            let source = rows()?;
+            let count = source.len();
+            let rows = bull_wallet::parse_all(source)?;
+            tally.leave("cancelled", (count - rows.len()) as i64);
+            for row in &rows {
+                match row.data[bull_wallet::MARK]["skip"].as_str() {
+                    Some("self_without_fee") => tally.leave("zero", 1),
+                    Some(_) => tally.leave("other", 1),
+                    None => {}
+                }
+            }
+            rows
+        }
+        Format::CoinosV3 => {
+            let (rows, skipped) = coinosv3::read_text(input.text)?;
+            tally.leave("zero", skipped.free_renewal);
+            tally.leave("other", skipped.total() - skipped.free_renewal);
+            rows
+        }
+        Format::Wasabi => wasabi::rows(&wasabi::load_text(input.text)?.records)?,
+        _ => {
+            let target = target.ok_or_else(|| super::preview_stale("selection"))?;
+            let (rows, counted, ids) = exchange_api::load_text(format, input.text, target)?
+                .ok_or_else(|| super::preview_stale("selection"))?;
+            tally = counted;
+            voided = ids;
+            rows
+        }
+    };
+    if let Some(count) = single {
+        let known: i64 = tally.left_out().values().sum();
+        tally.leave("other", count as i64 - rows.len() as i64 - known);
+    }
+    Ok(Reading {
+        records: vec![],
+        format,
+        scope: scope.unwrap_or_default(),
+        left_out: tally.left_out().clone(),
+        tally: Some(tally),
+        rows,
+        voided,
+    })
+}
+
 pub(super) struct SelectedFile {
     format: Format,
     path: PathBuf,
     directly_selected: bool,
-    bytes: Vec<u8>,
-    tax_table: Option<Vec<Vec<String>>>,
-    checked: Vec<target::Checked>,
+    pub(super) bytes: Vec<u8>,
+    text: Option<String>,
+    table: Option<Vec<Vec<String>>>,
+    native: bool,
     crypto: bool,
+    /// Rows left out because no reader understands them, on request.
+    unreadable: i64,
+    /// How the user matched its columns, and what the book knew then.
+    columns: Option<(table_match::Plan, table_match::Memory)>,
+    matched: Option<table_match::Settled>,
+    /// Bisq's second export, once the plan paired the two.
+    companion: Option<String>,
+    pub(super) paired_original: Option<(PathBuf, Vec<u8>)>,
+    /// Read rows, by position, that the book or an earlier file already has.
+    repeats: std::collections::BTreeSet<usize>,
+    /// Read rows, by position, that are stored for review.
+    held: BTreeMap<usize, Waiting>,
+    /// The export as it was last read, so that a request reads and normalizes
+    /// a file once.
+    reading: Option<Reading>,
+    /// Whether the reading stays until the request ends. Beyond
+    /// [`MAX_KEPT`] rows a file is read again instead of held in memory.
+    keep: bool,
+}
+
+impl SelectedFile {
+    /// The screened text in the dialect of the provider's reader.
+    pub(super) fn text(&self) -> Result<&str, AppError> {
+        match &self.text {
+            Some(text) => Ok(text),
+            None => csv::utf8(&self.bytes).map_err(|_| super::preview_stale("selection")),
+        }
+    }
+
+    pub(super) fn companion_text(&self) -> Result<Option<&str>, AppError> {
+        Ok(self.companion.as_deref())
+    }
+
+    pub(super) fn snapshot(&self) -> super::FileSnapshot {
+        super::FileSnapshot {
+            sha256: Some(super::sha256_hex(&self.bytes)),
+            size: Some(self.bytes.len() as i64),
+        }
+    }
+
+    /// The matching of its columns, for the run's record.
+    pub(super) fn stored_plan(&self) -> Option<String> {
+        self.matched.as_ref().map(table_match::Settled::stored)
+    }
+
+    /// Keeps the matching for the next table with these columns.
+    fn remember(&self, conn: &super::Connection, profile: &str) -> Result<(), AppError> {
+        match &self.matched {
+            Some(settled) => table_match::remember(conn, profile, settled),
+            None => Ok(()),
+        }
+    }
+
+    /// Reads the export. A matched table comes back normalized.
+    pub(super) fn read(
+        &self,
+        target: Option<tax_platform::Target<'_>>,
+    ) -> Result<Reading, AppError> {
+        if let Some((plan, memory)) = &self.columns {
+            return Ok(matched(&self.bytes, &self.path, plan, memory)?.0);
+        }
+        let text = match &self.table {
+            Some(_) => "",
+            None => self.text()?,
+        };
+        let input = Input {
+            text,
+            table: self.table.as_deref(),
+        };
+        let mut reading = read(self.format, input, target)?;
+        reading.leave_unreadable(self.unreadable);
+        Ok(reading)
+    }
+
+    /// The normalized export for one asset scope: the reading at hand, or a
+    /// fresh one.
+    pub(super) fn take_reading(&mut self, scope: assets::Scope) -> Result<Reading, AppError> {
+        match self.reading.take() {
+            Some(reading) if reading.scope == scope || !self.format.scoped() => Ok(reading),
+            _ => self
+                .read(Some(tax_platform::Target { scope, wallet: "" }))?
+                .normalized(),
+        }
+    }
+
+    /// What the import into a wallet of `target` stores.
+    pub(super) fn load(&self, target: tax_platform::Target<'_>) -> Result<Load, AppError> {
+        // Bull Bitcoin's wallet history is routed by what the book holds
+        // before it is normalized.
+        if self.format == Format::BullWallet {
+            let reading = self.read(Some(target))?;
+            return Ok(Load {
+                rows: reading.rows,
+                tally: reading.tally,
+                voided: reading.voided,
+                records: None,
+            });
+        }
+        let kept = self
+            .reading
+            .as_ref()
+            .filter(|reading| reading.scope == target.scope || !self.format.scoped());
+        let fresh;
+        let reading = match kept {
+            Some(reading) => reading,
+            None => {
+                fresh = self.read(Some(target))?.normalized()?;
+                &fresh
+            }
+        };
+        let kept = |at: &usize| !self.repeats.contains(at);
+        let rows = (0..).zip(&reading.rows).filter(|(at, _)| kept(at));
+        let records = reading.records.iter().filter(|row| kept(&row.at));
+        Ok(Load {
+            rows: rows.map(|(_, row)| row.clone()).collect(),
+            records: Some(records.map(|row| row.record.clone()).collect()),
+            tally: reading.tally.clone(),
+            voided: reading.voided.clone(),
+        })
+    }
+
+    /// Marks the rows the plan holds. `records` are the file's rows without
+    /// its repeats, in order.
+    pub(super) fn hold(
+        &self,
+        conn: &super::Connection,
+        profile: &str,
+        records: &mut [Record],
+    ) -> Result<(), AppError> {
+        let kept = (0..).filter(|at| !self.repeats.contains(at));
+        let mut taken = std::collections::BTreeSet::new();
+        for (at, record) in kept.zip(records) {
+            if let Some(waiting) = self.held.get(&at) {
+                record.hold = Some(waiting.reason);
+                for row in &waiting.rows {
+                    let found = if waiting.reason == REPEATS {
+                        row.find(conn, profile, &mut taken)?
+                    } else {
+                        row.find(conn, profile, &mut Default::default())?
+                    };
+                    record.repeats.extend(found);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn without_repeats(&self, rows: Vec<csv::Row>) -> Vec<csv::Row> {
+        rows.into_iter()
+            .enumerate()
+            .filter_map(|(at, row)| (!self.repeats.contains(&at)).then_some(row))
+            .collect()
+    }
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -89,6 +564,8 @@ struct Representative {
     directly_selected: bool,
     digest: String,
     copies: Vec<usize>,
+    /// Whether the plan can import the file.
+    plannable: bool,
     inspected: Option<(Value, overlap::Observations)>,
 }
 
@@ -98,19 +575,30 @@ fn repeatable(directly_selected: bool, bytes: &[u8]) -> bool {
 
 struct Scan {
     files: Vec<Value>,
+    /// The base name of each file, for the desktop's own preview only.
+    names: Vec<String>,
     seen: BTreeMap<Identity, Representative>,
     overlap: overlap::Index,
     remaining: u64,
     entries: usize,
     truncated: bool,
+    /// Rows of the readings held for the plan.
+    kept: usize,
     deadline: Instant,
     batch: Option<BTreeMap<usize, SelectedFile>>,
+    /// Files the user takes without the rows no reader understands.
+    skip: std::collections::BTreeSet<usize>,
+    /// Tables the user matched the columns of, by file.
+    columns: BTreeMap<usize, table_match::Plan>,
+    memory: table_match::Memory,
+    /// Why the last of them could not be read.
+    refused: Option<AppError>,
     /// The file wanted for its own review, and that file once read.
     wanted: Option<usize>,
     source: Option<ReviewedSource>,
 }
 
-/// A bank statement or public wallet export, read again for its own review.
+/// One file of the selection, read again for its own review or setup.
 pub struct ReviewedSource {
     pub format: &'static str,
     pub path: PathBuf,
@@ -120,6 +608,12 @@ pub struct ReviewedSource {
 impl ReviewedSource {
     pub fn is_statement(&self) -> bool {
         is_statement(self.format)
+    }
+
+    /// The bytes as the desktop sends a file it read itself.
+    pub fn encoded(&self) -> String {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD.encode(&self.bytes[..])
     }
 }
 
@@ -139,13 +633,19 @@ impl Scan {
     fn new(batch: bool) -> Self {
         Self {
             files: vec![],
+            names: vec![],
             seen: BTreeMap::new(),
             overlap: overlap::Index::default(),
             remaining: MAX_BATCH,
             entries: 0,
             truncated: false,
+            kept: 0,
             deadline: Instant::now() + BUDGET,
             batch: batch.then(BTreeMap::new),
+            skip: Default::default(),
+            columns: BTreeMap::new(),
+            memory: Default::default(),
+            refused: None,
             wanted: None,
             source: None,
         }
@@ -168,7 +668,7 @@ impl Scan {
             }) {
                 scan.visit(&root, 0, ImportEntry::inspect(&root));
             } else {
-                scan.reject("unsafe_path");
+                scan.reject(path, "unsafe_path");
             }
         }
         // Number overlap references only after the actual source for each
@@ -180,9 +680,9 @@ impl Scan {
                 row["duplicate_of"] = json!(source.index);
                 row["reason"] = json!("identical");
             }
+            let row = &mut scan.files[source.index - 1];
+            row["digest"] = Value::String(source.digest);
             if let Some((coverage, observations)) = source.inspected {
-                let row = &mut scan.files[source.index - 1];
-                row["digest"] = Value::String(source.digest);
                 row["coverage"] = coverage;
                 scan.overlap.include(source.index, observations);
             }
@@ -198,10 +698,13 @@ impl Scan {
         true
     }
 
-    fn reject(&mut self, reason: &'static str) {
-        let index = self.files.len() + 1;
-        self.files
-            .push(json!({"index":index,"format":"unknown","status":"blocked","reason":reason}));
+    fn reject(&mut self, path: &Path, reason: &'static str) {
+        self.record(Candidate::blocked(reason), path, &[], false);
+    }
+
+    fn name(&mut self, path: &Path) {
+        let name = path.file_name().unwrap_or_default();
+        self.names.push(name.to_string_lossy().into_owned());
     }
 
     fn visit(&mut self, path: &Path, depth: usize, entry: std::io::Result<ImportEntry>) {
@@ -210,15 +713,15 @@ impl Scan {
             return;
         }
         let Ok(checked) = entry else {
-            return self.reject("unsafe_path");
+            return self.reject(path, "unsafe_path");
         };
         let Ok(meta) = checked.metadata() else {
-            return self.reject("unreadable");
+            return self.reject(path, "unreadable");
         };
         if meta.is_dir() {
             if depth >= MAX_DEPTH {
                 self.truncated = true;
-                return self.reject("limit");
+                return self.record(Candidate::limited("depth", MAX_DEPTH), path, &[], false);
             }
             #[cfg(unix)]
             let entries = checked.children();
@@ -226,26 +729,29 @@ impl Scan {
             let entries =
                 std::fs::read_dir(path).map(|dir| dir.map(|item| item.map(|e| (e.path(), ()))));
             let Ok(entries) = entries else {
-                return self.reject("unreadable");
+                return self.reject(path, "unreadable");
             };
+            // Sort before the entry limit cuts, so a large folder always
+            // yields the same files.
             let mut children = Vec::new();
             for entry in entries {
-                if !self.reserve_entry() {
+                if children.len() >= MAX_LISTED || Instant::now() >= self.deadline {
+                    self.truncated = true;
                     break;
                 }
                 match entry {
                     Ok(file) => children.push(file),
-                    Err(_) => self.reject("unreadable"),
+                    Err(_) if self.reserve_entry() => self.reject(path, "unreadable"),
+                    Err(_) => break,
                 }
             }
             #[cfg(unix)]
             if checked.verify().is_err() {
-                return self.reject("unsafe_path");
+                return self.reject(path, "unsafe_path");
             }
             children.sort_unstable();
             for (child, identity) in children {
-                if Instant::now() >= self.deadline {
-                    self.truncated = true;
+                if !self.reserve_entry() {
                     break;
                 }
                 #[cfg(unix)]
@@ -260,13 +766,23 @@ impl Scan {
             return;
         }
         if !meta.is_file() {
-            return self.reject("unsafe_path");
+            return self.reject(path, "unsafe_path");
         }
         if meta.len() > self.remaining.min(MAX_FILE) {
-            return self.reject("limit");
+            let (kind, bytes) = if meta.len() > MAX_FILE {
+                ("file_mib", MAX_FILE)
+            } else {
+                ("batch_mib", MAX_BATCH)
+            };
+            return self.record(
+                Candidate::limited(kind, (bytes >> 20) as usize),
+                path,
+                &[],
+                false,
+            );
         }
         let Ok(file) = checked.reader() else {
-            return self.reject("unsafe_path");
+            return self.reject(path, "unsafe_path");
         };
         use std::io::Read;
         // Allocate once, including the growth sentinel. Drop the buffer on
@@ -276,22 +792,47 @@ impl Scan {
         let read = file.take(limit + 1).read_to_end(&mut bytes);
         self.remaining = self.remaining.saturating_sub(bytes.len() as u64);
         if read.is_err() {
-            return self.reject("unreadable");
+            return self.reject(path, "unreadable");
         }
         if bytes.len() as u64 > limit {
-            return self.reject("limit");
+            return self.reject(path, "limit");
         }
         if bytes.len() as u64 != limit {
-            return self.reject("unreadable");
+            return self.reject(path, "unreadable");
         }
         #[cfg(unix)]
         if checked.verify().is_err() {
-            return self.reject("unsafe_path");
+            return self.reject(path, "unsafe_path");
         }
+        let index = self.files.len() + 1;
         let item = if detect::sparrow_wallet(path, &bytes) {
             Candidate::ask("sparrow_wallet", "own_wallet_file")
+        } else if let Some(plan) = self.columns.get(&index) {
+            match detect::matched_table(path, &bytes, plan, &self.memory) {
+                Ok(item) => item,
+                Err(error) => {
+                    self.refused = Some(error);
+                    Candidate::ask(Format::Ledger.name(), "map_columns")
+                }
+            }
+        } else if self.skip.contains(&index) {
+            detect::inspect(&bytes, true, path)
         } else {
-            detect::classify(&bytes)
+            let plain = detect::inspect(&bytes, false, path);
+            let plan = table_match::Plan::default();
+            let remembered = self
+                .memory
+                .plan(&plain.plain_header)
+                .and_then(|_| detect::matched_table(path, &bytes, &plan, &self.memory).ok())
+                .filter(|item| {
+                    item.matched.as_ref().is_some_and(|m| m.reusable) && item.rows == plain.rows
+                });
+            if let Some(item) = remembered {
+                self.columns.insert(index, plan);
+                item
+            } else {
+                plain
+            }
         };
         self.record(item, path, &bytes, depth == 0);
     }
@@ -303,24 +844,44 @@ impl Scan {
         if let Some(n) = item.rows {
             row["rows"] = json!(n);
         }
+        if let Some((at, reason)) = item.issue {
+            row["detail"] = issues::detail(at, reason);
+        }
+        if let Some((reason, maximum)) = item.limit {
+            row["detail"] = json!({"reason":reason, "maximum":maximum});
+        }
+        if item.can_repair {
+            row["can_repair"] = json!(true);
+        }
+        if item.can_skip {
+            row["can_skip"] = json!(true);
+        }
         self.files.push(row);
-        if !matches!(item.status, "ready" | "needs_input") {
+        self.name(path);
+        // Sparrow's own file is never opened, so nothing may ask for it.
+        if !matches!(item.status, "ready" | "needs_input") || item.format == "sparrow_wallet" {
             return;
         }
         let digest = super::sha256_hex(bytes);
+        if self.wanted == Some(index) {
+            self.source = Some(ReviewedSource {
+                format: item.format,
+                path: path.to_path_buf(),
+                bytes: bytes.to_vec().into(),
+            });
+        }
         let key = match item.table_hash {
             Some(table) => Identity::Table(item.format, table),
             None => Identity::File(digest.clone()),
         };
         use std::collections::btree_map::Entry;
-        let mut checked = Vec::new();
         match self.seen.entry(key) {
             Entry::Occupied(mut entry) => {
                 let source = entry.get_mut();
                 if source.directly_selected
+                    || item.matched.is_some()
                     || !repeatable(directly_selected, bytes)
-                    || source.inspected.is_none()
-                    || item.status != "ready"
+                    || !source.plannable
                 {
                     source.copies.push(index);
                     return;
@@ -328,10 +889,8 @@ impl Scan {
                 // Identical table, possibly different transport bytes. Replace the
                 // whole source with the explicitly selected delimited file.
                 source.copies.push(source.index);
-                if let Some(previous) = self.batch.as_mut().and_then(|b| b.remove(&source.index)) {
-                    // Same validated table. Retain its normalized receipts
-                    // while binding the newly selected path and bytes.
-                    checked = previous.checked;
+                if let Some(batch) = &mut self.batch {
+                    batch.remove(&source.index);
                 }
                 source.index = index;
                 source.directly_selected = true;
@@ -343,51 +902,67 @@ impl Scan {
                     directly_selected,
                     digest,
                     copies: vec![],
+                    plannable: item.reason == "choose_timezone",
                     inspected: None,
                 };
-                if item.status == "ready" {
-                    source.inspected = self.overlap.inspect(
-                        item.format,
-                        &item.parsed,
-                        self.deadline,
-                        self.batch.is_some().then_some(&mut checked),
-                    );
-                    if source.inspected.is_none() {
-                        let row = &mut self.files[index - 1];
-                        row["status"] = json!("needs_input");
-                        row["reason"] = json!("review_rows");
-                        self.truncated |= self.overlap.limited(self.deadline);
-                    }
-                }
-                let source = entry.insert(source);
-                if source.inspected.is_none() {
-                    // These never join the plan and open their own review.
-                    if is_statement(item.format) || item.format == WALLET_EXPORT {
-                        self.files[index - 1]["digest"] = json!(source.digest);
-                        if self.wanted == Some(index) {
-                            self.source = Some(ReviewedSource {
-                                format: item.format,
-                                path: path.to_path_buf(),
-                                bytes: bytes.to_vec().into(),
-                            });
+                if let Some(reading) = &item.reading {
+                    // A long parse can outlast the walk. Give the current file
+                    // its own bounded comparison time without extending the walk.
+                    let deadline = if item.rows.is_some_and(|n| n > MAX_ROWS) {
+                        Instant::now() + BUDGET
+                    } else {
+                        self.deadline
+                    };
+                    match self
+                        .overlap
+                        .inspect(item.format, &reading.records, deadline)
+                    {
+                        Ok(inspected) => {
+                            source.plannable = true;
+                            source.inspected = Some(inspected);
+                        }
+                        Err(reason) => {
+                            let row = &mut self.files[index - 1];
+                            row["status"] = json!("needs_input");
+                            row["reason"] = json!("review_rows");
+                            row["detail"] = issues::detail(None, reason);
+                            self.truncated |= reason == "limit";
                         }
                     }
+                }
+                if !entry.insert(source).plannable {
                     return;
                 }
             }
         }
         if let Some(batch) = &mut self.batch {
-            let format = Format::from_source_format(item.format).expect("validated provider");
+            let rows = item.reading.as_ref().map_or(0, |read| read.rows.len());
+            let keep = self.kept == 0 || self.kept + rows <= MAX_KEPT;
+            self.kept += if keep { rows } else { 0 };
             batch.insert(
                 index,
                 SelectedFile {
-                    format,
+                    format: Format::from_source_format(item.format).expect("validated provider"),
                     path: path.to_path_buf(),
                     directly_selected,
                     bytes: bytes.to_vec(),
-                    tax_table: item.tax_table,
-                    checked,
-                    crypto: item.reason == "crypto_history",
+                    text: item.text,
+                    table: item.table,
+                    native: item.native,
+                    crypto: item.crypto,
+                    unreadable: item.unreadable,
+                    columns: self
+                        .columns
+                        .get(&index)
+                        .filter(|p| p.repair.is_none())
+                        .map(|p| (p.clone(), self.memory.clone())),
+                    matched: item.matched,
+                    companion: None,
+                    paired_original: None,
+                    repeats: Default::default(),
+                    held: Default::default(),
+                    reading: item.reading.filter(|_| keep),
+                    keep,
                 },
             );
         }
@@ -397,13 +972,27 @@ impl Scan {
 /// One-based ordinals refer to this intake only. Preserve selection order,
 /// traversing folders in sorted order. No user-controlled text is returned.
 pub fn preview(paths: &[PathBuf]) -> Value {
-    let mut scan = Scan::run(paths, false);
-    scan.truncated |= !scan.overlap.annotate(&mut scan.files, !scan.truncated);
-    json!({"files":scan.files,"truncated":scan.truncated})
+    inspected(paths).0
 }
 
-/// Reads the selection again and hands over one statement or wallet export,
-/// if it still holds the bytes the preview named.
+/// [`preview`] with each file's base name, for the desktop that chose them.
+pub fn named_preview(paths: &[PathBuf]) -> Value {
+    let (mut preview, names) = inspected(paths);
+    for (index, name) in names.into_iter().enumerate() {
+        preview["files"][index]["name"] = json!(name);
+    }
+    preview
+}
+
+fn inspected(paths: &[PathBuf]) -> (Value, Vec<String>) {
+    let mut scan = Scan::run(paths, false);
+    scan.truncated |= !scan.overlap.annotate(&mut scan.files, !scan.truncated);
+    let preview = json!({"files":scan.files,"truncated":scan.truncated});
+    (preview, scan.names)
+}
+
+/// Reads the selection again and hands over one file of it, if it still
+/// holds the bytes the preview named.
 pub(crate) fn reviewed_source(
     paths: &[PathBuf],
     index: usize,
@@ -412,79 +1001,9 @@ pub(crate) fn reviewed_source(
     let mut scan = Scan::new(false);
     scan.wanted = Some(index);
     scan.read(paths);
-    scan.source
-        .filter(|source| super::sha256_hex(&source.bytes) == digest)
-        .ok_or_else(|| super::preview_stale("selection"))
-}
-
-/// Registering an exchange alone cannot make its reader eligible for a batch.
-fn supports_handoff(format: Format) -> bool {
-    matches!(
-        format,
-        Format::BinanceHistory
-            | Format::Bitcoinde
-            | Format::Bitfinex
-            | Format::Bitpanda
-            | Format::Bitstamp
-            | Format::Bitvavo
-            | Format::LedgerLive
-            | Format::CoinTracking
-            | Format::Blockpit
-    )
-}
-
-/// Preview and apply share the exact same provider mapping. A sniffed
-/// table is only reusable by the two readers that use that dialect.
-fn screened_rows(
-    format: Format,
-    text: &str,
-    records: Option<&[Vec<String>]>,
-    target: tax_platform::Target<'_>,
-) -> Result<(Vec<csv::Row>, assets::Tally), AppError> {
-    if !supports_handoff(format) {
+    let current = scan.files.get(index.wrapping_sub(1));
+    if current.is_none_or(|row| row["digest"] != digest) {
         return Err(super::preview_stale("selection"));
     }
-    match format {
-        Format::Blockpit | Format::CoinTracking => {
-            let rows = records
-                .ok_or_else(|| super::preview_stale("selection"))?
-                .to_vec();
-            tax_platform::parse_table(platform_csv::table(rows)?, format, Some(target))
-        }
-        Format::LedgerLive => {
-            let mut tally = assets::Tally::default();
-            let rows = super::ledgerlive::parse(csv::rows(text)?, Some(target.scope), &mut tally)?;
-            Ok((rows, tally))
-        }
-        _ => exchange_api::screened_csv(format, text, target),
-    }
-}
-
-impl SelectedFile {
-    pub(super) fn check_scope(&self, scope: assets::Scope) -> Result<(), AppError> {
-        if self.crypto && scope != assets::Scope::Crypto {
-            return Err(super::preview_stale("selection"));
-        }
-        Ok(())
-    }
-
-    pub(super) fn snapshot(&self) -> super::FileSnapshot {
-        super::FileSnapshot {
-            sha256: Some(super::sha256_hex(&self.bytes)),
-            size: Some(self.bytes.len() as i64),
-        }
-    }
-
-    pub(super) fn load(
-        &self,
-        target: tax_platform::Target<'_>,
-    ) -> Result<(Vec<csv::Row>, Option<assets::Tally>), AppError> {
-        let text = if self.tax_table.is_some() {
-            ""
-        } else {
-            csv::utf8(&self.bytes).map_err(|_| super::preview_stale("selection"))?
-        };
-        let (rows, tally) = screened_rows(self.format, text, self.tax_table.as_deref(), target)?;
-        Ok((rows, Some(tally)))
-    }
+    scan.source.ok_or_else(|| super::preview_stale("selection"))
 }

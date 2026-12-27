@@ -11,6 +11,28 @@ fn review(a: &mut App) {
     super::prime(a);
 }
 
+/// SYNTHETIC: independent price gaps share one card.
+pub(super) fn missing_prices(a: &mut App) {
+    use serde_json::json;
+    let scope = a.expected_scope();
+    let reason = "missing_spot_price";
+    let coins = ["ETH", "SOL", "DOGE"];
+    let group = json!({"key":reason, "category":"missing_price", "reason":reason,
+        "blocks_reports":true, "root_count":coins.len(), "root_transaction_ids":coins,
+        "root_transaction_id":coins[0], "root_asset":coins[0], "actions":[{"kind":"set_price"}]});
+    let items = coins.map(|coin| {
+        json!({"transaction_id":coin,"group_key":reason,"asset":coin,
+        "amount":1,"direction":"inbound","wallet":"Spot","occurred_at":"2025-03-19T10:00:00Z",
+        "reason":reason,"category":"missing_price"})
+    });
+    a.review.rv.q.pages = vec![
+        json!({"summary":{"count":coins.len(),"group_count":1,"groups":[group],
+        "workspace_id":scope["workspace_id"],"profile_id":scope["profile_id"],
+        "fiat_currency":"EUR","reports_blocked":true},"items":items}),
+    ];
+    crate::settings::prices::scene_gaps(a);
+}
+
 fn clear(a: &mut App) {
     a.navigate("/review");
     super::prime(a);
@@ -79,6 +101,10 @@ fn lengthen_wallet_names(a: &mut App) {
 
 pub const SCENES: &[crate::app::Scene] = &[
     ("review", review),
+    ("review-checking", |a| {
+        clear(a);
+        a.review.rv.readiness = crate::reports::report::model::CoreReadiness::Checking;
+    }),
     // Nothing to review: the centred empty state (the plain demo book, kept clear synthetically).
     ("review-clear", clear),
     ("review-clear-light", |a| {
@@ -129,6 +155,10 @@ pub const SCENES: &[crate::app::Scene] = &[
         review(a);
         super::state::set_waiting_shown(a, true);
         super::settle(a);
+    }),
+    ("review-missing-prices", |a| {
+        clear(a);
+        missing_prices(a);
     }),
     // The approximate-price card's exact prices being typed.
     ("review-prices", |a| {
@@ -226,24 +256,40 @@ pub const SCENES: &[crate::app::Scene] = &[
         if first_candidates(a, 2).is_empty() {
             synthetic_links(a);
         }
+        a.review.rv.tr.expanded = true;
         for k in first_candidates(a, 2) {
             super::state::toggle_selected(a, &k);
         }
     }),
-    // The same list on any book: one-click links, a likely match, a rule's terms, a swap.
-    ("review-links-synthetic", |a| {
-        review(a);
+    // Exercise the focused row alongside the active book's real readiness state.
+    ("review-inbox-synthetic", |a| {
+        a.navigate("/review");
+        super::prime(a);
         synthetic_links(a);
+    }),
+    // The expanded list includes one-click links, a likely match, a rule and a swap.
+    ("review-links-long-wallets", |a| {
+        clear(a);
+        synthetic_links(a);
+        lengthen_wallet_names(a);
+        a.review.rv.tr.expanded = true;
+    }),
+    ("review-links-synthetic", |a| {
+        clear(a);
+        synthetic_links(a);
+        a.review.rv.tr.expanded = true;
     }),
     ("review-links-synthetic-de", |a| {
         a.prefs.lang = Lang::De;
         review(a);
         synthetic_links(a);
+        a.review.rv.tr.expanded = true;
     }),
     ("review-links-synthetic-light", |a| {
         a.prefs.theme = ThemeMode::Light;
         review(a);
         synthetic_links(a);
+        a.review.rv.tr.expanded = true;
         if let Some(k) = first_candidates(a, 1).pop() {
             a.review.popup = Some(super::Popup::MoveMenu(k));
         }
@@ -328,6 +374,12 @@ fn first_candidates(a: &App, n: usize) -> Vec<String> {
         .collect()
 }
 
+/// Synthetic receipt and transfers together, even on an empty test book.
+pub(crate) fn scene_after_import(a: &mut App) {
+    clear(a);
+    synthetic_links(a);
+}
+
 fn synthetic_links(a: &mut App) {
     use serde_json::json;
     let c = |id: &str, from: &str, to: &str, extra: serde_json::Value| {
@@ -345,7 +397,12 @@ fn synthetic_links(a: &mut App) {
         v
     };
     let list = vec![
-        c("a", "Cold Storage", "Spending", json!({})),
+        c(
+            "a",
+            "Cold Storage",
+            "Spending",
+            json!({"batch_kind":"manual"}),
+        ),
         c(
             "b",
             "Spending",
@@ -356,7 +413,7 @@ fn synthetic_links(a: &mut App) {
             "c",
             "Cold Storage",
             "Liquid Treasury",
-            json!({"in_asset": "LBTC", "in_wallet_kind": "liquid", "default_kind": "peg-in", "candidate_type": "transfer", "rule_match": {"rule_id": "r1", "rule_name": "Pegs", "kind": "peg-in", "policy": "carrying-value"}}),
+            json!({"batch_kind":"peg-in","in_asset": "LBTC", "in_wallet_kind": "liquid", "default_kind": "peg-in", "candidate_type": "transfer", "rule_match": {"rule_id": "r1", "rule_name": "Pegs", "kind": "peg-in", "policy": "carrying-value"}}),
         ),
         c("d", "Spending", "Treasury", json!({"conflict_size": 2})),
     ];

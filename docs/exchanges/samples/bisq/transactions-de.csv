@@ -1,0 +1,3 @@
+Datum/Zeit,Handels-ID,Details,Adresse,Transaktions-ID,Betrag in BTC,Notiz,Bestätigungen
+15.03.2024 14:40:00,0a0b0c0d-1,Multisig deposit,,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,-0.0001,,1
+16.03.2024 09:00:00,0a0b0c0d-1,Multisig payout,,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,0.01,,1

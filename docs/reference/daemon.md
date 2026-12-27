@@ -1144,7 +1144,7 @@ wallet sources. It accepts `label`, `kind`, and the same wallet config fields
 the CLI stores (`backend`, `chain`, `network`, `descriptor`,
 `change_descriptor`, `source_file`, `source_format`, `store_id`,
 etc.) and returns the redacted wallet row. A `bisq` wallet also takes
-`companion_file` (the Funds > Transactions export) and `timezone` (the
+`companion_file` (the Funds > Transactions export) and optional `timezone` (the
 exporting computer's IANA zone), stored as `source_companion_file` and
 `source_timezone`. Desktop callers can pass
 `wallet_material` instead of separate descriptor fields; the daemon recognizes
@@ -1197,7 +1197,7 @@ unresolved differences again before writing. A changed set produces a new
 question. If the differences disappeared, the old answer is invalid.
 A saved error code alone cannot authorize an answer. Older clients that
 pass a choice without the digest retain the CLI's explicit option.
-`source_format="bisq_csv"` also requires `companion_file` and `timezone`, and
+`source_format="bisq_csv"` requires `companion_file`, accepts an optional `timezone`, and
 imports the [Bisq](../exchanges/bisq.md) escrow ledger in full mode, with
 `wallet` optional. Wallet CSV import results include `inserted_records`,
 `updated_records`, and `unchanged` so the desktop can show what changed after
@@ -1239,7 +1239,7 @@ contract, uses a default `Pocket Bitcoin` wallet in full mode, and returns
 relevant-mode matching uses the net BTC amount, direction, asset, and nearby
 timestamp. `source_format="relai_csv"` follows the same
 mode contract and returns `relai_rows`. `source_format="traderepublic_csv"`
-imports the Bitcoin rows of a Trade Republic export as active ledger rows into
+imports the in-scope crypto rows of a Trade Republic export as active ledger rows into
 the selected or default `Trade Republic` wallet and returns
 `traderepublic_rows`. `source_format="strike_csv"` imports active Strike platform ledger
 rows into the selected or default `Strike` wallet, including exchange buy/sell
@@ -1532,7 +1532,7 @@ the active books/profile. The daemon persists the note, replaces the
 transaction tag set (creating missing tag rows), updates the exclusion flag, and
 invalidates processed journals so reports are rebuilt before use.
 
-The same grouped save accepts `review_status`, `taxable`, `at_regime`,
+The same grouped save accepts `keep_other`, `review_status`, `taxable`, `at_regime`,
 `at_category`, `kind`, `refund_of`, `source`, `reason`, and pricing fields `fiat_currency`,
 `fiat_rate`, `fiat_value`, `pricing_source_kind`, `pricing_quality` and
 `pricing_external_ref`. Omitted fields preserve authored state; explicit null
@@ -1593,24 +1593,92 @@ must be unique ignoring case, trimmed and 1–80 characters without control
 characters. This desktop-only action returns the updated catalog entry.
 It does not open a database, move files, select a set or change credentials.
 
-[Smart Import](smart-import.md) has three native desktop operations.
+[Smart Import](smart-import.md) has four native desktop operations.
 `ui.wallets.inbox_preview` accepts `paths`, a list of selected files and
-folders, and returns numbered `files` and `truncated`. Ready files, bank
-statements and public wallet exports include a SHA-256 `digest`. The latter two
-open their own review: `ui.documents.import_statement` and
-`ui.wallets.read_public_export` accept `inbox` with the preview's `paths` and
-the file's `index` and `digest` instead of a path. The selection is read again
-and other bytes are refused with `import_preview_stale`. The two book operations require `expected_scope`, the
-same `paths` and `files` containing the reviewed `{index, digest}` pairs.
+folders, and returns numbered `files` and `truncated`. Each file has its base
+`name`, which the CLI omits. A refusal with `reason: "limit"` can include
+`detail.reason` (`columns`, `rows`, `cells`, `file_mib`, `batch_mib`, `headings_mib`,
+`depth` or `line_bytes`) and its numeric `detail.maximum`.
+Files eligible for planning or review have
+a SHA-256 `digest`. Static file histories return a provider-specific
+`history_*` format for inbox planning and application only. They never
+offer to save a sync path. The formats `barclays_smart_investor`,
+`cgtcalculator`, `interactive_investor` and `jupiter_futures` get
+`unsupported` with reason `securities` or `futures` and no digest.
+A recognized empty export or one containing only fiat,
+cancelled or zero movements gets `status: "skipped"` with reason `empty`
+or `no_movements` and no action. A file of the preview can open its own
+review or setup without a path:
+`ui.documents.import_statement`, `ui.wallets.read_public_export`,
+`ui.wallets.create`, `ui.wallets.import_file`, `ui.wallets.import_preview`,
+`ui.wallets.ledger_preview`, `ui.metadata.bip329.preview`,
+`ui.metadata.bip329.import` and the shell's document staging accept `inbox`
+with the preview's `paths` and the file's `index` and `digest` in place of
+their file argument. The selection is read again and other bytes are refused
+with `import_preview_stale`. Only direct desktop requests resolve `inbox`.
+
+Planning and importing require `expected_scope`, the same `paths` and `files`
+containing the reviewed `{index, digest}` pairs, ready or not. Both take
+optional `choices`, one object per file: `index` and any of `wallet` (an ID or
+`"new"`), `label`, `timezone`, `overlap` (`"import"` or `"skip"`), `rows`
+(`"skip"`, for a file with `can_skip`) and `columns`, a
+[plan](#matching-a-table) that reads the file as a table.
+Without an explicit `columns` choice, planning may reuse a
+[confirmed matching](smart-import.md#tables-with-matched-columns). The plan
+token binds the resolved mapping. A preview marked `map_columns` can thus
+become a planned item. The desktop waits for the plan before opening the
+column page for an unfamiliar table.
 `ui.wallets.inbox_plan` simulates the imports locally and returns the fresh
-scan, a `token`, proposed `items` with destinations, asset scope and counts,
-and `review` indices withheld from the batch. `ui.wallets.inbox_apply` also
+scan, a `token` and
+
+- `wallets`: `id`, `label`, `formats` and `format_match` for each wallet an
+  import may go to. `formats` are the selected files' formats that already fed
+  it.
+- `items`: per planned file its `format`, `label`, `wallet_id` (null for a new
+  wallet and for orders that only price existing transactions), `new_wallet`
+  (false for a file with nothing new, whose label is the wallet that has it),
+  `destination` (`matched`, `suggested`, `new` or `chosen`), `save_sync_path`,
+  `crypto`, `imported`, `updated`, `skipped`, `left_out` (`{reason, count}`),
+  and where they apply `held`, `in_book` with `in_book_wallets` (labels),
+  `sync_stopped` and `export_group`. A planned Bisq pair includes its
+  resolved `timezone` on both files. The token binds it, and the receipt
+  includes it on the trade history.
+- `decisions`: per undecided file its `index`, `need`, `detail` (`reason` and
+  for a row its number) and where known the `wallets` and `files` involved.
+- `review`: the same files as a plain list, and `truncated`.
+
+See [what each answer means](smart-import.md#decisions).
+`ui.wallets.inbox_apply` takes the same arguments and also
 requires that token, a nonempty `selected` list of unique proposed indices
-and `confirm: true`. The server recomputes the plan and verifies the active
+and `confirm: true`. A refusal carries `details.cause`. The server recomputes the plan and verifies the active
 book and input revision under the write lock. It commits all selected
-imports together and returns per-file run IDs, counts and journal status.
-A successful apply closes the daemon session like a desktop file import.
+imports together and returns per-file `batch_id` and `wallet_id`, counts, the
+[`held_rows`](smart-import.md#what-each-file-adds), journal
+status and `undo`, an opaque id or null if nothing changed. The session goes
+on, because it alone remembers how to take the import back.
+
+The apply operation stays local. When online, the desktop follows a changed
+import or a decision to count a held import row with a local
+`ui.rates.history.status` check. For eligible gaps it calls
+`ui.rates.history.fetch` with `kraken` in the same book
+([price history](price-history.md)).
+
+`ui.wallets.inbox_undo` takes `undo`, `expected_scope` and `confirm: true`. It
+[takes that import back](smart-import.md#undo) in one transaction, runs the
+journal step and returns `removed` and `restored` transactions,
+`wallets_removed` and `journals`. The session keeps its last 32 imports; undo
+several newest first. A refusal is `inbox_undo_unavailable` with
+`details.cause`: `changed_since` when anything rests on the import, including a
+newer one still in the book, or `expired` when this process does not know the
+id (undone already, a lock or a restart).
 None of these operations is a chat or MCP tool.
+
+An edit that includes or excludes a row
+[held by an import](smart-import.md#rows-the-book-already-has) can change a
+second transaction. The answer names it: `set_aside` or `counts_again`. If the
+row could repeat several, the edit is refused with `held_row_unclear` and
+`details.transactions`. `keep_other: true` with `excluded: false` says that both
+are real and leaves the second one counting, or brings it back.
 
 `ui.reports.private_origins` requires `expected_scope` with the open workspace
 and profile IDs. The daemon checks the scope again in the report's SQLite
@@ -1745,6 +1813,42 @@ before adding a kind. Do not add generic shell/filesystem dispatch or
 `reveal-*` kinds to the ordinary desktop invoke path. Ordinary reads must redact
 stored wallet material and credentials. Explicit setup requests can carry
 locally entered wallet material; that does not authorize later disclosure.
+
+### Matching a table
+
+`ui.wallets.table_match` (Rust only, a read) shows how any table reads as ledger
+rows ([rules](imports.md#matching-the-columns-of-any-table)). It writes nothing.
+
+- **File:** `source_file`, `filename` with `source_bytes_base64`, or `inbox` with
+  a Smart Import preview's `paths`, `index` and `digest`. A request line holds
+  1,000,000 characters, so a file over about 700 KB needs `source_file`.
+- **`plan`** (optional): `sheet`, `header_row` (1-based, 0 for none), `columns`
+  (`[{index, field, unit?}]`, 0-based), `kinds` (row label to ledger Type or
+  `skip`), `date_order`, `decimal`, `timezone`, `no_type`,
+  `amount_includes_fee`. What is absent is suggested.
+- A numeric edit uses `corrections: {digest, cells: [{row, column, value}]}`.
+  Give the original file digest, one-based record number, zero-based column
+  and decimal string without grouping. At most 256 distinct cells are
+  accepted. The edits belong to this run only.
+- If the inbox marks a provider file `can_repair`, start with
+  `{"repair":"<digest>"}` and add only `corrections`. The preview shows the
+  affected row with up to two neighbors on either side. The same provider
+  must accept the complete result before it can enter an inbox plan.
+- **`limit`** (optional): sample rows, 50 by default, at most 200.
+
+The answer has `file`, `header_row`, `digest`, the effective `plan`,
+`remembered`, `columns`, `rows`, `booked`, `questions`, `counts` and, while a
+date or amount column is missing or ambiguous, `blocked`. For `amount_choice`
+or `asset_choice`, the competing columns carry `candidate: true`. Assign one
+the `amount` or `asset` field before planning. A question names its `column`
+where one is meant. The answer to `unit` and `currency` is that column's `unit`;
+`fee_included` takes the options `false` and `true`.
+
+To import it, send the plan as `columns` in the file's choice to
+`ui.wallets.inbox_plan` and `ui.wallets.inbox_apply`. The answer's `digest` is
+the one `files` binds, also for a file whose preview had none. The `token`
+binds the plan. `ui.wallets.import_file` refuses a `plan`. The kind is no chat
+or MCP tool.
 
 ### Extension pages
 
@@ -2146,7 +2250,8 @@ sync. A sync the user starts takes its place and reports failures as always.
 
 Every user-triggered `ui.wallets.sync` or `ui.wallets.sync_checked`
 (unless `process_journals: false`),
-`ui.wallets.import_file`, `ui.wallets.inbox_apply`, `ui.wallets.document_import.import`,
+`ui.wallets.import_file`, `ui.wallets.inbox_apply`, `ui.wallets.inbox_undo`,
+`ui.wallets.document_import.import`,
 `ui.wallets.import_samourai` and confirmed BTCPay Bark conversion finishes
 with the local journal step. This runs exact
 automatic transfer pairing followed by a rebuild, recorded as the book's
@@ -2309,6 +2414,28 @@ or payment metadata edits can still be discovered without walking the whole
 history every background pass. Rate jobs reuse the existing
 `rates_checked_minutes` cache and do not run destructive rebuilds in background
 freshness work.
+
+## Import originals
+
+The desktop uses `ui.attachments.import_sources` to list references and
+`ui.attachments.preview_original` for one page. Both require the current
+`expected_scope` and one of `transaction` or `wallet`. A wallet preview binds
+`batch` and `sha256` to that connection. It takes an optional one-based
+`start` and a zero-based CSV `member` for Bitfinex Reports archives.
+A Bitfinex member without rows returns `empty: true`, and one that cannot
+be previewed returns `unavailable: true`. Both retain `member` and `members`
+so the other CSVs remain accessible.
+Wallet requests are read-only. Files marked `prices` belong to a profile-wide
+price import linked to a payment in the wallet. They confer no rollback rights.
+The wallet list covers up to 200 recent direct runs and 200 recent linked
+price imports. For transactions the preview, `export_evidence` and
+`restore_original` operations also bind the batch and SHA-256 to that
+transaction. A managed attachment export names its attachment ID and
+exactly one owner in the active book. Use `transaction` for a payment or
+`document` for a file attached directly to an external document. Export
+writes a new file, and recovery reads a user-selected file with the exact
+recorded hash. These private attachment operations are excluded from AI
+tools, MCP and the desktop's shared reply cache.
 
 ## Source coverage
 

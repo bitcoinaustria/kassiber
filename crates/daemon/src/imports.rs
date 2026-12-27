@@ -1,7 +1,7 @@
 //! Desktop/AI import-run kinds. The core owns row selection and rollback.
 use kassiber_envelope::{dict, get, s, set, success, truthy, type_name, AppError};
 use kassiber_imports::Operation;
-use kassiber_pyjson::Value;
+use kassiber_pyjson::{Key, Value};
 use kassiber_runtime::store::Book;
 
 use crate::output::{with_request_id, RequestId};
@@ -11,9 +11,60 @@ pub const KINDS: &[&str] = &[
     "ui.wallets.inbox_preview",
     "ui.wallets.inbox_plan",
     "ui.wallets.inbox_apply",
+    "ui.wallets.inbox_undo",
     "ui.imports.list",
     "ui.imports.rollback",
 ];
+
+/// The desktop kinds that open one local file, and the argument naming it.
+const FILE_KINDS: [(&str, &str); 7] = [
+    ("ui.wallets.create", "source_file"),
+    ("ui.wallets.import_file", "source_file"),
+    ("ui.wallets.import_preview", "source_file"),
+    ("internal.document_import.stage", "source_file"),
+    ("ui.metadata.bip329.preview", "file"),
+    ("ui.metadata.bip329.import", "file"),
+    ("ui.wallets.ledger_preview", "source_bytes_base64"),
+];
+
+/// A file of a Smart Import preview named by `inbox` (the preview's `paths`,
+/// its `index` and `digest`) instead of a path, so its own setup starts with
+/// it. The selection is read again and a changed file is refused. Desktop
+/// requests only: the AI and MCP tools never pass through here.
+pub(super) fn resolve_inbox(kind: &str, args: Option<Value>) -> Result<Option<Value>, AppError> {
+    let Some((_, target)) = FILE_KINDS.iter().find(|(name, _)| *name == kind) else {
+        return Ok(args);
+    };
+    let Some(selection) = args.as_ref().and_then(|args| get(args, "inbox")) else {
+        return Ok(args);
+    };
+    let invalid = || AppError::new("validation", "Name one file by path or from the preview");
+    let source = kassiber_wallets::smart_import::reviewed_source(selection)?;
+    let Some(Value::Dict(pairs)) = &args else {
+        return Err(invalid());
+    };
+    let given = |name: &str| pairs.iter().any(|(key, _)| *key == Key::from(name));
+    if given(target) || given("token") {
+        return Err(invalid());
+    }
+    let mut args: Vec<_> = pairs
+        .iter()
+        .filter(|(key, _)| *key != Key::from("inbox"))
+        .cloned()
+        .collect();
+    if *target == "source_bytes_base64" {
+        let name = source.path.file_name().unwrap_or_default();
+        args.push((Key::from(*target), s(source.encoded())));
+        args.push((
+            Key::from("filename"),
+            s(name.to_string_lossy().into_owned()),
+        ));
+    } else {
+        let path = source.path.to_str().ok_or_else(invalid)?;
+        args.push((Key::from(*target), s(path)));
+    }
+    Ok(Some(Value::Dict(args)))
+}
 
 pub(super) fn optional_string(args: &Value, key: &str) -> Result<Option<String>, AppError> {
     match get(args, key) {
@@ -85,7 +136,7 @@ pub(super) fn handle(
     };
     let book = daemon.book.as_mut().expect("opened book");
     if kind == "ui.wallets.inbox_preview" {
-        let payload = kassiber_wallets::smart_import::preview(get(args, "paths"))?;
+        let payload = kassiber_wallets::smart_import::preview(get(args, "paths"), true)?;
         return Ok((
             Some(with_request_id(success(kind, payload), request_id)),
             false,
@@ -96,10 +147,28 @@ pub(super) fn handle(
         if get(args, "files").is_none() {
             return Err(AppError::new("validation", "Inspect the selected files first.").into());
         }
+        // The session goes on: it remembers how to take the import back.
         let payload = book.inbox_batch(args, apply)?;
         return Ok((
             Some(with_request_id(success(kind, payload), request_id)),
-            apply,
+            false,
+        ));
+    }
+    if kind == "ui.wallets.inbox_undo" {
+        let id = optional_string(args, "undo")?;
+        let known = |key: &Key| *key == Key::from("undo") || *key == Key::from("confirm");
+        let fields = matches!(args, Value::Dict(pairs) if pairs.iter().all(|(key, _)| known(key)));
+        let (Some(id), Some(Value::Bool(true)), true) = (id, get(args, "confirm"), fields) else {
+            return Err(AppError::new(
+                "validation",
+                "Name the import to undo by its undo id and confirm it.",
+            )
+            .into());
+        };
+        let payload = book.inbox_undo(&id)?;
+        return Ok((
+            Some(with_request_id(success(kind, payload), request_id)),
+            false,
         ));
     }
     let payload = if kind == "ui.imports.list" {

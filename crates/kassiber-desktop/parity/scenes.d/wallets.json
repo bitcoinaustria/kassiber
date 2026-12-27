@@ -2392,52 +2392,6 @@
       }
     },
     {
-      "name": "wallets-imports-files",
-      "rune": {
-        "scene": "wallets-imports-files",
-        "args": []
-      },
-      "tauri": {
-        "path": "/imports",
-        "state": {},
-        "steps": [
-          {
-            "click": {
-              "sel": "button",
-              "text": "Files"
-            }
-          },
-          {
-            "wait": 300
-          }
-        ],
-        "ready": "none"
-      }
-    },
-    {
-      "name": "wallets-imports-exchanges",
-      "rune": {
-        "scene": "wallets-imports-exchanges",
-        "args": []
-      },
-      "tauri": {
-        "path": "/imports",
-        "state": {},
-        "steps": [
-          {
-            "click": {
-              "sel": "button",
-              "text": "Exchanges"
-            }
-          },
-          {
-            "wait": 300
-          }
-        ],
-        "ready": "none"
-      }
-    },
-    {
       "name": "wallets-imports-setup",
       "rune": {
         "scene": "wallets-imports-setup",

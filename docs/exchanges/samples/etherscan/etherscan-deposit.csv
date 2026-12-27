@@ -1,0 +1,2 @@
+Transaction Hash,Blockno,UnixTimestamp,From,To,ContractAddress,Value_IN(ETH),Value_OUT(ETH),TxnFee(ETH),Status,ErrCode,Method
+example,1,1704240000,a,b,,1,0,0.001,,,Transfer

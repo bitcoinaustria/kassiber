@@ -1,0 +1,2 @@
+type,transactionId,satoshiFees,satoshiAmount,fiatCurrencyCode,participants,createdAt
+send,example,200,100000000,EUR,[],2024-01-03

@@ -1,4 +1,18 @@
 {
+  "original": {
+    "title": "Importdatei",
+    "export": "Unverschlüsselte Kopie speichern",
+    "restore": "Original auswählen",
+    "saved": "Kopie gespeichert",
+    "failed": "Vorschau nicht verfügbar. Du kannst das Original weiterhin speichern.",
+    "mismatch": "Datei konnte nicht bestätigt werden. Wähle den unveränderten Originalexport aus.",
+    "saveError": "Kopie konnte nicht gespeichert werden. Wähle einen neuen Dateinamen.",
+    "unmatched": "Die ursprüngliche Zeile lässt sich nicht eindeutig zuordnen.",
+    "verified": "Original geprüft",
+    "focus": "Zur Zeile",
+    "unprotected": "Datei noch unverschlüsselt. Prüfe das Original und die Dateirechte.",
+    "lock": "Verschlüssle dieses Projekt, um Originaldateien aufzubewahren."
+  },
   "timeline": {
     "title": "Zeitachse",
     "table": "Tabelle",
@@ -883,6 +897,7 @@
     "transactionId": "Transaktions-ID",
     "transactionIdHint": "Kanonische on-chain-Kennung oder Import-Zeilen-ID, je nach Quelle.",
     "priceAtTime": "Damaliger Kurs",
+    "bitpandaMarketHint": "Marktwert laut Bitpanda-CSV. Daraus allein ergeben sich keine Anschaffungskosten.",
     "priceAtTimeHint": "Fiat-Preis pro Einheit, mit dem diese Transaktion zum damaligen Zeitpunkt bewertet wurde.",
     "priceMissing": "Fehlt",
     "perAsset": "{{value}} / {{asset}}",
@@ -1519,6 +1534,7 @@
       "viewPricing": "Bewertung ansehen",
       "viewDetails": "Details ansehen",
       "viewLinked": "Verknüpfungen ansehen",
+      "identifyTransfer": "Transfer einordnen",
       "viewBasisContext": "Anschaffungskosten ergänzen",
       "openPricing": "Bewertung öffnen",
       "exclude": "Ausnehmen",

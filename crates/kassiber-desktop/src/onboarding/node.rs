@@ -397,7 +397,6 @@ fn action(tk: &Tk, key: &str, label: &str, enabled: bool, press: fn(&mut App)) -
                 | "node-check-drive"
                 | "node-credentials"
                 | "node-add-wallet"
-                | "node-import"
                 | "node-wallets"
         ) {
             Variant::Default
@@ -751,13 +750,20 @@ pub(super) fn summary(app: &App, tk: &Tk) -> El {
                 |a| a.navigate("/connections"),
             ));
         } else if empty {
-            banner = banner.child(action(
+            let import = button(
                 tk,
                 "node-import",
-                "onboarding:node.import",
+                Variant::Default,
+                Size::Sm,
+                None,
+                &t("onboarding:node.import"),
                 enabled,
-                crate::wallets::add::open_files,
-            ));
+            );
+            banner = banner.child(if enabled {
+                import.on_press(crate::wallets::imports::pick_files)
+            } else {
+                import
+            });
         }
     }
     banner.child(action(
@@ -1666,11 +1672,12 @@ mod tests {
     }
 
     #[test]
-    fn import_opens_the_file_catalog_without_selecting_a_wallet() {
+    fn import_opens_smart_import_without_selecting_a_wallet() {
         let mut a = quiet_app();
-        crate::wallets::add::open_files(&mut a);
-        assert!(a.ov.add_open);
-        assert_eq!(a.ov.add_category, Some("files"));
+        a.onboarding.identity = Some(Default::default());
+        crate::wallets::imports::pick_files(&mut a, &mut Tx::default());
+        assert!(!a.ov.add_open);
+        assert_eq!(a.route.path(), "/imports");
         assert!(!crate::wallets::add::history_import(&a));
     }
 

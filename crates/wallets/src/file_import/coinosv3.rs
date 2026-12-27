@@ -18,6 +18,13 @@
 use super::*;
 use kassiber_custody::evidence::COINOSV3_IMPORT_MARK;
 
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts = &[&[
+    "date (utc)",
+    "rail",
+    "amount (sats)",
+    "transaction / payment hash",
+]];
+
 /// The row field carrying what the import needs beyond the normalized
 /// record. It never reaches the stored `raw_json`.
 pub(super) const MARK: &str = "_coinosv3";
@@ -160,10 +167,7 @@ fn refuse(row: usize, message: String) -> AppError {
 }
 
 /// The header the app writes; the fiat column names the chosen currency.
-fn check_header(text: &str) -> Result<(), AppError> {
-    let line = text.split(['\r', '\n']).next().unwrap_or_default();
-    let line = line.strip_prefix('\u{feff}').unwrap_or(line);
-    let cells: Vec<&str> = line.split(',').collect();
+fn check_header(cells: &[String]) -> Result<(), AppError> {
     let fiat = |cell: &str| {
         cell.strip_prefix("Net (")
             .and_then(|rest| rest.strip_suffix(" at the time)"))
@@ -442,8 +446,14 @@ fn record(row: &csv::Row, n: usize) -> Result<Read, AppError> {
 /// The rows to book from `file` and the rows left out, refusing the whole
 /// file on any row it cannot read.
 pub(super) fn read(file: &str) -> Result<(Vec<csv::Row>, Skipped), AppError> {
-    let text = csv::read_text(file)?;
-    check_header(&text)?;
+    read_text(&csv::read_text(file)?)
+}
+
+/// [`read`] over a history that is already decoded.
+pub(super) fn read_text(text: &str) -> Result<(Vec<csv::Row>, Skipped), AppError> {
+    let input = csv::export_records(text, ',')?;
+    check_header(input.first().map_or(&[], Vec::as_slice))?;
+    let input = csv::dictionaries(input)?;
     let mut skipped = Skipped::default();
     let mut rows: Vec<csv::Row> = Vec::new();
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
@@ -455,7 +465,7 @@ pub(super) fn read(file: &str) -> Result<(Vec<csv::Row>, Skipped), AppError> {
         data[MARK]["row"] = Json::Null;
         data
     };
-    for (index, row) in csv::rows(&text)?.iter().enumerate() {
+    for (index, row) in input.iter().enumerate() {
         let n = index + 1;
         let row = match record(row, n)? {
             Read::Book(row) => row,
@@ -691,6 +701,10 @@ pub(super) fn hold_possible_duplicates(
             .min_by_key(|(_, stored_at, _)| seconds_apart(stored_at, &at));
         if let Some((id, _, _)) = twin {
             record.hold = Some(POSSIBLE_DUPLICATE);
+            record.repeats = conn
+                .prepare_cached("SELECT id FROM transactions WHERE wallet_id=? AND external_id=?")
+                .and_then(|mut found| found.query_map([wallet, id], |r| r.get(0))?.collect())
+                .map_err(database_error)?;
             record.fields.insert(
                 "description".into(),
                 Sql::Text(format!(
@@ -728,7 +742,9 @@ pub(super) fn envelope(outcome: &mut Py, skipped: &Skipped) {
         Some(Py::List(items)) => items
             .iter()
             .filter_map(|item| match kassiber_envelope::get(item, "review") {
-                Some(Py::Str(reason)) => reason.as_str().map(str::to_owned),
+                Some(Py::Str(reason)) => (reason.as_str())
+                    .filter(|reason| !inbox::HOLDS.contains(reason))
+                    .map(str::to_owned),
                 _ => None,
             })
             .collect(),

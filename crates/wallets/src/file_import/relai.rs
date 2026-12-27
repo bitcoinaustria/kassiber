@@ -5,6 +5,13 @@ use super::exchange::{bitcoin, plain, Columns};
 use super::river::{abs, arithmetic, nonnegative, positive, repr, zero};
 use super::*;
 
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts = &[&[
+    "transaction type",
+    "btc amount",
+    "fiat amount (excl. fees)",
+    "operation id",
+]];
+
 const REQUIRED: &[&str] = &[
     "Date",
     "Transaction Type",
@@ -59,6 +66,17 @@ fn record(row: &csv::Row, index: usize) -> Result<csv::Row, AppError> {
         return Err(refuse("has no bitcoin amount".into()));
     }
     let gross = amount("Fiat Amount (excl. fees)")?;
+    if let Some(raw) = c.opt(&["BTC Price"]) {
+        let price = plain(&raw).ok_or_else(|| refuse("has an invalid BTC Price".into()))?;
+        if !positive(&price)? || !positive(&gross)? {
+            return Err(refuse("has no positive price or amount".into()));
+        }
+        if !settlement::agrees(&btc, &price, &gross, &fiat)? {
+            return Err(refuse(
+                "has a fiat amount that disagrees with BTC Price".into(),
+            ));
+        }
+    }
     let fee = match c.opt(&["Fee"]) {
         Some(_) => amount("Fee")?,
         None => zero(),

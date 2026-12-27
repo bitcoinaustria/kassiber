@@ -1,0 +1,2 @@
+block,date,type,transaction_hash,hnt_amount,hnt_fee,usd_oracle_price,payer,payee
+1,2024-01-03,rewards_v1,example,1,0,2,,

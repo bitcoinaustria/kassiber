@@ -5,9 +5,19 @@ Use this reference for wallet onboarding, descriptor setup, backend selection, w
 ## Smart Import
 
 For mixed exports, direct the user to **Wallets & sources → Smart Import**.
-They choose local files or a folder, check overlapping records and review
-the proposed wallets before confirming. The assistant and MCP have no
-access to these paths or plans. Never request keys or wallet backups.
+Choosing files or a folder starts the desktop import. Completed files appear
+under Details. Only unresolved choices need a reply. A previously matched
+table can continue automatically when every row is ready and earlier rows
+identify its wallet. Provider errors appear beside the file. Kraken Spot
+Ledgers use UTC and must include all currencies for each trade. Bisq uses
+the clock of matching trades or the system time zone. Check the time zone
+in Details if the export came from a computer in a different zone.
+Smart Import also accepts BittyTax transaction files and selected original
+histories including Coinbase retail, Coinbase Pro fills, Crypto.com, Koinly,
+CoinTracker, Exodus and Trezor Suite. The exact export layout matters.
+A recognized provider does not imply support for all versions or actions.
+Securities and futures statements cannot be imported as crypto transactions.
+The assistant and MCP have no access to these paths or plans. Never request keys or wallet backups.
 
 ## Local extensions
 
@@ -459,10 +469,12 @@ the xpubs Bisq shows under Account > Wallet info):
 
 ```bash
 kassiber wallets import-bisq --file /path/to/tradeHistory.csv \
-  --transactions /path/to/transactions.csv --timezone Europe/Vienna
+  --transactions /path/to/transactions.csv
 ```
 
-Both Bisq exports and the exporting computer's IANA time zone are required:
+Both Bisq exports are required. Matching trades supply the zone, otherwise
+Kassiber uses the system zone. Use `--timezone` only for an override.
+Ask if the clock is unknown or conflicts with earlier trades.
 Portfolio > History prices each trade and Funds > Transactions dates and
 names its escrow deposit and payout, in local time without an offset. Each
 completed BTC/fiat trade becomes `bisq:<trade id>:deposit|trade|payout` rows
@@ -618,8 +630,8 @@ is archived evidence only and does not create transactions.
 If an import run has `import_review`, compare the original export locally
 with the book. Check the first column for `csv_bom` or Binance dividend
 milliseconds for `dividend_time`. Avoid repeating the import. Show the
-rollback plan including dependent deletions, detached custody and checkpoint links and
-cleared file ranges before asking for a decision.
+rollback plan including dependent deletions, lost import originals, detached
+custody and checkpoint links and cleared file ranges before asking for a decision.
 The warning counts suspect rows. Rollback affects the entire run.
 
 Generic files:
@@ -689,8 +701,9 @@ user attached — same loop, same `column_map`. Once the analysis reaches
    `ui.imports.rollback` with its `plan_digest` and `input_version`.
 
 Blockers name their remedy. `desktop_only` ones (unstated amount unit, a
-preamble row, a rollback that would delete reviewed work or detach custody or checkpoint
-links) need the user in the desktop or CLI. Re-importing does not reconnect
+preamble row, a rollback that would delete reviewed work, remove the last
+saved import original or detach custody or checkpoint links) need the user
+in the desktop or CLI. Re-importing does not reconnect
 custody legs automatically. Set `transfers_only_confirmed` only after the user said the file
 holds transfers only.
 
