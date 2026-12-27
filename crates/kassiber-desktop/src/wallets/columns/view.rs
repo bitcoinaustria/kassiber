@@ -92,6 +92,27 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     } else {
         super::table::view(app, tk, layer, a)
     });
+    page = page.children(super::edit::view(app, tk));
+    if s.plan["repair"].is_string() {
+        if s.edit.is_some() {
+            return page;
+        }
+        let key = if a.counts.ready > 0 {
+            "connections:columns.rechecked"
+        } else {
+            "connections:columns.repairHelp"
+        };
+        return page.child(
+            quiet(
+                tk,
+                tr(
+                    key,
+                    &[("row", &a.repair_row.unwrap_or_default().to_string())],
+                ),
+            )
+            .wrap(),
+        );
+    }
     page.children(super::questions::view(app, tk, layer))
         .child(super::booked::view(app, tk, a))
 }
@@ -165,7 +186,8 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         _ => tc("connections:columns.import", ready, &[]),
     };
     // A change on its way keeps the button's look; the press waits for the answer.
-    let enabled = a.blocked.is_none() && ready > 0 && !busy;
+    let enabled =
+        a.blocked.is_none() && ready > 0 && !busy && s.edit.is_none() && s.asked.is_none();
     let mut go = button::button_busy(
         tk,
         "columns-import",
@@ -179,7 +201,11 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     if enabled {
         go = go.on_press(super::import);
     }
-    line.child(actions.child(wallet(app, tk, layer, s)).child(go))
+    if s.plan["repair"].is_string() {
+        line.child(actions.child(go))
+    } else {
+        line.child(actions.child(wallet(app, tk, layer, s)).child(go))
+    }
 }
 
 fn sheet(tk: &Tk, layer: &mut Vec<El>, s: &State) -> Option<El> {

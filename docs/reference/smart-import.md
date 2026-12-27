@@ -2,8 +2,10 @@
 
 Open **Wallets & sources → Smart Import** in an existing book. Choose local
 transaction exports with **Choose files** or **Choose folder**, or drop them
-on the page. Put only exports in the folder. Leave out wallet backups, keys,
-recovery words and unrelated private files.
+on the page. In a new book, drop exports directly on **Overview** or choose
+**Import a file** to open the system file picker.
+Cancelling leaves Smart Import open. Put only exports in the folder. Leave
+out wallet backups, keys, recovery words and unrelated private files.
 
 Choosing or dropping files in the desktop starts an import. Kassiber first
 inspects the files locally. Inspection never uploads them, runs OCR, calls
@@ -35,13 +37,31 @@ older import with a recorded hash, **Locate original** accepts an exact copy,
 even under another name. An edited or re-exported file may have a different
 hash. Unencrypted books keep the run reference only.
 
+To browse a whole file, open **Wallets & Sources → connection → Details →
+Imports** and click the file name. A saved original opens in place. Choose
+a companion by name or page through the CSV members of a Bitfinex archive.
+This view starts at the beginning, without a transaction highlight. Closing
+the preview or hiding amounts discards the displayed rows. Files that
+supplied prices for existing payments appear as **Price evidence**.
+These files can be opened without giving the import permission to remove
+a payment.
+
 ## What Kassiber decides
 
-The desktop imports what it can, skips records already in the book and shows
-what changed. Open **Details** for completed files, their destinations and
-rows left out. Pending decisions stay visible. **Undo** reverses the whole drop. The command line shows the
-same plan first and waits for `--confirm`. If a file needs a decision, you
-can answer for just that file while the rest continue.
+The desktop imports what it can. The receipt shows what was saved or
+updated, what the book already had, which decisions are open and which
+files could not be imported. A saved transaction awaiting review remains
+excluded until you decide. Missing prices refer to the whole book.
+Click the provider or file count below the result to see completed files,
+destinations, identical copies, empty exports and rows left out. A single
+file opens directly. **Show transactions** opens the matching wallet when
+there is just one. While decisions or failures need attention, look for it
+under **…**. Use the same menu to add files or a folder, or choose **Undo
+import** to reverse the whole drop. Once the import finishes, you can drop
+another export anywhere on the page.
+
+The command line shows the same plan first and waits for `--confirm`. If a
+file needs a decision, you can answer for just that file while the rest continue.
 
 1. The preview lists each file with its format, UTC date range and asset
    count. A date range describes the rows present. It cannot prove the export
@@ -128,6 +148,28 @@ or several files, choose **Assign columns** beside the unresolved file. Check th
 and the rows before pressing **Import**. Returning to the list leaves the file
 there. Files Kassiber cannot read as tables stay out of the import.
 
+For a file containing just one coin with no ticker, click the amount column
+and choose **Other coin…**. Enter the ticker and check the resulting asset and
+quantity. A ticker supplied this way applies only to this file. For mixed
+files keep the ticker column so Kassiber can check each row.
+
+A provider reader that rejects decimal commas gets one retry for unambiguous
+numbers in known amount fields. For example, `0,002` can mean 0.002, while
+`1,234` needs a decision. Choose the correction action beside the file.
+The list counts data rows from one. The editor highlights the original CSV
+record, including the header in its numbering. When only one number can be
+edited, its value opens directly. Otherwise choose the pencil beside the
+value. Enter a number without thousands separators and press Enter.
+Kassiber checks the entire export again with its provider
+reader. A correction cannot change an ID or supply a missing companion.
+In a custom table the pencil edits numeric columns according to your mapping.
+The original file remains intact in both cases.
+
+If two columns are equally likely to hold the amount or ticker, the mapper
+shows them together near the date. Choose the correct role above one of them.
+Expanding the full table restores the original column order.
+
+Smart Import keeps each provider's rules for trades, fees and transfers.
 To check the columns yourself even for a recognized export, choose
 **Add source → Files → Custom CSV / Excel**. The source picker closes before
 you choose a file. Cancelling leaves Smart Import open and imports nothing.
@@ -194,7 +236,7 @@ rows. They are held, not stored as new ones.
 | `overlap` | The export has another amount for a trade the wallet holds under the same id, or a table is read another way than before (`changed`, `changed_rows`, `reference`, `conflict`), or a partly matching row cannot be held (`partly_booked`): a row naming a CoinJoin the book has, or a row of a Bull Bitcoin or Wasabi wallet history. | `import` or `skip`. |
 | `timezone` | The Bisq files disagree with earlier trades, the local clock is unknown, or a time is ambiguous. A chain confirmation alone cannot establish the export clock. | An IANA zone. |
 | `columns` | A table Kassiber does not know, two columns for one value, or numbers a spreadsheet rewrote with a decimal comma (`decimal_comma`). Also a matching under which no row is ready. | Match the columns, which opens with the file. |
-| `rows` | A row cannot be read. `detail` gives its number and what is wrong with it. | Fix the export. Where the file has `can_skip`, `rows: "skip"` imports the others. Until you say so nothing of the file is imported. |
+| `rows` | A row cannot be read. `detail` gives its number and what is wrong with it. | Correct the value where offered or fix the export. Only readers with independent rows and another readable movement offer `can_skip`. Choose `rows: "skip"` to import the readable rows. Until then the file stays out. |
 | `review` | A statement, public wallet export or label file needs its own review. A provider export can also need a companion file or a correction. | Open the specific review or follow the instructions beside the file. |
 
 `import` never counts coins twice either. It keeps the book's version of a
@@ -255,8 +297,9 @@ same way. A directly selected delimited file takes precedence over a
 folder copy in either order. Among directly selected copies, the first wins.
 The preview keeps each file's original number. The plan binds the chosen
 copy's number, path, selection method and exact bytes, and your answers. A
-later sync reads the current contents of that path. Workbooks are always
-one-time imports. Existing wallets keep their sync settings.
+later sync reads the current contents of that path. Workbooks, matched
+tables, repaired files and exports imported with altcoins are one-time
+imports. Existing wallets keep their sync settings.
 
 Kassiber rechecks the files and book at confirmation. It writes the selected
 wallets, transactions and import runs in one transaction. A stale plan, failed
@@ -266,7 +309,7 @@ saved. Check journal status before reporting.
 
 ### Undo
 
-**Undo** takes back a drop whole: the new transactions and wallets, the runs,
+**Undo import** reverses the whole drop, including new transactions and wallets, the runs,
 prices and labels given to earlier transactions, and the links the journals
 made. Answering a question about a file is an import of its own. Each is undone
 in one transaction, newest first. The journals run again. If counting a held
@@ -372,6 +415,11 @@ desktop also shows the base name of each file you chose.
 | `duplicate` | See `duplicate_of` for the chosen copy, which may have a later file number. The same bytes or identical validated tables or wallet accounts count once. |
 | `unsupported` | The content could not be identified or the report covers securities or futures. Those reports have no crypto column mapping. |
 | `blocked` | The file was unsafe, unreadable, opaque, over a limit, or holds key material. |
+
+For a known limit, `reason` stays `limit`. The optional `detail.reason`
+identifies the limit and `detail.maximum` gives the threshold. For example,
+a CSV with 513 columns reports `columns` and `512`. Select fewer files
+for a batch limit or a shorter date range for a row limit.
 
 A table comparison includes the provider, heading, all cells and row order.
 A byte order mark, CSV quoting or line endings between records can differ.
@@ -485,9 +533,14 @@ should add no transactions.
   component for reparse points and verifies the opened file's path and
   identity before reading. An operating system can present a mounted share
   as a local path.
-- Delimited text uses UTF-8 with an optional byte order mark, up to 50,000
-  data records, 256 columns and 2,000,000 cells. Spreadsheet candidates use
-  the bounded ZIP and XML reader.
+- Delimited text uses UTF-8 with an optional byte order mark, up to 200,000
+  data records plus the heading, 512 columns and 2,000,000 cells.
+  Blank records also count toward the record limit. Provider readers that
+  copy column names into every row have a 64 MiB budget for those copies.
+  Spreadsheet candidates use
+  the bounded ZIP and XML reader and retain the 50,000-row limit. A large
+  table that outlasts the folder walk gets up to 60 seconds for its own
+  overlap check. This does not extend the walk for the next file.
 - The preview's overlap comparison allows 200,000 records, 400,000
   comparisons and 8,192 file pairs. Beyond that it stops suggesting files.
 - If `truncated` is true, some of the selection was not read or compared. The

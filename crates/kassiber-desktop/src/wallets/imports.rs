@@ -14,7 +14,7 @@ pub struct State {
 }
 
 pub(super) use inbox::{Table, import_table, importing_table, pick_table};
-pub(crate) use inbox::{dropping_on_list, finished, review_card};
+pub(crate) use inbox::{dropping_on_list, finished, pick_files, picking, review_card};
 
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     // Down to the panel's edge, so a file dropped anywhere lands on the page.
@@ -60,6 +60,8 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-imports", |a| super::scene_route(a, "/imports")),
     ("wallets-smart-import", inbox::scene),
     ("wallets-smart-import-one", inbox::scene_one),
+    ("wallets-smart-import-update", inbox::scene_update),
+    ("wallets-smart-import-actions", inbox::scene_actions),
     ("wallets-smart-import-twelve", inbox::scene_twelve),
     ("wallets-smart-import-many", inbox::scene_many),
     ("wallets-smart-import-long", inbox::scene_long),

@@ -343,7 +343,26 @@ fn scene_overlap(app: &mut App) {
     stm(app).overlap = true;
 }
 
+pub(super) fn repair() -> Value {
+    json!({
+        "digest":"example","file":{},"plan":{"repair":"example"},
+        "columns":[{"index":0,"header":"Date","field":"note"},
+            {"index":1,"header":"Ticker","field":"note"},
+            {"index":2,"header":"Amount","field":"amount"}],
+        "rows":[{"row":41,"cells":["2025-01-08","BTC","0.001"]},
+            {"row":42,"cells":["2025-01-09","BTC","0,001,23"]},
+            {"row":43,"cells":["2025-01-10","BTC","0.012"]}],
+        "booked":[{"row":41,"status":"context"},{"row":42,"status":"error"},
+            {"row":43,"status":"context"}],
+        "counts":{"rows":1283,"error":1,"ready":0},"repair_row":42
+    })
+}
+
 pub const SCENES: &[Scene] = &[
+    ("wallets-columns-repair", |a| {
+        show(a, "transactions.csv", repair());
+        super::edit::begin(a, 2, Some(42));
+    }),
     ("wallets-columns", scene),
     ("wallets-columns-wide", |a| {
         show(a, "broker-export-2025.xlsx", export())
@@ -379,6 +398,18 @@ pub const SCENES: &[Scene] = &[
     ("wallets-columns-settled", scene_settled),
     ("wallets-columns-remembered", scene_remembered),
     ("wallets-columns-blocked", scene_blocked),
+    ("wallets-columns-ambiguous", |app| {
+        let mut a = export();
+        for (i, header) in [(6, "Stück"), (59, "Menge")] {
+            a["columns"][i] = column(i, header, "ignore", None, &["amount"]);
+            a["columns"][i]["candidate"] = json!(true);
+        }
+        a["blocked"] = json!("amount_choice");
+        a["questions"] = json!([]);
+        a["booked"] = json!([]);
+        a["counts"] = json!({"rows": 50, "open": 50});
+        show(app, "broker.csv", a);
+    }),
     ("wallets-columns-overlap", scene_overlap),
     ("wallets-columns-hidden", |a| {
         scene(a);

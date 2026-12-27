@@ -399,12 +399,13 @@ pub(crate) fn rollback_warnings(plan: &Value, tk: &Tk) -> Vec<El> {
 /// `ImportRunsPanel`: nothing when the connection has no file imports.
 fn imports(app: &App, tk: &Tk) -> Option<El> {
     let batches = &app.wallets.detail.imports;
-    if batches.is_empty() {
+    let prices = super::originals::prices(app);
+    let n = batches.len() + prices.len();
+    if n == 0 {
         return None;
     }
     let mut list = col().w_full().px(tk.r(1.0));
-    let n = batches.len();
-    for (i, b) in batches.iter().enumerate() {
+    for (i, b) in batches.iter().chain(prices).enumerate() {
         let name = s(b, "source_filename")
             .or_else(|| s(b, "source_format"))
             .unwrap_or("")
@@ -415,11 +416,11 @@ fn imports(app: &App, tk: &Tk) -> Option<El> {
             .unwrap_or_default();
         // File names that differ only in their suffix stay told apart beside their rollback
         // buttons: the cut keeps both ends, and the whole name shows on hover.
-        let mut title = row().min_w(0.0).gap(tk.r(0.5)).center_y().child(
-            crate::ui::oneline::revealed(name, crate::ui::oneline::Cut::Middle)
-                .font(tk.tsm(500.0))
-                .color(tk.fg),
-        );
+        let mut title = row()
+            .min_w(0.0)
+            .gap(tk.r(0.5))
+            .center_y()
+            .child(super::originals::title(app, tk, b, i, name));
         if b.get("column_map").is_some_and(|m| m.is_object()) {
             title = title.child(ui::badge_outline(
                 tk,
@@ -439,6 +440,19 @@ fn imports(app: &App, tk: &Tk) -> Option<El> {
         if present > 0.0 {
             rb = rb.on_press(move |a: &mut App| super::actions::open_rollback(a, batch.clone()));
         }
+        let price_evidence = b["price_evidence"] == true;
+        let summary = if price_evidence {
+            tr(
+                "connections:detail.imports.priceEvidence",
+                &[("date", &date)],
+            )
+        } else {
+            tc(
+                "connections:detail.imports.summary",
+                present as usize,
+                &[("date", &date)],
+            )
+        };
         let mut item = row()
             .w_full()
             .py(tk.r(0.75))
@@ -446,17 +460,15 @@ fn imports(app: &App, tk: &Tk) -> Option<El> {
             .center_y()
             .justify_between()
             .child(
-                col().shrink().child(title).child(
-                    text(tc(
-                        "connections:detail.imports.summary",
-                        present as usize,
-                        &[("date", &date)],
-                    ))
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg),
-                ),
+                col()
+                    .shrink()
+                    .child(title)
+                    .child(text(summary).font(tk.txs(400.0)).color(tk.muted_fg)),
             )
-            .child(rb);
+            .children((!price_evidence).then_some(rb));
+        if let Some(preview) = super::originals::view(app, tk, b, i) {
+            item = col().min_w(0.).w_full().child(item).child(preview);
+        }
         if let Some(warning) = import_warning(b, tk) {
             item = col().w_full().child(item).child(warning);
         }

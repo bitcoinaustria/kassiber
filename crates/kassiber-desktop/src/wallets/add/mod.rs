@@ -505,7 +505,8 @@ pub fn open_history(app: &mut App, wallet: Option<String>) {
     seed_history_source(app);
 }
 
-/// Offer local file formats in a new book, without assuming a target wallet.
+/// Enter the manual file catalog for picker tests.
+#[cfg(test)]
 pub fn open_files(app: &mut App) {
     if !submitting(app) {
         open(app, Some("generic-ledger"));

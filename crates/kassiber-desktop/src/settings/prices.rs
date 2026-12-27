@@ -185,12 +185,17 @@ pub(crate) fn automatic(app: &App, tk: &Tk, show_pairs: bool) -> Option<El> {
     price_status(app, tk, show_pairs, true)
 }
 
-/// The import receipt puts its offline note below the files.
+/// Only explain paused downloads on the receipt when price work remains.
 pub(crate) fn import_status(app: &App, tk: &Tk) -> Option<El> {
     price_status(app, tk, true, false)
 }
 
-fn price_status(app: &App, tk: &Tk, show_pairs: bool, show_offline: bool) -> Option<El> {
+fn price_status(
+    app: &App,
+    tk: &Tk,
+    show_pairs: bool,
+    show_offline_without_gaps: bool,
+) -> Option<El> {
     if app.demo.preview || app.demo.active.is_some() || app.prefs.hide_sensitive() {
         return None;
     }
@@ -198,13 +203,13 @@ fn price_status(app: &App, tk: &Tk, show_pairs: bool, show_offline: bool) -> Opt
     let offline = crate::shell::offline(app);
     let pending = st.running.is_some() || st.after_import.is_some();
     let gaps = show_pairs && st.scope == app.expected_scope() && !st.needs.is_empty();
-    if !(offline && show_offline) && !pending && !gaps && st.error.is_none() {
+    if !(offline && show_offline_without_gaps) && !pending && !gaps && st.error.is_none() {
         return None;
     }
     let mut panel = col()
         .w_full()
         .gap(tk.r(0.25))
-        .children(offline_note(app, tk).filter(|_| show_offline));
+        .children(offline_note(app, tk));
     if !offline && pending {
         panel = panel.child(
             text(t("settings:marketData.historyPending"))
@@ -218,7 +223,7 @@ fn price_status(app: &App, tk: &Tk, show_pairs: bool, show_offline: bool) -> Opt
         panel = panel.child(error_line(tk, error.clone()));
     }
     if gaps && !pending {
-        let (open, rough, _) = st.split();
+        let (open, rough, closed) = st.split();
         let mut actions = row().center_y().flex_wrap().gap(tk.r(0.5));
         if !offline && !open.is_empty() {
             actions = actions.child(load_button(
@@ -245,6 +250,33 @@ fn price_status(app: &App, tk: &Tk, show_pairs: bool, show_offline: bool) -> Opt
                 );
         }
         let coins = coins(st.needs.iter());
+        // This is a book-wide lookup. Earlier gaps can still be here even
+        // when every transaction in the latest drop already has a price.
+        if !show_offline_without_gaps {
+            panel = panel.child(
+                text(tc("connections:inbox.priceGaps", total(&coins), &[]))
+                    .key("inbox-price-gaps")
+                    .role("status")
+                    .font(tk.tsm(500.))
+                    .color(tk.fg)
+                    .wrap(),
+            );
+            if !closed.is_empty() {
+                actions = actions.child(
+                    button(
+                        tk,
+                        "inbox-review-prices",
+                        Variant::Outline,
+                        Size::Sm,
+                        None,
+                        &t("reports:readiness.openReview"),
+                        true,
+                    )
+                    .role("link")
+                    .on_press(|a: &mut App| a.navigate("/review")),
+                );
+            }
+        }
         panel = panel
             .child(marks(app, tk, "import-price-coins", &coins))
             .child(actions);

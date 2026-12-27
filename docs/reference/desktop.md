@@ -611,7 +611,7 @@ search reads. Locking closes the palette and clears its query and results.
 
 On macOS, the **Wallet** menu opens **Import Wallet** (⌘⇧A) for a public
 descriptor, **Add Connection** for the source chooser and **Import from
-File** (⌘⇧I) for file formats. In an open wallet, use **Transactions**
+File** (⌘⇧I) for the Smart Import file picker. In an open wallet, use **Transactions**
 (⌘⇧T), **Coins** (⌘⇧C) and **Details** (⌘⇧D) to switch tabs. Windows and
 Linux use Ctrl in place of ⌘ for these shortcuts.
 
@@ -2568,30 +2568,33 @@ files or a folder, or drop them anywhere on the page. The desktop imports
 recognized files immediately. **Wallets & sources → Add source** has the
 provider catalog and API connections.
 
-The result shows the number of new and updated transactions. Open **Details**
-to inspect completed files and their destinations. Pending decisions stay
-visible. The menu beside the file picker offers **Add folder**, **Open review**
-and, while files are pending, **Clear**.
+The result shows the number of new and updated transactions. Click the
+provider or file count to inspect completed files and their destinations.
+**Show transactions** moves into **…** while decisions, failures or retries
+need attention. **…** also offers **Add files**, **Add folder**, **Undo import**
+when available and **Clear list** while files are pending.
 
-- A file that needs a decision shows that one control: a wallet, a time zone,
-  **Import too** for one that another file covers, **Import the others** when a row
-  cannot be read, **Assign columns** or **Review**. Its answer is the go for that file.
-  It never holds up the others.
+- Each file shows only the actions that apply to it. You can choose a wallet,
+  resolve an ambiguous time zone, assign columns or review a possible overlap.
+  If a row is unreadable, correct it where possible or choose **Import readable
+  rows** when offered. Answering a question lets that file proceed. Other
+  files can finish independently.
 - Opening a row shows the file, the rows already in the book, those left out and why,
   and those held for review. A new wallet is renamed there.
 - Bisq files use the clock of matching trades or the system zone. Their
-  details show the time zone. **Undo** reopens the files for corrections
+  details show the time zone. **Undo import** reopens the files for corrections
   before **Import again**. In the separate Bisq setup, **Advanced** allows
   an explicit override.
 - When online, a changed import or a decision to count a held row automatically
   loads [missing Kraken prices](price-history.md) for the active book.
-  Offline mode shows a short notice and skips the download.
+  Offline mode skips the download. The notice appears before selection
+  and on the receipt when there are known price gaps or a pending or failed lookup.
 - Rows **for review** are stored but do not count yet. For a possible
   duplicate, choose **Keep existing only** or **Count both**. Other held
   rows offer **Leave out** or **Count it**. A date range in a tax export
   alone never creates a question.
-- **Undo** takes back everything the list imported, newest first. The files stay in the
-  list and wait for **Import again**, with what you answered.
+- **Undo import** reverses the imports in the list, newest first. The files
+  and your answers stay in the list until you choose **Import again**.
 - The file row shows the first unreadable row and its cause directly.
   Provider export errors stay on this page. Only specialized reviews such
   as public wallet exports use the connection dialog. A bank statement has
@@ -2601,7 +2604,8 @@ and, while files are pending, **Clear**.
   same wallet and every row is ready. A single unfamiliar table selected
   directly opens the column preview after planning.
 - **Add files** and further drops join a list that still waits for you and replace a
-  finished one. **Clear** forgets it.
+  finished one. **Clear list** dismisses pending files and leaves saved
+  transactions in the book.
 
 One go is one import, for the book it was given in. It ends with the page, a dialog over
 it, or privacy mode, so coming back never imports anything. A refused import or a lost

@@ -179,10 +179,10 @@ pub(super) fn wants_first_source(app: &App, s: &Snapshot) -> bool {
         && !crate::onboarding::node::has_next_action(app)
 }
 
-/// The first-source page. Every row opens the picker that books with sources use.
+/// File import goes straight to the system picker. Other sources need setup.
 pub(super) fn choose_source(tk: &Tk, height: f32) -> El {
     use crate::ui::button::{Size, Variant, button};
-    use crate::wallets::add;
+    use rune::Tx;
     let search = t("overview:firstSource.search");
     let field = row()
         .key("first-search")
@@ -212,10 +212,10 @@ pub(super) fn choose_source(tk: &Tk, height: f32) -> El {
         (
             "wallets",
             &I::WALLET,
-            super::open_add_connection as fn(&mut App),
+            (|a, _| super::open_add_connection(a)) as fn(&mut App, &mut Tx),
         ),
-        ("exchanges", &I::DATABASE, open_exchanges),
-        ("files", &I::FILE_UP, add::open_files),
+        ("exchanges", &I::DATABASE, |a, _| open_exchanges(a)),
+        ("files", &I::FILE_UP, crate::wallets::imports::pick_files),
     ] {
         let title = t(&format!("overview:firstSource.{id}"));
         list = list.child(

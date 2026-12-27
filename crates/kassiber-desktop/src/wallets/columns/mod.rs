@@ -19,6 +19,7 @@ use crate::i18n::t;
 use crate::wallets::imports;
 
 mod booked;
+mod edit;
 mod model;
 mod questions;
 mod scenes;
@@ -95,6 +96,9 @@ pub struct State {
     runs: Option<Vec<model::Run>>,
     runs_ticket: Option<Ticket>,
     rename: Option<TextEdit>,
+    edit: Option<edit::Edit>,
+    edit_text: TextEdit,
+    focus_edit: bool,
     menu: Option<Menu>,
     /// The column menu's "More" is open beside it.
     menu_rest: bool,
@@ -193,6 +197,7 @@ fn change(app: &mut App, plan: Value) {
     let s = stm(app);
     s.menu = None;
     s.error = None;
+    edit::clear(s);
     s.overlap = false;
     s.repeated = false;
     ask(app, plan);
@@ -313,6 +318,7 @@ fn busy(app: &App) -> bool {
 fn can_import(app: &App) -> bool {
     let s = st(app);
     !busy(app)
+        && s.edit.is_none()
         && s.asked.is_none()
         // Without the earlier imports the wallet on screen may still change.
         && s.runs.is_some()
@@ -401,10 +407,44 @@ fn matched(app: &mut App, r: &Reply) {
         return ask(app, plan);
     }
     match (&r.error, model::Answer::deserialize(&r.data)) {
-        (None, Ok(answer)) => {
+        (None, Ok(mut answer)) => {
+            if s.answer
+                .as_ref()
+                .is_some_and(|prior| prior.digest != answer.digest)
+            {
+                s.answer = None;
+                s.error = Some(t("connections:columns.changedFile"));
+                return;
+            }
+            // The core includes errors even from the end of a large file.
+            // Keep them visible without scrolling through the regular sample.
+            if answer.repair_row.is_none() && answer.counts.error > 0 {
+                let errors: std::collections::BTreeSet<_> = answer
+                    .booked
+                    .iter()
+                    .filter(|b| b.status == "error")
+                    .map(|b| b.row)
+                    .collect();
+                answer.rows.sort_by_key(|r| !errors.contains(&r.row));
+                answer.booked.sort_by_key(|r| !errors.contains(&r.row));
+            }
+            // The provider exposes only editable numeric fields. Start the
+            // first correction directly if the user has no column to choose.
+            let first_repair = s.answer.is_none() && answer.plan["repair"].is_string();
+            let focus = answer
+                .repair_row
+                .filter(|_| first_repair && answer.counts.ready == 0)
+                .and_then(|row| {
+                    let mut editable = answer.columns.iter().filter(|c| c.field == "amount");
+                    let column = editable.next()?.index;
+                    editable.next().is_none().then_some((row, column))
+                });
             s.plan = answer.plan.clone();
             s.repeated = false;
             s.answer = Some(answer);
+            if let Some((row, column)) = focus {
+                edit::begin(app, column, Some(row));
+            }
         }
         (error, _) => {
             // The page goes back to what the rows below were made with.
@@ -431,6 +471,14 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     if st(app).source.is_none() {
         // Forward, or a route from the last session: the file is gone.
         app.navigate("/imports");
+        return true;
+    }
+    if st(app).edit.is_some() && app.prefs.hide_sensitive() {
+        edit::clear(stm(app));
+        return true;
+    }
+    if std::mem::take(&mut stm(app).focus_edit) {
+        tx.focus("columns-edit-value", true);
         return true;
     }
     if let Some((_, at)) = &st(app).asked {

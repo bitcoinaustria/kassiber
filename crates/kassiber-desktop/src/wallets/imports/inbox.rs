@@ -23,6 +23,7 @@ mod batch;
 mod list;
 mod scenes;
 mod statement;
+mod summary;
 #[cfg(test)]
 mod tests;
 
@@ -149,6 +150,8 @@ struct Item {
     format: String,
     status: String,
     reason: String,
+    #[serde(default)]
+    detail: batch::Detail,
     duplicate_of: Option<usize>,
     suggested_source: Option<usize>,
     #[serde(default)]
@@ -159,6 +162,8 @@ struct Item {
     /// Rows that cannot be read may stay out: no other row depends on them.
     #[serde(default)]
     can_skip: bool,
+    #[serde(default)]
+    can_repair: bool,
     #[serde(default)]
     overlaps: Vec<Overlap>,
 }
@@ -183,7 +188,7 @@ enum Need {
     Overlap,
     Columns,
     Rows,
-    /// Bisq's other export.
+    /// An export that needs another file from the same provider.
     Companion,
     Review,
     /// A wallet or label file with its own setup.
@@ -240,8 +245,11 @@ impl State {
     /// Questions the user has to answer.
     fn questions(&self) -> usize {
         let rows = self.rows().into_iter();
-        rows.filter(|i| self.asks(i) && self.question_from(i).is_none())
-            .count()
+        rows.filter(|i| {
+            matches!(self.status(i), batch::Status::Needs(need, _) if !i.blocked(need))
+                && self.question_from(i).is_none()
+        })
+        .count()
     }
 
     fn asks(&self, item: &Item) -> bool {
@@ -449,13 +457,16 @@ fn take(app: &mut App, table: Table) {
     let scope = app.expected_scope();
     let st = &mut app.wallets.imports.inbox;
     st.hold();
-    st.tables.insert(table.digest.clone(), table.name);
-    st.adopt();
+    let repair = table.plan["repair"].is_string();
+    if !repair {
+        st.tables.insert(table.digest.clone(), table.name);
+        st.adopt();
+    }
     st.stopped.remove(&table.digest);
     st.before = Some(st.choices.clone());
     let choice = Choice {
-        wallet: Some(table.wallet),
-        label: table.label,
+        wallet: (!repair).then_some(table.wallet),
+        label: table.label.filter(|_| !repair),
         overlap: table.overlap,
         columns: Some(table.plan),
         ..Choice::default()
@@ -549,6 +560,19 @@ fn picked(
     }
 }
 
+pub(crate) fn picking(app: &App) -> bool {
+    app.wallets.imports.inbox.picker.is_some()
+}
+
+/// Explicit file actions open the system picker on Smart Import. Cancelling leaves
+/// the page ready for a folder or a drop.
+pub(crate) fn pick_files(app: &mut App, tx: &mut Tx) {
+    if free(app) {
+        app.navigate("/imports");
+        pick(app, tx, false);
+    }
+}
+
 pub(super) fn pick(app: &mut App, tx: &mut Tx, folder: bool) {
     choose(app, tx, if folder { Pick::Folder } else { Pick::Files });
 }
@@ -607,6 +631,7 @@ impl Item {
     /// What the preview says of a table that has none.
     fn table(table: &Table) -> Self {
         Self {
+            detail: batch::Detail::default(),
             index: 1,
             name: Some(table.name.clone()),
             format: "generic_ledger".into(),
@@ -619,6 +644,7 @@ impl Item {
             coverage: None,
             digest: Some(table.digest.clone()),
             can_skip: false,
+            can_repair: false,
             overlaps: Vec::new(),
         }
     }
@@ -645,6 +671,9 @@ impl Item {
         matches!(self.format.as_str(), "generic_ledger" | "csv" | "unknown")
     }
 
+    fn correctable(&self) -> bool {
+        self.can_repair && self.digest.is_some()
+    }
     /// Only these files have a separate wallet or label workflow.
     fn own_setup(&self) -> bool {
         matches!(
@@ -744,8 +773,12 @@ fn open_file(app: &mut App, index: usize) {
     let path = own_path(st, item).filter(|_| format != "sparrow_wallet");
     let name = item.name.clone();
     let chosen = st.chosen(item);
-    let matched = chosen.columns.clone();
+    let matched = chosen
+        .columns
+        .clone()
+        .or_else(|| item.correctable().then(|| json!({"repair":item.digest})));
     if item.generic_table()
+        || item.correctable()
         || matched.is_some()
         || matches!(st.status(item), batch::Status::Needs(Need::Columns, _))
     {

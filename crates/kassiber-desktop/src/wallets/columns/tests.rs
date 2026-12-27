@@ -512,6 +512,13 @@ fn unused_columns_fold_until_they_are_wanted() {
     touched.clear();
     answer.blocked = Some("amount".into());
     assert!(folded(&answer, &touched).is_empty());
+    answer.blocked = Some("amount_choice".into());
+    answer.columns.extend((4..512).map(|i| column(i, "ignore")));
+    answer.columns[0].candidate = true;
+    answer.columns[511].candidate = true;
+    let hidden = folded(&answer, &touched);
+    assert_eq!(hidden.len(), 509);
+    assert!(!hidden.contains(&0) && !hidden.contains(&511));
 }
 
 /// In, out and between the user's own wallets come first; the daemon says which it knows.
@@ -617,4 +624,106 @@ fn a_status_is_no_kind_of_entry() {
     assert!(status("Teilweise", "final") && status("teilweise", "skip"));
     assert!(!status("Umbuchung", "skip") && !status("Umbuchung", "Deposit"));
     assert!(!status("Elsewhere", "skip"));
+}
+
+#[test]
+fn edits_wait_for_an_answer_and_cannot_follow_a_changed_file() {
+    let mut app = page();
+    edit::begin(&mut app, 2, None);
+    stm(&mut app).edit_text = TextEdit::new("PEPE");
+    assert!(!can_import(&app));
+    edit::save(&mut app);
+    assert_eq!(sent(&app, KIND)[0]["plan"]["columns"][2]["unit"], "PEPE");
+    assert!(!can_import(&app));
+    let ticket = newest(&app, TAG);
+    let mut changed = scenes::trades();
+    changed["digest"] = json!("new-file");
+    deliver(&mut app, TAG, &ticket, changed, None);
+    assert!(st(&app).answer.is_none());
+    assert!(!can_import(&app));
+}
+
+#[test]
+fn first_repair_focuses_only_a_unique_numeric_field_and_respects_privacy() {
+    for (multiple, private) in [(false, false), (true, false), (false, true)] {
+        let mut app = book();
+        open_row(
+            &mut app,
+            Source::File("test.csv".into()),
+            Some(json!({"repair":"example"})),
+            (None, None),
+        );
+        let id = newest(&app, TAG);
+        let mut data = scenes::repair();
+        if multiple {
+            data["columns"][1]["field"] = json!("amount");
+        }
+        if private {
+            app.prefs.privacy = Privacy::HideAmounts;
+        }
+        deliver(&mut app, TAG, &id, data, None);
+        let state = st(&app);
+        assert_eq!(state.edit.is_some(), !private && !multiple);
+        assert_eq!(
+            state.edit_text.text,
+            if private || multiple { "" } else { "0,001,23" }
+        );
+        assert!(!can_import(&app));
+        assert!(sent(&app, PLAN).is_empty());
+    }
+}
+
+#[test]
+fn provider_repair_sends_the_file_binding_and_a_single_decimal() {
+    let mut app = page();
+    let digest = st(&app).answer.as_ref().unwrap().digest.clone();
+    stm(&mut app).plan = json!({"repair":digest});
+    edit::begin(&mut app, 2, Some(3));
+    stm(&mut app).edit_text = TextEdit::new("0,002");
+    edit::save(&mut app);
+    assert_eq!(
+        sent(&app, KIND)[0]["plan"],
+        json!({"repair":digest,"corrections":{"digest":digest,"cells":[{"row":3,"column":2,"value":"0,002"}]}})
+    );
+    assert!(st(&app).edit.is_none());
+    assert!(st(&app).edit_text.text.is_empty());
+}
+
+#[test]
+fn reassigning_a_corrected_column_drops_the_old_numeric_override() {
+    let app = page();
+    let s = st(&app);
+    let mut plan = s.plan.clone();
+    plan["corrections"] = json!({"digest":"example","cells":[{"row":2,"column":2,"value":"0.02"}]});
+    let columns = &s.answer.as_ref().unwrap().columns;
+    let kept = model::set_column(&plan, columns, 5, &choice("note", None));
+    assert_eq!(kept["corrections"], plan["corrections"]);
+    for (i, field) in [(2, "total"), (5, "amount")] {
+        let changed = model::set_column(&plan, columns, i, &choice(field, None));
+        assert!(changed.get("corrections").is_none());
+    }
+}
+
+#[test]
+fn the_late_bad_row_and_its_booking_are_visible_together() {
+    let mut a = page();
+    let mut data = scenes::trades();
+    let last = data["rows"].as_array().unwrap().len() - 1;
+    data["rows"][last]["row"] = json!(100001);
+    data["booked"][last]["row"] = json!(100001);
+    data["booked"][last]["status"] = json!("error");
+    data["counts"]["error"] = json!(1);
+    matched(
+        &mut a,
+        &Reply {
+            kind: KIND.into(),
+            data,
+            error: None,
+            error_detail: Value::Null,
+            elapsed: Duration::ZERO,
+        },
+    );
+    let answer = st(&a).answer.as_ref().unwrap();
+    assert_eq!(answer.rows[0].row, 100001);
+    assert_eq!(answer.booked[0].row, 100001);
 }

@@ -40,7 +40,10 @@ pub(super) struct Entry {
     /// Imported rows that wait for review and count nothing yet.
     #[serde(default)]
     pub held: usize,
-    /// Those rows, up to a limit, once they are in the book.
+    /// Choices saved from this receipt. Those rows remain stored but excluded.
+    #[serde(skip)]
+    pub excluded: usize,
+    /// A bounded list of the rows still waiting for review.
     #[serde(default)]
     pub held_rows: Vec<Held>,
     /// Rows of accounts the book has already, and the wallets they are in. They stay out.
@@ -82,6 +85,7 @@ impl Entry {
         self.counts.imported += before.counts.imported;
         self.counts.updated += before.counts.updated;
         self.held += before.held;
+        self.excluded += before.excluded;
         self.held_rows.splice(0..0, before.held_rows);
         self.new_wallet |= before.new_wallet;
     }
@@ -142,6 +146,8 @@ pub(super) struct Decision {
 #[derive(Clone, Default, Deserialize)]
 pub(super) struct Detail {
     #[serde(default)]
+    pub maximum: Option<usize>,
+    #[serde(default)]
     pub row: Option<usize>,
     #[serde(default)]
     pub reason: String,
@@ -195,6 +201,7 @@ pub(super) struct Run {
 /// Whether a held row counts, on its way.
 pub(super) struct Answering {
     ticket: Ticket,
+    excluded: bool,
     price_book: Option<String>,
     pub row: String,
 }
@@ -211,12 +218,49 @@ pub(super) struct Renaming {
 pub(super) enum Notice {
     /// The import was refused as a whole.
     Refused,
+    FileChanged,
+    BookChanged,
+    LinkedFiles,
+    PlanChanged,
+    Conflict,
     /// No answer came: the files are read again and show what the book has.
     Lost,
     /// The book changed since: nothing more was undone. The wallets with the import runs.
     Changed(BTreeSet<String>),
     /// The import can no longer be undone here.
     Gone(BTreeSet<String>),
+}
+
+impl Notice {
+    fn for_apply(r: &Reply) -> Self {
+        if lost(r, APPLY) {
+            return Self::Lost;
+        }
+        match r.error_detail["code"].as_str() {
+            Some("import_preview_stale") => match r.error_detail["details"]["cause"].as_str() {
+                Some("files_changed") => Self::FileChanged,
+                Some("book_changed") => Self::BookChanged,
+                Some("linked_files") => Self::LinkedFiles,
+                _ => Self::PlanChanged,
+            },
+            Some("import_changed_rows") => Self::Conflict,
+            _ => Self::Refused,
+        }
+    }
+
+    pub(super) fn key(&self) -> &'static str {
+        match self {
+            Self::Refused => "connections:inbox.refused",
+            Self::FileChanged => "connections:inbox.fileChanged",
+            Self::BookChanged => "connections:inbox.bookChanged",
+            Self::LinkedFiles => "connections:inbox.linkedFiles",
+            Self::PlanChanged => "connections:inbox.planChanged",
+            Self::Conflict => "connections:inbox.checkEarlier",
+            Self::Lost => "connections:inbox.lost",
+            Self::Changed(_) => "connections:inbox.undoChanged",
+            Self::Gone(_) => "connections:inbox.undoGone",
+        }
+    }
 }
 
 /// What a row shows about its file.
@@ -320,9 +364,10 @@ impl State {
     /// What the files of this list brought.
     pub(super) fn total(&self) -> Counts {
         let mut total = Counts::default();
-        for entry in self.results.values().flatten().filter(|e| !e.idle()) {
+        for entry in self.results.values().flatten() {
             total.imported += entry.counts.imported;
             total.updated += entry.counts.updated;
+            total.skipped += entry.counts.skipped;
         }
         total
     }
@@ -742,6 +787,7 @@ pub(super) fn settle(app: &mut App, row: &str, counts: bool) {
     st.notice = None;
     st.answering.push(Answering {
         ticket,
+        excluded: !counts,
         price_book,
         row: row.to_owned(),
     });
@@ -766,7 +812,11 @@ fn settled(app: &mut App, r: &Reply) {
     for entry in st.results.values_mut().flatten() {
         let before = entry.held_rows.len();
         entry.held_rows.retain(|h| h.transaction_id != done.row);
-        entry.held = entry.held.saturating_sub(before - entry.held_rows.len());
+        let answered = before - entry.held_rows.len();
+        entry.held = entry.held.saturating_sub(answered);
+        if done.excluded {
+            entry.excluded += answered;
+        }
     }
     if set_aside {
         // Two rows of one movement never count twice, and the user learns which way it went.
@@ -975,11 +1025,8 @@ fn applied(app: &mut App, r: &Reply) {
     st.applying = None;
     let book = st.applying_book.take();
     if r.error.is_some() || r.kind != APPLY {
-        let (notice, words) = if lost(r, APPLY) {
-            (Notice::Lost, "connections:inbox.lost")
-        } else {
-            (Notice::Refused, "connections:inbox.refused")
-        };
+        let notice = Notice::for_apply(r);
+        let words = notice.key();
         st.notice = Some(notice);
         // What the book holds now decides. Nothing goes again by itself.
         let mut files = st.keys(st.selected().into_iter().collect());

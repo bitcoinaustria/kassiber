@@ -131,7 +131,12 @@ fn columns(app: &App, tk: &Tk, s: &State, a: &Answer, room: f32) -> Vec<Col> {
         .filter(|c| s.all_columns || !spare.contains(&c.index))
         .map(|column| {
             let choice = model::shown(&s.plan, column);
-            let label = choice_label(&choice);
+            let pending = column.candidate && choice.field == "ignore";
+            let label = if pending {
+                t("connections:columns.choose")
+            } else {
+                choice_label(&choice)
+            };
             let pill = tb::text_width(&label, tk.txs(500.)) + tk.r(0.625 * 2. + 0.375 + 0.75);
             // Measuring every cell of a wide file costs more than drawing it: the longest few do.
             let mut cells: Vec<&str> = a
@@ -152,13 +157,30 @@ fn columns(app: &App, tk: &Tk, s: &State, a: &Answer, room: f32) -> Vec<Col> {
             let w = (pill + tk.r(INSET - 0.625 + 0.5)).max((text + tk.r(INSET + 0.5)).min(cap));
             Col {
                 index: column.index,
-                quiet: choice.field == "ignore",
+                quiet: choice.field == "ignore" && !pending,
                 pinned: choice.field == "date",
                 label,
                 w,
             }
         })
         .collect();
+    // Keep competing columns side by side even at opposite ends of the file.
+    // Expanding the original table always restores its source order.
+    if !s.all_columns && a.columns.iter().any(|c| c.candidate) {
+        cols.sort_by_key(|c| {
+            if c.pinned {
+                0
+            } else if a
+                .columns
+                .get(c.index)
+                .is_some_and(|column| column.candidate)
+            {
+                1
+            } else {
+                2
+            }
+        });
+    }
     if !spare.is_empty() {
         let label = if s.all_columns {
             t("connections:columns.fewer")
@@ -246,6 +268,15 @@ fn head(tk: &Tk, layer: &mut Vec<El>, s: &State, a: &Answer, cols: &[Col]) -> El
         } else {
             column.header.clone()
         };
+        if s.plan["repair"].is_string() {
+            let content = row().h(tk.r(2.5)).pl(tk.r(INSET)).center_y().child(
+                revealed(name, Cut::End)
+                    .font(tk.txs(500.))
+                    .color(tk.muted_fg),
+            );
+            line = line.child(boxed(tk, s, c, content, None).role("columnheader"));
+            continue;
+        }
         let open = s.menu == Some(Menu::Column(index));
         let mut b = pill(tk, anchor.clone(), None, &c.label, true).label(tr(
             "connections:columns.pill",
@@ -347,6 +378,15 @@ fn menu(tk: &Tk, layer: &mut Vec<El>, s: &State, column: &Column, anchor: &str) 
         };
     let (near, far) = model::choices(&s.plan, column);
     let mut entries: Vec<Entry> = near.into_iter().map(entry).collect();
+    if matches!(now.field.as_str(), "amount" | "sent" | "received" | "fee") {
+        entries.insert(
+            entries.len().min(1),
+            Entry::Item(
+                Item::new(t("connections:columns.enterTicker"))
+                    .on_select(move |a: &mut App| super::edit::begin(a, index, None)),
+            ),
+        );
+    }
     entries.push(Entry::Sep);
     entries.push(Entry::Item(
         Item::new(t("connections:columns.rest")).submenu(
@@ -374,6 +414,13 @@ fn raw(app: &App, tk: &Tk, cols: &[Col], i: usize) -> El {
         .w_full()
         .items_start()
         .role("row");
+    if s.answer
+        .as_ref()
+        .and_then(|a| a.booked.get(i))
+        .is_some_and(|b| b.status == "error")
+    {
+        line = line.fill(tk.destructive.alpha(0.09));
+    }
     if let Some(rule) = rule {
         line = line.border_sides([0., 0., 1., 0.], rule);
     }
@@ -382,7 +429,26 @@ fn raw(app: &App, tk: &Tk, cols: &[Col], i: usize) -> El {
             line = line.child(row().w(c.w).h(tk.r(ROW)).role("cell"));
             continue;
         }
-        let value = raw.cells.get(c.index).map_or("", String::as_str);
+        let column = c.index;
+        let number = raw.row;
+        let replacement = super::edit::value(&s.plan, number, column);
+        let value = replacement.unwrap_or_else(|| raw.cells.get(column).map_or("", String::as_str));
+        let problem = s
+            .answer
+            .as_ref()
+            .and_then(|a| a.booked.get(i))
+            .is_some_and(|b| b.row == number && b.status == "error");
+        let editable = !hidden
+            && (problem || replacement.is_some())
+            && s.answer.as_ref().is_some_and(|a| {
+                a.columns.iter().any(|c| {
+                    c.index == column
+                        && matches!(
+                            c.field.as_str(),
+                            "amount" | "sent" | "received" | "fee" | "price" | "total"
+                        )
+                })
+            });
         let ink = if c.quiet {
             tk.muted_fg.alpha(tk.muted_fg.a * 0.6)
         } else {
@@ -394,7 +460,26 @@ fn raw(app: &App, tk: &Tk, cols: &[Col], i: usize) -> El {
             .pl(tk.r(INSET))
             .pr(tk.r(0.5))
             .role("cell");
-        if hidden && !c.pinned && !value.is_empty() {
+        if editable {
+            let caption = if value.is_empty() {
+                t("connections:columns.correct")
+            } else {
+                value.to_owned()
+            };
+            cell = cell.child(
+                button::button(
+                    tk,
+                    format!("columns-correct-{number}-{column}"),
+                    Variant::Outline,
+                    button::Size::Xs,
+                    Some(&I::PENCIL),
+                    &caption,
+                    true,
+                )
+                .label(format!("{} · {caption}", t("connections:columns.correct")))
+                .on_press(move |a: &mut App| super::edit::begin(a, column, Some(number))),
+            );
+        } else if hidden && !c.pinned && !value.is_empty() {
             cell = cell.child(sensitive(value, cell_style(tk), ink, true));
         } else if !value.is_empty() {
             let shown = revealed(value, Cut::of(value));

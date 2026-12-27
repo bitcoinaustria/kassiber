@@ -196,6 +196,42 @@ fn overview_keeps_controls_off_the_title_and_first_source_on_the_page() {
 }
 
 #[test]
+fn first_file_uses_smart_import_with_or_without_the_picker() {
+    let size = (920., 700.);
+    for drop in [false, true] {
+        let spec = rune::AppSpec::new("overview", size, crate::app::tests::quiet_app, crate::view);
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, _| {
+            a.onboarding.identity = Some(Default::default());
+            a.route = crate::app::Route("/overview".into());
+            a.overview = Load::Ready(Default::default());
+        });
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        let paths = vec!["/exports/trades.csv".into()];
+        if drop {
+            let [x, y, w, h] = rt.presented("first-source").unwrap().0;
+            rt.drop_files(paths, Some((x + w / 2., y + h / 2.)));
+        } else {
+            rt.click("first-files");
+            assert!(rt.file_dialog_multiple());
+            rt.resolve_file_dialog_files(Some(paths)).unwrap();
+        }
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.route.path(), "/imports");
+        assert!(!rt.state.ov.add_open);
+        assert!(
+            rt.state
+                .sent
+                .iter()
+                .any(|(kind, args)| kind == "ui.wallets.inbox_preview"
+                    && args["paths"] == serde_json::json!(["/exports/trades.csv"]))
+        );
+    }
+}
+
+#[test]
 fn an_empty_book_asks_for_its_first_source_until_it_is_skipped() {
     for (size, lang) in [(900., 640.), (2560., 1440.)]
         .into_iter()
@@ -212,7 +248,6 @@ fn an_empty_book_asks_for_its_first_source_until_it_is_skipped() {
         for (key, category) in [
             ("first-wallets", "wallets"),
             ("first-exchanges", "exchanges"),
-            ("first-files", "files"),
             ("first-search", "wallets"),
         ] {
             for _ in 0..3 {
@@ -363,7 +398,11 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             let height = cx
                 .layout_size("app-main")
                 .map_or(0., |[_, h]| h - 2. * gutter);
-            page.child(welcome::choose_source(tk, height))
+            crate::wallets::imports::dropping_on_list(
+                app,
+                tk,
+                page.child(welcome::choose_source(tk, height)),
+            )
         }
         Load::Ready(s) => {
             let mut page = page.children(welcome::view(app, tk, s, width));

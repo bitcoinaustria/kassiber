@@ -92,6 +92,29 @@ pub(in crate::wallets::imports) fn scene_one(app: &mut App) {
     import(app, &[1]);
 }
 
+/// A longer version of an existing export.
+pub(in crate::wallets::imports) fn scene_update(app: &mut App) {
+    let source = file(
+        1,
+        "kraken-spot-ledgers.csv",
+        "kraken_csv",
+        612,
+        "2022-11-09",
+        "2026-12-24",
+    );
+    let brought = with(
+        item(1, "kraken_csv", "Kraken", Some("w6"), 12),
+        json!({"skipped":600}),
+    );
+    show(app, vec![source], vec![brought], vec![]);
+    import(app, &[1]);
+}
+
+pub(in crate::wallets::imports) fn scene_actions(app: &mut App) {
+    scene_update(app);
+    app.wallets.imports.inbox.menu = Some(super::list::Menu::Actions);
+}
+
 /// Every kind of row at once, planned and not imported.
 fn mixed(app: &mut App) {
     let needs = |reason: &str| json!({"status":"needs_input","reason":reason,"coverage":null});
@@ -434,7 +457,19 @@ pub(in crate::wallets::imports) fn scene_gaps(app: &mut App) {
         out(12, "jupiter.csv"),
         json!({"format":"jupiter_futures","reason":"futures"}),
     ));
+    files.push(with(
+        out(13, "wide.csv"),
+        json!({"status":"blocked","reason":"limit",
+        "detail":{"reason":"columns","maximum":512}}),
+    ));
+    files.push(file(14, "trades.csv", "bitfinex_csv", 8, "", ""));
+    files.push(with(
+        file(15, "orders.csv", "21bitcoin_csv", 71, "", ""),
+        json!({"can_skip":true,"can_repair":true}),
+    ));
     let decisions = vec![
+        json!({"index":14,"need":"review","detail":{"reason":"companion"}}),
+        json!({"index":15,"need":"rows","detail":{"row":42,"reason":"amount"}}),
         json!({"index":1,"need":"review","detail":{"reason":"companion"}}),
         json!({"index":2,"need":"rows","detail":{"row":2,"reason":"date"}}),
     ];

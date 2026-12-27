@@ -500,9 +500,105 @@ fn a_dialog_over_the_page_ends_the_go() {
 }
 
 #[test]
+fn receipt_separates_prices_known_rows_and_all_holds_including_overflow() {
+    let mut a = holding();
+    let receipt = st(&mut a).summary();
+    assert_eq!(receipt.held, 4);
+    assert_eq!(
+        receipt.title,
+        crate::i18n::tc("connections:inbox.saved", 6, &[])
+    );
+    assert!(
+        receipt
+            .detail
+            .contains(&crate::i18n::tc("connections:inbox.inBook", 8, &[]))
+    );
+    batch::settle(&mut a, "t2", false);
+    answered(&mut a, SETTLE, json!({"updated":true}));
+    assert_eq!(st(&mut a).summary().held, 3);
+    assert!(st(&mut a).summary().detail.contains(&crate::i18n::tc(
+        "connections:inbox.excluded",
+        1,
+        &[]
+    )));
+
+    let mut a = two();
+    let mut receipt = done(&[1, 2], "u1");
+    receipt["items"][0]["in_book"] = json!(2);
+    let prices = &mut receipt["items"][1];
+    prices["wallet_id"] = Value::Null;
+    prices["new_wallet"] = json!(false);
+    prices["imported"] = json!(0);
+    prices["updated"] = json!(5);
+    // Both the plan and the result must agree that this was price evidence.
+    st(&mut a).plan.as_mut().unwrap().items[1].new_wallet = false;
+    deliver(&mut a, APPLY, receipt);
+    let text = st(&mut a).summary().detail;
+    for (key, n) in [("updated", 1), ("pricesAdded", 5), ("inBook", 8)] {
+        assert!(
+            text.contains(&crate::i18n::tc(
+                &format!("connections:inbox.{key}"),
+                n,
+                &[]
+            )),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn selection_distinguishes_questions_blockers_and_harmless_copies() {
+    let mut a = start();
+    drop_in(&mut a, &["/exports"]);
+    let files = json!([ready(1,"bisq_csv"),ready(2,"bitfinex_csv"),ready(3,"river_csv"),
+        {"index":4,"format":"unknown","status":"blocked","reason":"limit",
+            "detail":{"reason":"columns","maximum":512}},
+        {"index":5,"format":"bisq_csv","status":"duplicate","reason":"identical","duplicate_of":1},
+        {"index":6,"format":"kraken_csv","status":"skipped","reason":"no_movements"}]);
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    let mut decisions = [1, 2]
+        .map(|index| json!({"index":index,"need":"review","detail":{"reason":"companion"}}))
+        .to_vec();
+    decisions.push(json!({"index":3,"need":"rows","detail":{"reason":"date","row":4}}));
+    deliver(&mut a, PLAN, plan(vec![], decisions));
+    let receipt = st(&mut a).summary();
+    assert_eq!((receipt.questions, receipt.failed), (1, 3));
+    st(&mut a).preview.as_mut().unwrap().files[2].can_skip = true;
+    let receipt = st(&mut a).summary();
+    assert_eq!((receipt.questions, receipt.failed), (2, 2));
+    assert!(sent(&a, APPLY).is_empty());
+}
+
+#[test]
+fn stale_replies_explain_the_specific_cause_and_never_repeat_a_write() {
+    for (cause, expected) in [
+        ("files_changed", batch::Notice::FileChanged),
+        ("book_changed", batch::Notice::BookChanged),
+        ("linked_files", batch::Notice::LinkedFiles),
+        ("other", batch::Notice::PlanChanged),
+    ] {
+        let mut a = two();
+        let id = pending(&a, APPLY);
+        drop_answers(&mut a);
+        refuse_as(
+            &mut a,
+            &id,
+            json!({"code":"import_preview_stale","message":"private",
+            "details":{"cause":cause}}),
+        );
+        a.pump();
+        assert_eq!(st(&mut a).notice, Some(expected));
+        assert_eq!(sent(&a, APPLY).len(), 1);
+        assert_eq!(sent(&a, KIND).len(), 2);
+    }
+}
+
+#[test]
 fn a_refused_or_lost_import_is_read_again_and_waits_for_the_user() {
     for (code, notice) in [
-        ("import_preview_stale", batch::Notice::Refused),
+        ("import_preview_stale", batch::Notice::PlanChanged),
+        ("validation", batch::Notice::Refused),
+        ("import_changed_rows", batch::Notice::Conflict),
         ("daemon_exited", batch::Notice::Lost),
     ] {
         let mut a = two();
@@ -680,7 +776,9 @@ fn the_missing_bisq_export_joins_the_list() {
 fn bisq_imports_without_a_clock_prompt_and_undo_allows_a_correction() {
     let size = (920., 700.);
     let spec = rune::AppSpec::new("imports", size, start, |a, cx| {
-        super::super::view(a, cx, &a.tk(), &mut Vec::new())
+        let mut layer = Vec::new();
+        let body = super::super::view(a, cx, &a.tk(), &mut layer);
+        rune_kit::root(body, layer)
     });
     let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
     rt.state.onboarding.identity = Some(Default::default());
@@ -708,7 +806,12 @@ fn bisq_imports_without_a_clock_prompt_and_undo_allows_a_correction() {
     rt.click("inbox-file-1");
     rt.frame(1. / 60.);
     assert!(rt.find("inbox-clock-1").is_some());
-    rt.click("inbox-undo");
+    rt.click("inbox-actions");
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    rt.click("inbox-actions-list-item3");
+    assert_eq!(sent(&rt.state, UNDO).len(), 1);
     rt.update(move |a, _| {
         deliver(a, UNDO, json!({"removed":3}));
         deliver(a, PLAN, plan(items().to_vec(), vec![]));
@@ -2145,6 +2248,55 @@ fn only_counting_a_held_row_checks_prices_again() {
 
 #[cfg(feature = "tooling")]
 #[test]
+fn import_receipt_keeps_blockers_visible_and_copies_in_details() {
+    let size = (920., 700.);
+    let spec = rune::AppSpec::new("imports", size, start, |a, cx| {
+        super::super::view(a, cx, &a.tk(), &mut Vec::new())
+    });
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.state.onboarding.identity = Some(Default::default());
+    rt.update(|a, _| {
+        scenes::scene_one(a);
+        let more = json!([
+            {"index":2,"name":"copy.csv","format":"cointracking_csv",
+                "status":"duplicate","reason":"identical","duplicate_of":1},
+            {"index":3,"name":"wide.csv","format":"unknown","status":"blocked",
+                "reason":"limit","detail":{"reason":"columns","maximum":512}}
+        ]);
+        st(a)
+            .preview
+            .as_mut()
+            .unwrap()
+            .files
+            .extend(Vec::<Item>::deserialize(more).unwrap());
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("inbox-attention").is_some());
+    assert!(rt.find("inbox-foot").is_some());
+    assert!(rt.find("inbox-ignored").is_none());
+    rt.click("inbox-receipts");
+    rt.frame(1. / 60.);
+    assert!(rt.find("inbox-ignored").is_some());
+    rt.update(|a, _| {
+        *st(a) = State::default();
+        scenes::scene_gaps(a);
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("inbox-need-1").is_some());
+    assert!(rt.find("inbox-need-14").is_none());
+    assert!(rt.find("inbox-correct-15").is_some());
+    assert!(rt.find("inbox-need-15").is_some());
+    rt.update(|a, _| {
+        let files = &mut st(a).preview.as_mut().unwrap().files;
+        files.iter_mut().find(|f| f.index == 15).unwrap().can_skip = false;
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("inbox-correct-15").is_some());
+    assert!(rt.find("inbox-need-15").is_none());
+}
+
+#[cfg(feature = "tooling")]
+#[test]
 fn smart_import_keeps_completed_files_out_of_the_way() {
     let size = (920., 700.);
     for scene in [scenes::scene_one, scenes::scene, scenes::scene_review] {
@@ -2158,15 +2310,15 @@ fn smart_import_keeps_completed_files_out_of_the_way() {
         assert!(rt.find("imports-sources").is_none());
         rt.update(move |a, _| scene(a));
         rt.frame(1. / 60.);
-        for key in [
-            "inbox-receipts",
-            "inbox-transactions",
-            "inbox-undo",
-            "inbox-files",
-        ] {
-            assert!(rt.find(key).is_some(), "{key}");
-        }
+        assert!(rt.find("inbox-receipts").is_some());
+        assert!(rt.find("inbox-actions").is_some());
+        assert!(rt.find("inbox-undo").is_none());
+        assert!(rt.find("inbox-files").is_none());
         let st = &rt.state.wallets.imports.inbox;
+        assert_eq!(
+            rt.find("inbox-transactions").is_some(),
+            st.questions() == 0 && st.held().is_empty()
+        );
         let done = st.rows().into_iter().find(|i| st.done(i)).unwrap().index;
         let file = format!("inbox-file-{done}");
         assert!(rt.find(&file).is_none());
@@ -2183,4 +2335,83 @@ fn smart_import_keeps_completed_files_out_of_the_way() {
         rt.frame(1. / 60.);
         assert!(rt.find(&file).is_none());
     }
+}
+
+#[cfg(feature = "tooling")]
+#[test]
+fn receipt_reveals_one_file_directly_and_offline_only_explains_actual_gaps() {
+    let size = (920., 700.);
+    let spec = rune::AppSpec::new("imports", size, start, |a, cx| {
+        let mut layer = Vec::new();
+        let body = super::super::view(a, cx, &a.tk(), &mut layer);
+        rune_kit::root(body, layer)
+    });
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.update(|a, _| {
+        a.onboarding.identity = Some(Default::default());
+        price_book(a, "p", true, false);
+        scenes::scene_update(a);
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("import-prices-offline").is_none());
+    rt.click("inbox-receipts");
+    rt.frame(1. / 60.);
+    assert_eq!(st(&mut rt.state).opened.as_deref(), Some("scene-1"));
+    rt.click("inbox-receipts");
+    rt.frame(1. / 60.);
+    assert!(st(&mut rt.state).opened.is_none());
+    for (index, multiple) in [(0, true), (1, false)] {
+        rt.click("inbox-actions");
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        rt.click(&format!("inbox-actions-list-item{index}"));
+        assert!(rt.file_dialog().is_some());
+        assert_eq!(rt.file_dialog_multiple(), multiple);
+        rt.resolve_file_dialog_files(None).unwrap();
+        rt.frame(1. / 60.);
+        assert!(st(&mut rt.state).menu.is_none());
+        assert!(rt.find("inbox-transactions").is_some());
+    }
+    rt.update(|a, _| {
+        crate::settings::prices::load(a);
+        answered(
+            a,
+            "ui.rates.history.status",
+            json!({"pairs":[{"pair":"ETH-EUR","available":true,"transactions":2}]}),
+        );
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("import-prices-offline").is_some());
+    assert!(rt.find("inbox-price-gaps").is_some());
+    assert!(rt.find("import-kraken-once").is_none());
+    assert!(sent(&rt.state, "ui.rates.history.fetch").is_empty());
+    rt.click("inbox-transactions");
+    assert_eq!(rt.state.route.0, "/transactions?wallet=Kraken");
+}
+
+#[cfg(feature = "tooling")]
+#[test]
+fn pending_review_keeps_the_transactions_link_in_the_menu() {
+    let size = (920., 700.);
+    let spec = rune::AppSpec::new("imports", size, start, |a, cx| {
+        let mut layer = Vec::new();
+        let body = super::super::view(a, cx, &a.tk(), &mut layer);
+        rune_kit::root(body, layer)
+    });
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.update(|a, _| {
+        a.onboarding.identity = Some(Default::default());
+        scenes::scene_review(a);
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("inbox-transactions").is_none());
+    assert!(rt.find("inbox-reviewing").is_some());
+    rt.click("inbox-actions");
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    rt.click("inbox-actions-list-item0");
+    assert_eq!(rt.state.route.0, "/transactions");
+    assert!(sent(&rt.state, SETTLE).is_empty());
 }

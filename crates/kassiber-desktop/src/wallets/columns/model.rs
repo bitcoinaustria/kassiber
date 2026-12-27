@@ -70,6 +70,7 @@ pub(super) struct Answer {
     pub questions: Vec<Question>,
     pub counts: Counts,
     pub blocked: Option<String>,
+    pub repair_row: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -85,6 +86,8 @@ pub(super) struct Column {
     pub index: usize,
     #[serde(default)]
     pub header: String,
+    #[serde(default)]
+    pub candidate: bool,
     pub field: String,
     pub unit: Option<String>,
     #[serde(default)]
@@ -250,7 +253,9 @@ pub(super) struct Choice {
 fn planned<'a>(plan: &'a Value, column: &Column) -> Option<&'a Value> {
     let list = plan["columns"].as_array()?;
     let at = |c: &&Value| c["index"].as_u64() == Some(column.index as u64);
-    list.iter().find(at)
+    list.get(column.index)
+        .filter(at)
+        .or_else(|| list.iter().find(at))
 }
 
 /// What `column` is read as under `plan`: a change shows before its answer is in. A unit the
@@ -332,7 +337,31 @@ pub(super) fn set_column(plan: &Value, columns: &[Column], index: usize, to: &Ch
             kept.unwrap_or_else(|| entry(column.index, &field, None))
         })
         .collect();
-    with(plan, "columns", json!(list))
+    let mut next = with(plan, "columns", json!(list));
+    // A replacement for a quantity never carries over to a fee or price.
+    if let Some(cells) = next
+        .get_mut("corrections")
+        .and_then(|m| m.get_mut("cells"))
+        .and_then(Value::as_array_mut)
+    {
+        cells.retain(|cell| {
+            let Some(i) = cell["column"].as_u64() else {
+                return false;
+            };
+            let before = columns
+                .iter()
+                .find(|c| c.index as u64 == i)
+                .and_then(|c| planned(plan, c));
+            let after = list.iter().find(|c| c["index"] == i);
+            before == after
+        });
+        if cells.is_empty()
+            && let Some(map) = next.as_object_mut()
+        {
+            map.remove("corrections");
+        }
+    }
+    next
 }
 
 pub(super) fn with(plan: &Value, key: &str, value: Value) -> Value {
@@ -396,10 +425,24 @@ pub(super) fn folded(
     plan: &Value,
     touched: &std::collections::BTreeSet<usize>,
 ) -> Vec<usize> {
-    let spare = |c: &&Column| shown(plan, c).field == "ignore" && !touched.contains(&c.index);
+    let choosing = answer.columns.iter().any(|c| c.candidate);
+    // On a provider repair the other fields are read-only context. Keep
+    // a few for orientation, even on a very wide export.
+    if plan["repair"].is_string() {
+        return answer
+            .columns
+            .iter()
+            .filter(|c| c.field == "note")
+            .skip(3)
+            .map(|c| c.index)
+            .collect();
+    }
+    let spare = |c: &&Column| {
+        !c.candidate && shown(plan, c).field == "ignore" && !touched.contains(&c.index)
+    };
     let spare = answer.columns.iter().filter(spare).map(|c| c.index);
     let spare: Vec<usize> = spare.collect();
-    if answer.blocked.is_some() || spare.len() <= SPARE {
+    if (answer.blocked.is_some() && !choosing) || spare.len() <= SPARE {
         return Vec::new();
     }
     spare
