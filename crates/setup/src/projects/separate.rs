@@ -50,6 +50,18 @@ const INDIRECT: &[(&str, &str, &str)] = &[
     ),
 ];
 const OPTIONS: &[(&str, &[&str])] = &[
+    (
+        groups::MANAGED_EVIDENCE,
+        &["attachment_contents", "parked_attachment_contents"],
+    ),
+    (
+        groups::IMPORT_EVIDENCE,
+        &[
+            "import_originals",
+            "import_sources",
+            "import_evidence_links",
+        ],
+    ),
     (groups::BITCOIN_ACCOUNTS, &["bitcoin_account_memberships"]),
     (groups::BITCOIN_SIGNERS, &["bitcoin_signer_events"]),
     (groups::PROVIDER_TRADE_HOLDS, &["provider_trade_holds"]),

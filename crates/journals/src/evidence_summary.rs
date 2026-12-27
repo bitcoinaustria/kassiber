@@ -566,11 +566,19 @@ fn url_safety(raw: &str) -> Result<(bool, String, String, String)> {
 
 // --------------------------------------------------------- attachments
 
-fn attachment_summary(row: &Value, root: &Path) -> Result<Value> {
+fn attachment_summary(conn: &Connection, row: &Value, root: &Path) -> Result<Value> {
     let relative = text(row, "stored_relpath");
     let (path, valid) = kassiber_transactions::attachments::stored_path(root, &relative);
     let exists = match path {
         Some(path) => Value::Bool(path.exists()),
+        None if text(row, "attachment_type") == "file" && relative.is_empty() => Value::Bool(
+            kassiber_transactions::attachments::sealed(
+                conn,
+                &text(row, "profile_id"),
+                &text(row, "id"),
+            )?
+            .is_some(),
+        ),
         None if truthy(&val(row, "stored_relpath")) && !valid => Value::Bool(false),
         None => Value::Null,
     };
@@ -644,7 +652,7 @@ fn attachments_by_ids(
 ) -> Result<Vec<Value>> {
     attachment_rows_by_ids(conn, profile, ids)?
         .iter()
-        .map(|row| attachment_summary(row, root))
+        .map(|row| attachment_summary(conn, row, root))
         .collect()
 }
 
@@ -1945,7 +1953,7 @@ pub fn summary(conn: &Connection, attachments_root: &Path, options: &Options) ->
             [&profile_id, &id],
         )?
         .iter()
-        .map(|row| attachment_summary(row, attachments_root))
+        .map(|row| attachment_summary(conn,row, attachments_root))
         .collect::<Result<Vec<_>>>()?;
         let links = if options.include_review_state {
             source_links(conn, &profile_id, &id, attachments_root)?
