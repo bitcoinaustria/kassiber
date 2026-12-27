@@ -187,6 +187,11 @@ fn reviewed_scope(book: &mut dyn Book, batch: &str) -> Result<(Value, String), T
             "rollback_detaches_custody_legs",
             "Rolling back would detach custody links. Review them locally after re-importing.",
         ),
+        (
+            "import_originals_removed",
+            "rollback_removes_import_originals",
+            "Rolling back would delete the last saved copy of an import file. Review it locally.",
+        ),
     ] {
         if !get(&reviewed, field).is_some_and(kassiber_envelope::truthy) {
             continue;
@@ -407,7 +412,11 @@ mod tests {
 
     #[test]
     fn detached_links_alone_block_chat_rollback_even_with_current_consent() {
-        for field in ["custody_legs_detached", "checkpoint_attachments_detached"] {
+        for field in [
+            "custody_legs_detached",
+            "checkpoint_attachments_detached",
+            "import_originals_removed",
+        ] {
             let mut book = Runs {
                 plan: plan(Value::Dict(Vec::new())),
                 rolled_back: false,

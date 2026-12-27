@@ -887,6 +887,8 @@
       "rangesCleared_other": "The date range and row count will be cleared for {{count}} other imports of this file.",
       "coinsCleared_one": "{{count}} coin from Wasabi will be removed until you read the history again.",
       "coinsCleared_other": "{{count}} coins from Wasabi will be removed until you read the history again.",
+      "originalsRemoved_one": "This deletes the last saved copy of one import file from the book.",
+      "originalsRemoved_other": "This deletes the last saved copies of {{count}} import files from the book.",
       "cancel": "Cancel",
       "confirmAction": "Delete transactions",
       "loadingPlan": "Checking…"

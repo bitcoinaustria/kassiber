@@ -887,6 +887,8 @@
       "rangesCleared_other": "Bei {{count}} weiteren Importen derselben Datei werden Zeitraum und Zeilenzahl zurückgesetzt.",
       "coinsCleared_one": "{{count}} Coin aus Wasabi wird entfernt, bis du den Verlauf neu einliest.",
       "coinsCleared_other": "{{count}} Coins aus Wasabi werden entfernt, bis du den Verlauf neu einliest.",
+      "originalsRemoved_one": "Die letzte gespeicherte Kopie einer Importdatei wird aus dem Buch gelöscht.",
+      "originalsRemoved_other": "Die letzten gespeicherten Kopien von {{count}} Importdateien werden aus dem Buch gelöscht.",
       "cancel": "Abbrechen",
       "confirmAction": "Transaktionen löschen",
       "loadingPlan": "Wird geprüft…"

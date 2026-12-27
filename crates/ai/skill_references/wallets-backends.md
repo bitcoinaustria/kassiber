@@ -630,8 +630,8 @@ is archived evidence only and does not create transactions.
 If an import run has `import_review`, compare the original export locally
 with the book. Check the first column for `csv_bom` or Binance dividend
 milliseconds for `dividend_time`. Avoid repeating the import. Show the
-rollback plan including dependent deletions, detached custody and checkpoint links and
-cleared file ranges before asking for a decision.
+rollback plan including dependent deletions, lost import originals, detached
+custody and checkpoint links and cleared file ranges before asking for a decision.
 The warning counts suspect rows. Rollback affects the entire run.
 
 Generic files:
@@ -701,8 +701,9 @@ user attached — same loop, same `column_map`. Once the analysis reaches
    `ui.imports.rollback` with its `plan_digest` and `input_version`.
 
 Blockers name their remedy. `desktop_only` ones (unstated amount unit, a
-preamble row, a rollback that would delete reviewed work or detach custody or checkpoint
-links) need the user in the desktop or CLI. Re-importing does not reconnect
+preamble row, a rollback that would delete reviewed work, remove the last
+saved import original or detach custody or checkpoint links) need the user
+in the desktop or CLI. Re-importing does not reconnect
 custody legs automatically. Set `transfers_only_confirmed` only after the user said the file
 holds transfers only.
 

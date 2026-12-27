@@ -2340,9 +2340,10 @@ are ordinary import runs. The list and rollback plan can flag
 reason and row count. The warning exposes no source keys or cell values.
 `ui_imports_list`, `ui_imports_rollback_plan` and the
 consented, plan-bound `ui_imports_rollback` undo them, except when a rollback
-would delete reviewed work, detach custody links or unlink checkpoint
-evidence. Those cases require local review. The plan reports affected
-custody legs, checkpoint links and cleared file ranges as
+would delete reviewed work, remove the last saved copy of an import file,
+detach custody links or unlink checkpoint evidence. Those cases require
+local review. The plan reports affected custody legs, checkpoint links,
+saved originals and cleared file ranges as
 counts. The consent digest includes the core rollback scope, which the writer
 checks again before deleting.
 No tool takes a path,
