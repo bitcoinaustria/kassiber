@@ -79,7 +79,7 @@ fn legacy_pair_fee_books_are_reviewed_and_invalidated_on_open() {
 }
 
 #[test]
-fn first_encrypted_open_after_an_update_protects_the_project_even_outside_desktop() {
+fn first_migration_after_an_update_protects_the_project_even_outside_desktop() {
     const PASS: &str = "disposable project password";
     let mut sandbox = Sandbox::encrypted_book(
         PASS,
@@ -90,6 +90,12 @@ fn first_encrypted_open_after_an_update_protects_the_project_even_outside_deskto
     assert_eq!(sandbox.run(&["--version"], None).code, 0);
     assert!(!folder.exists());
 
+    assert_eq!(sandbox.machine(&["status"]).json()["kind"], "status");
+    assert!(!folder.exists());
+    sandbox.with_book(false, |conn| {
+        conn.execute_batch("DROP INDEX idx_chain_observer_instances_profile")
+            .unwrap()
+    });
     std::fs::write(&folder, b"blocked").unwrap();
     let failure = sandbox.machine(&["status"]).json();
     assert_eq!(
@@ -113,8 +119,10 @@ fn first_encrypted_open_after_an_update_protects_the_project_even_outside_deskto
         assert_eq!(points, 1);
     }
     assert_eq!(
-        sandbox.query_strings("SELECT value FROM settings WHERE key='upgrade_restore_version'"),
-        ["1.0.0-alpha.9"]
+        sandbox.query_strings(
+            "SELECT name FROM sqlite_master WHERE name='idx_chain_observer_instances_profile'"
+        ),
+        ["idx_chain_observer_instances_profile"]
     );
 
     // The desktop must be able to review the same point without restoring it.
@@ -169,4 +177,57 @@ fn first_encrypted_open_after_an_update_protects_the_project_even_outside_deskto
         .unwrap(),
         "1.0.0-alpha.8"
     );
+}
+
+#[test]
+fn plain_migration_previews_without_password_and_rescues_only_to_an_empty_project() {
+    let sandbox = Sandbox::book("");
+    sandbox.sql_raw("DROP INDEX idx_chain_observer_instances_profile");
+    let rows = sandbox.daemon(&[
+        serde_json::json!({"request_id":"open","kind":"status"}),
+        serde_json::json!({
+            "request_id": "points", "kind": "ui.backup.checkpoints"
+        }),
+    ]);
+    let inventory: serde_json::Value = serde_json::from_str(&rows[1]).unwrap();
+    let point = &inventory["data"]["checkpoints"][0];
+    assert_eq!(point["encrypted"], false, "{inventory}");
+    let id = point["id"].as_str().unwrap();
+    let rows = sandbox.daemon(&[
+        serde_json::json!({"request_id":"open","kind":"status"}),
+        serde_json::json!({
+            "request_id": "preview", "kind": "ui.backup.preview", "args":{"checkpoint_id":id}
+        }),
+    ]);
+    let preview: serde_json::Value = serde_json::from_str(&rows[1]).unwrap();
+    assert!(preview["data"]["token"].is_string(), "{preview}");
+    let archive = sandbox
+        .root
+        .join("upgrade-checkpoints")
+        .join(format!("{id}.kassiber"));
+    let damaged = sandbox.root.join("kassiber.sqlite3");
+    std::fs::write(&damaged, b"broken").unwrap();
+    let rescue = |dest: &std::path::Path| {
+        sandbox.machine(&[
+            "backup",
+            "import",
+            archive.to_str().unwrap(),
+            "--install",
+            "--target-data-root",
+            dest.to_str().unwrap(),
+        ])
+    };
+    assert_ne!(rescue(&sandbox.root).code, 0);
+    let restored = Sandbox::empty();
+    let data = restored.root.join("recovered/data");
+    let config = data.parent().unwrap().join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    assert_ne!(rescue(&data).code, 0);
+    std::fs::remove_dir(config).unwrap();
+    let result = rescue(&data);
+    assert_eq!(result.code, 0, "{}", result.text());
+    assert_eq!(std::fs::read(damaged).unwrap(), b"broken");
+    let recovered =
+        kassiber_store::encryption::open_container(&data.join("kassiber.sqlite3"), None).unwrap();
+    assert_eq!(recovered.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name='idx_chain_observer_instances_profile'",[], |r|r.get::<_,i64>(0)).unwrap(),0);
 }

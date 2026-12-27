@@ -1218,8 +1218,8 @@ review and send only the required report and specific supporting evidence.
 - Under `<state-root>/projects/<project>/data/`, `ai-checkpoints/` normally
   holds up to five [AI restore points](#automatic-ai-restore-points) and
   `upgrade-checkpoints/` up to three [upgrade restore points](#upgrade-restore-points).
-  File names reveal the creation time and kind. File sizes and count are
-  visible without unlocking.
+  Names, sizes, capture times, encryption mode and limited recovery metadata
+  are visible without unlocking. Protect the entire project folder.
 - A file pasted into the chat has no path of its own, so the daemon writes it
   to an owner-only file in a private `kassiber-chat-uploads-*` directory under
   the OS temporary directory. It is deleted when the daemon drops its staging
@@ -1270,44 +1270,74 @@ personal financial data:
 
 ### Upgrade restore points
 
-Kassiber saves each encrypted project on its first unlock in a different
-version and before a pending database migration in the same version. This works
-with the desktop, command line and package manager installations. Checking,
-downloading and launching the installer do not open projects. Locked projects
-wait until the next unlock. New projects start at the current version.
-Unencrypted projects keep their existing behavior and have **no automatic
-copy**. Enable database encryption to use restore points.
+Kassiber saves a local copy before a pending database migration, including
+when you start from the CLI or installed through a package manager.
+Creating a project, changing only the app version, checking for updates,
+downloading and opening an installer do not create copies. An encrypted
+project waits for a successful unlock. If capture fails, migration stops.
+Check free space, permissions and other open instances before retrying.
 
-The archive covers all books in the project, managed attachments, backend
-configuration and settings. It uses the same SQLCipher copy and encrypted
-archive format as [AI restore points](#automatic-ai-restore-points), with
-the same exclusions and passphrase requirements. Capture is local. Allow
-space for three archives, a new archive and a temporary encrypted database.
-If saving fails, free space, check permissions and close other copies of the
-app before retrying. No migration starts on that failure.
+The copy includes **all books**, managed attachments, backend configuration
+and settings. It excludes exports, keychain entries, earlier points and
+external originals. Encrypted projects use SQLCipher and age with the
+database password from capture time. **Unencrypted projects produce
+unencrypted copies.** Anyone with file access can read their books,
+attachments and saved credentials. Encrypting the live database later does
+not encrypt earlier copies. Remove them after verifying your replacement
+backup. Deletion does not erase external backups or guarantee secure erasure.
 
-**Settings → Data & storage** lists upgrade points separately. Review the
-point and confirm before replacing all books. The three newest upgrade
-copies are kept independently of chat activity. Failed upgrades or cleanup
-can leave additional copies. Old copies can contain deleted data and remain
-readable with their original password. A local restore point cannot protect
-against loss of the device.
+**Settings → Data & storage** shows each copy and the total size. Preview
+the replacement, then confirm it explicitly. An unencrypted copy cannot
+replace an encrypted project in the desktop. Delete individual points here
+to free space. The three newest migration copies rotate separately from the
+five AI copies. The last in-window copy is retired only after the migration
+passes its checks. Interruption or a cleanup failure can leave one extra
+copy until the next capture. Local copies can retain deleted data and cannot
+protect against device loss.
 
-If a project no longer opens, quit the app and preserve the original folder.
-Choose the archive from before the failed upgrade in the data root's
-`upgrade-checkpoints/` directory. Recover into an empty **separate** data
-root with a trusted compatible Kassiber binary. For example, in a terminal:
+Capture estimates the temporary database, archive, configuration and new
+attachment bytes, allows for framing and keeps a 64 MiB free-space reserve.
+A point contains a `.kassiber` archive and a matching `.files` folder.
+Identical attachments can share a verified private file through hard links
+within or between points with compatible encryption. They never link to the
+live tree. Without link support Kassiber saves a fresh copy. Each encrypted
+file has a random key in the password-encrypted index. Removing one point
+leaves other links intact. A shared file is freed with its last link.
+The total counts shared files once, so it can be smaller than the sum of
+the individual sizes. These are file lengths, excluding filesystem overhead.
+Portable manual exports remain self-contained.
+
+**Recovery when a project cannot open**
+
+1. Quit Kassiber and preserve the original project. In the data root's
+   `upgrade-checkpoints/` directory, keep the archive and its matching
+   `.files` directory together under their original names.
+2. Use `.files/recovery.json` to identify a candidate. This small, readable
+   record gives the capture time, reason, encryption mode, all-books scope,
+   attachment count, configuration flags, capture version, schema fingerprint,
+   format and archive SHA-256. The recorded project version can be absent or
+   reflect initialization. It cannot establish the last version used. Treat
+   the record as advisory. Do not send project files or passwords to an agent.
+3. Use a trusted Kassiber build that supports the point format. Replace the
+   example paths below with the actual archive and a new empty project.
 
 ```sh
 kassiber backup import /path/to/point.kassiber --install --target-data-root /path/to/recovered/data
 ```
 
-Use the project password from capture time for the archive prompt and again
-to unlock the recovered database. The import can install the archive without
-opening the damaged database. Inspect the recovered books before resuming
-work. Restoring a point from before an upgrade with the newer app may run
-the same migration again. Use the previous compatible version to inspect
-the original layout.
+For encrypted copies, enter the database password from capture time at the
+archive prompt and again when unlocking the recovered database. A plaintext
+point requires the explicit empty destination ending in `data` and no
+password. Import checks the archive against the metadata, the inner manifest,
+the attachment index and each restored file. Plaintext checksums detect
+corruption. They cannot authenticate a copy supplied by someone else.
+Only use your own trusted local copies. Earlier standalone encrypted points
+still import without a companion folder.
+
+Inspect the recovered books before resuming work. Opening them in the newer
+app may repeat the migration. If necessary, inspect the recovered database
+with the previous compatible version. Keep the damaged original until you
+verify the recovery.
 
 ### Automatic AI restore points
 
@@ -1316,12 +1346,13 @@ each approved MCP write, takes a local project snapshot before the action.
 This includes automatic approvals. A failed capture stops the write. A
 failed or no-op tool can still leave a point. Reads, rejected proposals,
 ordinary CLI commands and manual desktop edits do not trigger this mechanism.
-Unencrypted projects get no automatic copy.
+Unencrypted projects get no automatic AI copy.
 
-The writer reserves the database, makes a SQLCipher hot copy and streams
-it with managed attachments, `config/backends.env` and `config/settings.json`
-through in-process age encryption. Both layers use the database passphrase
-from capture time. No plaintext tar is created during capture. The archive
+The writer reserves the database and makes a SQLCipher hot copy. The age
+archive contains that copy, configuration and the attachment references.
+Points with attachments use the same encrypted companion storage described
+above. Both layers use the database passphrase from capture time.
+No plaintext tar is created during capture. The archive
 excludes exports, earlier points, external originals, OS keychain values
 and files a chat has only staged. Automatic capture does no network I/O.
 An unsupported file, a member over 4 GiB or insufficient space can block

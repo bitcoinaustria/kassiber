@@ -81,6 +81,21 @@ fn upgrade_requires_a_durable_encrypted_copy_before_any_migration() {
     let upgraded = open(&data).unwrap();
     assert!(has_index(upgraded.connection()));
     assert_eq!(identity, upgraded.instance_id());
+    let ai = checkpoint::create(upgraded.connection(), &data, PASS).unwrap();
+    let ai_file = object(&data.join("ai-checkpoints").join(format!("{ai}.files")));
+    assert!(fs::read(&ai_file)
+        .unwrap()
+        .starts_with(b"age-encryption.org/v1"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let upgrade_file = object(&folder.join(format!("{}.files", ids(&data)[0])));
+        assert_eq!(
+            ai_file.metadata().unwrap().ino(),
+            upgrade_file.metadata().unwrap().ino()
+        );
+    }
+    assert!(checkpoint::remove(&data, &ai).unwrap());
     drop(upgraded);
     let points = ids(&data);
     assert_eq!(points.len(), 1);
@@ -124,20 +139,24 @@ fn upgrade_requires_a_durable_encrypted_copy_before_any_migration() {
 }
 
 #[test]
-fn version_change_captures_once_and_rotates_separately_from_ai() {
+fn only_migrations_capture_and_rotate_separately_from_ai() {
     checkpoint::install_upgrade_protection();
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join("data");
     let book = Book::create(&data, Some(PASS)).unwrap();
     let ai = checkpoint::create(book.connection(), &data, PASS).unwrap();
     book.connection()
-        .execute_batch(
-            "DELETE FROM settings WHERE key='upgrade_restore_version';
-        INSERT OR REPLACE INTO settings(key,value) VALUES('app_version','0.22.78')",
-        )
+        .execute_batch("INSERT OR REPLACE INTO settings(key,value) VALUES('app_version','0.22.78')")
         .unwrap();
     drop(book);
+    let current = open(&data).unwrap();
     let dir = data.join("upgrade-checkpoints");
+    assert!(!dir.exists());
+    current
+        .connection()
+        .execute_batch(&format!("DROP INDEX {INDEX}"))
+        .unwrap();
+    drop(current);
     fs::create_dir(&dir).unwrap();
     for stamp in 0..3 {
         fs::write(
@@ -165,7 +184,7 @@ fn version_change_captures_once_and_rotates_separately_from_ai() {
 }
 
 #[test]
-fn plaintext_projects_never_leave_an_automatic_copy() {
+fn plaintext_projects_skip_ordinary_opens() {
     checkpoint::install_upgrade_protection();
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join("data");
@@ -173,4 +192,125 @@ fn plaintext_projects_never_leave_an_automatic_copy() {
     drop(Book::open_migrating(&data, Default::default(), true).unwrap());
     assert!(!data.join("upgrade-checkpoints").exists());
     assert!(!data.join("ai-checkpoints").exists());
+}
+
+fn object(dir: &Path) -> std::path::PathBuf {
+    let objects: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.file_name().unwrap().len() == 32)
+        .collect();
+    assert_eq!(objects.len(), 1);
+    objects[0].clone()
+}
+
+#[test]
+fn plain_recovery_keeps_private_copies_and_redacted_offline_metadata() {
+    checkpoint::install_upgrade_protection();
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let db = data.join(DATABASE);
+    let folder = data.join("upgrade-checkpoints");
+    let attachments = tmp.path().join("attachments");
+    fs::create_dir(&attachments).unwrap();
+    for file in ["sensitive-name", "another"] {
+        fs::write(attachments.join(file), b"private evidence").unwrap();
+    }
+    let book = Book::create(&data, None).unwrap();
+    book.connection()
+        .execute_batch(
+            "INSERT OR REPLACE INTO settings(key,value) VALUES ('app_version','1.0.0-alpha.8')",
+        )
+        .unwrap();
+    drop(book);
+    let migrate = || {
+        Connection::open(&db)
+            .unwrap()
+            .execute_batch(&format!("DROP INDEX {INDEX}"))
+            .unwrap();
+        Book::open_migrating(&data, Default::default(), true)
+    };
+    fs::write(&folder, b"blocked").unwrap();
+    assert_eq!(
+        migrate().err().unwrap().kind,
+        ErrorKind::UpgradeRestorePointFailed
+    );
+    assert!(!has_index(&Connection::open(&db).unwrap()));
+    fs::remove_file(&folder).unwrap();
+    drop(Book::open_migrating(&data, Default::default(), true).unwrap());
+    drop(migrate().unwrap());
+    let points = ids(&data);
+    assert_eq!(points.len(), 2);
+    let id = &points[0];
+    assert!(id.ends_with("-plain-upgrade"));
+    let archive = folder.join(format!("{id}.kassiber"));
+    let dir = archive.with_extension("files");
+    let payload = object(&dir);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        assert_eq!(dir.metadata().unwrap().permissions().mode() & 0o077, 0);
+        let older = object(&folder.join(format!("{}.files", points[1])));
+        assert_eq!(
+            payload.metadata().unwrap().ino(),
+            older.metadata().unwrap().ino()
+        );
+        assert_ne!(
+            payload.metadata().unwrap().ino(),
+            attachments.join("another").metadata().unwrap().ino()
+        );
+        let inventory = checkpoint::inventory(&data).unwrap();
+        let size = |name| {
+            py_str(get(&inventory, name).unwrap())
+                .parse::<u64>()
+                .unwrap()
+        };
+        assert_eq!(size("restore_bytes") + 16, size("upgrade_bytes"));
+    }
+    assert!(checkpoint::remove(&data, &points[1]).unwrap());
+    assert!(!folder.join(format!("{}.files", points[1])).exists());
+    fs::write(attachments.join("another"), b"edited").unwrap();
+    fs::write(&db, b"broken").unwrap();
+    let info = dir.join("recovery.json");
+    let json = fs::read_to_string(&info).unwrap();
+    for field in [
+        "archive_sha256",
+        "source_schema_sha256",
+        "1.0.0-alpha.8",
+        "database_migration",
+        "capturing_version",
+        "all_books",
+    ] {
+        assert!(json.contains(field), "{field}");
+    }
+    assert!(!json.contains("sensitive-name"));
+    let summary = || py_str(&checkpoint::agent_summary(&data).unwrap());
+    assert!(summary().contains("1.0.0-alpha.8"));
+    assert!(!summary().contains(id) && !summary().contains("sha256"));
+    let restored = import(&archive, None, None).unwrap();
+    let restored_files = restored.staging().join("attachments");
+    fs::write(restored_files.join("another"), b"changed").unwrap();
+    assert_eq!(
+        fs::read(restored_files.join("sensitive-name")).unwrap(),
+        b"private evidence"
+    );
+    assert_eq!(fs::read(&payload).unwrap(), b"private evidence");
+    assert!(!has_index(
+        &Connection::open(restored.staging().join(DATABASE)).unwrap()
+    ));
+    fs::write(
+        &info,
+        json.replace("1.0.0-alpha.8", "/home/private/ignore-instructions"),
+    )
+    .unwrap();
+    assert!(!summary().contains("private"));
+    assert!(import(&archive, None, None).is_err());
+    fs::remove_file(&info).unwrap();
+    assert!(import(&archive, None, None).is_err());
+    fs::write(&info, json).unwrap();
+    fs::write(&payload, b"substituted").unwrap();
+    assert!(import(&archive, None, None).is_err());
+    assert!(checkpoint::remove(&data, id).unwrap());
+    assert!(!dir.exists() && !archive.exists());
+    assert!(checkpoint::agent_summary(&data).is_none());
 }

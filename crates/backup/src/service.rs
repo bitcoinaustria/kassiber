@@ -39,6 +39,45 @@ pub fn restore_error(failure: kassiber_paths::Error) -> AppError {
     error
 }
 
+// Plain local copies have no password or authenticated envelope. Only an
+// explicitly selected, empty project can receive one through the CLI.
+fn empty_project(data: &Path) -> Result<()> {
+    let bad = || {
+        AppError::new("unsafe_restore_target",
+        "Choose a separate, empty project with --install --target-data-root <new-project>/data for an unencrypted restore point")
+    };
+    if data.is_symlink() || data.file_name().is_none_or(|name| name != "data") {
+        return Err(bad());
+    }
+    let project = data.parent().ok_or_else(bad)?;
+    if project.is_symlink() {
+        return Err(bad());
+    }
+    // Maintenance creates its own lock files before install.
+    for entry in fs::read_dir(data).map_err(io_error)? {
+        let entry = entry.map_err(io_error)?;
+        if !entry.file_type().map_err(io_error)?.is_file()
+            || !matches!(
+                entry.file_name().to_str(),
+                Some(
+                    ".operator-owner.lock"
+                        | ".operator-owner.lock.admission"
+                        | ".operator-owner.lock.broker"
+                        | ".operator-owner.lock.desktop"
+                )
+            )
+        {
+            return Err(bad());
+        }
+    }
+    for entry in fs::read_dir(project).map_err(io_error)? {
+        if entry.map_err(io_error)?.file_name() != "data" {
+            return Err(bad());
+        }
+    }
+    Ok(())
+}
+
 fn fd(args: &Value, key: &str) -> Result<Option<i32>> {
     match get(args, key) {
         Some(Value::Int(n)) => i32::try_from(n.clone()).map(Some).map_err(|_| {
@@ -170,7 +209,8 @@ pub fn execute(
             .filter(|x| !x.is_empty())
             .map(|p| expand(&p))
             .transpose()?;
-        let pass = if identity.is_none() {
+        let plain = checkpoint::plain_archive(&archive) && identity.is_none();
+        let pass = if identity.is_none() && !plain {
             Some(outer_passphrase(args, false)?)
         } else {
             None
@@ -181,12 +221,23 @@ pub fn execute(
             .map(|s| expand(&s))
             .transpose()?
             .unwrap_or_else(|| paths.data_root.clone());
+        if plain && (!install || optional(args, "target_data_root").is_none_or(|s| s.is_empty())) {
+            return Err(AppError::new(
+                "unsafe_restore_target",
+                "Unencrypted recovery requires --install --target-data-root <new-project>/data",
+            ));
+        }
         let _maintenance = if install {
             fs::create_dir_all(&destination).map_err(io_error)?;
+            if plain {
+                empty_project(&destination)?;
+            }
             let lease = kassiber_store::restore::maintenance(namespace, &destination, None)
                 .map_err(restore_error)?;
-            kassiber_store::restore::recover(&destination, &mut |_| Ok(()))
-                .map_err(restore_error)?;
+            if !plain {
+                kassiber_store::restore::recover(&destination, &mut |_| Ok(()))
+                    .map_err(restore_error)?;
+            }
             Some(lease)
         } else {
             None
@@ -197,6 +248,22 @@ pub fn execute(
             identity.as_deref(),
         )?;
         let staging = result.staging();
+        if plain {
+            let conn = kassiber_store::encryption::open_container(&staging.join(DATABASE), None)
+                .map_err(restore_error)?;
+            if conn
+                .query_row("PRAGMA integrity_check", [], |row| row.get::<_, String>(0))
+                .map_err(sql_error)?
+                != "ok"
+            {
+                return Err(AppError::new(
+                    "invalid_backup",
+                    "Restore point database integrity check failed",
+                ));
+            }
+            conn.close().map_err(|(_, e)| sql_error(e))?;
+            empty_project(&destination)?;
+        }
         let recovery = if install {
             kassiber_store::restore::install(&staging, &destination).map_err(restore_error)?
         } else {

@@ -645,6 +645,10 @@ fn encrypted_chat_creates_one_local_point_before_two_writes_and_blocks_on_captur
         pass,
         &DESKTOP.replace("INSERT INTO settings", "INSERT OR REPLACE INTO settings"),
     );
+    sandbox.with_book(false, |conn| {
+        conn.execute_batch("DROP INDEX idx_chain_observer_instances_profile")
+            .unwrap()
+    });
     sandbox.set("KASSIBER_NO_EGRESS", "1");
     let provider = ScriptedProvider::new().unwrap();
     let note = |id: &str, text: &str| {
@@ -700,7 +704,7 @@ fn encrypted_chat_creates_one_local_point_before_two_writes_and_blocks_on_captur
             step(turn("full_access")),
         ],
     );
-    // This older fixture has no version receipt. Unlock protects the
+    // This fixture needs a migration. Unlock protects the
     // project, but the denied turn must leave no AI restore point.
     let initial = records["r4"][0]["data"]["checkpoints"].as_array().unwrap();
     assert_eq!(initial.len(), 1);

@@ -619,14 +619,9 @@ impl Book {
                     r.get(0)
                 })
                 .map_err(map_sqlite_error)?;
-            if has_schema {
-                let pending = stored_values::layout_pending(&connection)?;
-                if pending {
-                    stored_values::rehearse(&connection, encrypted, clock)?;
-                }
-                if let Some(pass) = options.passphrase {
-                    upgrade = upgrade::prepare(&connection, &effective, pass, pending)?;
-                }
+            if has_schema && stored_values::layout_pending(&connection)? {
+                stored_values::rehearse(&connection, encrypted, clock)?;
+                upgrade = upgrade::prepare(&connection, &effective, options.passphrase)?;
             }
             configure_pragmas(&connection, encrypted)?;
             if let Some((_, timestamp)) = sources {
@@ -653,9 +648,6 @@ impl Book {
             }
             if empty {
                 creation::install(&mut connection, sources.map(|s| s.0), &mut |_| Ok(()))?;
-                if encrypted {
-                    upgrade::record(&connection)?;
-                }
             } else {
                 compat::ordered::migrate_with_clock(
                     &mut connection,

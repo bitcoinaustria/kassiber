@@ -712,8 +712,9 @@ starts from `0d4fbc28`; the complete service slice remains open.
 - [ ] Encrypt managed evidence for encrypted projects. Keep file keys and
   references in SQLCipher, stream authenticated files through a shared store,
   and verify migration, crash recovery, backup, rotation and deletion. Preserve
-  independent attachment identities. Measure duplicate bytes before sharing
-  immutable encrypted files across restore points. Keep explicit exports portable.
+  independent attachment identities. Keep explicit exports portable.
+- [x] Share verified attachment copies across compatible restore points, show
+  total storage and retain recovery metadata before database migrations.
 - [ ] Consider attachment content hashes in a future backup format/product
   change. The current Python-compatible manifest records only file counts;
   this Rust port deliberately retains that behavior.

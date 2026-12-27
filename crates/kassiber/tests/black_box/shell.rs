@@ -13,22 +13,6 @@ pub const KEY: &str = "R5 workspace synthetic '🔑";
 /// shell module.
 pub const PROJECT_NOW: &str = "2030-01-02T03:04:05Z";
 
-/// New encrypted projects carry one version receipt the historical shell
-/// never wrote. Assert it separately, then compare every other row verbatim.
-pub fn check_new_encrypted_project(dump: &str) -> String {
-    let receipt = format!(
-        "settings: key=t:\"upgrade_restore_version\" | value=t:\"{}\"\n",
-        kassiber_store::version::package()
-    );
-    assert_eq!(
-        dump.lines()
-            .filter(|line| *line == receipt.trim_end())
-            .count(),
-        1
-    );
-    dump.replacen(&receipt, "", 1)
-}
-
 /// The shell tests' environment: the strict egress guard, the product
 /// switch, and fixed setup, secrets and project clocks.
 pub fn shell(sandbox: &mut Sandbox) {
@@ -455,12 +439,7 @@ fn test_secrets_init_matches_python_and_migrates_dotenv_credentials() {
         assert_eq!(responses[3]["data"]["encrypted"], true);
         t.section("files", &sandbox.scrub(&files(&sandbox)));
         sandbox.passphrase = Some(KEY.to_owned());
-        if existing {
-            t.dump(&sandbox, "after the session");
-        } else {
-            let rows = check_new_encrypted_project(&sandbox.dump());
-            t.section("book after the session", &sandbox.scrub(&rows));
-        }
+        t.dump(&sandbox, "after the session");
         // Without a stored backend row the secret stays in the env file.
         let env = std::fs::read_to_string(&env_file).unwrap();
         assert_eq!(env.contains("hunter2"), !existing);

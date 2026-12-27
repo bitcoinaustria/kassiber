@@ -2761,14 +2761,19 @@ The inventory reports `database_encrypted` for the open project and
 groups upgrade points first. Their IDs end in `-upgrade`
 and their `upgrade` field is true. The fields `upgrade_bytes`,
 `upgrade_limit` and `upgrade_retention_pending` describe these copies.
-The existing byte total and limit remain specific to AI points.
-Both use the same local preview, confirmation and deletion paths.
+The `checkpoint_bytes` and `limit` fields remain specific to AI points.
+Each row reports `encrypted`. Per-point and category sizes include the
+full attachment payload. `restore_bytes` totals the two groups with shared
+attachment objects counted once. Both groups use the same confirmation
+and deletion paths.
 
 To preview an [upgrade](privacy-and-security.md#upgrade-restore-points)
 or [AI restore point](privacy-and-security.md#automatic-ai-restore-points),
-send `ui.backup.preview` with `checkpoint_id` and `database_passphrase_secret`
-from capture time. The daemon resolves the identifier in the local project
-and verifies the encrypted manifest against the directory and identifier.
+send `ui.backup.preview` with `checkpoint_id`. Encrypted points also require
+`database_passphrase_secret` from capture time. Only project-local
+`-plain-upgrade` points can skip this password and they require a plaintext
+target. The daemon checks the manifest against the directory and identifier
+and verifies the companion files before exposing the preview.
 The preview includes current and incoming counts of wallets, transactions,
 attachment records and journal quarantines across all books. Counts alone
 cannot show edited fields, ownership changes or tax effects. The normal
