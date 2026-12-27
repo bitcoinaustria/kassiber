@@ -764,12 +764,13 @@ opening the installer each take a separate click.
   attempt if it fails.
   **Back to update** keeps your package selection. The GitHub link opens
   the full notes in your browser and is also available when there is no excerpt.
-- **Upgrade restore points.** Installing the app leaves books alone. On first
-  unlock after an update, Kassiber saves a local restore point for the whole
-  encrypted project before upgrading it. If saving fails, the upgrade stops.
-  Review, restore or delete the last three copies in **Settings → Data &
-  storage**. Unencrypted books have no automatic copies. See
-  [recovery without opening the project](privacy-and-security.md#upgrade-restore-points).
+- **Upgrade restore points.** Installing the app leaves books alone. Before a
+  pending database migration Kassiber saves the whole project locally.
+  If saving fails, the migration stops. **Settings → Data & storage** lists
+  the last three points, the total space used and controls to preview,
+  confirm or delete a copy. Unencrypted books produce unencrypted copies,
+  which can include credentials. Encrypting the project later leaves those
+  copies readable. See [recovery without opening the project](privacy-and-security.md#upgrade-restore-points).
 - **Download & verify.** The dialog shows the version and suggests a desktop
   package for this computer. When the package type is unclear, choose by
   system or installation scope. You can change the selection, read the

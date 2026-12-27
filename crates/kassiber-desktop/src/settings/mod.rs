@@ -2102,12 +2102,25 @@ pub const SCENES: &[crate::app::Scene] = &[
             "summary": [{"pair": "BTC-EUR", "first_timestamp": "2025-01-01T00:00:00Z", "last_timestamp": "2025-01-01T23:59:00Z", "samples": 1440, "granularity": "minute"}],
         }));
     }),
+    ("settings-data-plain-upgrades", |a| {
+        open_scene(a, DATA);
+        a.settings.backup.inventory_ticket = None;
+        a.settings.backup.inventory = Some(json!({
+            "database_encrypted": false,
+            "restore_bytes": 23330816,
+            "upgrade_bytes": 30932992, "checkpoint_bytes": 0,
+            "checkpoints": [
+                {"id":"1798239600000-00000000000000000000000000000001-plain-upgrade","size_bytes":15859712,"upgrade":true,"encrypted":false},
+                {"id":"1795215600000-00000000000000000000000000000002-plain-upgrade","size_bytes":15073280,"upgrade":true,"encrypted":false}
+            ]
+        }));
+    }),
     ("settings-data-upgrades", |a| {
         open_scene(a, DATA);
         a.settings.backup.inventory_ticket = None;
         a.settings.backup.inventory = Some(json!({
             "database_encrypted": true,
-            "upgrade_bytes": 15859712, "checkpoint_bytes": 0,
+            "restore_bytes":15859712, "upgrade_bytes": 15859712, "checkpoint_bytes": 0,
             "checkpoints": [{"id":"1798239600000-00000000000000000000000000000001-upgrade","size_bytes":15859712,"upgrade":true}]
         }));
     }),

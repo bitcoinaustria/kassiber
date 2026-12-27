@@ -261,7 +261,7 @@ notes change or a legacy manifest lacks the file, the update check omits
 the excerpt and still offers independently authenticated packages.
 
 Use a standalone `### Breaking changes` or `### Backup required` heading
-for a localized explanation of automatic restore points for encrypted books
+for a localized explanation of automatic restore points before database migrations
 (`upgrade_warning` is `backup`). For a specific
 critical instruction use exactly one `### Upgrade warning` section with a
 single plain bullet of at most 96 UTF-8 bytes. Use letters, numbers,

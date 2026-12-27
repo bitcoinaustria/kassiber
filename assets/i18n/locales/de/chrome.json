@@ -99,7 +99,7 @@
       "failedTitle": "Update-Prüfung fehlgeschlagen",
       "unverifiedTitle": "Dieses Release ist nicht geprüft",
       "signedHelp": "Kassiber hat die Paketliste mit den in die App eingebauten Release-Schlüsseln geprüft.",
-      "backup": "Vor dem Upgrade verschlüsselter Bücher erstellt Kassiber einen lokalen Wiederherstellungspunkt.",
+      "backup": "Vor einer Datenbankmigration speichert Kassiber eine lokale Kopie. Unverschlüsselte Bücher bleiben unverschlüsselt.",
       "notesUnavailable": "Die Versionshinweise konnten nicht geprüft werden. Wichtige Hinweise zum Upgrade fehlen möglicherweise.",
       "howItWorks": "Mit „Laden und prüfen“ lädt Kassiber diese Datei von GitHub und prüft sie anhand der signierten Version. Du entscheidest, wann du sie öffnest.",
       "checkDownload": "Download prüfen",

@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **Desktop updates** show verified release notes and suggest a package for your computer. Click **Download & verify** to follow its progress and check the file against the signed release. Opening the installer takes a separate click.
-- **Upgrade restore points** protect all books in an encrypted project before the new version upgrades it. Review the last three local copies in **Settings → Data & storage**.
+- **Upgrade restore points** save all books locally before a database migration. Unencrypted books stay unencrypted. Review storage, preview a restore or delete older copies in **Settings → Data & storage**.
 - **Release verification** covers the signed Git tag, exact source revision, changelog, proof archive and all packages. Each release uses the same authorized key for the tag and manifest.
 
 ## 1.0.0-alpha.8

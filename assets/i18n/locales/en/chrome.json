@@ -99,7 +99,7 @@
       "failedTitle": "Couldn't check for updates",
       "unverifiedTitle": "This release isn't verified",
       "signedHelp": "Kassiber verified the package list with the release keys built into the app.",
-      "backup": "Before an upgrade, Kassiber saves a local restore point for encrypted books.",
+      "backup": "Kassiber saves a local copy before migrating your database. Unencrypted books stay unencrypted.",
       "notesUnavailable": "Release notes couldn’t be verified. Important upgrade instructions may be missing.",
       "howItWorks": "Click Download & verify to get this file from GitHub and check it against the signed release. You decide when to open it.",
       "checkDownload": "Check a download",
