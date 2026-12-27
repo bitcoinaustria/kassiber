@@ -499,7 +499,16 @@ fn main() {
         } else {
             &[]
         },
-        ..AppSpec::new("Kassiber", persist::window::FALLBACK_SIZE, App::new, view)
+        ..AppSpec::new(
+            "Kassiber",
+            persist::window::FALLBACK_SIZE,
+            || {
+                // Setup creates localized defaults before the first view runs.
+                i18n::set_lang(persist::launch_language());
+                App::new()
+            },
+            view,
+        )
     })
     .font_smoothing(rune::FontSmoothing::Off)
     // The shell draws its own 40 pt title bar (WINDOW_TITLEBAR_HEIGHT_PX). Declaring it gives the

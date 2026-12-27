@@ -226,14 +226,14 @@
         "provide": "Sync all involved Liquid wallets or connect the wallet that received the rest."
       },
       "recordedAuthorityConflict": {
-        "title": "One side comes from a file, the other from the chain",
-        "why": "Only one side of this transfer is confirmed by a chain sync; the other side is an imported record, so Kassiber books neither a payment nor a move between your wallets on its own.",
-        "provide": "Link it to the matching receipt in the matching tools. If the side from a file is out of date, syncing that wallet can confirm it from the chain."
+        "title": "This transfer needs more evidence",
+        "why": "The records do not establish how much moved between your wallets. A difference between the amounts could include a payment or a fee.",
+        "provide": "Check the send and receipt before linking them. If a wallet has a chain backend, sync it to check the amounts and fee."
       },
       "unlinkedAutomaticPair": {
-        "title": "You unlinked this send from {{wallet}}",
-        "why": "You removed its automatic link. The coins arrived in a wallet you own, so Kassiber can't book it as a payment, and tax reports wait until you say what it was.",
-        "provide": "If it was your own move, link it back. If it arrived somewhere else, link it to that receipt."
+        "title": "You unlinked this transfer involving {{wallet}}",
+        "why": "You removed the automatic link between a send and a receipt. Tax reports wait until you confirm how the coins moved.",
+        "provide": "Restore the link if it was correct, or choose the matching transaction."
       },
       "chronologyMismatch": {
         "title": "Transfer arrives before it leaves",
@@ -463,7 +463,7 @@
       "ownedFanout": {
         "title": "Payment to several own wallets does not add up",
         "why": "This transaction sends to several of your wallets, but the recorded receipts do not match the amounts.",
-        "provide": "Sync or connect every receiving wallet, or link the receipts in the matching tools."
+        "provide": "Sync or connect every wallet involved, or link the receipts in the matching tools."
       },
       "pairAmbiguous": {
         "title": "The link is ambiguous",

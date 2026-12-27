@@ -113,6 +113,7 @@ fn legs(
     shared: &Shared,
     rows: &[Value],
     context: &Context,
+    file_round: bool,
 ) -> Option<(Vec<Leg>, Vec<Leg>, Vec<String>)> {
     let (mut senders, mut receivers, mut zero) = (Vec::new(), Vec::new(), Vec::new());
     let mut event = None;
@@ -125,7 +126,7 @@ fn legs(
             continue;
         }
         let observation = context.observations.get(&id)?;
-        if !codec::truth(&observation["authoritative_chain_observation"])
+        if (!file_round && !codec::truth(&observation["authoritative_chain_observation"]))
             || *event.get_or_insert_with(|| observation["event_key"].clone())
                 != observation["event_key"]
         {
@@ -199,7 +200,14 @@ pub(super) fn compile(
 ) -> Result<Compiled, String> {
     let mut result = Compiled::default();
     let rows = snapshot.rows();
-    let judged = shared::judge(rows, snapshot)?;
+    let mut judged = shared::judge(rows, snapshot)?;
+    let mut offline = BTreeSet::new();
+    for (id, round) in super::wasabi::rounds(snapshot) {
+        if let std::collections::btree_map::Entry::Vacant(slot) = judged.entry(id.clone()) {
+            offline.insert(id);
+            slot.insert(Ok(round));
+        }
+    }
     if judged.is_empty() {
         return Ok(result);
     }
@@ -255,7 +263,9 @@ pub(super) fn compile(
         if lifecycle && !ids.iter().all(|id| samourai.contains(id)) {
             continue;
         }
-        let Some((senders, receivers, zero)) = legs(&shared, rows, context) else {
+        let Some((senders, receivers, zero)) =
+            legs(&shared, rows, context, offline.contains(&txid))
+        else {
             continue;
         };
         let sent: i128 = senders.iter().map(|leg| leg.msat).sum();

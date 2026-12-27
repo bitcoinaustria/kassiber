@@ -546,7 +546,7 @@ pub fn cause_key(reason: &str, evidence: &Value, detail: &Value) -> Option<&'sta
     reason_cause(reason)
 }
 
-/// `unlinkedAutomaticPair`: a held send whose automatic link the owner removed, which the daemon
+/// `unlinkedAutomaticPair`: a held leg whose automatic link the owner removed, which the daemon
 /// offers to link back (asked as the question it leaves open, as Transfers asks it).
 pub fn unlinked_automatic_pair(reason: &str, actions: &[Action]) -> bool {
     reason == "recorded_transfer_authority_conflict"

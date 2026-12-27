@@ -292,6 +292,18 @@ pub(super) fn prepare_with_samourai<'a>(
 ) -> Result<Prepared<'a>, String> {
     let _span = crate::timing::span("interpretation.prepare");
     let mut handled = recorded::resolved_ids(&recorded, context, true);
+    // Keep an observed send and its keyed Wasabi receipt together for
+    // the pair compiler. Deriving an output here would replace the send
+    // with a synthetic leg before the graph and file can be compared.
+    // Leave stale observations with the pair too, so both sides are held.
+    for pair in &recorded {
+        if pairs::source_name(pair) == "row_matched"
+            && super::wasabi::keyed(&pair["in"])
+            && !pair["out"]["observation_authority_version"].is_null()
+        {
+            handled.extend(super::holds::anchors(pair));
+        }
+    }
     handled.extend(reserved.iter().cloned());
     handled.extend(array(&samourai["touched_ids"]).iter().map(codec::text));
     let eligible = snapshot.owned_index.is_some()

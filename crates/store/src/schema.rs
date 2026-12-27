@@ -100,6 +100,7 @@ pub fn verify(conn: &Connection) -> Result<()> {
                     "reviewed-residual-network-fee-v1",
                     "stored-total-prices-v1",
                     "shared-transactions-v1",
+                    crate::semantics::WASABI_LEGS_AUDIT,
                     crate::semantics::SAME_WALLET_HISTORY,
                     crate::semantics::RATE_WINDOW_AUDIT,
                     crate::semantics::WALLET_DISPOSAL_SLICES,

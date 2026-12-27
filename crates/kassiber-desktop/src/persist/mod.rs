@@ -26,6 +26,7 @@ use rune::Tx;
 use serde_json::{Map, Value, json};
 
 use crate::app::App;
+use crate::i18n::Lang;
 use model::{Sort, UiPrefs};
 use window::Frame;
 
@@ -65,6 +66,11 @@ fn loaded() -> &'static Loaded {
 /// The saved frame for the window factory (see `window::run`).
 pub fn launch_window() -> Option<Frame> {
     loaded().window
+}
+
+/// The native menu is installed before the first window. Both use the same launch choice.
+pub fn launch_language() -> Lang {
+    loaded().prefs.launch_language(rune::extra_args())
 }
 
 /// `app.persist`: the saver's state.
@@ -170,7 +176,8 @@ fn apply(app: &mut App, p: &UiPrefs) {
     app.secrets.asked = crate::secrets::BookSet::from_keys(p.touch_id_asked.clone());
     app.secrets.saved = crate::secrets::BookSet::from_keys(p.touch_id_saved.clone());
     let a = &mut app.prefs;
-    a.lang = p.lang;
+    a.language_choice = p.lang;
+    a.lang = p.launch_language(rune::extra_args());
     a.currency = p.currency;
     a.theme = p.theme;
     a.privacy = p.privacy;
@@ -386,7 +393,7 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
     let table_sorts = capture_sorts(app);
     let selection = crate::demo::persisted_selection(app);
     UiPrefs {
-        lang: a.lang,
+        lang: a.language_choice,
         currency: a.currency,
         theme: a.theme,
         privacy: crate::osleaks::screen::saved_privacy(a.privacy),
@@ -497,6 +504,14 @@ fn document(app: &App, store: &mut Store, clock: Option<f64>) -> Document {
 }
 
 impl UiPrefs {
+    fn launch_language(&self, args: &[String]) -> Lang {
+        crate::app::flag(args, "--lang")
+            .as_deref()
+            .and_then(Lang::parse)
+            .or(self.lang)
+            .unwrap_or_else(Lang::system)
+    }
+
     /// An unexpected stop after a settled edit must not restore an older policy.
     fn policy_changed(&self, old: &Self) -> bool {
         self.lock != old.lock
@@ -688,20 +703,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_language_chosen_in_the_ui_is_remembered() {
+        let mut app = crate::app::tests::quiet_app();
+        let mut store = Store::default();
+        let automatic = UiPrefs::read(&json!({}));
+        assert_eq!(automatic.lang, None);
+        assert_eq!(automatic.launch_language(&[]), Lang::system());
+        app.prefs.lang = automatic.launch_language(&["--lang".into(), "de-CH".into()]);
+        assert_eq!(app.prefs.lang, Lang::DeCh);
+        assert_eq!(capture(&app, &mut store).lang, None);
+
+        for choice in Lang::ALL {
+            app.prefs.choose_language(Some(choice));
+            let saved = capture(&app, &mut store);
+            assert_eq!(saved.launch_language(&[]), choice);
+            assert_eq!(
+                saved.launch_language(&["--lang".into(), "de-DE".into()]),
+                Lang::DeDe
+            );
+            assert_eq!(saved.lang, Some(choice));
+        }
+        app.prefs.choose_language(None);
+        assert_eq!(app.prefs.lang, Lang::system());
+        let mut doc = Map::new();
+        capture(&app, &mut store).write(&mut doc);
+        assert!(doc["ui"].get("lang").is_none());
+    }
+
+    #[test]
     fn frames_keep_only_the_latest_edit_while_disk_is_busy() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("prefs.json");
         let mut app = crate::app::tests::quiet_app();
         let mut store = Store::default();
         store.path = Some(path.clone());
-        app.prefs.lang = crate::i18n::Lang::En;
+        app.prefs.choose_language(Some(Lang::En));
         store.written = Some(Arc::new(document(&app, &mut store, None)));
         let (resume, wait) = std::sync::mpsc::channel();
         store.writing = Some(std::thread::spawn(move || {
             wait.recv_timeout(Duration::from_secs(5)).is_ok()
         }));
         app.persist = store;
-        app.prefs.lang = crate::i18n::Lang::De;
+        app.prefs.choose_language(Some(Lang::De));
         let mut tx = Tx::default();
         poll(&mut app, &mut tx);
         app.clock += DEBOUNCE + 1.0;
@@ -717,7 +760,7 @@ mod tests {
         assert!(app.persist.pending.is_none());
         app.persist.finish_write();
         let saved = UiPrefs::read(&file::read(&path).unwrap());
-        assert_eq!(saved.lang, crate::i18n::Lang::De);
+        assert_eq!(saved.lang, Some(Lang::De));
         assert_eq!(saved.nav_collapsed, app.prefs.nav_collapsed);
     }
 
@@ -728,21 +771,21 @@ mod tests {
         let mut app = crate::app::tests::quiet_app();
         let mut store = Store::default();
         store.path = Some(path.clone());
-        app.prefs.lang = crate::i18n::Lang::En;
+        app.prefs.choose_language(Some(Lang::En));
         let old = document(&app, &mut store, None);
         store.submit(old);
-        app.prefs.lang = crate::i18n::Lang::De;
+        app.prefs.choose_language(Some(Lang::De));
         let latest = document(&app, &mut store, None);
         store.flush_latest(latest);
-        app.prefs.lang = crate::i18n::Lang::En;
+        app.prefs.choose_language(Some(Lang::En));
         store.pending = Some((document(&app, &mut store, None), 10.0));
-        app.prefs.lang = crate::i18n::Lang::De;
+        app.prefs.choose_language(Some(Lang::De));
         app.persist = store;
         flush(&mut app);
         drop(app);
         assert_eq!(
             UiPrefs::read(&file::read(&path).unwrap()).lang,
-            crate::i18n::Lang::De
+            Some(Lang::De)
         );
     }
 
@@ -947,7 +990,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("prefs.json");
         let mut app = crate::app::tests::quiet_app();
-        app.prefs.lang = crate::i18n::Lang::De;
+        app.prefs.choose_language(Some(Lang::De));
         let mut store = Store::default();
         store.path = Some(path.clone());
         let doc = document(&app, &mut store, None);
@@ -962,7 +1005,7 @@ mod tests {
         );
         assert_eq!(
             UiPrefs::read(&file::read(&path).unwrap()).lang,
-            crate::i18n::Lang::De
+            Some(Lang::De)
         );
     }
 }

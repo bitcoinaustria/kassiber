@@ -148,6 +148,7 @@
     },
     "language": {
       "title": "Language",
+      "system": "System",
       "description": "The language of the interface."
     }
   },

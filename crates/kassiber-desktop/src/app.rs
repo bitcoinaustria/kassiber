@@ -83,6 +83,8 @@ pub struct Prefs {
     pub wallet_icons:
         std::sync::Arc<std::collections::BTreeMap<String, crate::wallets::icon::Choice>>,
     pub lang: crate::i18n::Lang,
+    /// Only an explicit choice is saved. The effective language can also come from the OS or --lang.
+    pub language_choice: Option<crate::i18n::Lang>,
 }
 
 /// The UI scale a fresh install starts at and ⌘0 returns to: 100 % (owner feedback; the web's
@@ -106,11 +108,17 @@ impl Default for Prefs {
             right_panel_open: false,
             wallet_icons: Default::default(),
             lang: crate::i18n::Lang::En,
+            language_choice: None,
         }
     }
 }
 
 impl Prefs {
+    pub fn choose_language(&mut self, choice: Option<crate::i18n::Lang>) {
+        self.language_choice = choice;
+        self.lang = choice.unwrap_or_else(crate::i18n::Lang::system);
+    }
+
     pub fn hide_sensitive(&self) -> bool {
         self.privacy != Privacy::Normal
     }
@@ -727,12 +735,6 @@ impl App {
         };
         // What the last launch left (preferences, page); launch flags and scenes override it.
         crate::persist::restore(&mut app);
-        if let Some(lang) = flag(args, "--lang")
-            .as_deref()
-            .and_then(crate::i18n::Lang::parse)
-        {
-            app.prefs.lang = lang;
-        }
         if let Some(theme) = flag(args, "--theme") {
             app.prefs.theme = if theme == "light" {
                 ThemeMode::Light

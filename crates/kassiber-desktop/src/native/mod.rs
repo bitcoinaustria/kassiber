@@ -93,6 +93,8 @@ pub fn claim_instance() -> bool {
 /// The menu items, the link hook, and Rune's labels on the app.
 pub fn install(app: rune::App<App>) -> rune::App<App> {
     let _ = HANDLE.set(app.handle());
+    let lang = crate::persist::launch_language();
+    LABELS_LANG.store(encode_lang(lang), Ordering::Relaxed);
     rune::set_labels(|label| {
         menu::rune_label(label, decode_lang(LABELS_LANG.load(Ordering::Relaxed)))
     });
@@ -103,7 +105,7 @@ pub fn install(app: rune::App<App>) -> rune::App<App> {
         has_workspace: true,
         locked: false,
         in_settings: false,
-        lang: Lang::En,
+        lang,
         wallet: Default::default(),
     };
     let mut app = app.on_open_url(on_open_url);

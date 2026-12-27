@@ -864,14 +864,34 @@ pub(super) fn load_payload(payload: Py) -> Result<Bundle, AppError> {
     let history_rows = list(&payload, HISTORY)?;
     let coin_sections = present(&payload, COINS) || present(&payload, UNSPENT);
     let mut coins: Vec<Py> = vec![];
+    let mut duplicates = BTreeMap::new();
     for row in list(&payload, COINS)?
         .iter()
         .chain(list(&payload, UNSPENT)?.iter())
     {
-        let row = coin(row)?;
+        let mut row = coin(row)?;
         if let Some(i) = coins.iter().position(|c| {
             field(c, "txid") == field(&row, "txid") && field(c, "vout") == field(&row, "vout")
         }) {
+            // Only wholly addressless display rows retain legacy amount
+            // precedence. Preserve every spend assertion and never let a
+            // final addressless row erase ownership evidence.
+            let changed = duplicates.entry(i).or_insert(false);
+            *changed |= field(&coins[i], "amount_sats") != field(&row, "amount_sats");
+            let address = field(&coins[i], "address");
+            let next = field(&row, "address");
+            if field(&coins[i], "spent_by") != field(&row, "spent_by")
+                || (*changed && (truthy(address) || truthy(next)))
+                || (truthy(address) && truthy(next) && address != next)
+            {
+                return Err(AppError::new(
+                    "validation",
+                    "Conflicting Wasabi coin records for the same output.",
+                ));
+            }
+            if truthy(address) && !truthy(next) {
+                set(&mut row, "address", address.clone());
+            }
             coins[i] = row;
         } else {
             coins.push(row);
@@ -963,6 +983,27 @@ pub(super) fn stale(
         |row| row.get(0),
     )
     .map_err(database_error)
+}
+
+// The journal indexes outpoints and scripts from every wallet, even one
+// without watch keys. Compare ownership facts in the import transaction.
+// Refresh membership matters, but the wall clock and display labels do not.
+fn inventory_evidence(conn: &Connection, wallet: &str) -> Result<Vec<String>, AppError> {
+    let mut statement = conn
+        .prepare_cached(
+            "SELECT json_array(u.txid,u.vout,u.outpoint,u.chain,u.network,u.asset,u.amount,
+            u.address,u.script_pubkey,u.spent_by,u.spent_at IS NULL,
+            u.branch_label,u.branch_index,u.address_index,u.backend_kind,
+            r.backend_kind,r.chain,r.network,r.observed_count,u.last_seen_at=r.last_seen_at)
+         FROM wallet_utxos u LEFT JOIN wallet_utxo_refreshes r
+            ON r.wallet_id=u.wallet_id AND r.profile_id=u.profile_id
+         WHERE u.wallet_id=? ORDER BY u.txid,u.vout",
+        )
+        .map_err(database_error)?;
+    let rows = statement
+        .query_map([wallet], |row| row.get(0))
+        .map_err(database_error)?;
+    rows.collect::<Result<_, _>>().map_err(database_error)
 }
 
 pub(super) fn apply(
@@ -1121,36 +1162,73 @@ pub(super) fn apply(
     ] {
         set(&mut result, key, Py::from(n));
     }
-    if bundle.coin_sections && !synced {
-        let original = kassiber_pytext::loads(&original)
-            .map_err(|e| AppError::new("internal_error", e.to_string()))?;
-        let chain = first(&original, &["chain"]);
-        let chain = if truthy(&chain) {
-            py_str(&chain)
-        } else {
-            "bitcoin".into()
-        };
-        let network = first(&original, &["network"]);
-        let network = if truthy(&network) {
-            py_str(&network)
-        } else {
-            "mainnet".into()
-        };
+    // A wallet kind alone does not establish a watch key. Only a usable
+    // mainnet watch plan can take file inventory before its first sync.
+    let wallet_config = serde_json::from_str::<Json>(&original).ok();
+    let can_watch = || {
+        wallet_config
+            .as_ref()
+            .and_then(|cfg| crate::descriptors::load(cfg).ok().flatten())
+            .is_some_and(|plan| plan.chain == "bitcoin" && plan.network == "main")
+    };
+    let file_inventory = !synced
+        || (bundle.coin_sections
+            && matches!(kind.as_str(), "descriptor" | "xpub")
+            && !truthy(field(&config, "last_synced_at"))
+            && can_watch()
+            && !crate::lifecycle::has_observer_inventory(conn, &wallet.id)?);
+    let mut inventory_changed = false;
+    if bundle.coin_sections && (file_inventory || bundle.records.is_empty()) {
+        // A coin-only import has no transaction to trigger the book guard.
+        // Check the wallet and the book against the scope coin() stores,
+        // then use that exact spelling when reconciling omitted outputs.
+        let cfg = wallet_config
+            .as_ref()
+            .filter(|v| v.is_object())
+            .ok_or_else(|| {
+                AppError::new("validation", "Cannot read the Wasabi wallet configuration.")
+            })?;
+        network::guard_import(
+            conn,
+            &request.profile_id,
+            &kind,
+            cfg,
+            &json!({"chain":"bitcoin","network":"mainnet"}),
+            "BTC",
+        )?;
+        if !config::live_chain(cfg).is_ok_and(|scope| {
+            scope.is_none_or(|(chain, network)| chain == "bitcoin" && network == "main")
+        }) {
+            return Err(AppError::new(
+                "validation",
+                "Wasabi coins require a Bitcoin mainnet wallet.",
+            ));
+        }
+    }
+    if bundle.coin_sections && file_inventory {
+        let compare = !truthy(field(&result, "journal_invalidated"));
+        let previous = compare
+            .then(|| inventory_evidence(conn, &wallet.id))
+            .transpose()?;
         let inventory = crate::publication::inventory::update(
             conn,
             &crate::publication::inventory::Source {
                 workspace_id: &workspace,
                 profile_id: &request.profile_id,
                 wallet_id: &wallet.id,
-                wallet_config_json: &original,
+                wallet_config_json: &before,
                 backend_name: "wasabi",
                 backend_kind: "wasabi_bundle",
-                chain: &chain,
-                network: &network,
+                chain: "bitcoin",
+                network: "mainnet",
             },
             &bundle.coins,
             &ids.time(conn)?,
         )?;
+        inventory_changed = match previous {
+            Some(rows) => rows != inventory_evidence(conn, &wallet.id)?,
+            None => synced,
+        };
         for (key, source) in [
             ("wasabi_coins_observed", "observed"),
             ("wasabi_coins_active", "active"),
@@ -1178,7 +1256,9 @@ pub(super) fn apply(
             Py::Bool(true),
         );
     }
-    if !truthy(field(&result, "journal_invalidated")) && notes + added + marked + cleared > 0 {
+    if !truthy(field(&result, "journal_invalidated"))
+        && (inventory_changed || notes + added + marked + cleared > 0)
+    {
         invalidate_journals(conn, &request.profile_id)?;
         set(&mut result, "journal_invalidated", Py::Bool(true));
     }
