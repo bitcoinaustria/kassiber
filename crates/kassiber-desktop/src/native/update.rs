@@ -18,7 +18,7 @@
 //! - The sidebar pill (`SidebarUpdatePill`) offers a newer release until dismissed this launch.
 
 mod transfer;
-pub(super) use transfer::scene;
+pub(super) use transfer::{mark_download, scene};
 mod view;
 
 use std::ffi::OsStr;
@@ -91,6 +91,7 @@ pub const PERIOD: f64 = 24.0 * 60.0 * 60.0;
 /// `AppUpdateCheck`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppUpdate {
+    pub offer_id: String,
     pub current_version: String,
     pub latest_version: Option<String>,
     pub release_url: Option<String>,
@@ -110,6 +111,8 @@ struct CliEnvelope {
 
 #[derive(Deserialize)]
 struct CliData {
+    #[serde(default)]
+    offer_id: String,
     current_version: String,
     latest_version: String,
     update_available: bool,
@@ -143,6 +146,10 @@ fn cli_error(e: &CliError) -> UpdateError {
     }
 }
 
+pub(super) fn valid_digest(hash: &str) -> bool {
+    hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// `update_check_from_envelope`: success and failure envelopes alike.
 pub fn from_envelope(body: &[u8]) -> Result<AppUpdate, UpdateError> {
     if body.iter().all(u8::is_ascii_whitespace) {
@@ -160,7 +167,11 @@ pub fn from_envelope(body: &[u8]) -> Result<AppUpdate, UpdateError> {
     if d.update_available && !d.release_url.starts_with(TRUSTED_RELEASE_URL_PREFIX) {
         return Err(UpdateError::UntrustedUrl);
     }
+    if d.update_available && !valid_digest(&d.offer_id) {
+        return Err(UpdateError::InvalidResponse);
+    }
     Ok(AppUpdate {
+        offer_id: d.offer_id,
         current_version: d.current_version,
         latest_version: Some(d.latest_version),
         release_url: d.update_available.then_some(d.release_url),
@@ -289,7 +300,7 @@ fn check_blocking(env: &[(String, String)], once: bool) -> Result<AppUpdate, Upd
         return Err(UpdateError::Disabled);
     }
     let preference = crate::settings::effects::update_preference_path();
-    let cmd = super::cli::kassiber_command().map_err(|(m, _)| UpdateError::Failed(m))?;
+    let cmd = super::cli::release_command().map_err(|(m, _)| UpdateError::Failed(m))?;
     run_cli_check(&cmd.program, &cmd.cwd, preference.as_deref(), env, once)
 }
 
@@ -315,6 +326,7 @@ pub struct Job {
 pub enum Dialog {
     /// A newer release the release key signed: the guided Download, Verify and Install steps.
     Available {
+        offer_id: String,
         current: String,
         latest: String,
         url: String,
@@ -538,6 +550,7 @@ fn finish(app: &mut App, job: &Job, r: Result<AppUpdate, UpdateError>) {
             tr("chrome:shell.version.unverified", &[("version", latest)]),
         ),
         (Some(latest), Some(url)) if u.update_available => Dialog::Available {
+            offer_id: u.offer_id.clone(),
             current: u.current_version.clone(),
             latest: latest.clone(),
             url: url.clone(),
@@ -616,6 +629,7 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             latest,
             url,
             package,
+            ..
         } => {
             card = view::offer(app, tk, card, current, latest, url, *package);
         }
@@ -728,9 +742,11 @@ pub fn pill(app: &App, tk: &Tk, folded: bool) -> Option<El> {
     .focusable(true)
     .on_press({
         let latest = latest.clone();
+        let offer_id = u.offer_id.clone();
         // The guided steps, as Check for Updates shows them.
         move |a: &mut App| {
             a.native.update.dialog = Some(Dialog::Available {
+                offer_id: offer_id.clone(),
                 current: current.clone(),
                 latest: latest.clone(),
                 url: url.clone(),
@@ -804,7 +820,7 @@ mod tests {
 
     #[test]
     fn forwards_an_available_update_with_its_trusted_release_url() {
-        let r = from_envelope(br#"{"kind":"update","schema_version":1,"data":{"current_version":"0.22.55","latest_version":"0.22.56","update_available":true,"prerelease":false,"release_url":"https://github.com/bitcoinaustria/kassiber/releases/tag/v0.22.56","checked_at":"2026-07-23T08:30:00Z","install_method":"manual","update_command":null}}"#).unwrap();
+        let r = from_envelope(br#"{"kind":"update","schema_version":1,"data":{"current_version":"0.22.55","latest_version":"0.22.56","update_available":true,"offer_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","prerelease":false,"release_url":"https://github.com/bitcoinaustria/kassiber/releases/tag/v0.22.56","checked_at":"2026-07-23T08:30:00Z","install_method":"manual","update_command":null}}"#).unwrap();
         assert!(r.update_available && !r.prerelease);
         assert_eq!(r.latest_version.as_deref(), Some("0.22.56"));
         assert_eq!(
@@ -817,7 +833,7 @@ mod tests {
     fn omits_the_release_url_when_current_and_rejects_untrusted_urls() {
         let r = from_envelope(br#"{"kind":"update","schema_version":1,"data":{"current_version":"0.22.56","latest_version":"0.22.56","update_available":false,"prerelease":true,"release_url":"https://github.com/bitcoinaustria/kassiber/releases/tag/v0.22.56"}}"#).unwrap();
         assert!(!r.update_available && r.prerelease && r.release_url.is_none());
-        assert!(from_envelope(br#"{"kind":"update","schema_version":1,"data":{"current_version":"1","latest_version":"2","update_available":true,"prerelease":false,"release_url":"https://example.com/kassiber"}}"#).is_err());
+        assert!(from_envelope(br#"{"kind":"update","schema_version":1,"data":{"current_version":"1","latest_version":"2","update_available":true,"offer_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","prerelease":false,"release_url":"https://example.com/kassiber"}}"#).is_err());
     }
 
     /// The real spawn path against a stand-in CLI that prints a canned envelope: no network.
@@ -828,7 +844,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kassiber-rune-update-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let fake = dir.join("kassiber");
-        write_executable(&fake, "#!/bin/sh\n[ \"$1 $2 $3\" = \"--format json update\" ] || exit 9\nprintf '%s' '{\"kind\":\"update\",\"data\":{\"current_version\":\"0.22.55\",\"latest_version\":\"0.22.56\",\"update_available\":true,\"prerelease\":false,\"release_url\":\"https://github.com/bitcoinaustria/kassiber/releases/tag/v0.22.56\"}}'\n").unwrap();
+        write_executable(&fake, "#!/bin/sh\n[ \"$1 $2 $3\" = \"--format json update\" ] || exit 9\nprintf '%s' '{\"kind\":\"update\",\"data\":{\"current_version\":\"0.22.55\",\"latest_version\":\"0.22.56\",\"update_available\":true,\"offer_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prerelease\":false,\"release_url\":\"https://github.com/bitcoinaustria/kassiber/releases/tag/v0.22.56\"}}'\n").unwrap();
         let r = run_cli_check(&fake, &dir, None, &[], false).unwrap();
         assert_eq!(r.latest_version.as_deref(), Some("0.22.56"));
         // The report reader must see EOF even for frames larger than the pipe.

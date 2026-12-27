@@ -42,7 +42,7 @@ pub struct Ui {
     /// link arrives before the first reads settle), with the app clock of the first.
     pub pending: Vec<Intent>,
     pub pending_since: Option<f64>,
-    pub update: update::State,
+    pub update: Box<update::State>,
     pub verify: verify::State,
 }
 
@@ -406,6 +406,7 @@ pub static SCENES: &[crate::app::Scene] = &[
         consent_scene(a);
         a.native.update.update = Some(synthetic_update());
         a.native.update.dialog = Some(update::Dialog::Available {
+            offer_id: "a".repeat(64),
             current: "0.22.78".into(),
             latest: "0.99.0".into(),
             url: "https://github.com/bitcoinaustria/kassiber/releases/tag/v0.99.0".into(),
@@ -561,6 +562,7 @@ fn synthetic_download() -> std::path::PathBuf {
 
 fn synthetic_update() -> update::AppUpdate {
     update::AppUpdate {
+        offer_id: "a".repeat(64),
         current_version: "0.22.78".into(),
         latest_version: Some("0.99.0".into()),
         release_url: Some("https://github.com/bitcoinaustria/kassiber/releases/tag/v0.99.0".into()),

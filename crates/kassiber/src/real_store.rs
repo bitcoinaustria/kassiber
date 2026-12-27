@@ -396,6 +396,7 @@ impl BookStore for RealStore {
                     signature: signature.as_deref(),
                     public_key: public_key.as_deref(),
                     fingerprint: fingerprint.as_deref(),
+                    discover_siblings: true,
                     update_check,
                 },
             )?;

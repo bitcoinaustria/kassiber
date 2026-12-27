@@ -248,7 +248,9 @@ At runtime the supervisor prefers `KASSIBER_BIN` when it is explicitly set,
 then the bundled sidecar from the app resources (one-dir candidate first), then,
 in `tooling` builds only, the checkout build above. A missing binary is a
 `daemon_binary_missing` error. The same `KASSIBER_BIN`
-override applies to installed-app CLI forwarding.
+override applies to installed-app CLI forwarding. In packaged builds the
+update check, downloader and local verifier always use the sidecar inside
+the running package. They fail if it is missing or resolves elsewhere.
 
 The title bar's network button opens **Connections**: a short list of the saved
 servers and the price source. Up to five are listed one by one. More show as one
@@ -716,16 +718,18 @@ opening the installer each take a separate click.
   package for this computer. When the package type is unclear, choose by
   system or installation scope. You can change the selection, read the
   release notes on GitHub, or check an existing file. Only **Download &
-  verify** starts a transfer. The app checks the file against the signed
-  manifest and discards a mismatch.
+  verify** refreshes the offer and starts a transfer. If the signed offer has
+  changed, check for updates again. The app checks the file against the
+  signed manifest and discards a mismatch.
 - **Progress.** The window shows bytes, speed and, when the size is known,
   percentage and estimated time remaining. **Hide** keeps the transfer in
   the sidebar. **Cancel** discards it. After an error, review the package
   and click again to retry.
 - **Download verified.** Review the verification details, choose **Later**,
-  or explicitly open the installer. Kassiber checks the file again before
-  handing it to the system. Windows and macOS close Kassiber after handoff.
-  Linux keeps it open. A portable AppImage offers **Show in folder** only.
+  or explicitly open the installer. Kassiber checks the file and signer again,
+  then gives the system a verified temporary copy under its signed filename.
+  Windows and macOS close Kassiber after handoff. Linux keeps it open.
+  A portable AppImage offers **Show in folder** only.
 - **Verify download** (the update dialog, Settings → Privacy, the macOS app
   menu) runs `kassiber verify-download` on a picked or dropped file, with the
   built-in key and the signed manifest next to the file or from the last

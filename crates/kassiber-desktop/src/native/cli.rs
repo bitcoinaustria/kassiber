@@ -181,6 +181,45 @@ pub fn kassiber_command() -> Result<Resolved, (String, &'static str)> {
     )
 }
 
+/// Shipped builds only trust the verifier in this executable's package.
+/// APPDIR, KASSIBER_BIN, PATH and the system installation outside an
+/// AppImage must never select the process deciding what to install.
+pub fn release_command() -> Result<Resolved, (String, &'static str)> {
+    if cfg!(feature = "tooling") {
+        return kassiber_command();
+    }
+    std::env::current_exe()
+        .ok()
+        .as_deref()
+        .and_then(packaged_verifier)
+        .ok_or_else(|| {
+            (
+                "Bundled Kassiber verifier unavailable".into(),
+                "Reinstall Kassiber.",
+            )
+        })
+}
+
+fn packaged_verifier(exe: &Path) -> Option<Resolved> {
+    let exe = exe.canonicalize().ok()?;
+    let parent = exe.parent()?;
+    let binaries = match std::env::consts::OS {
+        "linux" => parent.parent()?.join("lib/Kassiber/binaries"),
+        "macos" => parent.parent()?.join("Resources/binaries/kassiber-cli"),
+        "windows" => parent.join("binaries"),
+        _ => return None,
+    };
+    let program = binaries.join(sidecar_filename()?);
+    if !program.is_absolute() || program.canonicalize().ok()? != program {
+        return None;
+    }
+    program.is_file().then(|| Resolved {
+        program,
+        cwd: std::env::temp_dir(),
+        source: "bundled_sidecar",
+    })
+}
+
 fn failure_hint(source: &str) -> &'static str {
     match source {
         "bundled_sidecar" => {
@@ -274,6 +313,42 @@ mod tests {
         let process = forwarded(&cmd, &args);
         assert_eq!(process.get_current_dir(), None);
         assert!(process.get_args().eq(args.iter().map(std::ffi::OsStr::new)));
+    }
+
+    #[test]
+    fn release_verifier_only_comes_from_the_running_package() {
+        let Some(name) = sidecar_filename() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (ui, cli) = match std::env::consts::OS {
+            "linux" => ("usr/bin/kassiber-ui", "usr/lib/Kassiber/binaries"),
+            "macos" => (
+                "Contents/MacOS/Kassiber",
+                "Contents/Resources/binaries/kassiber-cli",
+            ),
+            "windows" => ("Kassiber.exe", "binaries"),
+            _ => return,
+        };
+        let exe = dir.path().join(ui);
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, []).unwrap();
+        let outside = dir.path().join(&name);
+        std::fs::write(&outside, []).unwrap();
+        assert!(packaged_verifier(&exe).is_none());
+        let target = dir.path().join(cli).join(name);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(&target, []).unwrap();
+        assert_eq!(
+            packaged_verifier(&exe).unwrap().program,
+            target.canonicalize().unwrap()
+        );
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(&target).unwrap();
+            std::os::unix::fs::symlink(outside, &target).unwrap();
+            assert!(packaged_verifier(&exe).is_none());
+        }
     }
 
     #[test]

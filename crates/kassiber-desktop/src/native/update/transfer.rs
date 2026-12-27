@@ -61,14 +61,21 @@ pub enum Phase {
         rate: f64,
     },
     Verifying,
-    Ready(PathBuf, String),
+    Ready(PathBuf, Receipt),
     Failed(&'static str),
+}
+
+#[derive(Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Receipt {
+    sha256: String,
+    signer_fingerprint: String,
 }
 
 enum Event {
     Progress(Phase),
     // Dropping an unclaimed result (late cancellation) removes the entire directory.
-    Verified(tempfile::TempDir, String),
+    Verified(tempfile::TempDir, Receipt),
 }
 
 struct Job {
@@ -99,6 +106,7 @@ pub fn start(app: &mut App) {
     };
     let Dialog::Available {
         ref latest,
+        ref offer_id,
         package: Some(package),
         ..
     } = offer
@@ -110,12 +118,13 @@ pub fn start(app: &mut App) {
     }
     let env = super::offline_env(app);
     let version = latest.clone();
+    let id = offer_id.clone();
     let (send, events) = mpsc::channel();
     let (lifetime, stop) = mpsc::channel();
     let supervisor = std::thread::Builder::new()
         .name("kassiber-download".into())
         .spawn(move || {
-            let phase = run(&version, package, env, &send, stop)
+            let phase = run(&version, package, &id, env, &send, stop)
                 .unwrap_or_else(|e| Event::Progress(Phase::Failed(e)));
             let _ = send.send(phase);
         })
@@ -141,8 +150,8 @@ pub fn poll(transfer: &mut Transfer, tx: &mut rune::Tx) -> bool {
     let mut changed = false;
     loop {
         match job.events.try_recv() {
-            Ok(Event::Verified(dir, hash)) => {
-                transfer.phase = Phase::Ready(dir.keep().join(transfer.package), hash);
+            Ok(Event::Verified(dir, receipt)) => {
+                transfer.phase = Phase::Ready(dir.keep().join(transfer.package), receipt);
                 transfer.job = None;
                 return true;
             }
@@ -171,11 +180,12 @@ pub fn poll(transfer: &mut Transfer, tx: &mut rune::Tx) -> bool {
 fn run(
     version: &str,
     package: &str,
+    offer_id: &str,
     env: Vec<(String, String)>,
     send: &Sender<Event>,
     stop: Receiver<()>,
 ) -> Result<Event, &'static str> {
-    let resolved = cli::kassiber_command().map_err(|_| FAILED)?;
+    let resolved = cli::release_command().map_err(|_| FAILED)?;
     let parent = verify::dirs_downloads()
         .or_else(std::env::home_dir)
         .ok_or(STORAGE)?;
@@ -198,7 +208,7 @@ fn run(
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| FAILED)?;
-    let request = serde_json::json!([version, package]);
+    let request = serde_json::json!([version, package, offer_id]);
     let mut supervisor = || {
         if stop.try_recv() != Err(mpsc::TryRecvError::Empty) {
             return Err(FAILED);
@@ -221,13 +231,13 @@ fn run(
                 break status;
             }
         };
-        let hash = reader.join().map_err(|_| FAILED)??;
+        let receipt = reader.join().map_err(|_| FAILED)??;
         if !status.success() {
             return Err(FAILED);
         }
-        Ok(hash)
+        Ok(receipt)
     };
-    let hash = supervisor().inspect_err(|_| {
+    let receipt = supervisor().inspect_err(|_| {
         let _ = child.kill();
         let _ = child.wait();
     })?;
@@ -235,10 +245,10 @@ fn run(
     mark_download(&part)?;
     let file = staging.path().join(package);
     std::fs::rename(part, &file).map_err(|_| STORAGE)?;
-    Ok(Event::Verified(staging, hash))
+    Ok(Event::Verified(staging, receipt))
 }
 
-fn read_events(stdout: impl Read, send: &Sender<Event>) -> Result<String, &'static str> {
+fn read_events(stdout: impl Read, send: &Sender<Event>) -> Result<Receipt, &'static str> {
     // At most five short frames per second for half an hour. Refuse a
     // malformed worker without retaining arbitrary output or error text.
     let mut first = None;
@@ -258,11 +268,12 @@ fn read_events(stdout: impl Read, send: &Sender<Event>) -> Result<String, &'stat
                 _ => FAILED,
             });
         }
-        if let Some(hash) = v["sha256"].as_str() {
-            if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if v.get("sha256").is_some() {
+            let receipt: Receipt = serde_json::from_value(v).map_err(|_| FAILED)?;
+            if !super::valid_digest(&receipt.sha256) || receipt.signer_fingerprint.is_empty() {
                 return Err(FAILED);
             }
-            result = Some(hash.to_owned());
+            result = Some(receipt);
             continue;
         }
         let phase = if v["verifying"] == true {
@@ -284,7 +295,7 @@ fn read_events(stdout: impl Read, send: &Sender<Event>) -> Result<String, &'stat
 }
 
 // Keep the OS's downloaded-file protections when bypassing the browser.
-fn mark_download(_path: &Path) -> Result<(), &'static str> {
+pub(in crate::native) fn mark_download(_path: &Path) -> Result<(), &'static str> {
     #[cfg(target_os = "macos")]
     if !crate::osleaks::backup::mark_download(_path) {
         return Err(STORAGE);
@@ -300,7 +311,7 @@ fn mark_download(_path: &Path) -> Result<(), &'static str> {
 
 pub fn details(app: &mut App, install: bool) {
     let Some(Transfer {
-        phase: Phase::Ready(file, hash),
+        phase: Phase::Ready(file, receipt),
         package,
         offer: Dialog::Available { latest, .. },
         ..
@@ -311,9 +322,9 @@ pub fn details(app: &mut App, install: bool) {
     let verified = verify::Verified {
         artifact: package.to_string(),
         file: package.to_string(),
-        sha256: hash.clone(),
+        sha256: receipt.sha256.clone(),
         version: latest.clone(),
-        signer_fingerprint: verify::RELEASE_FINGERPRINT.to_owned(),
+        signer_fingerprint: receipt.signer_fingerprint.clone(),
         built_in_key: true,
         manifest_source: "files".into(),
         newer_than_running: true,
@@ -330,6 +341,13 @@ pub fn details(app: &mut App, install: bool) {
     }
 }
 
+fn scene_receipt() -> Receipt {
+    Receipt {
+        sha256: "e".repeat(64),
+        signer_fingerprint: "SHA256:example".into(),
+    }
+}
+
 pub(crate) fn scene(app: &mut App, state: &str) {
     if state == "choose" {
         super::view::choose(app, None);
@@ -338,7 +356,7 @@ pub(crate) fn scene(app: &mut App, state: &str) {
     let package = verify::scene_installer();
     let offer = app.native.update.dialog.take().expect("signed offer");
     let phase = match state {
-        "ready" => Phase::Ready(PathBuf::from("Downloads").join(package), "e".repeat(64)),
+        "ready" => Phase::Ready(PathBuf::from("Downloads").join(package), scene_receipt()),
         "mismatch" => Phase::Failed("chrome:shell.transfer.mismatch"),
         _ => Phase::Receiving {
             received: 48_000_000,
@@ -377,6 +395,16 @@ mod tests {
         ] {
             assert_eq!(read_events(bad.as_bytes(), &send), Err(FAILED));
         }
+        let frame =
+            serde_json::json!({"sha256":"a".repeat(64),"signer_fingerprint":"SHA256:second"});
+        assert_eq!(
+            read_events(frame.to_string().as_bytes(), &send)
+                .unwrap()
+                .signer_fingerprint,
+            "SHA256:second"
+        );
+        let frames = format!("{}\n{}", frame, frame);
+        assert_eq!(read_events(frames.as_bytes(), &send), Err(FAILED));
         let frames = format!(
             "{{\"sha256\":\"{}\"}}\n{{\"error\":\"mismatch\"}}",
             "a".repeat(64)
@@ -401,7 +429,7 @@ mod tests {
             stop: lifetime,
             supervisor: None,
         });
-        send.send(Event::Verified(dir, "a".repeat(64))).unwrap();
+        send.send(Event::Verified(dir, scene_receipt())).unwrap();
         super::super::view::back_to_offer(&mut app);
         assert_eq!(stop.recv(), Ok(()));
         assert!(!path.exists());

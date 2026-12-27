@@ -1,13 +1,15 @@
 //! One foreground transfer for a particular signed desktop release. There is
 //! no scheduler, configurable URL, installer launch or permission to update.
-use crate::signed::{authenticate, SignedManifest, TrustedKey};
-use crate::update::{cached_manifest, is_newer, require_enabled};
-use crate::verify::{manifest_version, sha256_file};
+use crate::signed::{verify_download_auto, Inputs, SignedManifest};
+use crate::update::{cached_manifest, fetch, is_newer, require_enabled, Build};
+use crate::verify::{manifest_entries, manifest_version};
+use kassiber_envelope::get;
 use kassiber_net::{
     Consent, Endpoint, Gate, HttpOptions, HttpRequest, HttpStream, Ledger, Offline as Mode,
     Request, Subsystem, TlsTrust,
 };
 use kassiber_paths::{desktop_package, Context};
+use kassiber_pyjson::Value;
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
@@ -34,11 +36,19 @@ pub enum Progress {
     Verifying,
 }
 
+/// The signer is the one the release verifier actually authenticated.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Receipt {
+    pub sha256: String,
+    pub signer_fingerprint: String,
+}
+
 fn expected(
     signed: &SignedManifest,
     running: &str,
     version: &str,
     file: &str,
+    refresh: impl FnOnce() -> Result<Option<SignedManifest>, Failure>,
 ) -> Result<String, Failure> {
     if !desktop_package::downloadable(file)
         || !is_newer(version, running)
@@ -46,11 +56,18 @@ fn expected(
     {
         return Err(Offer);
     }
-    authenticate(signed, &TrustedKey::built_in())
+    let hash = manifest_entries(&signed.manifest, &signed.name, version)
         .map_err(|_| Offer)?
         .into_iter()
         .find_map(|(name, hash)| (name == file).then_some(hash))
-        .ok_or(Offer)
+        .ok_or(Offer)?;
+    // The cache alone grants no authority. The ordinary update check returns
+    // a manifest only for a currently offered, authenticated release. Compare
+    // the signature too, so another signer cannot silently replace this offer.
+    if refresh()?.as_ref() != Some(signed) {
+        return Err(Offer);
+    }
+    Ok(hash)
 }
 
 fn allowed_redirect(location: &str) -> bool {
@@ -187,29 +204,47 @@ fn transfer(
     Err(Network)
 }
 
-fn verify_bytes(path: &Path, hash: &str) -> Result<(), Failure> {
-    if sha256_file(path).map_err(|_| Storage)? != hash {
+fn receipt(checked: &Value, version: &str, file: &str, hash: &str) -> Result<Receipt, Failure> {
+    let field = |key| match get(checked, key) {
+        Some(Value::Str(s)) => s.as_str(),
+        _ => None,
+    };
+    if get(checked, "verified") != Some(&Value::Bool(true))
+        || get(checked, "built_in_key") != Some(&Value::Bool(true))
+        || field("artifact") != Some(file)
+        || field("version") != Some(version)
+        || field("sha256") != Some(hash)
+    {
         return Err(Mismatch);
     }
-    Ok(())
+    Ok(Receipt {
+        sha256: hash.to_owned(),
+        signer_fingerprint: field("signer_fingerprint").ok_or(Mismatch)?.to_owned(),
+    })
 }
 
 /// The caller owns a fresh private staging directory. Only the desktop can
 /// publish the verified file under its installer name, after a successful exit.
 pub fn download(
     context: &Context,
-    running: &str,
+    build: &Build<'_>,
     version: &str,
     file: &str,
+    offer_id: &str,
     directory: &Path,
     mut progress: impl FnMut(Progress) -> Result<(), Failure>,
-) -> Result<String, Failure> {
+) -> Result<Receipt, Failure> {
     require_enabled(context, true).map_err(|_| Offline)?;
     if kassiber_net::no_egress() {
         return Err(Offline);
     }
-    let signed = cached_manifest(context).ok_or(Offer)?;
-    let hash = expected(&signed, running, version, file)?;
+    let signed = cached_manifest(context)
+        .filter(|m| crate::update::offer_id(m) == offer_id)
+        .ok_or(Offer)?;
+    let hash = expected(&signed, build.version, version, file, || {
+        let (_, _, authenticated) = fetch(context, build, true).map_err(|_| Network)?;
+        Ok(authenticated)
+    })?;
     let offline = kassiber_setup::offline::preference_path(context).map_err(|_| Offline)?;
     let gate = Gate::new(
         move || {
@@ -231,7 +266,6 @@ pub fn download(
         &mut progress,
     )?;
     progress(Progress::Verifying)?;
-    verify_bytes(&path, &hash)?;
     // A later check may replace the cache before the user presses Install.
     for (name, data) in [
         (&signed.name, &signed.manifest),
@@ -241,7 +275,21 @@ pub fn download(
             .and_then(|mut f| f.write_all(data))
             .map_err(|_| Storage)?;
     }
-    Ok(hash)
+    // Use the same built-in signer policy as offline verification, with
+    // exactly this manifest. Never discover another file or fall back to cache.
+    let checked = verify_download_auto(
+        path.to_str().ok_or(Storage)?,
+        Inputs {
+            manifest: None,
+            signature: None,
+            public_key: None,
+            fingerprint: None,
+            discover_siblings: false,
+            update_check: Some(signed),
+        },
+    )
+    .map_err(|_| Mismatch)?;
+    receipt(&checked, version, file, &hash)
 }
 
 #[cfg(test)]
@@ -269,15 +317,47 @@ mod tests {
             "../kassiber-linux-x64.deb",
             "https://example.org",
         ] {
-            assert_eq!(expected(&signed, "0.1.0", version, forbidden), Err(Offer));
+            assert_eq!(
+                expected(&signed, "0.1.0", version, forbidden, || panic!(
+                    "invalid package must not refresh"
+                )),
+                Err(Offer)
+            );
         }
         for file in desktop_package::installers() {
-            assert!(expected(&signed, "0.1.0", version, file).is_ok());
-            assert_eq!(expected(&signed, version, version, file), Err(Offer));
-            assert_eq!(expected(&signed, "0.1.0", "1.0.0", file), Err(Offer));
+            let current = || Ok(Some(signed.clone()));
+            assert!(expected(&signed, "0.1.0", version, file, current).is_ok());
+            assert_eq!(
+                expected(&signed, version, version, file, || panic!("no refresh")),
+                Err(Offer)
+            );
+            assert_eq!(
+                expected(&signed, "0.1.0", "1.0.0", file, || panic!("no refresh")),
+                Err(Offer)
+            );
+            assert_eq!(
+                expected(&signed, "0.1.0", version, file, || Ok(None)),
+                Err(Offer)
+            );
+            assert_eq!(
+                expected(&signed, "0.1.0", version, file, || Err(Network)),
+                Err(Network)
+            );
             let mut tampered = signed.clone();
+            tampered.signature.push(b' ');
+            assert_ne!(
+                crate::update::offer_id(&signed),
+                crate::update::offer_id(&tampered)
+            );
+            assert_eq!(
+                expected(&tampered, "0.1.0", version, file, current),
+                Err(Offer)
+            );
             tampered.manifest.push(b' ');
-            assert_eq!(expected(&tampered, "0.1.0", version, file), Err(Offer));
+            assert_eq!(
+                expected(&tampered, "0.1.0", version, file, current),
+                Err(Offer)
+            );
         }
     }
 
@@ -341,12 +421,27 @@ mod tests {
         })
         .unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"abcdef");
-        assert_eq!(verify_bytes(&path, &"0".repeat(64)), Err(Mismatch));
-        verify_bytes(
-            &path,
-            "bef57ec7f53a6d40beb640a780a639c83bc29ac8a9816f1fc6c5c6dcd93c4721",
-        )
-        .unwrap();
+        let hash = crate::verify::sha256_file(&path).unwrap();
+        let checked = kassiber_envelope::dict([
+            ("verified", Value::Bool(true)),
+            ("built_in_key", Value::Bool(true)),
+            ("signer_fingerprint", kassiber_envelope::s("SHA256:second")),
+            ("artifact", kassiber_envelope::s("package")),
+            ("version", kassiber_envelope::s("1.2.3")),
+            ("sha256", kassiber_envelope::s(hash.as_str())),
+        ]);
+        assert_eq!(
+            receipt(&checked, "1.2.3", "package", &"0".repeat(64)),
+            Err(Mismatch)
+        );
+        assert_eq!(receipt(&checked, "1.2.3", "other", &hash), Err(Mismatch));
+        assert_eq!(receipt(&checked, "1.2.4", "package", &hash), Err(Mismatch));
+        assert_eq!(
+            receipt(&checked, "1.2.3", "package", &hash)
+                .unwrap()
+                .signer_fingerprint,
+            "SHA256:second"
+        );
         fs::remove_file(&path).unwrap();
         assert!(server
             .requests()

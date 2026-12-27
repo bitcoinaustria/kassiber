@@ -316,7 +316,7 @@ Changing the connection invalidates any pending test result.
 | Clicking **Check connections** in the desktop connection indicator or an explicit connection-test action during setup | each configured backend selected by that action | that backend's configured HTTP(S), Electrum, RPC, Lightning, or BTCPay transport | IP, request timing, and the minimum health/status request for that backend; no check runs merely because the backend is configured or displayed |
 | Every 5 minutes while the window is visible, once this session has already reached the open book's servers itself: a wallet sync or book refresh, a connection test, or **Check connections**. The first round runs one interval after that first contact | only the backends that book's wallets sync from, as the daemon resolves them (defaults included); never rate providers, exchanges, or other listed services | the same probe as **Check connections**, bound to that book with `expected_scope`, so a round stops once another book is open | the same as the row above, repeated on that interval, which also tells those servers when Kassiber is running. Being online alone starts nothing: launch, opening a book, and display reads never count as contact, and opening another book starts over. There is no separate switch; the panel's **Online** switch (offline mode) stops it. It also pauses while the system reports no network, the window is hidden, or maintenance is running. Results stay in memory for the session and are dropped when offline mode turns on |
 | Desktop launch after 10 seconds and every 24 hours while open when the setup / **Settings → Privacy → Allow GitHub update checks** permission is enabled (setup shows it switched on; nothing is saved or contacted until setup finishes with it on); macOS **Check for Updates…** and clicking the sidebar version line run a one-off `kassiber update --once` with or without that permission, or reopen a transfer if one is active | stable builds: `https://api.github.com/repos/bitcoinaustria/kassiber/releases/latest`; prerelease builds: `https://api.github.com/repos/bitcoinaustria/kassiber/releases?per_page=20` (GitHub, one page) | unauthenticated HTTPS GET; redirects refused | IP, User-Agent with the running version, request timing, and that a Kassiber release check occurred; no project, wallet, book, build hash, hostname, device, or installation identifier is sent |
-| Desktop **Download & verify** only after a click on a signed newer release | `https://github.com/bitcoinaustria/kassiber/releases/download/v<version>/<package>` and at most one redirect per request to `https://release-assets.githubusercontent.com/github-production-release-asset/…` | unauthenticated direct HTTPS GET, one possible byte-range continuation | IP, User-Agent, timing, requested version, platform and package type, continuation offset, no book or wallet data |
+| Desktop **Download & verify** only after a click on a signed newer release | One refresh at the same GitHub API endpoint as the check above, then `https://github.com/bitcoinaustria/kassiber/releases/download/v<version>/<package>` and at most one redirect per request to `https://release-assets.githubusercontent.com/github-production-release-asset/…` | Unauthenticated direct HTTPS GETs. The metadata refresh refuses redirects. The package can continue once with a byte range | IP, User-Agent with the running version on refresh, timing, requested version, platform and package type, continuation offset, no book or wallet data |
 | Explicit `kassiber update` while the same permission is enabled, or `kassiber update --once` (the desktop's **Check for Updates…** and version line) without it | matching stable/prerelease GitHub endpoint above | foreground unauthenticated HTTPS GET; redirects refused | same release-check metadata as above. No other CLI command contacts GitHub: the update banner shown by ordinary commands only reads the local cache an explicit check or the desktop wrote, and nothing refreshes it in the background |
 | Explicit `kassiber backends trust-certificate <name>`, or **Fetch certificate** / **Trust this server** in the desktop certificate dialog (backend settings, beside a sync error caused by an untrusted or changed certificate, or in the Add backend form after its connection test failed on the certificate) | only that saved backend's server, through its configured proxy; for a backend being added, only the form's endpoint through the form's proxy (and **Trust this server** then re-runs the form's connection test with the pin) | a TLS handshake that stops after the server's certificate and handshake signature are checked; no application data, no backend credentials, no HTTP request to the backend. The configured proxy is still negotiated as for any connection (SOCKS5, or HTTP `CONNECT` for HTTP backends, including the proxy's own credentials). **Trust this server** repeats the handshake once and pins the certificate only if it matches the fingerprint the user confirmed | IP, request timing, the TLS server name (SNI), and that a client looked at the server's certificate. Never on launch, display reads, status, opening Settings, a connection test, or a sync; offline mode and `KASSIBER_NO_EGRESS` refuse it before any connection. Trusting a new backend's certificate saves no backend. Not an AI or MCP tool. See [self-signed certificates](backends.md#self-signed-certificates) |
 | `wallets sync` against the built-in `mempool` backend | `https://mempool.bitcoin-austria.at/api` (Bitcoin Austria) | Esplora over HTTPS | IP, User-Agent, scripthashes, query timing, descriptor scan shape |
@@ -535,10 +535,15 @@ update. They can still hold back news of a real one, as anyone who blocks the
 request can. A check reads release metadata only. Opening a notification or
 choosing a package never requests installer bytes.
 
-**Download & verify** authorizes one transfer of the selected desktop package.
-The bundled CLI authenticates the cached manifest again and requires the exact
-newer version and a matching package for the running platform. Offline mode,
-`KASSIBER_DISABLE_UPDATE_CHECK` and `KASSIBER_NO_EGRESS` block this transfer.
+**Download & verify** authorizes one metadata refresh and one transfer of the
+selected desktop package, even when automatic checks are off. The bundled CLI
+requires the same signed manifest and signature as the displayed offer, a
+newer version and a package for this platform. If the cache or the latest
+authenticated offer differs, the transfer stops before requesting the package.
+This detects withdrawals visible on GitHub at download time. A compromised
+server could still replay a signed release newer than the running build.
+Offline mode, `KASSIBER_DISABLE_UPDATE_CHECK` and `KASSIBER_NO_EGRESS` block
+both requests.
 The request uses the official release path and allows one separately authorized
 HTTPS redirect to GitHub's release asset host. A broken connection can continue
 once with a byte range during that same transfer (30 minutes and 1 GiB maximum).
@@ -549,8 +554,20 @@ Kassiber stages the file in a private `Kassiber-update-*` folder under
 SHA-256 matches does it keep the package with its manifest and signature.
 macOS quarantine and Windows Internet zone markings preserve system checks.
 The result waits for a separate click. Opening an installer requires another
-local verification of the same version, package, digest and built-in key.
-The app never launches a portable AppImage.
+local verification of the same version, package, digest and signer. The app
+never launches a portable AppImage. Packaged builds use the verifier at the
+fixed path inside the running package for all three steps. They ignore
+`KASSIBER_BIN` and `APPDIR` for these checks and refuse a missing or symlinked
+verifier. This assumes the installed app and its bundled files are trusted.
+
+For both guided and manually selected downloads, the installer handed to the OS
+is a fresh copy under its signed filename in a private `Kassiber-install-*`
+folder in the system temporary directory. Kassiber applies the same platform
+download markings, hashes the copy and checks it again before launch.
+A refusal or cancellation discards the copy. A successful handoff leaves the
+copy for OS temporary-file cleanup because the installer may open after
+Kassiber quits. This uses up to 1 GiB of additional space. The OS opens a
+path, so this cannot protect against a compromised user account or OS.
 
 The desktop's **Verify download…** (the update dialog, Settings → Privacy, and
 on macOS the app menu) runs `kassiber verify-download` on a file the user picks

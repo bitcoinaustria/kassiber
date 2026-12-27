@@ -221,6 +221,9 @@ pub struct Inputs<'a> {
     /// `--public-key` and `--fingerprint`, which come together.
     pub public_key: Option<&'a str>,
     pub fingerprint: Option<&'a str>,
+    /// Local file checks discover sibling manifests. The clicked downloader
+    /// must authenticate only the signed announcement it has in memory.
+    pub discover_siblings: bool,
     /// The manifest the last update check authenticated, if any.
     pub update_check: Option<SignedManifest>,
 }
@@ -276,11 +279,13 @@ pub fn verify_download_auto(artifact: &str, inputs: Inputs<'_>) -> Result<Value>
             "files",
         ));
     } else {
-        candidates.extend(
-            folder_manifests(&artifact_path)
-                .into_iter()
-                .map(|m| (m, "files")),
-        );
+        if inputs.discover_siblings {
+            candidates.extend(
+                folder_manifests(&artifact_path)
+                    .into_iter()
+                    .map(|m| (m, "files")),
+            );
+        }
         // The cached manifest stays a candidate unless a file beside the download is the same
         // signed manifest: a stale or broken same-named copy must not hide it.
         if let Some(cached) = inputs.update_check {
@@ -456,8 +461,29 @@ mod tests {
             signature: None,
             public_key: None,
             fingerprint: None,
+            discover_siblings: true,
             update_check,
         }
+    }
+
+    #[test]
+    fn download_cannot_substitute_a_valid_sibling_for_the_clicked_signature() {
+        let dir = scratch("offer-only");
+        let mut clicked = real();
+        std::fs::write(dir.join(&clicked.name), &clicked.manifest).unwrap();
+        std::fs::write(
+            dir.join(format!("{}.sig", clicked.name)),
+            &clicked.signature,
+        )
+        .unwrap();
+        clicked.signature.clear();
+        let dmg = dir.join("kassiber-macos-arm64.dmg");
+        std::fs::write(&dmg, b"not the release").unwrap();
+        let mut offer = inputs(Some(clicked));
+        offer.discover_siblings = false;
+        let error = verify_download_auto(&dmg.to_string_lossy(), offer).unwrap_err();
+        assert_eq!(error.code, "release_signature_verification_failed");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A broken same-named copy beside the download does not hide the cached manifest. The fake

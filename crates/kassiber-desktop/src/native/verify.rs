@@ -9,6 +9,8 @@
 //! (so a file swapped after the first check is not opened), the system opens the installer and
 //! Kassiber quits. Any other verified file only offers its folder.
 
+mod handoff;
+
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
@@ -58,13 +60,24 @@ pub struct Verified {
 
 /// Install is offered for this platform's installer of a newer release only.
 fn can_install(v: &Verified) -> bool {
-    installable(&v.artifact) && v.newer_than_running
+    v.built_in_key
+        && !v.signer_fingerprint.is_empty()
+        && installable(&v.artifact)
+        && v.newer_than_running
 }
 
 #[derive(Deserialize)]
 struct Envelope {
-    data: Option<Verified>,
+    kind: String,
+    data: Option<Verification>,
     error: Option<EnvelopeError>,
+}
+
+#[derive(Deserialize)]
+struct Verification {
+    verified: bool,
+    #[serde(flatten)]
+    result: Verified,
 }
 
 #[derive(Deserialize)]
@@ -79,7 +92,7 @@ pub struct State {
     pub open: bool,
     /// The file being checked or last checked.
     pub file: Option<PathBuf>,
-    pub job: Option<Receiver<Outcome>>,
+    pub job: Option<Receiver<(Outcome, Option<handoff::Installer>)>>,
     pub outcome: Option<Outcome>,
     /// A file is dragged over the drop area.
     pub drop_hover: bool,
@@ -272,15 +285,26 @@ pub fn from_envelope(body: &[u8]) -> Outcome {
     match serde_json::from_slice::<Envelope>(body) {
         Ok(Envelope { error: Some(e), .. }) => refused(&e.code, &e.message),
         Ok(Envelope {
-            data: Some(v),
+            kind,
+            data:
+                Some(Verification {
+                    verified: true,
+                    result: v,
+                }),
             error: None,
-        }) => Outcome::Verified(v),
+        }) if kind == "verify-download"
+            && v.built_in_key
+            && !v.signer_fingerprint.is_empty()
+            && super::update::valid_digest(&v.sha256) =>
+        {
+            Outcome::Verified(v)
+        }
         _ => refused("invalid_response", ""),
     }
 }
 
 fn run_blocking(file: &Path) -> Outcome {
-    let Ok(cmd) = super::cli::kassiber_command() else {
+    let Ok(cmd) = super::cli::release_command() else {
         return refused("start_failed");
     };
     let args = [
@@ -351,16 +375,32 @@ fn start(app: &mut App, file: PathBuf) {
     st.job = Some(rx);
     if crate::persist::file::tooling_run() {
         // Never from agent tooling or tests: no process.
-        let _ = send.send(Outcome::Refused {
-            code: "headless".into(),
-            message: String::new(),
-        });
+        let _ = send.send((refused("headless"), None));
         return;
     }
+    let expected = st.installing.clone();
     let spawned = std::thread::Builder::new()
         .name("kassiber-verify-download".into())
         .spawn(move || {
-            let _ = send.send(run_blocking(&file));
+            let outcome = run_blocking(&file);
+            let installer = match (&expected, &outcome) {
+                (Some(first), Outcome::Verified(v)) if same_installer(first, v) => {
+                    match handoff::Installer::prepare(&file, v) {
+                        Ok(installer) => Some(installer),
+                        Err(e) => {
+                            let code = if e.kind() == std::io::ErrorKind::InvalidData {
+                                "changed"
+                            } else {
+                                "open_failed"
+                            };
+                            let _ = send.send((refused(code), None));
+                            return;
+                        }
+                    }
+                }
+                _ => None,
+            };
+            let _ = send.send((outcome, installer));
         });
     if spawned.is_err() {
         let st = &mut app.native.verify;
@@ -409,8 +449,8 @@ pub(super) fn install(app: &mut App) {
 }
 
 fn same_installer(expected: &Verified, checked: &Verified) -> bool {
-    checked.built_in_key
-        && checked.signer_fingerprint == RELEASE_FINGERPRINT
+    can_install(expected)
+        && checked.signer_fingerprint == expected.signer_fingerprint
         && checked.version == expected.version
         && checked.artifact == expected.artifact
         && checked.sha256 == expected.sha256
@@ -425,18 +465,18 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         return false;
     };
     match rx.try_recv() {
-        Ok(outcome) => {
+        Ok((outcome, installer)) => {
             st.job = None;
             if let Some(expected) = st.installing.take() {
                 let same = matches!(&outcome, Outcome::Verified(v)
                     if same_installer(&expected, v));
-                if let (true, Some(file)) = (same, st.file.clone()) {
+                if let (true, Some(installer)) = (same, installer) {
                     st.outcome = Some(outcome);
                     // The user confirmed: the system opens the installer. On macOS and Windows
                     // Kassiber then quits so the installer can replace it; a Linux package
                     // manager replaces it while it runs, and if nothing handles the package the
                     // app is still open to say so.
-                    if !crate::txdetail::open_external(&file) {
+                    if !installer.open() {
                         st.outcome = Some(refused("open_failed"));
                     } else if QUIT_FOR_INSTALL {
                         tx.quit();
@@ -1121,8 +1161,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_success_shape_alone_does_not_verify_a_download() {
+        let response = serde_json::json!({
+            "kind": "verify-download",
+            "data": {
+                "verified": true, "built_in_key": true, "signer_fingerprint": "SHA256:second",
+                "version": "2.0.0", "sha256": "a".repeat(64), "manifest_source": "files",
+                "artifact": scene_installer(), "file": "renamed", "newer_than_running": true
+            }
+        });
+        let parse = |value: &serde_json::Value| from_envelope(&serde_json::to_vec(value).unwrap());
+        assert!(matches!(parse(&response), Outcome::Verified(_)));
+        for (field, invalid) in [
+            ("verified", false.into()),
+            ("built_in_key", false.into()),
+            ("signer_fingerprint", "".into()),
+            ("sha256", "abc".into()),
+        ] {
+            let mut changed = response.clone();
+            changed["data"][field] = invalid;
+            assert!(matches!(parse(&changed), Outcome::Refused { .. }));
+        }
+        let mut changed = response;
+        changed["kind"] = "update".into();
+        assert!(matches!(parse(&changed), Outcome::Refused { .. }));
+    }
+
+    #[test]
     fn reads_a_verified_download_and_every_refusal() {
-        let ok = from_envelope(br#"{"kind":"verify-download","schema_version":1,"data":{"verified":true,"artifact":"kassiber-macos-arm64.dmg","file":"kassiber-macos-arm64 (1).dmg","sha256":"ab","version":"1.0.0","manifest":"kassiber-1.0.0-manifest.txt","manifest_source":"update_check","signature":"kassiber-1.0.0-manifest.txt.sig","signer_fingerprint":"SHA256:x","signer_principal":"release@kassiber","signature_namespace":"kassiber-release","built_in_key":true}}"#);
+        let ok = from_envelope(br#"{"kind":"verify-download","schema_version":1,"data":{"verified":true,"artifact":"kassiber-macos-arm64.dmg","file":"kassiber-macos-arm64 (1).dmg","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","version":"1.0.0","manifest":"kassiber-1.0.0-manifest.txt","manifest_source":"update_check","signature":"kassiber-1.0.0-manifest.txt.sig","signer_fingerprint":"SHA256:x","signer_principal":"release@kassiber","signature_namespace":"kassiber-release","built_in_key":true}}"#);
         let Outcome::Verified(v) = ok else {
             panic!("{ok:?}")
         };
@@ -1267,6 +1334,10 @@ mod tests {
         if installable(scene_installer()) {
             let expected = v.clone();
             assert!(same_installer(&expected, &v));
+            v.signer_fingerprint = "SHA256:second".into();
+            assert!(!same_installer(&expected, &v));
+            assert!(same_installer(&v, &v));
+            v = expected.clone();
             v.version.push_str("-rc.1");
             assert!(!same_installer(&expected, &v));
             v = expected.clone();

@@ -372,7 +372,7 @@ fn release_notes(payload: &Value, tag: &str) -> String {
 
 /// The GitHub GET, through the consent-bound gate and the process ledger: the
 /// selected release, its signature status and, when verified, its manifest.
-fn fetch(
+pub(crate) fn fetch(
     context: &Context,
     build: &Build<'_>,
     once: bool,
@@ -453,11 +453,31 @@ fn fetch(
     Ok((release, status, signed))
 }
 
+/// Bind the user's click to the exact announcement, even if a different
+/// check replaces the cache with another signed build of the same version.
+pub(crate) fn offer_id(signed: &SignedManifest) -> String {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    digest.update(Sha256::digest(&signed.manifest));
+    digest.update(&signed.signature);
+    digest
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 /// `check_for_update()`: consent (or `once`), one fetch, then the local cache.
 pub fn check(context: &Context, build: &Build<'_>, once: bool) -> Result<Value> {
     require_enabled(context, once)?;
     let (release, status, signed) = fetch(context, build, once)?;
-    let checked = result(context, build, &release, checked_at(), status);
+    let mut checked = result(context, build, &release, checked_at(), status);
+    if let (Some(offer), Value::Dict(items)) = (&signed, &mut checked) {
+        items.push((
+            kassiber_pyjson::Key::Str("offer_id".into()),
+            s(offer_id(offer).as_str()),
+        ));
+    }
     let mut cache = dict([
         ("checked_at", get(&checked, "checked_at").cloned().unwrap()),
         (
@@ -591,9 +611,18 @@ mod tests {
     fn offline_or_disabled_download_is_refused_before_staging_or_requesting_a_file() {
         let (dir, mut context) = scratch("disabled-download");
         let attempt = |c: &Context| {
-            crate::download::download(c, "0.1.0", "1.0.0", "kassiber-linux-x64.deb", &dir, |_| {
-                panic!("unexpected transfer")
-            })
+            crate::download::download(
+                c,
+                &Build {
+                    version: "0.1.0",
+                    channel: None,
+                },
+                "1.0.0",
+                "kassiber-linux-x64.deb",
+                "unused",
+                &dir,
+                |_| panic!("unexpected transfer"),
+            )
         };
         let offline = dir.join("offline.json");
         std::fs::write(&offline, r#"{"enabled":true,"schema_version":1}"#).unwrap();

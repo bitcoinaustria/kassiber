@@ -15,7 +15,7 @@ fn run() -> Result<(), Failure> {
     if !line.ends_with('\n') {
         return Err(Failure::Offer);
     }
-    let [version, artifact]: [String; 2] =
+    let [version, artifact, offer_id]: [String; 3] =
         serde_json::from_str(&line).map_err(|_| Failure::Offer)?;
     // The parent holds the writer until the worker exits. A closed pipe
     // (including desktop exit) ends the transfer even during a blocked read.
@@ -29,11 +29,16 @@ fn run() -> Result<(), Failure> {
         .map(std::path::PathBuf::from)
         .filter(|p| p.is_absolute())
         .ok_or(Failure::Storage)?;
-    let hash = download(
+    let build = crate::build();
+    let verified = download(
         &kassiber_paths::Context::from_env().map_err(|_| Failure::Storage)?,
-        crate::version::current(),
+        &kassiber_release::update::Build {
+            version: build.version,
+            channel: build.channel,
+        },
         &version,
         &artifact,
+        &offer_id,
         &stage,
         |event| {
             send(match event {
@@ -42,7 +47,7 @@ fn run() -> Result<(), Failure> {
             })
         },
     )?;
-    send(json!({"sha256":hash}))
+    send(json!({"sha256":verified.sha256, "signer_fingerprint":verified.signer_fingerprint}))
 }
 
 pub fn serve() -> ExitCode {
