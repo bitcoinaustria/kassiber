@@ -567,7 +567,6 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open) -> Option<El> {
     Some(out)
 }
 
-#[cfg(feature = "tooling")]
 pub(super) fn scene(o: &mut Open) {
     let st = &mut o.originals;
     st.reading = None;
