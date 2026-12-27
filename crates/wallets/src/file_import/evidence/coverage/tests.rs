@@ -59,6 +59,26 @@ fn whole_fields_not_physical_lines_counts_or_ids() {
 }
 
 #[test]
+fn archived_workbook_screens_decoded_text_in_unused_sheets() {
+    let book = kassiber_test_support::xlsx::workbook(&[
+        ("Sheet", &[&["id", "amount"], &["a", "1"]]),
+        ("Notes", &[&["memo"]]),
+    ]);
+    assert!(safe_original(&book));
+    let mut parts = ledger::xlsx::unpack(book).unwrap();
+    let xml = parts.get_mut("xl/sharedStrings.xml").unwrap();
+    let encoded = format!("ca&#115;huB{}", "x".repeat(48));
+    *xml = std::str::from_utf8(xml)
+        .unwrap()
+        .replace("memo", &encoded)
+        .into_bytes();
+    let bytes = kassiber_xlsx::archive(&parts.into_iter().collect::<Vec<_>>()).unwrap();
+    let parsed = workbook::Workbook::spreadsheet_bytes(bytes.clone(), ".xlsx".into()).unwrap();
+    assert!(ecash::without_tokens(&parsed.sheets[1].cell(1, 1).unwrap().text).is_some());
+    assert!(!safe_original(&bytes));
+}
+
+#[test]
 fn workbook_needs_every_sheet_and_archives_need_every_report() {
     let book = |more: bool, other: &str| {
         let first = &[&["id", "value"][..], &["a", "1"], &["b", "2"]];

@@ -2408,7 +2408,9 @@ The desktop uses `ui.attachments.import_sources` to list references and
 `ui.attachments.preview_original` for one page. Both require the current
 `expected_scope` and the transaction ID. The preview, `export_evidence` and
 `restore_original` operations also bind the batch and SHA-256 to that
-transaction. An attachment export instead names its attachment ID. Export
+transaction. A managed attachment export names its attachment ID and
+exactly one owner in the active book. Use `transaction` for a payment or
+`document` for a file attached directly to an external document. Export
 writes a new file, and recovery reads a user-selected file with the exact
 recorded hash. These private attachment operations are excluded from AI
 tools, MCP and the desktop's shared reply cache.

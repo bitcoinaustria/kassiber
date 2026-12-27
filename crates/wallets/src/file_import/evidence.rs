@@ -60,8 +60,11 @@ fn safe_original(bytes: &[u8]) -> bool {
         drop(entries);
         return workbook::Workbook::spreadsheet_bytes(bytes.to_vec(), ".xlsx".into()).is_ok_and(
             |book| {
-                !workbook::Artifacts::extract(&book)
-                    .holds_signing_material(&book, inbox::detect::signing_material)
+                // XML escapes and rich text can split a token in the raw
+                // archive. Check the same decoded cells that a preview sees.
+                !workbook::Artifacts::extract(&book).holds_signing_material(&book, |text| {
+                    inbox::detect::signing_material(text) || ecash::without_tokens(text).is_some()
+                })
             },
         );
     }
@@ -80,7 +83,10 @@ fn save(
     }
     optional::ensure(conn, optional::IMPORT_EVIDENCE).map_err(store_error)?;
     let hash = sha256_hex(bytes);
-    conn.execute("INSERT INTO import_originals(profile_id,sha256,content) VALUES(?,?,?) ON CONFLICT(profile_id,sha256) DO NOTHING",params![profile,hash,bytes]).map_err(database_error)?;
+    let inserted = conn.execute("INSERT INTO import_originals(profile_id,sha256,content) VALUES(?,?,?) ON CONFLICT(profile_id,sha256) DO NOTHING",params![profile,hash,bytes]).map_err(database_error)?;
+    if inserted != 0 {
+        kassiber_store::evidence::check_backup_size(conn).map_err(store_error)?;
+    }
     conn.execute(
         "INSERT OR IGNORE INTO import_sources(profile_id,batch_id,sha256,filename) VALUES(?,?,?,?)",
         params![profile, batch, hash, name],
@@ -286,18 +292,39 @@ pub fn execute(
             .filter(|v| !v.is_empty())
             .ok_or_else(unavailable)
     };
-    let tx = arg("transaction")?;
-    let facts=conn.query_row("SELECT coalesce(raw_json,''),coalesce(external_id,''),coalesce(pricing_external_ref,'') FROM transactions WHERE profile_id=? AND id=?",[profile,tx],
-        |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).optional().map_err(database_error)?.ok_or_else(unavailable)?;
-    let storing = encrypted(conn).map_err(database_error)?;
     if kind == "ui.attachments.export_evidence" && args["attachment"].is_string() {
         let id = arg("attachment")?;
-        if !conn.query_row("SELECT EXISTS(SELECT 1 FROM attachments WHERE profile_id=? AND transaction_id=? AND id=?)",[profile,tx,id],|row|row.get::<_,bool>(0)).map_err(database_error)?{return Err(unavailable());}
+        let belongs: bool = match (args.get("transaction"), args.get("document")) {
+            (Some(_), None) => conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM attachments a JOIN transactions t
+                 ON t.id=a.transaction_id AND t.profile_id=a.profile_id
+                 WHERE a.profile_id=? AND a.transaction_id=? AND a.id=?)",
+                [profile, arg("transaction")?, id],
+                |r| r.get(0),
+            ),
+            (None, Some(_)) => conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM external_document_attachments l
+                 JOIN external_documents d ON d.id=l.document_id
+                 JOIN attachments a ON a.id=l.attachment_id AND a.profile_id=d.profile_id
+                 WHERE d.profile_id=? AND d.id=? AND a.id=? AND a.transaction_id IS NULL)",
+                [profile, arg("document")?, id],
+                |r| r.get(0),
+            ),
+            _ => return Err(unavailable()),
+        }
+        .map_err(database_error)?;
+        if !belongs || !encrypted(conn).map_err(database_error)? {
+            return Err(unavailable());
+        }
         let bytes = kassiber_store::evidence::attachment(conn, profile, id)
             .map_err(store_error)?
             .ok_or_else(unavailable)?;
         return export(arg("path")?, &bytes);
     }
+    let tx = arg("transaction")?;
+    let facts=conn.query_row("SELECT coalesce(raw_json,''),coalesce(external_id,''),coalesce(pricing_external_ref,'') FROM transactions WHERE profile_id=? AND id=?",[profile,tx],
+        |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).optional().map_err(database_error)?.ok_or_else(unavailable)?;
+    let storing = encrypted(conn).map_err(database_error)?;
     let sources = originals(conn, profile, tx)?;
     if kind == "ui.attachments.import_sources" {
         return Ok(json!({"sources":sources,"encrypted":storing}));

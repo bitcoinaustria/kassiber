@@ -24,6 +24,41 @@ fn originals(desk: &Desk) -> Vec<Vec<u8>> {
 }
 
 #[test]
+fn encrypted_document_exports_require_the_owning_document_and_book() {
+    let mut desk = fresh_book();
+    desk.encrypt("evidence-fixture");
+    let old = desk.base_path().join("encrypted/attachments/p/a-note.txt");
+    fs::create_dir_all(old.parent().unwrap()).unwrap();
+    fs::write(&old, b"example").unwrap();
+    let hash = kassiber_store::evidence::digest(b"example");
+    desk.change(&format!("INSERT INTO external_documents(id,workspace_id,profile_id,document_type,label,created_at,updated_at)
+        VALUES('d','w','p','invoice','Example','2025','2025');
+        INSERT INTO attachments(id,workspace_id,profile_id,attachment_type,stored_relpath,original_filename,size_bytes,sha256,created_at)
+        VALUES('a','w','p','file','p/a-note.txt','note.txt',7,'{hash}','2025');
+        INSERT INTO external_document_attachments VALUES('d','a','2025')"));
+    assert!(!old.exists());
+    let path = desk.base_path().join("saved.txt");
+    let kind = "ui.attachments.export_evidence";
+    let args = json!({"document":"d","attachment":"a","path":path,
+                      "expected_scope":{"workspace_id":"w","profile_id":"p"}});
+    for edit in [
+        json!({"document":"other"}),
+        json!({"transaction":"wrong"}),
+        json!({"expected_scope":{"workspace_id":"w","profile_id":"q"}}),
+    ] {
+        let mut bad = args.clone();
+        bad.as_object_mut()
+            .unwrap()
+            .extend(edit.as_object().unwrap().clone());
+        assert!(ask(&desk, kind, &bad)["error"].is_object());
+        assert!(!path.exists());
+    }
+    let saved = ask(&desk, kind, &args);
+    assert_eq!(saved["data"]["saved"], true, "{saved}");
+    assert_eq!(fs::read(path).unwrap(), b"example");
+}
+
+#[test]
 fn encrypted_full_export_replaces_the_file_but_undo_restores_the_original() {
     let (desk, mut session) = encrypted();
     let csv = include_str!("../../../../docs/exchanges/samples/kraken/spot-ledgers.csv");
