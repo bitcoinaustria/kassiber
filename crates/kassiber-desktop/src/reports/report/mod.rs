@@ -174,12 +174,22 @@ pub struct Draft {
     pub fmt: Fmt,
     /// All years, not the annual form.
     pub full: bool,
+    /// Today's holdings as the refused preview had them; the form's choice otherwise.
+    pub cover: Option<bool>,
 }
 
 impl Draft {
     /// [`request`] builds a draft over this scope.
     fn select(self, app: &mut App) {
         app.reports.report.export_full_report = self.full;
+    }
+
+    fn apply(self, args: &mut Value) {
+        if let Some(cover) = self.cover
+            && args.get("include_snapshot").is_some()
+        {
+            args["include_snapshot"] = json!(cover);
+        }
     }
 }
 
@@ -864,16 +874,16 @@ pub fn today_iso() -> String {
 
 /// `handleExport`: the daemon writes the file into the book's exports folder.
 pub fn export(app: &mut App, fmt: Fmt) {
-    export_with_draft(app, fmt, false);
+    export_with_draft(app, fmt, None);
 }
 
 /// Re-run a blocked report export explicitly as a watermarked draft (`draft: true`).
 pub fn export_draft(app: &mut App, draft: Draft) {
     draft.select(app);
-    export_with_draft(app, draft.fmt, true);
+    export_with_draft(app, draft.fmt, Some(draft));
 }
 
-fn export_with_draft(app: &mut App, fmt: Fmt, draft: bool) {
+fn export_with_draft(app: &mut App, fmt: Fmt, draft: Option<Draft>) {
     if waiting_for_journals(app)
         || app.reports.report.active.is_some()
         || !app.reports.report.valid_selection(fmt)
@@ -883,8 +893,11 @@ fn export_with_draft(app: &mut App, fmt: Fmt, draft: bool) {
     let Some(year) = effective_year(app) else {
         return;
     };
-    let (kind, args) = form_request(app, fmt, year, draft);
-    send_export(app, fmt, year, draft, kind, args);
+    let (kind, mut args) = form_request(app, fmt, year, draft.is_some());
+    if let Some(draft) = draft {
+        draft.apply(&mut args);
+    }
+    send_export(app, fmt, year, draft.is_some(), kind, args);
 }
 
 // Both the inline preview and the file dialog reach this point only on save.
@@ -1100,6 +1113,7 @@ fn on_export(app: &mut App, r: &Reply) {
         .then_some(Draft {
             fmt,
             full: app.reports.report.export_full_report,
+            cover: None,
         });
         let ui = &mut app.reports.report;
         ui.active = None;
@@ -1568,6 +1582,7 @@ fn scene_blocked(a: &mut App) {
         can_export_draft: Some(Draft {
             fmt: Fmt::YearHandoff,
             full: false,
+            cover: None,
         }),
         quarantine: Some(Quarantine {
             count: 2,
@@ -1749,6 +1764,7 @@ pub const SCENES: &[super::Scene] = &[
             can_export_draft: Some(Draft {
                 fmt: Fmt::YearHandoff,
                 full: false,
+                cover: None,
             }),
             quarantine: Some(Quarantine {
                 count: 2,
@@ -2140,7 +2156,12 @@ mod transient_tests {
             let mut app = crate::app::tests::quiet_app();
             for full in [true, false] {
                 app.reports.report.export_full_report = !full;
-                Draft { fmt, full }.select(&mut app);
+                Draft {
+                    fmt,
+                    full,
+                    cover: None,
+                }
+                .select(&mut app);
                 let (kind, _) = request(&app.reports.report, fmt, 2025, true, true);
                 assert_eq!(supports_totals(kind), full);
             }

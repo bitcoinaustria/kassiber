@@ -471,7 +471,10 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Report, hidden: bool, provision
         )
         .keep_whole(rate.clone())
         .sensitive(amount.is_some());
-        let detail = if compact { rate } else { sub };
+        let mut detail = if compact { rate } else { sub };
+        if plan.as_ref().is_some_and(|plan| plan.tax.is_none()) {
+            detail = format!("{} · {detail}", t("reports:plan.without"));
+        }
         s = if provisional {
             s.line_with(
                 format!("{provisional_label} · {detail}"),
@@ -481,12 +484,7 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Report, hidden: bool, provision
         } else {
             s.line(detail)
         };
-        stats.push(match &plan {
-            Some(plan) if plan.tax.is_none() => {
-                s.line_with(t("reports:plan.without"), Some(amber), false)
-            }
-            _ => planned(s, |plan| plan.tax.unwrap_or(0.0), true),
-        });
+        stats.push(planned(s, |plan| plan.tax.unwrap_or(0.0), true));
     }
     row_of(
         app,

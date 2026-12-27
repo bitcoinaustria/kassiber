@@ -104,6 +104,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     copy: r.error_detail["details"]["recovery_path"]
                         .as_str()
                         .map(str::to_owned),
+                    problem: None,
                 },
             );
         } else {
@@ -199,6 +200,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                         ok: true,
                         text: t("chrome:lock.restored"),
                         copy: r.data["pre_restore_backup"].as_str().map(str::to_owned),
+                        problem: None,
                     },
                 );
             }
@@ -1110,6 +1112,13 @@ mod tests {
             let refused = reply(Value::Null, json!({"code": "local_auth_denied"}));
             app.deliver_as("app.unlock", "none", refused);
             assert_eq!(app.lock.restore, Some(shown));
+            // Toasts do not show here, so a copy that is gone is said in place.
+            assert!(crate::shell::overlays::restore_problem(
+                &mut app,
+                "gone".into()
+            ));
+            let told = app.lock.restore.take().unwrap();
+            assert_eq!(told.problem.as_deref(), Some("gone"));
         }
         // A failure that left the books open stays in the form.
         let mut app = quiet_app();

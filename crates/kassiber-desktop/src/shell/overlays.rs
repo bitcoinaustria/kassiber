@@ -51,6 +51,8 @@ pub struct Restore {
     pub text: String,
     /// The copy of the data from before; its path never shows on the lock screen.
     pub copy: Option<String>,
+    /// Why the copy could not be shown: toasts do not show on the lock screen.
+    pub problem: Option<String>,
 }
 
 impl Default for LockUi {
@@ -156,6 +158,17 @@ pub fn lock_after_restore(app: &mut App, restore: Restore) {
     app.lock.restore = Some(restore);
 }
 
+/// Says on the lock screen that the copy could not be shown; false where no restore is told.
+pub fn restore_problem(app: &mut App, text: String) -> bool {
+    match app.lock.restore.as_mut().filter(|_| app.locked) {
+        Some(r) => {
+            r.problem = Some(text);
+            true
+        }
+        None => false,
+    }
+}
+
 /// The restore's outcome over the way in, with the recovery copy one press away.
 fn restore_note(tk: &Tk, r: &Restore) -> El {
     let (glyph, ink) = if r.ok {
@@ -186,16 +199,16 @@ fn restore_note(tk: &Tk, r: &Restore) -> El {
                         .find(|act| act.id == "reveal");
                     match show {
                         Some(act) => (act.run)(a),
-                        None => a.toast(
-                            ToastTone::Error,
-                            &t("chrome:lock.restoreCopyMissing"),
-                            None,
-                            Some("restore-copy"),
-                        ),
+                        None => {
+                            restore_problem(a, t("chrome:lock.restoreCopyMissing"));
+                        }
                     }
                 }),
             ),
         );
+    }
+    if let Some(problem) = &r.problem {
+        words = words.child(crate::ui::feedback::field_error(tk, problem.clone(), true));
     }
     row()
         .key("sh-lock-restore")

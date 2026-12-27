@@ -813,7 +813,7 @@ impl Viewer {
                         None,
                     )
                 } else if let Some(q) = &self.quarantine {
-                    super::report::files::quarantine_notice(tk, q, self.draft, false)
+                    super::report::files::quarantine_notice(tk, q, self.draft, false, false)
                 } else {
                     crate::ui::error_box(tk, t("reports:print.failed"))
                 },

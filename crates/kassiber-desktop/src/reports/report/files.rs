@@ -1334,6 +1334,7 @@ pub(in crate::reports) fn quarantine_notice(
     q: &super::Quarantine,
     draft: Option<super::Draft>,
     hidden: bool,
+    dismiss: bool,
 ) -> El {
     let amber = hexc(if tk.dark { "#fbbf24" } else { "#d97706" });
     let mut c = col()
@@ -1375,12 +1376,14 @@ pub(in crate::reports) fn quarantine_notice(
                                 .mt(tk.r(0.125)),
                         ),
                 )
-                .child(crate::shell::transient::dismiss(
-                    tk,
-                    "rep-quarantine-dismiss",
-                    tk.muted_fg,
-                    |a: &mut App| a.reports.report.status = None,
-                )),
+                .children(dismiss.then(|| {
+                    crate::shell::transient::dismiss(
+                        tk,
+                        "rep-quarantine-dismiss",
+                        tk.muted_fg,
+                        |a: &mut App| a.reports.report.status = None,
+                    )
+                })),
         );
     let mut list = col().w_full().gap(tk.r(0.25));
     for tx in q.rows.iter().take(5) {
@@ -2205,6 +2208,7 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
                             q,
                             s.can_export_draft,
                             app.prefs.hide_sensitive(),
+                            true,
                         )),
                 ),
                 None if s.pdf.is_some() => reports,

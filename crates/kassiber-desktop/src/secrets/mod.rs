@@ -1780,6 +1780,7 @@ pub const SCENES: &[crate::app::Scene] = &[
             ok: true,
             text: t("chrome:lock.restored"),
             copy: Some("/data/recovery".into()),
+            problem: None,
         });
     }),
     ("secrets-lock-restore-failed", |a| {
@@ -1788,6 +1789,7 @@ pub const SCENES: &[crate::app::Scene] = &[
             ok: false,
             text: t("settings:backup.errors.recovery"),
             copy: Some("/data/recovery".into()),
+            problem: None,
         });
     }),
     // Lock screen while the Touch ID sheet is up.

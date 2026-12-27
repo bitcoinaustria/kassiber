@@ -482,7 +482,15 @@ fn show(app: &mut App, form: Form) {
 }
 pub(super) fn open_draft(app: &mut App, draft: super::Draft) {
     draft.select(app);
-    open(app, draft.fmt, true);
+    let form = Form::Report(draft.fmt, true);
+    if !busy(app, form)
+        && let Some(s) = selection(app, form)
+    {
+        set_history_open(app, false);
+        let mut options = s.original.clone();
+        draft.apply(&mut options);
+        load(app, s, options, 1, Zoom::Auto);
+    }
 }
 pub(super) fn open(app: &mut App, fmt: Fmt, draft: bool) {
     if !draft && embedded(app).is_some_and(|p| p.selection.form == Form::Report(fmt, false)) {
@@ -722,6 +730,7 @@ pub(crate) fn reply(app: &mut App, r: &Reply) {
             p.viewer.draft = Some(super::Draft {
                 fmt,
                 full: p.selection.report == "full",
+                cover: p.options["include_snapshot"].as_bool(),
             });
         }
     }
@@ -3546,7 +3555,10 @@ mod tests {
     fn a_refused_preview_names_the_transactions_and_the_draft() {
         let mut app = summary_app();
         open(&mut app, Fmt::SummaryPdf, false);
-        let id = app.pending.keys().next().unwrap().clone();
+        let first = app.pending.keys().next().unwrap().clone();
+        toggle_option(&mut app, "include_snapshot");
+        let id = app.pending.keys().find(|id| **id != first);
+        let id = id.unwrap().clone();
         let detail = json!({"code": "report_quarantined", "details": {"count": 2, "transactions": [
             {"transaction_ref": "t1", "reason": "missing_spot_price"}]}});
         app.deliver_as(
@@ -3567,9 +3579,17 @@ mod tests {
             viewer.draft,
             Some(super::super::Draft {
                 fmt: Fmt::SummaryPdf,
-                full: false
+                full: false,
+                cover: Some(false),
             })
         );
+        // The draft keeps the choice made in the preview, not the form's.
+        let draft = viewer.draft.unwrap();
+        open_draft(&mut app, draft);
+        let p = active(&app).unwrap();
+        assert!(p.selection.form == Form::Report(Fmt::SummaryPdf, true));
+        assert_eq!(p.selection.original["include_snapshot"], true);
+        assert_eq!(p.options["include_snapshot"], false);
     }
 
     #[test]

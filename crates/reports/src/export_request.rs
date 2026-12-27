@@ -140,7 +140,13 @@ pub(super) fn freshness(conn: &Connection, profile: &Value) -> Result<()> {
 /// blocks as well, since its cost basis carries forward, and one in a wallet
 /// the report leaves out still belongs to the shared pool. A payment waiting
 /// for its first block has no date and belongs to no period yet.
-fn quarantines(conn: &Connection, profile: &Value, command: &str, args: &Value) -> Result<()> {
+fn quarantines(
+    conn: &Connection,
+    profile: &Value,
+    command: &str,
+    args: &Value,
+    sources: &dyn Sources,
+) -> Result<()> {
     // The handoff, exit-tax and wealth writers admit or disclose quarantines
     // themselves.
     let name = command
@@ -160,13 +166,6 @@ fn quarantines(conn: &Connection, profile: &Value, command: &str, args: &Value) 
     if candidates.is_empty() {
         return Ok(());
     }
-    // The writer refuses a flag it cannot read.
-    if !matches!(
-        value(args, "include_snapshot"),
-        Value::Null | Value::Bool(_)
-    ) {
-        return Ok(());
-    }
     // Only a scope the writer applies may let a later transaction pass: the
     // full report covers every year whatever the request names, and holdings
     // of today on the cover need every transaction.
@@ -176,17 +175,17 @@ fn quarantines(conn: &Connection, profile: &Value, command: &str, args: &Value) 
     let year = match value(args, "year") {
         Value::Null if austrian => return Ok(()),
         Value::Null => None,
-        // The writer refuses a year it cannot read.
         year => match austrian::normalize_tax_year(year) {
             Ok(year) if scoped => Some(year_handoff::Period::of(conn, profile, year)?),
-            Ok(_) => None,
-            Err(_) => return Ok(()),
+            // A year the writer cannot read is refused there, or ignored.
+            _ => None,
         },
     };
-    let end = if scoped && summary && truthy(value(args, "end")) {
-        history::parse(value(args, "end"), "end")?
-    } else {
-        None
+    // The summary ends now unless it names an end.
+    let end = match value(args, "end") {
+        _ if !scoped || !summary || year.is_some() => None,
+        end if truthy(end) => history::parse(end, "end")?,
+        _ => history::parse(&s(sources.now(conn)?), "now")?,
     };
     let mut blocking = Vec::new();
     for row in candidates {
@@ -548,7 +547,7 @@ fn resolve_target<'a>(
         {
             let (_, profile) = kassiber_setup::references::scope(conn, raw)?;
             freshness(conn, &profile)?;
-            quarantines(conn, &profile, command, raw)?;
+            quarantines(conn, &profile, command, raw, sources)?;
         }
         let target = csv_bundle_path(
             command,
@@ -1196,7 +1195,7 @@ fn resolve(
     };
     // After the request itself is known to be valid.
     if desktop && !draft {
-        quarantines(conn, &profile, command, raw)?;
+        quarantines(conn, &profile, command, raw, sources)?;
     }
     Ok(Resolved {
         draft_filename: draft_filename || draft_mode(&args),
@@ -1601,6 +1600,20 @@ mod tests {
         for kind in ["pdf", "xlsx", "csv", "capital_gains_csv"] {
             refused(kind, r#"{"end":"2025-01-31T00:00:00Z"}"#);
         }
+        for kind in ["xlsx", "csv"] {
+            refused(kind, r#"{"include_snapshot":"yes"}"#);
+        }
+        // Without an end the summary stops now, before a later transaction.
+        refused("summary_pdf", "{}");
+        let dated = |at: &str| {
+            conn.execute_batch(&format!(
+                "UPDATE transactions SET occurred_at='{at}' WHERE id='no-tax'"
+            ))
+            .unwrap()
+        };
+        dated("2027-02-01T00:00:00Z");
+        written("summary_pdf", "{}");
+        dated("2025-02-01T00:00:00Z");
         // What the owner holds today needs every transaction.
         refused("summary_pdf", r#"{"year":2024,"include_snapshot":true}"#);
         for kind in ["austrian_e1kv_pdf", "austrian_e1kv_xlsx"] {
