@@ -186,6 +186,7 @@ pub fn on_leave(app: &mut App, from: &str) {
             card.wallet.clear();
         }
         card.add = None;
+        card.activity = None;
         card.remove_error = None;
         app.wallets.node.leave();
         // `useExchangeSync`'s `lastError`; its status read stays cached.

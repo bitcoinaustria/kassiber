@@ -195,6 +195,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.signers",
     "ui.wallets.signers.rename",
     "ui.wallets.checkpoints.list",
+    "ui.wallets.checkpoints.activity",
     "ui.wallets.addresses",
     freshness::product::CHECKED_SYNC,
     "ui.wallets.checkpoints.add",
