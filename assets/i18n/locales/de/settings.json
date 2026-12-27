@@ -1193,6 +1193,10 @@
     "connectionsList_other": "{{count}} Verbindungen und ihre Netzwerke"
   },
   "backup": {
+    "upgradeStorage": "Wiederherstellungspunkte für Upgrades · {{size}}",
+    "upgradeDescription": "Bei verschlüsselten Sets speichert Kassiber vor dem Upgrade eine lokale Kopie und behält die letzten drei. Zum Öffnen brauchst du das damalige Passwort.",
+    "upgradeWarning": "Die Wiederherstellung ersetzt alle Bücher in diesem Set. Spätere Änderungen gehen verloren. Für diese Kopie gilt das Datenbank-Passwort von vor dem Upgrade.",
+    "upgradeTime": "Vor dem Upgrade · {{time}}",
     "pointStorage": "AI-Wiederherstellungspunkte · {{size}}",
     "pointDescription": "Kassiber behält fünf verschlüsselte Kopien, jeweils vor der ersten freigegebenen Änderung pro Chat-Antwort oder MCP-Aufruf. Kopien können gelöschte Daten enthalten und lassen sich weiterhin mit dem damaligen Passwort öffnen.",
     "writeCalls_one": "{{count}} abgeschlossenen Schreibvorgang prüfen",

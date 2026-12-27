@@ -757,13 +757,19 @@ opening the installer each take a separate click.
   in the language of the GitHub release. Long
   lists scroll under the title, with compatibility changes first under
   **Important**. The buttons stay in view. A signed migration warning shows
-  a backup reminder or the full short instruction on the offer even beyond
+  how encrypted books are protected or the full signed instruction even beyond
   the 48-entry excerpt. If the
   signed notes cannot be authenticated the offer shows a local caution.
   Linux waits for the package opener to succeed and allows another verified
   attempt if it fails.
   **Back to update** keeps your package selection. The GitHub link opens
   the full notes in your browser and is also available when there is no excerpt.
+- **Upgrade restore points.** Installing the app leaves books alone. On first
+  unlock after an update, Kassiber saves a local restore point for the whole
+  encrypted project before upgrading it. If saving fails, the upgrade stops.
+  Review, restore or delete the last three copies in **Settings → Data &
+  storage**. Unencrypted books have no automatic copies. See
+  [recovery without opening the project](privacy-and-security.md#upgrade-restore-points).
 - **Download & verify.** The dialog shows the version and suggests a desktop
   package for this computer. When the package type is unclear, choose by
   system or installation scope. You can change the selection, read the

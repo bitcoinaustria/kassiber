@@ -553,7 +553,7 @@ the complete notes against the SHA-256 in the signed manifest before
 extracting the excerpt. If the digest is missing or the text differs,
 the app hides the excerpt and can still offer the verified package.
 An authenticated critical heading shows the signed short instruction or
-a built-in backup warning. A
+a local explanation of upgrade restore points. A
 signed notes entry with missing or altered prose triggers a local caution.
 The update check never invokes Git or fetches a tag, source JSON or notes
 asset. Those are for independent verification and release operators.
@@ -1215,9 +1215,11 @@ review and send only the required report and specific supporting evidence.
   artifacts. These are plaintext user outputs and are outside SQLCipher.
   The exception is `exports/diagnostics/*.kassiber-replay`: replay bundles
   the user exported from the desktop, always passphrase-encrypted.
-- `<state-root>/projects/<project>/data/ai-checkpoints/` normally holds up to five
-  [encrypted restore points](#automatic-ai-restore-points). File names reveal
-  the creation time. File sizes and count are visible without unlocking.
+- Under `<state-root>/projects/<project>/data/`, `ai-checkpoints/` normally
+  holds up to five [AI restore points](#automatic-ai-restore-points) and
+  `upgrade-checkpoints/` up to three [upgrade restore points](#upgrade-restore-points).
+  File names reveal the creation time and kind. File sizes and count are
+  visible without unlocking.
 - A file pasted into the chat has no path of its own, so the daemon writes it
   to an owner-only file in a private `kassiber-chat-uploads-*` directory under
   the OS temporary directory. It is deleted when the daemon drops its staging
@@ -1265,6 +1267,47 @@ personal financial data:
 - The assistant sees masked IBANs, a counterparty only as a curated exchange
   name, and no remittance text or bank reference, in every tool result that
   can carry bank evidence. Accepting or rejecting a match is consent-gated.
+
+### Upgrade restore points
+
+Kassiber saves each encrypted project on its first unlock in a different
+version and before a pending database migration in the same version. This works
+with the desktop, command line and package manager installations. Checking,
+downloading and launching the installer do not open projects. Locked projects
+wait until the next unlock. New projects start at the current version.
+Unencrypted projects keep their existing behavior and have **no automatic
+copy**. Enable database encryption to use restore points.
+
+The archive covers all books in the project, managed attachments, backend
+configuration and settings. It uses the same SQLCipher copy and encrypted
+archive format as [AI restore points](#automatic-ai-restore-points), with
+the same exclusions and passphrase requirements. Capture is local. Allow
+space for three archives, a new archive and a temporary encrypted database.
+If saving fails, free space, check permissions and close other copies of the
+app before retrying. No migration starts on that failure.
+
+**Settings → Data & storage** lists upgrade points separately. Review the
+point and confirm before replacing all books. The three newest upgrade
+copies are kept independently of chat activity. Failed upgrades or cleanup
+can leave additional copies. Old copies can contain deleted data and remain
+readable with their original password. A local restore point cannot protect
+against loss of the device.
+
+If a project no longer opens, quit the app and preserve the original folder.
+Choose the archive from before the failed upgrade in the data root's
+`upgrade-checkpoints/` directory. Recover into an empty **separate** data
+root with a trusted compatible Kassiber binary. For example, in a terminal:
+
+```sh
+kassiber backup import /path/to/point.kassiber --install --target-data-root /path/to/recovered/data
+```
+
+Use the project password from capture time for the archive prompt and again
+to unlock the recovered database. The import can install the archive without
+opening the damaged database. Inspect the recovered books before resuming
+work. Restoring a point from before an upgrade with the newer app may run
+the same migration again. Use the previous compatible version to inspect
+the original layout.
 
 ### Automatic AI restore points
 

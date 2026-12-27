@@ -298,6 +298,22 @@ kassiber wallets reveal-descriptor --wallet <wallet-label> --workspace personal 
 These exist for legitimate recovery and rotation workflows. Do not pipe the
 output into chat — it is the raw secret.
 
+## Local upgrade restore points
+
+On the first unlock with a changed app version or a pending migration,
+Kassiber saves an encrypted project before upgrading it. This covers all
+books in the set, managed attachments, backend configuration and settings.
+Unencrypted projects get no automatic copy. The three most recent upgrade
+points are separate from AI restore points. They can retain deleted data
+and cannot protect against device loss.
+
+Direct the user to **Settings → Data & storage** to preview and confirm a
+restore. If the project cannot open, keep the original intact and use a
+compatible Kassiber version to import a file from `upgrade-checkpoints/`
+into a separate empty project. Both the archive and database use the
+project password from capture time. Never ask for it in chat or restore
+on the user's behalf.
+
 ## Backup: `tar | age` with a SQLCipher inner DB
 
 `kassiber backup export` writes a single file containing:

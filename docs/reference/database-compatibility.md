@@ -1,5 +1,17 @@
 # Database compatibility fixture matrix
 
+The product registers the [upgrade restore point](privacy-and-security.md#upgrade-restore-points)
+service at startup. For encrypted projects the migrating open checks the
+project and database identity, unlocks and runs the existing in-memory
+preflight before capture. A pending layout change always requires a point.
+Otherwise the last successful version comes from the encrypted
+`settings.upgrade_restore_version` entry, falling back to the historical
+`app_version` setting. An unknown version also requires a copy.
+The database copy must reopen and pass its integrity check before migration.
+The migrated database must pass schema, project binding and integrity checks
+before recording the version and rotating older points. Restoring an older
+database also restores its own version marker. No new table is required.
+
 Journal calculation version 11 enforces the maximum cached rate age.
 Previously stamped journals require a rebuild, even if a version 10 writer
 processed the book after upgrade. The one-time `cached-rate-age-v1` check

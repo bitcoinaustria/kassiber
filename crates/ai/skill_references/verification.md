@@ -28,8 +28,12 @@ repository). This skill cannot run it.
 Neither check establishes reproducibility or verifies the installed system.
 
 Only quote authenticated release text. Older releases may have verified
-packages without authenticated notes. Respect backup warnings. The user
-decides separately whether to download and whether to open the installer.
+packages without authenticated notes. Respect signed upgrade instructions.
+Before upgrading an encrypted project Kassiber saves a local restore point.
+The last three are in Settings → Data & storage. They cover all books in the
+project and require the password from capture time. Unencrypted projects
+have no automatic copy. Never request a password or restore on the user's behalf.
+The user decides separately whether to download and whether to open the installer.
 An AI check grants no authority to install, sign, publish or access an agent.
 
 ## Helper script

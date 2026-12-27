@@ -123,20 +123,18 @@ pub(super) fn offer(app: &App, tk: &Tk, card: El, dialog: &Dialog) -> El {
             super::UpgradeWarning::Backup => t("chrome:shell.version.backup"),
             super::UpgradeWarning::Unavailable => t("chrome:shell.version.notesUnavailable"),
         };
+        let (icon, color) = if matches!(warning, super::UpgradeWarning::Backup) {
+            (&I::HISTORY, tk.muted_fg)
+        } else {
+            (&I::SHIELD_ALERT, crate::custody::kit::amber_icon(tk))
+        };
         card = card.child(
             row()
                 .key("update-warning")
                 .w_full()
                 .center_y()
                 .gap(tk.r(0.5))
-                .child(
-                    ic(
-                        &I::SHIELD_ALERT,
-                        tk.r(1.0),
-                        crate::custody::kit::amber_icon(tk),
-                    )
-                    .a11y_hidden(),
-                )
+                .child(ic(icon, tk.r(1.0), color).a11y_hidden())
                 .child(
                     text(message)
                         .font(tk.tsm(500.0))
