@@ -1180,6 +1180,10 @@ review and send only the required report and specific supporting evidence.
   SHA-256, commits the encrypted bytes, and verifies them against the file
   again before removing it. An interrupted cleanup retries on the next open.
   Missing, changed, unsafe or oversized files cannot migrate automatically.
+  To keep the database within the 4 GiB backup member limit, evidence writes
+  reserve 256 MiB for other records. A legacy copy that does not fit remains
+  in the attachments folder. New evidence that would exceed this budget
+  stops the write before it commits.
   Check attachment verification for remaining unencrypted files. Protect
   this folder, old backups, snapshots and exports with disk encryption.
   Removing a file does not erase copies or guarantee physical erasure.

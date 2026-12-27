@@ -27,6 +27,11 @@ pub fn digest(content: &[u8]) -> String {
 }
 
 pub fn put_attachment(conn: &Connection, profile: &str, id: &str, content: &[u8]) -> Result<()> {
+    insert_attachment(conn, profile, id, content)?;
+    check_backup_size(conn)
+}
+
+fn insert_attachment(conn: &Connection, profile: &str, id: &str, content: &[u8]) -> Result<()> {
     if !encrypted(conn).map_err(db)? || conn.is_autocommit() {
         return Err(invalid());
     }
@@ -69,6 +74,33 @@ pub fn attachment(conn: &Connection, profile: &str, id: &str) -> Result<Option<V
 }
 
 pub const MAX_BYTES: usize = 256 * 1024 * 1024;
+pub const MAX_BACKUP_MEMBER: u64 = 4 * 1024 * 1024 * 1024;
+// Leave space for the remaining rows of the import and journal rebuild.
+const EVIDENCE_LIMIT: u64 = MAX_BACKUP_MEMBER - MAX_BYTES as u64;
+
+fn database_size(conn: &Connection) -> Result<u64> {
+    // Include uncheckpointed pages and pages reserved by this write.
+    let pages: u32 = conn
+        .pragma_query_value(None, "page_count", |r| r.get(0))
+        .map_err(db)?;
+    // SQLCipher returns the configured page size as decimal text.
+    let size = conn
+        .pragma_query_value(None, "cipher_page_size", |r| r.get::<_, String>(0))
+        .map_err(db)?
+        .parse::<u32>()
+        .map_err(|_| invalid())?;
+    Ok(u64::from(pages) * u64::from(size))
+}
+
+pub fn check_backup_size(conn: &Connection) -> Result<()> {
+    if database_size(conn)? > EVIDENCE_LIMIT {
+        return Err(Error::new(
+            ErrorKind::Validation,
+            "The project is too large to safely back up with this attachment or import file.",
+        ));
+    }
+    Ok(())
+}
 
 fn read_verified(path: &Path, size: i64, hash: &str) -> std::io::Result<Vec<u8>> {
     let file = kassiber_paths::open_regular_nofollow(path)?;
@@ -162,7 +194,7 @@ impl Legacy {
             .map_err(db)?;
             Ok(())
         } else {
-            put_attachment(conn, &self.profile, &self.id, bytes)
+            insert_attachment(conn, &self.profile, &self.id, bytes)
         }
     }
 
@@ -185,6 +217,10 @@ impl Legacy {
 // cleanup marker, including after a crash between unlink and commit. Unreadable
 // or changed files remain visible to attachment verification, and retry later.
 pub(crate) fn migrate(conn: &Connection, root: &Path) -> Result<()> {
+    migrate_up_to(conn, root, EVIDENCE_LIMIT)
+}
+
+fn migrate_up_to(conn: &Connection, root: &Path, limit: u64) -> Result<()> {
     let files=conn.prepare("SELECT profile_id,id,stored_relpath,size_bytes,sha256,NULL FROM attachments
         WHERE attachment_type='file' AND coalesce(stored_relpath,'')<>'' AND size_bytes IS NOT NULL AND sha256 IS NOT NULL
         UNION ALL
@@ -211,11 +247,18 @@ pub(crate) fn migrate(conn: &Connection, root: &Path) -> Result<()> {
             continue;
         }
         if item.stored(conn)?.is_none() {
+            if database_size(conn)? >= limit {
+                continue;
+            }
             let Ok(bytes) = read_verified(&path, item.size, &item.hash) else {
                 continue;
             };
             let tx = crate::write_transaction(conn).map_err(db)?;
             item.keep(&tx, &bytes)?;
+            if database_size(&tx)? > limit {
+                // Roll back before touching the only verified copy.
+                continue;
+            }
             tx.commit().map_err(db)?;
         }
         let tx = crate::write_transaction(conn).map_err(db)?;
@@ -231,4 +274,33 @@ pub(crate) fn migrate(conn: &Connection, root: &Path) -> Result<()> {
         tx.commit().map_err(db)?;
     }
     Ok(())
+}
+
+#[test]
+fn migration_keeps_the_file_when_its_copy_would_block_backups() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch("PRAGMA key='test-only'; PRAGMA kdf_iter=4000;
+        CREATE TABLE profiles(id TEXT PRIMARY KEY);
+        INSERT INTO profiles VALUES('p');
+        CREATE TABLE attachments(id TEXT PRIMARY KEY,profile_id TEXT,stored_relpath TEXT,
+            size_bytes INTEGER,sha256 TEXT,attachment_type TEXT);
+        CREATE TABLE book_reset_parked_rows(seq INTEGER,profile_id TEXT,table_name TEXT,row_json TEXT);").unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("p/a-file");
+    std::fs::create_dir(root.path().join("p")).unwrap();
+    let bytes = vec![42u8; 65536];
+    std::fs::write(&path, &bytes).unwrap();
+    conn.execute(
+        "INSERT INTO attachments VALUES('a','p','p/a-file',?,?, 'file')",
+        params![bytes.len() as i64, digest(&bytes)],
+    )
+    .unwrap();
+    let before = database_size(&conn).unwrap();
+    migrate_up_to(&conn, root.path(), before + 4096).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert!(attachment(&conn, "p", "a").unwrap().is_none());
+    assert_eq!(database_size(&conn).unwrap(), before);
+    migrate(&conn, root.path()).unwrap();
+    assert_eq!(attachment(&conn, "p", "a").unwrap(), Some(bytes));
+    assert!(!path.exists());
 }
