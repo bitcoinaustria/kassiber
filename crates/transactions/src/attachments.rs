@@ -689,7 +689,8 @@ pub fn execute(
             fs::create_dir_all(root).map_err(io)?;
             let mut result = payload(&row, root);
             let (path, _) = stored(root, text(&row, "stored_relpath"));
-            let mut deleted = text(&row, "attachment_type") == "file" && path.is_none();
+            // Only a stored blob is deleted by the row's foreign-key cascade.
+            let mut deleted = truthy(&value(&row, "sealed"));
             atomic(conn, || {
                 conn.execute("DELETE FROM attachments WHERE id=?", [attachment])
                     .map_err(error)?;

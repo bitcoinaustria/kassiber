@@ -4446,6 +4446,7 @@ fn encrypted_managed_files_migrate_verify_and_copy_without_plaintext() {
     assert_eq!(fs::read(artifact).unwrap(), csv.as_bytes());
     let removed = ask(&desk, "ui.attachments.remove", &json!({"attachment":id}));
     assert_eq!(removed["kind"], "ui.attachments.remove", "{removed}");
+    assert_eq!(removed["data"]["deleted_file"], true, "{removed}");
     assert_eq!(
         desk.connection()
             .query_row("SELECT count(*) FROM attachment_contents", [], |r| r
