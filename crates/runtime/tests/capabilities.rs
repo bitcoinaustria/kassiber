@@ -155,6 +155,11 @@ fn tables_match_python() {
     // capabilities, a read for the status and operator for the rest. So is
     // the Transfers screen's pair-options read.
     let rust_only_kinds = [
+        // Reading a saved source stays local. Saving or restoring a file is an operator action.
+        ("ui.attachments.import_sources", "ui.attachments.list"),
+        ("ui.attachments.preview_original", "ui.attachments.open"),
+        ("ui.attachments.export_evidence", "ui.attachments.copy"),
+        ("ui.attachments.restore_original", "ui.attachments.add"),
         ("ui.extensions.inspect", "ui.wallets.ledger_preview"),
         ("ui.extensions.run", "ui.wallets.ledger_preview"),
         ("ui.extensions.preview", "ui.wallets.ledger_preview"),
