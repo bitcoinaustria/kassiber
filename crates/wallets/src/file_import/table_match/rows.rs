@@ -252,7 +252,7 @@ pub(super) fn book(
         .transpose()?;
     // The page asks again on every change, so a long file is read by several
     // threads; their questions are joined in the file's order.
-    let lines: Vec<_> = table.lines().collect();
+    let lines: Vec<_> = table.lines(&columns.given).collect();
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
     let part = lines.len().div_ceil(threads).max(500);
     let parts: Vec<_> = std::thread::scope(|scope| {
@@ -423,18 +423,6 @@ impl Reader<'_> {
     ) -> Result<Option<(values::Number, String)>, Stop> {
         let at = self.at(field);
         let cell = line.get(at);
-        if let Some(edit) = at.and_then(|i| self.columns.given.edits.get(&(line.at, i))) {
-            // An explicit numeric edit always states a decimal, not grouping.
-            // Retain any denomination printed in the original cell.
-            let mut number = values::number(&edit.replace(',', ".")).ok_or(Stop::Fail(reason))?;
-            number.unit = line.number(at).and_then(|n| n.unit);
-            number.ambiguous = None;
-            number.text = edit.replace(',', ".");
-            return Ok(Some((
-                number,
-                edit.trim_start_matches('-').replace(',', "."),
-            )));
-        }
         if blank(cell) {
             return Ok(None);
         }

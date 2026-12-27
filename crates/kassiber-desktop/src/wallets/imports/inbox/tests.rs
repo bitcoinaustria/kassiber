@@ -1726,7 +1726,7 @@ fn table(digest: &str, path: Option<&str>) -> Table {
         rows: 5,
         path: path.map(str::to_owned),
         plan: json!({"header_row":1}),
-        wallet: "new".into(),
+        wallet: Some("new".into()),
         label: Some("otc".into()),
         overlap: false,
     }
@@ -1928,7 +1928,7 @@ fn a_table_imported_once_more_adds_to_its_row() {
     let asked = sent(&a, "ui.wallets.table_match")[0];
     assert_eq!(asked["plan"], json!({"header_row":1}));
     let more = || Table {
-        wallet: "made".into(),
+        wallet: Some("made".into()),
         label: None,
         ..table("hash-4", None)
     };

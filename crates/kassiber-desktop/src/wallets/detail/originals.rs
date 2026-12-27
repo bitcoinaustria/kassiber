@@ -259,6 +259,14 @@ pub(super) fn view(app: &App, tk: &Tk, b: &Value, i: usize) -> Option<El> {
         }
         panel = panel.child(line);
     }
+    if st.page["empty"] == true || st.page["unavailable"] == true {
+        let key = if st.page["empty"] == true {
+            "connections:inbox.emptyExport"
+        } else {
+            "transactions:original.failed"
+        };
+        return Some(panel.child(text(t(key)).font(tk.txs(400.)).color(tk.muted_fg)));
+    }
     Some(
         panel.children(ui::original::table(tk, &st.page, false, move |a, start| {
             show(a, selected, start, member)

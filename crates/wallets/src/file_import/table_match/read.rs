@@ -36,10 +36,13 @@ impl Table {
             .collect()
     }
     pub fn column(&self, index: usize) -> impl Iterator<Item = &str> {
-        self.lines().map(move |line| line.get(Some(index)))
+        self.rows
+            .iter()
+            .map(move |(_, cells)| cells.get(index).map_or("", String::as_str))
     }
-    pub fn lines(&self) -> impl Iterator<Item = Line<'_>> {
-        self.rows.iter().map(|(at, cells)| Line {
+    pub fn lines<'a>(&'a self, plan: &'a Plan) -> impl Iterator<Item = Line<'a>> {
+        self.rows.iter().map(move |(at, cells)| Line {
+            plan,
             at: *at,
             cells,
             typed: &self.typed,
@@ -50,6 +53,7 @@ impl Table {
 /// One row of the table.
 #[derive(Clone, Copy)]
 pub(super) struct Line<'a> {
+    plan: &'a Plan,
     pub at: usize,
     pub cells: &'a [String],
     typed: &'a BTreeSet<(usize, usize)>,
@@ -57,12 +61,29 @@ pub(super) struct Line<'a> {
 impl<'a> Line<'a> {
     pub fn get(&self, index: Option<usize>) -> &'a str {
         index
-            .and_then(|i| self.cells.get(i))
+            .and_then(|i| {
+                self.plan
+                    .edits
+                    .get(&(self.at, i))
+                    .or_else(|| self.cells.get(i))
+            })
             .map_or("", String::as_str)
     }
     pub fn number(&self, index: Option<usize>) -> Option<values::Number> {
-        let mut number = values::number(self.get(index))?;
-        if number.ambiguous.is_some() && self.typed.contains(&(self.at, index?)) {
+        let index = index?;
+        let original = self.cells.get(index)?;
+        // Inference and booking must see the same signed figure. A correction
+        // changes neither the original denomination nor the file's locale.
+        if let Some(edit) = self.plan.edits.get(&(self.at, index)) {
+            return Some(values::Number {
+                text: edit.replace(',', "."),
+                unit: values::number(original).and_then(|n| n.unit),
+                ambiguous: None,
+                proves: None,
+            });
+        }
+        let mut number = values::number(original)?;
+        if number.ambiguous.is_some() && self.typed.contains(&(self.at, index)) {
             number.ambiguous = None;
         }
         Some(number)

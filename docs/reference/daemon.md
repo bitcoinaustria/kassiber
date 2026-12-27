@@ -2422,6 +2422,9 @@ The desktop uses `ui.attachments.import_sources` to list references and
 `expected_scope` and one of `transaction` or `wallet`. A wallet preview binds
 `batch` and `sha256` to that connection. It takes an optional one-based
 `start` and a zero-based CSV `member` for Bitfinex Reports archives.
+A Bitfinex member without rows returns `empty: true`, and one that cannot
+be previewed returns `unavailable: true`. Both retain `member` and `members`
+so the other CSVs remain accessible.
 Wallet requests are read-only. Files marked `prices` belong to a profile-wide
 price import linked to a payment in the wallet. They confer no rollback rights.
 The wallet list covers up to 200 recent direct runs and 200 recent linked

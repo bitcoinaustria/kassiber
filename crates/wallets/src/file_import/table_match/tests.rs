@@ -825,6 +825,24 @@ fn fixed_tickers_do_not_spill_into_the_next_export_or_override_a_row() {
 }
 
 #[test]
+fn edited_totals_drive_trade_direction_and_fee_inclusion() {
+    let corrected = |csv: &str, column: usize, value: &str| {
+        let first = suggest(csv);
+        let mut plan = first["plan"].clone();
+        plan["corrections"] =
+            json!({"digest":first["digest"],"cells":[{"row":2,"column":column,"value":value}]});
+        plan
+    };
+    let mut plan = corrected(NO_TYPE, 2, "-600");
+    plan["no_type"] = json!("sign");
+    let result = ask(NO_TYPE, plan, &euro());
+    assert_eq!(booked(&result, "type"), ["Buy", "Sell"]);
+    let csv = "Date,Side,Quantity BTC,Price EUR,Total,Fee\n2025-01-02,buy,0.01,60000,601.20,1.20\n";
+    let plan = corrected(csv, 4, "600.00");
+    assert_eq!(values_of(csv, &plan), [json!("601.20")]);
+}
+
+#[test]
 fn preview_cache_reuses_only_the_same_screened_table_and_never_rewrites_it() {
     let csv="Date,Type,Amount ETH\n2025-01-03,Deposit,0.12\n2025-01-04,Deposit,bad\n2025-01-05,Deposit,0.3\n";
     on_disk(csv.as_bytes(), |path| {
@@ -845,6 +863,13 @@ fn preview_cache_reuses_only_the_same_screened_table_and_never_rewrites_it() {
         let done = import_table(csv.as_bytes(), "a.csv", &p, &euro()).unwrap();
         assert_eq!(done.rows.len(), 3);
         assert!(done.settled.key.is_none());
+        let mut negative = p.clone();
+        negative.edits.insert((3, 2), "-0.123".into());
+        let conflict = json_of(&cache.answer(path, &negative, None, &euro()).unwrap());
+        assert_eq!(conflict["booked"][1]["reason"], "no_direction");
+        assert_eq!(conflict["rows"][1]["cells"][2], "bad");
+        let done = import_table(csv.as_bytes(), "a.csv", &negative, &euro()).unwrap();
+        assert_eq!(done.records.len(), 2);
         for (row, col) in [(1, 2), (4, 1), (3, 3), (5, 2)] {
             let mut bad = p.clone();
             bad.edits.insert((row, col), "7".into());

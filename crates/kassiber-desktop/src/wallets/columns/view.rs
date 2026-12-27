@@ -176,7 +176,10 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
     if s.overlap {
         // The question has the button.
-        return line.child(actions.child(wallet(app, tk, layer, s)));
+        if !s.plan["repair"].is_string() || s.target.is_some() {
+            actions = actions.child(wallet(app, tk, layer, s));
+        }
+        return line.child(actions);
     }
     let busy = super::busy(app);
     let ready = a.counts.ready;

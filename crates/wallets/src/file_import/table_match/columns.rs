@@ -551,7 +551,10 @@ impl Columns {
     fn read_decimals(&mut self, table: &read::Table) {
         let mut seen = vec![];
         for at in self.figures() {
-            let numbers: Vec<Number> = table.lines().filter_map(|l| l.number(Some(at))).collect();
+            let numbers: Vec<Number> = table
+                .lines(&self.given)
+                .filter_map(|l| l.number(Some(at)))
+                .collect();
             let proofs: BTreeSet<char> = numbers.iter().filter_map(|n| n.proves).collect();
             let marks: BTreeSet<char> = numbers.iter().filter_map(|n| n.ambiguous).collect();
             seen.push((at, proofs, marks));
@@ -611,7 +614,7 @@ impl Columns {
         for field in [Field::Amount, Field::Received, Field::Sent] {
             let Some(at) = self.at(field) else { continue };
             let numbers: Vec<Number> = table
-                .lines()
+                .lines(&self.given)
                 .filter(|line| {
                     self.row_asset(line, field)
                         .is_none_or(|code| values::bitcoin(&code))
@@ -620,7 +623,7 @@ impl Columns {
                 .collect();
             self.signed |= field == Field::Amount
                 && table
-                    .lines()
+                    .lines(&self.given)
                     .filter_map(|line| line.number(Some(at)))
                     .any(|n| n.negative() && !n.zero());
             if !from_user(at) {
@@ -629,7 +632,7 @@ impl Columns {
         }
         if let Some(total) = self.at(Field::Total) {
             self.signed_total = table
-                .lines()
+                .lines(&self.given)
                 .filter_map(|line| line.number(Some(total)))
                 .any(|n| n.negative() && !n.zero());
         }
@@ -644,13 +647,15 @@ impl Columns {
             Unit::Is(unit) => Some(unit.clone()),
             _ => named(self, *at),
         });
-        let per_row = table.lines().any(|line| self.row_currency(&line).is_some());
+        let per_row = table
+            .lines(&self.given)
+            .any(|line| self.row_currency(&line).is_some());
         for at in money {
             if matches!(self.list[at].unit, Unit::Is(_)) {
                 continue;
             }
             let symbols = table
-                .lines()
+                .lines(&self.given)
                 .any(|line| line.number(Some(at)).is_some_and(|n| n.unit.is_some()));
             self.list[at].unit = if let Some(unit) = named(self, at) {
                 Unit::Is(unit)
@@ -698,7 +703,7 @@ impl Columns {
     /// figures speak against it; a factor of 100 million is never guessed.
     fn coin_unit(&self, table: &read::Table, at: usize, field: Field, numbers: &[Number]) -> Unit {
         let codes: BTreeSet<String> = table
-            .lines()
+            .lines(&self.given)
             .filter_map(|line| self.row_asset(&line, field))
             .filter(|code| values::bitcoin(code))
             .collect();
@@ -790,7 +795,7 @@ impl Columns {
         };
         let price = |figure: f64| (2_000. ..2_000_000.).contains(&figure);
         let (mut as_price, mut as_total, mut rows) = (0, 0, 0);
-        for line in table.lines().take(400) {
+        for line in table.lines(&self.given).take(400) {
             let recent = values::when(line.get(Some(date)))
                 .and_then(|w| w.day(self.order.or(Some(Order::Dmy))))
                 .is_some_and(|day| day.as_str() >= "2018");
@@ -842,7 +847,7 @@ impl Columns {
             _ => 1.,
         });
         let rows: Vec<_> = table
-            .lines()
+            .lines(&self.given)
             .filter_map(|line| {
                 let coins = figure(&line, amount).map(|n| n * scale);
                 let price = figure(&line, self.at(Field::Price));
@@ -853,7 +858,7 @@ impl Columns {
         if self.list[at].unit == Unit::None {
             let named = self.header_unit(at);
             let symbols = table
-                .lines()
+                .lines(&self.given)
                 .any(|line| line.number(Some(at)).is_some_and(|n| n.unit.is_some()));
             let share = |part: f64, whole: f64| (1e-5..0.2).contains(&(part / whole));
             let mut fee_money = !rows.is_empty();
@@ -885,11 +890,13 @@ impl Columns {
             } else {
                 let currency = match money.map(|at| &self.list[at].unit) {
                     Some(Unit::Is(unit)) => Some(unit.clone()),
-                    _ => table.lines().find_map(|line| self.row_currency(&line)),
+                    _ => table
+                        .lines(&self.given)
+                        .find_map(|line| self.row_currency(&line)),
                 };
                 let currency = currency.or(memory.currency.clone());
                 let mut options = BTreeSet::new();
-                for line in table.lines() {
+                for line in table.lines(&self.given) {
                     let unit = line
                         .number(amount)
                         .and_then(|n| n.unit)

@@ -239,8 +239,13 @@ pub(in crate::file_import) fn wallet_page(
         files.sort_by(|a, b| a.0.cmp(&b.0));
         let member = args["member"].as_u64().unwrap_or_default() as usize;
         let (_, body) = files.get(member).ok_or_else(unavailable)?;
-        let table = table(body, format).map_err(|_| unavailable())?;
-        let mut page = page(&table, &[], args)?;
+        // A report with just its headings is valid. Keep navigation to
+        // sibling reports even when this member has no previewable rows.
+        let mut page = match table(body, format) {
+            Ok(rows) if rows.len() < 2 => json!({"empty":true}),
+            Ok(rows) => page(&rows, &[], args)?,
+            Err(_) => json!({"unavailable":true}),
+        };
         page["members"] = json!(files.len());
         page["member"] = json!(member);
         return Ok(page);
@@ -313,6 +318,21 @@ fn page(table: &Table, hits: &[usize], args: &Json) -> Result<Json, AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn empty_bitfinex_report_keeps_the_other_members_accessible() {
+        let zip = kassiber_xlsx::archive(&[
+            ("a.csv".into(), b"#,AMOUNT,PAIR\n".to_vec()),
+            ("b.csv".into(), b"#,AMOUNT,PAIR\n1,0.5,BTCUSD\n".to_vec()),
+        ])
+        .unwrap();
+        let file = json!({"format":"bitfinex_csv"});
+        let first = wallet_page(&zip, &file, &Json::Null).unwrap();
+        assert_eq!(first, json!({"member":0,"members":2,"empty":true}));
+        let next = wallet_page(&zip, &file, &json!({"member":1})).unwrap();
+        assert_eq!(next["rows"][0]["cells"][2], "BTCUSD");
+        assert!(wallet_page(&zip, &file, &json!({"member":2})).is_err());
+    }
+
     #[test]
     fn custom_csv_keeps_the_first_booking_with_or_without_a_title_and_heading() {
         let file = json!({"format": "generic_ledger"});

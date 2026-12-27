@@ -338,9 +338,18 @@ fn send(app: &mut App, overlap: bool) {
     if app.locked || !can_import(app) || st(app).scope != app.expected_scope() {
         return;
     }
-    let (wallet, label) = match target(app) {
-        Target::New(_) => ("new".to_owned(), Some(new_name(app))),
-        Target::Wallet(id) => (id, None),
+    // A provider chooses its own destination until the user picks one.
+    // Never substitute the custom table's suggested name for that choice.
+    let s = st(app);
+    let destination = if s.plan["repair"].is_string() {
+        s.target.clone()
+    } else {
+        Some(target(app))
+    };
+    let (wallet, label) = match destination {
+        Some(Target::New(_)) => (Some("new".to_owned()), Some(new_name(app))),
+        Some(Target::Wallet(id)) => (Some(id), None),
+        None => (None, None),
     };
     let s = stm(app);
     s.menu = None;

@@ -674,6 +674,31 @@ fn first_repair_focuses_only_a_unique_numeric_field_and_respects_privacy() {
 }
 
 #[test]
+fn provider_repair_keeps_explicit_destinations_across_overlap() {
+    for (target, wallet, label) in [
+        (None, Value::Null, Value::Null),
+        (Some(Target::Wallet("w1".into())), json!("w1"), Value::Null),
+        (
+            Some(Target::New(Some("Separate".into()))),
+            json!("new"),
+            json!("Separate"),
+        ),
+    ] {
+        let mut app = page();
+        let s = stm(&mut app);
+        s.plan = json!({"repair":"synthetic"});
+        s.target = target;
+        asked(&mut app, true);
+        send(&mut app, true);
+        let choice = &sent(&app, PLAN)[0]["choices"][0];
+        assert_eq!(choice["columns"]["repair"], "synthetic");
+        assert_eq!(choice["wallet"], wallet);
+        assert_eq!(choice["label"], label);
+        assert_eq!(choice["overlap"], "import");
+    }
+}
+
+#[test]
 fn provider_repair_sends_the_file_binding_and_a_single_decimal() {
     let mut app = page();
     let digest = st(&app).answer.as_ref().unwrap().digest.clone();

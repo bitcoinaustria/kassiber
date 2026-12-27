@@ -114,8 +114,8 @@ pub(crate) struct Table {
     /// Where it is, unless Smart Import found it in a folder.
     pub path: Option<String>,
     pub plan: Value,
-    /// A wallet's id, or `new` with a name.
-    pub wallet: String,
+    /// A wallet's id, `new` with a name, or the provider's automatic routing.
+    pub wallet: Option<String>,
     pub label: Option<String>,
     /// The rows the book has with other values stay as they are; the others are added.
     pub overlap: bool,
@@ -465,8 +465,8 @@ fn take(app: &mut App, table: Table) {
     st.stopped.remove(&table.digest);
     st.before = Some(st.choices.clone());
     let choice = Choice {
-        wallet: (!repair).then_some(table.wallet),
-        label: table.label.filter(|_| !repair),
+        wallet: table.wallet,
+        label: table.label,
         overlap: table.overlap,
         columns: Some(table.plan),
         ..Choice::default()
