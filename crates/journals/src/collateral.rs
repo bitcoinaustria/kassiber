@@ -305,6 +305,8 @@ pub fn execute_named(
         conn,
         scope,
         &Command::Mark {
+            expected_payment_msat: None,
+            interest_msat: None,
             txid: id.into(),
             mark_as: role.into(),
             note: note.flatten().map_or(Py::Null, s),

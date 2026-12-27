@@ -197,6 +197,8 @@ pub fn apply_correction(
                 conn,
                 scope,
                 &Command::Mark {
+                    expected_payment_msat: None,
+                    interest_msat: None,
                     txid: leg.id.clone(),
                     mark_as: if leg.lock { "collateral" } else { "returned" }.into(),
                     note: notes.remove(&leg.id).ok_or_else(invalid)?,

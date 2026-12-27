@@ -17,6 +17,25 @@ use kassiber_ai::{get_tool, tools, KindClass, ToolError};
 use kassiber_envelope::{dict, get, s};
 use kassiber_pyjson::Value;
 
+#[test]
+fn interest_in_a_loan_payment_is_visible_before_consent() {
+    let tool = get_tool("ui.loans.mark").unwrap();
+    let args = dict([
+        ("txid", s("payment")),
+        ("as", s("principal-repaid")),
+        ("interest_msat", s("49001")),
+    ]);
+    kassiber_ai::validate::validate_arguments(tool, &args).unwrap();
+    let summary = kassiber_ai::summary::summarize_tool_call(tool, &args).unwrap();
+    assert!(summary.as_str().unwrap().contains("49001 msat of interest"));
+    let invalid = dict([
+        ("txid", s("payment")),
+        ("as", s("principal-repaid")),
+        ("interest_msat", Value::Float(1.5)),
+    ]);
+    assert!(kassiber_ai::validate::validate_arguments(tool, &invalid).is_err());
+}
+
 /// A book on a fake request loop: records each visit and answers reads.
 struct FakeBook {
     visits: usize,

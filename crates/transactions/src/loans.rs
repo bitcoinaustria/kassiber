@@ -1,4 +1,5 @@
 //! Python `core/loans.py` and the loan handlers; marks do not rewrite observations.
+mod repayment;
 use std::collections::BTreeMap;
 
 use kassiber_envelope::{dict, get, s, AppError};
@@ -13,6 +14,7 @@ pub const ROLES: &[&str] = &[
     "collateral_release",
     "loan_principal_received",
     "loan_principal_repaid",
+    "loan_interest_paid",
 ];
 pub const ROLE_LABELS: &[(&str, &str)] = &[
     (
@@ -25,6 +27,7 @@ pub const ROLE_LABELS: &[(&str, &str)] = &[
         "BTC loan principal received (in)",
     ),
     ("loan_principal_repaid", "BTC loan principal repaid (out)"),
+    ("loan_interest_paid", "BTC loan interest paid (out)"),
     ("channel_open", "BTC funded into a Lightning channel (out)"),
     (
         "channel_close",
@@ -36,6 +39,8 @@ pub enum Command {
     Mark {
         txid: String,
         mark_as: String,
+        interest_msat: Option<String>,
+        expected_payment_msat: Option<String>,
         note: Value,
         loan_id: Option<String>,
     },
@@ -76,7 +81,7 @@ fn validate_direction(role: &str, direction: &str) -> Result<()> {
         .with_details(dict([("field", s("role")), ("value", s(role))])));
     }
     let expected = match role {
-        "collateral_lock" | "loan_principal_repaid" => "outbound",
+        "collateral_lock" | "loan_principal_repaid" | "loan_interest_paid" => "outbound",
         _ => "inbound",
     };
     if direction != expected {
@@ -145,7 +150,7 @@ fn protect_removal(
 fn dispatch(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Result<Value> {
     match command {
         Command::List { include_roles } => {
-            let marks = rows(conn, "SELECT ll.transaction_id, ll.loan_id, ll.role, ll.note, ll.created_at, t.direction, t.asset, t.amount, t.occurred_at, t.description FROM loan_legs ll JOIN transactions t ON t.id=ll.transaction_id WHERE ll.profile_id=? AND ll.deleted_at IS NULL ORDER BY t.occurred_at DESC, ll.created_at DESC", [scope.profile_id])?;
+            let marks = repayment::marks(conn, scope.profile_id, false)?;
             let open = open_locks(conn, scope.profile_id, &marks)?;
             let mut payload = vec![
                 ("marks", Value::List(marks)),
@@ -166,6 +171,8 @@ fn dispatch(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Result<V
         Command::Mark {
             txid,
             mark_as,
+            interest_msat,
+            expected_payment_msat,
             note,
             loan_id,
         } => {
@@ -174,7 +181,8 @@ fn dispatch(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Result<V
                 "returned" => "collateral_release",
                 "principal-received" => "loan_principal_received",
                 "principal-repaid" => "loan_principal_repaid",
-                _ => return Err(AppError::new("validation", format!("Invalid --as '{mark_as}'. Use one of: collateral, returned, principal-received, principal-repaid"))
+                "interest-paid" => "loan_interest_paid",
+                _ => return Err(AppError::new("validation", format!("Invalid --as '{mark_as}'. Use one of: collateral, returned, principal-received, principal-repaid, interest-paid"))
                     .with_details(dict([("field", s("as")), ("value", s(mark_as.as_str()))]))),
             };
             let id = resolve(conn, scope.profile_id, txid)?;
@@ -186,6 +194,19 @@ fn dispatch(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Result<V
                 )
                 .map_err(error)?;
             validate_direction(role, &direction)?;
+            let split = repayment::split(
+                conn,
+                scope.profile_id,
+                &id,
+                role,
+                interest_msat.as_deref(),
+                expected_payment_msat.as_deref(),
+            )?;
+            let role = if split.as_ref().is_some_and(repayment::Split::interest_only) {
+                "loan_interest_paid"
+            } else {
+                role
+            };
             let existing = rows(conn, "SELECT loan_id,role FROM loan_legs WHERE profile_id=? AND transaction_id=? AND deleted_at IS NULL", [scope.profile_id, &id])?;
             let chosen = loan_id
                 .as_deref()
@@ -217,8 +238,13 @@ fn dispatch(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Result<V
             };
             conn.execute("UPDATE loan_legs SET deleted_at=? WHERE profile_id=? AND transaction_id=? AND deleted_at IS NULL", [&timestamp, scope.profile_id, &id]).map_err(error)?;
             conn.execute("INSERT INTO loan_legs(id,workspace_id,profile_id,transaction_id,loan_id,role,note,deleted_at,created_at) VALUES(?,?,?,?,?,?,?,NULL,?)", params![leg_id, scope.workspace_id, scope.profile_id, id, chosen, role, note, timestamp]).map_err(error)?;
+            let mut mark = rows(conn, "SELECT * FROM loan_legs WHERE id=?", [&leg_id])?.remove(0);
+            if let Some(split) = split {
+                split.save(conn, scope.profile_id, &id, &leg_id)?;
+                split.describe(&mut mark);
+            }
             invalidate(conn, scope.profile_id)?;
-            Ok(rows(conn, "SELECT * FROM loan_legs WHERE id=?", [&leg_id])?.remove(0))
+            Ok(mark)
         }
         Command::Unmark { txid } => {
             let id = resolve(conn, scope.profile_id, txid)?;
@@ -561,11 +587,7 @@ pub fn first_unresolved(conn: &Connection, profile: &str) -> Result<Option<Colla
 /// Read inside the same snapshot that verified the active book. The desktop
 /// only needs badge roles and the grouped pledges, never the mark notes.
 pub fn overview(conn: &Connection, profile: &str) -> Result<Value> {
-    let marks = rows(
-        conn,
-        "SELECT transaction_id,role FROM loan_legs WHERE profile_id=? AND deleted_at IS NULL",
-        [profile],
-    )?;
+    let marks = repayment::marks(conn, profile, true)?;
     let groups = overview_groups(collateral(conn, profile)?);
     Ok(dict([
         ("marks", Value::List(marks)),

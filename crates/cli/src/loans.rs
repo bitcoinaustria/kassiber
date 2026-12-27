@@ -12,6 +12,8 @@ pub fn execute(book: &mut dyn Book, path: &str, ns: &Namespace) -> Result<Value,
         "loans.mark" => Command::Mark {
             txid: text("txid"),
             mark_as: text("mark_as"),
+            expected_payment_msat: None,
+            interest_msat: ns.supplied("interest_msat").then(|| text("interest_msat")),
             note: ns.get("note").cloned().unwrap_or(Value::Null),
             loan_id,
         },

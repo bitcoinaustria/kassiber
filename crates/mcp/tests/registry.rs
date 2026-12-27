@@ -327,6 +327,17 @@ fn frozen_residuals(definition: &mut Value) {
                 .all(|new| *k != Key::from(*new))
         });
     }
+    if matches!(name.as_str(), "loans_mark" | "loans_list") {
+        let description = at(definition, "description").unwrap();
+        assert!(
+            matches!(description, Value::Str(text) if text.as_str().unwrap().contains("interest_msat"))
+        );
+        *description = if name == "loans_mark" {
+            s("Mark one transaction as collateral posted/returned or loan principal received/repaid after explicit consent. Direction guards apply and journals become stale.")
+        } else {
+            s("Read reviewed Bitcoin-backed-loan collateral/principal marks and heuristic open-lock hints. Open locks are reconcile signals, never proof of liquidation.")
+        };
+    }
     if name == "connections_node_snapshot" {
         // The snapshot no longer states what the node earned: the result
         // does, from the book (docs/reference/lightning-opsec.md).
@@ -437,6 +448,17 @@ fn frozen_residuals(definition: &mut Value) {
         properties
     };
     match name.as_str() {
+        "loans_mark" => {
+            assert!(list(field(field(properties, "as"), "enum")).contains(&s("interest-paid")));
+            drop_choice(properties, "as", "interest-paid");
+            assert_eq!(
+                field(field(properties, "interest_msat"), "type"),
+                &s("string")
+            );
+            if let Value::Dict(fields) = properties {
+                fields.retain(|(key, _)| *key != Key::from("interest_msat"));
+            }
+        }
         "transfers_list" => {
             // Economics is an opt-in page on the existing local read.
             assert_eq!(field(field(properties, "economics"), "type"), &s("boolean"));

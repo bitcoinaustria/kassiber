@@ -25,7 +25,21 @@ not a facility:
 - **Mark an inbound `loan_principal_received`** → borrowed BTC principal received;
   the acquisition/income event is suppressed.
 - **Mark an outbound `loan_principal_repaid`** → borrowed BTC principal repaid;
-  the disposal event is suppressed.
+  the principal is excluded from disposals. Enter any interest included in the payment.
+- **Mark an outbound `loan_interest_paid`** → the payment consists entirely of
+  interest. It uses the same valuation and country rules as a BTC spend.
+
+## Payments with interest
+
+Use the lender's breakdown for each payment. For a payment of 100,000 sats
+including 2,000 sats of interest, with a separate 150 sat miner fee, record
+`kassiber loans mark --txid <id> --as principal-repaid --interest-msat 2000000`.
+Kassiber excludes the 98,000 sats of principal from disposals, books a 2,000 sat
+spend, and handles the miner fee once. The result is the same when the wallet
+reports the 150 sat fee inside its 100,150 sat debit. Use `--as interest-paid`
+for a standalone interest payment. Omit the interest option for principal only.
+Changing a mark replaces its breakdown. Check it with `loans list` and rebuild
+journals before reporting. No schedule, deduction or price is inferred.
 
 A lock/release round-trip therefore nets to zero and preserves the original basis
 **and acquisition date** (Alt/Neu by date, not a hold period — covered by the
@@ -88,11 +102,14 @@ per-asset pool, so no per-account balance can go negative.
 ## Surface
 
 - Storage: one row per mark in `loan_legs` (`transaction_id`, `role`, optional
-  `loan_id`). Optional names use local settings keyed by the book and stable loan ID.
+  `loan_id`). A mark with interest also owns a `loan_repayments` row recording
+  the payment net of network fees and its interest in msat.
+  Optional names use local settings keyed by the book and stable loan ID.
   Reconciliation uses `loan_id` and asset to check [report readiness](../reference/tax.md#loan-collateral).
-- Engine: none. Custody interpretation (`crates/custody/src/interpretation/`)
-  reports marked legs as non-event transactions, which the finalized tax
-  projection leaves out, so the tax engine sees at most their network fee.
+- Custody leaves collateral and principal out of the finalized tax projection.
+  An eligible repayment with interest contributes just its interest slice at
+  the payment's unit price, plus its network fee. Existing valuation and
+  quantity barriers still apply.
 - CLI: `kassiber loans mark|link|unmark|list`.
 - Daemon: `ui.loans.{list,link,mark,unmark,review,apply}`.
 - GUI: direction-specific actions in Classify, a book-wide BTC collateral

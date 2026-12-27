@@ -44,6 +44,7 @@ pub fn role_label(role: &str) -> String {
         "loan_principal_received" => {
             "transactions:table.row.collateral.principalReceivedAccounting"
         }
+        "loan_interest_paid" => "transactions:table.row.collateral.interestPaid",
         "loan_principal_repaid" => "transactions:table.row.collateral.principalRepaidAccounting",
         _ => "transactions:table.row.collateral.collateralAccounting",
     })

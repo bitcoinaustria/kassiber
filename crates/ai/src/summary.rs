@@ -460,12 +460,13 @@ pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr,
             "Revert transaction edit",
         ),
         "ui.loans.mark" => match (stripped(arguments, "txid"), string(arguments, "as")) {
-            (Some(target), Some(role)) => Text::default()
-                .push("Mark ")
-                .py(&target)
-                .push(" as loan ")
-                .py(role)
-                .done(),
+            (Some(target), Some(role)) => {
+                let summary = Text::default().push("Mark ").py(&target).push(" as loan ").py(role);
+                match string(arguments, "interest_msat") {
+                    Some(amount) => summary.push(" including ").py(amount).push(" msat of interest").done(),
+                    None => summary.done(),
+                }
+            }
             _ => text("Mark loan transaction"),
         },
         "ui.sources.attest_coverage" => match (

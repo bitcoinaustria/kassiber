@@ -2477,7 +2477,10 @@ daemon emits
 preview, then waits for:
 
 Loan review writes (`ui_loans_mark`, `ui_loans_link`, `ui_loans_unmark`) are
-also consent-gated and invalidate journals. Link returns to the corresponding
+also consent-gated and invalidate journals. For a mixed BTC repayment, pass
+the owner's exact `interest_msat` string with `as: "principal-repaid"`. The
+consent summary shows that amount. Use `as: "interest-paid"` for a standalone
+interest payment. Never infer the split. Link returns to the corresponding
 pledges before final reporting. Desktop collateral suggestions never create
 marks automatically or add graph addresses or desktop loan names to the AI
 loan tools. Use `openCollateral: true` on `ui_transactions_list` to find

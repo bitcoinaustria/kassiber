@@ -105,6 +105,7 @@ fn loan_badge(tk: &Tk, role: &str) -> El {
     let (key, fam) = match role {
         "collateral_release" => ("returnedBadge", "emerald"),
         "loan_principal_received" => ("principalReceivedBadge", "sky"),
+        "loan_interest_paid" => ("interestPaid", "sky"),
         "loan_principal_repaid" => ("principalRepaidBadge", "sky"),
         _ => ("collateralBadge", "amber"),
     };
@@ -126,6 +127,7 @@ fn loan_accounting(role: &str) -> String {
         match role {
             "collateral_release" => "returnedAccounting",
             "loan_principal_received" => "principalReceivedAccounting",
+            "loan_interest_paid" => "interestPaid",
             "loan_principal_repaid" => "principalRepaidAccounting",
             _ => "collateralAccounting",
         }
@@ -531,7 +533,9 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
         Status::Failed => &I::CIRCLE_X,
         Status::Review => &I::ROTATE_CCW,
     };
-    let sub = if loan.is_some() {
+    let sub = if loan.is_some_and(|mark| mark.interest) {
+        t("transactions:table.row.interestSpend")
+    } else if loan.is_some() {
         t("transactions:table.row.loanNonEvent")
     } else if r.excluded {
         t("transactions:table.row.excluded")

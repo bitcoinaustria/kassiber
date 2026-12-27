@@ -432,7 +432,8 @@ qualified `<txid>:<wallet id or label>`, `<txid>:in|out`, or both, which
 selects one row or fails with `ambiguous_reference`. It does not create a
 browser-side search index. With `include_priced_amount: true` the row also
 carries `pricedAmountSat`, the quantity a typed price applies to
-([tax](tax.md#quarantines)).
+([tax](tax.md#quarantines)). An outgoing BTC row also includes `paymentMsat`,
+the exact payment excluding the network fee, as a decimal integer string.
 
 `ui.transactions.graph` is the read-only transaction-detail graph model. It
 returns one transaction's safe metadata, public input/output references, fee
@@ -1724,7 +1725,8 @@ used different market data.
 
 The desktop requests `ui.loans.list` with `overview: true` and a required
 `expected_scope` for the Transactions page. The store verifies that scope
-again in the read snapshot. It reads transaction IDs and roles (`marks`) and reconciled
+again in the read snapshot. It reads transaction IDs and roles (`marks`, with
+`has_interest: true` only for payments containing interest) and reconciled
 BTC collateral (`groups`) in one snapshot. Groups carry a local display name,
 first date, payment count, exact `remaining_msat` string (null for invalid
 histories), status (`open`, `returned`, `review`) and the transaction to open.
@@ -1732,6 +1734,14 @@ The chronological `history` identifies each `transaction` and its `kind`
 (`initial`, `topup` or `return`). The review target can differ from the
 first payment.
 The default list for the detail panel, review and AI omits groups and names.
+
+`ui.loans.mark` accepts `as: "principal-repaid"` and optionally `interest_msat`,
+an unsigned integer string excluding the network fee. Omission means principal
+only. The desktop also supplies `expected_payment_msat` with the split. The writer
+rejects a changed payment before saving. For the entire payment as interest, use `as: "interest-paid"` without
+an amount. The mark and default list return `interest_msat` and `principal_msat`
+as exact strings on payments with interest. Full interest uses the role
+`loan_interest_paid`, partial interest keeps `loan_principal_repaid`.
 
 `ui.loans.review` reads one local BTC transaction by internal `transaction` id.
 It returns available choices with exact msat strings and a `plan_digest` per
