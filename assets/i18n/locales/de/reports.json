@@ -91,6 +91,7 @@
   "plan": {
     "title": "Verkauf planen",
     "with": "Mit geplantem Verkauf",
+    "without": "Ohne geplanten Verkauf",
     "line": "Verkauf von {{amount}} zu {{price}}",
     "terms": "{{amount}} zu {{price}}",
     "sell": "₿ {{amount}} verkaufen",

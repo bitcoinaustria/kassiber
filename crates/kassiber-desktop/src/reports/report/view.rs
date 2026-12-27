@@ -446,7 +446,7 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Report, hidden: bool, provision
     ));
     if let Some((amount, progressive, _)) = &r.tax {
         let value = amount
-            .map(|c| money(plus(c / 100.0, |plan| plan.tax)))
+            .map(|c| money(plus(c / 100.0, |plan| plan.tax.unwrap_or(0.0))))
             .unwrap_or_else(|| "—".into());
         let sub = t(if (progressive / 100.0).abs() >= 0.005 {
             "reports:metrics.taxSubWithout801"
@@ -481,7 +481,12 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Report, hidden: bool, provision
         } else {
             s.line(detail)
         };
-        stats.push(planned(s, |plan| plan.tax, true));
+        stats.push(match &plan {
+            Some(plan) if plan.tax.is_none() => {
+                s.line_with(t("reports:plan.without"), Some(amber), false)
+            }
+            _ => planned(s, |plan| plan.tax.unwrap_or(0.0), true),
+        });
     }
     row_of(
         app,
