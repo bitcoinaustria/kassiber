@@ -167,6 +167,22 @@ impl Quarantine {
     }
 }
 
+/// The draft offered beside a refused report: the same format and scope as what was refused,
+/// whatever was exported or previewed since.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Draft {
+    pub fmt: Fmt,
+    /// All years, not the annual form.
+    pub full: bool,
+}
+
+impl Draft {
+    /// [`request`] builds a draft over this scope.
+    fn select(self, app: &mut App) {
+        app.reports.report.export_full_report = self.full;
+    }
+}
+
 /// `ReportExportStatus`: the last export's outcome, kept beside the files.
 #[derive(Clone, Debug)]
 pub struct Status {
@@ -180,7 +196,7 @@ pub struct Status {
     pub quarantine: Option<Quarantine>,
     /// When a report export is blocked by readiness/quarantine checks, the format that can be
     /// re-run as a watermarked draft (`draft: true`).
-    pub can_export_draft: Option<Fmt>,
+    pub can_export_draft: Option<Draft>,
     /// `toastopen`: Show in Finder for the managed file (beside the strip's Open), or Open +
     /// Show in Finder for a saved copy; empty for errors and unknown paths.
     pub actions: Vec<crate::toastopen::ToastAction>,
@@ -852,8 +868,9 @@ pub fn export(app: &mut App, fmt: Fmt) {
 }
 
 /// Re-run a blocked report export explicitly as a watermarked draft (`draft: true`).
-pub fn export_draft(app: &mut App, fmt: Fmt) {
-    export_with_draft(app, fmt, true);
+pub fn export_draft(app: &mut App, draft: Draft) {
+    draft.select(app);
+    export_with_draft(app, draft.fmt, true);
 }
 
 fn export_with_draft(app: &mut App, fmt: Fmt, draft: bool) {
@@ -1080,7 +1097,10 @@ fn on_export(app: &mut App, r: &Reply) {
                     | "custody_component_incomplete"
             ) || lower.contains("fresh journals")
                 || lower.contains("quarantined")))
-        .then_some(fmt);
+        .then_some(Draft {
+            fmt,
+            full: app.reports.report.export_full_report,
+        });
         let ui = &mut app.reports.report;
         ui.active = None;
         ui.export_is_draft = false;
@@ -1545,7 +1565,10 @@ fn scene_blocked(a: &mut App) {
         path: None,
         open_path: None,
         actions: vec![],
-        can_export_draft: Some(Fmt::YearHandoff),
+        can_export_draft: Some(Draft {
+            fmt: Fmt::YearHandoff,
+            full: false,
+        }),
         quarantine: Some(Quarantine {
             count: 2,
             rows: vec![
@@ -1723,7 +1746,10 @@ pub const SCENES: &[super::Scene] = &[
             path: None,
             open_path: None,
             actions: vec![],
-            can_export_draft: Some(Fmt::YearHandoff),
+            can_export_draft: Some(Draft {
+                fmt: Fmt::YearHandoff,
+                full: false,
+            }),
             quarantine: Some(Quarantine {
                 count: 2,
                 rows: vec![
@@ -2110,6 +2136,14 @@ mod transient_tests {
             assert_eq!(retry, kind);
             assert_eq!(draft["draft"], true);
             assert!(draft.get("year").is_none());
+            // Another refusal's draft keeps its own scope.
+            let mut app = crate::app::tests::quiet_app();
+            for full in [true, false] {
+                app.reports.report.export_full_report = !full;
+                Draft { fmt, full }.select(&mut app);
+                let (kind, _) = request(&app.reports.report, fmt, 2025, true, true);
+                assert_eq!(supports_totals(kind), full);
+            }
             ui.leave();
             assert!(!ui.full_report);
         }

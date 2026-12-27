@@ -167,22 +167,26 @@ fn quarantines(conn: &Connection, profile: &Value, command: &str, args: &Value) 
     ) {
         return Ok(());
     }
-    // Holdings of today on the cover need every transaction.
-    let today = truthy(value(args, "include_snapshot"));
+    // Only a scope the writer applies may let a later transaction pass: the
+    // full report covers every year whatever the request names, and holdings
+    // of today on the cover need every transaction.
+    let summary = name == "-summary-pdf";
+    let scoped = (austrian || summary || name == "-capital-gains-csv")
+        && !truthy(value(args, "include_snapshot"));
     let year = match value(args, "year") {
         Value::Null if austrian => return Ok(()),
         Value::Null => None,
         // The writer refuses a year it cannot read.
         year => match austrian::normalize_tax_year(year) {
-            Ok(_) if today => None,
-            Ok(year) => Some(year_handoff::Period::of(conn, profile, year)?),
+            Ok(year) if scoped => Some(year_handoff::Period::of(conn, profile, year)?),
+            Ok(_) => None,
             Err(_) => return Ok(()),
         },
     };
-    let end = if today || !truthy(value(args, "end")) {
-        None
-    } else {
+    let end = if scoped && summary && truthy(value(args, "end")) {
         history::parse(value(args, "end"), "end")?
+    } else {
+        None
     };
     let mut blocking = Vec::new();
     for row in candidates {
@@ -1593,6 +1597,10 @@ mod tests {
         refused("summary_pdf", r#"{"year":2025}"#);
         refused("summary_pdf", r#"{"end":"2025-02-01T00:00:00Z"}"#);
         written("summary_pdf", r#"{"end":"2025-01-31T00:00:00Z"}"#);
+        // Writers that ignore an end date cover the held transaction anyway.
+        for kind in ["pdf", "xlsx", "csv", "capital_gains_csv"] {
+            refused(kind, r#"{"end":"2025-01-31T00:00:00Z"}"#);
+        }
         // What the owner holds today needs every transaction.
         refused("summary_pdf", r#"{"year":2024,"include_snapshot":true}"#);
         for kind in ["austrian_e1kv_pdf", "austrian_e1kv_xlsx"] {

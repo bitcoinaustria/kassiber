@@ -480,6 +480,10 @@ fn show(app: &mut App, form: Form) {
         load(app, s, options, 1, Zoom::Auto);
     }
 }
+pub(super) fn open_draft(app: &mut App, draft: super::Draft) {
+    draft.select(app);
+    open(app, draft.fmt, true);
+}
 pub(super) fn open(app: &mut App, fmt: Fmt, draft: bool) {
     if !draft && embedded(app).is_some_and(|p| p.selection.form == Form::Report(fmt, false)) {
         app.reports.print.as_mut().unwrap().embedded = false;
@@ -715,7 +719,10 @@ pub(crate) fn reply(app: &mut App, r: &Reply) {
     {
         p.viewer = viewer;
         if let Form::Report(fmt, false) = p.selection.form {
-            p.viewer.draft = Some(fmt);
+            p.viewer.draft = Some(super::Draft {
+                fmt,
+                full: p.selection.report == "full",
+            });
         }
     }
 }
@@ -3556,7 +3563,13 @@ mod tests {
         let viewer = &active(&app).unwrap().viewer;
         assert!(viewer.failed());
         assert_eq!(viewer.quarantine.as_ref().map(|q| q.count), Some(2));
-        assert_eq!(viewer.draft, Some(Fmt::SummaryPdf));
+        assert_eq!(
+            viewer.draft,
+            Some(super::super::Draft {
+                fmt: Fmt::SummaryPdf,
+                full: false
+            })
+        );
     }
 
     #[test]

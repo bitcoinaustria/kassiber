@@ -24,7 +24,7 @@ pub(crate) struct Viewer {
     /// The transactions a final preview was refused for.
     pub(super) quarantine: Option<super::report::Quarantine>,
     /// The report to offer as a draft beside them.
-    pub(super) draft: Option<super::report::Fmt>,
+    pub(super) draft: Option<super::report::Draft>,
     sheets: Vec<Sheet>,
     detail: Option<(u64, Image)>,
     layout: Option<Layout>,

@@ -1332,7 +1332,7 @@ const TXID_MAX_REM: f32 = 9.0;
 pub(in crate::reports) fn quarantine_notice(
     tk: &Tk,
     q: &super::Quarantine,
-    draft_fmt: Option<Fmt>,
+    draft: Option<super::Draft>,
     hidden: bool,
 ) -> El {
     let amber = hexc(if tk.dark { "#fbbf24" } else { "#d97706" });
@@ -1456,10 +1456,10 @@ pub(in crate::reports) fn quarantine_notice(
             .on_press(|a: &mut App| a.navigate("/review")),
         ),
     );
-    if let Some(fmt) = draft_fmt {
+    if let Some(draft) = draft {
         actions = actions.child(draft_actions(
             tk,
-            fmt,
+            draft,
             hidden,
             "rep-export-draft-quarantine",
         ));
@@ -1467,9 +1467,9 @@ pub(in crate::reports) fn quarantine_notice(
     c.child(actions)
 }
 
-fn draft_actions(tk: &Tk, fmt: Fmt, hidden: bool, key: &'static str) -> El {
+fn draft_actions(tk: &Tk, draft: super::Draft, hidden: bool, key: &'static str) -> El {
     let mut actions = row().center_y().gap(tk.r(0.25));
-    if !hidden && matches!(fmt, Fmt::Pdf | Fmt::WealthPdf | Fmt::SummaryPdf) {
+    if !hidden && matches!(draft.fmt, Fmt::Pdf | Fmt::WealthPdf | Fmt::SummaryPdf) {
         actions = actions.child(
             crate::ui::button::icon_button(
                 tk,
@@ -1482,7 +1482,7 @@ fn draft_actions(tk: &Tk, fmt: Fmt, hidden: bool, key: &'static str) -> El {
             )
             .on_press(move |a: &mut App, tx: &mut rune::Tx| {
                 tx.instant();
-                super::print::open(a, fmt, true);
+                super::print::open_draft(a, draft);
             }),
         );
     }
@@ -1497,7 +1497,7 @@ fn draft_actions(tk: &Tk, fmt: Fmt, hidden: bool, key: &'static str) -> El {
             true,
         )
         .help(t("reports:files.draftHint"))
-        .on_press(move |a: &mut App| super::export_draft(a, fmt)),
+        .on_press(move |a: &mut App| super::export_draft(a, draft)),
     )
 }
 
@@ -1549,9 +1549,9 @@ fn export_status(app: &App, tk: &Tk, s: &Status) -> El {
                 .help(p.clone()),
         );
     }
-    if let Some(fmt) = s.can_export_draft {
+    if let Some(draft) = s.can_export_draft {
         body = body.child(
-            draft_actions(tk, fmt, app.prefs.hide_sensitive(), "rep-export-draft").mt(tk.r(0.5)),
+            draft_actions(tk, draft, app.prefs.hide_sensitive(), "rep-export-draft").mt(tk.r(0.5)),
         );
     }
     // `toastopen`: Show in Finder (and Open for a saved copy) as quiet text actions under the
