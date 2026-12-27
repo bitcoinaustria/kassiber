@@ -366,6 +366,9 @@ impl Desk {
 
     /// Move to a fresh SQLCipher book with the same seed.
     pub fn encrypt(&mut self, passphrase: &str) {
+        // Use the product's creation path so first-open work is settled
+        // before taking the read-only session's table baseline.
+        kassiber_backup::checkpoint::install_upgrade_protection();
         self.root = self.base_path().join("encrypted/data");
         self.passphrase = Some(passphrase.to_owned());
         self.create();
