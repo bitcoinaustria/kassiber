@@ -873,6 +873,7 @@
     "maximize": "Maximize panel",
     "restore": "Restore panel size",
     "add": "Open in side panel",
+    "quickAccess": "Quick access",
     "launcherTitle": "Open in this panel",
     "surfaceDetails": "Transaction details",
     "detailsHint": "Open a transaction to see its details here.",

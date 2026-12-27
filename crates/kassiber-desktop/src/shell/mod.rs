@@ -1450,6 +1450,81 @@ mod tests {
     }
 
     #[test]
+    fn the_right_panel_stays_available_without_ai_on_a_small_mac_window() {
+        let mut rt = overview((1280., 800.));
+        rt.set_chrome_insets(rune::ChromeInsets::new(80., 0., 40.));
+        rt.update(|a, _| {
+            a.prefs.ai_features = false;
+            a.assistant.tab_open = true; // remembered from before the switch was turned off
+            a.sent.clear();
+        });
+        for (width, height) in [(1440., 900.), (1280., 800.), (1024., 768.), (980., 680.)] {
+            rt.set_viewport((width, height), 1.);
+            rt.frame(1. / 60.);
+            let [x, _, w, _] = rt.presented("sh-side-panel").unwrap().0;
+            assert!(w > 0. && x >= rt.presented("sh-lock").unwrap().0[0] && x + w <= width);
+            rt.click("sh-side-panel");
+            rt.frame(1. / 60.);
+            assert!(rt.find("asst-launcher").is_some());
+            assert!(rt.find("asst-launch-0").is_none());
+            assert!(rt.find("asst-launch-2").is_none());
+            assert!(rt.find("asst-closed-bar").is_none());
+            assert_eq!(crate::assistant::front(&rt.state), None);
+            rt.key(KeyEvent {
+                key: Key::Command('i'),
+                mods: rune::Mods {
+                    cmd: true,
+                    ..Default::default()
+                },
+            });
+            rt.frame(1. / 60.);
+            assert!(!crate::assistant::panel_shown(&rt.state), "width {width}");
+        }
+        rt.set_viewport((1280., 800.), 1.);
+        rt.frame(1. / 60.);
+        rt.click("sh-side-panel");
+        rt.frame(1. / 60.);
+        rt.click("asst-launch-5");
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.route.path(), "/imports");
+        assert!(!rt.state.prefs.right_panel_open);
+        assert!(!rt.state.prefs.ai_features);
+        assert!(
+            !rt.state
+                .sent
+                .iter()
+                .any(|(kind, _)| kind.starts_with("ui.chat.") || kind.starts_with("ui.ai."))
+        );
+    }
+
+    #[test]
+    fn local_panel_restores_transaction_details_without_reopening_chat() {
+        use crate::assistant;
+        let mut app = crate::app::tests::quiet_app();
+        app.prefs.ai_features = false;
+        app.assistant.tab_open = true;
+        app.locked = false;
+        app.route = Route("/transactions".into());
+        app.txs.expanded = true;
+        let mut tx = rune::Tx::default();
+        assistant::toggle_side_panel(&mut app, &mut tx);
+        assert!(!app.txs.expanded && assistant::panel_shown(&app));
+        assert!(assistant::tabs(&app).is_empty());
+        crate::txdetail::open(&mut app, "test-transaction", "details");
+        assistant::poll(&mut app, &mut tx);
+        assert!(assistant::detail_in_view(&app));
+        let serial = app.detail.open.as_ref().unwrap().serial;
+        assistant::toggle_side_panel(&mut app, &mut tx);
+        assert!(!assistant::detail_in_view(&app));
+        assistant::toggle_side_panel(&mut app, &mut tx);
+        assert!(assistant::detail_in_view(&app));
+        assert_eq!(app.detail.open.as_ref().unwrap().serial, serial);
+        assert_eq!(assistant::tabs(&app), [assistant::Front::Detail]);
+        app.locked = true;
+        assert!(!assistant::toggle_available(&app));
+    }
+
+    #[test]
     fn assistant_reflows_the_grid_and_restores_the_expanded_sidebar() {
         let mut rt = overview((1120., 880.));
         rt.update(|a, _| a.ov.skip_first_source = true);
