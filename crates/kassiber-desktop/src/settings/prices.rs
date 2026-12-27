@@ -149,13 +149,13 @@ pub fn load(app: &mut App) {
 /// Capture the book before an import write. Check it again after commit and
 /// after the local price lookup. Offline work never queues a later download.
 pub(crate) fn online_book(app: &App) -> Option<String> {
-    let net = app.read("ui.network.offline")?;
+    let network_state = app.read("ui.network.offline")?;
     if app.locked
         || app.switching()
         || app.demo.preview
         || app.demo.active.is_some()
-        || net["offline"] != false
-        || net["environment_blocked"] != false
+        || network_state["offline"] != false
+        || network_state["environment_blocked"] != false
     {
         return None;
     }

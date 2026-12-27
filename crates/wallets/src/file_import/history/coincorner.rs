@@ -48,6 +48,6 @@ fn check(r: &Input<'_>, event: &Event) -> Checked<()> {
     {
         return Err(FEE);
     }
-    net(r.get("gross"), r.get("fee"), r.get("net"))?;
+    check_net_amount(r.get("gross"), r.get("fee"), r.get("net"))?;
     Ok(())
 }

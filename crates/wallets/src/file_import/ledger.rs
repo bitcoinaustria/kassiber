@@ -338,8 +338,8 @@ pub(super) fn record_for(
     }
     if inbound && matched.is_some() {
         if let (PriceNumber::Finite(gross), PriceNumber::Finite(fee)) = (&amount, &network_fee) {
-            if let Some(net) = assets::net_receipt(asset, gross, fee, &label)? {
-                amount = net;
+            if let Some(received) = assets::net_receipt(asset, gross, fee, &label)? {
+                amount = received;
                 network_fee = zero();
             }
         }

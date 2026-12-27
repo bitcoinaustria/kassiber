@@ -963,9 +963,9 @@ fn fiat_trade(leg: &Leg, cash: &[&Leg], by_id: &BTreeMap<PyStr, Py>) -> Result<E
         // This legacy API projection has no cash ledger leg. Its zero
         // represents an unresolved payout, which check_sales rejects
         // before either a preview or a sync can use the projection.
-        let net = arithmetic(&cost, &trade_fee, '-')?;
-        if positive(&net)? {
-            net
+        let proceeds = arithmetic(&cost, &trade_fee, '-')?;
+        if positive(&proceeds)? {
+            proceeds
         } else {
             river::zero()
         }

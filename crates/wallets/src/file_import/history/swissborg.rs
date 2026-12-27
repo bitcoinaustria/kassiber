@@ -35,6 +35,6 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
 
 fn check(r: &Input<'_>, _: &Event) -> Checked<()> {
     use validation::*;
-    net(r.get("gross amount"), r.get("fee"), r.get("net amount"))?;
+    check_net_amount(r.get("gross amount"), r.get("fee"), r.get("net amount"))?;
     Ok(())
 }

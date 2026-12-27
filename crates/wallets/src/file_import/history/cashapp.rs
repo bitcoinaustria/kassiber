@@ -40,7 +40,7 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
             } else {
                 "sell"
             };
-            let net = trades::money(r.get("net amount"), unit)?;
+            let net_amount = trades::money(r.get("net amount"), unit)?;
             let amount = trades::money(r.get("amount"), unit)?;
             let fee = trades::money(r.get("fee"), unit)?;
             let check = river::arithmetic(
@@ -49,7 +49,7 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
                 if side == "buy" { '+' } else { '-' },
             )
             .map_err(|_| FEE)?;
-            if river::truth(&river::arithmetic(&check, &decimal(net)?, '-').map_err(|_| FEE)?) {
+            if river::truth(&river::arithmetic(&check, &decimal(net_amount)?, '-').map_err(|_| FEE)?) {
                 return Err(FEE);
             }
             trades::trade(

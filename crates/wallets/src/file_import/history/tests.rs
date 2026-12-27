@@ -264,7 +264,7 @@ fn contradictory_trade_evidence_and_rounding_limits() {
 
 #[test]
 fn gross_receipts_and_wallet_network_fees_have_different_owners() {
-    for (source, csv, net) in [
+    for (source, csv, expected_amount) in [
         (Source::SwissBorg, "Local time,Time in UTC,Type,Currency,Gross amount,Fee,Net amount,Note\n2024-01-03,2024-01-03,Deposit,BTC,1,0.01,0.99,", "0.99"),
         (Source::CoinCorner, "Date & Time,Type,Tx ID,Gross,Gross Currency,Fee,Fee Currency,Net,Net Currency,Balance Currency\n2024-01-03,Receive,example,1,BTC,0.01,BTC,0.99,BTC,BTC", "0.99"),
         (Source::Okx, "Time,Type,Amount,Before Balance,After Balance,Fee,Symbol\n2024-01-03,Deposit,1,0,0.99,0.01,BTC", "0.99"),
@@ -274,9 +274,9 @@ fn gross_receipts_and_wallet_network_fees_have_different_owners() {
         (Source::Volt, "time,status,address,amount,fee,txid\n2024-01-03T10:00:00Z,received,example,1 BTC,0.01 BTC,hash", "1"),
     ] {
         let rows = read(source, csv).unwrap();
-        assert_eq!(rows[0].data["amount"], net, "{source:?}");
+        assert_eq!(rows[0].data["amount"], expected_amount, "{source:?}");
         assert_eq!(rows[0].data["fee"], "0", "{source:?}");
-        if net == "0.99" {
+        if expected_amount == "0.99" {
             assert!(read(source, &csv.replace("0.99","500")).is_err());
         }
     }

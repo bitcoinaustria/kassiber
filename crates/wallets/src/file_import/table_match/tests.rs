@@ -59,7 +59,7 @@ fn field(answer: &Json, column: usize) -> &str {
 fn values_of(text: &str, plan: &Json) -> Vec<Json> {
     let plan = Plan::parse(plan).unwrap();
     on_disk(text.as_bytes(), |path| {
-        import(&std::fs::read(path).unwrap(), "t.csv", &plan, &euro())
+        import_table(&std::fs::read(path).unwrap(), "t.csv", &plan, &euro())
             .unwrap()
             .rows
             .iter()
@@ -323,9 +323,13 @@ fn crypto_tickers_cannot_disagree_or_turn_other_fees_into_coins() {
     assert_eq!(questions(&suggest(text)), ["fee_included"]);
     let included = answered(text, "amount_includes_fee", json!(true));
     assert_eq!(booked(&included, "amount"), ["0.12"]);
-    let net = answered(text, "amount_includes_fee", json!(false));
-    assert_eq!(booked(&net, "amount"), ["0.11999999999"], "{net}");
-    assert_eq!(booked(&net, "fee_asset"), ["ETH"]);
+    let fee_excluded = answered(text, "amount_includes_fee", json!(false));
+    assert_eq!(
+        booked(&fee_excluded, "amount"),
+        ["0.11999999999"],
+        "{fee_excluded}"
+    );
+    assert_eq!(booked(&fee_excluded, "fee_asset"), ["ETH"]);
     let excessive = answered(
         &text.replace("0.00000000001", "0.12"),
         "amount_includes_fee",
@@ -390,7 +394,7 @@ fn remembering(text: &str, plan: &Json) -> Memory {
     let conn = crate::file_import::tests::fixture();
     let import = on_disk(text.as_bytes(), |path| {
         let bytes = std::fs::read(path).unwrap();
-        super::import(&bytes, "t.csv", &Plan::parse(plan).unwrap(), &euro()).unwrap()
+        super::import_table(&bytes, "t.csv", &Plan::parse(plan).unwrap(), &euro()).unwrap()
     });
     remember(&conn, "p", &import.settled).unwrap();
     Memory::of(&conn, "p").unwrap()

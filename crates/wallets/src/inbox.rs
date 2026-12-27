@@ -229,7 +229,7 @@ fn matched(
     memory: &table_match::Memory,
 ) -> Result<(Reading, usize, table_match::Settled), AppError> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let found = table_match::import(bytes, &name, plan, memory)?;
+    let found = table_match::import_table(bytes, &name, plan, memory)?;
     let scope = if found.rows.iter().any(|row| {
         row.data["asset"]
             .as_str()

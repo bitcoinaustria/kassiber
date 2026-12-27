@@ -67,7 +67,7 @@ fn encrypted_full_export_replaces_the_file_but_undo_restores_the_original() {
     let next = desk.base_path().join("full.csv");
     fs::write(&first, &small).unwrap();
     fs::write(&next, csv).unwrap();
-    let initial = session.import(json!([first]));
+    let initial = session.import_files(json!([first]));
     assert_eq!(initial["imported"], 1);
     let tx: String = desk
         .connection()
@@ -85,7 +85,7 @@ fn encrypted_full_export_replaces_the_file_but_undo_restores_the_original() {
         files[0].clone()
     };
     let before = source(&mut session);
-    let expanded = session.import(json!([next]));
+    let expanded = session.import_files(json!([next]));
     assert_eq!(expanded["imported"], 1);
     assert_eq!(originals(&desk), [csv.as_bytes()]);
     assert_eq!(fs::read(&first).unwrap(), small.as_bytes());
@@ -107,10 +107,10 @@ fn encrypted_full_export_replaces_the_file_but_undo_restores_the_original() {
         )
         .unwrap();
     assert_eq!(before["sha256"], stored);
-    let repeat = session.import(json!([next]));
+    let repeat = session.import_files(json!([next]));
     assert_eq!(repeat["imported"], 0);
     assert_eq!(originals(&desk), [csv.as_bytes()]);
-    let older = session.import(json!([first]));
+    let older = session.import_files(json!([first]));
     assert_eq!(older["imported"], 0);
     assert_eq!(originals(&desk), [csv.as_bytes()]);
     assert_eq!(source(&mut session)["name"], "full.csv");
@@ -138,7 +138,7 @@ fn encrypted_partial_exports_stay_until_one_contains_every_occurrence() {
     ] {
         let csv = stamp_history(ids);
         fs::write(&path, &csv).unwrap();
-        let receipt = session.import(json!([path]));
+        let receipt = session.import_files(json!([path]));
         assert_eq!(receipt["imported"], added, "{receipt}");
         let kept = originals(&desk);
         assert_eq!(kept.len(), count, "{ids:?}");
@@ -167,7 +167,7 @@ fn encrypted_unused_fields_and_conflicting_amounts_preserve_the_old_file() {
         .enumerate()
     {
         fs::write(&path, body).unwrap();
-        let receipt = session.import(json!([path]));
+        let receipt = session.import_files(json!([path]));
         assert_eq!(receipt["imported"], if index == 0 { 2 } else { 0 });
         assert_eq!(originals(&desk).len(), index + 1);
     }
@@ -188,11 +188,11 @@ fn encrypted_bisq_replaces_both_companions_together() {
     let trades = BISQ_TRADES.lines().take(2).collect::<Vec<_>>().join("\n") + "\n";
     let chain = BISQ_CHAIN.lines().take(5).collect::<Vec<_>>().join("\n") + "\n";
     let path = folder(&desk, &[&trades, &chain]);
-    session.import(json!([path]));
+    session.import_files(json!([path]));
     assert_eq!(originals(&desk).len(), 2);
     fs::write(path.join("1"), BISQ_TRADES).unwrap();
     fs::write(path.join("2"), BISQ_CHAIN).unwrap();
-    session.import(json!([path]));
+    session.import_files(json!([path]));
     let kept = originals(&desk);
     assert_eq!(kept.len(), 2);
     assert!(kept.contains(&BISQ_TRADES.as_bytes().to_vec()));
@@ -207,7 +207,7 @@ fn encrypted_price_only_evidence_tracks_an_expanded_orders_file() {
     let small = BULL_ORDERS.lines().take(2).collect::<Vec<_>>().join("\n") + "\n";
     for body in [BTCPAY, &small, BULL_ORDERS] {
         fs::write(&file, body).unwrap();
-        session.import(json!([file]));
+        session.import_files(json!([file]));
     }
     let kept = originals(&desk);
     assert_eq!(kept.len(), 2);
@@ -250,7 +250,7 @@ fn encrypted_expanding_history_works_in_csv_and_excel() {
                 data.as_bytes().to_vec()
             };
             fs::write(&file, &bytes).unwrap();
-            let receipt = session.import(json!([file]));
+            let receipt = session.import_files(json!([file]));
             assert_eq!(receipt["imported"], 1, "{receipt}");
             let kept = originals(&desk);
             assert_eq!(kept.len(), 1, "{xlsx}");

@@ -251,7 +251,7 @@ impl Settled {
 
 /// Reads a table's `bytes` under `plan`. Smart Import imports what it returns
 /// like every other export (`inbox::Reading`).
-pub(super) fn import(
+pub(super) fn import_table(
     bytes: &[u8],
     name: &str,
     plan: &Plan,

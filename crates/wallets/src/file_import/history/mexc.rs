@@ -33,9 +33,9 @@ pub(super) const PROVIDER: Provider = Provider {
 fn decode(r: &Input<'_>) -> Checked<Event> {
     let (kind, amount, charge) = if r.has("settlement amount") {
         r.check("status", &["withdrawal successful"])?;
-        let net = decimal(unsigned(r.get("settlement amount"))?)?;
+        let settlement = decimal(unsigned(r.get("settlement amount"))?)?;
         let paid = decimal(unsigned(r.get("trading fee"))?)?;
-        let total = river::arithmetic(&net, &paid, '+').map_err(|_| FEE)?;
+        let total = river::arithmetic(&settlement, &paid, '+').map_err(|_| FEE)?;
         if river::truth(
             &river::arithmetic(&total, &decimal(r.get("request amount"))?, '-').map_err(|_| FEE)?,
         ) {

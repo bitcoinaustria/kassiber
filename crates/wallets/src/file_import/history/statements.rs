@@ -30,22 +30,23 @@ pub(super) fn transfer(
     }
 }
 
-pub(super) fn gross(net: Option<Leg>, charge: &Option<Leg>) -> Checked<Option<Leg>> {
-    let Some(mut net) = net else {
+pub(super) fn gross(receipt: Option<Leg>, charge: &Option<Leg>) -> Checked<Option<Leg>> {
+    let Some(mut receipt) = receipt else {
         return Err(AMOUNT);
     };
     if let Some(cost) = charge {
-        if cost.asset != net.asset {
+        if cost.asset != receipt.asset {
             return Err(FEE);
         }
         let PriceNumber::Finite(total) =
-            river::arithmetic(&decimal(&net.qty)?, &decimal(&cost.qty)?, '+').map_err(|_| FEE)?
+            river::arithmetic(&decimal(&receipt.qty)?, &decimal(&cost.qty)?, '+')
+                .map_err(|_| FEE)?
         else {
             return Err(FEE);
         };
-        net.qty = total.to_fixed_string().map_err(|_| FEE)?;
+        receipt.qty = total.to_fixed_string().map_err(|_| FEE)?;
     }
-    Ok(Some(net))
+    Ok(Some(receipt))
 }
 
 pub(super) fn movement(

@@ -27,7 +27,7 @@ pub(super) fn execution(base: &Leg, quote: &Leg, raw: &str) -> Checked<()> {
     Ok(())
 }
 
-pub(super) fn net(gross: &str, charge: &str, received: &str) -> Checked<()> {
+pub(super) fn check_net_amount(gross: &str, charge: &str, received: &str) -> Checked<()> {
     let magnitude = |raw| river::abs(decimal(raw)?).map_err(|_| AMOUNT);
     let fee = if charge.is_empty() {
         decimal("0")?

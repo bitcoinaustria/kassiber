@@ -316,15 +316,15 @@ fn principal(amount: Option<Leg>, charge: &Option<Leg>) -> Checked<Option<Leg>> 
     };
     if let Some(cost) = charge {
         if debit.asset == cost.asset {
-            let net = river::arithmetic(&decimal(&debit.qty)?, &decimal(&cost.qty)?, '-')
+            let principal = river::arithmetic(&decimal(&debit.qty)?, &decimal(&cost.qty)?, '-')
                 .map_err(|_| FEE)?;
-            let PriceNumber::Finite(net) = net else {
+            let PriceNumber::Finite(principal) = principal else {
                 return Err(FEE);
             };
-            if !net.is_positive() {
+            if !principal.is_positive() {
                 return Err(FEE);
             }
-            debit.qty = net.to_fixed_string().map_err(|_| FEE)?;
+            debit.qty = principal.to_fixed_string().map_err(|_| FEE)?;
         }
     }
     Ok(Some(debit))

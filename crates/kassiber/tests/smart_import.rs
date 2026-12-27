@@ -2762,7 +2762,7 @@ impl Session {
         serde_json::from_str(&self.daemon.terminal(&id)).unwrap()
     }
 
-    fn import(&mut self, paths: Value) -> Value {
+    fn import_files(&mut self, paths: Value) -> Value {
         let (plan, args) = plan_by(&mut |kind, args| self.ask(kind, args), paths, json!([]));
         let receipt = self.ask(APPLY, &args);
         assert_eq!(receipt["kind"], APPLY, "{plan} {receipt}");
@@ -2830,7 +2830,7 @@ fn an_undone_drop_leaves_the_book_byte_for_byte_as_it_was() {
         ],
     );
     let mut session = Session::new(&desk);
-    let receipt = session.import(json!([path]));
+    let receipt = session.import_files(json!([path]));
     assert_eq!(receipt["imported"], 10, "{receipt}");
     assert_eq!(receipt["updated"], 1, "{receipt}");
     assert_eq!(receipt["items"][2]["sync_stopped"], true, "{receipt}");
@@ -2853,7 +2853,7 @@ fn an_undone_drop_leaves_the_book_byte_for_byte_as_it_was() {
     assert_eq!(books(&desk), said);
     // Once is enough, and the same drop can be made again.
     assert_eq!(session.undo(&undo)["error"]["details"]["cause"], "expired");
-    let again = session.import(json!([path]));
+    let again = session.import_files(json!([path]));
     assert_eq!(again["imported"], 10, "{again}");
     session.daemon.exit_cleanly();
 }
@@ -2902,7 +2902,7 @@ fn undo_is_refused_once_anything_rests_on_the_import() {
         let desk = fresh_book();
         let path = folder(&desk, &[&trade(1)]);
         let mut session = Session::new(&desk);
-        let receipt = session.import(json!([path]));
+        let receipt = session.import_files(json!([path]));
         change(&desk, &mut session);
         let before = desk.tables();
         let refused = session.undo(&receipt["undo"]);
@@ -2923,7 +2923,7 @@ fn undo_is_refused_once_anything_rests_on_the_import() {
     let before = stored(&desk);
     let path = folder(&desk, &[BTCPAY]);
     let mut session = Session::new(&desk);
-    let receipt = session.import(json!([path]));
+    let receipt = session.import_files(json!([path]));
     desk.change(
         "UPDATE transactions SET fiat_rate=1,fiat_value=1,fiat_rate_exact='1',fiat_value_exact='1',
            fiat_price_source='rates_cache',pricing_method='x',pricing_quality='exact'",
@@ -2944,14 +2944,14 @@ fn a_session_undoes_its_imports_newest_first() {
     let empty = stored(&desk);
     let path = folder(&desk, &[&stamp_history(&[1])]);
     let mut session = Session::new(&desk);
-    let first = session.import(json!([path]));
+    let first = session.import_files(json!([path]));
     let after_first = stored(&desk);
     // One more file with something new, and twice a drop without anything.
     let ledger = include_str!("../../../docs/exchanges/samples/ledger-live/operations.csv");
     fs::write(path.join("1"), ledger).unwrap();
-    let second = session.import(json!([path]));
+    let second = session.import_files(json!([path]));
     for _ in 0..2 {
-        let nothing = session.import(json!([path]));
+        let nothing = session.import_files(json!([path]));
         assert_eq!(
             (&nothing["imported"], &nothing["undo"]),
             (&json!(0), &Value::Null)
@@ -2984,7 +2984,7 @@ fn a_session_undoes_its_imports_newest_first() {
     assert_eq!(done["data"]["removed"], 1, "{done}");
     assert_restored(&desk, &empty);
     // Nothing is stored, so the next session knows nothing of an import.
-    let last = session.import(json!([path]));
+    let last = session.import_files(json!([path]));
     session.daemon.exit_cleanly();
     let mut another = Session::new(&desk);
     let refused = another.undo(&last["undo"]);
@@ -3213,7 +3213,7 @@ fn undo_also_takes_back_the_transfer_the_journals_linked() {
         .replace(",,,,\n", &format!(",{hash},,,\n"));
     let path = folder(&desk, &[&sent]);
     let mut session = Session::new(&desk);
-    let receipt = session.import(json!([path]));
+    let receipt = session.import_files(json!([path]));
     assert_eq!(receipt["imported"], 1, "{receipt}");
     let count = |table: &str| -> i64 {
         let sql = format!("SELECT count(*) FROM {table}");
@@ -3697,7 +3697,7 @@ fn undo_takes_the_answers_about_held_rows_back_too() {
     fs::write(&path, stamp_history(&[2, 5, 8])).unwrap();
     let mut session = Session::new(&desk);
     // Counted, left out, and counted and taken back again.
-    let receipt = session.import(json!([path]));
+    let receipt = session.import_files(json!([path]));
     let held = waiting(&desk);
     assert_eq!(held.len(), 3, "{receipt}");
     answer(&mut session, &held[0], false);
@@ -3712,7 +3712,7 @@ fn undo_takes_the_answers_about_held_rows_back_too() {
 
     // Any other edit of a held row, or of the one it set aside, still stands
     // in the way.
-    let receipt = session.import(json!([path]));
+    let receipt = session.import_files(json!([path]));
     let held = waiting(&desk);
     answer(&mut session, &held[0], false);
     let note = json!({"transaction":held[0],"note":"mine"});
@@ -3748,7 +3748,7 @@ const STRIKE_IN: &str = "Reference,Date & Time (UTC),Transaction Type,Amount EUR
 fn drop_in(desk: &Desk, session: &mut Session, name: &str, body: &str) -> Value {
     let path = desk.base_path().join(name);
     fs::write(&path, body).unwrap();
-    session.import(json!([path]))
+    session.import_files(json!([path]))
 }
 
 fn say(session: &mut Session, args: Value) -> Value {
@@ -4539,8 +4539,8 @@ fn encrypted_repeat_and_undo_do_not_leave_orphan_originals() {
         "daemon.unlock",
         &json!({"auth_response":{"passphrase_secret":"evidence-fixture"}}),
     );
-    let receipt = session.import(json!([file]));
-    let repeat = session.import(json!([file]));
+    let receipt = session.import_files(json!([file]));
+    let repeat = session.import_files(json!([file]));
     assert_eq!(repeat["imported"], 0, "{repeat}");
     let count = || {
         desk.connection()

@@ -209,7 +209,7 @@ impl Step {
         })
     }
 
-    fn import(&self, conn: &Connection, request: import::Request) -> Result<Py, AppError> {
+    fn run_import(&self, conn: &Connection, request: import::Request) -> Result<Py, AppError> {
         import::run(
             conn,
             request,
@@ -309,7 +309,7 @@ impl Step {
         if self.enrich {
             let mut request = self.request(profile, "")?;
             request.mode = Some("relevant".into());
-            let outcome = self.import(conn, request)?;
+            let outcome = self.run_import(conn, request)?;
             enriched = count(&outcome, "updated");
             matched = count(&outcome, "matched");
         }
@@ -327,7 +327,7 @@ impl Step {
                 held: vec![],
             });
         };
-        let outcome = self.import(conn, self.request(profile, &wallet)?)?;
+        let outcome = self.run_import(conn, self.request(profile, &wallet)?)?;
         if let Some(merged) = get(&outcome, "merged_into") {
             let holder = get(merged, "wallet_id").map(to_json);
             return Err(

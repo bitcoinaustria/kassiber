@@ -71,7 +71,7 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
 fn check(r: &Input<'_>, event: &Event) -> Checked<()> {
     use validation::*;
     if r.has("fee deducted") {
-        net(
+        check_net_amount(
             r.get("amount"),
             r.get("fee deducted"),
             r.get("amount - fee"),
@@ -91,7 +91,7 @@ fn check(r: &Input<'_>, event: &Event) -> Checked<()> {
             .as_ref()
             .filter(|l| l.asset == leg.asset)
             .map_or("0", |l| l.qty.as_str());
-        net(&leg.qty, fee, r.get(field))?;
+        check_net_amount(&leg.qty, fee, r.get(field))?;
     }
     let price = "price";
     if r.has(price) {
