@@ -174,7 +174,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.transactions.graph
     ui.transactions.search ui.transactions.ledger_template
     ui.transactions.history ui.activity.history ui.activity.stale
-    ui.attachments.list ui.attachments.open ui.wallets.list ui.wallets.keys ui.wallets.utxos ui.sources.coverage
+    ui.attachments.list ui.attachments.open ui.attachments.import_sources ui.attachments.preview_original ui.wallets.list ui.wallets.keys ui.wallets.utxos ui.sources.coverage
     ui.sources.groups
     ui.wallets.groups.activity ui.wallets.groups.list ui.wallets.groups.options
     ui.wallets.checkpoints.list
@@ -231,7 +231,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.reports.balance_history ui.reports.exit_tax_preview ui.reports.wealth_preview ui.reports.preview_layout
     ui.transfers.review_context ui.transactions.review_context
     ui.report.blockers
-    ui.rates.latest ui.attachments.add ui.attachments.copy
+    ui.rates.latest ui.attachments.add ui.attachments.copy ui.attachments.export_evidence ui.attachments.restore_original
     ui.attachments.rename ui.attachments.remove ui.wallets.identify_onchain
     ui.wallets.groups.save ui.wallets.groups.dissolve
     ui.wallets.checkpoints.add ui.wallets.checkpoints.remove

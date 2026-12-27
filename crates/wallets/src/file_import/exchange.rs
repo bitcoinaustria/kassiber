@@ -63,6 +63,8 @@ pub(super) fn headers(
     let Some(first) = rows.first() else {
         return Ok(());
     };
+    // A provider that requires a status field handles its own lifecycle.
+    super::settlement::check(rows, required)?;
     let missing = required
         .iter()
         .filter(|k| {
@@ -496,10 +498,20 @@ pub(super) fn price_stored(
     Ok(true)
 }
 
+#[cfg(test)]
 pub(super) fn enrich(
     conn: &Connection,
     request: &Request,
     rows: &[csv::Row],
+) -> Result<Py, AppError> {
+    enrich_with_sources(conn, request, rows, &mut vec![])
+}
+
+pub(super) fn enrich_with_sources(
+    conn: &Connection,
+    request: &Request,
+    rows: &[csv::Row],
+    sources: &mut Vec<evidence::MatchedPayment>,
 ) -> Result<Py, AppError> {
     let currency: String = conn
         .query_row(
@@ -515,6 +527,7 @@ pub(super) fn enrich(
         let (existing, status) = find_profile(conn, &request.profile_id, &r, None)?;
         if let Some(existing) = existing {
             matched += 1;
+
             validate_price(&currency, &r)?;
             let changes = merge(
                 &existing,
@@ -527,7 +540,13 @@ pub(super) fn enrich(
             // The same order again proposes the price the book took from it.
             let keeps = request.changed_rows == Some(ChangedRows::Skip);
             let same = |(field, value): (&String, &Sql)| existing.get(field) == Some(value);
-            if changes.is_empty() || keeps && changes.iter().all(same) {
+            let unchanged_price = changes.is_empty() || keeps && changes.iter().all(same);
+            sources.push(evidence::MatchedPayment::new(
+                string(&existing, "id"),
+                &r,
+                !unchanged_price,
+            ));
+            if unchanged_price {
                 unchanged += 1;
             } else {
                 let id = string(&existing, "id");

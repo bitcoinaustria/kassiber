@@ -1,0 +1,2 @@
+Date,Type,Transaction ID,Received Quantity,Received Currency,Sent Quantity,Sent Currency,Fee Amount,Fee Currency,Received Wallet,Sent Wallet
+2024-01-03,RECEIVE,example,1,BTC,,,,,Wallet,

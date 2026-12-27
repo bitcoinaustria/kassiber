@@ -2,12 +2,12 @@
 //! in-memory handoff must agree on amounts, identities and raw evidence.
 use super::*;
 
-const BINANCE: &str = include_str!("../../../kassiber/tests/fixtures/smart_providers/binance.csv");
-const VAVO: &str = include_str!("../../../kassiber/tests/fixtures/smart_providers/bitvavo.csv");
+const BINANCE: &str = include_str!("../../../../docs/exchanges/samples/binance/history.csv");
+const VAVO: &str = include_str!("../../../../docs/exchanges/samples/bitvavo/transactions.csv");
 const BITCOINDE: &str =
-    include_str!("../../../kassiber/tests/fixtures/smart_providers/bitcoinde.csv");
-const FINEX: &str = include_str!("../../../kassiber/tests/fixtures/smart_providers/bitfinex.csv");
-const LEDGER: &str = include_str!("../../../kassiber/tests/fixtures/smart_providers/ledger.csv");
+    include_str!("../../../../docs/exchanges/samples/bitcoinde/transactions.csv");
+const FINEX: &str = include_str!("../../../../docs/exchanges/samples/bitfinex/deposit.csv");
+const LEDGER: &str = include_str!("../../../../docs/exchanges/samples/ledger-live/operations.csv");
 
 #[test]
 fn original_references_match_across_readers_without_trimming_provider_data() {
@@ -191,19 +191,6 @@ fn skipped_rows_are_counted_and_the_rest_imports() {
     for (input, rows, crypto, left_out) in [
         (vavo("Canceled"), 1, false, vec![("cancelled", 1)]),
         (vavo("Pending"), 1, false, vec![("other", 1)]),
-        // Finer than Kassiber stores: the bitcoin still imports exactly.
-        (
-            VAVO.replace("0.04,", "0.040000000001,"),
-            1,
-            false,
-            vec![("unsupported_asset", 1)],
-        ),
-        (
-            LEDGER.replace("ETH,IN,0.071,0", "ETH,OUT,0.071,0.05"),
-            1,
-            false,
-            vec![("unsupported_asset", 1)],
-        ),
         (ledger, 2, true, vec![("other", 1)]),
         (
             format!("{BP}2023-04-05,Manual,Deposit,,,EUR,20,,,,\n"),
@@ -237,6 +224,33 @@ fn skipped_rows_are_counted_and_the_rest_imports() {
         assert_eq!(item.status, "ready", "{input} {:?}", item.issue);
         assert_eq!((item.stored(), item.crypto), (rows, crypto), "{input}");
         assert_eq!(counted, left_out.into_iter().collect(), "{input}");
+    }
+}
+
+#[test]
+fn fiat_only_exports_explain_why_they_have_no_import() {
+    let cash = format!(
+        "{}\nDeposit,20,EUR,,,,,2023-04-05,,\n",
+        CT.lines().next().unwrap()
+    );
+    let item = detect::classify(cash.as_bytes());
+    assert_eq!(
+        (item.status, item.reason, item.rows),
+        ("skipped", "no_movements", Some(1))
+    );
+    assert!(item.reading.is_none());
+}
+
+#[test]
+fn mixed_exports_require_a_decision_before_omitting_coins() {
+    for input in [
+        VAVO.replace("0.04,", "0.040000000001,"),
+        LEDGER.replace("ETH,IN,0.071,0", "ETH,OUT,0.071,0.05"),
+    ] {
+        let item = detect::classify(input.as_bytes());
+        assert_eq!(item.status, "needs_input");
+        assert_eq!(item.stored(), 0);
+        assert!(item.issue.is_some());
     }
 }
 
@@ -295,7 +309,7 @@ fn tax_platform_variants_use_the_same_aliases_as_the_native_reader() {
 #[test]
 fn a_bitpanda_history_is_recognized_below_its_owner_lines() {
     const BITPANDA: &str =
-        include_str!("../../../kassiber/tests/fixtures/smart_providers/bitpanda.csv");
+        include_str!("../../../../docs/exchanges/samples/bitpanda/transactions.csv");
     let dir = Folder::new();
     let paths = [dir.put("bitpanda", BITPANDA)];
     let result = preview(&paths);
@@ -318,5 +332,64 @@ fn a_bitpanda_history_is_recognized_below_its_owner_lines() {
     assert_eq!(rows.len(), 3);
     for (a, b) in rows.iter().zip(native.0) {
         assert_eq!(a.original, b.original);
+    }
+}
+
+#[test]
+fn binance_only_an_empty_final_remark_may_be_absent() {
+    let short = BINANCE.replace(",\n", "\n");
+    let item = detect::classify(short.as_bytes());
+    assert_eq!(item.stored(), 2);
+    assert!(item.crypto);
+    assert!(!item.native);
+    let no_change = short.replace(",-100\n", "\n");
+    let item = detect::classify(no_change.as_bytes());
+    assert_eq!(item.issue, Some((Some(3), "columns")));
+}
+
+#[test]
+fn an_extra_pending_field_stops_smart_and_dedicated_imports() {
+    let dir = Folder::new();
+    let kraken = "txid,refid,time,type,subtype,aclass,asset,amount,fee,balance\nK1,R1,2024-01-03 10:00:00,deposit,,currency,XXBT,0.02,0,0.02\n";
+    for (format, input) in [
+        (Format::Bitstamp, STAMP),
+        (Format::CoinTracking, CT),
+        (Format::Blockpit, BP),
+        (Format::Bitvavo, VAVO),
+        (Format::Bitcoinde, BITCOINDE),
+        (Format::LedgerLive, LEDGER),
+        (Format::Kraken, kraken),
+    ] {
+        let sep = if format == Format::Bitcoinde {
+            ';'
+        } else {
+            ','
+        };
+        let shown = input
+            .lines()
+            .enumerate()
+            .map(|(i, line)| {
+                let value = if i == 0 {
+                    "Transaction Status"
+                } else if i == 1 {
+                    "Pending"
+                } else {
+                    "Completed"
+                };
+                format!("{line}{sep}{value}\n")
+            })
+            .collect::<String>();
+        let path = dir.put(format.name(), &shown);
+        let target = tax_platform::Target {
+            scope: assets::Scope::Crypto,
+            wallet: "test",
+        };
+        let item = detect::classify(shown.as_bytes());
+        assert_eq!(item.status, "needs_input", "{format:?} {shown}");
+        assert!(item.reading.is_none());
+        assert!(
+            format.load_for(path.to_str().unwrap(), target).is_err(),
+            "{format:?}"
+        );
     }
 }

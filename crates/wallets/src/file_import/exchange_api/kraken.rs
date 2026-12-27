@@ -5,6 +5,11 @@
 use super::*;
 use assets::{Class, Scope};
 
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts = &[&[
+    "txid", "refid", "time", "type", "aclass", "asset", "amount", "fee", "balance",
+]];
+
+mod export;
 mod funding;
 pub(super) use funding::Funding;
 
@@ -17,7 +22,11 @@ pub(super) static EXCHANGE: Descriptor = Descriptor {
     fetch,
     probe,
     skipped: Some(&["fiat_only_entries", "other_asset_entries", "internal_moves"]),
-    files: &[],
+    files: &[contract::registry::FileFormat {
+        format: Format::Kraken,
+        reads: contract::Reads::AllAssets,
+        load: export::load,
+    }],
     shared_ids: true,
     provider_ids: true,
     same_second_tags: false,
@@ -62,6 +71,25 @@ fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, Ap
 }
 const CROSS_ASSET: &str =
     "Cross-asset Kraken trades need explicit user review through the generic ledger.";
+
+/// An API sale needs evidence of positive proceeds. The order fee can
+/// be a fiat equivalent of a crypto fee. Without a cash leg, zero cannot
+/// establish what the customer actually received.
+pub(super) fn check_sales(records: &[Py]) -> Result<(), AppError> {
+    for record in records {
+        if at(record, "kind") == &s("sell") && !positive(&decimal(at(record, "fiat_value"), "0")?)?
+        {
+            return Err(AppError::new(
+                "validation",
+                "Kraken sale has no confirmed positive proceeds",
+            )
+            .with_hint(
+                "Check the trade fee against the fiat ledger and import the complete spot ledger.",
+            ));
+        }
+    }
+    Ok(())
+}
 
 /// The desktop key check: the first page of both histories the sync reads,
 /// so a key without either query permission fails here. Kraken does not say
@@ -465,11 +493,21 @@ pub(super) fn normalize(
     if rows.is_empty() {
         rows = mapping_rows(ledgers, &["ledger"]);
     }
+    map_ledger(&rows, Some(&by_id), funding, mapper)
+}
+
+/// Only the API has TradesHistory. The export must prove both legs itself.
+fn map_ledger(
+    rows: &[(PyStr, Py)],
+    trades: Option<&BTreeMap<PyStr, Py>>,
+    funding: &Funding,
+    mapper: &mut Mapper,
+) -> Result<(), AppError> {
     // The rows of one trade or Buy Crypto share a `refid`: one event. So do
     // a deposit or withdrawal and the row that reverses it.
-    let reversed = reversals(&rows);
+    let reversed = reversals(rows);
     let booked_back: BTreeSet<_> = reversed.values().copied().collect();
-    let uneven = uneven_moves(&rows);
+    let uneven = uneven_moves(rows);
     let mut moves = Moves::default();
     let mut events: Vec<Vec<usize>> = vec![];
     let mut by_refid: BTreeMap<PyStr, usize> = BTreeMap::new();
@@ -519,7 +557,7 @@ pub(super) fn normalize(
             continue;
         };
         if reversed.contains_key(&event[0]) {
-            reversal(&rows, [event[0], event[1]], mapper)?;
+            reversal(rows, [event[0], event[1]], mapper)?;
             continue;
         }
         let legs = event
@@ -528,11 +566,34 @@ pub(super) fn normalize(
             .collect::<Result<Vec<_>, _>>()?;
         match legs.as_slice() {
             [leg] if uneven.contains(&event[0]) => mapper.push(unclassified(leg)?)?,
-            [leg] => single(leg, &by_id, funding, &mut moves, mapper)?,
+            // The CSV may contain only the second half of a reversal.
+            // Never turn it into a new movement in the opposite direction.
+            [leg]
+                if trades.is_none()
+                    && matches!(leg.token(), "deposit" | "withdrawal")
+                    && (is_zero(&leg.parsed.amount)?
+                        || at_least_zero(&leg.parsed.amount)? != (leg.token() == "deposit")
+                        || !at_least_zero(&leg.parsed.fee)?) =>
+            {
+                return Err(refused(
+                    "Unmatched Kraken movement or reversal".into(),
+                    "Export the original movement and its reversal together.",
+                ))
+            }
+            [leg] if trades.is_none() && matches!(leg.token(), "trade" | "spend" | "receive") => {
+                return Err(refused("Incomplete Kraken trade".into(), MAPPED))
+            }
+            [leg] => single(
+                leg,
+                trades.unwrap_or(&BTreeMap::new()),
+                funding,
+                &mut moves,
+                mapper,
+            )?,
             legs => {
                 let group: Vec<&Leg> = legs.iter().collect();
                 let refid = text(at(group[0].row, "refid"));
-                for event in trade(&refid, &group, &by_id, fees_only, mapper)? {
+                for event in trade(&refid, &group, trades, fees_only, mapper)? {
                     mapper.push(event)?;
                 }
             }
@@ -690,12 +751,7 @@ fn single(
         }
         // A BTC trade row the reference reads alone, priced from its
         // `TradesHistory` row.
-        "trade" if bitcoin => mapper.push(fiat_trade(
-            leg.parsed.clone(),
-            leg.code.clone(),
-            leg.row,
-            by_id,
-        )?),
+        "trade" if bitcoin => mapper.push(fiat_trade(leg, &[], by_id)?),
         "trade" | "spend" | "receive" => {
             if !truthy(at(leg.row, "refid")) {
                 return Err(refused(
@@ -704,7 +760,7 @@ fn single(
                 ));
             }
             let refid = text(at(leg.row, "refid"));
-            for event in trade(&refid, &[leg], by_id, false, mapper)? {
+            for event in trade(&refid, &[leg], Some(by_id), false, mapper)? {
                 mapper.push(event)?;
             }
             Ok(())
@@ -830,13 +886,9 @@ fn movement(
     })
 }
 
-/// A fiat-quoted trade's crypto leg, priced from its `TradesHistory` row.
-fn fiat_trade(
-    parsed: Parsed,
-    currency: String,
-    row: &Py,
-    by_id: &BTreeMap<PyStr, Py>,
-) -> Result<Event, AppError> {
+/// Verify the order-book pair even when the ledger supplies the cash amount.
+fn fiat_trade(leg: &Leg, cash: &[&Leg], by_id: &BTreeMap<PyStr, Py>) -> Result<Event, AppError> {
+    let currency = leg.code.clone();
     let Parsed {
         ledger_id,
         amount,
@@ -845,8 +897,8 @@ fn fiat_trade(
         external_id,
         raw,
         ..
-    } = parsed;
-    let refid = at(row, "refid");
+    } = leg.parsed.clone();
+    let refid = at(leg.row, "refid");
     let refid = truthy(refid).then(|| text(refid));
     let wanted = refid.clone().unwrap_or_else(|| "".into());
     let trade = by_id.get(&wanted).filter(|trade| truthy(trade));
@@ -884,13 +936,39 @@ fn fiat_trade(
             ]))
             .with_hint(CROSS_ASSET));
     };
+    // The trade fee is quoted in fiat even if paid in crypto. Only the
+    // ledger tells us how much fiat actually moved, just as in the CSV.
+    if !cash.is_empty() {
+        let name = lossy(&wanted);
+        let mut event = cash_trade(&name, leg, cash, "kraken_api")?;
+        if !event
+            .pricing
+            .as_ref()
+            .is_some_and(|p| p.fiat_currency == fiat_currency)
+        {
+            return Err(refused(
+                format!("Kraken trade '{name}' has conflicting quote currencies"),
+                MAPPED,
+            ));
+        }
+        event.raw = merged(&[], &event.raw, &[("trade", trade.clone())]);
+        return Ok(event);
+    }
     let cost = abs(decimal(at(trade, "cost"), "0")?)?;
     let trade_fee = abs(decimal(at(trade, "fee"), "0")?)?;
     let inbound = at_least_zero(&amount)?;
     let fiat_value = if inbound {
         cost.clone()
     } else {
-        nonnegative(arithmetic(&cost, &trade_fee, '-')?)?
+        // This legacy API projection has no cash ledger leg. Its zero
+        // represents an unresolved payout, which check_sales rejects
+        // before either a preview or a sync can use the projection.
+        let net = arithmetic(&cost, &trade_fee, '-')?;
+        if positive(&net)? {
+            net
+        } else {
+            river::zero()
+        }
     };
     let raw = merged(&[], &raw, &[("trade", trade.clone())]);
     // Kraken's price is cost / volume; without it, rebuild that rather
@@ -1258,7 +1336,7 @@ fn unclassified(leg: &Leg) -> Result<Event, AppError> {
 fn trade(
     refid: &PyStr,
     group: &[&Leg],
-    by_id: &BTreeMap<PyStr, Py>,
+    trades: Option<&BTreeMap<PyStr, Py>>,
     fees_only: bool,
     mapper: &mut Mapper,
 ) -> Result<Vec<Event>, AppError> {
@@ -1328,13 +1406,19 @@ fn trade(
     let mut records = match holdings.as_slice() {
         _ if fees_only => vec![],
         [] => vec![],
-        [leg] if !buy_crypto(leg) => vec![fiat_trade(
-            leg.parsed.clone(),
-            leg.code.clone(),
-            leg.row,
-            by_id,
+        [leg] if !buy_crypto(leg) && trades.is_some() => {
+            vec![fiat_trade(leg, &cash, trades.expect("API trade"))?]
+        }
+        [leg] => vec![cash_trade(
+            &name,
+            leg,
+            &cash,
+            if trades.is_some() {
+                "kraken_api"
+            } else {
+                "kraken_csv"
+            },
         )?],
-        [leg] => vec![cash_trade(&name, leg, &cash)?],
         [first, second] => swap(refid, first, second, &cash)?,
         legs => {
             return Err(refused(
@@ -1366,10 +1450,14 @@ fn trade(
     Ok(records)
 }
 
-/// Buy Crypto: one crypto leg against exactly one fiat leg moving the other
-/// way. A buy is valued at the fiat spent; a sell at the fiat received net
-/// of its fee, as trades are.
-fn cash_trade(name: &str, leg: &Leg, cash: &[&Leg]) -> Result<Event, AppError> {
+/// One crypto leg against one fiat leg moving the other way. Include the
+/// cash fee in the purchase cost or subtract it from sale proceeds.
+fn cash_trade(
+    name: &str,
+    leg: &Leg,
+    cash: &[&Leg],
+    method: &'static str,
+) -> Result<Event, AppError> {
     let inbound = at_least_zero(&leg.parsed.amount)?;
     let moving: Vec<&&Leg> = cash
         .iter()
@@ -1378,7 +1466,7 @@ fn cash_trade(name: &str, leg: &Leg, cash: &[&Leg]) -> Result<Event, AppError> {
     let [counter] = moving.as_slice() else {
         return Err(refused(
             format!(
-                "Kraken trade '{name}' has {} fiat legs; Buy Crypto has one",
+                "Kraken trade '{name}' has {} moving fiat legs; expected one",
                 moving.len()
             ),
             MAPPED,
@@ -1392,7 +1480,7 @@ fn cash_trade(name: &str, leg: &Leg, cash: &[&Leg]) -> Result<Event, AppError> {
     }
     let gross = abs(counter.parsed.amount.clone())?;
     let fiat_value = if inbound {
-        gross
+        arithmetic(&gross, &abs(counter.parsed.fee.clone())?, '+')?
     } else {
         nonnegative(arithmetic(&gross, &abs(counter.parsed.fee.clone())?, '-')?)?
     };
@@ -1416,7 +1504,7 @@ fn cash_trade(name: &str, leg: &Leg, cash: &[&Leg]) -> Result<Event, AppError> {
             fiat_currency: counter.code.clone(),
             fiat_value,
             fiat_rate: None,
-            method: "kraken_api",
+            method,
             external_ref: name.into(),
         }),
     })

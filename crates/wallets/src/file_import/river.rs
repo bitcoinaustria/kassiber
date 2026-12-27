@@ -1,6 +1,14 @@
 //! River's local Bitcoin Activity and Account Activity exports.
 use super::*;
 
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts = &[&[
+    "date",
+    "sent amount",
+    "sent currency",
+    "received amount",
+    "received currency",
+]];
+
 const REQUIRED: &[&str] = &[
     "Date",
     "Sent Amount",
@@ -185,8 +193,16 @@ pub(super) fn nonnegative(n: PriceNumber) -> Result<PriceNumber, AppError> {
     if repr(&n).contains("NaN") {
         return Err(decimal_error(DecimalError::InvalidOperation));
     }
-    // Python max(Decimal("0"), value) retains the first operand on equality.
-    Ok(if positive(&n)? { n } else { zero() })
+    if !truth(&n) {
+        return Ok(zero());
+    }
+    if !positive(&n)? {
+        return Err(AppError::new(
+            "validation",
+            "Sale fee exceeds the gross proceeds",
+        ));
+    }
+    Ok(n)
 }
 fn kind(tag: &str) -> String {
     let tag = kassiber_pytext::lower(kassiber_pytext::strip(tag));
@@ -205,6 +221,7 @@ pub(super) fn parse(
     rows: Vec<csv::Row>,
     tally: &mut assets::Tally,
 ) -> Result<Vec<csv::Row>, AppError> {
+    super::settlement::check(&rows, &[])?;
     let Some(first) = rows.first() else {
         return Ok(rows);
     };
@@ -296,6 +313,22 @@ fn record(row: csv::Row) -> Result<Option<csv::Row>, AppError> {
     let reference = opt(&["Transaction ID", "Reference Code"]);
     let tag = opt(&["Tag", "Transaction Type"]);
     let transaction_type = opt(&["Transaction Type"]).or_else(|| tag.clone());
+    if matches!(
+        column(transaction_type.as_deref().unwrap_or_default()).as_str(),
+        "cancelled"
+            | "canceled"
+            | "reversed"
+            | "refunded"
+            | "expired"
+            | "rejected"
+            | "failed"
+            | "pending"
+    ) {
+        return Err(AppError::new(
+            "validation",
+            "River transaction is not settled",
+        ));
+    }
     // Both BTC legs on one row is ambiguous: it never becomes a movement.
     let one_sided = sent_btc.is_some() != received_btc.is_some();
     let (direction, amount, value, cash, kind) = if let Some(amount) = received_btc {
@@ -345,6 +378,58 @@ fn record(row: csv::Row) -> Result<Option<csv::Row>, AppError> {
     } else {
         return Ok(None);
     };
+    // Account Activity states a signed settlement total separately
+    // from the two principal legs. Bitcoin-only transfers can instead
+    // carry an estimated market value, which is not an execution.
+    if cash {
+        let inbound = direction == "inbound";
+        let (unit, gross) = if inbound {
+            (&sent_currency, &sent_fiat)
+        } else {
+            (&received_currency, &received_fiat)
+        };
+        let invalid = || {
+            AppError::new(
+                "validation",
+                "River trade has conflicting type, amounts, currency or price",
+            )
+        };
+        let unit = unit.as_deref().ok_or_else(invalid)?;
+        let gross = gross.as_ref().ok_or_else(invalid)?;
+        let action = column(transaction_type.as_deref().unwrap_or_default());
+        let valid = match action.as_str() {
+            "" | "trade" | "exchange" => true,
+            "buy" | "purchase" | "bitcoin purchase" | "recurring buy" | "buy bitcoin" => inbound,
+            "sell" | "sale" | "bitcoin sale" | "sell bitcoin" => !inbound,
+            _ => false,
+        };
+        if !valid
+            || !matches!(gross, PriceNumber::Finite(n) if n.is_positive())
+            || (truth(&fee_fiat) && fee_currency.as_deref() != Some(unit))
+            || (fee_currency.is_none() && number(get(&["Fee Amount"]))?.as_ref().is_some_and(truth))
+        {
+            return Err(invalid());
+        }
+        if let Some(price) = &price {
+            if price_currency.as_deref().is_some_and(|c| c != unit)
+                || !settlement::agrees(&amount, price, gross, unit)?
+            {
+                return Err(invalid());
+            }
+        }
+        if let Some(total) = number(get(&["Total Amount"]))? {
+            if currency("Total Currency").as_deref() != Some(unit)
+                || positive(&total)? == inbound
+                || truth(&arithmetic(
+                    &abs(total)?,
+                    value.as_ref().ok_or_else(invalid)?,
+                    '-',
+                )?)
+            {
+                return Err(invalid());
+            }
+        }
+    }
     let rate = match &value {
         Some(value) if positive(&amount)? => Some(arithmetic(value, &amount, '/')?),
         _ => price,

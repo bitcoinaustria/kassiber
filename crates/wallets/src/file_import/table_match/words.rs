@@ -91,6 +91,8 @@ const HEADERS: &[(Field, u8, &str)] = &[
         "created|erstellt|=tag|=day|when|wann|valuta|settled|updated",
     ),
     (Field::Time, 90, "time|uhrzeit|zeit|clock"),
+    // An explicit economic event is more informative than inbound/outbound.
+    (Field::Type, 100, "=kind"),
     (
         Field::Type,
         90,
@@ -234,7 +236,8 @@ const HEADERS: &[(Field, u8, &str)] = &[
     ),
 ];
 /// Headers that never name a figure to book.
-const QUIET: &str = "balance|saldo|kontostand|*saldo|=id|=nr|=no|=#|order id|remaining|\
+const QUIET: &str =
+    "balance*|*balance|saldo*|*saldo|kontostand*|*kontostand|=id|=nr|=no|=#|order id|remaining|\
             steuer|tax|gain|gewinn|pnl";
 
 fn word_matches(pattern: &str, word: &str) -> bool {

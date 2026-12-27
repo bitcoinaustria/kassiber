@@ -15,6 +15,7 @@ pub(crate) mod csv;
 pub mod document;
 pub mod document_chat;
 mod ecash;
+pub mod evidence;
 mod exchange;
 pub use exchange::WALLET_KIND_MISMATCH;
 mod fee_convention;
@@ -26,7 +27,9 @@ pub use fee_reading::{
 };
 pub mod exchange_api;
 mod generic_json;
+mod history;
 pub(crate) use generic_json::BARK_SYNC;
+pub use history::Source as HistorySource;
 pub mod ledger;
 mod ledgerlive;
 pub mod legacy;
@@ -38,6 +41,8 @@ mod relai;
 mod repeat;
 mod river;
 pub mod samourai;
+mod settlement;
+mod signatures;
 mod strike;
 mod swaps;
 mod synthetic;
@@ -113,6 +118,7 @@ pub enum Format {
     Bisq,
     BinanceHistory,
     Bitpanda,
+    Kraken,
     Bitvavo,
     Bitstamp,
     Bitfinex,
@@ -120,6 +126,7 @@ pub enum Format {
     BtcpayCsv,
     BtcpayJson,
     Ledger,
+    History(HistorySource),
     Wasabi,
     Document,
 }
@@ -156,6 +163,7 @@ impl Format {
             "bisq_csv" => Self::Bisq,
             "binance_history_csv" => Self::BinanceHistory,
             "bitpanda_csv" => Self::Bitpanda,
+            "kraken_csv" => Self::Kraken,
             "bitvavo_csv" => Self::Bitvavo,
             "bitstamp_csv" => Self::Bitstamp,
             "bitfinex_csv" => Self::Bitfinex,
@@ -164,7 +172,7 @@ impl Format {
             "blockpit_csv" => Self::Blockpit,
             "wasabi_bundle" => Self::Wasabi,
             "generic_ledger" => Self::Ledger,
-            _ => return None,
+            _ => Self::History(history::by_name(name)?),
         })
     }
     fn name(self) -> &'static str {
@@ -193,11 +201,13 @@ impl Format {
             Self::Bisq => "bisq_csv",
             Self::BinanceHistory => "binance_history_csv",
             Self::Bitpanda => "bitpanda_csv",
+            Self::Kraken => "kraken_csv",
             Self::Bitvavo => "bitvavo_csv",
             Self::Bitstamp => "bitstamp_csv",
             Self::Bitfinex => "bitfinex_csv",
             Self::Bitcoinde => "bitcoinde_csv",
             Self::Ledger => "generic_ledger",
+            Self::History(source) => source.name(),
         }
     }
     fn load(self, file: &str) -> Result<Vec<csv::Row>, AppError> {
@@ -205,6 +215,7 @@ impl Format {
             // Exchange exports: the registry names each one's parser.
             Self::BinanceHistory
             | Self::Bitpanda
+            | Self::Kraken
             | Self::Bitvavo
             | Self::Bitstamp
             | Self::Bitfinex
@@ -219,7 +230,11 @@ impl Format {
             Self::Wasabi => wasabi::load(file).and_then(|b| wasabi::rows(&b.records)),
             Self::Json => generic_json::load(file),
             Self::BtcpayCsv | Self::BtcpayJson => btcpay::load(file, self == Self::BtcpayJson),
-            Self::Csv => csv::load(file),
+            Self::Csv => {
+                let rows = csv::load(file)?;
+                settlement::check(&rows, &[])?;
+                Ok(rows)
+            }
             Self::Binance => binance::parse(csv::load(file)?, None, &mut Default::default()),
             Self::Bisq => Err(AppError::new(
                 "internal_error",
@@ -238,6 +253,10 @@ impl Format {
             Self::TradeRepublic => traderepublic::load(file),
             Self::LedgerLive => ledgerlive::parse(csv::load(file)?, None, &mut Default::default()),
             Self::Ledger => ledger::load(file, None),
+            Self::History(_) => Err(AppError::new(
+                "validation",
+                "Use Smart Import for transaction histories",
+            )),
         }
     }
     /// The rows a wallet import keeps under the wallet's asset scope, and,
@@ -306,7 +325,8 @@ impl Format {
     fn scoped(self) -> bool {
         matches!(
             self,
-            Self::CoinTracking
+            Self::History(_)
+                | Self::CoinTracking
                 | Self::Blockpit
                 | Self::Binance
                 | Self::Coinfinity
@@ -327,6 +347,7 @@ impl Format {
     fn migration_kind(self) -> &'static str {
         match self {
             Self::Blockpit => "blockpit",
+            Self::History(source) => source.name(),
             _ => "cointracking",
         }
     }
@@ -334,6 +355,7 @@ impl Format {
         matches!(self, Self::TwentyOne | Self::Strike | Self::TradeRepublic)
             || self == Self::Bisq
             || self == Self::Bitpanda
+            || self == Self::Kraken
             || self == Self::Bitvavo
             || self == Self::Bitstamp
             || self == Self::Bitfinex
@@ -341,8 +363,10 @@ impl Format {
     }
     fn provider(self) -> (&'static str, &'static str, &'static str) {
         match self {
+            Self::History(source) => (source.label(), "custom", "history_rows"),
             Self::Binance => ("Binance", "binance", "binance_rows"),
             Self::Bitpanda => ("Bitpanda", "bitpanda", "bitpanda_rows"),
+            Self::Kraken => ("Kraken", "kraken", "kraken_rows"),
             Self::Bitvavo => ("Bitvavo", "bitvavo", "bitvavo_rows"),
             Self::Bitstamp => ("Bitstamp", "bitstamp", "bitstamp_rows"),
             Self::Bitfinex => ("Bitfinex", "bitfinex", "bitfinex_rows"),
@@ -941,6 +965,22 @@ fn normalize_values(
     let value = (!text(row, "fiat_value").is_empty())
         .then(|| PriceNumber::import_price(&text(row, "fiat_value"), "fiat_value"))
         .transpose()?;
+    if generic {
+        if let (Some(unit), Some(total)) = (&rate, &value) {
+            let code = text(row, "fiat_currency");
+            if !settlement::agrees(
+                &PriceNumber::Finite(priced_amount.clone()),
+                unit,
+                total,
+                if code.is_empty() { "EUR" } else { &code },
+            )? {
+                return Err(AppError::new(
+                    "validation",
+                    "fiat_rate disagrees with amount and fiat_value",
+                ));
+            }
+        }
+    }
     let value = match value {
         Some(v) => Some(v),
         None => rate
@@ -1272,14 +1312,18 @@ fn normalize_values(
     })
 }
 /// `_validate_import_price_currency(profile, normalized)`.
-fn price_currency(r: &Record, currency: &str) -> Result<(), AppError> {
+fn foreign_price(r: &Record, currency: &str) -> bool {
     let fiat = string(&r.fields, "fiat_currency");
-    if !fiat.is_empty()
+    !fiat.is_empty()
         && fiat != currency.to_uppercase()
         && ["fiat_rate_exact", "fiat_value_exact"]
             .iter()
             .any(|key| r.fields.get(*key).is_some_and(|v| *v != Sql::Null))
-    {
+}
+
+fn price_currency(r: &Record, currency: &str) -> Result<(), AppError> {
+    if foreign_price(r, currency) {
+        let fiat = string(&r.fields, "fiat_currency");
         return Err(AppError::new("validation",format!("Imported price currency {fiat} does not match profile fiat currency {}",currency.to_uppercase())).with_hint("Import the file into a profile with the same fiat currency, or remove the imported fiat price values and price the transactions separately."));
     }
     Ok(())
@@ -2505,11 +2549,29 @@ fn run(
     // Ordinary readers open a path, so check it before and after parsing.
     // Smart Import already captured the confirmed bytes during its fresh scan.
     let before;
+    let paired = if reviewed.is_none()
+        && request.format == Format::Bisq
+        && kassiber_store::evidence::encrypted(conn).map_err(database_error)?
+    {
+        request
+            .companion
+            .as_deref()
+            .filter(|p| !p.is_empty())
+            .map(|file| {
+                let hash = file_snapshot(file)
+                    .sha256
+                    .ok_or_else(evidence::unavailable)?;
+                evidence::read(std::path::Path::new(file), &hash)
+            })
+            .transpose()?
+    } else {
+        None
+    };
     let parsed_file = if let Some(file) = reviewed {
         Some(ParsedFile::Screened(file))
     } else if from_file {
         before = file_snapshot(&request.file);
-        Some(ParsedFile::Path(&before))
+        Some(ParsedFile::Path(&before, paired.as_deref()))
     } else {
         None
     };
@@ -2568,6 +2630,9 @@ fn run(
                 (Some(file), false) => csv::rows(file.text()?).map(Some),
                 (Some(file), true) => file.companion_text()?.map(csv::rows).transpose(),
                 (None, false) => csv::load(&request.file).map(Some),
+                (None, true) if paired.is_some() => {
+                    csv::rows(csv::utf8(paired.as_deref().unwrap())?).map(Some)
+                }
                 (None, true) => (request.companion.as_deref())
                     .filter(|file| !file.is_empty())
                     .map(csv::load)
@@ -2764,7 +2829,12 @@ fn run(
     }
     let mut selected = vec![];
     let result = if mode == Some("relevant") {
-        exchange::enrich(conn, &request, &rows)
+        let mut sources = vec![];
+        let result = exchange::enrich_with_sources(conn, &request, &rows, &mut sources)?;
+        if let Some(input) = parsed_file {
+            evidence::archive_enrichment(conn, &request, input, &sources, &mut ids)?;
+        }
+        Ok(result)
     } else {
         apply_records(
             conn,
@@ -3855,13 +3925,14 @@ fn apply(
         ids,
         column_map_json,
         None,
-        parsed.map(ParsedFile::Path),
+        parsed.map(|snapshot| ParsedFile::Path(snapshot, None)),
         &mut vec![],
     )
 }
 
+#[derive(Clone, Copy)]
 enum ParsedFile<'a> {
-    Path(&'a FileSnapshot),
+    Path(&'a FileSnapshot, Option<&'a [u8]>),
     Screened(&'a inbox::SelectedFile),
 }
 
@@ -3903,6 +3974,26 @@ fn apply_records(
         )
         .map_err(database_error)?;
     let configuration = serde_json::from_str(&configuration).unwrap_or(Json::Null);
+    // Transaction histories and Kraken keep the complete cash leg (or TradesHistory
+    // execution) in raw_json. Only a price in the book's currency is usable.
+    // Leave foreign executions to the ordinary missing-price path. Never
+    // relabel a USD amount as EUR or overwrite an existing local price.
+    let mut local = std::borrow::Cow::Borrowed(records);
+    if matches!(request.format, Format::Kraken | Format::History(_))
+        || api_source.is_some_and(|s| s.starts_with("kraken:api:"))
+    {
+        for (index, record) in records.iter().enumerate() {
+            if foreign_price(record, &currency) {
+                let fields = &mut local.to_mut()[index].fields;
+                for &key in PRICE {
+                    fields.insert(key.into(), Sql::Null);
+                }
+                fields.insert("pricing_quality".into(), Sql::Text("missing".into()));
+                fields.insert("fiat_currency".into(), Sql::Text(currency.clone()));
+            }
+        }
+    }
+    let records = local.as_ref();
     exchange_api::guard_file_wallet(request.format, &configuration)?;
     exchange_api::guard_sources(request.format, api_source, conn, &wallet.id, records)?;
     for r in records {
@@ -4094,7 +4185,7 @@ fn apply_records(
     let batch = if !matches!(request.format, Format::Wasabi | Format::Document) {
         let batch = ids.next(conn)?;
         let snapshot = match parsed {
-            Some(ParsedFile::Path(before)) => parsed_snapshot(&request.file, before)?,
+            Some(ParsedFile::Path(before, _)) => parsed_snapshot(&request.file, before)?,
             // Hash the same bytes as the provider reader. Reopening the path
             // here could leave the selected tree if a parent has changed.
             Some(ParsedFile::Screened(file)) => file.snapshot(),
@@ -4102,6 +4193,16 @@ fn apply_records(
         };
         let run = RunCoverage::of(records, snapshot);
         conn.execute("INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,source_filename,column_map_json,imported_at,rows_inserted,rows_updated,rows_skipped,first_row_at,last_row_at,rows_read,file_sha256,file_size) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",params![batch,workspace,profile,wallet.id,format,std::path::Path::new(&request.file).file_name().unwrap_or_default().to_string_lossy(),column_map_json,ids.time(conn)?,inserted_ids.len() as i64,if request.format.evidence() || request.format.active() { updated_count } else { 0 },skipped,run.first_row_at,run.last_row_at,run.rows_read,run.file_sha256,run.file_size]).map_err(database_error)?;
+        if let Some(input) = parsed {
+            evidence::archive(
+                conn,
+                request,
+                input,
+                &batch,
+                run.file_sha256.as_deref(),
+                selected,
+            )?;
+        }
         // Each row's place among the run's created rows is its source
         // position among same-time rows (`kassiber_store::transaction_order`).
         if !inserted_ids.is_empty() {

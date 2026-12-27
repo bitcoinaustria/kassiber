@@ -11,7 +11,7 @@ use super::gaps::{self, Accounts, Known};
 use super::same::Twin;
 use super::step::{provider, Destination, Price, Step, REDIRECTED, UNCLEAR_SWAP};
 use super::{assets::Scope, issues, target, wait, Format, Normal, Reading, SelectedFile};
-use super::{Waiting, COVERED, OTHER_AMOUNT, REPEATS};
+use super::{Waiting, OTHER_AMOUNT, REPEATS};
 use kassiber_custody::codec::to_json;
 use kassiber_envelope::{get, AppError};
 use kassiber_store::rusqlite::OptionalExtension;
@@ -242,6 +242,7 @@ impl Planner<'_> {
             }
             return Ok(fits.into_iter().map(|wallet| wallet.id.clone()).collect());
         }
+        let mut identified = Vec::new();
         for wallet in open {
             let fits = wallet.formats.contains(file.format.name())
                 || wallet.kind == kind
@@ -250,11 +251,19 @@ impl Planner<'_> {
                     // two exports, do not share a wallet by kind alone.
                     && (wallet.formats.is_empty()
                         || !matches!(kind, "bullbitcoin" | "binance"));
-            if fits && !target::another_account(self.conn, &wallet.id, file.format, records)? {
-                found.push(wallet.id);
+            if fits {
+                match target::account(self.conn, &wallet.id, file.format, records)? {
+                    target::Account::Same => identified.push(wallet.id),
+                    target::Account::Unknown => found.push(wallet.id),
+                    target::Account::Different => {}
+                }
             }
         }
-        Ok(found)
+        Ok(if identified.is_empty() {
+            found
+        } else {
+            identified
+        })
     }
 
     /// A free name for a new wallet. An explicit name can join a wallet this
@@ -410,6 +419,30 @@ impl Planner<'_> {
             Scope::Bitcoin
         };
         let mut read = self.read(&mut file, digest, own)?;
+        // The layout is book-wide. A repeated row from a run with that exact
+        // mapping must also identify a single wallet, even on a folder drop.
+        if let Some(mapping) = file.stored_plan().filter(|_| choice.columns.is_none()) {
+            let found = &read.found;
+            let ask = || Decision::new("columns", "map_columns");
+            let wallet = found
+                .wallets
+                .first()
+                .filter(|_| found.wallets.len() == 1)
+                .ok_or_else(ask)?;
+            if found.incomplete
+                || !found.conflicts.is_empty()
+                || choice.wallet.as_ref().is_some_and(|id| id != wallet)
+                || !target::continues_table(
+                    self.conn,
+                    self.profile,
+                    &mapping,
+                    &read.reading.records,
+                    wallet,
+                )?
+            {
+                return Err(ask().into());
+            }
+        }
         let (destination, how) =
             self.destination(&file, &read.reading.records, &read.found, choice)?;
         // A wallet that keeps only bitcoin takes the bitcoin of the export.
@@ -586,7 +619,8 @@ impl Planner<'_> {
         // account's rows, or this very wallet the tool's.
         let mut touched = BTreeSet::new();
         let mut told = if !file.format.migration() {
-            let kind = (file.format != Format::Ledger).then(|| provider(file.format).1);
+            let kind = (!matches!(file.format, Format::Ledger | Format::History(_)))
+                .then(|| provider(file.format).1);
             let heard = gaps::told(self.conn, self.profile, kind, &wallet, &fields)?;
             touched.extend(heard.tools);
             heard.rows
@@ -613,12 +647,17 @@ impl Planner<'_> {
         told.retain(|at, _| !out.contains_key(at));
         touched.remove(&wallet);
         for (&at, told) in &told {
-            let reason = if told.repeats.is_empty() {
-                COVERED
+            if told.same_withdrawal && !held.contains_key(&at) {
+                out.insert(at, told.wallet.clone());
+                elsewhere.insert(at, told.wallet.clone());
+                holders.insert(told.wallet.clone());
             } else {
-                REPEATS
-            };
-            wait(&mut held, at, Waiting::new(reason, twins(&told.repeats)?));
+                wait(
+                    &mut held,
+                    at,
+                    Waiting::new(told.reason, twins(&told.repeats)?),
+                );
+            }
         }
         held.retain(|at, _| !out.contains_key(at));
         links.extend(self.sources(&touched));
@@ -807,11 +846,19 @@ impl Planner<'_> {
         };
         let mut choice = self.choices.get(&index).cloned().unwrap_or_default();
         let second = self.choices.get(&companion).cloned().unwrap_or_default();
+        if matches!((&choice.timezone, &second.timezone), (Some(a), Some(b)) if a != b) {
+            ask(self, "timezone", "other_timezone");
+            return Ok(());
+        }
         choice.timezone = choice.timezone.or(second.timezone);
         choice.wallet = choice.wallet.or(second.wallet);
         choice.label = choice.label.or(second.label);
         if choice.timezone.is_none() {
-            choice.timezone = import::bisq::known_zone(self.conn, self.profile, file.text()?)?;
+            choice.timezone = import::bisq::default_zone(
+                self.conn,
+                self.profile,
+                &import::csv::rows(file.text()?)?,
+            )?;
         }
         if choice.timezone.is_none() {
             ask(self, "timezone", "choose_timezone");
@@ -820,6 +867,7 @@ impl Planner<'_> {
         // The escrow is dated by the on-chain rows the book has.
         let links = self.claims.files_named_in(other.text()?);
         file.companion = Some(other.text()?.to_owned());
+        file.paired_original = Some((other.path, other.bytes));
         let planned = (|| {
             let (destination, how) =
                 self.destination(&file, &[], &target::Evidence::default(), &choice)?;
@@ -1097,7 +1145,7 @@ pub(super) fn draft(
             tool.push((index, file, digest(index)));
         } else if format.evidence() {
             evidence.push((index, file));
-        } else if format == Format::Ledger {
+        } else if matches!(format, Format::Ledger | Format::History(_)) {
             tables.push((index, file));
         } else {
             accounts.push((index, file));

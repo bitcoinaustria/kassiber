@@ -14,6 +14,13 @@ const REQUIRED: &[&str] = &[
     "transaction_type",
 ];
 
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts = &[&[
+    "transaction_date",
+    "buy_asset",
+    "sell_asset",
+    "transaction_type",
+]];
+
 pub(super) fn parse(
     mut rows: Vec<csv::Row>,
     tally: &mut assets::Tally,
@@ -153,6 +160,47 @@ fn record(row: csv::Row, tally: &mut assets::Tally) -> Result<Option<csv::Row>, 
     let tag = c
         .opt(&["transaction_type"])
         .unwrap_or_else(|| "transaction".into());
+    if matches!(
+        river::column(&tag).as_str(),
+        "cancelled" | "canceled" | "failed" | "pending" | "rejected" | "storniert"
+    ) {
+        tally.leave(assets::unsettled(&tag), 1);
+        return Ok(None);
+    }
+    if crypto(&buy) != crypto(&sell) {
+        let action = river::column(&tag);
+        let valid = match action.as_str() {
+            "trade" | "transaction" => true,
+            "buy" | "purchase" => crypto(&buy),
+            "sell" | "sale" => crypto(&sell),
+            "deposit" | "income" | "reward" => sell.is_none(),
+            "withdrawal" => buy.is_none(),
+            "transfer" => buy.is_none() || sell.is_none(),
+            _ => false,
+        };
+        if !valid {
+            return Err(AppError::new(
+                "validation",
+                "21bitcoin transaction type does not match the trade",
+            ));
+        }
+        let counter = if crypto(&buy) { &sell } else { &buy };
+        if counter
+            .as_deref()
+            .is_some_and(|code| tax_platform::ticker(code) != tax_platform::Ticker::Fiat)
+        {
+            return Err(AppError::new(
+                "validation",
+                "21bitcoin trade needs a fiat counter currency",
+            ));
+        }
+        if truth(&fee) && (fee_currency.is_none() || fee_currency != buy && fee_currency != sell) {
+            return Err(AppError::new(
+                "validation",
+                "21bitcoin fee does not match either trade currency",
+            ));
+        }
+    }
     let (direction, asset, amount, fiat, value, kind) = match (crypto(&buy), crypto(&sell)) {
         (true, false) => {
             let amount = abs(buy_amount.ok_or_else(|| {

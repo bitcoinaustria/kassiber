@@ -1,0 +1,2 @@
+date_time_utc,transaction_type,asset,quantity_transacted,counter_asset,counter_amount,fee_asset,fee_amount,transaction_id,transaction_hash
+2024-01-03,BUY,BTC,1,EUR,20000,EUR,1,example,

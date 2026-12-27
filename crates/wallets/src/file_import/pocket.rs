@@ -164,6 +164,18 @@ pub(super) fn record(
         ),
         _ => return Ok(None),
     };
+    let quoted = number(c.get(&["price.amount"]))?;
+    if let (Some(price), Some(unit)) = (&quoted, fiat.as_deref()) {
+        // The paired withdrawal below can have a different quantity.
+        if curr(&c, "price.currency").is_some_and(|s| s != unit)
+            || !settlement::agrees(&amount, price, &fiat_value, unit)?
+        {
+            return Err(AppError::new(
+                "validation",
+                "Pocket price disagrees with exchange amount",
+            ));
+        }
+    }
     if fee_currency == fiat {
         if let Some(fee) = fee {
             fiat_value = if direction == "inbound" {
@@ -196,7 +208,7 @@ pub(super) fn record(
         }
         raw["_pocketbitcoin_withdrawal"] = Columns::new(withdrawal).json();
     }
-    let rate = match number(c.get(&["price.amount"]))? {
+    let rate = match quoted {
         Some(v) => Some(v),
         None if truth(&amount) => Some(arithmetic(&fiat_value, &amount, '/')?),
         None => None,
@@ -229,3 +241,6 @@ pub(super) fn record(
         data: json!({"txid":format!("pocketbitcoin:{reference}"),"occurred_at":occurred,"direction":direction,"asset":asset,"amount":repr(&amount),"fee":repr(&btc_fee),"fiat_rate":rate.as_ref().map(repr),"fiat_value":repr(&fiat_value),"fiat_currency":fiat,"pricing_source_kind":"exchange_execution","pricing_provider":"Pocket Bitcoin","pricing_pair":fiat.as_ref().map(|f|format!("{asset}-{f}")),"pricing_timestamp":c.get(&["date"]),"pricing_method":"pocketbitcoin_csv","pricing_external_ref":reference,"pricing_quality":"exact","kind":kind,"description":format!("Pocket Bitcoin {kind}"),"counterparty":"Pocket Bitcoin","_exchange_evidence_match_by_economics":true,"_synthetic_csv_id":synthetic_id,"_exchange_evidence_match_time_tolerance_seconds":172800,"raw_json":config::stored_json(&raw)}),
     }))
 }
+
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts =
+    &[&["date", "price.currency", "cost.amount", "value.amount"]];

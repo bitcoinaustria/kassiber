@@ -76,7 +76,9 @@ fn relai_prices_the_payment_and_adds_none() {
     assert_eq!(count(&relevant(&conn, &content).unwrap(), "matched"), 1);
     assert_eq!(scalar(&conn, priced), 1);
     // Another amount is another payment.
-    let other = content.replace("0.002,", "0.0021,");
+    let other = content
+        .replace("0.002,", "0.0021,")
+        .replace("100.00,EUR", "105.00,EUR");
     assert_eq!(
         count(&relevant(&conn, &other).unwrap(), "skipped_unmatched"),
         1
@@ -99,6 +101,8 @@ fn relai_reads_a_sale_net_of_its_fee_and_refuses_what_it_does_not_know() {
         ("0.90,EUR", "0.00001,BTC", "fee in bitcoin"),
         ("0.90,EUR", "0.90,CHF", "fee in CHF, not in EUR"),
         ("0.002,", "0,", "no bitcoin amount"),
+        ("50000.00", "50.00", "disagrees with BTC Price"),
+        ("50000.00", "-50000.00", "no positive price"),
         ("order-1", "", "no Operation ID"),
     ] {
         let content = format!("{RELAI}{}", BUY.replacen(from, to, 1));

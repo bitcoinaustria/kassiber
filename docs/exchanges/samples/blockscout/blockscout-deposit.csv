@@ -1,0 +1,2 @@
+TxHash,BlockNumber,UnixTimestamp,FromAddress,ToAddress,TokenContractAddress,Type,TokenSymbol,TokensTransferred,TransactionFee,Status,ErrCode
+example,1,1704240000,a,b,0x6b175474e89094c44da98b954eedeac495271d0f,IN,DAI,1000000000000000000,0,ok,

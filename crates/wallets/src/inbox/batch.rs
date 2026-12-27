@@ -179,9 +179,7 @@ fn scan(
             scan.columns.insert(*index, plan.clone());
         }
     }
-    if !scan.columns.is_empty() {
-        scan.memory = Memory::of(conn, profile)?;
-    }
+    scan.memory = Memory::of(conn, profile)?;
     scan.read(paths);
     Ok(scan)
 }
@@ -322,8 +320,14 @@ pub fn keeping(
     }
     let origins: Vec<_> = ready
         .iter()
-        .map(|(index, file)| (*index, file.path.to_string_lossy(), file.directly_selected))
-        .map(|origin| json!(origin))
+        .map(|(index, file)| {
+            json!([
+                index,
+                file.path.to_string_lossy(),
+                file.directly_selected,
+                file.stored_plan()
+            ])
+        })
         .collect();
     let open = wallets(&copy, profile)?;
     let formats: BTreeSet<_> = ready.values().map(|file| file.format.name()).collect();

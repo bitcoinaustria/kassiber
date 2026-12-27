@@ -39,6 +39,7 @@ fn refuse(message: String) -> AppError {
 /// statement or row is counted as unread, rows per coin.
 pub(super) fn load(source: ExportSource<'_>, mapper: &mut Mapper) -> Result<(), AppError> {
     let rows = csv::rows_delimited(&source.text()?, ';')?;
+    crate::file_import::settlement::check(&rows, &[])?;
     let Some(first) = rows.first() else {
         return Ok(());
     };

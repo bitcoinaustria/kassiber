@@ -220,7 +220,12 @@ impl Undo {
     /// Whether the import brought nothing: such a run only notes what its
     /// file covers.
     fn quiet(&self) -> bool {
-        (self.changes.iter()).all(|change| &*change.table == "import_batches")
+        self.changes.iter().all(|change| {
+            matches!(
+                &*change.table,
+                "import_batches" | "import_sources" | "import_originals" | "import_evidence_links"
+            )
+        })
     }
 
     /// Call after the import's own journal step. `None` when it wrote nothing.

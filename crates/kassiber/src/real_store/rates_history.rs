@@ -1,5 +1,6 @@
 //! Prices for the coins a book holds, read from Kraken's archive when the
-//! user presses for them (docs/reference/price-history.md). The network part
+//! user requests them or completes a Smart Import online
+//! (docs/reference/price-history.md). The network part
 //! runs without the book; storing and recalculating happen here.
 use super::{error, exchange_read, map_sqlite_error, RealBook};
 use exchange_read::{Grant, Source, Step};
@@ -47,8 +48,8 @@ impl RealBook {
         ]))
     }
 
-    /// The press itself is the consent, for this one download from the provider
-    /// it names. Without `pair` it covers every coin with an unpriced transaction.
+    /// The caller authorizes the named provider for this download. Without
+    /// `pair` it covers every eligible coin with an unpriced transaction.
     pub(super) fn history_request(
         &mut self,
         args: &Value,

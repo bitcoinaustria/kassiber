@@ -18,6 +18,13 @@
 use super::*;
 use kassiber_custody::evidence::COINOSV3_IMPORT_MARK;
 
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts = &[&[
+    "date (utc)",
+    "rail",
+    "amount (sats)",
+    "transaction / payment hash",
+]];
+
 /// The row field carrying what the import needs beyond the normalized
 /// record. It never reaches the stored `raw_json`.
 pub(super) const MARK: &str = "_coinosv3";

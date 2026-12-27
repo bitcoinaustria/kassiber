@@ -343,6 +343,51 @@ pub(super) fn evidence(
     Ok(found)
 }
 
+/// Confirm an earlier import of the exact source cells under the same plan.
+/// A matching amount, timestamp or normalized record alone is insufficient.
+pub(super) fn continues_table(
+    conn: &Connection,
+    profile: &str,
+    mapping: &str,
+    records: &[Normal],
+    wallet: &str,
+) -> Result<bool, AppError> {
+    let keys: BTreeSet<_> = records
+        .iter()
+        .filter_map(|row| super::table_match::source_key(&row.record.fields))
+        .collect();
+    let mut statement = conn
+        .prepare(
+            "SELECT t.raw_json FROM import_batches b
+         JOIN import_batch_transactions bt ON bt.batch_id=b.id
+         JOIN transactions t ON t.id=bt.transaction_id
+         WHERE b.profile_id=?1 AND b.source_format=?2 AND b.column_map_json=?3
+         AND t.profile_id=b.profile_id AND t.wallet_id=b.wallet_id AND b.wallet_id=?4
+         AND COALESCE(t.excluded,0)=0 AND t.raw_json IS NOT NULL",
+        )
+        .map_err(database_error)?;
+    let mut rows = statement
+        .query(params![profile, Format::Ledger.name(), mapping, wallet])
+        .map_err(database_error)?;
+    while let Some(row) = rows.next().map_err(database_error)? {
+        let text = row
+            .get_ref(0)
+            .map_err(database_error)?
+            .as_str()
+            .unwrap_or_default();
+        let Ok(raw) = serde_json::from_str::<serde_json::Value>(text) else {
+            continue;
+        };
+        if raw[super::table_match::SOURCE_ROW]
+            .as_str()
+            .is_some_and(|key| keys.contains(key))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Wallets an earlier import of these very bytes still feeds, even when the
 /// original path is gone. A run that was rolled back is no evidence.
 pub(super) fn same_bytes(
@@ -426,17 +471,22 @@ pub(super) fn redated(
     Ok(moved)
 }
 
-/// The accounts a statement names (Binance's user, Bitstamp's account), and
-/// those of the rows `wallet` holds. Two known and different sets are two
-/// accounts.
-pub(super) fn another_account(
+pub(super) enum Account {
+    Same,
+    Different,
+    Unknown,
+}
+
+/// A label such as Bitstamp's "Main Account" can rule out a different
+/// account, but only a provider user ID positively identifies a customer.
+pub(super) fn account(
     conn: &Connection,
     wallet: &str,
     format: Format,
     records: &[Normal],
-) -> Result<bool, AppError> {
+) -> Result<Account, AppError> {
     if !matches!(format, Format::BinanceHistory | Format::Bitstamp) {
-        return Ok(false);
+        return Ok(Account::Unknown);
     }
     let named = |fields: &Fields| Some(repeat::account(format, fields)).filter(|a| !a.is_empty());
     let incoming: BTreeSet<_> = records
@@ -455,5 +505,15 @@ pub(super) fn another_account(
     .iter()
     .filter_map(named)
     .collect();
-    Ok(!incoming.is_empty() && !stored.is_empty() && incoming.is_disjoint(&stored))
+    if !incoming.is_empty() && !stored.is_empty() && incoming.is_disjoint(&stored) {
+        return Ok(Account::Different);
+    }
+    if format == Format::BinanceHistory
+        && incoming.len() == 1
+        && incoming == stored
+        && records.iter().all(|row| !row.account.trim().is_empty())
+    {
+        return Ok(Account::Same);
+    }
+    Ok(Account::Unknown)
 }

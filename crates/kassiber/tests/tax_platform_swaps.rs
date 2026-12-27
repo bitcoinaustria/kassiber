@@ -232,10 +232,10 @@ fn a_generic_third_asset_fee_is_a_fee_only_spend() {
     assert_fee_only("us", "USD");
 }
 
-/// Two equal rows without an id can be one purchase told twice, or two. One
-/// counts, the other waits, and including it makes both count.
+/// Clearing an exclusion selects the other copy. Counting both requires
+/// an explicit decision in review.
 #[test]
-fn of_equal_rows_one_counts_until_the_user_includes_the_other() {
+fn of_equal_rows_clearing_one_exclusion_selects_the_counted_row() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path();
     let in_book = |args: &[&str]| {
@@ -288,20 +288,32 @@ fn of_equal_rows_one_counts_until_the_user_includes_the_other() {
     assert_eq!(in_book(&import)["imported"], 0);
     assert_eq!(counted(), 0.01);
     let rows = in_book(&["transactions", "list"]);
-    for row in rows.as_array().unwrap() {
-        let id = row["id"].as_str().unwrap();
-        let include = [
-            "metadata",
-            "records",
-            "excluded",
-            "clear",
-            "--transaction",
-            id,
-        ];
-        in_book(&include);
-    }
-    assert_eq!(counted(), 0.02, "{rows}");
-    // The user's answer outlives another import of the same file.
-    in_book(&import);
-    assert_eq!(counted(), 0.02);
+    let selected = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["excluded"] == true)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    in_book(&[
+        "metadata",
+        "records",
+        "excluded",
+        "clear",
+        "--transaction",
+        selected,
+    ]);
+    let check_selection = || {
+        let rows = in_book(&["transactions", "list"]);
+        let rows = rows.as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        for row in rows {
+            assert_eq!(row["excluded"], row["id"] != selected, "{row}");
+        }
+        assert_eq!(counted(), 0.01);
+    };
+    check_selection();
+    assert_eq!(in_book(&import)["imported"], 0);
+    check_selection();
 }

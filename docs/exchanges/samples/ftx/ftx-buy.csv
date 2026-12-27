@@ -1,0 +1,2 @@
+ID,Time,Market,Side,Order Type,Size,Price,Total,Fee,Fee Currency
+example,2024-01-03,BTC/EUR,buy,market,1,20000,20000,1,EUR

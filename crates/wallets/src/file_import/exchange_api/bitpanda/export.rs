@@ -30,7 +30,8 @@ const EXPORT: &str = "In Bitpanda, open Account → Transaction history → Expo
 const RECORD: &str = "Check this row in Bitpanda and record it yourself with the generic CSV/JSON import; nothing was imported.";
 
 /// The export from its header on. The lines above it hold the owner's name,
-/// birth date and email address; they are never parsed or stored.
+/// birth date and email address. Exclude them from the transaction data
+/// and preview. An encrypted original preserves the complete export.
 pub(in crate::file_import) fn table(text: &str) -> Option<&str> {
     let mut start = 0;
     for line in text.split_inclusive('\n').take(PREAMBLE + 1) {
@@ -353,6 +354,7 @@ pub(super) fn load(source: ExportSource<'_>, mapper: &mut Mapper) -> Result<(), 
         .with_hint(EXPORT)
     })?;
     let rows = csv::rows_delimited(table, delimiter(table))?;
+    crate::file_import::settlement::check(&rows, &[])?;
     let Some(first) = rows.first() else {
         return Ok(());
     };

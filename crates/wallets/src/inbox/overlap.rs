@@ -7,6 +7,7 @@ use super::super::{
 };
 use super::same::near;
 use super::Normal;
+use kassiber_pydecimal::RowAmounts;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -35,6 +36,12 @@ fn bitfinex_prefix(kind: &str) -> Option<&'static str> {
 fn native_reference(format: &str, kind: &str, direction: &str, external: String) -> String {
     let prefix = match (format, kind) {
         ("bitpanda_csv", _) => Some("bitpanda:csv:"),
+        ("kraken_csv", _) => {
+            return external
+                .strip_prefix("kraken:")
+                .unwrap_or(&external)
+                .to_owned()
+        }
         ("bitvavo_csv", _) => Some("bitvavo:"),
         ("bitstamp_csv", _) => Some("bitstamp:"),
         ("bitcoinde_csv", "buy" | "sell") => Some("bitcoinde:"),
@@ -131,12 +138,18 @@ impl Terms {
             },
             // A table names no source, so nothing in it is surely one's own.
             "generic_ledger" => String::new(),
+            name if name.starts_with("history_") => {
+                string(fields, "counterparty").trim().to_lowercase()
+            }
             "bitcoinde_csv" => "bitcoin.de".into(),
             "binance_history_csv" | "binance_supplemental_csv" => "binance".into(),
             _ => format.trim_end_matches("_csv").into(),
         };
         let kind = string(fields, "kind");
         let reference = match format {
+            name if name.starts_with("history_") => {
+                string(fields, "pricing_external_ref").trim().to_owned()
+            }
             "cointracking_csv" | "blockpit_csv" => {
                 string(fields, "pricing_external_ref").trim().to_owned()
             }
@@ -224,6 +237,22 @@ impl Terms {
     /// The same coins, whether an amount includes its fee or not and whatever
     /// price or label each source gave them.
     pub(super) fn same_quantity(&self, other: &Terms) -> bool {
+        // Equal principal alone cannot settle two different withdrawal fees.
+        // Match the fee and principal exactly across gross and net exports.
+        if self.kind == "withdrawal"
+            && other.kind == "withdrawal"
+            && (self.fee > 0 || other.fee > 0)
+        {
+            let parts = |t: &Terms| {
+                RowAmounts::from_row(
+                    "outbound",
+                    i128::from(t.amount),
+                    i128::from(t.fee),
+                    t.inclusive,
+                )
+            };
+            return parts(self) == parts(other);
+        }
         let debit = |t: &Terms| t.amount + if t.inclusive { 0 } else { t.fee };
         let principal = |t: &Terms| t.amount - if t.inclusive { t.fee } else { 0 };
         if self.amount == 0 || other.amount == 0 {

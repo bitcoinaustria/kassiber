@@ -37,7 +37,7 @@ fn pattern(cell: &'static OnceLock<regex::Regex>, source: &str) -> &'static rege
 /// Material that can spend bitcoin: an extended private key (whole or cut
 /// off), a WIF or BIP38 key, a Nostr secret key or a BIP39 word list. A note
 /// that only says "password" or "seed" is no such material.
-fn signing_material(text: &str) -> bool {
+pub(in crate::file_import) fn signing_material(text: &str) -> bool {
     static FRAGMENT: OnceLock<regex::Regex> = OnceLock::new();
     keys::has_signing_material(text)
         || pattern(
@@ -66,7 +66,7 @@ fn secret_field(json: &str) -> bool {
 /// A workbook's one provider table, read as the cells store it. Empty and
 /// note sheets, links, comments and titles above the table are left aside.
 /// What could change an amount or hide a row leaves the file to the mapping.
-fn spreadsheet(book: workbook::Workbook, skip: bool) -> Candidate {
+fn spreadsheet(book: workbook::Workbook, skip: bool, path: &Path) -> Candidate {
     use workbook::{SheetKind, SheetState};
     let mapping = || Candidate::ask(Format::Ledger.name(), "map_columns");
     if workbook::Artifacts::extract(&book).holds_signing_material(&book, signing_material) {
@@ -79,8 +79,10 @@ fn spreadsheet(book: workbook::Workbook, skip: bool) -> Candidate {
         })?;
         Some((sheet, header))
     });
-    let (Some((sheet, header)), None) = (tables.next(), tables.next()) else {
-        return mapping();
+    let (sheet, header, plain) = match (tables.next(), tables.next()) {
+        (Some((sheet, header)), None) => (sheet, header, false),
+        (None, None) if book.sheets.len() == 1 => (&book.sheets[0], 1, true),
+        _ => return mapping(),
     };
     let hidden = |row: &usize| *row >= header;
     if !sheet.plain_grid
@@ -117,7 +119,24 @@ fn spreadsheet(book: workbook::Workbook, skip: bool) -> Candidate {
         }
         records.push(values);
     }
-    let candidate = table(None, records, skip);
+    if plain {
+        // A workbook without a provider still goes through the same safety
+        // checks before a remembered layout may be tried.
+        records.retain(|row| row.iter().any(|cell| !cell.trim().is_empty()));
+        if records.len() < 2
+            || records
+                .iter()
+                .take(MAX_TITLE_ROWS)
+                .any(|row| bank(&names(row)))
+        {
+            return mapping();
+        }
+        return Candidate {
+            plain_header: table_match::header_key(&records[0]),
+            ..mapping().with_rows(records.len() - 1)
+        };
+    }
+    let candidate = table(None, records, skip, path);
     if candidate.format == "unknown" && candidate.status != "blocked" {
         return mapping();
     }
@@ -143,12 +162,13 @@ pub(super) fn has_zip_header(bytes: &[u8]) -> bool {
 }
 
 pub(super) fn classify(bytes: &[u8]) -> Candidate {
-    inspect(bytes, false)
+    inspect(bytes, false, Path::new(""))
 }
 
 /// The file without the rows its reader cannot read, as the user asked for.
+#[cfg(test)]
 pub(super) fn classify_readable(bytes: &[u8]) -> Candidate {
-    inspect(bytes, true)
+    inspect(bytes, true, Path::new(""))
 }
 
 /// A table with the columns the user matched. Key material and files beyond
@@ -175,13 +195,13 @@ pub(super) fn matched_table(
     })
 }
 
-fn inspect(bytes: &[u8], skip: bool) -> Candidate {
+pub(super) fn inspect(bytes: &[u8], skip: bool, path: &Path) -> Candidate {
     if has_zip_header(bytes) {
         let Ok(book) = workbook::Workbook::spreadsheet_bytes(bytes.to_vec(), ".xlsx".to_owned())
         else {
             return Candidate::blocked("unsupported_archive");
         };
-        return spreadsheet(book, skip);
+        return spreadsheet(book, skip, path);
     }
     if bytes.starts_with(b"%PDF-")
         || bytes.starts_with(b"\x89PNG\r\n\x1a\n")
@@ -190,7 +210,7 @@ fn inspect(bytes: &[u8], skip: bool) -> Candidate {
         return Candidate::ask("document", "review_evidence");
     }
     match csv::utf8(bytes) {
-        Ok(text) => classify_text(text, skip),
+        Ok(text) => classify_text(text, skip, path),
         Err(_) => latin1_statement(bytes),
     }
 }
@@ -200,7 +220,7 @@ fn inspect(bytes: &[u8], skip: bool) -> Candidate {
 fn latin1_statement(bytes: &[u8]) -> Candidate {
     if !bytes.contains(&0) {
         let text: String = bytes.iter().map(|&b| char::from(b)).collect();
-        let item = classify_text(&zeroize::Zeroizing::new(text), false);
+        let item = classify_text(&zeroize::Zeroizing::new(text), false, Path::new(""));
         if is_statement(item.format) {
             return item;
         }
@@ -208,7 +228,7 @@ fn latin1_statement(bytes: &[u8]) -> Candidate {
     Candidate::blocked("opaque_backup")
 }
 
-fn classify_text(text: &str, skip: bool) -> Candidate {
+fn classify_text(text: &str, skip: bool, path: &Path) -> Candidate {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return unknown();
@@ -262,7 +282,7 @@ fn classify_text(text: &str, skip: bool) -> Candidate {
     if json || !text.contains([',', ';', '\t', '|']) {
         return unknown();
     }
-    delimited(text, skip)
+    delimited(text, skip, path)
 }
 
 fn wasabi(text: &str, count: usize) -> Candidate {
@@ -280,265 +300,6 @@ fn wasabi(text: &str, count: usize) -> Candidate {
     }
 }
 
-const SIGNATURES: &[(Format, &[&str])] = &[
-    (
-        Format::Bitstamp,
-        &[
-            "account",
-            "type",
-            "datetime",
-            "amount currency",
-            "rate currency",
-        ],
-    ),
-    (
-        Format::Bitstamp,
-        &["account", "type", "datetime", "sub type", "rate"],
-    ),
-    (
-        Format::Blockpit,
-        &[
-            "date (utc)",
-            "integration name",
-            "label",
-            "outgoing asset",
-            "outgoing amount",
-            "incoming asset",
-            "incoming amount",
-        ],
-    ),
-    (
-        Format::CoinTracking,
-        &[
-            "type",
-            "buy amount",
-            "buy currency",
-            "sell amount",
-            "sell currency",
-            "date",
-        ],
-    ),
-    (Format::Phoenix, &["date", "id", "type", "amount_msat"]),
-    (
-        Format::BtcpayCsv,
-        &["transactionid", "timestamp", "amount", "labels"],
-    ),
-    (
-        Format::Binance,
-        &[
-            "timestamp utc",
-            "base asset symbol",
-            "quote asset amount + symbol",
-            "trading fee (in quote asset)",
-            "base asset amount + symbol",
-        ],
-    ),
-    (Format::Binance, &["id", "amount", "asset", "divtime"]),
-    (
-        Format::Bitfinex,
-        &[
-            "#",
-            "description",
-            "currency",
-            "amount",
-            "balance",
-            "date",
-            "wallet",
-        ],
-    ),
-    (
-        Format::Bitfinex,
-        &[
-            "#",
-            "started",
-            "updated",
-            "currency",
-            "status",
-            "amount",
-            "fees",
-            "transaction id",
-        ],
-    ),
-    (
-        Format::Bitfinex,
-        &[
-            "#",
-            "pair",
-            "amount",
-            "price",
-            "fee perc",
-            "fee currency",
-            "date",
-            "order id",
-        ],
-    ),
-    (
-        Format::Strike,
-        &[
-            "reference",
-            "date & time (utc)",
-            "transaction type",
-            "amount btc",
-        ],
-    ),
-    (
-        Format::LedgerLive,
-        &[
-            "operation date",
-            "currency ticker",
-            "operation type",
-            "operation amount",
-            "operation hash",
-        ],
-    ),
-    (
-        Format::Bitpanda,
-        &[
-            "transaction id",
-            "in/out",
-            "amount fiat",
-            "amount asset",
-            "asset class",
-        ],
-    ),
-    (
-        Format::Bitvavo,
-        &[
-            "timezone",
-            "quote currency",
-            "received / paid amount",
-            "transaction id",
-        ],
-    ),
-    (
-        Format::Bisq,
-        &["trade id", "date/time", "buyer deposit", "seller deposit"],
-    ),
-    (
-        Format::Bisq,
-        &[
-            "trade id",
-            "date/time",
-            "details",
-            "transaction id",
-            "amount in btc",
-        ],
-    ),
-    (
-        Format::Bisq,
-        &[
-            "handels-id",
-            "datum/zeit",
-            "käufer-kaution",
-            "verkäufer-kaution",
-        ],
-    ),
-    (
-        Format::Bisq,
-        &[
-            "handels-id",
-            "datum/zeit",
-            "details",
-            "transaktions-id",
-            "betrag in btc",
-        ],
-    ),
-    (
-        Format::BinanceHistory,
-        &[
-            "user_id",
-            "utc_time",
-            "account",
-            "operation",
-            "coin",
-            "change",
-            "remark",
-        ],
-    ),
-    (
-        Format::River,
-        &[
-            "date",
-            "sent amount",
-            "sent currency",
-            "received amount",
-            "received currency",
-        ],
-    ),
-    (
-        Format::Bull,
-        &[
-            "order_status",
-            "payin_amount",
-            "payout_amount",
-            "completed_at (utc)",
-        ],
-    ),
-    (
-        Format::BullWallet,
-        &[
-            "date",
-            "type",
-            "amount_sats",
-            "swap_id",
-            "total_swap_fees_sats",
-        ],
-    ),
-    (
-        Format::Coinfinity,
-        &[
-            "order id",
-            "type",
-            "mining fee crypto",
-            "amount eur",
-            "amount crypto",
-        ],
-    ),
-    (
-        Format::TwentyOne,
-        &[
-            "transaction_date",
-            "buy_asset",
-            "sell_asset",
-            "transaction_type",
-        ],
-    ),
-    (
-        Format::Relai,
-        &[
-            "transaction type",
-            "btc amount",
-            "fiat amount (excl. fees)",
-            "operation id",
-        ],
-    ),
-    (
-        Format::TradeRepublic,
-        &["datetime", "asset_class", "shares", "transaction_id"],
-    ),
-    (
-        Format::Pocket,
-        &["date", "price.currency", "cost.amount", "value.amount"],
-    ),
-    (
-        Format::CoinosV3,
-        &[
-            "date (utc)",
-            "rail",
-            "amount (sats)",
-            "transaction / payment hash",
-        ],
-    ),
-    (
-        Format::Bitcoinde,
-        &["datum", "zu- / abgang", "menge nach bitcoin.de-gebühr"],
-    ),
-    (
-        Format::Bitcoinde,
-        &["date", "incoming / outgoing", "amount after bitcoin.de-fee"],
-    ),
-];
-
 /// Compare every cell of validated exports, including headers, account
 /// references, notes and repeated rows. Frame cell and row boundaries so
 /// quoting, the BOM and record terminators alone cannot create a second source.
@@ -555,7 +316,7 @@ fn table_hash(records: &[Vec<String>]) -> [u8; 32] {
     hash.finalize().into()
 }
 
-fn delimited(text: &str, skip: bool) -> Candidate {
+fn delimited(text: &str, skip: bool, path: &Path) -> Candidate {
     // Bitpanda writes the owner's name and email address above its header.
     let text = bitpanda::table(text).unwrap_or(text);
     let mut records = Vec::new();
@@ -575,19 +336,90 @@ fn delimited(text: &str, skip: bool) -> Candidate {
         }
         return Candidate::blocked("limit");
     }
-    table(Some(text), records, skip)
+    table(Some(text), records, skip, path)
 }
+
+const NON_SPOT: &[(&str, &str, &[&str])] = &[
+    (
+        "barclays_smart_investor",
+        "securities",
+        &[
+            "investment",
+            "date",
+            "order status",
+            "account",
+            "buy/sell",
+            "quantity",
+            "cost/proceeds",
+        ],
+    ),
+    (
+        "cgtcalculator",
+        "securities",
+        &[
+            "b/s", "date", "company", "shares", "price", "charges", "tax",
+        ],
+    ),
+    (
+        "interactive_investor",
+        "securities",
+        &[
+            "settlement date",
+            "date",
+            "symbol",
+            "sedol",
+            "isin",
+            "quantity",
+            "price",
+            "description",
+            "reference",
+            "debit",
+            "credit",
+            "running balance",
+        ],
+    ),
+    (
+        "jupiter_futures",
+        "futures",
+        &[
+            "id",
+            "owner",
+            "symbol",
+            "created at",
+            "updated at",
+            "action",
+            "order type",
+            "deposit/withdrawal (usd)",
+            "price",
+            "size (usd)",
+            "pnl (usd)",
+            "fee (usd)",
+            "liquidation fee (usd)",
+            "transaction id",
+        ],
+    ),
+];
 
 enum Recognized {
     Nothing,
     Several,
     Provider(Format),
+    Unsupported(&'static str, &'static str),
 }
 
 fn recognize(names: &BTreeSet<String>) -> Recognized {
-    let mut found = Recognized::Nothing;
-    for &(format, signature) in SIGNATURES {
+    // Equity symbols can also be crypto tickers. Never offer a remembered
+    // crypto mapping for a brokerage statement or a derivatives report.
+    for &(source, reason, signature) in NON_SPOT {
         if signature.iter().all(|&column| names.contains(column)) {
+            return Recognized::Unsupported(source, reason);
+        }
+    }
+    let mut found = Recognized::Nothing;
+    for (format, signature) in super::super::signatures::all() {
+        if signature.iter().all(|&column| names.contains(column))
+            && super::super::history::accepts(format, names)
+        {
             match found {
                 Recognized::Provider(old) if old != format => return Recognized::Several,
                 _ => found = Recognized::Provider(format),
@@ -599,38 +431,6 @@ fn recognize(names: &BTreeSet<String>) -> Recognized {
 
 fn names(header: &[String]) -> BTreeSet<String> {
     header.iter().map(|h| river::column(h)).collect()
-}
-
-/// CoinTracking's transaction export names all three currency columns
-/// "Cur.". Each follows the amount it belongs to, and gets the name its
-/// import template and the reader use.
-fn cointracking_names(header: &mut [String]) -> bool {
-    let is = |cell: &String, name: &str| river::column(cell) == name;
-    let columns = ["buy", "sell", "fee"].map(|name| {
-        let at = header.iter().position(|cell| is(cell, name))?;
-        (header.get(at + 1))
-            .is_some_and(|cell| is(cell, "cur."))
-            .then_some(at)
-    });
-    let currencies = header.iter().filter(|cell| is(cell, "cur.")).count();
-    let [Some(buy), Some(sell), Some(fee)] = columns else {
-        return false;
-    };
-    if currencies != 3 || !header.iter().any(|cell| is(cell, "type")) {
-        return false;
-    }
-    for (at, amount, currency) in [
-        (buy, "Buy Amount", "Buy Currency"),
-        (sell, "Sell Amount", "Sell Currency"),
-        (fee, "Fee", "Fee Currency"),
-    ] {
-        header[at] = amount.into();
-        header[at + 1] = currency.into();
-    }
-    if let Some(group) = header.iter_mut().find(|cell| is(cell, "group")) {
-        *group = "Trade-Group".into();
-    }
-    true
 }
 
 /// Writes checked records in the dialect a provider's reader expects, for a
@@ -721,18 +521,19 @@ fn bank(names: &BTreeSet<String>) -> bool {
             || names.iter().any(|name| name.starts_with("betrag (")))
 }
 
-fn table(text: Option<&str>, mut records: Vec<Vec<String>>, skip: bool) -> Candidate {
+fn table(text: Option<&str>, mut records: Vec<Vec<String>>, skip: bool, path: &Path) -> Candidate {
     let total = records.len();
     records.retain(|r| r.iter().any(|cell| !cell.trim().is_empty()));
     // Its other reader does not know those names, so no path is saved for it.
     let headings = records.iter_mut().take(MAX_TITLE_ROWS);
-    let mut trimmed = { headings }.any(|row| cointracking_names(row));
+    let mut trimmed = { headings }.any(|row| tax_platform::cointracking::normalize_header(row));
     // A title or note above the table is no part of it.
-    if let Some(start) = records
-        .iter()
-        .take(MAX_TITLE_ROWS)
-        .position(|row| matches!(recognize(&names(row)), Recognized::Provider(_)))
-    {
+    if let Some(start) = records.iter().take(MAX_TITLE_ROWS).position(|row| {
+        matches!(
+            recognize(&names(row)),
+            Recognized::Provider(_) | Recognized::Unsupported(..)
+        )
+    }) {
         records.drain(..start);
     }
     let Some(header) = records.first() else {
@@ -746,23 +547,32 @@ fn table(text: Option<&str>, mut records: Vec<Vec<String>>, skip: bool) -> Candi
     let count = records.len() - 1;
     let recognized = recognize(&names);
     let format = match recognized {
+        Recognized::Unsupported(source, reason) => {
+            return Candidate::new(source, "unsupported", reason).with_rows(count)
+        }
         Recognized::Several => return Candidate::ask("unknown", "ambiguous"),
         Recognized::Provider(_) if bank(&names) => return Candidate::ask("unknown", "ambiguous"),
         Recognized::Provider(format) => format,
         Recognized::Nothing => {
             return match unknown_table(&records) {
-                Some((at, format, reason)) => {
-                    Candidate::ask(format, reason).with_rows(records.len() - at - 1)
-                }
+                Some((at, format, reason)) => Candidate {
+                    plain_header: if format == Format::Ledger.name() && at == 0 {
+                        table_match::header_key(header)
+                    } else {
+                        None
+                    },
+                    ..Candidate::ask(format, reason).with_rows(records.len() - at - 1)
+                },
                 // Any other table the column matching can show.
                 None => match text.and_then(table_match::heading) {
                     // It splits rows whose amounts have a comma correctly.
                     Some((header, rows)) if bank(&self::names(&header)) => {
                         Candidate::ask("bank_csv", "review_evidence").with_rows(rows)
                     }
-                    Some((_, rows)) => {
-                        Candidate::ask(Format::Ledger.name(), "map_columns").with_rows(rows)
-                    }
+                    Some((header, rows)) => Candidate {
+                        plain_header: table_match::header_key(&header),
+                        ..Candidate::ask(Format::Ledger.name(), "map_columns").with_rows(rows)
+                    },
                     None => unknown(),
                 },
             };
@@ -780,6 +590,7 @@ fn table(text: Option<&str>, mut records: Vec<Vec<String>>, skip: bool) -> Candi
     if names.len() + blanks.len().saturating_sub(1) != width
         || format.migration() && tax_platform::ambiguous_columns(format, &names)
         || (format != Format::CoinosV3 || blanks.len() > 1)
+            && !matches!(format, Format::History(source) if source.allows_unnamed())
             && blanks.iter().any(|&i| {
                 records[1..]
                     .iter()
@@ -789,17 +600,33 @@ fn table(text: Option<&str>, mut records: Vec<Vec<String>>, skip: bool) -> Candi
         return Candidate::ask(format.name(), "ambiguous").with_rows(count);
     }
     if count == 0 {
-        return Candidate::issue(format, 0, None, "empty");
+        return Candidate::new(format.name(), "skipped", "empty").with_rows(0);
     }
     // A missing or extra cell may have shifted every value after it.
+    // Binance sometimes omits the final empty Remark. Only repair the
+    // known layout, never a missing amount or an arbitrary trailing field.
+    let optional_remark = format == Format::BinanceHistory
+        && super::super::exchange_api::binance::optional_remark(header);
     let mut shifted = BTreeSet::new();
     for (index, row) in records.iter_mut().enumerate().skip(1) {
+        if optional_remark && row.len() + 1 == width {
+            row.push(String::new());
+            trimmed = true;
+        }
         if row.len() > width && row[width..].iter().all(|cell| cell.trim().is_empty()) {
             row.truncate(width);
             trimmed = true;
         }
         if row.len() != width {
             shifted.insert(index);
+        }
+    }
+    if let Format::History(source) = format {
+        if shifted.is_empty() {
+            match super::super::history::prepare(source, path, &mut records) {
+                Ok(changed) => trimmed |= changed,
+                Err(reason) => return Candidate::issue(format, count, None, reason),
+            }
         }
     }
     let hash = Some(table_hash(&records));
@@ -834,7 +661,7 @@ fn table(text: Option<&str>, mut records: Vec<Vec<String>>, skip: bool) -> Candi
             let text = rewritten.as_deref().or(own).unwrap_or_default();
             validate(format, text, &records)
         };
-        item.native = own.is_some();
+        item.native = own.is_some() && !matches!(format, Format::History(_));
         item.text = rewritten;
         // A row is only left out alone where no other row belongs to it.
         item.can_skip = can_skip
@@ -900,36 +727,34 @@ fn validate(format: Format, text: &str, records: &[Vec<String>]) -> Candidate {
             .as_ref()
             .is_some_and(|tally| !assets::Preview::from_tally(tally).other.is_empty())
     };
-    let bitcoin = match attempt(assets::Scope::Bitcoin) {
-        // Only a fallback for the wider reading below.
-        Ok(reading) if skips(&reading) => Ok((reading, true)),
-        read => read
-            .and_then(Reading::normalized)
-            .map(|reading| (reading, false)),
+    // A failure in a mixed export must never silently discard the other
+    // valid coins. Let the usual row review handle the wider reader's error.
+    let (reading, crypto) = match attempt(assets::Scope::Bitcoin) {
+        Ok(reading) if !skips(&reading) => (reading.normalized(), false),
+        _ => (
+            attempt(assets::Scope::Crypto).and_then(Reading::normalized),
+            true,
+        ),
     };
-    let (reading, crypto) = match bitcoin {
-        Ok((reading, false)) => (reading, false),
-        bitcoin => {
-            let wide = attempt(assets::Scope::Crypto).and_then(Reading::normalized);
-            // Where the other coins cannot be read exactly, the bitcoin in
-            // the same export still can, and the rest is left out by count.
-            let narrow = |bitcoin: Result<(Reading, bool), AppError>| {
-                let reading = bitcoin.ok()?.0.normalized().ok()?;
-                (!reading.records.is_empty()).then_some(reading)
-            };
-            match wide {
-                Ok(reading) => (reading, true),
-                Err(error) => match narrow(bitcoin) {
-                    Some(reading) => (reading, false),
-                    None => {
-                        let (row, reason) = issues::locate(format, records, &error);
-                        return Candidate::issue(format, count, row, reason);
-                    }
-                },
-            }
+    let reading = match reading {
+        Ok(reading) => reading,
+        Err(error) => {
+            let (row, reason) = issues::locate(format, records, &error);
+            return Candidate::issue(format, count, row, reason);
         }
     };
     if reading.records.is_empty() {
+        // Every row must be accounted for. A reversal, an unsupported
+        // asset or an unexplained omission still needs attention.
+        if reading.voided.is_empty()
+            && reading.left_out.values().sum::<i64>() == count as i64
+            && reading
+                .left_out
+                .keys()
+                .all(|reason| matches!(*reason, "fiat_only" | "cancelled" | "zero"))
+        {
+            return Candidate::new(format.name(), "skipped", "no_movements").with_rows(count);
+        }
         return Candidate::issue(format, count, None, "nothing_to_import");
     }
     let reason = if crypto {
@@ -942,4 +767,49 @@ fn validate(format: Format, text: &str, records: &[Vec<String>]) -> Candidate {
         crypto,
         ..Candidate::new(format.name(), "ready", reason).with_rows(count)
     }
+}
+
+#[test]
+fn every_csv_provider_has_a_recognized_example() {
+    use std::fs;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/exchanges/samples");
+    let mut missing: BTreeSet<_> = super::super::signatures::all()
+        .map(|(format, _)| format.name())
+        .collect();
+    for dir in fs::read_dir(&root).unwrap() {
+        let dir = dir.unwrap().path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let slug = dir.file_name().unwrap().to_str().unwrap();
+        for file in fs::read_dir(&dir).unwrap() {
+            let path = file.unwrap().path();
+            if !path.extension().is_some_and(|ext| ext == "csv") {
+                continue;
+            }
+            let name = path.file_name().unwrap().to_str().unwrap();
+            let item = inspect(&fs::read(&path).unwrap(), false, &path);
+            let expected = match (slug, name) {
+                ("binance", "history.csv") => "binance_history_csv".to_owned(),
+                ("binance", _) => "binance_supplemental_csv".to_owned(),
+                ("bullbitcoin", "wallet.csv") => "bullbitcoin_wallet_csv".to_owned(),
+                ("ledger-live", _) => "ledgerlive_csv".to_owned(),
+                _ if super::super::history::by_name(&format!("history_{slug}")).is_some() => {
+                    format!("history_{slug}")
+                }
+                _ => format!("{slug}_csv"),
+            };
+            assert_eq!(item.format, expected, "{slug}/{name}");
+            // Bisq pairs are planned together. Bitfinex needs supporting
+            // exports to distinguish spot trades from margin trades.
+            let status = match (slug, name) {
+                ("bisq", _) | ("bitfinex", "trades.csv" | "ledgers.csv") => "needs_input",
+                _ => "ready",
+            };
+            assert_eq!(item.status, status, "{slug}/{name} ({})", item.reason);
+            missing.remove(item.format);
+        }
+    }
+    assert!(missing.is_empty(), "Missing sample CSVs for {missing:?}");
 }

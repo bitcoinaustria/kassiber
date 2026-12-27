@@ -508,7 +508,8 @@ fn reads_other(
             }
             positive(&closer)
         }
-        _ => Ok(false),
+        (None, None) => Err(AppError::new("validation", format!("Strike CSV row {reference} has a fiat amount that disagrees with BTC Price and fee"))),
+        (None, Some(_)) => Ok(false),
     }
 }
 fn record(row: &csv::Row, execution: Option<&csv::Row>) -> Result<Option<csv::Row>, AppError> {
@@ -650,6 +651,13 @@ fn record(row: &csv::Row, execution: Option<&csv::Row>) -> Result<Option<csv::Ro
         .transpose()?;
     let value = if let Some(value) = amount_fiat {
         let cash = abs(value)?;
+        if matches!(kind.as_str(), "buy" | "sell") && !truth(&fee_fiat) {
+            if let Some(worth) = &worth {
+                if near(&cash, worth)?.is_none() {
+                    return Err(AppError::new("validation", format!("Strike CSV row {reference} has a fiat amount that disagrees with BTC Price")));
+                }
+            }
+        }
         // Only finite figures are compared; the record refuses the others.
         let worth = worth
             .as_ref()
@@ -726,3 +734,10 @@ fn record(row: &csv::Row, execution: Option<&csv::Row>) -> Result<Option<csv::Ro
     }
     Ok(Some(row))
 }
+
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts = &[&[
+    "reference",
+    "date & time (utc)",
+    "transaction type",
+    "amount btc",
+]];

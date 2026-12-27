@@ -5,6 +5,9 @@ use super::exchange::{plain, Columns};
 use super::river::{abs, arithmetic, nonnegative, positive, repr, zero};
 use super::*;
 
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts =
+    &[&["datetime", "asset_class", "shares", "transaction_id"]];
+
 const REQUIRED: &[&str] = &[
     "datetime",
     "account_type",

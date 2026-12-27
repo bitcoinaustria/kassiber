@@ -254,6 +254,7 @@ pub fn supported_kinds() -> Vec<&'static str> {
         .contains(k)
     }));
     kinds.extend(attachments::KINDS);
+    kinds.extend(attachments::EVIDENCE);
     kinds.extend(
         wallets::KINDS
             .iter()
@@ -1585,7 +1586,16 @@ impl Daemon {
                 false,
             ));
         }
-        if attachments::KINDS.contains(&kind_text.as_str()) {
+        if attachments::EVIDENCE.contains(&kind_text.as_str()) && checked_scope.is_none() {
+            return Err(AppError::new(
+                "validation",
+                "Import evidence requires the expected book scope",
+            )
+            .into());
+        }
+        if attachments::KINDS.contains(&kind_text.as_str())
+            || attachments::EVIDENCE.contains(&kind_text.as_str())
+        {
             if let Some(locked) = self.open_lazily(&request_id)? {
                 return Ok((Some(locked), false));
             }

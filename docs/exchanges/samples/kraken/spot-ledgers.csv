@@ -1,0 +1,5 @@
+txid,refid,time,type,subtype,aclass,subclass,asset,wallet,amount,fee,balance,amountusd,feeusd,balanceusd,feecurrency
+d,dep,2025-01-02 10:00:00,deposit,,currency,fiat,EUR,spot,101,0,101,120,0,120,EUR
+a,order,2025-01-02 12:00:00,spend,,currency,fiat,EUR,spot,-100,1,0,-117,2,0,EUR
+b,order,2025-01-02 12:00:00,receive,,currency,crypto,BTC,spot,0.001,0,0.001,117,0,117,
+c,send,2025-01-02 13:00:00,withdrawal,,currency,crypto,BTC,spot,-0.0009,0.0001,0,-115,2,0,BTC

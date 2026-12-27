@@ -53,6 +53,7 @@ pub(super) struct Columns {
     /// So are some totals: money went the other way than the coins.
     pub signed_total: bool,
     pub status: Vec<usize>,
+    pub flags: Vec<(usize, bool)>,
     /// Whether a total in money has the fee in it; `None` asks.
     pub total_has_fee: Option<bool>,
 }
@@ -354,7 +355,6 @@ impl Columns {
             .collect();
         let mut columns = Self {
             asset_class: list.iter().position(|c| words::asset_class(&c.words)),
-            list,
             headers: table.headers.clone(),
             given,
             order: None,
@@ -365,6 +365,16 @@ impl Columns {
             signed: false,
             signed_total: false,
             status,
+            flags: table
+                .headers
+                .iter()
+                .enumerate()
+                .filter(|(at, _)| {
+                    !matches!(list[*at].field, Field::Date | Field::Time | Field::Txid)
+                })
+                .filter_map(|(at, name)| settlement::flag(name).map(|expected| (at, expected)))
+                .collect(),
+            list,
             total_has_fee: None,
         };
         columns.read_dates(table);

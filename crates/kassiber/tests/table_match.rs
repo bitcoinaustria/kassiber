@@ -215,6 +215,96 @@ const TABLE: &str = "Zeitpunkt,Vorgang,Menge BTC,Gegenwert EUR
 2024-01-02 10:00:00,Kauf,0.02,600
 2024-03-01 09:00:00,Kauf,0.01,500
 ";
+#[test]
+fn a_confirmed_layout_needs_a_prior_row_and_a_complete_reading_to_run_on_drop() {
+    let desk = book();
+    let mut session = Session::new(&desk);
+    let path = file(&desk, "otc.csv", TABLE);
+    let plain = session.drop(&[&path], json!([]));
+    assert_eq!(plain["decisions"][0]["need"], "columns", "{plain}");
+    let first = session.drop(&[&path], json!([{"index":1,"columns":{},"wallet":"otc"}]));
+    assert_eq!(first["items"][0]["imported"], 2, "{first}");
+    let more = format!("{TABLE}2024-04-04 10:00:00,Kauf,0.04,900\n");
+    for other in [
+        TABLE.replace("2024-", "2023-"),
+        format!("{TABLE}2024-04-04,Kauf,?,900\n"),
+        more.replace("Gegenwert EUR", "Gegenwert USD"),
+    ] {
+        let path = file(&desk, "otc.csv", &other);
+        let unsure = session.drop(&[&path], json!([]));
+        assert_eq!(unsure["decisions"][0]["need"], "columns", "{unsure}");
+        assert_eq!(unsure["items"], json!([]));
+    }
+    let path = file(&desk, "another-name.csv", &more);
+    let next = session.drop(&[&path], json!([]));
+    assert_eq!(next["items"][0]["wallet_id"], "otc", "{next}");
+    assert_eq!(next["items"][0]["imported"], 1, "{next}");
+    assert_eq!(next["items"][0]["skipped"], 2, "{next}");
+    let again = session.drop(&[&path], json!([]));
+    assert_eq!(again["items"][0]["imported"], 0, "{again}");
+
+    let rows = more
+        .lines()
+        .map(|line| line.split(',').collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    let rows = rows.iter().map(Vec::as_slice).collect::<Vec<_>>();
+    let path = desk.base_path().join("export.xlsx");
+    for sheets in [
+        vec![("First", rows.as_slice()), ("Second", rows.as_slice())],
+        vec![("First", rows.as_slice())],
+    ] {
+        std::fs::write(&path, kassiber_test_support::xlsx::workbook(&sheets)).unwrap();
+        let sheet = session.drop(&[&path], json!([]));
+        if sheets.len() == 1 {
+            assert_eq!(sheet["items"][0]["skipped"], 3, "{sheet}");
+        } else {
+            assert_eq!(sheet["decisions"][0]["need"], "columns", "{sheet}");
+        }
+    }
+}
+
+#[test]
+fn remembered_columns_never_join_two_wallets_or_override_a_changed_file() {
+    let desk = book();
+    let mut session = Session::new(&desk);
+    let path = file(&desk, "desk.csv", TABLE);
+    let first = session.drop(&[&path], json!([{"index":1,"columns":{},"wallet":"otc"}]));
+    assert_eq!(first["items"][0]["imported"], 2, "{first}");
+    let more = format!("{TABLE}2024-06-01 10:00:00,Kauf,0.04,900\n");
+    std::fs::write(&path, &more).unwrap();
+    let mut args = json!({"paths":[path],"files":bound(&[&path]),
+        "expected_scope":{"workspace_id":"w","profile_id":"p"}});
+    let planned = session.ask("ui.wallets.inbox_plan", &args);
+    assert_eq!(planned["data"]["items"][0]["imported"], 1, "{planned}");
+    args["token"] = planned["data"]["token"].clone();
+    args["confirm"] = json!(true);
+    args["selected"] = json!([1]);
+    let other = TABLE.replace("2024-", "2023-");
+    std::fs::write(&path, &other).unwrap();
+    let refused = session.ask("ui.wallets.inbox_apply", &args);
+    assert_eq!(
+        refused["error"]["details"]["cause"], "files_changed",
+        "{refused}"
+    );
+    let second = session.drop(
+        &[&path],
+        json!([{"index":1,"columns":{},"wallet":"new","label":"Other"}]),
+    );
+    assert_eq!(second["items"][0]["imported"], 2, "{second}");
+    let combined = format!("{more}{}", other.split_once('\n').unwrap().1);
+    std::fs::write(&path, combined).unwrap();
+    let conflict = session.drop(&[&path], json!([]));
+    assert_eq!(conflict["items"], json!([]), "{conflict}");
+    assert_eq!(conflict["decisions"][0]["need"], "columns", "{conflict}");
+    assert_eq!(
+        desk.connection()
+            .query_row("SELECT COUNT(*) FROM transactions", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        4
+    );
+}
+
 const EXCHANGE: &str = "ID,Account,Type,Subtype,Datetime,Amount,Amount currency,Value,Value currency,Rate,Rate currency,Fee,Fee currency,Order ID
 2,Main Account,Market,Buy,2024-01-02T10:00:00Z,0.02000000,BTC,600.00,EUR,30000.00,EUR,0.00,EUR,9001
 ";

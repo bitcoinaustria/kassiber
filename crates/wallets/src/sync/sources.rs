@@ -16,6 +16,7 @@ const ACTIVE_FORMATS: &[&str] = &[
     "strike_csv",
     "bisq_csv",
     "bitpanda_csv",
+    "kraken_csv",
     "bitvavo_csv",
     "bitstamp_csv",
     "bitfinex_csv",

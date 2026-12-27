@@ -22,6 +22,14 @@
 use super::exchange::Columns;
 use super::*;
 
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts = &[&[
+    "date",
+    "type",
+    "amount_sats",
+    "swap_id",
+    "total_swap_fees_sats",
+]];
+
 const REQUIRED: &[&str] = &[
     "date",
     "type",
@@ -243,7 +251,16 @@ fn record(row: csv::Row, index: usize, generation_c: bool) -> Result<Option<csv:
     let columns = Columns::new(&row);
     let kind = folded(columns.get(&["type"]));
     let status = folded(columns.get(&["status"]));
-    if ["failed", "expired", "refunded"].contains(&status.as_str()) {
+    if [
+        "failed",
+        "expired",
+        "refunded",
+        "cancelled",
+        "canceled",
+        "rejected",
+    ]
+    .contains(&status.as_str())
+    {
         return Ok(None);
     }
     let direction = direction(columns.get(&["direction"]))?;

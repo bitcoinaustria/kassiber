@@ -200,6 +200,20 @@ fn document_coordinator_dedupes_attaches_only_changes_and_preserves_authority() 
         }
     }
 }
+fn no_managed_copy(root: &std::path::Path, conn: &Connection, encrypted: bool) {
+    let path = root.join("attachments/p");
+    if encrypted {
+        assert!(!path.exists());
+        assert!(!kassiber_store::optional::present(
+            conn,
+            kassiber_store::optional::MANAGED_EVIDENCE
+        )
+        .unwrap());
+    } else {
+        assert_eq!(std::fs::read_dir(path).unwrap().count(), 0);
+    }
+}
+
 #[test]
 fn document_late_attachment_failure_rolls_back_every_write_and_copy() {
     for encrypted in [false, true] {
@@ -224,10 +238,7 @@ fn document_late_attachment_failure_rolls_back_every_write_and_copy() {
             scalar(&conn, "SELECT last_processed_tx_count FROM profiles"),
             3
         );
-        let files = std::fs::read_dir(root.path().join("attachments/p"))
-            .unwrap()
-            .count();
-        assert_eq!(files, 0);
+        no_managed_copy(root.path(), &conn, encrypted);
     }
 }
 
@@ -245,12 +256,7 @@ fn document_managed_digest_failure_rolls_back_and_removes_the_copy() {
             scalar(&conn, "SELECT journal_input_version FROM profiles"),
             7
         );
-        assert_eq!(
-            std::fs::read_dir(root.path().join("attachments/p"))
-                .unwrap()
-                .count(),
-            0
-        );
+        no_managed_copy(root.path(), &conn, encrypted);
     }
 }
 

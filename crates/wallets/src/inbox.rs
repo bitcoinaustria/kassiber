@@ -20,7 +20,7 @@ pub mod batch;
 #[path = "inbox/claims.rs"]
 mod claims;
 #[path = "inbox/detect.rs"]
-mod detect;
+pub(super) mod detect;
 #[path = "inbox/gaps.rs"]
 mod gaps;
 #[path = "inbox/issues.rs"]
@@ -79,6 +79,8 @@ struct Candidate {
     table_hash: Option<[u8; 32]>,
     /// The columns the user matched for a table no provider's reader knows.
     matched: Option<table_match::Settled>,
+    /// A plain table, never a provider or workbook that failed its checks.
+    plain_header: Option<String>,
     /// The file can be taken without the rows its reader cannot read.
     can_skip: bool,
     /// How many of them were left out because the user asked for that.
@@ -121,14 +123,11 @@ impl Candidate {
     }
 }
 
-/// Why Smart Import stores a row for review: another source may have told the
-/// same movement, it has another amount at that very moment, or a tax tool
-/// covers the account for that time without such a row. Excluded and tagged
-/// like every other held row, so it counts nothing until the user takes it.
-pub(super) const HOLDS: [&str; 3] = [REPEATS, OTHER_AMOUNT, COVERED];
+/// A held movement may repeat another row or disagree on the amount at
+/// the same instant. An overlap in calendar dates alone is not evidence.
+pub(super) const HOLDS: [&str; 2] = [REPEATS, OTHER_AMOUNT];
 pub(super) const REPEATS: &str = "repeats";
 pub(super) const OTHER_AMOUNT: &str = "other_amount";
-const COVERED: &str = "covered";
 
 /// Why a row waits, with the stored rows it may repeat or is like.
 #[derive(Clone)]
@@ -203,7 +202,11 @@ impl Reading {
             .enumerate()
             .filter(|(_, row)| row.data[bull_wallet::MARK]["skip"].is_null())
             .map(|(at, row)| {
-                let record = normalize(row)?;
+                let record = if matches!(self.format, Format::Csv | Format::Json) {
+                    super::normalize_labeled(row, "", true)?
+                } else {
+                    normalize(row)?
+                };
                 let (proof, account) = repeat::receipt(self.format, &record.fields);
                 Ok(Normal {
                     at,
@@ -272,6 +275,11 @@ fn read(
     // Readers that turn one source row into at most one stored row.
     let mut single = None;
     let rows = match format {
+        Format::History(source) => {
+            let (rows, counted) = super::history::parse(source, rows()?, target)?;
+            tally = counted;
+            rows
+        }
         Format::Blockpit | Format::CoinTracking => {
             let table = input
                 .table
@@ -358,7 +366,7 @@ pub(super) struct SelectedFile {
     format: Format,
     path: PathBuf,
     directly_selected: bool,
-    bytes: Vec<u8>,
+    pub(super) bytes: Vec<u8>,
     text: Option<String>,
     table: Option<Vec<Vec<String>>>,
     native: bool,
@@ -370,6 +378,7 @@ pub(super) struct SelectedFile {
     matched: Option<table_match::Settled>,
     /// Bisq's second export, once the plan paired the two.
     companion: Option<String>,
+    pub(super) paired_original: Option<(PathBuf, Vec<u8>)>,
     /// Read rows, by position, that the book or an earlier file already has.
     repeats: std::collections::BTreeSet<usize>,
     /// Read rows, by position, that are stored for review.
@@ -773,9 +782,23 @@ impl Scan {
                 }
             }
         } else if self.skip.contains(&index) {
-            detect::classify_readable(&bytes)
+            detect::inspect(&bytes, true, path)
         } else {
-            detect::classify(&bytes)
+            let plain = detect::inspect(&bytes, false, path);
+            let plan = table_match::Plan::default();
+            let remembered = self
+                .memory
+                .plan(&plain.plain_header)
+                .and_then(|_| detect::matched_table(path, &bytes, &plan, &self.memory).ok())
+                .filter(|item| {
+                    item.matched.as_ref().is_some_and(|m| m.reusable) && item.rows == plain.rows
+                });
+            if let Some(item) = remembered {
+                self.columns.insert(index, plan);
+                item
+            } else {
+                plain
+            }
         };
         self.record(item, path, &bytes, depth == 0);
     }
@@ -816,6 +839,7 @@ impl Scan {
             Entry::Occupied(mut entry) => {
                 let source = entry.get_mut();
                 if source.directly_selected
+                    || item.matched.is_some()
                     || !repeatable(directly_selected, bytes)
                     || !source.plannable
                 {
@@ -883,6 +907,7 @@ impl Scan {
                     columns: (self.columns.get(&index)).map(|p| (p.clone(), self.memory.clone())),
                     matched: item.matched,
                     companion: None,
+                    paired_original: None,
                     repeats: Default::default(),
                     held: Default::default(),
                     reading: item.reading.filter(|_| keep),

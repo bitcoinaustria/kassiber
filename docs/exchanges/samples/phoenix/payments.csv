@@ -1,0 +1,2 @@
+date,id,type,amount_msat,amount_fiat,fee_credit_msat,mining_fee_sat,mining_fee_fiat,service_fee_msat,service_fee_fiat,payment_hash,tx_id,destination,description
+2024-05-01T10:00:00Z,sample-1,lightning_received,100000000,,0,0,,0,,,,,

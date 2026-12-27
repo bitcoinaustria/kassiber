@@ -1738,7 +1738,7 @@
   {
     "id": "assets-inbound-fee-nets-the-quantity",
     "file": "crates/wallets/src/file_import/assets.rs",
-    "find": "    if class(asset) == Class::Bitcoin || charged.is_zero() {\n        return Ok(None);\n    }\n",
+    "find": "    if class(asset) == Class::Bitcoin {\n        return Ok(None);\n    }\n",
     "replace": "    if true {\n        return Ok(None);\n    }\n",
     "expect_failing": [
       "inbound_fees_in_the_same_asset_leave_the_net_quantity",

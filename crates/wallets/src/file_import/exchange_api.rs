@@ -18,7 +18,7 @@ use kassiber_transactions::merchant_evidence;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-mod binance;
+pub(super) mod binance;
 pub(super) mod bitcoinde;
 pub(super) mod bitfinex;
 pub(super) mod bitpanda;
@@ -29,7 +29,7 @@ pub(super) use coinbase::settled_since as coinbase_settled_since;
 mod coinos;
 mod contract;
 pub mod desktop;
-mod kraken;
+pub(super) mod kraken;
 mod retry;
 use contract::Mapper;
 use contract::{Balance, Descriptor, Event, Kind};
@@ -1674,6 +1674,9 @@ fn reversed(rows: &[csv::Row], normalized: &mut [Record]) -> Result<(), AppError
 /// from every input.
 fn normalized_rows(records: Vec<Py>, kind: &str) -> Result<(Vec<csv::Row>, Vec<Record>), AppError> {
     use kassiber_custody::evidence::SYNC_PAYMENT_HASH_MARK;
+    if kind == "kraken" {
+        kraken::check_sales(&records)?;
+    }
     let rows: Vec<csv::Row> = records
         .into_iter()
         .map(|record| csv::Row {

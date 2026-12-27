@@ -13,6 +13,13 @@ pub const KINDS: &[&str] = &[
     "ui.attachments.remove",
     "ui.attachments.open",
 ];
+// Never routed through the assistant attachment bridge.
+pub const EVIDENCE: &[&str] = &[
+    "ui.attachments.import_sources",
+    "ui.attachments.preview_original",
+    "ui.attachments.export_evidence",
+    "ui.attachments.restore_original",
+];
 
 fn string(value: &Value) -> Option<&str> {
     match value {
@@ -47,6 +54,9 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
     if !matches!(args, Value::Dict(_)) {
         return Err(AppError::new("validation", "daemon args must be an object")
             .with_details(dict([("type", s(type_name(args)))])));
+    }
+    if EVIDENCE.contains(&kind) {
+        return book.import_evidence(kind, args);
     }
     if kind == "ui.attachments.list" {
         let Value::Dict(pairs) = args else {

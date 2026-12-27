@@ -1,0 +1,2 @@
+transaction_hash,label,confirmations,value,fiat_value,fee,fiat_fee,timestamp
+example,,3,-1.001,,0.001,,2024-01-03T10:00:00Z

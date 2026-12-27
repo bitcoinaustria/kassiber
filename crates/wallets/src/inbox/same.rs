@@ -4,7 +4,7 @@ use super::super::{database_error, integer_or_zero, string, Connection, Fields};
 use kassiber_envelope::AppError;
 use kassiber_transactions::same::{alike, EIGHTH};
 pub(super) use kassiber_transactions::same::{
-    apart, exchange, near, one_account, opposite, plain, same_name, Movement, WINDOW,
+    apart, exchange, near, one_account, opposite, plain, same_name, Movement,
 };
 use std::collections::{BTreeMap, BTreeSet};
 

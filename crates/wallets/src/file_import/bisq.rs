@@ -8,6 +8,30 @@ use super::*;
 use kassiber_pytext::zone::{self, Zone};
 use kassiber_tax_countries::{calendar, Country};
 
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts = &[
+    &["trade id", "date/time", "buyer deposit", "seller deposit"],
+    &[
+        "trade id",
+        "date/time",
+        "details",
+        "transaction id",
+        "amount in btc",
+    ],
+    &[
+        "handels-id",
+        "datum/zeit",
+        "käufer-kaution",
+        "verkäufer-kaution",
+    ],
+    &[
+        "handels-id",
+        "datum/zeit",
+        "details",
+        "transaktions-id",
+        "betrag in btc",
+    ],
+];
+
 pub mod holds;
 use holds::Hold;
 
@@ -170,7 +194,6 @@ pub(super) fn read(
     book: &Book<'_>,
     load: impl Fn(bool) -> Result<Option<Vec<csv::Row>>, AppError>,
 ) -> Result<Parsed, AppError> {
-    let zone = load_zone(book.timezone)?;
     let trades = load(false)?.unwrap_or_default();
     let Some(transactions) = load(true)? else {
         return Err(AppError::new(
@@ -180,6 +203,10 @@ pub(super) fn read(
         .with_hint(
             "Export Funds > Transactions to CSV in Bisq and pass it with --transactions next to the Portfolio > History export.",
         ));
+    };
+    let zone = match book.timezone {
+        Some(name) => load_zone(Some(name))?,
+        None => load_zone(default_zone(book.conn, book.profile, &trades)?.as_deref())?,
     };
     parse(book, &zone, trades, transactions)
 }
@@ -193,17 +220,17 @@ fn refuse(trade: &str, reason: impl std::fmt::Display, hint: &str) -> AppError {
     AppError::new("validation", format!("Bisq trade {trade} {reason}")).with_hint(hint.to_owned())
 }
 
-/// The zone an earlier import of the same trades was given, if the export
-/// still shows every one of them at the moment the book has. A chain
+/// Reuse the zone of matching trades. Only a file without a known trade
+/// can fall back to the local clock. A conflict stays unresolved. A chain
 /// transaction proves no zone: Bisq shows when it first saw it, the book when
 /// a block took it, and an hour's wait looks like another zone.
-pub(super) fn known_zone(
+pub(super) fn default_zone(
     conn: &Connection,
     profile: &str,
-    trades: &str,
+    trades: &[csv::Row],
 ) -> Result<Option<String>, AppError> {
     let mut found: Option<Zone> = None;
-    for row in &csv::rows(trades)? {
+    for row in trades {
         let row = Row {
             columns: Columns::new(row),
             table: TRADES,
@@ -235,7 +262,26 @@ pub(super) fn known_zone(
             return Ok(None);
         }
     }
-    Ok(found.map(|zone| zone.key))
+    Ok(found.map(|zone| zone.key).or_else(system_zone))
+}
+
+/// Accept a named local zone only. A fixed UTC offset today would date
+/// historical summer and winter trades incorrectly.
+fn system_zone() -> Option<String> {
+    let name = match std::env::var_os("TZ") {
+        Some(value) => value.into_string().ok()?.trim_start_matches(':').to_owned(),
+        None => std::fs::read_link("/etc/localtime")
+            .ok()?
+            .to_str()?
+            .to_owned(),
+    };
+    let name = name
+        .rsplit_once("zoneinfo/")
+        .map_or(name.as_str(), |(_, zone)| zone);
+    if name != "UTC" && (!name.contains('/') || name.starts_with('/') || name.contains("..")) {
+        return None;
+    }
+    load_zone(Some(name)).ok().map(|zone| zone.key)
 }
 
 /// The exporting computer's IANA zone: from the system tzdata or, where a
@@ -287,6 +333,12 @@ fn load_zone_in(name: &str, tzpath: &[std::path::PathBuf]) -> Result<Zone, AppEr
 
 /// Refuse an export without a required column, in English or German.
 fn require(rows: &[csv::Row], columns: &[Column], label: &str) -> Result<(), AppError> {
+    let owned: &[&str] = if columns.iter().any(|c| c.0 == "status") {
+        &["status"]
+    } else {
+        &[]
+    };
+    super::settlement::check(rows, owned)?;
     let Some(first) = rows.first() else {
         return Ok(());
     };
@@ -489,6 +541,17 @@ fn utc(zone: &Zone, trade: &str, text: &str) -> Result<i64, AppError> {
             "Record this trade's movements manually, or check the time zone passed with --timezone.",
         )),
     }
+}
+
+/// File exports whose clock is the exporting computer's local wall time.
+/// Offsets and Unix times bypass this path.
+pub(super) fn system_timestamp(raw: &str) -> Option<String> {
+    local_timestamp(raw, &system_zone()?)
+}
+
+pub(super) fn local_timestamp(raw: &str, name: &str) -> Option<String> {
+    let zone = load_zone(Some(name)).ok()?;
+    utc(&zone, "", raw).ok().map(crate::time::iso_seconds)
 }
 
 /// Whether two instants share a UTC calendar year and the book's tax year

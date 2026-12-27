@@ -7,9 +7,10 @@ use super::super::{
     table_match, text, Fields, Record,
 };
 use super::same::{apart, exchange, movement, one_account, opposite, plain, same_name};
-use super::same::{Lookup, Movement, WINDOW};
-use super::{Normal, REVIEW_TAG};
+use super::same::{Lookup, Movement};
+use super::{Normal, OTHER_AMOUNT, REPEATS, REVIEW_TAG};
 use kassiber_envelope::AppError;
+use kassiber_pydecimal::RowAmounts;
 use kassiber_store::rusqlite::Connection;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -336,7 +337,25 @@ struct Theirs {
     account: String,
     exchange: Option<&'static str>,
     swap: bool,
+    withdrawal: Option<RowAmounts>,
+    reference: String,
     movement: Movement,
+}
+
+/// Some exports give the total debit and others give the principal. Compare
+/// the actual debit and fee, never infer a fee from the difference alone.
+fn withdrawal(fields: &Fields) -> Option<RowAmounts> {
+    if string(fields, "kind") != "withdrawal" || string(fields, "direction") != "outbound" {
+        return None;
+    }
+    let n = |key| i128::from(integer_or_zero(fields.get(key)));
+    let parts = RowAmounts::from_row(
+        "outbound",
+        n("amount"),
+        n("fee"),
+        n("amount_includes_fee") != 0,
+    );
+    (parts.principal > 0 && parts.fee > 0).then_some(parts)
 }
 
 fn stored(conn: &Connection, filter: &str, scope: &str) -> Result<Vec<Theirs>, AppError> {
@@ -344,7 +363,7 @@ fn stored(conn: &Connection, filter: &str, scope: &str) -> Result<Vec<Theirs>, A
         conn,
         &format!(
             "SELECT t.id,t.wallet_id,t.occurred_at,t.direction,t.asset,t.amount,t.fee,t.kind,
-                    t.counterparty,w.kind AS wallet_kind
+                    t.counterparty,t.amount_includes_fee,t.pricing_external_ref,w.kind AS wallet_kind
              FROM transactions t JOIN wallets w ON w.id=t.wallet_id
              WHERE {filter} AND COALESCE(t.excluded,0)=0 ORDER BY t.occurred_at,t.rowid"
         ),
@@ -360,6 +379,8 @@ fn stored(conn: &Connection, filter: &str, scope: &str) -> Result<Vec<Theirs>, A
                 exchange: exchange(&string(fields, "wallet_kind")).or_else(|| exchange(&account)),
                 account,
                 swap: string(fields, "kind") == "swap",
+                withdrawal: withdrawal(fields),
+                reference: string(fields, "pricing_external_ref"),
                 movement,
             });
         }
@@ -371,9 +392,11 @@ fn stored(conn: &Connection, filter: &str, scope: &str) -> Result<Vec<Theirs>, A
 pub(super) struct Told {
     /// The wallet that has it.
     pub wallet: String,
-    /// The stored rows it may repeat, the likeliest first. None: the source
-    /// covers the time but shows no such row, such as one it sums up.
+    /// The stored rows it may repeat, the likeliest first.
     pub repeats: Vec<String>,
+    pub reason: &'static str,
+    /// One named withdrawal with identical principal and fee at this instant.
+    pub same_withdrawal: bool,
     /// The likeliest is a leg of a swap.
     pub swap: bool,
 }
@@ -393,7 +416,7 @@ pub(super) struct Heard {
 fn pair_up(
     ours: &[(usize, Movement)],
     theirs: &[Theirs],
-    alike: impl Fn(usize, &Movement, usize) -> bool,
+    mut alike: impl FnMut(usize, &Movement, usize) -> bool,
 ) -> BTreeMap<usize, (i64, Vec<usize>)> {
     let mut amounts = Lookup::default();
     for (index, row) in theirs.iter().enumerate() {
@@ -453,7 +476,7 @@ pub(super) fn told(
     for (at, told) in told_by_tables(conn, profile, kind, own, records)? {
         heard.tools.insert(told.wallet.clone());
         let known = heard.rows.get(&at);
-        if known.is_none_or(|known| known.repeats.is_empty()) {
+        if known.is_none_or(|known| known.reason == OTHER_AMOUNT) {
             heard.rows.insert(at, told);
         }
     }
@@ -471,7 +494,7 @@ fn told_by_tables(
 ) -> Result<BTreeMap<usize, Told>, AppError> {
     const FROM_TABLES: &str = "t.profile_id=? AND EXISTS (
         SELECT 1 FROM import_batch_transactions bt JOIN import_batches b ON b.id=bt.batch_id
-        WHERE bt.transaction_id=t.id AND b.source_format='generic_ledger')";
+        WHERE bt.transaction_id=t.id AND (b.source_format='generic_ledger' OR b.source_format GLOB 'history_*'))";
     let mut theirs = match kind {
         Some(_) => stored(conn, FROM_TABLES, profile)?,
         None => stored(conn, "t.profile_id=?", profile)?,
@@ -510,6 +533,8 @@ fn told_by_tables(
                     Told {
                         wallet,
                         repeats,
+                        reason: REPEATS,
+                        same_withdrawal: false,
                         swap: false,
                     },
                 );
@@ -559,8 +584,8 @@ fn told_by_tables(
 }
 
 /// The rows of an account's own export or sync that a tax tool told before.
-/// Sources disagree on clocks, fees, decimals and ids. While the tool has the
-/// account by name, it speaks for all the time it covers there.
+/// Sources disagree on clocks, fees, decimals and ids. A named account
+/// prevents a later full-file refresh, but does not prove complete coverage.
 fn told_by_tools(
     conn: &Connection,
     profile: &str,
@@ -595,31 +620,62 @@ fn told_by_tools(
                 .any(|i| theirs[i].account == *account && returns(&theirs[i].movement))
             && !(back[0].near(movement, way).into_iter()).any(|i| returns(&ours[i].1))
     };
-    let pairs = pair_up(&ours, &theirs, |_, movement, other| {
-        !passed_on(movement, other)
+    let mut candidates = BTreeMap::<usize, usize>::new();
+    let mut uses = vec![0; theirs.len()];
+    let pairs = pair_up(&ours, &theirs, |at, movement, other| {
+        if passed_on(movement, other) {
+            return false;
+        }
+        *candidates.entry(at).or_default() += 1;
+        uses[other] += 1;
+        true
     });
-    for (at, (_, repeats)) in pairs {
-        found.insert(at, told_by(&theirs, repeats));
+    let fields: BTreeMap<_, _> = records.iter().copied().collect();
+    for (at, (apart, repeats)) in pairs {
+        let index = repeats[0];
+        let row = &theirs[index];
+        let mut told = told_by(&theirs, repeats);
+        told.same_withdrawal = apart == 0
+            && candidates[&at] == 1
+            && uses[index] == 1
+            && own.is_some()
+            && exchange(&row.account) == own
+            && row.withdrawal.is_some()
+            && row.withdrawal == withdrawal(fields[&at])
+            && (row.reference.is_empty() || row.reference == string(fields[&at], "external_id"));
+        found.insert(at, told);
     }
-    let named: Vec<&Theirs> = (theirs.iter())
-        .filter(|row| own.is_some() && exchange(&row.account) == own)
-        .collect();
-    if let (Some(first), Some(last)) = (named.first(), named.last()) {
-        let covered = first.movement.at - WINDOW..=last.movement.at + WINDOW;
-        for (at, movement) in &ours {
-            if covered.contains(&movement.at) {
-                found.entry(*at).or_insert_with(|| Told {
-                    wallet: first.wallet.clone(),
-                    repeats: vec![],
-                    swap: false,
-                });
+    // A real amount conflict at the same instant still needs a decision,
+    // including on API syncs, where the file planner's Claims are absent.
+    let mut instants = BTreeMap::new();
+    let mut tools: BTreeSet<_> = found.values().map(|told| told.wallet.clone()).collect();
+    for (index, row) in theirs.iter().enumerate() {
+        if own.is_some() && exchange(&row.account) == own {
+            tools.insert(row.wallet.clone());
+            let m = &row.movement;
+            instants
+                .entry((m.at, &m.asset, &m.direction))
+                .or_insert_with(Vec::new)
+                .push(index);
+        }
+    }
+    for (at, m) in &ours {
+        if found.contains_key(at) {
+            continue;
+        }
+        if let Some(indices) = instants.get(&(m.at, &m.asset, &m.direction)) {
+            let conflicts: Vec<_> = indices
+                .iter()
+                .copied()
+                .filter(|&idx| !m.fits(&theirs[idx].movement) && !passed_on(m, idx))
+                .collect();
+            if !conflicts.is_empty() {
+                let mut conflict = told_by(&theirs, conflicts);
+                conflict.reason = OTHER_AMOUNT;
+                found.insert(*at, conflict);
             }
         }
     }
-    let tools = (found.values().map(|told| &told.wallet))
-        .chain(named.iter().map(|row| &row.wallet))
-        .cloned()
-        .collect();
     Ok(Heard { rows: found, tools })
 }
 
@@ -628,6 +684,8 @@ fn told_by(theirs: &[Theirs], repeats: Vec<usize>) -> Told {
     Told {
         wallet: first.wallet.clone(),
         repeats: repeats.iter().map(|&i| theirs[i].id.clone()).collect(),
+        reason: REPEATS,
+        same_withdrawal: false,
         swap: first.swap,
     }
 }
@@ -694,7 +752,7 @@ pub(super) fn settle_swaps<T>(
     for legs in swaps.into_values() {
         let whole = |at: &usize| {
             told.get(at)
-                .filter(|told| told.swap)
+                .filter(|told| told.swap && told.reason == REPEATS)
                 .map(|told| &told.wallet)
         };
         // The two assets come first, the fee after them.
@@ -734,7 +792,7 @@ pub(super) fn stop_reading(conn: &Connection, wallet: &str) -> Result<(), AppErr
 pub(in crate::file_import) struct Synced {
     /// Stored for review.
     pub held: i64,
-    /// Swaps the tool has, which stay out.
+    /// Swaps and exact withdrawals the tool has, which stay out.
     pub out: i64,
     /// Swaps that may be in it, left out.
     pub unclear: i64,
@@ -777,6 +835,12 @@ pub(in crate::file_import) fn settle_sync(
         return Ok(Synced::default());
     }
     let mut out = BTreeMap::new();
+    told.retain(|&at, row| {
+        if row.same_withdrawal {
+            out.insert(at, row.wallet.clone());
+        }
+        !row.same_withdrawal
+    });
     let mut held: BTreeMap<usize, ()> = told.keys().map(|at| (*at, ())).collect();
     let unclear = settle_swaps(rows, &fields, &mut out, &mut held, &told);
     let tools = tools(conn, profile)?;

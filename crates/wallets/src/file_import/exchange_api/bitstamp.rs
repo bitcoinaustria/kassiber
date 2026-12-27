@@ -10,6 +10,17 @@
 use super::*;
 use assets::Scope;
 
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts = &[
+    &[
+        "account",
+        "type",
+        "datetime",
+        "amount currency",
+        "rate currency",
+    ],
+    &["account", "type", "datetime", "sub type", "rate"],
+];
+
 mod export;
 mod funding;
 

@@ -31,7 +31,7 @@ impl Memory {
             layouts: layouts(conn, profile_id)?,
         })
     }
-    pub(super) fn plan(&self, key: &Option<String>) -> Option<Plan> {
+    pub(in crate::file_import) fn plan(&self, key: &Option<String>) -> Option<Plan> {
         let key = key.as_ref()?;
         let (_, plan) = self.layouts.iter().find(|(known, _)| known == key)?;
         // A plan a newer build wrote in another shape is suggested anew.
@@ -40,7 +40,7 @@ impl Memory {
 }
 
 /// The normalized names of a header row, in order, as one digest.
-pub(super) fn key(header: &[String]) -> Option<String> {
+pub(in crate::file_import) fn key(header: &[String]) -> Option<String> {
     let mut names: Vec<String> = header.iter().map(|name| ledger::key(name)).collect();
     while names.last().is_some_and(String::is_empty) {
         names.pop();

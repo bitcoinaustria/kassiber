@@ -1,0 +1,2 @@
+Date,Order ID,Type,From symbol,To symbol,From amount,To amount,Fiat Value
+2024-01-03,example,buy,EUR,BTC,20000,1,20000

@@ -677,6 +677,9 @@ pub trait Book: Send {
     ) -> Result<Value, AppError> {
         Err(not_implemented("metadata", "metadata services"))
     }
+    fn import_evidence(&mut self, _kind: &str, _args: &Value) -> Result<Value, AppError> {
+        Err(not_implemented("attachments", "import evidence"))
+    }
     /// Managed attachment evidence. No URL is fetched by this API.
     fn attachments(
         &mut self,

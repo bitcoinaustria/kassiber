@@ -52,10 +52,19 @@ impl Price {
         Ok(Self { payment, record })
     }
 
-    fn give(&self, conn: &Connection, profile: &str) -> Result<bool, AppError> {
+    fn give(
+        &self,
+        conn: &Connection,
+        profile: &str,
+    ) -> Result<import::evidence::MatchedPayment, AppError> {
         let id = (self.payment.find(conn, profile, &mut BTreeSet::new())?)
             .ok_or_else(|| stale("plan_changed"))?;
-        import::exchange::price_stored(conn, profile, &self.record, &id)
+        let changed = import::exchange::price_stored(conn, profile, &self.record, &id)?;
+        Ok(import::evidence::MatchedPayment::new(
+            id,
+            &self.record,
+            changed,
+        ))
     }
 }
 
@@ -267,9 +276,23 @@ impl Step {
         let (_, profile) = scope;
         let format = self.file.format;
         self.file.remember(conn, profile)?;
-        let mut priced = 0;
-        for price in &self.prices {
-            priced += u64::from(price.give(conn, profile)?);
+        let prices = self
+            .prices
+            .iter()
+            .map(|price| price.give(conn, profile))
+            .collect::<Result<Vec<_>, _>>()?;
+        let priced = prices.iter().filter(|p| p.changed).count() as u64;
+        if !prices.is_empty() {
+            import::evidence::archive_enrichment(
+                conn,
+                &self.request(profile, "")?,
+                import::ParsedFile::Screened(&self.file),
+                &prices,
+                &mut import::Ids {
+                    identity: None,
+                    at: 0,
+                },
+            )?;
         }
         if priced > 0 {
             crate::invalidate_journals(conn, profile)?;
@@ -444,6 +467,11 @@ impl Step {
             "skipped": skipped,
             "left_out": listed_reasons(&self.left_out),
         });
+        // The confirmation token covers the resolved clock, even when it
+        // came from the system. The receipt shows exactly what was applied.
+        if let Some(zone) = &self.timezone {
+            item["timezone"] = json!(zone);
+        }
         let (in_book, wallets) = &self.in_book;
         if *in_book > 0 {
             item["in_book"] = json!(in_book);

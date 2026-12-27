@@ -166,7 +166,7 @@ pub(super) fn original(format: Format, raw: &str) -> Option<Proof> {
 /// Tax-tool swap IDs incorporate the original spelling of every amount.
 /// All legs, including any third-asset fee, must match as a single unit.
 fn swap(format: Format, id: &str) -> Option<(&str, &str)> {
-    if !format.migration() {
+    if !format.migration() && !matches!(format, Format::History(_)) {
         return None;
     }
     let (base, role) = id.rsplit_once(':')?;
@@ -399,8 +399,10 @@ pub(super) fn unchanged(
     let Some(screen) = screen else { return false };
     let format = screen.format.and_then(Format::from_source_format);
     let statement = format.is_some_and(|f| {
-        matches!(f, Format::Csv | Format::Json | Format::LedgerLive)
-            || f.migration()
+        matches!(
+            f,
+            Format::Csv | Format::Json | Format::LedgerLive | Format::History(_)
+        ) || f.migration()
             || exchange_api::file_exchange(f)
     });
     let keeps = screen.changed_rows == Some(ChangedRows::Skip);

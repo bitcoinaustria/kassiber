@@ -11,6 +11,13 @@ use super::river::{abs, arithmetic, number, repr};
 use super::tax_platform::{ticker, Ticker};
 use super::*;
 
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts = &[&[
+    "order_status",
+    "payin_amount",
+    "payout_amount",
+    "completed_at (utc)",
+]];
+
 const PROVIDER: &str = "Bull Bitcoin";
 const REQUIRED: &[&str] = &[
     "ORDER_STATUS",
@@ -133,7 +140,21 @@ fn record(
         return Ok(None);
     };
     let rate = match number(columns.get(&["EXCHANGE_RATE_AMOUNT"]))? {
-        Some(rate) => rate,
+        Some(rate) => {
+            if let Some(unit) = fiat.as_deref().filter(|s| ticker(s) == Ticker::Fiat) {
+                if columns
+                    .opt(&["EXCHANGE_RATE_CURRENCY"])
+                    .is_some_and(|s| !s.eq_ignore_ascii_case(unit))
+                    || !settlement::agrees(&amount, &rate, &value, unit)?
+                {
+                    return Err(AppError::new(
+                        "validation",
+                        "Bull Bitcoin exchange rate disagrees with payment",
+                    ));
+                }
+            }
+            rate
+        }
         None => arithmetic(&value, &amount, '/')?,
     };
     let reference = columns

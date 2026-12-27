@@ -66,12 +66,26 @@ impl Trace {
         let rows = self.rows.lock().map(|rows| rows.clone());
         let mut seen = BTreeSet::new();
         let mut names = BTreeMap::<String, Arc<str>>::new();
+        // A first encrypted file import creates optional evidence tables
+        // inside the write. They have no rows in the earlier snapshot.
+        let mut existing = before
+            .prepare("SELECT name FROM sqlite_master WHERE type='table'")
+            .map_err(database_error)?;
+        let existing = existing
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(database_error)?
+            .collect::<Result<BTreeSet<_>, _>>()
+            .map_err(database_error)?;
         let mut changes = Vec::new();
         for (table, rowid) in rows.unwrap_or_default() {
             if !seen.insert((table.clone(), rowid)) {
                 continue;
             }
-            let was = row(before, &table, rowid)?;
+            let was = if existing.contains(&table) {
+                row(before, &table, rowid)?
+            } else {
+                None
+            };
             let is = row(live, &table, rowid)?;
             let kind = match (was, is) {
                 (None, None) => continue,

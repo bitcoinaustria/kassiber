@@ -594,7 +594,12 @@ fn relations(
 }
 
 fn spreadsheet(bytes: Vec<u8>) -> Result<(Vec<Sheet>, Vec<NotRead>), AppError> {
-    let archive = xlsx::unpack(bytes)?;
+    spreadsheet_parts(xlsx::unpack(bytes)?)
+}
+
+pub(super) fn spreadsheet_parts(
+    archive: BTreeMap<String, Vec<u8>>,
+) -> Result<(Vec<Sheet>, Vec<NotRead>), AppError> {
     let mut budget = Budget::default();
     let package = xlsx::package(&archive, &mut budget)?;
     let mut sheets = vec![];

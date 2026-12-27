@@ -15,6 +15,13 @@ use assets::Scope;
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
 
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts = &[&[
+    "timezone",
+    "quote currency",
+    "received / paid amount",
+    "transaction id",
+]];
+
 mod export;
 
 const PROVIDER: &str = "Bitvavo";

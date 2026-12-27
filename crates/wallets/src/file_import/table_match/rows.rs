@@ -652,8 +652,67 @@ impl Reader<'_> {
         Ok(found)
     }
 
-    /// What was paid or received in money: its digits, its currency, and
-    /// whether it is worked out from the price.
+    fn money_cell(
+        &self,
+        line: &Line<'_>,
+        field: Field,
+        asks: &mut Vec<(&'static str, Question)>,
+    ) -> Result<Option<(String, String)>, Stop> {
+        let open = asks.len();
+        let Some((number, text)) = self.figure(line, field, "amount", asks)? else {
+            return Ok(None);
+        };
+        // An empty value is often written as 0: no price, not a price of 0.
+        if number.zero() {
+            return Ok(None);
+        }
+        let at = self.at(field).expect("a figure has a column");
+        let code = match (&number.unit, &self.columns.list[at].unit) {
+            (Some(unit), Unit::Is(stated)) if unit != stated => return Err(Stop::Fail("currency")),
+            (Some(unit), _) => unit.clone(),
+            (_, Unit::Is(unit)) => unit.clone(),
+            (_, Unit::Row(fallback)) => self
+                .columns
+                .row_currency(line)
+                .or(fallback.clone())
+                .ok_or(Stop::Fail("currency"))?,
+            (_, Unit::Open(options, likely)) => {
+                asks.push((
+                    "currency",
+                    Question {
+                        id: format!("currency:{at}"),
+                        kind: "currency",
+                        value: Some(line_header(self.columns, at)),
+                        ..self.unit_question(line, at, &(options.clone(), likely.clone()))
+                    },
+                ));
+                return Ok(None);
+            }
+            _ => return Err(Stop::Fail("currency")),
+        };
+        if !values::fiat(&code) {
+            // BTC against another coin.
+            return Err(Stop::Skip("unsupported_asset"));
+        }
+        if asks.len() > open {
+            return Ok(None);
+        }
+        Ok(Some((text, code)))
+    }
+
+    /// The quantity in the unit used by the printed price, e.g. mBTC.
+    fn priced_units(&self, leg: &Leg) -> Result<String, Stop> {
+        let at = self.at(Field::Price).ok_or(Stop::Fail("amount"))?;
+        let per = words::unit(&self.columns.list[at].words)
+            .as_deref()
+            .and_then(values::per_coin)
+            .unwrap_or("1");
+        coins(&leg.text, &leg.code)
+            .and_then(|amount| multiply(&amount, per))
+            .ok_or(Stop::Fail("amount"))
+    }
+
+    /// What was paid or received, its currency and whether the price supplied it.
     #[allow(clippy::type_complexity)]
     fn money(
         &self,
@@ -661,65 +720,18 @@ impl Reader<'_> {
         leg: &Leg,
         asks: &mut Vec<(&'static str, Question)>,
     ) -> Result<Option<(String, String, bool)>, Stop> {
-        for field in [Field::Total, Field::Price] {
-            let open = asks.len();
-            let Some((number, text)) = self.figure(line, field, "amount", asks)? else {
-                continue;
-            };
-            // An empty value is often written as 0: no price, not a price of 0.
-            if number.zero() {
-                continue;
-            }
-            let at = self.at(field).expect("a figure has a column");
-            let code = match (&number.unit, &self.columns.list[at].unit) {
-                (Some(unit), Unit::Is(stated)) if unit != stated => {
-                    return Err(Stop::Fail("currency"))
-                }
-                (Some(unit), _) => unit.clone(),
-                (_, Unit::Is(unit)) => unit.clone(),
-                (_, Unit::Row(fallback)) => self
-                    .columns
-                    .row_currency(line)
-                    .or(fallback.clone())
-                    .ok_or(Stop::Fail("currency"))?,
-                (_, Unit::Open(options, likely)) => {
-                    asks.push((
-                        "currency",
-                        Question {
-                            id: format!("currency:{at}"),
-                            kind: "currency",
-                            value: Some(line_header(self.columns, at)),
-                            ..self.unit_question(line, at, &(options.clone(), likely.clone()))
-                        },
-                    ));
-                    return Ok(None);
-                }
-                _ => return Err(Stop::Fail("currency")),
-            };
-            if !values::fiat(&code) {
-                // BTC against another coin.
-                return Err(Stop::Skip("unsupported_asset"));
-            }
-            if asks.len() > open {
-                return Ok(None);
-            }
-            if field == Field::Total {
-                return Ok(Some((text, code, false)));
-            }
-            if leg.text.is_empty() {
-                return Ok(None);
-            }
-            // `per mBTC` in the header is a price for that unit.
-            let per = words::unit(&self.columns.list[at].words)
-                .as_deref()
-                .and_then(values::per_coin)
-                .unwrap_or("1");
-            let total = coins(&leg.text, &leg.code)
-                .and_then(|amount| multiply(&multiply(&text, &amount)?, per))
-                .ok_or(Stop::Fail("amount"))?;
-            return Ok(Some((total, code, true)));
+        let open = asks.len();
+        if let Some((total, code)) = self.money_cell(line, Field::Total, asks)? {
+            return Ok(Some((total, code, false)));
         }
-        Ok(None)
+        if asks.len() != open || leg.text.is_empty() {
+            return Ok(None);
+        }
+        let Some((price, code)) = self.money_cell(line, Field::Price, asks)? else {
+            return Ok(None);
+        };
+        let total = multiply(&price, &self.priced_units(leg)?).ok_or(Stop::Fail("amount"))?;
+        Ok(Some((total, code, true)))
     }
 
     fn read(
@@ -739,6 +751,11 @@ impl Reader<'_> {
                 "CRYPTO" | "CRYPTOCURRENCY" | "KRYPTO"
             ) {
                 return Err(Stop::Skip("unsupported_asset"));
+            }
+        }
+        for &(at, expected) in &self.columns.flags {
+            if !settlement::flag_ok(expected, line.get(Some(at))) {
+                return Err(Stop::Skip("other"));
             }
         }
         let mut unknown = None;
@@ -887,7 +904,7 @@ impl Reader<'_> {
         if let Some((text, code)) = &fee {
             let mut charge = text.as_str();
             if !values::fiat(code) {
-                if inbound && !values::bitcoin(code) {
+                if inbound {
                     // The file may already show the net quantity received.
                     match self.columns.given.amount_includes_fee {
                         Some(true) => charge = "0",
@@ -895,7 +912,7 @@ impl Reader<'_> {
                         Some(false) => (),
                         None => asks.push(("fee", fee_question(self.at(Field::Fee)))),
                     }
-                } else if !inbound {
+                } else {
                     match self.columns.given.amount_includes_fee {
                         Some(included) => {
                             if included && !less(text, code, &leg) {
@@ -938,6 +955,26 @@ impl Reader<'_> {
         }
         if let Some((total, currency, from_price)) = cash {
             if trade {
+                // Both figures must describe the same execution. Cash is
+                // gross here, even if the file stated a net settlement.
+                if !from_price && asks.is_empty() {
+                    if let Some((price, code)) = self.money_cell(line, Field::Price, asks)? {
+                        if code != currency {
+                            return Err(Stop::Fail("currency"));
+                        }
+                        let n = |s: &str| parse(s).ok_or(Stop::Fail("amount"));
+                        if !settlement::agrees(
+                            &n(&self.priced_units(&leg)?)?,
+                            &n(&price)?,
+                            &n(&total)?,
+                            &currency,
+                        )
+                        .map_err(|_| Stop::Fail("amount"))?
+                        {
+                            return Err(Stop::Fail("amount"));
+                        }
+                    }
+                }
                 out[format!("{opposing} Asset")] = json!(currency);
                 out[format!("{opposing} Amount")] = json!(total);
             } else {

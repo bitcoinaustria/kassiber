@@ -453,8 +453,8 @@ fn import_file(daemon: &mut Daemon, args: &Value) -> Result<DesktopImport, AppEr
             };
             (wallet, Some(mode()?.unwrap_or_else(|| usual.into())), None)
         }
-        "strike_csv" | "traderepublic_csv" | "bisq_csv" | "bitpanda_csv" | "bitvavo_csv"
-        | "bitstamp_csv" | "bitfinex_csv" | "bitcoinde_csv" => {
+        "strike_csv" | "traderepublic_csv" | "bisq_csv" | "bitpanda_csv" | "kraken_csv"
+        | "bitvavo_csv" | "bitstamp_csv" | "bitfinex_csv" | "bitcoinde_csv" => {
             (optional_string(args, "wallet")?, Some("full".into()), None)
         }
         _ => {

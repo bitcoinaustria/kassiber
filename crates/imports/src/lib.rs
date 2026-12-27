@@ -637,6 +637,12 @@ fn rollback(
         })?;
         conn.execute("DELETE FROM import_batches WHERE id=?", [&row.id])
             .map_err(database_error)?;
+        if kassiber_store::optional::present(conn, kassiber_store::optional::IMPORT_EVIDENCE)
+            .map_err(|e| AppError::new(e.code, e.message))?
+        {
+            conn.execute("DELETE FROM import_originals WHERE profile_id=? AND NOT EXISTS
+                (SELECT 1 FROM import_sources s WHERE s.profile_id=import_originals.profile_id AND s.sha256=import_originals.sha256)",[profile]).map_err(database_error)?;
+        }
         if staged != 0 {
             invalidate_journals(conn, profile)?;
         }

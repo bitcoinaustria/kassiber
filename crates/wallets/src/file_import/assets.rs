@@ -422,7 +422,20 @@ pub(super) fn net_inbound(
     let (PriceNumber::Finite(gross), PriceNumber::Finite(charged)) = (amount, fee) else {
         return Ok(None);
     };
-    if class(asset) == Class::Bitcoin || charged.is_zero() {
+    if class(asset) == Class::Bitcoin {
+        return Ok(None);
+    }
+    net_receipt(asset, gross, charged, row)
+}
+
+/// A source that explicitly reports the gross receipt, also for BTC.
+pub(super) fn net_receipt(
+    asset: &str,
+    gross: &Decimal,
+    charged: &Decimal,
+    row: &str,
+) -> Result<Option<PriceNumber>, AppError> {
+    if charged.is_zero() {
         return Ok(None);
     }
     let (gross, charged) = (gross.copy_abs(), charged.copy_abs());

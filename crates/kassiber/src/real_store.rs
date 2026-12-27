@@ -3514,6 +3514,17 @@ impl Book for RealBook {
         }
         Ok(result)
     }
+    fn import_evidence(&mut self, kind: &str, args: &Value) -> Result<Value, AppError> {
+        let (_, profile) = self.resolve_scope(None, None)?;
+        let result = kassiber_wallets::file_import::evidence::execute(
+            self.conn()?,
+            &profile,
+            kind,
+            &kassiber_custody::codec::to_json(args),
+        )?;
+        kassiber_custody::codec::from_json(&result)
+            .map_err(|_| AppError::new("validation", "Could not display this evidence."))
+    }
     fn attachments(
         &mut self,
         workspace: Option<&Value>,

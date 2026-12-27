@@ -1,0 +1,2 @@
+Date,Time,TX id,Address,TX type,Value,TX total,Balance
+2024-01-03,10:00:00Z,example,addr,OUT,1,-1.001,0

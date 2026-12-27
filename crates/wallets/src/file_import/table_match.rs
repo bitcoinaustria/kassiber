@@ -21,7 +21,7 @@ mod rows;
 mod values;
 mod words;
 
-pub(super) use book::{remember, same_source_rows, source_key, SOURCE_ROW};
+pub(super) use book::{key as header_key, remember, same_source_rows, source_key, SOURCE_ROW};
 pub use book::{settings_key, Memory};
 pub use plan::Plan;
 pub(super) use read::heading;
@@ -237,6 +237,8 @@ pub(super) struct Import {
 /// The matching an import used, without its rows.
 #[derive(Clone)]
 pub(super) struct Settled {
+    /// A complete reading of the same layout, with no new answers inferred.
+    pub reusable: bool,
     key: Option<String>,
     plan: Json,
 }
@@ -264,8 +266,16 @@ pub(super) fn import(
             "Match a date column and an amount column first.",
         ));
     }
+    let plan = found.columns.settled(&found.table);
     let settled = Settled {
-        plan: found.columns.settled(&found.table).to_json(),
+        reusable: found.remembered
+            && found.questions.is_empty()
+            && found.table.header_row == 1
+            && found.table.sheets.len() <= 1
+            && found.rows.len() == found.table.rows.len()
+            && found.rows.iter().all(|row| row.record.is_some())
+            && memory.plan(&found.table.key).as_ref() == Some(&plan),
+        plan: plan.to_json(),
         key: found.table.key,
     };
     let total = found.rows.len();

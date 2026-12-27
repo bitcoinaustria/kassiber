@@ -186,6 +186,42 @@ fn what_was_paid_is_no_price_per_coin() {
 }
 
 #[test]
+fn a_completion_time_is_not_a_flag_and_a_printed_price_keeps_its_precision() {
+    for name in ["Completed", "Confirmed", "Date"] {
+        let csv = format!("{name},Type,Amount BTC,Price EUR,Total EUR\n2025-01-02 10:00:00,Buy,10,33333.33,333333.33\n");
+        let found = suggest(&csv);
+        assert_eq!(field(&found, 0), "date", "{found}");
+        assert_eq!(booked(&found, "status"), ["ready"], "{found}");
+    }
+}
+
+#[test]
+fn bitcoin_receipts_respect_the_stated_fee_convention() {
+    let csv = "Date,Type,Amount BTC,Fee BTC\n2025-01-03,Deposit,0.01,0.001\n";
+    assert_eq!(questions(&suggest(csv)), ["fee_included"]);
+    for (included, expected) in [(true, "0.01"), (false, "0.009")] {
+        let found = answered(csv, "amount_includes_fee", json!(included));
+        assert_eq!(booked(&found, "amount"), [expected], "{found}");
+    }
+    let too_much = answered(
+        &csv.replace("0.001", "0.05"),
+        "amount_includes_fee",
+        json!(false),
+    );
+    assert_eq!(booked(&too_much, "reason"), ["fee"]);
+}
+
+#[test]
+fn price_and_total_must_agree_for_a_trade() {
+    let csv = "Date,Side,Quantity BTC,Price EUR,Total EUR\n2025-01-02,buy,1,20000,2\n";
+    assert_eq!(booked(&suggest(csv), "status"), ["error"]);
+    assert_eq!(
+        booked(&suggest(&csv.replace(",2\n", ",20000\n")), "status"),
+        ["ready"]
+    );
+}
+
+#[test]
 fn a_fee_is_counted_once() {
     // Nothing says whether 601.20 holds the fee.
     let open = suggest(FEE);
@@ -304,6 +340,12 @@ fn crypto_tickers_cannot_disagree_or_turn_other_fees_into_coins() {
         json!(["EUR", "ETH"]),
         "{ambiguous}"
     );
+}
+
+#[test]
+fn cancellation_flags_are_checked_even_when_unmapped() {
+    let csv = "Date,Type,Amount BTC,Is-Canceled\n2025-01-02,Deposit,1,0\n2025-01-03,Deposit,2,1\n";
+    assert_eq!(booked(&suggest(csv), "status"), ["ready", "skipped"]);
 }
 
 #[test]
@@ -743,5 +785,15 @@ fn a_plan_keeps_one_column_per_field_and_refuses_what_it_does_not_know() {
         json!([]),
     ] {
         assert_eq!(Plan::parse(&bad).unwrap_err().code, "validation", "{bad}");
+    }
+}
+
+#[test]
+fn an_explicit_kind_wins_over_direction_and_balances_never_price_the_trade() {
+    for balance in ["balanceusd", "balanceEUR", "saldoeur", "USD_balance"] {
+        let reply = suggest(&format!("txid,occurred_at,direction,amount,asset,kind,{balance},currency\na,2025-01-02,inbound,0.1,BTC,buy,999,EUR\n"));
+        assert_eq!(field(&reply, 5), "type");
+        assert_eq!(booked(&reply, "type"), ["Buy"]);
+        assert_eq!(booked(&reply, "total"), ["-"]);
     }
 }

@@ -318,10 +318,30 @@ pub(super) fn record_for(
             }
         }
     }
+    if matches!(entry[1].as_str(), Some("buy" | "sell")) {
+        if let (Some(price), Some(total)) = (
+            number(&row.data["__execution_price"], "Price", index)?,
+            cash.as_ref().or(explicit.as_ref()),
+        ) {
+            if !settlement::agrees(
+                &abs(amount.clone())?,
+                &price,
+                &abs(total.clone())?,
+                cash_asset.as_deref().unwrap_or("EUR"),
+            )? {
+                return Err(AppError::new(
+                    "validation",
+                    format!("{label}: price disagrees with amount and total"),
+                ));
+            }
+        }
+    }
     if inbound && matched.is_some() {
-        if let Some(net) = assets::net_inbound(asset, &amount, &network_fee, &label)? {
-            amount = net;
-            network_fee = zero();
+        if let (PriceNumber::Finite(gross), PriceNumber::Finite(fee)) = (&amount, &network_fee) {
+            if let Some(net) = assets::net_receipt(asset, gross, fee, &label)? {
+                amount = net;
+                network_fee = zero();
+            }
         }
     }
     let priced = cash.is_some() && cash_asset.is_some();
@@ -828,6 +848,11 @@ fn remap(row: csv::Row, plan: &Json) -> Result<csv::Row, AppError> {
             }
         }
     }
+    if out.get(RATE_GIVEN).is_none() {
+        if let Some(rate) = cell("fiat_rate") {
+            out["__execution_price"] = json!(rate);
+        }
+    }
     if let Some(fee) = cell("fee") {
         out["Fee Amount"] = json!(fee);
         if let Some(code) =
@@ -1078,6 +1103,7 @@ fn source(
         } else {
             at
         };
+        super::settlement::check(std::slice::from_ref(&row), &[])?;
         result.push((number, if native { row } else { remap(row, &plan)? }));
     }
     Ok(Source {

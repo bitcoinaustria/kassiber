@@ -466,6 +466,21 @@ fn evidence_and_unfamiliar_sheets_are_only_routing_hints() {
 }
 
 #[test]
+fn a_bad_coin_cannot_turn_a_mixed_book_into_bitcoin_only() {
+    let extra = "Trade,0.12,ETH,180,EUR,,,2023-04-05,,\n";
+    let good = format!("{CT}{extra}");
+    assert_eq!(detect::classify(good.as_bytes()).stored(), 2);
+    let broken = format!("{good}Trade,0.123456789012,DOGE,20,EUR,,,2023-04-06,,\n");
+    let item = detect::classify(broken.as_bytes());
+    assert_eq!(item.status, "needs_input");
+    assert_eq!(item.stored(), 0);
+    assert_eq!(item.issue.unwrap().0, Some(3));
+    let readable = detect::classify_readable(broken.as_bytes());
+    assert_eq!(readable.stored(), 2);
+    assert!(readable.crypto);
+}
+
+#[test]
 fn mixed_assets_infer_crypto_history_and_unreadable_rows_are_named() {
     let mixed = CT.replace("BTC", "ETH");
     assert_eq!(detect::classify(mixed.as_bytes()).reason, "crypto_history");
@@ -485,8 +500,12 @@ fn mixed_assets_infer_crypto_history_and_unreadable_rows_are_named() {
     }
     let second = STAMP.lines().nth(1).unwrap();
     let after = |row: &str| format!("{STAMP}{row}\n");
+    let empty = detect::classify(CT.lines().next().unwrap().as_bytes());
+    assert_eq!(
+        (empty.status, empty.reason, empty.rows),
+        ("skipped", "empty", Some(0))
+    );
     for (value, issue) in [
-        (CT.lines().next().unwrap().to_string(), (None, "empty")),
         (CT.replace("private-comment", "a,b"), (Some(1), "columns")),
         (CT.replace("0.01", "invalid"), (Some(1), "amount")),
         (after(&second.replace(",,,9001", "")), (Some(2), "columns")),
@@ -687,5 +706,34 @@ fn known_venues_and_original_ids_can_rule_out_identical_economics() {
         assert_eq!(first["overlaps"][0]["reasons"], json!([reason]), "{data}");
         assert!(first.get("suggested_source").is_none());
         assert!(!data.to_string().contains("Kraken"));
+    }
+}
+
+#[test]
+fn kraken_spot_ledger_never_suggests_booking_trade_legs_separately() {
+    let ledger = "txid,refid,time,type,subtype,aclass,subclass,asset,wallet,amount,fee,balance,amountusd,feeusd,balanceusd,feecurrency\n\
+        a,order,2025-01-02 12:00:00,spend,,currency,fiat,USD,spot,-100,1,0,-100,1,0,USD\n\
+        b,order,2025-01-02 12:00:00,receive,,currency,crypto,BTC,spot,0.001,0,0.001,100,0,100,BTC\n";
+    for read in [detect::classify, detect::classify_readable] {
+        let candidate = read(ledger.as_bytes());
+        assert_eq!(candidate.status, "ready", "{}", candidate.reason);
+        assert_eq!(candidate.format, "kraken_csv");
+        assert_eq!(candidate.rows, Some(2));
+        assert_eq!(candidate.stored(), 1);
+        for bad in [
+            ledger.replace("b,order", "a,order"),
+            ledger.replace("feecurrency", "fee_asset"),
+            format!("{ledger}c,pay,2025-01-03 12:00:00,withdrawal,,currency,crypto,BTC,spot,0.001,0,0.002,100,0,200,BTC\n"),
+            ledger.replace("b,order", "b,other"),
+            ledger.replace(",1,0,USD", ",1,0,EUR"),
+            ledger.replace(",1,0,USD", ",1,0,"),
+            ledger.replace("-100,1,0", "100,1,0"),
+            ledger.replace("0.001,0,", "0.001000000001,0,"),
+        ] {
+            let item = read(bad.as_bytes());
+            assert_eq!(item.reason, "review_rows", "{bad}");
+            assert_eq!(item.stored(), 0);
+            assert!(!item.can_skip);
+        }
     }
 }

@@ -191,32 +191,20 @@ fn a_sync_after_a_tax_tool_counts_no_trade_twice() {
         let before = balances(&conn);
         let fake = history();
         let result = sync_kraken(&conn, &fake).unwrap();
-        // Named, the tool speaks for all the time it covers: what it lacks
-        // there waits too. Under another name only the rows it told do.
-        let named = account == "Kraken";
+        // A named account is not proof of complete history. The missing
+        // staking reward, swap, separate fee and later withdrawal all count.
         let unit = 100_000_000_000;
         let mut expected: std::collections::BTreeMap<_, _> = before.iter().cloned().collect();
-        // A withdrawal days later counts either way.
-        *expected.get_mut("BTC").unwrap() -= unit / 1000;
-        if !named {
-            *expected.get_mut("BTC").unwrap() -= unit / 500;
-            *expected.get_mut("DOT").unwrap() += unit / 4;
-            expected.insert("SOL".into(), 2 * unit);
-            // The tool never told this fee, which is a row of its own.
-            expected.insert("KFEE".into(), -25 * unit);
-        }
+        *expected.get_mut("BTC").unwrap() -= unit / 1000 + unit / 500;
+        *expected.get_mut("DOT").unwrap() += unit / 4;
+        expected.insert("SOL".into(), 2 * unit);
+        expected.insert("KFEE".into(), -25 * unit);
         let expected: Vec<_> = expected.into_iter().collect();
         assert_eq!(balances(&conn), expected, "{account} {result:?}");
         // They say why. Excluded legs cannot be paired, so a swap the tool has
         // stays out, and one it may have is left out by name.
         let why = "Import review, Also in CoinTracking";
-        let mut held = vec!["kraken:D1", "kraken:L1", "kraken:L2"];
-        held.extend(
-            named
-                .then_some(["kraken:L3K", "kraken:S1"])
-                .into_iter()
-                .flatten(),
-        );
+        let held = ["kraken:D1", "kraken:L1", "kraken:L2"];
         let told: Vec<_> = held
             .iter()
             .map(|id| (id.to_string(), why.to_owned()))
@@ -225,13 +213,8 @@ fn a_sync_after_a_tax_tool_counts_no_trade_twice() {
         let count_of = |key: &str| at(&result, key).clone();
         assert_eq!(count_of("held_for_review"), Py::from(held.len() as i64));
         assert_eq!(count_of("in_tax_tool"), Py::from(2), "{result:?}");
-        let (unclear, pairs) = if named {
-            (Py::from(2), 0)
-        } else {
-            (Py::Null, 1)
-        };
-        assert_eq!(count_of("unclear_swaps"), unclear, "{result:?}");
-        assert_eq!(count_of("swap_pairs"), Py::from(pairs), "{result:?}");
+        assert_eq!(count_of("unclear_swaps"), Py::Null, "{result:?}");
+        assert_eq!(count_of("swap_pairs"), Py::from(1), "{result:?}");
         // The tool's file would bring them once more on its next refresh.
         let saved = "SELECT count(*) FROM wallets WHERE config_json LIKE '%source_file%'";
         assert_eq!(count(&conn, saved), 0);
@@ -254,7 +237,7 @@ fn a_sync_after_a_tax_tool_counts_no_trade_twice() {
 }
 
 #[test]
-fn a_bitstamp_sync_after_a_tax_tool_holds_the_time_it_covers() {
+fn a_bitstamp_sync_matches_each_tool_row_only_once() {
     let conn = super::bitstamp_api::book();
     let rows = "Trade,0.01,BTC,401.2,EUR,,,Bitstamp,,,2024-01-02 11:00:00,\nWithdrawal,,,0.0041,BTC,0.0001,BTC,Bitstamp,,,2024-01-04 13:30:00,\n";
     tool(&conn, rows);
@@ -283,13 +266,43 @@ fn a_bitstamp_sync_after_a_tax_tool_holds_the_time_it_covers() {
     ];
     let fake = serve_script(Script::with(history)).0;
     let result = sync_into(&conn, &fake);
-    assert_eq!(at(&result, "held_for_review"), &Py::from(3), "{result:?}");
-    assert_eq!(balances(&conn)[0].1, before[0].1 + 1_000_000_000);
+    assert_eq!(at(&result, "held_for_review"), &Py::from(2), "{result:?}");
+    assert_eq!(balances(&conn)[0].1, before[0].1 + 2_000_000_000);
     let first: Vec<_> = waiting(&conn).into_iter().map(|(id, _)| id).collect();
-    assert_eq!(first, [2, 4, 5].map(|id| format!("bitstamp:{id:0>20}")));
+    assert_eq!(first, [2, 4].map(|id| format!("bitstamp:{id:0>20}")));
     let kept = stored(&conn, "bitstamp");
     sync_into(&conn, &fake);
     assert_eq!(stored(&conn, "bitstamp"), kept);
+}
+
+#[test]
+fn sync_skips_one_fee_inclusive_withdrawal_but_keeps_real_conflicts() {
+    let conn = super::bitstamp_api::book();
+    tool(&conn, "Withdrawal,,,0.0201,BTC,0.0001,BTC,Bitstamp,,,2024-01-02 10:00:00,\nWithdrawal,,,0.0045,BTC,,,Bitstamp,,,2024-01-03 10:00:00,\n");
+    let before = balances(&conn);
+    let history = vec![
+        tx(
+            1,
+            "1",
+            "2024-01-02 10:00:00",
+            &[("btc", json!("-0.02")), ("fee", json!("0.0001"))],
+        ),
+        tx(
+            2,
+            "1",
+            "2024-01-03 10:00:00",
+            &[("btc", json!("-0.005")), ("fee", json!("0"))],
+        ),
+    ];
+    let fake = serve_script(Script::with(history)).0;
+    for _ in 0..2 {
+        let result = sync_into(&conn, &fake);
+        assert_eq!(at(&result, "in_tax_tool"), &Py::from(1), "{result:?}");
+        let held = waiting(&conn);
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].0, "bitstamp:00000000000000000002");
+        assert_eq!(balances(&conn), before);
+    }
 }
 
 #[test]
@@ -346,4 +359,49 @@ fn a_swap_the_tax_tool_tells_by_half_is_left_out_by_name() {
     let dot = |rows: &[(String, i64)]| rows.iter().find(|(asset, _)| asset == "DOT").unwrap().1;
     // Only the reward was added.
     assert_eq!(dot(&balances(&conn)), dot(&before) + 25_000_000_000);
+}
+
+#[test]
+fn kraken_sync_does_not_duplicate_a_bittytax_history() {
+    use crate::file_import::inbox::batch;
+    use kassiber_custody::codec::{from_json, to_json};
+
+    let book = || {
+        let conn = kraken_book();
+        conn.execute_batch("INSERT OR REPLACE INTO settings(key,value) VALUES ('database_instance_id','test'),('context_workspace','ws'),('context_profile','p')").unwrap();
+        conn
+    };
+    let conn = book();
+    let path = std::env::temp_dir().join(format!("history-sync-{}.csv", std::process::id()));
+    let at = |offset: i64| at_utc(1_700_003_600 + offset);
+    let history_csv=format!("Type,Buy Quantity,Buy Asset,Sell Quantity,Sell Asset,Fee Quantity,Fee Asset,Wallet,Timestamp\nDeposit,0.02,BTC,,,,,Kraken,{}\nTrade,0.01,BTC,400,EUR,1.2,EUR,Kraken,{}\n",at(0),at(100));
+    std::fs::write(&path, history_csv).unwrap();
+    // Two fresh instances of the same deterministic in-memory fixture.
+    let mut args = json!({"paths":[path],"choices":[]});
+    let plan = batch::execute(&conn, book(), "p", &from_json(&args).unwrap(), false).unwrap();
+    let plan = to_json(&plan);
+    assert_eq!(plan["decisions"], json!([]), "{plan}");
+    args["selected"] = json!([1]);
+    args["token"] = plan["token"].clone();
+    args["confirm"] = json!(true);
+    let receipt = batch::execute(&conn, book(), "p", &from_json(&args).unwrap(), true).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(to_json(&receipt)["imported"], 2);
+    let fake = history();
+    sync_kraken(&conn, &fake).unwrap();
+    assert_eq!(
+        waiting(&conn)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>(),
+        ["kraken:D1", "kraken:L1"]
+    );
+    assert_eq!(
+        balances(&conn)
+            .into_iter()
+            .find(|(coin, _)| coin == "BTC")
+            .unwrap()
+            .1,
+        2_199_000_000
+    );
 }
