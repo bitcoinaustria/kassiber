@@ -664,7 +664,14 @@ fn encrypted_chat_creates_one_local_point_before_two_writes_and_blocks_on_captur
         vec![
             responses(vec![note("denied", "Declined")], None),
             answer("Declined."),
-            responses(vec![note("one", "First"), note("two", "Second")], None),
+            responses(
+                vec![
+                    function_call("snapshot", "status", "{}"),
+                    note("one", "First"),
+                    note("two", "Second"),
+                ],
+                None,
+            ),
             answer("Done."),
             responses(vec![note("three", "Third")], Some("Working.")),
             Reply::json(401, r#"{"error":{"message":"provider failed"}}"#),
@@ -748,6 +755,14 @@ fn encrypted_chat_creates_one_local_point_before_two_writes_and_blocks_on_captur
     assert_eq!(
         serde_json::from_str::<Value>(&stored).unwrap()["restore_point"],
         third
+    );
+    assert!(
+        provider
+            .bodies("responses")
+            .iter()
+            .map(|body| String::from_utf8_lossy(body))
+            .any(|body| body.contains("upgrade_restore_points")
+                && body.contains("database_migration"))
     );
     for call in ["one", "two"] {
         assert!(records["r5"]

@@ -29,10 +29,10 @@ Neither check establishes reproducibility or verifies the installed system.
 
 Only quote authenticated release text. Older releases may have verified
 packages without authenticated notes. Respect signed upgrade instructions.
-Before upgrading an encrypted project Kassiber saves a local restore point.
-The last three are in Settings → Data & storage. They cover all books in the
-project and require the password from capture time. Unencrypted projects
-have no automatic copy. Never request a password or restore on the user's behalf.
+Before a database migration Kassiber saves a local restore point for the
+whole project. The last three are in Settings → Data & storage. Encrypted
+copies use the password from capture time. Plaintext copies remain readable.
+Never request a password or restore on the user's behalf.
 The user decides separately whether to download and whether to open the installer.
 An AI check grants no authority to install, sign, publish or access an agent.
 
