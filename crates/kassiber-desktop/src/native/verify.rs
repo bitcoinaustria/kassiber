@@ -304,7 +304,7 @@ pub fn from_envelope(body: &[u8]) -> Outcome {
 }
 
 fn run_blocking(file: &Path) -> Outcome {
-    let Ok(cmd) = super::cli::release_command() else {
+    let Some(cmd) = super::cli::release_command() else {
         return refused("start_failed");
     };
     let args = [
@@ -994,7 +994,7 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     }
     let mut card = col()
         .key("native-verify-dialog")
-        .w(520.0)
+        .w(tk.r(32.5))
         .padding(tk.r(1.25))
         .gap(tk.r(1.0))
         .radius(tk.r(0.75))

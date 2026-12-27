@@ -17,6 +17,7 @@
 //! signed (`kassiber_release::signed`); this side only shows what it found.
 //! - The sidebar pill (`SidebarUpdatePill`) offers a newer release until dismissed this launch.
 
+mod changes;
 mod transfer;
 pub(super) use transfer::{mark_download, scene};
 mod view;
@@ -24,6 +25,7 @@ mod view;
 use std::ffi::OsStr;
 use std::io::Read;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::Duration;
 
@@ -54,6 +56,7 @@ pub enum UpdateError {
     UnexpectedKind,
     EmptyResponse,
     UntrustedUrl,
+    VerifierUnavailable,
     StartFailed,
     ReadFailed,
     TimedOut,
@@ -74,6 +77,7 @@ impl UpdateError {
             UpdateError::UnexpectedKind => "chrome:shell.version.error.unexpectedKind",
             UpdateError::EmptyResponse => "chrome:shell.version.error.emptyResponse",
             UpdateError::UntrustedUrl => "chrome:shell.version.error.untrustedUrl",
+            UpdateError::VerifierUnavailable => "chrome:shell.version.error.verifierUnavailable",
             UpdateError::StartFailed => "chrome:shell.version.error.startFailed",
             UpdateError::ReadFailed => "chrome:shell.version.error.readFailed",
             UpdateError::TimedOut => "chrome:shell.version.error.timedOut",
@@ -88,10 +92,28 @@ impl UpdateError {
 pub const START_DELAY: f64 = 10.0;
 pub const PERIOD: f64 = 24.0 * 60.0 * 60.0;
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Section {
+    Breaking,
+    Added,
+    Fixed,
+    #[serde(other)]
+    Other,
+}
+
+/// Display-only GitHub text. The signature covers the manifest alone.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct Change {
+    pub section: Section,
+    pub text: String,
+}
+
 /// `AppUpdateCheck`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppUpdate {
     pub offer_id: String,
+    pub changelog: Arc<[Change]>,
     pub current_version: String,
     pub latest_version: Option<String>,
     pub release_url: Option<String>,
@@ -113,6 +135,8 @@ struct CliEnvelope {
 struct CliData {
     #[serde(default)]
     offer_id: String,
+    #[serde(default)]
+    changelog: Vec<Change>,
     current_version: String,
     latest_version: String,
     update_available: bool,
@@ -172,6 +196,7 @@ pub fn from_envelope(body: &[u8]) -> Result<AppUpdate, UpdateError> {
     }
     Ok(AppUpdate {
         offer_id: d.offer_id,
+        changelog: d.changelog.into(),
         current_version: d.current_version,
         latest_version: Some(d.latest_version),
         release_url: d.update_available.then_some(d.release_url),
@@ -300,7 +325,7 @@ fn check_blocking(env: &[(String, String)], once: bool) -> Result<AppUpdate, Upd
         return Err(UpdateError::Disabled);
     }
     let preference = crate::settings::effects::update_preference_path();
-    let cmd = super::cli::release_command().map_err(|(m, _)| UpdateError::Failed(m))?;
+    let cmd = super::cli::release_command().ok_or(UpdateError::VerifierUnavailable)?;
     run_cli_check(&cmd.program, &cmd.cwd, preference.as_deref(), env, once)
 }
 
@@ -327,6 +352,8 @@ pub enum Dialog {
     /// A newer release the release key signed: the guided Download, Verify and Install steps.
     Available {
         offer_id: String,
+        changelog: Arc<[Change]>,
+        reading: bool,
         current: String,
         latest: String,
         url: String,
@@ -349,6 +376,23 @@ pub enum Tone {
 }
 
 impl Dialog {
+    pub(super) fn available(
+        u: &AppUpdate,
+        latest: &str,
+        url: &str,
+        package: Option<&'static str>,
+    ) -> Self {
+        Self::Available {
+            offer_id: u.offer_id.clone(),
+            changelog: u.changelog.clone(),
+            reading: false,
+            current: u.current_version.clone(),
+            latest: latest.to_owned(),
+            url: url.to_owned(),
+            package,
+        }
+    }
+
     fn message(tone: Tone, title_key: &str, body: String) -> Dialog {
         Dialog::Message {
             tone,
@@ -549,13 +593,9 @@ fn finish(app: &mut App, job: &Job, r: Result<AppUpdate, UpdateError>) {
             "chrome:shell.version.unverifiedTitle",
             tr("chrome:shell.version.unverified", &[("version", latest)]),
         ),
-        (Some(latest), Some(url)) if u.update_available => Dialog::Available {
-            offer_id: u.offer_id.clone(),
-            current: u.current_version.clone(),
-            latest: latest.clone(),
-            url: url.clone(),
-            package: transfer::recommended(),
-        },
+        (Some(latest), Some(url)) if u.update_available => {
+            Dialog::available(&u, latest, url, transfer::recommended())
+        }
         _ => Dialog::message(
             Tone::Good,
             "chrome:shell.version.currentTitle",
@@ -624,14 +664,8 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         .modal(true, close_dialog)
         .on_press(|_: &mut App| {});
     match d {
-        Dialog::Available {
-            current,
-            latest,
-            url,
-            package,
-            ..
-        } => {
-            card = view::offer(app, tk, card, current, latest, url, *package);
+        Dialog::Available { .. } => {
+            card = view::offer(app, tk, card, d);
         }
         Dialog::Transfer => {
             let Some(transfer) = app.native.update.transfer.as_deref() else {
@@ -710,7 +744,6 @@ pub fn pill(app: &App, tk: &Tk, folded: bool) -> Option<El> {
     } else {
         return None;
     };
-    let current = u.current_version.clone();
     let latest = u.latest_version.clone()?;
     if st.dismissed {
         return None;
@@ -741,21 +774,22 @@ pub fn pill(app: &App, tk: &Tk, folded: bool) -> Option<El> {
     .help(tooltip)
     .focusable(true)
     .on_press({
-        let latest = latest.clone();
-        let offer_id = u.offer_id.clone();
-        // The guided steps, as Check for Updates shows them.
+        let u = u.clone();
         move |a: &mut App| {
-            a.native.update.dialog = Some(Dialog::Available {
-                offer_id: offer_id.clone(),
-                current: current.clone(),
-                latest: latest.clone(),
-                url: url.clone(),
-                package: transfer::recommended(),
-            });
+            a.native.update.dialog = Some(Dialog::available(
+                &u,
+                &latest,
+                &url,
+                transfer::recommended(),
+            ));
         }
     })
     .child(ic(&I::DOWNLOAD, tk.r(0.75), tk.fg).a11y_hidden())
     .child(text(label).font(tk.txs(500.0)).color(tk.fg).truncate());
+    Some(dismissible_pill(tk, main, h))
+}
+
+fn dismissible_pill(tk: &Tk, main: El, h: f32) -> El {
     let dismiss = crate::ui::button::icon_button(
         tk,
         "sh-update-dismiss",
@@ -765,23 +799,93 @@ pub fn pill(app: &App, tk: &Tk, folded: bool) -> Option<El> {
         tk.r(0.75),
         t("chrome:shell.version.updateDismiss"),
     )
-    .on_press(|a: &mut App| a.native.update.dismissed = true);
-    Some(
-        row()
-            .key("sh-update")
-            .w_full()
-            .h(h)
-            .center_y()
-            .radius(h / 2.0)
-            .fill(crate::ui::button::soft_fill(tk))
-            .child(main)
-            .child(dismiss),
-    )
+    .on_press(dismiss_reminder);
+    row()
+        .key("sh-update")
+        .w_full()
+        .h(h)
+        .center_y()
+        .radius(h / 2.0)
+        .fill(crate::ui::button::soft_fill(tk))
+        .child(main)
+        .child(dismiss)
+}
+
+fn dismiss_reminder(app: &mut App) {
+    let state = &mut app.native.update;
+    if let Some(transfer) = state.transfer.as_deref() {
+        if !matches!(transfer.phase, transfer::Phase::Ready(..)) {
+            return;
+        }
+        state.transfer = None;
+    }
+    state.dismissed = true;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_notes_scroll_independently_and_return_to_the_same_offer() {
+        let size = (900., 640.);
+        let spec = rune::AppSpec::new("update", size, App::new, |app, _| {
+            let mut layer = Vec::new();
+            dialog(app, &Tk::new(true, 1.2), &mut layer);
+            rune_kit::root(el(), layer)
+        });
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        rt.state.shell.window_h = size.1;
+        super::super::scene(&mut rt.state, "native-update-dialog");
+        let Some(Dialog::Available { changelog, .. }) = &mut rt.state.native.update.dialog else {
+            unreachable!()
+        };
+        let mut notes = vec![changelog[0].clone(); 24];
+        notes.push(Change {
+            section: Section::Breaking,
+            text: "Backup".into(),
+        });
+        *changelog = notes.into();
+        let before = rt.state.native.update.dialog.clone();
+        let settle = |rt: &mut rune::Runtime<App>| {
+            rt.frame(1. / 60.);
+            rt.settle_all();
+            rt.frame(1. / 60.);
+        };
+        settle(&mut rt);
+        rt.click("update-notes");
+        settle(&mut rt);
+        assert!(rt.find("native-update-download").is_none());
+        let back = rt.find("update-notes-back").unwrap();
+        assert!(back.1 < size.1);
+        let (x, y) = rt.find("update-notes-list").unwrap();
+        rt.wheel(x, y, -240.);
+        settle(&mut rt);
+        assert!(rt.scroll_offset_f64("update-notes-list").unwrap().1 > 0.);
+        assert_eq!(rt.find("update-notes-back"), Some(back));
+        rt.click("update-notes-back");
+        settle(&mut rt);
+        assert_eq!(rt.state.native.update.dialog, before);
+        assert!(rt.state.native.update.transfer.is_none());
+        assert!(rt.state.native.verify.installing.is_none());
+    }
+
+    #[test]
+    fn later_keeps_the_download_and_dismiss_only_clears_a_finished_reminder() {
+        let mut app = App::new();
+        super::super::scene(&mut app, "native-update-background");
+        dismiss_reminder(&mut app);
+        assert!(app.native.update.transfer.is_some());
+        assert!(!app.native.update.dismissed);
+
+        super::super::scene(&mut app, "native-update-ready");
+        close_dialog(&mut app);
+        assert!(app.native.update.transfer.is_some());
+        dismiss_reminder(&mut app);
+        assert!(app.native.update.transfer.is_none());
+        assert!(app.native.update.dismissed);
+        assert!(app.native.verify.job.is_none());
+    }
 
     #[test]
     fn checks_and_choosing_an_installer_only_present_an_offer() {
@@ -820,7 +924,8 @@ mod tests {
 
     #[test]
     fn forwards_an_available_update_with_its_trusted_release_url() {
-        let r = from_envelope(br#"{"kind":"update","schema_version":1,"data":{"current_version":"0.22.55","latest_version":"0.22.56","update_available":true,"offer_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","prerelease":false,"release_url":"https://github.com/bitcoinaustria/kassiber/releases/tag/v0.22.56","checked_at":"2026-07-23T08:30:00Z","install_method":"manual","update_command":null}}"#).unwrap();
+        let r = from_envelope(br#"{"kind":"update","schema_version":1,"data":{"changelog":[{"section":"fixed","text":"Repair"}],"current_version":"0.22.55","latest_version":"0.22.56","update_available":true,"offer_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","prerelease":false,"release_url":"https://github.com/bitcoinaustria/kassiber/releases/tag/v0.22.56","checked_at":"2026-07-23T08:30:00Z","install_method":"manual","update_command":null}}"#).unwrap();
+        assert_eq!(r.changelog[0].text, "Repair");
         assert!(r.update_available && !r.prerelease);
         assert_eq!(r.latest_version.as_deref(), Some("0.22.56"));
         assert_eq!(

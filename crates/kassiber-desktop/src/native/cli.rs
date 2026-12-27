@@ -184,20 +184,14 @@ pub fn kassiber_command() -> Result<Resolved, (String, &'static str)> {
 /// Shipped builds only trust the verifier in this executable's package.
 /// APPDIR, KASSIBER_BIN, PATH and the system installation outside an
 /// AppImage must never select the process deciding what to install.
-pub fn release_command() -> Result<Resolved, (String, &'static str)> {
+pub fn release_command() -> Option<Resolved> {
     if cfg!(feature = "tooling") {
-        return kassiber_command();
+        return kassiber_command().ok();
     }
     std::env::current_exe()
         .ok()
         .as_deref()
         .and_then(packaged_verifier)
-        .ok_or_else(|| {
-            (
-                "Bundled Kassiber verifier unavailable".into(),
-                "Reinstall Kassiber.",
-            )
-        })
 }
 
 fn packaged_verifier(exe: &Path) -> Option<Resolved> {

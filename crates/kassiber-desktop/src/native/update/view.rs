@@ -1,7 +1,7 @@
 //! Download progress belongs to the clicked transfer, even when automatic
 //! update checks are off. Hiding the dialog leaves it in the sidebar.
 use super::transfer::{self, Phase, Transfer};
-use super::{Dialog, app_icon, close_dialog};
+use super::{Dialog, app_icon, changes, close_dialog};
 use crate::app::App;
 use crate::i18n::{t, tr};
 use crate::icons as I;
@@ -14,7 +14,7 @@ use kassiber_paths::desktop_package::{self, APP_IMAGE, DEB, DMG, EXE, MSI, RPM};
 use rune::{El, Tx, col, row, text};
 use std::path::Path;
 
-fn note(tk: &Tk, label: String) -> El {
+pub(super) fn note(tk: &Tk, label: String) -> El {
     text(label)
         .font(tk.tsm(400.0))
         .color(tk.muted_fg)
@@ -43,20 +43,36 @@ fn link(tk: &Tk, key: &str, label: &str) -> El {
     button(tk, key, Variant::Link, Size::Xs, None, &t(label), true)
 }
 
-pub(super) fn offer(
-    app: &App,
-    tk: &Tk,
-    card: El,
-    current: &str,
-    latest: &str,
-    url: &str,
-    package: Option<&'static str>,
-) -> El {
+pub(super) fn github(tk: &Tk, url: &str) -> El {
+    let url = url.to_owned();
+    link(tk, "native-update-open", "chrome:shell.transfer.release").on_press(
+        move |_: &mut App, tx: &mut Tx| {
+            let _ = tx.open_url(&url);
+        },
+    )
+}
+
+pub(super) fn offer(app: &App, tk: &Tk, card: El, dialog: &Dialog) -> El {
+    let Dialog::Available {
+        current,
+        latest,
+        url,
+        package,
+        changelog,
+        reading,
+        ..
+    } = dialog
+    else {
+        unreachable!()
+    };
+    if *reading {
+        return changes::render(app, tk, card, latest, url, changelog);
+    }
+    let package = *package;
     let title = t("chrome:shell.version.availableTitle");
     let good = crate::custody::kit::emerald_icon(tk);
-    let url = url.to_owned();
     let mut card = card
-        .w(480.0)
+        .w(tk.r(30.0))
         .role("dialog")
         .label(title.clone())
         .child(
@@ -84,13 +100,21 @@ pub(super) fn offer(
             row()
                 .center_y()
                 .gap(tk.r(0.375))
+                .w_full()
                 .help(t("chrome:shell.version.signedHelp"))
                 .child(ic(&I::SHIELD_CHECK, tk.r(1.0), good).a11y_hidden())
                 .child(
                     text(t("chrome:shell.version.signed"))
                         .font(tk.tsm(500.0))
                         .color(good),
-                ),
+                )
+                .child(row().grow(1.0))
+                .child(if changelog.is_empty() {
+                    github(tk, url)
+                } else {
+                    link(tk, "update-notes", "chrome:shell.changes.open")
+                        .on_press(|a: &mut App| changes::read_changes(a, true))
+                }),
         );
     let choices: &[&'static str] = if cfg!(target_os = "linux") {
         &[DEB, RPM, APP_IMAGE]
@@ -147,15 +171,31 @@ pub(super) fn offer(
         }
         card = card.child(select.key("update-choices"))
     }
-    let mut footer = row().w_full().gap(tk.r(0.5)).justify_end().child(
-        outline_button(
-            tk,
-            "native-update-close",
-            None,
-            &t("chrome:shell.version.notNow"),
+    let mut footer = row()
+        .w_full()
+        .center_y()
+        .gap(tk.r(0.5))
+        .child(
+            link(
+                tk,
+                "native-update-verify",
+                "chrome:shell.version.checkDownload",
+            )
+            .on_press(|app: &mut App| {
+                close_dialog(app);
+                super::super::verify::open(app);
+            }),
         )
-        .on_press(close_dialog),
-    );
+        .child(row().grow(1.0))
+        .child(
+            outline_button(
+                tk,
+                "native-update-close",
+                None,
+                &t("chrome:shell.version.notNow"),
+            )
+            .on_press(close_dialog),
+        );
     if package.is_some() {
         footer = footer.child(
             primary_button(
@@ -167,32 +207,7 @@ pub(super) fn offer(
             .on_press(transfer::start),
         );
     }
-    card.child(
-        row()
-            .key("update-links")
-            .w_full()
-            .center_y()
-            .justify_between()
-            .child(
-                link(tk, "native-update-open", "chrome:shell.transfer.release").on_press(
-                    move |_: &mut App, tx: &mut Tx| {
-                        let _ = tx.open_url(&url);
-                    },
-                ),
-            )
-            .child(
-                link(
-                    tk,
-                    "native-update-verify",
-                    "chrome:shell.version.checkDownload",
-                )
-                .on_press(|app: &mut App| {
-                    close_dialog(app);
-                    super::super::verify::open(app);
-                }),
-            ),
-    )
-    .child(footer.key("update-actions"))
+    card.child(footer.key("update-actions"))
 }
 
 fn fraction(phase: &Phase) -> Option<f64> {
@@ -244,20 +259,36 @@ fn indicator(tk: &Tk, phase: &Phase, size: f32) -> El {
 pub(super) fn pill(tk: &Tk, transfer: &Transfer, folded: bool) -> El {
     let label = title(&transfer.phase);
     let h = tk.r(if folded { 2.0 } else { 1.75 });
+    let dismissible = !folded && matches!(transfer.phase, Phase::Ready(..));
     let base = row().key("sh-transfer").h(h).center_y();
     let base = if folded {
         base.w(h).center()
     } else {
-        base.w_full().px(tk.r(0.625)).gap(tk.r(0.5))
+        let base = base.px(tk.r(0.625)).gap(tk.r(0.5));
+        if dismissible {
+            base.grow(1.0).min_w(0.0)
+        } else {
+            base.w_full()
+        }
     };
-    crate::ui::button::sized_surface(tk, base, Variant::Outline, h)
+    let variant = if dismissible {
+        Variant::Ghost
+    } else {
+        Variant::Outline
+    };
+    let main = crate::ui::button::sized_surface(tk, base, variant, h)
         .role("button")
         .label(label.clone())
         .help(label.clone())
         .focusable(true)
         .child(indicator(tk, &transfer.phase, tk.r(1.0)))
         .children((!folded).then(|| text(label).font(tk.txs(500.0)).color(tk.fg).truncate()))
-        .on_press(|a: &mut App| a.native.update.dialog = Some(Dialog::Transfer))
+        .on_press(|a: &mut App| a.native.update.dialog = Some(Dialog::Transfer));
+    if dismissible {
+        super::dismissible_pill(tk, main, h)
+    } else {
+        main
+    }
 }
 
 fn dismiss(app: &mut App) {
@@ -281,27 +312,31 @@ pub(super) fn progress(tk: &Tk, card: El, transfer: &Transfer) -> El {
     let Dialog::Available { latest, .. } = &transfer.offer else {
         unreachable!()
     };
-    let mut card = card.w(480.0).role("dialog").label(label.clone()).child(
-        row()
-            .w_full()
-            .center_y()
-            .gap(tk.r(0.875))
-            .child(indicator(tk, phase, tk.r(2.0)))
-            .child(
-                col()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .gap(tk.r(0.25))
-                    .child(text(label).font(tk.tlg(600.0)).color(tk.fg).wrap().w_full())
-                    .child(
-                        text(format!("v{latest} · {}", transfer.package))
-                            .font(tk.txs(400.0).mono())
-                            .color(tk.muted_fg)
-                            .wrap_anywhere()
-                            .w_full(),
-                    ),
-            ),
-    );
+    let mut card = card
+        .w(tk.r(30.0))
+        .role("dialog")
+        .label(label.clone())
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(tk.r(0.875))
+                .child(indicator(tk, phase, tk.r(2.0)))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(tk.r(0.25))
+                        .child(text(label).font(tk.tlg(600.0)).color(tk.fg).wrap().w_full())
+                        .child(
+                            text(format!("v{latest} · {}", transfer.package))
+                                .font(tk.txs(400.0).mono())
+                                .color(tk.muted_fg)
+                                .wrap_anywhere()
+                                .w_full(),
+                        ),
+                ),
+        );
     let mut footer = row().w_full().gap(tk.r(0.5)).center_y().justify_end();
     match phase {
         Phase::Ready(file, _) => {
@@ -323,23 +358,13 @@ pub(super) fn progress(tk: &Tk, card: El, transfer: &Transfer) -> El {
                 )
             };
             let folder = file.parent().map(Path::to_owned);
-            card = card.child(note(tk, t(body))).child(
-                row()
-                    .w_full()
-                    .justify_between()
-                    .child(
-                        link(tk, "transfer-details", "chrome:shell.transfer.details")
-                            .on_press(|a: &mut App| transfer::details(a, false)),
-                    )
-                    .child(
-                        link(tk, "transfer-dismiss", "chrome:shell.version.updateDismiss")
-                            .on_press(|a: &mut App| {
-                                a.native.update.dismissed = true;
-                                dismiss(a)
-                            }),
-                    ),
-            );
+            card = card.child(note(tk, t(body)));
             footer = footer
+                .child(
+                    link(tk, "transfer-details", "chrome:shell.transfer.details")
+                        .on_press(|a: &mut App| transfer::details(a, false)),
+                )
+                .child(row().grow(1.0))
                 .child(
                     outline_button(
                         tk,

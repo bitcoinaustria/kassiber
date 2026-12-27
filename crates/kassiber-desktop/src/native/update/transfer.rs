@@ -108,6 +108,7 @@ pub fn start(app: &mut App) {
         ref latest,
         ref offer_id,
         package: Some(package),
+        reading: false,
         ..
     } = offer
     else {
@@ -185,7 +186,8 @@ fn run(
     send: &Sender<Event>,
     stop: Receiver<()>,
 ) -> Result<Event, &'static str> {
-    let resolved = cli::release_command().map_err(|_| FAILED)?;
+    let resolved =
+        cli::release_command().ok_or("chrome:shell.version.error.verifierUnavailable")?;
     let parent = verify::dirs_downloads()
         .or_else(std::env::home_dir)
         .ok_or(STORAGE)?;
@@ -349,6 +351,10 @@ fn scene_receipt() -> Receipt {
 }
 
 pub(crate) fn scene(app: &mut App, state: &str) {
+    if state == "changelog" {
+        super::changes::read_changes(app, true);
+        return;
+    }
     if state == "choose" {
         super::view::choose(app, None);
         return;

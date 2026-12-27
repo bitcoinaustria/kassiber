@@ -535,6 +535,13 @@ update. They can still hold back news of a real one, as anyone who blocks the
 request can. A check reads release metadata only. Opening a notification or
 choosing a package never requests installer bytes.
 
+**What’s new?** uses plain text from the same metadata response. Opening it
+makes no request. The update cache omits this text. The release signature
+covers the manifest only, so the dialog labels the excerpt as unsigned.
+Text from the notes cannot create links, load images, select a package or
+change the verification result. A separate link opens the official release
+page in the browser on request.
+
 **Download & verify** authorizes one metadata refresh and one transfer of the
 selected desktop package, even when automatic checks are off. The bundled CLI
 requires the same signed manifest and signature as the displayed offer, a
@@ -569,11 +576,11 @@ copy for OS temporary-file cleanup because the installer may open after
 Kassiber quits. This uses up to 1 GiB of additional space. The OS opens a
 path, so this cannot protect against a compromised user account or OS.
 
-The desktop's **Verify download…** (the update dialog, Settings → Privacy, and
+The desktop's **Verify download** (the update dialog, Settings → Privacy, and
 on macOS the app menu) runs `kassiber verify-download` on a file the user picks
 or drops; it makes no request. For this platform's installer as the signed
 manifest names it (`.dmg` on macOS, `.msi`/`.exe` on Windows, `.deb`/`.rpm` on
-Linux), **Install…** asks first, checks the file once more and hands it to the
+Linux), **Install** asks first, checks the file once more and hands it to the
 system's default handler only if the second check found the same signed
 installer of a newer release. On macOS and Windows Kassiber then quits so the
 installer can replace it; on Linux it stays open, since the package manager

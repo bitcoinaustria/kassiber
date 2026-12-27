@@ -568,7 +568,7 @@
     "updatesSaveFailedBody": "The previous setting is still in effect.",
     "verifyDownloadLabel": "Verify a download",
     "verifyDownloadDescription": "Check a downloaded Kassiber file against its signed release before you install it. Works offline.",
-    "verifyDownloadButton": "Verify download…",
+    "verifyDownloadButton": "Verify download",
     "leavesHeading": "Outgoing connections",
     "thirdPartyWarning_other": "{{count}} third-party services can see your queries. Mark servers you run as yours, or use Tor.",
     "thirdPartyWarning_one": "{{count}} third-party service can see your queries. Mark servers you run as yours, or use Tor.",

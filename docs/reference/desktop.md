@@ -714,6 +714,12 @@ opening the installer each take a separate click.
   An unsigned or forged announcement shows as an unverified release, never as
   an update. The app also refuses any release URL outside the official
   repository.
+- **What’s new?** Read an excerpt for the offered version in the update
+  dialog. The text stays in the language of the GitHub release. Long
+  lists scroll under the title, with compatibility changes first under
+  **Important**. The buttons stay in view.
+  **Back to update** keeps your package selection. The GitHub link opens
+  the full notes in your browser and is also available when there is no excerpt.
 - **Download & verify.** The dialog shows the version and suggests a desktop
   package for this computer. When the package type is unclear, choose by
   system or installation scope. You can change the selection, read the
@@ -729,11 +735,13 @@ opening the installer each take a separate click.
   or explicitly open the installer. Kassiber checks the file and signer again,
   then gives the system a verified temporary copy under its signed filename.
   Windows and macOS close Kassiber after handoff. Linux keeps it open.
+  **Later** keeps the verified download in the sidebar. The × beside it
+  hides the reminder until the next launch and leaves the file on disk.
   A portable AppImage offers **Show in folder** only.
 - **Verify download** (the update dialog, Settings → Privacy, the macOS app
   menu) runs `kassiber verify-download` on a picked or dropped file, with the
   built-in key and the signed manifest next to the file or from the last
-  check. For this platform's installer of a newer release, **Install…** asks
+  check. For this platform's installer of a newer release, **Install** asks
   for confirmation and uses the same local recheck and handoff.
   **Check it yourself** shows the OpenSSH and SHA-256 commands for
   macOS, Windows and Linux.

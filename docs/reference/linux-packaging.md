@@ -1,10 +1,11 @@
 # Linux Packaging Roadmap
 
 Kassiber does not currently publish an APT, RPM, AUR, Nix, Snap, Flatpak, or
-APK channel. The Linux release assets are direct-download x86_64 Debian and
-AppImage files plus a CLI archive and CLI-only Debian package. Do not document
-`apt upgrade`, `dnf upgrade`, or another repository upgrade command until the
-corresponding repository is live and its candidate can be verified.
+APK channel. The Linux release assets include direct-download x86_64 Debian,
+RPM and AppImage files plus a CLI archive and CLI-only Debian and RPM packages.
+Do not document `apt upgrade`, `dnf upgrade`, or another repository upgrade
+command until the corresponding repository is live and its candidate can be
+verified.
 
 This document records the packaging boundary and rollout order. `TODO.md`
 remains the execution backlog.

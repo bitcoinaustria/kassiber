@@ -404,14 +404,18 @@ pub static SCENES: &[crate::app::Scene] = &[
     }),
     ("native-update-dialog", |a| {
         consent_scene(a);
-        a.native.update.update = Some(synthetic_update());
-        a.native.update.dialog = Some(update::Dialog::Available {
-            offer_id: "a".repeat(64),
-            current: "0.22.78".into(),
-            latest: "0.99.0".into(),
-            url: "https://github.com/bitcoinaustria/kassiber/releases/tag/v0.99.0".into(),
-            package: Some(verify::scene_installer()),
-        });
+        let u = synthetic_update();
+        a.native.update.dialog = Some(update::Dialog::available(
+            &u,
+            u.latest_version.as_deref().unwrap(),
+            u.release_url.as_deref().unwrap(),
+            Some(verify::scene_installer()),
+        ));
+        a.native.update.update = Some(u);
+    }),
+    ("native-update-changelog", |a| {
+        scene(a, "native-update-dialog");
+        update::scene(a, "changelog");
     }),
     ("native-update-choose", |a| {
         scene(a, "native-update-dialog");
@@ -563,6 +567,16 @@ fn synthetic_download() -> std::path::PathBuf {
 fn synthetic_update() -> update::AppUpdate {
     update::AppUpdate {
         offer_id: "a".repeat(64),
+        changelog: [
+            (update::Section::Added, "chrome:shell.changes.sampleWallet"),
+            (update::Section::Added, "chrome:shell.changes.sampleImport"),
+            (update::Section::Fixed, "chrome:shell.changes.samplePrice"),
+        ]
+        .map(|(section, key)| update::Change {
+            section,
+            text: crate::i18n::t(key),
+        })
+        .into(),
         current_version: "0.22.78".into(),
         latest_version: Some("0.99.0".into()),
         release_url: Some("https://github.com/bitcoinaustria/kassiber/releases/tag/v0.99.0".into()),

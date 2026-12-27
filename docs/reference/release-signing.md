@@ -187,6 +187,12 @@ a verified newer release. `verify-download` without every input also reports
 `update_check`), `built_in_key` and `newer_than_running`. `update --once` is
 left out of `kassiber update --help`'s usage.
 
+For a verified newer release, the JSON result can include a `changelog`
+array of up to 48 plain-text entries from that tag's GitHub notes. Each
+entry has a `section` (`breaking`, `added`, `fixed` or `other`) and `text`.
+This unsigned excerpt is for display only. It plays no part in the offer
+identifier, package selection or signature checks.
+
 ## User verification
 
 A signed `kassiber update` result includes an `offer_id` derived from the
@@ -212,9 +218,9 @@ It uses the release key built into Kassiber, finds the signed manifests in the
 download's folder (newest first) or the one the last update check kept, and
 matches the file by its SHA-256, so a browser's renamed copy
 (`kassiber-macos-arm64 (1).dmg`) still verifies and the output names the
-release file it is. The desktop's **Verify download…** runs the same check
+release file it is. The desktop's **Verify download** runs the same check
 on a file you pick or drop. For this platform's installer of a newer release
-it offers **Install…**: it checks the file once more and hands it to the
+it offers **Install**: it checks the file once more and hands it to the
 system (on macOS and Windows Kassiber then quits so the installer can replace
 it). **Check it yourself** shows the commands below for macOS, Windows and
 Linux with the key and the expected answers filled in.

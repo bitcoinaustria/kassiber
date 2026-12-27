@@ -568,7 +568,7 @@
     "updatesSaveFailedBody": "Die bisherige Einstellung gilt weiter.",
     "verifyDownloadLabel": "Download prüfen",
     "verifyDownloadDescription": "Prüfe eine heruntergeladene Kassiber-Datei vor der Installation gegen ihr signiertes Release. Funktioniert offline.",
-    "verifyDownloadButton": "Download prüfen…",
+    "verifyDownloadButton": "Download prüfen",
     "leavesHeading": "Ausgehende Verbindungen",
     "thirdPartyWarning_other": "{{count}} Dienste Dritter können deine Abfragen sehen. Markiere Server, die du betreibst, als deine, oder nutze Tor.",
     "thirdPartyWarning_one": "{{count}} Dienst eines Dritten kann deine Abfragen sehen. Markiere Server, die du betreibst, als deine, oder nutze Tor.",

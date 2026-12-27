@@ -7,7 +7,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use kassiber_envelope::{dict, get, py_str, s, truthy, AppError};
+use kassiber_envelope::{dict, get, py_str, s, set, truthy, AppError};
 use kassiber_net::{
     Consent, Endpoint, Gate, HttpOptions, HttpRequest, Ledger, Offline, Request, Subsystem,
     TlsTrust,
@@ -211,7 +211,7 @@ pub fn select_release(payload: &Value) -> Result<Value> {
     let Value::List(items) = payload else {
         return Err(invalid());
     };
-    let mut selected: Option<(Value, Version)> = None;
+    let mut selected: Option<(Value, Version, &Value)> = None;
     for item in items {
         if !matches!(item, Value::Dict(_)) || get(item, "draft").is_some_and(truthy) {
             continue;
@@ -234,12 +234,83 @@ pub fn select_release(payload: &Value) -> Result<Value> {
         ]);
         if selected
             .as_ref()
-            .is_none_or(|(_, best)| compare(&parsed, best) == std::cmp::Ordering::Greater)
+            .is_none_or(|(_, best, _)| compare(&parsed, best) == std::cmp::Ordering::Greater)
         {
-            selected = Some((candidate, parsed));
+            selected = Some((candidate, parsed, item));
         }
     }
-    selected.map(|(candidate, _)| candidate).ok_or_else(invalid)
+    let (mut candidate, _, item) = selected.ok_or_else(invalid)?;
+    if let Some(Value::Str(body)) = get(item, "body") {
+        set(
+            &mut candidate,
+            "changelog",
+            changelog(body.as_str().unwrap_or_default()),
+        );
+    }
+    Ok(candidate)
+}
+
+/// GitHub prose is unsigned. Accept only the changelog's single-line bullets,
+/// never Markdown content, embedded resources or the appended verifier instructions.
+fn changelog(body: &str) -> Value {
+    let mut section = "other";
+    let mut changes = Vec::new();
+    for line in body.lines() {
+        if line.starts_with('<') || line.starts_with("```") || line.starts_with("### Verify ") {
+            break;
+        }
+        if let Some(heading) = line.strip_prefix("### ") {
+            section = match heading.trim() {
+                "Breaking changes" | "Breaking Changes" => "breaking",
+                "Added" => "added",
+                "Fixed" => "fixed",
+                _ => "other",
+            };
+            continue;
+        }
+        let Some(item) = line.strip_prefix("- ") else {
+            continue;
+        };
+        // A trailing parenthesis holds GitHub PR or commit references. Never
+        // discard a qualification that follows an inline link.
+        let reference = item
+            .strip_suffix(").")
+            .and_then(|line| line.split_once(" (["));
+        let item = match reference {
+            Some((text, links))
+                if links.ends_with(')')
+                    && links.contains("](https://github.com/bitcoinaustria/kassiber/") =>
+            {
+                text
+            }
+            _ => item,
+        };
+        if item.len() > 512
+            || item.contains(['[', ']', '<', '>'])
+            || item.contains("://")
+            || item.chars().any(|c| {
+                c.is_control()
+                    || matches!(
+                        c,
+                        '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+                            | '\u{2060}'..='\u{206f}' | '\u{feff}'
+                    )
+            })
+        {
+            continue;
+        }
+        let mut text = item.replace("**", "").replace('`', "");
+        if reference.is_some() && !text.ends_with('.') && !text.trim().is_empty() {
+            text.push('.');
+        }
+        if !text.trim().is_empty() {
+            changes.push(dict([("section", s(section)), ("text", s(text.trim()))]));
+            if changes.len() == 48 {
+                break;
+            }
+        }
+    }
+    Value::List(changes)
 }
 
 /// `datetime.now(timezone.utc).isoformat()` with a `Z` suffix.
@@ -325,7 +396,7 @@ fn result(
         "homebrew_formula" => s(FORMULA_COMMAND),
         _ => Value::Null,
     };
-    dict([
+    let mut checked = dict([
         ("current_version", s(current.as_str())),
         ("latest_version", s(latest.as_str())),
         (
@@ -348,7 +419,13 @@ fn result(
             "newer_release_unverified",
             Value::Bool(signature_status != "verified" && is_newer(&latest, &current)),
         ),
-    ])
+    ]);
+    if get(&checked, "update_available").is_some_and(truthy) {
+        if let Some(changes) = get(release, "changelog").filter(|v| truthy(v)) {
+            set(&mut checked, "changelog", changes.clone());
+        }
+    }
+    checked
 }
 
 /// The selected release's notes: the first listed release with that tag, as
@@ -713,6 +790,51 @@ mod tests {
             Some(&Value::Bool(false))
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_verified_offer_includes_plain_changes_from_the_selected_release() {
+        let releases = kassiber_pytext::loads(r####"[{"tag_name":"v3.0.0","draft":true,"body":"- Draft"},
+            {"tag_name":"v2.0.0","body":"### Breaking changes\r\n- Back up first.\n### Added\n- **New:** `BTC` view ([#1](https://github.com/bitcoinaustria/kassiber/pull/1)).\n<!-- kassiber-signed-manifest:begin -->\n- Hidden"},
+            {"tag_name":"v2.0.0","body":"- Other"}]"####).unwrap();
+        let selected = select_release(&releases).unwrap();
+        let (dir, context) = scratch("changelog");
+        let check = |version, status| {
+            result(
+                &context,
+                &Build {
+                    version,
+                    channel: None,
+                },
+                &selected,
+                "t".into(),
+                status,
+            )
+        };
+        let expected = kassiber_pytext::loads(r#"[{"section":"breaking","text":"Back up first."},{"section":"added","text":"New: BTC view."}]"#).unwrap();
+        assert_eq!(
+            get(&check("1.0.0", "verified"), "changelog"),
+            Some(&expected)
+        );
+        assert!(get(&check("1.0.0", "invalid"), "changelog").is_none());
+        assert!(get(&check("2.0.0", "verified"), "changelog").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn changelog_ignores_markup_controls_and_oversize_content() {
+        let bad = "- ![image](https://example.com)\n- <b>HTML</b>\n- https://example.com\n- a\u{202e}b\n- a\x1bb\n";
+        assert_eq!(
+            changelog(&format!(
+                "{bad}- {}\n### Verify the Linux binaries\n- Instructions",
+                "x".repeat(513)
+            )),
+            Value::List(vec![])
+        );
+        let Value::List(items) = changelog(&"- Change\n".repeat(100)) else {
+            panic!()
+        };
+        assert_eq!(items.len(), 48);
     }
 
     #[test]
