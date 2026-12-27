@@ -250,7 +250,9 @@ fn txt(e: &rune::TextEdit) -> String {
 fn bisq_args(f: &super::Form, fmt: &str, args: &mut Value) {
     if fmt == "bisq_csv" {
         args["companion_file"] = json!(txt(&f.companion_file));
-        args["timezone"] = json!(txt(&f.source_timezone));
+        if !txt(&f.source_timezone).is_empty() {
+            args["timezone"] = json!(txt(&f.source_timezone));
+        }
     }
     // A generic file's answer to whether its send amounts include their fee: the wallet keeps
     // it for every sync of the file.
@@ -859,19 +861,11 @@ pub fn validate(app: &mut App) -> Vec<(&'static str, String)> {
                     t("connections:add.genericLedger.preview.submitBlocked"),
                 ));
             }
-            if m.source_format == Some("bisq_csv") {
-                if txt(&f.companion_file).is_empty() {
-                    e.push((
-                        "companionFile",
-                        t("connections:add.exportFile.bisqTransactionsError"),
-                    ));
-                }
-                if txt(&f.source_timezone).is_empty() {
-                    e.push((
-                        "sourceTimezone",
-                        t("connections:add.exportFile.bisqTimezoneError"),
-                    ));
-                }
+            if m.source_format == Some("bisq_csv") && txt(&f.companion_file).is_empty() {
+                e.push((
+                    "companionFile",
+                    t("connections:add.exportFile.bisqTransactionsError"),
+                ));
             }
             if btcpay_existing {
                 if existing_wallets(app).is_empty() {
@@ -1410,12 +1404,6 @@ pub fn first_required_missing(app: &App) -> Option<(&'static str, bool)> {
                     text(
                         bisq && empty(&f.companion_file),
                         "connection-companion-file",
-                    )
-                })
-                .or_else(|| {
-                    text(
-                        bisq && empty(&f.source_timezone),
-                        "connection-source-timezone",
                     )
                 })
             }
@@ -3438,8 +3426,10 @@ mod tests {
         assert_eq!(meta(src.id).wallet_kind, Some("bisq"));
         let mut f = super::super::Form::defaults(src);
         f.companion_file = rune::TextEdit::new(" /exports/transactions.csv ");
-        f.source_timezone = rune::TextEdit::new("Europe/Vienna");
         let mut args = json!({"source_file": "/exports/history.csv"});
+        bisq_args(&f, "bisq_csv", &mut args);
+        assert!(args.get("timezone").is_none());
+        f.source_timezone = rune::TextEdit::new("Europe/Vienna");
         bisq_args(&f, "bisq_csv", &mut args);
         assert_eq!(args["companion_file"], "/exports/transactions.csv");
         assert_eq!(args["timezone"], "Europe/Vienna");

@@ -126,6 +126,17 @@ pub fn on_leave(app: &mut App, from: &str) {
     }
 }
 
+/// The price download rebuilds journals inside the daemon, without a separate
+/// processing job for the Review screen to observe.
+pub(crate) fn prices_loaded(app: &mut App) {
+    if app.route.path() == "/review" {
+        let scope = app.expected_scope().to_string();
+        if app.review.scope == scope {
+            state::refetch_all(app);
+        }
+    }
+}
+
 /// Every daemon reply; act only on this area's own request tags (`"review.…"`).
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if !tag.starts_with("review.") {

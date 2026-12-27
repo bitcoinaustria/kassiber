@@ -227,7 +227,16 @@ pub(super) fn report_status(app: &App, tk: &Tk, snap: Option<&Snap>) -> ReportSt
 
 fn cause_panel(app: &App, tk: &Tk, snap: &Snap, layer: &mut Vec<El>) -> Option<El> {
     let rv = &app.review.rv;
-    let groups = model::with_loaded_causes(snap.groups(), &snap.items);
+    let mut groups = model::with_loaded_causes(snap.groups(), &snap.items);
+    // Keep the most consequential decisions in view. Waiting for the chain
+    // needs no click, even when it affects many rows.
+    groups.sort_by_key(|g| {
+        (
+            g.reason == "pending_onchain_confirmation",
+            !g.blocks_reports,
+            std::cmp::Reverse(g.root_count.saturating_add(g.downstream_count)),
+        )
+    });
     let unlisted = snap
         .group_count()
         .unwrap_or(groups.len())
@@ -469,8 +478,8 @@ fn run_action(app: &mut App, g: &Group, a: &model::Action) {
         }
         // `setDialog({ mode: "connect" })`: straight to the descriptor setup.
         "connect_wallet" => crate::wallets::add::open(app, Some("descriptor")),
-        // `setDialog({ mode: "import", walletId })`: the history import into that wallet.
-        "import_history" => crate::wallets::add::open_history(app, a.wallet_id.clone()),
+        // Smart Import checks the destination against the export before writing.
+        "import_history" => app.navigate("/imports"),
         "review_custody_gap" => {
             // Decided at click time; the /transfers route guard enforces the same gate.
             if app.prefs.developer_tools && a.gap_id.is_some() {
@@ -573,6 +582,13 @@ fn card(
     };
     let entering = st.is_some_and(|c| c.entering);
     let accept = g.reason == COARSE_PRICE_REASON && scope.is_some();
+    // The journal groups missing prices by reason, across all coins. Keep the
+    // normal header, report warning and waiting count even when the rows fold.
+    let price_batch = g.reason == "missing_spot_price"
+        && rows.root_count > 1
+        && !hidden
+        && !snap.needs_processing()
+        && snap.last_error().is_none();
     let actions: Vec<&model::Action> = g
         .actions
         .iter()
@@ -594,12 +610,16 @@ fn card(
 
     // Header: title, Blocks reports, counts, the instruction behind an info button.
     let mut head = row().min_w(0.).gap(tk.r(0.5)).center_y().flex_wrap().child(
-        text(copy.title.clone())
-            .font(tk.tsm(600.0))
-            .color(tk.fg)
-            .wrap()
-            .role("heading")
-            .level(if single_counts.is_some() { 2 } else { 3 }),
+        text(if price_batch {
+            tc("settings:marketData.historyLabel", rows.root_count, &[])
+        } else {
+            copy.title.clone()
+        })
+        .font(tk.tsm(600.0))
+        .color(tk.fg)
+        .wrap()
+        .role("heading")
+        .level(if single_counts.is_some() { 2 } else { 3 }),
     );
     if g.blocks_reports {
         head = head.child(
@@ -611,7 +631,7 @@ fn card(
         );
     }
     let repeat_counts = snap.group_count() != Some(1);
-    if repeat_counts && rows.root_count > 0 {
+    if repeat_counts && rows.root_count > 0 && !price_batch {
         head = head.child(
             text(tc("journals:quarantine.causes.count", rows.root_count, &[]))
                 .font(tk.txs(400.0))
@@ -677,6 +697,43 @@ fn card(
             kit::tw("red-300")
         };
         li = li.border(1.0, red).border_layout();
+    }
+    if g.reason == "missing_spot_price" {
+        let open = app.review.rv.price_details || entering;
+        li = li.children(crate::settings::prices::automatic(
+            app,
+            tk,
+            price_batch && !open,
+        ));
+        if price_batch {
+            let label = t(if open {
+                "review:hidePrices"
+            } else {
+                "review:showPrices"
+            });
+            let mut expand = btn::button_trailing(
+                tk,
+                "rv-price-details",
+                Variant::Link,
+                Size::Sm,
+                None,
+                &label,
+                if open {
+                    &I::CHEVRON_UP
+                } else {
+                    &I::CHEVRON_DOWN
+                },
+                !entering,
+            )
+            .expanded(open);
+            if !entering {
+                expand = expand.on_press(|app: &mut App| app.review.rv.price_details ^= true);
+            }
+            li = li.child(row().child(expand));
+            if !open {
+                return li;
+            }
+        }
     }
     li = li.child(
         sensitive(
@@ -1281,6 +1338,43 @@ fn transaction_list(
         c = c.child(f);
     }
     c
+}
+
+#[test]
+fn price_gaps_share_one_action_until_expanded_and_hide_the_coin_list_in_private() {
+    use crate::app::tests::quiet_app;
+    let size = (920., 800.);
+    let spec = rune::AppSpec::new("prices", size, quiet_app, |app, _| {
+        let snap = app.review.rv.q.attention();
+        section(app, &app.tk(), &mut Vec::new(), snap.as_ref())
+    });
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.update(|app, _| {
+        let kind = "ui.profiles.snapshot";
+        app.reads.insert(
+            kind.into(),
+            crate::app::Reply {
+                kind: kind.into(),
+                data: serde_json::json!({"activeWorkspaceId":"w", "activeProfileId":"p"}),
+                error: None,
+                error_detail: Value::Null,
+                elapsed: Default::default(),
+            },
+        );
+        super::scenes::missing_prices(app);
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("rv-price-details").is_some());
+    assert!(rt.find("import-price-coins").is_some());
+    assert!(rt.find("import-kraken-once").is_some());
+    rt.update(|app, _| app.review.rv.price_details = true);
+    rt.frame(1. / 60.);
+    assert!(rt.find("import-kraken-once").is_none());
+    assert!(rt.find("rv-price-details").is_some());
+    rt.update(|app, _| app.prefs.privacy = crate::app::Privacy::HideAmounts);
+    rt.frame(1. / 60.);
+    assert!(rt.find("import-price-coins").is_none());
+    assert!(rt.find("import-prices-offline").is_none());
 }
 
 #[test]

@@ -1,4 +1,6 @@
 {
+  "showPrices": "Buchungen anzeigen oder Kurse eintragen",
+  "hidePrices": "Buchungen ausblenden",
   "payments": {
     "title": "Käufe und Verkäufe aus Bankzahlungen",
     "source": "Zahlungen aus",

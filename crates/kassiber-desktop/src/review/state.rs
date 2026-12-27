@@ -321,6 +321,7 @@ pub struct Review {
     pub tr: Transfers,
     pub cards: HashMap<String, Card>,
     pub all_causes: bool,
+    pub price_details: bool,
     pub report_details: bool,
     pub locked_gap: Option<String>,
     pub fix: Option<Fix>,

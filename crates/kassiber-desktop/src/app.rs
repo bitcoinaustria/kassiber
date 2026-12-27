@@ -1538,6 +1538,7 @@ impl App {
             && !kind.starts_with("ui.wallets.signers")
             && kind != "ui.wallets.keys"
             && kind != "ui.transactions.raw"
+            && !matches!(kind.as_str(), "ui.attachments.preview_original"|"ui.attachments.import_sources"|"ui.attachments.export_evidence"|"ui.attachments.restore_original")
             // A key check, preview token or sync reply belongs to its own
             // form or wallet. Another request of the same kind can finish first.
             && !kind.starts_with("ui.connections.exchange.")

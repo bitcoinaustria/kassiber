@@ -8,7 +8,7 @@ use rune_kit::Placement;
 
 use super::super::sources::entry_of;
 use super::batch::{self, Counts, Decision, Entry, Held, LeftOut, Notice, Status};
-use super::{Item, Need, Preview, State, inspect, open_file, pick, source, statement};
+use super::{Item, Need, Preview, State, inspect, open_file, pick, statement};
 use crate::app::App;
 use crate::i18n::{has, t, tc, tr};
 use crate::icons as I;
@@ -17,9 +17,8 @@ use crate::theme::Tk;
 use crate::ui::button::{self, Size, Variant, button, button_trailing};
 use crate::ui::kit_menu::{self, Entry as MenuEntry, Item as MenuItem};
 use crate::ui::oneline::{Cut, revealed};
-use crate::ui::pixels::Strip;
 use crate::ui::popup::TriggerExt;
-use crate::ui::{ic, pairing, table::text_width};
+use crate::ui::{ic, pairing};
 use crate::wallets::columns;
 
 /// Rows drawn at first and with each scroll to the end.
@@ -27,8 +26,9 @@ pub(super) const PAGE: usize = 60;
 const FIELD: &str = "inbox-edit-field";
 
 /// The open menu: a file's destination, or its time zone.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Menu {
+    Actions,
     Wallet(usize),
     Zone(usize),
 }
@@ -116,8 +116,12 @@ fn refusal(st: &State, item: &Item) -> String {
     t(match item.reason.as_str() {
         "private_material" | "opaque_backup" => "connections:inbox.private",
         "unsupported_archive" => "connections:inbox.archive",
+        "securities" => "connections:inbox.securities",
+        "futures" => "connections:inbox.futures",
         "unreadable" | "unsafe_path" => "connections:inbox.unreadable",
         "limit" => "connections:inbox.limit",
+        "empty" => "connections:inbox.emptyExport",
+        "no_movements" => "connections:inbox.noMovements",
         _ if item.format == "document" => "connections:inbox.document",
         _ => "connections:inbox.unknown",
     })
@@ -126,9 +130,30 @@ fn refusal(st: &State, item: &Item) -> String {
 /// What stands in the way, where the action alone does not say it.
 fn note(st: &State, item: &Item, need: Need, decision: Option<&Decision>) -> Option<String> {
     match need {
+        Need::Timezone => Some(t(
+            if decision.is_some_and(|d| d.detail.reason == "other_timezone") {
+                "connections:inbox.clockAmbiguous"
+            } else {
+                "connections:inbox.clockMissing"
+            },
+        )),
         Need::Rows => {
-            let row = decision?.detail.row?.to_string();
-            Some(tr("connections:inbox.badRow", &[("row", &row)]))
+            let detail = decision.map(|d| &d.detail);
+            if let Some(row) = bad_row(decision) {
+                return Some(bad_row_text(row));
+            }
+            Some(t(
+                match detail.map(|d| d.reason.as_str()).unwrap_or_default() {
+                    "several_accounts" => "connections:inbox.separateAccounts",
+                    "limit" => "connections:inbox.shorterExport",
+                    "currency" => "connections:inbox.checkCurrency",
+                    "network" => "connections:inbox.checkNetwork",
+                    "conflict" | "earlier_import" => "connections:inbox.checkEarlier",
+                    "nothing_to_import" => "connections:inbox.noReadableRows",
+                    _ if item.format == "kraken_csv" => "connections:inbox.krakenLedger",
+                    _ => "connections:inbox.freshExport",
+                },
+            ))
         }
         // Bisq names its exports by what they hold.
         Need::Companion => {
@@ -187,6 +212,14 @@ fn bad_row_text((at, reason): (usize, &str)) -> String {
         "connections:inbox.badRowDetail",
         &[("row", &at), ("why", &why)],
     )
+}
+
+/// The CSV shares the exchange's name and artwork, never its API setup.
+fn source(app: &App, format: &str) -> Option<&'static Source> {
+    if format == "kraken_csv" {
+        return super::available(app).find(|src| !src.planned && src.id == "kraken");
+    }
+    super::source(app, format)
 }
 
 fn provider(app: &App, item: &Item) -> Option<String> {
@@ -424,7 +457,7 @@ fn toggle_menu(app: &mut App, menu: Menu) {
 fn destination(app: &App, tk: &Tk, layer: &mut Vec<El>, item: &Item, entry: &Entry) -> El {
     let st = &app.wallets.imports.inbox;
     let index = item.index;
-    if let Some(edit) = st.edit.as_ref().filter(|e| e.index == index) {
+    if let Some(edit) = st.edit.as_ref().filter(|e| e.index == index && !e.zone) {
         return field(app, tk, item, edit);
     }
     let (new, label) = target(app, item, entry);
@@ -458,9 +491,6 @@ fn destination(app: &App, tk: &Tk, layer: &mut Vec<El>, item: &Item, entry: &Ent
             new,
             &[],
         );
-    }
-    if st.menu == Some(Menu::Zone(index)) {
-        zone_menu(app, tk, layer, item, &anchor);
     }
     line
 }
@@ -551,14 +581,6 @@ fn wallet_menu(
             entries.extend(group.into_iter().map(choice));
         }
     }
-    if let Some(zone) = st.chosen(item).timezone {
-        entries.push(MenuEntry::Sep);
-        entries.push(MenuEntry::Item(
-            MenuItem::new(tr("connections:inbox.zoneOf", &[("zone", &zone)])).on_select(
-                move |a: &mut App| a.wallets.imports.inbox.menu = Some(Menu::Zone(index)),
-            ),
-        ));
-    }
     mount(tk, layer, anchor, entries);
 }
 
@@ -577,8 +599,12 @@ fn mount(tk: &Tk, layer: &mut Vec<El>, anchor: &str, entries: Vec<MenuEntry>) {
 }
 
 /// This computer's zone first: the export most likely comes from it.
-fn zones() -> Vec<String> {
-    let mut zones = vec![crate::wallets::add::local_time_zone()];
+fn zones(st: &State) -> Vec<String> {
+    let mut zones = vec![
+        st.local_zone
+            .get_or_init(crate::wallets::add::local_time_zone)
+            .clone(),
+    ];
     zones.extend(
         [
             "Europe/Vienna",
@@ -605,8 +631,12 @@ fn zones() -> Vec<String> {
 
 fn zone_menu(app: &App, tk: &Tk, layer: &mut Vec<El>, item: &Item, anchor: &str) {
     let index = item.index;
-    let now = app.wallets.imports.inbox.chosen(item).timezone;
-    let mut entries: Vec<MenuEntry> = zones()
+    let st = &app.wallets.imports.inbox;
+    let now = st.chosen(item).timezone.or_else(|| match st.status(item) {
+        Status::Planned(entry) => entry.timezone.clone(),
+        _ => None,
+    });
+    let mut entries: Vec<MenuEntry> = zones(&app.wallets.imports.inbox)
         .into_iter()
         .map(|zone| {
             MenuEntry::Item(
@@ -690,29 +720,16 @@ fn decide(
             wallet_menu(app, tk, layer, item, &anchor, None, false, likely);
         }
         Some(Menu::Zone(_)) => zone_menu(app, tk, layer, item, &anchor),
-        None => {}
+        _ => {}
     }
     row().min_w(0.).child(action)
 }
 
-/// How what a file brought and its wallet are joined.
-#[derive(Clone, Copy, PartialEq)]
-enum Link {
-    /// Imported.
-    Solid,
-    /// Not settled yet: it waits for an answer, the import or the user.
-    Dashed,
-    /// Nothing went anywhere.
-    None,
-}
-
-/// `value` runs along a strip into `to`, as on Matches.
-fn flow(tk: &Tk, value: (String, bool), to: Option<El>, link: Link, width: f32) -> El {
+/// Keep the reason beside the file and give the answer the remaining space.
+fn flow(tk: &Tk, value: (String, bool), to: Option<El>, width: f32) -> El {
     let (value, quiet) = value;
-    let style = tk.tsm(if quiet { 400. } else { 500. });
-    let sent = text_width(&value, style.features("'tnum' 1"));
     let from = if quiet {
-        text(value).font(style).color(tk.muted_fg).wrap()
+        muted(tk, value)
     } else {
         strong(tk, value)
     }
@@ -721,54 +738,16 @@ fn flow(tk: &Tk, value: (String, bool), to: Option<El>, link: Link, width: f32) 
     let Some(to) = to else {
         return row().w_full().child(from);
     };
-    let slot = (width - tk.r(2.3)) / 2.;
-    let length = slot - sent - tk.r(1.);
-    // Wider dots, not more of them, on a very wide page.
-    let pitch = (length / 201.).clamp(tk.r(0.1875), tk.r(0.25));
-    let strip = |columns: i32, vertical| Strip {
-        colors: [tk.sky.solid, tk.chart_btc],
-        pitch,
-        columns,
-        dense: true,
-        vertical,
-        reverse: false,
-        clear: None,
-        dashed: link == Link::Dashed,
-        frame: None,
-    };
-    if width < tk.r(22.) {
-        let joint = (link != Link::None).then(|| {
-            row()
-                .a11y_hidden()
-                .child(strip(7, true).view(tk))
-                .pl(tk.r(0.25))
-        });
-        return col()
-            .w_full()
-            .gap(tk.r(0.375))
-            .child(from)
-            .children(joint)
-            .child(row().w_full().child(to));
+    if width < tk.r(18.) {
+        return col().w_full().gap(tk.r(0.375)).child(from).child(to);
     }
-    let columns = Strip::columns(length, pitch, 1, 201);
-    let joint = row()
-        .w(0.)
-        .grow(1.)
-        .center()
-        .clip_x()
-        .a11y_hidden()
-        .children((columns >= 7 && link != Link::None).then(|| strip(columns, false).view(tk)));
-    let from = row().center_y().gap(tk.r(0.5)).child(from).child(joint);
-    if link == Link::None {
-        // The same slots without an arrow: nothing moved.
-        return row()
-            .w_full()
-            .center_y()
-            .gap(tk.r(2.3))
-            .child(from.w(0.).grow(1.))
-            .child(to.min_w(0.).w(0.).grow(1.));
-    }
-    pairing::Size::List.slots_with_minimum(tk, from, to, tk.r(8.))
+    row()
+        .w_full()
+        .center_y()
+        .gap(tk.r(0.75))
+        .child(from)
+        .child(row().grow(1.))
+        .child(to)
 }
 
 fn destined(tk: &Tk, place: Place, label: String, new: bool, quiet: bool) -> El {
@@ -844,16 +823,16 @@ fn file_row(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, item: &Item, 
     let named = name(item);
     let title = provider(app, item).unwrap_or_else(|| named.clone());
     let wide = width >= tk.r(43.);
-    // On a wide page the source takes some of the room the strip does not need.
+    // Only receipts need room for a second count beside the disclosure.
     let left = (width * 0.2).clamp(tk.r(13.), tk.r(22.));
-    let right = tk.r(if width >= tk.r(56.) { 13. } else { 9. });
+    let right = if st.asks(item) { tk.r(1.25) } else { tk.r(9.) };
     let available = width - tk.r(1.3) - if wide { left + right + tk.r(2.) } else { 0. };
 
-    let (mut entry, mut asks, mut aside, mut bad) = (None, false, None, None);
+    let (mut entry, mut asks, mut aside) = (None, false, None);
     let middle = match &status {
         Status::Done(None) => {
             let value = (t("connections:inbox.imported"), true);
-            flow(tk, value, None, Link::None, available)
+            flow(tk, value, None, available)
         }
         Status::Done(Some(e)) | Status::Planned(e) if e.idle() => {
             entry = Some(*e);
@@ -866,7 +845,7 @@ fn file_row(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, item: &Item, 
             };
             // A wallet nothing went into was never made.
             let to = (!e.new_wallet && !e.prices()).then(|| place(app, tk, item, e, true));
-            flow(tk, (value, true), to, Link::None, available)
+            flow(tk, (value, true), to, available)
         }
         Status::Done(Some(e)) => {
             entry = Some(*e);
@@ -878,7 +857,7 @@ fn file_row(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, item: &Item, 
             };
             let to = place(app, tk, item, e, false);
             let value = (brings(e), false);
-            flow(tk, value, Some(to), Link::Solid, available)
+            flow(tk, value, Some(to), available)
         }
         Status::Planned(e) => {
             entry = Some(*e);
@@ -894,24 +873,16 @@ fn file_row(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, item: &Item, 
                 (t(words), true)
             };
             let to = place(app, tk, item, e, !importing(st));
-            flow(tk, value, Some(to), Link::Dashed, available)
-        }
-        Status::Needs(Need::Timezone, _) if st.zone_from(item).is_some() => {
-            asks = true;
-            let first = st.zone_from(item).map(name).unwrap_or_default();
-            let with = tr("connections:inbox.with", &[("name", &first)]);
-            let value = (rows_in(item), true);
-            flow(tk, value, Some(muted(tk, with)), Link::Dashed, available)
+            flow(tk, value, Some(to), available)
         }
         Status::Needs(need, decision) => {
             asks = true;
-            bad = bad_row(*decision).filter(|_| *need == Need::Rows);
             let value = note(st, item, *need, *decision).unwrap_or_else(|| rows_in(item));
             let to = decide(app, tk, layer, item, *need, *decision);
             let to = to.opacity(if st.working() { 0.5 } else { 1. });
-            flow(tk, (value, true), Some(to), Link::Dashed, available)
+            flow(tk, (value, true), Some(to), available)
         }
-        Status::Waiting => flow(tk, (rows_in(item), true), None, Link::None, available),
+        Status::Waiting => flow(tk, (rows_in(item), true), None, available),
     };
     // Which file asks matters more than its dates.
     let dates = item.coverage.as_ref().map(super::Coverage::dates);
@@ -939,7 +910,7 @@ fn file_row(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, item: &Item, 
                         .color(tk.muted_fg)
                 })),
         );
-    let opened = (entry.is_some() || bad.is_some()) && st.opened.as_ref() == Some(&key);
+    let opened = entry.is_some() && st.opened.as_ref() == Some(&key);
     let mut end = row()
         .center_y()
         .justify_end()
@@ -958,28 +929,6 @@ fn file_row(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, item: &Item, 
             &I::CHEVRON_DOWN
         };
         end = end.child(ic(glyph, tk.r(1.), tk.muted_fg).a11y_hidden());
-    } else if bad.is_some() {
-        // The row has a button of its own, so only the chevron opens it.
-        let key = key.clone();
-        let glyph = if opened {
-            &I::CHEVRON_UP
-        } else {
-            &I::CHEVRON_DOWN
-        };
-        let label = format!("{} · {named}", t("connections:inbox.why"));
-        end = end.child(
-            button::icon_button(
-                tk,
-                format!("inbox-why-{index}"),
-                Variant::Ghost,
-                tk.r(1.25),
-                glyph,
-                tk.r(1.),
-                label,
-            )
-            .expanded(opened)
-            .on_press(move |a: &mut App| toggle_row(a, &key)),
-        );
     }
     let body = pairing::line(
         tk,
@@ -1021,11 +970,6 @@ fn file_row(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, item: &Item, 
             .fill(tk.card)
             .radius(tk.r(0.65))
             .child(details(app, tk, layer, item, entry, wide));
-    }
-    if let Some(bad) = bad.filter(|_| opened) {
-        let why = strong(tk, bad_row_text(bad)).pl(tk.r(3.275));
-        let why = why.pr(tk.r(0.625)).pb(tk.r(0.875));
-        line = line.fill(tk.card).radius(tk.r(0.65)).child(why);
     }
     line
 }
@@ -1114,6 +1058,34 @@ fn details(app: &App, tk: &Tk, layer: &mut Vec<El>, item: &Item, entry: &Entry, 
             },
         ));
     }
+    let clock = entry.timezone.as_deref().map(|zone| {
+        let label = tr("connections:inbox.zoneOf", &[("zone", zone)]);
+        if st.done(item) || st.working() {
+            let mut line = col()
+                .key(format!("inbox-clock-{index}"))
+                .min_w(0.)
+                .gap(tk.r(0.25))
+                .child(muted(tk, label));
+            if st.done(item) && !st.working() && !st.runs.is_empty() && !entry.idle() {
+                // Undo is for the whole drop. Never change other files as
+                // a side effect of selecting a different time zone.
+                line = line.child(muted(tk, t("connections:inbox.undoClock")));
+            }
+            return line;
+        }
+        if let Some(edit) = st.edit.as_ref().filter(|e| e.index == index && e.zone) {
+            return field(app, tk, item, edit);
+        }
+        let anchor = format!("inbox-zone-{index}");
+        let open = st.menu == Some(Menu::Zone(index));
+        if open {
+            zone_menu(app, tk, layer, item, &anchor);
+        }
+        row().child(
+            pill(tk, anchor, &label, true)
+                .menu_trigger(open, move |a: &mut App| toggle_menu(a, Menu::Zone(index))),
+        )
+    });
     let table = st.matched(item);
     let mut notes = reasons(&entry.left_out, table);
     let settle = table && !st.working() && (!notes.is_empty() || !st.done(item));
@@ -1137,6 +1109,7 @@ fn details(app: &App, tk: &Tk, layer: &mut Vec<El>, item: &Item, entry: &Entry, 
         .pb(tk.r(0.875))
         .gap(tk.r(0.625))
         .child(layout.w_full().children(facts))
+        .children(clock)
         .children((!notes.is_empty()).then(|| {
             col()
                 .gap(tk.r(0.25))
@@ -1259,6 +1232,8 @@ fn held_row(st: &State, tk: &Tk, place: &str, held: &Held, label: &str) -> El {
             "connections:inbox.bothReal"
         } else if counts {
             "connections:inbox.countIt"
+        } else if held.other.is_some() {
+            "connections:inbox.keepExisting"
         } else {
             "connections:inbox.leaveOut"
         });
@@ -1342,29 +1317,94 @@ fn importing(st: &State) -> bool {
     st.go.is_some() || (st.applying.is_some() && !st.undoing && st.statement.is_none())
 }
 
-/// What happened, and the one thing to do about it: take it back, or import what is left.
-fn summary(app: &App, tk: &Tk) -> El {
+/// Keep the file picker at hand. Secondary actions share one menu.
+fn actions(app: &App, tk: &Tk, line: El, layer: &mut Vec<El>) -> El {
+    let st = &app.wallets.imports.inbox;
+    if st.working() {
+        return line;
+    }
+    let open = st.menu == Some(Menu::Actions);
+    if open {
+        let mut entries = vec![
+            MenuEntry::Item(
+                MenuItem::new(t("connections:inbox.addFolder"))
+                    .icon(&I::FOLDER_OPEN)
+                    .on_select_tx(|a, tx| {
+                        a.wallets.imports.inbox.menu = None;
+                        pick(a, tx, true);
+                    }),
+            ),
+            MenuEntry::Item(
+                MenuItem::new(t("reports:readiness.openReview"))
+                    .icon(&I::LIST_CHECKS)
+                    .on_select(|a| {
+                        a.wallets.imports.inbox.menu = None;
+                        a.navigate("/review");
+                    }),
+            ),
+        ];
+        if st.open() {
+            entries.push(MenuEntry::Item(
+                MenuItem::new(t("connections:inbox.clear"))
+                    .icon(&I::X)
+                    .on_select(|a| a.wallets.imports.inbox = State::default()),
+            ));
+        }
+        kit_menu::mount(
+            tk,
+            layer,
+            "inbox-actions-list",
+            "inbox-actions",
+            Placement::BottomEnd,
+            tk.r(0.25),
+            tk.r(14.),
+            entries,
+            Rc::new(|a| a.wallets.imports.inbox.menu = None),
+        );
+    }
+    line.child(
+        button::icon_button(
+            tk,
+            "inbox-files",
+            Variant::Ghost,
+            tk.r(2.),
+            &I::FILE_UP,
+            tk.r(1.),
+            t("connections:inbox.add"),
+        )
+        .on_press(|a: &mut App, tx: &mut Tx| pick(a, tx, false)),
+    )
+    .child(
+        button::icon_button(
+            tk,
+            "inbox-actions",
+            Variant::Ghost,
+            tk.r(2.),
+            &I::ELLIPSIS,
+            tk.r(1.),
+            t("connections:inbox.moreActions"),
+        )
+        .menu_trigger(open, |a: &mut App| toggle_menu(a, Menu::Actions)),
+    )
+}
+
+fn outcome(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let st = &app.wallets.imports.inbox;
     let line = row()
-        .key("inbox-summary")
+        .key("inbox-done")
         .w_full()
-        .min_h(tk.r(2.5))
-        .px(tk.r(0.625))
-        .flex_wrap()
         .center_y()
-        .gap(tk.r(0.75));
-    let title = |s: String| {
-        text(s)
-            .font(tk.tbase(600.).features("'tnum' 1"))
-            .color(tk.fg)
-            .wrap()
-    };
-    let running = if importing(st) {
-        Some("connections:inbox.running")
-    } else {
-        st.undoing.then_some("connections:inbox.undoing")
-    };
-    if let Some(key) = running {
+        .flex_wrap()
+        .gap(tk.r(0.625));
+    if st.ticket.is_some() || st.picker.is_some() {
+        return line.child(status(app, tk)).child(cancel(tk));
+    }
+    if importing(st) || st.undoing {
+        let key = if st.undoing {
+            "connections:inbox.undoing"
+        } else {
+            "connections:inbox.running"
+        };
         return line.child(
             row()
                 .key("inbox-running")
@@ -1372,101 +1412,61 @@ fn summary(app: &App, tk: &Tk) -> El {
                 .gap(tk.r(0.625))
                 .role("status")
                 .child(crate::ui::loading(tk.r(1.), tk.muted_fg).a11y_hidden())
-                .child(title(t(key))),
+                .child(strong(tk, t(key))),
         );
     }
     let left = if st.planning.is_some() { 0 } else { st.left() };
-    let asked = st.questions();
-    let imported = st.results.values().flatten().next().is_some();
-    let undone = left > 0 && st.all_undone();
-    let waiting = tc(
-        if undone {
-            "connections:inbox.undoneFiles"
-        } else {
-            "connections:inbox.left"
-        },
-        left,
-        &[],
-    );
     let total = st.total();
-    let mut words = Vec::new();
-    if imported && total.imported + total.updated > 0 {
-        words.push(counts(&total));
-    } else if left > 0 && !imported {
-        words.push(if undone {
-            t("connections:inbox.undone")
-        } else {
-            waiting.clone()
-        });
-    } else if imported {
-        words.push(t("connections:inbox.known"));
+    let mut parts = Vec::new();
+    if total.imported > 0 && total.updated > 0 {
+        parts.push(counts(&total));
+    } else if total.imported > 0 {
+        parts.push(tc("connections:inbox.importedCount", total.imported, &[]));
     }
-    if asked > 0 {
-        words.push(tc("connections:inbox.decide", asked, &[]));
+    if total.updated > 0 && total.imported == 0 {
+        parts.push(tc("connections:inbox.updated", total.updated, &[]));
     }
-    if words.is_empty() {
-        words.push(tc("connections:inbox.count", st.rows().len(), &[]));
+    if left > 0 {
+        parts.push(tc(
+            if st.all_undone() {
+                "connections:inbox.undoneFiles"
+            } else {
+                "connections:inbox.left"
+            },
+            left,
+            &[],
+        ));
     }
-    let held = st.held().len();
-    let line = line.child(
-        row()
-            .key("inbox-done")
-            .center_y()
-            .flex_wrap()
-            .gap(tk.r(0.75))
-            .child(title(words.join(" · ")).role("status"))
-            .children((imported && left > 0).then(|| muted(tk, waiting).key("inbox-left")))
-            .children((held > 0).then(|| {
-                let open = st.reviewing;
-                button_trailing(
-                    tk,
-                    "inbox-review",
-                    Variant::Link,
-                    Size::Sm,
-                    None,
-                    &tc("connections:inbox.held", held, &[]),
-                    if open {
-                        &I::CHEVRON_UP
-                    } else {
-                        &I::CHEVRON_DOWN
-                    },
-                    true,
-                )
-                .px(0.)
-                .expanded(open)
-                .on_press(|a: &mut App| a.wallets.imports.inbox.reviewing ^= true)
-            })),
-    );
-    let mut actions = row().key("inbox-actions").center_y().gap(tk.r(0.75));
-    let idle = !st.working();
-    if imported && idle {
-        actions = actions.child(
-            button(
-                tk,
-                "inbox-open-review",
-                Variant::Link,
-                Size::Sm,
-                Some(&I::LIST_CHECKS),
-                &t("reports:readiness.openReview"),
-                true,
-            )
-            .role("link")
-            .on_press(|a: &mut App| a.navigate("/review")),
+    if parts.is_empty() {
+        parts.push(
+            if st.questions() > 0 || st.results.values().flatten().any(|e| e.held > 0) {
+                t("connections:inbox.needInput")
+            } else if st.results.values().flatten().any(|e| e.idle()) {
+                t("connections:inbox.known")
+            } else {
+                tc("connections:inbox.count", st.rows().len(), &[])
+            },
         );
     }
-    if imported && total.imported > 0 {
-        actions = actions.child(transactions(st, tk));
-    }
+    let mut line = line
+        .child(
+            text(parts.join(" · "))
+                .font(tk.tlg(600.))
+                .color(tk.fg)
+                .wrap()
+                .role("status"),
+        )
+        .child(row().grow(1.));
     if !st.runs.is_empty() {
-        actions = actions.child(
+        line = line.child(
             button(
                 tk,
                 "inbox-undo",
-                Variant::Outline,
+                Variant::Ghost,
                 Size::Sm,
                 Some(&I::ROTATE_CCW),
                 &t("connections:inbox.undo"),
-                idle,
+                !st.working(),
             )
             .on_press(batch::undo),
         );
@@ -1477,7 +1477,7 @@ fn summary(app: &App, tk: &Tk) -> El {
         } else {
             "connections:inbox.importAgain"
         };
-        actions = actions.child(
+        line = line.child(
             button(
                 tk,
                 "inbox-import",
@@ -1485,12 +1485,14 @@ fn summary(app: &App, tk: &Tk) -> El {
                 Size::Sm,
                 None,
                 &t(label),
-                idle,
+                !st.working(),
             )
             .on_press(batch::go),
         );
+    } else if total.imported > 0 && !st.working() {
+        line = line.child(transactions(st, tk));
     }
-    line.child(row().key("inbox-gap").grow(1.)).child(actions)
+    actions(app, tk, line, layer)
 }
 
 /// The way to what was imported: the one wallet's transactions, or all.
@@ -1506,13 +1508,14 @@ fn transactions(st: &State, tk: &Tk) -> El {
         }
         _ => "/transactions".to_owned(),
     };
-    button(
+    button_trailing(
         tk,
         "inbox-transactions",
-        Variant::Link,
+        Variant::Outline,
         Size::Sm,
         None,
         &t("connections:inbox.transactions"),
+        &I::ARROW_RIGHT,
         true,
     )
     .role("link")
@@ -1528,7 +1531,28 @@ fn more(app: &mut App) {
 
 fn files(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let st = &app.wallets.imports.inbox;
-    let rows = st.rows();
+    let mut rows = st.rows();
+    rows.retain(|i| st.question_from(i).is_none());
+    let receipt = |item: &Item| match st.status(item) {
+        Status::Done(_) => true,
+        Status::Planned(entry) => entry.idle(),
+        _ => false,
+    };
+    let completed = rows.iter().filter(|item| receipt(item)).count();
+    let single = (completed == 1)
+        .then(|| {
+            rows.iter()
+                .find(|item| receipt(item))
+                .and_then(|item| provider(app, item))
+        })
+        .flatten();
+    let expanded = st.receipts
+        || rows
+            .iter()
+            .any(|item| receipt(item) && st.opened.as_ref() == Some(&item.key()));
+    if !expanded {
+        rows.retain(|item| !receipt(item));
+    }
     let width = cx.layout_size("inbox-rows").map_or(tk.r(60.), |[w, _]| w);
     let shown = rows.len().min(st.shown.max(PAGE));
     let mut list = col()
@@ -1546,7 +1570,58 @@ fn files(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         }
         list = list.child(file_row(app, cx, tk, layer, item, width));
     }
-    list.children((shown < rows.len()).then(|| crate::ui::more::end("inbox", shown, more)))
+    let mut block = col().w_full().gap(tk.r(0.5));
+    if completed > 0 {
+        let extra = st
+            .results
+            .values()
+            .flatten()
+            .flat_map(|e| &e.left_out)
+            .map(|r| r.count)
+            .sum::<usize>();
+        let mut label = tc("connections:inbox.receipts", completed, &[]);
+        if let Some(name) = single {
+            label = format!("{name} · {label}");
+        }
+        if extra > 0 {
+            label.push_str(&format!(
+                " · {}",
+                tc("connections:inbox.omitted", extra, &[])
+            ));
+        }
+        block = block.child(
+            row().child(
+                button_trailing(
+                    tk,
+                    "inbox-receipts",
+                    Variant::Link,
+                    Size::Sm,
+                    None,
+                    &label,
+                    if expanded {
+                        &I::CHEVRON_UP
+                    } else {
+                        &I::CHEVRON_DOWN
+                    },
+                    true,
+                )
+                .px(0.)
+                .expanded(expanded)
+                .on_press(move |a: &mut App| {
+                    let st = &mut a.wallets.imports.inbox;
+                    st.receipts = !expanded;
+                    if expanded {
+                        st.opened = None;
+                        st.edit = None;
+                        st.menu = None;
+                    }
+                }),
+            ),
+        );
+    }
+    block.child(
+        list.children((shown < rows.len()).then(|| crate::ui::more::end("inbox", shown, more))),
+    )
 }
 
 /// Names shown for one reason before the rest is a number.
@@ -1681,60 +1756,6 @@ fn problems(app: &App, tk: &Tk) -> Vec<El> {
     out
 }
 
-/// The page's own actions once there is a list: more files, or start over.
-pub(in crate::wallets::imports) fn actions(app: &App, tk: &Tk) -> Vec<El> {
-    let st = &app.wallets.imports.inbox;
-    if st.rows().is_empty() || app.prefs.hide_sensitive() {
-        return vec![];
-    }
-    if st.ticket.is_some() || st.picker.is_some() {
-        return vec![status(app, tk), cancel(tk)];
-    }
-    if st.working() {
-        return vec![];
-    }
-    let mut out = vec![];
-    if st.open() {
-        out.push(
-            button(
-                tk,
-                "inbox-clear",
-                Variant::Ghost,
-                Size::Sm,
-                None,
-                &t("connections:inbox.clear"),
-                true,
-            )
-            .on_press(|a: &mut App| a.wallets.imports.inbox = State::default()),
-        );
-    }
-    out.push(
-        button::icon_button(
-            tk,
-            "inbox-folder",
-            Variant::Outline,
-            tk.r(2.),
-            &I::FOLDER_OPEN,
-            tk.r(0.875),
-            t("connections:inbox.addFolder"),
-        )
-        .on_press(|a: &mut App, tx: &mut Tx| pick(a, tx, true)),
-    );
-    out.push(
-        button(
-            tk,
-            "inbox-files",
-            Variant::Outline,
-            Size::Sm,
-            Some(&I::PLUS),
-            &t("connections:inbox.add"),
-            true,
-        )
-        .on_press(|a: &mut App, tx: &mut Tx| pick(a, tx, false)),
-    );
-    out
-}
-
 fn cancel(tk: &Tk) -> El {
     button(
         tk,
@@ -1765,7 +1786,7 @@ fn status(app: &App, tk: &Tk) -> El {
         .child(text(t(key)).font(tk.tsm(400.)).color(tk.muted_fg))
 }
 
-/// The start of the page, above the sources.
+/// The whole page accepts a drop, including the space outside this target.
 fn start(app: &App, tk: &Tk) -> El {
     let st = &app.wallets.imports.inbox;
     let words = col()
@@ -1814,22 +1835,11 @@ fn start(app: &App, tk: &Tk) -> El {
                     .on_press(move |a: &mut App, tx: &mut Tx| pick(a, tx, folder)),
             );
         }
-        actions = actions.child(
-            button(
-                tk,
-                "inbox-table",
-                Variant::Outline,
-                Size::Sm,
-                Some(&I::FILE_SPREADSHEET),
-                &t("connections:catalog.sources.generic-ledger.title"),
-                true,
-            )
-            .on_press(|a: &mut App, tx: &mut Tx| super::pick_table(a, tx, None)),
-        );
     }
     col()
         .key("inbox-drop")
         .w_full()
+        .min_h(tk.r(18.))
         .center()
         .padding(tk.r(2.))
         .radius(tk.r(0.75))
@@ -1846,14 +1856,9 @@ fn start(app: &App, tk: &Tk) -> El {
                 .gap(tk.r(1.25))
                 .max_w(tk.r(40.))
                 .child(words)
-                .child(actions),
+                .child(actions)
+                .children(crate::settings::prices::offline_note(app, tk)),
         )
-}
-
-/// Whether files are being worked on or shown: then the page is theirs alone.
-pub(in crate::wallets::imports) fn listing(app: &App) -> bool {
-    let st = &app.wallets.imports.inbox;
-    !app.prefs.hide_sensitive() && (st.ticket.is_some() || !st.rows().is_empty())
 }
 
 /// The page under its header.
@@ -1877,11 +1882,45 @@ pub(in crate::wallets::imports) fn view(
         return body
             .children(empty.then(|| muted(tk, t("connections:inbox.empty")).role("status")))
             .children(foot(app, tk))
-            .child(start(app, tk));
+            .child(
+                row()
+                    .w_full()
+                    .justify_center()
+                    .pt(tk.r(6.))
+                    .child(start(app, tk).max_w(tk.r(40.))),
+            );
     }
     statement::dialog(app, tk, layer);
     let held = st.held();
-    let reviewing = st.reviewing && !held.is_empty() && !importing(st) && !st.undoing;
+    let show = !held.is_empty() && !importing(st) && !st.undoing;
+    let reviewing = show && (st.reviewing || held.len() <= 3);
+    let expand = (show && held.len() > 3).then(|| {
+        row().child(
+            button_trailing(
+                tk,
+                "inbox-review",
+                Variant::Link,
+                Size::Sm,
+                None,
+                &tc("connections:inbox.held", held.len(), &[]),
+                if reviewing {
+                    &I::CHEVRON_UP
+                } else {
+                    &I::CHEVRON_DOWN
+                },
+                true,
+            )
+            .px(0.)
+            .expanded(reviewing)
+            .on_press(|a: &mut App| a.wallets.imports.inbox.reviewing ^= true),
+        )
+    });
+    let overflow = st
+        .results
+        .values()
+        .flatten()
+        .any(|e| e.held > e.held_rows.len());
+
     let review = reviewing.then(|| {
         col()
             .key("inbox-reviewing")
@@ -1891,9 +1930,27 @@ pub(in crate::wallets::imports) fn view(
             .fill(tk.card)
             .child(held_rows(app, tk, "all", held.into_iter()))
     });
-    body.child(summary(app, tk))
+    body.child(outcome(app, tk, layer))
+        .children(expand)
         .children(review)
+        .children(overflow.then(|| {
+            row().child(
+                button(
+                    tk,
+                    "inbox-overflow",
+                    Variant::Link,
+                    Size::Sm,
+                    None,
+                    &t("review:checks.moreImports"),
+                    true,
+                )
+                .role("link")
+                .on_press(|a: &mut App| a.navigate(crate::review::REVIEW_QUEUE)),
+            )
+        }))
+        .children(crate::settings::prices::import_status(app, tk))
         .child(files(app, cx, tk, layer))
+        .children(crate::settings::prices::offline_note(app, tk))
         .children(foot(app, tk))
 }
 
@@ -1955,8 +2012,8 @@ fn drop_target(tk: &Tk, page: El, over: bool) -> El {
     )
 }
 
-/// The receipt is owned by Smart Import. Review can show its first question,
-/// but only the original page handles decisions and the undo for this drop.
+/// Review can answer the first three questions on the Smart Import receipt.
+/// The full receipt and undo stay on the original page.
 pub(crate) fn review_card(app: &App, tk: &Tk) -> Option<El> {
     let st = &app.wallets.imports.inbox;
     if app.route.path() != "/review" || app.locked || app.switching() || st.undoing {
@@ -1995,32 +2052,28 @@ pub(crate) fn review_card(app: &App, tk: &Tk) -> Option<El> {
     if hidden {
         return Some(card);
     }
-    if let Some(&(first, wallet)) = rows.first() {
-        let detail = format!(
-            "{} · {} · {}",
-            wallet,
-            day(&first.date),
-            signed_amount(first)
+    if !rows.is_empty() {
+        // Use the receipt's own decisions here too. Keep large drops from
+        // pushing every other review question off the first screen.
+        card = card.child(held_rows(app, tk, "review", rows.iter().copied().take(3)));
+    }
+    if rows.len() > 3 {
+        card = card.child(
+            row().child(
+                button_trailing(
+                    tk,
+                    "rv-open-import",
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
+                    &t("review:checks.openImport"),
+                    &I::ARROW_RIGHT,
+                    true,
+                )
+                .role("link")
+                .on_press(open_review),
+            ),
         );
-        card = card
-            .child(strong(tk, detail).wrap())
-            .child(muted(tk, held_why(first)).wrap())
-            .child(
-                row().child(
-                    button_trailing(
-                        tk,
-                        "rv-open-import",
-                        Variant::Outline,
-                        Size::Sm,
-                        None,
-                        &t("review:checks.openImport"),
-                        &I::ARROW_RIGHT,
-                        true,
-                    )
-                    .role("link")
-                    .on_press(open_review),
-                ),
-            );
     }
     if more {
         card = card.child(

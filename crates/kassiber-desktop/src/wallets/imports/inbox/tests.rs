@@ -93,7 +93,10 @@ fn plan(items: Vec<Value>, decisions: Vec<Value>) -> Value {
 
 /// Two exports in one folder, read and planned, with their import on its way.
 fn two() -> App {
-    let mut a = start();
+    two_in(start())
+}
+
+fn two_in(mut a: App) -> App {
     drop_in(&mut a, &["/exports"]);
     let files = json!([ready(1, "bitstamp_csv"), ready(2, "cointracking_csv")]);
     deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
@@ -290,6 +293,7 @@ fn held(a: &mut App) -> Vec<String> {
 #[test]
 fn held_rows_are_answered_on_the_page() {
     let mut a = holding();
+    assert!(st(&mut a).reviewing);
     assert_eq!(held(&mut a), ["t1", "t2", "t3"]);
     batch::settle(&mut a, "t1", false);
     batch::settle(&mut a, "t1", true);
@@ -324,7 +328,7 @@ fn a_held_row_without_another_is_simply_counted() {
     let mut answer = done(&[1, 2], "u1");
     answer["items"][0]["held"] = json!(1);
     answer["items"][0]["held_rows"] = json!([{"transaction_id":"t1","date":"2024-01-02",
-        "direction":"inbound","amount":"0.02","asset":"BTC","reason":"covered","other":null}]);
+        "direction":"inbound","amount":"0.02","asset":"BTC","reason":"order","other":null}]);
     deliver(&mut a, APPLY, answer);
     batch::settle(&mut a, "t1", true);
     let scope = a.expected_scope();
@@ -666,9 +670,114 @@ fn the_missing_bisq_export_joins_the_list() {
     deliver(&mut a, PLAN, plan(vec![], zones.to_vec()));
     let list = st(&mut a);
     assert_eq!(list.questions(), 1);
-    let from = list.zone_from(list.item(2).unwrap());
+    let from = list.question_from(list.item(2).unwrap());
     assert_eq!(from.map(|i| i.index), Some(1));
-    assert!(list.zone_from(list.item(1).unwrap()).is_none());
+    assert!(list.question_from(list.item(1).unwrap()).is_none());
+}
+
+#[cfg(feature = "tooling")]
+#[test]
+fn bisq_imports_without_a_clock_prompt_and_undo_allows_a_correction() {
+    let size = (920., 700.);
+    let spec = rune::AppSpec::new("imports", size, start, |a, cx| {
+        super::super::view(a, cx, &a.tk(), &mut Vec::new())
+    });
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.state.onboarding.identity = Some(Default::default());
+    rt.frame(1. / 60.);
+    let items = || {
+        [1, 2].map(|n| {
+            let mut item = planned(n, "bisq_csv", "Bisq", Some("w1"));
+            item["export_group"] = json!([1, 2]);
+            item["timezone"] = json!("Europe/Vienna");
+            item
+        })
+    };
+    rt.update(move |a, _| {
+        drop_in(a, &["/exports"]);
+        let files = [1, 2].map(|n| ready(n, "bisq_csv"));
+        deliver(a, KIND, json!({"files":files,"truncated":false}));
+        deliver(a, PLAN, plan(items().to_vec(), vec![]));
+        assert_eq!(sent(a, APPLY)[0]["selected"], json!([1, 2]));
+        deliver(a, APPLY, json!({"items":items(),"undo":"u1"}));
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("inbox-need-1").is_none());
+    rt.click("inbox-receipts");
+    rt.frame(1. / 60.);
+    rt.click("inbox-file-1");
+    rt.frame(1. / 60.);
+    assert!(rt.find("inbox-clock-1").is_some());
+    rt.click("inbox-undo");
+    rt.update(move |a, _| {
+        deliver(a, UNDO, json!({"removed":3}));
+        deliver(a, PLAN, plan(items().to_vec(), vec![]));
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("inbox-zone-1").is_some());
+    rt.click("inbox-zone-1");
+    rt.frame(1. / 60.);
+    assert_eq!(
+        rt.state.wallets.imports.inbox.menu,
+        Some(list::Menu::Zone(1))
+    );
+    rt.update(|a, _| batch::choose(a, 1, |c| c.timezone = Some("UTC".into())));
+    assert_eq!(sent(&rt.state, APPLY).len(), 1);
+    assert_eq!(
+        sent(&rt.state, PLAN).last().unwrap()["choices"],
+        json!([{"index":1,"timezone":"UTC"},{"index":2,"timezone":"UTC"}])
+    );
+}
+
+#[test]
+fn provider_exports_that_need_correction_stay_in_smart_import() {
+    for format in [
+        "kraken_csv",
+        "river_csv",
+        "bitstamp_csv",
+        "cointracking_csv",
+        "relai_csv",
+        "bisq_csv",
+        "strike_csv",
+        "coinosv3_csv",
+    ] {
+        for need in [Some("review"), Some("setup"), Some("rows"), None] {
+            let mut a = start();
+            drop_in(&mut a, &["/export-1.csv"]);
+            let files = [ready(1, format)];
+            deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+            let questions = need
+                .into_iter()
+                .map(|n| json!({"index":1,"need":n}))
+                .collect();
+            deliver(&mut a, PLAN, plan(vec![], questions));
+            let list = st(&mut a);
+            assert!(matches!(
+                list.status(list.item(1).unwrap()),
+                batch::Status::Needs(Need::Rows, _)
+            ));
+            open_file(&mut a, 1);
+            assert!(!a.ov.add_open);
+            assert!(sent(&a, APPLY).is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_linked_bisq_pair_asks_for_its_wallet_once() {
+    let mut a = start();
+    drop_in(&mut a, &["/exports"]);
+    let files = [1, 2].map(|n| ready(n, "bisq_csv"));
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    let questions =
+        [1, 2].map(|n| json!({"index":n,"need":"wallet","wallets":["w1","w2"],"files":[1,2]}));
+    deliver(&mut a, PLAN, plan(vec![], questions.to_vec()));
+    assert_eq!(st(&mut a).questions(), 1);
+    batch::choose(&mut a, 1, |c| c.wallet = Some("w1".into()));
+    assert_eq!(
+        sent(&a, PLAN)[1]["choices"],
+        json!([{"index":1,"wallet":"w1"},{"index":2,"wallet":"w1"}])
+    );
 }
 
 /// Bisq's two exports ask for one time zone: one answer imports both.
@@ -1026,7 +1135,7 @@ fn every_undecided_file_names_its_one_need() {
         .iter()
         .filter_map(|f| f["index"].as_u64())
         .collect();
-    assert_eq!(bound, [1, 2, 3, 4, 5]);
+    assert_eq!(bound, [1, 2, 3, 4, 5, 6]);
     let decisions = vec![
         json!({"index":1,"need":"wallet","wallets":["w1","w2"]}),
         json!({"index":2,"need":"timezone"}),
@@ -1048,8 +1157,8 @@ fn every_undecided_file_names_its_one_need() {
             Some(Need::Timezone),
             Some(Need::Overlap),
             Some(Need::Rows),
-            // The core left it to individual review without a reason.
-            Some(Need::Setup),
+            // Missing decisions stay on the page.
+            Some(Need::Rows),
             Some(Need::Columns),
             Some(Need::Review),
             Some(Need::Review),
@@ -1086,7 +1195,7 @@ fn todays_core_without_choices_still_plans_and_leads_on() {
     assert!(st.plan.as_ref().unwrap().wallets.is_none());
     assert!(matches!(
         st.status(st.item(2).unwrap()),
-        batch::Status::Needs(Need::Setup, _)
+        batch::Status::Needs(Need::Rows, _)
     ));
     assert_eq!(sent(&a, APPLY)[0]["selected"], json!([1]));
 }
@@ -1348,6 +1457,54 @@ fn a_setup_opens_with_the_file_already_in_it() {
     assert_eq!(a.wallets.add.form.bip329_file.text, "labels.jsonl");
 }
 
+#[cfg(feature = "tooling")]
+#[test]
+fn the_regular_file_picker_opens_unfamiliar_tables_without_a_connection() {
+    let size = (1024., 768.);
+    for (name, offline, blocked) in [
+        ("own.csv", false, false),
+        ("own.tsv", true, false),
+        ("own.xlsx", false, true),
+    ] {
+        let spec = rune::AppSpec::new("imports", size, start, |a, cx| {
+            list::view(a, cx, &a.tk(), &mut Vec::new())
+        });
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        rt.state.onboarding.identity = Some(Default::default());
+        price_book(&mut rt.state, "p", offline, blocked);
+        rt.frame(1. / 60.);
+        assert!(rt.find("inbox-files").is_some() && rt.find("inbox-folder").is_some());
+        assert!(rt.find("inbox-table").is_none());
+        assert_eq!(
+            rt.find("import-prices-offline").is_some(),
+            offline || blocked
+        );
+        rt.click("inbox-files");
+        assert!(rt.file_dialog_multiple());
+        let path = format!("/files/{name}");
+        rt.resolve_file_dialog_files(Some(vec![path.clone().into()]))
+            .unwrap();
+        rt.frame(1. / 60.);
+        assert!(rt.file_dialog().is_none());
+        let a = &mut rt.state;
+        let file = json!({"index":1,"name":name,"format":"generic_ledger",
+            "status":"needs_input","reason":"map_columns","digest":"hash-1"});
+        deliver(a, KIND, json!({"files":[file],"truncated":false}));
+        deliver(
+            a,
+            PLAN,
+            plan(vec![], vec![json!({"index":1,"need":"columns"})]),
+        );
+        assert_eq!(a.route.path(), columns::ROUTE);
+        assert_eq!(
+            sent(a, "ui.wallets.table_match"),
+            [&json!({"source_file":path,"expected_scope":a.expected_scope()})]
+        );
+        assert!(!a.ov.add_open && sent(a, APPLY).is_empty());
+        assert!(sent(a, "ui.rates.history.fetch").is_empty());
+    }
+}
+
 #[test]
 fn dropping_a_single_unfamiliar_csv_goes_straight_to_columns_without_a_connection() {
     for route in ["/imports", "/connections"] {
@@ -1358,6 +1515,11 @@ fn dropping_a_single_unfamiliar_csv_goes_straight_to_columns_without_a_connectio
         let file = json!({"index":1,"name":"otc.csv","format":"generic_ledger",
             "status":"needs_input","reason":"map_columns","digest":"hash-1"});
         deliver(&mut a, KIND, json!({"files":[file],"truncated":false}));
+        deliver(
+            &mut a,
+            PLAN,
+            plan(vec![], vec![json!({"index":1,"need":"columns"})]),
+        );
         assert_eq!(a.route.path(), columns::ROUTE);
         assert_eq!(
             sent(&a, "ui.wallets.table_match"),
@@ -1365,9 +1527,17 @@ fn dropping_a_single_unfamiliar_csv_goes_straight_to_columns_without_a_connectio
         );
         assert!(!a.ov.add_open && st(&mut a).go.is_none());
         assert!(sent(&a, "ui.wallets.ledger_preview").is_empty());
-        assert!(sent(&a, PLAN).is_empty() && sent(&a, APPLY).is_empty());
+        assert_eq!(sent(&a, PLAN).len(), 1);
+        assert!(sent(&a, APPLY).is_empty());
         a.navigate("/imports");
-        assert!(!poll(&mut a));
+        // Returning can refresh the plan, never the permission to import or navigate.
+        assert!(poll(&mut a));
+        deliver(
+            &mut a,
+            PLAN,
+            plan(vec![], vec![json!({"index":1,"need":"columns"})]),
+        );
+        assert_eq!(a.route.path(), "/imports");
         assert!(st(&mut a).item(1).is_some());
         assert_eq!(sent(&a, "ui.wallets.table_match").len(), 1);
         assert!(sent(&a, APPLY).is_empty());
@@ -1686,34 +1856,38 @@ fn a_table_imported_once_more_adds_to_its_row() {
     assert_eq!(choice.label.as_deref(), Some("otc"));
 }
 
-/// A file found in a folder has no path to sync from: its setup creates the wallet, imports the
-/// reviewed selection once and takes the file off the list.
 #[test]
-fn a_folder_file_set_up_by_hand_is_imported_once_from_its_selection() {
-    const CREATE: &str = "ui.wallets.create";
-    const FILE: &str = "ui.wallets.import_file";
+fn remembered_tables_follow_the_same_bound_plan_for_files_and_folders() {
+    for path in ["/private/otc.csv", "/private"] {
+        let mut a = start();
+        drop_in(&mut a, &[path]);
+        let file = json!({"index":1,"name":"otc.csv","format":"generic_ledger",
+            "status":"needs_input","reason":"map_columns","digest":"hash-1"});
+        deliver(&mut a, KIND, json!({"files":[file],"truncated":false}));
+        assert_eq!(
+            sent(&a, PLAN)[0]["files"],
+            json!([{"index":1,"digest":"hash-1"}])
+        );
+        deliver(&mut a, PLAN, planned_table(1, Some("otc")));
+        assert_eq!(sent(&a, APPLY)[0]["selected"], json!([1]));
+        assert!(sent(&a, "ui.wallets.table_match").is_empty());
+        assert!(!a.ov.add_open);
+        assert_eq!(a.route.path(), "/imports");
+    }
+}
+
+#[test]
+fn an_empty_export_is_explained_without_a_question_or_wallet() {
     let mut a = start();
     drop_in(&mut a, &["/private"]);
-    let files = json!([ready(1, "river_csv"), ready(2, "bitstamp_csv")]);
+    let files = json!([
+        {"index":1,"format":"river_csv","status":"skipped","reason":"empty","rows":0},
+        {"index":2,"format":"kraken_csv","status":"skipped","reason":"no_movements","rows":3}
+    ]);
     deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
-    deliver(&mut a, PLAN, plan(vec![], vec![]));
-    open_file(&mut a, 1);
-    assert_eq!(a.wallets.add.form_for, "river");
-    assert_eq!(a.wallets.add.form.source_file.text, "export-1.csv");
-    a.wallets.add.form.label = rune::TextEdit::new("River");
-    crate::wallets::add::submit::submit(&mut a);
-    let create = sent(&a, CREATE)[0];
-    assert!(create.get("source_file").is_none() && create.get("inbox").is_none());
-    answered(&mut a, CREATE, json!({"id":"new","label":"River"}));
-    let import = sent(&a, FILE)[0];
-    assert!(import.get("source_file").is_none());
-    assert_eq!(
-        import["inbox"],
-        json!({"paths":["/private"],"index":1,"digest":"hash-1"})
-    );
-    answered(&mut a, FILE, json!({"imported":3,"skipped":0}));
-    assert!(st(&mut a).results.contains_key("hash-1"));
-    assert!(!st(&mut a).results.contains_key("hash-2"));
+    assert_eq!(st(&mut a).questions(), 0);
+    assert!(sent(&a, PLAN).is_empty() && sent(&a, APPLY).is_empty());
+    assert!(st(&mut a).go.is_none());
 }
 
 /// A setup that imported its file takes it off the list; closing it undone does not. Either way
@@ -1766,11 +1940,12 @@ fn review_keeps_a_route_to_rows_beyond_the_receipt_and_masks_details() {
     let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
     rt.update(|a, _| a.route = Route("/review".into()));
     rt.frame(1. / 60.);
-    assert!(rt.find("rv-open-import").is_some());
+    assert!(rt.find("inbox-count-review-t1").is_some());
+    assert!(rt.find("inbox-leave-review-t3").is_some());
     assert!(rt.find("rv-import-overflow").is_some());
     rt.update(|a, _| a.prefs.privacy = Privacy::HideAmounts);
     rt.frame(1. / 60.);
-    assert!(rt.find("rv-open-import").is_none());
+    assert!(rt.find("inbox-count-review-t1").is_none());
     assert!(rt.find("rv-import-overflow").is_none());
     let tree = rt.accessibility_json().to_string();
     assert!(!tree.contains("CoinTracking") && !tree.contains("BTC"));
@@ -1806,4 +1981,206 @@ fn review_reopens_the_same_questions_without_another_import() {
     assert!(st(&mut a).go.is_none());
     assert_eq!(sent(&a, APPLY).len(), 1);
     assert!(sent(&a, SETTLE).is_empty());
+}
+
+#[test]
+fn review_answers_the_actual_receipt_without_reimporting() {
+    let mut a = holding();
+    a.route = Route("/review".into());
+    batch::settle(&mut a, "not-in-the-receipt", true);
+    batch::settle(&mut a, "t1", false);
+    batch::settle(&mut a, "t1", true);
+    assert_eq!(
+        sent(&a, SETTLE),
+        [&json!({
+            "transaction": "t1", "excluded": true, "expected_scope": a.expected_scope()
+        })]
+    );
+    answered(&mut a, SETTLE, json!({"updated":true}));
+    assert_eq!(held(&mut a), ["t2", "t3"]);
+    assert_eq!(a.route.path(), "/review");
+    assert_eq!(sent(&a, APPLY).len(), 1);
+}
+
+fn price_book(a: &mut App, profile: &str, offline: bool, blocked: bool) {
+    for (kind, data) in [
+        (
+            "ui.profiles.snapshot",
+            json!({"activeWorkspaceId":"w", "activeProfileId":profile}),
+        ),
+        (
+            "ui.network.offline",
+            json!({"offline":offline, "environment_blocked":blocked}),
+        ),
+    ] {
+        a.reads.insert(
+            kind.into(),
+            Reply {
+                kind: kind.into(),
+                data,
+                error: None,
+                error_detail: Value::Null,
+                elapsed: Default::default(),
+            },
+        );
+    }
+}
+
+#[test]
+fn automatic_history_only_follows_a_changed_import_in_the_same_online_book() {
+    use crate::settings::prices;
+    const LOCAL: &str = "ui.rates.history.status";
+    const FETCH: &str = "ui.rates.history.fetch";
+    let need = |available| json!({"pairs":[{"pair":"ETH-EUR","available":available,"approximate":true,"transactions":2}]});
+    for case in [
+        "started_offline",
+        "allowed",
+        "before",
+        "rough",
+        "switch",
+        "offline",
+        "blocked",
+        "unknown_network",
+        "empty",
+        "locked",
+        "duplicate",
+    ] {
+        let mut a = start();
+        price_book(
+            &mut a,
+            if case == "before" { "before" } else { "p" },
+            case == "started_offline",
+            false,
+        );
+        let mut a = two_in(a);
+        price_book(&mut a, "p", false, false);
+        // Opening Review or Market data must never fetch.
+        prices::load(&mut a);
+        answered(&mut a, LOCAL, need(true));
+        assert!(sent(&a, FETCH).is_empty());
+        let mut data = done(&[1, 2], "u");
+        if case == "duplicate" {
+            for entry in data["items"].as_array_mut().unwrap() {
+                entry["imported"] = json!(0);
+                entry["updated"] = json!(0);
+            }
+        }
+        deliver(&mut a, APPLY, data);
+        match case {
+            "offline" => price_book(&mut a, "p", true, false),
+            "blocked" => price_book(&mut a, "p", false, true),
+            "switch" => price_book(&mut a, "another", false, false),
+            "unknown_network" => {
+                a.reads.remove("ui.network.offline");
+            }
+            "locked" => a.locked = true,
+            "duplicate" | "before" | "started_offline" => {
+                assert!(waiting(&a, LOCAL).is_empty());
+                assert!(sent(&a, FETCH).is_empty());
+                continue;
+            }
+            _ => {}
+        }
+        let status = if case == "empty" {
+            json!({"pairs":[]})
+        } else {
+            need(case != "rough")
+        };
+        answered(&mut a, LOCAL, status);
+        if case == "allowed" {
+            assert_eq!(
+                sent(&a, FETCH),
+                [&json!({"provider":"kraken","expected_scope":a.expected_scope()})]
+            );
+        } else {
+            assert!(sent(&a, FETCH).is_empty(), "{case}");
+        }
+    }
+}
+
+#[test]
+fn a_changed_import_fills_existing_gaps_once_and_refreshes_open_review() {
+    use crate::settings::prices;
+    let mut a = start();
+    price_book(&mut a, "p", false, false);
+    a.route = Route("/review".into());
+    crate::review::poll(&mut a, &mut rune::Tx::default());
+    let local = "ui.rates.history.status";
+    let fetch = "ui.rates.history.fetch";
+    answered(&mut a, local, json!({"pairs":[]}));
+    let before = sent(&a, "ui.journals.quarantine").len();
+    let book = prices::online_book(&a);
+    prices::after_import(&mut a, book);
+    answered(
+        &mut a,
+        local,
+        json!({"pairs":[{"pair":"ETH-EUR","available":true,"transactions":1}]}),
+    );
+    assert_eq!(sent(&a, fetch).len(), 1);
+    answered(
+        &mut a,
+        fetch,
+        json!({"pairs":[{"pair":"ETH-EUR","status":"loaded","transactions":1}],
+        "journals":{"result":{"auto_priced":1}}}),
+    );
+    assert_eq!(sent(&a, "ui.journals.quarantine").len(), before + 1);
+    answered(&mut a, local, json!({"pairs":[]}));
+    assert_eq!(sent(&a, fetch).len(), 1);
+}
+
+#[test]
+fn only_counting_a_held_row_checks_prices_again() {
+    for counts in [false, true] {
+        let mut a = holding();
+        a.route = Route("/review".into());
+        price_book(&mut a, "p", false, false);
+        batch::settle(&mut a, "t1", counts);
+        answered(&mut a, SETTLE, json!({"updated":true}));
+        assert_eq!(
+            waiting(&a, "ui.rates.history.status").len(),
+            usize::from(counts)
+        );
+    }
+}
+
+#[cfg(feature = "tooling")]
+#[test]
+fn smart_import_keeps_completed_files_out_of_the_way() {
+    let size = (920., 700.);
+    for scene in [scenes::scene_one, scenes::scene, scenes::scene_review] {
+        let spec = rune::AppSpec::new("imports", size, start, |a, cx| {
+            super::super::view(a, cx, &a.tk(), &mut Vec::new())
+        });
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        rt.state.onboarding.identity = Some(Default::default());
+        rt.frame(1. / 60.);
+        assert!(rt.find("inbox-drop").is_some());
+        assert!(rt.find("imports-sources").is_none());
+        rt.update(move |a, _| scene(a));
+        rt.frame(1. / 60.);
+        for key in [
+            "inbox-receipts",
+            "inbox-transactions",
+            "inbox-undo",
+            "inbox-files",
+        ] {
+            assert!(rt.find(key).is_some(), "{key}");
+        }
+        let st = &rt.state.wallets.imports.inbox;
+        let done = st.rows().into_iter().find(|i| st.done(i)).unwrap().index;
+        let file = format!("inbox-file-{done}");
+        assert!(rt.find(&file).is_none());
+        if !st.held().is_empty() {
+            assert!(rt.find("inbox-reviewing").is_some());
+        }
+        if st.questions() > 0 {
+            assert!(rt.find("inbox-need-1").is_some());
+        }
+        rt.click("inbox-receipts");
+        rt.frame(1. / 60.);
+        assert!(rt.find(&file).is_some());
+        rt.click("inbox-receipts");
+        rt.frame(1. / 60.);
+        assert!(rt.find(&file).is_none());
+    }
 }

@@ -11,6 +11,28 @@ fn review(a: &mut App) {
     super::prime(a);
 }
 
+/// SYNTHETIC: independent price gaps share one card.
+pub(super) fn missing_prices(a: &mut App) {
+    use serde_json::json;
+    let scope = a.expected_scope();
+    let reason = "missing_spot_price";
+    let coins = ["ETH", "SOL", "DOGE"];
+    let group = json!({"key":reason, "category":"missing_price", "reason":reason,
+        "blocks_reports":true, "root_count":coins.len(), "root_transaction_ids":coins,
+        "root_transaction_id":coins[0], "root_asset":coins[0], "actions":[{"kind":"set_price"}]});
+    let items = coins.map(|coin| {
+        json!({"transaction_id":coin,"group_key":reason,"asset":coin,
+        "amount":1,"direction":"inbound","wallet":"Spot","occurred_at":"2025-03-19T10:00:00Z",
+        "reason":reason,"category":"missing_price"})
+    });
+    a.review.rv.q.pages = vec![
+        json!({"summary":{"count":coins.len(),"group_count":1,"groups":[group],
+        "workspace_id":scope["workspace_id"],"profile_id":scope["profile_id"],
+        "fiat_currency":"EUR","reports_blocked":true},"items":items}),
+    ];
+    crate::settings::prices::scene_gaps(a);
+}
+
 fn clear(a: &mut App) {
     a.navigate("/review");
     super::prime(a);
@@ -133,6 +155,10 @@ pub const SCENES: &[crate::app::Scene] = &[
         review(a);
         super::state::set_waiting_shown(a, true);
         super::settle(a);
+    }),
+    ("review-missing-prices", |a| {
+        clear(a);
+        missing_prices(a);
     }),
     // The approximate-price card's exact prices being typed.
     ("review-prices", |a| {

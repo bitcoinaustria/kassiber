@@ -26,7 +26,7 @@ mod statement;
 #[cfg(test)]
 mod tests;
 
-pub(super) use list::{actions, dropping, listing, view};
+pub(super) use list::{dropping, view};
 pub(crate) use list::{dropping_on_list, review_card};
 pub(super) use scenes::*;
 
@@ -36,6 +36,8 @@ const TAG: &str = "wallets.inbox.preview";
 #[derive(Default)]
 pub(super) struct State {
     picker: Option<Arc<()>>,
+    /// The suggestion shown for this import, never applied on its own.
+    local_zone: std::sync::OnceLock<String>,
     ticket: Option<Reading>,
     paths: Vec<String>,
     preview: Option<Preview>,
@@ -57,6 +59,8 @@ pub(super) struct State {
     reviewing: bool,
     /// Every file left out is named, however many.
     all_named: bool,
+    /// Include receipts for files that need no decision.
+    receipts: bool,
     /// The table imported from its column page, by digest: that page waits for how it went.
     matching: Option<String>,
     /// Tables whose columns were matched, by digest, and their names.
@@ -67,6 +71,8 @@ pub(super) struct State {
     runs: Vec<batch::Run>,
     /// An import or its undo on its way: the answer still counts after leaving.
     applying: Option<Ticket>,
+    /// Book that dispatched the import. Its receipt cannot authorize another book.
+    applying_book: Option<String>,
     /// The user pressed Undo: every run goes, newest first.
     undoing: bool,
     renaming: Option<batch::Renaming>,
@@ -180,7 +186,7 @@ enum Need {
     /// Bisq's other export.
     Companion,
     Review,
-    /// Anything else: the source's own setup, with this file loaded.
+    /// A wallet or label file with its own setup.
     Setup,
 }
 
@@ -224,9 +230,9 @@ impl State {
         rows
     }
 
-    /// The file whose time zone answers for this one too.
-    fn zone_from(&self, item: &Item) -> Option<&Item> {
-        let same = self.same_zone(item.index);
+    /// The file that asks this shared question.
+    fn question_from(&self, item: &Item) -> Option<&Item> {
+        let same = self.same_question(item.index);
         let first = self.item(*same.first()?)?;
         (first.index != item.index).then_some(first)
     }
@@ -234,7 +240,7 @@ impl State {
     /// Questions the user has to answer.
     fn questions(&self) -> usize {
         let rows = self.rows().into_iter();
-        rows.filter(|i| self.asks(i) && self.zone_from(i).is_none())
+        rows.filter(|i| self.asks(i) && self.question_from(i).is_none())
             .count()
     }
 
@@ -340,6 +346,7 @@ impl State {
             runs: old.runs,
             statement: old.statement.filter(|_| old.applying.is_some()),
             applying: old.applying,
+            applying_book: old.applying_book,
             undoing: old.undoing,
             renaming: old.renaming,
             notice: old.notice,
@@ -638,6 +645,26 @@ impl Item {
         matches!(self.format.as_str(), "generic_ledger" | "csv" | "unknown")
     }
 
+    /// Only these files have a separate wallet or label workflow.
+    fn own_setup(&self) -> bool {
+        matches!(
+            self.format.as_str(),
+            "sparrow_wallet" | "bip329" | "wasabi_bundle"
+        )
+    }
+
+    fn fallback(&self) -> Need {
+        if self.generic_table() {
+            Need::Columns
+        } else if self.own_setup() {
+            Need::Setup
+        } else if self.statement() || self.format == "wallet_export" {
+            Need::Review
+        } else {
+            Need::Rows
+        }
+    }
+
     /// The digest that binds a file the plan can take.
     fn binding(&self) -> Option<&str> {
         self.digest
@@ -654,7 +681,7 @@ impl Item {
             _ if self.statement() => Some(Need::Review),
             "wallet_export" | "match_labels" => Some(Need::Review),
             "own_wallet_file" => Some(Need::Setup),
-            "map_columns" => Some(Need::Columns),
+            "map_columns" if self.format != "generic_ledger" => Some(Need::Columns),
             _ => None,
         }
     }
@@ -732,6 +759,9 @@ fn open_file(app: &mut App, index: usize) {
         let went = result.and_then(|e| e.wallet_id.clone());
         let to = went.map_or((chosen.wallet, chosen.label), |id| (Some(id), None));
         return columns::open_row(app, source, matched, to);
+    }
+    if !item.own_setup() {
+        return;
     }
     let file = match (path, name, selection) {
         _ if format == "sparrow_wallet" => None,
@@ -855,13 +885,20 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
         && !preview.truncated
         && let [item] = preview.files.as_slice()
         && item.candidate()
-        && item.apart() == Some(Need::Columns)
+        && item.reason == "map_columns"
         && item.digest.as_deref().is_some_and(|d| !d.is_empty())
         && st.paths.len() == 1
         && own_path(st, item).is_some()
     {
         let index = item.index;
-        st.go = None;
+        if item.binding().is_some() && batch::request(app) {
+            // Let the book recognize a previously confirmed table first.
+            if let Some(asked) = &mut app.wallets.imports.inbox.planning {
+                asked.open_columns = Some(index);
+            }
+            return;
+        }
+        app.wallets.imports.inbox.go = None;
         return open_file(app, index);
     }
     if !batch::request(app) {
@@ -878,6 +915,7 @@ fn source(app: &App, format: &str) -> Option<&'static crate::overview::add_conne
                 "bip329" => src.id == "bip329",
                 "wallet_export" | "sparrow_wallet" => src.id == "descriptor",
                 "coinosv3_csv" => src.id == "coinos",
+                "kraken_csv" => false,
                 _ => meta(src.id).source_format == Some(format),
             }
     })

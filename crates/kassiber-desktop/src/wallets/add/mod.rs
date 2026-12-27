@@ -222,7 +222,7 @@ impl Form {
             source_file: te(""),
             inbox: None,
             companion_file: te(""),
-            source_timezone: te(&local_time_zone()),
+            source_timezone: te(""),
             amount_includes_fee: None,
             samourai: [te(""), te(""), te(""), te("")],
             wasabi_mode: if m.source_format == Some("wasabi_bundle") {
@@ -658,15 +658,6 @@ pub(super) fn open_inbox_file(app: &mut App, source_id: &'static str, file: Opti
     } else {
         stm(app).form.source_file = TextEdit::new(&shown);
     }
-}
-
-/// The setup of a hardware wallet brand, as the picker's own tile opens it.
-pub(super) fn open_brand(app: &mut App, id: &'static str) {
-    if submitting(app) {
-        return;
-    }
-    open(app, None);
-    picker::open_device(app, id);
 }
 
 /// Whether [`open_addresses`] can take this address.

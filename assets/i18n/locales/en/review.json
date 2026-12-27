@@ -1,4 +1,6 @@
 {
+  "showPrices": "Show transactions or enter prices",
+  "hidePrices": "Hide transactions",
   "payments": {
     "title": "Trades from bank payments",
     "source": "Payments from",

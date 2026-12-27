@@ -253,3 +253,129 @@ fn a_parked_tab_keeps_no_bytes_and_payment_hashes_offer_none() {
     a.detail.open.as_mut().unwrap().record.as_mut().unwrap()["paymentMethod"] = json!("Lightning");
     assert!(!open(&a));
 }
+
+#[test]
+fn import_original_expands_in_place_and_drops_private_rows_on_lock() {
+    use crate::txdetail::originals;
+    fn deliver(a: &mut App, kind: &str, data: Value) {
+        let id = a
+            .pending
+            .iter()
+            .find(|(_, (tag, _, _))| *tag == originals::TAG)
+            .unwrap()
+            .0
+            .clone();
+        drop_answers(a);
+        answer(a, &id, kind, data);
+        a.pump();
+        assert!(!a.reads.contains_key(kind));
+    }
+    let size = (390., 810.);
+    let mut rt = rune::App::new(rune::AppSpec::new(
+        "tx-original",
+        size,
+        app,
+        |a: &App, _: &mut rune::Cx<App>| {
+            let o = a.detail.open.as_deref().unwrap();
+            crate::txdetail::tabs::details(a, &a.tk(), o, o.record.as_ref().unwrap(), 390.)
+        },
+    ))
+    .headless_runtime(size, rune::Env::new(true, 1.));
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    assert!(rt.find("txd-src-toggle").is_none());
+    let height = |a: &rune::Runtime<App>| {
+        a.elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some("txd-details-grid"))
+            .unwrap()
+            .rect[3]
+    };
+    let before = height(&rt);
+    rt.update(|a, _| {
+        let to = a.detail.open.as_ref().unwrap().target(Value::Null);
+        originals::read(a, &to);
+        deliver(
+            a,
+            "ui.attachments.import_sources",
+            json!({"encrypted":true,"sources":[
+                {"name":"example.csv","batch":"b","sha256":"sha","saved":true}
+            ]}),
+        );
+    });
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(rt.state.sent.len(), 1);
+    assert_eq!(height(&rt), before);
+    assert!(rt.find("txd-src-list").is_none());
+    assert!(rt.find("txd-src-save-0").is_none());
+    rt.click("txd-src-toggle");
+    assert_eq!(rt.state.sent[1].0, "ui.attachments.preview_original");
+    assert_eq!(rt.state.sent[1].1["transaction"], "row");
+    assert_eq!(rt.state.sent[1].1["expected_scope"]["profile_id"], "p");
+    rt.update(|a,_|deliver(a,"ui.attachments.preview_original",json!({"header":["ID","Amount"],"start":1,"end":2,"total":2,"matched":1,"rows":[{"number":2,"cells":["other","2"],"hit":false},{"number":3,"cells":["match","1"],"hit":true}]})));
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    assert!(rt.find("txd-evidence-hit-0").is_none());
+    assert!(rt.find("txd-evidence-hit-1").is_some());
+    assert!(rt.find("txd-src-save-0").is_some());
+    rt.update(|a, _| {
+        a.locked = true;
+        assert!(drop_stale(a));
+        a.locked = false;
+    });
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    assert!(rt.find("txd-evidence-hit-1").is_none());
+    assert!(rt.find("txd-src-list").is_none());
+    rt.update(|a, _| {
+        let to = a.detail.open.as_ref().unwrap().target(Value::Null);
+        originals::read(a, &to);
+        deliver(
+            a,
+            "ui.attachments.import_sources",
+            json!({"encrypted":true,"sources":[
+                {"name":"old.csv","saved":false}, {"name":"other.csv","saved":true}
+            ]}),
+        );
+    });
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(height(&rt), before);
+    assert!(rt.find("txd-src-find-0").is_none());
+    rt.click("txd-src-toggle");
+    rt.frame(1. / 60.);
+    assert!(rt.find("txd-src-find-0").is_some());
+    assert!(rt.find("txd-src-1").is_some());
+    rt.click("txd-src-toggle");
+    rt.frame(1. / 60.);
+    assert!(rt.find("txd-src-list").is_none());
+    assert_eq!(rt.state.sent.len(), 3);
+    rt.update(|a, _| {
+        let to = a.detail.open.as_ref().unwrap().target(Value::Null);
+        originals::read(a, &to);
+        deliver(
+            a,
+            "ui.attachments.import_sources",
+            json!({"encrypted":true,"sources":[
+                {"name":"same.csv","batch":"latest","sha256":"new","saved":true},
+                {"name":"same.csv","batch":"prior","sha256":"old","saved":true}
+            ]}),
+        );
+    });
+    // Let the previous list finish collapsing before measuring the grid.
+    rt.settle_all();
+    rt.frame(1. / 60.);
+    assert_eq!(height(&rt), before);
+    rt.click("txd-src-toggle");
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.sent.last().unwrap().1["batch"], "latest");
+    assert!(rt.find("txd-src-1").is_some());
+    rt.click("txd-src-1");
+    assert_eq!(rt.state.sent.last().unwrap().1["batch"], "prior");
+}

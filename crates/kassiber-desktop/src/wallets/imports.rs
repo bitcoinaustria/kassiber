@@ -1,13 +1,9 @@
-//! The Imports page is Smart Import (`inbox`): files dropped anywhere on it are imported at once
-//! and listed with what they brought. Below the drop area stand all sources, for a setup by hand. Sources set up by hand live in the Add wallet dialog, one quiet link away.
+//! Smart Import keeps the drop target and any remaining questions on one page.
 
-use rune::{Cx, El, KeyEvent, Tx, col, row, text};
+use rune::{Cx, El, KeyEvent, Tx, col};
 
 use crate::app::{App, Reply};
-use crate::i18n::t;
-use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::button::{self, Variant};
 
 mod inbox;
 mod sources;
@@ -21,31 +17,6 @@ pub(super) use inbox::{Table, import_table, importing_table, pick_table};
 pub(crate) use inbox::{dropping_on_list, finished, review_card};
 
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
-    let back = button::icon_button(
-        tk,
-        "imports-back",
-        Variant::Ghost,
-        tk.r(2.),
-        &I::ARROW_LEFT,
-        tk.r(1.),
-        t("review:imports.connections"),
-    )
-    .on_press(|a: &mut App| a.navigate("/connections"));
-    let title = text(t("connections:inbox.title"))
-        .font(tk.tlg(600.))
-        .color(tk.fg)
-        .role("heading");
-    let header = row()
-        .key("imports-header")
-        .w_full()
-        .flex_wrap()
-        .center_y()
-        .gap(tk.r(0.5))
-        .min_h(tk.r(2.))
-        .child(back)
-        .child(title)
-        .child(row().grow(1.))
-        .children(inbox::actions(app, tk));
     // Down to the panel's edge, so a file dropped anywhere lands on the page.
     let height = rune::memo::layout_size("app-main")
         .map(|[_, h]| h)
@@ -57,9 +28,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .padding(tk.page_pad())
         .gap(tk.section_gap())
         .fill(tk.background)
-        .child(header)
-        .child(inbox::view(app, cx, tk, layer))
-        .children((!inbox::listing(app)).then(|| sources::view(app, cx, tk)));
+        .items_center()
+        .child(inbox::view(app, cx, tk, layer).max_w(tk.r(56.)));
     inbox::dropping(app, tk, page)
 }
 

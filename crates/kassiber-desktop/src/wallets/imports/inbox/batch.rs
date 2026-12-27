@@ -4,6 +4,7 @@
 //! plan's token. A refusal, a lost answer or an Undo stops the files until the user acts again.
 use super::*;
 use crate::app::ToastTone;
+use crate::settings::prices;
 use crate::shell::maint;
 
 const PLAN: &str = "ui.wallets.inbox_plan";
@@ -29,6 +30,8 @@ pub(super) struct Entry {
     /// Its wallet stopped reading its saved file: a refresh would book rows twice.
     #[serde(default)]
     pub sync_stopped: bool,
+    /// The clock resolved by the core and bound to this plan.
+    pub timezone: Option<String>,
     /// Files imported only together with this one.
     #[serde(default)]
     pub export_group: Vec<usize>,
@@ -131,6 +134,8 @@ pub(super) struct Decision {
     #[serde(default)]
     pub wallets: Vec<String>,
     #[serde(default)]
+    files: BTreeSet<usize>,
+    #[serde(default)]
     pub detail: Detail,
 }
 
@@ -175,6 +180,8 @@ pub(super) struct Plan {
 
 /// A plan on its way, and the exact request it answers.
 pub(super) struct Asked {
+    /// Only a fresh single-file drop may navigate when the plan comes back.
+    pub(super) open_columns: Option<usize>,
     ticket: Ticket,
     args: Value,
 }
@@ -188,6 +195,7 @@ pub(super) struct Run {
 /// Whether a held row counts, on its way.
 pub(super) struct Answering {
     ticket: Ticket,
+    price_book: Option<String>,
     pub row: String,
 }
 
@@ -260,7 +268,7 @@ impl State {
             }
             if let Some(d) = plan.decisions.iter().find(|d| d.index == item.index) {
                 let need = match d.need() {
-                    Need::Review | Need::Setup if item.generic_table() => Need::Columns,
+                    Need::Review | Need::Setup => item.apart().unwrap_or_else(|| item.fallback()),
                     other => other,
                 };
                 return Status::Needs(need, Some(d));
@@ -273,14 +281,7 @@ impl State {
         if self.binding(item).is_some() && !asked.is_some_and(|p| p.about.contains(&item.index)) {
             Status::Waiting
         } else {
-            Status::Needs(
-                if item.generic_table() {
-                    Need::Columns
-                } else {
-                    Need::Setup
-                },
-                None,
-            )
+            Status::Needs(item.fallback(), None)
         }
     }
 
@@ -406,16 +407,38 @@ impl State {
         group.chain([index]).collect()
     }
 
-    /// The files that ask for the same time zone: a program's exports are written on one computer.
-    pub(super) fn same_zone(&self, index: usize) -> BTreeSet<usize> {
-        let asks = |i: &&Item| matches!(self.status(i), Status::Needs(Need::Timezone, _));
-        let Some(item) = self.item(index).filter(asks) else {
+    /// One time zone per exporter. A Bisq trade history and its companion
+    /// also share one wallet, but only when the plan explicitly links them.
+    pub(super) fn same_question(&self, index: usize) -> BTreeSet<usize> {
+        let Some(item) = self.item(index) else {
             return BTreeSet::new();
         };
-        let rows = self.rows().into_iter().filter(asks);
-        rows.filter(|i| i.format == item.format)
-            .map(|i| i.index)
-            .collect()
+        match self.status(item) {
+            Status::Needs(Need::Timezone, _) => self
+                .rows()
+                .into_iter()
+                .filter(|i| {
+                    i.format == item.format
+                        && matches!(self.status(i), Status::Needs(Need::Timezone, _))
+                })
+                .map(|i| i.index)
+                .collect(),
+            Status::Needs(Need::Wallet, Some(d)) if item.format == "bisq_csv" => {
+                let shares = |n: &usize| {
+                    let Some(other) = self.item(*n).filter(|i| i.format == item.format) else {
+                        return false;
+                    };
+                    matches!(self.status(other), Status::Needs(Need::Wallet, Some(other))
+                        if other.files == d.files && other.wallets == d.wallets)
+                };
+                if d.files.len() == 2 && d.files.contains(&index) && d.files.iter().all(shares) {
+                    d.files.clone()
+                } else {
+                    BTreeSet::new()
+                }
+            }
+            _ => BTreeSet::new(),
+        }
     }
 
     /// Those of them that share its wallet, so a choice is for all of them.
@@ -500,7 +523,11 @@ pub(super) fn request(app: &mut App) -> bool {
     }
     let Some(args) = args(app) else { return false };
     let ticket = app.send_ticket(PLAN, args.clone(), PLAN_TAG);
-    app.wallets.imports.inbox.planning = Some(Asked { ticket, args });
+    app.wallets.imports.inbox.planning = Some(Asked {
+        ticket,
+        args,
+        open_columns: None,
+    });
     true
 }
 
@@ -527,7 +554,7 @@ pub(super) fn choose(app: &mut App, index: usize, change: impl Fn(&mut Choice)) 
     };
     let answer = st.asks(item);
     let mut linked = st.together(index);
-    linked.extend(st.same_zone(index));
+    linked.extend(st.same_question(index));
     let linked = st.keys(linked);
     let st = &mut app.wallets.imports.inbox;
     let before = st.choices.clone();
@@ -573,6 +600,7 @@ fn proceed(app: &mut App) {
     req["token"] = json!(plan.token);
     req["confirm"] = json!(true);
     let ticket = app.send_ticket(APPLY, req, APPLY_TAG);
+    app.wallets.imports.inbox.applying_book = prices::online_book(app);
     // Consume on dispatch. A refusal or lost response always needs a new plan and a new go.
     renew(app);
     let st = &mut app.wallets.imports.inbox;
@@ -687,21 +715,34 @@ fn look_again(app: &mut App) {
 /// repeat, counting means both are real.
 pub(super) fn settle(app: &mut App, row: &str, counts: bool) {
     let st = &app.wallets.imports.inbox;
-    if !active(app) || st.working() || st.answering.iter().any(|a| a.row == row) {
+    let on_review = app.route.path() == "/review" && free(app);
+    if !(active(app) || on_review)
+        || moved(app)
+        || st.working()
+        || st.answering.iter().any(|a| a.row == row)
+    {
         return;
     }
     let mut args =
         json!({"transaction":row,"excluded":!counts,"expected_scope":app.expected_scope()});
-    let held = st.held().into_iter().find(|(h, _)| h.transaction_id == row);
-    if counts && held.is_some_and(|(h, _)| h.other.is_some()) {
+    let Some((held, _)) = st.held().into_iter().find(|(h, _)| h.transaction_id == row) else {
+        return;
+    };
+    if counts && held.other.is_some() {
         args["keep_other"] = json!(true);
     }
     // Several rows are answered in a row, and each answer finds its own.
+    let price_book = if counts {
+        prices::online_book(app)
+    } else {
+        None
+    };
     let (_, ticket) = app.send_independent(SETTLE, args, SETTLE_TAG);
     let st = &mut app.wallets.imports.inbox;
     st.notice = None;
     st.answering.push(Answering {
         ticket,
+        price_book,
         row: row.to_owned(),
     });
 }
@@ -736,6 +777,7 @@ fn settled(app: &mut App, r: &Reply) {
             Some("inbox-settle"),
         );
     }
+    prices::after_import(app, done.price_book);
     app.refresh_reads();
 }
 
@@ -864,11 +906,19 @@ fn planned(app: &mut App, r: &Reply) {
         request(app);
         return;
     }
+    let open_columns = asked.open_columns.filter(|_| may_go(app));
     let plan = checked_plan(app, r, asked.args);
     let st = &mut app.wallets.imports.inbox;
     match (plan, st.before.take()) {
         (Some(plan), _) => {
             st.plan = Some(plan);
+            if let Some(index) = open_columns
+                && let Some(item) = st.item(index)
+                && matches!(st.status(item), Status::Needs(Need::Columns, Some(_)))
+            {
+                st.go = None;
+                return open_file(app, index);
+            }
             if let Some(asks) = st.matching_asks() {
                 // Its page asks. Nothing was stored.
                 st.go = None;
@@ -923,6 +973,7 @@ fn applied(app: &mut App, r: &Reply) {
     }
     let st = &mut app.wallets.imports.inbox;
     st.applying = None;
+    let book = st.applying_book.take();
     if r.error.is_some() || r.kind != APPLY {
         let (notice, words) = if lost(r, APPLY) {
             (Notice::Lost, "connections:inbox.lost")
@@ -979,6 +1030,7 @@ fn applied(app: &mut App, r: &Reply) {
         st.opened = matching;
     }
     st.behind = maint::journal_step_needs_attention(&r.data["journals"]);
+    st.reviewing = matches!(st.held().len(), 1..=3);
     if let Some(journals) = r.data.get("journals") {
         maint::record_journal_step(app, journals);
     }
@@ -991,6 +1043,13 @@ fn applied(app: &mut App, r: &Reply) {
         );
     }
     app.wallets.imports_done += 1;
+    if answers.iter().any(|entry| {
+        ["imported", "updated"]
+            .iter()
+            .any(|k| entry[*k].as_u64().unwrap_or(0) > 0)
+    }) {
+        prices::after_import(app, book);
+    }
     app.refresh_reads_only();
     request(app);
 }

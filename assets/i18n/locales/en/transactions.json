@@ -1,4 +1,18 @@
 {
+  "original": {
+    "title": "Original import",
+    "export": "Save an unencrypted copy",
+    "restore": "Locate original",
+    "saved": "Copy saved",
+    "failed": "Preview unavailable. You can still save the original file.",
+    "mismatch": "Could not verify this file. Select the unchanged original export.",
+    "saveError": "Could not save this copy. Choose a new file name.",
+    "unmatched": "No unique source row could be identified.",
+    "verified": "Original verified",
+    "focus": "Back to row",
+    "unprotected": "File still unencrypted. Check the original and its permissions.",
+    "lock": "Encrypt this project to keep original files."
+  },
   "timeline": {
     "title": "Timeline",
     "table": "Table",

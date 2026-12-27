@@ -30,12 +30,8 @@ fn item(index: usize, format: &str, label: &str, wallet: Option<&str>, imported:
 fn held() -> Value {
     let like = |label: &str, date: &str, amount: &str| json!({"label":label,"date":date,"amount":amount,"asset":"BTC"});
     json!([
-        {"transaction_id":"h1","date":"2024-01-02T10:00:00Z","direction":"inbound","amount":"0.02000000",
-            "asset":"BTC","reason":"repeats","other":like("CoinTracking", "2024-01-02", "0.0201")},
-        {"transaction_id":"h2","date":"2024-07-09T08:12:00Z","direction":"outbound","amount":"0.00500000",
-            "asset":"BTC","reason":"other_amount","other":like("Cold Storage 2024", "2024-07-09", "0.0045")},
-        {"transaction_id":"h3","date":"2025-03-14T17:40:00Z","direction":"inbound","amount":"1.25",
-            "asset":"ETH","reason":"covered","other":null},
+        {"transaction_id":"h2","date":"2024-07-09T08:12:00Z","direction":"outbound","amount":"0.005",
+            "asset":"BTC","reason":"other_amount","other":like("Cold Storage 2024", "2024-07-09T08:12:00Z", "0.0045")},
     ])
 }
 
@@ -183,8 +179,17 @@ fn mixed(app: &mut App) {
             file(13, "IMG_2041.heic", "unknown", 0, "", ""),
             out("unsupported", "unknown"),
         ),
+        file(14, "bisq-transactions.csv", "bisq_csv", 21, "", ""),
     ];
     let items = vec![
+        with(
+            item(4, "bisq_csv", "Bisq", None, 12),
+            json!({"timezone":"Europe/Vienna","export_group":[4,14]}),
+        ),
+        with(
+            item(14, "bisq_csv", "Bisq", None, 0),
+            json!({"timezone":"Europe/Vienna","export_group":[4,14]}),
+        ),
         with(
             item(5, "cointracking_csv", "CoinTracking", None, 362),
             json!({"skipped":179,"in_book":179,"in_book_wallets":["Bitstamp","Cold Storage 2024"],
@@ -192,27 +197,35 @@ fn mixed(app: &mut App) {
         ),
         with(
             item(6, "bitstamp_csv", "Bitstamp", Some("w1"), 123),
-            json!({"updated":4,"skipped":416,"held":3,"held_rows":held()}),
+            json!({"updated":4,"skipped":416,"held":1,"held_rows":held()}),
         ),
         with(
             item(7, "bitvavo_csv", "Bitvavo 2", None, 107),
             json!({"save_sync_path":true,"crypto":true,
                 "left_out":[{"reason":"fiat_only","count":12},{"reason":"unsupported_asset","count":2}]}),
         ),
+        with(
+            item(
+                9,
+                "blockpit_csv",
+                "CoinTracking",
+                Some("new-CoinTracking"),
+                0,
+            ),
+            json!({"skipped":219,"in_book":219,"in_book_wallets":["CoinTracking"]}),
+        ),
     ];
     let decisions = vec![
-        json!({"index":4,"need":"timezone"}),
         json!({"index":8,"need":"wallet","wallets":["w1","w2"]}),
-        json!({"index":9,"need":"overlap"}),
         json!({"index":10,"need":"rows","detail":{"row":14,"reason":"amount"}}),
     ];
     show(app, files, items, decisions);
 }
 
-/// Three files imported, the others ask.
+/// The completed exports stay in the receipt, the others ask.
 pub(in crate::wallets::imports) fn scene(app: &mut App) {
     mixed(app);
-    import(app, &[5, 6, 7]);
+    import(app, &[4, 5, 6, 7, 9, 14]);
 }
 
 /// The drop as it is imported.
@@ -274,7 +287,7 @@ fn few(app: &mut App) {
         ),
         with(
             item(2, "bitstamp_csv", "Bitstamp", Some("w1"), 123),
-            json!({"updated":4,"skipped":416,"held":3,"held_rows":held()}),
+            json!({"updated":4,"skipped":416,"held":1,"held_rows":held()}),
         ),
         with(
             item(3, "bitvavo_csv", "Bitvavo 2", None, 107),
@@ -413,6 +426,14 @@ pub(in crate::wallets::imports) fn scene_gaps(app: &mut App) {
         ),
     ];
     files.extend((3..).zip(names).map(|(index, name)| out(index, name)));
+    files.push(with(
+        out(11, "barclays.csv"),
+        json!({"format":"barclays_smart_investor","reason":"securities"}),
+    ));
+    files.push(with(
+        out(12, "jupiter.csv"),
+        json!({"format":"jupiter_futures","reason":"futures"}),
+    ));
     let decisions = vec![
         json!({"index":1,"need":"review","detail":{"reason":"companion"}}),
         json!({"index":2,"need":"rows","detail":{"row":2,"reason":"date"}}),
@@ -506,8 +527,10 @@ pub(in crate::wallets::imports) fn scene_menu(app: &mut App) {
 }
 
 pub(in crate::wallets::imports) fn scene_zone(app: &mut App) {
-    scene(app);
-    app.wallets.imports.inbox.menu = Some(super::list::Menu::Zone(4));
+    mixed(app);
+    let st = &mut app.wallets.imports.inbox;
+    st.opened = Some("scene-4".into());
+    st.menu = Some(super::list::Menu::Zone(4));
 }
 
 pub(in crate::wallets::imports) fn scene_statement(app: &mut App) {

@@ -383,18 +383,14 @@ fn hidden_amounts_and_names_are_neither_drawn_nor_read_out() {
 #[test]
 fn custom_table_buttons_open_one_picker_then_only_the_preview() {
     use crate::wallets::add;
-    for button in ["inbox-table", "add-source-generic-ledger", "add-continue"] {
+    for button in ["add-source-generic-ledger", "add-continue"] {
         let spec = rune::AppSpec {
             poll: Some(crate::poll),
             ..rune::AppSpec::new("tables", (1440., 900.), book, crate::view)
         };
         let mut rt = rune::App::new(spec).headless_runtime((1440., 900.), rune::Env::new(true, 1.));
-        let history = button != "inbox-table";
-        rt.state
-            .navigate(if history { "/review" } else { "/imports" });
-        if history {
-            add::open_history(&mut rt.state, Some("wallet-7".to_owned()));
-        }
+        rt.state.navigate("/review");
+        add::open_history(&mut rt.state, Some("wallet-7".to_owned()));
         for _ in 0..3 {
             rt.frame(1. / 60.);
         }
@@ -426,9 +422,7 @@ fn custom_table_buttons_open_one_picker_then_only_the_preview() {
         );
         assert!(sent(&rt.state, PLAN).is_empty());
         assert!(sent(&rt.state, "ui.wallets.inbox_apply").is_empty());
-        if history {
-            assert!(matches!(target(&rt.state), Target::Wallet(id) if id == "wallet-7"));
-        }
+        assert!(matches!(target(&rt.state), Target::Wallet(id) if id == "wallet-7"));
     }
 }
 

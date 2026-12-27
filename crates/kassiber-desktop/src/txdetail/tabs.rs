@@ -208,16 +208,23 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
             false,
             super::widgets::sens(tk, price, tk.tsm(500.0), tk.fg, hide),
         ),
-        fact(tk, &t("transactions:sourceRecord.source"), None, false, {
-            // "Wallet · kind": both ends tell sources apart.
-            let e = super::widgets::sens(tk, source.clone(), tk.tsm(500.0), tk.fg, hide)
-                .truncate_middle();
-            if hide {
-                e
-            } else {
-                e.help_when_truncated(source)
-            }
-        }),
+        super::widgets::fact_with(
+            tk,
+            &t("transactions:sourceRecord.source"),
+            None,
+            false,
+            super::originals::toggle(app, tk, o),
+            {
+                // "Wallet · kind": both ends tell sources apart.
+                let e = super::widgets::sens(tk, source.clone(), tk.tsm(500.0), tk.fg, hide)
+                    .truncate_middle();
+                if hide {
+                    e
+                } else {
+                    e.help_when_truncated(source)
+                }
+            },
+        ),
     ]);
     if let Some(explorer) = explorer {
         cells.push(fact(
@@ -253,6 +260,7 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
         .min_w(0.)
         .gap(tk.r(0.75))
         .child(grid2(tk, width, cells))
+        .children(super::originals::view(app, tk, o))
         .child(reference.w_full());
     if !o.draft.note.trim().is_empty() || dirt.note {
         body = body.child(fact(

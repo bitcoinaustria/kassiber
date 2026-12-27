@@ -691,8 +691,8 @@ fn bisq_fields(app: &App, tk: &Tk) -> Vec<El> {
             file_filters(src.id),
             set_companion_file,
         ));
-    let zone = t("connections:add.exportFile.bisqTimezoneLabel");
-    vec![
+    let expanded = st(app).import.advanced;
+    let mut fields = vec![
         setup_field(
             tk,
             &label,
@@ -700,7 +700,29 @@ fn bisq_fields(app: &App, tk: &Tk) -> Vec<El> {
             err(app, "companionFile"),
             Some(t("connections:add.exportFile.bisqTransactionsHelper")),
         ),
-        setup_field(
+        row().child(
+            button(
+                tk,
+                "bisq-advanced",
+                Variant::Ghost,
+                Size::Sm,
+                Some(if expanded {
+                    &I::CHEVRON_DOWN
+                } else {
+                    &I::CHEVRON_RIGHT
+                }),
+                &t("connections:walletImport.advanced"),
+                true,
+            )
+            .on_press(|a: &mut App| {
+                let s = stm(a);
+                s.import.advanced = !s.import.advanced;
+            }),
+        ),
+    ];
+    if expanded {
+        let zone = t("connections:add.exportFile.bisqTimezoneLabel");
+        fields.push(setup_field(
             tk,
             &zone,
             field_input(
@@ -716,8 +738,9 @@ fn bisq_fields(app: &App, tk: &Tk) -> Vec<El> {
             ),
             err(app, "sourceTimezone"),
             Some(t("connections:add.exportFile.bisqTimezoneHelper")),
-        ),
-    ]
+        ));
+    }
+    fields
 }
 
 /// A two-way toggle: one full-width segmented control, the chosen side raised.
