@@ -37,6 +37,20 @@ Status values:
 | `no_transactions` | Nothing to compare. |
 | `refused` | Recomputation refused (the same refusal `journals process` would give, e.g. a custody blocker); `error` carries its code and message. |
 
+An `identical` report also includes an independent `inventory` result.
+For each wallet and asset it compares the balance from custody postings with
+the tax engine's holdings. Outstanding collateral and channel funding add to
+the expected inventory. Borrowed principal reduces it. Interest and miner fees
+remain spends. Internal transfers already move both wallets. Rows carry signed
+integer strings in units of 10⁻¹¹ of the asset. The difference is tax holdings
+minus expected inventory. Opposite wallet differences cannot cancel each other.
+
+The inventory status is `matched`, `reconciled` after adjustments, `different`
+for a residual difference, or `empty` when no balances remain. Quarantine
+(including pending confirmations), open custody issues and unresolved collateral
+returns take precedence and give `incomplete`. Its amounts are provisional.
+This diagnostic leaves reporting gates and the exported replay format unchanged.
+
 When rows differ the check recomputes a second time on a fresh copy and
 reports `deterministic: true|false`: whether two recomputations agree with
 each other. `false` points at nondeterminism in the code rather than stale or

@@ -752,9 +752,13 @@ phrases, API keys, passwords, bearer tokens, cookies, raw daemon arguments,
 raw AI prompts, imported rows, database files, and stack locals are excluded or
 redacted.
 
-The Journals screen's **Check reproducibility** runs `ui.journals.verify` and
+**Journals → … → Check journals and balances** runs `ui.journals.verify` and
 shows whether the stored journals are identical to a recomputation, stale, or
-which tables, wallets and years differ.
+which tables, wallets and years differ. When they agree, it also compares
+wallet balances and tax inventory across the whole book. Expand the list for
+more wallets. **Balance checks** opens the wallet details for supported assets.
+Quarantines, unresolved custody and collateral returns make the amounts
+provisional. Resolve those items and process journals before checking again.
 
 Logs → Export also offers **Replay bundle…**, the explicit export of a
 [replay bundle](replay-bundle.md): the dialog states what the file holds (exact

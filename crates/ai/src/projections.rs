@@ -2070,6 +2070,23 @@ pub fn journal_verify_for_ai(report: &Value) -> Value {
             dict([("code", get(error, "code").cloned().unwrap_or(Value::Null))]),
         ));
     }
+    if let Some(inventory) = get(report, "inventory") {
+        out.push((
+            "inventory",
+            dict(
+                [
+                    "status",
+                    "quarantined",
+                    "pending",
+                    "custody",
+                    "loan_review",
+                    "differences",
+                    "adjusted",
+                ]
+                .map(|key| (key, get(inventory, key).cloned().unwrap_or(Value::Null))),
+            ),
+        ));
+    }
     // A list cut to `VERIFY_AI_ENTRIES` here is truncated for the assistant
     // even when the check itself listed everything it found.
     let mut cut = false;
@@ -2155,6 +2172,7 @@ mod journal_verify_tests {
     fn the_journal_check_reaches_the_assistant_as_counts_and_column_names_only() {
         let report = kassiber_pytext::loads(
             r#"{"status": "different", "reason": "stored journals differ from a recomputation from the current inputs",
+                "inventory":{"status":"incomplete","custody":2,"rows":[{"wallet":"SENTINEL_INVENTORY","tax_msat":"4242.42"}]},
                 "profile": "SENTINEL_BOOK", "profile_id": "SENTINEL_PROFILE_ID", "differing": 2,
                 "deterministic": true, "truncated": false, "limit": 20,
                 "tables": [{"table": "journal_entries", "stored": 3, "recomputed": 3, "differing": 2}],
@@ -2167,6 +2185,7 @@ mod journal_verify_tests {
         )
         .unwrap();
         let projected = dumps(&journal_verify_for_ai(&report), &Options::new()).unwrap();
+        assert!(projected.contains("incomplete"));
         for leaked in [
             "SENTINEL",
             "99999.99",
