@@ -965,7 +965,18 @@ fn normalize_values(
     let value = (!text(row, "fiat_value").is_empty())
         .then(|| PriceNumber::import_price(&text(row, "fiat_value"), "fiat_value"))
         .transpose()?;
-    if generic {
+    let source = text(row, "pricing_source_kind");
+    let fallback = text(row, "fiat_price_source_kind");
+    let stated_source = source.if_empty(&fallback);
+    // An execution's cash leg includes trading fees. Its market quote
+    // can legitimately differ from the effective price used by journals.
+    let execution = kassiber_pytext::strip(stated_source)
+        .eq_ignore_ascii_case("exchange_execution")
+        && matches!(
+            (direction, text(row, "kind").as_str()),
+            ("inbound", "buy") | ("outbound", "sell")
+        );
+    if generic && !execution {
         if let (Some(unit), Some(total)) = (&rate, &value) {
             let code = text(row, "fiat_currency");
             if !settlement::agrees(
@@ -1088,11 +1099,7 @@ fn normalize_values(
         } else {
             "generic_import"
         };
-        kassiber_pytext::strip(
-            text(row, "pricing_source_kind")
-                .if_empty(text(row, "fiat_price_source_kind").if_empty(inferred)),
-        )
-        .to_lowercase()
+        kassiber_pytext::strip(stated_source.if_empty(inferred)).to_lowercase()
     } else {
         String::new()
     };
