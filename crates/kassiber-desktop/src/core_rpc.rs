@@ -121,11 +121,15 @@ pub fn default_cookie(network: &str) -> String {
 }
 
 pub fn valid_cookie_path(value: &str) -> bool {
-    let path = Path::new(value.trim());
+    let value = value.trim();
+    let path = Path::new(value);
     if !path.ends_with(".cookie") {
         return false;
     }
-    if let Some(tail) = value.trim().strip_prefix("~/") {
+    if let Some(tail) = value
+        .strip_prefix("~/")
+        .or_else(|| value.strip_prefix("~\\").filter(|_| cfg!(windows)))
+    {
         if tail.starts_with(['/', '\\']) {
             return false;
         }
@@ -664,6 +668,10 @@ mod tests {
         assert!(!matches_network("", "main"));
         assert!(!valid_cookie_path("relative/.cookie"));
         assert!(!valid_cookie_path("~/../.cookie"));
+        assert!(valid_cookie_path(&cookie_path("~/Core data", "main")));
+        assert_eq!(valid_cookie_path(r"~\Core data\.cookie"), cfg!(windows));
+        assert!(!valid_cookie_path(r"~\..\.cookie"));
+        assert!(!valid_cookie_path(r"~\\server\Bitcoin\.cookie"));
         assert!(!valid_cookie_path("//server/Bitcoin/.cookie"));
         assert!(valid_cookie_path(&default_cookie("main")));
         assert!(!direct("http://localhost:8332", true));

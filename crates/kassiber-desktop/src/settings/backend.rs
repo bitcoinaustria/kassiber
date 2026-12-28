@@ -3325,14 +3325,17 @@ mod tests {
             app.settings.backend.auth_val = te(invalid);
             assert!(!can_add(&app, &derive(&app)));
         }
-        let path = "~/Core data/.cookie";
         app.settings.backend.auth_val = te("~/Core data");
         assert!(can_add(&app, &derive(&app)));
         assert!(!app.sent.iter().any(|(kind, _)| kind.ends_with(".test")));
         save(&mut app);
         let (kind, args) = app.sent.last().unwrap();
         assert_eq!(kind, "ui.backends.bitcoinrpc.test");
-        assert_eq!(args["config"]["cookiefile"], path);
+        let path = args["config"]["cookiefile"].as_str().unwrap().to_owned();
+        assert_eq!(
+            std::path::Path::new(&path),
+            std::path::Path::new("~/Core data/.cookie")
+        );
         assert!(args.get("backend").is_none());
         let tag = "settings.backend_test_rpc";
         let id = app
