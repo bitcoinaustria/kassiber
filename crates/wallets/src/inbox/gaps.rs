@@ -549,7 +549,7 @@ fn told_by_tables(
         if let Some(movement) = movement(fields)? {
             let account = string(fields, "counterparty");
             let named = kind.and_then(exchange).or_else(|| exchange(&account));
-            if kind.is_none() && string(fields, "kind") == "swap" {
+            if kind.is_none() && matches!(string(fields, "kind").as_str(), "swap" | "fee") {
                 let reference = string(fields, "pricing_external_ref");
                 if !account.is_empty() && !reference.is_empty() {
                     executions.insert(*at, (account, reference));
@@ -582,9 +582,8 @@ fn told_by_tables(
     let pairs = pair_up(&ours, &theirs, |at, movement, other| {
         let their = &theirs[other];
         // Distinct execution IDs from the same venue rule out a repeated
-        // swap before amount matching can consume either leg.
-        if their.swap
-            && !their.reference.is_empty()
+        // swap before amount matching can consume either leg or its fee.
+        if !their.reference.is_empty()
             && executions.get(&at).is_some_and(|(venue, id)| {
                 venue.eq_ignore_ascii_case(&their.account) && id != &their.reference
             })

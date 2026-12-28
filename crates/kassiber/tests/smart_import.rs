@@ -4292,6 +4292,15 @@ fn distinct_kucoin_executions_keep_both_swaps_and_third_asset_fees() {
     assert!(waiting(&desk).is_empty());
     assert_eq!(one_by_one(&desk, &[&second])["imported"], 0);
     assert_eq!(counted(&desk).0, 6);
+    let fees: i64 = desk
+        .connection()
+        .query_row(
+            "SELECT sum(fee) FROM transactions WHERE asset='KCS' AND kind='fee' AND excluded=0",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(fees, 2_000_000_000);
 }
 
 #[test]
