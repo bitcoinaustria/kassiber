@@ -1,6 +1,10 @@
 use super::*;
 use std::collections::BTreeMap;
 
+/// Exact basis per (wallet ID, asset) from the same ledger as the proof.
+/// Never put this map in export options, metadata or the public statement.
+pub type ProofBasis = BTreeMap<(String, String), Decimal>;
+
 fn exact(row: &Value, field: &str) -> Result<Option<Decimal>> {
     let exact = value(row, &format!("{field}_exact"));
     let raw = if matches!(exact, Value::Null) {
@@ -89,7 +93,7 @@ pub fn report_with(
     wallet: bool,
     include_wallet_id: bool,
 ) -> Result<Value> {
-    report_amounts(conn, profile, wallet, include_wallet_id, float)
+    report_amounts(conn, profile, wallet, include_wallet_id, None)
 }
 
 pub(super) fn report_amounts(
@@ -97,8 +101,9 @@ pub(super) fn report_amounts(
     profile: &Value,
     wallet: bool,
     include_wallet_id: bool,
-    amount: fn(&Decimal) -> Result<Value>,
+    wallet_basis: Option<&ProofBasis>,
 ) -> Result<Value> {
+    let amount = report_amount(wallet_basis.is_some());
     let query = if wallet {
         "SELECT wallet_id,wallet_label,account_code,asset,quantity,cost_basis FROM journal_wallet_holdings WHERE profile_id=? ORDER BY wallet_label ASC,asset ASC,id ASC"
     } else {
@@ -113,7 +118,20 @@ pub(super) fn report_amounts(
             continue;
         }
         let quantity = btc(quantity_msat)?;
-        let basis = decimal(value(&row, "cost_basis"))?;
+        let basis = if let Some(bases) = wallet_basis {
+            // Check that the calculated basis belongs to this stored row.
+            // Only the comparison uses the journal's lossy storage format.
+            let key = (text(&row, "wallet_id"), text(&row, "asset"));
+            let stale =
+                || AppError::new("proof_stale", "The wallet basis differs from the journals");
+            let exact = bases.get(&key).ok_or_else(stale)?;
+            if &float(exact)? != value(&row, "cost_basis") {
+                return Err(stale());
+            }
+            exact.clone()
+        } else {
+            decimal(value(&row, "cost_basis"))?
+        };
         // Bitcoin without a price keeps its zero valuation; another asset
         // without one has no value in the book, so its market value and
         // unrealized result stay unknown (`null`), never zero (plan 24).

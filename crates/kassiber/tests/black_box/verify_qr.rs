@@ -698,6 +698,34 @@ fn proof_pdf_preserves_eleven_places_for_income_and_disposals() {
 }
 
 #[test]
+fn proof_pdf_keeps_exact_income_basis_in_holdings_and_history() {
+    let mut book = demo_book(
+        "generic",
+        "date,txid,direction,asset,amount,fee,fiat_rate,kind,description
+2025-06-01T10:00:00Z,a1,inbound,BTC,1,0,2.67499999999999999,staking,Earned
+",
+    );
+    if !prover(&mut book) {
+        return;
+    }
+    let path = book.path("receipt.pdf");
+    let made = book.machine(&[
+        "reports",
+        "export-pdf",
+        "--file",
+        path.to_str().unwrap(),
+        "--proof",
+    ]);
+    assert_eq!(made.code, 0, "{}", made.text());
+    let claims = open(&book, &[], &std::fs::read(path).unwrap());
+    let rows = &claims["checked"]["financial_rows"];
+    assert_eq!(rows["income"], 1, "{claims}");
+    assert_eq!(rows["holdings_by_wallet"], 1, "{claims}");
+    assert_eq!(rows["holdings_by_account"], 1, "{claims}");
+    assert!(rows["balance_history"].as_u64().unwrap() > 0);
+}
+
+#[test]
 fn proof_pdf_keeps_exact_fiat_through_disposal_rounding() {
     let mut book = demo_book(
         "generic",

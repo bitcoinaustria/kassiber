@@ -67,7 +67,7 @@ pub fn model(
     args: &Value,
     sources: &dyn kassiber_setup::Sources,
 ) -> Result<Value> {
-    let context = full_csv::context(conn, workspace, profile, args, sources, false)?;
+    let context = full_csv::context(conn, workspace, profile, args, sources, None)?;
     model_from_context(conn, workspace, profile, context)
 }
 
@@ -328,6 +328,7 @@ pub(super) fn pdf_document(
     profile: &Value,
     args: &Value,
     sources: &dyn kassiber_setup::Sources,
+    wallet_basis: Option<&ProofBasis>,
 ) -> Result<(Value, crate::report_design::Document)> {
     let draft = draft_mode(args);
     let reasons = if draft {
@@ -336,7 +337,13 @@ pub(super) fn pdf_document(
         Vec::new()
     };
     let proof_pdf = truthy(value(args, "_proof"));
-    let context = full_csv::context(conn, workspace, profile, args, sources, proof_pdf)?;
+    if proof_pdf != wallet_basis.is_some() {
+        return Err(AppError::new(
+            "proof_input_refused",
+            "Expected the book's calculated wallet basis",
+        ));
+    }
+    let context = full_csv::context(conn, workspace, profile, args, sources, wallet_basis)?;
     let mut model = model_from_context(conn, workspace, profile, context)?;
     if proof_pdf {
         replace(&mut model, "_proof", Value::Bool(true));
@@ -382,8 +389,9 @@ pub(super) fn prepare(
     profile: &Value,
     args: &Value,
     sources: &dyn kassiber_setup::Sources,
+    wallet_basis: Option<&ProofBasis>,
 ) -> Result<Prepared> {
-    let (model, design) = pdf_document(conn, workspace, profile, args, sources)?;
+    let (model, design) = pdf_document(conn, workspace, profile, args, sources, wallet_basis)?;
     let (bytes, pages) = report_design::export_pdf(&design, args)?;
     let title = text(&model, "title");
     let wallet = if truthy(value(args, "wallet")) {

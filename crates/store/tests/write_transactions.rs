@@ -239,7 +239,7 @@ const DEFERRED_ALLOWED: &[(&str, &str, &str)] = &[
     ),
     (
         "crates/reports/src/artifact_csv.rs",
-        "prepare",
+        "prepare_with_basis",
         "read-only snapshot, rolled back",
     ),
     (

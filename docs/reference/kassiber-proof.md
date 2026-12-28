@@ -78,9 +78,11 @@ that cannot be read back never falls back to a totals-only result.
 
 For a version 2 PDF, income and disposal rows retain up to eleven decimal
 places for non-Bitcoin quantities. They use the journal's exact decimal
-proceeds, cost basis and gain or loss when available. Kassiber uses decimal
-prices to value wallets and monthly balances. It sums amounts before rounding the
-displayed totals to cents. At a half-cent boundary this can differ by one
+proceeds, cost basis and gain or loss when available. For holdings, Kassiber
+uses the cost basis calculated for each wallet and asset before storage
+rounds it. Monthly balances use the journal's decimal amounts and the
+available decimal transaction or cached prices. Kassiber sums amounts before
+rounding the displayed totals to cents. At a half-cent boundary this can differ by one
 cent from an ordinary export that sums floating-point values. The checker
 also requires one printed country and currency matching the calculation.
 

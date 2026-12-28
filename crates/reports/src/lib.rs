@@ -41,7 +41,7 @@ pub mod gb_tax;
 mod history;
 pub use history::proof_display;
 mod holdings;
-pub use holdings::holding_rates;
+pub use holdings::{holding_rates, ProofBasis};
 pub mod ie_tax;
 mod journal;
 pub mod jp_tax;
@@ -162,6 +162,13 @@ fn float(d: &Decimal) -> Result<Value> {
     Ok(Value::Float(d.to_string().parse().map_err(|_| {
         AppError::new("internal_error", "invalid report decimal")
     })?))
+}
+fn report_amount(proof_pdf: bool) -> fn(&Decimal) -> Result<Value> {
+    if proof_pdf {
+        |d| Ok(s(d.to_string()))
+    } else {
+        float
+    }
 }
 fn btc(msat: i64) -> Result<Decimal> {
     // Every SQLite integer has at most 19 decimal digits: scaling it by
