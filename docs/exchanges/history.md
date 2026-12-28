@@ -113,7 +113,22 @@ show the exact headings and one synthetic event per history layout. Wallet
 and daemon tests share the [expected events](../../tests/fixtures/history_samples.rs).
 The daemon imports each file twice to check that replay adds no transactions.
 
-Use the [sample index](samples/README.md) for the layouts available in this build.
+| Export | Accepted examples and limits |
+| --- | --- |
+| BittyTax transaction records | Trade, deposit, withdrawal, income, mining, staking rewards, interest, fork, airdrop, referrals, gifts, charity, spend and loss. Prior valuations and raw-data columns have no pricing authority. StakeTax files in this layout share the reader. |
+| Koinly, CoinTracker, Accointing, StakeTax | Paired quantities, directional movements and supported income tags. Koinly accepts both the history and bulk-edit headings. Internal transfers with two wallets need review. |
+| BitcoinTaxes, DeFi Taxes, Zerion | Selected non-margin spending and income, explicitly directed transfers, or simple confirmed two-leg records. Complex changes stay in review. |
+| Coinbase, Coinbase Pro, Coinbase Prime | Retail activity with inclusive cash totals, Pro fills with explicit size and price units, Prime completed movements. Excludes free-text conversions and split Pro account records. |
+| Crypto.com, Revolut, Cash App, PayPal, Easy Crypto, Bittylicious, Circle, Uphold, Paxful | Explicit purchases and supported sales or movements. Crypto.com uses the transaction kind. No balance or tax value substitutes for a missing execution leg. |
+| Binance.US, KuCoin, FTX, Coinfloor, qTrade, Cryptsy, Liquid, Hotbit, Kinesis, sFOX, Poloniex | Selected fills with distinct currencies and explicit fee conventions. Spot only. No guessed split of concatenated symbols. |
+| Changelly | Completed exchanges with both currencies, the amount sent, the net amount received and fees in the received asset. |
+| Gemini, Blockchain.com and Blockchain.com Exchange | Gemini uses signed asset columns. Blockchain.com reports the received currency first even on sales. Its exchange has separate transfer records. |
+| Bybit, Bittrex, HitBTC, MEXC, OKX, LBank, WhiteBIT, BloFin, TradeOgre, TradeSatoshi, Cryptopia, Gate.io, Mercatox, Gravity, Coinmetro, CoinCorner, CEX.IO | Selected funding and movement layouts. Some have only a deposit or only a withdrawal layout. No order book or derivatives inference. |
+| BlockFi, Nexo, Celsius, SwissBorg, CoinList, Voyager, BnkToTheFuture | Selected rewards, interest and movement types. BlockFi and Nexo also have explicit two-sided trades. Loan or collateral events need review. |
+| Robinhood, Wirex, Volt, GateHub, ChangeTip | Crypto transfers only. Wirex has a positional direction column. GateHub handles XRP payments. A ChangeTip report requires the exact username as described below. |
+| AdaLite, Eternl, Yoroi, Exodus, Coinomi, Trezor Suite, Trezor, Electrum, Bitcoin Core, HandCash, Nault, Neon Wallet, MyMonero, FatStx, Zelcore, Helium | Wallet histories with explicit units or the documented filename context. Bitcoin Core requires Amount (BTC). HandCash satoshis are BSV. Helium accepts mining rewards. |
+| Blockchair, Etherscan, Snowtrace, Blockscout, Aptoscan, Subscan | Signed effects or explicit report-relative direction. Etherscan handles plain ETH transfers. Snowtrace uses AVAX on chain 43114. Blockscout is limited to inbound DAI and WETH at the recognized 18-decimal contracts. Aptoscan handles APT coin transfers. |
+| Deribit | Deposits and withdrawals with the currency in the transaction log filename. No derivatives P&L. |
 
 ### Other recognized statements
 
@@ -133,7 +148,7 @@ offers no crypto column mapping for them.
   reporting username. The local convention `changetip_user=<handle>.csv`
   supplies it explicitly and the match is case-sensitive.
 - Revolut, Bitcoin Core, Electrum, legacy Trezor, Neon Wallet and Volt use
-  the system zone for local wall clocks.
+  the system zone for local wall clocks. Cryptsy uses America/New_York.
   Ambiguous or nonexistent local times need review. Explicit offsets take
   precedence. Other naive dates use the shared UTC table convention.
 - All history readers operate on the selected file. Repeated explicit

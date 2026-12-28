@@ -1,0 +1,2 @@
+transaction id,from account,to account,date utc,transaction type,status,amount,currency
+example,a,b,2024-01-03,deposit,completed,1,BTC

@@ -17,7 +17,8 @@ The CLI requires confirmation. After a changed import the desktop loads
 [missing prices from Kraken](price-history.md) automatically when online.
 
 - [Smart Import file histories](../exchanges/history.md#implemented-coverage),
-  including BittyTax transaction records, Coinbase retail activity, Coinbase Pro fills and Koinly
+  including BittyTax transaction records, Coinbase retail activity, Coinbase
+  Pro fills, Crypto.com, Koinly, CoinTracker, Exodus and Trezor Suite
 - generic JSON / CSV transaction files
 - generic ledger: a fill-in Excel (`.xlsx`) or CSV/TSV template for manual entry
 - local-AI photo/PDF OCR drafts (`wallets preview-document` / `wallets import-document`)

@@ -1,0 +1,2 @@
+MX Transaction Id,NT Transaction Id,Withdraw addr,Type,Currency,Pair,Fee,Amount,Total,Action,Time
+example,,,Withdraw,BTC,,0.001,1,,,2024-01-03

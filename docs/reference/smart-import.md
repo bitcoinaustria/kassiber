@@ -465,7 +465,7 @@ fee and precision checks. It plans every export Kassiber recognizes and has a
 reader for:
 
 - [Additional transaction histories](../exchanges/history.md#implemented-coverage)
-  include Coinbase, Revolut, Koinly, Trezor
+  include Coinbase, Crypto.com, Revolut, Koinly, CoinTracker, Exodus, Trezor
   Suite and BittyTax transaction files. Drop the original CSV or workbook
   directly. Each reader handles specific layouts. A BittyTax transaction
   export is also an option for a source already converted independently.

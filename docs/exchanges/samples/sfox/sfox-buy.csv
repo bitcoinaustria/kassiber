@@ -1,0 +1,2 @@
+OrderId,OrderDate,Action,AssetPair,Quantity,Asset,PriceCurrency,PrincipalAmount,Fees,Total
+example,2024-01-03,Buy,BTCEUR,1,BTC,EUR,20000,1,20001

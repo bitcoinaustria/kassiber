@@ -1,0 +1,2 @@
+Id,Currency,Symbol,Amount,Status,Confirmations,TxId,TimeStamp
+example,Bitcoin,BTC,1,Confirmed,10,hash,2024-01-03
