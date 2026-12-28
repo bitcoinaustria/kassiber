@@ -258,8 +258,14 @@ save it. If you save sooner, Kassiber waits for that same calculation.
 Only Save writes files. Untick the option or dismiss the dialog to
 discard the work before saving. Changing which names appear requires a
 fresh proof. Select the option again after changing the form year.
-If preparation fails, Save retries with a proof. If the book or its
-readiness changes during review, the dialog closes so you can start again.
+
+If you see **Retry on save**, choose **Save** to try generating the proof
+again. If you already chose **Save** while the proof was running and it
+then fails, Kassiber shows the error and saves no file. To retry, open
+the export dialog again, select **Include Kassiber Proof** and save.
+
+If the book or its readiness changes during review, the dialog closes
+so you can start again.
 If another process updates the book before Save, you may need to reopen
 the report and prepare it again, even if the totals stayed the same.
 

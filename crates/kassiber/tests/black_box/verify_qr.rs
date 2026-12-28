@@ -539,9 +539,9 @@ fn background() -> Option<(Sandbox, Live, Value)> {
     Some((book, desk, save))
 }
 
-fn ready(desk: &mut Live) {
-    let reply = response(desk);
+fn assert_ready(reply: &Value) {
     assert_eq!(reply["request_id"], "prep", "{reply}");
+    assert!(reply["error"].is_null(), "{reply}");
     assert_eq!(reply["data"], json!({"ready":true}), "{reply}");
 }
 
@@ -584,12 +584,17 @@ fn a_background_proof_can_finish_before_publication() {
     };
     let start = std::time::Instant::now();
     desk.write(&json!({"request_id":"read","kind":"status"}));
-    let read = response(&mut desk);
+    // The main loop and preparation worker can reply in either order.
+    let mut replies = [(); 2].map(|_| (response(&mut desk), start.elapsed()));
+    if replies[0].0["request_id"] == "prep" {
+        replies.swap(0, 1);
+    }
+    let [(read, status_time), (prep, proof_time)] = replies;
     assert_eq!(read["request_id"], "read", "{read}");
     assert!(read["error"].is_null(), "{read}");
-    eprintln!("Status during proof took {:?}", start.elapsed());
-    ready(&mut desk);
-    eprintln!("Background generation and check took {:?}", start.elapsed());
+    assert_ready(&prep);
+    eprintln!("Status during proof took {status_time:?}");
+    eprintln!("Background generation and check took {proof_time:?}");
     let exports = book.path("exports/reports");
     assert!(!exports.exists());
     let start = std::time::Instant::now();
@@ -662,7 +667,7 @@ fn a_background_proof_is_discarded_on_lock_even_after_verification() {
     let Some((book, mut desk, _)) = background() else {
         return;
     };
-    ready(&mut desk);
+    assert_ready(&response(&mut desk));
     desk.write(&json!({"request_id":"lock", "kind":"daemon.lock"}));
     let lock = response(&mut desk);
     assert_eq!(lock["request_id"], "lock", "{lock}");
@@ -676,7 +681,7 @@ fn a_background_proof_cannot_publish_after_journal_replacement() {
     let Some((book, mut desk, save)) = background() else {
         return;
     };
-    ready(&mut desk);
+    assert_ready(&response(&mut desk));
     // Reprocess the very same inputs. Only the processing identity changes.
     desk.write(&json!({"request_id":"new", "kind":"ui.journals.process", "args":{}}));
     loop {
