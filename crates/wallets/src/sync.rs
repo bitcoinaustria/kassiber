@@ -191,6 +191,19 @@ pub fn resolve_backend(
     current.resolve_configured(conn, Some(name))
 }
 
+/// A wallet read from its addresses on a server and from nowhere else.
+pub(crate) fn only_from_a_server(kind: &str, config: &Json) -> bool {
+    matches!(kind, "address" | "descriptor" | "xpub")
+        && ![
+            "sync_source",
+            "deprecated",
+            "source_file",
+            "btcpay_provenance",
+        ]
+        .iter()
+        .any(|key| config.get(*key).is_some_and(crate::descriptors::truthy))
+}
+
 /// The Electrum server a Bitcoin wallet of the user's syncs from, if they marked
 /// it as their own and the wallet has no other source.
 pub(crate) fn own_electrum(
@@ -201,16 +214,7 @@ pub(crate) fn own_electrum(
     config: &Json,
     network: &str,
 ) -> Option<Json> {
-    if !matches!(kind, "address" | "descriptor" | "xpub")
-        || [
-            "sync_source",
-            "deprecated",
-            "source_file",
-            "btcpay_provenance",
-        ]
-        .iter()
-        .any(|key| config.get(*key).is_some_and(crate::descriptors::truthy))
-    {
+    if !only_from_a_server(kind, config) {
         return None;
     }
     let name = crate::freshness::sources::onchain_backend_selection(kind, config_json)?;

@@ -71,6 +71,43 @@ pub struct GraphRuntime<'a> {
     pub env_backends: BTreeSet<&'a str>,
 }
 
+impl GraphRuntime<'_> {
+    /// `_runtime_default_choice_is_explicit(runtime_config, name)`.
+    pub fn default_choice_is_explicit(&self, name: &str) -> bool {
+        let (name, bootstrap) = (folded(name), folded(self.bootstrap_default));
+        !name.is_empty() && !bootstrap.is_empty() && name != bootstrap
+            || !self.builtin_default
+            || self.env_default
+    }
+
+    /// `_explicitly_chosen_default_backend_name(conn, runtime_config)`, and the
+    /// seeded default once the user picked it: in setup's public servers, or
+    /// with `set_default`. A default Kassiber merely seeded is no choice.
+    pub fn chosen_default(&self, conn: &Connection) -> Result<Option<String>, AppError> {
+        let named = |key| {
+            Ok::<_, AppError>(
+                setting(conn, key)?
+                    .map(|v| folded(&v))
+                    .filter(|v| !v.is_empty()),
+            )
+        };
+        if let Some(stored) = named("default_backend")? {
+            if named("bootstrap_default_backend")?.is_none_or(|seeded| seeded != stored)
+                || named("default_backend_chosen")?.is_some_and(|picked| picked == stored)
+                || setting(conn, "backend_bootstrap_mode")?.as_deref() == Some("public")
+            {
+                return Ok(Some(stored));
+            }
+        }
+        let name = folded(self.default_backend);
+        Ok((!name.is_empty() && self.default_choice_is_explicit(&name)).then_some(name))
+    }
+}
+
+fn folded(name: &str) -> String {
+    kassiber_pytext::lower(kassiber_pytext::strip(name))
+}
+
 #[derive(Clone)]
 pub struct Config {
     pub(super) seed: BTreeMap<String, Backend>,

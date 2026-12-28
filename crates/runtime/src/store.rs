@@ -333,6 +333,10 @@ pub trait Book: Send {
     fn live_updates(&mut self) -> Result<kassiber_wallets::live::Offer<'_>, AppError> {
         Err(not_implemented("wallets", "live updates"))
     }
+    /// The active book's wallets Kassiber may sync by itself now, read locally.
+    fn wallets_due(&mut self) -> Result<Vec<kassiber_wallets::upkeep::Due>, AppError> {
+        Err(not_implemented("wallets", "upkeep"))
+    }
 
     /// Daemon dataset import over a staged token, and the `.start` job forms
     /// on the shared analysis runtime (`daemon_chain_analysis.job_starter`).

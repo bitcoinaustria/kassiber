@@ -4,6 +4,9 @@
 //! connections cover exactly those wallets, so an empty list
 //! switches everything off. Changes and lost connections arrive as events; on a
 //! change the desktop runs its normal checked sync.
+//!
+//! The answer also names the wallets that are `due`: Kassiber syncs them the
+//! same quiet way, one after the other (`kassiber_wallets::upkeep`).
 use super::*;
 use kassiber_envelope::py_str;
 use kassiber_wallets::live::{Event, Sink};
@@ -52,20 +55,23 @@ impl Daemon {
     }
 }
 
-/// Refuses a sync that a live update asks for once the switch does not cover
-/// its wallet and server any more.
+/// Refuses a sync nobody asked for once neither the wallet's switch nor its
+/// being due covers this wallet on this server any more.
 pub(crate) fn granted(
     book: &mut dyn Book,
     wallet: Option<&Value>,
     binding: &Value,
 ) -> Result<(), AppError> {
     let wallet = wallet.map(py_str).unwrap_or_default();
-    if book.live_updates()?.covers(&wallet, &py_str(binding)) {
+    let binding = py_str(binding);
+    if book.live_updates()?.covers(&wallet, &binding)
+        || (book.wallets_due()?.iter()).any(|due| due.wallet == wallet && due.binding == binding)
+    {
         return Ok(());
     }
     Err(AppError::new(
         "stale_context",
-        "The wallet or its server changed since live updates were switched on",
+        "The wallet or its server changed since this sync was planned",
     ))
 }
 
@@ -84,6 +90,16 @@ pub(crate) fn handle(daemon: &mut Daemon, args: Option<&Value>, id: &RequestId) 
         // It may be for a wallet that is switched off now.
         daemon.end_unattended_sync()?;
     }
+    let due = daemon.book_mut()?.wallets_due()?;
+    let due = due
+        .iter()
+        .map(|due| {
+            dict([
+                ("wallet", s(due.wallet.as_str())),
+                ("binding", s(due.binding.as_str())),
+            ])
+        })
+        .collect();
     let output = daemon.output.clone();
     let sink: Sink = Arc::new(move |event| report(&output, event));
     let Daemon {
@@ -107,7 +123,10 @@ pub(crate) fn handle(daemon: &mut Daemon, args: Option<&Value>, id: &RequestId) 
         .collect();
     Ok((
         Some(with_request_id(
-            success(KIND, dict([("wallets", Value::List(wallets))])),
+            success(
+                KIND,
+                dict([("wallets", Value::List(wallets)), ("due", Value::List(due))]),
+            ),
             id,
         )),
         false,

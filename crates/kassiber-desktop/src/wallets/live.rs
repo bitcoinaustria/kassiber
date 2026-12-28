@@ -18,14 +18,14 @@ use crate::app::{App, Reply, Ticket};
 use crate::i18n::{t, tr};
 use crate::theme::Tk;
 
-const KIND: &str = "ui.wallets.live_updates";
+pub(super) const KIND: &str = "ui.wallets.live_updates";
 const CHANGED: &str = "ui.wallets.live_updates.changed";
-const SYNC: &str = "ui.wallets.sync_checked";
+pub(super) const SYNC: &str = "ui.wallets.sync_checked";
 /// Seconds between two syncs of a wallet. After failures it doubles, up to the longest.
 const PAUSE: f64 = 30.0;
 const LONGEST: f64 = 300.0;
 /// This many failures in a row are no hiccup any more.
-const LASTING: u32 = 3;
+pub(super) const LASTING: u32 = 3;
 
 /// Wallet id → the consent its switch was turned on for (the daemon's `binding`: this wallet's
 /// keys on this server).
@@ -84,14 +84,16 @@ struct Asked {
     on: Switches,
 }
 
+/// Nothing says the app must stay quiet.
+pub(super) fn online(a: &App) -> bool {
+    a.read("ui.network.offline").is_some() && !crate::shell::offline(a) && a.demo.active.is_none()
+}
+
 /// The switches of this moment: none while anything says the app must stay quiet.
 fn asked(a: &App) -> Asked {
-    let online = a.read("ui.network.offline").is_some()
-        && !crate::shell::offline(a)
-        && a.demo.active.is_none();
     Asked {
         generation: a.book_generation,
-        on: if online {
+        on: if online(a) {
             a.prefs.live_updates.clone()
         } else {
             Switches::new()
@@ -99,7 +101,7 @@ fn asked(a: &App) -> Asked {
     }
 }
 
-fn ready(a: &App) -> bool {
+pub(super) fn ready(a: &App) -> bool {
     let scope = a.expected_scope();
     !a.locked
         && !a.switching()
@@ -208,17 +210,12 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
         }
         "wallets.live.sync" if live.sync.as_ref().is_some_and(|(_, t)| t.answers(a)) => {
             let (wallet, _) = a.wallets.live.sync.take().expect("answered");
-            let result = &r.data["results"][0];
-            let synced = r.error.is_none() && result.is_object() && result["status"] != "error";
-            // Ended before its job began, the whole request says so; later, the wallet's row.
-            let cancelled = [&r.error_detail, result]
-                .iter()
-                .any(|answer| answer["code"] == "cancelled");
-            if synced {
-                a.refresh_reads();
-            } else if !cancelled {
-                let why = r.error.as_deref().or(result["message"].as_str());
-                failed(a, &wallet, why.unwrap_or_default());
+            let outcome = outcome(r);
+            let synced = matches!(outcome, Outcome::Synced);
+            match outcome {
+                Outcome::Synced => a.refresh_reads(),
+                Outcome::Ended => {}
+                Outcome::Failed(why) => failed(a, &wallet, &why),
             }
             let clock = a.clock;
             let turn = a.wallets.live.turns.entry(wallet).or_default();
@@ -232,6 +229,30 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
         }
         _ => {}
     }
+}
+
+/// How a sync nobody waits for ended.
+pub(super) enum Outcome {
+    Synced,
+    /// The user wanted something else.
+    Ended,
+    Failed(String),
+}
+
+pub(super) fn outcome(r: &Reply) -> Outcome {
+    let result = &r.data["results"][0];
+    if r.error.is_none() && result.is_object() && result["status"] != "error" {
+        return Outcome::Synced;
+    }
+    // Ended before its job began, the whole request says so; later, the wallet's row.
+    if [&r.error_detail, result]
+        .iter()
+        .any(|answer| answer["code"] == "cancelled")
+    {
+        return Outcome::Ended;
+    }
+    let why = r.error.as_deref().or(result["message"].as_str());
+    Outcome::Failed(why.unwrap_or_default().to_owned())
 }
 
 fn set(a: &mut App, wallet: &str, binding: &str, on: bool) {
@@ -313,25 +334,28 @@ pub(super) fn scene(a: &mut App) {
 }
 
 #[cfg(test)]
+pub(super) fn test_wallet() -> App {
+    let mut a = crate::wallets::detail::menu::test_wallet();
+    a.daemon_ready = Some(json!({"supported_kinds": [KIND, SYNC]}));
+    a.reads.insert(
+        "ui.network.offline".into(),
+        Reply {
+            kind: "ui.network.offline".into(),
+            data: json!({"offline": false, "environment_blocked": false}),
+            error: None,
+            error_detail: Value::Null,
+            elapsed: Default::default(),
+        },
+    );
+    a
+}
+
+#[cfg(test)]
 mod tests {
+    use super::test_wallet as wallet;
     use super::*;
     use crate::app::tests::{answer, drop_answers};
 
-    fn wallet() -> App {
-        let mut a = crate::wallets::detail::menu::test_wallet();
-        a.daemon_ready = Some(json!({"supported_kinds": [KIND, SYNC]}));
-        a.reads.insert(
-            "ui.network.offline".into(),
-            Reply {
-                kind: "ui.network.offline".into(),
-                data: json!({"offline": false, "environment_blocked": false}),
-                error: None,
-                error_detail: Value::Null,
-                elapsed: Default::default(),
-            },
-        );
-        a
-    }
     fn step(a: &mut App) {
         loop {
             // No daemon runs here, so every request leaves this behind.

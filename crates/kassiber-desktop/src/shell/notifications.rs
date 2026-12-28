@@ -408,6 +408,7 @@ fn conditions(app: &App) -> Vec<Condition> {
         .map(|s| {
             s.iter()
                 .filter(|x| x["status"] == "failed" || x["blocking_reports"] == true)
+                .filter(|x| !crate::wallets::upkeep::handles(app, x))
                 .collect()
         })
         .unwrap_or_default();

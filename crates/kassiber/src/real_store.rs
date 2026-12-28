@@ -3428,6 +3428,9 @@ impl Book for RealBook {
             kassiber_net::Gate::new(live_offline_state, kassiber_net::Ledger::process()),
         )
     }
+    fn wallets_due(&mut self) -> Result<Vec<kassiber_wallets::upkeep::Due>, AppError> {
+        kassiber_wallets::upkeep::due(self.conn()?, &self.backends)
+    }
     fn chain_analysis_datasets(
         &mut self,
         operation: &str,
