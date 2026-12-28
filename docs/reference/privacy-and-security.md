@@ -561,7 +561,7 @@ both requests.
 The request uses the official release path and allows one separately authorized
 HTTPS redirect to GitHub's release asset host. A broken connection can continue
 once with a byte range during that same transfer (30 minutes and 1 GiB maximum).
-Cancel stops it. A new download always requires another click.
+Cancel stops it, and so does turning offline mode on. A new download always requires another click.
 
 Kassiber stages the file in a private `Kassiber-update-*` folder under
 `~/Downloads` or the home folder if Downloads is absent. Only after the

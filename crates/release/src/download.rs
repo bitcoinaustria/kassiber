@@ -12,7 +12,7 @@ use kassiber_paths::{desktop_package, Context};
 use kassiber_pyjson::Value;
 use std::fs::File;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const LIMIT: usize = 1024 * 1024 * 1024;
@@ -223,6 +223,20 @@ fn receipt(checked: &Value, version: &str, file: &str, hash: &str) -> Result<Rec
     })
 }
 
+/// The gate asks about offline mode only when a connection opens. Ask again
+/// while the body arrives, so going offline also ends a running transfer.
+fn while_online(
+    offline: PathBuf,
+    mut progress: impl FnMut(Progress) -> Result<(), Failure>,
+) -> impl FnMut(Progress) -> Result<(), Failure> {
+    move |event| {
+        if kassiber_setup::offline::enabled(&offline) {
+            return Err(Offline);
+        }
+        progress(event)
+    }
+}
+
 /// The caller owns a fresh private staging directory. Only the desktop can
 /// publish the verified file under its installer name, after a successful exit.
 pub fn download(
@@ -232,7 +246,7 @@ pub fn download(
     file: &str,
     offer_id: &str,
     directory: &Path,
-    mut progress: impl FnMut(Progress) -> Result<(), Failure>,
+    progress: impl FnMut(Progress) -> Result<(), Failure>,
 ) -> Result<Receipt, Failure> {
     require_enabled(context, true).map_err(|_| Offline)?;
     if kassiber_net::no_egress() {
@@ -246,6 +260,7 @@ pub fn download(
         Ok(authenticated)
     })?;
     let offline = kassiber_setup::offline::preference_path(context).map_err(|_| Offline)?;
+    let mut progress = while_online(offline.clone(), progress);
     let gate = Gate::new(
         move || {
             if kassiber_setup::offline::enabled(&offline) {
@@ -385,6 +400,47 @@ mod tests {
         ] {
             assert_eq!(response_total(status, 2, Some(2), range), Err(Network));
         }
+    }
+
+    #[test]
+    fn going_offline_ends_a_running_transfer() {
+        let body = "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nabcdef";
+        let server = FakeElectrum::sessions(vec![vec![(5, body.into())]]).unwrap();
+        let port = server.url().rsplit(':').next().unwrap().parse().unwrap();
+        let dir = std::env::temp_dir().join(format!("kassiber-offline-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let offline = dir.join("offline.json");
+        let mut told = 0;
+        let gate = Gate::new(|| Mode::Online, Ledger::default());
+        let result = transfer(
+            |_| {
+                let req = Request::new(
+                    Subsystem::Update,
+                    Endpoint::new("127.0.0.1", port).unwrap(),
+                    TlsTrust::Plaintext,
+                );
+                let consent = Consent::explicit_trigger(&req);
+                let route = gate.authorize(req, Some(consent)).unwrap();
+                let opened = HttpRequest::new("GET", &format!("http://127.0.0.1:{port}/file"))
+                    .unwrap()
+                    .open_single_hop(route, HttpOptions::default())
+                    .map_err(|_| Network);
+                // The user turns offline mode on once the response is open.
+                fs::write(&offline, r#"{"schema_version": 1, "enabled": true}"#).unwrap();
+                opened
+            },
+            File::create_new(dir.join(PART)).unwrap(),
+            &mut while_online(offline.clone(), |_| {
+                told += 1;
+                Ok(())
+            }),
+        );
+        assert_eq!(result, Err(Offline));
+        fs::write(&offline, r#"{"schema_version": 1, "enabled": false}"#).unwrap();
+        assert!(while_online(offline, |_| Ok(()))(Progress::Verifying).is_ok());
+        assert_eq!(told, 0);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
