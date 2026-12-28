@@ -670,6 +670,7 @@
       "proofUnexplained": "Untraced inputs: {{count}}",
       "proofAgain": "Close other programs and check again.",
       "proofUnfinished": "The check did not finish",
+      "proofLayout": "This version of Kassiber could not check the figures in this PDF layout.",
       "proofOrigins": "Starting points: {{count}}",
       "proofFees": "Not included: gain from paid network fees",
       "proofTestNetwork": "Test network, not real bitcoin",

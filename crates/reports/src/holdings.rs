@@ -89,6 +89,16 @@ pub fn report_with(
     wallet: bool,
     include_wallet_id: bool,
 ) -> Result<Value> {
+    report_amounts(conn, profile, wallet, include_wallet_id, float)
+}
+
+pub(super) fn report_amounts(
+    conn: &Connection,
+    profile: &Value,
+    wallet: bool,
+    include_wallet_id: bool,
+    amount: fn(&Decimal) -> Result<Value>,
+) -> Result<Value> {
     let query = if wallet {
         "SELECT wallet_id,wallet_label,account_code,asset,quantity,cost_basis FROM journal_wallet_holdings WHERE profile_id=? ORDER BY wallet_label ASC,asset ASC,id ASC"
     } else {
@@ -127,7 +137,7 @@ pub fn report_with(
                 },
             ),
             ("asset", value(&row, "asset").clone()),
-            ("quantity", float(&quantity)?),
+            ("quantity", amount(&quantity)?),
         ]);
         // Sats and msat name Bitcoin units: another asset (ETH) keeps its
         // exact `quantity` and leaves both empty (plan 24).
@@ -145,19 +155,19 @@ pub fn report_with(
         if wallet {
             fields.push((
                 "avg_cost",
-                float(&basis.div(&quantity, &DECIMAL).map_err(arithmetic)?)?,
+                amount(&basis.div(&quantity, &DECIMAL).map_err(arithmetic)?)?,
             ));
         }
         fields.extend([
-            ("cost_basis", float(&basis)?),
+            ("cost_basis", amount(&basis)?),
             (
                 "market_value",
-                market.as_ref().map_or(Ok(Value::Null), float)?,
+                market.as_ref().map_or(Ok(Value::Null), amount)?,
             ),
             (
                 "unrealized_pnl",
                 match &market {
-                    Some(market) => float(&market.sub(&basis, &DECIMAL).map_err(arithmetic)?)?,
+                    Some(market) => amount(&market.sub(&basis, &DECIMAL).map_err(arithmetic)?)?,
                     None => Value::Null,
                 },
             ),
