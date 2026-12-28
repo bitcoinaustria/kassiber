@@ -77,6 +77,32 @@ pub struct Loaded {
 }
 
 impl Loaded {
+    /// Only the standalone regtest experiment can load this guest.
+    #[cfg(feature = "payment-draft")]
+    pub fn payment(elf: &[u8]) -> Result<Self> {
+        const PAYMENT: Program = Program {
+            name: "regtest-payment",
+            advice: 1 << 15,
+            output: 1 << 12,
+            heap: 1 << 16,
+            stack: 1 << 15,
+            steps: (20, 20),
+        };
+        Self::load(&PAYMENT, elf)
+    }
+
+    /// Local experiment only. Neither release program lookup nor signed
+    /// manifests can dispatch a document to this guest.
+    #[cfg(feature = "holdings-draft")]
+    pub fn synthetic_holdings(elf: &[u8]) -> Result<Self> {
+        const DEMO: Program = Program {
+            name: "synthetic-holdings",
+            steps: (21, 21),
+            ..FUNDS
+        };
+        Self::load(&DEMO, elf)
+    }
+
     pub fn new(name: &str, elf: &[u8]) -> Result<Self> {
         Self::load(Program::named(name)?, elf)
     }

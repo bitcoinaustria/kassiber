@@ -32,6 +32,11 @@ Independent business apps can use the [extension SDK](../reference/extensions.md
 AI assistance extends through scoped local processing and explicitly approved
 remote disclosures under the existing daemon, secret, and consent contracts.
 
+[Minimal disclosure](25-minimal-disclosure.md) guides how Kassiber shares
+financial facts. People choose the question they answer and see what leaves
+their computer. Recipients should be able to verify an answer offline,
+independently of Kassiber and without a copy of the book.
+
 Out of scope unless a future design says otherwise:
 
 - invoice issuance in core, payment initiation, RKSV, EBICS, and FinanzOnline transmission;
@@ -74,6 +79,7 @@ and [the daemon contract](../reference/daemon.md#desktop-invoke-contract).
 ## Product Invariants
 
 - local-first by default
+- each proof stands alone, with no identity requirement, registry or annual chain
 - CLI stays first-class
 - no bundled browser runtime; no separately-installed user runtime (the
   desktop is a native binary; the `kassiber` sidecar binary ships inside the app)
@@ -171,6 +177,8 @@ chose and [04-desktop-ui.md](04-desktop-ui.md) planned; see
 - `24-crypto-assets.md`: other crypto assets from exchange syncs and
   provider exports, opt-in per wallet (`asset_scope`), exact units, swap
   legs, and Austrian basis carry
+- [25-minimal-disclosure.md](25-minimal-disclosure.md) describes the open
+  proof standard, the Bitcoin experiment and the evidence needed for real use
 
 ## Highest-Risk Drift Points
 

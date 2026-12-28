@@ -14,6 +14,12 @@ server. The desktop app is written in Rust with the
 [Rune](https://github.com/anomalyco/rune) UI framework
 ([`crates/kassiber-desktop`](crates/kassiber-desktop/README.md)).
 
+**Share only what the other person needs to know.** A merchant might need
+evidence of one payment. They have no need for your wallet export. We're developing
+[Kassiber Proof as an open standard](docs/plan/25-minimal-disclosure.md)
+for answers people can check offline. The [payment experiment](docs/reference/kassiber-proof-payment.md)
+uses Bitcoin regtest. It is separate from the released report verifier.
+
 **Alpha:** expect breaking changes and incorrect accounting or tax output.
 Do not use Kassiber as the sole basis for filings or financial decisions.
 

@@ -2131,6 +2131,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "kassiber-proof-holdings"
+version = "0.1.0"
+dependencies = [
+ "jolt-inlines-secp256k1",
+ "jolt-inlines-sha2",
+ "jolt-sdk",
+ "ripemd",
+ "serde",
+ "sha2",
+]
+
+[[package]]
+name = "kassiber-proof-payment"
+version = "0.1.0"
+dependencies = [
+ "jolt-inlines-secp256k1",
+ "jolt-inlines-sha2",
+ "jolt-sdk",
+ "ripemd",
+ "serde",
+ "sha2",
+]
+
+[[package]]
 name = "kassiber-proof-report"
 version = "0.1.0"
 dependencies = [

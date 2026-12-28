@@ -1192,6 +1192,43 @@ projections stay Python. Progress and remaining work for this slice:
   Complete malformed descriptor/preflight error parity beyond the frozen cases.
   Keep unsupported commands disabled.
 
+## [Minimal disclosure](docs/plan/25-minimal-disclosure.md)
+
+- [ ] Make proofs fast enough to include by default in eligible final
+  reports. [Measure the full export](docs/plan/25-minimal-disclosure.md#can-proofs-be-included-by-default)
+  with CPU fallback and on Vulkan, Metal and DirectX hardware. Include
+  startup, offline self-verification and publication. Aim for one second
+  and keep the total wait within two seconds, even on the first export.
+- [x] Load the public report program while rendering a requested proof
+  export. Keep the private ledger behind the file checks and stop the
+  helper on cancellation.
+- [x] Prepare the independent checker during proving and reduce CPU time
+  for loading the public program and evaluating bytecode. Compare the
+  decoded programs with upstream Jolt and reopen exports with a CPU checker.
+- [x] Prove a [historical payment on regtest](docs/reference/kassiber-proof-payment.md)
+  with one through four inputs. Check fresh signatures for every distinct
+  input key and verify offline against the recipient's own question and
+  block reference.
+- [ ] Get [payment proof generation](docs/reference/kassiber-proof-payment.md#performance)
+  below one second including self-verification for four distinct signers.
+  Keep the same visible proof budget across all four cases.
+- [ ] Before extending payments beyond regtest, evaluate the privacy of
+  invoice lookup, repeated destinations and reused challenges. Test wallet
+  message signing and refusal on real devices, measure larger payments
+  and independently review the program and evidence rules.
+- [x] Document the [synthetic Bitcoin draft](docs/reference/kassiber-proof-disclosure.md),
+  publish a test vector in the repository and prove a threshold with Jolt.
+- [x] [Compare live regtest nodes with Rust replay](docs/plan/25-minimal-disclosure.md#live-regtest-results).
+  Check confirmed spends, competing blocks, reorganization and local path
+  extraction from whole-block updates without per-coin proof requests.
+- [ ] Measure catch-up for older outputs and test missing updates, deeper
+  reorganizations, same-block spends and coinbase maturity before expanding
+  the experimental profile.
+- [ ] Test explicit external wallet message approval and a preview of every
+  disclosed field. Keep refusals private and sharing manual.
+- [ ] Compare independent offline implementations, measure metadata leakage
+  and obtain independent review before offering real Bitcoin claims.
+
 ## Rust backend R5 reports
 
 - [x] Include the exporting backend version alongside the optional short

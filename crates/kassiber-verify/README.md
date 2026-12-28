@@ -29,6 +29,15 @@ use a matching code as a fallback for a failed proof. The native report
 checker also reproduces a full version 2 PDF and compares its financial rows
 with the digest in `result.figures`.
 
+## Experimental questions
+
+With `proof` enabled, `disclosure::Request` implements the
+[synthetic Bitcoin draft](../../docs/reference/kassiber-proof-disclosure.md).
+Call `check` on the original request with an independent Jolt verifier.
+Parsing or framing an answer alone establishes nothing. These answers are
+separate from report proofs. Run `cargo test --locked --features proof --test disclosure`
+against the [public example](tests/data/holdings-draft.json).
+
 ## Universal file comparison
 
 The public transport is `https://kassiber.app/verify/#` followed by the

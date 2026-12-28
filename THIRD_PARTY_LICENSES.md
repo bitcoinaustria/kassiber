@@ -58,7 +58,9 @@ Jolt's own secp256k1 arithmetic (`jolt-inlines-secp256k1`, MIT or Apache-2.0),
 the only one the virtual machine runs fast, and RustCrypto's `ripemd` and
 `sha2` (MIT or Apache-2.0) for RIPEMD-160 and SHA-512, which neither Jolt nor
 the standard library has. Its tests derive the same keys with `bitcoin`
-(CC0-1.0), which Kassiber already ships. The tax program
+(CC0-1.0), which Kassiber already ships. The experimental holdings guest
+uses the same hash and signature libraries and its synthetic tests use
+the same Bitcoin library. The tax program
 links [ZeroOS](https://github.com/LayerZero-Labs/ZeroOS) (MIT or Apache-2.0)
 and [musl](https://musl.libc.org) (MIT) as its C library. The proof programs
 travel inside every proof. The browser build uses the same ELF reader

@@ -9,6 +9,11 @@ Proofs are optional. Each report stands on its own. Creating or checking a
 proof never requires an earlier report or proof. The checker evaluates only
 the selected export. It does not track filings or enforce tax compliance.
 
+For questions that need only a single answer, see the separate
+[regtest payment experiment](kassiber-proof-payment.md) and
+[synthetic holdings draft](kassiber-proof-disclosure.md).
+Neither has a report export or release approval.
+
 ## What each proof shows
 
 | Report | The recipient learns | It stays private |
@@ -309,6 +314,7 @@ One allocator and one provider cover the whole program in the original
 order. The checker hands off the decoded rows and initialized memory.
 Only the prover keeps the unpadded image for the emulator. Tests compare
 the rows and preprocessing with the original code for both programs.
+See the [recipient memory measurements](../plan/25-minimal-disclosure.md#opening-the-finished-pdf).
 
 After proving, Kassiber verifies the proof, checks the file binding and requires the
 entire public result to match that calculation, including the engine version,

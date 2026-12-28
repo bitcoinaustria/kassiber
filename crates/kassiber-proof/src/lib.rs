@@ -6,6 +6,8 @@
 pub mod blocks;
 #[cfg(feature = "browser")]
 pub mod browser;
+#[cfg(feature = "payment-draft")]
+pub mod payment;
 pub mod program;
 #[cfg(feature = "prove")]
 pub mod prove;

@@ -6,6 +6,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 pub mod carried;
 #[cfg(feature = "proof")]
 pub mod chain;
+#[cfg(feature = "proof")]
+pub mod disclosure;
 pub mod export;
 #[cfg(all(feature = "proof", not(target_family = "wasm")))]
 pub mod helper;

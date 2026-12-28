@@ -1,7 +1,7 @@
 # Kassiber Proof: the local prover and checker. Its own workspace and its own
 # program, so the unaudited proof system never links into kassiber itself.
 [workspace]
-members = ["guests/report", "guests/funds"]
+members = ["guests/report", "guests/funds", "guests/holdings", "guests/payment"]
 resolver = "2"
 
 [workspace.package]
@@ -28,6 +28,8 @@ publish.workspace = true
 
 [features]
 default = ["prove"]
+holdings-draft = ["prove"]
+payment-draft = ["prove"]
 prove = [
   "dep:jolt-akita",
   "dep:jolt-prover",
