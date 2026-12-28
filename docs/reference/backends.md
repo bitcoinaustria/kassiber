@@ -44,8 +44,8 @@ is available as an alternate public Liquid Electrum endpoint.
 Desktop setup offers four choices. The Sync step waits for an explicit choice.
 
 - **Use my own node or server** is recommended. Enter an Electrum, Fulcrum,
-  Esplora or Core endpoint, or press **Find Bitcoin Core on this computer** and
-  select a responding mainnet node to reuse its local authentication.
+  Esplora or Core endpoint. Selecting Bitcoin Core RPC fills in local
+  mainnet settings when available. Testing the connection is a separate action.
   Electrum testing checks for Bitcoin mainnet with the same proxy and certificate
   settings as the saved backend. TLS verifies against system roots or the selected CA bundle.
   An incomplete proxy blocks testing and completion. Onion addresses require
@@ -141,8 +141,8 @@ Bitcoin's and refuses any other with `backend_chain_split`
   can change sides when it is upgraded;
 - a [holdings check](balance-checkpoints.md#checking-against-a-backend);
 - the Bitcoin Core connection test, which reports the node as unusable, and
-  the Electrum test when it knows the network is mainnet. **Find Bitcoin Core
-  on this computer** leaves such a node out.
+  the Electrum test when it knows the network is mainnet. Local file discovery
+  cannot verify which chain a node serves.
 
 It costs one block hash or header per wallet sync, sent to the backend being
 synced. A server below that height is not checked: both chains share those
@@ -442,17 +442,30 @@ a birthday when scanning a pruned node, and makes clear that Core verifies
 coverage during the scan. Creating the Kassiber wallet without scanning remains
 available.
 
-The desktop Core detector reads the cookie and `bitcoin.conf` RPC settings in
-Core's default data folder: `~/Library/Application Support/Bitcoin` on macOS,
+Select **Bitcoin Core RPC** in setup or **Settings → Bitcoin**, or add a
+Bitcoin Core source. Kassiber suggests the local URL and **Cookie file**.
+Mainnet uses `http://127.0.0.1:8332`. Other networks use their own ports
+and cookie subfolders, for example `signet/.cookie` on port 38332.
+Choose the data folder to fill in the path even when the file is hidden,
+select the file itself, or enter its full path including `.cookie`.
+Kassiber stores the path and reads the first line as `username:password`
+when connecting. The password changes when Core restarts. There is no need
+to copy `__cookie__` or the password. A stored path stays hidden on edit.
+Switching to username and password replaces the saved path. Cookie files
+require a direct loopback connection without a proxy.
+
+When you select Core, the desktop checks for a cookie file and reads
+`bitcoin.conf` RPC settings in `~/Library/Application Support/Bitcoin` on macOS,
 `%APPDATA%\Bitcoin` or `%LOCALAPPDATA%\Bitcoin` on Windows, and `~/.bitcoin`
-on every platform. A `datadir=` in that `bitcoin.conf` is followed. When no
-node answers, **Choose Core's data folder…** searches one folder you pick, such
-as one on an external drive. Outside the default folders, the desktop accepts a
+on every platform. A `datadir=` in that `bitcoin.conf` is followed. Choosing
+a data folder searches it instead, including on an external drive.
+This fills in the form without reading the cookie contents or contacting
+any server. Outside the default folders, the desktop accepts a
 cookie only when it is named `.cookie` and lies beside the node's `blocks` and
 `chainstate` folders, because its content is sent to the backend's URL (always
 this computer). Editing such a backend needs the drive connected.
 
-The detector then probes reachability, peer/sync state, wallet
+An explicit connection test checks reachability, peer/sync state, wallet
 RPC support, and BIP158 block-filter availability. Block filters are reported
 for operator visibility; descriptor sync does not require `blockfilterindex=1`.
 
@@ -1272,7 +1285,7 @@ headers. This is separate from the Tor connection percentage.
 Once the start request is accepted, continue onboarding during Tor setup, download,
 verification or initial block validation. Setup saves the local reference
 without contacting the node. If the download fails, the book can still be
-created. Retry from **Manage node** on Overview or Settings → Bitcoin.
+created. Select the node in **Connections** to retry from **Settings → Bitcoin**.
 A failed status read keeps the stop control available for a running session.
 For a foreground session, stop Core before changing connections during setup.
 **Other connections** leaves a background session running. In an existing book
@@ -1477,8 +1490,15 @@ bumps the transaction in their own wallet.
 
 In the desktop, a saved Bitcoin Core, Esplora or Electrum backend's settings
 page has an **Ask this backend** card: buttons for the latest block, fee
-estimates, the mempool and (Core only) sync progress. Each press sends one
-`ui.backends.query`; opening the page asks nothing.
+estimates and the mempool. Each press sends one `ui.backends.query`.
+For Core, **Test connection** includes a one-time sync status. Connecting
+your node, selecting it in **Connections** or making it the default also
+enables automatic status updates for that connection while **Connections**
+or **Settings → Bitcoin** is open. This does not start a wallet scan.
+The optional index action for a managed archive shows the free space
+requirement and restart before a single click authorizes both the change
+and restart. For an external server, Kassiber can explain how to enable
+missing block filters, but leaves configuration and restarts to its operator.
 
 Asking is an explicit action. The assistant always asks before calling it
 (only **Full access** skips the card), offline mode and `KASSIBER_NO_EGRESS`

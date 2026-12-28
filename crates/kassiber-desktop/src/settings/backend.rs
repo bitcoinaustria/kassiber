@@ -6,11 +6,15 @@
 //! "Test connection" (and Save of an untested endpoint, which tests first) contacts the
 //! endpoint: it runs only from those presses.
 
+mod rpc;
+
+use crate::core_rpc;
 use rune::{Color, El, TextEdit, col, row, text};
 use serde_json::{Value, json};
 
 use super::controls::{
-    PressIf, disclosure, emerald, group, input, labelled, muted, opt, select, srow, switch,
+    PressIf, disclosure, emerald, group, input_with_change, labelled, muted, opt, select, srow,
+    switch,
 };
 use super::model::{self, Backend, Net, Owner, Posture, Proxy};
 use super::{certtrust, send};
@@ -459,6 +463,7 @@ const PARALLEL_MAX: u32 = 21;
 pub struct BackendForm {
     pub open: bool,
     pub credentials_only: bool,
+    pub(super) rpc: rpc::Discovery,
     pub initial: Option<Backend>,
     pub initial_type: Option<&'static str>,
     pub type_id: &'static str,
@@ -489,6 +494,9 @@ pub struct BackendForm {
     /// "idle" | "testing" | "ok" | "fail".
     pub test: &'static str,
     pub test_log: String,
+    pub core_health: Option<Value>,
+    pub test_details: bool,
+    pub save_error: Option<&'static str>,
     pub saving: bool,
     /// The backend Save is waiting to write once its test passes.
     pub save_after_test: bool,
@@ -507,6 +515,7 @@ pub struct BackendForm {
 }
 
 pub(super) struct SaveRun {
+    core: Option<crate::core_status::Selection>,
     ticket: Ticket,
     /// A Core Lightning wallet belongs to the submitted backend, even if the form reopens.
     pending_wallet: Option<Value>,
@@ -734,8 +743,25 @@ fn electrum_url(host: &str, port: &str, ssl: bool) -> String {
 }
 
 fn reset_test(f: &mut BackendForm) {
+    if f.test_run.take().is_some() && f.save_after_test {
+        f.save_after_test = false;
+        f.saving = false;
+    }
     f.test = "idle";
+    f.test_details = false;
+    f.save_error = None;
     f.test_log.clear();
+    f.core_health = None;
+}
+
+fn choose_auth(f: &mut BackendForm, mode: &str) {
+    if f.auth != mode {
+        // A password or token must never become visible in another mode's path field.
+        rpc::changed(f);
+        f.auth = mode.to_owned();
+        f.auth_val = te("");
+        f.auth_val2 = te("");
+    }
 }
 
 pub fn open_edit(app: &mut App, b: &Backend) {
@@ -749,15 +775,26 @@ pub(crate) fn open_rpc_credentials(app: &mut App, b: &Backend) {
 
 fn edit(app: &mut App, b: &Backend, credentials: bool) {
     let tp = ty(type_for(b));
-    let preset = tp.presets.iter().find(|p| p.url == b.url).or_else(|| {
-        if b.url.to_lowercase().starts_with("ssl://") || b.url.to_lowercase().starts_with("tcp://")
-        {
-            tp.presets.iter().find(|p| p.protocol == "electrum")
-        } else {
-            None
-        }
-    });
+    // A Core URL can coincide with a public explorer preset. An edited
+    // backend keeps its saved protocol and its login checks.
+    let preset = tp
+        .presets
+        .iter()
+        .find(|p| p.url == b.url && b.kind.as_deref().is_none_or(|kind| p.protocol == kind))
+        .or_else(|| {
+            if b.kind.as_deref() != Some("bitcoinrpc")
+                && (b.url.to_lowercase().starts_with("ssl://")
+                    || b.url.to_lowercase().starts_with("tcp://"))
+            {
+                tp.presets.iter().find(|p| p.protocol == "electrum")
+            } else {
+                None
+            }
+        });
     let (h, port, ssl) = parse_electrum(&b.url);
+    let direct = core_rpc::direct(&b.url, matches!(b.proxy, Some(Some(_))));
+    let needs_rpc_login = b.kind.as_deref() == Some("bitcoinrpc")
+        && !matches!(b.auth.as_str(), "basic" | "cookiefile");
     app.settings.backend = BackendForm {
         open: true,
         initial: Some(b.clone()),
@@ -768,10 +805,14 @@ fn edit(app: &mut App, b: &Backend, credentials: bool) {
         preset: preset
             .map(|p| p.id.to_owned())
             .unwrap_or_else(|| "custom".into()),
-        name: te(&b.name),
+        name: te(b.edit_name()),
         url: te(&b.url),
-        auth: if credentials {
-            "basic".into()
+        auth: if needs_rpc_login {
+            if direct {
+                "cookiefile".into()
+            } else {
+                "basic".into()
+            }
         } else {
             b.auth.clone()
         },
@@ -814,9 +855,19 @@ fn edit(app: &mut App, b: &Backend, credentials: bool) {
         parallel: b
             .parallel_wallets
             .map_or_else(|| PARALLEL_AUTO.to_owned(), |n| n.to_string()),
-        test: if b.on && !credentials { "ok" } else { "idle" },
+        test: if b.on && !credentials && b.kind.as_deref() != Some("bitcoinrpc") {
+            "ok"
+        } else {
+            "idle"
+        },
         ..BackendForm::default()
     };
+    if needs_rpc_login && app.settings.backend.auth == "cookiefile" {
+        let (_, domain) = chain_domain(app, tp);
+        let network = network_for(app, tp, domain.as_ref());
+        rpc::defaults(&mut app.settings.backend, &network);
+        rpc::find(app);
+    }
     let trigger = if super::current(app) == super::PRIVACY {
         format!("set-privacy-edit-{}", b.id)
     } else {
@@ -890,6 +941,7 @@ fn pick_type(app: &mut App, id: &'static str) {
     let f = &mut app.settings.backend;
     f.type_id = id;
     f.test_log.clear();
+    f.core_health = None;
     if f.initial.is_some() {
         f.preset = "custom".into();
         return;
@@ -932,7 +984,7 @@ fn preset(f: &BackendForm) -> Option<&'static Preset> {
 }
 
 /// The preset effect: a new backend takes the preset's endpoint (or a blank custom one).
-fn apply_preset(app: &mut App) {
+pub(super) fn apply_preset(app: &mut App) {
     let f = &mut app.settings.backend;
     if f.initial.is_some() {
         return;
@@ -946,6 +998,7 @@ fn apply_preset(app: &mut App) {
             } else {
                 let name = match tp.net_kind {
                     Net::Liquid => t("settings:backendModal.customNameLiquid"),
+                    Net::Btc if p.protocol == "bitcoinrpc" => "Bitcoin Core".to_owned(),
                     Net::Btc => t("settings:backendModal.customNameBitcoin"),
                     _ => p.name.to_owned(),
                 };
@@ -958,11 +1011,12 @@ fn apply_preset(app: &mut App) {
                 }
             }
             f.owner = Some(model::inferred_owner(p.url));
-            f.auth = if p.protocol == "lnd" || p.protocol == "btcpay" {
-                "apikey".into()
-            } else {
-                "none".into()
-            };
+            f.auth = match p.protocol {
+                "lnd" | "btcpay" => "apikey",
+                "bitcoinrpc" => "basic",
+                _ => "none",
+            }
+            .into();
             if f.source == "preset" && p.protocol == "electrum" {
                 let (h, port, ssl) = parse_electrum(p.url);
                 f.e_host = te(&h);
@@ -977,6 +1031,9 @@ fn apply_preset(app: &mut App) {
             f.owner = Some(Owner::ThirdParty);
         }
     }
+    let available = core_rpc::available_name(app, &app.settings.backend.name.text);
+    let f = &mut app.settings.backend;
+    f.name = te(&available);
     f.auth_val = te("");
     f.auth_val2 = te("");
     f.ln_cli = te("");
@@ -988,6 +1045,13 @@ fn apply_preset(app: &mut App) {
     f.sp_file = te("");
     f.sp_path = te("");
     reset_test(f);
+    f.rpc = Default::default();
+    if preset(f).is_some_and(|p| p.protocol == "bitcoinrpc") {
+        let (_, domain) = chain_domain(app, tp);
+        let network = network_for(app, tp, domain.as_ref());
+        rpc::defaults(&mut app.settings.backend, &network);
+        rpc::find(app);
+    }
 }
 
 /// What the form currently describes.
@@ -1043,7 +1107,11 @@ fn derive(app: &App) -> Derived {
             u.to_owned()
         }
     } else {
-        f.url.text.trim().to_owned()
+        if is_core {
+            core_rpc::endpoint(&f.url.text)
+        } else {
+            f.url.text.trim().to_owned()
+        }
     };
     let kind = preset
         .map(|p| p.protocol.to_owned())
@@ -1124,6 +1192,10 @@ pub fn fixup(app: &mut App) -> bool {
         return true;
     }
     let d = derive(app);
+    if d.is_rpc && rpc::fixup(&mut app.settings.backend, &d) {
+        rpc::find(app);
+        return true;
+    }
     // The book's network arrives after the dialog opens: a new backend on a public server
     // moves to the first one serving that network.
     if !d.editing
@@ -1173,9 +1245,55 @@ pub fn fixup(app: &mut App) -> bool {
     changed
 }
 
-fn login_complete(f: &BackendForm) -> bool {
-    !f.credentials_only
-        || (!f.auth_val.text.trim().is_empty() && !f.auth_val2.text.trim().is_empty())
+fn keep_login(f: &BackendForm) -> bool {
+    f.initial.as_ref().is_some_and(|b| {
+        b.auth == f.auth
+            && (b.auth != "cookiefile"
+                || core_rpc::direct(&b.url, matches!(b.proxy, Some(Some(_)))))
+            && model::http_origin(&b.url)
+                .is_some_and(|origin| Some(origin) == model::http_origin(f.url.text.trim()))
+    })
+}
+
+fn login_complete(f: &BackendForm, d: &Derived) -> bool {
+    if !d.is_rpc {
+        return true;
+    }
+    let value = f.auth_val.text.trim();
+    match f.auth.as_str() {
+        "detected" => rpc::active(f, d),
+        "cookiefile" => {
+            core_rpc::direct(&d.effective_url, f.use_proxy)
+                && if value.is_empty() {
+                    keep_login(f)
+                } else {
+                    core_rpc::valid_cookie_path(&core_rpc::cookie_path(value, &d.network))
+                }
+        }
+        "basic" => keep_login(f) || (!value.is_empty() && !f.auth_val2.text.trim().is_empty()),
+        _ => false,
+    }
+}
+
+/// Editing a label, owner or concurrency limit needs no connection. Keep the
+/// stored transport intact, including any parts hidden from the desktop.
+fn core_metadata_only(f: &BackendForm, d: &Derived) -> bool {
+    let Some(b) = &f.initial else { return false };
+    let proxy = b.proxy.as_ref().and_then(Option::as_ref);
+    d.is_rpc
+        && b.kind.as_deref() == Some("bitcoinrpc")
+        && !f.credentials_only
+        && keep_login(f)
+        && d.effective_url == b.url
+        && d.network == b.network.as_deref().unwrap_or("main")
+        && f.use_proxy == proxy.is_some()
+        && proxy.is_none_or(|p| {
+            f.proxy_host.text.trim() == p.host && f.proxy_port.text.trim() == p.port
+        })
+        && f.trust_ssl == b.trust_ssl.unwrap_or(false)
+        && f.certificate.text.trim() == b.certificate.as_deref().unwrap_or("").trim()
+        && f.auth_val.text.is_empty()
+        && f.auth_val2.text.is_empty()
 }
 
 fn can_add(app: &App, d: &Derived) -> bool {
@@ -1198,18 +1316,24 @@ fn can_add(app: &App, d: &Derived) -> bool {
             || had_rpc
     };
     !d.blocked
+        && (d.is_cln || f.test == "ok" || core_metadata_only(f, d) || !crate::shell::offline(app))
         && !d.proxy_incomplete
         && !f.name.text.trim().is_empty()
         && !d.effective_url.is_empty()
         && cln_ok
-        && login_complete(f)
+        && login_complete(f, d)
 }
 
 /// `testConnection` (egress: only from Test connection or Save).
 fn test_connection(app: &mut App) {
     drop_stale_pin(app);
     let d = derive(app);
-    if d.blocked || d.proxy_incomplete || d.effective_url.is_empty() {
+    if d.blocked
+        || (!d.is_cln && crate::shell::offline(app))
+        || d.proxy_incomplete
+        || d.effective_url.is_empty()
+        || !login_complete(&app.settings.backend, &d)
+    {
         app.settings.backend.saving = false;
         app.settings.backend.save_after_test = false;
         return;
@@ -1223,7 +1347,10 @@ fn test_connection(app: &mut App) {
         }
         return;
     }
+    f.rpc.pending = None;
     f.test = "testing";
+    f.test_details = false;
+    f.save_error = None;
     let (kind, args, tag) = test_request(app, &d);
     let key = format!("{kind}{args}");
     let ticket = app.send_ticket(kind, args, tag);
@@ -1252,6 +1379,14 @@ fn test_request(app: &App, d: &Derived) -> (&'static str, Value, &'static str) {
             args,
             "settings.backend_test_electrum",
         )
+    } else if rpc::active(f, d) {
+        let mut args = json!({});
+        rpc::add_reference(f, &mut args);
+        (
+            "ui.backends.bitcoinrpc.test",
+            args,
+            "settings.backend_test_rpc",
+        )
     } else if d.is_rpc {
         let mut config = json!({"insecure": d.http_tls && f.trust_ssl});
         if d.http_tls && !f.trust_ssl {
@@ -1263,8 +1398,17 @@ fn test_request(app: &App, d: &Derived) -> (&'static str, Value, &'static str) {
         if f.auth == "basic" && !f.auth_val2.text.trim().is_empty() {
             config["password"] = json!(f.auth_val2.text.trim());
         }
+        let new_cookie = f.auth == "cookiefile" && !f.auth_val.text.trim().is_empty();
+        if new_cookie {
+            config["cookiefile"] = json!(core_rpc::cookie_path(&f.auth_val.text, &d.network));
+        }
         let mut args = json!({"url": d.effective_url, "network": d.network, "config": config});
-        if let Some(b) = &f.initial {
+        // An inline probe must not inherit a saved cookie (which takes precedence
+        // over basic auth) or route a new local cookie through an old proxy.
+        if let Some(b) = &f.initial
+            && !new_cookie
+            && (keep_login(f) || (b.auth == "none" && b.url == d.effective_url))
+        {
             args["backend"] = json!(b.id);
         }
         if let Some(p) = &d.proxy_value {
@@ -1308,7 +1452,7 @@ fn save(app: &mut App) {
     app.settings.select = None;
     let f = &mut app.settings.backend;
     f.saving = true;
-    if f.test == "ok" || d.is_cln {
+    if f.test == "ok" || d.is_cln || core_metadata_only(f, &d) {
         save_now(app);
     } else {
         f.save_after_test = true;
@@ -1344,7 +1488,10 @@ fn save_now(app: &mut App) {
             .as_ref()
             .map(|b| b.id.clone())
             .unwrap_or_else(|| f.name.text.trim().to_owned()),
-        name: f.name.text.trim().to_owned(),
+        name: initial
+            .as_ref()
+            .filter(|b| b.edit_name() == f.name.text.trim())
+            .map_or_else(|| f.name.text.trim().to_owned(), |b| b.name.clone()),
         url: d.effective_url.clone(),
         net_kind: d.tp.net_kind,
         kind: Some(d.kind.clone()),
@@ -1362,6 +1509,8 @@ fn save_now(app: &mut App) {
         token: (d.show_auth && auth == "apikey" && !secret.is_empty()).then(|| secret.clone()),
         username: (d.show_auth && auth == "basic" && !secret.is_empty()).then(|| secret.clone()),
         password: (d.show_auth && auth == "basic" && !pw.is_empty()).then(|| pw.clone()),
+        cookiefile: (d.is_rpc && auth == "cookiefile" && !secret.is_empty())
+            .then(|| core_rpc::cookie_path(&secret, &d.network)),
         lightning_cli: (d.is_cln && !f.ln_cli.text.trim().is_empty())
             .then(|| f.ln_cli.text.trim().to_owned()),
         lightning_dir: (d.is_cln && !f.ln_dir.text.trim().is_empty())
@@ -1393,6 +1542,32 @@ fn save_now(app: &mut App) {
         ..Backend::default()
     };
     let mut payload = model::backend_payload(&backend);
+    if core_metadata_only(f, &d) {
+        let metadata = |key: &str| {
+            matches!(
+                key,
+                "display_name"
+                    | "infrastructure_owner"
+                    | "parallel_wallets"
+                    | "silent_payments"
+                    | "silent_payment_scan_file"
+                    | "silent_payment_scan_path"
+            )
+        };
+        payload
+            .as_object_mut()
+            .unwrap()
+            .retain(|k, _| matches!(k.as_str(), "name" | "config" | "clear"));
+        if let Some(fields) = payload.get_mut("config").and_then(Value::as_object_mut) {
+            fields.retain(|key, _| metadata(key));
+        }
+        if let Some(clear) = payload.get_mut("clear").and_then(Value::as_array_mut) {
+            clear.retain(|key| key.as_str().is_some_and(metadata));
+        }
+    }
+    if rpc::active(f, &d) {
+        rpc::add_reference(f, &mut payload);
+    }
     let kind = match &initial {
         Some(b) => {
             payload["name"] = json!(b.id);
@@ -1415,9 +1590,11 @@ pub(super) fn submit_save(
     payload: Value,
     pending_wallet: Option<Value>,
 ) -> String {
+    let core = crate::core_status::selection(app, &payload);
     let (id, ticket) = app.send_ticket_id(kind, payload, "settings.backend_save");
     app.settings.backend.save_ticket = Some(ticket.clone());
     app.settings.backend_saves.push(SaveRun {
+        core,
         ticket,
         pending_wallet,
     });
@@ -1434,6 +1611,9 @@ fn saved_backend(app: &mut App, r: &Reply) {
         return;
     };
     let run = app.settings.backend_saves.swap_remove(index);
+    if r.error.is_none() {
+        crate::core_status::connected(app, run.core);
+    }
     // Resuming navigation can start journal processing or a read of the wallet
     // list. Queue the paired Core Lightning wallet on the daemon first.
     if r.error.is_none()
@@ -1446,9 +1626,18 @@ fn saved_backend(app: &mut App, r: &Reply) {
     if owns_editor {
         f.save_ticket = None;
         f.saving = false;
-        if let Some(error) = &r.error {
+        if r.error.is_some() {
             f.test = "fail";
-            f.test_log = error.clone();
+            f.test_log.clear();
+            f.core_health = None;
+            f.save_error = Some(
+                if r.error_detail["code"] == "conflict" && f.initial.is_none() {
+                    f.name.focused = true;
+                    "connections:add.core.nameTaken"
+                } else {
+                    "connections:add.core.saveFailed"
+                },
+            );
         } else {
             super::subpage::saved(app);
         }
@@ -1459,7 +1648,16 @@ fn saved_backend(app: &mut App, r: &Reply) {
         } else {
             (ToastTone::Success, "settings:backendModal.saved")
         };
-        let reason = r.error.clone().filter(|e| !e.trim().is_empty());
+        let reason = r.error.as_ref().map(|_| {
+            t(if owns_editor {
+                app.settings
+                    .backend
+                    .save_error
+                    .unwrap_or("connections:add.core.saveFailed")
+            } else {
+                "connections:add.core.saveFailed"
+            })
+        });
         app.toast(tone, &t(key), reason, None);
     }
     if r.error.is_none() {
@@ -1486,12 +1684,16 @@ fn delete(app: &mut App) {
     }
     super::dialogs::confirm(
         app,
-        super::controls::Ask::tr("settings:deleteBackend.confirm", &[("name", &b.name)]),
+        super::controls::Ask::tr("settings:deleteBackend.confirm", &[("name", &b.label())]),
         super::dialogs::Confirmed::DeleteBackend(b.id.clone()),
     );
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
+    if tag == rpc::TAG {
+        rpc::reply(app, r);
+        return;
+    }
     if matches!(
         tag,
         "settings.backend_test_electrum"
@@ -1510,6 +1712,11 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         }
         return;
     }
+    let rpc_error = if tag == "settings.backend_test_rpc" {
+        core_rpc::test_error(r, &derive(app).network)
+    } else {
+        None
+    };
     let f = &mut app.settings.backend;
     match tag {
         "settings.backend_test_electrum" | "settings.backend_test_http" => {
@@ -1525,30 +1732,21 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     .collect::<Vec<_>>()
                     .join("\n"),
             };
-            after_test(app, ok);
+            after_test(app, ok, false);
         }
         "settings.backend_test_rpc" => {
-            let ok = r.error.is_none() && r.data["reachable"].as_bool() == Some(true);
+            let ok = rpc_error.is_none();
             f.test = if ok { "ok" } else { "fail" };
-            f.test_log = match &r.error {
-                Some(e) => e.clone(),
-                None if ok => r.data["status"]
-                    .as_str()
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| t("settings:backendModal.healthJustChecked")),
-                None => r.data["error"]["message"]
-                    .as_str()
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| t("settings:backendModal.httpTestFailed")),
-            };
-            after_test(app, ok);
+            f.test_log = rpc_error.map(t).unwrap_or_default();
+            f.core_health = ok.then(|| r.data.clone());
+            after_test(app, ok, true);
         }
         "settings.backend_save" => saved_backend(app, r),
         "settings.cert_fetch" | "settings.cert_trust" => {
             certtrust::on_reply(app, &CERT_HOST, tag, r);
         }
         "settings.backend_delete" => {
-            app.settings.backend.deleting = None;
+            let deleting = app.settings.backend.deleting.take();
             match &r.error {
                 Some(e) => app.toast(
                     ToastTone::Error,
@@ -1557,6 +1755,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     Some("backend-delete"),
                 ),
                 None => {
+                    if let Some(id) = deleting {
+                        crate::core_status::forget(app, &id);
+                    }
                     app.settings.backend.open = false;
                     super::refresh_backends(app);
                 }
@@ -1567,18 +1768,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
 }
 
 fn test_failure_reason(log: &str) -> Option<String> {
-    // HTTP probes append content type and sample size after the status.
-    let mut lines = log.lines().map(str::trim).filter(|line| !line.is_empty());
-    lines
-        .clone()
-        .find_map(|line| {
-            line.strip_prefix("< HTTP ")
-                .map(|status| format!("HTTP {status}"))
-        })
-        .or_else(|| lines.next_back().map(str::to_owned))
+    (!log.trim().is_empty()).then(|| t(core_rpc::connection_issue(log)))
 }
 
-fn after_test(app: &mut App, ok: bool) {
+fn after_test(app: &mut App, ok: bool, rpc: bool) {
     let f = &mut app.settings.backend;
     if f.save_after_test {
         if ok {
@@ -1587,7 +1780,11 @@ fn after_test(app: &mut App, ok: bool) {
             f.save_after_test = false;
             f.saving = false;
             if app.settings.pending_navigation.is_some() {
-                let reason = test_failure_reason(&f.test_log);
+                let reason = if rpc {
+                    Some(f.test_log.clone())
+                } else {
+                    test_failure_reason(&f.test_log)
+                };
                 app.toast(
                     ToastTone::Error,
                     &t("settings:backendModal.saveError"),
@@ -1630,12 +1827,10 @@ fn field(
     mono: bool,
     on_edit: fn(&mut App) -> &mut TextEdit,
 ) -> El {
-    let k = key.to_owned();
-    let _ = k;
     labelled(
         tk,
         label,
-        input(
+        input_with_change(
             tk,
             edit,
             key,
@@ -1646,6 +1841,13 @@ fn field(
             tk.r(2.25),
             mono,
             on_edit,
+            match key {
+                "set-be-url" => Some(rpc::endpoint_changed),
+                "set-be-cookie" | "set-be-user" | "set-be-pass" => {
+                    Some(|a| rpc::changed(&mut a.settings.backend))
+                }
+                _ => None,
+            },
         ),
     )
 }
@@ -1707,6 +1909,232 @@ pub fn copy_key(app: &App) -> &'static str {
     } else {
         "settings:backendModal.addGeneric"
     }
+}
+
+fn authentication(app: &App, tk: &Tk, overlays: &mut Vec<El>, d: &Derived, mut body: El) -> El {
+    let f = &app.settings.backend;
+    // Authentication (secrets masked; never logged).
+    let auth_label = t(if d.is_rpc {
+        "connections:add.core.authMode"
+    } else {
+        "settings:backendModal.rpcAuthLabel"
+    });
+    let modes = if d.is_rpc {
+        let mut options = vec![
+            opt("cookiefile", t("connections:add.core.authCookiefile")),
+            opt("basic", t("connections:add.core.authBasic")),
+        ];
+        if f.rpc.selected.is_some() {
+            options.push(opt("detected", t("settings:backendModal.detectedLogin")));
+        }
+        options
+    } else {
+        ["none", "apikey", "basic", "bearer"]
+            .iter()
+            .map(|m| opt(*m, t(&format!("settings:backendModal.authMode.{m}"))))
+            .collect()
+    };
+    let auth_sel = select(
+        app,
+        tk,
+        overlays,
+        "set-be-auth",
+        &auth_label,
+        &f.auth,
+        modes,
+        !f.saving && f.test != "testing",
+        None,
+        |a, v| {
+            if a.settings.backend.auth == v {
+                return;
+            }
+            let network = derive(a).network;
+            let f = &mut a.settings.backend;
+            choose_auth(f, v);
+            if v == "cookiefile" && !keep_login(f) {
+                f.auth_val = te(&core_rpc::default_cookie(&network));
+            }
+        },
+    );
+    let mut g = group().row(srow(app, tk, auth_label, None, vec![auth_sel]));
+    let keep = d.editing && f.initial.as_ref().is_some_and(|b| b.auth == "apikey");
+    match f.auth.as_str() {
+        "detected" if d.is_rpc => {
+            g = g.row(
+                col()
+                    .w_full()
+                    .py(tk.r(0.875))
+                    .child(muted(tk, t("onboarding:node.detected"))),
+            );
+        }
+        "cookiefile" if d.is_rpc => {
+            let hint = if !core_rpc::direct(&d.effective_url, f.use_proxy) {
+                "settings:backendModal.cookieLocal"
+            } else if keep_login(f) && f.auth_val.text.trim().is_empty() {
+                "settings:backendModal.cookieKeep"
+            } else if !core_rpc::valid_cookie_path(&core_rpc::cookie_path(
+                &f.auth_val.text,
+                &d.network,
+            )) {
+                "onboarding:connections.cookieRequired"
+            } else {
+                "connections:add.core.cookieHint"
+            };
+            let example = if keep_login(f) {
+                t("settings:backendModal.cookieStored")
+            } else {
+                core_rpc::default_cookie(&d.network)
+            };
+            g = g.row(
+                col()
+                    .w_full()
+                    .py(tk.r(0.875))
+                    .gap(tk.r(0.5))
+                    .child(
+                        row()
+                            .w_full()
+                            .items_end()
+                            .gap(tk.r(0.5))
+                            .child(
+                                field(
+                                    tk,
+                                    &f.auth_val,
+                                    "set-be-cookie",
+                                    &t("connections:add.core.cookiefile"),
+                                    &example,
+                                    false,
+                                    !f.saving,
+                                    false,
+                                    |a| &mut a.settings.backend.auth_val,
+                                )
+                                .grow(1.0)
+                                .min_w(0.0),
+                            )
+                            .child(rpc::path_button(tk, app, overlays)),
+                    )
+                    .child(muted(tk, t(hint))),
+            );
+        }
+        "apikey" => {
+            let label = t(if d.is_lnd {
+                "settings:backendModal.macaroonLabel"
+            } else if d.is_btcpay {
+                "settings:backendModal.btcpayKeyLabel"
+            } else {
+                "settings:backendModal.apiKeyLabel"
+            });
+            let ph = if keep {
+                t("settings:backendModal.apiKeyKeepPlaceholder")
+            } else if d.is_lnd {
+                "0201036c6e64...".into()
+            } else if d.is_btcpay {
+                t("settings:backendModal.btcpayKeyPlaceholder")
+            } else {
+                "sk_live_...".into()
+            };
+            let mut c = col().w_full().py(tk.r(0.875)).gap(tk.r(0.375)).child(field(
+                tk,
+                &f.auth_val,
+                "set-be-apikey",
+                &label,
+                &ph,
+                true,
+                true,
+                false,
+                |a| &mut a.settings.backend.auth_val,
+            ));
+            if keep {
+                c = c.child(muted(tk, t("settings:backendModal.apiKeyKeepHint")));
+            }
+            g = g.row(c);
+        }
+        "bearer" => {
+            g = g.row(col().w_full().py(tk.r(0.875)).child(field(
+                tk,
+                &f.auth_val,
+                "set-be-bearer",
+                &t("settings:backendModal.bearerLabel"),
+                "eyJ...",
+                true,
+                true,
+                false,
+                |a| &mut a.settings.backend.auth_val,
+            )));
+        }
+        "basic" => {
+            g = g.row(
+                row()
+                    .w_full()
+                    .py(tk.r(0.875))
+                    .gap(tk.r(0.75))
+                    .child(
+                        field(
+                            tk,
+                            &f.auth_val,
+                            "set-be-user",
+                            &t("settings:backendModal.usernameLabel"),
+                            "",
+                            false,
+                            true,
+                            false,
+                            |a| &mut a.settings.backend.auth_val,
+                        )
+                        .grow(1.0),
+                    )
+                    .child(
+                        field(
+                            tk,
+                            &f.auth_val2,
+                            "set-be-pass",
+                            &t("settings:backendModal.passwordLabel"),
+                            "",
+                            true,
+                            true,
+                            false,
+                            |a| &mut a.settings.backend.auth_val2,
+                        )
+                        .grow(1.0),
+                    ),
+            );
+        }
+        _ => {}
+    }
+    body = body.child(g.build(app, tk));
+    if d.is_rpc && f.auth == "basic" && keep_login(f) {
+        body = body.child(muted(tk, t("settings:backendModal.basicStored")));
+    }
+    if d.is_rpc
+        && f.auth == "basic"
+        && core_rpc::direct(&d.effective_url, f.use_proxy)
+        && !f.saving
+        && f.test != "testing"
+        && (core_rpc::cookie_user(&f.auth_val.text) || (keep_login(f) && f.test == "fail"))
+    {
+        body = body.child(core_rpc::cookie_advice(tk, |a| {
+            let network = derive(a).network;
+            let f = &mut a.settings.backend;
+            choose_auth(f, "cookiefile");
+            f.auth_val = te(&core_rpc::default_cookie(&network));
+        }));
+    }
+    if f.credentials_only {
+        let enabled = !f.saving && f.test != "testing";
+        body = body.child(
+            row().child(
+                button(
+                    tk,
+                    "set-be-full",
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
+                    &t("onboarding:node.rpcOptions"),
+                    enabled,
+                )
+                .press_if(enabled, |a| a.settings.backend.credentials_only = false),
+            ),
+        );
+    }
+    body
 }
 
 /// The add / edit backend form as a Settings sub-page (was a dialog over the modal).
@@ -1915,7 +2343,18 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
 
     // Connection: name, then the endpoint.
     let locked = f.source == "preset" && !d.editing;
-    let mut fields = col().w_full().py(tk.r(0.875)).gap(tk.r(0.75)).child(field(
+    let mut fields = col().w_full().py(tk.r(0.875)).gap(tk.r(0.75));
+    if d.is_rpc
+        && core_rpc::direct(&d.effective_url, f.use_proxy)
+        && let Some(suggestions) = rpc::actions(tk, f)
+    {
+        if f.credentials_only {
+            body = body.child(suggestions);
+        } else {
+            fields = fields.child(suggestions);
+        }
+    }
+    fields = fields.child(field(
         tk,
         &f.name,
         "set-be-name",
@@ -1970,8 +2409,16 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
             tk,
             &f.url,
             "set-be-url",
-            &t("settings:backendModal.endpointUrlLabel"),
-            "https://...",
+            &t(if d.is_rpc {
+                "connections:add.core.url"
+            } else {
+                "settings:backendModal.endpointUrlLabel"
+            }),
+            if d.is_rpc {
+                "http://127.0.0.1:8332"
+            } else {
+                "https://..."
+            },
             false,
             !locked,
             false,
@@ -1990,6 +2437,10 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                 .row(fields)
                 .build(app, tk),
         );
+    }
+
+    if d.is_rpc {
+        body = authentication(app, tk, overlays, &d, body);
     }
 
     // Options in one group: who runs the server (the privacy classification it yields sits in
@@ -2342,7 +2793,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                     true,
                     |a, v| {
                         a.settings.backend.use_proxy = v;
-                        reset_test(&mut a.settings.backend);
+                        rpc::changed(&mut a.settings.backend);
                     },
                 )],
             ));
@@ -2445,137 +2896,8 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         );
     }
 
-    // Authentication (secrets masked; never logged).
-    if d.show_auth {
-        let auth_sel = select(
-            app,
-            tk,
-            overlays,
-            "set-be-auth",
-            &t("settings:backendModal.rpcAuthLabel"),
-            &f.auth,
-            ["none", "apikey", "basic", "bearer"]
-                .iter()
-                .map(|m| opt(*m, t(&format!("settings:backendModal.authMode.{m}"))))
-                .collect(),
-            true,
-            None,
-            |a, v| a.settings.backend.auth = v.to_owned(),
-        );
-        let mut g = group();
-        if !f.credentials_only {
-            g = g.row(srow(
-                app,
-                tk,
-                t("settings:backendModal.rpcAuthLabel"),
-                None,
-                vec![auth_sel],
-            ));
-        }
-        let keep = d.editing && f.initial.as_ref().is_some_and(|b| b.auth == "apikey");
-        match f.auth.as_str() {
-            "apikey" => {
-                let label = t(if d.is_lnd {
-                    "settings:backendModal.macaroonLabel"
-                } else if d.is_btcpay {
-                    "settings:backendModal.btcpayKeyLabel"
-                } else {
-                    "settings:backendModal.apiKeyLabel"
-                });
-                let ph = if keep {
-                    t("settings:backendModal.apiKeyKeepPlaceholder")
-                } else if d.is_lnd {
-                    "0201036c6e64...".into()
-                } else if d.is_btcpay {
-                    t("settings:backendModal.btcpayKeyPlaceholder")
-                } else {
-                    "sk_live_...".into()
-                };
-                let mut c = col().w_full().py(tk.r(0.875)).gap(tk.r(0.375)).child(field(
-                    tk,
-                    &f.auth_val,
-                    "set-be-apikey",
-                    &label,
-                    &ph,
-                    true,
-                    true,
-                    false,
-                    |a| &mut a.settings.backend.auth_val,
-                ));
-                if keep {
-                    c = c.child(muted(tk, t("settings:backendModal.apiKeyKeepHint")));
-                }
-                g = g.row(c);
-            }
-            "bearer" => {
-                g = g.row(col().w_full().py(tk.r(0.875)).child(field(
-                    tk,
-                    &f.auth_val,
-                    "set-be-bearer",
-                    &t("settings:backendModal.bearerLabel"),
-                    "eyJ...",
-                    true,
-                    true,
-                    false,
-                    |a| &mut a.settings.backend.auth_val,
-                )));
-            }
-            "basic" => {
-                g = g.row(
-                    row()
-                        .w_full()
-                        .py(tk.r(0.875))
-                        .gap(tk.r(0.75))
-                        .child(
-                            field(
-                                tk,
-                                &f.auth_val,
-                                "set-be-user",
-                                &t("settings:backendModal.usernameLabel"),
-                                "",
-                                false,
-                                true,
-                                false,
-                                |a| &mut a.settings.backend.auth_val,
-                            )
-                            .grow(1.0),
-                        )
-                        .child(
-                            field(
-                                tk,
-                                &f.auth_val2,
-                                "set-be-pass",
-                                &t("settings:backendModal.passwordLabel"),
-                                "",
-                                true,
-                                true,
-                                false,
-                                |a| &mut a.settings.backend.auth_val2,
-                            )
-                            .grow(1.0),
-                        ),
-                );
-            }
-            _ => {}
-        }
-        body = body.child(g.build(app, tk));
-        if f.credentials_only {
-            let enabled = !f.saving && f.test != "testing";
-            body = body.child(
-                row().child(
-                    button(
-                        tk,
-                        "set-be-full",
-                        Variant::Outline,
-                        Size::Sm,
-                        None,
-                        &t("onboarding:node.rpcOptions"),
-                        enabled,
-                    )
-                    .press_if(enabled, |a| a.settings.backend.credentials_only = false),
-                ),
-            );
-        }
+    if d.show_auth && !d.is_rpc {
+        body = authentication(app, tk, overlays, &d, body);
     }
 
     // Connection test and its log.
@@ -2585,6 +2907,12 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         "ok" => text(t("settings:backendModal.connected"))
             .font(tk.tsm(400.0))
             .color(emerald(tk)),
+        "fail" if f.save_error.is_some() || d.is_rpc => {
+            text(f.save_error.map(t).unwrap_or_else(|| f.test_log.clone()))
+                .font(tk.tsm(400.))
+                .color(tk.destructive)
+                .wrap()
+        }
         // A certificate the server presents but Kassiber does not trust reached the server.
         "fail" => text(t(match cert.failure {
             Some(certtrust::Problem::Changed) => "settings:backendModal.certificateChanged",
@@ -2595,7 +2923,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
             None if f.test_log.contains("Chain check failed: ") => {
                 "settings:backendModal.chainUnknown"
             }
-            None => "settings:backendModal.couldNotReach",
+            None => crate::core_rpc::connection_issue(&f.test_log),
         }))
         .font(tk.tsm(400.0))
         .color(tk.destructive)
@@ -2603,11 +2931,12 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         _ => muted(tk, t("settings:backendModal.testHint")),
     };
     let can_test = !d.blocked
+        && (d.is_cln || !crate::shell::offline(app))
         && !d.proxy_incomplete
         && !d.effective_url.is_empty()
         && !testing
         && !f.saving
-        && login_complete(f);
+        && login_complete(f, &d);
     let test_btn = button(
         tk,
         "set-be-test",
@@ -2616,6 +2945,8 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         None,
         &t(if testing {
             "settings:backendModal.testing"
+        } else if f.test == "fail" {
+            "connections:add.core.retry"
         } else {
             "settings:backendModal.testConnection"
         }),
@@ -2625,6 +2956,12 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
     // Side rail: the status card (test result, its log once there is one, the certificate),
     // the privacy classification, and Delete.
     let mut status = vec![test_desc, row().w_full().child(test_btn)];
+    if d.is_rpc
+        && f.test == "ok"
+        && let Some(p) = &f.core_health
+    {
+        status[0] = crate::core_status::panel(tk, p, true);
+    }
     if d.proxy_incomplete {
         // Test, Save and the certificate check wait for a complete proxy: without one they
         // would connect directly.
@@ -2638,7 +2975,33 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                 .role("alert"),
         );
     }
-    if !f.test_log.trim().is_empty() {
+    if !d.is_cln
+        && let Some(note) = core_rpc::offline_notice(app, tk)
+    {
+        status.push(note);
+    }
+    if !d.is_rpc && !f.test_log.trim().is_empty() {
+        status.push(
+            row().child(
+                button(
+                    tk,
+                    "set-be-details",
+                    Variant::Link,
+                    Size::Sm,
+                    Some(if f.test_details {
+                        &crate::icons::CHEVRON_DOWN
+                    } else {
+                        &crate::icons::CHEVRON_RIGHT
+                    }),
+                    &t("connections:add.core.details"),
+                    true,
+                )
+                .expanded(f.test_details)
+                .on_press(|a: &mut App| a.settings.backend.test_details ^= true),
+            ),
+        );
+    }
+    if !d.is_rpc && f.test_details && !f.test_log.trim().is_empty() {
         status.push(
             col()
                 .w_full()
@@ -2650,7 +3013,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                 .label(t("settings:backendModal.testLogAria"))
                 .read_only(true)
                 .child(
-                    text(f.test_log.clone())
+                    text(core_rpc::details(&f.test_log, f.test == "ok"))
                         .font(tk.txs(400.0).mono().lh(tk.r(1.25)))
                         .color(tk.fg)
                         .wrap_anywhere(),
@@ -2775,7 +3138,10 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
     if !f.credentials_only
         && let Some(b) = &f.initial
     {
-        let del_label = tr("settings:backendModal.deleteBackend", &[("name", &b.name)]);
+        let del_label = tr(
+            "settings:backendModal.deleteBackend",
+            &[("name", &b.label())],
+        );
         let del = button(
             tk,
             "set-be-delete",
@@ -2831,7 +3197,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
     let ok = can_add(app, &d) && !f.saving && !testing;
     let save_label = t(if f.saving {
         "settings:backendModal.connecting"
-    } else if f.test == "ok" {
+    } else if f.test == "ok" || core_metadata_only(f, &d) {
         if d.editing {
             "settings:backendModal.saveBackend"
         } else {
@@ -2842,9 +3208,9 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
     });
     // Editing: the backend's own name as the title, its type and network as the subtitle.
     let (title, description) = match &f.initial {
-        Some(b) if f.credentials_only => (b.name.clone(), format!("Bitcoin Core RPC · {}", b.url)),
+        Some(b) if f.credentials_only => (b.label(), format!("Bitcoin Core RPC · {}", b.url)),
         Some(b) => (
-            b.name.clone(),
+            b.label(),
             format!(
                 "{} · {}",
                 d.preset
@@ -2916,6 +3282,217 @@ mod tests {
         assert_eq!(args["config"]["password"], "synthetic");
         app.settings.backend.credentials_only = false;
         assert_eq!(test_request(&app, &derive(&app)).1, args);
+    }
+
+    #[test]
+    fn local_rpc_tests_and_saves_only_the_cookie_path() {
+        let mut app = crate::app::tests::quiet_app();
+        let b = model::backend_from_row(&json!({
+            "name":"home", "kind":"bitcoinrpc", "url":"http://127.0.0.1:8332"
+        }));
+        open_rpc_credentials(&mut app, &b);
+        for invalid in [
+            "",
+            "__cookie__:secret",
+            "relative/Bitcoin",
+            "~/.bitcoin/wallet.dat",
+        ] {
+            app.settings.backend.auth_val = te(invalid);
+            assert!(!can_add(&app, &derive(&app)));
+        }
+        let path = "~/Core data/.cookie";
+        app.settings.backend.auth_val = te("~/Core data");
+        assert!(can_add(&app, &derive(&app)));
+        assert!(!app.sent.iter().any(|(kind, _)| kind.ends_with(".test")));
+        save(&mut app);
+        let (kind, args) = app.sent.last().unwrap();
+        assert_eq!(kind, "ui.backends.bitcoinrpc.test");
+        assert_eq!(args["config"]["cookiefile"], path);
+        assert!(args.get("backend").is_none());
+        let tag = "settings.backend_test_rpc";
+        let id = app
+            .pending
+            .iter()
+            .find(|(_, (t, _, _))| *t == tag)
+            .unwrap()
+            .0
+            .clone();
+        app.deliver_as(
+            tag,
+            &id,
+            Reply {
+                kind: "ui.backends.bitcoinrpc.test".into(),
+                ..crate::scene_reply(
+                    json!({"reachable":true,"chain":"main","wallet_rpc":{"available":true}}),
+                    None,
+                )
+            },
+        );
+        let (kind, payload) = app.sent.last().unwrap();
+        assert_eq!(kind, "ui.backends.update");
+        assert_eq!(payload["name"], "home");
+        assert_eq!(payload["config"]["cookiefile"], path);
+        for key in ["username", "password"] {
+            assert!(payload["config"].get(key).is_none());
+            assert!(payload["clear"].as_array().unwrap().contains(&json!(key)));
+        }
+    }
+
+    #[test]
+    fn only_a_successful_core_save_remembers_the_selected_route() {
+        for success in [false, true] {
+            let mut a = crate::app::tests::quiet_app();
+            let args = json!({"name":"my-node","chain":"bitcoin","network":"main","kind":"bitcoinrpc","url":"http://127.0.0.1:8332","tor_proxy":"127.0.0.1:9050"});
+            let kind = "ui.backends.create";
+            let id = submit_save(&mut a, kind, args, None);
+            assert!(a.prefs.core_connections.is_empty());
+            let mut r = Reply {
+                kind: kind.into(),
+                ..crate::scene_reply(json!({}), None)
+            };
+            if !success {
+                r.error = Some("failed".into());
+            }
+            a.deliver_as("settings.backend_save", &id, r);
+            assert_eq!(a.prefs.core_connections.len(), usize::from(success));
+        }
+    }
+
+    #[test]
+    fn offline_core_edits_preserve_the_saved_transport_and_never_grant_status() {
+        for row in [
+            json!({"name":"kassiber-core","kind":"bitcoinrpc","url":"http://127.0.0.1:38329","has_cookiefile":true}),
+            json!({"name":"home","kind":"bitcoinrpc","url":"https://my.node","has_username":true,
+                "has_password":true,"tor_proxy":"redacted@proxy.local:9050"}),
+        ] {
+            let mut a = crate::app::tests::quiet_app();
+            a.reads.insert(
+                "ui.network.offline".into(),
+                crate::scene_reply(json!({"offline":true}), None),
+            );
+            let b = model::backend_from_row(&row);
+            open_edit(&mut a, &b);
+            a.settings.backend.name = te("Home");
+            a.settings.backend.parallel = "2".into();
+            assert!(can_add(&a, &derive(&a)));
+            a.settings.backend.url = te("https://another.example");
+            assert!(!can_add(&a, &derive(&a)));
+            a.settings.backend.url = te(&b.url);
+            a.settings.backend.auth_val = te("replacement");
+            assert!(!can_add(&a, &derive(&a)));
+            a.settings.backend.auth_val = te("");
+            a.sent.clear();
+            save(&mut a);
+            assert_eq!(a.sent.len(), 1);
+            let (kind, args) = &a.sent[0];
+            assert_eq!(kind, "ui.backends.update");
+            assert_eq!(args["name"], b.id);
+            assert_eq!(args["config"]["display_name"], "Home");
+            assert_eq!(args["config"]["parallel_wallets"], 2);
+            assert!(args.get("url").is_none() && args.get("tor_proxy").is_none());
+            assert!(a.settings.backend_saves.last().unwrap().core.is_none());
+        }
+    }
+
+    #[test]
+    fn saved_rpc_cookie_never_follows_a_new_origin_or_proxy() {
+        let mut a = crate::app::tests::quiet_app();
+        for (url, proxy) in [
+            ("https://mempool.space/api", ""),
+            ("http://127.0.0.1:8332", "127.0.0.1:9050"),
+            ("http://other.example:8332", ""),
+        ] {
+            let b = model::backend_from_row(&json!({
+                "name":"home", "kind":"bitcoinrpc", "url":url, "tor_proxy":proxy,
+                "has_cookiefile":true, "has_username":true, "has_password":true
+            }));
+            open_edit(&mut a, &b);
+            assert!(derive(&a).is_rpc);
+            assert_eq!(a.settings.backend.test, "idle");
+            let before = a.sent.len();
+            test_connection(&mut a);
+            save(&mut a);
+            rpc::find(&mut a);
+            assert_eq!(a.sent.len(), before);
+            a.settings.backend.url = te("http://127.0.0.1:8332");
+            a.settings.backend.use_proxy = false;
+            assert!(!can_add(&a, &derive(&a)));
+            a.settings.backend.auth_val = te("~/Core/.cookie");
+            assert!(can_add(&a, &derive(&a)));
+            let (_, args, _) = test_request(&a, &derive(&a));
+            assert!(args.get("backend").is_none());
+            assert!(args.get("proxy").is_none());
+        }
+    }
+
+    #[test]
+    fn typed_rpc_login_does_not_follow_an_endpoint_change() {
+        let mut a = crate::app::tests::quiet_app();
+        open_edit(
+            &mut a,
+            &model::backend_from_row(&json!({
+                "name":"home", "kind":"bitcoinrpc", "url":"http://127.0.0.1:8332",
+                "has_username":true, "has_password":true
+            })),
+        );
+        a.settings.backend.auth_val = te("user");
+        a.settings.backend.auth_val2 = te("test");
+        a.settings.backend.url = te("https://node.example");
+        rpc::endpoint_changed(&mut a);
+        assert!(a.settings.backend.auth_val.text.is_empty());
+        assert!(a.settings.backend.auth_val2.text.is_empty());
+        assert!(!can_add(&a, &derive(&a)));
+    }
+
+    #[test]
+    fn rpc_edit_preserves_a_hidden_cookie_until_basic_auth_replaces_it() {
+        let mut app = crate::app::tests::quiet_app();
+        let b = model::backend_from_row(&json!({
+            "name":"home", "kind":"bitcoinrpc", "url":"http://localhost:18443", "has_cookiefile":true
+        }));
+        open_edit(&mut app, &b);
+        assert_eq!(app.settings.backend.auth, "cookiefile");
+        assert!(app.settings.backend.auth_val.text.is_empty());
+        assert!(can_add(&app, &derive(&app)));
+        assert_eq!(test_request(&app, &derive(&app)).1["backend"], "home");
+        save_now(&mut app);
+        let payload = &app.sent.last().unwrap().1;
+        assert!(payload["config"].get("cookiefile").is_none());
+        assert!(
+            !payload["clear"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("cookiefile"))
+        );
+
+        open_edit(&mut app, &b);
+        app.settings.backend.url = te("http://localhost:8332");
+        assert!(!can_add(&app, &derive(&app)));
+        app.settings.backend.auth_val = te("~/.bitcoin/.cookie");
+        app.settings.backend.url = te("http://192.168.1.1:8332");
+        assert!(!can_add(&app, &derive(&app)));
+        app.settings.backend.url = te(&b.url);
+        app.settings.backend.use_proxy = true;
+        assert!(!login_complete(&app.settings.backend, &derive(&app)));
+        app.settings.backend.use_proxy = false;
+        choose_auth(&mut app.settings.backend, "basic");
+        assert!(!can_add(&app, &derive(&app)));
+        assert!(app.settings.backend.auth_val.text.is_empty());
+        app.settings.backend.auth_val = te("user");
+        app.settings.backend.auth_val2 = te("synthetic");
+        save(&mut app);
+        let (kind, args) = app.sent.last().unwrap();
+        assert_eq!(kind, "ui.backends.bitcoinrpc.test");
+        assert!(args.get("backend").is_none());
+        assert_eq!(args["config"]["username"], "user");
+        assert!(args["config"].get("cookiefile").is_none());
+        save_now(&mut app);
+        assert!(
+            app.sent.last().unwrap().1["clear"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("cookiefile"))
+        );
     }
 
     /// A Core backend on a non-preset URL edits as `custom`; its credentials stay part of the
@@ -3067,7 +3644,7 @@ mod new_backend_certificate_tests {
         let log = "< HTTP 403 Forbidden\n< content-type: text/plain\n< body: 15 bytes sampled";
         assert_eq!(
             test_failure_reason(log).as_deref(),
-            Some("HTTP 403 Forbidden")
+            Some(t("connections:add.core.denied").as_str())
         );
         assert_eq!(test_failure_reason(" \n"), None);
     }
@@ -3142,11 +3719,11 @@ mod new_backend_certificate_tests {
                     .find(|toast| toast.tone == ToastTone::Error)
                     .unwrap();
                 let reason = if case == "test failed" {
-                    "Certificate expired"
+                    t("settings:backendModal.certificateExpired")
                 } else {
-                    "Failed"
+                    t("connections:add.core.saveFailed")
                 };
-                assert_eq!(toast.body.as_deref(), Some(reason));
+                assert_eq!(toast.body.as_ref(), Some(&reason));
             }
         }
     }

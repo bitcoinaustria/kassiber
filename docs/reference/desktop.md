@@ -420,23 +420,61 @@ AI" under it. The progress and the actions stay visible while the form scrolls. 
 either. A change from Review returns there as soon
 as the required answers are complete. The controls lock while creating books.
 
-Sync recommends an existing node and waits for an explicit choice. Users can
-find local Core or choose Electrum / Fulcrum, Bitcoin Core RPC, Esplora or
-Liquid Esplora and enter the server address. Switching protocols clears the
-shared URL and any detected Core credential reference. **Back** from a
-connection form returns to the choices before a managed session starts.
-For manually entered Core RPC, Review explains the authentication step.
-**Add RPC credentials** on Overview opens a focused username and password
-form for the node just saved, even when the folder keeps another server as
-its default. **Show all connection settings** reveals
-the full editor without discarding input. Opening either view does not
-contact the server. **Connect & save** tests the credentials before saving.
-The reminder uses the cached credential flags and disappears once configured.
+Sync recommends an existing node and waits for an explicit choice. For your
+own Bitcoin server, choose Bitcoin Core RPC, Electrum / Fulcrum or Esplora.
+Configure a custom Liquid server separately in **Settings → Liquid**.
+**Back** returns to the choices before a managed session starts.
+Switching protocols clears the previous endpoint and Core login.
+
+For Bitcoin Core RPC, setup suggests the local mainnet address and cookie
+path. A bare loopback host and port such as `127.0.0.1:8332` get an HTTP
+prefix. Paste a local data directory or the full path to `.cookie`. The
+desktop adds the network subdirectory when needed. This only edits the
+candidate path. Reading the file requires a connection action.
+Use **Browse** next to the path to select Core’s data folder or the cookie
+file without contacting the node. Choosing Core checks the default folders
+in the background. Choosing a data folder checks that folder instead.
+One matching configuration fills the form. Choose among multiple matches.
+With no match, the defaults stay editable. You can also enter
+an RPC username and password. Remote nodes and proxies require this option.
+**Test and continue** checks the manual login, mainnet and wallet RPC.
+Offline mode and a locked previous project defer testing until after setup.
+Review shows the connection test snapshot, including limited block history,
+without credentials. Creating the books saves the chosen login. After a
+failed test you can retry or continue offline without saving that server.
+
+**Bitcoin Core · Internal** is the node Kassiber runs. **Bitcoin Core · External**
+is a separately managed node, even on the same computer. Custom names replace
+“Bitcoin Core” in these labels. The labels leave wallet assignments unchanged.
+
+After connecting Bitcoin Core, open **Connections** in the toolbar to see
+block verification directly under the node name. Its details show the block
+count, peers and indexes as available. Select the node to open **Settings →
+Bitcoin**, where its status appears next to the saved endpoint. For a node
+from an older installation, selecting it in **Connections** also enables
+status updates. Scanning a wallet has separate progress.
+While Core imports descriptors, Kassiber shows the scan stage until it has
+actual transaction counts. A [managed archive](backends.md#optional-transaction-index)
+can optionally add a transaction index for lookups outside your wallets.
+
+The same options are available under **Settings → Bitcoin** and when adding
+a Bitcoin Core source. **Connect & save** checks the connection before
+saving. A saved Core server's name, operator and wallet concurrency can
+be edited offline without retesting or changing its login. For older
+setups missing a login, **Add RPC credentials** on Overview
+opens the saved node’s login form. **Show all connection settings** reveals
+the full editor without discarding input. The reminder uses cached credential
+flags and disappears once configured. The desktop suggests unused server
+names from the local list. A conflict at setup completion returns to the
+server name field. Connection failures show a short diagnosis, with Electrum
+test details available on demand. A link to Privacy opens offline settings
+without enabling network access.
+
 For many wallets,
 a full-history Electrum, Fulcrum or Esplora server avoids repeated
 Core rescans. The other choices are [managed Bitcoin Core](backends.md#managed-bitcoin-core),
 the listed public servers and working offline. Finding local Core instances,
-testing Electrum and starting a node are separate actions. Managed Core
+testing a connection and starting a node are separate actions. Managed Core
 defaults to **Install Tor and Bitcoin Core**. The first Tor download is direct
 from the Tor Project. Core downloads over Tor and uses onion peers.
 If Tor stays at 5% for 30 seconds, setup shows a second connection attempt
@@ -454,13 +492,12 @@ at sign-in** enables future starts with installed Tor on Linux, macOS and Window
 Both default to off and sit behind **More options** until a start. The step
 opens without a card: **Disk space** (space-saving or full archive as a radio
 choice, then the folder) and **Privacy** (the Tor switch). Manage the running session and login item in **Settings →
-Bitcoin**. Setup and the first Overview
-show validation progress and a **Manage node** action. An empty book has
-**Import files** while waiting. After validation, **Add wallet** opens the
-watch-only source picker if there is no Bitcoin wallet, including after a
-file import. This button preselects managed Core for compatible Bitcoin
-wallets. It leaves the folder's default server unchanged.
-**Go to wallets** opens existing wallets. Starting a wallet
+Bitcoin**, where the managed node is one card showing its state. Its **⋯** menu
+holds sign-in start, stop and the backend editor. Once stopped, **Start** is on
+the card and the Tor, background and sign-in choices are under **More options**.
+Setup and **Connections** show validation progress. You can import files while
+waiting. After validation, add a wallet under **Wallets** and choose the managed
+node as its server. Setup leaves the folder's default server unchanged. Wallet
 sync remains a separate action.
 
 **Public servers** requires an explicit operator choice. Choosing **Offline**

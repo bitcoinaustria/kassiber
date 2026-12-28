@@ -100,6 +100,8 @@ pub struct Group {
     pub actions: Vec<El>,
     pub footer: Option<El>,
     pub anchor: Option<&'static str>,
+    /// A card above the divided rows, under the heading.
+    pub lead: Option<El>,
     pub rows: Vec<El>,
 }
 
@@ -109,6 +111,7 @@ pub fn group() -> Group {
         actions: vec![],
         footer: None,
         anchor: None,
+        lead: None,
         rows: vec![],
     }
 }
@@ -132,6 +135,10 @@ impl Group {
     }
     pub fn anchor(mut self, a: &'static str) -> Self {
         self.anchor = Some(a);
+        self
+    }
+    pub fn lead(mut self, e: El) -> Self {
+        self.lead = Some(e);
         self
     }
     pub fn row(mut self, e: El) -> Self {
@@ -174,6 +181,7 @@ impl Group {
             }
             c = c.child(head);
         }
+        c = c.children(self.lead);
         let mut list = col().w_full();
         for r in self.rows {
             list = list.child(r.border_sides([1., 0., 0., 0.], tk.border).border_layout());
@@ -611,6 +619,38 @@ pub fn input<F>(
 where
     F: for<'a> Fn(&'a mut App) -> &'a mut TextEdit + 'static,
 {
+    input_with_change(
+        tk,
+        edit,
+        key,
+        label,
+        placeholder,
+        secure,
+        enabled,
+        height,
+        mono,
+        on_edit,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn input_with_change<F>(
+    tk: &Tk,
+    edit: &TextEdit,
+    key: &str,
+    label: &str,
+    placeholder: &str,
+    secure: bool,
+    enabled: bool,
+    height: f32,
+    mono: bool,
+    on_edit: F,
+    on_change: Option<fn(&mut App)>,
+) -> El
+where
+    F: for<'a> Fn(&'a mut App) -> &'a mut TextEdit + 'static,
+{
     let mut k = form_kit(tk);
     if mono {
         k.ty.ui = tk.txs(400.0).mono();
@@ -628,6 +668,9 @@ where
         .text_style(style)
         .disabled(!enabled)
         .on_edit(on_edit);
+    if let Some(on_change) = on_change {
+        i = i.on_change(move |a: &mut App, _: &mut rune::Tx| on_change(a));
+    }
     if secure {
         i = i.secure();
     }

@@ -1021,7 +1021,7 @@ pub fn strip(tk: &Tk, labels: &[String], summaries: &[Option<String>], ui: &supe
 
 /// The error banner (`role="alert"`, destructive tint).
 pub fn error_banner(tk: &Tk, msg: &str) -> El {
-    row()
+    col()
         .w_full()
         .px(tk.r(1.0))
         .py(tk.r(0.75))
