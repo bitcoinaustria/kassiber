@@ -715,6 +715,9 @@ fn warnings(snapshot: &Snapshot, wallets: &[Value]) -> Vec<Value> {
 pub struct Calculation {
     /// Exact finalized private operands. Never include them in a reply.
     pub ledger: Vec<u8>,
+    /// Private rendering input for the full PDF only. The persisted
+    /// wallet totals have already lost precision to SQLite REAL.
+    pub wallet_basis: Option<kassiber_reports::ProofBasis>,
     /// What the proof will show of them: the country's rules, the method and
     /// the yearly totals.
     pub totals: Value,
@@ -759,15 +762,36 @@ pub fn proof_request(
             "pool_scope": typed.policy.pool_scope,
             "years": years,
         });
+        let mut wallet_basis = None;
         if let Some(display) = display {
             use bitcoin_hashes::{sha256, Hash};
             let mut rows = kassiber_tax_core::ledger::figures::calculate(&typed, response, display)
                 .map_err(|_| refused())?;
             let bytes = rows.encode().map_err(|_| refused())?;
             totals["figures"] = json!(sha256::Hash::hash(&bytes).to_byte_array());
+            let mut basis = BTreeMap::new();
+            for (key, holding) in &state.wallet_holdings.pairs {
+                let [Value::String(wallet), _, _, Value::String(asset)] = key.as_slice() else {
+                    return Err(refused());
+                };
+                if basis
+                    .insert(
+                        (wallet.clone(), asset.clone()),
+                        holding.cost_basis.0.clone(),
+                    )
+                    .is_some()
+                {
+                    return Err(refused());
+                }
+            }
+            wallet_basis = Some(basis);
         }
         let ledger =
             kassiber_tax_core::ledger::advice::encode(typed, display).map_err(|_| refused())?;
-        Ok(Calculation { ledger, totals })
+        Ok(Calculation {
+            ledger,
+            totals,
+            wallet_basis,
+        })
     })
 }

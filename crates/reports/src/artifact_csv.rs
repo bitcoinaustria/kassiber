@@ -57,6 +57,16 @@ pub fn prepare(
     args: &Value,
     sources: &dyn kassiber_setup::Sources,
 ) -> Result<Prepared> {
+    prepare_with_basis(conn, command, args, sources, None)
+}
+
+pub(super) fn prepare_with_basis(
+    conn: &Connection,
+    command: &str,
+    args: &Value,
+    sources: &dyn kassiber_setup::Sources,
+    wallet_basis: Option<&ProofBasis>,
+) -> Result<Prepared> {
     let outermost = conn.is_autocommit();
     conn.execute_batch("SAVEPOINT report_artifact_read")
         .map_err(sql_error)?;
@@ -103,7 +113,9 @@ pub fn prepare(
         match command {
             "reports.export-capital-gains-csv" => capital_csv::prepare(conn, &profile, &args),
             "reports.export-csv" => full_csv::prepare(conn, &workspace, &profile, &args, sources),
-            "reports.export-pdf" => full_pdf::prepare(conn, &workspace, &profile, &args, sources),
+            "reports.export-pdf" => {
+                full_pdf::prepare(conn, &workspace, &profile, &args, sources, wallet_basis)
+            }
             "reports.export-austrian-e1kv-pdf" => {
                 austrian_pdf::prepare(conn, &workspace, &profile, &args, sources)
             }

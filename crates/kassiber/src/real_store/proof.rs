@@ -295,7 +295,7 @@ pub(super) fn funds(
         ("signed_on", shown(signed_on)),
     ]);
     let pending = kassiber_reports::export_request::admitted(conn, || {
-        prepare_proof(conn, command, args, root, &ReportSources, Some(facts))
+        prepare_proof(conn, command, args, root, &ReportSources, Some(facts), None)
     })?;
     // The page was made after the path. Both must come from the same book.
     if read()?.1 != plan {
@@ -395,7 +395,15 @@ fn prove_report<'a>(
             return Err(stale());
         }
         let baseline = read_report(conn, profile, command, args, &now, year)?;
-        let pending = prepare_proof(conn, command, args, root, &ReportSources, None)?;
+        let pending = prepare_proof(
+            conn,
+            command,
+            args,
+            root,
+            &ReportSources,
+            None,
+            baseline.1.wallet_basis.as_ref(),
+        )?;
         Ok((baseline, pending))
     })?;
     let statement = Statement::Report {
