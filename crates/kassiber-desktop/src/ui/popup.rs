@@ -157,7 +157,8 @@ pub fn trigger_tx(
     toggle: impl Fn(&mut App, &mut Tx) + Clone + 'static,
 ) -> El {
     let t = toggle.clone();
-    el.expanded(open)
+    crate::ui::motion::turned(el, open)
+        .expanded(open)
         .on_press(move |a: &mut App, tx: &mut Tx| {
             note_open(tx.by_keys());
             t(a, tx);
@@ -204,7 +205,8 @@ pub fn trigger_nonmodal(
 ) -> El {
     let (list, first) = (list_key.into(), first_key.into());
     let (f2, t2) = (first.clone(), toggle.clone());
-    el.expanded(open)
+    crate::ui::motion::turned(el, open)
+        .expanded(open)
         .on_press(move |a: &mut App, tx: &mut Tx| {
             let keys = tx.by_keys();
             note_open(keys);

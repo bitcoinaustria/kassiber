@@ -532,6 +532,56 @@ mod tests {
         rune_kit::root(page, layer)
     }
 
+    /// The line stays the one drawn until the answer for the range just pressed is there; that
+    /// answer is another picture and draws itself, the end dot last.
+    #[test]
+    fn another_range_draws_its_line_when_its_answer_is_there() {
+        let start = || {
+            let mut a = nodes();
+            a.route = Route("/connections/first".into());
+            a.prefs.privacy = Privacy::Normal;
+            switch(&mut a, "first", Tab::Overview);
+            result::show(&mut a, "first", &result::synthetic());
+            a
+        };
+        let size = (1600.0, 1400.0);
+        let mut rt = rune::App::new(rune::AppSpec::new("node", size, start, page))
+            .headless_runtime(size, rune::Env::new(true, 1.0));
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        let pictures = |rt: &rune::Runtime<App>| -> Vec<String> {
+            let of = |key: &str| key.strip_prefix("node-chart-").map(str::to_owned);
+            (rt.elements().iter())
+                .filter(|e| !e.exiting)
+                .filter_map(|e| e.key.as_deref().and_then(of))
+                .filter(|key| key.contains("20"))
+                .collect()
+        };
+        let before = pictures(&rt);
+        assert_eq!(before.len(), 1, "{before:?}");
+        rt.click("node-range-30d");
+        rt.settle_all();
+        assert_eq!(pictures(&rt), before, "its answer is still on the way");
+        rt.update(|a, _| {
+            let crate::wallets::detail::Read::Ready(Some(report)) =
+                &mut a.wallets.node.result.report.read
+            else {
+                panic!("a report");
+            };
+            report.steps.remove(0);
+        });
+        rt.frame(1.0 / 60.0);
+        let after = pictures(&rt);
+        assert!(after.len() == 1 && after != before, "{after:?}");
+        for _ in 0..180 {
+            rt.frame(1.0 / 60.0);
+        }
+        let commits = rt.stats.commits;
+        rt.frame(1.0);
+        assert_eq!(rt.stats.commits, commits, "a drawn chart rests");
+    }
+
     /// The overview from the book alone: it asks no node, stays inside a narrow and a wide
     /// column, and shows no amount, bar height or share once everything is hidden.
     #[test]
