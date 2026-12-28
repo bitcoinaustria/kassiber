@@ -423,8 +423,9 @@ impl State {
             {
                 // The wallet this import made is gone, and with it any choice of it. A matched
                 // table keeps its columns and makes the wallet once more.
-                self.choices
-                    .retain(|_, c| c.columns.is_some() || c.wallet != entry.wallet_id);
+                self.choices.retain(|_, c| {
+                    c.columns.is_some() || c.label.is_some() || c.wallet != entry.wallet_id
+                });
                 for choice in self.choices.values_mut() {
                     if choice.wallet == entry.wallet_id {
                         choice.wallet = Some("new".into());
@@ -897,9 +898,9 @@ fn renamed(app: &mut App, r: &Reply) {
         let Some(entry) = entry else { continue };
         if entry.wallet_id.as_ref() == Some(&done.wallet) {
             entry.label.clone_from(&done.label);
-            // The name also holds when the files are imported again after an Undo.
+            // Only Undo removes the wallet and turns this into a new destination.
             let choice = st.choices.entry(key.clone()).or_default();
-            choice.wallet = Some("new".into());
+            choice.wallet = Some(done.wallet.clone());
             choice.label = Some(done.label.clone());
         }
     }

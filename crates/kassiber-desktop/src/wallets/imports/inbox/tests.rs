@@ -1158,6 +1158,9 @@ fn a_new_wallet_is_named_in_its_row() {
     answered(&mut a, UPDATE, json!({"id":"made"}));
     let labels: Vec<_> = st(&mut a).results.values().flatten().collect();
     assert!(labels.iter().all(|e| e.label == "Old trades"));
+    for key in ["hash-1", "hash-2"] {
+        assert_eq!(st(&mut a).choices[key].wallet.as_deref(), Some("made"));
+    }
     // After Undo and Import again it keeps the name.
     batch::undo(&mut a);
     deliver(&mut a, UNDO, json!({"removed":6}));
