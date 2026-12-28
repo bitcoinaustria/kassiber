@@ -270,9 +270,18 @@ independently.
 
 Kassiber HTTP(S) clients normally send `User-Agent: kassiber/<version>`.
 The managed Core and Tor installers and private supervisor RPC omit that header.
-The setup, Overview and Settings progress displays read the daemon's cached
-node state and local installation information. Displaying these screens never
-starts Core, probes its RPC port, or falls back to public wallet servers.
+Managed node progress in setup, Connections and Bitcoin settings uses the
+daemon's cached state and local installation information. Displaying progress
+never starts a managed node or falls back to public wallet servers.
+
+Connecting an external Core node in the desktop, selecting it in Connections,
+or choosing it as default enables status reads for that route. Local preferences
+store hashes of the data root and server name, and of the URL, network and
+proxy, without credentials. A different route needs its own selection.
+Saving an untested endpoint during offline or locked setup, or editing
+only the server name, owner or wallet concurrency, grants no status access.
+Deleting the connection in the desktop removes the preference. A server
+listed in a restored book alone does not grant access.
 The [managed Core data folder](backends.md#managed-bitcoin-core) contains
 watch-only wallet data outside book encryption. Protect the selected drive.
 Kassiber keeps the verified executables or archives, Tor state, local RPC
@@ -306,7 +315,10 @@ Changing the connection invalidates any pending test result.
 | Trigger | Destination | Transport | What the other side learns |
 | --- | --- | --- | --- |
 | **Find Wasabi**, then a wallet name, when adding a Wasabi connection | the loopback RPC address in Wasabi's own `Config.json` | plain HTTP JSON-RPC with Wasabi's login: `getstatus` and `listwallets`, then `gethistory` and `listcoins` of the chosen wallet, and `getwalletinfo` only after a separate yes to its public keys | nothing leaves this computer. The local Wasabi sees the requests. The login is not saved; the public keys are stored in the encrypted book like any watch-only key |
-| **Find Bitcoin Core on this computer** during setup | loopback Core candidates from local configuration and cookie locations | authenticated Core RPC health probes | the local Core instance sees a status check. Selecting a result saves a reference to its authentication on completion |
+| Explicit legacy daemon action `ui.backends.detect_core` | loopback Core candidates from the selected or default data folders | authenticated Core RPC health probes | the local Core instance sees a status check. The desktop does not invoke this action |
+| **Test and continue**, **Test connection** or **Connect & save** for Bitcoin Core | the chosen Core RPC endpoint | authenticated RPC requests for chain, network, wallet RPC availability, filter and index status | the server learns the login and timing. Cookie authentication is restricted to direct loopback. The desktop saves the file path and keeps the file contents out of the form |
+| Connecting or selecting an external Core node as described above | the exact saved endpoint and proxy in the active book | authenticated chain, network and index status plus any required mainnet split check while Connections or Bitcoin settings is visible, about every 20 seconds, 60 seconds after errors | login, IP and timing. No wallet enumeration or filter reads. Closing both views pauses updates. Locking, changing books or endpoints, offline mode and `KASSIBER_NO_EGRESS` invalidate the current result |
+| **Enable** for the transaction index after a managed archive offers the option | the same supervised child and its existing peer network | private loopback index and RPC activity checks, restart with the same network settings, index verification and possible rollback | the existing peers may observe reconnection. No installer download or external server management. An eligible running archive checks local index state during its normal progress checks |
 | **Install Tor and Bitcoin Core** or **Install Tor and start Core** when the bundle is missing | `archive.torproject.org` | Direct DNS and HTTPS GET for the pinned Tor Expert Bundle | The Tor Project sees IP, time, OS, CPU architecture and bundle version. **Use my Tor** skips this request |
 | Start managed Core with automatic Tor setup or sign in with automatic startup enabled | Tor network and a private loopback SOCKS port | After 30 seconds waiting at 5%, Tor retries once with obfs4 bridges and Lyrebird from the verified bundle. Core waits for Tor and uses its SOCKS service. The ledger records Tor launches, not individual circuits | The entry relay or bridge sees the client's IP. Tor state including guard selection persists in the machine-local node folder. Tor logs are discarded after extracting progress. The client stops with the node |
 | **Use my Tor** on Start | local Tor service on `127.0.0.1:9050` | SOCKS5 greeting before installation or launch | Checks protocol support only. You must trust the local Tor service. Failure stops this attempt with no direct fallback |
@@ -1132,11 +1144,14 @@ review and send only the required report and specific supporting evidence.
 - **Find Wasabi** and choosing a wallet there read `Config.json` and `network`
   in Wasabi's data folder. The RPC login stays in memory for that request.
   Wallet files are not opened.
-- Explicit Core detection or backend creation with a `credential_ref` reads
-  current local `~/.bitcoin/bitcoin.conf` and checks candidate cookie paths.
-  The opaque reference excludes passwords; creation re-resolves its candidate
-  and binds the saved endpoint and authentication together. Creation itself
-  makes no connection. These reads do not run on launch or display.
+- Choosing Core during setup, adding a Core source, completing a missing
+  local login or selecting a Core data folder automatically reads local
+  `bitcoin.conf` settings and checks for cookie files in [Core data folders](backends.md).
+  This works offline and reads no cookie contents. No RPC, DNS or other
+  network request is made. The opaque Basic login reference
+  excludes passwords. Saving re-resolves the candidate and binds the saved
+  endpoint and authentication together without opening a connection.
+  These reads do not run on launch or display.
 - `<state-root>/projects/<project>/config/settings.json` — managed state
   manifest for the project path layout. Not secret by itself, but it reveals
   where the rest of that project lives.

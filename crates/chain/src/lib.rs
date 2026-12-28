@@ -17,7 +17,7 @@ mod time;
 mod wasabi;
 
 pub use config::{backend_certificate_trust, Backend};
-pub use core::CoreClient;
+pub use core::{bitcoin_core_cookie_auth, core_tip_ready, CoreClient};
 pub use electrum::{header_fingerprint as electrum_header_fingerprint, ElectrumClient};
 pub use http::{
     credential_forms, encode_base64, utf8_error, withhold_credentials, ExchangeProgress, HttpClient,

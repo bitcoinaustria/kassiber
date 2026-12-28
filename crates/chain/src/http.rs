@@ -654,6 +654,20 @@ impl HttpClient {
                 {
                     return Ok(response);
                 }
+                // A method-specific RPC whitelist can reject optional diagnostics
+                // even after a successful chain read. Never forward the body.
+                if matches!(policy, StatusPolicy::Core) {
+                    let code = if matches!(response.status, 401 | 403) {
+                        "bitcoinrpc_auth"
+                    } else {
+                        "app_error"
+                    };
+                    return Err(AppError::new(
+                        code,
+                        format!("HTTP {} from Bitcoin Core", response.status),
+                    )
+                    .with_details(details(json!({"http_status":response.status}))));
+                }
                 let headers = headers_for_error.unwrap_or_default();
                 let credentials = self.credentials(url, &headers);
                 let withheld = kassiber_credentials::credential_forms(&credentials);

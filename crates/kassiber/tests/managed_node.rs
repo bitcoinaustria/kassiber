@@ -9,6 +9,15 @@ fn explicit_start_and_local_status() {
     let desk = Desk::with_seed("node", None);
     let status = desk.ask("ui.node.status", "{}");
     assert_eq!(
+        path(&status, &["data", "txindex_offer"]),
+        Some(&kassiber_pyjson::Value::Null)
+    );
+    let refused = desk.ask(
+        "ui.node.enable_txindex",
+        r#"{"confirm":true,"token":"no-running-child"}"#,
+    );
+    assert_eq!(kind_of(&refused), "error");
+    assert_eq!(
         path(&status, &["data", "tor_only"]),
         Some(&kassiber_pyjson::Value::Bool(true))
     );
@@ -173,6 +182,31 @@ fn existing_book_attaches_only_a_direct_mainnet_backend() {
 }
 
 #[test]
+fn core_status_resolves_only_the_scoped_status_backend() {
+    let desk = Desk::new("node");
+    let saved = desk.ask(
+        "ui.backends.create",
+        r#"{"name":"home","kind":"bitcoinrpc","chain":"bitcoin","network":"main","url":"http://127.0.0.1:8332","username":"fixture","password":"fixture"}"#,
+    );
+    assert_eq!(kind_of(&saved), "ui.backends.create", "{saved:?}");
+    let status = "ui.backends.bitcoinrpc.test";
+    let args = r#"{"status_only":true,"status_backend":"home","expected_url":"http://127.0.0.1:8332","expected_proxy":"","expected_scope":{"workspace_id":"w","profile_id":"p"}}"#;
+    for invalid in [
+        args.replace("status_backend", "backend"),
+        args.replace("8332", "8333"),
+        args.replace("\"p\"", "\"foreign\""),
+    ] {
+        assert_eq!(kind_of(&desk.ask(status, &invalid)), "error");
+    }
+    let reply = desk.ask(status, args);
+    assert_eq!(
+        path(&reply, &["data", "error", "code"]).and_then(text),
+        Some("network_egress_disabled"),
+        "{reply:?}"
+    );
+}
+
+#[test]
 fn manual_rpc_exposes_the_pending_login_on_the_default_backend() {
     use kassiber_pyjson::Value;
     let desk = Desk::with_seed("node", None);
@@ -217,6 +251,32 @@ fn onboarding_resolves_an_existing_core_cookie_locally() {
     assert_eq!(kind_of(&saved), "ui.onboarding.complete", "{saved:?}");
     let display = format!("{saved:?}");
     assert!(!display.contains(".cookie") && !display.contains("synthetic"));
+
+    // Use the same public settings row and book scope as the desktop status request.
+    let list = desk.ask("ui.backends.settings.list", "{}");
+    let row = support::list(&list, &["data", "backends"])
+        .iter()
+        .find(|b| path(b, &["name"]).and_then(text) == Some("home"))
+        .unwrap();
+    let profiles = desk.ask("ui.profiles.snapshot", "{}");
+    let mut watch = serde_json::json!({
+        "status_backend":"home", "status_only":true,
+        "expected_url":path(row,&["url"]).and_then(text).unwrap(),
+        "expected_proxy":path(row,&["tor_proxy"]).and_then(text).unwrap_or(""),
+        "expected_scope":{
+            "workspace_id":path(&profiles,&["data","activeWorkspaceId"]).and_then(text).unwrap(),
+            "profile_id":path(&profiles,&["data","activeProfileId"]).and_then(text).unwrap()
+        }
+    });
+    let status = desk.ask("ui.backends.bitcoinrpc.test", &watch.to_string());
+    assert_eq!(
+        path(&status, &["data", "error", "code"]).and_then(text),
+        Some("network_egress_disabled"),
+        "{status:?}"
+    );
+    watch["expected_url"] = serde_json::json!("http://127.0.0.1:8333");
+    let refused = desk.ask("ui.backends.bitcoinrpc.test", &watch.to_string());
+    assert_eq!(kind_of(&refused), "error");
 }
 
 /// The folder a user picks is not under `~/.bitcoin`. Its cookie is accepted

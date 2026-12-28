@@ -73,8 +73,23 @@ pub fn header(
             .last_sync_at
             .as_deref()
             .and_then(|ts| crate::overview::l10n::relative(ts, crate::format::now_secs()));
-        let backend = detail.and_then(|w| s(&w["backend"], "name"));
-        let info = [backend, when.as_deref()]
+        let backend = detail.and_then(|w| {
+            let id = s(&w["backend"], "name")?;
+            let option = app
+                .wallets
+                .detail
+                .backends
+                .iter()
+                .find(|row| s(row, "name") == Some(id));
+            option.and_then(crate::core_rpc::option_label).or_else(|| {
+                if w["backend"]["kind"] == "bitcoinrpc" {
+                    Some(crate::core_rpc::base_name(id).to_owned())
+                } else {
+                    Some(id.to_owned())
+                }
+            })
+        });
+        let info = [backend.as_deref(), when.as_deref()]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()

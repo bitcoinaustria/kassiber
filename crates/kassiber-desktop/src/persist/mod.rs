@@ -186,6 +186,7 @@ fn apply(app: &mut App, p: &UiPrefs) {
     a.nav_collapsed = p.nav_collapsed;
     a.wallet_key_exposure = p.wallet_key_exposure;
     a.live_updates = p.live_updates.clone();
+    a.core_connections = p.core_connections.clone();
     a.developer_tools = p.developer_tools;
     a.ai_features = p.ai_features;
     a.alpha_visible = p.alpha_visible;
@@ -416,6 +417,7 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
         nav_collapsed: a.nav_collapsed,
         wallet_key_exposure: a.wallet_key_exposure,
         live_updates: a.live_updates.clone(),
+        core_connections: a.core_connections.clone(),
         model_selection: selection.clone().map(|(p, m, _)| (p, m)),
         model_selection_row: selection.and_then(|(_, _, row)| {
             let r = row?;
@@ -520,6 +522,7 @@ impl UiPrefs {
             || self.tool_profiles != old.tool_profiles
             || self.explorer_fallbacks_allowed != old.explorer_fallbacks_allowed
             || self.live_updates != old.live_updates
+            || self.core_connections != old.core_connections
             || self.privacy != old.privacy
             || self.hide_on_unlock != old.hide_on_unlock
             || self.hide_on_screen_share != old.hide_on_screen_share
