@@ -216,9 +216,9 @@ an operator to investigate what became public.
 
 Put `[hold]` anywhere in the release's title on GitHub, for example
 `v1.0.0-alpha.10 [hold]`. The update check then passes over that release and
-offers the next highest one. Set it on the draft to publish without offering the
-release, or later when a release turns out to be bad. Remove it to offer the
-release. Nothing is built or signed again: the title is outside the signed notes.
+offers the next highest of the 20 newest ones. Set it on the draft to publish
+without offering the release, or later when a release turns out to be bad. Remove
+it to offer the release. Nothing is built or signed again: the title is outside the signed notes.
 
 To test the real update first, start Kassiber with the tester variable. The
 release must still be signed.
@@ -233,7 +233,9 @@ KASSIBER_UPDATE_INCLUDE_HELD=1 /Applications/Kassiber.app/Contents/MacOS/kassibe
 - A hold does not uninstall anything, and anyone can still download the release
   from GitHub and verify it.
 - Stable builds see only the release GitHub labels **Latest**. When you hold back
-  a stable release, also give that label to the previous one.
+  a stable release, also give that label to the previous one. A stable build
+  then cannot see the held release, even with the tester variable. Test before
+  you move the label.
 - The workflows refuse to send a held release to Homebrew or the Linux
   repositories. Turn off `publish_homebrew` when you finalize it, and run the
   finalizer again with it on once the hold is gone. Holding a release that

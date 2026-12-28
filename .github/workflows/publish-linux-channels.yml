@@ -589,21 +589,7 @@ jobs:
           ref: ${{ vars.NIX_CHANNEL_BRANCH || 'main' }}
           token: ${{ secrets.NIX_CHANNEL_TOKEN }}
           path: nix-channel
-      - name: Refuse a release on hold
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag_name }}
-        run: |
-          held="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json name \
-            --jq '(.name // "") | ascii_downcase | contains("[hold]")')"
-          if [ "$held" != false ]; then
-            echo "$TAG is on hold. Take [hold] out of its title before sending it to a package manager." >&2
-            exit 1
-          fi
-      - name: Lock, validate, and push the flake
-        env:
-          RELEASE_TAG_NAME: ${{ inputs.tag_name }}
-          NIX_CHANNEL_BRANCH: ${{ vars.NIX_CHANNEL_BRANCH || 'main' }}
+      - name: Lock and validate the flake
         run: |
           set -euo pipefail
           mkdir nix-validation
@@ -622,6 +608,23 @@ jobs:
                 run /flake#cli -- --version
             '
           rsync -a --delete --exclude .git/ nix-validation/ nix-channel/
+      - name: Refuse a release on hold
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag_name }}
+        run: |
+          held="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json name \
+            --jq '(.name // "") | ascii_downcase | contains("[hold]")')"
+          if [ "$held" != false ]; then
+            echo "$TAG is on hold. Take [hold] out of its title before sending it to a package manager." >&2
+            exit 1
+          fi
+      - name: Commit and push the flake
+        env:
+          RELEASE_TAG_NAME: ${{ inputs.tag_name }}
+          NIX_CHANNEL_BRANCH: ${{ vars.NIX_CHANNEL_BRANCH || 'main' }}
+        run: |
+          set -euo pipefail
           (
             cd nix-channel
             git config user.name "github-actions[bot]"

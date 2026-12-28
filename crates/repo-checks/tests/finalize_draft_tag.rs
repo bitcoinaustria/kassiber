@@ -164,7 +164,7 @@ fn a_release_on_hold_is_not_sent_to_package_managers() {
                 "Download and verify release inputs",
                 "Publish signed repository metadata in fail-closed order",
                 "Commit and push both AUR packages",
-                "Lock, validate, and push the flake",
+                "Commit and push the flake",
             ][..],
         ),
     ] {
