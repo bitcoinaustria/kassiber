@@ -85,6 +85,18 @@ jobs:
           major="${BASH_REMATCH[1]}"
           minor="${BASH_REMATCH[2]}"
           (( major > 8 || (major == 8 && minor >= 1) ))
+      - name: Refuse a release on hold
+        if: inputs.publish_repositories || inputs.publish_aur || inputs.publish_nix
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag_name }}
+        run: |
+          held="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json name \
+            --jq '(.name // "") | ascii_downcase | contains("[hold]")')"
+          if [ "$held" != false ]; then
+            echo "$TAG is on hold. Take [hold] out of its title before sending it to a package manager." >&2
+            exit 1
+          fi
       - name: Download and verify release inputs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -93,11 +105,6 @@ jobs:
           PUBLISH_REQUESTED: ${{ inputs.publish_repositories || inputs.publish_aur || inputs.publish_nix }}
         run: |
           set -euo pipefail
-          title="$(gh release view "$RELEASE_TAG_NAME" --repo "$GITHUB_REPOSITORY" --json name --jq .name)"
-          if [[ "$PUBLISH_REQUESTED" = true && "${title,,}" == *"[hold]"* ]]; then
-            echo "This release is on hold: take [hold] out of its title before publishing it." >&2
-            exit 1
-          fi
           case "$RELEASE_TAG_NAME" in
             v*) version="${RELEASE_TAG_NAME#v}" ;;
             *) echo "tag_name must start with v" >&2; exit 2 ;;
@@ -421,6 +428,17 @@ jobs:
             'repo_gpgcheck=1' \
             "gpgkey=$REPOSITORY_BASE_URL/kassiber-archive-key.asc" \
             > "repository/kassiber-$APT_SUITE.repo"
+      - name: Refuse a release on hold
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag_name }}
+        run: |
+          held="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json name \
+            --jq '(.name // "") | ascii_downcase | contains("[hold]")')"
+          if [ "$held" != false ]; then
+            echo "$TAG is on hold. Take [hold] out of its title before sending it to a package manager." >&2
+            exit 1
+          fi
       - name: Publish signed repository metadata in fail-closed order
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.LINUX_REPOSITORY_AWS_ACCESS_KEY_ID }}
@@ -511,6 +529,17 @@ jobs:
           printf '%s' "$AUR_SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
           printf '%s\n' "$AUR_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 0600 "$HOME/.ssh/id_ed25519" "$HOME/.ssh/known_hosts"
+      - name: Refuse a release on hold
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag_name }}
+        run: |
+          held="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json name \
+            --jq '(.name // "") | ascii_downcase | contains("[hold]")')"
+          if [ "$held" != false ]; then
+            echo "$TAG is on hold. Take [hold] out of its title before sending it to a package manager." >&2
+            exit 1
+          fi
       - name: Commit and push both AUR packages
         env:
           RELEASE_TAG_NAME: ${{ inputs.tag_name }}
@@ -560,6 +589,17 @@ jobs:
           ref: ${{ vars.NIX_CHANNEL_BRANCH || 'main' }}
           token: ${{ secrets.NIX_CHANNEL_TOKEN }}
           path: nix-channel
+      - name: Refuse a release on hold
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag_name }}
+        run: |
+          held="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json name \
+            --jq '(.name // "") | ascii_downcase | contains("[hold]")')"
+          if [ "$held" != false ]; then
+            echo "$TAG is on hold. Take [hold] out of its title before sending it to a package manager." >&2
+            exit 1
+          fi
       - name: Lock, validate, and push the flake
         env:
           RELEASE_TAG_NAME: ${{ inputs.tag_name }}

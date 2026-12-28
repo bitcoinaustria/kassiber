@@ -139,68 +139,74 @@ fn a_signed_draft_is_published_under_its_tag() {
     assert_eq!(release(dir)["draft"], true);
 }
 
-/// Package managers do not ask the app what is on hold, so a held release must
-/// not reach them: the title is checked before anything is downloaded.
+/// Package managers do not ask the app what is on hold. Each publishing step
+/// comes right after its own check, because a job can wait for approval while
+/// the release is put on hold. The finalizer's macOS runner has Bash 3.2.
 #[test]
 fn a_release_on_hold_is_not_sent_to_package_managers() {
+    const CHECK: &str = "Refuse a release on hold";
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
-    // Answers the title and stops the step at its next question.
-    let gh = "#!/bin/bash\n[[ $* == *'--json name '* ]] && { cat title; exit; }\necho 'went on' >&2\nexit 9\n";
+    let gh = "#!/bin/bash\njq -r \"${!#}\" \"$RELEASE\"\n";
     kassiber_test_support::write_executable(&dir.join("gh"), gh).unwrap();
-    for (workflow, job, step, requested) in [
+    let mut scripts = Vec::new();
+    for (workflow, guarded) in [
         (
             "finalize-signed-release.yml",
-            "finalize",
-            "Inspect and download existing release assets",
-            "PUBLISH_HOMEBREW",
+            &[
+                "Inspect and download existing release assets",
+                "Commit Homebrew tap update",
+            ][..],
         ),
         (
             "publish-linux-channels.yml",
-            "prepare",
-            "Download and verify release inputs",
-            "PUBLISH_REQUESTED",
+            &[
+                "Download and verify release inputs",
+                "Publish signed repository metadata in fail-closed order",
+                "Commit and push both AUR packages",
+                "Lock, validate, and push the flake",
+            ][..],
         ),
     ] {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../.github/workflows")
             .join(workflow);
         let parsed: Value = serde_yaml::from_str(&fs::read_to_string(path).unwrap()).unwrap();
-        let step = parsed["jobs"][job]["steps"]
-            .as_sequence()
-            .unwrap()
-            .iter()
-            .find(|entry| entry["name"].as_str() == Some(step))
-            .unwrap();
-        assert!(step["env"][requested].as_str().is_some(), "{workflow}");
-        for (title, publish, held) in [
-            ("v1.2.3 [Hold]", "true", true),
-            ("v1.2.3 [hold]", "false", false),
-            ("v1.2.3", "true", false),
-        ] {
-            fs::write(dir.join("title"), title).unwrap();
-            let output = Command::new("/bin/bash")
-                .args(["-e", "-c", step["run"].as_str().unwrap()])
-                .current_dir(dir)
-                .env(
-                    "PATH",
-                    format!("{}:{}", dir.display(), std::env::var("PATH").unwrap()),
-                )
-                .env("GITHUB_REPOSITORY", "owner/repo")
-                .env("RELEASE_TAG_NAME", TAG)
-                .env("RELEASE_CHANNEL", "prerelease")
-                .env("APT_SUITE", "prerelease")
-                .env(requested, publish)
-                .output()
-                .unwrap();
-            let said = String::from_utf8_lossy(&output.stderr).into_owned();
-            assert!(!output.status.success());
-            assert_eq!(said.contains("on hold"), held, "{workflow} {title}: {said}");
-            assert_eq!(
-                said.contains("went on"),
-                !held,
-                "{workflow} {title}: {said}"
-            );
+        let mut found = Vec::new();
+        for job in parsed["jobs"].as_mapping().unwrap().values() {
+            for pair in job["steps"].as_sequence().unwrap().windows(2) {
+                if pair[0]["name"].as_str() == Some(CHECK) {
+                    found.push(pair[1]["name"].as_str().unwrap().to_owned());
+                    scripts.push(pair[0]["run"].as_str().unwrap().to_owned());
+                }
+            }
         }
+        assert_eq!(found, guarded, "{workflow}");
+    }
+    scripts.dedup();
+    let [script] = &scripts[..] else {
+        panic!("the checks differ: {scripts:?}")
+    };
+    for bash4 in [",,}", "^^}"] {
+        assert!(!script.contains(bash4));
+    }
+    for (release, held) in [
+        (r#"{"name":"v1.2.3 [Hold]"}"#, true),
+        (r#"{"name":"v1.2.3"}"#, false),
+        (r#"{"name":null}"#, false),
+        // An answer that cannot be read does not count as "not on hold".
+        ("[]", true),
+    ] {
+        fs::write(dir.join("release.json"), release).unwrap();
+        let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
+        let output = Command::new("/bin/bash")
+            .args(["-e", "-c", script])
+            .env("PATH", path)
+            .env("RELEASE", dir.join("release.json"))
+            .env("GITHUB_REPOSITORY", "owner/repo")
+            .env("TAG", TAG)
+            .output()
+            .unwrap();
+        assert_eq!(!output.status.success(), held, "{release}: {output:?}");
     }
 }
