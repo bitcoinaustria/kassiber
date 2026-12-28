@@ -255,8 +255,9 @@ discard the work before saving. Changing which names appear requires a
 fresh proof. Select the option again after changing the form year.
 
 If you see **Retry on save**, choose **Save** to try generating the proof
-again. If you already chose **Save** while the proof was running and it
-then fails, Kassiber shows the error and saves no file. To retry, open
+again. This can happen if another proof export interrupts the background
+calculation. If you already chose **Save** while the proof was running
+and it then fails, Kassiber shows the error and saves no file. To retry, open
 the export dialog again, select **Include Kassiber Proof** and save.
 
 If the book or its readiness changes during review, the dialog closes
