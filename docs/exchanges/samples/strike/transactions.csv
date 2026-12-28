@@ -1,0 +1,3 @@
+Reference,Date & Time (UTC),Transaction Type,Amount EUR,Fee EUR,Amount BTC,Fee BTC,BTC Price,Destination,Description,Transaction Hash,Note
+s-buy,8/22/2024 9:40,Purchase,-101,1,0.001,,100000,,,,
+s-cash,8/23/2024 9:40,Deposit,50,,,,,,,,

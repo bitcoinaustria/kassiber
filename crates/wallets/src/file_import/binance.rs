@@ -3,6 +3,9 @@ use super::exchange::Columns;
 use super::river::{abs, arithmetic, number, repr, truth, zero};
 use super::*;
 
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts =
+    &[AUTOINVEST, DIVIDENDS];
+
 const AUTOINVEST: &[&str] = &[
     "timestamp utc",
     "base asset symbol",
@@ -37,6 +40,7 @@ pub(super) fn parse(
     scope: Option<Scope>,
     tally: &mut Tally,
 ) -> Result<Vec<csv::Row>, AppError> {
+    super::settlement::check(&rows, &[])?;
     let Some(first) = rows.first() else {
         return Ok(rows);
     };
@@ -313,6 +317,7 @@ pub(super) fn dividend(
         return Err(decimal_error(DecimalError::InvalidOperation));
     }
     if !truth(&amount) {
+        tally.leave("zero", 1);
         return Ok(None);
     }
     let provided = c.opt(&["id", "tranId", "tran id"]);

@@ -15,6 +15,13 @@ use assets::Scope;
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
 
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts = &[&[
+    "timezone",
+    "quote currency",
+    "received / paid amount",
+    "transaction id",
+]];
+
 mod export;
 
 const PROVIDER: &str = "Bitvavo";
@@ -815,6 +822,9 @@ pub(super) fn map(
     let paired = cancellations(unique, &admitted)?;
     let mut mapped = vec![];
     for (index, event) in unique.iter().enumerate() {
+        if event.cancelled {
+            mapper.left_out("cancelled", 1);
+        }
         if !admitted[index] {
             continue;
         }

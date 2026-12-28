@@ -111,7 +111,7 @@ fn canonical(value: &str) -> &str {
         value
     }
 }
-fn btc(value: PriceNumber, asset: &str) -> Result<PriceNumber, AppError> {
+pub(super) fn btc(value: PriceNumber, asset: &str) -> Result<PriceNumber, AppError> {
     let value = abs(value)?;
     if ["SAT", "SATS"].contains(&asset) {
         arithmetic(&value, &PriceNumber::parse("100000000")?, '/')
@@ -164,9 +164,20 @@ fn get<'a>(row: &'a csv::Row, names: &[&str]) -> &'a Json {
 /// [`record`] takes it off the stored row and hands it on as
 /// `ledger_rate_given`, so a fee-inclusive send keeps the rate and reprices
 /// its principal.
-const RATE_GIVEN: &str = "__rate_given";
+pub(super) const RATE_GIVEN: &str = "__rate_given";
 
-fn record(mut row: csv::Row, index: usize) -> Result<csv::Row, AppError> {
+pub(super) fn record(row: csv::Row, index: usize) -> Result<csv::Row, AppError> {
+    record_for(row, index, None)
+}
+
+/// The column matcher has checked a single crypto leg and its fee. The fixed
+/// template still accepts only its original Bitcoin denominations.
+pub(super) fn record_for(
+    mut row: csv::Row,
+    index: usize,
+    matched: Option<&str>,
+) -> Result<csv::Row, AppError> {
+    let crypto = |code: &str| crypto(code) || matched == Some(code);
     let rate_given = row
         .data
         .as_object_mut()
@@ -283,7 +294,7 @@ fn record(mut row: csv::Row, index: usize) -> Result<csv::Row, AppError> {
     {
         return Err(fail(format!("{label}: unrecognized cash currency '{asset}'"),"Use a supported fiat code such as EUR, USD, or CHF on the cash side. For a separately valued Bitcoin leg, omit the opposing asset and amount and enter its reviewed Fiat Value in the book currency."));
     }
-    let amount = btc(amount, original)?;
+    let mut amount = btc(amount, original)?;
     let asset = canonical(original);
     let type_direction = entry[0].as_str().unwrap();
     if type_direction != direction {
@@ -304,6 +315,32 @@ fn record(mut row: csv::Row, index: usize) -> Result<csv::Row, AppError> {
                     return Err(fail(format!("{label}: fee currency {fee_asset} does not match the trade currency {}",cash_asset.as_deref().unwrap()),"Use the same currency for the fee and the row's fiat amount."));
                 }
                 cash_fee = fee;
+            }
+        }
+    }
+    if matches!(entry[1].as_str(), Some("buy" | "sell")) {
+        if let (Some(price), Some(total)) = (
+            number(&row.data["__execution_price"], "Price", index)?,
+            cash.as_ref().or(explicit.as_ref()),
+        ) {
+            if !settlement::agrees(
+                &abs(amount.clone())?,
+                &price,
+                &abs(total.clone())?,
+                cash_asset.as_deref().unwrap_or("EUR"),
+            )? {
+                return Err(AppError::new(
+                    "validation",
+                    format!("{label}: price disagrees with amount and total"),
+                ));
+            }
+        }
+    }
+    if inbound && matched.is_some() {
+        if let (PriceNumber::Finite(gross), PriceNumber::Finite(fee)) = (&amount, &network_fee) {
+            if let Some(received) = assets::net_receipt(asset, gross, fee, &label)? {
+                amount = received;
+                network_fee = zero();
             }
         }
     }
@@ -811,6 +848,11 @@ fn remap(row: csv::Row, plan: &Json) -> Result<csv::Row, AppError> {
             }
         }
     }
+    if out.get(RATE_GIVEN).is_none() {
+        if let Some(rate) = cell("fiat_rate") {
+            out["__execution_price"] = json!(rate);
+        }
+    }
     if let Some(fee) = cell("fee") {
         out["Fee Amount"] = json!(fee);
         if let Some(code) =
@@ -839,7 +881,7 @@ fn remap(row: csv::Row, plan: &Json) -> Result<csv::Row, AppError> {
         original: None,
     })
 }
-fn fixed(value: &PriceNumber) -> String {
+pub(super) fn fixed(value: &PriceNumber) -> String {
     match value {
         PriceNumber::Finite(n) => n.to_fixed_string().unwrap_or_else(|_| repr(value)),
         _ => repr(value),
@@ -1061,6 +1103,7 @@ fn source(
         } else {
             at
         };
+        super::settlement::check(std::slice::from_ref(&row), &[])?;
         result.push((number, if native { row } else { remap(row, &plan)? }));
     }
     Ok(Source {

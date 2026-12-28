@@ -10,6 +10,16 @@ use assets::Class;
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts = &[&[
+    "user_id",
+    "utc_time",
+    "account",
+    "operation",
+    "coin",
+    "change",
+    "remark",
+]];
+
 pub(super) mod history;
 
 /// Binance.com spot trading launched in July 2017; Python reads from there.

@@ -201,20 +201,41 @@ fn kind(tag: &str, direction: &str) -> String {
         _ => tag.replace(' ', "_"),
     }
 }
-pub(super) fn parse(rows: Vec<csv::Row>) -> Result<Vec<csv::Row>, AppError> {
+pub(super) fn parse(
+    rows: Vec<csv::Row>,
+    tally: &mut assets::Tally,
+) -> Result<Vec<csv::Row>, AppError> {
     exchange::headers(&rows, REQUIRED, "Strike")?;
     month_first(&rows)?;
     let roles = orders(&rows)?;
     let mut out = Vec::new();
+    let reference = |row: &csv::Row| Columns::new(row).opt(&["Reference"]);
+    let cancelled: std::collections::BTreeSet<_> = rows
+        .iter()
+        .filter(|row| stage(&Columns::new(row)) == Stage::Cancelled)
+        .filter_map(reference)
+        .collect();
     for (row, role) in rows.iter().zip(&roles) {
         match role {
-            Role::Row => out.extend(record(row, None)?),
+            Role::Row => match record(row, None)? {
+                Some(record) => out.push(record),
+                None => tally.leave("fiat_only", 1),
+            },
             Role::Executed(at) => out.extend(record(row, Some(&rows[*at]))?),
             // Read like any other row, so a held row's fees and numbers are
             // refused as a booked one's would be, then left out.
             Role::Held => {
                 record(row, None)?;
             }
+        }
+    }
+    let held = rows.iter().zip(&roles);
+    for (row, _) in held.filter(|(_, role)| matches!(role, Role::Held)) {
+        // An execution is booked with the row that reserved its bitcoin.
+        if reference(row).is_some_and(|r| cancelled.contains(&r)) {
+            tally.leave("cancelled", 1);
+        } else if stage(&Columns::new(row)) != Stage::Executed {
+            tally.leave("other", 1);
         }
     }
     Ok(out)
@@ -487,7 +508,8 @@ fn reads_other(
             }
             positive(&closer)
         }
-        _ => Ok(false),
+        (None, None) => Err(AppError::new("validation", format!("Strike CSV row {reference} has a fiat amount that disagrees with BTC Price and fee"))),
+        (None, Some(_)) => Ok(false),
     }
 }
 fn record(row: &csv::Row, execution: Option<&csv::Row>) -> Result<Option<csv::Row>, AppError> {
@@ -629,6 +651,13 @@ fn record(row: &csv::Row, execution: Option<&csv::Row>) -> Result<Option<csv::Ro
         .transpose()?;
     let value = if let Some(value) = amount_fiat {
         let cash = abs(value)?;
+        if matches!(kind.as_str(), "buy" | "sell") && !truth(&fee_fiat) {
+            if let Some(worth) = &worth {
+                if near(&cash, worth)?.is_none() {
+                    return Err(AppError::new("validation", format!("Strike CSV row {reference} has a fiat amount that disagrees with BTC Price")));
+                }
+            }
+        }
         // Only finite figures are compared; the record refuses the others.
         let worth = worth
             .as_ref()
@@ -705,3 +734,10 @@ fn record(row: &csv::Row, execution: Option<&csv::Row>) -> Result<Option<csv::Ro
     }
     Ok(Some(row))
 }
+
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts = &[&[
+    "reference",
+    "date & time (utc)",
+    "transaction type",
+    "amount btc",
+]];

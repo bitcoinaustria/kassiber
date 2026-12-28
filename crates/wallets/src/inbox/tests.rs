@@ -454,7 +454,7 @@ fn mixed_assets_infer_crypto_history_and_unconfirmed_rows_are_never_ready() {
         );
     }
     assert_eq!(
-        detect::classify("a,".repeat(130).as_bytes()).reason,
+        detect::classify("a,".repeat(MAX_COLUMNS + 2).as_bytes()).reason,
         "limit"
     );
 }

@@ -144,7 +144,7 @@ pub(in crate::file_import) fn load(
     source: ExportSource<'_>,
     mapper: &mut Mapper,
 ) -> Result<(), AppError> {
-    parse(&csv::rows(&source.text()?)?, mapper)
+    parse(&csv::export_rows(&source.text()?, ',')?, mapper)
 }
 
 fn parse(rows: &[csv::Row], mapper: &mut Mapper) -> Result<(), AppError> {
@@ -233,6 +233,16 @@ fn parse(rows: &[csv::Row], mapper: &mut Mapper) -> Result<(), AppError> {
                     mapper.keeps(&line.coin, assets::class(&line.coin));
                 }
             }
+            // The event is counted once; it stands for every row of it.
+            let fiat = coins
+                .iter()
+                .all(|coin| assets::class(coin) == assets::Class::Fiat);
+            let reason = if fiat {
+                "fiat_only"
+            } else {
+                "unsupported_asset"
+            };
+            mapper.left_out(reason, group.len() - 1);
             continue;
         };
         if let Some(line) = group

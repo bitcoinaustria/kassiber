@@ -34,6 +34,15 @@ pub(crate) const MAX_ENTRIES: usize = 512;
 const MAX_DEPTH: usize = 8;
 const BUDGET: Duration = Duration::from_secs(30);
 
+/// Data rows, columns and cells of one table.
+// Bounded by MAX_FILE and MAX_CELLS independently. The older 50k ceiling
+// remains for workbooks and non-tabular exports.
+pub(super) const CSV_ROWS: usize = 200_000;
+pub(super) const MAX_COLUMNS: usize = 512;
+pub(super) const MAX_CELLS: usize = 2_000_000;
+/// Every row repeats the headings while a reader works on it.
+pub(super) const MAX_HEADINGS: usize = 64 * 1024 * 1024;
+
 struct Candidate {
     format: &'static str,
     status: &'static str,

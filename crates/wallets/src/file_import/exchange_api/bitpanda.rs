@@ -11,6 +11,14 @@ use super::assets::Class;
 use super::*;
 use std::collections::BTreeSet;
 
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts = &[&[
+    "transaction id",
+    "in/out",
+    "amount fiat",
+    "amount asset",
+    "asset class",
+]];
+
 pub(in crate::file_import) mod export;
 
 const PAGE_SIZE: usize = 100;

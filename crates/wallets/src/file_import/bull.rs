@@ -11,6 +11,13 @@ use super::river::{abs, arithmetic, number, repr};
 use super::tax_platform::{ticker, Ticker};
 use super::*;
 
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts = &[&[
+    "order_status",
+    "payin_amount",
+    "payout_amount",
+    "completed_at (utc)",
+]];
+
 const PROVIDER: &str = "Bull Bitcoin";
 const REQUIRED: &[&str] = &[
     "ORDER_STATUS",
@@ -35,7 +42,7 @@ pub(super) fn parse(
     let mut unread = BTreeMap::new();
     let mut out = vec![];
     for (line, row) in (2..).zip(rows) {
-        if let Some(record) = record(row, line, scope, &mut unread)? {
+        if let Some(record) = record(row, line, scope, &mut unread, tally)? {
             out.push(record);
         }
     }
@@ -47,6 +54,7 @@ fn record(
     line: usize,
     scope: Option<Scope>,
     unread: &mut BTreeMap<String, i64>,
+    tally: &mut Tally,
 ) -> Result<Option<csv::Row>, AppError> {
     let columns = Columns::new(&row);
     for key in ["ORDER_STATUS", "PAYIN_STATUS", "PAYOUT_STATUS"] {
@@ -54,6 +62,8 @@ fn record(
             .opt(&[key])
             .is_some_and(|v| river::column(&v) != "completed")
         {
+            let status = columns.opt(&[key]).unwrap_or_default();
+            tally.leave(assets::unsettled(&status), 1);
             return Ok(None);
         }
     }
@@ -89,6 +99,7 @@ fn record(
             .with_hint(assets::only_btc(PROVIDER)));
         }
         *unread.entry(coin).or_default() += 1;
+        tally.leave("unsupported_asset", 1);
         return Ok(None);
     }
     let payin = number(columns.get(&["PAYIN_AMOUNT"]))?;
@@ -119,13 +130,31 @@ fn record(
             payin_currency,
             "buy",
         ),
+        (None, None) => {
+            tally.leave("fiat_only", 1);
+            return Ok(None);
+        }
         _ => return Ok(None),
     };
     let Some(txid) = columns.opt(&["TRANSACTION_ID"]) else {
         return Ok(None);
     };
     let rate = match number(columns.get(&["EXCHANGE_RATE_AMOUNT"]))? {
-        Some(rate) => rate,
+        Some(rate) => {
+            if let Some(unit) = fiat.as_deref().filter(|s| ticker(s) == Ticker::Fiat) {
+                if columns
+                    .opt(&["EXCHANGE_RATE_CURRENCY"])
+                    .is_some_and(|s| !s.eq_ignore_ascii_case(unit))
+                    || !settlement::agrees(&amount, &rate, &value, unit)?
+                {
+                    return Err(AppError::new(
+                        "validation",
+                        "Bull Bitcoin exchange rate disagrees with payment",
+                    ));
+                }
+            }
+            rate
+        }
         None => arithmetic(&value, &amount, '/')?,
     };
     let reference = columns

@@ -2,6 +2,9 @@ use super::*;
 use kassiber_envelope::{get, truthy as py_truthy, type_name};
 use kassiber_pyjson::Options;
 
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts =
+    &[&["transactionid", "timestamp", "amount", "labels"]];
+
 fn py_str(value: &Py) -> String {
     match value {
         Py::Str(text) => text
@@ -240,12 +243,23 @@ pub(super) fn load(file: &str, json: bool) -> Result<Vec<csv::Row>, AppError> {
         };
         rows
     } else {
-        csv::load(file)?
-            .into_iter()
-            .map(|r| kassiber_pytext::loads(&r.data.to_string()).expect("CSV JSON projection"))
-            .collect()
+        return self::rows(csv::load(file)?);
     };
-    rows.into_iter().map(record).collect()
+    rows.into_iter()
+        .enumerate()
+        .map(|(i, row)| {
+            super::settlement::object(&generic_json::projection(&row), i + 1)?;
+            record(row)
+        })
+        .collect()
+}
+
+/// The records of a CSV export that was already read.
+pub(super) fn rows(rows: Vec<csv::Row>) -> Result<Vec<csv::Row>, AppError> {
+    super::settlement::check(&rows, &[])?;
+    rows.into_iter()
+        .map(|r| record(kassiber_pytext::loads(&r.data.to_string()).expect("CSV JSON projection")))
+        .collect()
 }
 
 pub(super) fn metadata(

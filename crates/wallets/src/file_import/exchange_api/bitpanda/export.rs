@@ -30,7 +30,8 @@ const EXPORT: &str = "In Bitpanda, open Account → Transaction history → Expo
 const RECORD: &str = "Check this row in Bitpanda and record it yourself with the generic CSV/JSON import; nothing was imported.";
 
 /// The export from its header on. The lines above it hold the owner's name,
-/// birth date and email address; they are never parsed or stored.
+/// birth date and email address. Exclude them from the transaction data
+/// and preview. An encrypted original preserves the complete export.
 pub(in crate::file_import) fn table(text: &str) -> Option<&str> {
     let mut start = 0;
     for line in text.split_inclusive('\n').take(PREAMBLE + 1) {
@@ -247,6 +248,101 @@ fn class(asset: &str, label: &str) -> Class {
     }
 }
 
+/// A movement's fiat fields are market observations, never a cash leg.
+/// Prefer the unit quote (the total can round to zero for a small reward).
+/// A lone positive total can also price the movement. Conflicting quotes,
+/// missing currency and out-of-range observations leave it unpriced.
+fn market_sample(
+    raw: &Json,
+    amount: &Decimal,
+    currency: &str,
+) -> Option<(PriceNumber, PriceNumber)> {
+    use kassiber_pydecimal::bounded_price;
+
+    let stated = |field, unit| -> Option<Decimal> {
+        if asset_code(&cell(raw, unit)?) != currency {
+            return None;
+        }
+        strict_decimal(&cell(raw, field)?, false).filter(|v| !v.is_zero())
+    };
+    let total = stated("Amount Fiat", "Fiat");
+    let quote = stated("Asset market price", "Asset market price currency");
+    let (rate, value) = match quote {
+        Some(rate) => {
+            let value = rate.mul(amount, &CTX).ok()?;
+            if let Some(total) = total {
+                // A fiat total rounded to cents can differ by half a cent.
+                if value.sub(&total, &CTX).ok()?.copy_abs() > "0.005".parse().ok()? {
+                    return None;
+                }
+            }
+            (rate, value)
+        }
+        None => {
+            let value = total?;
+            (value.div(amount, &CTX).ok()?, value)
+        }
+    };
+    Some((
+        PriceNumber::Finite(bounded_price(rate).ok()?),
+        PriceNumber::Finite(bounded_price(value).ok()?),
+    ))
+}
+
+/// Keep the same market provenance as a River CSV quote. The exchange
+/// mapper reserves its execution pricing for actual trades and swaps.
+pub(in crate::file_import) fn price_movements(
+    records: &mut [Record],
+    currency: &str,
+) -> Result<(), AppError> {
+    let currency = currency.to_ascii_uppercase();
+    if !is_fiat(&currency) {
+        return Ok(());
+    }
+    for record in records {
+        let fields = &mut record.fields;
+        if !matches!(
+            string(fields, "kind").as_str(),
+            "deposit" | "withdrawal" | "income" | UNCLASSIFIED_MOVEMENT_KIND
+        ) {
+            continue;
+        }
+        let Some(Sql::Text(raw)) = fields.get("raw_json") else {
+            continue;
+        };
+        let Ok(raw) = serde_json::from_str(raw) else {
+            continue;
+        };
+        let Some((rate, value)) = market_sample(&raw, &record.amount, &currency) else {
+            continue;
+        };
+        for (key, price) in [("fiat_rate", rate), ("fiat_value", value)] {
+            fields.insert(key.into(), price.float()?);
+            fields.insert(format!("{key}_exact"), Sql::Text(price.exact()?));
+        }
+        for (key, value) in [
+            ("fiat_currency", currency.clone()),
+            ("fiat_price_source", "rates_cache".into()),
+            ("pricing_source_kind", "fmv_provider".into()),
+            ("pricing_quality", "provider_sample".into()),
+            ("pricing_provider", EXCHANGE.provider.into()),
+            ("pricing_method", "bitpanda_csv_market".into()),
+            (
+                "pricing_pair",
+                format!("{}-{currency}", string(fields, "asset")),
+            ),
+            ("pricing_timestamp", string(fields, "occurred_at")),
+            (
+                "pricing_external_ref",
+                cell(&raw, "Transaction ID").unwrap_or_default(),
+            ),
+        ] {
+            fields.insert(key.into(), Sql::Text(value));
+        }
+    }
+    Ok(())
+}
+
 /// The export's rows as events, oldest first.
 pub(super) fn load(source: ExportSource<'_>, mapper: &mut Mapper) -> Result<(), AppError> {
     let text = source.text()?;
@@ -258,6 +354,7 @@ pub(super) fn load(source: ExportSource<'_>, mapper: &mut Mapper) -> Result<(), 
         .with_hint(EXPORT)
     })?;
     let rows = csv::rows_delimited(table, delimiter(table))?;
+    crate::file_import::settlement::check(&rows, &[])?;
     let Some(first) = rows.first() else {
         return Ok(());
     };

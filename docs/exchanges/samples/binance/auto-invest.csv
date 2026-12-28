@@ -1,0 +1,2 @@
+timestamp UTC,base asset symbol,quote asset amount + symbol,trading fee (in quote asset),base asset amount + symbol,source of funds
+2025-01-02 03:04:05,BTC,100.00 EUR,1.00 EUR,0.002 BTC,Spot Wallet

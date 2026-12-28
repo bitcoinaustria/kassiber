@@ -37,10 +37,13 @@ pub(super) fn load(file: &str) -> Result<Vec<csv::Row>, AppError> {
     };
     records
         .into_iter()
-        .map(|record| {
+        .enumerate()
+        .map(|(i, record)| {
+            let data = projection(&record);
+            super::settlement::object(&data, i + 1)?;
             Ok(csv::Row {
                 headers: vec![],
-                data: projection(&record),
+                data,
                 rest: None,
                 original: Some(record),
             })

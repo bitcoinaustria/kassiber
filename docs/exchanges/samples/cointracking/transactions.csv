@@ -1,0 +1,2 @@
+Type,Buy Amount,Buy Currency,Sell Amount,Sell Currency,Fee,Fee Currency,Exchange,Trade-Group,Comment,Date,Tx-ID
+Trade,0.01,BTC,200,EUR,,,Cash,,,2023-02-01T10:00:00Z,

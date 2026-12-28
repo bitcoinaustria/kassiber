@@ -9,9 +9,11 @@
   Synthetic samples: [`samples/bisq/`](samples/bisq/).
 - **Inputs:** Portfolio > History (`tradeHistory.csv`,
   `ClosedTradesView.java`) and Funds > Transactions (`transactions.csv`,
-  `TransactionsListItem.java`), English or German, plus the exporting
-  computer's IANA zone (`--timezone`): Bisq writes local time without an offset
-  (`DisplayUtils.formatDateTime`). There is no UTC default. Without system
+  `TransactionsListItem.java`), English or German. Bisq writes local time
+  without an offset (`DisplayUtils.formatDateTime`). The optional `--timezone`
+  overrides the automatic choice. Matching trades establish the clock,
+  otherwise Kassiber uses the local IANA zone from `TZ` or the system
+  zoneinfo link. Conflicting evidence stops the import. Without system
   tzdata (Windows) only the tax countries' zones are known, each with its own
   summer-time rule (the EU's, or a southern one such as Sydney's);
   `PYTHONTZPATH` points at a zoneinfo directory for others.

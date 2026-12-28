@@ -8,6 +8,30 @@ use super::*;
 use kassiber_pytext::zone::{self, Zone};
 use kassiber_tax_countries::{calendar, Country};
 
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts = &[
+    &["trade id", "date/time", "buyer deposit", "seller deposit"],
+    &[
+        "trade id",
+        "date/time",
+        "details",
+        "transaction id",
+        "amount in btc",
+    ],
+    &[
+        "handels-id",
+        "datum/zeit",
+        "käufer-kaution",
+        "verkäufer-kaution",
+    ],
+    &[
+        "handels-id",
+        "datum/zeit",
+        "details",
+        "transaktions-id",
+        "betrag in btc",
+    ],
+];
+
 pub mod holds;
 use holds::Hold;
 
@@ -165,14 +189,13 @@ impl Book<'_> {
     }
 }
 
+/// `load` reads the trade history, and with `true` its companion, if any.
 pub(super) fn read(
     book: &Book<'_>,
-    file: &str,
-    companion: Option<&str>,
+    load: impl Fn(bool) -> Result<Option<Vec<csv::Row>>, AppError>,
 ) -> Result<Parsed, AppError> {
-    let zone = load_zone(book.timezone)?;
-    let trades = csv::load(file)?;
-    let Some(companion) = companion.filter(|c| !c.is_empty()) else {
+    let trades = load(false)?.unwrap_or_default();
+    let Some(transactions) = load(true)? else {
         return Err(AppError::new(
             "validation",
             "A Bisq import needs the Funds > Transactions export as well",
@@ -181,7 +204,10 @@ pub(super) fn read(
             "Export Funds > Transactions to CSV in Bisq and pass it with --transactions next to the Portfolio > History export.",
         ));
     };
-    let transactions = csv::load(companion)?;
+    let zone = match book.timezone {
+        Some(name) => load_zone(Some(name))?,
+        None => load_zone(default_zone(book.conn, book.profile, &trades)?.as_deref())?,
+    };
     parse(book, &zone, trades, transactions)
 }
 
@@ -194,9 +220,73 @@ fn refuse(trade: &str, reason: impl std::fmt::Display, hint: &str) -> AppError {
     AppError::new("validation", format!("Bisq trade {trade} {reason}")).with_hint(hint.to_owned())
 }
 
+/// Reuse the zone of matching trades. Only a file without a known trade
+/// can fall back to the local clock. A conflict stays unresolved. A chain
+/// transaction proves no zone: Bisq shows when it first saw it, the book when
+/// a block took it, and an hour's wait looks like another zone.
+pub(super) fn default_zone(
+    conn: &Connection,
+    profile: &str,
+    trades: &[csv::Row],
+) -> Result<Option<String>, AppError> {
+    let mut found: Option<Zone> = None;
+    for row in trades {
+        let row = Row {
+            columns: Columns::new(row),
+            table: TRADES,
+            id: "",
+        };
+        let (Some(id), Some(date)) = (row.get("trade_id"), row.get("date")) else {
+            continue;
+        };
+        let stored: Option<(Option<String>, Option<String>)> = conn
+            .query_row(
+                "SELECT json_extract(raw_json,'$.bisq_timezone'),json_extract(raw_json,'$.bisq_contract_time')
+                 FROM transactions WHERE profile_id=?1 AND external_id='bisq:'||?2||':deposit'",
+                [profile, &id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(database_error)?;
+        let Some((Some(zone), Some(contract))) = stored else {
+            continue;
+        };
+        if found.as_ref().is_some_and(|known| known.key != zone) {
+            return Ok(None);
+        }
+        if found.is_none() {
+            found = load_zone(Some(&zone)).ok();
+        }
+        let same = (found.as_ref()).and_then(|zone| utc(zone, &id, &date).ok());
+        if same.map(crate::time::iso_seconds) != Some(contract) {
+            return Ok(None);
+        }
+    }
+    Ok(found.map(|zone| zone.key).or_else(system_zone))
+}
+
+/// Accept a named local zone only. A fixed UTC offset today would date
+/// historical summer and winter trades incorrectly.
+fn system_zone() -> Option<String> {
+    let name = match std::env::var_os("TZ") {
+        Some(value) => value.into_string().ok()?.trim_start_matches(':').to_owned(),
+        None => std::fs::read_link("/etc/localtime")
+            .ok()?
+            .to_str()?
+            .to_owned(),
+    };
+    let name = name
+        .rsplit_once("zoneinfo/")
+        .map_or(name.as_str(), |(_, zone)| zone);
+    if name != "UTC" && (!name.contains('/') || name.starts_with('/') || name.contains("..")) {
+        return None;
+    }
+    load_zone(Some(name)).ok().map(|zone| zone.key)
+}
+
 /// The exporting computer's IANA zone: from the system tzdata or, where a
 /// computer has none (Windows), the tax-country calendar's rule for it.
-fn load_zone(name: Option<&str>) -> Result<Zone, AppError> {
+pub(super) fn load_zone(name: Option<&str>) -> Result<Zone, AppError> {
     let Some(name) = name.map(str::trim).filter(|n| !n.is_empty()) else {
         return Err(AppError::new(
             "validation",
@@ -243,6 +333,12 @@ fn load_zone_in(name: &str, tzpath: &[std::path::PathBuf]) -> Result<Zone, AppEr
 
 /// Refuse an export without a required column, in English or German.
 fn require(rows: &[csv::Row], columns: &[Column], label: &str) -> Result<(), AppError> {
+    let owned: &[&str] = if columns.iter().any(|c| c.0 == "status") {
+        &["status"]
+    } else {
+        &[]
+    };
+    super::settlement::check(rows, owned)?;
     let Some(first) = rows.first() else {
         return Ok(());
     };

@@ -1,0 +1,4 @@
+User_ID,UTC_Time,Account,Operation,Coin,Change,Remark
+100,2025-01-08 10:00:00,Spot,Deposit,ETH,0.5,sample-note
+100,2025-01-05 10:00:00,Spot,Transaction Buy,BTC,0.0025,
+100,2025-01-05 10:00:00,Spot,Transaction Spend,EUR,-100,

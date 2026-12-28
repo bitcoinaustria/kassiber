@@ -35,7 +35,9 @@
 - **Exact execution price + cost basis + fees per trade?** Yes when the export
   has `BTC Price` or fiat amount columns → `exchange_execution`,
   `pricing_quality="exact"`, provider `Strike`. Buy cost basis includes fiat
-  fees; sell proceeds are reduced by fiat fees.
+  fees. Sell proceeds are reduced by fiat fees. When both execution price
+  and cash are present the gross or net reading must agree within the
+  export’s rounding tolerance. Neither reading fitting stops the import.
 - **Withheld / reported Austrian KESt?** No (Strike is not a domestic provider;
   KESt withholding is not modeled anywhere yet).
 - **Row types with under-specified tax semantics (must quarantine):** none

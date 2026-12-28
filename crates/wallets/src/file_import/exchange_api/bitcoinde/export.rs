@@ -38,7 +38,8 @@ fn refuse(message: String) -> AppError {
 /// Kassiber reads only BTC from Bitcoin.de, in either scope: another coin's
 /// statement or row is counted as unread, rows per coin.
 pub(super) fn load(source: ExportSource<'_>, mapper: &mut Mapper) -> Result<(), AppError> {
-    let rows = csv::rows_delimited(&source.text()?, ';')?;
+    let rows = csv::export_rows(&source.text()?, ';')?;
+    crate::file_import::settlement::check(&rows, &[])?;
     let Some(first) = rows.first() else {
         return Ok(());
     };
@@ -60,6 +61,8 @@ pub(super) fn load(source: ExportSource<'_>, mapper: &mut Mapper) -> Result<(), 
             }
         }
     }
+    let registrations = lines.iter().filter(|line| line.cashflow.is_zero()).count();
+    mapper.left_out("zero", registrations);
     for event in records(&lines)?.records {
         mapper.push(event)?;
     }

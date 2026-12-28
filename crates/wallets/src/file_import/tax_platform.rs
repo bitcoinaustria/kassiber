@@ -4,24 +4,13 @@ use super::*;
 use assets::{Scope, Tally};
 use std::collections::BTreeSet;
 
-const COINTRACKING_REQUIRED: &[&str] = &[
-    "Type",
-    "Buy Amount",
-    "Buy Currency",
-    "Sell Amount",
-    "Sell Currency",
-    "Date",
-];
-const BLOCKPIT_REQUIRED: &[&str] = &[
-    "Date (UTC)",
-    "Integration Name",
-    "Label",
-    "Outgoing Asset",
-    "Outgoing Amount",
-    "Incoming Asset",
-    "Incoming Amount",
-];
+pub(super) mod blockpit;
+pub(super) mod cointracking;
+use blockpit::BLOCKPIT;
+use cointracking::COINTRACKING;
+
 struct Platform {
+    normalize_type: fn(String) -> String,
     name: &'static str,
     required: &'static [&'static str],
     incoming_asset: &'static [&'static str],
@@ -36,39 +25,6 @@ struct Platform {
     txid: &'static [&'static str],
     note: [&'static [&'static str]; 2],
 }
-const COINTRACKING: Platform = Platform {
-    name: "CoinTracking",
-    required: COINTRACKING_REQUIRED,
-    incoming_asset: &["Buy Currency"],
-    incoming_amount: &["Buy Amount"],
-    outgoing_asset: &["Sell Currency"],
-    outgoing_amount: &["Sell Amount"],
-    fee_asset: &["Fee Currency", "Fee Cur."],
-    fee_amount: &["Fee", "Fee Amount"],
-    date: &["Date"],
-    kind: &["Type"],
-    counterparty: &["Exchange"],
-    txid: &["Tx-ID (optional)", "Tx-ID", "Trade ID"],
-    note: [&["Trade-Group"], &["Comment"]],
-};
-const BLOCKPIT: Platform = Platform {
-    name: "Blockpit",
-    required: BLOCKPIT_REQUIRED,
-    incoming_asset: &["Incoming Asset"],
-    incoming_amount: &["Incoming Amount"],
-    outgoing_asset: &["Outgoing Asset"],
-    outgoing_amount: &["Outgoing Amount"],
-    fee_asset: &["Fee Asset", "Fee Asset (optional)"],
-    fee_amount: &["Fee Amount", "Fee Amount (optional)"],
-    date: &["Date (UTC)", "Date"],
-    kind: &["Label"],
-    counterparty: &["Integration Name"],
-    txid: &["Trx. ID", "Trx. ID (optional)", "Transaction ID"],
-    note: [
-        &["Comments", "Comment", "Comment (optional)"],
-        &["Source Name"],
-    ],
-};
 fn platform(format: Format) -> &'static Platform {
     match format {
         Format::Blockpit => &BLOCKPIT,
@@ -300,46 +256,7 @@ fn type_key(raw: Option<String>, provider: &Platform) -> Result<(String, String)
             )
         })?;
     let key = river::column(text);
-    let key = if provider.name == "Blockpit" {
-        match key.as_str() {
-            "trade" | "transfer" => key.as_str(),
-            "unlabeled deposit"
-            | "unlabeled incoming"
-            | "unlabeled (in)"
-            | "unlabeled incoming (deposit)"
-            | "fehlendes label (ein)"
-            | "deposit" => "deposit",
-            "non-taxable (in)" | "steuerfrei (ein)" | "gift (incoming)" | "gift (in)"
-            | "geschenk (ein)" => "gift / tip",
-            "airdrop" => "airdrop",
-            "bounty"
-            | "cashback"
-            | "income"
-            | "other income"
-            | "sonstiger ertrag"
-            | "masternode"
-            | "security token income"
-            | "security-token-ertrag" => "income",
-            "staking" => "staking",
-            "interest" | "zinsen" => "interest income",
-            "hard fork" | "hardfork" => "fork",
-            "mining" => "mining",
-            "unlabeled withdrawal"
-            | "unlabeled outgoing"
-            | "unlabeled (out)"
-            | "unlabeled outgoing (withdrawal)"
-            | "fehlendes label (aus)"
-            | "withdrawal" => "withdrawal",
-            "non-taxable (out)" | "steuerfrei (aus)" | "gift (outgoing)" | "gift (out)"
-            | "geschenk (aus)" => "gift",
-            "payment" | "zahlung" | "fee" | "gebühr" => "spend",
-            "lost" | "verloren" => "lost",
-            _ => "unsupported",
-        }
-        .to_owned()
-    } else {
-        key
-    };
+    let key = (provider.normalize_type)(key);
     Ok((text.to_owned(), key))
 }
 fn mapped(
@@ -358,7 +275,7 @@ fn mapped(
         "withdrawal" => ("Withdrawal","outbound",Some("withdrawal")),
         "gift / tip" | "gift/tip(in)" | "income (non taxable)" | "other income (non taxable)" | "airdrop (non taxable)" => ("Gift received","inbound",None),
         "mining" | "mining (commercial)" => ("Mining","inbound",Some("mining")),
-        "fork" if provider.name == "Blockpit" => ("Fork","inbound",Some("hardfork")),
+        "fork" if provider.name != "CoinTracking" => ("Fork","inbound",Some("hardfork")),
         "staking" => ("Staking","inbound",Some("staking")),
         "airdrop" => ("Airdrop","inbound",Some("airdrop")),
         "lending income" => ("Lending Interest","inbound",Some("lending_interest")),
@@ -652,6 +569,7 @@ pub(super) fn parse_table(
     format: Format,
     target: Option<Target<'_>>,
 ) -> Result<(Vec<csv::Row>, Tally), AppError> {
+    super::settlement::check(&rows, &[])?;
     let provider = platform(format);
     let missing: Vec<_> = provider
         .required

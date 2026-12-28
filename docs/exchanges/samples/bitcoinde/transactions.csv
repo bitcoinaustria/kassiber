@@ -1,0 +1,2 @@
+Datum;Typ;Währung;Referenz;BTC-Adresse;Kurs;"Einheit (Kurs)";"BTC vor Gebühr";"Menge vor Gebühr";"Einheit (Menge vor Gebühr)";"BTC nach Bitcoin.de-Gebühr";"Menge nach Bitcoin.de-Gebühr";"Einheit (Menge nach Bitcoin.de-Gebühr)";"Zu- / Abgang";Kontostand
+"2024-01-02 10:00:00";Kauf;BTC;TRADE1;;40000.00;"BTC / EUR";0.01000000;400.00;EUR;0.00990000;398.00;EUR;0.00990000;0.00990000

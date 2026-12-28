@@ -235,265 +235,6 @@ fn classify_text(text: &str) -> Candidate {
     delimited(text)
 }
 
-const SIGNATURES: &[(Format, &[&str])] = &[
-    (
-        Format::Bitstamp,
-        &[
-            "account",
-            "type",
-            "datetime",
-            "amount currency",
-            "rate currency",
-        ],
-    ),
-    (
-        Format::Bitstamp,
-        &["account", "type", "datetime", "sub type", "rate"],
-    ),
-    (
-        Format::Blockpit,
-        &[
-            "date (utc)",
-            "integration name",
-            "label",
-            "outgoing asset",
-            "outgoing amount",
-            "incoming asset",
-            "incoming amount",
-        ],
-    ),
-    (
-        Format::CoinTracking,
-        &[
-            "type",
-            "buy amount",
-            "buy currency",
-            "sell amount",
-            "sell currency",
-            "date",
-        ],
-    ),
-    (Format::Phoenix, &["date", "id", "type", "amount_msat"]),
-    (
-        Format::BtcpayCsv,
-        &["transactionid", "timestamp", "amount", "labels"],
-    ),
-    (
-        Format::Binance,
-        &[
-            "timestamp utc",
-            "base asset symbol",
-            "quote asset amount + symbol",
-            "trading fee (in quote asset)",
-            "base asset amount + symbol",
-        ],
-    ),
-    (Format::Binance, &["id", "amount", "asset", "divtime"]),
-    (
-        Format::Bitfinex,
-        &[
-            "#",
-            "description",
-            "currency",
-            "amount",
-            "balance",
-            "date",
-            "wallet",
-        ],
-    ),
-    (
-        Format::Bitfinex,
-        &[
-            "#",
-            "started",
-            "updated",
-            "currency",
-            "status",
-            "amount",
-            "fees",
-            "transaction id",
-        ],
-    ),
-    (
-        Format::Bitfinex,
-        &[
-            "#",
-            "pair",
-            "amount",
-            "price",
-            "fee perc",
-            "fee currency",
-            "date",
-            "order id",
-        ],
-    ),
-    (
-        Format::Strike,
-        &[
-            "reference",
-            "date & time (utc)",
-            "transaction type",
-            "amount btc",
-        ],
-    ),
-    (
-        Format::LedgerLive,
-        &[
-            "operation date",
-            "currency ticker",
-            "operation type",
-            "operation amount",
-            "operation hash",
-        ],
-    ),
-    (
-        Format::Bitpanda,
-        &[
-            "transaction id",
-            "in/out",
-            "amount fiat",
-            "amount asset",
-            "asset class",
-        ],
-    ),
-    (
-        Format::Bitvavo,
-        &[
-            "timezone",
-            "quote currency",
-            "received / paid amount",
-            "transaction id",
-        ],
-    ),
-    (
-        Format::Bisq,
-        &["trade id", "date/time", "buyer deposit", "seller deposit"],
-    ),
-    (
-        Format::Bisq,
-        &[
-            "trade id",
-            "date/time",
-            "details",
-            "transaction id",
-            "amount in btc",
-        ],
-    ),
-    (
-        Format::Bisq,
-        &[
-            "handels-id",
-            "datum/zeit",
-            "käufer-kaution",
-            "verkäufer-kaution",
-        ],
-    ),
-    (
-        Format::Bisq,
-        &[
-            "handels-id",
-            "datum/zeit",
-            "details",
-            "transaktions-id",
-            "betrag in btc",
-        ],
-    ),
-    (
-        Format::BinanceHistory,
-        &[
-            "user_id",
-            "utc_time",
-            "account",
-            "operation",
-            "coin",
-            "change",
-            "remark",
-        ],
-    ),
-    (
-        Format::River,
-        &[
-            "date",
-            "sent amount",
-            "sent currency",
-            "received amount",
-            "received currency",
-        ],
-    ),
-    (
-        Format::Bull,
-        &[
-            "order_status",
-            "payin_amount",
-            "payout_amount",
-            "completed_at (utc)",
-        ],
-    ),
-    (
-        Format::BullWallet,
-        &[
-            "date",
-            "type",
-            "amount_sats",
-            "swap_id",
-            "total_swap_fees_sats",
-        ],
-    ),
-    (
-        Format::Coinfinity,
-        &[
-            "order id",
-            "type",
-            "mining fee crypto",
-            "amount eur",
-            "amount crypto",
-        ],
-    ),
-    (
-        Format::TwentyOne,
-        &[
-            "transaction_date",
-            "buy_asset",
-            "sell_asset",
-            "transaction_type",
-        ],
-    ),
-    (
-        Format::Relai,
-        &[
-            "transaction type",
-            "btc amount",
-            "fiat amount (excl. fees)",
-            "operation id",
-        ],
-    ),
-    (
-        Format::TradeRepublic,
-        &["datetime", "asset_class", "shares", "transaction_id"],
-    ),
-    (
-        Format::Pocket,
-        &["date", "price.currency", "cost.amount", "value.amount"],
-    ),
-    (
-        Format::CoinosV3,
-        &[
-            "date (utc)",
-            "rail",
-            "amount (sats)",
-            "transaction / payment hash",
-        ],
-    ),
-    (
-        Format::Bitcoinde,
-        &["datum", "zu- / abgang", "menge nach bitcoin.de-gebühr"],
-    ),
-    (
-        Format::Bitcoinde,
-        &["date", "incoming / outgoing", "amount after bitcoin.de-fee"],
-    ),
-];
-
 /// Compare every cell of validated exports, including headers, account
 /// references, notes and repeated rows. Frame cell and row boundaries so
 /// quoting, the BOM and record terminators alone cannot create a second source.
@@ -548,7 +289,7 @@ fn delimited(text: &str) -> Candidate {
     let text = bitpanda::table(text).unwrap_or(text);
     let mut records = Vec::new();
     let mut cells = 0;
-    if let Err(error) = platform_csv::visit_inbox(text, 128, None, |row| {
+    if let Err(error) = platform_csv::visit_inbox(text, None, |row| {
         cells += row.len();
         if records.len() >= 20001 || cells > 250000 {
             return Err(workbook::too_large());
@@ -584,7 +325,7 @@ fn validate_table(text: Option<&str>, records: &[Vec<String>]) -> Candidate {
     }
     let names: BTreeSet<_> = header.iter().map(|h| river::column(h)).collect();
     let mut matched = None;
-    for &(format, signature) in SIGNATURES {
+    for (format, signature) in super::super::signatures::all() {
         if signature.iter().all(|&column| names.contains(column)) {
             if matched.is_some_and(|old| old != format) {
                 return Candidate::ask("unknown", "ambiguous");
@@ -663,7 +404,7 @@ fn validate_table(text: Option<&str>, records: &[Vec<String>]) -> Candidate {
             _ => ',',
         };
         let mut expected = records.iter();
-        if platform_csv::visit_inbox(text, 128, Some(delimiter), |row| {
+        if platform_csv::visit_inbox(text, Some(delimiter), |row| {
             if !row.is_empty() && expected.next() != Some(&row) {
                 return Err(workbook::too_large());
             }

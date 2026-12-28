@@ -1,6 +1,9 @@
 //! Phoenix's CSV adapter and its import-authored notes/tags.
 use super::*;
 
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts = &[REQUIRED];
+const REQUIRED: &[&str] = &["date", "id", "type", "amount_msat"];
+
 fn integer(row: &Json, key: &str) -> Result<kassiber_pyjson::BigInt, AppError> {
     let raw = optional(row, key).unwrap_or_else(|| "0".into());
     kassiber_pytext::parse_int(&raw)
@@ -12,11 +15,13 @@ fn btc(value: &kassiber_pyjson::BigInt) -> Result<Decimal, AppError> {
         .map_err(decimal_error)
 }
 pub(super) fn parse(rows: Vec<csv::Row>) -> Result<Vec<csv::Row>, AppError> {
+    super::settlement::check(&rows, &[])?;
     let Some(first) = rows.first() else {
         return Ok(rows);
     };
-    let missing = ["date", "id", "type", "amount_msat"]
-        .into_iter()
+    let missing = REQUIRED
+        .iter()
+        .copied()
         .filter(|k| first.data.get(*k).is_none())
         .collect::<Vec<_>>();
     if !missing.is_empty() {

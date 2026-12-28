@@ -2,9 +2,8 @@
 
 - **Display name:** Kraken
 - **Slug:** kraken
-- **Spec status:** implemented, API import; other crypto assets per wallet
-  scope
-- **Integration shape:** API import
+- **Spec status:** implemented for the wallet’s asset scope
+- **Integration shape:** API sync and [Spot Ledger CSV](../reference/imports.md#kraken-spot-ledger-csv)
 
 ## Custodial model
 

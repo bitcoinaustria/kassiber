@@ -591,9 +591,9 @@
   },
   {
     "id": "W-csv-field-limit",
-    "file": "crates/wallets/src/file_import/csv.rs",
-    "find": "count > 131_072",
-    "replace": "count > 131_073",
+    "file": "crates/wallets/src/file_import/platform_csv.rs",
+    "find": "count > 131072",
+    "replace": "count > 131073",
     "expect_failing": [
       "python_file_import_vectors"
     ],
@@ -1431,12 +1431,12 @@
   {
     "id": "W-river-sell-floor",
     "file": "crates/wallets/src/file_import/river.rs",
-    "find": "if positive(&n)? { n } else { zero() }",
-    "replace": "n",
+    "find": "if !positive(&n)? {",
+    "replace": "if false {",
     "expect_failing": [
       "python_river_import_vectors"
     ],
-    "rule": "Sell proceeds have a zero floor."
+    "rule": "Refuse a sale if the fee exceeds the gross proceeds."
   },
   {
     "id": "W-river-rate",
@@ -5070,8 +5070,8 @@
   {
     "id": "W-cointracking-delimiter",
     "file": "crates/wallets/src/file_import/platform_csv.rs",
-    "find": "    match parse(text, sniff(text), true) {",
-    "replace": "    match parse(text, Dialect {delimiter: ',',quote:'\"',double:true,spaces:false}, true) {",
+    "find": "bounded(text, inbox_dialect(text), false, |row| {",
+    "replace": "bounded(text, fixed(','), false, |row| {",
     "expect_failing": [
       "python_cointracking_import_vectors"
     ],
@@ -5460,8 +5460,8 @@
   {
     "id": "W-cointracking-cr-refusal",
     "file": "crates/wallets/src/file_import/platform_csv.rs",
-    "find": "    match parse(text, sniff(text), true) {",
-    "replace": "    match parse(text, sniff(text), false) {",
+    "find": "visit(text, dialect, true, inbox::MAX_COLUMNS, strict, |row| {",
+    "replace": "visit(text, dialect, false, inbox::MAX_COLUMNS, strict, |row| {",
     "expect_failing": [
       "python_cointracking_import_vectors"
     ],
@@ -5500,8 +5500,8 @@
   {
     "id": "W-blockpit-delimiter",
     "file": "crates/wallets/src/file_import/platform_csv.rs",
-    "find": "    match parse(text, sniff(text), true) {",
-    "replace": "    match parse(text, Dialect {delimiter: ',',quote:'\"',double:true,spaces:false}, true) {",
+    "find": "bounded(text, inbox_dialect(text), false, |row| {",
+    "replace": "bounded(text, fixed(','), false, |row| {",
     "expect_failing": [
       "python_blockpit_import_vectors"
     ],
@@ -5850,8 +5850,8 @@
   {
     "id": "W-blockpit-cr-refusal",
     "file": "crates/wallets/src/file_import/platform_csv.rs",
-    "find": "    match parse(text, sniff(text), true) {",
-    "replace": "    match parse(text, sniff(text), false) {",
+    "find": "visit(text, dialect, true, inbox::MAX_COLUMNS, strict, |row| {",
+    "replace": "visit(text, dialect, false, inbox::MAX_COLUMNS, strict, |row| {",
     "expect_failing": [
       "python_blockpit_import_vectors"
     ],
@@ -5879,7 +5879,7 @@
   },
   {
     "id": "W-blockpit-optional-fee-amount",
-    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "file": "crates/wallets/src/file_import/tax_platform/blockpit.rs",
     "find": "&[\"Fee Amount\", \"Fee Amount (optional)\"]",
     "replace": "&[\"Fee Amount\"]",
     "expect_failing": [
@@ -5889,7 +5889,7 @@
   },
   {
     "id": "W-blockpit-optional-fee-asset",
-    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "file": "crates/wallets/src/file_import/tax_platform/blockpit.rs",
     "find": "&[\"Fee Asset\", \"Fee Asset (optional)\"]",
     "replace": "&[\"Fee Asset\"]",
     "expect_failing": [
@@ -5899,7 +5899,7 @@
   },
   {
     "id": "W-blockpit-optional-txid",
-    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "file": "crates/wallets/src/file_import/tax_platform/blockpit.rs",
     "find": "&[\"Trx. ID\", \"Trx. ID (optional)\", \"Transaction ID\"]",
     "replace": "&[\"Trx. ID\"]",
     "expect_failing": [
@@ -5909,7 +5909,7 @@
   },
   {
     "id": "W-blockpit-optional-note",
-    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "file": "crates/wallets/src/file_import/tax_platform/blockpit.rs",
     "find": "&[\"Comments\", \"Comment\", \"Comment (optional)\"]",
     "replace": "&[\"Comments\"]",
     "expect_failing": [
@@ -5919,7 +5919,7 @@
   },
   {
     "id": "W-blockpit-source-note",
-    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "file": "crates/wallets/src/file_import/tax_platform/blockpit.rs",
     "find": "&[\"Source Name\"]",
     "replace": "&[\"Source Type\"]",
     "expect_failing": [
@@ -5929,7 +5929,7 @@
   },
   {
     "id": "W-blockpit-integration",
-    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "file": "crates/wallets/src/file_import/tax_platform/blockpit.rs",
     "find": "counterparty: &[\"Integration Name\"]",
     "replace": "counterparty: &[\"Source Name\"]",
     "expect_failing": [
@@ -5939,7 +5939,7 @@
   },
   {
     "id": "W-blockpit-incoming-amount",
-    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "file": "crates/wallets/src/file_import/tax_platform/blockpit.rs",
     "find": "incoming_amount: &[\"Incoming Amount\"]",
     "replace": "incoming_amount: &[\"Outgoing Amount\"]",
     "expect_failing": [
@@ -5949,7 +5949,7 @@
   },
   {
     "id": "W-blockpit-outgoing-amount",
-    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "file": "crates/wallets/src/file_import/tax_platform/blockpit.rs",
     "find": "outgoing_amount: &[\"Outgoing Amount\"]",
     "replace": "outgoing_amount: &[\"Incoming Amount\"]",
     "expect_failing": [
@@ -5959,7 +5959,7 @@
   },
   {
     "id": "W-blockpit-label-deposit",
-    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "file": "crates/wallets/src/file_import/tax_platform/blockpit.rs",
     "find": "| \"deposit\" => \"deposit\",",
     "replace": "| \"deposit\" => \"unsupported\",",
     "expect_failing": [
@@ -5969,7 +5969,7 @@
   },
   {
     "id": "W-blockpit-label-gift-in",
-    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "file": "crates/wallets/src/file_import/tax_platform/blockpit.rs",
     "find": "| \"geschenk (ein)\" => \"gift / tip\",",
     "replace": "| \"geschenk (ein)\" => \"unsupported\",",
     "expect_failing": [
@@ -5979,7 +5979,7 @@
   },
   {
     "id": "W-blockpit-label-airdrop",
-    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "file": "crates/wallets/src/file_import/tax_platform/blockpit.rs",
     "find": "\"airdrop\" => \"airdrop\",",
     "replace": "\"airdrop\" => \"unsupported\",",
     "expect_failing": [
@@ -5989,7 +5989,7 @@
   },
   {
     "id": "W-blockpit-label-income",
-    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "file": "crates/wallets/src/file_import/tax_platform/blockpit.rs",
     "find": "| \"security-token-ertrag\" => \"income\",",
     "replace": "| \"security-token-ertrag\" => \"unsupported\",",
     "expect_failing": [
@@ -5999,7 +5999,7 @@
   },
   {
     "id": "W-blockpit-label-staking",
-    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "file": "crates/wallets/src/file_import/tax_platform/blockpit.rs",
     "find": "\"staking\" => \"staking\",",
     "replace": "\"staking\" => \"unsupported\",",
     "expect_failing": [
@@ -6009,7 +6009,7 @@
   },
   {
     "id": "W-blockpit-label-interest",
-    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "file": "crates/wallets/src/file_import/tax_platform/blockpit.rs",
     "find": "\"interest\" | \"zinsen\" => \"interest income\",",
     "replace": "\"interest\" | \"zinsen\" => \"unsupported\",",
     "expect_failing": [
@@ -6019,7 +6019,7 @@
   },
   {
     "id": "W-blockpit-label-fork",
-    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "file": "crates/wallets/src/file_import/tax_platform/blockpit.rs",
     "find": "\"hard fork\" | \"hardfork\" => \"fork\",",
     "replace": "\"hard fork\" | \"hardfork\" => \"unsupported\",",
     "expect_failing": [
@@ -6029,7 +6029,7 @@
   },
   {
     "id": "W-blockpit-label-mining",
-    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "file": "crates/wallets/src/file_import/tax_platform/blockpit.rs",
     "find": "\"mining\" => \"mining\",",
     "replace": "\"mining\" => \"unsupported\",",
     "expect_failing": [
@@ -6039,7 +6039,7 @@
   },
   {
     "id": "W-blockpit-label-withdrawal",
-    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "file": "crates/wallets/src/file_import/tax_platform/blockpit.rs",
     "find": "| \"withdrawal\" => \"withdrawal\",",
     "replace": "| \"withdrawal\" => \"unsupported\",",
     "expect_failing": [
@@ -6049,7 +6049,7 @@
   },
   {
     "id": "W-blockpit-label-gift-out",
-    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "file": "crates/wallets/src/file_import/tax_platform/blockpit.rs",
     "find": "| \"geschenk (aus)\" => \"gift\",",
     "replace": "| \"geschenk (aus)\" => \"unsupported\",",
     "expect_failing": [
@@ -6059,7 +6059,7 @@
   },
   {
     "id": "W-blockpit-label-payment",
-    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "file": "crates/wallets/src/file_import/tax_platform/blockpit.rs",
     "find": "\"payment\" | \"zahlung\" | \"fee\" | \"gebühr\" => \"spend\",",
     "replace": "\"payment\" | \"zahlung\" | \"fee\" | \"gebühr\" => \"unsupported\",",
     "expect_failing": [
@@ -6069,7 +6069,7 @@
   },
   {
     "id": "W-blockpit-label-loss",
-    "file": "crates/wallets/src/file_import/tax_platform.rs",
+    "file": "crates/wallets/src/file_import/tax_platform/blockpit.rs",
     "find": "\"lost\" | \"verloren\" => \"lost\",",
     "replace": "\"lost\" | \"verloren\" => \"unsupported\",",
     "expect_failing": [
@@ -8530,8 +8530,8 @@
   {
     "id": "W-bullw-skipped-status",
     "file": "crates/wallets/src/file_import/bull_wallet.rs",
-    "find": "[\"failed\", \"expired\", \"refunded\"]",
-    "replace": "[\"failed\", \"expired\"]",
+    "find": "        \"refunded\",\n",
+    "replace": "",
     "expect_failing": [
       "python_bull_wallet_import_vectors"
     ],

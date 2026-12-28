@@ -28,6 +28,7 @@ pub(super) const HEADERS: [&str; 14] = [
 /// The export's transactions as events, mapped by the API sync's rules.
 pub(super) fn load(source: ExportSource<'_>, mapper: &mut Mapper) -> Result<(), AppError> {
     let rows = csv::rows(&source.text()?)?;
+    crate::file_import::settlement::check(&rows, &["status"])?;
     let Some(first) = rows.first() else {
         return Ok(());
     };
@@ -67,7 +68,13 @@ pub(super) fn load(source: ExportSource<'_>, mapper: &mut Mapper) -> Result<(), 
                 "Bitvavo CSV has a row with more fields than headers",
             ));
         }
-        events.extend(event(&columns)?);
+        match event(&columns)? {
+            Some(event) => events.push(event),
+            None => {
+                let status = columns.opt(&["Status"]).unwrap_or_default();
+                mapper.left_out(assets::unsettled(&status), 1);
+            }
+        }
     }
     let mapped = shared::map(
         &shared::unique(events)?,

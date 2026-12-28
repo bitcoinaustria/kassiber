@@ -18,7 +18,7 @@ use kassiber_transactions::merchant_evidence;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-mod binance;
+pub(super) mod binance;
 pub(super) mod bitcoinde;
 pub(super) mod bitfinex;
 pub(super) mod bitpanda;
@@ -29,7 +29,7 @@ pub(super) use coinbase::settled_since as coinbase_settled_since;
 mod coinos;
 mod contract;
 pub mod desktop;
-mod kraken;
+pub(super) mod kraken;
 mod retry;
 use contract::Mapper;
 use contract::{Balance, Descriptor, Event, Kind};
@@ -893,7 +893,7 @@ pub(super) fn account(format: Format, api_source: Option<&str>) -> Option<Exchan
 /// A chain transaction hash (bitcoin, or `0x`-prefixed EVM). Some exchanges
 /// store a deposit's or withdrawal's hash as its id; one batched transaction
 /// can pay several accounts, so a hash never identifies the account.
-fn chain_hash(id: &str) -> bool {
+pub(super) fn chain_hash(id: &str) -> bool {
     let hex = id.strip_prefix("0x").unwrap_or(id);
     hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -903,7 +903,7 @@ fn chain_hash(id: &str) -> bool {
 /// without a time) and Bitcoin.de's statement rows. Two accounts can produce
 /// the same one, so it never identifies the account either. (Binance, whose
 /// ids are mostly built this way, takes no part at all: [`account`].)
-fn derived_id(id: &str) -> bool {
+pub(super) fn derived_id(id: &str) -> bool {
     let digits = |b: &[u8]| b.iter().all(u8::is_ascii_digit);
     // `2024-01-04T…`, `2024-01-04 …`, or compact `:20240104T123045`.
     let iso = |b: &[u8]| {
@@ -1660,6 +1660,9 @@ fn reversed(rows: &[csv::Row], normalized: &mut [Record]) -> Result<(), AppError
 /// from every input.
 fn normalized_rows(records: Vec<Py>, kind: &str) -> Result<(Vec<csv::Row>, Vec<Record>), AppError> {
     use kassiber_custody::evidence::SYNC_PAYMENT_HASH_MARK;
+    if kind == "kraken" {
+        kraken::check_sales(&records)?;
+    }
     let rows: Vec<csv::Row> = records
         .into_iter()
         .map(|record| csv::Row {

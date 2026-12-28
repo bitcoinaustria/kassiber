@@ -63,6 +63,8 @@ pub(super) fn headers(
     let Some(first) = rows.first() else {
         return Ok(());
     };
+    // A provider that requires a status field handles its own lifecycle.
+    super::settlement::check(rows, required)?;
     let missing = required
         .iter()
         .filter(|k| {
@@ -268,7 +270,7 @@ pub(super) fn require_platform(
 /// imports into them. A document import still can, but its rows never
 /// carry a payment hash, and custody's `coinos_api` hash provenance also
 /// needs the sync's mark (docs/reference/coinos.md#lightning-payment-hashes).
-const API_ONLY_KINDS: [&str; 1] = ["coinos"];
+pub(super) const API_ONLY_KINDS: [&str; 1] = ["coinos"];
 
 /// Refuses any file import into an [`API_ONLY_KINDS`] wallet.
 pub(super) fn refuse_api_only(conn: &Connection, wallet: &crate::Wallet) -> Result<(), AppError> {

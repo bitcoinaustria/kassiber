@@ -3,6 +3,14 @@ use super::exchange::Columns;
 use super::river::{abs, number, positive, repr, truth, zero};
 use super::*;
 
+pub(in crate::file_import) const CSV_LAYOUTS: crate::file_import::signatures::Layouts = &[&[
+    "operation date",
+    "currency ticker",
+    "operation type",
+    "operation amount",
+    "operation hash",
+]];
+
 const REQUIRED: &[&str] = &[
     "Operation Date",
     "Currency Ticker",
