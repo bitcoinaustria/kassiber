@@ -27,13 +27,24 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
     let at = r.get("time");
     let action = r.key("operation");
     let event = match action.as_str() {
-        "buy" | "sell" if r.key("category") == "spot trading" => trades::trade(
-            &action,
-            at,
-            r.leg("realized amount for base asset", "base asset")?,
-            r.leg("realized amount for quote asset", "quote asset")?,
-            fee,
-        )?,
+        "buy" | "sell" if r.key("category") == "spot trading" => {
+            let base = r.get("realized amount for base asset");
+            let quote = r.get("realized amount for quote asset");
+            // Realized amounts are signed wallet changes. Check the debit
+            // and receipt before leg() converts both to magnitudes.
+            if base.starts_with('-') != (action == "sell")
+                || quote.starts_with('-') != (action == "buy")
+            {
+                return Err(AMOUNT);
+            }
+            trades::trade(
+                &action,
+                at,
+                leg(base, r.get("base asset"))?,
+                leg(quote, r.get("quote asset"))?,
+                fee,
+            )?
+        }
         _ => {
             let kind = match action.as_str() {
                 "deposit" => "deposit",
