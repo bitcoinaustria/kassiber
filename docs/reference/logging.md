@@ -68,8 +68,9 @@ price-provider hosts. The desktop table rows are expandable, but the expanded
 view still shows only the stored metadata and a copy of the stored record. It
 does not reconstruct raw paths, query values, bodies, headers, credentials,
 descriptors, or AI prompts because those fields were discarded before the RAM
-buffer. The `update` subsystem is reported in the summary and should remain
-zero unless an explicit updater is added later. The auditor never opens sockets
+buffer. The `update` subsystem appears in the summary. Release checks and
+explicit package downloads run in separate CLI processes with their own
+in-memory ledgers, so the daemon's count excludes them. The auditor never opens sockets
 itself, so it must not become a health checker or background probe.
 
 ## Two-stage redaction

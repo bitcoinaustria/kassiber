@@ -643,7 +643,7 @@ Per [01-stack-decision.md](01-stack-decision.md) and
   A shared advisory lock serializes checks with consent writes so revocation
   cannot return while an authorized request is still in flight.
 - Since 2026-12-07 an update is believed only when its release notes carry
-  the manifest signed by the release key built into Kassiber.
+  the manifest signed by a release key built into Kassiber.
   Release builds carry a versioned SHA-256 manifest; signed releases add a
   detached OpenSSH signature verified against Kassiber's independently
   published SHA256 release-key fingerprint.
