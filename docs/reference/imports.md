@@ -935,6 +935,9 @@ title by itself. Columns are matched by their header (English and German) and
 by their cells. When named columns tie for the amount or coin, pick the
 correct column. The plan leaves those candidates unassigned until you choose.
 The figures go through the same normalizer as the template.
+An explicit total stays a total regardless of the implied exchange rate.
+Received and sent amounts can carry a fiat or crypto unit. An invalid amount
+on either side blocks the row, even in a one-row export.
 
 **Asked, never assumed.** Rows stay `open` and out of the import until the plan
 answers:
