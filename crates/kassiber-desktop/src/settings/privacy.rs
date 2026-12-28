@@ -442,7 +442,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 tk,
                 &format!("set-privacy-edit-{}", b.id),
                 &crate::icons::PENCIL,
-                &tr("settings:privacy.editEndpoint", &[("name", &b.name)]),
+                &tr("settings:privacy.editEndpoint", &[("name", &b.label())]),
             )
             .on_press(move |a: &mut App| {
                 if market {
@@ -454,7 +454,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             g = g.row(srow(
                 app,
                 tk,
-                b.name.clone(),
+                b.label(),
                 desc(
                     tk,
                     format!(

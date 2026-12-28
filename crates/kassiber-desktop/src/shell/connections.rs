@@ -1,7 +1,7 @@
 //! The connections dropdown's list and the card beside it. A few connections are listed one by
 //! one, many as one line per kind, so the list never grows past the window. Resting the pointer
 //! on a line opens a card next to it with everything known about its servers; the list itself
-//! never moves under the pointer. All of it is read from saved settings and the last check.
+//! never moves under the pointer. Selected Core nodes also show their current chain progress.
 
 use std::time::Duration;
 
@@ -143,6 +143,7 @@ fn mark(app: &App, tk: &Tk, b: &Backend) -> Option<(Color, String)> {
         return None;
     }
     let (color, name) = match probe(app, b)? {
+        Probe::Ok if crate::core_status::summary(app, &b.id).is_some() => return None,
         Probe::Ok => (tk.good.text, "healthy"),
         Probe::Failed(_) => (tk.alert.text, "failed"),
         Probe::Waiting | Probe::Running => (tk.muted_fg, "checking"),
@@ -228,7 +229,7 @@ impl Line {
     }
     fn title(&self) -> String {
         match self.servers.as_slice() {
-            [only] if !self.group => only.name.clone(),
+            [only] if !self.group => only.label(),
             _ => t(&format!("chrome:network.kinds.{}", self.kind.parts().1)),
         }
     }
@@ -260,21 +261,28 @@ impl Line {
         } else {
             parts.extend(self.mark(app, tk).map(|(_, state)| state));
         }
+        if let [b] = self.servers.as_slice() {
+            parts.extend(crate::core_status::summary(app, &b.id));
+        }
         parts.join(", ")
     }
 
     fn view(&self, app: &App, tk: &Tk, beside: bool) -> El {
         let (glyph, _, section) = self.kind.parts();
         let is_open = self.is_open(app);
+        let mut title = col().w(0.0).grow(1.0).child(
+            revealed(self.title(), Cut::Middle)
+                .font(tk.tsm(400.0))
+                .color(tk.fg),
+        );
+        if let [b] = self.servers.as_slice()
+            && let Some(s) = crate::core_status::summary(app, &b.id)
+        {
+            title = title.child(small(tk, s, tk.muted_fg).truncate());
+        }
         let mut out = entry(tk, self.key.clone())
             .child(ic(glyph, tk.r(1.0), tk.muted_fg))
-            .child(
-                col().w(0.0).grow(1.0).child(
-                    revealed(self.title(), Cut::Middle)
-                        .font(tk.tsm(400.0))
-                        .color(tk.fg),
-                ),
-            );
+            .child(title);
         let more = self.servers.len() - 1;
         if more > 0 {
             let more = format!("+{}", crate::format::count(more));
@@ -446,7 +454,7 @@ fn server(app: &App, tk: &Tk, b: &Backend) -> El {
         known => Some(known.to_owned()),
     };
     let proxy = b.proxy.as_ref().and_then(Option::as_ref);
-    let proxy = proxy.map(|p| match (p.redacted, p.port.as_str()) {
+    let proxy = proxy.map(|p| match (p.redacted_route.is_some(), p.port.as_str()) {
         (true, _) | (_, "") => p.host.clone(),
         (_, port) => format!("{}:{port}", p.host),
     });
@@ -462,10 +470,10 @@ fn server(app: &App, tk: &Tk, b: &Backend) -> El {
         ("wallets", wallets(app, b), tk.fg, false),
         ("error", error, tk.alert.text, false),
     ];
-    let mut label = vec![b.name.clone()];
+    let mut label = vec![b.label()];
     let mut head = row().w_full().gap(tk.r(0.5)).center_y().child(
         col().w(0.0).grow(1.0).child(
-            revealed(b.name.clone(), Cut::Middle)
+            revealed(b.label(), Cut::Middle)
                 .font(tk.tsm(500.0))
                 .color(tk.fg),
         ),
@@ -483,6 +491,12 @@ fn server(app: &App, tk: &Tk, b: &Backend) -> El {
         .gap(tk.r(0.25))
         .radius(tk.r(0.625))
         .child(head);
+    if let Some(summary) = crate::core_status::summary(app, &b.id) {
+        label.push(summary.clone());
+        let status = crate::core_status::status(app, tk, &b.id)
+            .unwrap_or_else(|| small(tk, summary, tk.fg).wrap());
+        out = out.child(status.py(tk.r(0.375)));
+    }
     for (name, value, ink, one_line) in facts {
         let Some(value) = value.filter(|value| !value.is_empty()) else {
             continue;

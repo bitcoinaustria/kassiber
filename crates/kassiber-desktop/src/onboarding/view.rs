@@ -551,10 +551,20 @@ fn form_body(children: Vec<El>, tk: &Tk) -> El {
 fn actions(app: &App, tk: &Tk) -> El {
     let ui = &app.onboarding;
     let form = &ui.form;
-    let can = !ui.checking_folder() && form.step_complete(ui.step) && !ui.submitting;
+    let testing = ui.step == 1 && form.external_core() && ui.test == Test::Testing;
+    let can = !ui.checking_folder() && form.step_complete(ui.step) && !ui.submitting && !testing;
     let later =
         ui.step == 2 && !form.keeps_assistant() && !form.ai_off && form.ai_choice().is_none();
     let label = t(match ui.step {
+        1 if testing => "onboarding:connections.testing",
+        1 if form.backend_kind == BackendKind::Electrum
+            && form.backend_mode == Some(BackendMode::Custom)
+            && ui.test == Test::Fail =>
+        {
+            "connections:add.core.continueAnyway"
+        }
+        1 if form.external_core() && ui.test == Test::Fail => "connections:add.core.retry",
+        1 if super::rpc::needs_test(app) => "onboarding:connections.testContinue",
         3 if ui.submitting => "chrome:lock.unlocking",
         3 if form.folder == Folder::Locked => "chrome:lock.unlock",
         _ if ui.submitting => "onboarding:review.creatingBooks",
@@ -591,7 +601,15 @@ fn actions(app: &App, tk: &Tk) -> El {
                 "onboarding:frame.address"
             })
         }
+        1 if testing => String::new(),
+        1 if form.manual_core() && !form.rpc.complete(form) => t(form.rpc.hint()),
         1 if !can => t("onboarding:frame.endpoint"),
+        1 if form.external_core() && ui.test == Test::Fail => String::new(),
+        1 if form.external_core() && ui.test == Test::Ok => t("onboarding:connections.rpcVerified"),
+        1 if form.external_core() && crate::shell::offline(app) => {
+            t("onboarding:connections.rpcOffline")
+        }
+        1 if form.external_core() => String::new(),
         1 if form.backend_mode == Some(BackendMode::Skip) && !form.keeps_assistant() => {
             t("onboarding:ai.offlineNote")
         }
@@ -1016,8 +1034,6 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 &I::INFO,
                 &t("onboarding:connections.testAfterSetup"),
             ));
-        } else {
-            cc.push(super::node::detect(app, tk));
         }
         let protocol = t("onboarding:connections.protocolLabel");
         if win(app).0 >= tk.r(40.) {
@@ -1077,6 +1093,13 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 },
             ));
         }
+        let rpc = form.backend_kind == BackendKind::BitcoinRpc;
+        if rpc
+            && crate::core_rpc::direct(&form.backend_url.text, form.use_proxy)
+            && let Some(suggestions) = super::node::detect(app, tk)
+        {
+            cc.push(suggestions);
+        }
         let expand = || {
             let locked = form.use_proxy || onion || (electrum && (!form.use_ssl || form.custom_ca));
             let label = t(if electrum {
@@ -1105,16 +1128,18 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .on_press(|a: &mut App| a.onboarding.advanced_connection ^= true),
             )
         };
-        cc.push(
-            Text::new(
-                "backendName",
-                t("onboarding:connections.displayName"),
-                &form.backend_name,
-                t("onboarding:connections.displayNamePlaceholder"),
-                |a| &mut a.onboarding.form.backend_name,
-            )
-            .build(tk),
+        let mut server_name = Text::new(
+            "backendName",
+            t("onboarding:connections.displayName"),
+            &form.backend_name,
+            t("onboarding:connections.displayNamePlaceholder"),
+            |a| &mut a.onboarding.form.backend_name,
         );
+        server_name.on_change = Some(|a| {
+            a.onboarding.named_server = true;
+            a.onboarding.finish_error = None;
+        });
+        cc.push(server_name.build(tk));
         if electrum {
             let mut host = Text::new(
                 "backendHost",
@@ -1229,10 +1254,16 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             };
             let label = t(if testing {
                 "onboarding:connections.testing"
+            } else if ui.test == Test::Fail {
+                "connections:add.core.retry"
             } else {
                 "onboarding:connections.testConnection"
             });
-            let enabled = hint.is_none() && form.proxy_complete() && form.ca_complete() && !testing;
+            let enabled = !crate::shell::offline(app)
+                && hint.is_none()
+                && form.proxy_complete()
+                && form.ca_complete()
+                && !testing;
             let mut b = button(
                 tk,
                 "onb-test",
@@ -1252,26 +1283,70 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .center_y()
                     .child(b)
                     .child(
-                        text(t("onboarding:connections.testHint"))
-                            .font(tk.txs(400.0))
-                            .color(ink(tk).ink2),
+                        text(t(if crate::shell::offline(app) {
+                            "connections:add.core.testOffline"
+                        } else if ui.test == Test::Fail {
+                            "connections:add.core.failedHint"
+                        } else {
+                            "onboarding:connections.testHint"
+                        }))
+                        .wrap()
+                        .shrink()
+                        .font(tk.txs(400.0))
+                        .color(ink(tk).ink2),
                     ),
             );
-            if ui.test != Test::Idle || !ui.test_log.is_empty() {
+            if matches!(ui.test, Test::Fail | Test::Ok) {
+                let key = if ui.test == Test::Ok {
+                    "settings:backendModal.connected"
+                } else {
+                    crate::core_rpc::connection_issue(&ui.test_log)
+                };
+                test = test.child(
+                    text(t(key))
+                        .font(tk.tsm(400.))
+                        .color(if ui.test == Test::Fail {
+                            tk.destructive
+                        } else {
+                            tk.fg
+                        })
+                        .wrap(),
+                );
+                test = test.child(
+                    row().child(
+                        button(
+                            tk,
+                            "onb-details",
+                            Variant::Link,
+                            Size::Sm,
+                            Some(if ui.test_details {
+                                &I::CHEVRON_DOWN
+                            } else {
+                                &I::CHEVRON_RIGHT
+                            }),
+                            &t("connections:add.core.details"),
+                            true,
+                        )
+                        .expanded(ui.test_details)
+                        .on_press(|a: &mut App| a.onboarding.test_details ^= true),
+                    ),
+                );
+            }
+            if ui.test_details && !ui.test_log.is_empty() {
+                let detail = crate::core_rpc::details(&ui.test_log, ui.test == Test::Ok);
                 test = test.child(
                     col()
                         .key("onb-test-log")
                         .w_full()
-                        .min_h(tk.r(7.0))
                         .padding(tk.r(0.75))
                         .radius(tk.r(0.5))
                         .border(1.0, tk.border)
                         .fill(ink(tk).paper2)
                         .role("textbox")
                         .label(t("onboarding:connections.testLogLabel"))
-                        .a11y_value(ui.test_log.clone())
+                        .a11y_value(detail.clone())
                         .child(
-                            text(ui.test_log.clone())
+                            text(detail)
                                 .font(tk.txs(400.0).mono().lh(tk.r(1.25)))
                                 .color(ink(tk).ink)
                                 .wrap(),
@@ -1282,7 +1357,11 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         } else {
             let mut url = Text::new(
                 "backendUrl",
-                t("onboarding:connections.endpointUrl"),
+                t(if rpc {
+                    "connections:add.core.url"
+                } else {
+                    "onboarding:connections.endpointUrl"
+                }),
                 &form.backend_url,
                 if form.backend_kind == BackendKind::BitcoinRpc {
                     t("onboarding:connections.rpcExample")
@@ -1293,15 +1372,35 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             );
             url.hint = hint.map(t);
             url.touched = touched(app, "backendUrl");
-            if form.detected_ref().is_none() {
+            if !rpc || !crate::core_rpc::direct(&form.backend_url.text, form.use_proxy) {
                 url.description = Some(t(if form.backend_kind == BackendKind::BitcoinRpc {
                     "onboarding:connections.rpcHint"
                 } else {
                     "onboarding:connections.httpHint"
                 }));
             }
-            url.on_change = Some(super::reset_test);
+            url.on_change = Some(super::rpc::endpoint_changed);
             cc.push(url.build(tk).key("onb-form-url"));
+            if rpc {
+                cc.push(super::rpc::fields(app, tk, layer));
+                if ui.test == Test::Fail {
+                    cc.push(f::error_banner(tk, &ui.test_log));
+                    cc.push(
+                        row().child(
+                            button(
+                                tk,
+                                "onb-core-later",
+                                Variant::Link,
+                                Size::Sm,
+                                None,
+                                &t("connections:add.core.setupLater"),
+                                true,
+                            )
+                            .on_press(super::rpc::later),
+                        ),
+                    );
+                }
+            }
             cc.push(expand().key("onb-advanced-row"));
         }
         if onion {
@@ -1346,7 +1445,7 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     f::check_desc(tk, &t("onboarding:connections.useProxyDescription")),
                     |a| {
                         a.onboarding.form.use_proxy = !a.onboarding.form.use_proxy;
-                        super::reset_test(a);
+                        super::rpc::endpoint_changed(a);
                     },
                 )
                 .key("onb-proxy-row"),
@@ -1382,16 +1481,12 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         if let Some(test) = test_row {
             cc.push(test.key("onb-form-test"));
         }
-        if form.detected_ref().is_none() && !electrum {
+        if !rpc && !electrum {
             cc.push(
                 f::note(
                     tk,
                     &I::KEY_ROUND,
-                    &t(if form.backend_kind == BackendKind::BitcoinRpc {
-                        "onboarding:connections.rpcCredentials"
-                    } else {
-                        "onboarding:connections.credentialsWarning"
-                    }),
+                    &t("onboarding:connections.credentialsWarning"),
                 )
                 .key("onb-credential-note"),
             );
@@ -1401,7 +1496,12 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         if hint.is_none() {
             let reach = m::endpoint_reach(&endpoint);
             cc.push(
-                f::network_status(tk, reach, &f::reach_label(reach, "sync")).key("onb-form-reach"),
+                f::network_status(
+                    tk,
+                    reach,
+                    &f::reach_label(reach, if form.external_core() { "core" } else { "sync" }),
+                )
+                .key("onb-form-reach"),
             );
         }
         return col()
@@ -1760,6 +1860,7 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
                     ),
             )],
         ),
+        _ if form.external_core() => crate::core_rpc::label(&form.backend_name.text, false),
         _ => fallback(
             &form.backend_name.text,
             "onboarding:review.sync.customFallbackName",
@@ -1810,9 +1911,20 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
     };
     let sync_note = if form.backend_mode == Some(BackendMode::Custom)
         && form.backend_kind == BackendKind::BitcoinRpc
-        && form.detected_ref().is_none()
+        && form.external_core()
     {
-        let next = t("onboarding:connections.rpcCredentials");
+        let next = t(if app.onboarding.test == Test::Ok {
+            "onboarding:connections.rpcVerified"
+        } else if app.onboarding.previous_locked {
+            "onboarding:connections.testAfterSetup"
+        } else {
+            "onboarding:connections.rpcOffline"
+        });
+        let next = if let Some(p) = &app.onboarding.core_health {
+            crate::core_status::snapshot_note(p)
+        } else {
+            next
+        };
         Some(match sync_note {
             Some(note) => format!("{note} {next}"),
             None => next,

@@ -181,6 +181,12 @@ fn node_overview(a: &mut App, stage: &str) {
     );
     super::node::preview(a, stage);
     a.onboarding.node.setup = false;
+    a.reads.insert(
+        "ui.network.offline".into(),
+        crate::scene_reply(json!({"offline":false,"environment_blocked":false}), None),
+    );
+    a.shell.toggle(crate::shell::Popup::Network);
+    a.shell.net_line = Some("sh-net-row-kassiber-core".into());
 }
 
 fn rpc_overview(a: &mut App) {
@@ -203,11 +209,22 @@ pub static SCENES: &[crate::app::Scene] = &[
         rpc_overview(a);
         super::node::add_credentials(a);
     }),
+    ("onboarding-core-connected", |a| {
+        rpc_overview(a);
+        crate::core_status::preview(a, false);
+    }),
+    ("onboarding-rpc-live", |a| {
+        rpc_overview(a);
+        crate::core_status::preview(a, false);
+        a.shell.toggle(crate::shell::Popup::Network);
+        a.shell.net_line = Some("sh-net-row-Heimserver".into());
+    }),
     ("onboarding-rpc-review", |a| {
         review(a);
         super::choose_existing(a);
         super::choose_protocol(a, BackendKind::BitcoinRpc);
-        a.onboarding.form.backend_url = TextEdit::new("http://127.0.0.1:8332");
+        a.onboarding.test = super::Test::Ok;
+        a.onboarding.core_health = Some(crate::core_status::sample(false));
     }),
     ("onboarding-node-existing", |a| {
         setup_at(a, 1);
@@ -240,7 +257,7 @@ pub static SCENES: &[crate::app::Scene] = &[
         setup_at(a, 1);
         super::choose_existing(a);
         super::choose_protocol(a, BackendKind::BitcoinRpc);
-        super::node::no_node_found(a);
+        a.onboarding.node.clear_detection();
     }),
     ("onboarding-node-overview", |a| node_overview(a, "syncing")),
     ("onboarding-node-ready", |a| node_overview(a, "synced")),
@@ -296,6 +313,20 @@ pub static SCENES: &[crate::app::Scene] = &[
         a.onboarding.select = Some("onb-tax-country".into());
     }),
     ("onboarding-sync", |a| setup_at(a, 1)),
+    ("onboarding-sync-first", |a| {
+        setup_at(a, 1);
+        a.onboarding.form.folder = super::model::Folder::Known {
+            books: false,
+            encrypted: false,
+        };
+        a.onboarding.form.books_before = Some(false);
+    }),
+    ("onboarding-electrum-failed", |a| {
+        custom_electrum(a);
+        a.onboarding.form.backend_host = TextEdit::new("localhost");
+        a.onboarding.test = super::Test::Fail;
+        a.onboarding.test_log = "Connection failed: timeout".into();
+    }),
     ("onboarding-node", |a| {
         setup_at(a, 1);
         a.onboarding.node.setup = true;
@@ -428,6 +459,22 @@ pub static SCENES: &[crate::app::Scene] = &[
     ("onboarding-sync-rpc", |a| {
         custom_electrum(a);
         super::choose_protocol(a, BackendKind::BitcoinRpc);
+    }),
+    ("onboarding-sync-rpc-path", |a| {
+        custom_electrum(a);
+        super::choose_protocol(a, BackendKind::BitcoinRpc);
+        a.onboarding.select = Some("onb-core-cookie".into());
+    }),
+    ("onboarding-sync-rpc-failed", |a| {
+        custom_electrum(a);
+        super::choose_protocol(a, BackendKind::BitcoinRpc);
+        a.onboarding.test = super::Test::Fail;
+        a.onboarding.test_log = crate::i18n::t("onboarding:connections.cookieFailed");
+    }),
+    ("onboarding-sync-rpc-basic", |a| {
+        custom_electrum(a);
+        super::choose_protocol(a, BackendKind::BitcoinRpc);
+        super::rpc::set_mode(a, "basic");
     }),
     ("onboarding-sync-advanced", |a| {
         custom_electrum(a);
@@ -763,6 +810,32 @@ fn onboarding_keeps_restriction_but_requires_acknowledgement_for_each_agent() {
 
 #[cfg(all(test, feature = "tooling"))]
 #[test]
+fn core_path_menu_groups_folder_and_file_without_probing() {
+    let mut rt = setup_runtime((1280., 1000.));
+    rt.state.onboarding.step = 1;
+    click(&mut rt, "onb-sync-custom");
+    click(&mut rt, "onb-protocol-bitcoinrpc");
+    assert!(rt.find("onb-core-folder").is_none());
+    assert!(rt.find("onb-detect-core").is_none());
+    assert_eq!(
+        rt.state
+            .sent
+            .iter()
+            .filter(|(k, _)| k == crate::core_rpc::FILES)
+            .count(),
+        1
+    );
+    click(&mut rt, "onb-core-cookie");
+    assert!(rt.find("onb-core-cookie-item0").is_some());
+    assert!(rt.find("onb-core-cookie-item1").is_some());
+    assert!(rt.state.sent.iter().all(|(k, _)| !matches!(
+        k.as_str(),
+        "ui.backends.detect_core" | "ui.backends.bitcoinrpc.test"
+    )));
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
 fn existing_node_can_change_protocol_and_return_to_offline_setup() {
     let mut rt = setup_runtime((1280., 840.));
     rt.state.onboarding.step = 1;
@@ -772,11 +845,14 @@ fn existing_node_can_change_protocol_and_return_to_offline_setup() {
         Some(BackendMode::Custom)
     );
     assert!(rt.state.onboarding.form.backend_host.text.is_empty());
+    assert!(rt.find("onb-protocol-liquid-esplora").is_none());
+    assert!(BackendKind::from_id("liquid-esplora").is_none());
+
     click(&mut rt, "onb-protocol-bitcoinrpc");
     let f = &mut rt.state.onboarding.form;
     assert_eq!(f.backend_kind, BackendKind::BitcoinRpc);
-    assert!(f.backend_url.text.is_empty());
-    f.backend_url = TextEdit::new("http://127.0.0.1:8332");
+    assert_eq!(f.backend_url.text, "http://127.0.0.1:8332");
+    assert_eq!(f.rpc.cookie.text, crate::core_rpc::default_cookie("main"));
     f.core_ref = Some((f.backend_url.text.clone(), "local".into()));
     click(&mut rt, "onb-protocol-esplora");
     let f = &rt.state.onboarding.form;
@@ -860,8 +936,9 @@ fn manual_rpc_handoff_targets_only_the_unconfigured_default() {
     let form = &a.settings.backend;
     assert!(a.shell.settings_open && form.open);
     assert_eq!(form.initial.as_ref().unwrap().id, "home-node");
-    assert_eq!(form.auth, "basic");
-    assert!(form.auth_val.text.is_empty() && form.auth_val2.text.is_empty());
+    assert_eq!(form.auth, "cookiefile");
+    assert_eq!(form.auth_val.text, crate::core_rpc::default_cookie("main"));
+    assert!(form.auth_val2.text.is_empty());
     assert_eq!(form.test, "idle");
     for (flag, value) in [
         ("has_cookiefile", true),
