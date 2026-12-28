@@ -173,6 +173,31 @@ fn existing_book_attaches_only_a_direct_mainnet_backend() {
 }
 
 #[test]
+fn core_status_resolves_only_the_scoped_status_backend() {
+    let desk = Desk::new("node");
+    let saved = desk.ask(
+        "ui.backends.create",
+        r#"{"name":"home","kind":"bitcoinrpc","chain":"bitcoin","network":"main","url":"http://127.0.0.1:8332","username":"fixture","password":"fixture"}"#,
+    );
+    assert_eq!(kind_of(&saved), "ui.backends.create", "{saved:?}");
+    let status = "ui.backends.bitcoinrpc.test";
+    let args = r#"{"status_only":true,"status_backend":"home","expected_url":"http://127.0.0.1:8332","expected_proxy":"","expected_scope":{"workspace_id":"w","profile_id":"p"}}"#;
+    for invalid in [
+        args.replace("status_backend", "backend"),
+        args.replace("8332", "8333"),
+        args.replace("\"p\"", "\"foreign\""),
+    ] {
+        assert_eq!(kind_of(&desk.ask(status, &invalid)), "error");
+    }
+    let reply = desk.ask(status, args);
+    assert_eq!(
+        path(&reply, &["data", "error", "code"]).and_then(text),
+        Some("network_egress_disabled"),
+        "{reply:?}"
+    );
+}
+
+#[test]
 fn manual_rpc_exposes_the_pending_login_on_the_default_backend() {
     use kassiber_pyjson::Value;
     let desk = Desk::with_seed("node", None);

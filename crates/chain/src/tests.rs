@@ -245,6 +245,72 @@ fn esplora_headers_paths_json_text_and_auth_match_python() {
     assert!(requests[1].contains("Accept: text/plain\r\n"));
 }
 #[test]
+fn core_cookie_home_uses_the_platform_profile_and_native_separators() {
+    let home = kassiber_paths::Context::from_env().unwrap().home;
+    let expected = home.join("Core data").join(".cookie");
+    let native = std::path::Path::new("~/Core data").join(".cookie");
+    assert_eq!(
+        detection::cookie_path(native.to_str().unwrap()).unwrap(),
+        expected
+    );
+    assert_eq!(
+        detection::cookie_path("~/Core data/.cookie").unwrap(),
+        expected
+    );
+    #[cfg(windows)]
+    assert_eq!(
+        detection::cookie_path(r"~\Core data\.cookie").unwrap(),
+        expected
+    );
+    assert_eq!(
+        detection::cookie_path(expected.to_str().unwrap()).unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn core_uses_the_first_cookie_line_and_picks_up_a_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let cookie = dir.path().join(".cookie");
+    let server = FakeProvider::replies(vec![(200, json!({"result":42}).to_string()); 2]).unwrap();
+    let backend = Backend::new(&json!({"url":server.base(), "cookiefile":cookie}), false).unwrap();
+    let proof = Consent::explicit_trigger(backend.request());
+    let client = CoreClient::new(backend, gate(Offline::Online), "fixture");
+    let call = || client.call("getblockchaininfo", None, None, Some(&proof), deadline());
+    for bad in [
+        "",
+        "not-a-login",
+        ":password",
+        "__cookie__:",
+        "\nuser:second-line",
+    ] {
+        std::fs::write(&cookie, bad).unwrap();
+        assert_eq!(call().unwrap_err().code, "bitcoinrpc_cookie");
+    }
+    assert!(server.requests().is_empty());
+    for (i, token) in ["__cookie__:first:secret", "__cookie__:rotated"]
+        .iter()
+        .enumerate()
+    {
+        let next = dir.path().join(".cookie.tmp");
+        std::fs::write(&next, format!("{token}\r\nignored:second-line\n")).unwrap();
+        std::fs::rename(next, &cookie).unwrap();
+        assert_eq!(
+            bitcoin_core_cookie_auth(cookie.to_str().unwrap()).unwrap(),
+            format!("Basic {}", encode_base64(token.as_bytes()))
+        );
+        assert_eq!(call().unwrap(), json!(42));
+        assert!(server.requests()[i].contains(&format!(
+            "Authorization: Basic {}\r\n",
+            encode_base64(token.as_bytes())
+        )));
+    }
+    std::fs::remove_file(cookie).unwrap();
+    assert!(call().is_err());
+    assert_eq!(server.requests().len(), 2);
+}
+
+#[test]
 fn core_request_shape_wallet_path_and_typed_http_error_mapping() {
     let server = FakeProvider::replies(vec![
         (200,"{\"id\":\"kassiber-getwalletinfo\",\"result\":{\"ok\":true},\"error\":null}".into()),
@@ -655,6 +721,7 @@ fn core_probe_preserves_unknown_pruned_coverage_and_single_snapshot() {
         (200,json!({"result":[]}).to_string()),
         (200,json!({"result":"besthash"}).to_string()),
         (200,json!({"result":{"filter":"00"}}).to_string()),
+        (200,json!({"result":{"basic block filter index":{"synced":true,"best_block_height":42}}}).to_string()),
     ]).unwrap();
     let service = probes::Probes::new(gate(Offline::Online), "fixture");
     let args = json!({"url":server.base(),"username":"u","password":"p","birthday":"2023-11-15"});
@@ -669,7 +736,228 @@ fn core_probe_preserves_unknown_pruned_coverage_and_single_snapshot() {
     assert_eq!(result["birthday_covered"], Value::Null);
     assert_eq!(result["rescan_possible"], Value::Null);
     assert_eq!(result["warnings"], json!(["pruned"]));
-    assert_eq!(server.requests().len(), 7);
+    assert_eq!(result["indexes"]["blockfilterindex"]["state"], "synced");
+    assert_eq!(result["indexes"]["txospenderindex"]["state"], "unavailable");
+    assert_eq!(server.requests().len(), 8);
+}
+
+#[test]
+fn rejected_core_login_has_a_stable_code_and_omits_the_response() {
+    let server = FakeProvider::replies(vec![(401, "synthetic private text".into())]).unwrap();
+    let backend = Backend::new(
+        &json!({"url":server.base(),"username":"u","password":"p"}),
+        false,
+    )
+    .unwrap();
+    let proof = Consent::explicit_trigger(backend.request());
+    let error = CoreClient::new(backend, gate(Offline::Online), "fixture")
+        .call("getblockchaininfo", None, None, Some(&proof), deadline())
+        .unwrap_err();
+    assert_eq!(error.code, "bitcoinrpc_auth");
+    assert!(!error.message.contains("synthetic"));
+}
+
+#[test]
+fn core_status_compares_the_projected_route_before_egress() {
+    let service = probes::Probes::new(gate(Offline::Offline), "fixture");
+    let kind = "ui.backends.bitcoinrpc.test";
+    let saved = json!({"name":"fixture","kind":"bitcoinrpc","url":"http://MyNode.local:8332/Case",
+        "tor_proxy":"alice:synthetic@Proxy.local:9050","username":"u","password":"p"});
+    let mut args = json!({"status_backend":"fixture","status_only":true,"expected_scope":{},
+        "expected_url":"http://mynode.local:8332/Case","expected_proxy":"redacted@proxy.local:9050"});
+    let run = |args: &Value| {
+        let grant = probes::ProbeConsent::explicit(kind, args, "book");
+        service.run(kind, args, "book", Some(saved.clone()), Some(&grant))
+    };
+    assert_eq!(
+        run(&args).unwrap()["error"]["code"],
+        "network_egress_disabled"
+    );
+    args["expected_url"] = json!("http://mynode.local:8332/case");
+    assert_eq!(run(&args).unwrap_err().code, "validation");
+    args["expected_url"] = saved["url"].clone();
+    args["expected_proxy"] = json!("redacted@another.local:9050");
+    assert_eq!(run(&args).unwrap_err().code, "validation");
+}
+
+#[test]
+fn core_status_rechecks_the_route_and_never_queries_wallets() {
+    let server = FakeProvider::replies(vec![
+        (200, json!({"result":{"chain":"main","blocks":42,"headers":44,"pruned":true,"pruneheight":10,
+            "verificationprogress":0.713,"time":1700000000,"initialblockdownload":false}}).to_string()),
+        (200, json!({"result":{"version":310000,"connections":5}}).to_string()),
+        (200, json!({"result":{"basic block filter index":{"synced":false,"best_block_height":7},
+            "txindex":{"synced":true,"best_block_height":42},"private-extra":{"synced":true}}}).to_string()),
+    ]).unwrap();
+    let service = probes::Probes::new(gate(Offline::Online), "fixture");
+    let kind = "ui.backends.bitcoinrpc.test";
+    let args = json!({"status_backend":"fixture","status_only":true,"expected_scope":{},
+        "expected_url":server.base(),"expected_proxy":""});
+    let saved = json!({"name":"fixture","kind":"bitcoinrpc","url":server.base(),"username":"u","password":"p"});
+    let grant = probes::ProbeConsent::explicit(kind, &args, "book");
+    for (book, consent) in [("book", None), ("another", Some(&grant))] {
+        assert_eq!(
+            service
+                .run(kind, &args, book, Some(saved.clone()), consent)
+                .unwrap_err()
+                .code,
+            "interaction_required"
+        );
+    }
+    for (key, value) in [
+        ("url", json!(server.base())),
+        ("config", json!({})),
+        ("proxy", json!("")),
+        ("credential_ref", json!("other")),
+        ("status_only", json!("true")),
+        ("status_only", json!(false)),
+        ("expected_url", json!("http://127.0.0.1:8332")),
+        ("expected_proxy", json!(null)),
+        ("backend", json!("fixture")),
+        ("status_backend", json!("new")),
+    ] {
+        let mut changed = args.clone();
+        changed[key] = value;
+        let consent = probes::ProbeConsent::explicit(kind, &changed, "book");
+        assert_eq!(
+            service
+                .run(kind, &changed, "book", Some(saved.clone()), Some(&consent))
+                .unwrap_err()
+                .code,
+            "validation",
+            "{key}"
+        );
+    }
+    let mut proxied = saved.clone();
+    proxied["config_json"] = json!(r#"{"proxy":"socks5h://127.0.0.1:9050"}"#);
+    for invalid in [None, Some(proxied)] {
+        assert_eq!(
+            service
+                .run(kind, &args, "book", invalid, Some(&grant))
+                .unwrap_err()
+                .code,
+            "validation"
+        );
+    }
+    let offline = probes::Probes::new(gate(Offline::Offline), "fixture");
+    let blocked = offline
+        .run(kind, &args, "book", Some(saved.clone()), Some(&grant))
+        .unwrap();
+    assert_eq!(blocked["error"]["code"], "network_egress_disabled");
+    assert!(server.requests().is_empty());
+
+    let result = service
+        .run(kind, &args, "book", Some(saved), Some(&grant))
+        .unwrap();
+    assert_eq!(result["status"], "synchronizing");
+    assert_eq!(result["tip_ready"], false);
+    assert_eq!(result["verification_progress"], 0.713);
+    assert_eq!(result["best_block_time"], "2023-11-14T22:13:20Z");
+    assert_eq!(result["wallet_rpc"], Value::Null);
+    assert_eq!(result["block_filters"], Value::Null);
+    assert_eq!(
+        result["indexes"]["blockfilterindex"],
+        json!({"state":"building","best_block_height":7})
+    );
+    assert_eq!(result["indexes"]["txindex"]["state"], "synced");
+    assert_eq!(result["indexes"]["txospenderindex"]["state"], "disabled");
+    assert!(!result.to_string().contains("private-extra"));
+    let requests = server.requests();
+    assert_eq!(requests.len(), 3);
+    for (request, method) in
+        requests
+            .iter()
+            .zip(["getblockchaininfo", "getnetworkinfo", "getindexinfo"])
+    {
+        assert!(request.contains(method));
+    }
+}
+
+#[test]
+fn core_probe_does_not_confuse_access_errors_or_unavailable_data_with_disabled_indexes() {
+    for (status, reply, expected) in [
+        (403, json!("private-server-text"), "permission_denied"),
+        (
+            200,
+            json!({"error":{"code":-32601,"message":"private-server-text"}}),
+            "unavailable",
+        ),
+        (200, json!({"result":null}), "unknown"),
+        (
+            200,
+            json!({"result":{"basic block filter index":{"synced":"yes"}}}),
+            "unknown",
+        ),
+        (200, json!({"result":{}}), "disabled"),
+    ] {
+        let server = FakeProvider::replies(vec![
+            (
+                200,
+                json!({"result":{"chain":"main","blocks":42,"headers":42,"bestblockhash":"tip",
+                "verificationprogress":1.02,"time":-1,"initialblockdownload":false}})
+                .to_string(),
+            ),
+            (
+                200,
+                json!({"result":{"version":310000,"connections":5}}).to_string(),
+            ),
+            if status == 403 {
+                (403, "private-server-text".to_owned())
+            } else {
+                (200, json!({"result":["private-wallet"]}).to_string())
+            },
+            (
+                200,
+                json!({"error":{"code":-1,"message":"private-server-text"}}).to_string(),
+            ),
+            (status, reply.to_string()),
+        ])
+        .unwrap();
+        let service = probes::Probes::new(gate(Offline::Online), "fixture");
+        let args = json!({"url":server.base(),"username":"u","password":"p"});
+        let kind = "ui.backends.bitcoinrpc.test";
+        let grant = probes::ProbeConsent::explicit(kind, &args, "book");
+        let result = service
+            .run(kind, &args, "book", None, Some(&grant))
+            .unwrap();
+        assert_eq!(result["tip_ready"], true);
+        assert_eq!(result["verification_progress"], Value::Null);
+        assert_eq!(result["best_block_time"], Value::Null);
+        assert_eq!(result["indexes"]["blockfilterindex"]["state"], expected);
+        assert_eq!(
+            result["wallet_rpc"]["state"],
+            if status == 403 {
+                "permission_denied"
+            } else {
+                "available"
+            }
+        );
+        assert_eq!(
+            result["warnings"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("blockfilterindex_disabled")),
+            expected == "disabled"
+        );
+        assert!(!result.to_string().contains("private-"));
+    }
+}
+
+#[test]
+fn core_ready_requires_explicit_ibd_and_matching_heights_even_if_progress_rounds_up() {
+    let mut info = json!({"chain":"main","headers":5,"blocks":5,"verificationprogress":1.0});
+    assert!(!core_tip_ready(&info));
+    info["initialblockdownload"] = json!(true);
+    assert!(!core_tip_ready(&info));
+    info["initialblockdownload"] = json!(false);
+    assert!(core_tip_ready(&info));
+    info["headers"] = json!(4);
+    assert!(!core_tip_ready(&info));
+    info["headers"] = json!(0);
+    info["blocks"] = json!(0);
+    assert!(!core_tip_ready(&info));
+    info["chain"] = json!("regtest");
+    assert!(core_tip_ready(&info));
 }
 
 /// A node on the chain that split off in 2026 calls itself `main` and looks
@@ -691,6 +979,7 @@ fn core_probe_refuses_a_node_on_the_other_side_of_the_split() {
                 (200, json!({"result":[]}).to_string()),
                 (200, json!({"result":"besthash"}).to_string()),
                 (200, json!({"result":{"filter":"00"}}).to_string()),
+                (200, json!({"result":{}}).to_string()),
             ]);
         }
         let expected = replies.len();
@@ -829,6 +1118,11 @@ fn probe_invalid_inputs_refuse_before_any_connection() {
         ),
         (
             "ui.backends.bitcoinrpc.test",
+            json!({"url":"http://127.0.0.1:1","config":{"cookiefile":"~/.bitcoin/.cookie"},"proxy":"127.0.0.1:9050"}),
+            "Bitcoin Core cookie files require a direct connection",
+        ),
+        (
+            "ui.backends.bitcoinrpc.test",
             json!({"url":"http://127.0.0.1:1","birthday":"bad"}),
             "Invalid occurred_at/date value 'bad'",
         ),
@@ -962,7 +1256,7 @@ fn saved_core_config_url_override_cannot_forward_saved_credentials() {
     assert!(result["error"]["message"]
         .as_str()
         .unwrap()
-        .contains("requires USERNAME/PASSWORD"));
+        .contains("needs an RPC login"));
     assert!(server.requests().is_empty());
 }
 
@@ -1077,6 +1371,7 @@ fn detect_drops_candidates_whose_node_follows_another_chain() {
             (200, json!({"result":[]}).to_string()),
             (200, json!({"result":"besthash"}).to_string()),
             (200, json!({"result":{"filter":"00"}}).to_string()),
+            (200, json!({"result":{}}).to_string()),
         ]
     };
     // The `test` candidate is probed first, then `testnet4`; both reach the
@@ -1104,7 +1399,7 @@ fn detect_drops_candidates_whose_node_follows_another_chain() {
     assert_eq!(found[0]["chain"], "testnet4");
     assert_eq!(found[0]["credential_ref"], json!(reference("testnet4")));
     assert_ne!(found[0]["credential_ref"], json!(reference("test")));
-    assert_eq!(server.requests().len(), 10);
+    assert_eq!(server.requests().len(), 12);
 }
 
 /// Notices arrive between answers, split over reads, and beside notices this

@@ -1092,8 +1092,19 @@ probes and desktop-created Bitcoin Core cookiefile backends are constrained to
 default `~/.bitcoin/**/.cookie` paths and loopback RPC URLs. Basic auth can also
 be entered explicitly. `ui.backends.bitcoinrpc.test` probes
 a saved or inline Core RPC backend with `getblockchaininfo`, `getnetworkinfo`,
-wallet RPC, and `getblockfilter`; it reports reachability, peer/sync state,
-pruning/IBD, wallet-RPC availability, and BIP158 filter-index availability. A
+wallet RPC, `getblockfilter` and `getindexinfo`. It reports `tip_ready`,
+`verification_progress` (fraction), `best_block_time`, peer count, pruning,
+wallet RPC access and individual index states. Optional measurements may
+be null. For an explicitly connected or selected node, a client can request
+`status_only: true` with the saved name in `status_backend`, bound to
+`expected_url`, `expected_proxy` (empty for direct) and its book scope.
+Omit `backend`, `url` and `credential_ref` so older daemons cannot run a full
+probe. Status requests reject overrides and skip wallet, filter and
+prune-date reads. It retains the applicable mainnet split check. Route
+comparison normalizes host case, preserves RPC path case and masks proxy
+credentials. An endpoint with hidden URL components cannot use status reads.
+Core login failures use `bitcoinrpc_auth` for HTTP 401/403 and
+`bitcoinrpc_cookie` for an unreadable or malformed cookie. A
 saved backend can be probed with an unsaved `url` so an edited endpoint is
 testable before saving, but credentials stored for the saved endpoint are
 dropped when that URL addresses a different scheme/host/port: the caller

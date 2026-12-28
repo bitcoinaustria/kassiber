@@ -172,8 +172,8 @@
   {
     "id": "pruned-coverage",
     "file": "crates/chain/src/probes.rs",
-    "find": "\"birthday_covered\":if pruned {Value::Null} else {json!(true)}",
-    "replace": "\"birthday_covered\":if pruned {json!(true)} else {json!(true)}",
+    "find": "\"birthday_covered\": (!pruned).then_some(true)",
+    "replace": "\"birthday_covered\": true",
     "expect_failing": [
       "core_probe_preserves_unknown_pruned_coverage_and_single_snapshot"
     ],
