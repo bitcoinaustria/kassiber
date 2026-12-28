@@ -877,6 +877,9 @@ number, not column names. Delete the lines above the real header and re-run.
 Run `kassiber wallets analyze-file --file export.csv --plan '{}'` to preview a
 CSV, TSV or XLSX file locally. It detects the header and suggests columns using
 their names and values. Rows with ambiguous dates, units or amounts stay open.
+An explicit total stays a total regardless of the implied exchange rate.
+Received and sent amounts can carry a fiat or crypto unit. An invalid amount
+on either side blocks the row, even in a one-row export.
 Pass the edited plan as `--plan @match.json` to check your answers. This
 preview does not open a book or contact any provider.
 

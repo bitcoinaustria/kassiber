@@ -174,6 +174,54 @@ fn a_sign_against_the_type_fails_the_row() {
 }
 
 #[test]
+fn named_totals_are_not_unit_prices_in_high_nominal_currencies() {
+    let mut memory = euro();
+    memory.currency = Some("JPY".into());
+    let csv = "Date,Type,Amount BTC,Total JPY\n2023-01-01,Buy,0.01,60000\n";
+    let preview = ask(csv, json!({}), &memory);
+    for result in [&preview, &ask(csv, preview["plan"].clone(), &memory)] {
+        assert_eq!(field(result, 3), "total");
+        assert_eq!(booked(result, "status"), ["ready"], "{result}");
+        assert_eq!(booked(result, "total"), ["60000"]);
+    }
+    for (heading, book) in [("Unit Price EUR", euro()), ("Price JPY", memory)] {
+        let csv = format!("Date,Type,Amount BTC,{heading}\n2023-01-01,Buy,0.01,600\n");
+        let preview = ask(&csv, json!({}), &book);
+        assert_eq!(field(&preview, 3), "price");
+        assert_eq!(booked(&preview, "total"), ["6.00"]);
+    }
+}
+
+#[test]
+fn named_trade_sides_keep_malformed_cash_or_crypto_in_the_preview() {
+    for (kind, received, sent, valid) in [
+        ("Buy", "BTC", "EUR", "0.01,600"),
+        ("Sell", "EUR", "BTC", "600,0.01"),
+    ] {
+        for bad in ["600", "0.01", ""] {
+            let cells = if bad.is_empty() {
+                valid.to_owned()
+            } else {
+                valid.replace(bad, "bad")
+            };
+            let csv =
+                format!("Date,Type,Received {received},Sent {sent}\n2025-01-01,{kind},{cells}\n");
+            let preview = suggest(&csv);
+            for result in [&preview, &ask(&csv, preview["plan"].clone(), &euro())] {
+                assert_eq!(field(result, 2), "received", "{result}");
+                assert_eq!(field(result, 3), "sent", "{result}");
+                if bad.is_empty() {
+                    assert_eq!(booked(result, "status"), ["ready"], "{result}");
+                    assert_eq!(booked(result, "total"), ["600"]);
+                } else {
+                    assert_eq!(booked(result, "status"), ["error"], "{result}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn what_was_paid_is_no_price_per_coin() {
     let paid = suggest(
         "Datum,Typ,Menge,Preis EUR\n2025-01-02,Kauf,0.01,600.00\n2025-01-03,Verkauf,0.005,350.00\n",
