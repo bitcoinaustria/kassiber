@@ -81,7 +81,8 @@ pub struct HttpOptions {
     /// An optional acquisition budget also bounds redirects and all reads/writes.
     pub deadline: Option<Instant>,
     /// Includes error responses; callers such as updates can tighten to 2 MiB.
-    /// Clamped to 64 MiB except for official Bitcoin Core archives (96 MiB).
+    /// Clamped to 64 MiB except for official Bitcoin Core archives (96 MiB)
+    /// and streamed GitHub release assets on the Update route (1 GiB).
     pub max_response_bytes: usize,
     pub redirects: RedirectPolicy,
 }
@@ -270,9 +271,35 @@ impl HttpRequest {
     /// server sends it. Redirect bodies are still read whole, as `send`
     /// reads them, before the next hop. A 101 is refused.
     pub fn open(self, route: Route, options: HttpOptions) -> Result<HttpStream, Error> {
+        self.open_stream(route, options, false)
+    }
+
+    /// Return the first response, including a redirect, without following it.
+    /// The caller must validate and separately authorize any subsequent request.
+    pub fn open_single_hop(self, route: Route, options: HttpOptions) -> Result<HttpStream, Error> {
+        self.open_stream(route, options, true)
+    }
+
+    fn open_stream(
+        self,
+        route: Route,
+        options: HttpOptions,
+        single: bool,
+    ) -> Result<HttpStream, Error> {
         if self.upgrade {
             return Err(Error::HttpInvalid);
         }
+        // Only a streaming release-asset GET may exceed the ordinary body
+        // ceiling. Buffered responses and all other callers retain their caps.
+        let release_asset = single
+            && route.request.subsystem == crate::Subsystem::Update
+            && self.method == "GET"
+            && self.url.scheme() == "https"
+            && self.url.host_str() == Some("release-assets.githubusercontent.com")
+            && self
+                .url
+                .path()
+                .starts_with("/github-production-release-asset/");
         let cancel = self.cancel.clone();
         let stream = self.exchange(
             route,
@@ -280,7 +307,15 @@ impl HttpRequest {
             None,
             &|| Ok(()),
             |connection, method, _, limit, _| {
+                let limit = if release_asset {
+                    options.max_response_bytes.min(1024 * 1024 * 1024)
+                } else {
+                    limit
+                };
                 let mut stream = HttpStream::receive(connection, method, limit)?;
+                if single {
+                    return Ok((stream.status, None, stream, None));
+                }
                 let location = stream.header("location").map(str::to_owned);
                 if matches!(stream.status, 301 | 302 | 303 | 307 | 308) && location.is_some() {
                     // Read the body before following, as `receive` does.

@@ -1,28 +1,23 @@
-//! The release key every build carries, the signed manifest the release notes
-//! carry, and `verify-download` without hand-supplied key or manifest paths.
+//! The signed manifest the release notes carry, and `verify-download` without
+//! hand-supplied key or manifest paths.
 //!
 //! The update check believes a release only when the release notes carry its
-//! manifest with a signature from [`RELEASE_PUBLIC_KEY`], as Sparrow believes
-//! only a version file signed by its pinned address. The same manifest then
-//! lets the user check a downloaded file against the release they were told
-//! about. Everything here is local; nothing fetches or runs anything.
+//! manifest with a signature from a release key built into this copy
+//! ([`TrustedKeys::built_in`]), as Sparrow believes only a version file signed
+//! by its pinned address. The same manifest then lets the user check a
+//! downloaded file against the release they were told about. Everything here is
+//! local; nothing fetches or runs anything.
 use std::path::{Path, PathBuf};
 
 use kassiber_envelope::{dict, s, AppError};
 use kassiber_pyjson::Value;
 
+use crate::signers::TrustedKeys;
 use crate::verify::{
     expand, manifest_entries, manifest_version, name, open_regular, sha256_file, small_file,
-    verify_signature, MAX_MANIFEST_BYTES, MAX_PUBLIC_KEY_BYTES, MAX_SIGNATURE_BYTES, NAMESPACE,
-    PRINCIPAL,
+    MAX_MANIFEST_BYTES, MAX_PUBLIC_KEY_BYTES, MAX_SIGNATURE_BYTES, NAMESPACE, PRINCIPAL,
 };
 use crate::Result;
-
-/// `packaging/release/kassiber-release.pub`: the key the owner signs release
-/// manifests with. A test keeps it equal to that file and the signing policy.
-pub const RELEASE_PUBLIC_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILAm3bbSbPI3QCjLFDrMPP1vGhqt3O3BieWJhTGToVBy kassiber-release\n";
-/// The key's full fingerprint, pinned as `signing-policy.json` pins it.
-pub const RELEASE_FINGERPRINT: &str = "SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M";
 
 const BLOCK_BEGIN: &str = "<!-- kassiber-signed-manifest:begin -->";
 const BLOCK_END: &str = "<!-- kassiber-signed-manifest:end -->";
@@ -38,23 +33,6 @@ pub struct SignedManifest {
     pub name: String,
     pub manifest: Vec<u8>,
     pub signature: Vec<u8>,
-}
-
-/// The public key a check trusts: the built-in one unless the user gave one.
-pub struct TrustedKey {
-    pub public_key: Vec<u8>,
-    pub fingerprint: String,
-    pub built_in: bool,
-}
-
-impl TrustedKey {
-    pub fn built_in() -> Self {
-        Self {
-            public_key: RELEASE_PUBLIC_KEY.as_bytes().to_vec(),
-            fingerprint: RELEASE_FINGERPRINT.to_owned(),
-            built_in: true,
-        }
-    }
 }
 
 /// The block the release workflow appends to the release notes: the manifest
@@ -93,7 +71,7 @@ pub fn notes_with_block(notes: &str, signed: &SignedManifest) -> Option<String> 
         }
         kept.replace_range(start..end + BLOCK_END.len(), "");
     }
-    let kept = kept.trim_end();
+    let kept = kept.trim_end_matches('\n');
     Some(if kept.is_empty() {
         render_block(signed)
     } else {
@@ -132,38 +110,123 @@ pub fn block_from_notes(notes: &str, version: &str) -> Option<SignedManifest> {
     })
 }
 
-/// The manifest's entries once its signature verifies with `key` and its
-/// signed version matches its name.
-pub fn authenticate(signed: &SignedManifest, key: &TrustedKey) -> Result<Vec<(String, String)>> {
-    verify_signature(
-        &signed.manifest,
-        &signed.signature,
-        &key.public_key,
-        &key.fingerprint,
-    )?;
-    let entries = manifest_entries(
-        &signed.manifest,
-        &signed.name,
-        &manifest_version(&signed.name)?,
-    )?;
+/// The manifest's entries and the fingerprint that signed it, once a key in
+/// `keys` signed it for the version its name and header carry.
+pub fn authenticate(
+    signed: &SignedManifest,
+    keys: &TrustedKeys,
+) -> Result<(Vec<(String, String)>, String)> {
+    let version = manifest_version(&signed.name)?;
+    let signer = keys.verify(&signed.manifest, &signed.signature, &version)?;
+    let entries = manifest_entries(&signed.manifest, &signed.name, &version)?;
     if entries.is_empty() {
         return Err(
             AppError::new("invalid_release_manifest", "Release manifest is empty")
                 .with_details(dict([("path", s(signed.name.as_str()))])),
         );
     }
-    Ok(entries)
+    Ok((entries, signer))
 }
 
-/// Whether release notes announce `version` with a manifest the built-in key
-/// signed: `verified`, `missing` (no block) or `invalid`.
-pub fn notes_status(notes: &str, version: &str) -> (&'static str, Option<SignedManifest>) {
-    let Some(signed) = block_from_notes(notes, version) else {
-        return ("missing", None);
+/// One complete plain-text instruction can appear directly on the offer.
+/// Never truncate an instruction or strip a qualification from it.
+pub(crate) fn upgrade_notice(body: &str) -> Result<Option<&str>> {
+    let invalid = || {
+        AppError::new(
+            "invalid_upgrade_warning",
+            "Use one plain bullet of at most 96 bytes under Upgrade warning",
+        )
     };
-    match authenticate(&signed, &TrustedKey::built_in()) {
-        Ok(_) => ("verified", Some(signed)),
-        Err(_) => ("invalid", None),
+    let mut notice = None;
+    let mut lines = body
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .peekable();
+    while let Some(line) = lines.next() {
+        if line.trim_end() != "### Upgrade warning" {
+            continue;
+        }
+        let text = lines
+            .next()
+            .and_then(|line| line.strip_prefix("- "))
+            .ok_or_else(invalid)?;
+        if notice.is_some()
+            || text.trim().is_empty()
+            || text.len() > 96
+            || !text
+                .chars()
+                .all(|c| c.is_alphanumeric() || " .,!?:()-'’".contains(c))
+            || lines.peek().is_some_and(|line| !line.starts_with("### "))
+        {
+            return Err(invalid());
+        }
+        notice = Some(text);
+    }
+    Ok(notice)
+}
+
+/// Check the exact text to be displayed against the already authenticated
+/// asset list. Older releases have no notes asset. The finalizer appends a
+/// blank line and the manifest block to the LF-terminated Markdown file.
+pub(crate) fn verified_notes(
+    notes: &str,
+    version: &str,
+    entries: &[(String, String)],
+) -> Result<Option<String>> {
+    use sha2::{Digest, Sha256};
+    let file = format!("kassiber-{version}-notes.md");
+    let Some((_, expected)) = entries.iter().find(|(name, _)| name == &file) else {
+        return Ok(None);
+    };
+    let mismatch = || {
+        AppError::new(
+            "release_notes_mismatch",
+            format!("Release notes do not match {file} in the signed manifest"),
+        )
+    };
+    let normalized = notes.replace("\r\n", "\n");
+    let signed = block_from_notes(notes, version).ok_or_else(mismatch)?;
+    if !crate::verify::single_armor(&signed.signature) {
+        return Err(mismatch());
+    }
+    let prefix = normalized
+        .strip_suffix(&render_block(&signed))
+        .ok_or_else(mismatch)?;
+    let body = prefix.strip_suffix('\n').ok_or_else(mismatch)?;
+
+    let digest: String = Sha256::digest(body.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if !body.ends_with('\n')
+        || body.ends_with("\n\n")
+        || body.contains(['\r', '\0'])
+        || body.contains(BLOCK_BEGIN)
+        || body.contains(BLOCK_END)
+        || digest != *expected
+    {
+        return Err(mismatch());
+    }
+    upgrade_notice(body)?;
+    Ok(Some(body.to_owned()))
+}
+
+/// A mismatch in the notes suppresses the excerpt alone. The manifest
+/// still authenticates the packages independently.
+pub fn notes_status(
+    notes: &str,
+    version: &str,
+    key: &TrustedKeys,
+) -> (&'static str, Option<SignedManifest>, Option<String>) {
+    let Some(signed) = block_from_notes(notes, version) else {
+        return ("missing", None, None);
+    };
+    match authenticate(&signed, key) {
+        Ok((entries, _)) => {
+            let body = verified_notes(notes, version, &entries).ok().flatten();
+            ("verified", Some(signed), body)
+        }
+        Err(_) => ("invalid", None, None),
     }
 }
 
@@ -221,6 +284,9 @@ pub struct Inputs<'a> {
     /// `--public-key` and `--fingerprint`, which come together.
     pub public_key: Option<&'a str>,
     pub fingerprint: Option<&'a str>,
+    /// Local file checks discover sibling manifests. The clicked downloader
+    /// must authenticate only the signed announcement it has in memory.
+    pub discover_siblings: bool,
     /// The manifest the last update check authenticated, if any.
     pub update_check: Option<SignedManifest>,
 }
@@ -229,23 +295,22 @@ fn arguments_error(message: &str) -> AppError {
     AppError::new("validation", message)
 }
 
-/// `verify-download` when some inputs are left out: the built-in key stands
+/// `verify-download` when some inputs are left out: the built-in keys stand
 /// in for `--public-key`/`--fingerprint`, and without `--manifest` the signed
 /// manifests beside the download (and the one the last update check
 /// authenticated) are tried. The file is matched by its SHA-256, so a browser
 /// that renamed it (`… (1).dmg`) does not matter; the manifest names it.
 pub fn verify_download_auto(artifact: &str, inputs: Inputs<'_>) -> Result<Value> {
-    let key = match (inputs.public_key, inputs.fingerprint) {
-        (None, None) => TrustedKey::built_in(),
-        (Some(public_key), Some(fingerprint)) => TrustedKey {
-            public_key: small_file(
+    let keys = match (inputs.public_key, inputs.fingerprint) {
+        (None, None) => TrustedKeys::built_in(),
+        (Some(public_key), Some(fingerprint)) => TrustedKeys::given(
+            small_file(
                 &expand(public_key),
                 MAX_PUBLIC_KEY_BYTES,
                 "release public key",
             )?,
-            fingerprint: fingerprint.to_owned(),
-            built_in: false,
-        },
+            fingerprint,
+        ),
         _ => {
             return Err(arguments_error(
                 "--public-key and --fingerprint must be given together",
@@ -276,11 +341,13 @@ pub fn verify_download_auto(artifact: &str, inputs: Inputs<'_>) -> Result<Value>
             "files",
         ));
     } else {
-        candidates.extend(
-            folder_manifests(&artifact_path)
-                .into_iter()
-                .map(|m| (m, "files")),
-        );
+        if inputs.discover_siblings {
+            candidates.extend(
+                folder_manifests(&artifact_path)
+                    .into_iter()
+                    .map(|m| (m, "files")),
+            );
+        }
         // The cached manifest stays a candidate unless a file beside the download is the same
         // signed manifest: a stale or broken same-named copy must not hide it.
         if let Some(cached) = inputs.update_check {
@@ -304,8 +371,8 @@ pub fn verify_download_auto(artifact: &str, inputs: Inputs<'_>) -> Result<Value>
     let mut first_refusal: Option<AppError> = None;
     let mut authenticated = Vec::new();
     for (signed, source) in &candidates {
-        match authenticate(signed, &key) {
-            Ok(entries) => authenticated.push((signed, *source, entries)),
+        match authenticate(signed, &keys) {
+            Ok((entries, signer)) => authenticated.push((signed, *source, entries, signer)),
             Err(error) if explicit => return Err(error),
             Err(error) => {
                 first_refusal.get_or_insert(error);
@@ -319,7 +386,7 @@ pub fn verify_download_auto(artifact: &str, inputs: Inputs<'_>) -> Result<Value>
     }
     let actual = sha256_file(&artifact_path)?;
     let mut mismatch: Option<(String, String)> = None;
-    for (signed, source, entries) in &authenticated {
+    for (signed, source, entries, signer) in &authenticated {
         if let Some((entry, _)) = entries.iter().find(|(_, digest)| *digest == actual) {
             return Ok(dict([
                 ("verified", Value::Bool(true)),
@@ -330,10 +397,10 @@ pub fn verify_download_auto(artifact: &str, inputs: Inputs<'_>) -> Result<Value>
                 ("manifest", s(signed.name.as_str())),
                 ("manifest_source", s(*source)),
                 ("signature", s(format!("{}.sig", signed.name))),
-                ("signer_fingerprint", s(key.fingerprint.as_str())),
+                ("signer_fingerprint", s(signer.as_str())),
                 ("signer_principal", s(PRINCIPAL)),
                 ("signature_namespace", s(NAMESPACE)),
-                ("built_in_key", Value::Bool(key.built_in)),
+                ("built_in_key", Value::Bool(keys.built_in)),
             ]));
         }
         if mismatch.is_none() {
@@ -384,31 +451,22 @@ mod tests {
     }
 
     #[test]
-    fn the_built_in_key_is_the_reviewed_release_key() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let public =
-            std::fs::read_to_string(root.join("packaging/release/kassiber-release.pub")).unwrap();
-        assert_eq!(public, RELEASE_PUBLIC_KEY);
-        let policy =
-            std::fs::read_to_string(root.join("packaging/release/signing-policy.json")).unwrap();
-        assert!(policy.contains(&format!("\"fingerprint\": \"{RELEASE_FINGERPRINT}\"")));
-        let (_, blob) = crate::verify::parse_public_key(RELEASE_PUBLIC_KEY.as_bytes()).unwrap();
-        assert_eq!(crate::verify::fingerprint(&blob), RELEASE_FINGERPRINT);
-    }
-
-    #[test]
     fn a_published_release_verifies_with_the_built_in_key() {
-        let entries = authenticate(&real(), &TrustedKey::built_in()).unwrap();
+        let (entries, _) = authenticate(&real(), &TrustedKeys::built_in()).unwrap();
         assert!(entries
             .iter()
             .any(|(name, _)| name == "kassiber-macos-arm64.dmg"));
         let mut forged = real();
         forged.manifest[200] ^= 1;
-        assert!(authenticate(&forged, &TrustedKey::built_in()).is_err());
+        assert!(authenticate(&forged, &TrustedKeys::built_in()).is_err());
         // A genuine manifest under another version's name is refused.
         let mut renamed = real();
         renamed.name = "kassiber-1.0.0-manifest.txt".into();
-        assert!(authenticate(&renamed, &TrustedKey::built_in()).is_err());
+        assert!(authenticate(&renamed, &TrustedKeys::built_in()).is_err());
+    }
+
+    fn status(notes: &str, version: &str) -> &'static str {
+        notes_status(notes, version, &TrustedKeys::built_in()).0
     }
 
     #[test]
@@ -418,22 +476,22 @@ mod tests {
             notes.starts_with("### Added\n\n- A thing.\n\n<!-- kassiber-signed-manifest:begin -->")
         );
         assert_eq!(block_from_notes(&notes, "1.0.0-alpha.2"), Some(real()));
-        assert_eq!(notes_status(&notes, "1.0.0-alpha.2").0, "verified");
+        assert_eq!(status(&notes, "1.0.0-alpha.2"), "verified");
         // GitHub's web editor stores CRLF; the signed bytes are LF.
         assert_eq!(
-            notes_status(&notes.replace('\n', "\r\n"), "1.0.0-alpha.2").0,
+            status(&notes.replace('\n', "\r\n"), "1.0.0-alpha.2"),
             "verified"
         );
         let again = notes_with_block(&notes, &real()).unwrap();
         assert_eq!(again, notes);
         assert_eq!(again.matches(BLOCK_BEGIN).count(), 1);
         // The tag names the version the signed manifest must carry.
-        assert_eq!(notes_status(&notes, "1.0.0-alpha.3").0, "invalid");
-        assert_eq!(notes_status("just notes", "1.0.0-alpha.2").0, "missing");
+        assert_eq!(status(&notes, "1.0.0-alpha.3"), "invalid");
+        assert_eq!(status("just notes", "1.0.0-alpha.2"), "missing");
         let tampered = notes.replace("b46be99a", "b46be99b");
-        assert_eq!(notes_status(&tampered, "1.0.0-alpha.2").0, "invalid");
+        assert_eq!(status(&tampered, "1.0.0-alpha.2"), "invalid");
         let one_block = notes.replacen(FENCE_OPEN, "", 1);
-        assert_eq!(notes_status(&one_block, "1.0.0-alpha.2").0, "missing");
+        assert_eq!(status(&one_block, "1.0.0-alpha.2"), "missing");
         // A start marker without its end is refused rather than cutting the notes after it.
         let torn = format!("{BLOCK_BEGIN}\nhalf a block\n\n### Fixed\n\n- Keep me.\n");
         assert_eq!(notes_with_block(&torn, &real()), None);
@@ -456,8 +514,29 @@ mod tests {
             signature: None,
             public_key: None,
             fingerprint: None,
+            discover_siblings: true,
             update_check,
         }
+    }
+
+    #[test]
+    fn download_cannot_substitute_a_valid_sibling_for_the_clicked_signature() {
+        let dir = scratch("offer-only");
+        let mut clicked = real();
+        std::fs::write(dir.join(&clicked.name), &clicked.manifest).unwrap();
+        std::fs::write(
+            dir.join(format!("{}.sig", clicked.name)),
+            &clicked.signature,
+        )
+        .unwrap();
+        clicked.signature.clear();
+        let dmg = dir.join("kassiber-macos-arm64.dmg");
+        std::fs::write(&dmg, b"not the release").unwrap();
+        let mut offer = inputs(Some(clicked));
+        offer.discover_siblings = false;
+        let error = verify_download_auto(&dmg.to_string_lossy(), offer).unwrap_err();
+        assert_eq!(error.code, "release_signature_verification_failed");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A broken same-named copy beside the download does not hide the cached manifest. The fake
