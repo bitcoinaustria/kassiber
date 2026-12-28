@@ -1139,6 +1139,37 @@ fn a_later_version_keeps_the_stored_price_and_every_exclusion() {
 }
 
 #[test]
+fn shared_chain_hash_does_not_merge_different_ledger_accounts_across_wallets() {
+    let desk = fresh_book();
+    let a = format!("Operation Date,Currency Ticker,Operation Type,Operation Amount,Operation Fees,Operation Hash,Account Name\n2025-01-02T10:00:00Z,BTC,IN,0.10,0,{},Main Account\n","a".repeat(64));
+    one_by_one(&desk, &[&a]);
+    let other = folder(&desk, &[&a.replace("Main Account", "Second Account")]);
+    let receipt = import(&desk, json!([other]), json!([{"index":1,"wallet":"new"}]));
+    assert_eq!(receipt["imported"], 1, "{receipt}");
+    assert_eq!(counted(&desk), (2, 20_000_000_000));
+    assert_eq!(desk.tables()["wallets"].len(), 2);
+}
+
+#[test]
+fn skipped_ledger_receipts_cannot_claim_a_second_occurrence() {
+    let desk = fresh_book();
+    let first = one_by_one(&desk, &[LEDGER_IN]);
+    let wallet = &first["items"][0]["wallet_id"];
+    let row = LEDGER_IN.lines().nth(1).unwrap();
+    let a = format!("{LEDGER_IN}{}\n", row.replace("01-02", "01-03"));
+    let b = format!("{LEDGER_IN}{row}\n{}\n", row.replace("01-02", "01-04"));
+    let path = folder(&desk, &[&a, &b]);
+    let receipt = import(
+        &desk,
+        json!([path]),
+        json!([{"index":1,"wallet":wallet},{"index":2,"wallet":"new"}]),
+    );
+    assert_eq!(receipt["imported"], 3, "{receipt}");
+    assert_eq!(waiting(&desk).len(), 1, "{receipt}");
+    assert_eq!(counted(&desk).0, 3);
+}
+
+#[test]
 fn ledger_live_smart_import_preserves_equal_outputs_to_two_accounts() {
     let head = "Operation Date,Currency Ticker,Operation Type,Operation Amount,Operation Fees,Operation Hash,Account Name";
     let a = format!(

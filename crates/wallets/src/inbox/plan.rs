@@ -969,16 +969,14 @@ impl Planner<'_> {
                 }
             }
         };
-        // What is stored for review holds no coins.
-        if let (Some(wallet), Some(reading), false) = (
-            &effect.wallet,
-            &step.file.reading,
-            step.file.format.evidence() || step.nothing,
-        ) {
-            let mut apart = step.file.repeats.clone();
-            apart.extend(step.file.held.keys());
-            let records = &reading.records;
-            (self.claims).extend(wallet, step.index, step.file.format, records, &apart);
+        if let Some(batch) = effect.batch.as_deref().filter(|_| {
+            !step.file.format.evidence()
+                && !step.nothing
+                && step.file.reading.is_some()
+                && effect.item["imported"].as_u64().unwrap_or_default() > 0
+        }) {
+            self.claims
+                .read_counted(self.conn, self.profile, Some((batch, step.index)))?;
         }
         if !step.file.keep {
             step.file.reading = None;
