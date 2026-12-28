@@ -70,6 +70,7 @@ fn supported() -> BTreeSet<String> {
 fn core_file_hints_are_local_desktop_only() {
     let kind = "ui.backends.core_files";
     assert!(desktop_allowlist().contains(kind));
+    assert!(!desktop_allowlist().contains("ui.backends.detect_core"));
     assert!(supported().contains(kind));
     assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
     assert!(kassiber_ai::get_tool(kind).is_none());
