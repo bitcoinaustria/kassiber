@@ -22,8 +22,8 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
     trades::trade(
         &r.key("type"),
         r.get("creation date"),
-        r.leg("market amount", "market currency")?,
-        r.leg("base amount", "base currency")?,
+        r.unsigned_leg("market amount", "market currency")?,
+        r.unsigned_leg("base amount", "base currency")?,
         cost(r.get("base fee"), r.get("base currency"))?,
     )
     .map(|e| e.reference(r.get("trade id")))

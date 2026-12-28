@@ -47,8 +47,8 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
     let event = trades::trade(
         &r.key("action"),
         &order_date(r.get("orderdate"))?,
-        r.leg("quantity", "asset")?,
-        r.leg("principalamount", "pricecurrency")?,
+        r.unsigned_leg("quantity", "asset")?,
+        r.unsigned_leg("principalamount", "pricecurrency")?,
         cost(r.get("fees"), r.get("pricecurrency"))?,
     )?;
     Ok(event.reference(r.get("orderid")))

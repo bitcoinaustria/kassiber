@@ -24,9 +24,12 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
     let event = trades::trade(
         &r.key("transaction_type"),
         r.get("datetime"),
-        leg(&trades::ungroup(r.get("amount"))?, r.get("amount_currency"))?,
         leg(
-            &trades::ungroup(r.get("total"))?,
+            &trades::ungroup(unsigned(r.get("amount"))?)?,
+            r.get("amount_currency"),
+        )?,
+        leg(
+            &trades::ungroup(unsigned(r.get("total"))?)?,
             r.get("trade_price_currency"),
         )?,
         fee(&trades::ungroup(r.get("fee"))?, r.get("fee_currency"))?,
