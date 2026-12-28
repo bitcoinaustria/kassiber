@@ -222,7 +222,39 @@ fn price_and_total_must_agree_for_a_trade() {
 }
 
 #[test]
+fn malformed_named_fees_remain_visible_on_replay() {
+    for name in ["Fee BTC", "Fee", "Gebühr BTC", "Commission"] {
+        let csv = format!("Date,Type,Amount BTC,{name}\n2025-01-01,Withdrawal,0.1,bad\n");
+        let preview = suggest(&csv);
+        for answer in [&preview, &ask(&csv, preview["plan"].clone(), &euro())] {
+            assert_eq!(field(answer, 3), "fee", "{answer}");
+            assert_eq!(booked(answer, "status"), ["error"]);
+            assert_eq!(booked(answer, "reason"), ["fee"]);
+        }
+    }
+}
+
+#[test]
+fn an_explicit_midnight_in_a_csv_is_an_instant_even_at_year_end() {
+    let csv = "Date,Type,Amount BTC\n2025-01-01 00:00:00,Deposit,0.01\n2025-07-01 00:00:00,Deposit,0.02\n";
+    let preview = answered(csv, "timezone", json!("Europe/Vienna"));
+    assert_eq!(
+        booked(&preview, "date"),
+        ["2024-12-31T23:00:00Z", "2025-06-30T22:00:00Z"]
+    );
+    assert_eq!(
+        booked(&suggest(&csv.replace(" 00:00:00", "")), "date"),
+        ["2025-01-01", "2025-07-01"]
+    );
+}
+
+#[test]
 fn a_fee_is_counted_once() {
+    assert!(
+        suggest("Date,Type,Amount BTC\n2025-01-02,Deposit,0.01\n")["booked"][0]
+            .get("total")
+            .is_none()
+    );
     // Nothing says whether 601.20 holds the fee.
     let open = suggest(FEE);
     assert_eq!(questions(&open), ["fee_included"]);
@@ -236,6 +268,16 @@ fn a_fee_is_counted_once() {
         values_of(FEE, &plan(false)),
         [json!("602.40"), json!("597.60")]
     );
+    for included in [true, false] {
+        let plan = plan(included);
+        let preview = ask(FEE, plan.clone(), &euro());
+        assert_eq!(
+            json!(booked(&preview, "total")),
+            json!(values_of(FEE, &plan))
+        );
+        assert_eq!(preview["rows"][0]["cells"][3], "601.20");
+        assert_eq!(preview["rows"][1]["cells"][3], "598.80");
+    }
     // The price settles it, whatever the header says.
     let inside =
         "Date,Side,Quantity BTC,Price EUR,Total,Fee\n2025-01-02,buy,0.01,60000,601.20,1.20\n";
