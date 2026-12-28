@@ -1254,9 +1254,10 @@ fn copy_to(app: &mut App, book: &Saved, dest: &std::path::Path) -> Result<(), St
 }
 
 fn copy_pdf(app: &mut App, book: &Saved, dest: &std::path::Path) -> Result<Saved, String> {
-    if !dest
-        .extension()
-        .is_some_and(|s| s.eq_ignore_ascii_case("pdf"))
+    if super::has_report_extension(dest)
+        && !dest
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("pdf"))
     {
         return Err(t("reports:print.pdfOnly"));
     }
@@ -3061,14 +3062,15 @@ mod tests {
 
     fn book_with_pdf() -> (App, std::path::PathBuf, std::path::PathBuf) {
         let mut app = summary_app();
-        let root = crate::persist::file::temp_dir("print");
+        let root = tempfile::tempdir().unwrap().keep();
         let folder = root.join("exports/reports");
         std::fs::create_dir_all(&folder).unwrap();
         let file = folder.join("summary.pdf");
         std::fs::write(&file, b"not a PDF, never read").unwrap();
         app.daemon = crate::daemon::Supervisor::new(crate::daemon::Launch {
             data_root: Some(root.join("data")),
-            explicit_root: true,
+            // These tests inject replies. Keep the supervisor blocked even with a local CLI build.
+            explicit_root: false,
             bin_flag: None,
             binary: "kassiber".into(),
             env: vec![],
@@ -3076,6 +3078,24 @@ mod tests {
         (app, root, file)
     }
 
+    #[test]
+    fn inferred_extensions_never_overwrite_an_unconfirmed_destination() {
+        let (mut app, root, file) = book_with_pdf();
+        let book = Saved::new(file.to_str().unwrap(), true).unwrap();
+        for name in ["Report", "Report 28.12.2026"] {
+            let dest = root.join(name);
+            let final_path = dest.with_added_extension("pdf");
+            assert_eq!(
+                copy_pdf(&mut app, &book, &dest).unwrap().path,
+                final_path.canonicalize().unwrap()
+            );
+            std::fs::write(&final_path, b"keep").unwrap();
+            assert!(copy_pdf(&mut app, &book, &dest).is_err());
+            assert_eq!(std::fs::read(&final_path).unwrap(), b"keep");
+        }
+        assert!(copy_pdf(&mut app, &book, &root.join("Report.csv")).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn only_export_shows_progress_then_open_even_with_a_pdf_receipt() {
         use crate::app::tests::{answer, answer_error, inject};

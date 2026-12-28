@@ -163,16 +163,21 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, s: &Snapshot, x: &hm::Extras, 
     };
 
     let fig = 1.75;
-    let mut head = row().w_full().min_w(0.0).gap(tk.r(0.5)).items_end().child(
-        sensitive(
-            c.value_label(built.total_btc, total_value),
-            frame::figure(tk, fig),
-            tk.fg,
-            hide,
-        )
-        .truncate()
-        .min_w(0.0),
-    );
+    let mut head =
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(tk.r(0.5))
+            .items_end()
+            .child(crate::ui::motion::figure(
+                tk,
+                &c.key("holdings-total"),
+                c.value_label(built.total_btc, total_value),
+                frame::figure(tk, fig),
+                tk.fg,
+                hide,
+                slot.w,
+            ));
     // Tile and chart already say when the basis is incomplete, and a book-wide figure does not
     // belong beside a filtered total.
     if !btc_mode && issue.is_none() && !filtered {

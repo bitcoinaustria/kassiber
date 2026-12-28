@@ -134,9 +134,16 @@ pub fn view(app: &App, tk: &Tk, c: &Conn, chart_w: f32) -> El {
                 btc(change, 8, true)
             };
             head_left = head_left.child(
-                text(delta)
-                    .font(tk.tsm(500.).features("'tnum' 1"))
-                    .color(ink),
+                // Amounts are never drawn here while they are hidden (above).
+                crate::ui::motion::figure(
+                    tk,
+                    "wd-history-change",
+                    delta,
+                    tk.tsm(500.).features("'tnum' 1"),
+                    ink,
+                    false,
+                    f32::INFINITY,
+                ),
             );
         }
         let period = if visible.len() > 1 {
@@ -171,8 +178,8 @@ pub fn view(app: &App, tk: &Tk, c: &Conn, chart_w: f32) -> El {
             let wallet = d.wallet.clone();
             let generation = d.generation;
             chips = chips.child(
-                crate::ui::chip(tk, &format!("wd-range-{}", o.key()), &name, on).on_press(
-                    move |a: &mut App| {
+                crate::ui::chip_of(tk, "wd-ranges", &format!("wd-range-{}", o.key()), &name, on)
+                    .on_press(move |a: &mut App| {
                         if !a.locked
                             && !a.prefs.hide_sensitive()
                             && generation == a.book_generation
@@ -186,8 +193,7 @@ pub fn view(app: &App, tk: &Tk, c: &Conn, chart_w: f32) -> El {
                         {
                             series::choose(a, o);
                         }
-                    },
-                ),
+                    }),
             );
         }
         head = head.child(chips);
@@ -292,9 +298,15 @@ fn chart(
         hgt,
         &plot::Plot {
             key: "wd-history",
+            picture: format!(
+                "{}-{}",
+                app.wallets.detail.range.key(),
+                if fiat { "fiat" } else { "btc" }
+            ),
             values: &values,
             ticks: &ticks,
             color,
+            still: app.shell.marks.reduced_motion(),
             hover: app.wallets.detail.hist_hover,
             hovered: |a| &mut a.wallets.detail.hist_hover,
             axis: &label,
