@@ -66,7 +66,7 @@ fn secret_field(json: &str) -> bool {
 /// A workbook's one provider table, read as the cells store it. Empty and
 /// note sheets, links, comments and titles above the table are left aside.
 /// What could change an amount or hide a row leaves the file to the mapping.
-fn spreadsheet(book: workbook::Workbook, skip: bool, path: &Path) -> Candidate {
+fn spreadsheet(book: workbook::Workbook, skip: bool, path: &Path, zone: Option<&str>) -> Candidate {
     use workbook::{SheetKind, SheetState};
     let mapping = || Candidate::ask(Format::Ledger.name(), "map_columns");
     if workbook::Artifacts::extract(&book).holds_signing_material(&book, signing_material) {
@@ -139,7 +139,7 @@ fn spreadsheet(book: workbook::Workbook, skip: bool, path: &Path) -> Candidate {
             ..mapping().with_rows(records.len() - 1)
         };
     }
-    let candidate = table(None, records, skip, path);
+    let candidate = table(None, records, skip, path, zone);
     if candidate.format == "unknown" && candidate.status != "blocked" {
         return mapping();
     }
@@ -181,9 +181,10 @@ pub(super) fn matched_table(
     bytes: &[u8],
     plan: &table_match::Plan,
     memory: &table_match::Memory,
+    zone: Option<&str>,
 ) -> Result<Candidate, AppError> {
     if plan.repair.is_some() {
-        let (mut candidate, _) = repair::repaired(bytes, path, plan, false)?;
+        let (mut candidate, _) = repair::repaired(bytes, path, plan, false, zone)?;
         if candidate.status != "ready" || plan.edits.is_empty() {
             return Err(super::super::preview_stale("corrections"));
         }
@@ -212,12 +213,21 @@ pub(super) fn matched_table(
 }
 
 pub(super) fn inspect(bytes: &[u8], skip: bool, path: &Path) -> Candidate {
+    inspect_in_zone(bytes, skip, path, None)
+}
+
+pub(super) fn inspect_in_zone(
+    bytes: &[u8],
+    skip: bool,
+    path: &Path,
+    zone: Option<&str>,
+) -> Candidate {
     if has_zip_header(bytes) {
         let Ok(book) = workbook::Workbook::spreadsheet_bytes(bytes.to_vec(), ".xlsx".to_owned())
         else {
             return Candidate::blocked("unsupported_archive");
         };
-        return spreadsheet(book, skip, path);
+        return spreadsheet(book, skip, path, zone);
     }
     if bytes.starts_with(b"%PDF-")
         || bytes.starts_with(b"\x89PNG\r\n\x1a\n")
@@ -226,7 +236,7 @@ pub(super) fn inspect(bytes: &[u8], skip: bool, path: &Path) -> Candidate {
         return Candidate::ask("document", "review_evidence");
     }
     match csv::utf8(bytes) {
-        Ok(text) => classify_text(text, skip, path),
+        Ok(text) => classify_text(text, skip, path, zone),
         Err(_) => latin1_statement(bytes),
     }
 }
@@ -236,7 +246,7 @@ pub(super) fn inspect(bytes: &[u8], skip: bool, path: &Path) -> Candidate {
 fn latin1_statement(bytes: &[u8]) -> Candidate {
     if !bytes.contains(&0) {
         let text: String = bytes.iter().map(|&b| char::from(b)).collect();
-        let item = classify_text(&zeroize::Zeroizing::new(text), false, Path::new(""));
+        let item = classify_text(&zeroize::Zeroizing::new(text), false, Path::new(""), None);
         if is_statement(item.format) {
             return item;
         }
@@ -244,7 +254,7 @@ fn latin1_statement(bytes: &[u8]) -> Candidate {
     Candidate::blocked("opaque_backup")
 }
 
-fn classify_text(text: &str, skip: bool, path: &Path) -> Candidate {
+fn classify_text(text: &str, skip: bool, path: &Path, zone: Option<&str>) -> Candidate {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return unknown();
@@ -301,7 +311,7 @@ fn classify_text(text: &str, skip: bool, path: &Path) -> Candidate {
     if json || !text.contains([',', ';', '\t', '|']) {
         return unknown();
     }
-    delimited(text, skip, path)
+    delimited(text, skip, path, zone)
 }
 
 fn wasabi(text: &str, count: usize) -> Candidate {
@@ -335,7 +345,7 @@ fn table_hash(records: &[Vec<String>]) -> [u8; 32] {
     hash.finalize().into()
 }
 
-fn delimited(text: &str, skip: bool, path: &Path) -> Candidate {
+fn delimited(text: &str, skip: bool, path: &Path, zone: Option<&str>) -> Candidate {
     // Bitpanda writes the owner's name and email address above its header.
     let text = bitpanda::table(text).unwrap_or(text);
     let mut records = Vec::new();
@@ -356,7 +366,7 @@ fn delimited(text: &str, skip: bool, path: &Path) -> Candidate {
             _ => Candidate::blocked("limit"),
         };
     }
-    table(Some(text), records, skip, path)
+    table(Some(text), records, skip, path, zone)
 }
 
 #[path = "repair.rs"]
@@ -540,7 +550,13 @@ fn bank(names: &BTreeSet<String>) -> bool {
             || names.iter().any(|name| name.starts_with("betrag (")))
 }
 
-fn table(text: Option<&str>, mut records: Vec<Vec<String>>, skip: bool, path: &Path) -> Candidate {
+fn table(
+    text: Option<&str>,
+    mut records: Vec<Vec<String>>,
+    skip: bool,
+    path: &Path,
+    zone: Option<&str>,
+) -> Candidate {
     let total = records.len();
     records.retain(|r| r.iter().any(|cell| !cell.trim().is_empty()));
     // Its other reader does not know those names, so no path is saved for it.
@@ -684,7 +700,7 @@ fn table(text: Option<&str>, mut records: Vec<Vec<String>>, skip: bool, path: &P
             Candidate::ask(format.name(), "choose_timezone").with_rows(count)
         } else {
             let text = rewritten.as_deref().or(own).unwrap_or_default();
-            validate(format, text, &records)
+            validate(format, text, &records, zone)
         };
         if !retried
             && item.reason == "map_columns"
@@ -756,7 +772,8 @@ pub(super) fn one_by_one(format: Format) -> bool {
 
 /// Reads the whole export the way an import will, for the widest assets it
 /// can keep. A row no reader understands is named, never dropped.
-fn validate(format: Format, text: &str, records: &[Vec<String>]) -> Candidate {
+fn validate(format: Format, text: &str, records: &[Vec<String>], zone: Option<&str>) -> Candidate {
+    let clock = Clock::new(zone);
     let count = records.len() - 1;
     let attempt = |scope| {
         let input = Input {
@@ -764,7 +781,7 @@ fn validate(format: Format, text: &str, records: &[Vec<String>]) -> Candidate {
             table: format.migration().then_some(records),
         };
         let target = tax_platform::Target { scope, wallet: "" };
-        read(format, input, Some(target))
+        read_with_clock(format, input, Some(target), &clock)
     };
     let skips = |reading: &Reading| {
         reading
@@ -783,6 +800,9 @@ fn validate(format: Format, text: &str, records: &[Vec<String>]) -> Candidate {
     };
     let reading = match reading {
         Ok(reading) => reading,
+        Err(error) if error.code == "choose_timezone" => {
+            return Candidate::ask(format.name(), "choose_timezone").with_rows(count);
+        }
         Err(error) => {
             let (row, reason) = issues::locate(format, records, &error);
             return Candidate::issue(format, count, row, reason);
@@ -809,6 +829,7 @@ fn validate(format: Format, text: &str, records: &[Vec<String>]) -> Candidate {
     };
     Candidate {
         reading: Some(reading),
+        clock,
         crypto,
         ..Candidate::new(format.name(), "ready", reason).with_rows(count)
     }

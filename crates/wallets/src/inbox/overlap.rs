@@ -2,8 +2,8 @@
 //! Only complete receipts from the same reader can reconcile repeated
 //! movements in one slot without individual review.
 use super::super::{
-    dec, exchange_api, integer_or_zero, repeat, string, synthetic_csv_identity, Decimal, Fields,
-    Format,
+    dec, exchange_api, history::SwapVenue, integer_or_zero, repeat, string, synthetic_csv_identity,
+    Decimal, Fields, Format,
 };
 use super::same::near;
 use super::Normal;
@@ -83,6 +83,7 @@ impl Reference {
 /// What one stored or incoming movement says, in every reader's own words
 /// reduced to the same terms.
 pub(super) struct Terms {
+    venue: Option<SwapVenue>,
     pub source: String,
     account: String,
     pub reference: String,
@@ -166,6 +167,7 @@ impl Terms {
             }
         };
         Some(Self {
+            venue: SwapVenue::of(fields),
             source,
             account,
             reference,
@@ -229,9 +231,11 @@ impl Terms {
     /// The same provider lists the two under different ids or accounts.
     pub(super) fn separate(&self, other: &Terms) -> bool {
         let differ = |a: &str, b: &str| !a.is_empty() && !b.is_empty() && a != b;
-        self.source == other.source
-            && !self.source.is_empty()
-            && (differ(&self.reference, &other.reference) || differ(&self.account, &other.account))
+        SwapVenue::distinct(self.venue.as_ref(), other.venue.as_ref())
+            || self.source == other.source
+                && !self.source.is_empty()
+                && (differ(&self.reference, &other.reference)
+                    || differ(&self.account, &other.account))
     }
 
     /// The same coins, whether an amount includes its fee or not and whatever
@@ -284,7 +288,8 @@ impl Comparison {
         let mut conflict = false;
         for (different, reason) in [
             (
-                (!a.source.is_empty() && !b.source.is_empty() && a.source != b.source)
+                SwapVenue::distinct(a.venue.as_ref(), b.venue.as_ref())
+                    || (!a.source.is_empty() && !b.source.is_empty() && a.source != b.source)
                     || (!a.account.is_empty() && !b.account.is_empty() && a.account != b.account),
                 "source",
             ),
