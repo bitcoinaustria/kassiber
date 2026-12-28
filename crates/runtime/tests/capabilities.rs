@@ -302,6 +302,8 @@ fn tables_match_python() {
             "ui.transactions.export_csv",
         ),
         ("ui.reports.preview_layout", "ui.reports.wealth_preview"),
+        ("ui.reports.prepare_proof", "ui.reports.preview_layout"),
+        ("ui.reports.proof.cancel", "ui.reports.preview_layout"),
         ("ui.reports.wealth_preview", "ui.reports.exit_tax_preview"),
         (
             "ui.reports.export_wealth_pdf",

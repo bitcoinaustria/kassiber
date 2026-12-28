@@ -229,6 +229,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.reports.capital_gains ui.reports.summary ui.reports.balance_sheet
     ui.reports.portfolio_summary ui.reports.tax_summary
     ui.reports.balance_history ui.reports.exit_tax_preview ui.reports.wealth_preview ui.reports.preview_layout
+    ui.reports.prepare_proof ui.reports.proof.cancel
     ui.transfers.review_context ui.transactions.review_context
     ui.report.blockers
     ui.rates.latest ui.attachments.add ui.attachments.copy

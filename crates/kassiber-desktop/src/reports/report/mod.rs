@@ -19,6 +19,7 @@ pub(crate) use country::disclosure;
 pub mod extra;
 mod files;
 pub mod model;
+pub(crate) mod preparation;
 pub(crate) mod print;
 mod view;
 mod widgets;
@@ -230,6 +231,7 @@ pub struct Ui {
     export_full_report: bool,
     /// A Kassiber Proof for the next save.
     include_proof: bool,
+    preparation: Option<preparation::Preparation>,
     export_privacy: bool,
     export_contents: print::Contents,
     /// The year the running export belongs to (fixed at its start).
@@ -383,6 +385,7 @@ fn step(app: &mut App) -> bool {
         .map(str::to_owned);
     if book.is_some() && app.reports.report.book.is_some() && book != app.reports.report.book {
         super::compare::clear(app);
+        preparation::cancel(app);
         let ui = std::mem::take(&mut app.reports.report);
         app.reports.report = Ui {
             active: ui.active,
@@ -620,6 +623,7 @@ pub fn on_any_reply(app: &mut App, tag: &str, _r: &Reply) {
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
+        "reports.report.prepare_proof" => preparation::reply(app, r),
         "reports.report.coverage" => {
             let period = r.data["period_end"].as_str().map(str::to_owned);
             let shown = crate::wallets::coverage::report_shown(app, &r.data);
@@ -782,6 +786,10 @@ pub fn set_case_scope(app: &mut App, on: bool) {
 
 /// `handleYearChange`: writes `?year=` in place (`history.replaceState`) and loads that year.
 pub fn set_year(app: &mut App, year: i32) {
+    if effective_year(app) != Some(year) {
+        preparation::cancel(app);
+        app.reports.report.include_proof = false;
+    }
     app.reports.report.popup = None;
     app.reports.report.year = Some(year);
     app.route.0 = format!("/reports?year={year}");
@@ -827,7 +835,9 @@ pub fn today_iso() -> String {
 
 /// `handleExport`: the daemon writes the file into the book's exports folder.
 pub fn export(app: &mut App, fmt: Fmt) {
-    export_with_draft(app, fmt, false);
+    if app.reports.report.dialog == Some(fmt) {
+        export_with_draft(app, fmt, false);
+    }
 }
 
 /// Re-run a blocked report export explicitly as a watermarked draft (`draft: true`).
@@ -897,7 +907,15 @@ fn send_export(
     mut args: Value,
 ) {
     let ui = &mut app.reports.report;
-    apply_proof_options(ui, kind, draft, &mut args);
+    // A changed book or a withdrawn readiness verdict cannot silently
+    // turn the selected proof into a different export.
+    if ui.include_proof && (!can_prove(ui, kind, draft) || preparation::changed_book(app)) {
+        preparation::invalidate(app);
+        return;
+    }
+    apply_proof_options(&mut app.reports.report, kind, draft, &mut args);
+    preparation::claim(app, kind, &mut args);
+    let ui = &mut app.reports.report;
     ui.status = None;
     ui.funds_pdf = None;
     ui.dialog_press = None;
@@ -1476,7 +1494,7 @@ fn scene_export(a: &mut App, fmt: Fmt) {
         eprintln!("report export scene timed out waiting for journal readiness");
         return;
     }
-    export(a, fmt);
+    export_with_draft(a, fmt, false);
     if a.reports.report.active.is_none() {
         eprintln!("report export scene could not dispatch an export");
         return;

@@ -1214,6 +1214,8 @@ projections stay Python. Progress and remaining work for this slice:
   the same calculations in the proof guest.
 - [x] Offer offline verification from Welcome and the Reports toolbar, and
   explain the offline check on the proof page.
+- [x] Start a local tax report proof on selection, keep it in memory during
+  review and recheck the book on Save. Discard abandoned work.
 - [ ] Replace what the sender claims by evidence, in this order (owner,
   2026-12-25, after a second agent's vibe check):
   1. [x] [Coins held since before a day](docs/reference/kassiber-proof.md#coins-held-since-before-a-day),

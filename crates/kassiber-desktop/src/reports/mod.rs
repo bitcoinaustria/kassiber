@@ -109,6 +109,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     changed |= compare::poll(app, tx);
     changed |= ledger::poll(app, tx);
     changed |= report::print::poll(app, tx);
+    changed |= report::preparation::sync(app);
     changed |= diag::poll(app, tx);
     changed |= books::poll(app, tx);
     changed |= plan::poll(app, tx);
@@ -126,6 +127,7 @@ pub fn on_leave(app: &mut App, from: &str) {
         ledger::leave(app, from);
     } else if report::owns(from) {
         books::settings::sale::close(app);
+        report::preparation::cancel(app);
         app.reports.report.leave();
     } else if diag::owns(from) {
         diag::leave(app, from);

@@ -406,6 +406,19 @@ fn selection(app: &App, form: Form) -> Option<Selection> {
         year,
     })
 }
+/// Use the options on the displayed PDF, including any one-file name grant.
+pub(super) fn proof_options_for_save(app: &App) -> Option<(&'static str, Value)> {
+    let p = active(app)?;
+    let Form::Report(fmt, false) = p.selection.form else {
+        return None;
+    };
+    if !matches!(p.export, Export::Idle) || p.viewer.failed() {
+        return None;
+    }
+    let (kind, _) = super::form_request(app, fmt, p.selection.year, false);
+    Some((kind, p.options.clone()))
+}
+
 fn active(app: &App) -> Option<&Preview> {
     let p = app.reports.print.as_ref()?;
     if p.embedded
@@ -521,6 +534,17 @@ fn embedded(app: &App) -> Option<&Preview> {
 pub(super) fn dismiss_inline(app: &mut App) {
     if app.reports.print.as_ref().is_some_and(|p| p.embedded) {
         close(app)
+    }
+}
+
+pub(super) fn dismiss_report(app: &mut App) {
+    if app
+        .reports
+        .print
+        .as_ref()
+        .is_some_and(|p| matches!(p.selection.form, Form::Report(..)))
+    {
+        close(app);
     }
 }
 
@@ -2686,6 +2710,44 @@ mod tests {
             rt.frame(1. / 60.);
             assert!(rt.find(key).is_none());
         }
+    }
+
+    #[test]
+    fn proof_uses_the_one_pdf_disclosure_and_never_enters_layout_reads() {
+        let mut app = summary_app();
+        let ui = &mut app.reports.report;
+        ui.reports.insert(
+            2026,
+            crate::app::Load::Ready(json!({"year":2026,"jurisdictionCode":"AT"})),
+        );
+        ui.blockers = crate::app::Load::Ready(json!({"ready":true,"proof":true}));
+        ui.dialog = Some(Fmt::Pdf);
+        assert!(sync_dialog(&mut app));
+        assert!(!super::super::preparation::sync(&mut app));
+        app.reports.report.include_proof = true;
+        assert!(super::super::preparation::sync(&mut app));
+        let args = &app.sent.last().unwrap().1;
+        assert_eq!(args["export"], "ui.reports.export_austrian_e1kv_pdf");
+        assert_eq!(
+            args["options"],
+            json!({"proof":true,"year":2026,"privacy_mode":true,"include_snapshot":false})
+        );
+        toggle_names(&mut app);
+        assert!(super::super::preparation::sync(&mut app));
+        let args = &app.sent.last().unwrap().1;
+        assert_eq!(args["options"]["privacy_mode"], false);
+        assert!(!app.reports.report.include_identifiers);
+        for (_, args) in app
+            .sent
+            .iter()
+            .filter(|(k, _)| k == "ui.reports.preview_layout")
+        {
+            assert!(args["options"].get("proof").is_none());
+        }
+        super::super::set_year(&mut app, 2025);
+        assert_eq!(app.sent.last().unwrap().0, "ui.reports.proof.cancel");
+        assert!(!app.reports.report.include_proof);
+        assert!(!super::super::preparation::sync(&mut app));
     }
 
     #[test]

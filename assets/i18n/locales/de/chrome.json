@@ -622,6 +622,8 @@
       "proofProgressTitle": "Kassiber Proof",
       "proofProgress": "Wird lokal erstellt…",
       "proofReady": "Beweis erstellt",
+      "proofPreparing": "Beweis wird lokal erstellt…",
+      "proofRetry": "Beim Speichern erneut versuchen",
       "proofShow": "Beweisanimation anzeigen",
       "proofHide": "Beweisanimation ausblenden",
       "proofSigned": "Programm von Kassiber freigegeben",
@@ -677,7 +679,7 @@
       "proofNewer": "Dieser Beweis ist neuer als dein Kassiber",
       "proofNoProgram": "Diese Version kann keine Beweise prüfen",
       "proofUpdate": "Aktualisiere Kassiber und prüfe erneut.",
-      "proofInfoReport": "Kassiber prüft die Beträge im vollständigen PDF samt Steuertabellen, die Summen in Tabellenexporten oder die Werte im Steuerformular. Der Beweis entsteht auf diesem Gerät.",
+      "proofInfoReport": "Kassiber prüft die Beträge im vollständigen PDF samt Steuertabellen, die Summen in Tabellenexporten oder die Werte im Steuerformular. Mit der Auswahl beginnt die Berechnung auf diesem Gerät. Erst beim Speichern werden Dateien geschrieben.",
       "proofInfoFunds": "Beweist den Weg der Coins in der Blockchain. Der Beweis zeigt nur die TXID der Einzahlung. Fragt fehlende Transaktionen und Blöcke beim Server deiner Wallet ab."
     },
     "causeCount": "{{cause}} ({{count}})",

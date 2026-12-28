@@ -16,6 +16,16 @@ current behavior, not a long-term contract.
 
 ## Kassiber Proof
 
+Selecting **Include Kassiber Proof** in the desktop tax report dialog
+starts a local calculation. Opening the book or viewing the report alone
+does not start it. The daemon holds the rendered report, proof and private
+calculation inputs in memory for that selection. Only Save publishes the
+files, after a fresh book check. Dismissing the dialog, withdrawing the
+selection, locking, switching books or quitting discards unclaimed work.
+Changing disclosure options invalidates the previous result. This background
+work makes no network requests. Source-of-funds proofs remain a separate
+export action with the network rules below.
+
 An ordinary export makes no proof. On request, a [Kassiber Proof](kassiber-proof.md)
 of a tax report discloses the country's rules, the method and, for each tax
 year, proceeds, cost basis, gain and what paid network fees realized. A full

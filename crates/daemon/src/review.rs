@@ -314,6 +314,7 @@ impl Previews {
                 done(outcome)
             })
             .map_err(|_| AppError::new("internal_error", "Could not start the request"))?;
+        self.running.retain(|run| !run.worker.is_finished());
         self.running.push(Running {
             cancelled,
             ended,
@@ -336,7 +337,7 @@ impl Daemon {
         let Some(job) = self.book_mut()?.proof_export_job(kind, args)? else {
             return Ok(None);
         };
-        if self.proofs.busy() {
+        if self.preparations.busy() || self.proofs.busy() {
             return Err(AppError::new(
                 "proof_busy",
                 "Another Kassiber Proof is being made. Try again when it is done.",

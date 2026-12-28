@@ -1965,12 +1965,25 @@ A backend with the program `kassiber-proof` beside it answers `proof: true` in
 source-of-funds PDF export to add a
 [Kassiber Proof](kassiber-proof.md) to that save. A tax proof covers the
 unfiltered book, that of an E 1kv its one year. The response names the carrier in `verify_qr.proof` as `pdf`
-or `png`. Keep the option out of previews. Such a save runs on a worker with a
+or `png`. Keep the option out of `ui.reports.preview_layout`. A save runs on a worker with a
 connection of its own, so its reply can come after those of later requests.
 Only one runs at a time (`proof_busy`). Lock, a project switch and shutdown
 stop it (`proof_stopped`) and leave no file. An export the assistant makes runs
 on the same worker, and stopping the chat stops it too.
 The private request never appears in the response.
+
+Selecting a proof for a local tax report lets the desktop start work before
+Save. It sends `ui.reports.prepare_proof` with a unique string request ID,
+`expected_scope`, the target kind in `export` and the exact save options in
+`options`, including `proof: true`. Only full PDF, XLSX, CSV and Austrian
+E 1kv PDF exports qualify. The reply contains only `{"ready":true}` on
+success. The daemon keeps one result in memory without an open transaction.
+Save sends the normal export request with the same scope and options plus
+`proof_preview` set to the preparation request ID. It consumes the result
+once, waiting on a worker if necessary. A changed selection or calculation
+cannot publish the prepared file. A missing or used ID returns `proof_stale`.
+`ui.reports.proof.cancel` takes the preparation ID in `id` and discards only
+an unclaimed match. Neither preparation nor cancellation is an AI or MCP tool.
 
 Report export kinds write files under the active project's managed
 `exports/reports/` directory and return the written path plus metadata,

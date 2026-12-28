@@ -121,6 +121,7 @@ fn file_row(
 }
 
 pub(super) fn dismiss(a: &mut App) {
+    super::preparation::cancel(a);
     super::print::dismiss_inline(a);
     a.reports.report.popup = None;
     a.reports.report.dialog = None;
@@ -1805,6 +1806,9 @@ pub(super) fn proof_options(app: &App, tk: &Tk, kind: &str) -> Option<El> {
     }
     let chosen = ui.include_proof;
     let label = t("chrome:notifications.feedback.includeProof");
+    let visible = super::preparation::status(app)
+        .map(t)
+        .unwrap_or_else(|| label.clone());
     let option = row()
         .key("rep-include-proof")
         .px(tk.r(0.25))
@@ -1819,9 +1823,10 @@ pub(super) fn proof_options(app: &App, tk: &Tk, kind: &str) -> Option<El> {
         .focusable(true)
         .on_press(move |a: &mut App| {
             a.reports.report.include_proof = !chosen;
+            super::preparation::sync(a);
         })
         .child(checkbox(tk, chosen))
-        .child(text(label.clone()).font(tk.txs(400.)).color(tk.fg));
+        .child(text(visible).font(tk.txs(400.)).color(tk.fg));
     let unsigned = chosen.then(|| crate::verify_qr::unsigned_note(tk));
     Some(
         col()

@@ -3306,7 +3306,7 @@ impl Book for RealBook {
                 .as_ref()
                 .map(|secret| Secret::new(secret.expose().to_owned())),
             identity,
-            backends: self.backends.clone(),
+            backends: proof::is_funds(command).then(|| self.backends.clone()),
             command: command.to_owned(),
             args: args.clone(),
         })))

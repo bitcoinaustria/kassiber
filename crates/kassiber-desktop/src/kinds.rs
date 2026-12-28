@@ -146,6 +146,8 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     // Point-in-time wealth statement (docs/reference/daemon.md).
     "ui.reports.wealth_preview",
     "ui.reports.preview_layout",
+    "ui.reports.prepare_proof",
+    "ui.reports.proof.cancel",
     "ui.reports.export_wealth_pdf",
     "ui.reports.export_wealth_xlsx",
     "ui.reports.export_wealth_csv",

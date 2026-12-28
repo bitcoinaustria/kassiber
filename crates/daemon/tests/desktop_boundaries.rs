@@ -182,11 +182,18 @@ fn raw_transaction_bytes_and_address_labels_are_only_for_the_local_desktop() {
 
 #[test]
 fn only_the_desktop_can_request_report_layouts() {
-    let layout = "ui.reports.preview_layout";
-    assert!(desktop_allowlist().contains(layout));
-    assert!(supported().contains(layout));
-    assert!(!desktop_list("AI_RUNTIME_KINDS").contains(layout));
-    assert!(!read("crates/ai/src/data/catalog.json").contains(layout));
+    for kind in [
+        "ui.reports.preview_layout",
+        "ui.reports.prepare_proof",
+        "ui.reports.proof.cancel",
+    ] {
+        assert!(desktop_allowlist().contains(kind));
+        assert!(supported().contains(kind));
+        assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
+        assert!(!read("crates/ai/src/data/catalog.json").contains(kind));
+        assert!(kassiber_ai::get_tool(kind).is_none());
+        assert!(kassiber_mcp::tools::entry_for(&kassiber_pyjson::PyStr::from(kind)).is_none());
+    }
     let catalog = read("crates/ai/src/data/catalog.json");
     for kind in ["ui.reports.print_page", "ui.source_funds.print_page"] {
         assert!(!supported().contains(kind));

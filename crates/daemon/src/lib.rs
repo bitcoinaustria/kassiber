@@ -182,6 +182,8 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     STORED_BLOCKERS,
     "ui.reports.wealth_preview",
     "ui.reports.preview_layout",
+    "ui.reports.prepare_proof",
+    "ui.reports.proof.cancel",
     "ui.reports.export_wealth_pdf",
     "ui.reports.export_wealth_xlsx",
     "ui.reports.export_wealth_csv",
@@ -691,6 +693,8 @@ pub(crate) struct Daemon {
     previews: review::Previews,
     /// The export with a proof running on a worker, one at a time.
     proofs: review::Previews,
+    preparations: review::Previews,
+    proof_preview: Option<proof_preview::Preview>,
     assistant_proof: Option<review::Awaited>,
 }
 
@@ -727,6 +731,8 @@ impl Daemon {
             chats: Default::default(),
             previews: Default::default(),
             proofs: Default::default(),
+            preparations: Default::default(),
+            proof_preview: None,
             assistant_proof: None,
             connection_reads: Vec::new(),
             assistant_prices: Vec::new(),
@@ -1124,6 +1130,7 @@ impl Daemon {
                     | "ui.wallets.inbox_plan"
                     | "ui.wallets.inbox_apply"
                     | "ui.reports.private_origins"
+                    | "ui.reports.prepare_proof"
                     | kassiber_wallets::transaction_bytes::KIND
                     | kassiber_wallets::payment_path::SIGNERS
                     | kassiber_wallets::labels::KIND
@@ -1386,11 +1393,29 @@ impl Daemon {
                 false,
             ));
         }
+        if kind_text == "ui.reports.proof.cancel" {
+            let payload = self.cancel_preparation(args.as_ref().unwrap_or(&Value::Null))?;
+            return Ok((
+                Some(with_request_id(success(&kind_text, payload), &request_id)),
+                false,
+            ));
+        }
         if reports::KINDS.contains(&kind_text.as_str()) {
             if let Some(locked) = self.open_lazily(&request_id)? {
                 return Ok((Some(locked), false));
             }
+            if kind_text == "ui.reports.prepare_proof" {
+                let scope = checked_scope.ok_or_else(|| {
+                    AppError::new("validation", "Expected book scope is required")
+                })?;
+                self.prepare_proof(args.as_ref().unwrap_or(&Value::Null), scope, &request_id)?;
+                return Ok((None, false));
+            }
             if let Some(args @ Value::Dict(_)) = args.as_ref() {
+                if get(args, "proof_preview").is_some() {
+                    self.save_preparation(&kind_text, args, checked_scope.as_ref(), request_id)?;
+                    return Ok((None, false));
+                }
                 let job = self
                     .proof_job(&kind_text, args)
                     .map_err(|error| report_failure(&kind_text, error))?;
@@ -1731,7 +1756,7 @@ impl Daemon {
                 // Running reads answer before the daemon's last record.
                 self.finish_connections(FinishRead::Cancel)?;
                 self.previews.stop();
-                self.proofs.stop();
+                self.stop_proofs();
                 Ok((
                     Some(with_request_id(
                         success("daemon.shutdown", dict::<&str>([])),
@@ -1805,6 +1830,7 @@ impl Daemon {
                     // book after a switch succeeds.
                     self.agent_access.end_lease(true)?;
                     self.finish_connections(FinishRead::Cancel)?;
+                    self.stop_proofs();
                     self.end_live_updates();
                 }
                 if kind_text == connections::CANCEL {
@@ -2248,7 +2274,7 @@ impl Daemon {
         self.reap_freshness(true)?;
         self.finish_connections(FinishRead::Cancel)?;
         self.previews.stop();
-        self.proofs.stop();
+        self.stop_proofs();
         if let Some(mut book) = self.book.take() {
             if let Err(error) = book.close() {
                 self.book = Some(book);
@@ -2271,7 +2297,7 @@ impl Daemon {
         self.finish_connections(FinishRead::Cancel)?;
         self.reap_freshness(true)?;
         self.previews.stop();
-        self.proofs.stop();
+        self.stop_proofs();
         self.stop_watch_worker(true)?;
         self.analysis.clear();
         if let Some(mut book) = self.book.take() {
@@ -2374,7 +2400,7 @@ impl Daemon {
     fn shutdown_resources(&mut self) {
         let _ = self.finish_connections(FinishRead::Cancel);
         self.previews.stop();
-        self.proofs.stop();
+        self.stop_proofs();
         self.end_live_updates();
         let _ = self.stop_watch_worker(false);
         self.analysis.clear();
@@ -2402,6 +2428,7 @@ mod networks;
 mod offline;
 mod profiles;
 mod projects;
+mod proof_preview;
 mod services;
 mod sources;
 mod views;
