@@ -254,6 +254,19 @@ fn loan_correction_requires_scope_and_confirmation() {
 }
 
 #[test]
+fn named_loan_overview_requires_the_active_scope() {
+    let input = concat!(
+        r#"{"request_id":"m","kind":"ui.loans.list","args":{"overview":true}}"#,
+        "\n",
+        r#"{"request_id":"s","kind":"ui.loans.list","args":{"overview":true,"expected_scope":{"workspace_id":"ws-1","profile_id":"other"}}}"#,
+        "\n"
+    );
+    let (_, lines, _) = run(FakeConfig::default(), input);
+    assert!(lines[1].contains(r#""code":"validation""#));
+    assert!(lines[2].contains(r#""code":"stale_context""#));
+}
+
+#[test]
 fn guarded_undo_rejects_missing_scope_wrong_book_and_malformed_requests() {
     let scope = r#""expected_scope":{"workspace_id":"ws-1","profile_id":"pf-1"}"#;
     for (fields, code) in [

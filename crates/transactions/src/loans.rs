@@ -558,6 +558,76 @@ pub fn first_unresolved(conn: &Connection, profile: &str) -> Result<Option<Colla
         .find(Collateral::needs_review))
 }
 
+/// Read inside the same snapshot that verified the active book. The desktop
+/// only needs badge roles and the grouped pledges, never the mark notes.
+pub fn overview(conn: &Connection, profile: &str) -> Result<Value> {
+    let marks = rows(
+        conn,
+        "SELECT transaction_id,role FROM loan_legs WHERE profile_id=? AND deleted_at IS NULL",
+        [profile],
+    )?;
+    let groups = overview_groups(collateral(conn, profile)?);
+    Ok(dict([
+        ("marks", Value::List(marks)),
+        ("groups", Value::List(groups)),
+    ]))
+}
+
+/// One row per BTC pledge, including unlinked returns. A broken history
+/// cannot prove a balance, even if its arithmetic happens to sum to zero.
+fn overview_groups(mut groups: Vec<Collateral>) -> Vec<Value> {
+    groups.retain(|g| g.asset == "BTC");
+    groups.sort_by_key(|g| {
+        (
+            !g.needs_review(),
+            !g.outstanding(),
+            g.history.first().and_then(|leg| leg.at),
+        )
+    });
+    groups
+        .into_iter()
+        .filter_map(|g| {
+            let first = g.history.first()?;
+            let (status, target) = if g.needs_review() {
+                ("review", g.review_transaction()?)
+            } else if g.outstanding() {
+                ("open", first.id.as_str())
+            } else {
+                ("returned", first.id.as_str())
+            };
+            Some(dict([
+                ("transaction", s(target)),
+                ("name", g.name.as_deref().map(s).unwrap_or(Value::Null)),
+                ("date", s(first.date.as_str())),
+                ("payments", Value::from(g.history.len())),
+                (
+                    "history",
+                    Value::List(
+                        g.history
+                            .iter()
+                            .map(|leg| {
+                                dict([
+                                    ("transaction", s(leg.id.as_str())),
+                                    ("kind", s(g.kind(leg))),
+                                ])
+                            })
+                            .collect(),
+                    ),
+                ),
+                (
+                    "remaining_msat",
+                    if g.invalid {
+                        Value::Null
+                    } else {
+                        s(g.remaining.to_string())
+                    },
+                ),
+                ("status", s(status)),
+            ]))
+        })
+        .collect()
+}
+
 fn open_locks(conn: &Connection, profile: &str, marks: &[Value]) -> Result<Vec<Value>> {
     let mut open = BTreeMap::new();
     for group in collateral(conn, profile)? {

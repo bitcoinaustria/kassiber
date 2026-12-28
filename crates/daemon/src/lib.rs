@@ -1559,6 +1559,13 @@ impl Daemon {
                     args.as_ref().unwrap(),
                     scope,
                 )?
+            } else if kind_text == "ui.loans.list"
+                && args.as_ref().and_then(|a| get(a, "overview")) == Some(&Value::Bool(true))
+            {
+                let scope = checked_scope.as_ref().ok_or_else(|| {
+                    AppError::new("validation", "Expected book scope is required")
+                })?;
+                self.book_mut()?.loan_overview(scope)?
             } else {
                 loans::execute(self.book_mut()?.as_mut(), &kind_text, args.as_ref())?
             };

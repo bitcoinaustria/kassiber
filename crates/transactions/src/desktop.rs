@@ -768,6 +768,7 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
             "network",
             "with_fees",
             "withFees",
+            "openCollateral",
             "quick",
             "sort",
             "order",
@@ -982,6 +983,18 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
             bind.push(SqlValue::Text(upper(&normalized)));
         }
     }
+    let open_collateral = flag(args, &["openCollateral"])?;
+    if open_collateral {
+        let locks: Vec<_> = crate::loans::collateral(conn, scope.profile_id)?
+            .into_iter()
+            .filter(|g| g.outstanding())
+            .flat_map(|g| g.locks)
+            .collect();
+        conditions.push("t.id IN (SELECT value FROM json_each(?))".into());
+        bind.push(SqlValue::Text(crate::metadata::json(&Value::List(
+            locks.into_iter().map(s).collect(),
+        ))?));
+    }
     if fees {
         conditions.push("COALESCE(t.fee,0)<>0".into());
     }
@@ -1030,6 +1043,9 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
         ("with_fees", s(if fees { "1" } else { "" })),
         ("quick", s(quick.as_str())),
     ]);
+    if open_collateral {
+        set(&mut filters, "openCollateral", Value::Bool(true));
+    }
     if all_terms {
         set(&mut filters, "match_all_terms", Value::Bool(true));
     }
