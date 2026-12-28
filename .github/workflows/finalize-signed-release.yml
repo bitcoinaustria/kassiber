@@ -100,8 +100,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG_NAME: ${{ inputs.tag_name }}
           RELEASE_CHANNEL: ${{ inputs.release_channel }}
+          PUBLISH_HOMEBREW: ${{ inputs.publish_homebrew }}
         run: |
           set -euo pipefail
+          title="$(gh release view "$RELEASE_TAG_NAME" --repo "$GITHUB_REPOSITORY" --json name --jq .name)"
+          if [[ "$PUBLISH_HOMEBREW" = true && "${title,,}" == *"[hold]"* ]]; then
+            echo "This release is on hold: turn off publish_homebrew, or take [hold] out of its title." >&2
+            exit 1
+          fi
           case "$RELEASE_TAG_NAME" in
             v*) version="${RELEASE_TAG_NAME#v}" ;;
             *) echo "tag_name must start with v" >&2; exit 2 ;;

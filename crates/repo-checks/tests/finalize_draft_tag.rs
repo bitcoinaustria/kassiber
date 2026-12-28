@@ -138,3 +138,69 @@ fn a_signed_draft_is_published_under_its_tag() {
     assert!(String::from_utf8_lossy(&refused.stderr).contains("no longer carries v1.2.3"));
     assert_eq!(release(dir)["draft"], true);
 }
+
+/// Package managers do not ask the app what is on hold, so a held release must
+/// not reach them: the title is checked before anything is downloaded.
+#[test]
+fn a_release_on_hold_is_not_sent_to_package_managers() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    // Answers the title and stops the step at its next question.
+    let gh = "#!/bin/bash\n[[ $* == *'--json name '* ]] && { cat title; exit; }\necho 'went on' >&2\nexit 9\n";
+    kassiber_test_support::write_executable(&dir.join("gh"), gh).unwrap();
+    for (workflow, job, step, requested) in [
+        (
+            "finalize-signed-release.yml",
+            "finalize",
+            "Inspect and download existing release assets",
+            "PUBLISH_HOMEBREW",
+        ),
+        (
+            "publish-linux-channels.yml",
+            "prepare",
+            "Download and verify release inputs",
+            "PUBLISH_REQUESTED",
+        ),
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.github/workflows")
+            .join(workflow);
+        let parsed: Value = serde_yaml::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        let step = parsed["jobs"][job]["steps"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["name"].as_str() == Some(step))
+            .unwrap();
+        assert!(step["env"][requested].as_str().is_some(), "{workflow}");
+        for (title, publish, held) in [
+            ("v1.2.3 [Hold]", "true", true),
+            ("v1.2.3 [hold]", "false", false),
+            ("v1.2.3", "true", false),
+        ] {
+            fs::write(dir.join("title"), title).unwrap();
+            let output = Command::new("/bin/bash")
+                .args(["-e", "-c", step["run"].as_str().unwrap()])
+                .current_dir(dir)
+                .env(
+                    "PATH",
+                    format!("{}:{}", dir.display(), std::env::var("PATH").unwrap()),
+                )
+                .env("GITHUB_REPOSITORY", "owner/repo")
+                .env("RELEASE_TAG_NAME", TAG)
+                .env("RELEASE_CHANNEL", "prerelease")
+                .env("APT_SUITE", "prerelease")
+                .env(requested, publish)
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&output.stderr).into_owned();
+            assert!(!output.status.success());
+            assert_eq!(said.contains("on hold"), held, "{workflow} {title}: {said}");
+            assert_eq!(
+                said.contains("went on"),
+                !held,
+                "{workflow} {title}: {said}"
+            );
+        }
+    }
+}

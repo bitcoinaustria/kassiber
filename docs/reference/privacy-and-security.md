@@ -544,7 +544,10 @@ manifest's signed version matches the tag. Someone who controls the GitHub
 repository or the connection but not a release key cannot announce a fake update:
 an unsigned or forged announcement is reported as unverified, never as an
 update. They can still hold back news of a real one, as anyone who blocks the
-request can. A check reads release metadata only. Opening a notification or
+request can. The maintainers use the same limit on purpose: a release with
+[`[hold]` in its title](release-signing.md#holding-a-release-back) is not offered,
+unless `KASSIBER_UPDATE_INCLUDE_HELD=1` is set for testing. The title is not signed,
+so it can hide a release but never make one trusted. A check reads release metadata only. Opening a notification or
 choosing a package never requests installer bytes.
 
 **What’s new?** uses plain text from the same metadata response. Opening it

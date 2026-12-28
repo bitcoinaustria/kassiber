@@ -3666,5 +3666,10 @@ demo** ([demo book](docs/reference/demo.md)).
   status too, or an unsigned newer release would be announced.
 - [ ] Show a bundled "What's new" sheet once after an update (release notes
   shipped with the app, no request), as Cake Wallet does.
+- [ ] Before the first stable release: a Stable or Preview setting for update
+  checks (alpha and rc count as Preview), stable builds that refuse a prerelease
+  even if GitHub labels it Latest, and a separate Homebrew cask and formula for
+  previews. Going back to Stable must wait for a higher stable version, because
+  an older app may not open a migrated book.
 - [ ] Loopback release-server test for a successful `update` check that
   exercises the signed release-notes block end to end.

@@ -93,6 +93,11 @@ jobs:
           PUBLISH_REQUESTED: ${{ inputs.publish_repositories || inputs.publish_aur || inputs.publish_nix }}
         run: |
           set -euo pipefail
+          title="$(gh release view "$RELEASE_TAG_NAME" --repo "$GITHUB_REPOSITORY" --json name --jq .name)"
+          if [[ "$PUBLISH_REQUESTED" = true && "${title,,}" == *"[hold]"* ]]; then
+            echo "This release is on hold: take [hold] out of its title before publishing it." >&2
+            exit 1
+          fi
           case "$RELEASE_TAG_NAME" in
             v*) version="${RELEASE_TAG_NAME#v}" ;;
             *) echo "tag_name must start with v" >&2; exit 2 ;;
