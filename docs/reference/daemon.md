@@ -2223,6 +2223,15 @@ Within the daemon, refresh execution is serialized across recovery, queueing,
 batch fetch and apply. A background tick skips an occupied execution slot; an
 explicit competing refresh returns retryable `project_operation_in_progress`,
 unless the running one is a [live update](#freshness-jobs), which ends for it.
+Reads go on beside any refresh, on their own connection. A report read that
+would normally recalculate first answers from the stored figures while the
+user's refresh runs, because that refresh recalculates at its end.
+
+A connection that is lost after it was established is opened again and only the
+lost request is repeated, at most twice and to the same server (Electrum
+requests, HTTP reads and read-only Core calls). A request that changes something,
+such as Core's `createwallet`, is never repeated. A server that cannot be reached
+at all, or stays silent, is reported at once.
 While [offline mode](privacy-and-security.md#offline-mode) is on, the
 background tick returns before reading the book and resumes once it is off.
 The local-evidence watch worker likewise skips authorized acquisition while it
@@ -2377,13 +2386,13 @@ keeps any pending retry that includes pairing. A background rebuild that
 doesn't request pairing also leaves that retry available.
 `ui.freshness.run` returns the same summary when
 journals were requested, including `disabled` when the policy skips them.
-`ui.journals.process` runs the same step (always rebuilding). The optional
+`ui.journals.process` runs the same step (always rebuilding). A rebuild that
+works clears the report block an earlier failed one left. The optional
 argument `auto_pair: false` skips automatic pairing. Desktop maintenance also
 sets `automatic: true`, which requires pairing off. The worker checks that
 journals are enabled, unpaused and free of competing jobs at admission and
-again inside the write transaction. In automatic mode, any writes from
-input repair or cached pricing roll back the transaction with
-`journal_input_changes_required`. Retry from a failure notification preserves
+again inside the write transaction. It applies prices the book already has and
+downloads none. Retry from a failure notification preserves
 the original automatic mode and pairing choice. Explicit rebuilds remain available.
 The Review screen passes `auto_pair: false` after the owner's own decisions, so a recalculation never pairs
 what the owner did not choose. A run without automatic pairing, and a run

@@ -2,7 +2,7 @@
   {
     "id": "http-greenfield-gateway",
     "file": "crates/chain/src/http.rs",
-    "find": "provider && matches!(response.status, 502 | 504)",
+    "find": "repeatable && matches!(response.status, 502 | 504)",
     "replace": "exchange.is_some() && matches!(response.status, 502 | 504)",
     "expect_failing": [
       "greenfield_repeats_only_the_failed_wallet_page_within_the_original_grant"
@@ -32,12 +32,32 @@
   {
     "id": "http-exchange-retry-interrupted-read",
     "file": "crates/chain/src/http.rs",
-    "find": "if exchange.is_some() && error.is_disconnect() && attempt < 2",
+    "find": "if repeatable && error.is_disconnect() && attempt < 2",
     "replace": "if exchange.is_none() && error.is_disconnect() && attempt < 2",
     "expect_failing": [
       "an_interrupted_exchange_page_is_signed_again_but_cannot_extend_the_deadline"
     ],
-    "rule": "After a premature disconnect only the exchange reader rebuilds and signs a fresh request here."
+    "rule": "After a premature disconnect an exchange read is rebuilt and signed again."
+  },
+  {
+    "id": "http-repeats-only-reads",
+    "file": "crates/chain/src/http.rs",
+    "find": "if repeatable && error.is_disconnect() && attempt < 2",
+    "replace": "if error.is_disconnect() && attempt < 2",
+    "expect_failing": [
+      "a_backend_read_survives_a_lost_connection"
+    ],
+    "rule": "A lost connection never repeats a request that changes something."
+  },
+  {
+    "id": "electrum-asks-lost-request-again",
+    "file": "crates/chain/src/electrum.rs",
+    "find": "if !(self.greeted && self.lost && outcome.is_err()) {",
+    "replace": "if self.greeted || !(self.lost && outcome.is_err()) {",
+    "expect_failing": [
+      "electrum_asks_again_on_a_new_connection"
+    ],
+    "rule": "A lost Electrum connection is opened again and only the lost request repeated."
   },
   {
     "id": "electrum-wire-version",

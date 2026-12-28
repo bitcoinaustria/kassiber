@@ -324,8 +324,8 @@ fn build_in_transaction<'a>(
             payload["filed_report_impacts_resolved"] = json!(stored.filed_report_impacts_resolved);
         }
         let ordered_payload = ordered::payload(&payload)?;
-        writes.check()?;
         settle_failure(conn, &profile)?;
+        writes.check()?;
         let commit = kassiber_custody::timing::span("commit");
         conn.execute_batch("RELEASE journals_process; COMMIT")?;
         drop(commit);
