@@ -50,6 +50,19 @@ impl Daemon {
         Ok(dict::<&str>([]))
     }
 
+    /// Save consumes the desktop's ticket even when scope or sync checks
+    /// reject the request before it reaches `save_preparation`.
+    pub(crate) fn discard_rejected_save(&mut self, request: &Value) {
+        let Some(preview) = &self.proof_preview else {
+            return;
+        };
+        if matches!(get(request, "kind"), Some(Value::Str(kind)) if kind.is(preview.kind))
+            && get(request, "args").and_then(|args| get(args, "proof_preview")) == Some(&preview.id)
+        {
+            self.discard_preparation();
+        }
+    }
+
     pub(crate) fn prepare_proof(
         &mut self,
         args: &Value,

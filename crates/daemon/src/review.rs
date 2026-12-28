@@ -337,11 +337,17 @@ impl Daemon {
         let Some(job) = self.book_mut()?.proof_export_job(kind, args)? else {
             return Ok(None);
         };
-        if self.preparations.busy() || self.proofs.busy() {
+        if self.proofs.busy() {
             return Err(AppError::new(
                 "proof_busy",
                 "Another Kassiber Proof is being made. Try again when it is done.",
             ));
+        }
+        // An explicit export takes precedence over speculative work. Join
+        // the producer before starting another prover. A finished preview
+        // stays usable, including one that finished as we cancelled it.
+        if self.preparations.busy() {
+            self.preparations.stop();
         }
         Ok(Some(Box::new(move |cancelled| job.run(cancelled))))
     }

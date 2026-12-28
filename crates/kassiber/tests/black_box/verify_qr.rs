@@ -523,7 +523,10 @@ fn a_background_proof_requires_scope_and_only_accepts_local_reports() {
 }
 
 fn background() -> Option<(Sandbox, Live, Value)> {
-    let mut book = german_book();
+    background_for(german_book())
+}
+
+fn background_for(mut book: Sandbox) -> Option<(Sandbox, Live, Value)> {
     if !prover(&mut book) {
         return None;
     }
@@ -597,6 +600,12 @@ fn a_background_proof_can_finish_before_publication() {
     eprintln!("Background generation and check took {proof_time:?}");
     let exports = book.path("exports/reports");
     assert!(!exports.exists());
+    // A rejected Save for an older selection must leave this one usable.
+    let mut old = save.clone();
+    old["args"]["proof_preview"] = json!("old");
+    old["args"]["expected_scope"]["profile_id"] = json!("another-book");
+    desk.write(&old);
+    assert_eq!(response(&mut desk)["error"]["code"], "stale_context");
     let start = std::time::Instant::now();
     desk.write(&save);
     let answer = response(&mut desk);
@@ -659,6 +668,67 @@ fn a_background_proof_rejects_changed_disclosure() {
     let second = response(&mut desk);
     assert_eq!(first["error"]["code"], "proof_stopped", "{first}");
     assert_eq!(second["error"]["code"], "proof_stale", "{second}");
+    assert!(!book.path("exports/reports").exists());
+}
+
+#[test]
+fn a_background_proof_is_retired_when_save_is_rejected_before_dispatch() {
+    let Some((book, mut desk, save)) = background() else {
+        return;
+    };
+    assert_ready(&response(&mut desk));
+    // Both scope and sync checks run before the report handler. A failed
+    // Save still consumes its own ticket, never a different selection.
+    let mut rejected = save.clone();
+    rejected["args"]["expected_scope"]["profile_id"] = json!("another-book");
+    desk.write(&rejected);
+    let reply = response(&mut desk);
+    assert_eq!(reply["error"]["code"], "stale_context", "{reply}");
+    desk.write(&save);
+    let reply = response(&mut desk);
+    assert_eq!(reply["error"]["code"], "proof_stale", "{reply}");
+    assert!(!book.path("exports/reports").exists());
+}
+
+#[test]
+fn a_background_proof_rejected_during_sync_cannot_be_saved_afterwards() {
+    let mut book = german_book();
+    book.set("KASSIBER_RUST_TEST_JOURNAL_WAIT_PHASE", "storing");
+    let Some((book, mut desk, save)) = background_for(book) else {
+        return;
+    };
+    assert_ready(&response(&mut desk));
+    desk.write(&json!({"request_id":"sync","kind":"ui.journals.process","args":{}}));
+    loop {
+        let progress = response(&mut desk);
+        assert_eq!(
+            progress["kind"], "ui.journals.process.progress",
+            "{progress}"
+        );
+        if progress["data"]["phase"] == "storing" {
+            break;
+        }
+    }
+    desk.write(&save);
+    let busy = response(&mut desk);
+    assert_eq!(
+        busy["error"]["code"], "project_operation_in_progress",
+        "{busy}"
+    );
+
+    // Cancel the paused sync so it cannot change the book revision and
+    // invalidate the ticket on its own.
+    desk.write(
+        &json!({"request_id":"cancel","kind":"test.freshness.request.cancel",
+        "args":{"target_request_id":"sync"}}),
+    );
+    let mut replies = [response(&mut desk), response(&mut desk)];
+    replies.sort_by_key(|r| r["request_id"].as_str().unwrap().to_owned());
+    assert_eq!(replies[0]["data"]["cancelled"], true, "{replies:?}");
+    assert_eq!(replies[1]["error"]["code"], "cancelled", "{replies:?}");
+    desk.write(&save);
+    let reply = response(&mut desk);
+    assert_eq!(reply["error"]["code"], "proof_stale", "{reply}");
     assert!(!book.path("exports/reports").exists());
 }
 
