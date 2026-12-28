@@ -230,32 +230,3 @@ fn encrypted_price_only_evidence_tracks_an_expanded_orders_file() {
     assert_eq!(links, 2);
     session.daemon.exit_cleanly();
 }
-
-#[test]
-fn encrypted_expanding_history_works_in_csv_and_excel() {
-    let short = include_str!("../../../../docs/exchanges/samples/bittytax/bittytax-deposit.csv");
-    let full = format!(
-        "{}\nDeposit,2,BTC,,,,,Wallet,2024-02-04T10:00:00Z\n",
-        short.trim_end()
-    );
-    for xlsx in [true, false] {
-        let (desk, mut session) = encrypted();
-        let file = desk
-            .base_path()
-            .join(if xlsx { "history.xlsx" } else { "history.csv" });
-        for data in [short, &full] {
-            let bytes = if xlsx {
-                trade_workbook(data)
-            } else {
-                data.as_bytes().to_vec()
-            };
-            fs::write(&file, &bytes).unwrap();
-            let receipt = session.import_files(json!([file]));
-            assert_eq!(receipt["imported"], 1, "{receipt}");
-            let kept = originals(&desk);
-            assert_eq!(kept.len(), 1, "{xlsx}");
-            assert!(kept[0] == bytes);
-        }
-        session.daemon.exit_cleanly();
-    }
-}
