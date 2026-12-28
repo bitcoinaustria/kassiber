@@ -1536,6 +1536,39 @@ fn export_status(app: &App, tk: &Tk, s: &Status) -> El {
                 .help(p.clone()),
         );
     }
+    if let Some(action) = &s.recovery {
+        let (key, route) = match action {
+            super::Recovery::Sources(labels) => {
+                if !app.prefs.hide_sensitive() && !labels.is_empty() {
+                    body = body.child(
+                        text(tr(
+                            "reports:files.error.affected",
+                            &[("labels", &labels.join(", "))],
+                        ))
+                        .font(tk.tsm(500.))
+                        .wrap_anywhere()
+                        .w_full(),
+                    );
+                }
+                ("reports:files.error.sources", "/connections")
+            }
+            super::Recovery::Review => ("reports:files.error.review", "/review"),
+        };
+        body = body.child(
+            row().mt(tk.r(0.5)).child(
+                w::button(
+                    tk,
+                    "rep-recovery",
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
+                    &t(key),
+                    true,
+                )
+                .on_press(move |a: &mut App| a.navigate(route)),
+            ),
+        );
+    }
     if let Some(fmt) = s.can_export_draft {
         body = body.child(
             draft_actions(tk, fmt, app.prefs.hide_sensitive(), "rep-export-draft").mt(tk.r(0.5)),

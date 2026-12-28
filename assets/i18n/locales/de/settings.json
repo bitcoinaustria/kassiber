@@ -982,6 +982,10 @@
       "description": "Verbinde ein Bitcoin-, Liquid- oder Lightning-Backend.",
       "selectorLabel": "Netzwerk"
     },
+    "useCore": "{{url}} übernehmen",
+    "detectedLogin": "Gefundene Zugangsdaten",
+    "cookieLocal": "Die Cookie-Datei funktioniert nur mit Bitcoin Core auf diesem Computer ohne Proxy. Verwende sonst Benutzername und Passwort.",
+    "cookieKeep": "Lass das Feld leer, um den gespeicherten Pfad beizubehalten.",
     "authMode": {
       "none": "Keine",
       "apikey": "API-Schlüssel",
@@ -1010,7 +1014,7 @@
     "presetEndpointHint": "Server von Dritten. Der Betreiber sieht deine IP-Adresse und die Adressen, die du synchronisierst.",
     "presetPlaceholder": "Provider wählen",
     "endpointTypeLabel": "Protokoll",
-    "endpointTypeHint": "Was dein Server spricht: eine Explorer API (Esplora) über HTTP oder Electrum / Fulcrum über TCP/SSL.",
+    "endpointTypeHint": "Wähle das Protokoll deines Servers, etwa Bitcoin Core RPC, Electrum oder Esplora.",
     "displayNameLabel": "Anzeigename",
     "displayNamePlaceholder": "Mein Heim-Node",
     "hostLabel": "Host",
@@ -1097,7 +1101,9 @@
     "httpTestFailed": "HTTP-Test fehlgeschlagen.",
     "saveError": "Backend konnte nicht gespeichert werden.",
     "healthJustChecked": "gerade geprüft – ok",
-    "healthJustAdded": "gerade hinzugefügt – ok"
+    "healthJustAdded": "gerade hinzugefügt – ok",
+    "cookieStored": "Gespeicherter Pfad wird verwendet",
+    "basicStored": "Lass die Felder leer, um die gespeicherten Zugangsdaten zu behalten."
   },
   "analysisNetwork": {
     "effective": "Netzwerk: {{network}}"
@@ -1134,7 +1140,6 @@
   "bookNetwork": {
     "title": "Netzwerk des Buchs",
     "loadError": "Das Netzwerk des Buchs konnte nicht gelesen werden.",
-    "environment": "Umgebung",
     "environments": {
       "main": "Mainnet",
       "test": "Testnet3",
@@ -1142,6 +1147,8 @@
       "signet": "Signet",
       "regtest": "Lokales Regtest"
     },
+    "unset": "{{environment}} (nicht festgelegt)",
+    "confirmTitle": "Buch dauerhaft auf {{environment}} festlegen?",
     "help": "Ordne dieses Buch einer Umgebung zu. Eine Bindung verhindert, dass sich Mainnet- und Testnet-Daten vermischen.",
     "immutable": "Einmal festgelegt, bleibt die Umgebung für dieses Buch unveränderlich. Wechsle für eine andere Umgebung das Buch oder lege ein neues an.",
     "instance": "UUID der lokalen Instanz",
@@ -1153,8 +1160,8 @@
       "description_other": "{{count}} Verbindungen haben keinen Quellbeleg für ihr Netzwerk. Ordne sie {{environment}} zu; fehlende Belege bleiben unbekannt."
     },
     "preview": "Zuordnung prüfen",
-    "confirmHelp": "Diese Zuordnung ist dauerhaft. Quelldaten und frühere Berichte werden nicht umgeschrieben.",
-    "bind": "Buchnetzwerk bestätigen",
+    "confirmHelp": "Das lässt sich nicht mehr ändern. Quelldaten und frühere Berichte bleiben, wie sie sind.",
+    "bind": "Festlegen",
     "blockers": {
       "already_bound": "Buch bereits zugeordnet.",
       "contradictory_evidence": "Widersprüchliche Netzwerkbelege.",
@@ -1383,7 +1390,7 @@
   },
   "nodeCard": {
     "title": "Dieses Backend fragen",
-    "explain": "Fragt dieses Backend jetzt, einmal pro Klick. Automatisch wird nichts abgefragt.",
+    "explain": "Jede Frage sendet eine einzelne Anfrage an diesen Server.",
     "ask": {
       "tip": "Letzter Block",
       "sync_status": "Sync-Fortschritt",

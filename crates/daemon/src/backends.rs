@@ -3,6 +3,7 @@ pub const KINDS: &[&str] = &[
     "ui.backends.list",
     "ui.backends.options",
     "ui.backends.public_defaults",
+    "ui.backends.core_files",
     "ui.backends.settings.list",
     "ui.backends.create",
     "ui.backends.update",

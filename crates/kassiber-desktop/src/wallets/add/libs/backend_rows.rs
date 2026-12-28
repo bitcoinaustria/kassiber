@@ -217,6 +217,11 @@ pub fn regtest_backend_connections(data: &Value) -> Vec<LocalBackend> {
                 .filter(|n| !n.is_empty())
                 .map(str::to_owned)
                 .unwrap_or_else(|| id.clone());
+            let label = if s(row, "kind") == Some("bitcoinrpc") {
+                crate::core_rpc::label(&label, false)
+            } else {
+                label
+            };
             let has_url = row.get("has_url").and_then(Value::as_bool);
             let url = s(row, "url")
                 .filter(|u| !u.is_empty())
