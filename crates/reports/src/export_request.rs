@@ -582,6 +582,7 @@ mod proof {
         root: &Path,
         sources: &dyn Sources,
         facts: Option<Value>,
+        wallet_basis: Option<&ProofBasis>,
     ) -> Result<Pending<'a>> {
         admitted_only(conn)?;
         let mut target = resolve_target(conn, command, args, root, sources, true)?;
@@ -597,7 +598,13 @@ mod proof {
         let prepared = if target.native == "reports.export-xlsx" {
             artifact_xlsx::prepare(conn, target.native, &target.args, sources)?
         } else {
-            artifact_csv::prepare(conn, target.native, &target.args, sources)?
+            artifact_csv::prepare_with_basis(
+                conn,
+                target.native,
+                &target.args,
+                sources,
+                wallet_basis,
+            )?
         };
         let (_, profile) = kassiber_setup::references::scope(conn, &target.args)?;
         let [file] = prepared.files.as_slice() else {
@@ -1360,7 +1367,7 @@ pub(super) fn preview_layout(
         "reports.export-pdf" | "reports.export-austrian-e1kv-pdf" => {
             artifact_csv::admit_context(conn, &profile, &args)?;
             if native == "reports.export-pdf" {
-                full_pdf::pdf_document(conn, &workspace, &profile, &args, sources)?
+                full_pdf::pdf_document(conn, &workspace, &profile, &args, sources, None)?
             } else {
                 austrian_pdf::pdf_document(conn, &workspace, &profile, &args, sources)?
             }
