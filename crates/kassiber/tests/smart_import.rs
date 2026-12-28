@@ -1151,6 +1151,38 @@ fn shared_chain_hash_does_not_merge_different_ledger_accounts_across_wallets() {
 }
 
 #[test]
+fn a_held_ledger_amount_compares_with_the_right_planned_account() {
+    let head = "Operation Date,Currency Ticker,Operation Type,Operation Amount,Operation Fees,Operation Hash,Account Name\n";
+    let row = format!("2025-01-02T10:00:00Z,BTC,IN,0.10,0,{}", "a".repeat(64));
+    let changed = row.replace("01-02", "01-03").replace("0.10", "0.15");
+    let desk = fresh_book();
+    let path = folder(
+        &desk,
+        &[
+            &format!("{head}{row},A\n"),
+            &format!("{head}{row},B\n"),
+            &format!("{head}{changed},B\n"),
+        ],
+    );
+    let receipt = import(
+        &desk,
+        json!([path]),
+        json!([
+            {"index":1,"wallet":"new"}, {"index":2,"wallet":"new"}, {"index":3,"wallet":"new"}
+        ]),
+    );
+    let items = &receipt["items"];
+    let held = &items[2]["held_rows"][0];
+    assert_eq!(held["reason"], "other_amount", "{receipt}");
+    assert_ne!(items[0]["label"], items[1]["label"]);
+    assert_eq!(held["other"]["label"], items[1]["label"], "{receipt}");
+    assert_eq!(counted(&desk), (2, 20_000_000_000));
+    // Another amount is a comparison, not a confirmed repeat.
+    include(&desk, &waiting(&desk), true);
+    assert_eq!(counted(&desk), (3, 35_000_000_000));
+}
+
+#[test]
 fn skipped_ledger_receipts_cannot_claim_a_second_occurrence() {
     let desk = fresh_book();
     let first = one_by_one(&desk, &[LEDGER_IN]);
