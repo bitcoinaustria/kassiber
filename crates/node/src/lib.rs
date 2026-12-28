@@ -7,6 +7,7 @@ mod install;
 mod location;
 mod login;
 mod tor;
+mod txindex;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use kassiber_chain::split;
 use kassiber_envelope::{dict, get, s, AppError};
@@ -29,6 +30,7 @@ pub const KINDS: &[&str] = &[
     "ui.node.location",
     "ui.node.login",
     "ui.node.start",
+    "ui.node.enable_txindex",
     "ui.node.stop",
 ];
 type Result<T> = std::result::Result<T, &'static str>;
@@ -147,6 +149,7 @@ struct Job {
     cancel: Cancel,
     gate: Gate,
     progress: Arc<Mutex<(&'static str, usize)>>,
+    txindex: Arc<Mutex<txindex::State>>,
 }
 
 impl Job {
@@ -155,6 +158,7 @@ impl Job {
             network,
             gate,
             cancel: Cancel::new(),
+            txindex: Arc::default(),
             progress: Arc::new(Mutex::new((
                 if network.via_tor() {
                     "checking_tor"
@@ -279,7 +283,7 @@ impl Job {
         accepted: &mut bool,
     ) -> Result<()> {
         let data = location.data(root);
-        let (prune, extra) = match location.existing() {
+        let (prune, mut extra) = match location.existing() {
             None => {
                 check_private(&data)?;
                 (
@@ -300,6 +304,10 @@ impl Job {
                 (existing::prune_flag(pruned), extra)
             }
         };
+        let owned_archive = !pruned && location.existing().is_none();
+        if owned_archive && txindex::enabled(root, location) == Ok(true) {
+            extra.push("-txindex=1".into());
+        }
         check_settings(&data)?;
         self.set("starting", 0);
         let mut core = spawn(self, binary, &data, local, prune, &extra)?;
@@ -336,7 +344,11 @@ impl Job {
                     // Not usable before the check above has its answer.
                     let waiting = check_split && stage == "synced";
                     self.set(if waiting { "starting" } else { stage }, percent);
+                    if owned_archive && self.observe_index(root, location, local, &info) {
+                        self.restart_index(root, location, local, &mut core, &extra, tor)?;
+                    }
                 } else {
+                    self.txindex.lock().unwrap().unavailable();
                     self.set("starting", 0);
                 }
                 next = Instant::now() + Duration::from_secs(5);
@@ -567,10 +579,10 @@ fn spawn(
     ))
 }
 
-impl Drop for Core {
-    fn drop(&mut self) {
-        if let Ok(Some(_)) = self.0.try_wait() {
-            return;
+impl Core {
+    fn request_stop(&mut self) -> Result<()> {
+        if self.0.try_wait().map_err(|_| "exited")?.is_some() {
+            return Ok(());
         }
         #[cfg(unix)]
         {
@@ -578,10 +590,19 @@ impl Drop for Core {
                 sys::signal::{kill, Signal},
                 unistd::Pid,
             };
-            let _ = kill(Pid::from_raw(self.0.id() as i32), Signal::SIGTERM);
+            kill(Pid::from_raw(self.0.id() as i32), Signal::SIGTERM).map_err(|_| "exited")?;
         }
         #[cfg(windows)]
         if rpc(&self.1, &self.2, "stop", &Cancel::new()).is_none() {
+            return Err("exited");
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Core {
+    fn drop(&mut self) {
+        if self.request_stop().is_err() {
             // Offline mode also blocks the private stop RPC.
             let _ = self.0.kill();
         }
@@ -625,6 +646,17 @@ impl Supervisor {
         let login_error =
             || AppError::new("node_login", "Cannot change Bitcoin Core sign-in settings");
         match kind {
+            "ui.node.enable_txindex" => {
+                let Some((job, handle)) = &self.worker else {
+                    return Err(invalid());
+                };
+                if handle.is_finished()
+                    || job.check().is_err()
+                    || !job.txindex.lock().unwrap().confirm(args)
+                {
+                    return Err(invalid());
+                }
+            }
             "ui.node.login" => {
                 let args = args.ok_or_else(invalid)?;
                 let Some(Value::Bool(enable)) = get(args, "enabled") else {
@@ -800,7 +832,26 @@ impl Supervisor {
         } else {
             stage
         };
+        let (index, mut offer) = self
+            .worker
+            .as_ref()
+            .filter(|(job, _)| {
+                foreground
+                    && connected
+                    && !job.cancel.is_cancelled()
+                    && saved.as_ref().is_some_and(|s| !s.existing && !s.pruned)
+            })
+            .map(|(job, _)| job.txindex.lock().unwrap().status())
+            .unwrap_or((Value::Null, Value::Null));
+        let available = location.free_space(&root);
+        let installed = install::binary(&root).is_file();
+        if stage != "synced" || !installed || !txindex::space_available(&available) {
+            offer = Value::Null;
+        }
         Ok(dict([
+            ("txindex", index),
+            ("txindex_offer", offer),
+            ("txindex_min_gb", Value::Int(txindex::MIN_GB.into())),
             ("stage", s(stage)),
             ("background", Value::Bool(bg.is_some())),
             ("autostart", Value::Bool(login::enabled(&root))),
@@ -829,9 +880,9 @@ impl Supervisor {
                 )),
             ),
             ("percent", Value::Int(pct.into())),
-            ("installed", Value::Bool(install::binary(&root).is_file())),
+            ("installed", Value::Bool(installed)),
             ("tor_installed", Value::Bool(tor::archive(&root).is_file())),
-            ("available_gb", location.free_space(&root)),
+            ("available_gb", available),
             (
                 "pruned",
                 saved
@@ -864,6 +915,9 @@ impl Supervisor {
         job.check()?;
         if storage(&root)?.is_some_and(|v| v.pruned != pruned) {
             return Err("storage");
+        }
+        if !pruned && location.existing().is_none() {
+            *job.txindex.lock().unwrap() = txindex::State::Unknown;
         }
         let worker = job.clone();
         let handle = thread::Builder::new()

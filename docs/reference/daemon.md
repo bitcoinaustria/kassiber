@@ -285,7 +285,7 @@ configuration. Process overrides alone never enable migration. The flag
 adds no credential names, paths or values and is omitted for ordinary reads.
 
 The desktop manages [a single local Core session](backends.md#managed-bitcoin-core)
-with five Rust-only machine operations. `ui.node.status` (read) takes no
+with six Rust-only machine operations. `ui.node.status` (read) takes no
 fields. It reads cached progress and local installation and storage metadata
 without probing. Before first start, `ui.node.location` (operator) accepts
 only `folder`, an existing absolute local directory from the native picker or
@@ -324,6 +324,15 @@ mismatched data folder yields `drive`. Rechecking never starts a job. An
 existing folder can also yield `in_use` (another Core holds its lock; nothing
 was written) or `wrong_chain` (it follows the other side of the
 [2026 split](backends.md#the-2026-chain-split); Core was stopped).
+For an eligible foreground archive, cached status includes `txindex`
+(null, `absent`, `busy`, `restarting`, `building`, `ready` or `failed`),
+`txindex_min_gb` and a `txindex_offer` only when available. Each offer
+expires 15 seconds after issuance. Status updates never extend that deadline.
+`ui.node.enable_txindex` (operator) accepts exactly `confirm: true` and
+`token` from that offer. The owning worker rechecks the installation,
+archive, storage, chain and RPC activity before restarting its own child.
+A busy child stays up. A new offer requires a new confirmation. Acceptance
+of the request does not establish that the index is built. Check status.
 `ui.node.stop` (operator) takes no fields and requests cancellation
 or shutdown for the current foreground or background session. Daemon
 shutdown cancels only its own foreground worker. Responses contain stage, integer percent, installed flag,

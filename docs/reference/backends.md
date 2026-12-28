@@ -1347,6 +1347,19 @@ the user's bitcoin.conf. RPC is restricted to `http://127.0.0.1:38329` with
 a local cookie. Keep this port free. If the daemon crashes, check for a
 surviving process before restarting. No other Core process is stopped.
 
+#### Optional transaction index
+
+In **Settings → Bitcoin**, Kassiber can offer **Enable**
+for a synced, dedicated foreground archive. It requires a verified
+absence of the index and at least 100 GB free. This is a conservative
+admission threshold, not a size estimate. The action restarts only the
+managed child with its existing network options and one extra option,
+`-txindex=1`. The previous launch options remain available for rollback.
+Kassiber saves the setting privately only after Core reports the index,
+which may still be building. If verification fails it attempts to restore
+the previous launch. It never edits an external configuration, changes
+pruning or starts a chain download to enable the index.
+
 ### Bitcoin Core RPC
 
 Use this when you run your own node.
