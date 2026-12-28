@@ -209,7 +209,10 @@ pub fn execute(
             .filter(|x| !x.is_empty())
             .map(|p| expand(&p))
             .transpose()?;
-        let plain = checkpoint::plain_archive(&archive) && identity.is_none();
+        // Given credentials always mean an encrypted archive.
+        let plain = identity.is_none()
+            && fd(args, "backup_passphrase_fd")?.is_none()
+            && checkpoint::plain_archive(&archive);
         let pass = if identity.is_none() && !plain {
             Some(outer_passphrase(args, false)?)
         } else {
@@ -265,7 +268,14 @@ pub fn execute(
             empty_project(&destination)?;
         }
         let recovery = if install {
-            kassiber_store::restore::install(&staging, &destination).map_err(restore_error)?
+            kassiber_store::restore::install(&staging, &destination).map_err(|failure| {
+                // The project was empty before, so this directory is the
+                // installer's. Left behind, it would refuse the next attempt.
+                if let Some(project) = destination.parent().filter(|_| plain) {
+                    let _ = fs::remove_dir(project.join("config"));
+                }
+                restore_error(failure)
+            })?
         } else {
             None
         };
@@ -412,5 +422,51 @@ mod tests {
         .unwrap_err();
         assert_eq!(failure.code, "missing_backup");
         assert!(!paths.database.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_point_name_never_makes_an_encrypted_archive_or_a_given_passphrase_plain() {
+        use std::os::fd::IntoRawFd;
+        let root = tempfile::tempdir().unwrap();
+        let namespace = OwnerNamespace::isolated(root.path().join("owners"));
+        let mut context = kassiber_paths::Context::from_env().unwrap();
+        context.home = root.path().join("home");
+        context.environ.clear();
+        let paths = context
+            .resolve_for_bootstrap(&kassiber_paths::ResolveOptions {
+                data_root: Some(root.path().join("book/data")),
+                ..Default::default()
+            })
+            .unwrap();
+        let archive = root
+            .path()
+            .join(format!("1000000000000-{:032x}-plain-upgrade.kassiber", 0));
+        let secret = root.path().join("secret-input");
+        fs::write(&secret, "synthetic outer passphrase").unwrap();
+        let run = |given: bool| {
+            let mut args = vec![
+                ("archive", text(&archive)),
+                ("non_interactive", Value::Bool(true)),
+            ];
+            if given {
+                let fd = File::open(&secret).unwrap().into_raw_fd();
+                args.push(("backup_passphrase_fd", Value::from(fd)));
+            }
+            execute(&namespace, &paths, "backup.import", &dict(args), "test")
+        };
+        let sealed =
+            crate::seal_with_passphrase(b"not a tar", "synthetic outer passphrase").unwrap();
+        for (content, given, code) in [
+            (&b"plain"[..], false, "unsafe_restore_target"),
+            (&sealed[..], false, "interaction_required"),
+        ] {
+            fs::write(&archive, content).unwrap();
+            assert_eq!(run(given).unwrap_err().code, code);
+        }
+        for content in [&b"plain"[..], &sealed[..]] {
+            fs::write(&archive, content).unwrap();
+            assert_ne!(run(true).unwrap_err().code, "unsafe_restore_target");
+        }
     }
 }

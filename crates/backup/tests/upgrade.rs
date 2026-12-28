@@ -314,3 +314,139 @@ fn plain_recovery_keeps_private_copies_and_redacted_offline_metadata() {
     assert!(!dir.exists() && !archive.exists());
     assert!(checkpoint::agent_summary(&data).is_none());
 }
+
+#[test]
+fn failing_migrations_keep_the_older_points_and_only_their_first_and_last_copy() {
+    checkpoint::install_upgrade_protection();
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    drop(Book::create(&data, None).unwrap());
+    let run = |sql: &str| {
+        Connection::open(data.join(DATABASE))
+            .unwrap()
+            .execute_batch(sql)
+            .unwrap()
+    };
+    let dir = data.join("upgrade-checkpoints");
+    let marker = dir.join(".unverified");
+    fs::create_dir(&dir).unwrap();
+    for n in 0..3 {
+        fs::write(
+            dir.join(format!("100000000000{n}-{n:032x}-upgrade.kassiber")),
+            b"prior",
+        )
+        .unwrap();
+    }
+    let old = ids(&data);
+    // The schema gate refuses this table only after the pass has run.
+    run("CREATE TABLE unknown_leftover(x)");
+    let open = || Book::open_migrating(&data, Default::default(), true);
+    let mut latest = vec![];
+    for _ in 0..4 {
+        assert!(open().is_err());
+        latest.push(ids(&data)[0].clone());
+        assert!(marker.exists());
+    }
+    let mut kept = vec![latest[3].clone(), latest[0].clone()];
+    kept.extend(old.clone());
+    assert_eq!(ids(&data), kept);
+    // An unreadable marker must never select points for deletion.
+    let first = fs::read(&marker).unwrap();
+    fs::write(&marker, b"").unwrap();
+    assert!(open().is_err());
+    assert_eq!(ids(&data)[1..], kept);
+    fs::write(&marker, first).unwrap();
+    // The next migration that passes settles the marker and rotates.
+    run(&format!("DROP TABLE unknown_leftover; DROP INDEX {INDEX}"));
+    drop(open().unwrap());
+    assert!(!marker.exists());
+    assert_eq!(ids(&data)[1..], [latest[0].clone(), old[0].clone()]);
+}
+
+#[test]
+fn a_migrated_project_that_failed_its_check_stays_refused() {
+    checkpoint::install_upgrade_protection();
+    for pass in [None, Some(PASS)] {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        drop(Book::create(&data, pass).unwrap());
+        // A row its index does not know: the layout stays current.
+        let conn = encryption::open_container(&data.join(DATABASE), pass).unwrap();
+        conn.execute_batch(&format!(
+            "INSERT INTO workspaces VALUES('ws','Synthetic','fixed');
+             INSERT INTO profiles(id,workspace_id,label,created_at) VALUES('pf','ws','Synthetic','fixed');
+             INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('w','ws','pf','Wallet','custom','fixed');
+             CREATE TEMP TABLE saved AS SELECT * FROM sqlite_master WHERE name='{INDEX}';
+             PRAGMA writable_schema=ON;
+             DELETE FROM sqlite_master WHERE name='{INDEX}';
+             PRAGMA writable_schema=RESET;
+             INSERT INTO chain_observer_instances VALUES('o','ws','pf','w','w','key','kind','bitcoin','regtest',1,0,'{{}}','fixed','fixed');
+             PRAGMA writable_schema=ON;
+             INSERT INTO sqlite_master SELECT * FROM saved;"
+        ))
+        .unwrap();
+        drop(conn);
+        let options = || OpenOptions {
+            passphrase: pass,
+            ..Default::default()
+        };
+        // Ordinary opens do not pay for a full check.
+        drop(Book::open_migrating(&data, options(), true).unwrap());
+        let folder = data.join("upgrade-checkpoints");
+        assert!(!folder.exists());
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join(".unverified"), b"").unwrap();
+        for _ in 0..2 {
+            for result in [
+                Book::open_migrating(&data, options(), true),
+                Book::open(&data, options()),
+            ] {
+                assert_eq!(
+                    result.err().unwrap().kind,
+                    ErrorKind::MigrationVerificationFailed
+                );
+            }
+        }
+        encryption::open_container(&data.join(DATABASE), pass)
+            .unwrap()
+            .execute_batch("REINDEX")
+            .unwrap();
+        // A read-only admission checks but leaves the marker to a migrating open.
+        drop(Book::open(&data, options()).unwrap());
+        assert!(folder.join(".unverified").exists());
+        drop(Book::open_migrating(&data, options(), true).unwrap());
+        assert!(!folder.join(".unverified").exists());
+    }
+}
+
+#[test]
+fn a_repair_that_changes_only_a_default_is_captured_once() {
+    checkpoint::install_upgrade_protection();
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    drop(Book::create(&data, None).unwrap());
+    let sql = |conn: &Connection| -> String {
+        conn.query_row(
+            "SELECT sql FROM sqlite_master WHERE name='source_funds_links'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    let old = "chain_data_confirmed INTEGER NOT NULL DEFAULT 1";
+    let conn = Connection::open(data.join(DATABASE)).unwrap();
+    conn.execute_batch(&format!(
+        "PRAGMA writable_schema=ON;
+         UPDATE sqlite_master SET sql=replace(sql,'chain_data_confirmed INTEGER NOT NULL DEFAULT 0','{old}')
+           WHERE name='source_funds_links';"
+    ))
+    .unwrap();
+    assert!(sql(&conn).contains(old));
+    drop(conn);
+    for _ in 0..2 {
+        let book = Book::open_migrating(&data, Default::default(), true).unwrap();
+        assert!(!sql(book.connection()).contains(old));
+        drop(book);
+        assert_eq!(ids(&data).len(), 1);
+    }
+}

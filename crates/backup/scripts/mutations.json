@@ -1088,5 +1088,75 @@
       "a_backup_above_the_work_factor_ceiling_fails_closed_without_writing"
     ],
     "rule": "Passphrase backups open up to a fixed scrypt work factor, independent of this machine's speed, and fail closed above it."
+  },
+  {
+    "id": "upgrade-default-only-captured",
+    "file": "crates/store/src/stored_values.rs",
+    "find": " || crate::unreleased::work_pending(conn)?",
+    "replace": "",
+    "expect_failing": [
+      "a_repair_that_changes_only_a_default_is_captured_once"
+    ],
+    "rule": "A repair that changes only a column default counts as pending work and gets a restore point."
+  },
+  {
+    "id": "upgrade-reopen-verifies",
+    "file": "crates/store/src/upgrade.rs",
+    "find": "    if complete.is_none() && !pending(data) {",
+    "replace": "    if complete.is_none() {",
+    "expect_failing": [
+      "a_migrated_project_that_failed_its_check_stays_refused"
+    ],
+    "rule": "A migrated project that has not passed its integrity check is checked again on every open."
+  },
+  {
+    "id": "upgrade-marker-settled-by-migrating-open",
+    "file": "crates/store/src/upgrade.rs",
+    "find": "    if migrate {\n        // A marker",
+    "replace": "    if true {\n        // A marker",
+    "expect_failing": [
+      "a_migrated_project_that_failed_its_check_stays_refused"
+    ],
+    "rule": "Only a migrating open settles the unverified marker."
+  },
+  {
+    "id": "upgrade-retries-bounded",
+    "file": "crates/backup/src/checkpoint.rs",
+    "find": "        retire(retries);\n",
+    "replace": "        drop(retries);\n",
+    "expect_failing": [
+      "failing_migrations_keep_the_older_points_and_only_their_first_and_last_copy"
+    ],
+    "rule": "A failing migration keeps only its first and latest restore point."
+  },
+  {
+    "id": "upgrade-marker-content-checked",
+    "file": "crates/backup/src/checkpoint.rs",
+    "find": "filter(|id| upgrade && valid(id))",
+    "replace": "filter(|_| upgrade)",
+    "expect_failing": [
+      "failing_migrations_keep_the_older_points_and_only_their_first_and_last_copy"
+    ],
+    "rule": "A damaged marker never selects restore points for deletion."
+  },
+  {
+    "id": "plain-point-name-encrypted-export",
+    "file": "crates/backup/src/checkpoint.rs",
+    "find": "        && !sealed(path)\n",
+    "replace": "",
+    "expect_failing": [
+      "a_point_name_never_makes_an_encrypted_archive_or_a_given_passphrase_plain"
+    ],
+    "rule": "An encrypted export named like a plaintext restore point is still decrypted."
+  },
+  {
+    "id": "plain-point-given-passphrase",
+    "file": "crates/backup/src/service.rs",
+    "find": "            && fd(args, \"backup_passphrase_fd\")?.is_none()\n",
+    "replace": "",
+    "expect_failing": [
+      "a_point_name_never_makes_an_encrypted_archive_or_a_given_passphrase_plain"
+    ],
+    "rule": "A given passphrase always selects encrypted import."
   }
 ]

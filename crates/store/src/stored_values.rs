@@ -93,8 +93,8 @@ fn expected_columns(
 
 /// Whether the ordered pass may have layout work to do: an object of the
 /// current schema (or one it retires) differs by type and name, a table lacks
-/// or has other columns than the current schema's, a data-only cleanup is
-/// pending, or a required audit is missing. Archived `gl_*` objects are ignored; a book whose names
+/// or has other columns than the current schema's, a data-only cleanup or a
+/// default-only repair is pending, or a required audit is missing. Archived `gl_*` objects are ignored; a book whose names
 /// and audits are current (historical `ALTER` layouts included) skips the
 /// rehearsal, and the gate's own stored-value checks still refuse it before
 /// the pass changes anything.
@@ -134,7 +134,7 @@ pub(crate) fn layout_pending(conn: &Connection) -> crate::Result<bool> {
     }
     // Data-only cleanup the pass commits leaves the layout current too
     // (Codex 4683024220).
-    if crate::exchange_sync_errors::work_pending(conn)? {
+    if crate::exchange_sync_errors::work_pending(conn)? || crate::unreleased::work_pending(conn)? {
         return Ok(true);
     }
     // A column the ordered pass adds to an existing table (the import-run

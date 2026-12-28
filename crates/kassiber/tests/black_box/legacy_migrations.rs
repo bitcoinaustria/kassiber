@@ -223,7 +223,27 @@ fn plain_migration_previews_without_password_and_rescues_only_to_an_empty_projec
     let config = data.parent().unwrap().join("config");
     std::fs::create_dir_all(&config).unwrap();
     assert_ne!(rescue(&data).code, 0);
-    std::fs::remove_dir(config).unwrap();
+    std::fs::remove_dir(&config).unwrap();
+    // A failed install must leave the target ready for another attempt.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode =
+            |bits| std::fs::set_permissions(&data, std::fs::Permissions::from_mode(bits)).unwrap();
+        for role in ["", ".admission", ".broker", ".desktop"] {
+            let lock = data.join(format!(".operator-owner.lock{role}"));
+            std::fs::write(&lock, b"").unwrap();
+            std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        mode(0o500);
+        let failure = rescue(&data).json();
+        mode(0o700);
+        assert_eq!(
+            failure["error"]["code"], "restore_install_failed",
+            "{failure}"
+        );
+        assert!(!config.exists());
+    }
     let result = rescue(&data);
     assert_eq!(result.code, 0, "{}", result.text());
     assert_eq!(std::fs::read(damaged).unwrap(), b"broken");

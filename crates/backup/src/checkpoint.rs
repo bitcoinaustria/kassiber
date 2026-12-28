@@ -12,9 +12,21 @@ pub(crate) fn plain_archive(path: &Path) -> bool {
             .file_stem()
             .and_then(|x| x.to_str())
             .is_some_and(|id| valid(id) && plain(id))
+        // An export can carry any file name.
+        && !sealed(path)
+}
+
+fn sealed(path: &Path) -> bool {
+    const MAGIC: &[u8] = b"age-encryption.org/";
+    let mut head = vec![];
+    File::open(path)
+        .and_then(|file| file.take(MAGIC.len() as u64).read_to_end(&mut head))
+        .is_ok()
+        && head == MAGIC
 }
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
+use std::io::Read;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const KEEP: usize = 5;
@@ -35,7 +47,7 @@ fn folder(data: &Path, upgrade: bool) -> Result<PathBuf> {
     let path = kassiber_paths::canonicalize_allow_missing(data)
         .map_err(service::restore_error)?
         .join(if upgrade {
-            "upgrade-checkpoints"
+            kassiber_store::upgrade::FOLDER
         } else {
             "ai-checkpoints"
         });
@@ -362,7 +374,7 @@ pub fn create(conn: &Connection, data: &Path, pass: &str) -> Result<String> {
 /// Register only in the product, before opening the first project.
 pub fn install_upgrade_protection() {
     kassiber_store::upgrade::install(|conn, data, pass| {
-        capture(conn, data, pass, true).map(|(_, complete)| complete).map_err(|_| {
+        capture(conn, data, pass, true).map_err(|_| {
             kassiber_store::Error::new(kassiber_store::ErrorKind::UpgradeRestorePointFailed,
                 "Could not save a local restore point. The project upgrade was stopped.")
                 .hint("Check free space and project permissions, close other copies of Kassiber and try again.")
@@ -404,7 +416,18 @@ fn capture(
     }
     let lock = capture_lock(&root)?.ok_or_else(invalid)?;
     bytes(&targets[4].1, true)?;
-    let before = entries(data, upgrade)?;
+    let mut before = entries(data, upgrade)?;
+    // While a migration keeps failing, its first copy and the newest one are
+    // enough. Collect the attempts in between, so retries cannot fill the disk.
+    let mut retries = vec![];
+    if let Some(first) = kassiber_store::upgrade::unverified(data).filter(|id| upgrade && valid(id))
+    {
+        let (later, rest): (Vec<_>, _) = before.into_iter().partition(|(id, _)| *id > first);
+        before = rest;
+        for (id, _) in &later {
+            retries.extend(removable(data, id)?);
+        }
+    }
     let keep = if upgrade { KEEP_UPGRADES } else { KEEP };
     let needed = before.len().saturating_sub(keep - 1);
     let mut prune = vec![];
@@ -564,8 +587,21 @@ fn capture(
     if companion {
         recovery::publish(&files, &output, pending.path(), info)?;
     }
-    // A previous interrupted migration or failed cleanup can leave an
-    // extra point. Keep the full retention window through every retry.
+    if upgrade {
+        publish(pending, &output)?;
+        let held = pin(data, &id)?;
+        retire(retries);
+        // Only retire older copies once the migrated project has passed its
+        // integrity checks. A failed migration keeps all of them.
+        return Ok((
+            id,
+            Box::new(move || {
+                let _held = (held, lock);
+                retire(prune);
+            }),
+        ));
+    }
+    // A failed cleanup can leave an extra point. Clear any excess first.
     let rotate = prune.pop();
     for (path, _lock) in prune {
         fs::remove_file(&path).map_err(io_error)?;
@@ -573,32 +609,19 @@ fn capture(
         sync_parent_directory(&path)?;
     }
     publish(pending, &output)?;
-    if upgrade {
-        let held = pin(data, &id)?;
-        // A failed migration can leave an extra archive. Only retire older
-        // copies once the migrated project has passed its integrity checks.
-        return Ok((
-            id,
-            Box::new(move || {
-                let _held = (held, lock);
-                if let Some((path, _lock)) = rotate {
-                    if fs::remove_file(&path).is_ok() {
-                        let _ = objects::clean(&path.with_extension("files"));
-                        let _ = sync_parent_directory(&path);
-                    }
-                }
-            }),
-        ));
-    }
-    // The point is now durable. A failed unlink or directory sync can
-    // leave one extra archive, reported by inventory and retried above.
-    if let Some((path, _lock)) = rotate {
+    retire(rotate);
+    Ok((id, Box::new(|| {})))
+}
+
+/// Remove copies a newer durable point replaces. A failed unlink or directory
+/// sync leaves an extra archive, reported by inventory until a later capture.
+fn retire(points: impl IntoIterator<Item = (PathBuf, File)>) {
+    for (path, _lock) in points {
         if fs::remove_file(&path).is_ok() {
             let _ = objects::clean(&path.with_extension("files"));
             let _ = sync_parent_directory(&path);
         }
     }
-    Ok((id, Box::new(|| {})))
 }
 
 /// Compare the whole container, including other books the restore would replace.

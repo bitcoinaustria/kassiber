@@ -147,7 +147,7 @@ pub fn agent_summary(data: &Path) -> Option<Value> {
         return None;
     }
     let mut out = vec![];
-    for (id, _) in rows.into_iter().take(KEEP_UPGRADES + 1) {
+    for (id, _) in rows.into_iter().take(KEEP_UPGRADES + 2) {
         let info = read(&root.join(format!("{id}.files"))).ok();
         let info = info.as_ref().filter(|v| {
             get(v, "point") == Some(&s(id.as_str()))

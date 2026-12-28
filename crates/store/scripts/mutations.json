@@ -563,8 +563,8 @@
   {
     "id": "unreleased-near-miss-rebuilt",
     "file": "crates/store/src/unreleased.rs",
-    "find": "    if !crate::schema_structure::same_tokens(&actual, &unreleased) {",
-    "replace": "    if false {",
+    "find": "        .filter(|actual| crate::schema_structure::same_tokens(actual, &unreleased))\n",
+    "replace": "",
     "expect_failing": [
       "unreleased::tests::a_near_miss_links_definition_is_not_rebuilt"
     ],

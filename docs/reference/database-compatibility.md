@@ -4,10 +4,13 @@ The product registers the [upgrade restore point](privacy-and-security.md#upgrad
 service at startup. The migrating open checks project and database identity,
 unlocks if encrypted and uses the existing pending-work check (layout,
 required audits and data cleanup) and in-memory rehearsal. A pending
-migration requires a local point in the original encryption mode. A version
+migration requires a local point in the original encryption mode. The check
+includes the default-only repair of `source_funds_links`. A version
 change alone needs no copy or version marker. The database copy must reopen
 and pass integrity checks before migration. The migrated database must pass
-schema, project binding and integrity checks before normal rotation. Recovery
+schema, project binding and integrity checks before normal rotation. The file
+`upgrade-checkpoints/.unverified` marks a migration that has not passed them.
+Later opens repeat the integrity check while it exists. Recovery
 metadata records the pre-migration schema fingerprint. No new table is required.
 
 Journal calculation version 11 enforces the maximum cached rate age.

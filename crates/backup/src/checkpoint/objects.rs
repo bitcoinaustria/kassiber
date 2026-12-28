@@ -384,10 +384,10 @@ pub(super) fn clean(dir: &Path) -> Result<()> {
 }
 
 // A copied project may have lost its hard links. Count actual inodes on
-// Unix. Elsewhere our private, random object names identify shared files.
+// Unix and the matching file index on Windows, never the file name.
 #[cfg(unix)]
 type FileId = (u64, u64);
-#[cfg(not(unix))]
+#[cfg(windows)]
 type FileId = String;
 
 pub(super) fn usage(dir: &Path, seen: &mut HashSet<FileId>) -> Result<(u64, u64)> {
@@ -411,11 +411,10 @@ pub(super) fn usage(dir: &Path, seen: &mut HashSet<FileId>) -> Result<(u64, u64)
             use std::os::unix::fs::MetadataExt;
             seen.insert((meta.dev(), meta.ino()))
         };
-        #[cfg(not(unix))]
-        let first = {
-            let name = e.file_name().to_string_lossy().to_string();
-            !valid_hex(&name, 32) || seen.insert(name)
-        };
+        #[cfg(windows)]
+        let first = seen.insert(
+            kassiber_paths::windows::file_identity(&e.path()).map_err(service::restore_error)?,
+        );
         if first {
             unique = unique.saturating_add(meta.len());
         }

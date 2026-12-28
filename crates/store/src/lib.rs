@@ -678,9 +678,7 @@ impl Book {
             options.expected_project.or(child_project.as_ref()),
         )?;
         configure_pragmas(&connection, encrypted)?;
-        if let Some(complete) = upgrade {
-            upgrade::finish(&connection, complete)?;
-        }
+        upgrade::finish(&connection, &effective, migrate, upgrade)?;
         Ok(Self {
             connection,
             database,

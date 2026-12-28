@@ -1290,10 +1290,13 @@ backup. Deletion does not erase external backups or guarantee secure erasure.
 the replacement, then confirm it explicitly. An unencrypted copy cannot
 replace an encrypted project in the desktop. Delete individual points here
 to free space. The three newest migration copies rotate separately from the
-five AI copies. The last in-window copy is retired only after the migration
-passes its checks. Interruption or a cleanup failure can leave one extra
-copy until the next capture. Local copies can retain deleted data and cannot
-protect against device loss.
+five AI copies. Older copies are retired only after the migration passes
+its checks. While it keeps failing, Kassiber keeps them together with the
+copies from the first and the latest attempt, at most five. The extra copies
+go with the next migration that passes. Until the migrated project has passed
+its integrity check, every open repeats the check and refuses the project if
+it fails. Local copies can retain deleted data and cannot protect against
+device loss.
 
 Capture estimates the temporary database, archive, configuration and new
 attachment bytes, allows for framing and keeps a 64 MiB free-space reserve.
@@ -1328,7 +1331,8 @@ kassiber backup import /path/to/point.kassiber --install --target-data-root /pat
 For encrypted copies, enter the database password from capture time at the
 archive prompt and again when unlocking the recovered database. A plaintext
 point requires the explicit empty destination ending in `data` and no
-password. Import checks the archive against the metadata, the inner manifest,
+password. With `--backup-passphrase-fd` the archive is always read as
+encrypted. Import checks the archive against the metadata, the inner manifest,
 the attachment index and each restored file. Plaintext checksums detect
 corruption. They cannot authenticate a copy supplied by someone else.
 Only use your own trusted local copies. Earlier standalone encrypted points
