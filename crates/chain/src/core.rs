@@ -447,14 +447,7 @@ impl CoreClient {
     fn cached_auth(&self) -> Result<String> {
         let backend = &self.http.backend;
         if let Some(raw_path) = config::value(&backend.config, &["cookiefile", "cookie_file"]) {
-            let path = if let Some(tail) = raw_path.strip_prefix("~/") {
-                std::path::PathBuf::from(
-                    std::env::var_os("HOME").ok_or_else(|| app("Home directory unavailable"))?,
-                )
-                .join(tail)
-            } else {
-                raw_path.into()
-            };
+            let path = detection::cookie_path(raw_path)?;
             if detection::managed_cookie(&backend.config, &path)? {
                 // Check before even a cached credential can be used. A book
                 // stays readable when its node's removable drive is absent.
@@ -481,7 +474,7 @@ impl CoreClient {
                     }
                 }
             }
-            let header = bitcoin_core_cookie_auth(&path)?;
+            let header = read_cookie(&path)?;
             if let Some(stamp) = stamp {
                 *self.auth_cache.lock().unwrap_or_else(|e| e.into_inner()) =
                     Some((Some((path, stamp)), header.clone()));
@@ -569,9 +562,14 @@ fn private_key_text(text: &str) -> bool {
         })
 }
 
+/// Read a configured cookie using the same path rules as the RPC client.
+pub fn bitcoin_core_cookie_auth(raw: &str) -> Result<String> {
+    read_cookie(&detection::cookie_path(raw)?)
+}
+
 /// Read only Core's first line. Basic auth encodes the whole user:password
 /// pair, including any further colons in the password.
-pub fn bitcoin_core_cookie_auth(path: &std::path::Path) -> Result<String> {
+fn read_cookie(path: &std::path::Path) -> Result<String> {
     let mut line = String::new();
     std::fs::File::open(path)
         .and_then(|f| BufReader::new(f.take(65537)).read_line(&mut line))

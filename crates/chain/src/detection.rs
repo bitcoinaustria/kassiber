@@ -16,6 +16,16 @@ fn expand(path: &str) -> Result<PathBuf> {
         .expand_user(Path::new(path))
         .map_err(|e| AppError::new("validation", e.to_string()))
 }
+
+/// Resolve the current user's home exactly as cookie validation does.
+/// A native Windows path can use either separator after the tilde.
+pub(crate) fn cookie_path(raw: &str) -> Result<PathBuf> {
+    if Path::new(raw).starts_with("~") {
+        expand(raw)
+    } else {
+        Ok(raw.into())
+    }
+}
 /// Every candidate in the folder the user picked (`core_folder`), or in Core's
 /// default folders. The same login found through two folders is listed once.
 /// Two folders can disagree on the password of one login, and only a probe can
@@ -75,7 +85,7 @@ pub(crate) fn validate_cookie(config: &Value) -> Result<()> {
             "Bitcoin Core cookie files require a direct connection",
         ));
     }
-    let path = expand(path)?;
+    let path = cookie_path(path)?;
     if managed_cookie(config, &path)? {
         return Ok(());
     }

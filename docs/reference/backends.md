@@ -1398,6 +1398,8 @@ and graph analysis and are optional for ordinary wallet scans.
   one when a block confirms it. When Core cannot supply the inputs (a pruned
   block), the receipt stays as it was and is not asked for again; review
   that pair by hand
+- Cookie paths starting with `~/` use the current user's home directory.
+  Windows uses the Windows user profile and also accepts `~\`.
 - local desktop detection understands default cookie files plus `bitcoin.conf`
   RPC auth/ports, and the health probe reports peers, sync state, wallet RPC
   support, pruning, IBD, and BIP158 filter-index availability

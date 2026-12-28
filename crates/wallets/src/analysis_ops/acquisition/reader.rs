@@ -230,13 +230,7 @@ impl<'a> Reader<'a> {
     /// `bitcoinrpc_auth_headers`, evaluated before the request is counted.
     fn core_auth(&self) -> Result<String> {
         if let Some(path) = backend_value(&self.backend, &["cookiefile", "cookie_file"]) {
-            let expanded = match (path.strip_prefix('~'), std::env::var("HOME")) {
-                (Some(rest), Ok(home)) if rest.is_empty() || rest.starts_with('/') => {
-                    format!("{home}{rest}")
-                }
-                _ => path.clone(),
-            };
-            return kassiber_chain::bitcoin_core_cookie_auth(std::path::Path::new(&expanded));
+            return kassiber_chain::bitcoin_core_cookie_auth(&path);
         }
         let username = backend_value(&self.backend, &["username", "rpcuser", "rpc_user"]);
         let password = backend_value(&self.backend, &["password", "rpcpassword", "rpc_password"]);

@@ -245,6 +245,30 @@ fn esplora_headers_paths_json_text_and_auth_match_python() {
     assert!(requests[1].contains("Accept: text/plain\r\n"));
 }
 #[test]
+fn core_cookie_home_uses_the_platform_profile_and_native_separators() {
+    let home = kassiber_paths::Context::from_env().unwrap().home;
+    let expected = home.join("Core data").join(".cookie");
+    let native = std::path::Path::new("~/Core data").join(".cookie");
+    assert_eq!(
+        detection::cookie_path(native.to_str().unwrap()).unwrap(),
+        expected
+    );
+    assert_eq!(
+        detection::cookie_path("~/Core data/.cookie").unwrap(),
+        expected
+    );
+    #[cfg(windows)]
+    assert_eq!(
+        detection::cookie_path(r"~\Core data\.cookie").unwrap(),
+        expected
+    );
+    assert_eq!(
+        detection::cookie_path(expected.to_str().unwrap()).unwrap(),
+        expected
+    );
+}
+
+#[test]
 fn core_uses_the_first_cookie_line_and_picks_up_a_replacement() {
     let dir = tempfile::tempdir().unwrap();
     let cookie = dir.path().join(".cookie");
@@ -271,6 +295,10 @@ fn core_uses_the_first_cookie_line_and_picks_up_a_replacement() {
         let next = dir.path().join(".cookie.tmp");
         std::fs::write(&next, format!("{token}\r\nignored:second-line\n")).unwrap();
         std::fs::rename(next, &cookie).unwrap();
+        assert_eq!(
+            bitcoin_core_cookie_auth(cookie.to_str().unwrap()).unwrap(),
+            format!("Basic {}", encode_base64(token.as_bytes()))
+        );
         assert_eq!(call().unwrap(), json!(42));
         assert!(server.requests()[i].contains(&format!(
             "Authorization: Basic {}\r\n",
