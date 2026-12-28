@@ -1631,8 +1631,8 @@ fn stored_ids(
 
 /// Kraken's reversed funding (`kraken::reversal`): the records whose raw row
 /// names the row that books them back. `normalize` strips that marker from
-/// every input, so only this sync re-applies it.
-fn reversed(rows: &[csv::Row], normalized: &mut [Record]) -> Result<(), AppError> {
+/// every input. Only Kraken API and native ledger rows may restore it.
+pub(super) fn reversed(rows: &[csv::Row], normalized: &mut [Record]) -> Result<(), AppError> {
     for (row, record) in rows.iter().zip(normalized.iter_mut()) {
         let raw = row
             .original
