@@ -1671,7 +1671,9 @@ fn balance_figures(mut sum: El, tk: &Tk, g: &Geo, hide: bool) -> El {
     if let Some((v, tone)) = change_label(tk, g)
         && let Some((delta, _)) = g.range_change
     {
-        let mut change = crate::ui::sensitive(v, strong, tone, hide);
+        let mut change =
+            crate::ui::motion::figure(tk, "chart-change", v, strong, tone, hide, f32::INFINITY)
+                .animated_changes();
         if !hide {
             change = change.help(format::signed_msat_sats(delta));
         }
