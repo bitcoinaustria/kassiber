@@ -206,6 +206,19 @@ pub fn apply(sel: &Selection) -> Outcome {
 /// Extended attributes on the item itself (`XATTR_NOFOLLOW`: a symlink's target is never
 /// marked).
 #[cfg(target_os = "macos")]
+pub(crate) fn mark_download(path: &std::path::Path) -> bool {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    xattr::set(
+        path,
+        "com.apple.quarantine",
+        format!("0083;{now:x};Kassiber;").as_bytes(),
+    )
+}
+
+#[cfg(target_os = "macos")]
 mod xattr {
     use std::ffi::{CString, c_char, c_int, c_void};
     use std::os::unix::ffi::OsStrExt;

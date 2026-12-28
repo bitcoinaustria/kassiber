@@ -166,6 +166,21 @@ fn release_tool_matches_the_python_scripts() {
             Value::Int(code) => i32::try_from(code.clone()).unwrap(),
             _ => panic!("exit"),
         };
+        // The frozen Python cases use a single-key schema. Never accept it
+        // as a current policy. The reviewed multi-key file has its own tests.
+        if list(field("args")).first().is_some_and(|v| v == "policy") {
+            if name == "policy-repository" {
+                assert!(output.status.success(), "{stderr}");
+                assert!(stdout.contains("\"signers\""));
+            } else {
+                assert!(!output.status.success(), "{name}");
+                assert!(
+                    stderr.contains("invalid_release_signing_policy"),
+                    "{name}: {stderr}"
+                );
+            }
+            continue;
+        }
         assert_eq!(
             output.status.code(),
             Some(expected_exit),

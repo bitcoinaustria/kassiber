@@ -1,6 +1,6 @@
 //! Verify download: Sparrow's Tools › Verify Download for Kassiber's own releases. The user
 //! picks (or drops) the file they downloaded; the bundled CLI checks it with
-//! `kassiber --format json verify-download <file>`, which trusts only the release key built into
+//! `kassiber --format json verify-download <file>`, which trusts only the release keys built into
 //! this app and finds the signed manifest next to the file or keeps the one the last update
 //! check verified (`kassiber_release::signed`). Nothing leaves the machine.
 //!
@@ -8,6 +8,8 @@
 //! manifest names it, the user confirms that Kassiber closes, the file is checked once more
 //! (so a file swapped after the first check is not opened), the system opens the installer and
 //! Kassiber quits. Any other verified file only offers its folder.
+
+mod handoff;
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -58,13 +60,24 @@ pub struct Verified {
 
 /// Install is offered for this platform's installer of a newer release only.
 fn can_install(v: &Verified) -> bool {
-    installable(&v.artifact) && v.newer_than_running
+    v.built_in_key
+        && !v.signer_fingerprint.is_empty()
+        && installable(&v.artifact)
+        && v.newer_than_running
 }
 
 #[derive(Deserialize)]
 struct Envelope {
-    data: Option<Verified>,
+    kind: String,
+    data: Option<Verification>,
     error: Option<EnvelopeError>,
+}
+
+#[derive(Deserialize)]
+struct Verification {
+    verified: bool,
+    #[serde(flatten)]
+    result: Verified,
 }
 
 #[derive(Deserialize)]
@@ -79,16 +92,18 @@ pub struct State {
     pub open: bool,
     /// The file being checked or last checked.
     pub file: Option<PathBuf>,
-    pub job: Option<Receiver<Outcome>>,
+    pub job: Option<Receiver<(Outcome, Option<handoff::Installer>)>>,
     pub outcome: Option<Outcome>,
     /// A file is dragged over the drop area.
     pub drop_hover: bool,
     /// Install was pressed: the dialog asks to close Kassiber.
     pub confirm_install: bool,
     /// The second check before the installer opens, with the SHA-256 the first one found.
-    pub installing: Option<String>,
+    pub installing: Option<Verified>,
     /// Linux: the installer was handed to the system and Kassiber stays open.
     pub installer_opened: bool,
+    pub opening: Option<Receiver<bool>>,
+    pub open_failed: bool,
     /// "Check it yourself": the commands for this system, without Kassiber's checker.
     pub manual: Option<Os>,
     /// The manual view's last copy button and until when it shows its check.
@@ -115,11 +130,50 @@ impl Os {
     }
 }
 
-/// `packaging/release/kassiber-release.pub`, for the allowed-signers line the manual check
-/// writes; the user compares its fingerprint with independent publications.
-const RELEASE_PUBLIC_KEY: &str = include_str!("../../../../packaging/release/kassiber-release.pub");
-/// The fingerprint `signing-policy.json` pins.
-pub const RELEASE_FINGERPRINT: &str = "SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M";
+/// The reviewed policy the CLI trusts too (`kassiber_release::signers`), for the allowed-signers
+/// lines the manual check writes; the user compares fingerprints with independent publications.
+const SIGNING_POLICY: &str = include_str!("../../../../packaging/release/signing-policy.json");
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Signer {
+    /// `<key type> <base64>`, and maybe a comment.
+    pub public_key: String,
+    pub fingerprint: String,
+    /// Set once the key is retired.
+    last_version: Option<String>,
+}
+
+impl Signer {
+    /// The key type as `ssh-keygen -Y verify` names it.
+    fn kind(&self) -> &'static str {
+        if self.public_key.starts_with("sk-") {
+            "ED25519-SK"
+        } else {
+            "ED25519"
+        }
+    }
+}
+
+pub fn signers() -> Vec<Signer> {
+    #[derive(Deserialize)]
+    struct Policy {
+        signers: Vec<Signer>,
+    }
+    serde_json::from_str::<Policy>(SIGNING_POLICY)
+        .expect("the reviewed signing policy")
+        .signers
+}
+
+/// The keys the manual check names: the one that signed the file just checked, or every active
+/// key while none has been.
+fn manual_signers(all: Vec<Signer>, signed_by: Option<&str>) -> Vec<Signer> {
+    if let Some(signer) = all.iter().find(|s| signed_by == Some(&s.fingerprint)) {
+        return vec![signer.clone()];
+    }
+    all.into_iter()
+        .filter(|s| s.last_version.is_none())
+        .collect()
+}
 const GUIDE_URL: &str = "https://github.com/bitcoinaustria/kassiber/blob/main/docs/reference/release-signing.md#user-verification";
 
 /// One step of the manual check: its title, what to know, and the commands (with what a good
@@ -135,24 +189,56 @@ pub struct ManualStep {
 /// OpenSSH, compare the key, check the file's hash. `version` and `file` fill the names in.
 /// `saved` is the download's name on disk (a browser may have renamed it); Windows hashes that
 /// file directly, the others need it under the manifest's name.
-pub fn manual_steps(os: Os, version: &str, file: &str, saved: &str) -> Vec<ManualStep> {
+pub fn manual_steps(
+    os: Os,
+    version: &str,
+    file: &str,
+    saved: &str,
+    signers: &[Signer],
+) -> Vec<ManualStep> {
     // A PowerShell single-quoted literal: a quote inside is doubled.
     let ps = |s: &str| format!("'{}'", s.replace('\'', "''"));
     let manifest = format!("kassiber-{version}-manifest.txt");
-    let key = RELEASE_PUBLIC_KEY
-        .split_whitespace()
-        .take(2)
-        .collect::<Vec<_>>()
-        .join(" ");
-    let signer = format!("release@kassiber namespaces=\"kassiber-release\" {key}");
+    let allowed: Vec<String> = signers
+        .iter()
+        .map(|signer| {
+            let key: Vec<&str> = signer.public_key.split_whitespace().take(2).collect();
+            format!(
+                "'release@kassiber namespaces=\"kassiber-release\" {}'",
+                key.join(" ")
+            )
+        })
+        .collect();
+    let fingerprints: Vec<&str> = signers.iter().map(|s| s.fingerprint.as_str()).collect();
+    let (answer, key_body) = match signers {
+        [only] => (
+            format!("{} key {}", only.kind(), only.fingerprint),
+            tr(
+                "chrome:shell.verify.manual.keyBody",
+                &[("fingerprint", &only.fingerprint)],
+            ),
+        ),
+        _ => (
+            "… key SHA256:…".into(),
+            tr(
+                "chrome:shell.verify.manual.keyBodyAnyOf",
+                &[("fingerprints", &fingerprints.join(", "))],
+            ),
+        ),
+    };
     let verify = format!(
         "ssh-keygen -Y verify -f allowed_signers -I release@kassiber -n kassiber-release -s {manifest}.sig < {manifest}"
     );
     let signature = match os {
         Os::Windows => format!(
-            "[IO.File]::WriteAllText(\"$PWD\\allowed_signers\", '{signer}' + \"`n\")\ncmd /c \"{verify}\""
+            "[IO.File]::WriteAllText(\"$PWD\\allowed_signers\", {} + \"`n\")\ncmd /c \"{verify}\"",
+            allowed.join(" + \"`n\" + ")
         ),
-        _ => format!("echo '{signer}' > allowed_signers\n{verify}"),
+        // One line per key: `printf` repeats its format for every argument.
+        _ => format!(
+            "printf '%s\\n' {} > allowed_signers\n{verify}",
+            allowed.join(" ")
+        ),
     };
     let (hash, expect) = match os {
         Os::Macos => (
@@ -190,15 +276,12 @@ pub fn manual_steps(os: Os, version: &str, file: &str, saved: &str) -> Vec<Manua
             }),
             code: Some(signature),
             expect: Some(format!(
-                "Good \"kassiber-release\" signature for release@kassiber with ED25519 key {RELEASE_FINGERPRINT}"
+                "Good \"kassiber-release\" signature for release@kassiber with {answer}"
             )),
         },
         ManualStep {
             title: t("chrome:shell.verify.manual.keyTitle"),
-            body: tr(
-                "chrome:shell.verify.manual.keyBody",
-                &[("fingerprint", RELEASE_FINGERPRINT)],
-            ),
+            body: key_body,
             code: None,
             expect: None,
         },
@@ -220,17 +303,7 @@ pub fn manual_steps(os: Os, version: &str, file: &str, saved: &str) -> Vec<Manua
 
 /// The installers a release ships for the platform this build runs on, as the manifest names
 /// them. A portable archive, the AppImage or another platform's file has no Install.
-fn installers() -> &'static [&'static str] {
-    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        &["kassiber-macos-arm64.dmg"]
-    } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-        &["kassiber-windows-x64.msi", "kassiber-windows-x64.exe"]
-    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        &["kassiber-linux-x64.deb", "kassiber-linux-x64.rpm"]
-    } else {
-        &[]
-    }
-}
+use kassiber_paths::desktop_package::installers;
 
 /// Whether Kassiber quits after handing over the installer: a running app blocks the macOS and
 /// Windows installers from replacing it; a Linux package manager does not need it closed.
@@ -282,15 +355,26 @@ pub fn from_envelope(body: &[u8]) -> Outcome {
     match serde_json::from_slice::<Envelope>(body) {
         Ok(Envelope { error: Some(e), .. }) => refused(&e.code, &e.message),
         Ok(Envelope {
-            data: Some(v),
+            kind,
+            data:
+                Some(Verification {
+                    verified: true,
+                    result: v,
+                }),
             error: None,
-        }) => Outcome::Verified(v),
+        }) if kind == "verify-download"
+            && v.built_in_key
+            && !v.signer_fingerprint.is_empty()
+            && super::update::valid_digest(&v.sha256) =>
+        {
+            Outcome::Verified(v)
+        }
         _ => refused("invalid_response", ""),
     }
 }
 
 fn run_blocking(file: &Path) -> Outcome {
-    let Ok(cmd) = super::cli::kassiber_command() else {
+    let Some(cmd) = super::cli::release_command() else {
         return refused("start_failed");
     };
     let args = [
@@ -356,21 +440,39 @@ fn start(app: &mut App, file: PathBuf) {
     let st = &mut app.native.verify;
     st.confirm_install = false;
     st.installer_opened = false;
+    st.opening = None;
+    st.open_failed = false;
     st.file = Some(file.clone());
     st.outcome = None;
     st.job = Some(rx);
-    if rune::is_headless() || cfg!(test) {
+    if crate::persist::file::tooling_run() {
         // Never from agent tooling or tests: no process.
-        let _ = send.send(Outcome::Refused {
-            code: "headless".into(),
-            message: String::new(),
-        });
+        let _ = send.send((refused("headless"), None));
         return;
     }
+    let expected = st.installing.clone();
     let spawned = std::thread::Builder::new()
         .name("kassiber-verify-download".into())
         .spawn(move || {
-            let _ = send.send(run_blocking(&file));
+            let outcome = run_blocking(&file);
+            let installer = match (&expected, &outcome) {
+                (Some(first), Outcome::Verified(v)) if same_installer(first, v) => {
+                    match handoff::Installer::prepare(&file, v) {
+                        Ok(installer) => Some(installer),
+                        Err(e) => {
+                            let code = if e.kind() == std::io::ErrorKind::InvalidData {
+                                "changed"
+                            } else {
+                                "open_failed"
+                            };
+                            let _ = send.send((refused(code), None));
+                            return;
+                        }
+                    }
+                }
+                _ => None,
+            };
+            let _ = send.send((outcome, installer));
         });
     if spawned.is_err() {
         let st = &mut app.native.verify;
@@ -397,14 +499,14 @@ fn choose(_: &mut App, tx: &mut Tx) {
 }
 
 /// The user's Downloads folder, where a browser saves the release, when it exists.
-fn dirs_downloads() -> Option<PathBuf> {
+pub(super) fn dirs_downloads() -> Option<PathBuf> {
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
     let downloads = PathBuf::from(home).join("Downloads");
     downloads.is_dir().then_some(downloads)
 }
 
 /// Install, confirmed: check the same file again, then hand it to the system and quit.
-fn install(app: &mut App) {
+pub(super) fn install(app: &mut App) {
     let st = &mut app.native.verify;
     let (Some(Outcome::Verified(v)), Some(file)) = (&st.outcome, &st.file) else {
         return;
@@ -412,31 +514,66 @@ fn install(app: &mut App) {
     if !can_install(v) {
         return;
     }
-    let (sha, file) = (v.sha256.clone(), file.clone());
-    st.installing = Some(sha);
+    let (expected, file) = (v.clone(), file.clone());
+    st.installing = Some(expected);
+    super::update::invalidate_download(app, &file);
     start(app, file);
+}
+
+fn same_installer(expected: &Verified, checked: &Verified) -> bool {
+    can_install(expected)
+        && checked.signer_fingerprint == expected.signer_fingerprint
+        && checked.version == expected.version
+        && checked.artifact == expected.artifact
+        && checked.sha256 == expected.sha256
+        && can_install(checked)
+}
+
+fn finish_open(st: &mut State, opened: bool) {
+    st.opening = None;
+    st.installer_opened = opened;
+    st.open_failed = !opened;
 }
 
 /// Every frame: take a finished check; after a confirmed Install, open the installer and quit
 /// only if the second check found the same signed installer.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let st = &mut app.native.verify;
+    if let Some(rx) = &st.opening {
+        match rx.try_recv() {
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                tx.wake_after(Duration::from_millis(150));
+                return false;
+            }
+            result => {
+                finish_open(st, result.unwrap_or(false));
+                return true;
+            }
+        }
+    }
     let Some(rx) = &st.job else {
         return false;
     };
     match rx.try_recv() {
-        Ok(outcome) => {
+        Ok((outcome, installer)) => {
             st.job = None;
             if let Some(expected) = st.installing.take() {
                 let same = matches!(&outcome, Outcome::Verified(v)
-                    if v.sha256 == expected && can_install(v));
-                if let (true, Some(file)) = (same, st.file.clone()) {
+                    if same_installer(&expected, v));
+                if let (true, Some(installer)) = (same, installer) {
                     st.outcome = Some(outcome);
                     // The user confirmed: the system opens the installer. On macOS and Windows
                     // Kassiber then quits so the installer can replace it; a Linux package
                     // manager replaces it while it runs, and if nothing handles the package the
                     // app is still open to say so.
-                    if !crate::txdetail::open_external(&file) {
+                    #[cfg(target_os = "linux")]
+                    {
+                        st.opening = installer.open_linux();
+                        st.open_failed = st.opening.is_none();
+                        tx.wake_after(Duration::from_millis(150));
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    if !installer.open() {
                         st.outcome = Some(refused("open_failed"));
                     } else if QUIT_FOR_INSTALL {
                         tx.quit();
@@ -567,8 +704,13 @@ fn code_block(app: &App, tk: &Tk, key: String, code: String) -> El {
 /// "Check it yourself": the steps for one system, numbered, with copyable commands.
 fn manual_view(app: &App, tk: &Tk, os: Os) -> El {
     let (version, file, saved) = manual_names(app, os);
+    let signed_by = match &app.native.verify.outcome {
+        Some(Outcome::Verified(v)) => Some(v.signer_fingerprint.as_str()),
+        _ => None,
+    };
+    let signers = manual_signers(signers(), signed_by);
     let mut steps = col().w_full().gap(tk.r(1.0));
-    for (i, step) in manual_steps(os, &version, &file, &saved)
+    for (i, step) in manual_steps(os, &version, &file, &saved, &signers)
         .into_iter()
         .enumerate()
     {
@@ -698,7 +840,7 @@ fn muted(tk: &Tk, s: String) -> El {
 fn results(app: &App, tk: &Tk) -> Option<El> {
     let st = &app.native.verify;
     let good = crate::custody::kit::emerald_icon(tk);
-    if st.job.is_some() {
+    if st.job.is_some() || st.opening.is_some() {
         return Some(
             row()
                 .key("native-verify-running")
@@ -707,7 +849,7 @@ fn results(app: &App, tk: &Tk) -> Option<El> {
                 .center_y()
                 .child(crate::custody::kit::spinner(tk, tk.r(1.0), tk.muted_fg))
                 .child(
-                    text(t(if st.installing.is_some() {
+                    text(t(if st.installing.is_some() || st.opening.is_some() {
                         "chrome:shell.verify.installing"
                     } else {
                         "chrome:shell.verify.running"
@@ -715,6 +857,22 @@ fn results(app: &App, tk: &Tk) -> Option<El> {
                     .font(tk.tsm(400.0))
                     .color(tk.muted_fg),
                 ),
+        );
+    }
+    if st.open_failed {
+        let (title, body) = refusal("open_failed", "");
+        return Some(
+            col()
+                .role("alert")
+                .label(title.clone())
+                .w_full()
+                .child(line(
+                    tk,
+                    &I::SHIELD_ALERT,
+                    tk.destructive,
+                    title,
+                    Some(muted(tk, body)),
+                )),
         );
     }
     let out = match st.outcome.as_ref()? {
@@ -831,7 +989,7 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     if !st.open {
         return;
     }
-    let busy = st.job.is_some();
+    let busy = st.job.is_some() || st.opening.is_some();
     let picked = st
         .file
         .as_ref()
@@ -954,7 +1112,7 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     }
     let mut card = col()
         .key("native-verify-dialog")
-        .w(520.0)
+        .w(tk.r(32.5))
         .padding(tk.r(1.25))
         .gap(tk.r(1.0))
         .radius(tk.r(0.75))
@@ -1062,7 +1220,7 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         )
         .child(el().grow(1.0));
     let verified = match &st.outcome {
-        Some(Outcome::Verified(v)) if st.job.is_none() => Some(v),
+        Some(Outcome::Verified(v)) if !busy => Some(v),
         _ => None,
     };
     let folder = match (verified, &st.file) {
@@ -1121,8 +1279,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_opener_failure_retains_the_checked_file_for_retry() {
+        let mut st = State {
+            file: Some("installer.deb".into()),
+            ..Default::default()
+        };
+        finish_open(&mut st, false);
+        assert!(st.open_failed && !st.installer_opened);
+        assert_eq!(st.file.as_deref(), Some(Path::new("installer.deb")));
+        finish_open(&mut st, true);
+        assert!(st.installer_opened && !st.open_failed);
+    }
+
+    #[test]
+    fn a_success_shape_alone_does_not_verify_a_download() {
+        let response = serde_json::json!({
+            "kind": "verify-download",
+            "data": {
+                "verified": true, "built_in_key": true, "signer_fingerprint": "SHA256:second",
+                "version": "2.0.0", "sha256": "a".repeat(64), "manifest_source": "files",
+                "artifact": scene_installer(), "file": "renamed", "newer_than_running": true
+            }
+        });
+        let parse = |value: &serde_json::Value| from_envelope(&serde_json::to_vec(value).unwrap());
+        assert!(matches!(parse(&response), Outcome::Verified(_)));
+        for (field, invalid) in [
+            ("verified", false.into()),
+            ("built_in_key", false.into()),
+            ("signer_fingerprint", "".into()),
+            ("sha256", "abc".into()),
+        ] {
+            let mut changed = response.clone();
+            changed["data"][field] = invalid;
+            assert!(matches!(parse(&changed), Outcome::Refused { .. }));
+        }
+        let mut changed = response;
+        changed["kind"] = "update".into();
+        assert!(matches!(parse(&changed), Outcome::Refused { .. }));
+    }
+
+    #[test]
     fn reads_a_verified_download_and_every_refusal() {
-        let ok = from_envelope(br#"{"kind":"verify-download","schema_version":1,"data":{"verified":true,"artifact":"kassiber-macos-arm64.dmg","file":"kassiber-macos-arm64 (1).dmg","sha256":"ab","version":"1.0.0","manifest":"kassiber-1.0.0-manifest.txt","manifest_source":"update_check","signature":"kassiber-1.0.0-manifest.txt.sig","signer_fingerprint":"SHA256:x","signer_principal":"release@kassiber","signature_namespace":"kassiber-release","built_in_key":true}}"#);
+        let ok = from_envelope(br#"{"kind":"verify-download","schema_version":1,"data":{"verified":true,"artifact":"kassiber-macos-arm64.dmg","file":"kassiber-macos-arm64 (1).dmg","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","version":"1.0.0","manifest":"kassiber-1.0.0-manifest.txt","manifest_source":"update_check","signature":"kassiber-1.0.0-manifest.txt.sig","signer_fingerprint":"SHA256:x","signer_principal":"release@kassiber","signature_namespace":"kassiber-release","built_in_key":true}}"#);
         let Outcome::Verified(v) = ok else {
             panic!("{ok:?}")
         };
@@ -1175,10 +1373,10 @@ mod tests {
     #[test]
     fn the_manual_check_names_the_pinned_key_and_each_systems_commands() {
         crate::i18n::set_lang(crate::i18n::Lang::En);
-        let policy = include_str!("../../../../packaging/release/signing-policy.json");
-        assert!(policy.contains(&format!("\"fingerprint\": \"{RELEASE_FINGERPRINT}\"")));
+        let one = &signers()[..1];
+        let fingerprint = "SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M";
         for os in [Os::Macos, Os::Windows, Os::Linux] {
-            let steps = manual_steps(os, "1.2.3", "kassiber-x.dmg", "kassiber-x.dmg");
+            let steps = manual_steps(os, "1.2.3", "kassiber-x.dmg", "kassiber-x.dmg", one);
             assert_eq!(steps.len(), 4);
             let all: String = steps
                 .iter()
@@ -1204,31 +1402,104 @@ mod tests {
                     .expect
                     .as_deref()
                     .unwrap()
-                    .ends_with(RELEASE_FINGERPRINT)
+                    .ends_with(&format!("with ED25519 key {fingerprint}"))
             );
-            assert!(steps[2].body.contains(RELEASE_FINGERPRINT));
+            assert!(steps[2].body.contains(fingerprint));
         }
         assert!(
-            manual_steps(Os::Macos, "1", "f", "f")[3]
+            manual_steps(Os::Macos, "1", "f", "f", one)[3]
                 .code
                 .as_deref()
                 .unwrap()
                 .starts_with("shasum -a 256")
         );
         assert!(
-            manual_steps(Os::Linux, "1", "f", "f")[3]
+            manual_steps(Os::Linux, "1", "f", "f", one)[3]
                 .code
                 .as_deref()
                 .unwrap()
                 .starts_with("sha256sum")
         );
         assert!(
-            manual_steps(Os::Windows, "1", "f", "f")[1]
+            manual_steps(Os::Windows, "1", "f", "f", one)[1]
                 .code
                 .as_deref()
                 .unwrap()
                 .contains("cmd /c")
         );
+    }
+
+    fn signer(public_key: &str, fingerprint: &str, last_version: Option<&str>) -> Signer {
+        Signer {
+            public_key: public_key.into(),
+            fingerprint: fingerprint.into(),
+            last_version: last_version.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn the_manual_check_lists_active_keys_or_the_one_that_signed() {
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let all = vec![
+            signer("ssh-ed25519 AAAAone first", "SHA256:one", None),
+            signer("sk-ssh-ed25519@openssh.com AAAAtwo", "SHA256:two", None),
+            signer("ssh-ed25519 AAAAold", "SHA256:old", Some("1.0.0")),
+        ];
+        let active = manual_signers(all.clone(), None);
+        assert_eq!(active, all[..2]);
+        for os in [Os::Macos, Os::Windows, Os::Linux] {
+            let steps = manual_steps(os, "1.2.3", "f", "f", &active);
+            let code = steps[1].code.as_deref().unwrap();
+            assert!(code.contains("\"kassiber-release\" ssh-ed25519 AAAAone'"));
+            assert!(code.contains("' + \"`n\" + 'release@kassiber") == (os == Os::Windows));
+            assert!(!code.contains("AAAAold"));
+            assert!(steps[2].body.contains("SHA256:one, SHA256:two"));
+        }
+        // The key that signed the checked file, a retired one too.
+        let old = manual_signers(all.clone(), Some("SHA256:old"));
+        assert_eq!(old, all[2..]);
+        // A security key answers with its own type name.
+        let steps = manual_steps(Os::Linux, "1", "f", "f", &all[1..2]);
+        let answer = steps[1].expect.as_deref().unwrap();
+        assert!(answer.ends_with("with ED25519-SK key SHA256:two"));
+    }
+
+    /// The commands work: a real shell and `ssh-keygen` accept the published alpha.2 signature.
+    #[cfg(unix)]
+    #[test]
+    fn the_manual_commands_verify_a_published_release() {
+        let real = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../release/tests/data/real_release"
+        );
+        let dir = std::env::temp_dir().join(format!("kassiber-manual-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in [
+            "kassiber-1.0.0-alpha.2-manifest.txt",
+            "kassiber-1.0.0-alpha.2-manifest.txt.sig",
+        ] {
+            std::fs::copy(Path::new(real).join(name), dir.join(name)).unwrap();
+        }
+        let mut keys = signers();
+        keys.insert(
+            0,
+            signer(
+                "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICtkAdxPqb8fuM71eZKMMqOg9UjINayZSKndb68XWtW4",
+                "SHA256:other",
+                None,
+            ),
+        );
+        let steps = manual_steps(Os::Linux, "1.0.0-alpha.2", "f", "f", &keys);
+        let output = std::process::Command::new("sh")
+            .arg("-ec")
+            .arg(steps[1].code.as_deref().unwrap())
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let shown = String::from_utf8_lossy(&output.stdout).into_owned();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(output.status.success(), "{output:?}");
+        assert!(shown.starts_with("Good \"kassiber-release\" signature for release@kassiber"));
     }
 
     #[test]
@@ -1238,6 +1509,7 @@ mod tests {
             "1.2.3",
             "kassiber-windows-x64.msi",
             "kassiber-windows-x64 (1)'s.msi",
+            &signers(),
         );
         let hash = steps[3].code.as_deref().unwrap();
         assert!(
@@ -1248,14 +1520,20 @@ mod tests {
             "Select-String -SimpleMatch 'kassiber-windows-x64.msi' kassiber-1.2.3-manifest.txt"
         ));
         // The command hashes the saved name, so the step must not ask for a rename first.
-        let unix = manual_steps(Os::Linux, "1.2.3", "kassiber-windows-x64.msi", "x");
+        let unix = manual_steps(
+            Os::Linux,
+            "1.2.3",
+            "kassiber-windows-x64.msi",
+            "x",
+            &signers(),
+        );
         assert_ne!(steps[3].body, unix[3].body);
         let mut v = Verified {
             artifact: scene_installer().into(),
             file: scene_installer().into(),
             sha256: "ab".into(),
             version: "1.0.0".into(),
-            signer_fingerprint: RELEASE_FINGERPRINT.into(),
+            signer_fingerprint: "SHA256:x".into(),
             built_in_key: true,
             manifest_source: "files".into(),
             newer_than_running: false,
@@ -1264,6 +1542,22 @@ mod tests {
         assert!(!can_install(&v));
         v.newer_than_running = true;
         assert_eq!(can_install(&v), installable(scene_installer()));
+        if installable(scene_installer()) {
+            let expected = v.clone();
+            assert!(same_installer(&expected, &v));
+            v.signer_fingerprint = "SHA256:second".into();
+            assert!(!same_installer(&expected, &v));
+            assert!(same_installer(&v, &v));
+            v = expected.clone();
+            v.version.push_str("-rc.1");
+            assert!(!same_installer(&expected, &v));
+            v = expected.clone();
+            v.sha256.push('0');
+            assert!(!same_installer(&expected, &v));
+            v = expected.clone();
+            v.built_in_key = false;
+            assert!(!same_installer(&expected, &v));
+        }
     }
 
     #[test]
@@ -1305,6 +1599,11 @@ mod tests {
                 .unwrap();
         assert!(
             matches!(from_envelope(&body), Outcome::Refused { code, .. } if code == "release_manifest_not_found")
+        );
+        write_executable(&fake, "#!/bin/sh\nprintf '%s' '{\"kind\":\"verify-download\",\"data\":{\"verified\":true}}'\nexit 1\n").unwrap();
+        assert_eq!(
+            super::super::update::run_cli_json(&fake, &dir, &args, None, &[], VERIFY_TIMEOUT, None),
+            Err(super::super::update::UpdateError::RunFailed)
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
