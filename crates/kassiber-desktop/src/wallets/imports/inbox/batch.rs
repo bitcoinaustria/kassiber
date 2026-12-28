@@ -423,8 +423,9 @@ impl State {
             {
                 // The wallet this import made is gone, and with it any choice of it. A matched
                 // table keeps its columns and makes the wallet once more.
-                self.choices
-                    .retain(|_, c| c.columns.is_some() || c.wallet != entry.wallet_id);
+                self.choices.retain(|_, c| {
+                    c.columns.is_some() || c.label.is_some() || c.wallet != entry.wallet_id
+                });
                 for choice in self.choices.values_mut() {
                     if choice.wallet == entry.wallet_id {
                         choice.wallet = Some("new".into());
@@ -808,17 +809,8 @@ fn settled(app: &mut App, r: &Reply) {
             Some("inbox-settle"),
         );
     }
-    let set_aside = r.data["set_aside"].is_string();
-    for entry in st.results.values_mut().flatten() {
-        let before = entry.held_rows.len();
-        entry.held_rows.retain(|h| h.transaction_id != done.row);
-        let answered = before - entry.held_rows.len();
-        entry.held = entry.held.saturating_sub(answered);
-        if done.excluded {
-            entry.excluded += answered;
-        }
-    }
-    if set_aside {
+    record_answer(st, &done.row, done.excluded);
+    if r.data["set_aside"].is_string() {
         // Two rows of one movement never count twice, and the user learns which way it went.
         app.toast(
             ToastTone::Info,
@@ -829,6 +821,39 @@ fn settled(app: &mut App, r: &Reply) {
     }
     prices::after_import(app, done.price_book);
     app.refresh_reads();
+}
+
+fn record_answer(st: &mut State, row: &str, excluded: bool) {
+    for entry in st.results.values_mut().flatten() {
+        let before = entry.held_rows.len();
+        entry.held_rows.retain(|h| h.transaction_id != row);
+        let answered = before - entry.held_rows.len();
+        entry.held = entry.held.saturating_sub(answered);
+        if excluded {
+            entry.excluded += answered;
+        }
+    }
+}
+
+fn reviewed_elsewhere(app: &mut App, r: &Reply) {
+    if r.error.is_some() || app.wallets.imports.inbox.results.is_empty() || moved(app) {
+        return;
+    }
+    let record = match r.kind.as_str() {
+        SETTLE => &r.data,
+        "ui.transactions.history.revert" => &r.data["transaction"],
+        _ => return,
+    };
+    // Clearing the review note on an unconfirmed transaction returns null.
+    // Missing fields and ordinary edits to a row still in review leave it alone.
+    if record
+        .get("review_status")
+        .is_some_and(|s| s == "completed" || s.is_null())
+        && let Some(id) = record["transaction_id"].as_str()
+        && let Some(excluded) = record["excluded"].as_bool()
+    {
+        record_answer(&mut app.wallets.imports.inbox, id, excluded);
+    }
 }
 
 /// Names a wallet this list created.
@@ -873,9 +898,9 @@ fn renamed(app: &mut App, r: &Reply) {
         let Some(entry) = entry else { continue };
         if entry.wallet_id.as_ref() == Some(&done.wallet) {
             entry.label.clone_from(&done.label);
-            // The name also holds when the files are imported again after an Undo.
+            // Only Undo removes the wallet and turns this into a new destination.
             let choice = st.choices.entry(key.clone()).or_default();
-            choice.wallet = Some("new".into());
+            choice.wallet = Some(done.wallet.clone());
             choice.label = Some(done.label.clone());
         }
     }
@@ -935,7 +960,10 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) -> bool {
             renamed(app, r);
         }
         SETTLE_TAG => settled(app, r),
-        _ => return false,
+        _ => {
+            reviewed_elsewhere(app, r);
+            return false;
+        }
     }
     true
 }

@@ -410,6 +410,13 @@ pub const SCENES: &[Scene] = &[
         show(app, "broker.csv", a);
     }),
     ("wallets-columns-overlap", scene_overlap),
+    ("wallets-columns-private-workbook", |a| {
+        let mut answer = trades();
+        answer["file"]["sheets"] = json!(["PrivateOne", "PrivateTwo"]);
+        show(a, "example.xlsx", answer);
+        stm(a).menu = Some(Menu::Sheet);
+        a.prefs.privacy = Privacy::HideAll;
+    }),
     ("wallets-columns-hidden", |a| {
         scene(a);
         a.prefs.privacy = Privacy::HideAmounts;

@@ -43,7 +43,7 @@ pub(super) fn column(key: &str) -> String {
 /// Whether every comma only groups thousands. `0,01` and `12,50` are a decimal
 /// comma, and a lone `1,234` can be either unless the column holds whole
 /// numbers. Without its comma the first would be a hundred times the amount.
-fn grouped(text: &str, integers: bool) -> bool {
+pub(super) fn grouped(text: &str, integers: bool) -> bool {
     let digits = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
     let (whole, cents) = match text.split_once('.') {
         Some((whole, cents)) => (whole, Some(cents)),

@@ -215,9 +215,15 @@ pub fn on_leave(app: &mut App, from: &str) {
     }
 }
 
-/// Every daemon reply; act only on this area's own request tags (`"wallets.…"`).
+/// Wallet replies and decisions that can settle an import question.
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if !tag.starts_with("wallets.") {
+        if matches!(
+            r.kind.as_str(),
+            "ui.transactions.metadata.update" | "ui.transactions.history.revert"
+        ) {
+            imports::on_reply(app, tag, r);
+        }
         return;
     }
     account_groups::on_reply(app, tag, r);

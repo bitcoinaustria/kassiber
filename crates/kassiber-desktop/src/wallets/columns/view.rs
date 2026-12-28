@@ -142,7 +142,9 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             .min_w(0.)
             .shrink(),
     );
-    head = head.children(sheet(tk, layer, s));
+    if !app.prefs.hide_shares() {
+        head = head.children(sheet(tk, layer, s));
+    }
     let line = row()
         .key("columns-header")
         .w_full()
