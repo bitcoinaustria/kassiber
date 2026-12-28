@@ -11,7 +11,7 @@
 //!   store (`projects`).
 //! - Nothing here reaches the network on its own: Welcome reads nothing from the book; setup
 //!   reads local defaults and cached node status. Finding Core, starting it and testing an
-//!   Electrum connection each require a separate explicit action.
+//!   Core or Electrum connection each require a separate explicit action.
 //! - Welcome creates a separate project when the managed folder is already in use.
 //!   An explicit --data-root stays confined to that folder and its encryption.
 //!   Once the books exist, Finish after a failed later step continues from that step.
@@ -24,6 +24,7 @@ pub mod fields;
 pub mod model;
 pub mod node;
 pub mod projects;
+mod rpc;
 pub mod scenes;
 pub mod view;
 
@@ -62,7 +63,7 @@ pub struct BackendRow {
     pub liquid_opt_in: bool,
 }
 
-/// The Electrum probe's state (`testState`).
+/// The active connection probe's state (`testState`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Test {
     #[default]
@@ -196,6 +197,9 @@ pub struct Ui {
     editing_review: bool,
     onion: bool,
     pub test_log: String,
+    core_health: Option<Value>,
+    pub test_details: bool,
+    pub named_server: bool,
     /// The open select menu (field key).
     pub select: Option<String>,
     advanced_connection: bool,
@@ -747,6 +751,18 @@ pub fn jump(app: &mut App, index: usize) {
     }
     ui.finish_error = None;
     ui.select = None;
+    if ui.step == 1 && index != 1 && ui.form.external_core() {
+        if index > 1 && rpc::needs_test(app) {
+            return;
+        }
+        if app.onboarding.test == Test::Testing {
+            reset_test(app);
+        }
+    }
+    let ui = &mut app.onboarding;
+    if ui.step == 1 && index != 1 && ui.form.external_core() {
+        ui.node.cancel_search();
+    }
     ui.editing_review |= ui.step == STEPS.len() - 1;
     ui.step = index;
 }
@@ -761,6 +777,18 @@ pub fn submit(app: &mut App) {
     ui.select = None;
     if ui.checking_folder() || !ui.form.step_complete(ui.step) {
         return;
+    }
+    if ui.step >= 1 && rpc::needs_test(app) {
+        if app.onboarding.step == 1 {
+            rpc::test(app);
+        } else {
+            app.onboarding.step = 1;
+        }
+        return;
+    }
+    let ui = &mut app.onboarding;
+    if ui.step == 1 && ui.form.external_core() {
+        ui.node.cancel_search();
     }
     // A locked folder is unlocked here, so its books set names are known before Review.
     if ui.step == SECURITY_STEP && ui.form.folder == Folder::Locked {
@@ -1448,6 +1476,9 @@ fn maybe_auto_open_regtest(app: &mut App) {
 
 /// Test exactly the transport that would be saved, only on explicit request.
 pub fn run_electrum_test(app: &mut App) {
+    if crate::shell::offline(app) {
+        return;
+    }
     let f = &app.onboarding.form;
     let url = model::electrum_url(&f.backend_host.text, &f.backend_port.text, f.use_ssl);
     let hint = model::endpoint_hint(f.backend_kind, &f.effective_backend_url());
@@ -1476,34 +1507,63 @@ pub fn run_electrum_test(app: &mut App) {
         args["proxy"] = json!(proxy);
     }
     app.onboarding.test = Test::Testing;
+    app.onboarding.test_details = false;
     app.onboarding.test_log.clear();
     app.onboarding.test_ticket = Some(app.send_ticket("ui.backends.electrum.test", args, TAG_TEST));
 }
 
 fn choose_existing(app: &mut App) {
+    let name = crate::core_rpc::available_name(app, &t("connections:add.core.localName"));
+    let named = app.onboarding.named_server;
     let f = &mut app.onboarding.form;
     f.backend_mode = Some(BackendMode::Custom);
-    if f.backend_name.text.is_empty() {
-        model::set_text(&mut f.backend_name, "home-node");
+    if f.backend_name.text.is_empty() || (!named && f.backend_name.text == "home-node") {
+        model::set_text(&mut f.backend_name, &name);
     }
-    reset_test(app);
+    rpc::reset_login(app);
+    if app.onboarding.form.manual_core()
+        && crate::core_rpc::direct(
+            &app.onboarding.form.backend_url.text,
+            app.onboarding.form.use_proxy,
+        )
+    {
+        node::search(app, None);
+    }
 }
 
 fn choose_protocol(app: &mut App, kind: BackendKind) {
+    let base = if kind == BackendKind::BitcoinRpc {
+        "Bitcoin Core".to_owned()
+    } else {
+        t("connections:add.core.localName")
+    };
+    let name = crate::core_rpc::available_name(app, &base);
     let f = &mut app.onboarding.form;
     if f.backend_kind == kind {
         return;
     }
-    // RPC and the two Esplora networks share one URL editor, never an endpoint.
-    model::set_text(&mut f.backend_url, "");
-    f.core_ref = None;
+    if !app.onboarding.named_server {
+        model::set_text(&mut f.backend_name, &name);
+    }
+    // RPC and Esplora share one URL editor, never an endpoint.
+    f.backend_url = TextEdit::new(if kind == BackendKind::BitcoinRpc {
+        f.use_proxy = false;
+        crate::core_rpc::default_url("main")
+    } else {
+        String::new()
+    });
     f.backend_kind = kind;
-    reset_test(app);
+    rpc::reset_login(app);
+    if kind == BackendKind::BitcoinRpc {
+        node::search(app, None);
+    }
 }
 
 pub fn reset_test(app: &mut App) {
+    app.onboarding.core_health = None;
     app.onboarding.test_ticket = None;
     app.onboarding.test = Test::Idle;
+    app.onboarding.test_details = false;
     app.onboarding.test_log.clear();
 }
 
@@ -1695,6 +1755,24 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             Some(_) if r.error_detail["code"] == "auth_required" => {
                 finish_failed(app, t("onboarding:shell.passphraseRequired"))
             }
+            Some(_)
+                if r.error_detail["code"] == "conflict"
+                    && r.error_detail["details"]["field"] == "backend_name" =>
+            {
+                let ui = &mut app.onboarding;
+                let key = if !ui.named_server
+                    && !node::selected(&ui.form)
+                    && let Some(name) = r.error_detail["details"]["suggestion"].as_str()
+                {
+                    model::set_text(&mut ui.form.backend_name, name);
+                    "connections:add.core.suggested"
+                } else {
+                    "connections:add.core.nameTaken"
+                };
+                finish_failed(app, t(key));
+                app.onboarding.step = 1;
+                app.onboarding.form.backend_name.focused = true;
+            }
             // The books set name is taken (the folder's names could not be read before).
             Some(_) if r.error_detail["details"]["field"] == "workspace_label" => {
                 let name = app.onboarding.form.workspace.text.trim().to_owned();
@@ -1712,6 +1790,12 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             None => {
                 let name = |k: &str| r.data[k]["name"].as_str().unwrap_or_default().to_owned();
                 let created = (name("workspace"), name("profile"));
+                let form = &app.onboarding.form;
+                if form.external_core() && app.onboarding.test == Test::Ok {
+                    let route = json!({"name":r.data["backend"]["name"],"kind":"bitcoinrpc","chain":"bitcoin","network":"main","url":form.custom_endpoint(),"tor_proxy":form.backend_proxy()});
+                    let picked = crate::core_status::selection(app, &route);
+                    crate::core_status::connected(app, picked);
+                }
                 // The transaction knows whether the folder held books; another client may have
                 // created some since Setup read it. Such a folder's assistant is kept.
                 if r.data["existing_installation"] == true {
@@ -1926,6 +2010,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 (None, None) => {}
             }
         }
+        rpc::TAG => rpc::reply(app, r),
         TAG_TEST
             if app
                 .onboarding
@@ -2118,6 +2203,7 @@ fn track_touched(app: &mut App) -> bool {
         ("backendHost", f.backend_host.focused),
         ("backendPort", f.backend_port.focused),
         ("backendUrl", f.backend_url.focused),
+        ("coreCookie", f.rpc.cookie.focused),
         ("backendCertificate", f.certificate.focused),
         ("backendProxyHost", f.proxy_host.focused),
         ("backendProxyPort", f.proxy_port.focused),
@@ -2576,6 +2662,65 @@ mod folder_tests {
     fn created(app: &mut App) {
         let data = json!({"workspace": {"name": "Second"}, "profile": {"name": "Private"}});
         deliver(app, TAG_COMPLETE, data, None);
+    }
+
+    #[test]
+    fn untested_core_setup_does_not_grant_live_status() {
+        let mut a = at_review(
+            Folder::Known {
+                books: false,
+                encrypted: false,
+            },
+            DbMode::Plaintext,
+        );
+        a.reads.insert(
+            "ui.network.offline".into(),
+            crate::scene_reply(json!({"offline":true}), None),
+        );
+        let f = &mut a.onboarding.form;
+        f.backend_mode = Some(BackendMode::Custom);
+        f.backend_kind = BackendKind::BitcoinRpc;
+        f.backend_url = rune::TextEdit::new("127.0.0.1:8332");
+        f.backend_name = rune::TextEdit::new("Home");
+        f.rpc.cookie = rune::TextEdit::new("~/Bitcoin/.cookie");
+        submit(&mut a);
+        assert_eq!(sent(&a, "ui.onboarding.complete"), 1);
+        deliver(
+            &mut a,
+            TAG_COMPLETE,
+            json!({"workspace":{"name":"Second"},"profile":{"name":"Private"},"backend":{"name":"Home"}}),
+            None,
+        );
+        assert!(a.prefs.core_connections.is_empty());
+    }
+
+    #[test]
+    fn completed_core_setup_remembers_only_the_created_backend() {
+        let mut a = at_review(
+            Folder::Known {
+                books: false,
+                encrypted: false,
+            },
+            DbMode::Plaintext,
+        );
+        let f = &mut a.onboarding.form;
+        f.backend_mode = Some(BackendMode::Custom);
+        f.backend_kind = BackendKind::BitcoinRpc;
+        f.backend_url = rune::TextEdit::new("127.0.0.1:8332");
+        f.backend_name = rune::TextEdit::new("Home");
+        f.rpc.cookie = rune::TextEdit::new("~/Bitcoin/.cookie");
+        a.onboarding.test = Test::Ok;
+        submit(&mut a);
+        assert!(a.prefs.core_connections.is_empty());
+        deliver(
+            &mut a,
+            TAG_COMPLETE,
+            json!({"workspace":{"name":"Second"},"profile":{"name":"Private"},"backend":{"name":"Home"}}),
+            None,
+        );
+        assert_eq!(a.prefs.core_connections.len(), 1);
+        crate::core_status::forget(&mut a, "Home");
+        assert!(a.prefs.core_connections.is_empty());
     }
 
     #[test]
