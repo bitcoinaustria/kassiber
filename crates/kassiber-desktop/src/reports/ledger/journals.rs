@@ -68,6 +68,7 @@ impl JournalsUi {
     pub fn invalidate(&mut self) {
         self.snapshot_asked.iter_mut().for_each(|c| *c = false);
         self.events_asked.iter_mut().for_each(|c| *c = false);
+        self.verify = Default::default();
         // Keep showing what we have while the re-read runs, as React Query does.
         if !matches!(self.snapshot, Load::Ready(_)) {
             self.snapshot = Load::Idle;

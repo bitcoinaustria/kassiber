@@ -31,7 +31,7 @@
     "actions": {
       "processJournals": "Journale verarbeiten",
       "viewLedgerEntries": "Hauptbucheinträge anzeigen",
-      "verifyJournals": "Reproduzierbarkeit prüfen"
+      "verifyJournals": "Journale und Bestände prüfen"
     },
     "unavailable": {
       "title": "Hauptbuch nicht verfügbar",
@@ -94,8 +94,29 @@
       "neutralSwap": "Steuerneutraler Tausch"
     },
     "verify": {
-      "title": "Reproduzierbarkeit der Journale prüfen",
-      "description": "Kassiber berechnet die Journale aus den aktuellen Daten dieses Buchs in einer privaten Kopie im Arbeitsspeicher neu und vergleicht sie mit den gespeicherten Journalen. Es wird nichts geschrieben und nichts verlässt dieses Gerät.",
+      "title": "Journale und Bestände prüfen",
+      "description": "Kassiber berechnet die Journale lokal neu und vergleicht die Wallet-Salden mit dem Steuerbestand. Dein Buch bleibt unverändert.",
+      "inventory": {
+        "title": "Wallets und Steuerbestand",
+        "matched": "Die Wallet-Salden stimmen mit dem Steuerbestand überein.",
+        "reconciled": "Die folgenden Anpassungen erklären die Bestandsunterschiede.",
+        "different": "Einige Salden weichen nach den Anpassungen noch ab. Prüfe den Wallet-Verlauf.",
+        "incomplete": "Vorläufige Beträge. Kläre offene Punkte in der Prüfung und verarbeite die Journale erneut.",
+        "empty": "Keine offenen Bestände zum Vergleichen.",
+        "wallet": "Wallet-Saldo",
+        "collateral": "Sicherheiten",
+        "borrowed": "Kreditbetrag",
+        "channels": "Kanalfinanzierung",
+        "expected": "Erwarteter Bestand",
+        "tax": "Steuerbestand",
+        "difference": "Ungeklärte Differenz",
+        "pending": "Ausstehende Bestätigungen",
+        "quarantined": "In Quarantäne",
+        "custody": "Offene Verwahrungsfragen",
+        "loans": "Rückgaben von Sicherheiten prüfen",
+        "history": "Saldo prüfen",
+        "more": "Weitere Wallets anzeigen"
+      },
       "running": "Journale werden neu berechnet…",
       "status": {
         "identical": "Die gespeicherten Journale entsprechen genau dem, was die aktuellen Daten ergeben.",

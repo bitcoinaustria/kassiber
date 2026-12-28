@@ -70,6 +70,8 @@ fn a_freshly_processed_book_reproduces_without_writing_to_the_book() {
     let report = check(conn, 20);
     assert_eq!(report["status"], "identical", "{report:#}");
     assert_eq!(report["differing"], 0);
+    assert_eq!(report["inventory"]["status"], "matched", "{report:#}");
+    assert_eq!(report["inventory"]["rows"][0]["wallet_msat"], "30999000000");
     assert!(report["tables"]
         .as_array()
         .unwrap()
@@ -102,6 +104,7 @@ fn a_tampered_stored_entry_is_named_with_its_columns_wallet_and_year() {
         .unwrap();
     let report = check(conn, 1);
     assert_eq!(report["status"], "different", "{report:#}");
+    assert!(report.get("inventory").is_none());
     assert_eq!(report["deterministic"], true);
     assert!(report["differing"].as_u64().unwrap() >= 2);
     assert_eq!(report["truncated"], true);
@@ -145,6 +148,7 @@ fn changed_inputs_report_stale_instead_of_a_diff() {
         "journal inputs changed since last processing"
     );
     assert!(report.get("differences").is_none());
+    assert!(report.get("inventory").is_none());
     drop(book);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -170,7 +174,54 @@ fn journals_the_reference_wrote_reproduce_natively() {
         ).unwrap(), 1);
         let report = check(book.connection(), 3);
         assert_eq!(report["status"], "identical", "{name}: {report:#}");
+        if name == "plain-blocked-processed" {
+            assert_eq!(report["inventory"]["status"], "incomplete", "{report:#}");
+        }
         drop(book);
         std::fs::remove_dir_all(root).unwrap();
     }
+}
+
+#[test]
+fn inventory_reconciles_collateral_and_principal_but_not_interest_or_fees() {
+    use kassiber_transactions::{
+        loans::{execute, Command},
+        Scope,
+    };
+    let (root, book) = book("plain-unchanged");
+    let conn = book.connection();
+    for (id, role, interest) in [
+        ("b", "principal-received", None),
+        ("s", "principal-repaid", Some("50000000000")),
+        ("t", "collateral", None),
+    ] {
+        execute(
+            conn,
+            &Scope {
+                workspace_id: "w",
+                profile_id: "p",
+            },
+            &Command::Mark {
+                txid: id.into(),
+                mark_as: role.into(),
+                expected_payment_msat: None,
+                interest_msat: interest.map(str::to_owned),
+                loan_id: None,
+                note: kassiber_pyjson::Value::Null,
+            },
+        )
+        .unwrap();
+    }
+    process(conn);
+    let report = check(conn, 1);
+    let inventory = &report["inventory"];
+    assert_eq!(inventory["status"], "reconciled", "{report:#}");
+    let row = &inventory["rows"][0];
+    assert_eq!(row["collateral_msat"], "20000000000");
+    assert_eq!(row["borrowed_msat"], "0");
+    assert_eq!(row["wallet_msat"], "30999000000");
+    assert_eq!(row["tax_msat"], "50999000000");
+    assert_eq!(row["difference_msat"], "0");
+    drop(book);
+    std::fs::remove_dir_all(root).unwrap();
 }

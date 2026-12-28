@@ -386,6 +386,15 @@ fn same_row<const N: usize, T: BindingRow<N> + ?Sized>(
 /// Called after each successful DML statement, including deletes matching zero
 /// rows. Returning an error exercises the surrounding caller's rollback path.
 pub trait WriteObserver {
+    /// Verification can inspect the completed projection before it is stored
+    /// in its private copy. Normal journal writes do no extra work.
+    fn inspect(
+        &mut self,
+        _state: &crate::JournalState<'_>,
+        _operands: &crate::boundary::RenderOperands<'_>,
+    ) -> Result<(), Refusal> {
+        Ok(())
+    }
     /// Called inside the reserved writer if mandatory repair or pricing wrote rows.
     /// A refusal rolls back those changes before any journal entries are stored.
     fn inputs_changed(&mut self) -> Result<(), Refusal> {

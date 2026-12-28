@@ -1593,7 +1593,8 @@ out that earlier `sync_failed` or establish that the sources are current.
 
 `ui_journals_verify` is a read tool over the [reproducibility check](replay-bundle.md):
 it recomputes the journals in a private in-memory copy and returns statuses,
-counts per table, wallet and year, and each listed difference as its table,
+the inventory verdict and issue counts without individual balances, counts
+per table, wallet and year, and each listed difference as its table,
 change kind and changed column names (`journal_verify_for_ai`): no cell values,
 amounts, row keys, transaction ids, labels or refusal messages. Lists and the
 wallet and year count maps are capped at 50 entries (the largest counts, keys

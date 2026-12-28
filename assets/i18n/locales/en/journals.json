@@ -31,7 +31,7 @@
     "actions": {
       "processJournals": "Process journals",
       "viewLedgerEntries": "View ledger entries",
-      "verifyJournals": "Check reproducibility"
+      "verifyJournals": "Check journals and balances"
     },
     "unavailable": {
       "title": "Ledger unavailable",
@@ -94,8 +94,29 @@
       "neutralSwap": "Neutral swap"
     },
     "verify": {
-      "title": "Check journal reproducibility",
-      "description": "Kassiber recomputes the journals from this book's current inputs in a private copy in memory and compares them with the stored journals. Nothing is written and nothing leaves this device.",
+      "title": "Check journals and balances",
+      "description": "Kassiber recalculates the journals locally and compares wallet balances with tax holdings. Your book stays unchanged.",
+      "inventory": {
+        "title": "Wallets and tax inventory",
+        "matched": "Wallet balances match the tax inventory.",
+        "reconciled": "The adjustments below explain the balance differences.",
+        "different": "Some balances still differ after adjustments. Check the wallet history.",
+        "incomplete": "Provisional amounts. Resolve open items in Review and process journals again.",
+        "empty": "No outstanding balances to compare.",
+        "wallet": "Wallet balance",
+        "collateral": "Collateral",
+        "borrowed": "Borrowed principal",
+        "channels": "Channel funding",
+        "expected": "Expected inventory",
+        "tax": "Tax inventory",
+        "difference": "Unexplained difference",
+        "pending": "Pending confirmations",
+        "quarantined": "In quarantine",
+        "custody": "Open custody issues",
+        "loans": "Check collateral returns",
+        "history": "Balance checks",
+        "more": "Show more wallets"
+      },
       "running": "Recomputing journals…",
       "status": {
         "identical": "The stored journals are exactly what the current inputs produce.",

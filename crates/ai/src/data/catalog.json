@@ -9120,7 +9120,7 @@
   {
    "name": "ui.journals.verify",
    "wire_name": "ui_journals_verify",
-   "description": "Check whether the stored journals are exactly what the book's current inputs produce: recomputes them in a private in-memory copy (nothing is written, no network) and returns status identical, different, stale, not_processed, no_transactions or refused, with per-table counts, differences grouped by wallet and year, and the first differing rows (bounded by limit). stale means inputs changed since processing: say journals need processing, not that numbers are wrong. different with deterministic false points at a Kassiber bug, not the user's data.",
+   "description": "Check journal reproducibility and wallet balances against tax inventory in a private, local, read-only copy. Returns per-table counts and bounded differences grouped by wallet and year. For identical journals, check inventory.status separately. Incomplete inventory requires review. Stale or unprocessed journals need processing. Different results with deterministic false suggest a Kassiber bug.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,

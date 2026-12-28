@@ -103,7 +103,9 @@ admission.
 
 `ui.journals.verify` (read) runs the [reproducibility check](replay-bundle.md) on
 the open book; it accepts only `limit` (1-200, default 20) and returns the
-check's report. It does not contact the network.
+check's report. An identical recomputation includes the per-wallet `inventory`
+comparison, including exact signed adjustments per asset. It does not contact
+the network.
 
 `ui.diagnostics.replay_bundle.export` (operator) needs `confirm: true` and
 `passphrase` (at least 8 characters), refuses `file`, `workspace` and

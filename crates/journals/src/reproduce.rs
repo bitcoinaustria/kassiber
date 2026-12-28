@@ -7,6 +7,8 @@ use kassiber_store::rusqlite::{types::Value as Sql, Connection};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod inventory;
+
 /// Differences listed when the caller names no limit.
 pub const DEFAULT_LIMIT: usize = 20;
 /// The most differences one report lists; counts always cover every row.
@@ -1039,7 +1041,7 @@ fn input_changes(payload: &Value) -> Vec<&'static str> {
 }
 
 enum Recomputed {
-    Tables(Vec<Table>),
+    Tables(Vec<Table>, Value),
     Stale(String),
     Refused(Refusal),
 }
@@ -1056,13 +1058,14 @@ fn recompute(
         kassiber_envelope::s(workspace_id),
         kassiber_envelope::s(profile_id),
     );
+    let mut inventory = inventory::Check::default();
     let result = process::process_native(
         &copy,
         |conn| service::profile(conn, Some(&workspace), Some(&profile)),
         kassiber_pydecimal::Context::RP2,
         sources,
         &mut |_| {},
-        &mut (),
+        &mut inventory,
     );
     let committed = match result {
         Ok(committed) => committed,
@@ -1076,7 +1079,10 @@ fn recompute(
             changes.join(", ")
         )));
     }
-    Ok(Recomputed::Tables(stored_tables(&copy, profile_id)?))
+    Ok(Recomputed::Tables(
+        stored_tables(&copy, profile_id)?,
+        inventory.finish(&copy, profile_id)?,
+    ))
 }
 
 fn random_key(conn: &Connection) -> Result<String, Refusal> {
@@ -1125,8 +1131,8 @@ pub fn check(
         return Ok(Value::Object(report));
     }
     let stored = stored_tables(&pristine, profile_id)?;
-    let recomputed = match recompute(&pristine, workspace_id, profile_id, sources)? {
-        Recomputed::Tables(tables) => tables,
+    let (recomputed, inventory) = match recompute(&pristine, workspace_id, profile_id, sources)? {
+        Recomputed::Tables(tables, inventory) => (tables, inventory),
         Recomputed::Stale(reason) => {
             report.insert("status".into(), json!("stale"));
             report.insert("reason".into(), json!(reason));
@@ -1143,6 +1149,7 @@ pub fn check(
     };
     let compared = diff(&stored, &recomputed, limit);
     if compared.identical() {
+        report.insert("inventory".into(), inventory);
         report.insert("status".into(), json!("identical"));
         report.insert(
             "reason".into(),
@@ -1156,7 +1163,7 @@ pub fn check(
         );
         // A second recomputation separates nondeterminism from stored drift.
         let deterministic = match recompute(&pristine, workspace_id, profile_id, sources)? {
-            Recomputed::Tables(again) => json!(diff(&recomputed, &again, 1).identical()),
+            Recomputed::Tables(again, _) => json!(diff(&recomputed, &again, 1).identical()),
             _ => Value::Null,
         };
         report.insert("deterministic".into(), deterministic);
