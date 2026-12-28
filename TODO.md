@@ -3601,11 +3601,12 @@ on the CLI, daemon and desktop.
 - [ ] Complete production signing/distribution activation: live macOS credential
   validation and clean-Mac signed/notarized installation, Windows signing,
   and Linux repository/artifact signatures.
-- [ ] Publish the SSH release-key fingerprint
-  `SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M` on the Kassiber website
-  and through one independent Bitcoin Austria channel and compare them with this
-  repository (the owner approved embedding the key in builds on 2026-12-07, for
-  signed update notices and `verify-download`). Add two-person
+- [ ] Publish the SSH release-key fingerprints
+  `SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M` and
+  `SHA256:ZsFuh9NJvT4wFU8QI2rRi05MspaPE404dJvgqQEyxjg` (`hasch`)
+  on the Kassiber website and through one independent Bitcoin Austria channel and
+  compare them with this repository (the owner approved embedding the first key
+  in builds on 2026-12-07, for signed update notices and `verify-download`). Add two-person
   finalization once a second operator exists, and consider moving the key to
   an `ed25519-sk` hardware key; see [release signing](docs/reference/release-signing.md).
   Keep it separate from the CI-held Linux archive key. Update notices are
