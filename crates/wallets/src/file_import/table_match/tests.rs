@@ -222,6 +222,35 @@ fn price_and_total_must_agree_for_a_trade() {
 }
 
 #[test]
+fn malformed_money_and_disagreeing_currencies_survive_replay_as_errors() {
+    for (headers, cells) in [
+        ("Total EUR", "bad"),
+        ("Price EUR", "bad"),
+        ("Total EUR,Currency", "600,USD"),
+        ("Total,Currency", "600 €,USD"),
+    ] {
+        let csv = format!("Date,Type,Amount BTC,{headers}\n2025-01-01,Buy,0.01,{cells}\n");
+        let preview = suggest(&csv);
+        for result in [&preview, &ask(&csv, preview["plan"].clone(), &euro())] {
+            assert_eq!(booked(result, "status"), ["error"], "{result}");
+        }
+    }
+}
+
+#[test]
+fn invalid_epoch_bytes_only_affect_their_own_row() {
+    let result = suggest("Date,Type,Amount BTC\n2025-01-01,Deposit,0.01\n123456789€x,Deposit,0.03\n2025-01-03,Deposit,0.02\n");
+    assert_eq!(booked(&result, "status"), ["ready", "error", "ready"]);
+    assert_eq!(booked(&result, "reason")[1], "date");
+}
+
+#[test]
+fn denomination_conversion_cannot_round_a_fraction_of_a_msat() {
+    let csv = "Date,Type,Amount mBTC\n2025-01-01,Deposit,1000.000000000000000000000000000000000001\n2025-01-02,Deposit,0.0000000100000000000000000000000000\n";
+    assert_eq!(booked(&suggest(csv), "status"), ["error", "ready"]);
+}
+
+#[test]
 fn malformed_named_fees_remain_visible_on_replay() {
     for name in ["Fee BTC", "Fee", "Gebühr BTC", "Commission"] {
         let csv = format!("Date,Type,Amount BTC,{name}\n2025-01-01,Withdrawal,0.1,bad\n");
@@ -342,6 +371,9 @@ fn explicit_crypto_units_survive_preview_and_plan_replay() {
 fn crypto_tickers_cannot_disagree_or_turn_other_fees_into_coins() {
     for (heading, cells) in [
         ("Amount ETH,Ticker", "0.12,SOL"),
+        ("Amount LBTC,Ticker", "0.12,BTC"),
+        ("Amount BTC,Ticker", "0.12,LBTC"),
+        ("Amount SATS,Ticker", "10,ETH"),
         ("Amount XAU", "0.12"),
         ("Amount,Asset Class,Symbol", "0.12,STOCK,BTC"),
         ("Amount,Pair", "0.12,ETH/BTC"),
