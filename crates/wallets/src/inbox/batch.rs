@@ -172,6 +172,9 @@ fn scan(
 ) -> Result<Scan, AppError> {
     let mut scan = Scan::new(true);
     for (index, choice) in choices {
+        if let Some(zone) = &choice.timezone {
+            scan.timezones.insert(*index, zone.clone());
+        }
         if choice.skip_rows {
             scan.skip.insert(*index);
         }
@@ -321,12 +324,19 @@ pub fn keeping(
     let origins: Vec<_> = ready
         .iter()
         .map(|(index, file)| {
-            json!([
+            let mut origin = json!([
                 index,
                 file.path.to_string_lossy(),
                 file.directly_selected,
                 file.stored_plan()
-            ])
+            ]);
+            if let Some(binding) = file.clock_binding {
+                origin
+                    .as_array_mut()
+                    .expect("file identity")
+                    .push(json!(binding));
+            }
+            origin
         })
         .collect();
     let open = wallets(&copy, profile)?;

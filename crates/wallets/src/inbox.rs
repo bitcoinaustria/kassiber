@@ -1,6 +1,7 @@
 //! Local Smart Import intake. Only stable, bounded status codes leave this layer.
 //! The native parsers consume the same bytes we inspect. No wallet, attachment,
 //! chat, database, OCR provider or sync backend participates in detection.
+use super::history::Clock;
 use super::{
     assets, btcpay, bull_wallet, coinosv3, csv, exchange_api, ledger, normalize, platform_csv,
     repeat, river, table_match, tax_platform, wasabi, workbook, Format, Record,
@@ -64,6 +65,7 @@ pub(super) const MAX_TITLE_ROWS: usize = 20;
 
 #[derive(Default)]
 struct Candidate {
+    clock: Clock,
     format: &'static str,
     status: &'static str,
     reason: &'static str,
@@ -294,6 +296,15 @@ fn read(
     input: Input<'_>,
     target: Option<tax_platform::Target<'_>>,
 ) -> Result<Reading, AppError> {
+    read_with_clock(format, input, target, &Clock::default())
+}
+
+fn read_with_clock(
+    format: Format,
+    input: Input<'_>,
+    target: Option<tax_platform::Target<'_>>,
+    clock: &Clock,
+) -> Result<Reading, AppError> {
     let rows = || csv::rows(input.text);
     let scope = target.map(|target| target.scope);
     let mut tally = assets::Tally::default();
@@ -303,7 +314,7 @@ fn read(
     let rows = match format {
         Format::History(source) => {
             let (rows, counted) =
-                super::history::parse(source, csv::history_rows(input.text)?, target)?;
+                super::history::parse(source, csv::history_rows(input.text)?, target, clock)?;
             tally = counted;
             rows
         }
@@ -390,6 +401,8 @@ fn read(
 }
 
 pub(super) struct SelectedFile {
+    clock: Clock,
+    clock_binding: Option<[u8; 32]>,
     format: Format,
     path: PathBuf,
     directly_selected: bool,
@@ -467,7 +480,7 @@ impl SelectedFile {
             text,
             table: self.table.as_deref(),
         };
-        let mut reading = read(self.format, input, target)?;
+        let mut reading = read_with_clock(self.format, input, target, &self.clock)?;
         reading.leave_unreadable(self.unreadable);
         Ok(reading)
     }
@@ -588,6 +601,7 @@ struct Scan {
     batch: Option<BTreeMap<usize, SelectedFile>>,
     /// Files the user takes without the rows no reader understands.
     skip: std::collections::BTreeSet<usize>,
+    timezones: BTreeMap<usize, String>,
     /// Tables the user matched the columns of, by file.
     columns: BTreeMap<usize, table_match::Plan>,
     memory: table_match::Memory,
@@ -643,6 +657,7 @@ impl Scan {
             deadline: Instant::now() + BUDGET,
             batch: batch.then(BTreeMap::new),
             skip: Default::default(),
+            timezones: BTreeMap::new(),
             columns: BTreeMap::new(),
             memory: Default::default(),
             refused: None,
@@ -805,10 +820,11 @@ impl Scan {
             return self.reject(path, "unsafe_path");
         }
         let index = self.files.len() + 1;
+        let zone = self.timezones.get(&index).map(String::as_str);
         let item = if detect::sparrow_wallet(path, &bytes) {
             Candidate::ask("sparrow_wallet", "own_wallet_file")
         } else if let Some(plan) = self.columns.get(&index) {
-            match detect::matched_table(path, &bytes, plan, &self.memory) {
+            match detect::matched_table(path, &bytes, plan, &self.memory, zone) {
                 Ok(item) => item,
                 Err(error) => {
                     self.refused = Some(error);
@@ -816,14 +832,14 @@ impl Scan {
                 }
             }
         } else if self.skip.contains(&index) {
-            detect::inspect(&bytes, true, path)
+            detect::inspect_in_zone(&bytes, true, path, zone)
         } else {
-            let plain = detect::inspect(&bytes, false, path);
+            let plain = detect::inspect_in_zone(&bytes, false, path, zone);
             let plan = table_match::Plan::default();
             let remembered = self
                 .memory
                 .plan(&plain.plain_header)
-                .and_then(|_| detect::matched_table(path, &bytes, &plan, &self.memory).ok())
+                .and_then(|_| detect::matched_table(path, &bytes, &plan, &self.memory, zone).ok())
                 .filter(|item| {
                     item.matched.as_ref().is_some_and(|m| m.reusable) && item.rows == plain.rows
                 });
@@ -937,11 +953,24 @@ impl Scan {
         }
         if let Some(batch) = &mut self.batch {
             let rows = item.reading.as_ref().map_or(0, |read| read.rows.len());
+            // A copied localtime file can change without changing its name.
+            // Bind the resolved instants even if the reading is evicted.
+            let clock_binding = item.clock.name().and_then(|_| {
+                use sha2::{Digest, Sha256};
+                let mut digest = Sha256::new();
+                for row in &item.reading.as_ref()?.rows {
+                    digest.update(row.data["occurred_at"].as_str()?.as_bytes());
+                    digest.update([0]);
+                }
+                Some(digest.finalize().into())
+            });
             let keep = self.kept == 0 || self.kept + rows <= MAX_KEPT;
             self.kept += if keep { rows } else { 0 };
             batch.insert(
                 index,
                 SelectedFile {
+                    clock: item.clock,
+                    clock_binding,
                     format: Format::from_source_format(item.format).expect("validated provider"),
                     path: path.to_path_buf(),
                     directly_selected,

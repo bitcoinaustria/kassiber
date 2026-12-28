@@ -25,6 +25,6 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
         "sent to" | "send" if r.get("amount (btc)").starts_with('-') => "withdrawal",
         _ => return Err(KIND),
     };
-    let event = statements::movement(kind, &local_time(at)?, r.get("amount (btc)"), "BTC", None)?;
+    let event = statements::movement(kind, &r.local_time(at)?, r.get("amount (btc)"), "BTC", None)?;
     Ok(event.reference(r.get("id")))
 }

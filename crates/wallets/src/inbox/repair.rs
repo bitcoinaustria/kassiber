@@ -8,7 +8,7 @@ pub(in crate::file_import) fn repair_preview(
     path: &Path,
     plan: &table_match::Plan,
 ) -> Result<Value, AppError> {
-    repaired(bytes, path, plan, true).map(|(_, preview)| preview)
+    repaired(bytes, path, plan, true, None).map(|(_, preview)| preview)
 }
 
 pub(super) fn repaired(
@@ -16,11 +16,12 @@ pub(super) fn repaired(
     path: &Path,
     plan: &table_match::Plan,
     preview: bool,
+    zone: Option<&str>,
 ) -> Result<(Candidate, Value), AppError> {
     let stale = || crate::file_import::preview_stale("corrections");
     let digest = crate::file_import::sha256_hex(bytes);
     plan.check_digest(&digest)?;
-    let original = inspect(bytes, false, path);
+    let original = inspect_in_zone(bytes, false, path, zone);
     if !original.can_repair {
         return Err(stale());
     }
@@ -54,7 +55,7 @@ pub(super) fn repaired(
         }
         records[i][column] = value.replace(',', ".");
     }
-    let mut result = table(None, records, false, path);
+    let mut result = table(None, records, false, path, zone);
     if result.format != original.format {
         return Err(stale());
     }
