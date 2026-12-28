@@ -348,13 +348,14 @@ fn import_observed(
     identity_file: Option<&Path>,
     observer: &mut impl FnMut(&str) -> Result<()>,
 ) -> Result<Import> {
-    if passphrase.is_some() == identity_file.is_some() {
+    let plain =
+        passphrase.is_none() && identity_file.is_none() && checkpoint::plain_archive(archive);
+    if !plain && passphrase.is_some() == identity_file.is_some() {
         return Err(AppError::new(
             "invalid_backup_call",
             "import_backup requires exactly one of `backup_passphrase` or `identity_file`",
         ));
     }
-    let backend = encryption::backend(passphrase.is_some())?;
     if !archive.exists() {
         return Err(AppError::new(
             "missing_backup",
@@ -367,15 +368,38 @@ fn import_observed(
         .map_err(io_error)?;
     observer("import.workspace")?;
     let decrypted = workspace.path().join("bundle.tar");
-    let mut dst = File::create(&decrypted).map_err(io_error)?;
-    encryption::decrypt(&backend, archive, &mut dst, passphrase, identity_file)?;
-    drop(dst);
+    if !plain {
+        let backend = encryption::backend(passphrase.is_some())?;
+        let mut dst = File::create(&decrypted).map_err(io_error)?;
+        encryption::decrypt(&backend, archive, &mut dst, passphrase, identity_file)?;
+    } else {
+        if !fs::symlink_metadata(archive).is_ok_and(|m| m.is_file()) {
+            return Err(AppError::new("invalid_backup", "Invalid restore point"));
+        }
+        fs::copy(archive, &decrypted).map_err(io_error)?;
+    }
     observer("import.decrypted")?;
     let staging = workspace.path().join("stage");
     archive::extract(&decrypted, &staging)?;
     observer("import.extracted")?;
+    let manifest = validate_format(&staging, true)?;
+    if get(&manifest, "schema_version") == Some(&Value::from(2)) {
+        // Local points use either the database password or a plain tar.
+        // An identity-encrypted export cannot be reclassified as a point.
+        if identity_file.is_some() {
+            return Err(AppError::new(
+                "invalid_backup",
+                "Invalid restore point envelope",
+            ));
+        }
+        checkpoint::restore_objects(archive, &decrypted, &staging, &manifest, passphrase)?;
+    } else if plain {
+        return Err(AppError::new(
+            "invalid_backup",
+            "Invalid plaintext restore point",
+        ));
+    }
     fs::remove_file(decrypted).map_err(io_error)?;
-    let manifest = validate(&staging)?;
     let unavailable = unavailable_refs(&manifest);
     observer("import.validated")?;
     Ok(Import {
@@ -386,6 +410,10 @@ fn import_observed(
 }
 
 pub fn validate(staging: &Path) -> Result<Value> {
+    validate_format(staging, false)
+}
+
+fn validate_format(staging: &Path, local: bool) -> Result<Value> {
     let fail = |message: String| AppError::new("invalid_backup", message);
     let file = staging.join("manifest.json");
     if !file.exists() {
@@ -397,6 +425,7 @@ pub fn validate(staging: &Path) -> Result<Value> {
     if !matches!(schema, Value::Bool(true))
         && schema != &Value::from(1)
         && schema != &Value::Float(1.0)
+        && !(local && schema == &Value::from(2) && get(&manifest, "checkpoint").is_some())
     {
         return Err(fail(format!(
             "unsupported backup manifest schema_version {}",

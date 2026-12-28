@@ -80,24 +80,26 @@ artifacts but skip or reject the requested Homebrew update as appropriate.
 ## Publishing
 
 For a tag build or `workflow_dispatch` run with `publish_release=true`, the
-build workflow creates a draft only. It never publishes or updates the tap,
-even while the release-signing policy is disabled. After the activation
+build workflow requires the signing policy and creates a draft only. It
+never publishes or updates the tap. After the activation
 requirements in [macOS release trust](macos-release.md) are met, publication
 uses the following sequence:
 
-1. Build unsigned inputs. Sign the macOS app locally, then notarize and staple
+1. [Sign the reviewed tag](release-signing.md#creating-a-signed-release)
+   and save its object ID and target commit. Build from that revision.
+   Sign the macOS app, then notarize and staple
    it in the gated workflow. Generate the final DMG, app ZIP, and CLI archive
    from that same sealed app.
 2. Generate `kassiber-<version>-manifest.txt` over the final release asset set
-   and sign it with the SSH release key (`<manifest>.sig`).
+   and sign it with the same SSH key as the Git tag (`<manifest>.sig`).
 3. `finalize-signed-release.yml` authenticates the manifest signature, checks
    the exact asset set, and verifies the macOS signatures, tickets, provenance,
    and smoke tests without rebuilding or replacing release files.
 4. When `publish_homebrew=true`, require `HOMEBREW_TAP_TOKEN`, check out
    `bitcoinaustria/homebrew-kassiber`, and render `Casks/kassiber.rb` and
    `Formula/kassiber-cli.rb` from the authenticated manifest hashes.
-5. Recheck that the release assets, tag commit, and draft state are unchanged,
-   then publish the verified draft.
+5. Recheck the release ID, assets, approved tag object, commit, channel and
+   signed notes. Publish the draft and repeat the checks before promoting it.
 6. Commit and push `Update Kassiber cask and CLI formula to <tag>`. A failed
    tap push leaves the already verified release published; rerunning the
    finalizer re-verifies those same assets and retries the tap update without

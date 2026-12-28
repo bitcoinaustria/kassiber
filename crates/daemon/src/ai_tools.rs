@@ -689,12 +689,18 @@ fn native_read(
         if let Some(default) = daemon.book_mut()?.current_default_backend() {
             daemon.runtime_config.default_backend = Some(default);
         }
-        return Ok(kassiber_runtime::status::daemon_status_payload(
+        let mut status = kassiber_runtime::status::daemon_status_payload(
             daemon.build.version,
             &facts,
             &daemon.runtime_config,
             None,
-        ));
+        );
+        if let Some(points) =
+            kassiber_backup::checkpoint::agent_summary(Path::new(&daemon.data_root))
+        {
+            kassiber_envelope::set(&mut status, "upgrade_restore_points", points);
+        }
+        return Ok(status);
     }
     if crate::transactions::KINDS.contains(&kind)
         || crate::transactions::AUDIT_KINDS.contains(&kind)
