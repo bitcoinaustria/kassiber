@@ -273,11 +273,23 @@ fn unit(p: &Value) -> String {
     })
 }
 
+pub fn core_step(p: &Value) -> Option<&'static str> {
+    if phase(p) != Some("backend_fetch") || p["observer"] != "bitcoin_core_rpc" {
+        return None;
+    }
+    match p["status"].as_str() {
+        Some("scanning") => Some("connections:add.core.scanning"),
+        Some("history") => Some("connections:add.core.history"),
+        _ => None,
+    }
+}
+
 /// `progressLabel`: "Wallet: Phase · 3 / 10".
 pub fn progress_label(p: &Value) -> String {
     let src = source(p);
-    let ph = phase(p)
-        .map(phase_label)
+    let ph = core_step(p)
+        .map(t)
+        .or_else(|| phase(p).map(phase_label))
         .unwrap_or_else(|| t("chrome:syncProgress.refreshingSources"));
     let prefix = if src.is_empty() {
         String::new()
@@ -301,8 +313,9 @@ fn progress_body(p: &Value) -> String {
     } else {
         format!("{src}: ")
     };
-    let ph = phase(p)
-        .map(phase_label)
+    let ph = core_step(p)
+        .map(t)
+        .or_else(|| phase(p).map(phase_label))
         .unwrap_or_else(|| t("chrome:syncProgress.refreshRunning"));
     match numbers(p) {
         (Some(done), Some(total)) if total > 0.0 => format!(
@@ -444,8 +457,9 @@ fn details(p: &Value) -> Vec<String> {
 pub fn active_sync(p: &Value, previous: f64) -> Maint {
     let value = progress_value(p, previous);
     let src = source(p);
-    let ph = phase(p)
-        .map(phase_label)
+    let ph = core_step(p)
+        .map(t)
+        .or_else(|| phase(p).map(phase_label))
         .unwrap_or_else(|| t("chrome:syncProgress.refreshingSources"));
     Maint {
         job: Job::BookRefresh,
@@ -456,7 +470,9 @@ pub fn active_sync(p: &Value, previous: f64) -> Maint {
             format!("{src}: {ph}.")
         },
         value: Some(value),
-        indeterminate: phase(p) == Some("discovery") || wallet_prefetch(p),
+        indeterminate: core_step(p).is_some()
+            || phase(p) == Some("discovery")
+            || wallet_prefetch(p),
         label: progress_label(p),
         details: details(p),
         failed: false,
@@ -585,7 +601,26 @@ pub fn describe_journal_step(j: &Value) -> Option<String> {
 }
 
 /// `syncResultDetail`.
+pub(crate) fn sync_problem(r: &Value) -> Option<String> {
+    Some(t(match s(r, "code")? {
+        "backend_chain_split" => "connections:add.core.split",
+        "network_egress_disabled" => "connections:add.core.syncOffline",
+        "bitcoinrpc_syncing" => "connections:add.core.waitForCore",
+        "bitcoinrpc_birthday_required" => "connections:add.core.birthdayRequiredForPruned",
+        "bitcoinrpc_pruned_below_birthday" => "connections:add.core.historyMissing",
+        "bitcoinrpc_cookie" => "onboarding:connections.cookieFailed",
+        "bitcoinrpc_auth" => "connections:add.core.rejected",
+        "network_error" | "backend_timeout" => "connections:add.core.unreachable",
+        "tls_certificate_changed" => "settings:backendModal.certificateChanged",
+        "tls_certificate_expired" => "settings:backendModal.certificateExpired",
+        "tls_certificate_untrusted" => "settings:backendModal.certificateUntrusted",
+        _ => return None,
+    }))
+}
 fn result_detail(r: &Value) -> Option<String> {
+    if let Some(message) = sync_problem(r) {
+        return Some(message);
+    }
     let primary = s(r, "message")
         .or_else(|| s(r, "reason"))
         .or_else(|| s(r, "code"));
@@ -897,6 +932,9 @@ pub fn summarize_run(data: &Value) -> String {
         .find(|j| s(j, "status").is_some_and(|st| st != "done"));
     let detail = first_problem
         .map(|j| {
+            if let Some(message) = sync_problem(&j["error"]) {
+                return message;
+            }
             [
                 s(&j["error"], "message").or_else(|| s(&j["error"], "code")),
                 s(&j["error"], "hint"),

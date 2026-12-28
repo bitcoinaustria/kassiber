@@ -957,7 +957,7 @@ fn apply_setup(op: &Value, paths: &Paths, tmp: &Path) {
 // ---------------------------------------------------------------- tape
 
 /// kassiber-net's tape line format from the golden's compressed form.
-fn tape_lines(tape: &Value) -> String {
+fn tape_lines(tape: &Value, legacy_core: bool) -> String {
     let b64 = b64encode;
     let templates: Vec<&str> = tape["templates"]
         .as_array()
@@ -985,6 +985,8 @@ fn tape_lines(tape: &Value) -> String {
         }
     };
     let mut out = String::new();
+    let mut recorded_tip = false;
+    let mut incremental = String::new();
     for conn in tape["connections"].as_array().unwrap() {
         let id = conn[0].as_u64().unwrap();
         out.push_str(&format!(
@@ -999,7 +1001,52 @@ fn tape_lines(tape: &Value) -> String {
         if let Some(fail) = conn[5].as_str() {
             out.push_str(&format!("fail\t{id}\t{fail}\n"));
         }
-        for event in conn[6].as_array().unwrap() {
+        let events = conn[6].as_array().unwrap();
+        let request = &conn[6][0];
+        let wire = (legacy_core && request[0] == "w" && !request[2].is_null())
+            .then(|| payload(&request[2]));
+        // The frozen Core fixtures recorded pruning and height, but omitted
+        // the two newer readiness fields. Preserve their actual pruning reply.
+        if let Some(sent) = wire.as_deref().filter(|w| {
+            std::str::from_utf8(w).is_ok_and(|s| s.contains("\"method\":\"getblockchaininfo\""))
+        }) {
+            let received: Vec<u8> = events
+                .iter()
+                .filter(|e| e[0] == "r")
+                .flat_map(|e| payload(&e[1]))
+                .collect();
+            let (_, body) = std::str::from_utf8(&received)
+                .unwrap()
+                .split_once("\r\n\r\n")
+                .unwrap();
+            let mut answer: Value = serde_json::from_str(body).unwrap();
+            let tip = answer["result"].as_object_mut().unwrap();
+            let height = tip["blocks"].as_u64().unwrap();
+            tip.entry("headers").or_insert(json!(height));
+            tip.entry("initialblockdownload").or_insert(json!(false));
+            // Return the same recorded chain and pruning state at sync start
+            // and at import time. Incremental syncs have no recorded import.
+            let reply = b64(core_response(&answer).as_bytes());
+            let exchange = |id| {
+                format!(
+                    "w\t{id}\t{}\t{}\nr\t{id}\t{reply}\neof\t{id}\n",
+                    sent.len(),
+                    b64(sent)
+                )
+            };
+            out.push_str(&exchange(id));
+            let extra = TIP_IDS + id;
+            out.push_str(&format!(
+                "open\t{extra}\t{}\t{}\t{}\n",
+                u8::from(conn[1].as_bool().unwrap()),
+                b64(conn[2].as_str().unwrap().as_bytes()),
+                conn[3]
+            ));
+            out.push_str(&exchange(extra));
+            recorded_tip = true;
+            continue;
+        }
+        for event in events {
             match event[0].as_str().unwrap() {
                 "w" => {
                     let count = event[1].as_u64().unwrap();
@@ -1016,11 +1063,16 @@ fn tape_lines(tape: &Value) -> String {
                 other => panic!("tape event {other}"),
             }
         }
-        let request = &conn[6][0];
-        if request[0] == "w" && !request[2].is_null() {
-            if let Some((request, reply)) = split_exchange(&payload(&request[2])) {
-                let (id, count) = (SPLIT_IDS + id, request.len());
-                out.push_str(&format!(
+        if let Some(wire) = wire {
+            for (method, base, sink) in [
+                ("getblockhash", SPLIT_IDS, &mut out),
+                ("getblockchaininfo", TIP_IDS, &mut incremental),
+            ] {
+                let Some((request, reply)) = core_preflight(&wire, method) else {
+                    continue;
+                };
+                let (id, count) = (base + id, request.len());
+                sink.push_str(&format!(
                     "open\t{id}\t{}\t{}\t{}\nw\t{id}\t{count}\t{}\nr\t{id}\t{}\neof\t{id}\n",
                     u8::from(conn[1].as_bool().unwrap()),
                     b64(conn[2].as_str().unwrap().as_bytes()),
@@ -1031,40 +1083,50 @@ fn tape_lines(tape: &Value) -> String {
             }
         }
     }
+    // Incremental sessions had no import and therefore no pruning request.
+    if !recorded_tip {
+        out.push_str(&incremental);
+    }
     out
 }
 
-/// Tape ids of [`split_exchange`]'s connections, past every recorded one.
+/// Tape ids of [`core_preflight`]'s connections, past every recorded one.
 const SPLIT_IDS: u64 = 1 << 32;
+const TIP_IDS: u64 = 2 << 32;
 
-/// A mainnet Core sync asks for the node's block at the height of the 2026
-/// chain split before `listwallets`. The frozen recordings predate that
-/// question, so each recorded `listwallets` also gets it, answered with
-/// Bitcoin's block.
-fn split_exchange(recorded: &[u8]) -> Option<(String, String)> {
+/// The frozen mainnet fixtures predate the split check and the tip check on
+/// incremental syncs. Use Bitcoin's block and the fixture node's height (20).
+fn core_preflight(recorded: &[u8], method: &str) -> Option<(String, String)> {
     let (head, body) = std::str::from_utf8(recorded).ok()?.split_once("\r\n\r\n")?;
-    let asked = body.replace("listwallets", "getblockhash");
+    let asked = body.replace("listwallets", method);
     if asked == body {
         return None;
     }
-    let asked = asked.replace("\"params\":[]", "\"params\":[961632]");
+    let (asked, result) = if method == "getblockhash" {
+        (
+            asked.replace("\"params\":[]", "\"params\":[961632]"),
+            json!("00000000000000000000d1e01392faa65ceeaed307f0a3159144b84146ff24ba"),
+        )
+    } else {
+        (
+            asked,
+            json!({"chain":"main","blocks":20,"headers":20,"initialblockdownload":false,"pruned":false}),
+        )
+    };
     let head = head.replace(
         &format!("Content-Length: {}", body.len()),
         &format!("Content-Length: {}", asked.len()),
     );
-    let reply = json!({
-        "result": "00000000000000000000d1e01392faa65ceeaed307f0a3159144b84146ff24ba",
-        "error": null,
-        "id": "kassiber-getblockhash",
-    })
-    .to_string();
-    Some((
-        format!("{head}\r\n\r\n{asked}"),
-        format!(
-            "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{reply}",
-            reply.len()
-        ),
-    ))
+    let reply = json!({"result":result,"error":null,"id":format!("kassiber-{method}")});
+    Some((format!("{head}\r\n\r\n{asked}"), core_response(&reply)))
+}
+
+fn core_response(reply: &Value) -> String {
+    let reply = reply.to_string();
+    format!(
+        "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{reply}",
+        reply.len()
+    )
 }
 
 /// Newline-delimited JSON-RPC answers by request (method and params), from a
@@ -1073,7 +1135,7 @@ fn split_exchange(recorded: &[u8]) -> Option<(String, String)> {
 /// recorded `127.0.0.1:<port>` the session's inputs and outputs name; a
 /// fixed port could already be taken on the machine running the test.
 fn jsonrpc_server(tape: &Value) -> (kassiber_net::test_support::FakeJsonRpc, String) {
-    let text = tape_lines(tape);
+    let text = tape_lines(tape, false);
     let mut writes: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let mut reads: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let mut recorded: Option<String> = None;
@@ -1863,7 +1925,7 @@ pub fn replay_pinned(name: &str, pinned: &[(&str, &str)], normalize: impl Fn(usi
         }
         let tape = session.get("tape").filter(|_| !served).map(|tape| {
             let file = base_path.join(format!("tape-{index}"));
-            fs::write(&file, tape_lines(tape)).unwrap();
+            fs::write(&file, tape_lines(tape, name.starts_with("core_rpc_sync/"))).unwrap();
             file
         });
         let (exit, out, err) = run_process(session, &paths, tape.as_deref(), &fallback, pinned);
