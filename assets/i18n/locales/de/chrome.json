@@ -670,6 +670,7 @@
       "proofUnexplained": "Nicht nachverfolgte Eingänge: {{count}}",
       "proofAgain": "Schließe andere Programme und prüfe erneut.",
       "proofUnfinished": "Die Prüfung wurde nicht fertig",
+      "proofLayout": "Diese Version von Kassiber konnte die Zahlen in diesem PDF-Layout nicht prüfen.",
       "proofOrigins": "Startpunkte: {{count}}",
       "proofFees": "Darin nicht enthalten: Gewinn aus bezahlten Netzwerkgebühren",
       "proofTestNetwork": "Testnetz, keine echten Bitcoin",

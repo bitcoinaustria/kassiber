@@ -79,7 +79,8 @@ pub fn load(
                 asset,
                 us,
                 date,
-                kind,
+                // Match the ledger's receipt kinds before assigning casillas.
+                kind: kind.replace(['-', ' '], "_"),
                 quantity,
                 value: exact(entry, "proceeds")?,
             }),
@@ -260,6 +261,27 @@ pub fn model(conn: &Connection, profile: &Value, wallet: Option<&str>) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn receipt_separators_match_the_ledger_in_rows_and_year_totals() {
+        let conn = crate::same_time_rate_book();
+        conn.execute_batch(
+            "UPDATE transactions SET kind_override=' Mining-Reward ' WHERE id='x';
+             UPDATE transactions SET kind_override='Lending Interest' WHERE id='y';
+             INSERT INTO journal_entries(id,workspace_id,profile_id,transaction_id,wallet_id,
+                 occurred_at,entry_type,asset,quantity,proceeds,proceeds_exact,created_at)
+             SELECT id,workspace_id,profile_id,id,wallet_id,occurred_at,'income',asset,amount,
+                 fiat_rate,fiat_rate_exact,created_at FROM transactions WHERE id IN ('x','y');",
+        )
+        .unwrap();
+        let report = model(&conn, &dict([("id", s("p"))]), None).unwrap();
+        let income = artifact_csv::list(value(&report, "income"));
+        assert_eq!(text(&income[0], "casilla"), "0304");
+        assert_eq!(text(&income[1], "casilla"), "rcm_art25_2");
+        let year = &artifact_csv::list(value(&report, "years"))[0];
+        assert_eq!(text(year, "casilla_0304"), "10000.00");
+        assert_eq!(text(year, "rcm_art25_2"), "20000.00");
+    }
 
     #[test]
     fn a_spanish_entry_is_dated_in_madrid() {

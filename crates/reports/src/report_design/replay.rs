@@ -17,6 +17,8 @@ use form::Forms;
 const BAD: &str = "report does not reproduce the proven figures";
 /// No word against the file: another version may lay it out in another way.
 const RENDER: &str = "cannot read the figures in this report";
+/// A mandatory row check could not run. Never show a successful summary check.
+pub const UNREADABLE_LAYOUT: &str = "cannot verify the printed rows in this PDF layout";
 const START: &[u8] = b"\n%KassiberPrint1\n";
 const END: &[u8] = b"%EndKassiberPrint1\n";
 const LIMIT: usize = 8 * 1024 * 1024;
@@ -281,15 +283,23 @@ pub fn check_figures(proof: &Proof, bytes: &[u8]) -> Result<Json> {
         Statement::Report { code, year } => {
             let result = proof.result()?;
             if proof.version()? >= 2 && year.is_none() && bytes.starts_with(b"%PDF-") {
-                if result.get("figures").is_none() {
-                    return Err(BAD);
-                }
-                // A manual comparison of the summary cannot replace the row check.
-                return check_report(&result, code, bytes).map_err(|_| BAD);
+                return check_full_pdf(&result, code, bytes);
             }
             check_report(&result, code, bytes)
         }
         Statement::Funds { .. } => Ok(json!({"file":true,"calculated_fields":[]})),
+    }
+}
+
+fn check_full_pdf(result: &Json, code: &str, bytes: &[u8]) -> Result<Json> {
+    if result.get("figures").is_none() {
+        return Err(BAD);
+    }
+    // RENDER permits a manual summary comparison on older reports.
+    // A v2 full PDF requires the row check even on an unfamiliar layout.
+    match check_report(result, code, bytes) {
+        Err(RENDER) => Err(UNREADABLE_LAYOUT),
+        checked => checked,
     }
 }
 
@@ -374,6 +384,11 @@ pub fn verify(bytes: &[u8], companion: Option<&[u8]>) -> std::result::Result<Jso
     };
     let checked = match check_figures(&proof, &base) {
         Err(RENDER) => uncompared(&proof)?,
+        Err(UNREADABLE_LAYOUT) => {
+            // A failed proof is still invalid even when the layout is unfamiliar.
+            helper::verify(&proof)?;
+            return Err(UNREADABLE_LAYOUT.into());
+        }
         checked => checked?,
     };
     let mut claims = helper::verify(&proof)?;
@@ -495,8 +510,15 @@ mod tests {
         for answer in [None, Some(RENDER)] {
             let check = ExportCheck::create(false, &[42; 16], labels).unwrap();
             pdf::fill_slot(&mut bytes, at, check, true).unwrap();
-            let checked = check_report(&calculated, &file_code(labels, &bytes), &bytes);
+            let code = file_code(labels, &bytes);
+            let checked = check_report(&calculated, &code, &bytes);
             assert_eq!(checked.err(), answer);
+            if answer == Some(RENDER) {
+                assert_eq!(check_full_pdf(&calculated, &code, &bytes), Err(BAD));
+                let mut v2 = calculated.clone();
+                v2["figures"] = json!({});
+                assert_eq!(check_full_pdf(&v2, &code, &bytes), Err(UNREADABLE_LAYOUT));
+            }
             // This version would print this byte in another way.
             bytes[48] ^= 1;
         }

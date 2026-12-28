@@ -142,6 +142,10 @@ origin, with the last year they can be used.
 | `hardfork`, `routing_income`, unlabelled `income`, any other inbound kind | no settled treatment: fail closed `es_<kind>_requires_review` (e.g. `es_hardfork_requires_review`) | — | — | — |
 | `wages` | employment income in kind: outside Kassiber; the coins enter at the reviewed EUR value as basis (as today) | — | — | — |
 
+For income rows and annual totals the report uses the ledger's spelling
+rules. Spaces and hyphens become underscores, so `mining-reward` maps to
+`mining_reward` (0304) and `lending interest` to `lending_interest`.
+
 Received coins always take the market value counted as income as their
 acquisition value (art. 37.1.l for incorporations; art. 25 valuation in
 kind).

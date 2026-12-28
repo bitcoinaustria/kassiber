@@ -81,7 +81,8 @@ chronological order through the report month. Replacing a row, changing
 a heading or offsetting two amounts fails the check. A full version 2 PDF
 that cannot be read back never falls back to a totals-only result.
 
-For a version 2 PDF, Kassiber sums decimal amounts before rounding the
+For a version 2 PDF, Kassiber keeps cached prices as decimals when valuing
+wallets and monthly balances. It sums decimal amounts before rounding the
 displayed totals to cents. At a half-cent boundary this can differ by one
 cent from an ordinary export that sums floating-point values. The checker
 also requires one printed country and currency matching the calculation.
@@ -193,7 +194,7 @@ The result is one of these:
 | Valid, program approved | The mathematics hold and the release key signed the program |
 | Valid, program not approved | The mathematics hold. Nobody has signed this build's programs yet |
 | Not valid | The file differs from the one the proof covers, a checked figure, country or method differs, or the program is unknown |
-| Not finished | This computer had no memory or no temporary folder for the check. It says nothing about the file |
+| Not finished | This computer lacked resources, or Kassiber could not check the printed rows in this PDF layout. The report remains unverified |
 | Newer | The proof has a higher version. Update Kassiber or use the page |
 
 Kassiber compares proceeds, cost basis, gain and method in a tax report (PDF,
