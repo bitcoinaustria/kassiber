@@ -3251,7 +3251,10 @@ the ledger `txid` as the same record ID as the API. Only a separate funding
 lookup in an API sync can identify an on-chain transaction. The CSV works
 offline without credentials. A missing trade leg, duplicate ledger ID or
 inconsistent fee currency stops the file for review. The optional USD
-estimate columns never set an execution value.
+estimate columns never set an execution value. When a deposit or withdrawal
+and its exact reversal appear together, both stay in the history and out
+of accounting. An earlier import of the original learns the reversal too,
+unless a custody review anchors that row.
 
 A cash purchase costs the amount paid plus its cash fee. A sale earns the
 amount received less its cash fee. If the trade used another currency,
@@ -3412,8 +3415,8 @@ are read and checked like any movement (asset, exact units, time: one that
 fails refuses the sync), then stored excluded from accounting, each naming
 the other in `raw_json._kassiber_reversed_by` and tagged
 `exchange-funding-reversed`; `next_step` names both ledger ids. The marker
-is reserved to this sync: every file import strips its own, so no file can
-exclude a row this way. A row an
+is reserved to the native Kraken API and Spot Ledger readers. Every input
+loses any supplied marker before the reader stamps a verified pair. A row an
 earlier sync stored and booked before Kraken reversed it learns the marker
 on the next sync and is excluded and tagged the same way, which invalidates
 the book's journals; one a custody review already anchors keeps its

@@ -17,6 +17,7 @@ use crate::app::App;
 use crate::format::{self, Day};
 use crate::i18n::{tc, tr};
 use crate::theme::Tk;
+use crate::ui::motion;
 
 /// Plot box inside the plot element, in points.
 #[derive(Clone, Copy, Debug)]
@@ -477,6 +478,8 @@ impl Ctx<'_> {
             .key(format!("plot-ground-{}", self.view as usize))
             .absolute(0.0, 0.0)
             .size(self.frame.w, self.frame.h)
+            .transition(motion::uncover())
+            .enter_delay(motion::TINT_AFTER)
             .inert()
     }
     /// The height of an activity dot, on the line its lens is about.
@@ -716,7 +719,20 @@ pub fn plot(
         lane.push(flow_caption(c, hover));
     }
 
-    // Lines.
+    // Lines, each its own canvas: one traces itself when it first shows.
+    let under = std::mem::take(&mut shape);
+    let mut lines: Vec<El> = Vec::new();
+    let mut lead: Vec<[f32; 2]> = Vec::new();
+    let mut line = |name: &str, shape: Shape| {
+        lines.push(
+            canvas(shape)
+                .key(format!("plot-line-{name}-{vk}"))
+                .absolute(0.0, 0.0)
+                .size(f.w, f.h)
+                .transition(motion::trace())
+                .inert(),
+        );
+    };
     let pts = &geo.plot;
     let collect = |pick: &dyn Fn(&Pt) -> Option<f64>, y: &dyn Fn(f64) -> f32| -> Vec<(f32, f32)> {
         pts.iter()
@@ -730,12 +746,15 @@ pub fn plot(
         let col = tk
             .chart_value
             .alpha(c.dim(SeriesKey::PortfolioValue, 0.95, 0.24));
-        shape = stroke_dashed(
-            shape,
-            &step_after(&xy),
-            None,
-            c.width(SeriesKey::PortfolioValue, 2.15, 3.0),
-            over_card(col, c.backing),
+        line(
+            "value",
+            stroke_dashed(
+                Shape::new(),
+                &step_after(&xy),
+                None,
+                c.width(SeriesKey::PortfolioValue, 2.15, 3.0),
+                over_card(col, c.backing),
+            ),
         );
     }
     let mut ground: Option<El> = None;
@@ -753,16 +772,23 @@ pub fn plot(
             ground = Some(c.ground(&xy));
         }
         let col = c.price_ink().alpha(c.dim(SeriesKey::Price, rest, 0.2));
-        shape = stroke_dashed(
-            shape,
-            &xy,
-            dash,
-            c.width(SeriesKey::Price, width, 2.4),
-            over_card(col, c.backing),
+        line(
+            "price",
+            stroke_dashed(
+                Shape::new(),
+                &xy,
+                dash,
+                c.width(SeriesKey::Price, width, 2.4),
+                over_card(col, c.backing),
+            ),
         );
+        if price_lens {
+            lead = xy;
+        }
     }
     if c.vis.basis && geo.basis_off.is_none() {
         let col = tk.chart_basis.alpha(c.dim(SeriesKey::Basis, 1.0, 0.32));
+        let mut basis = Shape::new();
         // Never bridge an unknown interval, even if sampling skipped its points.
         for run in pts.chunk_by(|a, b| a.coverage == b.coverage) {
             if run[0].coverage == BasisCoverage::Incomplete {
@@ -773,26 +799,31 @@ pub fn plot(
                 .filter_map(|p| Some((c.x(0, p), c.y_price(p.l_avg?))))
                 .filter(|(_, y)| y.is_finite())
                 .collect();
-            shape = stroke_dashed(
-                shape,
+            basis = stroke_dashed(
+                basis,
                 &step_after(&xy),
                 Some((5.0, 5.0)),
                 c.width(SeriesKey::Basis, 2.0, 3.0),
                 over_card(col, c.backing),
             );
         }
+        line("basis", basis);
     }
     if c.vis.primary {
         let xy = step_after(&collect(&|p| p.l_bal, &|v| c.y_btc(v)));
         ground = Some(c.ground(&xy));
         let col = tk.chart_btc.alpha(c.dim(SeriesKey::Primary, 1.0, 0.3));
-        shape = stroke_dashed(
-            shape,
-            &xy,
-            None,
-            c.width(SeriesKey::Primary, 2.5, 3.0),
-            over_card(col, c.backing),
+        line(
+            "balance",
+            stroke_dashed(
+                Shape::new(),
+                &xy,
+                None,
+                c.width(SeriesKey::Primary, 2.5, 3.0),
+                over_card(col, c.backing),
+            ),
         );
+        lead = xy;
     }
 
     let v = c.view as usize;
@@ -1087,7 +1118,15 @@ pub fn plot(
         geo.markers
             .iter()
             .enumerate()
-            .map(|(i, m)| dot_el(c, i, m, counts[i]))
+            .map(|(i, m)| {
+                let at = motion::share_before(&lead, c.marker_x(m));
+                // The plot lands its changes at once; a dot opts back in for its arrival alone.
+                dot_el(c, i, m, counts[i])
+                    .transition(motion::arrive())
+                    .enter_delay(motion::reached(at, c.app.shell.marks.reduced_motion()))
+                    .motion(rune::Spring::NONE)
+                    .animated_changes()
+            })
             .collect()
     } else {
         vec![]
@@ -1106,6 +1145,14 @@ pub fn plot(
     if ui.popup.is_none() && !(ui.expanded && c.view == View::Compact) {
         cursor_layer = cursor_layer.raise();
     }
+    let scene = format!("{vk}-{}-{}", geo.resolved.id(), geo.lens.id());
+    let marks = |name: &str, shape: El| {
+        shape
+            .key(format!("plot-{name}-{vk}"))
+            .absolute(0.0, 0.0)
+            .size(f.w, f.h)
+            .inert()
+    };
     let view = c.view;
     let (left, right, top, bottom) = (f.left, f.right, f.top, f.bottom);
     let live = ui.tip_pos.clone();
@@ -1162,18 +1209,33 @@ pub fn plot(
             s.chart.reset_zoom(view);
             tx.instant();
         })
-        .children(ground)
+        .child(marks("under", canvas(under)))
         .child(
-            canvas(shape)
-                .key(format!("plot-shape-{vk}"))
+            // Another range or lens is another picture: its lines trace themselves. A zoom, a pan
+            // or new data moves the ones there are.
+            el().key(format!("plot-lines-{scene}"))
                 .absolute(0.0, 0.0)
                 .size(f.w, f.h)
-                .inert(),
+                .inert()
+                .transition(rune::Transition::none())
+                .motion(rune::Spring::NONE)
+                .animated_changes()
+                .children(ground)
+                .children(lines),
         )
+        .child(marks("shape", canvas(shape)))
         .children(labels)
         .children(lane)
         .children(extremes.into_iter().map(|(_, el)| el))
-        .children(dots)
+        .child(
+            el().key(format!("plot-dots-{scene}"))
+                .absolute(0.0, 0.0)
+                .size(f.w, f.h)
+                .transition(rune::Transition::none())
+                .motion(rune::Spring::NONE)
+                .animated_changes()
+                .children(dots),
+        )
         // The last-value tags sit in the gutters, off the lines and dots.
         .children(tags)
         .children(overlays)

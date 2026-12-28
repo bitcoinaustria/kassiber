@@ -649,7 +649,7 @@ pub fn labelled(tk: &Tk, label: &str, field: El) -> El {
         .child(field)
 }
 
-/// A shadcn checkbox (`size-4 rounded-[4px] border`), checked = primary fill with a check.
+/// The shared checkbox (`ui::checkbox`), always on offer; `toggle` runs on press.
 pub fn checkbox(
     tk: &Tk,
     key: &str,
@@ -657,29 +657,7 @@ pub fn checkbox(
     label: &str,
     toggle: impl Fn(&mut App) + 'static,
 ) -> El {
-    let b = row()
-        .key(key.to_owned())
-        .size(tk.r(1.0), tk.r(1.0))
-        .center()
-        .radius(tk.r(0.25))
-        .border(1.0, if on { tk.primary } else { tk.input })
-        .fill(if on {
-            tk.primary
-        } else if tk.dark {
-            tk.input.alpha(tk.input.a * 0.3)
-        } else {
-            Color::TRANSPARENT
-        })
-        .role("checkbox")
-        .checked(on)
-        .label(label.to_owned())
-        .focusable(true)
-        .on_press(toggle);
-    if on {
-        b.child(ic(&I::CHECK, tk.r(0.875), tk.primary_fg))
-    } else {
-        b
-    }
+    crate::ui::checkbox(tk, key, on, true, label.to_owned()).on_press(toggle)
 }
 
 /// `DialogContent` (glass): the faint backdrop, `kb-glass-dialog` surface, top-anchored at

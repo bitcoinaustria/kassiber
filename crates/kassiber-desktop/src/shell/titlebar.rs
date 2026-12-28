@@ -10,8 +10,8 @@ use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::button;
-use crate::ui::ic;
 use crate::ui::popup::{Popup as Popup_, TriggerExt};
+use crate::ui::{ic, motion};
 
 /// A title-bar icon button: the shared 2 rem ghost icon button, in the soft fill while `active`
 /// (its menu or panel open).
@@ -246,9 +246,9 @@ fn refresh_split(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     // Busy while either job runs: a refresh waits for both (`refresh_book_with`).
     let working = app.busy.syncing || app.busy.processing;
     let spin = if working {
-        crate::ui::loading(tk.r(1.0), tk.muted_fg)
+        motion::loader("sh-refresh", tk.r(1.0), tk.muted_fg)
     } else {
-        ic(&I::REFRESH_CW, tk.r(1.0), tk.muted_fg)
+        motion::glyph("sh-refresh", &I::REFRESH_CW, tk.r(1.0), tk.muted_fg)
     };
     let left = button::surface(
         tk,

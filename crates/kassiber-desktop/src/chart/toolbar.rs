@@ -14,7 +14,7 @@ use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::kit_menu::{self, Entry, Item as MenuItem};
 use crate::ui::popup::TriggerExt;
-use crate::ui::{chip, hairline, ic};
+use crate::ui::{chip, chip_of, hairline, ic, motion};
 
 fn min_label(v: f64) -> String {
     // The `≥ … BTC` form is hard-coded in ChartRangeToolbar.tsx; only "All dots" is translated.
@@ -43,6 +43,7 @@ pub fn toolbar(app: &App, tk: &Tk, g: &Geo, view: View, layer: &mut Vec<El>) -> 
         .role("group")
         .label(t("overview:controls.timeRange"))
         .instant_changes();
+    let group = format!("chart-ranges-{v}");
     for p in Period::RANGES {
         if !g.selectable.contains(&p) && g.resolved != p {
             continue;
@@ -51,10 +52,16 @@ pub fn toolbar(app: &App, tk: &Tk, g: &Geo, view: View, layer: &mut Vec<El>) -> 
         // to its range.
         let active = g.resolved == p && !g.zoomed;
         left = left.child(
-            chip(tk, &format!("range-{}-{v}", p.id()), &p.short(), active)
-                .label(p.long())
-                .help(p.long())
-                .on_press(move |a: &mut App| a.chart.set_period(p)),
+            chip_of(
+                tk,
+                &group,
+                &format!("range-{}-{v}", p.id()),
+                &p.short(),
+                active,
+            )
+            .label(p.long())
+            .help(p.long())
+            .on_press(move |a: &mut App| a.chart.set_period(p)),
         );
     }
     if !g.years.is_empty() {
@@ -76,7 +83,7 @@ pub fn toolbar(app: &App, tk: &Tk, g: &Geo, view: View, layer: &mut Vec<El>) -> 
             .gap(tk.r(0.25))
             .center_y()
             .radius(chip_h / 2.0)
-            .fill(if active || open {
+            .fill(if open && !active {
                 crate::ui::button::soft_fill(tk)
             } else {
                 rune::Color::TRANSPARENT
@@ -98,6 +105,13 @@ pub fn toolbar(app: &App, tk: &Tk, g: &Geo, view: View, layer: &mut Vec<El>) -> 
                     Some(ChartPopup::Year(view))
                 }
             });
+        let trigger = motion::lit(
+            trigger,
+            &group,
+            active,
+            crate::ui::button::soft_fill(tk),
+            chip_h / 2.0,
+        );
         if open {
             let this_year = crate::format::Day::from_epoch_days(
                 (crate::format::now_secs() / 86_400.0).floor() as i64,
