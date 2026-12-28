@@ -1021,6 +1021,8 @@ impl Daemon {
                 self.recheck_live_updates();
             }
             if let Some(response) = response {
+                // An accepted proof Save always answers from its worker.
+                self.discard_rejected_save(&request);
                 if self.write(&response).is_err() {
                     return 1;
                 }

@@ -22,7 +22,9 @@ does not start it. The daemon holds the rendered report, proof and private
 calculation inputs in memory for that selection. Only Save publishes the
 files, after a fresh book check. Dismissing the dialog, withdrawing the
 selection, locking or quitting discards unclaimed work. Starting a book
-switch also discards it, even if the new book fails to open.
+switch also discards it, even if the new book fails to open. If a scope
+check or a running sync blocks Save, the daemon discards the matching
+preview before it replies.
 Changing disclosure options invalidates the previous result. This background
 work makes no network requests. Source-of-funds proofs remain a separate
 export action with the network rules below.

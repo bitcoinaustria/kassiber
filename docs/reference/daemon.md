@@ -1970,6 +1970,9 @@ connection of its own, so its reply can come after those of later requests.
 Only one runs at a time (`proof_busy`). Lock, a project switch and shutdown
 stop it (`proof_stopped`) and leave no file. An export the assistant makes runs
 on the same worker, and stopping the chat stops it too.
+An explicit proof export from the desktop or assistant takes priority over
+an unclaimed calculation. The daemon stops that calculation before starting
+another prover. A finished preview stays available for its usual Save checks.
 The private request never appears in the response.
 
 Selecting a proof for a local tax report lets the desktop start work before
@@ -1979,8 +1982,10 @@ Save. It sends `ui.reports.prepare_proof` with a unique string request ID,
 E 1kv PDF exports qualify. The reply contains only `{"ready":true}` on
 success. The daemon keeps one result in memory without an open transaction.
 Save sends the normal export request with the same scope and options plus
-`proof_preview` set to the preparation request ID. It consumes the result
-once, waiting on a worker if necessary. The daemon checks the open book's
+`proof_preview` set to the preparation request ID. Save consumes that ticket
+even if a scope check or an explicit sync rejects the request before the
+report handler runs. An accepted Save waits on a worker if necessary.
+The daemon checks the open book's
 revision when Save claims the preview. Any intervening book write invalidates
 it, including changes to printed references outside the calculation. A stale
 preview, changed selection or missing or used ID returns `proof_stale`.
