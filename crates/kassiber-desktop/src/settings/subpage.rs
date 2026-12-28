@@ -122,6 +122,7 @@ fn fingerprint(app: &App, kind: Kind) -> Vec<u64> {
                 h(&f.name.text),
                 h(&f.url.text),
                 h(&f.auth),
+                h(&f.rpc.selected),
                 h(&f.auth_val.text),
                 h(&f.auth_val2.text),
                 h(&f.e_host.text),
@@ -268,6 +269,7 @@ pub fn close_page(app: &mut App) {
     }
     let s = &mut app.settings;
     s.backend.open = false;
+    s.backend.rpc = Default::default();
     s.backend.save_after_test = false;
     s.backend.saving = false;
     s.backend.test_run = None;
@@ -427,8 +429,8 @@ pub fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
     {
         sub.focus_pending = false;
         let target = first_focus(app, k);
-        if target == "set-be-user" {
-            tx.scroll_into_view("set-be-user");
+        if matches!(target.as_str(), "set-be-user" | "set-be-cookie") {
+            tx.scroll_into_view(target.clone());
         }
         tx.focus(target, false);
     }
@@ -450,7 +452,14 @@ pub fn settle(app: &mut App) {
 fn first_focus(app: &App, kind: Kind) -> String {
     let enc = super::security::encrypted(app);
     match kind {
-        Kind::Backend if app.settings.backend.credentials_only => "set-be-user".into(),
+        Kind::Backend if app.settings.backend.credentials_only => {
+            if app.settings.backend.auth == "cookiefile" {
+                "set-be-cookie"
+            } else {
+                "set-be-user"
+            }
+            .into()
+        }
         Kind::ResetBook => if enc {
             "set-reset-pass"
         } else {

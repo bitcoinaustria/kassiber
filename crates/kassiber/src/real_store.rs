@@ -2519,8 +2519,16 @@ impl Book for RealBook {
             .map_err(|_| AppError::new("validation", "Invalid probe arguments"))?;
             let book_id = setting(self.conn()?, "database_instance_id")?
                 .ok_or_else(|| AppError::new("validation", "Book identity is unavailable"))?;
+            // Older daemons only resolve "backend". A status request must leave
+            // that and the inline URL absent so they cannot run a full probe.
+            let selector =
+                if operation == "ui.backends.bitcoinrpc.test" && args["status_only"] == true {
+                    "status_backend"
+                } else {
+                    "backend"
+                };
             let saved = args
-                .get("backend")
+                .get(selector)
                 .and_then(serde_json::Value::as_str)
                 .filter(|s| !s.trim().is_empty())
                 .map(|name| self.backends.resolve(self.conn()?, name))

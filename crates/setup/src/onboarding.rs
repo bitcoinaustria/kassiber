@@ -200,8 +200,31 @@ impl Config {
             // A second books set can share the same managed node. A matching
             // display name alone never authorizes reuse of a saved server.
             let mut reused = None;
+            let name_conflict = |n: &str| -> Result<AppError> {
+                let conflict = AppError::new("conflict", format!("Backend '{n}' already exists"))
+                    .with_hint("Choose a different backend name.");
+                if !kind
+                    .as_deref()
+                    .is_some_and(|k| k.eq_ignore_ascii_case("bitcoinrpc"))
+                {
+                    return Ok(conflict);
+                }
+                let mut used = names(conn)?;
+                used.extend(tombstones(conn)?);
+                used.extend(self.runtime.keys().cloned());
+                used.extend(self.env_fields.keys().cloned());
+                let suggestion = (2..)
+                    .map(|i| format!("{n}-{i}"))
+                    .find(|candidate| !used.contains(&kassiber_pytext::lower(candidate)))
+                    .unwrap();
+                Ok(conflict.with_details(dict([
+                    ("field", s("backend_name")),
+                    ("suggestion", s(suggestion)),
+                ])))
+            };
             if let Some(n) = name.as_deref().filter(|_| !(existing && mode == "default")) {
                 let lowered = kassiber_pytext::lower(kassiber_pytext::strip(n));
+                desktop::check_core_name(self, n, kind.as_deref().unwrap_or_default())?;
                 if conn
                     .query_row("SELECT 1 FROM backends WHERE name = ?", [&lowered], |_| {
                         Ok(())
@@ -242,11 +265,7 @@ impl Config {
                         }
                     }
                     if reused.is_none() {
-                        return Err(AppError::new(
-                            "conflict",
-                            format!("Backend '{n}' already exists"),
-                        )
-                        .with_hint("Choose a different backend name."));
+                        return Err(name_conflict(n)?);
                     }
                 }
             }
@@ -288,11 +307,7 @@ impl Config {
                         if self.runtime.contains_key(&lowered)
                             || tombstones(conn)?.contains(&lowered)
                         {
-                            return Err(AppError::new(
-                                "conflict",
-                                format!("Backend '{n}' already exists"),
-                            )
-                            .with_hint("Choose a different backend name."));
+                            return Err(name_conflict(n)?);
                         }
                         // Creating a server names it the default of a manual folder without
                         // one; the folder's default, or its absence, stays.
@@ -482,6 +497,44 @@ fn custom_args(
     if let Some(insecure) = get(backend_args, "insecure").filter(|v| **v != Value::Null) {
         config.push(("insecure", Value::Bool(truthy(insecure))));
     }
+    let reference = optional_string(backend_args, "credential_ref")?;
+    // Missing auth is supported for older desktops. Once the form supplies
+    // a login, never silently save incomplete credentials or two modes.
+    if ["cookiefile", "username", "password"]
+        .iter()
+        .any(|k| optional(backend_args, k).is_some())
+    {
+        let invalid = || {
+            AppError::new(
+                "validation",
+                "Choose a Bitcoin Core cookie file, a username and password, or a detected login.",
+            )
+        };
+        if kind.as_deref() != Some("bitcoinrpc")
+            || optional_string(backend_args, "chain")?.as_deref() != Some("bitcoin")
+            || reference.is_some()
+        {
+            return Err(invalid());
+        }
+        match (
+            optional_string(backend_args, "cookiefile")?,
+            optional_string(backend_args, "username")?,
+            optional_string(backend_args, "password")?,
+        ) {
+            (Some(path), None, None) => {
+                desktop::cookie_policy(
+                    "bitcoinrpc",
+                    url.as_deref().unwrap_or_default(),
+                    backend_args,
+                )?;
+                config.push(("cookiefile", s(path)));
+            }
+            (None, Some(username), Some(password)) => {
+                config.extend([("username", s(username)), ("password", s(password))]);
+            }
+            _ => return Err(invalid()),
+        }
+    }
     let optional = |key: &str| -> Result<Value> {
         Ok(optional_string(backend_args, key)?.map_or(Value::Null, s))
     };
@@ -502,25 +555,8 @@ fn custom_args(
         ),
         ("notes", optional("notes")?),
     ]);
-    if let Some(reference) = optional_string(backend_args, "credential_ref")? {
-        let home = kassiber_paths::Context::from_env()
-            .map_err(storage_error)?
-            .home;
-        let detected = crate::core_credentials::resolve(
-            &home,
-            optional_string(backend_args, "core_folder")?.as_deref(),
-            &reference,
-        )?;
-        if kind.as_deref() != Some("bitcoinrpc")
-            || optional_string(backend_args, "chain")?.as_deref() != Some("bitcoin")
-            || get(&detected, "url") != get(&create_args, "url")
-            || get(&detected, "network") != get(&create_args, "network")
-            || optional_string(backend_args, "tor_proxy")?.is_some()
-        {
-            return Err(crate::core_credentials::unavailable());
-        }
-        desktop::cookie_policy("bitcoinrpc", url.as_deref().unwrap_or_default(), &detected)?;
-        desktop::merge_detected(&mut create_args, &detected)?;
+    if let Some(reference) = reference {
+        desktop::bind_detected(&mut create_args, backend_args, &reference)?;
     }
     Ok(create_args)
 }
