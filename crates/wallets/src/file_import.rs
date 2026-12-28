@@ -963,8 +963,19 @@ fn normalize_values(
     if generic && !execution {
         if let (Some(unit), Some(total)) = (&rate, &value) {
             let code = text(row, "fiat_currency");
+            // Match the stored quantity. A send with zero principal
+            // prices the fee, whether paid on top or inside the debit.
+            let parts = kassiber_pydecimal::RowAmounts::from_row(
+                direction,
+                i128::from(msat(&amount)?),
+                i128::from(msat(&fee)?),
+                includes_fee.unwrap_or(false),
+            );
+            let priced = dec(&parts.priced.to_string())?
+                .div(&dec("100000000000")?, &CTX)
+                .map_err(decimal_error)?;
             if !settlement::agrees(
-                &PriceNumber::Finite(priced_amount.clone()),
+                &PriceNumber::Finite(priced),
                 unit,
                 total,
                 if code.is_empty() { "EUR" } else { &code },
@@ -2652,6 +2663,10 @@ fn run(
     };
     fee_convention::settle(request.format, &mut records)?;
     own_hash_sources(request.format, &mut records);
+    if request.format == Format::Kraken {
+        // Only the native ledger mapper can establish a reversal pair.
+        exchange_api::reversed(&rows, &mut records)?;
+    }
     if request.format == Format::CoinosV3 {
         for (record, row) in records.iter_mut().zip(&rows) {
             record.hold = coinosv3::hold(&row.data);
