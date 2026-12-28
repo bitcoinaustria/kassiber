@@ -80,6 +80,40 @@ fn prime_rewards_and_refunds_are_not_ordinary_deposits() {
 }
 
 #[test]
+fn directed_spot_orders_reject_a_negative_quantity_on_either_side() {
+    for (source, file, base, quote) in [
+        (
+            Source::Coinfloor,
+            "coinfloor-buy.csv",
+            ",1,",
+            ",20000,1,Buy",
+        ),
+        (Source::Liquid, "liquid-sell.csv", ",1,", ",20000\n"),
+        (Source::Kinesis, "kinesis-buy.csv", ",1,", "\"20,000.00\""),
+        (Source::Sfox, "sfox-buy.csv", ",1,", ",20000,"),
+        (Source::QTrade, "qtrade-sell.csv", ",1,", ",20000,"),
+        (Source::Paxful, "paxful-buy.csv", ",1,", "€20,000.00"),
+    ] {
+        let valid = sample(file);
+        assert!(read(source, valid).is_ok(), "{file}");
+        for field in [base, quote] {
+            let mut negative = field.to_owned();
+            negative.insert(field.find(|c: char| c.is_ascii_digit()).unwrap(), '-');
+            let bad = valid.replacen(field, &negative, 1);
+            assert_ne!(bad, valid, "{file}");
+            assert!(read(source, &bad).is_err(), "{bad}");
+        }
+    }
+    let withdrawal = sample("paxful-buy.csv")
+        .replace("Cryptocurrency purchased", "Sent out")
+        .replace("EUR,1,BTC", "EUR,-1,BTC");
+    assert_eq!(
+        read(Source::Paxful, &withdrawal).unwrap()[0].data["kind"],
+        "withdrawal"
+    );
+}
+
+#[test]
 fn rebates_are_not_charges_and_limit_orders_check_the_correct_net() {
     let hotbit = sample("hotbit-buy.csv");
     assert!(read(Source::Hotbit, &hotbit.replace(",1 EUR,", ",+0.0005 BTC,")).is_err());

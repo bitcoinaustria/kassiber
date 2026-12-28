@@ -144,6 +144,9 @@ The daemon imports each file twice to check that replay adds no transactions.
 - Coinbase Prime deposit titles identify staking rewards. Fee refunds and
   Hotbit maker rebates need review. Cryptsy limit orders include fees in
   purchase costs and deduct them from sale proceeds.
+- Coinfloor, qTrade, Liquid, Kinesis and sFOX orders and Paxful purchases
+  state the direction separately. A negative quantity on either side of
+  these trades requires review.
 - Kinesis and Paxful accept unambiguous thousands groups such as
   `20,000.00`. A lone `1,234` needs review. Paxful currency symbols and
   LBank quantity suffixes must match their currency columns.
