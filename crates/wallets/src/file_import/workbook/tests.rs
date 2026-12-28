@@ -2048,6 +2048,61 @@ fn opaque_share_tokens_never_become_transaction_hashes() {
 }
 
 #[test]
+fn original_previews_follow_the_unique_provider_sheet_past_notes() {
+    use crate::file_import::evidence::preview::{show, wallet_page};
+    let columns = "Type,Buy Amount,Buy Currency,Sell Amount,Sell Currency,Date";
+    let trade = "Trade,0.01,BTC,210,EUR,2024-01-02T00:00:00";
+    let cells = |row, line: &str| {
+        line.split(',')
+            .enumerate()
+            .map(|(i, value)| text(&a1(row, i + 1), value))
+            .collect()
+    };
+    let data = sheet(
+        &[
+            (1, vec![text("A1", "History")]),
+            (3, cells(3, columns)),
+            (5, cells(5, trade)),
+        ],
+        "",
+    );
+    let notes = sheet(
+        &[
+            (1, vec![text("A1", "Notes")]),
+            (2, vec![text("A2", "For my records")]),
+        ],
+        "",
+    );
+    let file = json!({"format": Format::CoinTracking.name()});
+    let raw = json!({"Type":"Trade","Buy Amount":"0.01","Buy Currency":"BTC"});
+    let facts = (raw.to_string(), String::new(), String::new());
+    let trades = ("Trades", "", data.clone());
+    let notes = ("Notes", "", notes);
+    for pair in [
+        [trades.clone(), notes.clone()],
+        [notes.clone(), trades.clone()],
+    ] {
+        let bytes = build_xlsx(&pair, &[], false);
+        let page = wallet_page(&bytes, &file, &Json::Null).unwrap();
+        assert_eq!(page["header"][0], "Type");
+        assert_eq!(page["total"], 1);
+        assert_eq!(page["rows"][0]["number"], 5);
+        let source = show(&bytes, &file, &facts, &Json::Null, None).unwrap();
+        assert_eq!(source["matched"], 1);
+        assert_eq!(source["rows"][0]["hit"], true);
+        assert_eq!(source["rows"][0]["number"], 5);
+    }
+    for pair in [
+        [trades, ("More", "", data.clone())],
+        [notes, ("Trades", "hidden", data)],
+    ] {
+        let bytes = build_xlsx(&pair, &[], false);
+        assert!(wallet_page(&bytes, &file, &Json::Null).is_err());
+        assert!(show(&bytes, &file, &facts, &Json::Null, None).is_err());
+    }
+}
+
+#[test]
 fn inbox_tax_sheet_shares_csv_identity_validation_and_reviewed_cells() {
     use crate::file_import::inbox;
     let cointracking = concat!(
