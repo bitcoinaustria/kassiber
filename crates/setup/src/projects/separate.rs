@@ -65,8 +65,9 @@ const OPTIONS: &[(&str, &[&str])] = &[
         ],
     ),
 ];
-const TAX_KEYS: &str = "key IN ('tax.calendar.profile.'||?1,'tax.rate_age.profile.'||?1,
-    'tax.history.profile.'||?1,'tax.variants.profile.'||?1,'tax_country.ch.ks36:'||?1)";
+const BOOK_KEYS: &str = "key IN ('tax.calendar.profile.'||?1,'tax.rate_age.profile.'||?1,
+    'tax.history.profile.'||?1,'tax.variants.profile.'||?1,'tax_country.ch.ks36:'||?1)
+    OR key GLOB ('loan.name.'||hex(?1)||'.*')";
 /// Checked last (`refuse_chats`): the only blocker the user can clear at once.
 const CHATS: &str = "ai_chat_sessions";
 const BLOCKED: &[(&str, &str)] = &[
@@ -121,7 +122,7 @@ pub(super) fn queries(db: &Connection) -> Result<Vec<Query>> {
     }
     list.push((
         "settings",
-        format!("SELECT * FROM settings WHERE {TAX_KEYS}"),
+        format!("SELECT * FROM settings WHERE {BOOK_KEYS}"),
     ));
     Ok(list)
 }
@@ -526,7 +527,7 @@ pub(super) fn remove_original(
         set_setting(db, "context_profile", &text(next, "id"))?;
         db.execute(
             &format!(
-                "DELETE FROM settings WHERE {TAX_KEYS}
+                "DELETE FROM settings WHERE {BOOK_KEYS}
                 OR key IN ('freshness.policy.profile.'||?1,
                            'ai.auto_sync_before_report_reads.profile.'||?1)"
             ),
@@ -1074,6 +1075,8 @@ mod tests {
         let inputs = r#"{"canton":"ZH","net_income_chf":{"2026":"55000"}}"#;
         set_setting(db, "tax_country.ch.ks36:a", inputs).unwrap();
         set_setting(db, "tax_country.ch.ks36:b", "sibling").unwrap();
+        set_setting(db, "loan.name.61.31", "First").unwrap();
+        set_setting(db, "loan.name.62.31", "Second").unwrap();
         db.execute("UPDATE wallets SET config_json=? WHERE id='wa'", [r#"{"backend":"old server","last_synced_at":"2026-01-02","addresses":["example"],"birthday":"2025-01-01","source_format":"address","asset_scope":"bitcoin"}"#]).unwrap();
         let old = plan(db, &ctx, &root);
         db.execute("UPDATE wallets SET config_json=json_set(config_json,'$.backend','other server') WHERE id='wa'", []).unwrap();
@@ -1129,6 +1132,16 @@ mod tests {
             Some(inputs)
         );
         assert_eq!(setting(copy, "tax_country.ch.ks36:b").unwrap(), None);
+        assert_eq!(
+            setting(copy, "loan.name.61.31").unwrap().as_deref(),
+            Some("First")
+        );
+        assert_eq!(setting(copy, "loan.name.62.31").unwrap(), None);
+        assert_eq!(setting(db, "loan.name.61.31").unwrap(), None);
+        assert_eq!(
+            setting(db, "loan.name.62.31").unwrap().as_deref(),
+            Some("Second")
+        );
         assert!(!groups::present(copy, groups::BANK_STATEMENTS).unwrap());
         assert_eq!(
             text(&context::snapshot(copy).unwrap(), "workspace_label"),

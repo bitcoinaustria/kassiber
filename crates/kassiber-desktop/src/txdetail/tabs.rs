@@ -225,7 +225,7 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
             &t("transactions:details.label"),
             Some(super::label::help()),
             dirt.label,
-            value(tk, super::loan::label_text(label)),
+            value(tk, super::loan::label_text(label, r)),
         ));
     }
     if !o.draft.tags.is_empty() || dirt.tags {
@@ -325,7 +325,14 @@ fn commit_tag_input(a: &mut App) {
     a.detail.tag.focused = true;
 }
 
-pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> El {
+pub fn classify(
+    app: &App,
+    tk: &Tk,
+    o: &Open,
+    r: &Value,
+    layer: &mut Vec<El>,
+    footer: &mut Option<El>,
+) -> El {
     let hide = app.prefs.hide_sensitive();
     let k = super::widgets::form_kit(tk);
     let dirt = o.dirty();
@@ -346,7 +353,7 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
                 tk,
                 "txd-label",
                 &t("transactions:classify.label"),
-                &super::loan::label_text(super::loan::current(app, o)),
+                &super::loan::label_text(super::loan::current(app, o), r),
                 !o.busy.loan && !o.saving,
             )
             .w_full()
@@ -356,6 +363,7 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
             }),
         );
     super::label::menu(app, tk, o, r, layer);
+    super::collateral::menu(app, tk, o, layer);
     let mut chips = row().w_full().gap(tk.r(0.375)).flex_wrap().items_start();
     for (i, tag) in o.draft.tags.iter().enumerate() {
         let tg = tag.clone();
@@ -506,7 +514,7 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
         .w_full()
         .gap(tk.r(1.0))
         .child(label_sel.w_full())
-        .children(super::loan::view(app, tk, o, r))
+        .children(super::loan::view(app, tk, o, r, footer))
         .children(super::label::note(app, tk, o, r))
         .child(tags)
         .child(

@@ -303,6 +303,7 @@ fn unlinked_receipts_and_early_or_excess_returns_do_not_clear_a_lock() {
     assert!(needs_review(db, "p1").unwrap());
     assert_eq!(list(&book, "open_locks").len(), 2);
     mark(&book, "tx1", "collateral", Some("other"));
+    execute(db, &scope(), &Command::Unmark { txid: "tx2".into() }).unwrap();
     mark(&book, "tx2", "returned", Some("other"));
     assert!(!needs_review(db, "p1").unwrap());
     db.execute(
@@ -341,4 +342,46 @@ fn a_shared_external_id_cannot_guess_the_intended_wallet_row() {
     );
     assert_eq!(result.unwrap_err().code, "ambiguous_reference");
     assert!(list(&book, "marks").is_empty());
+}
+
+#[test]
+fn link_and_remark_cannot_take_collateral_from_another_loan() {
+    let (_tmp, book) = book();
+    let db = book.connection();
+    mark(&book, "tx1", "collateral", Some("a"));
+    mark(&book, "tx3", "collateral", Some("b"));
+    mark(&book, "tx2", "returned", None);
+    let before = list(&book, "marks");
+    for command in [
+        Command::Link {
+            txids: vec!["tx3".into(), "tx2".into(), "tx1".into()],
+            loan_id: None,
+        },
+        Command::Link {
+            txids: vec!["tx1".into(), "tx2".into()],
+            loan_id: Some("b".into()),
+        },
+        Command::Mark {
+            txid: "tx1".into(),
+            mark_as: "collateral".into(),
+            loan_id: Some("b".into()),
+            note: Value::Null,
+        },
+    ] {
+        assert_eq!(
+            execute(db, &scope(), &command).unwrap_err().code,
+            "loan_review_required"
+        );
+        assert_eq!(list(&book, "marks"), before);
+    }
+    execute(
+        db,
+        &scope(),
+        &Command::Link {
+            txids: vec!["tx2".into(), "tx1".into()],
+            loan_id: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(list(&book, "open_locks").len(), 1);
 }

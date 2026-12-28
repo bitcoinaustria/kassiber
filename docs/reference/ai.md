@@ -2479,7 +2479,12 @@ preview, then waits for:
 Loan review writes (`ui_loans_mark`, `ui_loans_link`, `ui_loans_unmark`) are
 also consent-gated and invalidate journals. Link returns to the corresponding
 pledges before final reporting. Desktop collateral suggestions never create
-marks automatically or add graph addresses to the AI loan tools.
+marks automatically or add graph addresses or desktop loan names to the AI
+loan tools. An existing collateral
+assignment cannot be moved with mark or link. Review corrections in the
+transaction's Classify tab, where the user can reassign multiple payments
+and dependent returns with one confirmation. This desktop preview and its
+loan names remain outside the AI loan tools. Removing a pledge cannot leave a return unfunded.
 For `loan_return_unresolved`, a direct call to `ui_report_blockers` includes
 the number of unresolved groups and the first affected transaction's internal
 ID so the assistant can look up the entry. Automatic context reads of the

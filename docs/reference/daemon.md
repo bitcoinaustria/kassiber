@@ -1724,6 +1724,31 @@ choice. The desktop sends `expected_scope` with both the review and the confirme
 `ui.loans.apply`. Apply rebuilds the choices under the writer lock, checks the
 digest against the book, journal input version, transaction and proposed effect,
 then marks and links atomically. A stale selection requires a new review.
+A booked payment has `history`, `remaining_msat` and reviewed `changes`
+instead of new booking choices. Invalid histories have a null balance.
+An excluded payment retains read-only history with no edit digests.
+`without_msat` and `without_review` describe
+the previous group after removal. Each destination supplies its own balance
+and report hold. Apply accepts an optional `name` for a new pledge or a name
+edit. An empty name clears the label. Names are local to the book, single
+line, up to 80 characters and independent of mark notes. They are never
+used for matching. Generic mark and link requests cannot move assigned
+collateral to another loan. Unmark refuses to leave a return unfunded.
+
+For a booked group with `can_correct`, the desktop passes `correction` to
+`ui.loans.review`. An empty object opens the editor. Each changed payment ID
+maps to `"new"` (one shared new pledge), `"remove"` or
+`{"existing":"<first posting transaction ID>"}`. Unlisted payments stay
+with their original loan. Only whole payments from the selected BTC group
+can move. The result includes `history`, `destinations` and `effects`.
+Each effect shows total collateral posted before and after the edit, the
+previous and proposed outstanding balances, any report hold and
+the first shortfall with its transaction, date and missing msat.
+Only a nonempty proposal with all returns funded chronologically gets a
+`plan_digest`. Send the same correction and digest to `ui.loans.apply`.
+Both calls require `expected_scope`. Apply checks the active book and
+rebuilds the proposal under the writer lock, keeping notes on reassigned
+payments. A failed operation rolls back all edits, including invalidations.
 
 For a new desktop-invoked kind, keep these declarations in lockstep:
 

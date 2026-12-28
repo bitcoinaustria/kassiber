@@ -208,17 +208,54 @@
     "syncFailed": "The PDF was written, but Kassiber could not confirm the folder update. Check the file before trying again.",
     "writeFailed": "Could not save the PDF. Choose a new filename ending in .pdf."
   },
+  "correction": {
+    "balances": "Total collateral posted · before → after",
+    "outstanding": "Still pledged · {{before}} → {{after}}",
+    "settled": "Returned in full",
+    "empty": "No payments",
+    "short": "The return on {{date}} is short by {{amount}}. Reassign the return or the pledge.",
+    "unmark": "Payments without a loan mark will be assessed under the usual rules again.",
+    "save": "Confirm changes",
+    "cancel": "Cancel",
+    "loading": "Checking assignments …",
+    "failed": "The preview is no longer available. Open the assignment again.",
+    "saved": "Loan assignments saved"
+  },
   "collateral": {
+    "loan": "Loan",
+    "history": "Loan history",
+    "search": "Search loans by name, date or amount",
+    "noResults": "No loans found.",
+    "name": "Loan name (optional)",
+    "example": "e.g. Firefish March 2025",
+    "nameLimit": "Use one line of up to 80 characters.",
+    "rename": "Edit name",
+    "saveName": "Save name",
+    "remove": "Remove mark",
+    "initial": "Initial collateral",
+    "added": "Top-up",
+    "returned": "Return",
+    "here": "This payment",
+    "fullyReturned": "Collateral returned in full",
+    "before": "Collateral before",
+    "payment": "This payment",
+    "after": "Collateral after",
+    "remaining": "Outstanding collateral",
+    "previous": "Previous loan",
+    "confirmChange": "Confirm change",
+    "confirmReturn": "Confirm return",
+    "dependent": "This pledge covers a return. You can reassign both payments together.",
     "retry": "Review collateral again",
-    "post": "Loan collateral",
-    "return": "Collateral return",
+    "confirmTopup": "Confirm top-up",
+    "confirmNew": "Confirm new collateral",
+    "viewLoan": "View loan history",
+    "finishTag": "Finish adding the tag or clear the tag field first.",
     "possible": "Possible collateral return",
     "posted": "Collateral posted",
     "received": "Collateral returned",
-    "balance": "Outstanding · {{amount}}",
     "destination": "Sent to",
     "via": "Possible escrow address",
-    "held": "Check the linked transactions and any difference. Final reports remain blocked.",
+    "held": "Review the payments for this collateral. Final reports stay blocked until this is resolved.",
     "check": "Review {{amount}} from {{date}}",
     "none": "No eligible booking found. Check the send and existing links.",
     "saveFirst": "Save your other changes first.",
@@ -226,7 +263,7 @@
     "failedHint": "Try again. A payment that is only a network fee cannot be collateral.",
     "blockedBorrowed": "Remove the \"Borrowed BTC\" mark first by picking another label.",
     "blockedHidden": "Show amounts to book loan collateral.",
-    "blockedExcluded": "Include this transaction to book it as loan collateral.",
+    "blockedExcluded": "Include this transaction again to edit its loan assignment.",
     "blockedLinked": "This transaction is linked as a transfer or swap, so it can't be a loan.",
     "blockedKind": "Failed transactions and channel openings can't be loan collateral.",
     "blockedReturn": "To book returned collateral, first mark the payment that posted it.",
@@ -237,9 +274,8 @@
     "confirm": "Confirm booking",
     "path": "The local transaction history links this receipt to the collateral.",
     "exact": "The amount matches one outstanding balance. Check the link before confirming.",
-    "new": "New collateral",
-    "topup": "Top up",
-    "review": "Review"
+    "newLoan": "New loan",
+    "review": "Select loan"
   },
   "route": {
     "unavailable": {
@@ -793,11 +829,11 @@
     },
     "loanMarked": {
       "title": "Loan mark saved",
-      "body": "Reprocess journals to apply this loan treatment to reports."
+      "body": "Reports reflect this change once the journals are reprocessed."
     },
     "loanUnmarked": {
       "title": "Loan mark removed",
-      "body": "Reprocess journals to restore the normal tax treatment."
+      "body": "Normal tax treatment resumes once the journals are reprocessed."
     },
     "loanLinked": {
       "title": "Loan legs linked",
@@ -1382,7 +1418,7 @@
     "overrideCategory": "Override Austrian category…"
   },
   "classify": {
-    "labelHint": "Use the label to filter transactions. The two loan entries also change the tax treatment and ask you to confirm. Change other tax treatment under Tax.",
+    "labelHint": "Labels help you filter payments. For loans, you also confirm the tax treatment.",
     "showAllLabels": "Show all",
     "labelOnlyTax": "Only a label. How this counts for tax is set under Tax.",
     "labelOnlyLinked": "Only a label. For tax this counts once both sides are linked.",
@@ -1414,14 +1450,15 @@
     "noPairedMovement": "No paired movement",
     "noPairedMovementBody": "If this transaction is one side of a transfer, swap or peg, the other side shows here. You can also link one by hand from Transfers.",
     "openPairingReview": "Open matching tools",
-    "loanLegs": "Loan legs",
+    "loanLegs_one": "{{count}} transaction on this loan",
+    "loanLegs_other": "{{count}} transactions on this loan",
     "loanId": "Loan {{id}}",
-    "loanThisLeg": "This leg",
+    "loanThisLeg": "This transaction",
     "loanLinked": "Linked",
-    "loanLinkCandidates": "Marked loan legs",
+    "loanLinkCandidates": "Other loan transactions",
     "loanLink": "Link",
     "loanLinking": "Linking…",
-    "noLoanLinks": "No linked loan leg.",
+    "noLoanLinks": "No other payments linked.",
     "journalEntries": "Journal entries",
     "noJournalEntries": "No journal entries for this row yet. Process journals after metadata or pricing changes."
   },

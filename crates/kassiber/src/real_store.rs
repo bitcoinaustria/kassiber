@@ -1271,6 +1271,16 @@ fn wallet_identity() -> Option<kassiber_wallets::CreationIdentity> {
 }
 
 impl RealBook {
+    fn check_loan_scope(&self, expected: &BookContext) -> Result<(), AppError> {
+        let current = self.context()?;
+        if current.workspace_id != expected.workspace_id
+            || current.profile_id != expected.profile_id
+        {
+            return Err(AppError::new("stale_context", "The active book changed"));
+        }
+        Ok(())
+    }
+
     fn report(
         &mut self,
         command: &str,
@@ -3512,9 +3522,42 @@ impl Book for RealBook {
             command,
         )
     }
-    fn collateral(&mut self, id: &str, digest: Option<&str>) -> Result<Value, AppError> {
+    fn loan_correction(
+        &mut self,
+        expected: &BookContext,
+        id: &str,
+        edits: &Value,
+        digest: Option<&str>,
+    ) -> Result<Value, AppError> {
+        use kassiber_journals::collateral::{apply_correction, review_correction};
+        let conn = self.conn()?;
+        let verify = || {
+            self.check_loan_scope(expected)?;
+            Ok(kassiber_transactions::Scope {
+                workspace_id: &expected.workspace_id,
+                profile_id: &expected.profile_id,
+            })
+        };
+        let Some(digest) = digest else {
+            return kassiber_setup::networks::read_snapshot(conn, || {
+                review_correction(conn, &verify()?, id, edits)
+            });
+        };
+        let lock = kassiber_store::WriteLock::begin(conn, "loan_correction")
+            .map_err(map_sqlite_error)
+            .map_err(error)?;
+        let applied = apply_correction(&lock, &verify()?, id, edits, digest)?;
+        lock.commit().map_err(map_sqlite_error).map_err(error)?;
+        Ok(applied)
+    }
+    fn collateral(
+        &mut self,
+        id: &str,
+        digest: Option<&str>,
+        name: Option<&str>,
+    ) -> Result<Value, AppError> {
         let (workspace_id, profile_id) = self.resolve_scope(None, None)?;
-        kassiber_journals::collateral::execute(
+        kassiber_journals::collateral::execute_named(
             self.conn()?,
             &kassiber_transactions::Scope {
                 workspace_id: &workspace_id,
@@ -3522,6 +3565,7 @@ impl Book for RealBook {
             },
             id,
             digest,
+            name,
         )
     }
     fn loans(

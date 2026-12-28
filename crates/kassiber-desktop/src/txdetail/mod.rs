@@ -93,6 +93,8 @@ pub enum Select {
     SplitPolicy,
     Export,
     More,
+    Loan,
+    Payment(usize),
     Attach,
     Exclusion,
     Reason,

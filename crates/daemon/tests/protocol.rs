@@ -220,6 +220,40 @@ fn expected_scope_guards_the_book() {
 }
 
 #[test]
+fn loan_correction_requires_scope_and_confirmation() {
+    for (kind, args, code) in [
+        (
+            "review",
+            r#"{"transaction":"x","correction":{}}"#,
+            "validation",
+        ),
+        (
+            "apply",
+            r#"{"transaction":"x","correction":{},"expected_scope":{"workspace_id":"ws-1","profile_id":"other"}}"#,
+            "stale_context",
+        ),
+        (
+            "apply",
+            r#"{"transaction":"x","correction":{},"expected_scope":{"workspace_id":"ws-1","profile_id":"pf-1"}}"#,
+            "validation",
+        ),
+        (
+            "review",
+            r#"{"transaction":"x","correction":false,"expected_scope":{"workspace_id":"ws-1","profile_id":"pf-1"}}"#,
+            "validation",
+        ),
+    ] {
+        let line = format!(r#"{{"request_id":"c","kind":"ui.loans.{kind}","args":{args}}}"#);
+        let (_, lines, _) = run(FakeConfig::default(), &format!("{line}\n"));
+        assert!(
+            lines[1].contains(&format!(r#""code":"{code}""#)),
+            "{}",
+            lines[1]
+        );
+    }
+}
+
+#[test]
 fn guarded_undo_rejects_missing_scope_wrong_book_and_malformed_requests() {
     let scope = r#""expected_scope":{"workspace_id":"ws-1","profile_id":"pf-1"}"#;
     for (fields, code) in [
