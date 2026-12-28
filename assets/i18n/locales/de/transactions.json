@@ -891,6 +891,7 @@
       "title": "Anhang konnte nicht entfernt werden"
     },
     "attachmentOpenFailed": {
+      "encrypted": "Dieser Anhang ist verschlüsselt. Speichere eine Kopie mit einer Kassiber-Version, die Anhänge exportieren kann.",
       "title": "Anhang konnte nicht geöffnet werden"
     },
     "evidenceReuseFailed": {
