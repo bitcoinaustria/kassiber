@@ -2,7 +2,7 @@
 //! count, the info note, the saved view's chip and the bulk actions; the live status line; one
 //! row per candidate laid out by the list's width (`@min-[60rem]/moves`); "Show more".
 
-use rune::{Color, Cx, El, Shadow, col, el, row, text};
+use rune::{Color, Cx, El, col, el, row, text};
 use rune_kit::Placement;
 use serde_json::Value;
 
@@ -83,41 +83,6 @@ fn tint_chip(
         r = r.help(h);
     }
     r
-}
-
-/// shadcn `Checkbox`.
-fn checkbox(tk: &Tk, key: String, checked: bool, label: String) -> El {
-    let side = tk.r(1.0);
-    let mut b = row()
-        .key(key)
-        .size(side, side)
-        .center()
-        .radius(tk.r(0.25))
-        .role("checkbox")
-        .checked(checked)
-        .label(label)
-        .focusable(true);
-    if checked {
-        b = b.fill(tk.primary).border(1.0, tk.primary).child(ic(
-            &I::CHECK,
-            tk.r(0.875),
-            tk.primary_fg,
-        ));
-    } else {
-        b = b
-            .fill(if tk.dark {
-                tk.input.alpha(tk.input.a * 0.3)
-            } else {
-                Color::TRANSPARENT
-            })
-            .border(1.0, tk.input);
-    }
-    b.box_shadow(Shadow {
-        y: 1.0,
-        blur: 2.0,
-        color: Color::BLACK.alpha(0.05),
-        ..Shadow::default()
-    })
 }
 
 pub fn card(
@@ -422,10 +387,11 @@ fn candidate_row(
     // Checkbox and date.
     let sel = app.custody.sugg.selected.contains(&key);
     let k1 = key.clone();
-    let check = checkbox(
+    let check = crate::ui::checkbox(
         tk,
         format!("tp-sugg-select-{key}"),
         sel,
+        true,
         tr(
             "review:inbox.transfers.selectLabel",
             &[("route", &route_label)],

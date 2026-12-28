@@ -1023,9 +1023,15 @@ fn navigation(app: &App, tk: &Tk, active: usize) -> El {
                 .key(format!("set-nav-{}", SECTIONS[i].slug))
                 .on_press(move |a: &mut App| subpage::leave(a, subpage::After::Section(i)));
             if on {
-                item = item.fill(tk.row_active).checked(true);
+                item = item.checked(true);
             }
-            list = list.child(item);
+            list = list.child(crate::ui::motion::lit(
+                item,
+                "set-rail-current",
+                on,
+                tk.row_active,
+                tk.r(0.5),
+            ));
         }
         groups = groups.child(list);
     }

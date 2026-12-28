@@ -1,7 +1,8 @@
 //! The step chart every wallet page draws: a wallet's balance, a Lightning node's result.
 use crate::app::App;
 use crate::theme::Tk;
-use rune::{Color, El, LineCap, Shape, TextStyle, canvas, col, el, row, text};
+use crate::ui::motion;
+use rune::{Color, El, LineCap, Shape, Spring, TextStyle, Transition, canvas, col, el, row, text};
 
 /// One line of the hover card.
 pub(in crate::wallets) type Line = (String, TextStyle, Color);
@@ -9,10 +10,15 @@ pub(in crate::wallets) type Line = (String, TextStyle, Color);
 pub(in crate::wallets) struct Plot<'a> {
     /// Starts the key of each of its elements.
     pub key: &'static str,
+    /// What it is a picture of (the range, the unit): another one's line traces itself, new
+    /// values of the same one land where they belong.
+    pub picture: String,
     pub values: &'a [f64],
     /// The axis' values, the lowest first.
     pub ticks: &'a [f64],
     pub color: Color,
+    /// Reduce Motion is on.
+    pub still: bool,
     /// The point under the pointer, and where the app keeps it.
     pub hover: Option<usize>,
     pub hovered: fn(&mut App) -> &mut Option<usize>,
@@ -72,11 +78,20 @@ pub(in crate::wallets) fn plot(tk: &Tk, w: f32, hgt: f32, p: &Plot) -> El {
                 ),
         );
     }
+    let mut drawn: Vec<El> = vec![];
+    let layer = |part: &str, shape: Shape| {
+        canvas(shape)
+            .key(format!("{name}-{part}"))
+            .absolute(0.0, 0.0)
+            .size(w, hgt)
+            .inert()
+    };
     // Area: per step, a rectangle from its value down to zero, banded to the gradient (24 % at
     // the top of the series' box, 2 % at the baseline).
     if n >= 2 {
         let y_top = vals.iter().map(|v| y_of(*v)).fold(bottom, f32::min);
         let bands = 24;
+        let mut tint = Shape::new();
         for b in 0..bands {
             let ya = y_top + (bottom - y_top) * b as f32 / bands as f32;
             let yb = y_top + (bottom - y_top) * (b + 1) as f32 / bands as f32;
@@ -98,7 +113,7 @@ pub(in crate::wallets) fn plot(tk: &Tk, w: f32, hgt: f32, p: &Plot) -> El {
                     }
                 }
                 let (x0, x1) = (x_of(start), x_of(i));
-                shape = shape.fill(
+                tint = tint.fill(
                     vec![[x0, y0], [x1, y0], [x1, yb], [x0, yb]],
                     color.alpha(alpha),
                 );
@@ -113,7 +128,13 @@ pub(in crate::wallets) fn plot(tk: &Tk, w: f32, hgt: f32, p: &Plot) -> El {
             }
             line.push([x, y]);
         }
-        shape = shape.stroke_with(line, false, 1.75, LineCap::Round, color);
+        let line = Shape::new().stroke_with(line, false, 1.75, LineCap::Round, color);
+        drawn.push(
+            layer("tint", tint)
+                .transition(motion::uncover())
+                .enter_delay(motion::TINT_AFTER),
+        );
+        drawn.push(layer("line", line).transition(motion::trace()));
     }
     // X ticks: recharts' `getTicksEnd` (`interval="preserveEnd"`) over the chart's box: from
     // the last point back, a tick shows when its label fits before the previous one less
@@ -158,17 +179,14 @@ pub(in crate::wallets) fn plot(tk: &Tk, w: f32, hgt: f32, p: &Plot) -> El {
         .w(w)
         .ml(-tk.r(0.25))
         .h(hgt)
-        .child(
-            canvas(shape)
-                .key(format!("{name}-shape"))
-                .absolute(0.0, 0.0)
-                .size(w, hgt),
-        )
+        // The axis and what follows the pointer land at once; only the picture draws itself.
+        .instant_changes()
+        .child(layer("shape", shape))
         .children(labels);
     // A single, real balance is already useful. Do not invent a preceding
     // zero point or a second timestamp just to draw a line.
     if flat && n > 1 {
-        stack = stack.child(
+        drawn.push(
             el().key(format!("{name}-origin"))
                 .absolute(left - 2.4, y_of(vals[0]) - 2.4)
                 .size(4.8, 4.8)
@@ -181,16 +199,32 @@ pub(in crate::wallets) fn plot(tk: &Tk, w: f32, hgt: f32, p: &Plot) -> El {
         let x = x_of(n - 1);
         let y = y_of(*value);
         for (key, r, fill) in [("glow", 7., color.alpha(0.19)), ("current", 3.2, color)] {
-            stack = stack.child(
+            drawn.push(
                 el().key(format!("{name}-{key}"))
                     .absolute(x - r, y - r)
                     .size(r * 2., r * 2.)
                     .radius(r)
                     .fill(fill)
+                    .transition(motion::arrive())
+                    .enter_delay(if n > 1 {
+                        motion::reached(1.0, p.still)
+                    } else {
+                        0.0
+                    })
                     .inert(),
             );
         }
     }
+    stack = stack.child(
+        el().key(format!("{name}-{}", p.picture))
+            .absolute(0.0, 0.0)
+            .size(w, hgt)
+            .inert()
+            .transition(Transition::none())
+            .motion(Spring::NONE)
+            .animated_changes()
+            .children(drawn),
+    );
     let hover = p.hover.filter(|i| *i < n);
     if n >= 1 {
         let hovered = p.hovered;
