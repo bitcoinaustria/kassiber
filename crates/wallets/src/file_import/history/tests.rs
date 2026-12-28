@@ -8,7 +8,7 @@ fn read(source: Source, text: &str) -> Result<Vec<csv::Row>, AppError> {
         scope: assets::Scope::Crypto,
         wallet: "Test",
     };
-    parse(source, csv::rows(text)?, Some(target)).map(|(r, _)| r)
+    parse(source, csv::rows(text)?, Some(target), &Clock::default()).map(|(r, _)| r)
 }
 
 #[test]
@@ -42,8 +42,8 @@ fn every_signature_has_a_working_example() {
             scope: assets::Scope::Crypto,
             wallet: "Test",
         };
-        let (rows, _) =
-            parse(source, input, Some(target)).unwrap_or_else(|e| panic!("{expected} {e:?}"));
+        let (rows, _) = parse(source, input, Some(target), &Clock::default())
+            .unwrap_or_else(|e| panic!("{expected} {e:?}"));
         assert_eq!(rows.len(), 1, "{expected}");
         let page = super::super::evidence::preview::show(
             export.as_bytes(),
@@ -62,6 +62,55 @@ fn every_signature_has_a_working_example() {
         assert_eq!(rows[0].data["asset"], sample.asset, "{expected}");
     }
     assert!(missing.is_empty(), "{missing:?}");
+}
+
+#[test]
+fn local_history_times_preserve_offsets_for_source_matching_and_reject_dst_conflicts() {
+    let export = |stamp: &str| {
+        format!("time,status,address,amount,fee,txid\n{stamp},OUT,example,-1 BTC,0.001 BTC,hash\n")
+    };
+    let parse_at = |stamp: &str, name: &str| {
+        parse(
+            Source::Volt,
+            csv::rows(&export(stamp)).unwrap(),
+            Some(tax_platform::Target {
+                scope: assets::Scope::Crypto,
+                wallet: "Test",
+            }),
+            &Clock::new(Some(name)),
+        )
+        .map(|(rows, _)| rows[0].data.clone())
+    };
+    for stamp in ["2024-03-31 02:30:00", "2024-10-27 02:30:00"] {
+        assert_eq!(parse_at(stamp, "Europe/Vienna").unwrap_err().code, ZONE);
+        assert!(parse_at(stamp, "UTC").is_ok());
+    }
+    assert_eq!(
+        parse_at("2024-02-31 10:00:00", "Unknown/Zone")
+            .unwrap_err()
+            .code,
+        "validation"
+    );
+    for stamp in [
+        "2024-07-03",
+        "2024-07-03 12:00:00 UTC",
+        "2024-07-03T10:00:00Z",
+        "2024-07-03T12:00:00+02:00",
+    ] {
+        assert!(parse_at(stamp, "Unknown/Zone").is_ok(), "{stamp}");
+    }
+    let stamp = "2024-07-03 12:00:00";
+    let row = parse_at(stamp, "Europe/Vienna").unwrap();
+    let facts: Json = serde_json::from_str(row["raw_json"].as_str().unwrap()).unwrap();
+    assert_eq!(facts[OFFSET], 7200);
+    let lines = export(stamp)
+        .lines()
+        .map(|line| line.split(',').map(str::to_owned).collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    assert!(same_event(Source::Volt, &lines[0], &lines[1], &facts));
+    let mut different = lines[1].clone();
+    different[0] = "2024-07-03 10:00:00".to_owned();
+    assert!(!same_event(Source::Volt, &lines[0], &different, &facts));
 }
 
 #[test]
@@ -220,6 +269,7 @@ fn every_history_refuses_unsettled_rows_even_with_all_required_columns() {
                     scope: assets::Scope::Crypto,
                     wallet: "Test",
                 }),
+                &Clock::default(),
             )
         };
         assert!(check(table.clone()).is_ok(), "{expected}");

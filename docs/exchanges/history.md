@@ -132,10 +132,12 @@ offers no crypto column mapping for them.
   Exactly one endpoint must match in every row. ChangeTip omits the
   reporting username. The local convention `changetip_user=<handle>.csv`
   supplies it explicitly and the match is case-sensitive.
-- Revolut, Bitcoin Core, Electrum, legacy Trezor and Volt use
-  the system zone for local wall clocks.
-  Ambiguous or nonexistent local times need review. Explicit offsets take
-  precedence. Other naive dates use the shared UTC table convention.
+- Revolut, Bitcoin Core, Electrum, legacy Trezor and Volt use the system
+  zone for local wall clocks. On Unix a copied `/etc/localtime` also works.
+  If the zone is unavailable, Smart Import asks for the exporting computer's
+  IANA zone. Ambiguous or nonexistent local times need review. Explicit
+  offsets take precedence. Other naive dates use the shared UTC table
+  convention. The original row keeps its offset for later highlighting.
 - All history readers operate on the selected file. A swap and its fees
   belong to the account named in the export. Equal trades at the same
   instant in different named accounts remain separate. Repeated explicit

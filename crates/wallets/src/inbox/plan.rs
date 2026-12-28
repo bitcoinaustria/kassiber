@@ -740,7 +740,7 @@ impl Planner<'_> {
             companion: None,
             destination,
             how,
-            timezone: None,
+            timezone: file.clock.name(),
             decided,
             enrich: false,
             nothing,
@@ -1111,6 +1111,14 @@ pub(super) fn draft(
         if let Some(decision) = own_review(row).filter(|_| !skipped(&index)) {
             if row["reason"] != "choose_timezone" {
                 planner.decisions.insert(index, decision);
+            } else if ready
+                .get(&index)
+                .is_some_and(|file| matches!(file.format, Format::History(_)))
+            {
+                ready.remove(&index);
+                planner
+                    .decisions
+                    .insert(index, Decision::new("timezone", "choose_timezone"));
             }
         }
     }
