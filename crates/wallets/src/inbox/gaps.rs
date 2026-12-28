@@ -509,6 +509,7 @@ fn told_by_tables(
     }
     let mut ours = Vec::new();
     let mut names = BTreeMap::new();
+    let mut executions = BTreeMap::new();
     // The very row of a table that was imported before answers for itself: in
     // its own wallet the import finds it, in another one it is told already,
     // however its columns were read.
@@ -548,6 +549,12 @@ fn told_by_tables(
         if let Some(movement) = movement(fields)? {
             let account = string(fields, "counterparty");
             let named = kind.and_then(exchange).or_else(|| exchange(&account));
+            if kind.is_none() && string(fields, "kind") == "swap" {
+                let reference = string(fields, "pricing_external_ref");
+                if !account.is_empty() && !reference.is_empty() {
+                    executions.insert(*at, (account, reference));
+                }
+            }
             names.insert(*at, named);
             ours.push((*at, movement));
         }
@@ -574,6 +581,16 @@ fn told_by_tables(
     };
     let pairs = pair_up(&ours, &theirs, |at, movement, other| {
         let their = &theirs[other];
+        // Distinct execution IDs from the same venue rule out a repeated
+        // swap before amount matching can consume either leg.
+        if their.swap
+            && !their.reference.is_empty()
+            && executions.get(&at).is_some_and(|(venue, id)| {
+                venue.eq_ignore_ascii_case(&their.account) && id != &their.reference
+            })
+        {
+            return false;
+        }
         match (movement.transfer, their.movement.transfer) {
             (false, false) => !apart(names[&at], their.exchange),
             (false, true) => !passed_here(movement),

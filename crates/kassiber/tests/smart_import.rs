@@ -4278,6 +4278,23 @@ fn history_files_book_exact_legs_in_csv_and_workbooks_and_repeat_cleanly() {
 }
 
 #[test]
+fn distinct_kucoin_executions_keep_both_swaps_and_third_asset_fees() {
+    let desk = fresh_book();
+    let first = "Filled Time,Order ID,Symbol,Side,Filled Amount,Filled Volume,Fee,Fee Currency,Tax\n2024-01-03 12:00:00,order-1,ETH-USDC,SELL,1,2000,0.01,KCS,0\n";
+    let second = first
+        .replace("order-1", "order-2")
+        .replace("12:00:00", "13:00:00");
+    let receipt = one_by_one(&desk, &[first, &second]);
+    assert_eq!(receipt["imported"], 3, "{receipt}");
+    assert_eq!(holding(&desk, "ETH"), -200_000_000_000);
+    assert_eq!(holding(&desk, "USDC"), 400_000_000_000_000);
+    assert_eq!(counted(&desk).0, 6);
+    assert!(waiting(&desk).is_empty());
+    assert_eq!(one_by_one(&desk, &[&second])["imported"], 0);
+    assert_eq!(counted(&desk).0, 6);
+}
+
+#[test]
 fn native_history_layouts_import_and_replay_through_the_daemon() {
     let run = |cases: &[history_samples::Sample]| {
         let mut failures = Vec::new();
