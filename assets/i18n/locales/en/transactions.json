@@ -905,6 +905,7 @@
       "title": "Could not remove attachment"
     },
     "attachmentOpenFailed": {
+      "encrypted": "This attachment is encrypted. Use a version of Kassiber with attachment export to save a copy.",
       "title": "Could not open attachment"
     },
     "evidenceReuseFailed": {
