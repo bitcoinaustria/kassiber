@@ -29,7 +29,7 @@ struct Active {
     /// A live update asked for it, not the user.
     unattended: bool,
     worker: JoinHandle<Finished>,
-    /// The worker already wrote its response (a journal refresh replies
+    /// The worker has committed and is sending its response (a journal refresh replies
     /// before its deferred checkpoint and close). A client may answer that
     /// reply at once, so the next request waits for this short tail instead
     /// of being refused as if the refresh were still running.
@@ -589,14 +589,15 @@ impl Daemon {
                             &worker_cancel,
                             &mut emit,
                         )?;
+                        let reply =
+                            with_request_id(success(&kind, result.payload().clone()), &progress_id);
+                        // The client can act on the flushed line before write() returns.
+                        // Publish the joinable state before making that line visible.
+                        worker_replied.store(true, Ordering::SeqCst);
                         output
-                            .write(&with_request_id(
-                                success(&kind, result.payload().clone()),
-                                &progress_id,
-                            ))
+                            .write(&reply)
                             .map_err(|_| AppError::new("cancelled", "Freshness output closed"))?;
                         response_written = true;
-                        worker_replied.store(true, Ordering::SeqCst);
                         result.after_reply()?;
                         return Ok(None);
                     }
