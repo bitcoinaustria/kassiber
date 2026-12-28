@@ -2850,6 +2850,11 @@ account, and the import summary and the sync notification say so
 
 ### Refresh all and reports
 
+For a report export blocked by freshness or custody checks, open the sources
+or review queue from the error. This starts no sync and leaves final export
+checks in force. When saving a report copy, a missing extension follows the
+generated format. A file at that inferred name is never replaced.
+
 The title bar refresh (its button and menu, Cmd/Ctrl+R and Cmd/Ctrl+Shift+R, and the
 command palette's Refresh and Full rescan) is an explicit user action: after the book refresh it also
 syncs every exchange wallet with a key, one `ui.connections.exchange.sync`
