@@ -204,7 +204,7 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     if enabled {
         go = go.on_press(super::import);
     }
-    if s.plan["repair"].is_string() {
+    if s.plan["repair"].is_string() && s.target.is_none() && s.menu != Some(Menu::Wallet) {
         line.child(actions.child(go))
     } else {
         line.child(actions.child(wallet(app, tk, layer, s)).child(go))
@@ -242,42 +242,56 @@ fn sheet(tk: &Tk, layer: &mut Vec<El>, s: &State) -> Option<El> {
     }))
 }
 
-/// Where the rows go: a new wallet named after the file, or one the book has.
+/// Automatic matching unless the user chooses a destination.
 fn wallet(app: &App, tk: &Tk, layer: &mut Vec<El>, s: &State) -> El {
     if let Some(edit) = &s.rename {
         return rename(tk, edit);
     }
     let anchor = "columns-wallet";
     let list = super::wallets(app);
-    let target = super::target(app);
-    let new = matches!(target, Target::New(_));
+    let target = s.target.as_ref();
+    let new = matches!(target, Some(Target::New(_)));
     let name = super::new_name(app);
     let named = tr("connections:columns.newNamed", &[("name", &name)]);
-    let label = match &target {
-        Target::New(_) => named.clone(),
-        Target::Wallet(id) => list
+    let auto = t("connections:columns.autoWallet");
+    let label = match target {
+        None => auto.clone(),
+        Some(Target::New(_)) => named.clone(),
+        Some(Target::Wallet(id)) => list
             .iter()
             .find(|w| w.0 == *id)
             .map_or_else(|| t("connections:columns.wallet"), |w| w.1.clone()),
     };
     let open = s.menu == Some(Menu::Wallet);
     if open {
-        let mut entries = vec![Entry::Item(
-            Item::new(if new {
-                named
-            } else {
-                t("connections:columns.newWallet")
-            })
-            .checked(new)
-            .on_select(move |a: &mut App| {
-                let s = stm(a);
-                s.menu = None;
-                s.overlap = false;
-                if !new {
-                    s.target = Some(Target::New(None));
-                }
-            }),
-        )];
+        let mut entries = vec![
+            Entry::Item(
+                Item::new(auto)
+                    .checked(target.is_none())
+                    .on_select(|a: &mut App| {
+                        let s = stm(a);
+                        s.menu = None;
+                        s.overlap = false;
+                        s.target = None;
+                    }),
+            ),
+            Entry::Item(
+                Item::new(if new {
+                    named
+                } else {
+                    t("connections:columns.newWallet")
+                })
+                .checked(new)
+                .on_select(move |a: &mut App| {
+                    let s = stm(a);
+                    s.menu = None;
+                    s.overlap = false;
+                    if !new {
+                        s.target = Some(Target::New(None));
+                    }
+                }),
+            ),
+        ];
         if new {
             entries.push(Entry::Item(
                 Item::new(t("connections:columns.rename")).on_select_tx(
@@ -300,7 +314,7 @@ fn wallet(app: &App, tk: &Tk, layer: &mut Vec<El>, s: &State) -> El {
                     Entry::Item(
                         Item::new(label.clone())
                             .revealed(Cut::Middle)
-                            .checked(target == Target::Wallet(id.clone()))
+                            .checked(target == Some(&Target::Wallet(id.clone())))
                             .on_select(move |a: &mut App| {
                                 let s = stm(a);
                                 s.menu = None;

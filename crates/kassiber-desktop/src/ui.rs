@@ -12,6 +12,7 @@ pub mod feedback;
 pub mod kit_menu;
 mod loading;
 pub mod more;
+pub mod motion;
 pub mod navigator;
 pub mod oneline;
 pub mod original;
@@ -364,19 +365,40 @@ pub fn icon_button(tk: &Tk, key: &str, glyph: &'static Icon, label: &str) -> El 
 /// A toggle chip: a 1.5 rem pill, the chosen one in the soft button fill with foreground ink,
 /// the others muted text that gets the fill under the pointer.
 pub fn chip(tk: &Tk, key: &str, label: &str, active: bool) -> El {
+    chip_with(
+        tk,
+        key,
+        label,
+        active,
+        if active {
+            button::soft_fill(tk)
+        } else {
+            Color::TRANSPARENT
+        },
+    )
+}
+
+/// One chip of a set where one is chosen (a range, a scale): the fill glides to the chip that
+/// takes it. `group` names the set, once per window.
+pub fn chip_of(tk: &Tk, group: &str, key: &str, label: &str, active: bool) -> El {
+    let c = chip_with(tk, key, label, active, Color::TRANSPARENT);
+    motion::lit(c, group, active, button::soft_fill(tk), tk.r(0.75))
+}
+
+fn chip_with(tk: &Tk, key: &str, label: &str, active: bool, fill: Color) -> El {
     let h = tk.r(1.5);
-    row()
+    motion::give(row())
         .key(key.to_owned())
         .h(h)
         .px(tk.r(0.625))
         .center()
         .radius(h / 2.0)
-        .fill(if active {
-            button::soft_fill(tk)
-        } else {
+        .fill(fill)
+        .hover(if active {
             Color::TRANSPARENT
+        } else {
+            button::soft_fill(tk)
         })
-        .hover(button::soft_fill(tk))
         .role("button")
         .checked(active)
         .label(label.to_owned())
@@ -389,13 +411,26 @@ pub fn chip(tk: &Tk, key: &str, label: &str, active: bool) -> El {
 }
 
 /// Year menu at the end of the range chips in Overview and Transactions.
-pub fn year_chip(tk: &Tk, key: &str, year: Option<i32>, selected: bool, open: bool) -> El {
+/// `group` is the range chips' own (`chip_of`).
+pub fn year_chip(
+    tk: &Tk,
+    group: &str,
+    key: &str,
+    year: Option<i32>,
+    selected: bool,
+    open: bool,
+) -> El {
     let name = year.map_or_else(|| crate::i18n::t("common:period.year"), |y| y.to_string());
     let help = crate::i18n::t("common:period.yearMenuAria");
     let active = selected || open;
     let ink = if active { tk.fg } else { tk.muted_fg };
-    chip(tk, key, &name, active)
-        .checked(selected)
+    let c = chip_of(tk, group, key, &name, selected);
+    let c = if open && !selected {
+        c.fill(button::soft_fill(tk))
+    } else {
+        c
+    };
+    c.checked(selected)
         .pr(tk.r(0.5))
         .gap(tk.r(0.25))
         .label(format!("{name} · {help}"))
@@ -486,17 +521,69 @@ pub fn tag(tk: &Tk, ink: Color, glyph: Option<&'static Icon>, label: impl Into<S
 
 /// A segmented control: options side by side in one soft pill track, the chosen one raised.
 /// `items` come from `segment`. The track is 1.75 rem tall, the height of an `Xs` button.
-pub fn segmented(tk: &Tk, items: Vec<El>) -> El {
+///
+/// The raised piece lies in the track, under every label, and glides to the option just picked.
+/// It takes that option's place from the layout; until the track has been laid out once, the
+/// chosen segment draws it itself.
+pub fn segmented(tk: &Tk, mut items: Vec<El>) -> El {
     let h = tk.r(1.75);
-    row()
+    let track = row()
         .h(h)
-        .padding(2.0)
-        .gap(2.0)
+        .padding(SEGMENT_PAD)
+        .gap(SEGMENT_PAD)
         .center_y()
         .radius(h / 2.0)
         .fill(button::soft_fill(tk))
-        .role("group")
+        .role("group");
+    let widths: Option<Vec<f32>> = items
+        .iter()
+        .map(|i| rune::memo::layout_size(i.key.as_deref()?).map(|[w, _]| w))
+        .collect();
+    let on = items.iter().position(|i| i.vis.fill.a > 0.0);
+    let (Some(on), Some(widths)) = (on, widths) else {
+        return track.children(items);
+    };
+    let track_key = items[0].key.as_deref().unwrap_or_default().to_owned();
+    items[on].vis.fill = Color::TRANSPARENT;
+    let x = SEGMENT_PAD + widths[..on].iter().map(|w| w + SEGMENT_PAD).sum::<f32>();
+    track
+        .child(
+            raised(
+                tk,
+                el().key(format!("{track_key}-raised"))
+                    .absolute(x, SEGMENT_PAD)
+                    .size(widths[on], h - 2.0 * SEGMENT_PAD)
+                    .radius(h / 2.0 - SEGMENT_PAD),
+            )
+            .motion(motion::GLIDE)
+            .animated_changes()
+            .transition(rune::Transition::none())
+            .inert()
+            .a11y_hidden(),
+        )
         .children(items)
+}
+
+/// The space around and between a track's segments.
+const SEGMENT_PAD: f32 = 2.0;
+
+/// Lighter than the track in both themes, so its glide can be followed.
+fn raised_fill(tk: &Tk) -> Color {
+    if tk.dark {
+        tk.muted.mix(tk.fg, 0.09)
+    } else {
+        tk.card
+    }
+}
+
+/// The chosen segment's raised piece.
+fn raised(tk: &Tk, e: El) -> El {
+    e.fill(raised_fill(tk)).box_shadow(Shadow {
+        y: 1.0,
+        blur: 2.0,
+        color: Color::BLACK.alpha(if tk.dark { 0.3 } else { 0.08 }),
+        ..Shadow::default()
+    })
 }
 
 /// One option of `segmented` (attach its `on_press`).
@@ -513,7 +600,7 @@ pub fn segment_with_icon(
     glyph: Option<&'static Icon>,
 ) -> El {
     let h = tk.r(1.75) - 4.0;
-    let mut r = row()
+    let mut r = motion::give(row())
         .key(key.to_owned())
         .h(h)
         .px(tk.r(0.625))
@@ -524,13 +611,8 @@ pub fn segment_with_icon(
         .label(label.clone())
         .focusable(true);
     r = if on {
-        r.fill(if tk.dark { tk.muted } else { tk.card })
-            .box_shadow(Shadow {
-                y: 1.0,
-                blur: 2.0,
-                color: Color::BLACK.alpha(if tk.dark { 0.3 } else { 0.08 }),
-                ..Shadow::default()
-            })
+        // `segmented` moves this to the track.
+        r.fill(raised_fill(tk))
     } else {
         r.hover(tk.fg.alpha(0.05))
     };
@@ -646,6 +728,50 @@ pub fn typo_page(tk: &Tk) -> El {
     page
 }
 
+/// The one checkbox: a 1 rem box, filled with a check that writes itself when `on`. It only
+/// draws; the row around it, or the caller, makes it a control.
+pub fn check_box(tk: &Tk, on: bool) -> El {
+    let b = row()
+        .size(tk.r(1.0), tk.r(1.0))
+        .center()
+        .radius(tk.r(0.25))
+        .border(1.0, if on { tk.primary } else { tk.input })
+        .fill(if on {
+            tk.primary
+        } else if tk.dark {
+            tk.input.alpha(tk.input.a * 0.3)
+        } else {
+            Color::TRANSPARENT
+        })
+        .box_shadow(Shadow {
+            y: 1.0,
+            blur: 2.0,
+            color: Color::BLACK.alpha(0.05),
+            ..Shadow::default()
+        });
+    if on {
+        b.child(motion::check(tk.r(0.875), tk.primary_fg))
+    } else {
+        b
+    }
+}
+
+/// `check_box` as a control of its own, named `label`. Attach its `on_press`.
+pub fn checkbox(tk: &Tk, key: impl Into<String>, on: bool, enabled: bool, label: String) -> El {
+    let b = check_box(tk, on)
+        .key(key.into())
+        .role("checkbox")
+        .checked(on)
+        .label(label)
+        .focusable(enabled)
+        .disabled(!enabled);
+    if enabled {
+        motion::give(b)
+    } else {
+        b.opacity(0.5)
+    }
+}
+
 /// shadcn `Switch` (ui/switch.tsx): `h-[1.15rem] w-8 rounded-full border border-transparent`,
 /// checked `bg-primary`, unchecked `bg-foreground/20` (dark `bg-input/80`); the `size-4` thumb is
 /// `bg-card` (dark: `bg-foreground` off, `bg-primary-foreground` on), moved `100% - 2px` when on.
@@ -668,7 +794,8 @@ pub fn switch(tk: &Tk, key: &str, checked: bool, label: &str) -> El {
         .size(thumb, thumb)
         .radius(thumb / 2.0)
         .fill(thumb_fill)
-        .offset(if checked { thumb - 2.0 } else { 0.0 }, 0.0);
+        .offset(if checked { thumb - 2.0 } else { 0.0 }, 0.0)
+        .offset_motion(motion::LAND);
     if !tk.dark {
         knob = knob.box_shadow(Shadow {
             y: 1.0,

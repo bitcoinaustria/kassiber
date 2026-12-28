@@ -245,7 +245,6 @@ pub(super) fn show(app: &mut App, name: &str, answer: Value) {
         scope: app.expected_scope(),
         plan: answer.plan.clone(),
         answer: Some(answer),
-        runs: Some(vec![]),
         ..State::default()
     };
     app.send("ui.wallets.list", Value::Null, "wallets.columns.wallets");

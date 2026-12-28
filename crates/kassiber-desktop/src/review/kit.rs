@@ -61,49 +61,7 @@ pub fn info_note(
     button
 }
 
-/// shadcn `Checkbox`: `size-4 rounded-[4px] border border-input`, checked `bg-primary` with a
-/// `size-3.5` check; `dark:bg-input/30` unchecked.
-pub fn checkbox(
-    tk: &Tk,
-    key: impl Into<String>,
-    checked: bool,
-    enabled: bool,
-    label: String,
-) -> El {
-    let side = tk.r(1.0);
-    let mut b = row()
-        .key(key.into())
-        .size(side, side)
-        .center()
-        .radius(tk.r(0.25))
-        .role("checkbox")
-        .checked(checked)
-        .label(label)
-        .focusable(enabled)
-        .disabled(!enabled)
-        .opacity(if enabled { 1.0 } else { 0.5 });
-    if checked {
-        b = b.fill(tk.primary).border(1.0, tk.primary).child(ic(
-            &I::CHECK,
-            tk.r(0.875),
-            tk.primary_fg,
-        ));
-    } else {
-        b = b
-            .fill(if tk.dark {
-                tk.input.alpha(tk.input.a * 0.3)
-            } else {
-                Color::TRANSPARENT
-            })
-            .border(1.0, tk.input);
-    }
-    b.box_shadow(Shadow {
-        y: 1.0,
-        blur: 2.0,
-        color: Color::BLACK.alpha(0.05),
-        ..Shadow::default()
-    })
-}
+pub use crate::ui::checkbox;
 
 /// `Skeleton`: `bg-accent animate-pulse rounded-md`.
 pub fn skeleton(tk: &Tk, w: Option<f32>, h: f32) -> El {

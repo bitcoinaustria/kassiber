@@ -974,6 +974,9 @@ fn planned(app: &mut App, r: &Reply) {
                 st.go = None;
                 st.matching = None;
                 st.expire();
+                if asks == Need::Wallet {
+                    return columns::choose_wallet(app);
+                }
                 return columns::asked(app, asks == Need::Overlap);
             }
             if st.go.is_some() {

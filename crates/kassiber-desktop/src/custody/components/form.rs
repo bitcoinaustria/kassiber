@@ -686,34 +686,8 @@ fn checkbox(
     enabled: bool,
     toggle: impl Fn(&mut App) + 'static,
 ) -> El {
-    let b = row()
-        .key(key.to_owned())
-        .size(tk.r(1.0), tk.r(1.0))
-        .center()
-        .radius(tk.r(0.25))
-        .border(1.0, if on { tk.primary } else { tk.input })
-        .fill(if on {
-            tk.primary
-        } else if tk.dark {
-            tk.input.alpha(tk.input.a * 0.3)
-        } else {
-            Color::TRANSPARENT
-        })
-        .role("checkbox")
-        .checked(on)
-        .label(label.to_owned())
-        .focusable(enabled)
-        .disabled(!enabled);
-    let b = if enabled {
-        b.on_press(toggle)
-    } else {
-        b.opacity(0.5)
-    };
-    if on {
-        b.child(ic(&I::CHECK, tk.r(0.875), tk.primary_fg))
-    } else {
-        b
-    }
+    let b = crate::ui::checkbox(tk, key, on, enabled, label.to_owned());
+    if enabled { b.on_press(toggle) } else { b }
 }
 
 /// `ROLE_ACCENT`: each role's stable colour.

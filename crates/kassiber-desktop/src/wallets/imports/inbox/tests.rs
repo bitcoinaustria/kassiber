@@ -1812,6 +1812,19 @@ fn a_matched_table_is_imported_as_a_file_of_its_drop() {
     );
 }
 
+#[test]
+fn ambiguous_table_wallet_waits_for_a_choice_in_the_mapper() {
+    let mut a = on_columns();
+    let mut automatic = table("hash-4", None);
+    automatic.wallet = None;
+    import_table(&mut a, automatic);
+    let asks = json!({"index":4,"need":"wallet","detail":{"reason":"several"}});
+    deliver(&mut a, PLAN, plan(vec![], vec![asks]));
+    assert_eq!(columns::says(&a), (false, false));
+    assert_eq!(a.route.path(), columns::ROUTE);
+    assert!(!importing_table(&a) && sent(&a, APPLY).is_empty());
+}
+
 /// Rows the book has with other values: nothing is stored before the user's answer.
 #[test]
 fn a_table_read_another_way_asks_first() {

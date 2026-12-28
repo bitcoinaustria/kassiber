@@ -25,7 +25,7 @@ use crate::theme::Tk;
 use crate::txdetail::widgets::{self as w, Size, Variant};
 use crate::ui::date_picker;
 use crate::ui::table::EDGE;
-use crate::ui::{ic, surface};
+use crate::ui::{ic, motion, surface};
 
 /// The destination classes the preview takes, with their short (segment) and full label keys.
 const DESTINATIONS: [(&str, &str, &str); 2] = [
@@ -951,7 +951,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let ui = &app.reports.ledger.exit;
     let page = c::shell(tk).key("et-page").child(header(app, tk, layer));
     match ui.cache.get(&ui.preview_key()) {
-        Some(Load::Ready(r)) => page.child(body(app, cx, tk, r, layer)),
+        Some(Load::Ready(r)) => {
+            page.child(motion::outlast(body(app, cx, tk, r, layer).key("et-body")))
+        }
         Some(Load::Failed(e)) => page.child(c::centered(
             tk,
             "et-failed",
@@ -977,7 +979,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             ),
             c::free_h(app, tk),
         )),
-        _ => page.child(skeleton(tk)),
+        _ => page.child(motion::late(skeleton(tk))),
     }
 }
 

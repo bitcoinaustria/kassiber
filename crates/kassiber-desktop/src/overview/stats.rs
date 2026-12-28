@@ -15,7 +15,7 @@ use crate::format;
 use crate::i18n::{t, tc, tr};
 use crate::model::{self, Snapshot};
 use crate::theme::{MASK, Tk};
-use crate::ui::sensitive;
+use crate::ui::{motion, sensitive};
 
 /// The masked text the privacy modes show (`maskSensitive`).
 pub(super) fn mask(s: String, hidden: bool) -> String {
@@ -129,19 +129,27 @@ pub fn body(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -> El
     let caption_style = tk.txs(400.0);
     let big = slot.size == Size::Large;
 
+    let half = if slot.size == Size::Medium {
+        (slot.w - tk.r(1.0)) / 2.0
+    } else {
+        slot.w
+    };
+
     // Bitcoin balance: observed, carries no status; opens the wallets.
     let held = s.connections.iter().filter(|c| c.balance > 0.0).count();
     let balance = block(
         tk,
         slot.key("stat-balance"),
         label(t("overview:stats.bitcoinBalance")),
-        sensitive(
-            mask(format::btc(hm::display_balance_btc(s, x), 3, false), hide),
+        motion::figure(
+            tk,
+            &slot.key("stat-balance"),
+            format::btc(hm::display_balance_btc(s, x), 3, false),
             frame::figure(tk, if big { 2.5 } else { FIGURE }),
             tk.fg,
             hide,
+            half,
         )
-        .truncate()
         .opacity(fade),
         text(tc("overview:stats.heldIn", held, &[]))
             .font(caption_style)
@@ -225,11 +233,16 @@ pub fn body(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -> El
         tk,
         slot.key("stat-price"),
         head,
-        text(price)
-            .font(frame::figure(tk, small))
-            .color(tk.fg)
-            .truncate()
-            .opacity(if app.busy.rate_refresh { 0.6 } else { 1.0 }),
+        motion::figure(
+            tk,
+            &slot.key("stat-price"),
+            price,
+            frame::figure(tk, small),
+            tk.fg,
+            false,
+            half,
+        )
+        .opacity(if app.busy.rate_refresh { 0.6 } else { 1.0 }),
         text(caption)
             .font(rune::TextStyle {
                 weight: 500.0,
@@ -279,7 +292,7 @@ pub fn body(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -> El
     let value_text = if unavailable {
         "—".to_owned()
     } else {
-        mask(format::fiat_compact(stat.value, &cur), hide)
+        format::fiat_compact(stat.value, &cur)
     };
     let value_color = if stat.issue.is_some() {
         tk.warn.solid
@@ -324,9 +337,16 @@ pub fn body(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -> El
             .color(value_color)
             .opacity(fade)
     } else {
-        sensitive(value_text, value_style, value_color, hide)
-            .truncate()
-            .opacity(fade)
+        motion::figure(
+            tk,
+            &slot.key("stat-value"),
+            value_text,
+            value_style,
+            value_color,
+            hide,
+            half,
+        )
+        .opacity(fade)
     };
     let mut value_el = block(
         tk,
