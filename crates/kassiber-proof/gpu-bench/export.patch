@@ -1,0 +1,31 @@
+--- a/export.rs
++++ b/export.rs
+@@ -171,6 +171,12 @@
+         .ok_or_else(|| "this build has no proof programs".into())
+ }
+
++#[cfg(feature = "gpu-export")]
++#[allow(dead_code, reason = "parity runs in the standalone benchmark")]
++#[path = "src/gpu.rs"]
++mod gpu;
++#[path = "src/demo.rs"]
++mod demo;
+ #[cfg(feature = "prove")]
+ fn prove() -> Result<()> {
+     // The parent can send the public program name before rendering. Keep
+@@ -178,10 +184,15 @@
+     let mut left = LIMIT;
+     let [name] = read_fields(std::io::stdin().lock(), &mut left)?;
+     let name = String::from_utf8(name).map_err(|_| "damaged input")?;
++    #[cfg(feature = "gpu-export")]
++    let _session = gpu::start(false);
+     let elf = built_in(&name)?;
+     let loaded = Loaded::new(&name, elf)?;
+     let [public, private] = fields(left)?;
++    demo::require_fixture(&name, &private)?;
+     let proved = loaded.prove_once(&schedules()?, &public, &private)?;
++    #[cfg(feature = "gpu-export")]
++    gpu::report();
+     let mut out = Vec::new();
+     for field in [elf.to_vec(), proved.output, proved.proof] {
+         out.extend((field.len() as u32).to_le_bytes());

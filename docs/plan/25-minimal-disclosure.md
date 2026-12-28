@@ -92,6 +92,117 @@ after launch. Also time the same export without a proof to separate the
 cost of the proof from other work. [Current exports](../reference/kassiber-proof.md#making-one)
 still require an explicit request.
 
+### Local wgpu experiment
+
+The standalone experiment used wgpu 30.0.2 and the same Jolt revision as
+Kassiber (`5464aee`). One WGSL compute shader implemented the dense
+polynomial bind from Jolt's `jolt-poly/src/dense.rs` with 32-bit integers.
+It took pairs of values from two halves of a vector and computed
+`lo + r * (hi - lo)` in Akita's 128-bit field. The starting vector held
+2^20 synthetic elements (16 MiB). Each round halves the vector.
+
+On Linux, two RTX 3090s tested separately via Vulkan produced the same
+output bytes as Jolt's Rust field operations. Checks included zero, one,
+word boundaries and values near the modulus. Naga emitted Metal and HLSL
+source with explicit buffer bindings. Actual compilation and execution
+on Apple, AMD and Intel hardware and under Windows remain untested.
+The experiment used no wallet data and changed no proof program.
+
+The test separates GPU startup, transfers and computation. One round
+returns 8 MiB to the host. Twelve return only 4 KiB. The batched case
+supplies the scalars up front. A real prover may need a result to
+derive the next scalar. A separate run reads 16 bytes after each
+intermediate round to measure the synchronization cost alone.
+All timings exclude the comparison with the CPU result.
+
+On a busy 24-core Threadripper 3960X, medians of 11 samples per adapter
+were as follows. The CPU column uses 24 Rayon workers. The two rows for
+each workload are separate runs with varying host load.
+
+| Rounds | Adapter | CPU | GPU including transfers | GPU with data already on device, no readback | GPU including intermediate reads |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0 | 9.28 ms | 11.30 ms | 0.19 ms | — |
+| 1 | 1 | 5.65 ms | 9.41 ms | 0.82 ms | — |
+| 12 | 0 | 12.98 ms | 3.86 ms | 0.84 ms | 3.09 ms |
+| 12 | 1 | 8.13 ms | 4.57 ms | 1.34 ms | 5.23 ms |
+
+Device initialization alone took 518 and 390 ms in these processes.
+The single round lost time once transfers were included. The larger batch
+benefited from transferring a much smaller result. The host was too busy
+to attribute small differences to the cards or synchronization. This
+first study measured the shader in isolation.
+
+Separately, three CPU runs of the locally pinned report guest through
+`kassiber_verify::helper::prove` took 12.31, 13.59 and 13.99 seconds
+including the independent checker on the same busy machine. The synthetic
+eight-row `generic-holding-period-30-days-fifo` ledger used one closing
+month, no observations, no quotes and no country schedule. Both the
+totals and the digest of the financial rows matched native Rust. The
+timer excludes book preparation, PDF rendering and publication. This
+is a different workload from the regtest payment and the shader test.
+Repeat on idle hardware before estimating any end-to-end speedup.
+
+### Sharing the desktop GPU or starting a helper early
+
+The [desktop](../../crates/kassiber-desktop/src/main.rs) can already use
+the renderer's device for its transaction graph. Rune's `wgpu` interface
+at `974a6c1` is its own implementation. A standalone experiment ran the
+same calculation through Rune on Linux with Vulkan and an RTX 3090.
+Spelling out the WGSL vector type was necessary for Rune's compiler.
+Boundary cases and output bytes agreed with Jolt. With the data on the
+device, twelve rounds took a median 0.48 ms over 11 samples. Including
+upload and readback raised that to 22.52 ms. Moving one calculation at
+a time could easily slow the prover down.
+
+To test contention, one thread submitted a 1080p offscreen clear about
+every 16 ms. A worker used either that same device and queue or a separate
+process on the same adapter. It repeatedly uploaded 16 MiB and dispatched
+once, or issued groups of 64 dispatches with the input already on the GPU.
+Each cell gives the 95th percentile of the time from submitting the clear
+to its completion in two runs of 60 samples each.
+
+| Concurrent work | Shared device, worker thread | Separate process |
+| --- | ---: | ---: |
+| Upload and compute | 13.57 / 8.44 ms | 0.22 / 2.34 ms |
+| Compute with resident data | 2.21 / 7.86 ms | 1.14 / 3.45 ms |
+
+This measures queue and host delays. It excludes drawing the app and
+presenting a frame. Idle samples also varied with host load. Both
+processes still compete for the same hardware.
+
+With the parent holding a device open, eight fresh processes with a
+cleared environment took 430–453 ms each from launch through a checked
+synthetic dispatch. Closing the pipe while one waited for input ended it
+cleanly. The other seven ran another checked dispatch and exited. Allow
+time for shutdown too. From sending the signal through process exit took
+107–146 ms in those seven runs.
+
+### How much startup could fit inside an export?
+
+Three full PDF exports used the seven-transaction German test book from
+[verify_qr.rs](../../crates/kassiber/tests/black_box/verify_qr.rs). The
+debug CLI called the optimized CPU helper with the locally pinned report program.
+Each nine-page export completed with its proof and independent check.
+Timings in seconds include CLI startup and publication.
+
+| Run | Before prover starts | Prover start to checker start | Checker start to finish | Total | Without proof |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 3.48 | 9.79 | 1.96 | 15.23 | 2.55 |
+| 2 | 3.11 | 16.17 | 1.94 | 21.22 | 2.56 |
+| 3 | 3.24 | 21.86 | 1.81 | 26.91 | 2.56 |
+
+These intervals include work around the helper calls. A separate run
+timing the processes individually took 14.21 s to prove and 1.85 s to
+check. Limiting Rayon to 24 workers gave 16.78 and 19.30 s to prove in
+two more runs. Load varied too much to recommend a worker count.
+
+The time before proving is an upper bound on the overlap available.
+A release desktop with a book already open may prepare the report much
+faster. Starting a helper at export time could hide part or all of GPU
+startup in these samples. This is an estimate from separate experiments.
+The current CPU export pays no GPU startup cost to recover. Proving
+alone exceeded the whole time budget on this host.
+
 ### Starting the CPU helper during rendering
 
 The CLI and desktop now start a fresh helper for a requested report proof
@@ -166,7 +277,7 @@ The result does not establish a minimum wait or a speedup on other systems.
 The local v2 manifest matched the pinned guests but had no release signature.
 A repeat with the final packaged loader gave medians of 12.17 s and
 9.08 s on a busy machine. Individual waits ranged from 6.80 to 13.99 s.
-The paired test reopened
+The [paired test](../../crates/kassiber-proof/gpu-bench/pdf.sh) reopened
 all eight files, compared the full claims and rejected every edited copy.
 
 ### Can the proof run while the user reviews the report?
@@ -233,7 +344,7 @@ when passing them directly and 178 MiB after the loader changes below.
 These measurements cover the native recipient alone. Tests compare all
 expanded rows and the full preprocessing result for both guests.
 
-The WebAssembly comparison
+The [WebAssembly comparison](../../crates/kassiber-proof/gpu-bench/browser.mjs)
 also compared the complete returned JSON and required an edited copy to
 fail. Each row includes the changes above it.
 
@@ -251,6 +362,190 @@ with one register allocator. All 773,239 expanded report rows matched the
 original loader. The final module allocated 55% less linear memory for
 this PDF in Node. Browser process memory and device limits can differ.
 
+### Complete hybrid proof
+
+The [standalone benchmark](../../crates/kassiber-proof/gpu-bench/README.md)
+ran the eight-row ledger through the v2 report program. The program list
+matched the local pin. Its signature was empty, so these runs establish
+no release approval. The guest ran 1,381,656 instructions, padded to
+2,097,152 cycles. Each proof used fresh randomness. A separate, unmodified
+CPU helper checked it, and the complete output including the digest of
+financial rows matched the native calculation. The file binding used
+synthetic JSON. This measurement excludes formatting and saving a report.
+
+The pinned Akita prover selects CPU kernels internally. The first
+benchmark replaced one of them. Stage 5 projects three sets of weights over
+RAM accesses, then folds them after more transcript rounds. Both passes
+reuse the same 8 MiB address column and table factors on the GPU. The
+benchmark fails if either pass is missing. Other work, including Akita
+commitments and the opening, stays on the CPU. Execution addresses can
+reveal private information, so only synthetic fixtures reach wgpu.
+
+On Linux with a Threadripper 3960X, 24 Rayon workers for the prover and
+an RTX 3090 via Vulkan, the first series had highly variable CPU wall
+times (5.68–8.89 s CPU, 5.70–7.30 s hybrid). A repeat with the rebuilt
+checker gave the following results. Both series alternated fresh processes
+in CPU, GPU, GPU, CPU order twice. All 16 proofs passed.
+
+| Repeat | Four wall times in seconds | Median wall | Median prove | Median check |
+| --- | --- | ---: | ---: | ---: |
+| CPU | 5.760, 5.880, 5.683, 5.504 | 5.72 s | 4.12 s | 0.88 s |
+| CPU with two GPU passes | 5.915, 5.837, 5.968, 5.799 | 5.88 s | 4.15 s | 0.90 s |
+
+GPU initialization took 282–300 ms and finished within the 607–632 ms
+spent preparing the fixture and public program. The two GPU passes
+together took 17–22 ms including extraction and transfers. In those runs
+the main proving stages took 1.94–2.02 s, the opening 0.61–0.64 s and
+the tail 0.43–0.51 s. These timers cover parts of proving. Wall time
+also includes process and driver shutdown. The repeat shows no overall
+speedup. Even with free startup, proving alone exceeds the export budget.
+
+### Sharing the input across three proving stages
+
+The original stage 5 optimization covered only about 16 ms of the
+German PDF's CPU work. Two more expensive operations took 239 ms for
+instruction inputs and 224 ms for register reads and writes in the same
+profile. The current [experiment](../../crates/kassiber-proof/gpu-bench/README.md)
+also runs their early rounds on the GPU. The two stages share the uploaded
+instruction words, register indices and values. The first upload starts
+while the CPU is making commitments. Only partial sums come back between
+rounds until each table is small enough to finish on the CPU.
+
+Measuring a real export exposed a driver cost that standalone runs with
+a warm cache missed. With the helper's cleared environment, the first
+combined 32-bit register shader took about eight seconds to compile on
+the RTX 3090. Two specialized register pipelines now compile independently
+alongside the instruction and RAM pipelines. When the adapter supports
+64-bit shader arithmetic the experiment uses it. In a separate cold run
+the last pipeline was ready about 1.2–1.5 s after startup, before the
+prover needed it. Forced 32-bit and default runs checked intermediate
+results against CPU calculations and produced complete proofs.
+
+The PDF test uses the same [demo book](../../crates/kassiber-proof/gpu-bench/demo.csv)
+for both helpers. The recipient checks the complete output and must reject
+a modified PDF. An independent WebAssembly checker also accepted a GPU
+export and rejected the altered file. With adapter access blocked, the
+experimental helper failed the requested proof and published neither
+the PDF nor its companion. Only Linux Vulkan ran on hardware.
+The [offline shader check](../../crates/kassiber-proof/gpu-bench/README.md#check-the-shaders-without-a-gpu)
+also caught a Vulkan workgroup layout issue the driver had accepted.
+Temporary sums now use a separate storage range per workgroup. The
+register index is built once per proof and reused across rounds.
+All ten variants, including both commitment shaders, passed Vulkan 1.1
+validation and compiled and validated
+as DirectX compute shaders with DXC and DXV on Linux. Metal source
+translation and Rust checks for Apple Silicon and Windows x64 cannot
+establish driver behavior, memory use or speed on those machines.
+
+An independent experiment exercised Jolt's CUDA backend on the same book.
+With a 1 GiB reserve and less than 1 GiB available on the adapter it declined
+the run. With a 320 MiB reserve and CPU fallback, 10 of 24 kernel requests
+used CUDA. The PDF passed the independent verifier. The larger RAM and
+bytecode operations exceeded the available device memory. This was a
+resource-constrained test of fallback behavior. CUDA is not a dependency.
+
+### Moving the trace commitment onto the device
+
+The [additional experiment](../../crates/kassiber-proof/gpu-bench/README.md#isolate-the-trace-commitment)
+uses Jolt's matrix and accumulates its one-hot trace columns on the GPU.
+The eight-row fixture has 43 columns and 20,538,591 selected entries.
+One path checks each returned coefficient against the full Jolt CPU
+calculation before using the device result. Separate tests check empty
+columns, committed zeros, padding and page boundaries. Both word sizes
+produced proofs accepted by the independent CPU helper.
+
+With just 257 MiB free on the RTX 3090, the original combined run ran out
+of device memory. The isolated commitment passed. Requesting host-visible
+storage for the large scan tables allowed all four operations to run
+together. The matrix and small buffers keep their normal placement because
+the shader reads them repeatedly. With the new layout the standalone proof
+ran the commitment, ten instruction rounds, thirteen register rounds and
+two RAM passes. Shutting down the benchmark joins pending upload and
+compilation threads even on an early return.
+
+The [paired PDF run](../../crates/kassiber-proof/gpu-bench/pdf.sh)
+compared the same native CPU build with all four device operations
+and host-visible scan tables. Both used the same CLI and guest. Every
+fresh process included driver startup where applicable, the independent
+check and publication. The machine was heavily loaded during this series.
+
+| Nine-page German PDF | Four wall times in seconds | Median |
+| --- | --- | ---: |
+| CPU | 21.758, 25.987, 20.481, 22.910 | 22.334 s |
+| CPU and RTX 3090 | 21.693, 20.540, 24.382, 24.045 | 22.869 s |
+
+All eight saved files reproduced the full CPU result and all eight edited
+copies failed. The difference between the medians is smaller than the
+variation within each group. This demonstrates interoperability under
+memory pressure and gives no evidence of an overall speedup. Compare the
+two rows within this run. The earlier CPU packaging test used different
+build flags and had much less contention.
+
+The [regtest payment benchmark](../../crates/kassiber-proof/gpu-bench/README.md#check-one-through-four-payment-inputs)
+also completed two fresh proofs for each of the one- through four-input
+payments using the four device operations. Each answer passed the local
+check. The separate CPU recipient verified the last saved answer per case
+in 39–88 ms and rejected changed questions and damaged answers. The first
+proof and self-check took 11.02 s, including the wait for the GPU. Later
+runs took 2.99–4.77 s on that busy host with twelve prover threads.
+These are interoperability results for the draft, with no speed claim.
+
+### Using Jolt's CUDA implementation
+
+The [isolated CUDA build](../../crates/kassiber-proof/gpu-bench/upstream/README.md)
+uses Jolt's own kernels. It leaves the verifier and proof format alone.
+On 28 December 2026 the pinned Jolt, [Jolt main](https://github.com/a16z/jolt/tree/74452229dc7aca119fa2346aee58b1cd64b4b321)
+and the [resident planes branch](https://github.com/a16z/jolt/tree/80b7951cbc5b492d96492610888f1e4307e3d91f)
+had identical Git trees for `jolt-kernels-cuda` and `jolt-cuda`. Moving to
+that main revision would lose the masked Akita prover. Likewise,
+[Akita main](https://github.com/LayerZero-Labs/akita/tree/08043b3aa708a620df60f35a2841efda5a5928e3)
+lacked the pinned ZK crates. The [seven later commits](https://github.com/LayerZero-Labs/akita/compare/5330550721f9573e045bc18b396d1946dbe3f311...ab325213dc84d7811545c0f36545a263a601ce76)
+on the Whiteout openings branch changed tests and CI only.
+
+The [CUDA runtime](https://github.com/a16z/jolt/blob/5464aee6244a9ce642bffe7a4aa4968a2c9587fb/crates/jolt-cuda/README.md)
+loads the Linux NVIDIA driver. It reports unavailable on Windows and macOS.
+The pinned Metal crate provides the runtime and field arithmetic.
+[Akita development](https://github.com/LayerZero-Labs/akita/tree/2039ead2f61fd5d318a7e6c1c980090585b6787f/crates/akita-metal)
+adds Metal ring and commitment operations. The [Jolt Metal branch](https://github.com/a16z/jolt/tree/1fba46f8666c699a4bd6bbc8db28f7ed45a8b1ed)
+has a prover feature but lacks the masked prover entry point we use.
+Keep CPU support on every platform and test the combined upstream path
+on Apple hardware when it is available.
+
+Two paired series used the same nine-page German PDF, seven transactions,
+Linux, an RTX 3090 and fresh helpers. Both used the same optimized CPU
+code, release flags, guest programs and aggregate dispatch counters.
+The first series overlapped the end of a build. The repeat started after
+the build finished. Other workloads on the shared machine varied during
+both series. Each series ran CPU, CUDA, CUDA, CPU twice.
+
+| Series | Helper | Export times in seconds | Median | CUDA selections out of 24 |
+| --- | --- | --- | ---: | --- |
+| 1 | CPU | 11.721, 25.428, 8.058, 8.824 | 10.27 s | 0 |
+| 1 | Jolt CUDA | 9.500, 7.677, 7.689, 6.614 | 7.68 s | 21, 21, 21, 21 |
+| 2 | CPU | 9.152, 45.022, 20.432, 22.789 | 21.61 s | 0 |
+| 2 | Jolt CUDA | 15.289, 15.592, 25.201, 28.118 | 20.40 s | 21, 18, 11, 11 |
+
+CUDA reduced the observed median by 25% in the first series and 6% in
+the second. The wide range and changing memory pressure prevent a reliable
+speed estimate. These counts describe Jolt's kernel choices. A selected
+implementation can share work with the CPU. The fastest complete export
+still took 6.61 s. The separate CPU recipient checked all 16 reports,
+matched their complete claims and rejected all 16 edited copies.
+The browser checker also accepted a separate CUDA-assisted PDF and
+rejected a changed byte. These development proofs used the unsigned v2
+program list.
+
+Strict mode stopped on the first decline and published nothing. A separate
+initialization test on the second card reduced free memory from 342 to
+41 MiB before any proof ran. Initialization failed on a card with 284 MiB
+free even with a 32 MiB reserve. On a card starting with 825 MiB free,
+the same smaller reserve allowed startup but the proof ran out of memory
+after 11 CUDA selections. Neither failure published a file. The benchmark
+keeps 192 MiB in reserve. Jolt checks this when admitting individual
+operations, after startup. Repeat on a dedicated machine with
+enough free memory for every supported operation before estimating the
+benefit of full coverage.
+
 ### Decisions from the latency experiments
 
 | Choice | Other options considered | Reason |
@@ -262,6 +557,18 @@ this PDF in Node. Browser process memory and device limits can differ.
 | Use a stable build directory per target with exclusive creation | Random temporary paths or editing the shared source cache | Reproduce the binary and prevent builds from mixing files. |
 | Stream expanded rows into the verifier | Keep both full vectors or remove just one clone | Avoid holding the whole expanded program twice in WebAssembly. |
 | Keep the portable CPU schedule | Cap worker counts, run independent rounds concurrently or use single-unit ThinLTO | The scheduling trials showed no reliable gain. ThinLTO roughly doubled build time for a small saving. |
+| Isolate wgpu in the developer helper | Share the UI queue or install a CUDA dependency | Test several backends independently of rendering, with synthetic inputs only. |
+| Share one upload between instructions and registers | Upload per stage | The same cycle data serves both scans. |
+| Separate pipelines, optional 64-bit arithmetic, storage scratch | One large 32-bit pipeline and workgroup arrays | Cold compilation delayed exports. A driver accepted workgroup layouts that Vulkan validation rejected. |
+| Join outstanding workers on shutdown | Detach uploads and shader compilation | A short test exposed a driver crash during process exit. |
+| Use one commitment coefficient per lane and group work by matrix page | Two coefficients per lane or consecutive column order | The two-coefficient trial lost time. Reuse a matrix page across neighboring groups. |
+| Make large scan tables optionally host-visible | Keep everything in device memory or put the matrix in host-visible storage too | The first layout ran out of memory. Frequent reads made the second expensive. |
+| Time fresh exports and verify them again after timing | Time individual kernels or trust the export's own check alone | Count the wait through publication and test what a recipient gets. |
+| Keep proofs opt-in and fail a benchmark with missing passes | Enable proofs now or silently finish on the CPU | The two-second target remains unmet. A fallback would obscure what ran on the GPU. |
+| Keep the existing Whiteout versions | Move both pins to main or mix in Metal branch code | Preserve masked proofs and use the same CUDA code as upstream. |
+| Add a per-call installer to the isolated Jolt build | Process-wide hook or a hard dependency on CUDA | One caller owns the device. Retries get fresh registries. The CPU entry point remains available. |
+| Count CUDA selections and declines in memory | Record raw traces or accept CPU-only results | Distinguish partial use from full refusal without saving witness-dependent traces. |
+| Select one GPU and reserve 192 MiB during admission | Test a 32 MiB reserve or spread work across cards | Leave room for other workloads. A smaller reserve cannot fix an initialization failure. |
 | Keep one verified result in memory | Temporary files or a cache across exports | Preserve exact file bytes and discard private work on dismissal or lock. |
 | Claim a running job on Save | Disable Save or start a second proof | A single click suffices even before the proof finishes. |
 | Show progress in the checkbox | Add a button or a blocking progress dialog | Keep the report readable and let the user withdraw the choice. |

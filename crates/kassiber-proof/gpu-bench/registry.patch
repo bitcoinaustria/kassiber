@@ -1,0 +1,58 @@
+--- a/src/akita/zk/prove.rs
++++ b/src/akita/zk/prove.rs
+@@ -81,6 +81,7 @@
+     public_io: &JoltDevice,
+     rng: &mut R,
+ ) -> Result<AkitaZkJoltProof, ProverError<AkitaField>> {
++    let timer = std::time::Instant::now();
+     let stage0 = tracing::info_span!("akita_stage0");
+     let span = stage0.enter();
+     let mut checked = validate_inputs_from_parts(
+@@ -124,6 +125,8 @@
+             + usize::from(plans.trusted_advice.is_some()),
+     })
+     .with_optimized_compute();
++    let mut registry = registry;
++    if let Some(install) = super::INSTALL.get() { install(&mut registry, &witness); }
+     let mut backend = registry.with_witness(witness);
+
+     let untrusted = plans
+@@ -165,6 +168,7 @@
+         })?,
+     )?;
+     drop(span);
++    eprintln!("commit {:?}", timer.elapsed()); let timer = std::time::Instant::now();
+     finish_stage("stage0", log_t, backend.session(), &());
+
+     let statement = AkitaZkStatement {
+@@ -207,6 +211,7 @@
+         .prove_stages(&mut backend, &mode)?
+         .nonces()
+     };
++    eprintln!("stages {:?}", timer.elapsed()); let timer = std::time::Instant::now();
+     let replay_span = tracing::info_span!("akita_zk_replay_and_claims").entered();
+     let mut stage_replay = AkitaVerifierTranscript::init(
+         &JOLT_SESSION,
+@@ -280,9 +285,11 @@
+     check_replay(&transcript, replay)?;
+     messages.values.extend(auxiliary.values);
+     drop(relation_span);
++    eprintln!("opening {:?}", timer.elapsed()); let timer = std::time::Instant::now();
+     let tail = tracing::info_span!("akita_zk_tail")
+         .in_scope(|| shape.prove_tail(prefix, &relation, pads, &mut transcript, rng));
+     drop(tail_lease);
++    eprintln!("tail {:?}", timer.elapsed());
+     let cleanup = if std::env::var_os("JOLT_AKITA_ZK_RELEASE_TAIL").is_some() {
+         shape.release_tail(&schedule.layout)
+     } else {
+--- a/src/akita/zk/mod.rs
++++ b/src/akita/zk/mod.rs
+@@ -6,3 +6,8 @@
+ pub use jolt_verifier::stages::zk::akita_zk::{prepare_verifier, verify_akita_zk};
+ pub use preprocessing::{commit_trusted_advice, preprocess_committed, preprocess_full};
+ pub use prove::{prove, AkitaZkJoltProof};
++pub type Install = fn(
++    &mut jolt_kernels::JoltBackend<jolt_akita::AkitaField, jolt_akita::AkitaScheme>,
++    &dyn jolt_witness::JoltWitnessPlane<jolt_akita::AkitaField>,
++);
++pub static INSTALL: std::sync::OnceLock<Install> = std::sync::OnceLock::new();

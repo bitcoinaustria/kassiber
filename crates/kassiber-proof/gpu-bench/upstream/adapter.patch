@@ -1,0 +1,47 @@
+--- a/src/prove.rs
++++ b/src/prove.rs
+@@ -2,6 +2,11 @@
+ //! memory.
+ use std::sync::Arc;
+
++#[path = "cuda.rs"]
++mod cuda;
++#[path = "demo.rs"]
++mod demo;
++
+ use common::constants::RAM_START_ADDRESS;
+ use jolt_akita::{zk::AkitaZkSetup, AkitaChunkProfile, AkitaField, AkitaScheduleArtifacts};
+ use jolt_program::{
+@@ -104,6 +109,8 @@
+         public: &[u8],
+         private: &[u8],
+     ) -> Result<Proved> {
++        demo::require_fixture(self.program.name, private)?;
++        let device = cuda::start()?;
+         let trace = self.run(public, private)?;
+         let taken = trace.dimensions.trace_length;
+         let (least, most) = self.program.steps;
+@@ -125,8 +132,21 @@
+                 .include_untrusted_advice(true),
+             JoltVmWitnessInputs::new(&program, &code, trace),
+         );
+-        let proof = zk::prove(witness, &prepared, &setup, &config, None, &io, &mut OsRng)
+-            .map_err(|error| error.to_string())?;
++        let proof = match device {
++            Some(device) => zk::prove_with_backend(
++                witness,
++                &prepared,
++                &setup,
++                &config,
++                None,
++                &io,
++                &mut OsRng,
++                |backend| device.install(backend),
++            ),
++            None => zk::prove(witness, &prepared, &setup, &config, None, &io, &mut OsRng),
++        };
++        cuda::check_dispatch()?;
++        let proof = proof.map_err(|error| error.to_string())?;
+         Ok(Proved {
+             output: io.outputs,
+             proof: encode(&proof)?,

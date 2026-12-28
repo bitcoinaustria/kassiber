@@ -13,5 +13,7 @@ crates/kassiber-verify/testdata/*.kproof binary
 crates/kassiber-verify/data/** -text
 crates/kassiber-proof/schedules/** -text
 crates/kassiber-proof/tests/data/** -text
-# Apply the native diffs to byte-exact Git archives.
+# Apply the native and benchmark diffs to byte-exact Git archives.
 crates/kassiber-proof/host/*.patch text eol=lf
+crates/kassiber-proof/gpu-bench/*.patch text eol=lf
+crates/kassiber-proof/gpu-bench/upstream/*.patch text eol=lf

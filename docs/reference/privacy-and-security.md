@@ -55,7 +55,8 @@ A separate checker loads its own copy of the public program during proving.
 It receives only the program name and bytes, public input, output and proof.
 The checker rejects a program that differs from the one it prepared. An
 abandoned export stops both processes. No helper stays open between exports.
-The packaged helpers use the CPU.
+The packaged helpers use the CPU. The GPU experiment is limited to synthetic
+test data in a separate developer build.
 
 `kassiber-proof` receives the private data over a pipe, never in a file, an
 argument or an error text, and has no network code. On Linux and macOS the

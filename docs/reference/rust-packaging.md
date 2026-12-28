@@ -60,7 +60,8 @@ copies therefore use a fixed directory under the Cargo target directory.
 Use separate `CARGO_TARGET_DIR` paths for concurrent builds of the same
 target. The browser build uses only the ELF reader. Neither build edits
 Cargo's checkout, the guest programs or the proof format. A direct Cargo
-build uses the original Jolt code for independent comparisons.
+build uses the original Jolt code for independent comparisons. The separate
+GPU experiments are excluded from the packages.
 
 ## Files beside the executable
 

@@ -1,0 +1,73 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -62,3 +62,14 @@
+ pub use jolt_akita_verifier::adapters::reverse_point;
+
+ pub use verifier_resources::prepare_verifier_resources;
++
++// The flag requests an independent comparison with the CPU result.
++pub type TraceCommit = fn(
++    &dyn TraceOneHotRows,
++    usize,
++    usize,
++    usize,
++    usize,
++    &[AkitaField],
++) -> (Vec<Vec<AkitaField>>, bool);
++pub static DEVICE_COMMIT: std::sync::OnceLock<TraceCommit> = std::sync::OnceLock::new();
+--- a/src/trace_onehot/commit.rs
++++ b/src/trace_onehot/commit.rs
+@@ -58,6 +58,35 @@
+     let prefix_rings = source.nonzero_ring_prefix::<D>()?;
+     drop(_prepare_span);
+
++    // Developer benchmark only. All layout checks and the public matrix
++    // above are Jolt's. Optionally recompute every coefficient below.
++    let mut device_result = None;
++    if let Some(device) = crate::DEVICE_COMMIT.get() {
++        if plan.num_digits_inner != 1 || segment_rings < plan.num_positions_per_block {
++            return Err(AkitaError::InvalidInput(
++                "unsupported benchmark layout".into(),
++            ));
++        }
++        let flat: Vec<_> = a_rows
++            .iter()
++            .flat_map(|row| row.iter().flat_map(|r| r.coefficients().iter().copied()))
++            .collect();
++        let (output, check) = device(
++            source.rows.as_ref(),
++            D,
++            source.one_hot_k,
++            plan.num_positions_per_block,
++            plan.n_a,
++            &flat,
++        );
++        if !check {
++            return output
++                .into_iter()
++                .map(|x| RingVec::from_coeffs_with_ring_dim(x, D))
++                .collect();
++        }
++        device_result = Some(output);
++    }
+     let coefficients = if segment_rings >= plan.num_positions_per_block {
+         let blocks_per_column = segment_rings / plan.num_positions_per_block;
+         debug_assert_eq!(
+@@ -344,6 +373,17 @@
+         coefficients
+     };
+
++    let coefficients = if let Some(device) = device_result {
++        if device != coefficients {
++            return Err(AkitaError::InvalidInput(
++                "GPU and CPU commitments differ".into(),
++            ));
++        }
++        eprintln!("GPU trace commitment matches all Jolt coefficients");
++        device
++    } else {
++        coefficients
++    };
+     coefficients
+         .into_iter()
+         .map(|coefficients| RingVec::from_coeffs_with_ring_dim(coefficients, D))

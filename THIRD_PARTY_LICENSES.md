@@ -70,6 +70,29 @@ Apache-2.0) for the compressed program and ssh-key (Apache-2.0 or MIT) for
 offline SSH signatures. quircs (MIT) reads QR codes and qr_code (MIT or
 Apache-2.0) writes them.
 
+The [synthetic GPU benchmark](crates/kassiber-proof/gpu-bench/README.md)
+has a separate lockfile and is excluded from distribution. It uses `wgpu`
+30.0.2 for portable compute and `pollster` 1.0.3 to wait for device creation
+(both MIT or Apache-2.0). The standard library has no GPU compute interface.
+The optional offline shader check uses wgpu's own compiler, `naga` 30.0.2
+(MIT or Apache-2.0), to target all three backends on the same host.
+It reuses `bytemuck` 1.25.2 (Zlib, MIT or Apache-2.0) for checked buffer
+conversions and Jolt's `rayon` (MIT or Apache-2.0) for parallel extraction.
+The benchmark patches disposable copies of the pinned Jolt prover and
+`jolt-akita` (MIT) to select device operations and compare results.
+The experimental PDF helper uses the same `tempfile`, `sha2` and `rustix`
+dependencies as the CPU proof workspace. The optional regtest benchmark
+uses the proof tests' `bitcoin` 0.32.103 (CC0-1.0) to decode the captured
+transactions and verify the existing test signatures.
+
+The [Jolt CUDA experiment](crates/kassiber-proof/gpu-bench/upstream/README.md)
+has its own lockfile. It uses the pinned Jolt project's `jolt-kernels-cuda`,
+`jolt-cuda` and `jolt-cuda-build` (MIT or Apache-2.0) to run upstream
+prover kernels. Jolt reports dispatch and fallback through `tracing` 0.1.44
+and `tracing-subscriber` 0.3.23 (MIT), so the experiment can detect an
+all-CPU run. The NVIDIA CUDA Toolkit and driver are separate developer
+prerequisites. Neither the experiment nor NVIDIA software ships with Kassiber.
+
 The private custody fusion probe reuses this existing tax-engine crate through
 a development dependency; this adds no external package or runtime dependency.
 The native journal pre-build reuses Kassiber's transfer crate for component

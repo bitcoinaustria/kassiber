@@ -1205,6 +1205,9 @@ projections stay Python. Progress and remaining work for this slice:
 - [x] Prepare the independent checker during proving and reduce CPU time
   for loading the public program and evaluating bytecode. Compare the
   decoded programs with upstream Jolt and reopen exports with a CPU checker.
+- [x] [Benchmark complete GPU-assisted Jolt proofs](crates/kassiber-proof/gpu-bench/README.md)
+  on synthetic ledgers and actual PDF exports. Compare every public figure
+  and reject modified copies. Production proof generation remains CPU-only.
 - [x] Prove a [historical payment on regtest](docs/reference/kassiber-proof-payment.md)
   with one through four inputs. Check fresh signatures for every distinct
   input key and verify offline against the recipient's own question and

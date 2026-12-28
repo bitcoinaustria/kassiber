@@ -1,0 +1,66 @@
+--- a/src/akita/zk/mod.rs
++++ b/src/akita/zk/mod.rs
+@@ -5,4 +5,4 @@
+ pub use jolt_akita::zk::{AkitaZkFinalGroup, AkitaZkOpening, AkitaZkSetup};
+ pub use jolt_verifier::stages::zk::akita_zk::{prepare_verifier, verify_akita_zk};
+ pub use preprocessing::{commit_trusted_advice, preprocess_committed, preprocess_full};
+-pub use prove::{prove, AkitaZkJoltProof};
++pub use prove::{prove, prove_with_backend, AkitaZkJoltProof};
+--- a/src/akita/zk/prove.rs
++++ b/src/akita/zk/prove.rs
+@@ -47,6 +47,30 @@
+     public_io: &JoltDevice,
+     rng: &mut R,
+ ) -> Result<AkitaZkJoltProof, ProverError<AkitaField>> {
++    prove_with_backend(
++        witness,
++        preprocessing,
++        setup,
++        config,
++        trusted_advice,
++        public_io,
++        rng,
++        |backend| backend,
++    )
++}
++
++/// Configure the optimized kernel registry before attaching the witness.
++/// Each fresh-coin retry starts with a new registry and calls `install` again.
++pub fn prove_with_backend<R: CryptoRng + RngCore + Send>(
++    witness: impl JoltWitnessPlane<AkitaField>,
++    preprocessing: &AkitaProverPreprocessing,
++    setup: &AkitaZkSetup,
++    config: &ProverConfig,
++    trusted_advice: Option<&AdviceObject<AkitaScheme>>,
++    public_io: &JoltDevice,
++    rng: &mut R,
++    install: impl Fn(JoltBackend<AkitaField, AkitaScheme>) -> JoltBackend<AkitaField, AkitaScheme>,
++) -> Result<AkitaZkJoltProof, ProverError<AkitaField>> {
+     with_fresh_coins(|| {
+         prove_once(
+             &witness,
+@@ -56,6 +80,7 @@
+             trusted_advice,
+             public_io,
+             rng,
++            &install,
+         )
+     })
+ }
+@@ -80,6 +105,7 @@
+     trusted_advice: Option<&AdviceObject<AkitaScheme>>,
+     public_io: &JoltDevice,
+     rng: &mut R,
++    install: impl Fn(JoltBackend<AkitaField, AkitaScheme>) -> JoltBackend<AkitaField, AkitaScheme>,
+ ) -> Result<AkitaZkJoltProof, ProverError<AkitaField>> {
+     let stage0 = tracing::info_span!("akita_stage0");
+     let span = stage0.enter();
+@@ -124,7 +150,8 @@
+             + usize::from(plans.trusted_advice.is_some()),
+     })
+     .with_optimized_compute();
++    let registry = install(registry);
+     let mut backend = registry.with_witness(witness);
+
+     let untrusted = plans
+         .untrusted_advice

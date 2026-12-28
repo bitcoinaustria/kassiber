@@ -231,3 +231,8 @@ tests=(cargo test --locked --release -p kassiber-proof --features payment-draft)
 The unsigned demo ELF, its tables and the four sample answers remain in
 `$demo`. Repeat the last two commands with that directory to generate fresh
 proofs and verify them again.
+
+The [optional GPU experiment](../../crates/kassiber-proof/gpu-bench/README.md#check-one-through-four-payment-inputs)
+can use the same guest, public tables and four regtest cases. A separate
+CPU recipient checks the answers. These device tests use only the public
+test fixtures and add no GPU dependency to Kassiber.

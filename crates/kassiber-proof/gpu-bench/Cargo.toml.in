@@ -1,0 +1,73 @@
+[workspace]
+
+[package]
+name = "report-gpu-bench"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "export-bench"
+path = "export.rs"
+
+[[bin]]
+name = "shader-check"
+path = "src/shader_check.rs"
+required-features = ["shader-check"]
+
+[[test]]
+name = "payment-gpu"
+path = "repo/crates/kassiber-proof/gpu-bench/src/payment.rs"
+required-features = ["payment-draft"]
+
+[features]
+default = ["prove"]
+prove = []
+gpu-export = []
+gpu-commit = []
+gpu-commit-only = ["gpu-export", "gpu-commit"]
+host-visible = []
+shader-check = ["dep:naga"]
+payment-draft = ["kassiber-proof/payment-draft", "dep:bitcoin"]
+
+[lints.rust]
+unsafe_code = "forbid"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("browser"))'] }
+
+[dependencies]
+bitcoin = { version = "0.32", optional = true }
+kassiber-proof = { path = "repo/crates/kassiber-proof" }
+kassiber-tax-core = { path = "repo/tax-engine/core" }
+kassiber-verify = { path = "repo/crates/kassiber-verify", features = ["proof", "qr"] }
+postcard = { version = "1", features = ["use-std"] }
+serde_json = "1"
+tempfile = "3"
+sha2 = "0.10"
+wgpu = { version = "=30.0.2", default-features = false, features = ["std", "vulkan", "metal", "dx12", "wgsl"] }
+naga = { version = "=30.0.2", optional = true, features = ["wgsl-in", "spv-out", "hlsl-out", "msl-out"] }
+pollster = "=1.0.3"
+bytemuck = "=1.25.2"
+jolt-prover = { workspace = true, features = ["akita", "zk"] }
+jolt-kernels = { workspace = true }
+jolt-poly = { workspace = true }
+rayon = { workspace = true }
+jolt-verifier = { workspace = true }
+jolt-witness = { workspace = true }
+jolt-akita = { workspace = true }
+jolt-algebra = { workspace = true, features = ["solinas", "bytemuck"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
+[patch."https://www.github.com/a16z/jolt"]
+jolt-prover = { path = "prover" }
+jolt-kernels = { path = "host/kernels" }
+jolt-akita = { path = "trace" }
+jolt-program = { path = "host/program" }
+
+[profile.release]
+strip = "symbols"
+[profile.release.package.wgpu-core]
+opt-level = 1
+[profile.release.package.naga]
+opt-level = 1
