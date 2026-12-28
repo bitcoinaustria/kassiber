@@ -669,6 +669,37 @@ fn schedule_british_boxes_matches_and_pools() {
     }
 }
 
+#[test]
+fn proof_pdf_keeps_the_exact_cached_quote_through_display_rounding() {
+    let mut book = demo_book(
+        "de",
+        "date,txid,direction,asset,amount,fee,fiat_rate,description
+2024-06-01T10:00:00Z,a1,inbound,BTC,2,0,1,Bought
+2024-06-02T10:00:00Z,a2,outbound,BTC,1,0,2,Sold
+",
+    );
+    if !prover(&mut book) {
+        return;
+    }
+    // One BTC remains. Rounding the binary float's shortest decimal would
+    // print 2.68, while the exact quote used by the guest rounds to 2.67.
+    book.sql("INSERT INTO rates_cache(pair,timestamp,rate,rate_exact,source,fetched_at)
+              VALUES ('BTC-EUR','2024-06-11T10:00:00Z',2.675,'2.67499999999999999','manual','2024-06-11T10:00:00Z')");
+    let path = book.path("quote.pdf");
+    let made = book.machine(&[
+        "reports",
+        "export-pdf",
+        "--file",
+        path.to_str().unwrap(),
+        "--proof",
+    ]);
+    assert_eq!(made.code, 0, "{}", made.text());
+    let claims = open(&book, &[], &std::fs::read(path).unwrap());
+    let rows = &claims["checked"]["financial_rows"];
+    assert_eq!(rows["holdings_by_wallet"], 1, "{claims}");
+    assert!(rows["balance_history"].as_u64().unwrap() > 0);
+}
+
 fn verify_schedule(country: &str, tables: &[&str]) {
     let mut book = demo_book(
         country,
