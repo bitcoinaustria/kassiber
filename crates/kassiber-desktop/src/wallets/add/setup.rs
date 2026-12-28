@@ -13,7 +13,7 @@ use super::libs::{address_list, backend_rows, wallet_material};
 use super::meta::{SetupKind, is_exchange_evidence, meta};
 use super::public;
 use super::submit::{self, backend_option_label, name_of};
-use super::{CoreTest, Coverage, core_default_url, ledger_preview, scanner, selected, st, stm};
+use super::{CoreTest, Coverage, ledger_preview, scanner, selected, st, stm};
 use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
@@ -200,7 +200,11 @@ fn sync_after(app: &App, tk: &Tk, label: &str) -> El {
 
 /// `renderConnectionLabelField`.
 fn label_field(app: &App, tk: &Tk) -> El {
-    let name = t("connections:add.field.connectionLabel");
+    let name = t(if selected(app).id == "bitcoin-core" {
+        "onboarding:connections.displayName"
+    } else {
+        "connections:add.field.connectionLabel"
+    });
     setup_field(
         tk,
         &name,
@@ -965,6 +969,36 @@ fn core_coverage(app: &App, tk: &Tk) -> Option<El> {
                     .font(tk.txs(400.0))
                     .color(tk.muted_fg),
             ),
+        Coverage::Available(p)
+        | Coverage::VerificationRequired(p)
+        | Coverage::BirthdayRequired(p)
+            if p["tip_ready"] == false =>
+        {
+            let mut view = col()
+                .w_full()
+                .gap(tk.r(0.5))
+                .padding(tk.r(0.75))
+                .radius(tk.r(0.375))
+                .border(1., tk.border)
+                .child(crate::core_status::panel(tk, p, false));
+            if available && !crate::shell::offline(app) {
+                view = view.child(
+                    row().child(
+                        button(
+                            tk,
+                            "add-coverage-check",
+                            Variant::Outline,
+                            Size::Sm,
+                            None,
+                            &t("connections:add.core.retry"),
+                            true,
+                        )
+                        .on_press(submit::check_coverage),
+                    ),
+                );
+            }
+            view
+        }
         Coverage::BirthdayRequired(p) => amber(tr(
             "connections:add.core.coverageBirthdayRequired",
             &[("retained", &retained(p))],
@@ -3225,91 +3259,70 @@ fn bip329_fields(app: &App, tk: &Tk) -> Vec<El> {
     )]
 }
 
-/// `coreNodeStatusKey`.
-fn core_status(s: Option<&str>) -> String {
-    let k = s.unwrap_or("unknown");
-    t(&format!("connections:add.core.status.{k}"))
+fn core_network_label(network: &str) -> String {
+    t(match network {
+        "main" | "mainnet" => "connections:add.core.networkMain",
+        "test" | "testnet" | "testnet3" => "connections:add.core.networkTest",
+        "testnet4" => "connections:add.core.networkTestnet4",
+        "signet" => "connections:add.core.networkSignet",
+        "regtest" => "connections:add.core.networkRegtest",
+        _ => return "–".to_owned(),
+    })
 }
 
-fn na(v: &Value, k: &str) -> String {
-    v.get(k)
-        .and_then(Value::as_i64)
-        .map(|n| n.to_string())
-        .unwrap_or_else(|| "n/a".into())
+fn core_mode(a: &mut App, mode: &'static str) {
+    submit::core_changed(a);
+    let f = &mut stm(a).form;
+    f.core_user = TextEdit::new("");
+    f.core_pass = TextEdit::new("");
+    f.core_auth = mode;
+}
+pub(super) fn set_core_folder(a: &mut App, folder: String) {
+    let suggested = st(a).form.core_suggested;
+    core_mode(a, "cookiefile");
+    let f = &mut stm(a).form;
+    if suggested {
+        f.core_url = TextEdit::new(crate::core_rpc::default_url(&f.core_network));
+    }
+    f.core_folder = folder;
+    f.core_cookiefile = TextEdit::new(f.core_cookie_default(&f.core_network));
+    submit::detect_core(a);
 }
 
-/// `coreReadinessMessages`.
-fn core_readiness(p: &Value) -> Vec<String> {
-    let mut m = Vec::new();
-    if p.get("pruned").and_then(Value::as_bool) == Some(true) {
-        m.push(
-            match p.get("earliest_retained_at").and_then(Value::as_str) {
-                Some(r) => tr(
-                    "connections:add.core.prunedWarningWithDate",
-                    &[("retained", &r.chars().take(10).collect::<String>())],
-                ),
-                None => t("connections:add.core.prunedWarning"),
-            },
-        );
-    }
-    if p.get("ibd").and_then(Value::as_bool) == Some(true) {
-        m.push(t("connections:add.core.initialBlockDownloadWarning"));
-    }
-    if p.pointer("/wallet_rpc/available").and_then(Value::as_bool) == Some(false) {
-        m.push(
-            p.pointer("/wallet_rpc/error/hint")
-                .or(p.pointer("/wallet_rpc/error/message"))
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-                .unwrap_or_else(|| t("connections:add.core.walletRpcUnavailable")),
-        );
-    }
-    if p.pointer("/block_filters/available")
-        .and_then(Value::as_bool)
-        == Some(false)
-    {
-        m.push(
-            p.pointer("/block_filters/error/hint")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-                .unwrap_or_else(|| t("connections:add.core.blockFiltersUnavailable")),
-        );
-    }
-    m
-}
-
-/// `coreCandidateAuthLabel`.
-fn core_auth_label(c: &Value) -> String {
-    let auth = c.get("auth_source").and_then(Value::as_str);
-    let cred = c.get("credential_source").and_then(Value::as_str);
-    let k = match (auth, cred) {
-        (Some("basic"), Some("bitcoin.conf")) => "authBasicBitcoinConf",
-        (Some("basic"), _) => "authBasic",
-        (_, Some("bitcoin.conf")) => "authCookiefileBitcoinConf",
-        (Some("cookiefile"), _) => "authCookiefile",
-        _ => "credentialUnknown",
-    };
-    t(&format!("connections:add.core.{k}"))
+fn pick_core_cookie(a: &mut App, tx: &mut rune::Tx) {
+    stm(a).core_binding = None;
+    stm(a).core_detect_req = None;
+    let generation = st(a).form_gen;
+    crate::core_rpc::pick_cookie(tx, move |a, path| {
+        if a.ov.add_open && st(a).form_gen == generation && !super::submitting(a) {
+            stm(a).form.core_cookiefile = TextEdit::new(path);
+            stm(a).form.core_folder.clear();
+            submit::core_changed(a);
+        }
+    });
 }
 
 fn pick_core_folder(a: &mut App, tx: &mut rune::Tx) {
     let Some(token) = super::begin_file_dialog(a) else {
         return;
     };
+    stm(a).core_binding = None;
+    stm(a).core_detect_req = None;
     tx.open_folder(
         rune::FileDialogOptions {
             title: t("connections:add.core.pickDataTitle"),
+            add_to_recent: false,
             ..Default::default()
         },
         move |a: &mut App, result: rune::FileDialogResult, _: &mut rune::Tx| {
             // The answer may arrive after the form closed or changed.
-            if !super::finish_file_dialog(a, token) || st(a).core_detect_pending {
+            if !super::finish_file_dialog(a, token) || super::submitting(a) {
                 return;
             }
             if let Ok(Some(path)) = result
                 && let Some(path) = path.to_str()
             {
-                submit::detect_core_in(a, path.to_owned());
+                set_core_folder(a, path.to_owned());
             }
         },
     );
@@ -3318,76 +3331,26 @@ fn pick_core_folder(a: &mut App, tx: &mut rune::Tx) {
 fn core_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
     let s = st(app);
     let f = &s.form;
-    let mut out = vec![label_field(app, tk)];
-    let detecting = s.core_detect_pending;
-    let db = button_busy(
-        tk,
-        "add-core-detect",
-        Variant::Outline,
-        Size::Sm,
-        detecting,
-        None,
-        &t("connections:add.core.detect"),
-        !detecting,
-    );
-    let mut r = row()
-        .w_full()
-        .gap(tk.r(0.5))
-        .center_y()
-        .flex_wrap()
-        .child(if detecting {
-            db
-        } else {
-            db.on_press(submit::detect_core)
-        });
-    let candidates = s.core_detection.clone().unwrap_or_default();
-    if s.core_detection.is_some() && candidates.is_empty() {
-        r = r.child(
-            text(t("connections:add.core.noneDetected"))
-                .font(tk.txs(400.0))
-                .color(tk.muted_fg),
-        );
-        r = r.child(
-            button(
-                tk,
-                "add-core-folder",
-                Variant::Outline,
-                Size::Sm,
-                None,
-                &t("connections:add.core.pickData"),
-                !detecting,
-            )
-            .on_press(pick_core_folder),
-        );
-    }
-    out.push(r);
+    let mut out = Vec::new();
+    let busy = super::submitting(app);
+    let candidates = s.core_detection.as_deref().unwrap_or_default();
     if !candidates.is_empty() {
         let mut list = col().w_full().gap(tk.r(0.5));
         for (i, c) in candidates.iter().enumerate() {
-            let meta_line = tr(
-                "connections:add.core.candidateMeta",
-                &[
-                    (
-                        "status",
-                        &core_status(c.get("status").and_then(Value::as_str)),
-                    ),
-                    ("blocks", &na(c, "blocks")),
-                    ("headers", &na(c, "headers")),
-                    ("peers", &na(c, "peers")),
-                    ("auth", &core_auth_label(c)),
-                ],
-            );
+            let meta_line = crate::core_rpc::file_label(c);
             let head = format!(
                 "{} · {}",
-                c.get("network")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("main"),
+                core_network_label(
+                    c["network"]
+                        .as_str()
+                        .or_else(|| c["chain"].as_str())
+                        .unwrap_or_default()
+                ),
                 c.get("url").and_then(Value::as_str).unwrap_or("")
             );
-            let ready = core_readiness(c);
+
             let cc = c.clone();
-            let mut inner = col()
+            let inner = col()
                 .min_w(0.0)
                 .grow(1.0)
                 .child(
@@ -3402,14 +3365,6 @@ fn core_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
                         .color(tk.muted_fg)
                         .truncate(),
                 );
-            if !ready.is_empty() {
-                inner = inner.child(
-                    text(ready.join(" "))
-                        .font(tk.txs(400.0))
-                        .color(amber_ink(tk))
-                        .wrap(),
-                );
-            }
             // A multi-line card: the 0.5 rem corners of a full-height control.
             let b = crate::ui::button::surface(
                 tk,
@@ -3427,7 +3382,6 @@ fn core_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
             .focusable(true)
             .on_press(move |a: &mut App| {
                 submit::apply_core_candidate(a, &cc);
-                stm(a).core_test = None;
             })
             .child(inner);
             list = list.child(b);
@@ -3441,13 +3395,30 @@ fn core_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
                 .border(1.0, tk.border.alpha(tk.border.a * 0.7))
                 .border_layout()
                 .child(
-                    text(t("connections:add.core.detectedNodes"))
+                    text(t("connections:add.core.chooseNode"))
                         .font(tk.txs(500.0))
                         .color(tk.muted_fg),
                 )
                 .child(list),
         );
     }
+    if !candidates.is_empty() {
+        out.push(
+            row().child(
+                button(
+                    tk,
+                    "core-ignore",
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
+                    &t("connections:add.core.manualEntry"),
+                    true,
+                )
+                .on_press(submit::core_changed),
+            ),
+        );
+    }
+    out.push(label_field(app, tk));
     let un = t("connections:add.core.url");
     let url = input(
         tk,
@@ -3457,28 +3428,16 @@ fn core_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
         &un,
         None,
         false,
-        |a: &mut App| core_changed(a, "coreRpcUrl"),
+        |a: &mut App| {
+            let auth = st(a).form.core_auth;
+            core_mode(a, auth);
+        },
     );
     let nn = t("connections:add.core.network");
-    let nets = vec![
-        ("main".into(), t("connections:add.core.networkMain"), true),
-        ("test".into(), t("connections:add.core.networkTest"), true),
-        (
-            "testnet4".into(),
-            t("connections:add.core.networkTestnet4"),
-            true,
-        ),
-        (
-            "signet".into(),
-            t("connections:add.core.networkSignet"),
-            true,
-        ),
-        (
-            "regtest".into(),
-            t("connections:add.core.networkRegtest"),
-            true,
-        ),
-    ];
+    let nets = ["main", "test", "testnet4", "signet", "regtest"]
+        .into_iter()
+        .map(|name| (name.into(), core_network_label(name), true))
+        .collect();
     let network_select = native_select(
         app,
         tk,
@@ -3489,14 +3448,11 @@ fn core_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
         &f.core_network,
         true,
         |a: &mut App, v: &str| {
-            let f = &mut stm(a).form;
-            let cur = f.core_url.text.trim().to_owned();
-            if super::CORE_DEFAULT_RPC_URLS.iter().any(|(_, u)| *u == cur) {
-                f.core_url = TextEdit::new(core_default_url(v));
+            if st(a).form.core_network != v {
+                stm(a).form.set_core_network(v);
+                submit::core_changed(a);
+                submit::detect_core(a);
             }
-            f.core_network = v.to_owned();
-            f.core_credential_ref.clear();
-            stm(a).core_test = None;
         },
     );
     out.push(
@@ -3508,7 +3464,12 @@ fn core_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
                 tk,
                 &un,
                 url,
-                err(app, "coreRpcUrl"),
+                err(app, "coreRpcUrl").or_else(|| {
+                    (f.core_auth == "cookiefile"
+                        && !f.core_url.text.trim().is_empty()
+                        && !crate::core_rpc::direct(f.core_url.text.trim(), false))
+                    .then(|| t("connections:add.core.cookieLocal"))
+                }),
                 None,
             )))
             .child(col().grow(0.7).min_w(0.0).child(setup_field(
@@ -3519,88 +3480,141 @@ fn core_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
                 None,
             ))),
     );
-    let an = t("connections:add.core.authMode");
-    let auth = native_select(
-        app,
-        tk,
-        layer,
-        "connection-core-auth",
-        &an,
-        vec![
-            (
-                "cookiefile".into(),
-                t("connections:add.core.authCookiefile"),
-                true,
-            ),
-            ("basic".into(), t("connections:add.core.authBasic"), true),
-        ],
-        f.core_auth,
-        true,
-        |a: &mut App, v: &str| {
-            stm(a).form.core_auth = if v == "basic" { "basic" } else { "cookiefile" };
-            core_changed(a, "coreRpcAuthMode");
-        },
-    );
-    out.push(setup_field(tk, &an, auth, None, None));
-    if f.core_auth == "cookiefile" {
-        let cn = t("connections:add.core.cookiefile");
-        out.push(setup_field(
-            tk,
-            &cn,
-            input(
-                tk,
-                "connection-core-cookiefile",
-                &f.core_cookiefile,
-                |a| &mut stm(a).form.core_cookiefile,
-                &cn,
-                None,
-                false,
-                |a: &mut App| core_changed(a, "coreRpcCookiefile"),
-            ),
-            err(app, "coreRpcCookiefile"),
-            None,
-        ));
+    if !f.core_credential_ref.is_empty() {
+        out.push(
+            row()
+                .w_full()
+                .center_y()
+                .gap(tk.r(0.5))
+                .flex_wrap()
+                .child(xs(tk, t("onboarding:node.detected"), tk.muted_fg))
+                .child(
+                    button(
+                        tk,
+                        "add-core-edit-auth",
+                        Variant::Outline,
+                        Size::Sm,
+                        None,
+                        &t("connections:add.core.editAuth"),
+                        !busy,
+                    )
+                    .on_press(submit::core_changed),
+                ),
+        );
     } else {
-        let usn = t("connections:add.core.username");
-        let pwn = t("connections:add.core.password");
-        out.push(grid2(
+        let an = t("connections:add.core.authMode");
+        let auth = native_select(
+            app,
             tk,
-            setup_field(
-                tk,
-                &usn,
-                input(
-                    tk,
-                    "connection-core-username",
-                    &f.core_user,
-                    |a| &mut stm(a).form.core_user,
-                    &usn,
-                    None,
-                    false,
-                    |a: &mut App| core_changed(a, "coreRpcUsername"),
-                ),
-                err(app, "coreRpcUsername"),
-                None,
-            ),
-            setup_field(
-                tk,
-                &pwn,
-                input(
-                    tk,
-                    "connection-core-password",
-                    &f.core_pass,
-                    |a| &mut stm(a).form.core_pass,
-                    &pwn,
-                    None,
+            layer,
+            "connection-core-auth",
+            &an,
+            vec![
+                (
+                    "cookiefile".into(),
+                    t("connections:add.core.authCookiefile"),
                     true,
-                    |a: &mut App| core_changed(a, "coreRpcPassword"),
                 ),
-                err(app, "coreRpcPassword"),
-                None,
-            ),
-        ));
+                ("basic".into(), t("connections:add.core.authBasic"), true),
+            ],
+            f.core_auth,
+            true,
+            |a: &mut App, v: &str| {
+                if v != st(a).form.core_auth {
+                    core_mode(a, if v == "basic" { "basic" } else { "cookiefile" });
+                }
+            },
+        );
+        out.push(setup_field(tk, &an, auth, None, None));
+        if f.core_auth == "cookiefile" {
+            let cn = t("connections:add.core.cookiefile");
+            out.push(setup_field(
+                tk,
+                &cn,
+                row()
+                    .w_full()
+                    .gap(tk.r(0.5))
+                    .center_y()
+                    .child(col().grow(1.0).min_w(0.0).child(input(
+                        tk,
+                        "connection-core-cookiefile",
+                        &f.core_cookiefile,
+                        |a| &mut stm(a).form.core_cookiefile,
+                        &cn,
+                        None,
+                        false,
+                        |a: &mut App| {
+                            stm(a).form.core_folder.clear();
+                            submit::core_changed(a);
+                        },
+                    )))
+                    .child(
+                        crate::core_rpc::PathPicker {
+                            key: "add-core-cookie",
+                            select: |a| &mut stm(a).select,
+                            folder: pick_core_folder,
+                            file: pick_core_cookie,
+                        }
+                        .build(tk, layer, s.select.as_deref(), !busy),
+                    ),
+                err(app, "coreRpcCookiefile").or_else(|| {
+                    (!crate::core_rpc::valid_cookie_path(&crate::core_rpc::cookie_path(
+                        &f.core_cookiefile.text,
+                        &f.core_network,
+                    )))
+                    .then(|| t("connections:add.core.errorCookiefile"))
+                }),
+                Some(t("connections:add.core.cookieHint")),
+            ));
+        } else {
+            if crate::core_rpc::direct(&f.core_url.text, false)
+                && crate::core_rpc::cookie_user(&f.core_user.text)
+            {
+                out.push(crate::core_rpc::cookie_advice(tk, |a| {
+                    core_mode(a, "cookiefile")
+                }));
+            }
+            let usn = t("connections:add.core.username");
+            let pwn = t("connections:add.core.password");
+            out.push(grid2(
+                tk,
+                setup_field(
+                    tk,
+                    &usn,
+                    input(
+                        tk,
+                        "connection-core-username",
+                        &f.core_user,
+                        |a| &mut stm(a).form.core_user,
+                        &usn,
+                        None,
+                        false,
+                        submit::core_changed,
+                    ),
+                    err(app, "coreRpcUsername"),
+                    None,
+                ),
+                setup_field(
+                    tk,
+                    &pwn,
+                    input(
+                        tk,
+                        "connection-core-password",
+                        &f.core_pass,
+                        |a| &mut stm(a).form.core_pass,
+                        &pwn,
+                        None,
+                        true,
+                        submit::core_changed,
+                    ),
+                    err(app, "coreRpcPassword"),
+                    None,
+                ),
+            ));
+        }
     }
     let testing = s.core_test_pending;
-    let enabled = !testing && !f.core_url.text.trim().is_empty();
+    let enabled = submit::can_test_core(app);
     let tb = button_busy(
         tk,
         "add-core-test",
@@ -3623,63 +3637,8 @@ fn core_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
         });
     match &s.core_test {
         Some(CoreTest::Ok(p)) => {
-            let tested_network = p
-                .get("network")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .unwrap_or_else(|| f.core_network.clone());
-            let mut c = col().gap(tk.r(0.25)).child(xs(
-                tk,
-                tr(
-                    "connections:add.core.testOkDetailed",
-                    &[
-                        ("network", &tested_network),
-                        (
-                            "status",
-                            &core_status(p.get("status").and_then(Value::as_str)),
-                        ),
-                        ("blocks", &na(p, "blocks")),
-                        ("headers", &na(p, "headers")),
-                        ("peers", &na(p, "peers")),
-                    ],
-                ),
-                emerald_ink(tk),
-            ));
-            if p.get("pruned").and_then(Value::as_bool) == Some(true)
-                || p.get("ibd").and_then(Value::as_bool) == Some(true)
-            {
-                for m in core_readiness(
-                    &serde_json::json!({"pruned": p.get("pruned"), "earliest_retained_at": p.get("earliest_retained_at"), "ibd": p.get("ibd")}),
-                ) {
-                    c = c.child(xs(tk, m, amber_ink(tk)));
-                }
-            }
-            if p.pointer("/wallet_rpc/available").and_then(Value::as_bool) == Some(false) {
-                c = c.child(xs(
-                    tk,
-                    p.pointer("/wallet_rpc/error/hint")
-                        .or(p.pointer("/wallet_rpc/error/message"))
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| t("connections:add.core.walletRpcUnavailable")),
-                    tk.destructive,
-                ));
-            }
-            if p.pointer("/block_filters/available")
-                .and_then(Value::as_bool)
-                == Some(false)
-            {
-                c = c.child(xs(
-                    tk,
-                    p.pointer("/block_filters/error/hint")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| t("connections:add.core.blockFiltersUnavailable")),
-                    tk.muted_fg,
-                ));
-            }
-            tr_row = tr_row.child(c);
+            out.push(tr_row);
+            tr_row = crate::core_status::panel(tk, p, true);
         }
         Some(CoreTest::Failed { message, hint }) => {
             tr_row = tr_row.child(
@@ -3691,15 +3650,10 @@ fn core_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
         None => {}
     }
     out.push(tr_row);
+    if let Some(note) = crate::core_rpc::offline_notice(app, tk) {
+        out.push(note);
+    }
     out
-}
-
-/// `updateCoreForm`: a credential edit drops the detected credential and the last test.
-fn core_changed(a: &mut App, key: &'static str) {
-    let s = stm(a);
-    s.form.core_credential_ref.clear();
-    s.core_test = None;
-    s.errors.remove(key);
 }
 
 fn backend_settings_fields(app: &App, tk: &Tk) -> Vec<El> {
@@ -4200,7 +4154,9 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                         "connections:add.progress.scanning",
                         &[("wallet", &p.wallet)]
                     ),
-                    crate::shell::maint::phase_label(ph)
+                    p.core_step
+                        .map(t)
+                        .unwrap_or_else(|| crate::shell::maint::phase_label(ph))
                 ),
                 None => tr(
                     "connections:add.progress.importing",
@@ -4208,7 +4164,9 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 ),
             }
         };
-        let detail = if p.total > 0 {
+        let detail = if p.core_step.is_some() {
+            String::new()
+        } else if p.total > 0 {
             tr(
                 "connections:add.progress.rows",
                 &[
@@ -4268,14 +4226,18 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                                     .font(tk.txs(500.0).features("'tnum' 1"))
                                     .color(tk.fg),
                             ),
-                        row()
-                            .w_full()
-                            .h(tk.r(0.375))
-                            .radius(tk.r(0.1875))
-                            .fill(tk.muted)
-                            .clip_rounded(tk.r(0.1875))
-                            .child(el().grow(pct.max(0.0001)).h_full().fill(tk.primary))
-                            .child(el().grow((1.0 - pct).max(0.0001)).h_full()),
+                        if p.core_step.is_some() {
+                            el()
+                        } else {
+                            row()
+                                .w_full()
+                                .h(tk.r(0.375))
+                                .radius(tk.r(0.1875))
+                                .fill(tk.muted)
+                                .clip_rounded(tk.r(0.1875))
+                                .child(el().grow(pct.max(0.0001)).h_full().fill(tk.primary))
+                                .child(el().grow((1.0 - pct).max(0.0001)).h_full())
+                        },
                         row().w_full().justify_end().child(stop_btn),
                     ],
                 )
