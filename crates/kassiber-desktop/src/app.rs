@@ -2396,6 +2396,8 @@ pub fn switch_root(
     };
     match app.daemon.begin_switch(root, env) {
         Ok(true) => {
+            // The old daemon still serves requests and survives a failed switch.
+            crate::reports::report::preparation::cancel(app);
             app.session += 1;
             app.encrypted = false;
             app.daemon_auth_required = false;

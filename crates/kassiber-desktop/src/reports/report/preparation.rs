@@ -282,6 +282,32 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
+    fn a_failed_book_switch_discards_the_old_daemons_preview() {
+        let mut app = dialog(Fmt::Csv);
+        app.daemon = crate::daemon::tests::supervisor("normal");
+        assert!(sync(&mut app));
+        let id = app.reports.report.preparation.as_ref().unwrap().id.clone();
+        let pid = app.daemon.pid().unwrap();
+        crate::app::switch_root(&mut app, Some("crash".into()), Vec::new(), |_, outcome| {
+            assert!(outcome.is_err());
+        });
+        assert!(app.switching());
+        assert_eq!(
+            app.sent.last().unwrap(),
+            &("ui.reports.proof.cancel".into(), json!({"id":id}))
+        );
+        let start = std::time::Instant::now();
+        while app.switching() {
+            assert!(start.elapsed() < std::time::Duration::from_secs(20));
+            app.pump();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(app.daemon.pid(), Some(pid));
+        assert!(app.reports.report.preparation.is_none());
+    }
+
+    #[test]
     fn save_cannot_race_a_refresh_or_a_lost_readiness_verdict() {
         for (refresh, poll) in [(true, true), (true, false), (false, true), (false, false)] {
             let mut app = dialog(Fmt::Csv);

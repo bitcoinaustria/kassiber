@@ -257,6 +257,8 @@ discard the work before saving. Changing which names appear requires a
 fresh proof. Select the option again after changing the form year.
 If preparation fails, Save retries with a proof. If the book or its
 readiness changes during review, the dialog closes so you can start again.
+If another process updates the book before Save, you may need to reopen
+the report and prepare it again, even if the totals stayed the same.
 
 Kassiber checks the book again before writing. If you replace the journals,
 export again, even if the totals look unchanged. Locking the book, switching

@@ -408,6 +408,7 @@ impl Daemon {
                     | "ui.network.offline"
                     | "ui.network.offline.set"
                     | crate::connections::CANCEL
+                    | "ui.reports.proof.cancel"
                     | "ui.freshness.cancel"
                     | "ui.freshness.pause"
                     | "ui.freshness.resume"

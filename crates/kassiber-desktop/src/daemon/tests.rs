@@ -288,7 +288,7 @@ done
 }
 
 #[cfg_attr(not(unix), allow(dead_code))] // used by the unix-only stub-daemon tests
-fn supervisor(mode: &str) -> Supervisor {
+pub(crate) fn supervisor(mode: &str) -> Supervisor {
     let launch = Launch {
         data_root: Some(mode.into()),
         explicit_root: true,
