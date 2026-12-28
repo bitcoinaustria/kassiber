@@ -52,6 +52,16 @@ pub(super) fn github(tk: &Tk, url: &str) -> El {
     )
 }
 
+/// A quiet line about the release: a glyph and one short sentence.
+fn fact(tk: &Tk, icon: &'static rune::Icon, label: String) -> El {
+    row()
+        .w_full()
+        .center_y()
+        .gap(tk.r(0.5))
+        .child(ic(icon, tk.r(1.0), tk.muted_fg).a11y_hidden())
+        .child(note(tk, label).grow(1.0).min_w(0.0))
+}
+
 pub(super) fn offer(app: &App, tk: &Tk, card: El, dialog: &Dialog) -> El {
     let Dialog::Available {
         current,
@@ -71,7 +81,28 @@ pub(super) fn offer(app: &App, tk: &Tk, card: El, dialog: &Dialog) -> El {
     }
     let package = *package;
     let title = t("chrome:shell.version.availableTitle");
-    let good = crate::custody::kit::emerald_icon(tk);
+    let mut versions = row().w_full().center_y().gap(tk.r(0.5)).child(
+        text(format!("v{current} → v{latest}"))
+            .font(tk.txs(400.0).mono())
+            .color(tk.muted_fg)
+            .wrap_anywhere()
+            .grow(1.0)
+            .min_w(0.0),
+    );
+    if !changelog.is_empty() {
+        versions = versions.child(
+            button(
+                tk,
+                "update-notes",
+                Variant::Outline,
+                Size::Xs,
+                None,
+                &t("chrome:shell.changes.open"),
+                true,
+            )
+            .on_press(|a: &mut App| changes::read_changes(a, true)),
+        );
+    }
     let mut card = card
         .w(tk.r(30.0))
         .role("dialog")
@@ -88,63 +119,60 @@ pub(super) fn offer(app: &App, tk: &Tk, card: El, dialog: &Dialog) -> El {
                         .min_w(0.0)
                         .gap(tk.r(0.25))
                         .child(text(title).font(tk.tlg(600.0)).color(tk.fg).wrap().w_full())
-                        .child(
-                            text(format!("v{current} → v{latest}"))
-                                .font(tk.tsm(400.0).mono())
-                                .color(tk.muted_fg)
-                                .wrap_anywhere()
-                                .w_full(),
-                        ),
-                ),
-        )
-        .child(
-            row()
-                .center_y()
-                .gap(tk.r(0.375))
-                .w_full()
-                .help(t("chrome:shell.version.signedHelp"))
-                .child(ic(&I::SHIELD_CHECK, tk.r(1.0), good).a11y_hidden())
-                .child(
-                    text(t("chrome:shell.version.signed"))
-                        .font(tk.tsm(500.0))
-                        .color(good),
-                )
-                .child(row().grow(1.0))
-                .child(if changelog.is_empty() {
-                    github(tk, url)
-                } else {
-                    link(tk, "update-notes", "chrome:shell.changes.open")
-                        .on_press(|a: &mut App| changes::read_changes(a, true))
-                }),
-        );
-    if let Some(warning) = warning {
-        let message = match warning {
-            super::UpgradeWarning::Notice(text) => text.clone(),
-            super::UpgradeWarning::Backup => t("chrome:shell.version.backup"),
-            super::UpgradeWarning::Unavailable => t("chrome:shell.version.notesUnavailable"),
-        };
-        let (icon, color) = if matches!(warning, super::UpgradeWarning::Backup) {
-            (&I::HISTORY, tk.muted_fg)
-        } else {
-            (&I::SHIELD_ALERT, crate::custody::kit::amber_icon(tk))
-        };
-        card = card.child(
-            row()
-                .key("update-warning")
-                .w_full()
-                .center_y()
-                .gap(tk.r(0.5))
-                .child(ic(icon, tk.r(1.0), color).a11y_hidden())
-                .child(
-                    text(message)
-                        .font(tk.tsm(500.0))
-                        .color(tk.fg)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .wrap_anywhere(),
+                        .child(versions),
                 ),
         );
+    // Grey: the release is signed, but no file is here yet. Green is for a checked download.
+    let mut facts = col().w_full().gap(tk.r(0.5)).child(
+        fact(tk, &I::SHIELD_CHECK, t("chrome:shell.version.signed"))
+            .help(t("chrome:shell.version.signedHelp"))
+            // Without an excerpt to open here, the full notes stay one press away.
+            .children(changelog.is_empty().then(|| github(tk, url))),
+    );
+    match warning {
+        Some(super::UpgradeWarning::Backup) => {
+            let mut message = t("chrome:shell.version.backup");
+            // Say so only when the open project is known to be unencrypted.
+            if app
+                .read("status")
+                .is_some_and(|s| s["database_encrypted"] == false)
+            {
+                message = format!("{message} {}", t("chrome:shell.version.backupPlain"));
+            }
+            facts = facts.child(fact(tk, &I::HISTORY, message).key("update-warning"));
+        }
+        Some(warning) => {
+            let message = match warning {
+                super::UpgradeWarning::Notice(text) => text.clone(),
+                _ => t("chrome:shell.version.notesUnavailable"),
+            };
+            facts = facts.child(
+                row()
+                    .key("update-warning")
+                    .w_full()
+                    .center_y()
+                    .gap(tk.r(0.5))
+                    .child(
+                        ic(
+                            &I::SHIELD_ALERT,
+                            tk.r(1.0),
+                            crate::custody::kit::amber_icon(tk),
+                        )
+                        .a11y_hidden(),
+                    )
+                    .child(
+                        text(message)
+                            .font(tk.tsm(500.0))
+                            .color(tk.fg)
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .wrap_anywhere(),
+                    ),
+            );
+        }
+        None => {}
     }
+    card = card.child(facts);
     let choices: &[&'static str] = if cfg!(target_os = "linux") {
         &[DEB, RPM, APP_IMAGE]
     } else {
@@ -177,9 +205,7 @@ pub(super) fn offer(app: &App, tk: &Tk, card: El, dialog: &Dialog) -> El {
                     .on_press(|a: &mut App| choose(a, None)),
             );
         }
-        card = card
-            .child(line.key("update-selection"))
-            .child(note(tk, t("chrome:shell.version.howItWorks")).key("update-explanation"));
+        card = card.child(line.key("update-selection"));
     } else if desktop_package::installers().is_empty() {
         card = card.child(note(tk, t("chrome:shell.transfer.unsupported")));
     } else {
@@ -426,10 +452,21 @@ pub(super) fn progress(tk: &Tk, card: El, transfer: &Transfer) -> El {
                     outline_button(tk, "transfer-close", None, &t("chrome:shell.verify.close"))
                         .on_press(dismiss),
                 )
-                .child(
-                    primary_button(tk, "transfer-retry", None, &t("chrome:shell.transfer.back"))
-                        .on_press(back_to_offer),
-                );
+                .child(if transfer::retryable(reason) {
+                    primary_button(
+                        tk,
+                        "transfer-retry",
+                        None,
+                        &t("chrome:shell.transfer.retry"),
+                    )
+                    .on_press(|a: &mut App| {
+                        back_to_offer(a);
+                        transfer::start(a);
+                    })
+                } else {
+                    primary_button(tk, "transfer-back", None, &t("chrome:shell.changes.back"))
+                        .on_press(back_to_offer)
+                });
         }
         _ => {
             if let Phase::Receiving {
@@ -478,7 +515,7 @@ pub(super) fn progress(tk: &Tk, card: El, transfer: &Transfer) -> El {
                     .on_press(back_to_offer),
                 )
                 .child(
-                    primary_button(tk, "transfer-hide", None, &t("chrome:shell.transfer.hide"))
+                    outline_button(tk, "transfer-hide", None, &t("chrome:shell.transfer.hide"))
                         .on_press(close_dialog),
                 );
         }

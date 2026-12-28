@@ -96,6 +96,12 @@ impl Drop for Job {
 
 const FAILED: &str = "chrome:shell.transfer.network";
 const STORAGE: &str = "chrome:shell.transfer.storage";
+const MISMATCH: &str = "chrome:shell.transfer.mismatch";
+
+/// Whether pressing Try again can help: the connection or the disk, not the file or the offer.
+pub fn retryable(reason: &str) -> bool {
+    matches!(reason, FAILED | STORAGE)
+}
 
 pub fn start(app: &mut App) {
     if crate::persist::file::tooling_run() || app.native.update.transfer.is_some() {
@@ -264,7 +270,7 @@ fn read_events(stdout: impl Read, send: &Sender<Event>) -> Result<Receipt, &'sta
         if let Some(error) = v["error"].as_str() {
             return Err(match error {
                 "offer" => "chrome:shell.transfer.stale",
-                "mismatch" => "chrome:shell.transfer.mismatch",
+                "mismatch" => MISMATCH,
                 "offline" => "chrome:shell.transfer.offline",
                 "storage" => STORAGE,
                 _ => FAILED,
@@ -363,7 +369,8 @@ pub(crate) fn scene(app: &mut App, state: &str) {
     let offer = app.native.update.dialog.take().expect("signed offer");
     let phase = match state {
         "ready" => Phase::Ready(PathBuf::from("Downloads").join(package), scene_receipt()),
-        "mismatch" => Phase::Failed("chrome:shell.transfer.mismatch"),
+        "mismatch" => Phase::Failed(MISMATCH),
+        "interrupted" => Phase::Failed(FAILED),
         _ => Phase::Receiving {
             received: 48_000_000,
             total: Some(80_000_000),
@@ -420,6 +427,19 @@ mod tests {
             read_events(br#"{"error":"mismatch"}"#.as_slice(), &send),
             Err("chrome:shell.transfer.mismatch")
         );
+    }
+
+    #[test]
+    fn only_a_failed_transfer_is_retried_in_place() {
+        assert!(retryable(FAILED) && retryable(STORAGE));
+        // A changed file or offer needs another look first, and offline mode a setting.
+        for reason in [
+            MISMATCH,
+            "chrome:shell.transfer.stale",
+            "chrome:shell.transfer.offline",
+        ] {
+            assert!(!retryable(reason));
+        }
     }
 
     #[test]

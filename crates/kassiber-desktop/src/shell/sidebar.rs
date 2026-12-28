@@ -793,7 +793,7 @@ pub fn view(app: &App, cx: &rune::Cx<App>, tk: &Tk, folded: bool, layer: &mut Ve
         .padding(pad)
         .gap(tk.r(0.25))
         .children(settings);
-    // Keep an active download reachable even with only the icon rail visible.
+    // Keep an update or a download reachable even with only the icon rail visible.
     if let Some(pill) = crate::native::update::pill(app, tk, folded) {
         footer = footer.child(pill);
     }

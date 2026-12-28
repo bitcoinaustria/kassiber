@@ -413,6 +413,13 @@ pub static SCENES: &[crate::app::Scene] = &[
         ));
         a.native.update.update = Some(u);
     }),
+    ("native-update-plain", |a| {
+        scene(a, "native-update-dialog");
+        a.reads.insert(
+            "status".into(),
+            crate::scene_reply(serde_json::json!({"database_encrypted": false}), None),
+        );
+    }),
     ("native-update-changelog", |a| {
         scene(a, "native-update-dialog");
         update::scene(a, "changelog");
@@ -436,6 +443,10 @@ pub static SCENES: &[crate::app::Scene] = &[
     ("native-update-mismatch", |a| {
         scene(a, "native-update-dialog");
         update::scene(a, "mismatch");
+    }),
+    ("native-update-interrupted", |a| {
+        scene(a, "native-update-dialog");
+        update::scene(a, "interrupted");
     }),
     ("native-update-unverified", |a| {
         consent_scene(a);
@@ -578,9 +589,11 @@ fn synthetic_update() -> update::AppUpdate {
             text: crate::i18n::t(key),
         })
         .into(),
-        current_version: "0.22.78".into(),
-        latest_version: Some("0.99.0".into()),
-        release_url: Some("https://github.com/bitcoinaustria/kassiber/releases/tag/v0.99.0".into()),
+        current_version: "1.0.0-alpha.8".into(),
+        latest_version: Some("1.0.0-alpha.9".into()),
+        release_url: Some(
+            "https://github.com/bitcoinaustria/kassiber/releases/tag/v1.0.0-alpha.9".into(),
+        ),
         update_available: true,
         prerelease: false,
         checked_at: 0,
