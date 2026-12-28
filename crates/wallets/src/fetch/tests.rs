@@ -1104,15 +1104,15 @@ fn core_sync_refuses_a_node_on_the_split_chain_before_touching_its_wallets() {
 
 /// A Core backend saved for one testnet that reaches a node on the other is
 /// refused before Core watches anything or a record is published, in both
-/// directions. The check reads the `getblockchaininfo` the import already
-/// needed, so a matching node costs no extra request.
+/// directions, including a change between initial sync and import.
 #[test]
 fn core_sync_refuses_a_node_on_another_testnet_before_publication() {
     let address = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx";
-    for (wallet, node, refused) in [
-        ("test", "testnet4", true),
-        ("testnet4", "test", true),
-        ("testnet4", "testnet4", false),
+    for (wallet, node, at_import) in [
+        ("test", "testnet4", "testnet4"),
+        ("testnet4", "test", "test"),
+        ("testnet4", "testnet4", "test"),
+        ("testnet4", "testnet4", "testnet4"),
     ] {
         let conn = book();
         conn.execute(
@@ -1131,6 +1131,7 @@ fn core_sync_refuses_a_node_on_another_testnet_before_publication() {
             reply(json!(["w"])),
             reply(json!({"iswatchonly": false, "ismine": false})),
             reply(json!({"descriptor": format!("addr({address})#00000000")})),
+            reply(json!({"chain": at_import, "blocks": 1, "headers": 1, "initialblockdownload": false, "pruned": false})),
             // A matching node goes on to import the address.
             reply(json!([{"success": true}])),
         ])
@@ -1160,14 +1161,27 @@ fn core_sync_refuses_a_node_on_another_testnet_before_publication() {
                     .map(str::to_owned)
             })
             .collect();
-        if refused {
+        if wallet != node || wallet != at_import {
             let error = result.unwrap_err();
             assert_eq!(
                 error.code, "backend_network_mismatch",
                 "{wallet} on {node}: {} {methods:?}",
                 error.message
             );
-            assert_eq!(methods, ["getblockchaininfo"], "{wallet} on {node}");
+            if wallet != node {
+                assert_eq!(methods, ["getblockchaininfo"], "{wallet} on {node}");
+            } else {
+                assert_eq!(
+                    methods,
+                    [
+                        "getblockchaininfo",
+                        "listwallets",
+                        "getaddressinfo",
+                        "getdescriptorinfo",
+                        "getblockchaininfo"
+                    ]
+                );
+            }
         } else {
             if let Err(error) = &result {
                 assert_ne!(error.code, "backend_network_mismatch");
@@ -1835,7 +1849,7 @@ fn core_rpc_sync_batches_tx_and_utxo_lookups_into_fewer_http_posts() {
             .iter()
             .filter(|(method, _)| method == "getblockchaininfo")
             .count(),
-        1
+        2
     );
     // All 3 `gettransaction` calls went in ONE batched HTTP POST (no singleton
     // cache-miss fallbacks), and both unique `getblockheader` calls went in ONE

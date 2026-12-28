@@ -367,7 +367,6 @@ impl<'a> Node<'a> {
     }
 
     /// Check every sync, including incremental reads of an attested wallet.
-    /// Reuse this snapshot if an import also needs pruning information.
     fn ready_chain(&self, network: &str) -> Result<Value> {
         let info = self.blockchain_info()?;
         let chain = info["chain"].as_str().unwrap_or_default();
@@ -400,8 +399,11 @@ impl<'a> Node<'a> {
         Ok(info)
     }
 
-    fn require_coverage(&self, birthday: i64, info: &Value) -> Result<()> {
-        let coverage = self.coverage_of(info, birthday)?;
+    fn require_coverage(&self, birthday: i64, network: &str) -> Result<()> {
+        // Wallet setup can take time. Recheck the node before each import,
+        // including retries, instead of trusting the opening snapshot.
+        let info = self.ready_chain(network)?;
+        let coverage = self.coverage_of(&info, birthday)?;
         if coverage["pruned"] == true && birthday <= 0 {
             return Err(AppError::new(
                 "bitcoinrpc_birthday_required",
@@ -712,7 +714,7 @@ fn block_inputs(graph: &Value, txid: &str, raw: &Value) -> Option<Value> {
 
 /// `bitcoinrpc_sync_adapter`: the records and adapter metadata.
 pub(super) fn sync(node: &Node<'_>, input: &Input<'_>) -> Result<(Vec<Value>, Value)> {
-    let chain_info = node.ready_chain(input.network)?;
+    node.ready_chain(input.network)?;
     // Before the node watches or reports anything: its chain name cannot tell
     // Bitcoin from the chain that split off in 2026.
     if split::applies(input.chain, input.network) {
@@ -762,7 +764,7 @@ pub(super) fn sync(node: &Node<'_>, input: &Input<'_>) -> Result<(Vec<Value>, Va
             &checkpoint,
             birthday,
             !attested,
-            &chain_info,
+            input.network,
         )?;
         targets = targets_for_ends(plan, &ends)?;
         range_ends = Some(ends);
@@ -775,7 +777,7 @@ pub(super) fn sync(node: &Node<'_>, input: &Input<'_>) -> Result<(Vec<Value>, Va
             &addresses,
             birthday,
             !attested,
-            &chain_info,
+            input.network,
         )?
     };
     let addresses: Vec<String> = targets
@@ -982,7 +984,7 @@ fn import_ranges(
     checkpoint: &Value,
     birthday: i64,
     force: bool,
-    chain_info: &Value,
+    network: &str,
 ) -> Result<(usize, BTreeMap<String, i64>)> {
     let previous = int_mapping(&checkpoint["bitcoinrpc_descriptor_range_ends"]);
     let mut next = previous.clone();
@@ -1016,13 +1018,14 @@ fn import_ranges(
     if requests.is_empty() {
         return Ok((0, next));
     }
-    node.require_coverage(birthday, chain_info)?;
+    node.require_coverage(birthday, network)?;
     node.scan_progress()?;
     let count = requests.len();
     let mut results = node.import_into("importdescriptors", json!([requests]), wallet)?;
     if let Some(retry) = widened_to_core_ranges(&requests, &results) {
         // Core already watches more of these descriptors than Kassiber asked
         // for; import them again over the range Core holds.
+        node.require_coverage(birthday, network)?;
         results = node.import_into("importdescriptors", json!([retry]), wallet)?;
     }
     if let Some(failure) = first_failure(&results) {
@@ -1083,7 +1086,7 @@ fn import_addresses(
     addresses: &[&str],
     birthday: i64,
     force: bool,
-    chain_info: &Value,
+    network: &str,
 ) -> Result<usize> {
     let label = format!("kassiber:{wallet_id}");
     let mut missing = vec![];
@@ -1120,7 +1123,7 @@ fn import_addresses(
     if missing.is_empty() {
         return Ok(0);
     }
-    node.require_coverage(birthday, chain_info)?;
+    node.require_coverage(birthday, network)?;
     node.scan_progress()?;
     match node.import_into("importdescriptors", json!([descriptors]), wallet) {
         Ok(results) => {
@@ -1145,6 +1148,7 @@ fn import_addresses(
                     "watchonly": true, "label": label})
                 })
                 .collect();
+            node.require_coverage(birthday, network)?;
             let results =
                 node.import_into("importmulti", json!([requests, {"rescan": true}]), wallet)?;
             if let Some(failure) = first_failure(&results) {
