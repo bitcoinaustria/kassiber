@@ -239,7 +239,7 @@ impl Plan {
                     .filter(|unit| {
                         ((values::bitcoin(unit) || assets::accepts_crypto_ticker(unit))
                             && !field.money())
-                            || (values::fiat(unit) && !field.coins())
+                            || (values::fiat(unit) && field != Field::Amount)
                     })
                     .ok_or_else(|| invalid("columns.unit"))?,
             ),
