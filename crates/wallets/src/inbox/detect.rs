@@ -63,6 +63,30 @@ fn secret_field(json: &str) -> bool {
     .is_match(&json)
 }
 
+/// Count hidden tables too. A visible table beside another provider sheet
+/// is ambiguous even if the second one is hidden.
+pub(in crate::file_import) fn provider_sheet(
+    book: &workbook::Workbook,
+) -> Option<(&workbook::Sheet, usize, Option<Format>)> {
+    let mut tables = book.sheets.iter().filter_map(|sheet| {
+        sheet
+            .rows
+            .iter()
+            .take(MAX_TITLE_ROWS)
+            .find_map(|(&header, cells)| {
+                let names = cells.values().map(|c| river::column(&c.text)).collect();
+                let format = match recognize(&names) {
+                    Recognized::Nothing => return None,
+                    Recognized::Provider(format) => Some(format),
+                    _ => None,
+                };
+                Some((sheet, header, format))
+            })
+    });
+    let table = tables.next()?;
+    tables.next().is_none().then_some(table)
+}
+
 /// A workbook's one provider table, read as the cells store it. Empty and
 /// note sheets, links, comments and titles above the table are left aside.
 /// What could change an amount or hide a row leaves the file to the mapping.
@@ -72,16 +96,9 @@ fn spreadsheet(book: workbook::Workbook, skip: bool, path: &Path) -> Candidate {
     if workbook::Artifacts::extract(&book).holds_signing_material(&book, signing_material) {
         return Candidate::blocked("private_material");
     }
-    let mut tables = book.sheets.iter().filter_map(|sheet| {
-        let (&header, _) = sheet.rows.iter().take(MAX_TITLE_ROWS).find(|(_, cells)| {
-            let names = cells.values().map(|c| river::column(&c.text)).collect();
-            !matches!(recognize(&names), Recognized::Nothing)
-        })?;
-        Some((sheet, header))
-    });
-    let (sheet, header, plain) = match (tables.next(), tables.next()) {
-        (Some((sheet, header)), None) => (sheet, header, false),
-        (None, None) if book.sheets.len() == 1 => (&book.sheets[0], 1, true),
+    let (sheet, header, plain) = match provider_sheet(&book) {
+        Some((sheet, header, _)) => (sheet, header, false),
+        None if book.sheets.len() == 1 => (&book.sheets[0], 1, true),
         _ => return mapping(),
     };
     let hidden = |row: &usize| *row >= header;
