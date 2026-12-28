@@ -389,6 +389,9 @@ fn copy_evidence(
             &sha256_hex(&id)[..12],
             name
         );
+        if included.is_empty() {
+            fs::create_dir(output.join("evidence")).map_err(|e| write_failed(e, output))?;
+        }
         if let Some(stored) = source {
             copy_verified(&stored, &output.join(&relative), &digest)
                 .map_err(|e| write_failed(e, output))?;
@@ -441,12 +444,6 @@ fn hash_file(path: &Path) -> std::io::Result<(u64, String)> {
 /// match the digest the manifest records, so a file replaced between the
 /// check and the copy fails the export instead of shipping other bytes.
 fn copy_verified(source: &Path, destination: &Path, digest: &str) -> std::io::Result<()> {
-    if let Some(parent) = destination.parent() {
-        match fs::create_dir(parent) {
-            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => return Err(error),
-            _ => {}
-        }
-    }
     let mut input = fs::File::open(source)?;
     let mut output = fs::File::create(destination)?;
     let mut engine = sha256::Hash::engine();
