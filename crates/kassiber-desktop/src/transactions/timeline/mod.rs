@@ -564,6 +564,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         })
         .collect();
     let mut board = board::Board {
+        show_loans: super::loans::available(app),
         ui,
         tk,
         hide,
@@ -641,7 +642,15 @@ fn description(r: &Row, hide: bool) -> String {
     parts.join(" · ")
 }
 
-fn events(ui: &TxUi, tk: &Tk, activity: &Activity, name: &str, date: &str, hide: bool) -> El {
+fn events(
+    ui: &TxUi,
+    tk: &Tk,
+    activity: &Activity,
+    name: &str,
+    date: &str,
+    hide: bool,
+    show_loans: bool,
+) -> El {
     let header = controls(tk)
         .child(
             row()
@@ -667,7 +676,7 @@ fn events(ui: &TxUi, tk: &Tk, activity: &Activity, name: &str, date: &str, hide:
     let mut list = col().w_full().gap(tk.r(0.375)).child(header);
     if activity.total <= 4 {
         for pos in 0..activity.total {
-            list = list.child(event_row(ui, tk, pos, hide));
+            list = list.child(event_row(ui, tk, pos, hide, show_loans));
         }
         return list;
     }
@@ -708,11 +717,20 @@ fn events(ui: &TxUi, tk: &Tk, activity: &Activity, name: &str, date: &str, hide:
                 };
                 format!("history-event-{key}").into()
             },
-            move |a: &App, pos| event_row(&a.txs, &tk_row, pos, a.prefs.hide_sensitive()),
+            move |a: &App, pos| {
+                event_row(
+                    &a.txs,
+                    &tk_row,
+                    pos,
+                    a.prefs.hide_sensitive(),
+                    super::loans::available(a),
+                )
+            },
         )
         .virtual_rows_version((
             ui.generation,
             ui.timeline.index_version,
+            ui.loans.version,
             &ui.timeline.selected,
         ))
         .virtual_overscan(0.5, 0.25)
@@ -777,7 +795,7 @@ fn selected_row(ui: &TxUi, pos: usize) -> Option<&Row> {
     ui.rows.get(*activity.rows.get(pos)?)
 }
 
-fn event_row(ui: &TxUi, tk: &Tk, pos: usize, hide: bool) -> El {
+fn event_row(ui: &TxUi, tk: &Tk, pos: usize, hide: bool, show_loans: bool) -> El {
     let mut list = col().w_full().py(tk.r(0.25)).gap(tk.r(0.375));
     let Some(r) = selected_row(ui, pos) else {
         return list.h(tk.r(2.25)).justify_center().child(
@@ -805,7 +823,10 @@ fn event_row(ui: &TxUi, tk: &Tk, pos: usize, hide: bool) -> El {
             && a.route.path() == "/transactions"
             && !a.prefs.hide_shares()
     };
-    let label = description(r, hide);
+    let mut label = description(r, hide);
+    if show_loans && let Some(payment) = ui.loans.caption(&r.id) {
+        label = format!("{payment} · {label}");
+    }
     let action = t("transactions:timeline.show");
     let reveal = button(
         tk,

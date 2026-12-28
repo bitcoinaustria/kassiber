@@ -374,6 +374,10 @@ List and timeline rows keep the original `occurredAt`. When present,
   `timeline.snapshot` and request up to 20 keys in `timeline.slots`.
   Each wallet-period cell in `cells` references one preview in `txs`.
   A movement can appear in both lanes. Use bucket totals for overall counts.
+  The desktop can request `timeline.collateral: true` on these windows.
+  Each cell then includes the filtered collateral transaction IDs in
+  `collateral`, including payments beyond the preview. Only the principal
+  lane lists them. The option binds the window cursor and adds no names.
 - With one slot and its exact `timeline.wallet` lane label, `events` links
   chronological positions to `txs`. Use a zero-based `timeline.offset` to
   jump directly. `nextGap` and `nextReview` locate subsequent affected

@@ -3,6 +3,7 @@
 mod fold;
 pub(in crate::transactions) use fold::Fold;
 mod links;
+mod loans;
 pub(super) use links::Void;
 use links::{Cell, Link};
 use rune::{Color, El, LineCap, Shape, canvas, el, row, text};
@@ -200,6 +201,7 @@ pub(super) struct Board<'a> {
     pub ui: &'a TxUi,
     pub tk: &'a Tk,
     pub hide: bool,
+    pub show_loans: bool,
     pub index: &'a Index,
     pub span: super::overview::Span,
     pub first: usize,
@@ -407,6 +409,12 @@ impl Board<'_> {
 
     fn card_w(&self) -> f32 {
         (self.cell_w - self.gutter()).min(self.node_limit)
+    }
+
+    fn card_x(&self, col: usize) -> f32 {
+        self.cell_w * col as f32 - self.offset
+            + self.gutter() * (23. / 28.)
+            + (self.cell_w - self.gutter() - self.card_w()) * 0.5
     }
 
     fn padding(&self) -> f32 {
@@ -876,8 +884,10 @@ impl Board<'_> {
         // The board's height ignores the zoom. The navigator below it must not
         // move away from the hand that is resizing the window.
         let (band, header) = (band(tk), header(tk));
+        let loans = self.loan_rows();
+        let room = (room(self.ui, tk, self.hide, true) - loans.as_ref().map_or(0., |(_, h)| *h))
+            .max(2. * min_pitch(tk, 0.));
         let min_pitch = min_pitch(tk, zoom);
-        let room = room(self.ui, tk, self.hide, true);
         // Gaps that overlap in time get rows of their own, two to a lane.
         let mut ends: Vec<usize> = vec![];
         let mut order: Vec<_> = (0..self.voids.len()).collect();
@@ -977,11 +987,7 @@ impl Board<'_> {
         let mut routes = vec![];
         let channel = |idx: usize| (9. + (idx % 5) as f32 * 3.) * unit;
         let w = self.card_w();
-        let card_x = |c: usize| {
-            self.cell_w * c as f32 - self.offset
-                + 23. * unit
-                + (self.cell_w - self.gutter() - w) * 0.5
-        };
+        let card_x = |c: usize| self.card_x(c);
         let mut fallback = None;
         if let Some(link) = fold.link.filter(|_| fold.amount > 0.85) {
             let [a, b] = [link.from, link.to].map(|cell| {
@@ -1205,7 +1211,15 @@ impl Board<'_> {
                 let name = self.wallet(lane);
                 let heading = format!("{name} · {date}");
                 if self.selected(column, lane) {
-                    details = Some(events(self.ui, tk, activity, &name, date, self.hide));
+                    details = Some(events(
+                        self.ui,
+                        tk,
+                        activity,
+                        &name,
+                        date,
+                        self.hide,
+                        self.show_loans,
+                    ));
                 }
                 if alpha == 0. {
                     continue;
@@ -1406,7 +1420,13 @@ impl Board<'_> {
                 let question = list.iter().find(|(_, r)| !self.hide && r.question);
                 // An answered payment without a name still says what it was.
                 let named = if r.counterparty.trim().is_empty() {
-                    answer::recorded(r)
+                    answer::recorded(r).or_else(|| {
+                        if !self.show_loans {
+                            return None;
+                        }
+                        let (group, kind) = self.ui.loans.payment(&r.id)?;
+                        Some(group.name.clone().unwrap_or_else(|| kind.label()))
+                    })
                 } else {
                     Some(r.counterparty.clone())
                 };
@@ -1613,7 +1633,8 @@ impl Board<'_> {
             .clip_rounded(tk.card_radius())
             .child(heading)
             .child(ui::hairline(tk.border))
-            .child(rows);
+            .child(rows)
+            .children(loans.map(|(rows, _)| rows));
         (graph, details, vertical)
     }
 }

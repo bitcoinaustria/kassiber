@@ -110,6 +110,11 @@ impl Loans {
         Some((g, g.history[leg].kind))
     }
 
+    pub fn caption(&self, id: &str) -> Option<String> {
+        let (g, kind) = self.payment(id)?;
+        Some(format!("{} · {}", g.label(), kind.label()))
+    }
+
     fn load_groups(&mut self, data: &Value) {
         self.version = super::next_version();
         self.groups = Vec::deserialize(data).unwrap_or_default();
@@ -232,6 +237,22 @@ fn open(app: &mut App, id: &str) {
         .groups
         .iter()
         .map(|g| g.transaction.clone())
+        .collect();
+    classify(app, id, ids);
+}
+
+pub(super) fn open_payment(app: &mut App, id: &str, positions: &std::collections::BTreeSet<usize>) {
+    if !available(app) {
+        return;
+    }
+    let Some((group, _)) = app.txs.loans.payment(id) else {
+        return;
+    };
+    // Save & next stays in the clicked, filtered period. The loan panel
+    // itself still offers explicit navigation through the entire history.
+    let ids = positions
+        .iter()
+        .map(|&j| group.history[j].transaction.clone())
         .collect();
     classify(app, id, ids);
 }

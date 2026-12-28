@@ -80,7 +80,15 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
     unknown(
         opts,
         "timeline",
-        &["scale", "slots", "snapshot", "wallet", "offset", "detours"],
+        &[
+            "scale",
+            "slots",
+            "snapshot",
+            "wallet",
+            "offset",
+            "detours",
+            "collateral",
+        ],
     )?;
     let scale = optional(opts, "scale")?.unwrap_or_else(|| "month".to_owned());
     let width = match scale.as_str() {
@@ -91,6 +99,10 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
     };
     let slots = strings(opts, "slots", 20)?;
     let wallet = optional(opts, "wallet")?;
+    let collateral = flag(opts, &["collateral"])?;
+    if collateral && (slots.is_empty() || wallet.is_some()) {
+        return Err(invalid("Collateral requires a timeline window"));
+    }
     let offset = integer(opts, "offset")?;
     // Payments the caller knows to have come back over an unknown wallet. They
     // also count as missing, as far as the filters select them.
@@ -124,11 +136,14 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
             return Err(invalid("Invalid timeline slot"));
         }
     }
-    let binding = dict([
+    let mut binding = dict([
         ("snapshot", s(version.as_str())),
         ("slots", Value::List(slots.iter().cloned().map(s).collect())),
         ("wallet", wallet.as_deref().map(s).unwrap_or(Value::Null)),
     ]);
+    if collateral {
+        set(&mut binding, "collateral", Value::Bool(true));
+    }
     let cursor = cursor::decode(q.cursor.as_deref(), &binding, &["offset"], true)?;
     let start = if let Some(c) = cursor {
         integer(&c, "offset")?.ok_or_else(cursor_error)?
@@ -276,10 +291,23 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
                     MIN(CASE WHEN review AND principal THEN pos END) AS jumpReview,
                     MIN(CASE WHEN question THEN pos END) AS firstQuestion,
                     MIN(CASE WHEN matched THEN pos END) AS firstMatch,
-                    MIN(CASE WHEN missing THEN pos END) AS firstMissing
+                    MIN(CASE WHEN missing THEN pos END) AS firstMissing");
+            // Only ids in the filtered window. The representative may be an
+            // unrelated transaction, even in a cell with several pledges.
+            if collateral {
+                sql.push_str(
+                    ", json_group_array(id) FILTER (WHERE principal AND id IN (
+                    SELECT transaction_id FROM loan_legs WHERE profile_id=? AND deleted_at IS NULL
+                    AND role IN ('collateral_lock','collateral_release'))) AS collateral",
+                );
+                q.bind.push(SqlValue::Text(scope.profile_id.into()));
+            }
+            sql.push_str(
+                "
                 FROM numbered GROUP BY slot,lane)
                 SELECT c.*,n.id FROM cells c JOIN numbered n ON n.lane=c.lane AND n.slot=c.slot
-                    AND n.pos=COALESCE(c.firstGap,c.firstMissing,0) ORDER BY c.slot,c.lane");
+                    AND n.pos=COALESCE(c.firstGap,c.firstMissing,0) ORDER BY c.slot,c.lane",
+            );
         }
     }
     sql.push_str(" LIMIT ? OFFSET ?");
@@ -288,6 +316,13 @@ pub(super) fn read(conn: &Connection, scope: &Scope<'_>, mut q: Query<'_>) -> Re
     let mut result = rows(conn, &sql, params_from_iter(q.bind))?;
     let more = result.len() > q.limit as usize;
     result.truncate(q.limit as usize);
+    if collateral {
+        for cell in &mut result {
+            let ids = kassiber_pytext::loads(text(cell, "collateral"))
+                .map_err(|_| invalid("Invalid timeline collateral"))?;
+            set(cell, "collateral", ids);
+        }
+    }
     let next = if more {
         let n = start.checked_add(q.limit).ok_or_else(cursor_error)?;
         cursor::encode(
