@@ -495,6 +495,7 @@ pub struct BackendForm {
     pub test: &'static str,
     pub test_log: String,
     pub core_health: Option<Value>,
+    core_certificate: Option<core_rpc::CertificateFailure>,
     pub test_details: bool,
     pub save_error: Option<&'static str>,
     pub saving: bool,
@@ -680,12 +681,20 @@ fn cert_row(app: &App, d: &Derived) -> CertRow {
     let unsaved = available
         && (d.effective_url.trim().to_lowercase() != saved_url.to_lowercase()
             || d.proxy_value.clone().unwrap_or_default() != saved_proxy);
-    let failure = if f.test == "fail" {
-        certtrust::problem_from_text(Some(&f.test_log))
+    let (failure, expired) = if f.test != "fail" {
+        (None, false)
+    } else if d.is_rpc {
+        match f.core_certificate {
+            Some(core_rpc::CertificateFailure::Review(problem)) => (Some(problem), false),
+            Some(core_rpc::CertificateFailure::Expired) => (None, true),
+            None => (None, false),
+        }
     } else {
-        None
+        (
+            certtrust::problem_from_text(Some(&f.test_log)),
+            certtrust::expired_from_text(Some(&f.test_log)),
+        )
     };
-    let expired = f.test == "fail" && certtrust::expired_from_text(Some(&f.test_log));
     // Offered from a failed test only: nothing about a new form reaches a server before the
     // user presses Test or Save, and then only that test.
     let candidate = f.initial.is_none() && failure.is_some() && candidate(app, d).is_some();
@@ -752,6 +761,7 @@ fn reset_test(f: &mut BackendForm) {
     f.save_error = None;
     f.test_log.clear();
     f.core_health = None;
+    f.core_certificate = None;
 }
 
 fn choose_auth(f: &mut BackendForm, mode: &str) {
@@ -942,6 +952,7 @@ fn pick_type(app: &mut App, id: &'static str) {
     f.type_id = id;
     f.test_log.clear();
     f.core_health = None;
+    f.core_certificate = None;
     if f.initial.is_some() {
         f.preset = "custom".into();
         return;
@@ -1642,6 +1653,7 @@ fn saved_backend(app: &mut App, r: &Reply) {
             f.test = "fail";
             f.test_log.clear();
             f.core_health = None;
+            f.core_certificate = None;
             f.save_error = Some(
                 if r.error_detail["code"] == "conflict" && f.initial.is_none() {
                     f.name.focused = true;
@@ -1750,6 +1762,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             let ok = rpc_error.is_none();
             f.test = if ok { "ok" } else { "fail" };
             f.test_log = rpc_error.map(t).unwrap_or_default();
+            f.core_certificate = core_rpc::certificate_failure(r);
             f.core_health = ok.then(|| r.data.clone());
             after_test(app, ok, true);
         }
@@ -3828,6 +3841,68 @@ mod new_backend_certificate_tests {
             url: "ssl://electrum.emzy.de:50002".into(),
             proxy: None,
         }
+    }
+
+    #[test]
+    fn core_tls_errors_offer_review_only_for_pinnable_certificates() {
+        use certtrust::Problem;
+        let mut app = emzy();
+        let f = &mut app.settings.backend;
+        f.source = "custom";
+        f.preset = "core".into();
+        f.url = te("https://core.example.org");
+        choose_auth(f, "basic");
+        f.auth_val = te("user");
+        f.auth_val2 = te("private");
+        for (code, problem, key) in [
+            (
+                "tls_certificate_untrusted",
+                Some(Problem::Untrusted),
+                "settings:backendModal.certificateUntrusted",
+            ),
+            (
+                "tls_certificate_changed",
+                Some(Problem::Changed),
+                "settings:backendModal.certificateChanged",
+            ),
+            (
+                "tls_certificate_expired",
+                None,
+                "settings:backendModal.certificateExpired",
+            ),
+            ("network_error", None, "onboarding:connections.rpcFailed"),
+        ] {
+            test_connection(&mut app);
+            let r = reply(
+                "ui.backends.bitcoinrpc.test",
+                json!({"reachable":false, "error":{"code":code,"message":UNTRUSTED}}),
+            );
+            on_reply(&mut app, "settings.backend_test_rpc", &r);
+            let row = cert_row(&app, &derive(&app));
+            assert_eq!(row.failure, problem, "{code}");
+            assert_eq!(row.candidate, problem.is_some(), "{code}");
+            assert_eq!(row.expired, code == "tls_certificate_expired");
+            assert_eq!(app.settings.backend.test_log, t(key));
+            assert!(certificate_requests(&app).is_empty());
+        }
+        test_connection(&mut app);
+        let mut r = reply("ui.backends.bitcoinrpc.test", Value::Null);
+        r.error = Some("private".into());
+        r.error_detail = json!({"code":"tls_certificate_untrusted"});
+        on_reply(&mut app, "settings.backend_test_rpc", &r);
+        let row = cert_row(&app, &derive(&app));
+        assert!(row.candidate);
+        certtrust::open_candidate(&mut app, &CERT_HOST, "home", row.failure);
+        assert!(certificate_requests(&app).is_empty());
+        certtrust::fetch(&mut app, &CERT_HOST);
+        let sent = certificate_requests(&app);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, "ui.backends.certificate.fetch");
+        assert_eq!(sent[0].1["kind"], "bitcoinrpc");
+        assert_eq!(sent[0].1["url"], "https://core.example.org");
+        assert!(!sent[0].1.to_string().contains("private"));
+        reset_test(&mut app.settings.backend);
+        assert!(!cert_row(&app, &derive(&app)).candidate);
     }
 
     /// Fetch, review, then trust; returns the app after the daemon confirmed the trust.

@@ -318,6 +318,30 @@ pub fn offline_notice(app: &App, tk: &crate::theme::Tk) -> Option<rune::El> {
     Some(body)
 }
 
+fn failure_detail(r: &crate::app::Reply) -> &serde_json::Value {
+    if r.error.is_some() {
+        &r.error_detail
+    } else {
+        &r.data["error"]
+    }
+}
+
+/// Keep only a known certificate diagnosis, never the server's message.
+#[derive(Clone, Copy)]
+pub enum CertificateFailure {
+    Review(crate::settings::certtrust::Problem),
+    Expired,
+}
+
+pub fn certificate_failure(r: &crate::app::Reply) -> Option<CertificateFailure> {
+    let code = failure_detail(r)["code"].as_str();
+    if code == Some("tls_certificate_expired") {
+        Some(CertificateFailure::Expired)
+    } else {
+        crate::settings::certtrust::problem_from_code(code).map(CertificateFailure::Review)
+    }
+}
+
 /// Only show local messages. A failing RPC server may return arbitrary text.
 pub fn test_error(r: &crate::app::Reply, expected: &str) -> Option<&'static str> {
     let d = &r.data;
@@ -335,11 +359,19 @@ pub fn test_error(r: &crate::app::Reply, expected: &str) -> Option<&'static str>
         return (d["wallet_rpc"]["available"] != true)
             .then_some("connections:add.core.walletRpcUnavailable");
     }
-    let failure = if r.error.is_some() {
-        &r.error_detail
-    } else {
-        &d["error"]
-    };
+    if let Some(cert) = certificate_failure(r) {
+        use crate::settings::certtrust::Problem;
+        return Some(match cert {
+            CertificateFailure::Review(Problem::Untrusted) => {
+                "settings:backendModal.certificateUntrusted"
+            }
+            CertificateFailure::Review(Problem::Changed) => {
+                "settings:backendModal.certificateChanged"
+            }
+            CertificateFailure::Expired => "settings:backendModal.certificateExpired",
+        });
+    }
+    let failure = failure_detail(r);
     let msg = failure["message"]
         .as_str()
         .or(r.error.as_deref())
