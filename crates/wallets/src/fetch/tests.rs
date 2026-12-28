@@ -1896,7 +1896,7 @@ fn core_rpc_sync_batches_tx_and_utxo_lookups_into_fewer_http_posts() {
 
 #[test]
 fn core_rpc_optional_batch_propagates_http_auth_failures() {
-    for status in [401_u16, 403_u16] {
+    for status in [401_u16, 403, 405] {
         let conn = book();
         let addr = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
         conn.execute(
@@ -1933,7 +1933,7 @@ fn core_rpc_optional_batch_propagates_http_auth_failures() {
                 _ => payload["method"] == "getblockheader",
             };
             if is_getblockheader {
-                return (status, "RPC authentication denied".to_owned());
+                return (status, "private response text".to_owned());
             }
             let handle_one = |item: &Value| -> Value {
                 let id = item["id"].clone();
@@ -1998,21 +1998,24 @@ fn core_rpc_optional_batch_propagates_http_auth_failures() {
         let action = Fetch::new(&conn, "p", "a", &config, false, "fixture").unwrap();
         let grant = FetchConsent::explicit_trigger(&action);
         let gate = Gate::new(|| Offline::Online, Ledger::default());
-        let err = action
-            .run(
-                &gate,
-                action.scope(),
-                Some(&grant),
-                Instant::now() + Duration::from_secs(10),
-                &Cancellation::default(),
-                100,
-            )
-            .expect_err(&format!("HTTP {status} must not be swallowed"));
-        assert_eq!(err.code, "app_error");
-        assert!(
-            err.message.contains(&format!("HTTP {status} ")),
-            "expected HTTP {status} in error message, got: {}",
-            err.message
+        let before = snapshot(&conn);
+        let result = action.run(
+            &gate,
+            action.scope(),
+            Some(&grant),
+            Instant::now() + Duration::from_secs(10),
+            &Cancellation::default(),
+            100,
         );
+        if status == 405 {
+            // An unsupported optional method still permits a wallet sync.
+            result.unwrap();
+            continue;
+        }
+        let err = result.expect_err("an optional RPC cannot hide a rejected login");
+        assert_eq!(err.code, "bitcoinrpc_auth");
+        assert!(err.message.contains(&format!("HTTP {status} ")));
+        assert!(!err.message.contains("private response text"));
+        assert_eq!(snapshot(&conn), before);
     }
 }

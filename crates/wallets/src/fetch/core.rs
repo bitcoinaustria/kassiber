@@ -233,8 +233,7 @@ impl<'a> Node<'a> {
     /// recoverable outer transport/protocol failures to `None` slots (so
     /// callers can distinguish per-item RPC errors from unattempted/transport
     /// failures), while still propagating cancellation, stale-context,
-    /// deadline, offline, gate, validation, and HTTP 401/403 authorization
-    /// errors.
+    /// deadline, offline, gate, validation, and Core login errors.
     fn batch_optional(
         &self,
         requests: &[(&str, Value)],
@@ -251,19 +250,16 @@ impl<'a> Node<'a> {
                 Ok(replies) => out.extend(replies.into_iter().map(Some)),
                 Err(error) => {
                     self.control.check(self.deadline)?;
-                    let auth_denied = error.code == "app_error"
-                        && (error.message.starts_with("HTTP 401 ")
-                            || error.message.starts_with("HTTP 403 "));
-                    if auth_denied
-                        || matches!(
-                            error.code.as_str(),
-                            "cancelled"
-                                | "stale_context"
-                                | "interaction_required"
-                                | "network_egress_disabled"
-                                | "validation"
-                        )
-                    {
+                    if matches!(
+                        error.code.as_str(),
+                        "bitcoinrpc_auth"
+                            | "bitcoinrpc_cookie"
+                            | "cancelled"
+                            | "stale_context"
+                            | "interaction_required"
+                            | "network_egress_disabled"
+                            | "validation"
+                    ) {
                         return Err(error);
                     }
                     out.resize_with(requests.len(), || None);
