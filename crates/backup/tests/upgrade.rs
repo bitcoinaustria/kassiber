@@ -420,6 +420,32 @@ fn a_migrated_project_that_failed_its_check_stays_refused() {
 }
 
 #[test]
+fn a_conversion_of_rows_in_a_current_layout_is_captured_once() {
+    checkpoint::install_upgrade_protection();
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    drop(Book::create(&data, None).unwrap());
+    Connection::open(data.join(DATABASE))
+        .unwrap()
+        .execute_batch(
+            "PRAGMA foreign_keys=OFF;
+             INSERT INTO source_funds_links(id,workspace_id,profile_id,from_transaction_id,to_transaction_id,link_type,asset,method,created_at,updated_at)
+               VALUES('link','ws','pf','a','b','transfer','BTC','payment_hash','fixed','fixed');",
+        )
+        .unwrap();
+    for _ in 0..2 {
+        let book = Book::open_migrating(&data, Default::default(), true).unwrap();
+        let method: String = book
+            .connection()
+            .query_row("SELECT method FROM source_funds_links", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(method, "custody_component");
+        drop(book);
+        assert_eq!(ids(&data).len(), 1);
+    }
+}
+
+#[test]
 fn a_repair_that_changes_only_a_default_is_captured_once() {
     checkpoint::install_upgrade_protection();
     let root = tempfile::tempdir().unwrap();

@@ -1158,5 +1158,15 @@
       "a_point_name_never_makes_an_encrypted_archive_or_a_given_passphrase_plain"
     ],
     "rule": "A given passphrase always selects encrypted import."
+  },
+  {
+    "id": "upgrade-row-conversion-captured",
+    "file": "crates/store/src/stored_values.rs",
+    "find": "    Ok(missing || schema::data_pending(conn)?)\n",
+    "replace": "    Ok(missing)\n",
+    "expect_failing": [
+      "a_conversion_of_rows_in_a_current_layout_is_captured_once"
+    ],
+    "rule": "Converting rows in a current layout counts as pending work and gets a restore point."
   }
 ]
