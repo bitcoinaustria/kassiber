@@ -110,19 +110,20 @@ pub fn view(app: &App, tk: &Tk, c: &Conn, w: f32, page_h: f32) -> El {
         Read::Ready(None) => Err(t("connections:node.neverSynced")),
         Read::Ready(Some(report)) => Ok(report),
     };
+    let room = w - 2.0 - pad * 2.0;
     let report = match report {
         Ok(report) => report,
         Err(why) => {
             return page
                 .child(
-                    card.child(amount(app, tk, c.balance, BalanceLayout::Summary).0)
+                    card.child(amount(app, tk, c.balance, BalanceLayout::Summary, room).0)
                         .child(note(tk, why)),
                 )
                 .child(activity(app, tk, c, w, LEAST));
         }
     };
-    let chart_w = w - 2.0 - pad * 2.0 + tk.r(0.5);
-    let mut card = card.child(head(app, tk, &report.now));
+    let chart_w = room + tk.r(0.5);
+    let mut card = card.child(head(app, tk, &report.now, room));
     // As on every wallet page: no history while amounts are hidden.
     if !app.prefs.hide_sensitive() {
         card = card.child(result(app, tk, report, chart_w));
@@ -159,7 +160,7 @@ pub fn note(tk: &Tk, message: String) -> El {
 
 /// The balance as every wallet shows it, and what the node can do with it. The two dots are
 /// also the key to the channels' bars.
-fn head(app: &App, tk: &Tk, now: &Now) -> El {
+fn head(app: &App, tk: &Tk, now: &Now, room: f32) -> El {
     let hide = app.prefs.hide_sensitive();
     let held = (now.in_channels + now.onchain.unwrap_or(0)) as f64 / 1e11;
     let mut facts = row().gap(tk.r(1.75)).center_y().flex_wrap().key("node-now");
@@ -198,7 +199,7 @@ fn head(app: &App, tk: &Tk, now: &Now) -> El {
         .center_y()
         .justify_between()
         .flex_wrap()
-        .child(amount(app, tk, held, BalanceLayout::Summary).0)
+        .child(amount(app, tk, held, BalanceLayout::Summary, room).0)
         .child(facts)
 }
 
@@ -222,11 +223,15 @@ fn result(app: &App, tk: &Tk, report: &Report, chart_w: f32) -> El {
             n if n > 0 => ui::emerald_text(tk),
             _ => ui::red_text(tk),
         };
-        left = left.child(
-            text(m::btc_signed(total.result))
-                .font(tabular(tk.tsm(500.0)))
-                .color(ink),
-        );
+        left = left.child(crate::ui::motion::figure(
+            tk,
+            "node-result-total",
+            m::btc_signed(total.result),
+            tabular(tk.tsm(500.0)),
+            ink,
+            false,
+            f32::INFINITY,
+        ));
         let mut about = Vec::new();
         if let Some((day, _)) = report.steps.first() {
             let from = chart::first(report.step, *day);
@@ -256,12 +261,17 @@ fn result(app: &App, tk: &Tk, report: &Report, chart_w: f32) -> El {
         let label = t(&format!("connections:node.result.range.{}", range.key()));
         let on = app.wallets.node.result.range == range;
         chips = chips.child(
-            crate::ui::chip(tk, &format!("node-range-{}", range.key()), &label, on).on_press(
-                move |a: &mut App| {
-                    a.wallets.node.result.range = range;
-                    a.wallets.node.chart_hover = None;
-                },
-            ),
+            crate::ui::chip_of(
+                tk,
+                "node-ranges",
+                &format!("node-range-{}", range.key()),
+                &label,
+                on,
+            )
+            .on_press(move |a: &mut App| {
+                a.wallets.node.result.range = range;
+                a.wallets.node.chart_hover = None;
+            }),
         );
     }
     let out = col().w_full().min_w(0.0).child(

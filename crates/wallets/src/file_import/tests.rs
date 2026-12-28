@@ -2903,6 +2903,52 @@ fn execution_totals_refuse_inconsistent_rates_and_net_cash() {
 }
 
 #[test]
+fn kraken_csv_excludes_returned_funding_even_when_the_original_was_imported_first() {
+    let first = "txid,refid,time,type,subtype,aclass,asset,amount,fee,balance\n\
+        LWX,FWX,2024-01-03 10:00:00,withdrawal,,currency,XXBT,-0.006,0.0001,0\n";
+    let both = format!(
+        "{first}LWR,FWX,2024-01-04 10:00:00,withdrawal,,currency,XXBT,0.006,-0.0001,0.0061\n"
+    );
+    for earlier in [false, true] {
+        let conn = fixture();
+        provider_source(&conn, Format::Kraken);
+        if earlier {
+            import_kind(&conn, first, Format::Kraken).unwrap();
+            assert_eq!(
+                scalar(&conn, "SELECT count(*) FROM transactions WHERE excluded=0"),
+                1
+            );
+        }
+        import_kind(&conn, &both, Format::Kraken).unwrap();
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 2);
+        assert_eq!(
+            scalar(
+                &conn,
+                "SELECT count(*) FROM transactions WHERE excluded=1
+            AND json_extract(raw_json,'$._kassiber_reversed_by') =
+                CASE external_id WHEN 'kraken:LWX' THEN 'LWR' WHEN 'kraken:LWR' THEN 'LWX' END"
+            ),
+            2
+        );
+    }
+}
+
+#[test]
+fn fee_only_generic_prices_must_agree_with_the_fee() {
+    for (amount, inside) in [("0", false), ("0.001", true)] {
+        let csv = format!("txid,occurred_at,direction,amount,fee,amount_includes_fee,fiat_rate,fiat_value,fiat_currency,kind\nid,2024-01-03,outbound,{amount},0.001,{inside},50000,50,USD,fee");
+        let json = json!([{"txid":"id","occurred_at":"2024-01-03","direction":"outbound","amount":amount,"fee":"0.001","amount_includes_fee":inside,"fiat_rate":"50000","fiat_value":"50","fiat_currency":"USD","kind":"fee"}]).to_string();
+        for (format, text) in [(Format::Csv, csv), (Format::Json, json)] {
+            let conn = fixture();
+            assert!(import_kind(&conn, &text.replace("50000", "60000"), format).is_err());
+            assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 0);
+            import_kind(&conn, &text, format).unwrap();
+            assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions WHERE fiat_value_exact='50' AND fee=100000000"), 1);
+        }
+    }
+}
+
+#[test]
 fn contradictory_prices_and_types_do_not_change_the_book() {
     let conn = fixture();
     for (format, text) in [
@@ -7682,7 +7728,7 @@ fn a_file_changed_while_it_was_imported_is_refused() {
     std::fs::remove_file(&path).unwrap();
 }
 
-/// `_kassiber_reversed_by` is reserved to the Kraken API sync: a generic
+/// `_kassiber_reversed_by` is reserved to the native Kraken readers: a generic
 /// JSON row carrying it imports included and without it, and a matching
 /// re-import that carries it excludes nothing already stored.
 #[test]

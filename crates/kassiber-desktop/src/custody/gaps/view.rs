@@ -64,38 +64,6 @@ fn inner_box(tk: &Tk) -> El {
         .fill(tk.background.alpha(0.6))
 }
 
-/// shadcn `Checkbox`-like native checkbox (`size-4`).
-fn checkbox(tk: &Tk, key: &str, checked: bool, label: String) -> El {
-    let side = tk.r(1.0);
-    let mut b = row()
-        .key(key.to_owned())
-        .size(side, side)
-        .mt(tk.r(0.125))
-        .center()
-        .radius(3.0)
-        .role("checkbox")
-        .checked(checked)
-        .label(label)
-        .focusable(true);
-    if checked {
-        b = b
-            .fill(tk.primary)
-            .border(1.0, tk.primary)
-            .border_layout()
-            .child(ic(&I::CHECK, tk.r(0.75), tk.primary_fg));
-    } else {
-        b = b
-            .fill(if tk.dark {
-                tk.input.alpha(tk.input.a * 0.3)
-            } else {
-                tk.background
-            })
-            .border(1.0, tk.input)
-            .border_layout();
-    }
-    b
-}
-
 /// `Textarea`: `min-h-16 rounded-md border border-input px-3 py-2 text-sm`, up to 500 chars.
 fn textarea(
     tk: &Tk,
@@ -1146,7 +1114,8 @@ fn confirmation(
             }
         })
         .child(
-            checkbox(tk, "cg-confirm", checked, label.clone())
+            crate::ui::checkbox(tk, "cg-confirm", checked, true, label.clone())
+                .mt(tk.r(0.125))
                 .focusable(false)
                 .a11y_hidden(),
         )

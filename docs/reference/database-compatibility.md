@@ -346,8 +346,9 @@ booked as a disposal and a new acquisition rather than held.
   journals like any import; the user can re-include the row, and a later
   sync does not exclude it again. A row an authored custody component
   anchors keeps its stored evidence. `_kassiber_reversed_by` is reserved:
-  every file import strips it, and only the Kraken API sync sets it
-  ([Kraken API](imports.md#kraken-api)). An older build reads the stored
+  every reader strips incoming markers. Only the native [Kraken API](imports.md#kraken-api)
+  and [Spot Ledger](imports.md#kraken-spot-ledger-csv) readers set it after
+  verifying an exact reversal pair. An older build reads the stored
   `excluded` flag and tag as the user's own and the raw keys as inert data.
 
 ## Exchange movements without a txid
