@@ -315,3 +315,43 @@ fn the_wipe_discards_every_kept_record() {
     );
     assert!(!book_reset::has_state(b.conn(), &b.pid).unwrap());
 }
+
+#[test]
+fn reset_reuses_pages_as_each_attachment_is_parked() {
+    let b = book();
+    let tx = kassiber_store::write_transaction(b.conn()).unwrap();
+    kassiber_store::optional::ensure(&tx, kassiber_store::optional::MANAGED_EVIDENCE).unwrap();
+    const SIZE: i64 = 256 * 1024;
+    for id in ["a", "b", "c", "d", "e", "f"] {
+        tx.execute(
+            "INSERT INTO attachments(id,workspace_id,profile_id,transaction_id,attachment_type,created_at)
+             VALUES(?,?,?,'in','file','t')",
+            [id, &b.wid, &b.pid],
+        ).unwrap();
+        tx.execute(
+            "INSERT INTO attachment_contents VALUES(?,?,zeroblob(?))",
+            kassiber_store::rusqlite::params![id, b.pid, SIZE],
+        )
+        .unwrap();
+    }
+    let bytes = || b.count("PRAGMA page_count") * b.count("PRAGMA page_size");
+    let before = bytes();
+    b.reset();
+    // Allow room for one transient copy and the parked metadata.
+    assert!(bytes() - before < 2 * SIZE);
+    assert_eq!(
+        b.count("SELECT sum(length(content)) FROM parked_attachment_contents"),
+        6 * SIZE
+    );
+    b.reimport("fp-in", "ext-in", "inbound", 1000).unwrap();
+    book_reset::rebind_parked(&tx, &b.pid).unwrap();
+    assert_eq!(
+        b.count("SELECT sum(length(content)) FROM attachment_contents"),
+        6 * SIZE
+    );
+    assert_eq!(
+        b.count("SELECT count(*) FROM parked_attachment_contents"),
+        0
+    );
+    tx.commit().unwrap();
+}
