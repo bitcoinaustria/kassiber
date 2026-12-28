@@ -264,6 +264,39 @@ fn a_confirmed_layout_needs_a_prior_row_and_a_complete_reading_to_run_on_drop() 
 }
 
 #[test]
+fn a_new_filename_and_a_shared_mapping_leave_the_destination_to_transaction_evidence() {
+    let desk = book();
+    let mut session = Session::new(&desk);
+    let first = file(&desk, "earlier.csv", TABLE);
+    let later = file(&desk, "later.csv", &TABLE.replace("2024-", "2023-"));
+    session.drop(&[&first], json!([{"index":1,"columns":{},"wallet":"otc"}]));
+    session.drop(
+        &[&later],
+        json!([{"index":1,"columns":{},"wallet":"new","label":"Other"}]),
+    );
+    let more = file(
+        &desk,
+        "renamed.csv",
+        &format!("{TABLE}2024-06-01 10:00:00,Kauf,0.04,900\n"),
+    );
+    let result = session.drop(
+        &[&more],
+        json!([{"index":1,"columns":{},"label":"renamed"}]),
+    );
+    assert_eq!(result["items"][0]["imported"], 1, "{result}");
+    assert_eq!(result["items"][0]["wallet_id"], "otc", "{result}");
+    let totals: (i64, i64, i64) = desk
+        .connection()
+        .query_row(
+            "SELECT count(*),sum(wallet_id='otc'),count(DISTINCT wallet_id) FROM transactions",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(totals, (5, 3, 2));
+}
+
+#[test]
 fn remembered_columns_never_join_two_wallets_or_override_a_changed_file() {
     let desk = book();
     let mut session = Session::new(&desk);

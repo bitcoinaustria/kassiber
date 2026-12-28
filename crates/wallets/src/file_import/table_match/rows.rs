@@ -1076,6 +1076,12 @@ impl Reader<'_> {
         // What the import does next, so that no row can fail the whole file.
         let normalized = normalize(&record).map_err(|error| Stop::Fail(reason(&error)))?;
         row.amount = record.data["amount"].as_str().and_then(plain);
+        // The source cells retain the original cash figure. Show the
+        // actual booked value here, including any fee adjustment.
+        row.total = match normalized.fields.get("fiat_value_exact") {
+            Some(Sql::Text(value)) => Some(value.clone()),
+            _ => None,
+        };
         Ok(Some(Box::new((record, normalized))))
     }
 

@@ -144,7 +144,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             ),
         ] {
             purposes = purposes.child(
-                crate::ui::chip(tk, key, &t(label), c.purpose == value)
+                crate::ui::chip_of(tk, "sof-purpose", key, &t(label), c.purpose == value)
                     .on_press(move |a: &mut App| case(a).purpose = value.into()),
             );
         }

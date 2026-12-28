@@ -291,13 +291,15 @@ fn scales(tk: &Tk, selected: Scale) -> El {
     ]
     .into_iter()
     .map(|(scale, key, label)| {
-        ui::chip(tk, key, &label, scale == selected).on_press(move |a: &mut App| {
-            let h = &mut a.txs.timeline;
-            if h.scale != scale {
-                let start = h.selected.as_ref().map(|(slot, _)| *slot).or(h.start);
-                h.rescale(scale, start, h.zoom);
-            }
-        })
+        ui::chip_of(tk, "history-scale", key, &label, scale == selected).on_press(
+            move |a: &mut App| {
+                let h = &mut a.txs.timeline;
+                if h.scale != scale {
+                    let start = h.selected.as_ref().map(|(slot, _)| *slot).or(h.start);
+                    h.rescale(scale, start, h.zoom);
+                }
+            },
+        )
     });
     row()
         .key("history-scales")
