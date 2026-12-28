@@ -872,6 +872,14 @@ this structurally (the row is narrower than the rows below it), reports
 that row from an off-device model — its cells are a person's name and an account
 number, not column names. Delete the lines above the real header and re-run.
 
+### Matching the columns of any table
+
+Run `kassiber wallets analyze-file --file export.csv --plan '{}'` to preview a
+CSV, TSV or XLSX file locally. It detects the header and suggests columns using
+their names and values. Rows with ambiguous dates, units or amounts stay open.
+Pass the edited plan as `--plan @match.json` to check your answers. This
+preview does not open a book or contact any provider.
+
 ### Mapping the columns yourself (`--column-map`)
 
 When auto-detection can't recognize a file — an exchange with no predefined

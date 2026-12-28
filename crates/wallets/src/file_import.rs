@@ -43,6 +43,7 @@ mod signatures;
 mod strike;
 mod swaps;
 mod synthetic;
+pub mod table_match;
 pub use changed::{ChangedRows, HINT as CHANGED_ROWS_HINT};
 pub use synthetic::synthetic_csv_identity;
 mod tax_platform;

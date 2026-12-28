@@ -797,6 +797,27 @@ fn word_cells(sheet: &super::Sheet) -> Vec<Vec<(usize, usize)>> {
     word_groups(fragments)
 }
 
+/// The cells of runs that repeat a few words, as a column of `Deposit`,
+/// `Sell` and `Receive` does: each is on the BIP39 list, but twelve words of
+/// a phrase are not one time in 100,000 fewer than ten different ones.
+pub(in crate::file_import) fn repeated_labels(sheet: &super::Sheet) -> Vec<(usize, usize)> {
+    const DIFFERENT: usize = 10;
+    word_cells(sheet)
+        .into_iter()
+        .filter(|run| {
+            let words: std::collections::BTreeSet<String> = run
+                .iter()
+                .filter_map(|(row, column)| sheet.cell(*row, *column))
+                .flat_map(|cell| cell.text.split(|c: char| !c.is_ascii_alphabetic()))
+                .filter(|word| !word.is_empty())
+                .map(str::to_ascii_lowercase)
+                .collect();
+            words.len() < DIFFERENT
+        })
+        .flatten()
+        .collect()
+}
+
 fn fragment(text: &str) -> Option<usize> {
     let mut count = 0;
     for word in text

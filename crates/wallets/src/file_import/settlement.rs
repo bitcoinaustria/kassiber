@@ -117,6 +117,17 @@ fn valid(field: &Field, value: &Json) -> bool {
     }
 }
 
+pub(super) fn flag(name: &str) -> Option<bool> {
+    match field(&river::column(name).replace([' ', '_', '-'], "")) {
+        Some(Field::Flag(expected)) => Some(expected),
+        _ => None,
+    }
+}
+
+pub(super) fn flag_ok(expected: bool, value: &str) -> bool {
+    valid(&Field::Flag(expected), &Json::String(value.to_owned()))
+}
+
 fn invalid(number: usize) -> AppError {
     AppError::new(
         "validation",

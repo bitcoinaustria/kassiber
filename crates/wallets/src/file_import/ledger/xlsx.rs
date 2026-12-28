@@ -1005,10 +1005,21 @@ fn named_sheet(entries: &[&Node], sheet: &SheetRef) -> Result<usize, AppError> {
         ))
     })
 }
+/// The names of the workbook's sheets, in its own order.
+pub(in crate::file_import) fn sheet_names(file: &str) -> Result<Vec<String>, AppError> {
+    let package = package(&archive(file)?, &mut Budget::default())?;
+    Ok(package
+        .workbook
+        .child("sheets")
+        .into_iter()
+        .flat_map(|list| list.children("sheet"))
+        .map(|entry| entry.attr("name").to_owned())
+        .collect())
+}
 /// The rows of one sheet, its 1-based position among every sheet of the
 /// workbook, and its name. Without `sheet`: the first sheet whose leading
 /// rows hold a recognisable header, else the active tab.
-pub(super) fn read_sheet(
+pub(in crate::file_import) fn read_sheet(
     file: &str,
     sheet: Option<&SheetRef>,
 ) -> Result<(Vec<Vec<Json>>, usize, String), AppError> {

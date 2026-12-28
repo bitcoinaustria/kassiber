@@ -37,6 +37,7 @@ const BUDGET: Duration = Duration::from_secs(30);
 /// Data rows, columns and cells of one table.
 // Bounded by MAX_FILE and MAX_CELLS independently. The older 50k ceiling
 // remains for workbooks and non-tabular exports.
+pub(super) const MAX_ROWS: usize = 50_000;
 pub(super) const CSV_ROWS: usize = 200_000;
 pub(super) const MAX_COLUMNS: usize = 512;
 pub(super) const MAX_CELLS: usize = 2_000_000;

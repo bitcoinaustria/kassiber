@@ -2530,10 +2530,11 @@ pub(crate) static PARSERS: [Parser; 463] = [
         Action { kind: ActionKind::Store, option_strings: &["--file"], dest: Some("file"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--column-map"], dest: Some("column_map"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Analyze with this explicit column plan instead of the inferred one; @path reads it from a file"), metavar: Some("JSON"), choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--sample-rows"], dest: Some("sample_rows"), nargs: Nargs::Single, constant: Lit::None, default: Lit::Int(5), value_type: ValueType::Int, required: false, help: Help::Text("How many normalized rows to include in the preview (max 25)"), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--plan"], dest: Some("plan"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text(ANALYZE_PLAN_HELP), metavar: Some("JSON"), choices: None, subparsers: None },
         ],
-        options: &[("-h", 0), ("--help", 0), ("--file", 1), ("--column-map", 2), ("--sample-rows", 3)],
+        options: &[("-h", 0), ("--help", 0), ("--file", 1), ("--column-map", 2), ("--sample-rows", 3), ("--plan", 4)],
         mutex_groups: &[],
-        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3] }],
+        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4] }],
         defaults: &[],
     },
     Parser {

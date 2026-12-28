@@ -166,6 +166,9 @@ pub fn rust_only_new(dotted: &str) -> bool {
         .any(|c| dotted == *c || (c.ends_with('.') && dotted.starts_with(c)))
 }
 
+/// `wallets analyze-file --plan`.
+pub const ANALYZE_PLAN_HELP: &str = "Match the columns of any table and show how every row would be booked. '{}' suggests everything; send the returned plan back with your changes. @path reads the JSON from a file.";
+
 /// `--changed-rows`, a flag only the Rust backend accepts, on these file
 /// imports and exchange syncs (docs/reference/imports.md#re-importing-a-newer-export).
 pub const CHANGED_ROWS_LEAVES: &[&str] = &[
