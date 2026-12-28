@@ -16,7 +16,7 @@ use rune::{Color, El, Icon, row, text};
 
 use crate::app::App;
 use crate::theme::Tk;
-use crate::ui::ic;
+use crate::ui::{ic, motion};
 
 /// Button variants.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -134,6 +134,7 @@ fn build(
     enabled: bool,
     busy: bool,
 ) -> El {
+    let key = key.into();
     // Pills want a little more side room than square corners: the round ends eat into it.
     let (h, px, gap, font, icon) = match size {
         Size::Lg => (
@@ -175,7 +176,7 @@ fn build(
     let px = if variant == Variant::Link { 0.0 } else { px };
     let mut b = surface(
         tk,
-        row().key(key.into()).h(h).px(px).gap(gap).center(),
+        row().key(key.as_str()).h(h).px(px).gap(gap).center(),
         variant,
     )
     .radius(radius(tk, h))
@@ -183,17 +184,27 @@ fn build(
     .label(label.to_owned())
     .focusable(enabled)
     .disabled(!enabled);
+    if enabled && variant != Variant::Link {
+        b = motion::give(b);
+    }
     if !enabled {
         b = b.opacity(0.5);
     }
     let link = variant == Variant::Link;
     let hov = |el: El| if link { link_hover(el, tk) } else { el };
     if busy {
-        b = b
-            .busy(true)
-            .child(hov(crate::ui::loading(glyph_size.unwrap_or(icon), icon_fg)));
+        b = b.busy(true).child(hov(motion::loader(
+            &key,
+            glyph_size.unwrap_or(icon),
+            icon_fg,
+        )));
     } else if let Some(g) = glyph {
-        b = b.child(hov(ic(g, glyph_size.unwrap_or(icon), icon_fg)));
+        b = b.child(hov(motion::glyph(
+            &key,
+            g,
+            glyph_size.unwrap_or(icon),
+            icon_fg,
+        )));
     }
     b = b.child(hov(text(label.to_owned()).font(font).color(fg)));
     if let Some(g) = trailing {
@@ -217,14 +228,19 @@ pub fn icon_button(
     glyph_size: f32,
     label: String,
 ) -> El {
+    let key = key.into();
     let (_, ink) = inks(tk, variant);
-    surface(tk, row().key(key.into()).size(side, side).center(), variant)
-        .radius(radius(tk, side))
-        .role("button")
-        .label(label.clone())
-        .help(label)
-        .focusable(true)
-        .child(ic(glyph, glyph_size, ink))
+    motion::give(surface(
+        tk,
+        row().key(key.as_str()).size(side, side).center(),
+        variant,
+    ))
+    .radius(radius(tk, side))
+    .role("button")
+    .label(label.clone())
+    .help(label)
+    .focusable(true)
+    .child(motion::glyph(&key, glyph, glyph_size, ink))
 }
 
 /// A menu trigger in a toolbar (a period, a year, a view): a secondary `Sm` button whose chevron
@@ -274,6 +290,7 @@ pub fn copy_button(
     value: String,
     mark: impl Fn(&mut App, f64) + 'static,
 ) -> El {
+    let key = key.into();
     let glyph_size = if side >= tk.r(2.0) {
         tk.r(0.875)
     } else {
@@ -289,19 +306,23 @@ pub fn copy_button(
     } else {
         (&crate::icons::COPY, inks(tk, variant).1)
     };
-    surface(tk, row().key(key.into()).size(side, side).center(), variant)
-        .radius(radius(tk, side))
-        .role("button")
-        .label(name.clone())
-        .help(name)
-        .focusable(true)
-        .on_press(move |a: &mut App, tx: &mut rune::Tx| {
-            crate::osleaks::clipboard::copy(a, tx, value.clone());
-            let until = a.clock + COPIED_SECS;
-            mark(a, until);
-            tx.wake_after(std::time::Duration::from_secs_f64(COPIED_SECS + 0.05));
-        })
-        .child(ic(glyph, glyph_size, ink))
+    motion::give(surface(
+        tk,
+        row().key(key.as_str()).size(side, side).center(),
+        variant,
+    ))
+    .radius(radius(tk, side))
+    .role("button")
+    .label(name.clone())
+    .help(name)
+    .focusable(true)
+    .on_press(move |a: &mut App, tx: &mut rune::Tx| {
+        crate::osleaks::clipboard::copy(a, tx, value.clone());
+        let until = a.clock + COPIED_SECS;
+        mark(a, until);
+        tx.wake_after(std::time::Duration::from_secs_f64(COPIED_SECS + 0.05));
+    })
+    .child(motion::glyph(&key, glyph, glyph_size, ink))
 }
 
 /// The copied check's ink (`text-emerald-600 dark:text-emerald-400`).
