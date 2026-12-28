@@ -36,7 +36,6 @@ pub use view::view;
 pub const ROUTE: &str = "/imports/columns";
 const KIND: &str = "ui.wallets.table_match";
 const TAG: &str = "wallets.columns.match";
-const RUNS_TAG: &str = "wallets.columns.runs";
 /// Answers are local and quick: only one that takes longer than this shows it is working.
 const PATIENCE: f64 = 0.35;
 
@@ -92,9 +91,6 @@ pub struct State {
     error: Option<String>,
     /// Where the user wants the rows; `None` while Kassiber proposes it.
     target: Option<Target>,
-    /// The book's earlier imports, newest first, once read.
-    runs: Option<Vec<model::Run>>,
-    runs_ticket: Option<Ticket>,
     rename: Option<TextEdit>,
     edit: Option<edit::Edit>,
     edit_text: TextEdit,
@@ -170,8 +166,6 @@ fn start(app: &mut App, source: Source, target: Option<Target>, plan: Value) {
     };
     app.navigate(ROUTE);
     app.send("ui.wallets.list", Value::Null, "wallets.columns.wallets");
-    let runs = app.send_ticket("ui.imports.list", json!({"limit": 200}), RUNS_TAG);
-    stm(app).runs_ticket = Some(runs);
     ask(app, plan);
 }
 
@@ -281,22 +275,11 @@ fn wallets(app: &App) -> Vec<(String, String, bool)> {
         .collect()
 }
 
-/// Where the rows go: the user's choice, else the wallet this table is known from, else a new one.
-fn target(app: &App) -> Target {
-    let s = st(app);
-    if let Some(target) = &s.target {
-        return target.clone();
-    }
-    let known = model::known_wallet(s.runs.as_deref().unwrap_or_default(), &s.name, &s.plan);
-    let here = known.filter(|id| wallets(app).iter().any(|w| w.0 == *id));
-    here.map_or(Target::New(None), Target::Wallet)
-}
-
 /// The new wallet's name as it stands.
 fn new_name(app: &App) -> String {
     let taken: Vec<String> = wallets(app).into_iter().map(|w| w.1).collect();
-    match target(app) {
-        Target::New(Some(name)) => name,
+    match &st(app).target {
+        Some(Target::New(Some(name))) => name.clone(),
         _ => model::wallet_name(&st(app).name, &taken),
     }
 }
@@ -320,8 +303,6 @@ fn can_import(app: &App) -> bool {
     !busy(app)
         && s.edit.is_none()
         && s.asked.is_none()
-        // Without the earlier imports the wallet on screen may still change.
-        && s.runs.is_some()
         && s.answer
             .as_ref()
             .is_some_and(|a| a.blocked.is_none() && a.counts.ready > 0)
@@ -338,17 +319,13 @@ fn send(app: &mut App, overlap: bool) {
     if app.locked || !can_import(app) || st(app).scope != app.expected_scope() {
         return;
     }
-    // A provider chooses its own destination until the user picks one.
-    // Never substitute the custom table's suggested name for that choice.
+    // Only an explicit wallet overrides Smart Import's transaction matches.
+    // The label is used only if a custom table needs a new wallet.
     let s = st(app);
-    let destination = if s.plan["repair"].is_string() {
-        s.target.clone()
-    } else {
-        Some(target(app))
-    };
-    let (wallet, label) = match destination {
+    let (wallet, label) = match s.target.clone() {
         Some(Target::New(_)) => (Some("new".to_owned()), Some(new_name(app))),
         Some(Target::Wallet(id)) => (Some(id), None),
+        None if !s.plan["repair"].is_string() => (None, Some(new_name(app))),
         None => (None, None),
     };
     let s = stm(app);
@@ -374,7 +351,11 @@ fn send(app: &mut App, overlap: bool) {
     }
 }
 
-/// Nothing was stored: the book has rows of the table with other values, or none can be booked.
+/// The core could not resolve the destination. Ask in the existing menu.
+pub(super) fn choose_wallet(app: &mut App) {
+    stm(app).menu = Some(Menu::Wallet);
+}
+
 pub(super) fn asked(app: &mut App, overlap: bool) {
     if overlap {
         stm(app).overlap = true;
@@ -396,14 +377,8 @@ pub(super) fn refused(app: &mut App, error: Option<String>) {
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
-    let s = st(app);
-    match tag {
-        TAG if s.asked.as_ref().is_some_and(|(t, _)| t.answers(app)) => matched(app, r),
-        RUNS_TAG if s.runs_ticket.as_ref().is_some_and(|t| t.answers(app)) => {
-            let runs = Vec::deserialize(&r.data["batches"]);
-            stm(app).runs = Some(runs.unwrap_or_default());
-        }
-        _ => {}
+    if tag == TAG && st(app).asked.as_ref().is_some_and(|(t, _)| t.answers(app)) {
+        matched(app, r);
     }
 }
 

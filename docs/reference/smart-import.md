@@ -145,8 +145,10 @@ imported cells under that mapping must identify a single wallet. When those
 checks pass, the table joins the import automatically, even in a folder.
 
 A single unfamiliar table opens the column preview directly. For a folder
-or several files, choose **Assign columns** beside the unresolved file. Check the proposed mapping, the destination wallet
-and the rows before pressing **Import**. Returning to the list leaves the file
+or several files, choose **Assign columns** beside the unresolved file. Check the proposed mapping and rows before pressing **Import**.
+Smart Import matches existing transactions to find the wallet. A filename
+or matching columns alone cannot identify it. If several wallets match,
+choose one in the wallet menu. You can also select a destination yourself. Returning to the list leaves the file
 there. Files Kassiber cannot read as tables stay out of the import.
 
 For a file containing just one coin with no ticker, click the amount column

@@ -3295,6 +3295,7 @@
     "importNone": "Importieren",
     "importing": "Wird importiert…",
     "into": "Importieren in: {{wallet}}",
+    "autoWallet": "Wallet automatisch zuordnen",
     "newNamed": "Neu: {{name}}",
     "newWallet": "Neue Wallet",
     "wallet": "Wallet",
