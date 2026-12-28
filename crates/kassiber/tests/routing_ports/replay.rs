@@ -1024,12 +1024,25 @@ fn tape_lines(tape: &Value, legacy_core: bool) -> String {
             let height = tip["blocks"].as_u64().unwrap();
             tip.entry("headers").or_insert(json!(height));
             tip.entry("initialblockdownload").or_insert(json!(false));
+            // Return the same recorded chain and pruning state at sync start
+            // and at import time. Incremental syncs have no recorded import.
+            let reply = b64(core_response(&answer).as_bytes());
+            let exchange = |id| {
+                format!(
+                    "w\t{id}\t{}\t{}\nr\t{id}\t{reply}\neof\t{id}\n",
+                    sent.len(),
+                    b64(sent)
+                )
+            };
+            out.push_str(&exchange(id));
+            let extra = TIP_IDS + id;
             out.push_str(&format!(
-                "w\t{id}\t{}\t{}\nr\t{id}\t{}\neof\t{id}\n",
-                sent.len(),
-                b64(sent),
-                b64(core_response(&answer).as_bytes())
+                "open\t{extra}\t{}\t{}\t{}\n",
+                u8::from(conn[1].as_bool().unwrap()),
+                b64(conn[2].as_str().unwrap().as_bytes()),
+                conn[3]
             ));
+            out.push_str(&exchange(extra));
             recorded_tip = true;
             continue;
         }

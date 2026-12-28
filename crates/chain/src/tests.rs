@@ -735,7 +735,7 @@ fn core_status_compares_the_projected_route_before_egress() {
     let kind = "ui.backends.bitcoinrpc.test";
     let saved = json!({"name":"fixture","kind":"bitcoinrpc","url":"http://MyNode.local:8332/Case",
         "tor_proxy":"alice:synthetic@Proxy.local:9050","username":"u","password":"p"});
-    let mut args = json!({"backend":"fixture","status_only":true,"expected_scope":{},
+    let mut args = json!({"status_backend":"fixture","status_only":true,"expected_scope":{},
         "expected_url":"http://mynode.local:8332/Case","expected_proxy":"redacted@proxy.local:9050"});
     let run = |args: &Value| {
         let grant = probes::ProbeConsent::explicit(kind, args, "book");
@@ -763,7 +763,7 @@ fn core_status_rechecks_the_route_and_never_queries_wallets() {
     ]).unwrap();
     let service = probes::Probes::new(gate(Offline::Online), "fixture");
     let kind = "ui.backends.bitcoinrpc.test";
-    let args = json!({"backend":"fixture","status_only":true,"expected_scope":{},
+    let args = json!({"status_backend":"fixture","status_only":true,"expected_scope":{},
         "expected_url":server.base(),"expected_proxy":""});
     let saved = json!({"name":"fixture","kind":"bitcoinrpc","url":server.base(),"username":"u","password":"p"});
     let grant = probes::ProbeConsent::explicit(kind, &args, "book");
@@ -785,7 +785,8 @@ fn core_status_rechecks_the_route_and_never_queries_wallets() {
         ("status_only", json!(false)),
         ("expected_url", json!("http://127.0.0.1:8332")),
         ("expected_proxy", json!(null)),
-        ("backend", json!("new")),
+        ("backend", json!("fixture")),
+        ("status_backend", json!("new")),
     ] {
         let mut changed = args.clone();
         changed[key] = value;

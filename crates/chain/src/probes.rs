@@ -354,7 +354,7 @@ impl Probes {
     fn core(&self, args: &Value, saved: Option<Value>) -> Result<Value> {
         let status_only = args["status_only"] == true;
         if status_only {
-            let name = required(args, "backend", "Saved Bitcoin Core backend")?;
+            let name = required(args, "status_backend", "Saved Bitcoin Core backend")?;
             if !saved
                 .as_ref()
                 .and_then(|v| optional(v, "name"))
@@ -363,7 +363,7 @@ impl Probes {
                     fields.keys().all(|key| {
                         matches!(
                             key.as_str(),
-                            "backend"
+                            "status_backend"
                                 | "status_only"
                                 | "expected_scope"
                                 | "expected_url"
@@ -634,6 +634,7 @@ fn validate_args(kind: &str, args: &Value) -> Result<()> {
         "ui.backends.electrum.test" => &["url", "proxy", "certificate", "chain", "network"][..],
         "ui.backends.bitcoinrpc.test" => &[
             "backend",
+            "status_backend",
             "url",
             "credential_ref",
             "core_folder",
@@ -676,7 +677,9 @@ fn validate_args(kind: &str, args: &Value) -> Result<()> {
     }
     if kind == "ui.backends.bitcoinrpc.test" {
         if args["status_only"] != true
-            && (args.get("expected_url").is_some() || args.get("expected_proxy").is_some())
+            && (args.get("status_backend").is_some()
+                || args.get("expected_url").is_some()
+                || args.get("expected_proxy").is_some())
         {
             return Err(AppError::new(
                 "validation",

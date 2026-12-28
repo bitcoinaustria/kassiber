@@ -1352,7 +1352,8 @@ surviving process before restarting. No other Core process is stopped.
 Use this when you run your own node.
 
 Kassiber checks the chain before any wallet sync, including incremental
-refreshes. Core must report that initial block download has finished and
+refreshes. It rechecks the network, sync state and pruning coverage before
+each watch-only import attempt. Core must report that initial block download has finished and
 validated height matches known headers. If readiness is unknown or Core
 is catching up, retry the wallet sync later. A ready chain says nothing
 about how far an individual wallet scan has progressed. A pruned node

@@ -1114,10 +1114,11 @@ a saved or inline Core RPC backend with `getblockchaininfo`, `getnetworkinfo`,
 wallet RPC, `getblockfilter` and `getindexinfo`. It reports `tip_ready`,
 `verification_progress` (fraction), `best_block_time`, peer count, pruning,
 wallet RPC access and individual index states. Optional measurements may
-be null. For an explicitly connected or selected node, the desktop
-refreshes status in Connections and Bitcoin settings with `status_only: true`
-for one saved `backend`, bound to `expected_url`, `expected_proxy` (empty for direct)
-and its book scope. This rejects overrides and skips wallet, filter and
+be null. For an explicitly connected or selected node, a client can request
+`status_only: true` with the saved name in `status_backend`, bound to
+`expected_url`, `expected_proxy` (empty for direct) and its book scope.
+Omit `backend`, `url` and `credential_ref` so older daemons cannot run a full
+probe. Status requests reject overrides and skip wallet, filter and
 prune-date reads. It retains the applicable mainnet split check. Route
 comparison normalizes host case, preserves RPC path case and masks proxy
 credentials. An endpoint with hidden URL components cannot use status reads.
