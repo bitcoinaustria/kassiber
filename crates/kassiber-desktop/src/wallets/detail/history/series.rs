@@ -207,6 +207,8 @@ pub(in crate::wallets::detail) struct History {
     bitcoin: bool,
     pub(super) failure: Option<Failure>,
     initial: bool,
+    // A range was picked and its read is under way: its line traces when it lands.
+    picked: bool,
     interrupted: bool,
 }
 
@@ -482,6 +484,7 @@ fn choose_at(a: &mut App, range: Range, now: i64) {
     d.hist_hover = None;
     let h = &mut d.history;
     h.initial = false;
+    h.picked = true;
     // Let the new monthly reply establish coverage before refining the
     // requested range. Never cancel it in favour of a cached chart.
     if matches!(h.pending, Some((Interval::Month, _))) {
@@ -529,6 +532,7 @@ fn choose_at(a: &mut App, range: Range, now: i64) {
     } else {
         h.previous.retain(|old| old.range != range);
         h.failure = None;
+        h.picked = false;
     }
 }
 
@@ -598,6 +602,7 @@ pub(in crate::wallets::detail) fn reply(a: &mut App, r: &Reply) {
     // A successful day read replaces both 7- and 30-day charts, but a
     // monthly or hourly reply cannot retire an outstanding daily chart.
     let mut previous = std::mem::take(&mut h.previous);
+    let moved = h.picked || !previous.is_empty();
     previous.retain(|old| {
         let needed = h.interval(old.range);
         available.contains(&old.range)
@@ -613,6 +618,8 @@ pub(in crate::wallets::detail) fn reply(a: &mut App, r: &Reply) {
         // A retry can itself require a refinement. Keep the warning until
         // the selected window has a successful result.
         h.failure = None;
+        h.picked = false;
+        a.figures_moved |= moved;
     }
 }
 
@@ -728,6 +735,33 @@ mod tests {
             Some(Failure::Collateral)
         ));
         assert!(a.pending.is_empty());
+    }
+
+    #[test]
+    fn a_page_fills_in_at_once_and_a_picked_range_traces_when_its_read_lands() {
+        let mut a = new_wallet();
+        emit(&mut a, "month", json!([row("2026-12-01", 0.5)]));
+        emit(
+            &mut a,
+            "day",
+            json!([row("2026-12-01", 0.5), row("2026-12-09", 0.4)]),
+        );
+        assert!(!a.figures_moved, "the page's own first reads");
+        choose(&mut a, Range::H24);
+        assert!(!a.figures_moved, "nothing to show yet");
+        emit(&mut a, "hour", json!([row("2026-12-12T14:00:00Z", 0.4)]));
+        assert!(
+            std::mem::take(&mut a.figures_moved),
+            "the answer to a press"
+        );
+        // A refresh replaces what is drawn.
+        let at = a.wallets.detail.history.at;
+        load(&mut a);
+        a.wallets.detail.history.at = at;
+        emit(&mut a, "month", json!([row("2026-12-01", 0.5)]));
+        emit(&mut a, "day", json!([row("2026-12-01", 0.5)]));
+        emit(&mut a, "hour", json!([row("2026-12-12T14:00:00Z", 0.3)]));
+        assert!(a.figures_moved);
     }
 
     #[test]

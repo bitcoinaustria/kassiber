@@ -146,6 +146,37 @@ pub struct Quarantine {
     pub rows: Vec<Value>,
 }
 
+#[derive(Clone, Debug)]
+pub enum Recovery {
+    Sources(Vec<String>),
+    Review,
+}
+fn recovery(error: &Value) -> Option<(&'static str, Recovery)> {
+    let details = &error["details"];
+    match error["code"].as_str()? {
+        "report_freshness_blocked" => {
+            let labels = details["sources"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|s| s["source_label"].as_str())
+                .take(20)
+                .map(str::to_owned)
+                .collect();
+            let key = if details["blockers"].is_array() {
+                "reports:files.error.scan"
+            } else {
+                "reports:files.error.refresh"
+            };
+            Some((key, Recovery::Sources(labels)))
+        }
+        "custody_quantity_unresolved" | "custody_component_incomplete" => {
+            Some(("reports:files.error.custody", Recovery::Review))
+        }
+        _ => None,
+    }
+}
+
 /// `ReportExportStatus`: the last export's outcome, kept beside the files.
 #[derive(Clone, Debug)]
 pub struct Status {
@@ -156,6 +187,7 @@ pub struct Status {
     pub notes: Vec<String>,
     pub path: Option<String>,
     pub open_path: Option<String>,
+    pub recovery: Option<Recovery>,
     pub quarantine: Option<Quarantine>,
     /// When a report export is blocked by readiness/quarantine checks, the format that can be
     /// re-run as a watermarked draft (`draft: true`).
@@ -638,6 +670,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 return;
             };
             let next = match (&r.error, r.data.is_object()) {
+                (Some(_), _) if let Some((key, _)) = recovery(&r.error_detail) => {
+                    Load::Failed(t(key))
+                }
                 (Some(e), _) => Load::Failed(e.clone()),
                 (None, true) => Load::Ready(r.data.clone()),
                 (None, false) => Load::Failed(t("reports:page.noData")),
@@ -1049,7 +1084,10 @@ fn on_export(app: &mut App, r: &Reply) {
         } else {
             "chrome:notifications.feedback.reportExportFailed"
         });
-        let message = if message.is_empty() {
+        let recovery = recovery(e);
+        let message = if let Some((key, _)) = &recovery {
+            t(key)
+        } else if message.is_empty() {
             t("chrome:notifications.feedback.reportExportFailed")
         } else {
             message.clone()
@@ -1081,6 +1119,7 @@ fn on_export(app: &mut App, r: &Reply) {
                 notes: vec![],
                 path: None,
                 open_path: None,
+                recovery: recovery.map(|(_, action)| action),
                 quarantine,
                 can_export_draft,
                 actions: vec![],
@@ -1233,6 +1272,15 @@ fn copy_dir(src: &Path, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// A date or a revision in a name is not an explicit export format.
+fn has_report_extension(dest: &Path) -> bool {
+    dest.extension().is_some_and(|ext| {
+        ["pdf", "csv", "xlsx", "zip"]
+            .iter()
+            .any(|known| ext.eq_ignore_ascii_case(known))
+    })
+}
+
 /// `save_exported_file_as`: copies the managed export to a destination outside the managed
 /// folder (a file keeps a `.pdf`/`.xlsx`/`.csv`/`.zip` name; a bundle folder copies whole). The
 /// export's check code goes beside the copy.
@@ -1246,18 +1294,61 @@ pub(crate) fn save_copy(app: &mut App, source: &Path, dest: &Path) -> Result<Str
     if source.parent().is_some_and(|m| parent.starts_with(m)) {
         return Err(t("reports:files.error.insideManaged"));
     }
-    if source.is_file() {
+    let completed;
+    let dest = if source.is_file() && !has_report_extension(dest) {
+        completed = dest.with_added_extension(source.extension().unwrap_or_default());
+        // The native dialog did not ask about overwriting this different name.
+        use crate::new_export::{SaveError, publish_new};
+        match publish_new(
+            &completed,
+            |file| {
+                let mut input = std::fs::File::open(&source)?;
+                std::io::copy(&mut input, file).map(|_| ())
+            },
+            |dir| {
+                #[cfg(unix)]
+                std::fs::File::open(dir)?.sync_all()?;
+                #[cfg(not(unix))]
+                let _ = dir;
+                Ok(())
+            },
+        ) {
+            Ok(()) => {}
+            Err(SaveError::DirectorySync) => {
+                // Publication succeeded. Carry the check code just as for a confirmed write.
+                app.toast(
+                    ToastTone::Warning,
+                    &t("reports:files.error.sync"),
+                    None,
+                    None,
+                );
+            }
+            Err(SaveError::NotSaved(std::io::ErrorKind::AlreadyExists)) => {
+                return Err(t("reports:files.error.exists"));
+            }
+            Err(SaveError::NotSaved(kind)) => return Err(err("save", std::io::Error::from(kind))),
+        }
+        completed.as_path()
+    } else if source.is_file() {
         let ext = dest
             .extension()
             .and_then(|e| e.to_str())
             .map(str::to_ascii_lowercase);
-        if !matches!(ext.as_deref(), Some("pdf" | "xlsx" | "csv" | "zip")) {
+        if ext.as_deref()
+            != source
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(str::to_ascii_lowercase)
+                .as_deref()
+        {
             return Err(t("reports:files.error.extension"));
         }
         std::fs::copy(&source, dest).map_err(|e| err("save", e))?;
+        dest
     } else {
         copy_dir(&source, dest)?;
-    }
+        dest
+    };
     crate::verify_qr::carry(app, &source, dest);
     Ok(dest.to_string_lossy().into_owned())
 }
@@ -1290,6 +1381,7 @@ pub fn finish(app: &mut App, w: Written, answer: Result<Option<String>, String>)
                     notes: vec![],
                     path: Some(w.path.clone()),
                     open_path: Some(w.path.clone()),
+                    recovery: None,
                     quarantine: None,
                     can_export_draft: None,
                     actions: vec![],
@@ -1371,6 +1463,7 @@ pub fn finish(app: &mut App, w: Written, answer: Result<Option<String>, String>)
             notes: if flagged { warnings.clone() } else { vec![] },
             path: Some(saved.clone()).filter(|s| !s.is_empty()),
             open_path: kept.then(|| w.path.clone()).filter(|s| !s.is_empty()),
+            recovery: None,
             quarantine: None,
             can_export_draft: None,
             actions: if kept {
@@ -1534,6 +1627,7 @@ fn scene_blocked(a: &mut App) {
         open_path: None,
         actions: vec![],
         can_export_draft: Some(Fmt::YearHandoff),
+        recovery: None,
         quarantine: Some(Quarantine {
             count: 2,
             rows: vec![
@@ -1696,6 +1790,14 @@ pub const SCENES: &[super::Scene] = &[
     }),
     // SYNTHETIC: a quarantine-blocked export, as the daemon reports one (the demo book has none).
     ("reports-reports-blocked", scene_blocked),
+    ("reports-sources-blocked", |a| {
+        scene_blocked(a);
+        if let Some(s) = a.reports.report.status.as_mut() {
+            s.message = t("reports:files.error.refresh");
+            s.recovery = Some(Recovery::Sources(vec!["Cold Storage".into()]));
+            s.quarantine = None;
+        }
+    }),
     // SYNTHETIC (as above) with amounts hidden: the quarantined ids blur and show no hover.
     ("reports-reports-blocked-hidden", |a| {
         a.prefs.privacy = crate::app::Privacy::HideAmounts;
@@ -1716,6 +1818,7 @@ pub const SCENES: &[super::Scene] = &[
             open_path: None,
             actions: vec![],
             can_export_draft: Some(Fmt::YearHandoff),
+            recovery: None,
             quarantine: Some(Quarantine {
                 count: 2,
                 rows: vec![
@@ -2232,6 +2335,17 @@ mod transient_tests {
 #[cfg(test)]
 mod export_target_tests {
     /// A full report's CSV export is one ZIP of its tables: it can be opened and saved.
+    #[test]
+    fn blocked_export_uses_only_local_copy_and_source_labels() {
+        let data = serde_json::json!({"code":"report_freshness_blocked","message":"untrusted","details":{"sources":[{"source_label":"Wallet A","last_error_code":"secret"}]}});
+        let (key, action) = super::recovery(&data).unwrap();
+        assert_eq!(key, "reports:files.error.refresh");
+        assert!(matches!(action,super::Recovery::Sources(labels) if labels==["Wallet A"]));
+        assert!(matches!(
+            super::recovery(&serde_json::json!({"code":"custody_quantity_unresolved"})),
+            Some((_, super::Recovery::Review))
+        ));
+    }
     #[test]
     fn a_report_zip_is_a_supported_target() {
         let p = std::path::Path::new("/x/kassiber-report-2026.zip");
