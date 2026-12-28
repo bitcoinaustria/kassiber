@@ -568,9 +568,26 @@ fn quantity_issues(conn: &Connection, id: &str) -> Result<Vec<Value>> {
             .with_details(dict([("profile_id",s(id)),("operation",s("read_journal_quantity_issues")),("error_type",s("OperationalError"))])))
 }
 
-const CAPITAL_GAINS_SQL: &str = "SELECT je.id AS journal_entry_id,je.occurred_at,w.label AS wallet,je.transaction_id,je.entry_type,je.asset,ABS(je.quantity) AS quantity,COALESCE(je.proceeds,0) AS proceeds,COALESCE(je.cost_basis,0) AS cost_basis,COALESCE(je.gain_loss,0) AS gain_loss,COALESCE(je.description,'') AS description,je.at_category,je.at_kennzahl,je.capital_gains_type FROM journal_entries je JOIN wallets w ON w.id=je.wallet_id LEFT JOIN transactions t ON t.id=je.transaction_id WHERE je.profile_id=? AND je.entry_type IN ('disposal','income') AND COALESCE(t.taxability_override,1)!=0 AND COALESCE(je.at_category,'')!='neu_swap' ORDER BY je.occurred_at ASC,je.created_at ASC,je.id ASC";
+// Only the proof PDF (?2) uses the journal's decimal text. Keep the
+// original numeric column types for ordinary exports and summary reads.
+const CAPITAL_GAINS_SQL: &str = "
+    SELECT je.id AS journal_entry_id,je.occurred_at,w.label AS wallet,je.transaction_id,
+           je.entry_type,je.asset,ABS(je.quantity) AS quantity,
+           COALESCE(CASE WHEN ?2 THEN NULLIF(je.proceeds_exact,'') END,je.proceeds,0) AS proceeds,
+           COALESCE(CASE WHEN ?2 THEN NULLIF(je.cost_basis_exact,'') END,je.cost_basis,0) AS cost_basis,
+           COALESCE(CASE WHEN ?2 THEN NULLIF(je.gain_loss_exact,'') END,je.gain_loss,0) AS gain_loss,
+           COALESCE(je.description,'') AS description,je.at_category,je.at_kennzahl,je.capital_gains_type
+    FROM journal_entries je JOIN wallets w ON w.id=je.wallet_id
+    LEFT JOIN transactions t ON t.id=je.transaction_id
+    WHERE je.profile_id=?1 AND je.entry_type IN ('disposal','income')
+      AND COALESCE(t.taxability_override,1)!=0 AND COALESCE(je.at_category,'')!='neu_swap'
+    ORDER BY je.occurred_at ASC,je.created_at ASC,je.id ASC";
 
-fn capital_gains_rows(conn: &Connection, profile: &Value) -> Result<(Option<String>, Vec<Value>)> {
+fn capital_gains_rows(
+    conn: &Connection,
+    profile: &Value,
+    proof_pdf: bool,
+) -> Result<(Option<String>, Vec<Value>)> {
     let database: Option<String> = conn
         .query_row(
             "SELECT value FROM settings WHERE key='database_instance_id'",
@@ -578,7 +595,7 @@ fn capital_gains_rows(conn: &Connection, profile: &Value) -> Result<(Option<Stri
             |r| r.get(0),
         )
         .ok();
-    let result = rows(conn, CAPITAL_GAINS_SQL, [text(profile, "id")])?;
+    let result = rows(conn, CAPITAL_GAINS_SQL, (text(profile, "id"), proof_pdf))?;
     validate_capital_identity(database.as_deref(), !result.is_empty())?;
     Ok((database, result))
 }
@@ -602,15 +619,11 @@ fn validate_capital_identity(database: Option<&str>, nonempty: bool) -> Result<(
 }
 
 fn capital_gains(conn: &Connection, profile: &Value) -> Result<Value> {
-    capital_gains_with(conn, profile, float).map(Value::List)
+    capital_gains_with(conn, profile, false).map(Value::List)
 }
 
-fn capital_gains_with(
-    conn: &Connection,
-    profile: &Value,
-    amount: fn(&Decimal) -> Result<Value>,
-) -> Result<Vec<Value>> {
-    let (database, mut result) = capital_gains_rows(conn, profile)?;
+fn capital_gains_with(conn: &Connection, profile: &Value, proof_pdf: bool) -> Result<Vec<Value>> {
+    let (database, mut result) = capital_gains_rows(conn, profile, proof_pdf)?;
     for row in &mut result {
         let db = database
             .as_deref()
@@ -636,7 +649,16 @@ fn capital_gains_with(
         }
         replace(row, "explanation_reference", reference);
         replace(row, "quantity_msat", Value::Int(quantity.into()));
-        replace(row, "quantity", amount(&btc(quantity)?)?);
+        let units = btc(quantity)?;
+        if proof_pdf {
+            replace(row, "quantity", s(units.to_string()));
+            for key in ["proceeds", "cost_basis", "gain_loss"] {
+                let exact = decimal(value(row, key))?;
+                replace(row, key, s(exact.to_string()));
+            }
+        } else {
+            replace(row, "quantity", float(&units)?);
+        }
     }
     Ok(result)
 }

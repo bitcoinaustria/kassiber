@@ -323,7 +323,7 @@ pub(super) fn context(
     let inventory = inventory(conn, &id, wallet_id)?;
     let summary = summary::report(conn, workspace, profile, args)?;
     // The guest sums decimal amounts before display rounding. Keep the
-    // decimal through holdings, capital quantities and chart history.
+    // decimal through holdings, capital rows and chart history.
     let amount: fn(&Decimal) -> Result<Value> = if proof_pdf {
         |d| Ok(s(d.to_string()))
     } else {
@@ -333,7 +333,7 @@ pub(super) fn context(
         conn, profile, true, false, amount,
     )?)
     .to_vec();
-    let mut capital = capital_gains_with(conn, profile, amount)?;
+    let mut capital = capital_gains_with(conn, profile, proof_pdf)?;
     if let Some(wallet) = &wallet {
         portfolio.retain(|r| text(r, "wallet") == wallet.label);
         capital.retain(|r| text(r, "wallet") == wallet.label);
@@ -379,6 +379,45 @@ pub(super) fn context(
 #[cfg(test)]
 mod aggregate_tests {
     use super::*;
+
+    #[test]
+    fn proof_capital_prefers_exact_fiat_and_falls_back_only_when_absent() {
+        let conn = crate::same_time_rate_book();
+        conn.execute_batch(
+            "INSERT INTO settings(key,value) VALUES('database_instance_id','0123456789abcdef0123456789abcdef');
+             INSERT INTO journal_entries(id,workspace_id,profile_id,transaction_id,wallet_id,
+                 occurred_at,entry_type,asset,quantity,proceeds,cost_basis,gain_loss,
+                 proceeds_exact,cost_basis_exact,gain_loss_exact,created_at)
+             SELECT id,workspace_id,profile_id,id,wallet_id,occurred_at,'disposal',asset,-amount,
+                 2.675,4.125,-1.45,'2.67499999999999999','4.12500000000000001','-1.45000000000000002',
+                 created_at FROM transactions WHERE id='x';",
+        )
+        .unwrap();
+        let profile = rows(&conn, "SELECT * FROM profiles", []).unwrap().remove(0);
+        let amounts = |proof_pdf| {
+            let rows = capital_gains_with(&conn, &profile, proof_pdf).unwrap();
+            ["proceeds", "cost_basis", "gain_loss"].map(|key| value(&rows[0], key).clone())
+        };
+        assert_eq!(
+            amounts(true),
+            [
+                s("2.67499999999999999"),
+                s("4.12500000000000001"),
+                s("-1.45000000000000002")
+            ]
+        );
+        let legacy = [2.675, 4.125, -1.45].map(Value::Float);
+        assert_eq!(amounts(false), legacy);
+        conn.execute_batch(
+            "UPDATE journal_entries SET proceeds_exact='',cost_basis_exact=NULL,gain_loss_exact=NULL",
+        )
+        .unwrap();
+        assert_eq!(amounts(true), [s("2.675"), s("4.125"), s("-1.45")]);
+        conn.execute_batch("UPDATE journal_entries SET proceeds_exact='invalid'")
+            .unwrap();
+        assert!(capital_gains_with(&conn, &profile, true).is_err());
+        assert_eq!(amounts(false), legacy);
+    }
 
     #[test]
     fn proof_capital_keeps_the_smallest_unit_and_plain_exports_keep_floats() {
