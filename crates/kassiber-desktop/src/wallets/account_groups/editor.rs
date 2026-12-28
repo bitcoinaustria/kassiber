@@ -261,7 +261,7 @@ fn row_for(e: &Editor, c: &Account, tk: &Tk) -> El {
         .px(tk.r(0.75))
         .gap(tk.r(0.625))
         .radius(tk.r(0.5))
-        .child(ui::checkbox_box(tk, selected, c.available))
+        .child(crate::ui::check_box(tk, selected).opacity(if c.available { 1.0 } else { 0.5 }))
         .child(
             revealed(c.name.clone(), Cut::Middle)
                 .font(tk.tsm(500.))

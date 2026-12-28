@@ -282,6 +282,7 @@ fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
 
 fn poll_app(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     app.clock = clock;
+    let toasts = (app.toasts.len(), app.next_toast);
     let held = toastopen::poll(app, tx);
     let before = app.toasts.len();
     app.toasts.retain(|t| t.until > clock);
@@ -327,6 +328,10 @@ fn poll_app(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     changed |= shell::skip_link_poll(app, tx);
     changed |= shell::search::poll(app, tx);
     changed |= nav::poll(app, tx);
+    // A toast no press caused still rises into its corner, and new figures still roll.
+    if std::mem::take(&mut app.figures_moved) | (toasts != (app.toasts.len(), app.next_toast)) {
+        tx.animated();
+    }
     font_smoothing_flag(tx);
     changed
 }

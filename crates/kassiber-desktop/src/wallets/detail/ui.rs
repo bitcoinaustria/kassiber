@@ -243,34 +243,6 @@ pub fn group(tk: &Tk, items: Vec<El>) -> El {
     col().w_full().gap(tk.r(0.5)).children(items)
 }
 
-/// shadcn `Checkbox`: a 1 rem `rounded-[4px] border-input` box, `bg-primary` with a check when
-/// on. `toggle` runs on press; the row around it names it.
-pub fn checkbox_box(tk: &Tk, on: bool, enabled: bool) -> El {
-    let b = row()
-        .size(tk.r(1.0), tk.r(1.0))
-        .center()
-        .radius(tk.r(0.25))
-        .opacity(if enabled { 1.0 } else { 0.5 });
-    if on {
-        b.fill(tk.primary)
-            .child(ic(&I::CHECK, tk.r(0.875), tk.primary_fg))
-    } else {
-        b.border(1.0, tk.input)
-            .border_layout()
-            .fill(if tk.dark {
-                tk.input.alpha(tk.input.a * 0.3)
-            } else {
-                Color::TRANSPARENT
-            })
-            .box_shadow(Shadow {
-                y: 1.0,
-                blur: 2.0,
-                color: Color::BLACK.alpha(0.05),
-                ..Shadow::default()
-            })
-    }
-}
-
 /// A `<label>` row holding a checkbox and its texts: a checkbox control named `name`.
 pub fn checkbox_row(
     tk: &Tk,
@@ -291,7 +263,11 @@ pub fn checkbox_row(
         .label(name.to_owned())
         .focusable(enabled)
         .disabled(!enabled)
-        .child(checkbox_box(tk, on, enabled).mt(tk.r(0.125)))
+        .child(
+            crate::ui::check_box(tk, on)
+                .opacity(if enabled { 1.0 } else { 0.5 })
+                .mt(tk.r(0.125)),
+        )
         .child(content);
     if enabled {
         r = r.on_press(toggle);
