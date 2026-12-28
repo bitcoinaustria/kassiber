@@ -338,3 +338,18 @@ fn context_reports_require_their_filename_but_named_columns_do_not() {
     );
     assert_eq!(table[0][1], "transfer direction");
 }
+
+#[test]
+fn uphold_movements_compare_exact_quantities_across_decimal_scales() {
+    let parse = |destination: &str, origin: &str, kind: &str| {
+        read(Source::Uphold, &format!(
+            "Date,Destination Amount,Destination Currency,Fee Amount,Fee Currency,Id,Origin Amount,Origin Currency,Status,Type\n2024-01-03,{destination},BTC,,,example,{origin},BTC,completed,{kind}\n"
+        ))
+    };
+    for (label, kind) in [("in", "deposit"), ("out", "withdrawal")] {
+        let rows = parse("1.0", "1", label).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].data["kind"], kind);
+        assert!(parse("1", "1.00000000001", label).is_err());
+    }
+}

@@ -41,9 +41,10 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
     if let ("deposit" | "withdrawal", Some(a), Some(b)) =
         (label.as_str(), &pair.incoming, &pair.outgoing)
     {
-        if a.asset != b.asset || a.qty != b.qty || pair.charge.is_some() {
+        if a.asset != b.asset || pair.charge.is_some() {
             return Err(AMOUNT);
         }
+        validation::equal(&decimal(&a.qty)?, &decimal(&b.qty)?)?;
         return legacy::movement(pair.at, label == "deposit", pair.incoming, None)
             .map(|e| e.reference(pair.id));
     }
