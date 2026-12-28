@@ -29,7 +29,7 @@ pub(super) fn prepare(conn: &Connection, profile: &Value, args: &Value) -> Resul
         Some(austrian::normalize_tax_year(raw)?)
     };
     // The identity check and its refusal are the capital-gains read's.
-    capital_gains_rows(conn, profile)?;
+    capital_gains_rows(conn, profile, false)?;
     let country = kassiber_pytext::lower(&text(profile, "tax_country"));
     let austria = crate::country::austrian(&country);
     let zone = crate::country::zone(&country);
