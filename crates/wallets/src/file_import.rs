@@ -728,7 +728,7 @@ struct Record {
     /// The stored transactions a held row may repeat, or is like.
     repeats: Vec<String>,
     /// The ledger row that books this provider movement back, set only by
-    /// the Kraken API sync (`exchange_api::reversed`); the marker of any
+    /// native Kraken readers (`exchange_api::reversed`); the marker of any
     /// other input is stripped (`generic_json::REVERSED_BY`).
     reversed_by: Option<String>,
     /// [`FEE_INCLUSIVE_REPAIR`]: a stored copy from this format may take the
@@ -2088,7 +2088,7 @@ fn with_learned(
     generic_json::dump(&raw)
 }
 
-/// Marks a record of the Kraken API sync as booked back by the ledger row
+/// Marks a native Kraken record as booked back by the ledger row
 /// `by`: the flag its import honours, and the raw marker `normalize`
 /// stripped from every input.
 fn mark_reversed(record: &mut Record, by: &str) -> Result<(), AppError> {

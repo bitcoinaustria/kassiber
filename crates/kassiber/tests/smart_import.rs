@@ -4131,6 +4131,31 @@ fn of_equal_rows_in_a_tax_tools_export_the_first_counts_and_the_others_wait() {
 }
 
 #[test]
+fn kraken_ledger_drop_excludes_a_returned_deposit_on_first_import_or_update() {
+    let first = "txid,refid,time,type,subtype,aclass,asset,amount,fee,balance\n\
+        D1,R1,2024-01-03 10:00:00,deposit,,currency,XXBT,0.02,0,0.02\n";
+    let both = format!("{first}D2,R1,2024-01-04 10:00:00,deposit,,currency,XXBT,-0.02,0,0\n");
+    for update in [false, true] {
+        let desk = fresh_book();
+        let path = desk.base_path().join("spot-ledgers.csv");
+        if update {
+            fs::write(&path, first).unwrap();
+            import(&desk, json!([path]), json!([]));
+            assert_eq!(counted(&desk), (1, 2_000_000_000));
+        }
+        fs::write(&path, &both).unwrap();
+        let (plan, args) = folder_plan(&desk, &path);
+        assert_eq!(plan["decisions"], json!([]), "{plan}");
+        assert_eq!(plan["items"][0]["format"], "kraken_csv", "{plan}");
+        let result = apply_folder(&desk, &args);
+        assert_eq!(result["kind"], APPLY, "{result}");
+        assert_eq!(counted(&desk), (0, 0), "{result}");
+        assert_eq!(desk.connection().query_row(
+            "SELECT count(*) FROM transactions WHERE excluded=1 AND json_extract(raw_json,'$._kassiber_reversed_by') IS NOT NULL", [], |row| row.get::<_, i64>(0)).unwrap(), 2);
+    }
+}
+
+#[test]
 fn kraken_spot_ledger_imports_execution_and_movement_once() {
     let desk = fresh_book();
     let csv = include_str!("../../../docs/exchanges/samples/kraken/spot-ledgers.csv");
