@@ -16,7 +16,7 @@ use crate::ui::{Cut, ic, oneline};
 
 /// `enabled`: everywhere the panel can be but the full assistant page (the assistant itself).
 fn enabled(app: &App) -> bool {
-    super::hosts_panel(app) && !super::owns(app.route.path())
+    app.prefs.ai_features && super::hosts_panel(app) && !super::owns(app.route.path())
 }
 
 /// `showAssistant`: the panel is shown with the assistant as one of its tabs.

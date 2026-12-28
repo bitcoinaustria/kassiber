@@ -5,8 +5,8 @@
 //! local parse: nothing is persisted, nothing leaves the machine) and shows what would import:
 //! the "N of M rows ready" badge, an error-count badge, the recognised columns, up to five
 //! normalised rows (date, type, amount, value; amounts blurred by the privacy modes), and the
-//! first three row-numbered problems. Unrecognised columns steer to the template instead.
-//! `blocks_submit` is the web's `onBlockSubmitChange` value: the dialog's import button stays
+//! first three row-numbered problems. A file whose columns are not the template's opens the
+//! column matcher (`wallets::columns`) in the dialog's place. `blocks_submit` is the web's `onBlockSubmitChange` value: the dialog's import button stays
 //! disabled until the preview is confident, error-free and has rows.
 
 use std::collections::VecDeque;
@@ -19,12 +19,13 @@ use crate::i18n::{Lang, lang, t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::{ic, sensitive};
+use crate::wallets::columns::Source as Table;
 
 /// The file the preview reads (`GenericLedgerPreviewSource`).
 #[derive(Clone, Debug)]
 pub struct Source {
     pub filename: String,
-    pub bytes_b64: String,
+    pub bytes_base64: String,
     /// False for a browser-picked file the daemon cannot read by path: previewable, not importable.
     pub importable: bool,
 }
@@ -67,7 +68,7 @@ pub fn set_source(app: &mut App, source: Option<Source>) {
     app.wallets.add.form.amount_includes_fee = None;
     let Some(src) = source else { return };
     let generation = st.generation;
-    let args = json!({ "filename": src.filename, "source_bytes_base64": src.bytes_b64 });
+    let args = json!({"filename": src.filename, "source_bytes_base64": src.bytes_base64});
     if app
         .send("ui.wallets.ledger_preview", args, "wallets.ledger.preview")
         .is_some()
@@ -128,6 +129,27 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             st.data = Some(r.data.clone());
         }
     }
+    if r.error.is_none() && r.data["confident"] == false {
+        match_columns(app);
+    }
+}
+
+/// Another table than the template: its columns are matched on their own page, for the wallet
+/// the dialog was opened for.
+fn match_columns(app: &mut App) {
+    let source = app.wallets.add.ledger.source.as_ref();
+    let Some(source) = source
+        .filter(|s| s.importable)
+        .map(|s| Table::File(s.filename.clone()))
+    else {
+        return;
+    };
+    if !app.ov.add_open || super::submitting(app) {
+        return;
+    }
+    let wallet = super::history_target(app).and_then(|w| Some(w["id"].as_str()?.to_owned()));
+    super::close(app);
+    crate::wallets::columns::open(app, source, wallet);
 }
 
 /// Headless runs: wait for the preview read.
@@ -264,41 +286,6 @@ pub fn view(app: &App, tk: &Tk) -> Option<El> {
         );
     }
     let d = st.data.as_ref()?;
-    if d.get("confident").and_then(Value::as_bool) == Some(false) {
-        // `border-amber-500/40 bg-amber-500/5 text-amber-700 dark:text-amber-400`.
-        let amber = rune::color::hex("#f59e0b").expect("hex");
-        let ink = rune::color::hex(if tk.dark { "#fbbf24" } else { "#b45309" }).expect("hex");
-        return Some(
-            col()
-                .key("ledger-preview-unrecognized")
-                .w_full()
-                .px(tk.r(0.75))
-                .py(tk.r(0.5))
-                .gap(tk.r(0.25))
-                .radius(tk.r(0.375))
-                .border(1.0, amber.alpha(0.4))
-                .border_layout()
-                .fill(amber.alpha(0.05))
-                .child(
-                    row()
-                        .gap(tk.r(0.5))
-                        .center_y()
-                        .child(ic(&I::TRIANGLE_ALERT, tk.r(1.0), ink).a11y_hidden())
-                        .child(
-                            text(t("connections:add.genericLedger.preview.notRecognized"))
-                                .font(tk.txs(500.0))
-                                .color(ink),
-                        ),
-                )
-                .child(
-                    text(t("connections:add.genericLedger.preview.notRecognizedHint"))
-                        .font(tk.txs(400.0))
-                        .color(ink)
-                        .wrap()
-                        .w_full(),
-                ),
-        );
-    }
     let lang = lang();
     let hidden = app.prefs.hide_sensitive();
     let mapped = num(d, "mapped") as usize;

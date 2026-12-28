@@ -9,8 +9,13 @@
 //!   the quarantine cause panel, the waiting list, the fix and proposal dialogs).
 //! - `reconcile` / `tools`: Reconcile's two modes (Reconcile.tsx, ToolCrossCheck.tsx).
 
+pub(crate) const REVIEW_QUEUE: &str =
+    "/transactions?period=all&quick=review_queue#transactions-table";
+
+mod batch;
 mod cards;
 mod dialogs;
+mod transfer;
 pub(crate) use dialogs::tax_delta;
 mod inbox;
 pub(crate) mod kit;
@@ -31,6 +36,7 @@ use crate::theme::Tk;
 /// An open popover or menu of this area (one at a time).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Popup {
+    Checks,
     /// An `InfoNote` by its button key.
     Info(String),
     /// A cause card's unit select (by cause key).
@@ -117,6 +123,17 @@ pub fn on_leave(app: &mut App, from: &str) {
             app.review.rc = reconcile::State::default();
         }
         app.review.tools.file_error = None;
+    }
+}
+
+/// The price download rebuilds journals inside the daemon, without a separate
+/// processing job for the Review screen to observe.
+pub(crate) fn prices_loaded(app: &mut App) {
+    if app.route.path() == "/review" {
+        let scope = app.expected_scope().to_string();
+        if app.review.scope == scope {
+            state::refetch_all(app);
+        }
     }
 }
 
@@ -263,3 +280,32 @@ pub fn toggle(app: &mut App, p: Popup) {
 /// Named states for `--scene` (headless snapshots and the parity harness); prefix names with
 /// `review-`.
 pub const SCENES: &[crate::app::Scene] = scenes::SCENES;
+pub(crate) use scenes::scene_after_import;
+
+/// Localize the day without changing the source's time zone or precision.
+fn display_date(raw: &str) -> String {
+    if crate::format::is_unknown_time(raw) {
+        return crate::i18n::t("journals:review.unknownDate");
+    }
+    let Some(day) = crate::format::Day::parse(raw) else {
+        return raw.to_owned();
+    };
+    let date = day.long_ui();
+    match raw.get(10..) {
+        Some("") => date,
+        Some(rest) if rest.starts_with(['T', ' ']) => {
+            let time = &rest[1..];
+            if let Some(utc) = time.strip_suffix('Z') {
+                let clock = if utc.len() == 8 {
+                    utc.strip_suffix(":00").unwrap_or(utc)
+                } else {
+                    utc
+                };
+                format!("{date} · {clock} UTC")
+            } else {
+                format!("{date} · {time}")
+            }
+        }
+        _ => raw.to_owned(),
+    }
+}

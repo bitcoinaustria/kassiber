@@ -425,10 +425,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     page::view(app, cx, tk, layer)
 }
 
-/// The panel exists at all (`AssistantLayout` mounts only with AI features on); otherwise
-/// `txdetail` keeps drawing its details on its own, as before.
+/// The side panel belongs to the book. Only its chat tab requires AI.
 pub fn hosts_panel(app: &App) -> bool {
-    app.prefs.ai_features && !app.locked
+    !app.locked
 }
 
 fn on_assistant_page(app: &App) -> bool {
@@ -461,7 +460,7 @@ fn detail_only(app: &App) -> bool {
 pub fn tabs(app: &App) -> Vec<Front> {
     let mut v = Vec::new();
     let page = detail_only(app);
-    if app.assistant.tab_open && !page {
+    if app.prefs.ai_features && app.assistant.tab_open && !page {
         v.push(Front::Assistant);
     }
     if app.prefs.developer_tools && !page {
@@ -550,17 +549,14 @@ pub fn hide_panel(app: &mut App) {
     app.detail.add_open = false;
 }
 
-/// Whether the title-bar side-panel button shows: wherever the panel can be (AI features on),
-/// except on the full assistant page while the panel has nothing but the assistant to offer
-/// (the web hides the toggle there; it returns once a transaction or a surface is a tab).
+/// The full assistant page can only show a detail tab beside itself.
 pub fn toggle_available(app: &App) -> bool {
     hosts_panel(app) && (!on_assistant_page(app) || !tabs(app).is_empty())
 }
 
 /// ⌘I / Ctrl+I and the title-bar side-panel button (owner's request, replacing the web's
 /// assistant-only toggle): hide the whole panel when it is shown; otherwise show it again with
-/// the tab that was in front. With no tab to come back to it opens on the Assistant. On the full
-/// assistant page the panel holds only other tabs, so there it shows them or does nothing.
+/// the tab that was in front. With no tab it opens chat if enabled, otherwise local shortcuts.
 pub fn toggle_side_panel(app: &mut App, tx: &mut Tx) {
     if !hosts_panel(app) {
         return;
@@ -571,7 +567,7 @@ pub fn toggle_side_panel(app: &mut App, tx: &mut Tx) {
     }
     // While a page holds the column the panel is out of view, so the toggle shows it (the
     // page gives the column back) rather than closing something unseen.
-    if column_claimed(app) {
+    if app.prefs.ai_features && column_claimed(app) {
         open_panel(app);
         app.assistant.draft.focused = true;
         return;
@@ -580,11 +576,12 @@ pub fn toggle_side_panel(app: &mut App, tx: &mut Tx) {
     match toggle_step(panel_shown(app), has_tabs, on_assistant_page(app)) {
         Toggle::Hide => hide_panel(app),
         Toggle::Nothing => {}
-        Toggle::OpenAssistant => {
+        Toggle::OpenAssistant if app.prefs.ai_features => {
             open_panel(app);
             app.assistant.draft.focused = true;
         }
-        Toggle::Restore => {
+        Toggle::Restore | Toggle::OpenAssistant => {
+            release_column(app);
             app.assistant.menu = None;
             app.prefs.right_panel_open = true;
             if front(app) == Some(Front::Assistant) {
@@ -1054,6 +1051,9 @@ pub fn reset(app: &mut App) {
 
 /// `openAssistantPanel`: the assistant tab, in front, in a shown panel.
 pub fn open_panel(app: &mut App) {
+    if !app.prefs.ai_features {
+        return;
+    }
     release_column(app);
     app.assistant.tab_open = true;
     set_front(app, Front::Assistant);
@@ -1168,7 +1168,7 @@ pub fn gap_focus(gap_id: &str, started: Option<&str>, book: chat::Book) -> Optio
 /// (`panel::open_surface`). With no record loaded it only opens the panel; on the assistant
 /// page, where the panel is not offered, it does nothing.
 pub fn open_about_detail(app: &mut App) {
-    if app.route.path() == "/assistant" {
+    if !app.prefs.ai_features || app.route.path() == "/assistant" {
         return;
     }
     let record = app.detail.open.as_ref().and_then(|o| o.record.clone());

@@ -77,20 +77,18 @@ The desktop translates their stable codes. See [i18n.md](i18n.md) for the
 translation workflow and [i18n-glossary.md](i18n-glossary.md) for Austrian
 German terminology and the informal `du` register.
 
-The shell assistant opens in the right panel, laid out after T3 Code's: it
-docks beside the page, which keeps working at its width minus the panel's (at
-least 480px), and carries a tab per open thing: the assistant, the panel's own
-surfaces, and open transactions' details, which open as tabs instead of a
-second sheet. Every tab shares one width, dragged at the panel's left edge,
-so switching tabs resizes neither the panel nor the page and does not fold or
-unfold the side nav. The surfaces are the review queue (the causes the journals hold
-transactions for, transfers still to match, and journals waiting to be
-processed, read with the same daemon calls as the Review screen and the
-sidebar's Review badge), Changes (recent edit history as a diff, with undo, from
-the Activity page's history read) and Logs (a live tail of the redacted
-in-memory log). Changes and Logs open only while developer tools are on,
-like their pages, and close when they are turned off. A surface reads
-nothing until it is opened. A transaction a page opens is that page's
+The button next to the lock in the upper right and Mod+I toggle the side
+panel. They work with **Use the assistant** turned off. The panel restores
+the last available tab, including any open transaction and unsaved edits.
+With no tab to restore, it opens the assistant if enabled. Otherwise
+**Quick access** offers Review (Q), Smart Import (I) and Transactions (T).
+Choosing a page closes Quick access. The chat tab and composer stay hidden
+and the panel makes no AI requests while the assistant is off.
+
+The panel docks beside the page and gives the page at least 480 pt.
+Review opens its full page. Changes (recent edit history with undo) and
+Logs (the redacted in-memory log) open as tabs only with developer tools
+on. Turning developer tools off closes those tabs. A transaction a page opens is that page's
 preview tab (in italics), replaced by the next one the page opens. Double-click
 the tab or right-click it and choose **Pin tab** to keep it open. Shift+F10
 opens the same menu on a focused tab. Choose **Close tab** to close either a
@@ -102,13 +100,8 @@ only that tab. `+` in the tab bar adds a surface, and a panel whose last tab
 closed shows a launcher of them instead. Each launcher row answers to a
 single key (A for the assistant, Q for the review queue, H for Changes, L for
 Logs, D for the latest detail) while no field, dialog or menu has the
-keyboard; a row that cannot open says why. The title-bar toggle shows and
-hides the panel and keeps all its tabs, including transaction details and
-their unsaved edits, for when it reopens; explicitly closing a detail that
-opened the panel closes it again. Reopening does not repeat a public graph
-lookup: it needs another explicit ask. Mod+I shows the panel with the
-assistant in front, brings it forward from another tab, or hides the panel
-while the assistant is in view. The tab bar's maximize button gives the
+keyboard. Closing a detail that opened the panel closes it again.
+Reopening a tab does not repeat a public graph lookup. The tab bar's maximize button gives the
 panel the whole page column; the page stays mounted underneath. Details
 remember one width and the assistant and the surfaces another, dragged from
 the panel's left edge. Below 1024px the panel is a sheet over the page instead: it slides in
@@ -618,7 +611,7 @@ search reads. Locking closes the palette and clears its query and results.
 
 On macOS, the **Wallet** menu opens **Import Wallet** (⌘⇧A) for a public
 descriptor, **Add Connection** for the source chooser and **Import from
-File** (⌘⇧I) for file formats. In an open wallet, use **Transactions**
+File** (⌘⇧I) for the Smart Import file picker. In an open wallet, use **Transactions**
 (⌘⇧T), **Coins** (⌘⇧C) and **Details** (⌘⇧D) to switch tabs. Windows and
 Linux use Ctrl in place of ⌘ for these shortcuts.
 
@@ -1783,10 +1776,17 @@ one asks first. The
 pages with the remaining full tools (Journals, Reconcile and
 Source Funds) sit under Extras above the calculators; the fold opens and is
 marked whenever one of its pages is open, however you got there.
-**Moves between your wallets** comes first, because linking a move often
-clears a quarantine cause with it. **Can't be booked yet** holds the
+**Review** lets you answer the first three questions from the current Smart
+Import receipt directly. The remaining questions open in Smart Import.
+It then shows transfers, since linking a move can also resolve a quarantine. The **Tools** menu opens Smart Import, the transaction review
+queue, manual linking, address checks and tax export comparisons. The clock
+opens routine report blockers. Processing failures and transaction-specific
+fixes stay visible during rechecks. **Can't be booked yet** holds the
 quarantine causes, as [custody resolution](custody-resolution.md#why-a-transaction-is-quarantined)
-describes, with the journal freshness warning above them. Each cause card
+describes, with the journal freshness warning above them. Report blockers
+and causes affecting more transactions come first. Pending confirmations
+come last. Several missing spot prices share one expandable card with
+[automatic Kraken prices](price-history.md) and manual entry. Each cause card
 keeps the full instruction behind its info button where its buttons already
 say what to do. Each card lists its
 transactions folded to three, with one Show more that shows the rest of the
@@ -1801,28 +1801,25 @@ was read. Rate fields and their confirmation name each transaction's own
 asset, including when a cause holds several assets. Up to 50 typed prices go
 through one previewed step as
 `price_override` operations, each saved as exact and revertible from the
-transaction's history. **Moves between your wallets** lists the transfer
-and swap candidates from `ui.transfers.suggest` as table rows with the same
-edges in every row: the date, the route between the two wallets with their
-rails' logos (chain, Lightning, Liquid), one amount with the fee under it
-(instead of the fee, what arrived, for a swap into another asset or when no
-positive fee is left, as when more came in than left), and what linking records:
-a plain transfer quietly, a Bitcoin swap or a swap into another asset (Different asset) as a chip with its default
-treatment (tax-neutral carrying value or taxable), with how sure the match is.
-The rows size themselves by the list's width, not the window's, so a docked
-assistant gets the narrow layout: two lines, with the route and amount above
-the date, kind and buttons. A long wallet name is cut short with the full name
-on hover.
+transaction's history.
+
+Review shows one open transfer question with the two wallets, amounts,
+matching evidence and any fee. **Later** moves it to the end of this visit's
+queue without recording a decision. Several eligible transfers share a
+summary. With no exceptions, it shows the date range and totals each side
+only if the amounts are known and use the same asset. **Edit selection**
+opens the list in pages of 20. Tick or untick matches across pages. Closing
+the list clears the selection. **Preview** requires every selected match to
+still qualify. The menu can also set selected suggestions aside.
 The decision status masks wallet names while sensitive details are hidden.
 An exact match without competitors has Link, which links it with its default
 kind and policy, or a matching rule's; a likely match or one with competitors
 has Review…, which opens Link manually on its send with the alternatives as the
 choice. A menu holds Not my transfer, which sets it aside, and Choose another
-receipt. **Link N exact matches** previews up to 250 of them in one step: the
+receipt. **Preview** shows up to 250 matches in one step, including the
 routes with their amounts, the transactions on hold and the tax by year, before
 and after. The core names the matches (`batch_kind` of `ui.transfers.suggest`
-with `batch: true`); Review and Transfers share the button's step and its
-preview. A match the owner unlinked before is never among them, nor is a
+with `batch: true`). Review and Transfers use the same preview. A match the owner unlinked before is never among them, nor is a
 taxable or competing one or an ownership proof; those are linked one at a time.
 The confirmation applies [exactly the preview](custody-resolution.md#a-batch-of-exact-matches). A decision can be undone for 20 seconds
 (`ui.transfers.unpair`, or `ui.transfers.dismissals.delete` for a dismissal).
@@ -1838,8 +1835,8 @@ candidates than are open. One number counts what is left: `ui.review.badges`
 The sidebar's Review badge, the bell and search show it, in red while a
 quarantine holds rows back from the reports, and so does Overview's readiness
 pill while a quarantine is open and nothing more pressing is. Stale journals
-with nothing else open show a dot. The side panel's Review queue counts
-causes and transactions as the screen does and opens Review; a dismissal is
+with nothing else open show a dot. The side panel's Review shortcut opens
+the same Review page. A dismissal is
 stored with an English reason whatever the app's language, like accepted and
 entered prices. `/quarantine` and `kassiber://quarantine`
 open Review, and the native menu's Review item keeps Quarantine's shortcut.

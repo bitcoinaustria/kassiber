@@ -517,9 +517,12 @@ fn tab_bar(app: &App, tk: &Tk, sheet: bool, layer: &mut Vec<El>) -> El {
 }
 
 /// The surfaces `+` and the launcher offer: (icon, label, key, available, why not).
-fn surfaces(app: &App) -> Vec<(&'static rune::Icon, String, &'static str, bool, String)> {
+type PanelChoice = (&'static rune::Icon, String, &'static str, bool, String);
+
+fn surfaces(app: &App) -> impl Iterator<Item = (usize, PanelChoice)> {
     let dev = app.prefs.developer_tools;
-    vec![
+    let ai = app.prefs.ai_features;
+    [
         (
             &I::SPARKLES,
             t("assistant:panel.title"),
@@ -555,7 +558,27 @@ fn surfaces(app: &App) -> Vec<(&'static rune::Icon, String, &'static str, bool, 
             app.detail.open.is_some(),
             t("assistant:panel.detailsHint"),
         ),
+        (
+            &I::FILE_UP,
+            t("connections:inbox.title"),
+            "I",
+            true,
+            String::new(),
+        ),
+        (
+            &I::CLIPBOARD_LIST,
+            t("nav:book.transactions"),
+            "T",
+            true,
+            String::new(),
+        ),
     ]
+    .into_iter()
+    .enumerate()
+    .filter(move |(i, (_, _, _, enabled, _))| {
+        // Keep the command numbers stable for menus, shortcuts and transaction tabs.
+        if ai { *i < 5 } else { *i != 0 && *enabled }
+    })
 }
 
 /// Opens surface `i`. Changes and Logs open as tabs of the panel; the review queue still opens
@@ -564,11 +587,20 @@ pub fn open_surface(a: &mut App, i: usize) {
     a.assistant.menu = None;
     a.detail.add_open = false;
     match i {
-        0 if a.route.path() != "/assistant" => {
+        0 if a.prefs.ai_features && a.route.path() != "/assistant" => {
             super::open_panel(a);
             a.assistant.draft.focused = true;
         }
-        1 => a.navigate("/review"),
+        1 | 5 | 6 => {
+            if !a.prefs.ai_features {
+                super::hide_panel(a);
+            }
+            a.navigate(match i {
+                5 => "/imports",
+                6 => "/transactions",
+                _ => "/review",
+            });
+        }
         2 => super::open_surface(a, Surface::Changes),
         3 => super::open_surface(a, Surface::Logs),
         4 if a.detail.open.is_some() => {
@@ -586,9 +618,7 @@ fn surface_for_key(app: &App, ev: &KeyEvent) -> Option<usize> {
         return None;
     }
     let k = s.to_ascii_uppercase();
-    surfaces(app)
-        .iter()
-        .position(|(_, _, key, ok, _)| *ok && *key == k)
+    surfaces(app).find_map(|(i, (_, _, key, ok, _))| (ok && key == k).then_some(i))
 }
 
 /// `AddSurfaceMenu` (`align="start" sideOffset={6} min-w-48`), its rows answering single keys.
@@ -596,7 +626,7 @@ fn add_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     let mut p =
         crate::ui::popup::Popup::menu("asst-add-surface", |s: &mut App| s.assistant.menu = None)
             .list_key("asst-add-menu");
-    for (i, (glyph, label, key, ok, hint)) in surfaces(app).into_iter().enumerate() {
+    for (i, (glyph, label, key, ok, hint)) in surfaces(app) {
         let mut r = row()
             .w_full()
             .px(tk.r(0.5))
@@ -653,8 +683,13 @@ fn add_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
 /// `RightPanelLauncher`: the panel without tabs; each row opens a surface by press, arrows and
 /// Return, or its key while no field or menu has the keyboard.
 fn launcher(app: &App, tk: &Tk) -> El {
+    let title = if app.prefs.ai_features {
+        "assistant:panel.launcherTitle"
+    } else {
+        "assistant:panel.quickAccess"
+    };
     let mut rows = col().w_full().gap(2.0);
-    for (i, (glyph, label, key, ok, hint)) in surfaces(app).into_iter().enumerate() {
+    for (i, (glyph, label, key, ok, hint)) in surfaces(app) {
         let mut r = row()
             .key(format!("asst-launch-{i}"))
             .w_full()
@@ -698,7 +733,7 @@ fn launcher(app: &App, tk: &Tk) -> El {
         .px(tk.r(1.5))
         .center()
         .role("group")
-        .label(t("assistant:panel.launcherTitle"))
+        .label(t(title))
         .focusable(true)
         .focus_group()
         .on_key(
@@ -716,7 +751,7 @@ fn launcher(app: &App, tk: &Tk) -> El {
                 .max_w(tk.r(20.0))
                 .py(tk.r(1.5))
                 .child(
-                    text(t("assistant:panel.launcherTitle"))
+                    text(t(title))
                         .font(tk.tsm(500.0))
                         .color(tk.fg)
                         .align(rune::Align::Center)
