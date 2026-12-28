@@ -405,7 +405,16 @@ pub(super) fn conflicts(
             }
         }
         if let Some(format) = screen.format {
-            if let Some(row) = free(same_economics(conn, wallet, format, r)?) {
+            let mut candidates = same_economics(conn, wallet, format, r)?;
+            if let Some(venue) = history::SwapVenue::of(&r.fields) {
+                candidates.retain(|row| {
+                    !history::SwapVenue::distinct(
+                        Some(&venue),
+                        history::SwapVenue::of(row).as_ref(),
+                    )
+                });
+            }
+            if let Some(row) = free(candidates) {
                 record(index, Conflict::Reidentified(row));
                 continue;
             }

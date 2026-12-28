@@ -4278,6 +4278,45 @@ fn history_files_book_exact_legs_in_csv_and_workbooks_and_repeat_cleanly() {
 }
 
 #[test]
+fn history_swaps_distinguish_venues_before_matching_equal_legs_and_fees() {
+    for (header, id, separate) in [
+        ("", "", false),
+        (",Tx ID", ",same-id", false),
+        ("", "", true),
+    ] {
+        let desk = fresh_book();
+        let first = format!("Type,Buy Quantity,Buy Asset,Sell Quantity,Sell Asset,Fee Quantity,Fee Asset,Wallet,Timestamp{header}\nTrade,1,ETH,2000,USDC,0.01,BNB,Account A,2024-01-03 12:00:00 +0000{id}\n");
+        let second = first.replace("Account A", "Account B");
+        let receipt = if separate {
+            one_by_one(&desk, &[&first]);
+            let path = desk.base_path().join("second.csv");
+            fs::write(&path, &second).unwrap();
+            import(&desk, json!([path]), json!([{"index":1,"wallet":"new"}]))
+        } else {
+            one_by_one(&desk, &[&first, &second])
+        };
+        assert_eq!(receipt["imported"], 3, "{receipt}");
+        assert_eq!(holding(&desk, "ETH"), 200_000_000_000);
+        assert_eq!(holding(&desk, "USDC"), -400_000_000_000_000);
+        let fees: i64 = desk
+            .connection()
+            .query_row(
+                "SELECT sum(fee) FROM transactions WHERE asset='BNB' AND kind='fee' AND excluded=0",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(fees, 2_000_000_000);
+        assert_eq!(counted(&desk).0, 6);
+        assert!(waiting(&desk).is_empty());
+        for file in [&second, &first] {
+            assert_eq!(one_by_one(&desk, &[file])["imported"], 0);
+        }
+        assert_eq!(counted(&desk).0, 6);
+    }
+}
+
+#[test]
 fn distinct_kucoin_executions_keep_both_swaps_and_third_asset_fees() {
     let desk = fresh_book();
     let first = "Filled Time,Order ID,Symbol,Side,Filled Amount,Filled Volume,Fee,Fee Currency,Tax\n2024-01-03 12:00:00,order-1,ETH-USDC,SELL,1,2000,0.01,KCS,0\n";

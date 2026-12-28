@@ -2,6 +2,7 @@
 //! the taxpayer, so most of it can be in the book from the accounts' own
 //! exports. An account is taken whole or not at all: one shared movement, or
 //! a wallet of its name, keeps all its rows out. Nothing is merged by guess.
+use super::super::history::SwapVenue;
 use super::super::{
     csv, database_error, fingerprint, integer_or_zero, lookup, query_fields, reviewed, string,
     table_match, text, Fields, Record,
@@ -339,6 +340,7 @@ struct Theirs {
     id: String,
     wallet: String,
     account: String,
+    venue: Option<SwapVenue>,
     exchange: Option<&'static str>,
     swap: bool,
     withdrawal: Option<RowAmounts>,
@@ -366,7 +368,9 @@ fn stored(conn: &Connection, filter: &str, scope: &str) -> Result<Vec<Theirs>, A
     let rows = query_fields(
         conn,
         &format!(
-            "SELECT t.id,t.wallet_id,t.occurred_at,t.direction,t.asset,t.amount,t.fee,t.kind,
+            "SELECT t.id,t.wallet_id,t.external_id,
+                    CASE WHEN t.kind IN ('swap','fee') AND t.external_id GLOB 'history_*' THEN t.raw_json END AS raw_json,
+                    t.occurred_at,t.direction,t.asset,t.amount,t.fee,t.kind,
                     t.counterparty,t.amount_includes_fee,t.pricing_external_ref,w.kind AS wallet_kind
              FROM transactions t JOIN wallets w ON w.id=t.wallet_id
              WHERE {filter} AND COALESCE(t.excluded,0)=0 ORDER BY t.occurred_at,t.rowid"
@@ -378,6 +382,7 @@ fn stored(conn: &Connection, filter: &str, scope: &str) -> Result<Vec<Theirs>, A
         if let Some(movement) = movement(fields)? {
             let account = string(fields, "counterparty");
             found.push(Theirs {
+                venue: SwapVenue::of(fields),
                 id: string(fields, "id"),
                 wallet: string(fields, "wallet_id"),
                 exchange: exchange(&string(fields, "wallet_kind")).or_else(|| exchange(&account)),
@@ -551,8 +556,8 @@ fn told_by_tables(
             let named = kind.and_then(exchange).or_else(|| exchange(&account));
             if kind.is_none() && matches!(string(fields, "kind").as_str(), "swap" | "fee") {
                 let reference = string(fields, "pricing_external_ref");
-                if !account.is_empty() && !reference.is_empty() {
-                    executions.insert(*at, (account, reference));
+                if !account.is_empty() {
+                    executions.insert(*at, (account, reference, SwapVenue::of(fields)));
                 }
             }
             names.insert(*at, named);
@@ -581,14 +586,15 @@ fn told_by_tables(
     };
     let pairs = pair_up(&ours, &theirs, |at, movement, other| {
         let their = &theirs[other];
-        // Distinct execution IDs from the same venue rule out a repeated
-        // swap before amount matching can consume either leg or its fee.
-        if !their.reference.is_empty()
-            && executions.get(&at).is_some_and(|(venue, id)| {
-                venue.eq_ignore_ascii_case(&their.account) && id != &their.reference
-            })
-        {
-            return false;
+        if let Some((account, id, venue)) = executions.get(&at) {
+            if SwapVenue::distinct(venue.as_ref(), their.venue.as_ref())
+                || account.eq_ignore_ascii_case(&their.account)
+                    && !id.is_empty()
+                    && !their.reference.is_empty()
+                    && id != &their.reference
+            {
+                return false;
+            }
         }
         match (movement.transfer, their.movement.transfer) {
             (false, false) => !apart(names[&at], their.exchange),

@@ -472,6 +472,29 @@ pub(super) fn identify(
     Ok(())
 }
 
+/// Only an explicit account in the original statement distinguishes
+/// venues. The book's editable counterparty is not evidence of this.
+#[derive(Clone)]
+pub(super) struct SwapVenue(Source, String);
+
+impl SwapVenue {
+    pub(super) fn of(fields: &super::Fields) -> Option<Self> {
+        let id = super::string(fields, "external_id");
+        let (prefix, _) = id.split_once(':')?;
+        let source = by_name(prefix.trim_end_matches("-swap"))?;
+        if !matches!(super::string(fields, "kind").as_str(), "swap" | "fee") {
+            return None;
+        }
+        let raw: Json = serde_json::from_str(&super::string(fields, "raw_json")).ok()?;
+        let account = raw["Exchange"].as_str()?.trim();
+        (!account.is_empty() && account != source.label()).then(|| Self(source, account.to_owned()))
+    }
+
+    pub(super) fn distinct(a: Option<&Self>, b: Option<&Self>) -> bool {
+        a.zip(b).is_some_and(|(a, b)| a.0 == b.0 && a.1 != b.1)
+    }
+}
+
 /// Compare a screened history record with its normalized legs. This is also
 /// valid for old imports without an independent transaction reference.
 pub(super) fn same_event(

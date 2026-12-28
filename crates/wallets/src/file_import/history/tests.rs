@@ -65,6 +65,34 @@ fn every_signature_has_a_working_example() {
 }
 
 #[test]
+fn swap_references_and_leg_ids_follow_the_account_across_reordered_exports() {
+    let header = "Type,Buy Quantity,Buy Asset,Sell Quantity,Sell Asset,Fee Quantity,Fee Asset,Wallet,Timestamp";
+    let row = |venue: &str| format!("Trade,1,ETH,2000,USDC,0.01,BNB,{venue},2024-01-03T10:00:00Z");
+    let ids = |a, b| {
+        let file = format!("{header}\n{}\n{}\n", row(a), row(b));
+        let rows = read(Source::BittyTax, &file).unwrap();
+        assert_eq!(rows.len(), 6);
+        rows.chunks_exact(3)
+            .map(|legs| {
+                let key = &legs[0].data["swap_ref"];
+                assert!(key.is_string());
+                assert_eq!(key, &legs[1].data["swap_ref"]);
+                let mut ids = vec![key.clone()];
+                ids.extend(legs.iter().map(|leg| leg.data["txid"].clone()));
+                ids
+            })
+            .collect::<Vec<_>>()
+    };
+    let forward = ids("A", "B");
+    let reverse = ids("B", "A");
+    assert_eq!(forward[0], reverse[1]);
+    assert_eq!(forward[1], reverse[0]);
+    assert!(forward[0]
+        .iter()
+        .all(|id| id.is_string() && !forward[1].contains(id)));
+}
+
+#[test]
 fn exact_amounts_and_conflicting_rows() {
     let parse = |row: &str| {
         read(Source::BittyTax,&format!("Type,Buy Quantity,Buy Asset,Sell Quantity,Sell Asset,Fee Quantity,Fee Asset,Wallet,Timestamp\n{row},Wallet,2024-01-03T10:00:00Z\n"))

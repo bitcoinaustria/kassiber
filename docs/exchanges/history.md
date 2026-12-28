@@ -136,7 +136,9 @@ offers no crypto column mapping for them.
   the system zone for local wall clocks.
   Ambiguous or nonexistent local times need review. Explicit offsets take
   precedence. Other naive dates use the shared UTC table convention.
-- All history readers operate on the selected file. Repeated explicit
-  references within a file need review. Identical rows without references
+- All history readers operate on the selected file. A swap and its fees
+  belong to the account named in the export. Equal trades at the same
+  instant in different named accounts remain separate. Repeated explicit
+  references within an account need review. Identical rows without references
   keep their occurrence counts. Changed quantities, unknown actions and
   ambiguous headers cannot cause a partial file to be committed on drop.
