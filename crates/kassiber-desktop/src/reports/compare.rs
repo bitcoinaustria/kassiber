@@ -17,6 +17,7 @@ pub(super) enum Outcome {
     InvalidProof,
     /// The check did not end, for want of memory or a folder.
     Unfinished,
+    UnreadableLayout,
     NewerProof,
     NoProver,
     Different,
@@ -124,6 +125,9 @@ fn check(companion: &[u8], original: &[u8]) -> Outcome {
 
 fn outcome(answer: &serde_json::Value) -> Outcome {
     if answer["unfinished"] == true {
+        if answer["unreadable_layout"] == true {
+            return Outcome::UnreadableLayout;
+        }
         return Outcome::Unfinished;
     }
     proven(answer).map_or(Outcome::InvalidProof, |proven| {
@@ -495,7 +499,7 @@ fn scope(app: &App) -> (u64, bool) {
     (app.session, app.locked)
 }
 
-fn notify(app: &mut App, outcome: Outcome) {
+pub(super) fn notify(app: &mut App, outcome: Outcome) {
     app.reports.comparison_scope = scope(app);
     app.reports.comparison_result = Some(outcome);
 }
@@ -527,6 +531,7 @@ pub(super) fn dialog(app: &App, tk: &crate::theme::Tk, layer: &mut Vec<El>) {
         Outcome::Match => ("pdfMatch", "pdfLimits"),
         Outcome::InvalidProof => ("proofInvalid", "checkOriginal"),
         Outcome::Unfinished => ("proofUnfinished", "proofAgain"),
+        Outcome::UnreadableLayout => ("proofUnfinished", "proofLayout"),
         Outcome::NewerProof => ("proofNewer", "proofUpdate"),
         Outcome::NoProver => ("proofNoProgram", "proofUpdate"),
         Outcome::Different => ("pdfDifferent", "checkOriginal"),
@@ -835,6 +840,10 @@ mod tests {
         assert_eq!(
             outcome(&serde_json::json!({"unfinished": true})),
             Outcome::Unfinished
+        );
+        assert_eq!(
+            outcome(&serde_json::json!({"unfinished": true, "unreadable_layout": true})),
+            Outcome::UnreadableLayout
         );
         // Without a signature the first line warns.
         let mut unsigned = answer("report");

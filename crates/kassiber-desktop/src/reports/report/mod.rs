@@ -1579,6 +1579,10 @@ pub const SCENES: &[super::Scene] = &[
         open(a, "/reports");
         super::compare::scene(a, json!({"kind": "report"}), json!({}));
     }),
+    ("reports-proof-layout", |a| {
+        open(a, "/reports");
+        super::compare::notify(a, super::compare::Outcome::UnreadableLayout);
+    }),
     ("reports-proof-form", |a| {
         open(a, "/reports");
         super::compare::scene(a, json!({"kind": "report", "year": 2025}), json!({}));
