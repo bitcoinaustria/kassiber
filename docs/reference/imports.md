@@ -16,6 +16,8 @@ offline. The desktop imports eligible files on drop and offers Undo.
 The CLI requires confirmation. After a changed import the desktop loads
 [missing prices from Kraken](price-history.md) automatically when online.
 
+- [Smart Import file histories](../exchanges/history.md#implemented-coverage),
+  including BittyTax transaction records, Coinbase retail activity, Coinbase Pro fills and Koinly
 - generic JSON / CSV transaction files
 - generic ledger: a fill-in Excel (`.xlsx`) or CSV/TSV template for manual entry
 - local-AI photo/PDF OCR drafts (`wallets preview-document` / `wallets import-document`)
@@ -291,7 +293,8 @@ those rules to its native fields. An absent optional column does not prompt
 for a status. In JSON this check concerns the transaction object itself,
 leaving nested evidence alone.
 
-River Account Activity checks
+[File histories](../exchanges/history.md) also check independent execution
+prices against the corresponding gross leg. River Account Activity checks
 a stated cash total including fees, its currency and sign, and the execution
 price even without a total. A market estimate on a transfer has no such authority.
 21bitcoin checks the trade type and fee currency. Bull Bitcoin and Pocket

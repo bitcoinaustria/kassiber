@@ -441,7 +441,9 @@ fn recognize(names: &BTreeSet<String>) -> Recognized {
     }
     let mut found = Recognized::Nothing;
     for (format, signature) in super::super::signatures::all() {
-        if signature.iter().all(|&column| names.contains(column)) {
+        if signature.iter().all(|&column| names.contains(column))
+            && super::super::history::accepts(format, names)
+        {
             match found {
                 Recognized::Provider(old) if old != format => return Recognized::Several,
                 _ => found = Recognized::Provider(format),
@@ -538,7 +540,7 @@ fn bank(names: &BTreeSet<String>) -> bool {
             || names.iter().any(|name| name.starts_with("betrag (")))
 }
 
-fn table(text: Option<&str>, mut records: Vec<Vec<String>>, skip: bool, _path: &Path) -> Candidate {
+fn table(text: Option<&str>, mut records: Vec<Vec<String>>, skip: bool, path: &Path) -> Candidate {
     let total = records.len();
     records.retain(|r| r.iter().any(|cell| !cell.trim().is_empty()));
     // Its other reader does not know those names, so no path is saved for it.
@@ -607,6 +609,7 @@ fn table(text: Option<&str>, mut records: Vec<Vec<String>>, skip: bool, _path: &
     if names.len() + blanks.len().saturating_sub(1) != width
         || format.migration() && tax_platform::ambiguous_columns(format, &names)
         || (format != Format::CoinosV3 || blanks.len() > 1)
+            && !matches!(format, Format::History(source) if source.allows_unnamed())
             && blanks.iter().any(|&i| {
                 records[1..]
                     .iter()
@@ -635,6 +638,14 @@ fn table(text: Option<&str>, mut records: Vec<Vec<String>>, skip: bool, _path: &
         }
         if row.len() != width {
             shifted.insert(index);
+        }
+    }
+    if let Format::History(source) = format {
+        if shifted.is_empty() {
+            match super::super::history::prepare(source, path, &mut records) {
+                Ok(changed) => trimmed |= changed,
+                Err(reason) => return Candidate::issue(format, count, None, reason),
+            }
         }
     }
     let hash = Some(table_hash(&records));
@@ -686,7 +697,7 @@ fn table(text: Option<&str>, mut records: Vec<Vec<String>>, skip: bool, _path: &
             retried = true;
             continue;
         }
-        item.native = own.is_some();
+        item.native = own.is_some() && !matches!(format, Format::History(_));
         item.text = rewritten;
         // A row is only left out alone where no other row belongs to it.
         item.can_skip = item.reason == "review_rows"
@@ -830,6 +841,9 @@ fn every_csv_provider_has_a_recognized_example() {
                 ("binance", _) => "binance_supplemental_csv".to_owned(),
                 ("bullbitcoin", "wallet.csv") => "bullbitcoin_wallet_csv".to_owned(),
                 ("ledger-live", _) => "ledgerlive_csv".to_owned(),
+                _ if super::super::history::by_name(&format!("history_{slug}")).is_some() => {
+                    format!("history_{slug}")
+                }
                 _ => format!("{slug}_csv"),
             };
             assert_eq!(item.format, expected, "{slug}/{name}");

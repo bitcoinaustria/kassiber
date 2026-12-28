@@ -909,6 +909,21 @@ fn metadata_never_hides_a_shifted_row_or_an_unknown_financial_field() {
             "{invalid}"
         );
     }
+    for (header, row) in [
+        (
+            "#,Metadata,,Time,Amount,Available",
+            "test,foo,In,2024-01-03,1 BTC,1 BTC",
+        ),
+        (
+            "#,,Metadata,Time,Amount,Available",
+            "test,In,foo,2024-01-03,1 BTC,1 BTC",
+        ),
+    ] {
+        let wirex = format!("{header}\n{row}\n");
+        assert_eq!(detect::classify(wirex.as_bytes()).status, "ready");
+        let conflict = wirex.replace("Metadata", "Transfer direction");
+        assert_ne!(detect::classify(conflict.as_bytes()).status, "ready");
+    }
 }
 
 #[test]

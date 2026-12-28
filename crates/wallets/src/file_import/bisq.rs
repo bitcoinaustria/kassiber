@@ -543,6 +543,17 @@ fn utc(zone: &Zone, trade: &str, text: &str) -> Result<i64, AppError> {
     }
 }
 
+/// File exports whose clock is the exporting computer's local wall time.
+/// Offsets and Unix times bypass this path.
+pub(super) fn system_timestamp(raw: &str) -> Option<String> {
+    local_timestamp(raw, &system_zone()?)
+}
+
+pub(super) fn local_timestamp(raw: &str, name: &str) -> Option<String> {
+    let zone = load_zone(Some(name)).ok()?;
+    utc(&zone, "", raw).ok().map(crate::time::iso_seconds)
+}
+
 /// Whether two instants share a UTC calendar year and the book's tax year
 /// in its tax time zone.
 fn same_tax_year(a: i64, b: i64, country: Option<&'static Country>) -> bool {

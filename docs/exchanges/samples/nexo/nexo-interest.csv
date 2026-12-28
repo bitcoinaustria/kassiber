@@ -1,0 +1,2 @@
+Transaction,Type,Input Currency,Input Amount,Output Currency,Output Amount,Fee,Fee Currency,Details,Date / Time (UTC)
+example,Interest,ETH,1,ETH,1,,,approved,2024-01-03

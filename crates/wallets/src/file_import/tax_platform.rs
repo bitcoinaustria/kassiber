@@ -25,9 +25,14 @@ struct Platform {
     txid: &'static [&'static str],
     note: [&'static [&'static str]; 2],
 }
+const HISTORY: Platform = Platform {
+    name: "Transaction history",
+    ..COINTRACKING
+};
 fn platform(format: Format) -> &'static Platform {
     match format {
         Format::Blockpit => &BLOCKPIT,
+        Format::History(_) => &HISTORY,
         _ => &COINTRACKING,
     }
 }
@@ -314,6 +319,21 @@ struct Parse<'a> {
 /// What ties an `Other Fee` row to the trade that names the same fee:
 /// the exchange, the moment, the asset and the exact quantity.
 type OtherFee = (String, String, String, i64);
+
+fn net_receipt(
+    format: Format,
+    asset: &str,
+    amount: &PriceNumber,
+    fee: &PriceNumber,
+    label: &str,
+) -> Result<Option<PriceNumber>, AppError> {
+    if let (Format::History(_), PriceNumber::Finite(gross), PriceNumber::Finite(charged)) =
+        (format, amount, fee)
+    {
+        return assets::net_receipt(asset, gross, charged, label);
+    }
+    assets::net_inbound(asset, amount, fee, label)
+}
 
 /// Whether the export's amounts already contain a fee in their own currency.
 ///
@@ -608,7 +628,9 @@ pub(super) fn parse_table(
         }
         for mut row in records {
             // A swap leg carries its own identity (see `swap`).
-            if row.data.get("swap_ref").is_none() {
+            if let Format::History(source) = format {
+                history::identify(source, &mut row, &mut occurrences)?;
+            } else if row.data.get("swap_ref").is_none() {
                 let payload = dict([
                     ("amount", number_float(&row.data["amount"])),
                     ("asset", s(text(&row.data, "asset"))),
@@ -952,7 +974,7 @@ fn record(row: csv::Row, index: usize, p: &mut Parse<'_>) -> Result<Vec<csv::Row
         btc_fee
     };
     let (amount, btc_fee) = match (direction == "inbound")
-        .then(|| assets::net_inbound(&held, &amount, &btc_fee, &label))
+        .then(|| net_receipt(format, &held, &amount, &btc_fee, &label))
         .transpose()?
         .flatten()
     {
@@ -1303,7 +1325,7 @@ fn swap(
         in_fee
     };
     // The inbound leg stores what the wallet gained (`assets::net_inbound`).
-    let (received, in_fee) = match assets::net_inbound(into, &received, &in_fee, &label)? {
+    let (received, in_fee) = match net_receipt(format, into, &received, &in_fee, &label)? {
         Some(net_amount) => (net_amount, zero()),
         None => (received, in_fee),
     };

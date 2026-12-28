@@ -27,7 +27,9 @@ pub use fee_reading::{
 };
 pub mod exchange_api;
 mod generic_json;
+mod history;
 pub(crate) use generic_json::BARK_SYNC;
+pub use history::Source as HistorySource;
 pub mod ledger;
 mod ledgerlive;
 pub mod legacy;
@@ -124,6 +126,7 @@ pub enum Format {
     BtcpayCsv,
     BtcpayJson,
     Ledger,
+    History(HistorySource),
     Wasabi,
     Document,
 }
@@ -169,7 +172,7 @@ impl Format {
             "blockpit_csv" => Self::Blockpit,
             "wasabi_bundle" => Self::Wasabi,
             "generic_ledger" => Self::Ledger,
-            _ => return None,
+            _ => Self::History(history::by_name(name)?),
         })
     }
     fn name(self) -> &'static str {
@@ -204,6 +207,7 @@ impl Format {
             Self::Bitfinex => "bitfinex_csv",
             Self::Bitcoinde => "bitcoinde_csv",
             Self::Ledger => "generic_ledger",
+            Self::History(source) => source.name(),
         }
     }
     fn load(self, file: &str) -> Result<Vec<csv::Row>, AppError> {
@@ -249,6 +253,10 @@ impl Format {
             Self::TradeRepublic => traderepublic::load(file),
             Self::LedgerLive => ledgerlive::parse(csv::load(file)?, None, &mut Default::default()),
             Self::Ledger => ledger::load(file, None),
+            Self::History(_) => Err(AppError::new(
+                "validation",
+                "Use Smart Import for transaction histories",
+            )),
         }
     }
     /// The rows a wallet import keeps under the wallet's asset scope, and,
@@ -317,7 +325,8 @@ impl Format {
     fn scoped(self) -> bool {
         matches!(
             self,
-            Self::CoinTracking
+            Self::History(_)
+                | Self::CoinTracking
                 | Self::Blockpit
                 | Self::Binance
                 | Self::Coinfinity
@@ -338,6 +347,7 @@ impl Format {
     fn migration_kind(self) -> &'static str {
         match self {
             Self::Blockpit => "blockpit",
+            Self::History(source) => source.name(),
             _ => "cointracking",
         }
     }
@@ -353,6 +363,7 @@ impl Format {
     }
     fn provider(self) -> (&'static str, &'static str, &'static str) {
         match self {
+            Self::History(source) => (source.label(), "custom", "history_rows"),
             Self::Binance => ("Binance", "binance", "binance_rows"),
             Self::Bitpanda => ("Bitpanda", "bitpanda", "bitpanda_rows"),
             Self::Kraken => ("Kraken", "kraken", "kraken_rows"),
@@ -3975,7 +3986,8 @@ fn apply_records(
     // Leave foreign executions to the ordinary missing-price path. Never
     // relabel a USD amount as EUR or overwrite an existing local price.
     let mut local = std::borrow::Cow::Borrowed(records);
-    if request.format == Format::Kraken || api_source.is_some_and(|s| s.starts_with("kraken:api:"))
+    if matches!(request.format, Format::Kraken | Format::History(_))
+        || api_source.is_some_and(|s| s.starts_with("kraken:api:"))
     {
         for (index, record) in records.iter().enumerate() {
             if foreign_price(record, &currency) {

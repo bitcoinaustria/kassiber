@@ -301,6 +301,12 @@ fn read(
     // Readers that turn one source row into at most one stored row.
     let mut single = None;
     let rows = match format {
+        Format::History(source) => {
+            let (rows, counted) =
+                super::history::parse(source, csv::history_rows(input.text)?, target)?;
+            tally = counted;
+            rows
+        }
         Format::Blockpit | Format::CoinTracking => {
             let table = input
                 .table

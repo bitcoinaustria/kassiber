@@ -297,7 +297,10 @@ pub(super) fn consolidate(
     while let Some(row) = rows.next().map_err(database_error)? {
         let id: String = row.get(0).map_err(database_error)?;
         let files = sources(conn, profile, &id)?;
-        if files.len() != current.len() {
+        if files.len() != current.len()
+            || (matches!(format, Format::History(s) if s.uses_filename())
+                && files[0].name != current[0].name)
+        {
             continue;
         }
         let rank = groups.len();

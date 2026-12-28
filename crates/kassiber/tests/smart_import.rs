@@ -2,6 +2,8 @@
 //! overlaps and one renamed copy. Only a reviewed import can write the book.
 #![cfg(feature = "test-harness")]
 
+#[path = "../../../tests/fixtures/history_samples.rs"]
+mod history_samples;
 mod support;
 #[path = "smart_import/versions.rs"]
 mod versions;
@@ -4192,6 +4194,133 @@ fn kraken_foreign_cash_stays_evidence_until_the_book_has_a_local_price() {
 }
 
 #[test]
+fn history_files_book_exact_legs_in_csv_and_workbooks_and_repeat_cleanly() {
+    let csv="Type,Buy Quantity,Buy Asset,Buy Value in GBP,Sell Quantity,Sell Asset,Sell Value in GBP,Fee Quantity,Fee Asset,Fee Value in GBP,Wallet,Timestamp,Note\n\
+    Trade,0.01,BTC,999,500,EUR,,2,EUR,,Exchange,2024-01-02 12:00:00 +0100,private-note\n\
+    Trade,600,EUR,,0.01,BTC,,2,EUR,,Exchange,2024-02-02 10:00:00 +0000,\n\
+    Trade,0.5,ETH,,1234,USDC,,0.01,BNB,,Exchange,2024-03-02 10:00:00 +0000,\n\
+    Staking-Reward,0.00000000002,ETH,100,,,,,,,Exchange,2024-04-02 10:00:00 +0000,\n";
+    for contents in [csv.as_bytes(), trade_workbook(csv).as_slice()] {
+        let desk = fresh_book();
+        let file = desk.base_path().join("history");
+        fs::write(&file, contents).unwrap();
+        let (plan, args) = folder_plan(&desk, &file);
+        assert_eq!(plan["decisions"], json!([]), "{plan}");
+        assert_eq!(plan["items"][0]["format"], "history_bittytax", "{plan}");
+        assert_eq!(plan["items"][0]["imported"], 6, "{plan}");
+        assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 6);
+        let again = import(&desk, json!([file]), json!([]));
+        assert_eq!(again["imported"], 0, "{again}");
+        let correct:i64=desk.connection().query_row("SELECT count(*) FROM transactions WHERE
+            (kind='buy' AND asset='BTC' AND amount=1000000000 AND occurred_at='2024-01-02T11:00:00Z' AND fiat_value_exact='502')
+            OR (kind='sell' AND fiat_value_exact='598')
+            OR (kind='fee' AND asset='BNB' AND amount=0 AND fee=1000000000)
+            OR (kind='swap' AND fiat_value_exact IS NULL)
+            OR (kind='staking' AND amount=2 AND fiat_value_exact IS NULL)",[],|r|r.get(0)).unwrap();
+        assert_eq!(correct, 6);
+    }
+}
+
+#[test]
+fn native_history_layouts_import_and_replay_through_the_daemon() {
+    let run = |cases: &[history_samples::Sample]| {
+        let mut failures = Vec::new();
+        for sample in cases {
+            let expected = sample.filename;
+            let desk = fresh_book();
+            if sample.source == "cashapp" {
+                // A USD execution belongs in a USD book.
+                desk.change("UPDATE profiles SET fiat_currency='USD' WHERE id='p'");
+            }
+            let path = desk.base_path().join(sample.filename);
+            fs::write(&path, sample.csv).unwrap();
+            let (plan, args) = folder_plan(&desk, &path);
+            let item = &plan["items"][0];
+            if item["format"] != format!("history_{}", sample.source)
+                || item["imported"] != 1
+                || plan["decisions"] != json!([])
+            {
+                failures.push(format!("{expected} {plan}"));
+                continue;
+            }
+            let receipt = apply_folder(&desk, &args);
+            assert_eq!(receipt["data"]["imported"], 1, "{expected} {receipt}");
+            let read: (String, String, i64, i64, Option<String>) = desk
+                .connection()
+                .query_row(
+                    "SELECT kind,asset,amount,fee,fiat_value_exact FROM transactions",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                )
+                .unwrap();
+            // The samples use one whole coin. Network fees are additional
+            // debits, while fiat fees change the cash consideration.
+            let fee = match (sample.source, sample.kind) {
+                ("exodus" | "cexio" | "poloniex" | "cryptopia", "withdrawal") => 1_000_000_000,
+                ("yoroi", "withdrawal") => 20_000_000_000,
+                ("handcash", "withdrawal") => 200_000,
+                (
+                    "mexc" | "tradeogre" | "robinhood" | "snowtrace" | "mercatox" | "volt"
+                    | "trezor" | "electrum",
+                    "withdrawal",
+                ) => 100_000_000,
+                _ => 0,
+            };
+            let cash = match (sample.source, sample.kind) {
+                (
+                    // Blockchain.com already includes the fee in the debit.
+                    "easycrypto" | "blockfi" | "bittylicious" | "paxful" | "circle" | "changelly"
+                    | "blockchain",
+                    "buy",
+                ) => Some("20000"),
+                (_, "buy") => Some("20001"),
+                (_, "sell") => Some("19999"),
+                _ => None,
+            };
+            assert_eq!(
+                read,
+                (
+                    sample.kind.into(),
+                    sample.asset.into(),
+                    100_000_000_000,
+                    fee,
+                    cash.map(str::to_owned)
+                ),
+                "{expected}"
+            );
+            let again = import(&desk, json!([path]), json!([]));
+            assert_eq!(again["imported"], 0, "{expected} {again}");
+            assert_eq!(desk.tables()["wallets"].len(), 1);
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    };
+    let cases = history_samples::SAMPLES;
+    std::thread::scope(|scope| {
+        for group in cases.chunks(cases.len().div_ceil(4)) {
+            scope.spawn(move || run(group));
+        }
+    });
+}
+
+#[test]
+fn history_and_the_native_exchange_file_count_one_deposit_in_either_order() {
+    let kraken="txid,refid,time,type,subtype,aclass,asset,amount,fee,balance\nK1,R1,2024-01-03 10:00:00,deposit,,currency,XXBT,0.02,0,0.02\n";
+    let report="Type,Buy Quantity,Buy Asset,Sell Quantity,Sell Asset,Fee Quantity,Fee Asset,Wallet,Timestamp\nDeposit,0.02,BTC,,,,,Kraken,2024-01-03T10:00:00Z\n";
+    for pair in [[kraken, report], [report, kraken]] {
+        let desk = fresh_book();
+        for (i, csv) in pair.iter().enumerate() {
+            let file = desk.base_path().join(format!("{i}.csv"));
+            fs::write(&file, csv).unwrap();
+            let (plan, args) = folder_plan(&desk, &file);
+            assert_eq!(plan["decisions"], json!([]), "{plan}");
+            let receipt = apply_folder(&desk, &args);
+            assert_eq!(receipt["kind"], APPLY, "{receipt}");
+            assert_eq!(counted(&desk), (1, 2_000_000_000), "{plan}");
+        }
+    }
+}
+
+#[test]
 fn securities_and_futures_never_offer_a_crypto_mapping() {
     let desk = fresh_book();
     let cases = [
@@ -4225,6 +4354,84 @@ fn securities_and_futures_never_offer_a_crypto_mapping() {
         }
     }
     assert_eq!(desk.tables(), before);
+}
+
+#[test]
+fn cancelled_and_inconsistent_executions_never_reach_the_journals() {
+    let desk = fresh_book();
+    let before = desk.tables();
+    let blockfi = "Trade ID,Date,Buy Quantity,Buy Currency,Sold Quantity,Sold Currency,Type\na,2024-01-03,1,BTC,20000,EUR,Trade";
+    let kucoin = "tradeCreatedAt,orderId,symbol,side,price,size,funds,fee,liquidity,feeCurrency,orderType\n2024-02-04,b,BTC-EUR,sell,25000,1,25000,2,taker,EUR,market";
+    let bad = [
+        blockfi.replace(",Trade", ",CANCELLED"),
+        blockfi.replace(",Trade", ",Unknown"),
+        format!("{blockfi}\nb,2024-02-03,1,BTC,25000,EUR,CANCELLED"),
+        kucoin.replace(",25000,2,", ",2,2,"),
+        kucoin.replace(",25000,2,", ",25000,25001,"),
+        kucoin.replace(",sell,25000,1,25000,", ",buy,20000,1,2,"),
+    ];
+    for (n, text) in bad.iter().enumerate() {
+        for bytes in [text.as_bytes(), trade_workbook(text).as_slice()] {
+            let path = desk.base_path().join(format!("case-{n}"));
+            fs::write(&path, bytes).unwrap();
+            let preview = ask(&desk, PREVIEW, &json!({"paths":[path]}));
+            let file = &preview["data"]["files"][0];
+            assert_eq!(file["status"], "needs_input", "{preview}");
+            assert_eq!(file["reason"], "review_rows", "{preview}");
+            let (plan, _) = folder_plan(&desk, &path);
+            assert!(plan["items"].as_array().unwrap().is_empty(), "{plan}");
+            assert_ne!(plan["decisions"], json!([]), "{plan}");
+            assert_eq!(desk.tables(), before);
+        }
+    }
+    // Keep each round trip in one wallet. A sale in another wallet
+    // would need independent transfer evidence.
+    let sale = format!(
+        "{}\nb,2024-02-04,24998,EUR,1,BTC,Trade",
+        blockfi.lines().next().unwrap()
+    );
+    let buy = format!(
+        "{}\n2024-01-03,a,BTC-EUR,buy,19999,1,19999,1,taker,EUR,market",
+        kucoin.lines().next().unwrap()
+    );
+    let gross = buy.replace("19999,1,19999,1,taker,EUR", "20000,1,20000,0.01,taker,BTC");
+    let net_sale = kucoin.replace("25000,1,25000,2", "26000,0.99,25740,2");
+    for (purchase, disposal, received, proceeds) in [
+        (blockfi, sale.as_str(), 1.0, 24998.0),
+        (buy.as_str(), kucoin, 1.0, 24998.0),
+        (gross.as_str(), net_sale.as_str(), 0.99, 25738.0),
+    ] {
+        let desk = fresh_book();
+        let mut session = Session::new(&desk);
+        for pass in 0..2 {
+            for (name, body) in [("buy.csv", purchase), ("sell.csv", disposal)] {
+                let receipt = drop_in(&desk, &mut session, name, body);
+                assert_eq!(receipt["imported"], 1 - pass, "{receipt}");
+                if name == "buy.csv" && pass == 0 {
+                    assert_eq!(sheet(&desk), [("BTC".into(), received, 20000.0)]);
+                }
+            }
+            let run = |args: &[&str]| {
+                let output = desk.command(args).output().unwrap();
+                assert!(output.status.success(), "{output:?}");
+                serde_json::from_slice::<Value>(&output.stdout).unwrap()["data"].clone()
+            };
+            let result = run(&["journals", "process"]);
+            assert_eq!(result["quarantined"], 0, "{result}");
+            let entries = run(&["journals", "list"]);
+            let sales = entries
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|row| row["entry_type"] == "disposal")
+                .collect::<Vec<_>>();
+            assert_eq!(sales.len(), 1, "{entries}");
+            assert_eq!(sales[0]["cost_basis"], 20000.0);
+            assert_eq!(sales[0]["proceeds"], proceeds);
+            assert_eq!(sales[0]["gain_loss"], proceeds - 20000.0);
+        }
+        session.daemon.exit_cleanly();
+    }
 }
 
 #[test]

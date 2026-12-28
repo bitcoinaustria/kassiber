@@ -6,13 +6,15 @@ transactions or IDs so importing the entire collection can cause overlaps.
 
 For a quick check, try the [Kraken spot ledger](kraken/spot-ledgers.csv) in a
 fresh EUR book. Expect one BTC purchase and one withdrawal. Dropping the same
-file again should add nothing.
+file again should add nothing. Use a USD book for the Cash App purchase.
 
 - **Bisq** — Select the trades and transactions files of the same language together.
 - **Bitfinex** — Use the deposit file for a standalone import. The trades and
   ledgers files exercise cases that need additional evidence.
 - **Order reports** — A purchase or sale may need a matching wallet payment
   before Kassiber can count it. A review item can be the expected result.
+- **Filenames** — Aptoscan, ChangeTip, Deribit, Electrum, Subscan and Trezor
+  use the filename to identify the account or units.
 
 These synthetic examples cover supported CSV layouts for exchanges, wallets,
 explorers and migration tools. They do not establish compatibility with every
@@ -22,24 +24,54 @@ this list.
 | Provider | Example CSV |
 | --- | --- |
 | 21bitcoin | [Tax report](21bitcoin/tax-report.csv) |
+| Aptoscan | [Deposit APT](aptoscan/transfers-0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.csv) |
 | Binance | [Auto invest](binance/auto-invest.csv) · [Dividends](binance/dividends.csv) · [History](binance/history.csv) |
 | Bisq | [Trades (DE)](bisq/tradeHistory-de.csv) · [Trades (EN)](bisq/tradeHistory.csv) · [Transactions (DE)](bisq/transactions-de.csv) · [Transactions (EN)](bisq/transactions.csv) |
 | Bitcoin.de | [English](bitcoinde/transactions-en.csv) · [German](bitcoinde/transactions.csv) |
 | Bitfinex | [Deposit](bitfinex/deposit.csv) · [Ledgers](bitfinex/ledgers.csv) · [Movements](bitfinex/movements.csv) · [Trades](bitfinex/trades.csv) |
 | Bitpanda | [Transactions](bitpanda/transactions.csv) |
 | Bitstamp | [Account history](bitstamp/example.csv) · [Purchase](bitstamp/purchase.csv) |
+| BittyTax | [Deposit BTC](bittytax/bittytax-deposit.csv) |
 | Bitvavo | [Transactions](bitvavo/transactions.csv) |
+| Blockchain.com | [Buy BTC](blockchain/blockchain-buy.csv) |
+| BlockFi | [Buy BTC](blockfi/blockfi-buy.csv) · [Interest ETH](blockfi/blockfi-interest.csv) |
 | Blockpit | [Transactions](blockpit/transactions.csv) |
 | BTCPay Server | [Transactions](btcpay/transactions.csv) |
 | Bull Bitcoin | [Orders](bullbitcoin/orders.csv) · [Wallet](bullbitcoin/wallet.csv) |
+| Cash App | [Buy BTC](cashapp/cashapp-buy.csv) |
+| ChangeTip | [Deposit BTC](changetip/changetip_user=example.csv) |
+| Coinbase | [Buy BTC](coinbase/coinbase-buy.csv) · [Sell BTC](coinbase/coinbase-sell.csv) |
+| Coinbase Pro | [Buy BTC](coinbasepro/coinbasepro-buy.csv) |
+| CoinCorner | [Deposit BTC](coincorner/coincorner-deposit.csv) |
 | Coinfinity | [Orders](coinfinity/orders.csv) |
+| Coinmetro | [Deposit BTC](coinmetro/coinmetro-deposit.csv) |
+| Coinomi | [Deposit BTC](coinomi/coinomi-deposit.csv) |
 | Coinos v3 | [History](coinosv3/coinos-history-2026-01-15.csv) |
 | CoinTracking | [Swaps and fees](cointracking/mixed.csv) · [Purchase](cointracking/transactions.csv) |
+| DeFi Taxes | [Deposit ETH](defitaxes/defitaxes-deposit.csv) |
+| Deribit | [Deposit BTC](deribit/transaction_log-123-BTC-history.csv) |
+| Electrum | [Withdrawal BTC](electrum/electrum_BTC.csv) |
+| Etherscan | [Deposit ETH](etherscan/etherscan-deposit.csv) |
+| FatStx | [Deposit STX](fatstx/fatstx-deposit.csv) |
+| Gate.io | [Deposit BTC](gateio/gateio-deposit.csv) |
+| Koinly | [Deposit BTC](koinly/koinly-deposit.csv) · [Income ETH](koinly/koinly-income.csv) |
 | Kraken | [Spot ledgers](kraken/spot-ledgers.csv) |
+| KuCoin | [Buy BTC](kucoin/kucoin-buy.csv) · [Sell BTC](kucoin/kucoin-sell.csv) |
 | Ledger Live | [Operations](ledger-live/operations.csv) |
+| Nexo | [Interest ETH](nexo/nexo-interest.csv) |
+| OKX | [Deposit BTC](okx/okx-deposit.csv) |
 | Phoenix | [Payments](phoenix/payments.csv) |
 | Pocket Bitcoin | [Orders](pocketbitcoin/orders.csv) |
+| Poloniex | [Buy BTC](poloniex/poloniex-buy.csv) · [Withdrawal BTC](poloniex/poloniex-withdrawal.csv) |
+| qTrade | [Sell BTC](qtrade/qtrade-sell.csv) |
 | Relai | [Orders](relai/orders.csv) |
+| Revolut | [Buy BTC](revolut/revolut-buy.csv) |
 | River | [Transactions](river/transactions.csv) |
 | Strike | [Transactions](strike/transactions.csv) |
+| Subscan | [Withdrawal DOT](subscan/polkadot-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.csv) |
+| SwissBorg | [Deposit BTC](swissborg/swissborg-deposit.csv) |
 | Trade Republic | [Transactions](traderepublic/transactions.csv) |
+| Trezor | [Withdrawal BTC](trezor/history_BTC.csv) |
+| Trezor Suite | [Deposit BTC](trezorsuite/trezorsuite-deposit.csv) |
+| Volt | [Withdrawal BTC](volt/volt-withdrawal.csv) |
+| Wirex | [Deposit BTC](wirex/wirex-deposit.csv) |

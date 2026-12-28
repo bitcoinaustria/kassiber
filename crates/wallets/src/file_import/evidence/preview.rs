@@ -73,7 +73,7 @@ fn table(bytes: &[u8], format: Format) -> Result<Table, AppError> {
 fn highlights(
     rows: &Table,
     format: Format,
-    _name: &str,
+    name: &str,
     facts: &(String, String, String),
     row_hash: Option<&str>,
 ) -> Vec<usize> {
@@ -109,6 +109,23 @@ fn highlights(
         return vec![];
     }
     let raw: Json = serde_json::from_str(&facts.0).unwrap_or_default();
+    if let Format::History(source) = format {
+        let mut prepared: Vec<_> = rows.iter().map(|(_, cells)| cells.clone()).collect();
+        if history::prepare(source, Path::new(name), &mut prepared).is_err() {
+            return vec![];
+        }
+        let hits: Vec<_> = prepared
+            .iter()
+            .enumerate()
+            .skip(1)
+            .filter(|(_, r)| history::same_event(source, &prepared[0], r, &raw))
+            .map(|(i, _)| i)
+            .collect();
+        if hits.len() == 1 {
+            return hits;
+        }
+        return vec![];
+    }
     let names: Vec<_> = header.iter().map(|s| river::column(s)).collect();
     let mut hits = vec![];
     let mut exact = vec![];

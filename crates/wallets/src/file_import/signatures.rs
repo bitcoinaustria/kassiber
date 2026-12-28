@@ -37,4 +37,5 @@ pub(super) fn all() -> impl Iterator<Item = (Format, &'static [&'static str])> {
     NATIVE
         .iter()
         .flat_map(|&(format, layouts)| layouts.iter().map(move |&cols| (format, cols)))
+        .chain(history::signatures())
 }

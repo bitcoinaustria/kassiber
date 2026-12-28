@@ -75,6 +75,14 @@ pub(super) fn export_records(text: &str, delimiter: char) -> Result<Vec<Vec<Stri
     Ok(records)
 }
 
+/// A file already screened by Smart Import can have an extra, internal
+/// column carrying the asset or direction derived from the filename.
+pub(super) fn history_rows(text: &str) -> Result<Vec<Row>, AppError> {
+    let mut rows = platform_csv::rows_with(text, ',')?;
+    rows.retain(|row| !row.is_empty());
+    dictionaries(rows)
+}
+
 /// Mapping by name creates a dictionary of this width even for a short
 /// record. Bound both the number of entries and the repeated key bytes.
 pub(super) fn check_expansion(header: &[String], rows: usize) -> Result<(), AppError> {

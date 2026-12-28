@@ -1,0 +1,2 @@
+time,status,address,amount,fee,txid
+2024-01-03T10:00:00Z,OUT,example,-1 BTC,0.001 BTC,hash

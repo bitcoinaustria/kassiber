@@ -1,0 +1,340 @@
+#[path = "../../../../../tests/fixtures/history_samples.rs"]
+mod history_samples;
+
+use super::*;
+
+fn read(source: Source, text: &str) -> Result<Vec<csv::Row>, AppError> {
+    let target = tax_platform::Target {
+        scope: assets::Scope::Crypto,
+        wallet: "Test",
+    };
+    parse(source, csv::rows(text)?, Some(target)).map(|(r, _)| r)
+}
+
+#[test]
+fn every_signature_has_a_working_example() {
+    let mut missing = signatures().collect::<Vec<_>>();
+    for sample in history_samples::SAMPLES {
+        let expected = sample.filename;
+        let export = sample.csv;
+        let source = by_name(&format!("history_{}", sample.source)).unwrap();
+        let names = csv::rows(export).unwrap()[0]
+            .headers
+            .iter()
+            .map(|name| river::column(name))
+            .collect::<BTreeSet<_>>();
+        let sig = signatures()
+            .filter(|(_, cols)| cols.iter().all(|&c| names.contains(c)))
+            .filter(|(format, _)| accepts(*format, &names))
+            .collect::<Vec<_>>();
+        assert_eq!(sig.len(), 1, "{expected} {sig:?}");
+        assert_eq!(sig[0].0, Format::History(source));
+        missing.retain(|s| *s != sig[0]);
+        let mut table = vec![];
+        super::super::platform_csv::visit_inbox(export, Some(','), |row| {
+            table.push(row);
+            Ok(())
+        })
+        .unwrap();
+        prepare(source, std::path::Path::new(sample.filename), &mut table).unwrap();
+        let (_, input) = super::super::platform_csv::table(table).unwrap();
+        let target = tax_platform::Target {
+            scope: assets::Scope::Crypto,
+            wallet: "Test",
+        };
+        let (rows, _) =
+            parse(source, input, Some(target)).unwrap_or_else(|e| panic!("{expected} {e:?}"));
+        assert_eq!(rows.len(), 1, "{expected}");
+        let page = super::super::evidence::preview::show(
+            export.as_bytes(),
+            &json!({"format":Format::History(source).name(),"name":expected}),
+            &(
+                rows[0].data["raw_json"].as_str().unwrap().to_owned(),
+                String::new(),
+                String::new(),
+            ),
+            &Json::Null,
+            None,
+        )
+        .unwrap_or_else(|e| panic!("{expected} {e:?}"));
+        assert_eq!(page["matched"], 1, "{expected}");
+        assert_eq!(rows[0].data["kind"], sample.kind, "{expected}");
+        assert_eq!(rows[0].data["asset"], sample.asset, "{expected}");
+    }
+    assert!(missing.is_empty(), "{missing:?}");
+}
+
+#[test]
+fn exact_amounts_and_conflicting_rows() {
+    let parse = |row: &str| {
+        read(Source::BittyTax,&format!("Type,Buy Quantity,Buy Asset,Sell Quantity,Sell Asset,Fee Quantity,Fee Asset,Wallet,Timestamp\n{row},Wallet,2024-01-03T10:00:00Z\n"))
+    };
+    let rows = parse("Staking-Reward,0.00000000001,ETH,,,,").unwrap();
+    let excel = parse("Staking-Reward,1E-11,ETH,,,,").unwrap();
+    assert_eq!(rows[0].data, excel[0].data);
+    assert_eq!(rows.len(), 1);
+    for row in [
+        "Deposit,9.999999999999999E-12,ETH,,,,",
+        "Deposit,0.000000000001,BTC,,,,",
+        "Deposit,0.000000000001,ETH,,,,",
+        "Deposit,-1,BTC,,,,",
+        "Trade,1,BTC,,,,",
+        "Trade,1,BTC,15,EUR,1,",
+        "Trade,1,BTC,15,EUR,-1,EUR",
+        "Withdrawal,1,BTC,,,,",
+        "Loan,1,BTC,,,,",
+        "Margin-Gain,1,BTC,,,,",
+        "Trade,1,BTC,2,BTC,,",
+    ] {
+        assert!(parse(row).is_err(), "{row}");
+    }
+}
+
+#[test]
+fn fees_are_charged_once_and_untrusted_fields_stay_out_of_evidence() {
+    let coinomi="AccountName,Value,Symbol,Fees,InternalTransfer,TransactionID,Time(ISO8601-UTC),_kassiber_file_row\nprivate,-1.01,BTC,0.01,false,ref,2024-01-03T11:00:00+01:00,forged\n";
+    let rows = read(Source::Coinomi, coinomi).unwrap();
+    let data = &rows[0].data;
+    assert_eq!(data["amount"], "1.00");
+    assert_eq!(data["fee"], "0.01");
+    assert_eq!(data["occurred_at"], "2024-01-03T10:00:00Z");
+    assert!(!data.to_string().contains("private"));
+    assert!(!data.to_string().contains("forged"));
+    let bad = coinomi.replace("-1.01", "-0.01");
+    assert!(read(Source::Coinomi, &bad).is_err());
+    let sale="date_time_utc,transaction_type,asset,quantity_transacted,counter_asset,counter_amount,fee_asset,fee_amount,transaction_id,transaction_hash\n2024-01-03,SELL,EUR,20000,BTC,1.001,BTC,0.001,id,\n";
+    let rows = read(Source::Blockchain, sale).unwrap();
+    assert_eq!(rows[0].data["kind"], "sell");
+    assert_eq!(rows[0].data["amount"], "1.000");
+    assert_eq!(rows[0].data["fee"], "0.001");
+}
+
+#[test]
+fn inclusive_totals_ignore_spot_prices_and_require_consistent_charges() {
+    let text="ID,Timestamp,Transaction Type,Asset,Quantity Transacted,Price Currency,Price at Transaction,Subtotal,Total (inclusive of fees and/or spread),Fees and/or Spread,Notes\nexample,2024-01-03 02:00:00 UTC,Buy,BTC,1,EUR,€123,€20000,€20001,€1,private-note\n";
+    let rows = read(Source::Coinbase, text).unwrap();
+    assert_eq!(rows[0].data["fiat_value"], "20001");
+    assert_eq!(rows[0].data["fiat_rate"], Json::Null);
+    for bad in [
+        text.replace("€20001", "€19999"),
+        text.replace("€20001", "€25000"),
+        text.replace("€20001", "$20001"),
+        text.replace(",1,EUR", ",-1,EUR"),
+        format!("{text}{}\n", text.lines().nth(1).unwrap()),
+    ] {
+        assert!(read(Source::Coinbase, &bad).is_err());
+    }
+}
+
+#[test]
+fn ambiguous_filenames_and_colliding_context_are_never_authority() {
+    for (source, file, head, body) in [
+        (
+            Source::Trezor,
+            "history.csv",
+            "Date,Time",
+            "2024-01-03,10:00:00",
+        ),
+        (Source::Electrum, "wallet_mBTC.csv", "value", "1"),
+        (
+            Source::Electrum,
+            "wallet_BTC.csv",
+            "value,Export Context",
+            "1,ETH",
+        ),
+        (Source::Subscan, "wallet.csv", "From,To", "a,b"),
+        (
+            Source::ChangeTip,
+            "changetip_user=alice.csv",
+            "From,To",
+            "alice,alice",
+        ),
+        (
+            Source::ChangeTip,
+            "changetip_user=alice.csv",
+            "From,To",
+            "alice2,bob",
+        ),
+        (
+            Source::Deribit,
+            "transaction_log-123-GBP-rewards.csv",
+            "change",
+            "1",
+        ),
+    ] {
+        let mut table = vec![head, body]
+            .into_iter()
+            .map(|line| line.split(',').map(str::to_owned).collect())
+            .collect::<Vec<_>>();
+        assert!(prepare(source, std::path::Path::new(file), &mut table).is_err());
+    }
+}
+
+#[test]
+fn every_history_refuses_unsettled_rows_even_with_all_required_columns() {
+    for sample in history_samples::SAMPLES {
+        let expected = sample.filename;
+        let export = sample.csv;
+        let source = by_name(&format!("history_{}", sample.source)).unwrap();
+        let mut table = vec![];
+        super::super::platform_csv::visit_inbox(export, Some(','), |row| {
+            table.push(row);
+            Ok(())
+        })
+        .unwrap();
+        prepare(source, std::path::Path::new(sample.filename), &mut table).unwrap();
+        let check = |data| {
+            let (_, rows) = super::super::platform_csv::table(data).unwrap();
+            parse(
+                source,
+                rows,
+                Some(tax_platform::Target {
+                    scope: assets::Scope::Crypto,
+                    wallet: "Test",
+                }),
+            )
+        };
+        assert!(check(table.clone()).is_ok(), "{expected}");
+        for (i, key) in table[0].iter().enumerate() {
+            // Gate.io calls the asset ticker "Type". Its action is in action_desc.
+            if source == Source::GateIo && river::column(key) == "type" {
+                continue;
+            }
+            if matches!(
+                river::column(key).as_str(),
+                "action_desc"
+                    | "tx type"
+                    | "ordertype"
+                    | "status"
+                    | "state"
+                    | "final status"
+                    | "confirmed"
+                    | "success"
+                    | "type"
+                    | "transaction type"
+                    | "side"
+                    | "transaction kind"
+                    | "tx_type"
+                    | "txtype"
+                    | "activity type"
+                    | "action"
+                    | "order type"
+                    | "transfer_type"
+                    | "transaction_type"
+            ) {
+                let mut bad = table.clone();
+                bad[1][i] = "CANCELLED".to_owned();
+                assert!(check(bad).is_err(), "{expected} {key}");
+            }
+        }
+        for (key, value) in [
+            ("Transaction Status", "PENDING"),
+            ("Order_Status", "reversed"),
+            ("Is-canceled", "1"),
+        ] {
+            let mut bad = table.clone();
+            bad[0].push(key.into());
+            bad[1].push(value.into());
+            assert!(check(bad).is_err(), "{expected} {key}");
+        }
+    }
+}
+
+#[test]
+fn contradictory_trade_evidence_and_rounding_limits() {
+    let kucoin = |price: &str, funds: &str, unit: &str| {
+        read(Source::KuCoin, &format!("tradeCreatedAt,orderId,symbol,side,price,size,funds,fee,liquidity,feeCurrency,orderType\n2024-01-03,example,BTC-{unit},buy,{price},1,{funds},0,taker,{unit},market"))
+    };
+    for (price, funds, unit) in [
+        ("20000", "2", "EUR"),
+        ("-2", "2", "EUR"),
+        ("", "2", "EUR"),
+        ("0", "0.001", "EUR"),
+        ("0.005", "0.001", "EUR"),
+        ("20000", "20000.011", "EUR"),
+        ("0.002", "0.0021", "ETH"),
+    ] {
+        assert!(kucoin(price, funds, unit).is_err(), "{price} {funds}");
+    }
+    assert!(kucoin("20000.008", "20000", "EUR").is_ok());
+    let sale = "trade id,product,side,created at,size,size unit,price,fee,total,price/fee/total unit\nid,BTC-EUR,SELL,2024-01-03,0.5,BTC,20000,2,9998,EUR";
+    assert!(read(Source::CoinbasePro, sale).is_ok());
+    assert!(read(Source::CoinbasePro, &sale.replace("9998", "10002")).is_err());
+}
+
+#[test]
+fn gross_receipts_and_wallet_network_fees_have_different_owners() {
+    for (source, csv, expected_amount) in [
+        (Source::SwissBorg, "Local time,Time in UTC,Type,Currency,Gross amount,Fee,Net amount,Note\n2024-01-03,2024-01-03,Deposit,BTC,1,0.01,0.99,", "0.99"),
+        (Source::CoinCorner, "Date & Time,Type,Tx ID,Gross,Gross Currency,Fee,Fee Currency,Net,Net Currency,Balance Currency\n2024-01-03,Receive,example,1,BTC,0.01,BTC,0.99,BTC,BTC", "0.99"),
+        (Source::Okx, "Time,Type,Amount,Before Balance,After Balance,Fee,Symbol\n2024-01-03,Deposit,1,0,0.99,0.01,BTC", "0.99"),
+        (Source::FatStx, "burnDate,inSymbol,inAmount,outSymbol,outAmount,xactnFee,xactnType,xactnId\n2024-01-03,STX,1,,,0.01,Receive,example", "1"),
+        (Source::Coinomi, "AccountName,Value,Symbol,Fees,InternalTransfer,TransactionID,Time(ISO8601-UTC)\nWallet,1,BTC,0.01,false,example,2024-01-03T10:00:00Z", "1"),
+        (Source::TrezorSuite, "Timestamp,Type,Transaction ID,Fee,Fee unit,Amount,Amount unit,Other\n1704240000,RECV,example,0.01,BTC,1,BTC,", "1"),
+        (Source::Volt, "time,status,address,amount,fee,txid\n2024-01-03T10:00:00Z,received,example,1 BTC,0.01 BTC,hash", "1"),
+    ] {
+        let rows = read(source, csv).unwrap();
+        assert_eq!(rows[0].data["amount"], expected_amount, "{source:?}");
+        assert_eq!(rows[0].data["fee"], "0", "{source:?}");
+        if expected_amount == "0.99" {
+            assert!(read(source, &csv.replace("0.99","500")).is_err());
+        }
+    }
+}
+
+#[test]
+fn deribit_change_is_the_net_balance_movement() {
+    let export = "ID,UserSeq,Date,Instrument,Type,Cash Flow,Funding,Fee Charged,Change,Equity,Export Context\nexample,1,2024-01-03,,deposit,1,0,0.01,0.99,0.99,BTC";
+    let rows = read(Source::Deribit, export).unwrap();
+    assert_eq!(rows[0].data["amount"], "0.99");
+    assert_eq!(rows[0].data["fee"], "0");
+    assert!(read(Source::Deribit, &export.replace("deposit,1", "deposit,2")).is_err());
+    let sale = export
+        .replace("deposit,1", "withdrawal,-1")
+        .replace("0.01,0.99", "0.01,-1.01");
+    let rows = read(Source::Deribit, &sale).unwrap();
+    assert_eq!(rows[0].data["amount"], "1.00");
+    assert_eq!(rows[0].data["fee"], "0.01");
+}
+
+#[test]
+fn independent_evidence_must_match() {
+    for (source, csv, from, to) in [
+        (Source::Okx,"Time,Type,Amount,Before Balance,After Balance,Fee,Symbol\n2024-01-03,Withdrawal,1,10,8.9,0.1,BTC","8.9","9"),
+        (Source::DefiTaxes,"timestamp,chain,transaction hash,classification,source is me,destination is me,amount transfered,token symbol,token ID,tax treatment\n1704240000,ethereum,example,receive,False,True,1,ETH,,transfer","receive","send"),
+        (Source::Nexo,"Transaction,Type,Input Currency,Input Amount,Output Currency,Output Amount,Fee,Fee Currency,Details,Date / Time (UTC)\nexample,Interest,ETH,1,ETH,1,,,approved / interest,2024-01-03","approved","processing"),
+        (Source::CashApp,"Date,Transaction ID,Transaction Type,Currency,Amount,Fee,Net Amount,Asset Type,Asset Amount,Status,Asset Price\n2024-01-03 12:00:00 EST,example,Bitcoin Buy,USD,-$2,$1,-$3,BTC,1,COMPLETE,$2","COMPLETE,$2","COMPLETE,$20000"),
+        (Source::Poloniex,"Date,Market,Category,Type,Amount,Total,Order Number,Base Total Less Fee,Quote Total Less Fee,Fee Currency,Fee Total\n2024-01-03,BTC/EUR,Exchange,Buy,1,20000,example,1,19999,EUR,1","19999","5"),
+        (Source::QTrade,"Creation Date,Type,Market Currency,Base Currency,Trade ID,Market Amount,Base Amount,Base Fee,Price\n2024-01-03,sell_limit,BTC,EUR,example,1,20000,1,20000",",1,20000,1,",",1,2,1,"),
+    ] {
+        assert!(read(source, csv).is_ok(), "{source:?}");
+        assert!(read(source, &csv.replace(from,to)).is_err(), "{source:?}");
+    }
+}
+
+#[test]
+fn context_reports_require_their_filename_but_named_columns_do_not() {
+    for source in [
+        Source::Electrum,
+        Source::Trezor,
+        Source::Aptoscan,
+        Source::Subscan,
+        Source::ChangeTip,
+        Source::Deribit,
+    ] {
+        let mut table = vec![vec!["from".to_owned(), "to".to_owned()]];
+        assert_eq!(
+            prepare(source, std::path::Path::new(""), &mut table),
+            Err("asset"),
+            "{source:?}"
+        );
+    }
+    let mut table = vec![["#", "", "time", "amount", "available"]
+        .map(str::to_owned)
+        .to_vec()];
+    assert_eq!(
+        prepare(Source::Wirex, std::path::Path::new(""), &mut table),
+        Ok(true)
+    );
+    assert_eq!(table[0][1], "transfer direction");
+}

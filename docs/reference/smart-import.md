@@ -464,6 +464,14 @@ Smart Import shares the [provider readers](imports.md) and their currency,
 fee and precision checks. It plans every export Kassiber recognizes and has a
 reader for:
 
+- [Additional transaction histories](../exchanges/history.md#implemented-coverage)
+  include Coinbase, Revolut, Koinly, Trezor
+  Suite and BittyTax transaction files. Drop the original CSV or workbook
+  directly. Each reader handles specific layouts. A BittyTax transaction
+  export is also an option for a source already converted independently.
+  Kassiber reads the exported file locally. It never runs BittyTax.
+  Check the [file naming details](../exchanges/history.md#file-context)
+  if a legacy file omits its currency or account.
 - Exchanges and brokers: Kraken Spot Ledgers, Bitstamp, Binance transaction history, Bitpanda,
   Bitvavo, Bitcoin.de, Bitfinex, Strike, River, 21bitcoin and Trade Republic.
   Use one account per file. Trade Republic reads the ticker of each crypto

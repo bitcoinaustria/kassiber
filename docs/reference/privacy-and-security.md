@@ -888,6 +888,13 @@ and raw rows. Only the desktop's own preview adds the base name of each
 file, for the person who chose it. The CLI, MCP and AI never return one.
 Treat the returned content digests as sensitive.
 
+A few [static histories](../exchanges/history.md#file-context) use the
+selected base name locally for the reported currency or the direction of
+a transfer. Only the derived unit or direction enters the screened table.
+The stored history evidence contains normalized legs, fees, time, venue
+and transaction reference. A file selection grants no access to the
+provider and establishes no ownership of addresses.
+
 Planning uses a temporary in-memory copy of the active book. The column
 matcher reads a private temporary copy of the selected bytes and removes
 it afterwards. Planning can invoke it when a plain table has a header the

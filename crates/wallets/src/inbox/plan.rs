@@ -619,7 +619,8 @@ impl Planner<'_> {
         // account's rows, or this very wallet the tool's.
         let mut touched = BTreeSet::new();
         let mut told = if !file.format.migration() {
-            let kind = (!matches!(file.format, Format::Ledger)).then(|| provider(file.format).1);
+            let kind = (!matches!(file.format, Format::Ledger | Format::History(_)))
+                .then(|| provider(file.format).1);
             let heard = gaps::told(self.conn, self.profile, kind, &wallet, &fields)?;
             touched.extend(heard.tools);
             heard.rows
@@ -1145,7 +1146,7 @@ pub(super) fn draft(
             tool.push((index, file, digest(index)));
         } else if format.evidence() {
             evidence.push((index, file));
-        } else if matches!(format, Format::Ledger) {
+        } else if matches!(format, Format::Ledger | Format::History(_)) {
             tables.push((index, file));
         } else {
             accounts.push((index, file));

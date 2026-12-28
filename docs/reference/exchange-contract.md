@@ -139,6 +139,11 @@ the registered reader. The dedicated import can also supply a file path
 for formats such as Bitfinex archives. Both paths use the same event mapper
 and compare voided payments with the wallet.
 
+[Standalone histories](../exchanges/history.md) use the inbox and a named
+file wallet. Their `history_*` formats retain normalized transaction evidence
+and separate identities per leg. They have no API account binding or saved
+sync path. The table overlap check also compares them with later API syncs.
+
 An exchange's file exports are `FileFormat`s in its `Descriptor`: the import
 format, which assets the parser reads (an export may hold every asset where
 the API reads only BTC, as Binance's Transaction History does) and the
