@@ -158,11 +158,23 @@ struct Event {
     fiat: Decimal,
     basis: Decimal,
 }
-fn events(conn: &Connection, profile: &str, filters: &str, params: Vec<Sql>) -> Result<Vec<Event>> {
+fn events(
+    conn: &Connection,
+    profile: &str,
+    filters: &str,
+    params: Vec<Sql>,
+    proof_pdf: bool,
+) -> Result<Vec<Event>> {
     let mut bound = vec![Sql::Text(profile.into())];
     bound.extend(params);
     let mut events = Vec::new();
-    sql::visit_rows(conn, &format!("SELECT occurred_at,asset,entry_type,quantity,fiat_value,COALESCE(cost_basis,0) AS cost_basis FROM journal_entries WHERE profile_id=?{filters} ORDER BY occurred_at ASC,created_at ASC,id ASC"), params_from_iter(bound), |row| {
+    let amounts = if proof_pdf {
+        "COALESCE(NULLIF(fiat_value_exact,''),fiat_value) AS fiat_value,
+         COALESCE(NULLIF(cost_basis_exact,''),cost_basis,0) AS cost_basis"
+    } else {
+        "fiat_value,COALESCE(cost_basis,0) AS cost_basis"
+    };
+    sql::visit_rows(conn, &format!("SELECT occurred_at,asset,entry_type,quantity,{amounts} FROM journal_entries WHERE profile_id=?{filters} ORDER BY occurred_at ASC,created_at ASC,id ASC"), params_from_iter(bound), |row| {
         events.push(Event {
             at: parse(value(row,"occurred_at"),"occurred_at")?.ok_or_else(|| AppError::new("internal_error", "missing journal timestamp"))?,
             asset: text(row,"asset"), kind: text(row,"entry_type"), quantity: msat(value(row,"quantity"))?,
@@ -208,11 +220,27 @@ struct Quote {
     asset: String,
     rate: Decimal,
 }
-fn transaction_quotes(conn: &Connection, profile: &str, needed: bool) -> Result<Vec<Quote>> {
+fn transaction_quotes(
+    conn: &Connection,
+    profile: &str,
+    needed: bool,
+    proof_pdf: bool,
+) -> Result<Vec<Quote>> {
     let mut quotes = Vec::new();
-    sql::visit_rows(conn,&format!("SELECT occurred_at,asset,{} AS amount,fiat_rate,fiat_value FROM transactions WHERE profile_id=? AND excluded=0 AND (fiat_rate IS NOT NULL OR fiat_value IS NOT NULL) AND {} ORDER BY occurred_at ASC,created_at ASC,id ASC", kassiber_pydecimal::principal_msat_sql("transactions"), kassiber_store::price_currency::price_in_book_currency_sql("transactions")),[profile], |row| {
+    // Both the private monthly quote and the printed valuation use this
+    // projection. Ordinary history keeps its historical numeric columns.
+    let (prices, priced) = if proof_pdf {
+        ("COALESCE(NULLIF(fiat_rate_exact,''),fiat_rate) AS fiat_rate,
+          COALESCE(NULLIF(fiat_value_exact,''),fiat_value) AS fiat_value",
+         "fiat_rate IS NOT NULL OR fiat_value IS NOT NULL OR fiat_rate_exact IS NOT NULL OR fiat_value_exact IS NOT NULL")
+    } else {
+        (
+            "fiat_rate,fiat_value",
+            "fiat_rate IS NOT NULL OR fiat_value IS NOT NULL",
+        )
+    };
+    sql::visit_rows(conn,&format!("SELECT occurred_at,asset,{} AS amount,{prices} FROM transactions WHERE profile_id=? AND excluded=0 AND ({priced}) AND {} ORDER BY occurred_at ASC,created_at ASC,id ASC", kassiber_pydecimal::principal_msat_sql("transactions"), kassiber_store::price_currency::price_in_book_currency_sql("transactions")),[profile], |row| {
         if !needed { return Ok(()); }
-        // Historical Python reads these stored numeric columns, not *_exact.
         // A rate or total that is not positive is no price.
         let positive = |price: Decimal| Some(price).filter(|price| *price > Decimal::zero());
         let stored = |field: &str| match value(row, field) {
@@ -272,7 +300,7 @@ pub fn report_at(
     args: &Value,
     pinned_now: Option<i64>,
 ) -> Result<Vec<Value>> {
-    build(conn, profile, args, pinned_now, None, float)
+    build(conn, profile, args, pinned_now, None, false)
 }
 
 use kassiber_tax_core::{ledger::figures::Display, model::Dec};
@@ -370,7 +398,7 @@ pub fn proof_display(
         &dict([("end", s(end))]),
         None,
         Some(&mut display),
-        float,
+        true,
     )?;
     Ok(display)
 }
@@ -381,8 +409,9 @@ pub(super) fn build(
     args: &Value,
     pinned_now: Option<i64>,
     mut display: Option<&mut Display>,
-    amount: fn(&Decimal) -> Result<Value>,
+    proof_pdf: bool,
 ) -> Result<Vec<Value>> {
+    let amount = report_amount(proof_pdf);
     let now = || pinned_now.unwrap_or_else(time::now);
     let interval = interval(args);
     let start = parse(value(args, "start"), "start")?;
@@ -426,9 +455,9 @@ pub(super) fn build(
         filters.push_str(&pool_filters);
         params.extend(pool_params.clone());
     }
-    let events = events(conn, &profile_id, &filters, params)?;
+    let events = events(conn, &profile_id, &filters, params, proof_pdf)?;
     let pool_events = if scoped {
-        self::events(conn, &profile_id, &pool_filters, pool_params)?
+        self::events(conn, &profile_id, &pool_filters, pool_params, proof_pdf)?
     } else {
         Vec::new()
     };
@@ -436,6 +465,7 @@ pub(super) fn build(
         conn,
         &profile_id,
         !events.is_empty() || (start.is_some() && end.is_some()),
+        proof_pdf,
     )?;
     if events.is_empty() && !(start.is_some() && end.is_some()) {
         return Ok(Vec::new());

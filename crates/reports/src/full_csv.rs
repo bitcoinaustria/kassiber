@@ -311,7 +311,7 @@ pub(super) fn context(
     profile: &Value,
     args: &Value,
     sources: &dyn kassiber_setup::Sources,
-    proof_pdf: bool,
+    wallet_basis: Option<&ProofBasis>,
 ) -> Result<Context> {
     let id = text(profile, "id");
     let wallet = if truthy(value(args, "wallet")) {
@@ -324,13 +324,13 @@ pub(super) fn context(
     let summary = summary::report(conn, workspace, profile, args)?;
     // The guest sums decimal amounts before display rounding. Keep the
     // decimal through holdings, capital rows and chart history.
-    let amount: fn(&Decimal) -> Result<Value> = if proof_pdf {
-        |d| Ok(s(d.to_string()))
-    } else {
-        float
-    };
+    let proof_pdf = wallet_basis.is_some();
     let mut portfolio = list(&holdings::report_amounts(
-        conn, profile, true, false, amount,
+        conn,
+        profile,
+        true,
+        false,
+        wallet_basis,
     )?)
     .to_vec();
     let mut capital = capital_gains_with(conn, profile, proof_pdf)?;
@@ -353,7 +353,7 @@ pub(super) fn context(
         ]),
         None,
         None,
-        amount,
+        proof_pdf,
     )?;
     if let Value::Int(limit) = value(args, "history_limit") {
         if limit > &0.into() {
@@ -379,6 +379,52 @@ pub(super) fn context(
 #[cfg(test)]
 mod aggregate_tests {
     use super::*;
+
+    #[test]
+    fn proof_basis_and_monthly_quotes_keep_the_last_decimal_after_a_partial_sale() {
+        let conn = crate::same_time_rate_book();
+        conn.execute_batch(
+            "UPDATE transactions SET fiat_rate=2.675,fiat_rate_exact='2.67499999999999999';
+             INSERT INTO journal_entries(id,workspace_id,profile_id,transaction_id,wallet_id,
+                occurred_at,entry_type,asset,quantity,fiat_value,fiat_value_exact,cost_basis,cost_basis_exact,created_at) VALUES
+             ('a','ws','p','x','w','2024-06-01T00:00:00Z','acquisition','BTC',200000000000,5.35,'5.34999999999999998',NULL,NULL,'t'),
+             ('b','ws','p','y','w','2024-06-02T00:00:00Z','disposal','BTC',-100000000000,0,NULL,2.675,'2.67499999999999999','t');
+             INSERT INTO journal_wallet_holdings(id,workspace_id,profile_id,wallet_id,wallet_label,account_code,asset,quantity,cost_basis,created_at)
+             VALUES ('h','ws','p','w','Cold','treasury','BTC',100000000000,2.675,'t');",
+        ).unwrap();
+        let profile = rows(&conn, "SELECT * FROM profiles", []).unwrap().remove(0);
+        let end = "2024-06-30T00:00:00Z";
+        let args = dict([("end", s(end))]);
+        let exact: Decimal = "2.67499999999999999".parse().unwrap();
+        let display = history::proof_display(&conn, &profile, end, false).unwrap();
+        assert_eq!(display.months["2024-06"]["BTC"].0, exact);
+        let proof = history::build(&conn, &profile, &args, None, None, true).unwrap();
+        let plain = history::report(&conn, &profile, &args).unwrap();
+        for key in ["cumulative_cost_basis", "market_value"] {
+            assert_eq!(decimal(value(&proof[0], key)).unwrap(), exact);
+            assert_eq!(value(&plain[0], key), &Value::Float(2.675));
+        }
+        let portfolio = |basis: Option<&ProofBasis>| {
+            holdings::report_amounts(&conn, &profile, true, false, basis)
+        };
+        let key = ("w".to_string(), "BTC".to_string());
+        let basis = ProofBasis::from([(key.clone(), exact.clone())]);
+        let held = portfolio(Some(&basis)).unwrap();
+        assert_eq!(
+            decimal(value(&list(&held)[0], "cost_basis")).unwrap(),
+            exact
+        );
+        assert_eq!(
+            value(&list(&portfolio(None).unwrap())[0], "cost_basis"),
+            &Value::Float(2.675)
+        );
+        for wrong in [
+            ProofBasis::new(),
+            ProofBasis::from([(key, Decimal::zero())]),
+        ] {
+            assert_eq!(portfolio(Some(&wrong)).unwrap_err().code, "proof_stale");
+        }
+    }
 
     #[test]
     fn proof_capital_prefers_exact_fiat_and_falls_back_only_when_absent() {
@@ -432,14 +478,15 @@ mod aggregate_tests {
         )
         .unwrap();
         let profile = rows(&conn, "SELECT * FROM profiles", []).unwrap().remove(0);
-        let quantity = |proof_pdf| {
+        let basis = ProofBasis::new();
+        let quantity = |proof_pdf: bool| {
             let report = context(
                 &conn,
                 &dict([("id", s("ws"))]),
                 &profile,
                 &Value::Null,
                 &kassiber_setup::SystemSources,
-                proof_pdf,
+                proof_pdf.then_some(&basis),
             )
             .unwrap();
             value(&report.capital[0], "quantity").clone()
