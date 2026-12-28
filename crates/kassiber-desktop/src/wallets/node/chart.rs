@@ -118,9 +118,15 @@ pub fn view(app: &App, tk: &Tk, w: f32, report: &Report) -> El {
         workspace_h(tk, w),
         &plot::Plot {
             key: "node-chart",
+            // Of the answer shown, not the range just pressed: its answer is still on the way.
+            picture: steps
+                .first()
+                .map(|(day, _)| first(report.step, *day))
+                .unwrap_or_default(),
             values: &sats,
             ticks: &ticks,
             color: tk.chart_btc,
+            still: app.shell.marks.reduced_motion(),
             hover: app.wallets.node.chart_hover,
             hovered: |a| &mut a.wallets.node.chart_hover,
             axis: &|v| axis_label(v, apart),

@@ -24,7 +24,16 @@ pub(super) fn summary(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
         .key("wd-wallet-balance")
         .padding(pad)
         .gap(tk.r(0.875))
-        .child(super::hero::balance(app, tk, c, super::hero::BalanceLayout::Summary).0);
+        .child(
+            super::hero::balance(
+                app,
+                tk,
+                c,
+                super::hero::BalanceLayout::Summary,
+                width - 2. - pad * 2.,
+            )
+            .0,
+        );
     if !app.prefs.hide_sensitive()
         && (super::history::has_history(app) || app.wallets.detail.history.failed())
     {

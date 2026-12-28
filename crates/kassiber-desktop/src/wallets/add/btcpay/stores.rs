@@ -701,7 +701,7 @@ fn header(
         .disabled(!r.selectable)
         .min_w(0.0)
         .grow(1.0)
-        .child(super::super::setup::checkbox_box(tk, on))
+        .child(crate::ui::check_box(tk, on))
         .child(ident);
     if r.selectable {
         let id = store.id.clone();
