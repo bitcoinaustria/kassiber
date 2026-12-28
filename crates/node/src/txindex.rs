@@ -95,13 +95,14 @@ impl State {
             }
             *self = Self::Failed;
         } else if eligible && matches!(index, Self::Absent) {
-            let token = self.offer().map(str::to_owned).or_else(|| {
-                let mut nonce = [0; 24];
-                getrandom::fill(&mut nonce)
-                    .ok()
-                    .map(|()| STANDARD.encode(nonce))
-            });
-            *self = token.map_or(Self::Absent, |token| Self::Offer(token, Instant::now()));
+            if self.offer().is_some() {
+                return false;
+            }
+            let mut nonce = [0; 24];
+            *self = match getrandom::fill(&mut nonce) {
+                Ok(()) => Self::Offer(STANDARD.encode(nonce), Instant::now()),
+                Err(_) => Self::Absent,
+            };
         } else {
             *self = index;
         }
@@ -341,6 +342,25 @@ mod tests {
         ] {
             assert!(!idle(&info));
         }
+    }
+
+    #[test]
+    fn polling_does_not_extend_a_restart_offer() {
+        let issued = Instant::now() - Duration::from_secs(5);
+        let mut state = State::Offer("initial".into(), issued);
+        let confirm = |token| dict([("token", token), ("confirm", Value::Bool(true))]);
+        let old = confirm(state.status().1);
+        assert!(!state.observe(State::Absent, true));
+        assert!(matches!(&state, State::Offer(token, at) if token == "initial" && *at == issued));
+
+        state = State::Offer("initial".into(), issued - Duration::from_secs(10));
+        assert_eq!(state.status().1, Value::Null);
+        assert!(!state.confirm(Some(&old)));
+        assert!(!state.observe(State::Absent, true));
+        assert!(!state.confirm(Some(&old)));
+        let fresh = confirm(state.status().1);
+        assert!(state.confirm(Some(&fresh)));
+        assert!(!state.confirm(Some(&fresh)));
     }
 
     #[test]

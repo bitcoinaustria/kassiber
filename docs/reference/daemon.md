@@ -326,7 +326,8 @@ was written) or `wrong_chain` (it follows the other side of the
 [2026 split](backends.md#the-2026-chain-split); Core was stopped).
 For an eligible foreground archive, cached status includes `txindex`
 (null, `absent`, `busy`, `restarting`, `building`, `ready` or `failed`),
-`txindex_min_gb` and a short-lived `txindex_offer` only when available.
+`txindex_min_gb` and a `txindex_offer` only when available. Each offer
+expires 15 seconds after issuance. Status updates never extend that deadline.
 `ui.node.enable_txindex` (operator) accepts exactly `confirm: true` and
 `token` from that offer. The owning worker rechecks the installation,
 archive, storage, chain and RPC activity before restarting its own child.
