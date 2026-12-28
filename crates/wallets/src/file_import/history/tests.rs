@@ -241,6 +241,28 @@ fn every_history_refuses_unsettled_rows_even_with_all_required_columns() {
 }
 
 #[test]
+fn kucoin_order_summaries_are_unique_but_one_order_can_have_several_fills() {
+    let summary = include_str!("../../../../../docs/exchanges/samples/kucoin/kucoin-sell.csv");
+    let row = summary.lines().nth(1).unwrap();
+    let append = |next: &str| read(Source::KuCoin, &format!("{}\n{next}\n", summary.trim_end()));
+    assert!(append(row).is_err());
+    assert!(append(&row.replace(",20000,", ",21000,")).is_err());
+    assert!(append(&row.replace(",example,", ",,")).is_err());
+    let rows = append(&row.replace(",example,", ",other,")).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_ne!(rows[0].data["txid"], rows[1].data["txid"]);
+    let updated = read(Source::KuCoin, &summary.replace(",20000,", ",21000,")).unwrap();
+    assert_eq!(rows[0].data["txid"], updated[0].data["txid"]);
+    assert_eq!(rows[0].data["pricing_external_ref"], "example");
+
+    let fills = "tradeCreatedAt,orderId,symbol,side,price,size,funds,fee,liquidity,feeCurrency,orderType,id\n\
+        2024-01-03,example,BTC-EUR,buy,20000,1,20000,1,taker,EUR,market,first\n\
+        2024-01-03,example,BTC-EUR,buy,20000,1,20000,1,taker,EUR,market,second\n";
+    assert_eq!(read(Source::KuCoin, fills).unwrap().len(), 2);
+    assert!(read(Source::KuCoin, &fills.replace("second", "first")).is_err());
+}
+
+#[test]
 fn contradictory_trade_evidence_and_rounding_limits() {
     let kucoin = |price: &str, funds: &str, unit: &str| {
         read(Source::KuCoin, &format!("tradeCreatedAt,orderId,symbol,side,price,size,funds,fee,liquidity,feeCurrency,orderType\n2024-01-03,example,BTC-{unit},buy,{price},1,{funds},0,taker,{unit},market"))
