@@ -1,11 +1,12 @@
 //! The one rule for the same movement (`kassiber_transactions::same`) on the
 //! rows of an import, and the rows of a book a plan names.
-use super::super::{database_error, integer_or_zero, string, Connection, Fields};
+use super::super::{database_error, integer_or_zero, read_fields, string, Connection, Fields};
 use kassiber_envelope::AppError;
 use kassiber_transactions::same::{alike, EIGHTH};
 pub(super) use kassiber_transactions::same::{
     apart, exchange, near, one_account, opposite, plain, same_name, Movement,
 };
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn movement(fields: &Fields) -> Result<Option<Movement>, AppError> {
@@ -55,38 +56,53 @@ impl Lookup {
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Twin {
     id: String,
-    key: (String, String, String, i64, String),
+    planned: Option<Planned>,
+}
+
+/// A new wallet gets a different ID on confirmation, but keeps its planned
+/// label. The source row distinguishes accounts within the same wallet.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Planned {
+    wallet: String,
+    source: [u8; 32],
+    at: String,
+    asset: String,
+    direction: String,
+    amount: i64,
+    external: String,
 }
 
 impl Twin {
-    /// The row as its importer read it, before it has an id.
-    pub(super) fn read(id: String, fields: &Fields) -> Self {
+    pub(super) fn read(fields: &Fields, planned: bool) -> Self {
         let text = |key| string(fields, key);
-        let amount = integer_or_zero(fields.get("amount"));
-        let key = (
-            text("occurred_at"),
-            text("asset"),
-            text("direction"),
-            amount,
-            text("external_id"),
-        );
-        Self { id, key }
+        Self {
+            id: if planned { String::new() } else { text("id") },
+            planned: planned.then(|| Planned {
+                wallet: text("wallet_label"),
+                source: Sha256::digest(text("raw_json")).into(),
+                at: text("occurred_at"),
+                asset: text("asset"),
+                direction: text("direction"),
+                amount: integer_or_zero(fields.get("amount")),
+                external: text("external_id"),
+            }),
+        }
     }
 
     pub(super) fn of(conn: &Connection, id: &str) -> Result<Self, AppError> {
-        let key = conn
+        let fields = conn
             .prepare_cached(
-                "SELECT occurred_at,asset,direction,amount,COALESCE(external_id,'')
-                 FROM transactions WHERE id=?",
+                "SELECT t.occurred_at,t.asset,t.direction,t.amount,t.external_id,t.raw_json,
+                        w.label AS wallet_label
+                 FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE t.id=?",
             )
-            .and_then(|mut found| {
-                found.query_row([id], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-                })
-            })
+            .and_then(|mut found| found.query_row([id], read_fields))
             .map_err(database_error)?;
-        let id = id.to_owned();
-        Ok(Self { id, key })
+        // A price or a gap can refer to either a stored or a trial ID.
+        Ok(Self {
+            id: id.to_owned(),
+            ..Self::read(&fields, true)
+        })
     }
 
     /// Its id in this book. Rows that say the same are taken one by one.
@@ -96,19 +112,47 @@ impl Twin {
         profile: &str,
         taken: &mut BTreeSet<String>,
     ) -> Result<Option<String>, AppError> {
-        let (at, asset, direction, amount, external) = &self.key;
-        let ids: Vec<String> = conn
+        if !self.id.is_empty()
+            && conn
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM transactions WHERE profile_id=? AND id=?)",
+                )
+                .and_then(|mut found| found.query_row((profile, &self.id), |r| r.get::<_, bool>(0)))
+                .map_err(database_error)?
+        {
+            return Ok(taken.insert(self.id.clone()).then(|| self.id.clone()));
+        }
+        let Some(row) = &self.planned else {
+            return Ok(None);
+        };
+        let mut found = conn
             .prepare_cached(
-                "SELECT id FROM transactions WHERE profile_id=?1 AND id=?2 UNION ALL
-                 SELECT id FROM (SELECT id FROM transactions WHERE profile_id=?1 AND occurred_at=?3
-                   AND asset=?4 AND direction=?5 AND amount=?6 AND COALESCE(external_id,'')=?7
-                   AND COALESCE(excluded,0)=0 AND id<>?2 ORDER BY rowid)",
+                "SELECT t.id,COALESCE(t.raw_json,'') FROM transactions t
+                 JOIN wallets w ON w.id=t.wallet_id
+                 WHERE t.profile_id=? AND t.occurred_at=? AND t.asset=? AND t.direction=?
+                   AND t.amount=? AND COALESCE(t.external_id,'')=? AND w.label=?
+                   AND COALESCE(t.excluded,0)=0 ORDER BY t.rowid",
             )
-            .and_then(|mut found| {
-                let key = (profile, &self.id, at, asset, direction, amount, external);
-                found.query_map(key, |r| r.get(0))?.collect()
-            })
             .map_err(database_error)?;
-        Ok(ids.into_iter().find(|id| taken.insert(id.clone())))
+        let key = (
+            profile,
+            &row.at,
+            &row.asset,
+            &row.direction,
+            row.amount,
+            &row.external,
+            &row.wallet,
+        );
+        let mut rows = found.query(key).map_err(database_error)?;
+        while let Some(candidate) = rows.next().map_err(database_error)? {
+            let raw: String = candidate.get(1).map_err(database_error)?;
+            if Sha256::digest(raw)[..] == row.source {
+                let id: String = candidate.get(0).map_err(database_error)?;
+                if taken.insert(id.clone()) {
+                    return Ok(Some(id));
+                }
+            }
+        }
+        Ok(None)
     }
 }
