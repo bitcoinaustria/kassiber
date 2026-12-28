@@ -338,3 +338,73 @@ fn context_reports_require_their_filename_but_named_columns_do_not() {
     );
     assert_eq!(table[0][1], "transfer direction");
 }
+
+#[test]
+fn uphold_movements_compare_exact_quantities_across_decimal_scales() {
+    let parse = |destination: &str, origin: &str, kind: &str| {
+        read(Source::Uphold, &format!(
+            "Date,Destination Amount,Destination Currency,Fee Amount,Fee Currency,Id,Origin Amount,Origin Currency,Status,Type\n2024-01-03,{destination},BTC,,,example,{origin},BTC,completed,{kind}\n"
+        ))
+    };
+    for (label, kind) in [("in", "deposit"), ("out", "withdrawal")] {
+        let rows = parse("1.0", "1", label).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].data["kind"], kind);
+        assert!(parse("1", "1.00000000001", label).is_err());
+    }
+}
+
+#[test]
+fn cryptocom_requires_payment_evidence_independent_of_native_valuation() {
+    let parse = |legs: &str, action: &str| {
+        read(Source::CryptoCom, &format!(
+            "Timestamp (UTC),Currency,Amount,To Currency,To Amount,Native Currency,Native Amount,Transaction Kind\n2024-01-03,{legs},EUR,18500,{action}\n"
+        ))
+    };
+    for action in [
+        "crypto_purchase",
+        "viban_purchase",
+        "recurring_buy_order",
+        "trading.crypto_purchase.google_pay",
+    ] {
+        for legs in [
+            "BTC,1,,",
+            "USD,20000,BTC,1",
+            "BTC,-1,USD,20000",
+            "USD,-20000,,",
+        ] {
+            assert!(parse(legs, action).is_err(), "{action} {legs}");
+        }
+        let rows = parse("USD,-20000,BTC,1", action).unwrap();
+        assert_eq!(rows[0].data["kind"], "buy");
+        assert_eq!(rows[0].data["fiat_currency"], "USD");
+        assert_eq!(rows[0].data["fiat_value"], "20000");
+    }
+    let deposit = parse("BTC,1,,", "crypto_deposit").unwrap();
+    assert!(deposit[0].data["fiat_value"].is_null());
+}
+
+#[test]
+fn binance_us_spot_legs_must_agree_with_the_side() {
+    let parse = |action: &str, base: &str, quote: &str| {
+        read(Source::BinanceUS, &format!(
+            "Time,Category,Operation,Transaction ID,Primary Asset,Realized Amount For Primary Asset,Base Asset,Realized Amount For Base Asset,Quote Asset,Realized Amount For Quote Asset,Fee Asset,Realized Amount For Fee Asset\n2024-01-03,Spot Trading,{action},ref,,,BTC,{base},EUR,{quote},,\n"
+        ))
+    };
+    for (action, base, quote) in [("buy", "1", "-20000"), ("sell", "-1", "20000")] {
+        let rows = parse(action, base, quote).unwrap();
+        assert_eq!(rows[0].data["kind"], action);
+        assert_eq!(rows[0].data["fiat_value"], "20000");
+        for (b, q) in [
+            ("1", "20000"),
+            ("-1", "-20000"),
+            ("1", "-20000"),
+            ("-1", "20000"),
+            ("0", "20000"),
+        ] {
+            if (b, q) != (base, quote) {
+                assert!(parse(action, b, q).is_err(), "{action} {b} {q}");
+            }
+        }
+    }
+}
