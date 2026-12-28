@@ -3007,7 +3007,8 @@ mod tests {
         std::fs::write(&file, b"not a PDF, never read").unwrap();
         app.daemon = crate::daemon::Supervisor::new(crate::daemon::Launch {
             data_root: Some(root.join("data")),
-            explicit_root: true,
+            // These tests inject replies. Keep the supervisor blocked even with a local CLI build.
+            explicit_root: false,
             bin_flag: None,
             binary: "kassiber".into(),
             env: vec![],
