@@ -27,9 +27,12 @@ If separate files still apply, click a file name to switch. For a paired
 Bisq export, select the trades or transactions file.
 The preview opens near the matching record and highlights it. A Kraken trade
 can highlight both the outgoing and incoming rows. Row numbers count CSV
-records including the header. Quoted line breaks stay in one record. When
-several rows could fit, Kassiber leaves them unmarked. You can scroll across
-the columns and page through the surrounding records.
+records including the header. Quoted line breaks stay in one record.
+For an Excel export with a recognized provider table, the preview uses the
+same worksheet as the import and keeps its row numbers, even when another
+sheet contains notes. When several rows could fit, Kassiber leaves them
+unmarked. You can scroll across the columns and page through the surrounding
+records.
 
 Encrypted books retain accepted [import originals](imports.md#import-originals)
 automatically. Use the download icon to save an **unencrypted** copy. For an
@@ -258,11 +261,12 @@ order you include stays included when you import the file again.
 After a confirmation `held_rows` lists up to 50 of them: `transaction_id`,
 `date`, `direction`, `amount`, `asset`, `reason` and `other`, the row it is like
 (`label`, `date`, `direction`, `amount`, `asset`) or null. The reasons are
-`repeats` (another source may have told it), `other_amount` (another amount at
-that moment), `order` (an order without its transaction),
+`repeats` (another source may have told it), `other_amount` (a different amount
+at that moment or under the same reference), `order` (an order without its transaction),
 `possible_duplicate` and `spent_elsewhere` (coinos), and
 `lightning_network_unproven`, `payjoin_amount_unverified` and `negative_amount`
-(Bull Bitcoin's wallet history).
+(Bull Bitcoin's wallet history). For `other_amount`, the comparison alone
+never sets the other row aside when you include the held row.
 
 `left_out` counts rows the reader knows and does not book:
 
