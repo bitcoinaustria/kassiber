@@ -1081,6 +1081,9 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
                     ("url", Some(url), _) => {
                         external_url(&url).and_then(|u| opened(super::open_external(&u)))
                     }
+                    ("encrypted", _, _) => Err(t(
+                        "transactions:notification.attachmentOpenFailed.encrypted",
+                    )),
                     ("file", _, Some(path)) => app
                         .data_root()
                         .ok_or_else(|| "Attachments folder could not be found.".to_owned())
@@ -1308,6 +1311,28 @@ mod tests {
         o.link_label = rune::TextEdit::new(label.to_owned());
         a.detail.open = Some(Box::new(o));
         a
+    }
+
+    #[test]
+    fn encrypted_attachment_open_explains_how_to_get_a_copy() {
+        let mut a = link_panel("", "");
+        super::super::on_reply(
+            &mut a,
+            "txd.att_open",
+            &Reply {
+                kind: "ui.attachments.open".into(),
+                data: json!({"target_type":"encrypted"}),
+                error: None,
+                error_detail: Value::Null,
+                elapsed: Default::default(),
+            },
+        );
+        assert_eq!(
+            a.toasts.last().unwrap().body,
+            Some(t(
+                "transactions:notification.attachmentOpenFailed.encrypted"
+            ))
+        );
     }
 
     #[test]

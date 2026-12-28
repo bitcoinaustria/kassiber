@@ -45,6 +45,12 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
         if !r.get("tax").is_empty() && river::truth(&decimal(r.get("tax"))?) {
             return Err(FEE);
         }
+        // A summary represents the whole order. Individual fills below
+        // can share an order ID and retain their own execution references.
+        let order = r.get("order id");
+        if order.is_empty() {
+            return Err("missing order ID");
+        }
         trades::fill(
             r,
             "symbol",
@@ -54,6 +60,7 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
             "filled volume",
             "fee currency",
         )
+        .map(|event| event.reference(order))
     } else {
         trades::fill(
             r,

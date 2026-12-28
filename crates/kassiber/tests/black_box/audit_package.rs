@@ -201,3 +201,25 @@ fn test_whole_book_options_and_redacted_urls_match_python() {
         .any(|item| item["redacted_url"].as_str().is_some_and(|u| !u.is_empty())));
     t.finish();
 }
+
+#[test]
+fn encrypted_attachment_can_be_the_first_evidence_file() {
+    let mut sandbox = Sandbox::encrypted_book("audit-fixture", desktop::DESKTOP);
+    sandbox.set("KASSIBER_NO_EGRESS", "1");
+    sandbox.sql("INSERT INTO attachments(id,workspace_id,profile_id,transaction_id,attachment_type,original_filename,stored_relpath,size_bytes,sha256,created_at)
+        VALUES('att','w','p','a','file','receipt.pdf','p/att-receipt.pdf',4,'315d429b7714cedb6ad04ac31240145257692630457f3c88253c5beceac76027','2025')");
+    let source = sandbox.path("attachments/p/att-receipt.pdf");
+    std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+    std::fs::write(&source, b"%PDF").unwrap();
+    let replies = sandbox.daemon(&desktop::requests(KIND, &[None]));
+    let reply: Value = serde_json::from_str(&replies[1]).unwrap();
+    assert!(!source.exists(), "the attachment must have migrated");
+    assert_eq!(reply["data"]["evidence_file_count"], 1, "{reply}");
+    let evidence = Path::new(reply["data"]["dir"].as_str().unwrap()).join("evidence");
+    let file = std::fs::read_dir(evidence)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap();
+    assert_eq!(std::fs::read(file.path()).unwrap(), b"%PDF");
+}
