@@ -171,11 +171,15 @@ offers no crypto column mapping for them.
   reporting username. The local convention `changetip_user=<handle>.csv`
   supplies it explicitly and the match is case-sensitive.
 - Revolut, Bitcoin Core, Electrum, legacy Trezor, Neon Wallet and Volt use
-  the system zone for local wall clocks. Cryptsy uses America/New_York
-  and Easy Crypto uses Pacific/Auckland.
-  Ambiguous or nonexistent local times need review. Explicit offsets take
-  precedence. Other naive dates use the shared UTC table convention.
-- All history readers operate on the selected file. Repeated explicit
-  references within a file need review. Identical rows without references
+  the system zone for local wall clocks. On Unix a copied `/etc/localtime` also works.
+  If the zone is unavailable, Smart Import asks for the exporting computer's
+  IANA zone. Cryptsy uses America/New_York and Easy Crypto uses Pacific/Auckland.
+  Ambiguous or nonexistent local times need review. Explicit
+  offsets take precedence. Other naive dates use the shared UTC table
+  convention. The original row keeps its offset for later highlighting.
+- All history readers operate on the selected file. A swap and its fees
+  belong to the account named in the export. Equal trades at the same
+  instant in different named accounts remain separate. Repeated explicit
+  references within an account need review. Identical rows without references
   keep their occurrence counts. Changed quantities, unknown actions and
   ambiguous headers cannot cause a partial file to be committed on drop.

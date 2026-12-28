@@ -437,7 +437,7 @@ fn short_id(id: &str) -> String {
 /// `DisplayUtils.formatDateTime`: the exporting computer's local date and
 /// time, in Java's DEFAULT style for the Bisq language. Returned as the naive
 /// clock with `Z`, the convention of the other naive exports.
-fn when(text: &str) -> Option<String> {
+pub(super) fn when(text: &str) -> Option<String> {
     let normalized = text.replace(['\u{202f}', '\u{a0}'], " ").replace(',', " ");
     let tokens = normalized.split_whitespace().collect::<Vec<_>>();
     let month = |name: &str| -> Option<u32> {
@@ -515,7 +515,11 @@ fn utc(zone: &Zone, trade: &str, text: &str) -> Result<i64, AppError> {
             "Export again with Bisq set to English or German, and pass the time zone the exporting computer used with --timezone.",
         ));
     };
-    let local = (instant(&naive)? - EPOCH_US).div_euclid(US_PER_SECOND);
+    resolve_local(zone, trade, text, &naive)
+}
+
+fn resolve_local(zone: &Zone, trade: &str, text: &str, naive: &str) -> Result<i64, AppError> {
+    let local = (instant(naive)? - EPOCH_US).div_euclid(US_PER_SECOND);
     let mut found = Vec::new();
     for fold in [false, true] {
         if let Some(offset) = zone.local_offset_fold(local, fold) {
@@ -543,12 +547,35 @@ fn utc(zone: &Zone, trade: &str, text: &str) -> Result<i64, AppError> {
     }
 }
 
-/// File exports whose clock is the exporting computer's local wall time.
-/// Offsets and Unix times bypass this path.
-pub(super) fn system_timestamp(raw: &str) -> Option<String> {
-    local_timestamp(raw, &system_zone()?)
+/// A copied /etc/localtime has historical transitions but no IANA name.
+/// Never substitute it for an explicit, unrecognized choice or TZ.
+pub(super) fn history_zone(choice: Option<&str>) -> Option<Zone> {
+    if let Some(name) = choice {
+        if !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/_-+.".contains(&b))
+        {
+            return None;
+        }
+        return load_zone(Some(name)).ok();
+    }
+    if let Some(name) = system_zone() {
+        return load_zone(Some(&name)).ok();
+    }
+    #[cfg(unix)]
+    if std::env::var_os("TZ").is_none() {
+        return zone::load("localtime", &["/etc".into()]).ok();
+    }
+    None
 }
 
+pub(super) fn history_time(zone: &Zone, raw: &str) -> Option<(String, i64)> {
+    let at = resolve_local(zone, "", raw, raw).ok()?;
+    let offset = zone.utc_offset((at - EPOCH_US).div_euclid(US_PER_SECOND))?;
+    Some((crate::time::iso_seconds(at), offset))
+}
+
+/// Histories that specify the exporting venue's own clock.
 pub(super) fn local_timestamp(raw: &str, name: &str) -> Option<String> {
     let zone = load_zone(Some(name)).ok()?;
     utc(&zone, "", raw).ok().map(crate::time::iso_seconds)

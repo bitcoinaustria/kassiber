@@ -39,7 +39,10 @@ pub(super) fn event(
     Event::new(kind, at, incoming, outgoing, charge).map(|e| e.reference(id))
 }
 
-pub(super) fn timestamp(stamp: &str, fallback: fn(&str) -> Checked<String>) -> Checked<String> {
+pub(super) fn timestamp(
+    stamp: &str,
+    fallback: impl FnOnce(&str) -> Checked<String>,
+) -> Checked<String> {
     if stamp.bytes().all(|c| c.is_ascii_digit()) {
         epoch(stamp)
     } else {

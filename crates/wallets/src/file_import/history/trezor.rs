@@ -39,7 +39,13 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
         }
         let fee = fee(&delta.to_fixed_string().map_err(|_| FEE)?, context)?;
         let stamp = format!("{} {}", r.get("date"), r.get("time"));
-        (local_time(&stamp)?, kind, leg(raw, context)?, fee, "tx id")
+        (
+            r.local_time(&stamp)?,
+            kind,
+            leg(raw, context)?,
+            fee,
+            "tx id",
+        )
     };
     legacy::movement(&at, kind == "deposit", amount, charge).map(|event| event.reference(r.get(id)))
 }

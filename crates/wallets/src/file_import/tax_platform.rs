@@ -1303,13 +1303,21 @@ fn swap(
         fee_within(&label, out, &sent, &out_fee)?;
     }
     let shared = Shared::of(c, provider, index)?;
-    let identity = json!({
+    let mut identity = json!({
         "date": shared.occurred,
         "out": [out, repr(&sent), repr(&out_fee)],
         "in": [into, repr(&received), repr(&in_fee)],
         "fee": third.as_ref().map(|(code, amount)| json!([code, repr(amount)])),
         "txid": shared.txid,
     });
+    // A single history format can export several accounts. Scope the
+    // occurrence counter and all three leg IDs to the reported venue.
+    // Keep existing IDs for formats with no separate venue.
+    if let Format::History(source) = format {
+        if shared.counterparty != source.label() {
+            identity["venue"] = json!(shared.counterparty);
+        }
+    }
     let digest = sha256(&config::stored_json(&identity));
     let occurrence = p.swaps.entry(digest.clone()).or_default();
     *occurrence += 1;

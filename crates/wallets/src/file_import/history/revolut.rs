@@ -12,7 +12,7 @@ pub(super) const PROVIDER: Provider = Provider {
 };
 
 fn decode(r: &Input<'_>) -> Checked<Event> {
-    let at = &local_time(r.get("date"))?;
+    let at = &r.local_time(r.get("date"))?;
     let ty = r.key("type");
     let asset = r.get("symbol");
     let qty = r.get("quantity");
