@@ -146,8 +146,9 @@ Preview the changelog section locally with `target/release/kassiber-release rele
 
    Download the complete final draft and follow approval two with the saved
    commit, tag object and channel. Use the same key as the tag. Attach the resulting
-   `kassiber-<VERSION>-manifest.txt.sig`. Dispatch `finalize-signed-release`
-   on `main` with the saved `approved_commit` and `approved_tag_object`.
+   `kassiber-<VERSION>-manifest.txt.sig`. Ask the owner whether to offer
+   this release to everyone now, or to [hold it back](release-signing.md#holding-a-release-back).
+   Then dispatch `finalize-signed-release` on `main` with the saved `approved_commit` and `approved_tag_object`.
    It checks the exact complete file set, the pinned SSH release-key
    fingerprints, Developer ID signatures, tickets, Gatekeeper assessment and
    matching app contents across all three macOS distributions before

@@ -499,6 +499,9 @@ ssh-keygen -Y sign -n kassiber-key-transition -U -f ~/.ssh/kassiber-release.pub 
   single-maintainer verification as independent human review.
 - Release notes identify the manifest, signature, and fingerprint locations,
   and carry the signed manifest block (finalization adds it).
+- The owner said whether to offer this release to everyone now. An agent asks
+  before running the finalizer. If not, [hold it back](#holding-a-release-back):
+  put `[hold]` in the draft's title and turn off `publish_homebrew`.
 - Draft is published only after all checks pass.
 - Homebrew and Linux channel hashes came from the authenticated manifest.
 - The SSH release keys and the CI-held OpenPGP Linux archive key are distinct.
