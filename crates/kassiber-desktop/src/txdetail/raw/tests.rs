@@ -369,10 +369,38 @@ fn import_original_expands_in_place_and_drops_private_rows_on_lock() {
     rt.frame(1. / 60.);
     assert!(rt.find("txd-src-find-0").is_some());
     assert!(rt.find("txd-src-1").is_some());
+    rt.update(|a, _| {
+        let serial = a.detail.open.as_ref().unwrap().serial;
+        originals::request(
+            a,
+            serial,
+            "ui.attachments.restore_original",
+            &json!({"batch":"b","sha256":"old"}),
+            json!({"path":"old.csv"}),
+        );
+    });
     rt.click("txd-src-toggle");
     rt.frame(1. / 60.);
     assert!(rt.find("txd-src-list").is_none());
-    assert_eq!(rt.state.sent.len(), 4);
+    rt.update(|a, _| {
+        deliver(a, "ui.attachments.restore_original", json!({}));
+        assert_eq!(a.sent.last().unwrap().0, "ui.attachments.import_sources");
+        deliver(
+            a,
+            "ui.attachments.import_sources",
+            json!({"encrypted":true,"sources":[
+                {"name":"old.csv","sha256":"old","saved":true}, {"name":"other.csv","saved":true}
+            ]}),
+        );
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("txd-src-list").is_none());
+    assert_eq!(rt.state.sent.len(), 6);
+    rt.click("txd-src-toggle");
+    rt.frame(1. / 60.);
+    assert!(rt.find("txd-src-save-0").is_some());
+    assert!(rt.find("txd-src-find-0").is_none());
+    rt.click("txd-src-toggle");
     rt.update(|a, _| {
         let to = a.detail.open.as_ref().unwrap().target(Value::Null);
         originals::read(a, &to);
