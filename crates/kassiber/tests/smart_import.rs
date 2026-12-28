@@ -4388,6 +4388,12 @@ fn cancelled_and_inconsistent_executions_never_reach_the_journals() {
     let blockfi = "Trade ID,Date,Buy Quantity,Buy Currency,Sold Quantity,Sold Currency,Type\na,2024-01-03,1,BTC,20000,EUR,Trade";
     let kucoin = "tradeCreatedAt,orderId,symbol,side,price,size,funds,fee,liquidity,feeCurrency,orderType\n2024-02-04,b,BTC-EUR,sell,25000,1,25000,2,taker,EUR,market";
     let bad = [
+        include_str!("../../../docs/exchanges/samples/zerion/zerion-income.csv")
+            .replace(",1,ETH,", ",-1,ETH,"),
+        include_str!("../../../docs/exchanges/samples/circle/circle-buy.csv")
+            .replace(",1,BTC,", ",-1,BTC,"),
+        include_str!("../../../docs/exchanges/samples/bnktothefuture/bnktothefuture-income.csv")
+            .replace(",example,1,", ",example,1,0.00000000001"),
         blockfi.replace(",Trade", ",CANCELLED"),
         blockfi.replace(",Trade", ",Unknown"),
         format!("{blockfi}\nb,2024-02-03,1,BTC,25000,EUR,CANCELLED"),

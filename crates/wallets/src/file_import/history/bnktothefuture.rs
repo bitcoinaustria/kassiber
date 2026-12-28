@@ -17,7 +17,10 @@ pub(super) const PROVIDER: Provider = Provider::new(
 fn decode(r: &Input<'_>) -> Checked<Event> {
     let currency = r.get("currency");
     r.check("details", &["", "[]", "{}"])?;
-    r.check("out", &["", "0"])?;
+    let out = r.get("out");
+    if !out.is_empty() && river::truth(&decimal(out)?) {
+        return Err(AMOUNT);
+    }
     let kind = match r.key("description").as_str() {
         "reward" => "income",
         "deposit" => "deposit",

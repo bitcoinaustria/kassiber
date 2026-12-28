@@ -362,6 +362,50 @@ fn context_reports_require_their_filename_but_named_columns_do_not() {
 }
 
 #[test]
+fn explicit_zerion_and_circle_quantities_cannot_reverse_direction() {
+    let income = include_str!("../../../../../docs/exchanges/samples/zerion/zerion-income.csv");
+    let switch = include_str!("../../../../../docs/exchanges/samples/circle/circle-buy.csv");
+    let trade = income.replace(
+        "receive,Confirmed,Income,1,ETH,,",
+        "trade,Confirmed,Trade,1,ETH,20000,EUR",
+    );
+    let fork = switch.replace("switch_currency,a,b,20000,EUR,", "fork,a,b,,,");
+    for (source, csv, amount) in [
+        (Source::Zerion, income, "1,ETH"),
+        (Source::Zerion, trade.as_str(), "1,ETH"),
+        (Source::Zerion, trade.as_str(), "20000,EUR"),
+        (Source::Circle, switch, "1,BTC"),
+        (Source::Circle, switch, "20000,EUR"),
+        (Source::Circle, fork.as_str(), "1,BTC"),
+    ] {
+        assert_eq!(read(source, csv).unwrap().len(), 1);
+        let invalid = csv.replace(amount, &format!("-{amount}"));
+        let error = read(source, &invalid).unwrap_err();
+        assert!(error.message.contains(AMOUNT), "{error:?}");
+    }
+}
+
+#[test]
+fn bnktothefuture_requires_an_empty_or_zero_outflow() {
+    let sample = include_str!(
+        "../../../../../docs/exchanges/samples/bnktothefuture/bnktothefuture-income.csv"
+    );
+    for kind in ["Reward", "Deposit"] {
+        let row = sample.trim_end().replace("Reward", kind);
+        let parse = |out: &str| read(Source::BnkToTheFuture, &format!("{row}{out}\n"));
+        let expected = parse("").unwrap();
+        assert_eq!(expected.len(), 1);
+        for out in ["0", "0.00", "0.00000000", "-0.00", "0E-11"] {
+            assert_eq!(parse(out).unwrap()[0].data, expected[0].data);
+        }
+        for out in ["0.00000000001", "-1", "bad", "+"] {
+            let error = parse(out).unwrap_err();
+            assert!(error.message.contains(AMOUNT), "{error:?}");
+        }
+    }
+}
+
+#[test]
 fn uphold_movements_compare_exact_quantities_across_decimal_scales() {
     let parse = |destination: &str, origin: &str, kind: &str| {
         read(Source::Uphold, &format!(
