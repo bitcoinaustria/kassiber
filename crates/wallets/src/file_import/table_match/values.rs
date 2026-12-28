@@ -515,14 +515,14 @@ pub(super) fn when(raw: &str) -> Option<When> {
 }
 /// Seconds or milliseconds since 1970, for a column whose header says time.
 pub(super) fn epoch(raw: &str) -> Option<String> {
+    if !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
     let seconds = match raw.len() {
         10 => raw,
         13 => &raw[..10],
         _ => return None,
     };
-    if !raw.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
     let seconds = seconds
         .parse::<i64>()
         .ok()
