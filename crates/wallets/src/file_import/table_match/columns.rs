@@ -125,10 +125,11 @@ fn score(
                 words.first().map(String::as_str),
                 Some("amount" | "quantity" | "menge" | "betrag")
             ));
-    // A malformed fee must reach row validation even if no sampled
-    // value is numeric. Blank fees are still handled as missing.
-    let fee = field == Field::Fee && named > 0 && shape.filled > 0;
-    if !fits(field, shape) && !declared && !amount && !fee {
+    // Explicit fees, totals and prices must reach row validation even
+    // when every sampled value is malformed.
+    let monetary = (field == Field::Fee || field.money()) && named > 0 && shape.filled > 0;
+    let date = field == Field::Date && named >= 90 && shape.dates + shape.epochs > 0;
+    if !fits(field, shape) && !declared && !amount && !monetary && !date {
         return (0, false);
     }
     let figure = field.coins() || field.money() || field == Field::Fee;
