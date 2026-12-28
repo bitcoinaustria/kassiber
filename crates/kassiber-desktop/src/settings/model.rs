@@ -48,7 +48,9 @@ impl Owner {
 pub struct Proxy {
     pub host: String,
     pub port: String,
-    pub redacted: bool,
+    /// The daemon's masked endpoint, including its scheme and IPv6 brackets.
+    /// Kept for matching a preserved route, never sent as a proxy override.
+    pub redacted_route: Option<Box<str>>,
 }
 
 /// A backend as the panels show it (`Backend` in SettingsModel.ts). `proxy`: None = not set by
@@ -146,7 +148,7 @@ pub fn parse_proxy(value: &str) -> Option<Proxy> {
         return Some(Proxy {
             host: u.host,
             port: u.port,
-            redacted: u.user == "redacted",
+            redacted_route: (u.user == "redacted").then(|| t.into()),
         });
     }
     let redacted = t.starts_with("redacted@");
@@ -160,7 +162,7 @@ pub fn parse_proxy(value: &str) -> Option<Proxy> {
             .trim_end_matches(']')
             .to_owned(),
         port: port.to_owned(),
-        redacted,
+        redacted_route: redacted.then(|| t.into()),
     })
 }
 
@@ -888,7 +890,7 @@ pub fn backend_payload(b: &Backend) -> Value {
         }
     }
     match &b.proxy {
-        Some(Some(p)) if p.redacted => {}
+        Some(Some(p)) if p.redacted_route.is_some() => {}
         Some(Some(p)) if !p.host.is_empty() && !p.port.is_empty() => {
             payload.insert("tor_proxy".into(), json!(format!("{}:{}", p.host, p.port)));
         }

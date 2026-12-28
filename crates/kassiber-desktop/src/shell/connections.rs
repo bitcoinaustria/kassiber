@@ -454,7 +454,7 @@ fn server(app: &App, tk: &Tk, b: &Backend) -> El {
         known => Some(known.to_owned()),
     };
     let proxy = b.proxy.as_ref().and_then(Option::as_ref);
-    let proxy = proxy.map(|p| match (p.redacted, p.port.as_str()) {
+    let proxy = proxy.map(|p| match (p.redacted_route.is_some(), p.port.as_str()) {
         (true, _) | (_, "") => p.host.clone(),
         (_, port) => format!("{}:{port}", p.host),
     });

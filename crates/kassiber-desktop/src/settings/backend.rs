@@ -1245,6 +1245,14 @@ pub fn fixup(app: &mut App) -> bool {
     changed
 }
 
+fn preserved_proxy(f: &BackendForm) -> Option<&str> {
+    let p = f.initial.as_ref()?.proxy.as_ref()?.as_ref()?;
+    if !f.use_proxy || f.proxy_host.text.trim() != p.host || f.proxy_port.text.trim() != p.port {
+        return None;
+    }
+    p.redacted_route.as_deref()
+}
+
 fn keep_login(f: &BackendForm) -> bool {
     f.initial.as_ref().is_some_and(|b| {
         b.auth == f.auth
@@ -1411,7 +1419,11 @@ fn test_request(app: &App, d: &Derived) -> (&'static str, Value, &'static str) {
         {
             args["backend"] = json!(b.id);
         }
-        if let Some(p) = &d.proxy_value {
+        // Keep the saved proxy login on the daemon. A host:port override
+        // would strip authentication from the very connection being tested.
+        if let Some(p) = &d.proxy_value
+            && (args.get("backend").is_none() || preserved_proxy(f).is_none())
+        {
             args["proxy"] = json!(p);
         }
         (
@@ -1467,12 +1479,7 @@ fn save_now(app: &mut App) {
     let secret = f.auth_val.text.trim().to_owned();
     let pw = f.auth_val2.text.trim().to_owned();
     let initial = f.initial.clone();
-    let preserve_redacted = initial
-        .as_ref()
-        .and_then(|b| b.proxy.clone().flatten())
-        .is_some_and(|p| {
-            p.redacted && f.proxy_host.text.trim() == p.host && f.proxy_port.text.trim() == p.port
-        });
+    let preserve_redacted = preserved_proxy(f).map(Box::from);
     let tls_fields = (d.is_electrum && f.e_ssl) || d.http_tls || d.is_lnd;
     let cert_used =
         ((d.is_electrum && f.e_ssl && !f.trust_ssl) || (d.http_tls && !f.trust_ssl) || d.is_lnd)
@@ -1534,7 +1541,7 @@ fn save_now(app: &mut App) {
             Some(d.proxy_value.as_ref().map(|_| Proxy {
                 host: f.proxy_host.text.trim().to_owned(),
                 port: f.proxy_port.text.trim().to_owned(),
-                redacted: preserve_redacted,
+                redacted_route: preserve_redacted,
             }))
         } else {
             None
@@ -1590,7 +1597,12 @@ pub(super) fn submit_save(
     payload: Value,
     pending_wallet: Option<Value>,
 ) -> String {
-    let core = crate::core_status::selection(app, &payload);
+    let preserved = if kind == "ui.backends.update" {
+        preserved_proxy(&app.settings.backend)
+    } else {
+        None
+    };
+    let core = crate::core_status::selection_with_proxy(app, &payload, preserved);
     let (id, ticket) = app.send_ticket_id(kind, payload, "settings.backend_save");
     app.settings.backend.save_ticket = Some(ticket.clone());
     app.settings.backend_saves.push(SaveRun {
@@ -3355,6 +3367,57 @@ mod tests {
             }
             a.deliver_as("settings.backend_save", &id, r);
             assert_eq!(a.prefs.core_connections.len(), usize::from(success));
+        }
+    }
+
+    #[test]
+    fn reconnecting_core_keeps_the_authenticated_proxy_for_testing_and_status() {
+        for proxy in ["redacted@proxy.local:9050", "socks5://redacted@[::1]:9050"] {
+            let mut a = crate::app::tests::quiet_app();
+            let row = json!({
+                "name":"home", "kind":"bitcoinrpc", "chain":"bitcoin", "network":"main",
+                "url":"https://core.example.org", "tor_proxy":proxy,
+                "has_username":true, "has_password":true
+            });
+            let expected = crate::core_status::selection(&a, &row).unwrap();
+            crate::core_status::connected(&mut a, Some(expected));
+            let routes = std::mem::take(&mut a.prefs.core_connections);
+            open_edit(&mut a, &model::backend_from_row(&row));
+            a.settings.backend.auth_val2 = te("replacement");
+            let (_, args, _) = test_request(&a, &derive(&a));
+            assert_eq!(args["backend"], "home");
+            assert!(args.get("proxy").is_none());
+            assert_eq!(args["config"]["password"], "replacement");
+            save_now(&mut a);
+            let (kind, payload) = a.sent.last().unwrap();
+            assert_eq!(kind, "ui.backends.update");
+            assert!(payload.get("tor_proxy").is_none());
+            let id = a
+                .pending
+                .iter()
+                .find(|(_, (tag, _, _))| *tag == "settings.backend_save")
+                .unwrap()
+                .0
+                .clone();
+            a.deliver_as(
+                "settings.backend_save",
+                &id,
+                Reply {
+                    kind: "ui.backends.update".into(),
+                    ..crate::scene_reply(row.clone(), None)
+                },
+            );
+            assert_eq!(a.prefs.core_connections, routes);
+
+            open_edit(&mut a, &model::backend_from_row(&row));
+            a.settings.backend.proxy_host = te("another.local");
+            assert!(preserved_proxy(&a.settings.backend).is_none());
+            assert_eq!(
+                test_request(&a, &derive(&a)).1["proxy"],
+                "another.local:9050"
+            );
+            a.settings.backend.use_proxy = false;
+            assert!(preserved_proxy(&a.settings.backend).is_none());
         }
     }
 

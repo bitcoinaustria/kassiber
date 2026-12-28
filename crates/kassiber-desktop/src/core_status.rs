@@ -86,6 +86,10 @@ fn key(a: &App, id: &str) -> String {
 }
 
 pub fn selection(a: &App, b: &Value) -> Option<Selection> {
+    selection_with_proxy(a, b, None)
+}
+
+pub fn selection_with_proxy(a: &App, b: &Value, preserved: Option<&str>) -> Option<Selection> {
     let id = b["name"].as_str()?.trim();
     if id.is_empty()
         || (id == "kassiber-core" && crate::onboarding::node::attached(a))
@@ -101,7 +105,7 @@ pub fn selection(a: &App, b: &Value) -> Option<Selection> {
     if url.is_empty() || network.is_empty() {
         return None;
     }
-    let proxy = b["tor_proxy"].as_str().unwrap_or("");
+    let proxy = b["tor_proxy"].as_str().or(preserved).unwrap_or("");
     let (url, proxy) = kassiber_paths::bitcoin_core::status_route(url, proxy)?;
     Some(Selection(key(a, id), digest(json!([url, network, proxy]))))
 }
