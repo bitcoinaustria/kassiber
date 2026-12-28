@@ -4292,9 +4292,12 @@ fn native_history_layouts_import_and_replay_through_the_daemon() {
                 _ => 0,
             };
             let cash = match (sample.source, sample.kind) {
+                // Preserve both decimal places from the grouped cash fields.
+                ("kinesis", "buy") => Some("20001.00"),
+                ("paxful", "buy") => Some("20000.00"),
                 (
                     // Blockchain.com already includes the fee in the debit.
-                    "easycrypto" | "blockfi" | "bittylicious" | "paxful" | "circle" | "changelly"
+                    "easycrypto" | "blockfi" | "bittylicious" | "circle" | "changelly"
                     | "blockchain",
                     "buy",
                 ) => Some("20000"),
@@ -4388,6 +4391,16 @@ fn cancelled_and_inconsistent_executions_never_reach_the_journals() {
     let blockfi = "Trade ID,Date,Buy Quantity,Buy Currency,Sold Quantity,Sold Currency,Type\na,2024-01-03,1,BTC,20000,EUR,Trade";
     let kucoin = "tradeCreatedAt,orderId,symbol,side,price,size,funds,fee,liquidity,feeCurrency,orderType\n2024-02-04,b,BTC-EUR,sell,25000,1,25000,2,taker,EUR,market";
     let bad = [
+        include_str!("../../../docs/exchanges/samples/hotbit/hotbit-buy.csv")
+            .replace(",1 EUR,", ",+0.0005 BTC,"),
+        include_str!("../../../docs/exchanges/samples/hitbtc/hitbtc-deposit.csv")
+            .replace("example-hash", ""),
+        include_str!("../../../docs/exchanges/samples/gravity/gravity-deposit.csv")
+            .replace("00000000-0000-0000-0000-000000000000", "internal"),
+        include_str!("../../../docs/exchanges/samples/bybit/bybit-deposit.csv").replace(
+            "Transfer,2,Deposit",
+            "Deposit,2,Transfer to Derivatives Account",
+        ),
         include_str!("../../../docs/exchanges/samples/zerion/zerion-income.csv")
             .replace(",1,ETH,", ",-1,ETH,"),
         include_str!("../../../docs/exchanges/samples/circle/circle-buy.csv")

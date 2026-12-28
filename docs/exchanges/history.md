@@ -135,6 +135,21 @@ The daemon imports each file twice to check that replay adds no transactions.
 | Blockchair, Etherscan, Snowtrace, Blockscout, Aptoscan, Subscan | Signed effects or explicit report-relative direction. Etherscan handles plain ETH transfers. Snowtrace uses AVAX on chain 43114. Blockscout is limited to inbound DAI and WETH at the recognized 18-decimal contracts. Aptoscan handles APT coin transfers. |
 | Deribit | Deposits and withdrawals with the currency in the transaction log filename. No derivatives P&L. |
 
+### Provider-specific checks
+
+- CEX.IO deposits need a numeric balance and a confirmation or completion
+  in the comment. HitBTC transfers need a transaction hash. Gravity funding
+  must cross the system account in the stated direction. Bybit's QTY layout
+  uses Description and leaves derivatives-account transfers for review.
+- Coinbase Prime deposit titles identify staking rewards. Fee refunds and
+  Hotbit maker rebates need review. Cryptsy limit orders include fees in
+  purchase costs and deduct them from sale proceeds.
+- Kinesis and Paxful accept unambiguous thousands groups such as
+  `20,000.00`. A lone `1,234` needs review. Paxful currency symbols and
+  LBank quantity suffixes must match their currency columns.
+- sFOX uses the numeric GMT offset in OrderDate. WhiteBIT accepts UTC
+  between the date and time in Updated At.
+
 ### Other recognized statements
 
 Barclays Smart Investor, CGTCalculator and Interactive Investor identify
@@ -153,7 +168,8 @@ offers no crypto column mapping for them.
   reporting username. The local convention `changetip_user=<handle>.csv`
   supplies it explicitly and the match is case-sensitive.
 - Revolut, Bitcoin Core, Electrum, legacy Trezor, Neon Wallet and Volt use
-  the system zone for local wall clocks. Cryptsy uses America/New_York.
+  the system zone for local wall clocks. Cryptsy uses America/New_York
+  and Easy Crypto uses Pacific/Auckland.
   Ambiguous or nonexistent local times need review. Explicit offsets take
   precedence. Other naive dates use the shared UTC table convention.
 - All history readers operate on the selected file. Repeated explicit

@@ -2,6 +2,26 @@
 //! An inclusive total is already the cash consideration after fees.
 use super::*;
 
+/// Only for layouts with documented comma grouping. A lone comma with
+/// three digits and no decimal point remains ambiguous.
+pub(super) fn ungroup(raw: &str) -> Checked<std::borrow::Cow<'_, str>> {
+    if !raw.contains(',') {
+        return Ok(raw.into());
+    }
+    if raw.len() > 80 || !river::grouped(raw, false) {
+        return Err(AMOUNT);
+    }
+    Ok(raw.replace(',', "").into())
+}
+
+pub(super) fn purchase(side: &str) -> Checked<bool> {
+    match side {
+        "buy" | "buy_limit" => Ok(true),
+        "sell" | "sell_limit" => Ok(false),
+        _ => Err(KIND),
+    }
+}
+
 pub(super) fn trade(
     side: &str,
     at: &str,
@@ -9,10 +29,10 @@ pub(super) fn trade(
     quote: Option<Leg>,
     charge: Option<Leg>,
 ) -> Checked<Event> {
-    let (incoming, outgoing) = match side {
-        "buy" | "buy_limit" => (base, quote),
-        "sell" | "sell_limit" => (quote, base),
-        _ => return Err(KIND),
+    let (incoming, outgoing) = if purchase(side)? {
+        (base, quote)
+    } else {
+        (quote, base)
     };
     Event::new("trade", at, incoming, outgoing, charge)
 }

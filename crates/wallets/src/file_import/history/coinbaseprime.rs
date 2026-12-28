@@ -15,7 +15,10 @@ pub(super) const PROVIDER: Provider = Provider::new(
 
 fn decode(r: &Input<'_>) -> Checked<Event> {
     r.check("final status", &["completed"])?;
+    let title = r.key("activity title");
     let kind = match r.key("activity type").as_str() {
+        "deposit" if title.contains("refund") => return Err(KIND),
+        "deposit" if title.contains("reward") => "staking",
         "reward" => "income",
         k => movements::transfer(k),
     };
