@@ -67,16 +67,22 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
                 ("asset", draft::asset(r)),
                 (
                     "value",
-                    &format::fiat(rt, &super::tax::row_currency(Some(app), r)),
+                    &format::unit_price(rt, &super::tax::row_currency(Some(app), r)),
                 ),
             ],
         )
     } else {
         t("transactions:details.priceMissing")
     };
-    let source_type = opt_s(r, "type")
-        .or_else(|| opt_s(r, "paymentMethod"))
-        .unwrap_or_default();
+    // The tax editor uses the direction to offer deposit or withdrawal.
+    // The source only reported a transfer.
+    let source_type = if s(r, "kind") == "unclassified_movement" {
+        "Transfer".to_owned()
+    } else {
+        opt_s(r, "type")
+            .or_else(|| opt_s(r, "paymentMethod"))
+            .unwrap_or_default()
+    };
     let source = format!(
         "{} · {}",
         opt_s(r, "account")
@@ -194,20 +200,31 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
         fact(
             tk,
             &t("transactions:details.priceAtTime"),
-            Some(t("transactions:details.priceAtTimeHint")),
+            Some(t(if s(r, "pricingMethod") == "bitpanda_csv_market" {
+                "transactions:details.bitpandaMarketHint"
+            } else {
+                "transactions:details.priceAtTimeHint"
+            })),
             false,
             super::widgets::sens(tk, price, tk.tsm(500.0), tk.fg, hide),
         ),
-        fact(tk, &t("transactions:sourceRecord.source"), None, false, {
-            // "Wallet · kind": both ends tell sources apart.
-            let e = super::widgets::sens(tk, source.clone(), tk.tsm(500.0), tk.fg, hide)
-                .truncate_middle();
-            if hide {
-                e
-            } else {
-                e.help_when_truncated(source)
-            }
-        }),
+        super::widgets::fact_with(
+            tk,
+            &t("transactions:sourceRecord.source"),
+            None,
+            false,
+            super::originals::toggle(app, tk, o),
+            {
+                // "Wallet · kind": both ends tell sources apart.
+                let e = super::widgets::sens(tk, source.clone(), tk.tsm(500.0), tk.fg, hide)
+                    .truncate_middle();
+                if hide {
+                    e
+                } else {
+                    e.help_when_truncated(source)
+                }
+            },
+        ),
     ]);
     if let Some(explorer) = explorer {
         cells.push(fact(
@@ -243,6 +260,7 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
         .min_w(0.)
         .gap(tk.r(0.75))
         .child(grid2(tk, width, cells))
+        .children(super::originals::view(app, tk, o))
         .child(reference.w_full());
     if !o.draft.note.trim().is_empty() || dirt.note {
         body = body.child(fact(
@@ -835,7 +853,7 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
                     ("asset", draft::asset(r)),
                     (
                         "value",
-                        &format::fiat(v, &super::tax::row_currency(Some(app), r)),
+                        &format::unit_price(v, &super::tax::row_currency(Some(app), r)),
                     ),
                 ],
             )

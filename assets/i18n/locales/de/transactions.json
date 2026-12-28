@@ -14,6 +14,20 @@
     "count_one": "{{count}} Zahlung",
     "count_other": "{{count}} Zahlungen"
   },
+  "original": {
+    "title": "Importdatei",
+    "export": "Unverschlüsselte Kopie speichern",
+    "restore": "Original auswählen",
+    "saved": "Kopie gespeichert",
+    "failed": "Vorschau nicht verfügbar. Du kannst das Original weiterhin speichern.",
+    "mismatch": "Datei konnte nicht bestätigt werden. Wähle den unveränderten Originalexport aus.",
+    "saveError": "Kopie konnte nicht gespeichert werden. Wähle einen neuen Dateinamen.",
+    "unmatched": "Die ursprüngliche Zeile lässt sich nicht eindeutig zuordnen.",
+    "verified": "Original geprüft",
+    "focus": "Zur Zeile",
+    "unprotected": "Datei noch unverschlüsselt. Prüfe das Original und die Dateirechte.",
+    "lock": "Verschlüssle dieses Projekt, um Originaldateien aufzubewahren."
+  },
   "timeline": {
     "title": "Zeitachse",
     "table": "Tabelle",

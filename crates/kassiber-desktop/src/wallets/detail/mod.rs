@@ -28,6 +28,7 @@ mod keys;
 pub(crate) mod labels;
 pub(crate) mod menu;
 mod notices;
+mod originals;
 mod overview;
 mod pages;
 pub(crate) mod signers;
@@ -317,6 +318,7 @@ pub struct State {
     pub utxos: Read<Value>,
     history: history::History,
     pub imports: Vec<Value>,
+    originals: originals::State,
     pub wallets: Read<Vec<Value>>,
     pub backends: Vec<Value>,
     pub encrypted: bool,
@@ -546,6 +548,7 @@ impl State {
 // ---- Reads -----------------------------------------------------------------------------------
 
 fn send_reads(app: &mut App, id: &str) {
+    app.wallets.detail.originals = Default::default();
     app.send("ui.wallets.list", Value::Null, "wallets.detail.wallets");
     txs::load(app);
     let dashboard = app.send_ticket(
@@ -689,6 +692,7 @@ pub(crate) fn open_address(a: &mut App, id: &str, index: Option<u32>) {
 
 pub(super) fn select_tab(app: &mut App, tab: Tab) {
     addresses::clear(app);
+    app.wallets.detail.originals = Default::default();
     app.wallets.detail.hist_hover = None;
     if tab == Tab::Addresses {
         if current(app).is_some_and(|c| addresses::available(app, &c)) {
@@ -830,6 +834,7 @@ fn current(app: &App) -> Option<Conn> {
 
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let mut changed = descriptor::poll(app, tx);
+    changed |= originals::poll(app);
     let Some(c) = current(app) else {
         return changed;
     };
@@ -918,6 +923,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
     let d = &mut app.wallets.detail;
     match tag {
+        originals::TAG => originals::reply(app, r),
         descriptor::TAG => descriptor::reply(app, r),
         "wallets.detail.list_edit" => list_edit_reply(app, r),
         // A late wallet-page read must not replace the list dialog's own data.
@@ -1776,6 +1782,7 @@ pub const SCENES: &[crate::app::Scene] = &[
         long_values(a);
     }),
     ("wallets-detail-long-details", long_details),
+    ("wallets-detail-import-original", originals::scene),
     // The rollback confirmation of an import whose file name has no space or hyphen to break
     // at: the whole name stays inside the dialog. Nothing is planned or deleted.
     ("wallets-detail-long-rollback", |a| {

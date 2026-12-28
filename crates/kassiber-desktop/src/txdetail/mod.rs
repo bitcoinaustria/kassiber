@@ -25,6 +25,7 @@ pub mod header;
 mod label;
 pub mod linked;
 pub mod loan;
+mod originals;
 pub mod rail;
 pub(crate) mod raw;
 pub mod refund;
@@ -183,6 +184,7 @@ pub struct Open {
     confirmation: Option<confirmation::Preview>,
     signatures: signatures::State,
     raw: Option<raw::State>,
+    originals: originals::State,
     pub loading: bool,
     pub error: Option<String>,
     /// Coin trail: ids to go back to.
@@ -293,6 +295,7 @@ impl Open {
             confirmation: None,
             signatures: Default::default(),
             raw: None,
+            originals: originals::State::default(),
             loading: true,
             error: None,
             trail,
@@ -974,6 +977,7 @@ pub fn side_reads(app: &mut App, to: &Target) {
         send_to(app, to.clone(), kind, args, tag);
     }
     signatures::read(app, to);
+    originals::read(app, to);
 }
 
 // ---- Request targets ---------------------------------------------------------------------------
@@ -1033,6 +1037,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
     if tag == confirmation::TAG {
         confirmation::reply(app, r);
+        return;
+    }
+    if tag == originals::TAG {
+        originals::reply(app, r);
         return;
     }
     if tag == raw::TAG {

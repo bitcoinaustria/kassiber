@@ -2621,9 +2621,84 @@ behind the assistant's consent gate like every mutating tool.
 
 ### Wallets & sources list
 
-Choose **Smart Import** to [inspect local exports](smart-import.md), compare
-overlaps and review destinations before confirming a selection. The same
-page offers individual sources for manual setup.
+Choose **Smart Import** to bring in [local exports](smart-import.md). Choose
+files or a folder, or drop them anywhere on the page. The desktop imports
+recognized files immediately. **Wallets & sources → Add source** has the
+provider catalog and API connections.
+
+The result shows the number of new and updated transactions. Click the
+provider or file count to inspect completed files and their destinations.
+**Show transactions** moves into **…** while decisions, failures or retries
+need attention. **…** also offers **Add files**, **Add folder**, **Undo import**
+when available and **Clear list** while files are pending.
+
+- Each file shows only the actions that apply to it. You can choose a wallet,
+  resolve an ambiguous time zone, assign columns or review a possible overlap.
+  If a row is unreadable, correct it where possible or choose **Import readable
+  rows** when offered. Answering a question lets that file proceed. Other
+  files can finish independently.
+- Opening a row shows the file, the rows already in the book, those left out and why,
+  and those held for review. A new wallet is renamed there.
+- Bisq files use the clock of matching trades or the system zone. Their
+  details show the time zone. **Undo import** reopens the files for corrections
+  before **Import again**. In the separate Bisq setup, **Advanced** allows
+  an explicit override.
+- When online, a changed import or a decision to count a held row automatically
+  loads [missing Kraken prices](price-history.md) for the active book.
+  Offline mode skips the download. The notice appears before selection
+  and on the receipt when there are known price gaps or a pending or failed lookup.
+- Rows **for review** are stored but do not count yet. For a possible
+  duplicate, choose **Keep existing only** or **Count both**. Other held
+  rows offer **Leave out** or **Count it**. A date range in a tax export
+  alone never creates a question.
+- **Undo import** reverses the imports in the list, newest first. The files
+  and your answers stay in the list until you choose **Import again**.
+- The file row shows the first unreadable row and its cause directly.
+  Provider export errors stay on this page. Only specialized reviews such
+  as public wallet exports use the connection dialog. A bank statement has
+  a small dialog of its own. Empty exports appear with the skipped files.
+- **Assign columns** opens the table inside Smart Import. A previously matched
+  table continues automatically when its layout and earlier rows identify the
+  same wallet and every row is ready. A single unfamiliar table selected
+  directly opens the column preview after planning.
+- **Add files** and further drops join a list that still waits for you and replace a
+  finished one. **Clear list** dismisses pending files and leaves saved
+  transactions in the book.
+
+One go is one import, for the book it was given in. It ends with the page, a dialog over
+it, or privacy mode, so coming back never imports anything. A refused import or a lost
+answer waits for **Import again**; an import already sent still finishes. Privacy mode
+hides the receipt and asks for no plan.
+
+Dropping or selecting a single unfamiliar table opens its column preview
+(`/imports/columns`, `src/wallets/columns/`). **Add source → Files → Custom CSV / Excel**
+opens that preview even for a recognized export. Review's **Import history**
+opens Smart Import for file detection.
+For a file with Kassiber's fixed transaction fields, choose **Kassiber CSV / JSON**
+in the footer of the Files picker. **Use Kassiber template** opens the
+template reader in the same window.
+
+The column preview shows the table as
+it is, with a pill above every column for what Kassiber reads it as; the pill's menu holds the likely
+fields and units first and the others under **More**. The date column stays in place while the rest
+scrolls sideways. Below are the questions only you can settle and the rows as they will be booked.
+Every change sends the whole plan to `ui.wallets.table_match`, a local read: the page keeps the old
+rows until the answer is in, drops answers to earlier changes, and parses no cell itself. A suggested
+answer books nothing until it is pressed.
+
+**Import N rows** takes the ready rows and leaves open ones out, counted. They go into the wallet the
+dialog was opened for, else the one the same file or the same columns went into before, else a new one
+named after the file; the pill beside the button changes that. When a remembered matching leaves
+nothing open, the table folds into one line.
+
+From there the table is a file of the list like any other: the plan goes out as its `columns` choice
+on `ui.wallets.inbox_plan` and `ui.wallets.inbox_apply`, for this one file, and the wallet is made by
+that import. A table from **Custom CSV / Excel** becomes a drop of that one file, or joins a list
+that is still open. When the book has some of its rows with other values, the page asks before
+anything is stored; **Import the others** leaves the book's rows as they are. A refusal stays on the
+page. After the import the list is back with the table's row opened: what it brought, the rows left
+out, and **Back to the columns** to settle them. The rows already in come in once, and the list's
+**Undo** takes back every one of these imports.
 
 The balance card shows BTC and its fiat value when a market rate is available.
 Select the amount to switch the main currency. The second card shows transaction
