@@ -7,7 +7,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use kassiber_envelope::{dict, get, py_str, s, truthy, AppError};
+use kassiber_envelope::{dict, get, py_str, s, set, truthy, AppError};
 use kassiber_net::{
     Consent, Endpoint, Gate, HttpOptions, HttpRequest, Ledger, Offline, Request, Subsystem,
     TlsTrust,
@@ -16,6 +16,7 @@ use kassiber_paths::Context;
 use kassiber_pyjson::Value;
 
 use crate::signed::{notes_status, SignedManifest};
+use crate::signers::TrustedKeys;
 use crate::version::compare;
 pub use crate::version::{is_newer, parse_version, Version};
 use crate::{strip, Result};
@@ -28,6 +29,8 @@ const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_PREFERENCE_BYTES: usize = 1024;
 /// The cache holds the signed manifest too (bounded by the manifest limits).
 const MAX_CACHE_BYTES: usize = 2 * 1024 * 1024;
+/// In a release's title on GitHub: published, but not offered as an update.
+const HOLD: &str = "[hold]";
 const CASK_COMMAND: &str = "brew upgrade --cask bitcoinaustria/kassiber/kassiber";
 const FORMULA_COMMAND: &str = "brew upgrade bitcoinaustria/kassiber/kassiber-cli";
 
@@ -97,11 +100,15 @@ pub fn cache_path(context: &Context) -> Result<PathBuf> {
     state_file(context, "KASSIBER_UPDATE_CACHE_FILE", "update-check.json")
 }
 
-/// `KASSIBER_DISABLE_UPDATE_CHECK`: stops every check, one-off ones too.
-fn env_disabled(context: &Context) -> bool {
-    env(context, "KASSIBER_DISABLE_UPDATE_CHECK")
+fn flag(context: &Context, key: &str) -> bool {
+    env(context, key)
         .map(|v| v.to_string_lossy().trim().to_lowercase())
         .is_some_and(|v| ["1", "true", "yes"].contains(&strip(&v)))
+}
+
+/// `KASSIBER_DISABLE_UPDATE_CHECK`: stops every check, one-off ones too.
+fn env_disabled(context: &Context) -> bool {
+    flag(context, "KASSIBER_DISABLE_UPDATE_CHECK")
 }
 
 /// `update_checks_enabled(path)`: explicit consent, failing closed.
@@ -161,7 +168,7 @@ fn offline_enabled(context: &Context) -> Result<bool> {
 /// one-off check (`kassiber update --once`, the desktop's Check for Updates)
 /// is its own explicit trigger and needs no standing consent, but offline
 /// mode and `KASSIBER_DISABLE_UPDATE_CHECK` still stop it.
-fn require_enabled(context: &Context, once: bool) -> Result<()> {
+pub(crate) fn require_enabled(context: &Context, once: bool) -> Result<()> {
     if offline_enabled(context)? {
         return Err(AppError::new(
             "network_egress_disabled",
@@ -240,6 +247,130 @@ pub fn select_release(payload: &Value) -> Result<Value> {
         }
     }
     selected.map(|(candidate, _)| candidate).ok_or_else(invalid)
+}
+
+fn held(release: &Value) -> bool {
+    matches!(get(release, "name"), Some(Value::Str(title))
+        if title.as_str().is_some_and(|title| title.to_lowercase().contains(HOLD)))
+}
+
+/// The release to offer, passing over the ones on hold. The title is not
+/// signed, so it may only hide a release; the signature still decides whether
+/// one is believed. With nothing else listed, the running version is current.
+fn offered(
+    mut releases: Value,
+    current: &str,
+    include_held: bool,
+    keys: &TrustedKeys,
+) -> Result<(Value, &'static str, Option<SignedManifest>)> {
+    let mut hidden = false;
+    if let (false, Value::List(items)) = (include_held, &mut releases) {
+        let listed = items.len();
+        items.retain(|item| !held(item));
+        hidden = items.len() < listed;
+    }
+    if hidden && select_release(&releases).is_err() {
+        let running = dict([("tag_name", s(format!("v{current}")))]);
+        return Ok((
+            select_release(&Value::List(vec![running]))?,
+            "missing",
+            None,
+        ));
+    }
+    inspect_release(&releases, keys)
+}
+
+// Scan the complete authenticated text before the excerpt's display limit.
+fn upgrade_warning(body: &str) -> bool {
+    body.lines().any(|line| {
+        matches!(
+            line.trim_end(),
+            "### Breaking changes"
+                | "### Breaking Changes"
+                | "### Upgrade warning"
+                | "### Backup required"
+        )
+    })
+}
+
+// Only remove a trailing list of project PR or commit citations. An inline
+// link followed by a qualification must never take that qualification with it.
+fn citation(link: &str) -> bool {
+    let Some((label, target)) = link
+        .strip_suffix(')')
+        .and_then(|link| link.split_once("](https://github.com/bitcoinaustria/kassiber/"))
+    else {
+        return false;
+    };
+    if let Some(number) = target.strip_prefix("pull/") {
+        return !number.is_empty()
+            && number.bytes().all(|b| b.is_ascii_digit())
+            && label.strip_prefix('#') == Some(number);
+    }
+    let Some(hash) = target.strip_prefix("commit/") else {
+        return false;
+    };
+    let short = label.trim_matches('`');
+    hash.len() == 40
+        && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        && short.len() >= 7
+        && hash.starts_with(short)
+}
+
+/// From the verified notes, accept only the changelog's single-line bullets,
+/// never Markdown content, embedded resources or the appended verifier instructions.
+fn changelog(body: &str) -> Value {
+    let mut section = "other";
+    let mut changes = Vec::new();
+    for line in body.lines() {
+        if line.starts_with('<') || line.starts_with("```") || line.starts_with("### Verify ") {
+            break;
+        }
+        if let Some(heading) = line.strip_prefix("### ") {
+            section = match heading.trim() {
+                "Breaking changes" | "Breaking Changes" => "breaking",
+                "Added" => "added",
+                "Fixed" => "fixed",
+                _ => "other",
+            };
+            continue;
+        }
+        let Some(item) = line.strip_prefix("- ") else {
+            continue;
+        };
+        // A trailing parenthesis holds GitHub PR or commit references. Never
+        // discard a qualification that follows an inline link.
+        let reference = item
+            .strip_suffix(").")
+            .and_then(|line| line.rsplit_once(" (["))
+            .filter(|(_, links)| links.split(", [").all(citation));
+        let item = reference.map_or(item, |(text, _)| text);
+        if item.len() > 512
+            || item.contains(['[', ']', '<', '>'])
+            || item.contains("://")
+            || item.chars().any(|c| {
+                c.is_control()
+                    || matches!(
+                        c,
+                        '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+                            | '\u{2060}'..='\u{206f}' | '\u{feff}'
+                    )
+            })
+        {
+            continue;
+        }
+        let mut text = item.replace("**", "").replace('`', "");
+        if reference.is_some() && !text.ends_with('.') && !text.trim().is_empty() {
+            text.push('.');
+        }
+        if !text.trim().is_empty() {
+            changes.push(dict([("section", s(section)), ("text", s(text.trim()))]));
+            if changes.len() == 48 {
+                break;
+            }
+        }
+    }
+    Value::List(changes)
 }
 
 /// `datetime.now(timezone.utc).isoformat()` with a `Z` suffix.
@@ -325,7 +456,7 @@ fn result(
         "homebrew_formula" => s(FORMULA_COMMAND),
         _ => Value::Null,
     };
-    dict([
+    let mut checked = dict([
         ("current_version", s(current.as_str())),
         ("latest_version", s(latest.as_str())),
         (
@@ -348,7 +479,16 @@ fn result(
             "newer_release_unverified",
             Value::Bool(signature_status != "verified" && is_newer(&latest, &current)),
         ),
-    ])
+    ]);
+    if get(&checked, "update_available").is_some_and(truthy) {
+        if let Some(warning) = get(release, "upgrade_warning") {
+            set(&mut checked, "upgrade_warning", warning.clone());
+        }
+        if let Some(changes) = get(release, "verified_changelog").filter(|v| truthy(v)) {
+            set(&mut checked, "verified_changelog", changes.clone());
+        }
+    }
+    checked
 }
 
 /// The selected release's notes: the first listed release with that tag, as
@@ -372,7 +512,7 @@ fn release_notes(payload: &Value, tag: &str) -> String {
 
 /// The GitHub GET, through the consent-bound gate and the process ledger: the
 /// selected release, its signature status and, when verified, its manifest.
-fn fetch(
+pub(crate) fn fetch(
     context: &Context,
     build: &Build<'_>,
     once: bool,
@@ -446,18 +586,72 @@ fn fetch(
     } else {
         payload
     };
-    let release = select_release(&releases)?;
+    offered(
+        releases,
+        &build.current(),
+        // For testing an update before everyone is offered it.
+        flag(context, "KASSIBER_UPDATE_INCLUDE_HELD"),
+        &TrustedKeys::built_in(),
+    )
+}
+
+fn inspect_release(
+    releases: &Value,
+    key: &TrustedKeys,
+) -> Result<(Value, &'static str, Option<SignedManifest>)> {
+    let mut release = select_release(releases)?;
     let tag = py_str(get(&release, "release_tag").unwrap_or(&Value::Null));
     let version = tag.strip_prefix('v').unwrap_or(&tag).to_owned();
-    let (status, signed) = notes_status(&release_notes(&releases, &tag), &version);
+    let (status, signed, verified) = notes_status(&release_notes(releases, &tag), &version, key);
+    if let Some(body) = verified {
+        if let Ok(Some(message)) = crate::signed::upgrade_notice(&body) {
+            set(
+                &mut release,
+                "upgrade_warning",
+                dict([("notice", s(message))]),
+            );
+        } else if upgrade_warning(&body) {
+            set(&mut release, "upgrade_warning", s("backup"));
+        }
+        set(&mut release, "verified_changelog", changelog(&body));
+    } else if signed.as_ref().is_some_and(|pair| {
+        crate::verify::manifest_entries(&pair.manifest, &pair.name, &version).is_ok_and(|entries| {
+            entries
+                .iter()
+                .any(|(file, _)| file == &format!("kassiber-{version}-notes.md"))
+        })
+    }) {
+        // Withholding signed notes must not silently suppress a backup warning.
+        set(&mut release, "upgrade_warning", s("unavailable"));
+    }
     Ok((release, status, signed))
+}
+
+/// Bind the user's click to the exact announcement, even if a different
+/// check replaces the cache with another signed build of the same version.
+pub(crate) fn offer_id(signed: &SignedManifest) -> String {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    digest.update(Sha256::digest(&signed.manifest));
+    digest.update(&signed.signature);
+    digest
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// `check_for_update()`: consent (or `once`), one fetch, then the local cache.
 pub fn check(context: &Context, build: &Build<'_>, once: bool) -> Result<Value> {
     require_enabled(context, once)?;
     let (release, status, signed) = fetch(context, build, once)?;
-    let checked = result(context, build, &release, checked_at(), status);
+    let mut checked = result(context, build, &release, checked_at(), status);
+    if let (Some(offer), Value::Dict(items)) = (&signed, &mut checked) {
+        items.push((
+            kassiber_pyjson::Key::Str("offer_id".into()),
+            s(offer_id(offer).as_str()),
+        ));
+    }
     let mut cache = dict([
         ("checked_at", get(&checked, "checked_at").cloned().unwrap()),
         (
@@ -523,7 +717,7 @@ pub fn render(result: &Value, color: bool) -> String {
         if unsigned && is_newer(&latest, &current) {
             return format!(
                 "Kassiber {latest} is listed on GitHub, but its release notes carry no manifest \
-                 signed by the Kassiber release key.\n  Do not install it unless you can verify \
+                 signed by a Kassiber release key.\n  Do not install it unless you can verify \
                  it yourself: {url}\n"
             );
         }
@@ -585,6 +779,35 @@ mod tests {
             environ,
         };
         (dir, context)
+    }
+
+    #[test]
+    fn offline_or_disabled_download_is_refused_before_staging_or_requesting_a_file() {
+        let (dir, mut context) = scratch("disabled-download");
+        let attempt = |c: &Context| {
+            crate::download::download(
+                c,
+                &Build {
+                    version: "0.1.0",
+                    channel: None,
+                },
+                "1.0.0",
+                "kassiber-linux-x64.deb",
+                "unused",
+                &dir,
+                |_| panic!("unexpected transfer"),
+            )
+        };
+        let offline = dir.join("offline.json");
+        std::fs::write(&offline, r#"{"enabled":true,"schema_version":1}"#).unwrap();
+        assert_eq!(attempt(&context), Err(crate::download::Failure::Offline));
+        std::fs::remove_file(offline).unwrap();
+        context
+            .environ
+            .insert("KASSIBER_DISABLE_UPDATE_CHECK".into(), "1".into());
+        assert_eq!(attempt(&context), Err(crate::download::Failure::Offline));
+        assert!(!dir.join(crate::download::PART).exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -664,6 +887,153 @@ mod tests {
             Some(&Value::Bool(false))
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_verified_offer_includes_plain_changes_from_the_selected_release() {
+        // A disposable SSH key signed this two-asset fixture. Only the public key is kept.
+        let key = TrustedKeys::given(b"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILKBwshgZ1hbcgSneYivtkRN6tavSVgIsTzOZtMwlBHr test-only\n".to_vec(),
+            "SHA256:PCqiGh3XcnNzfOuSb+PSOlWmVJvLNH39e42diqzdrHc");
+        let notes = include_str!("../tests/data/signed-notes.md");
+        let (dir, context) = scratch("changelog");
+        let check = |version, body: &str| {
+            let releases = Value::List(vec![
+                dict([("tag_name", s("v3.0.0")), ("draft", Value::Bool(true))]),
+                dict([("tag_name", s("v2.0.0")), ("body", s(body))]),
+                dict([("tag_name", s("v2.0.0")), ("body", s(notes))]),
+            ]);
+            let (selected, status, _) = inspect_release(&releases, &key).unwrap();
+            result(
+                &context,
+                &Build {
+                    version,
+                    channel: None,
+                },
+                &selected,
+                "t".into(),
+                status,
+            )
+        };
+        let expected = kassiber_pytext::loads(r#"[{"section":"breaking","text":"Back up first."},{"section":"added","text":"New: BTC view."}]"#).unwrap();
+        assert_eq!(
+            get(
+                &check("1.0.0", &notes.replace('\n', "\r\n")),
+                "verified_changelog"
+            ),
+            Some(&expected)
+        );
+        assert_eq!(
+            get(&check("1.0.0", notes), "upgrade_warning"),
+            Some(&s("backup"))
+        );
+        assert!(upgrade_warning(&format!(
+            "{}### Backup required\n",
+            "- Fix\n".repeat(90)
+        )));
+        assert!(!upgrade_warning("- ### Breaking changes"));
+        let long = format!(
+            "{}### Upgrade warning\n\n- Update to Alpha.8 first.\n\n### Fixed\n",
+            "- A change\n".repeat(90)
+        );
+        assert_eq!(
+            crate::signed::upgrade_notice(&long).unwrap(),
+            Some("Update to Alpha.8 first.")
+        );
+        for bad in [
+            "- [link](https://example.com)",
+            "- Start\n  continuation",
+            "- First\n- Second",
+            "- a\u{202e}b",
+        ] {
+            assert!(crate::signed::upgrade_notice(&format!("### Upgrade warning\n{bad}")).is_err());
+        }
+        assert!(get(&check("2.0.0", notes), "verified_changelog").is_none());
+        for edited in [
+            notes.replace("<details>", "<details>\nInstructions"),
+            format!("{notes}\n"),
+            notes.replace("Back up first.", "Skip the backup."),
+            notes.replace("- Back up first.\n", ""),
+            format!("{notes}\n- Extra instructions"),
+        ] {
+            let offer = check("1.0.0", &edited);
+            assert_eq!(get(&offer, "update_available"), Some(&Value::Bool(true)));
+            assert_eq!(get(&offer, "upgrade_warning"), Some(&s("unavailable")));
+            assert!(get(&offer, "verified_changelog").is_none());
+        }
+        let forged = check("1.0.0", &notes.replace("a14a3a81", "b14a3a81"));
+        assert_eq!(get(&forged, "update_available"), Some(&Value::Bool(false)));
+        assert!(get(&forged, "verified_changelog").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_release_on_hold_is_passed_over_unless_a_tester_asks_and_stays_signed() {
+        let key = TrustedKeys::given(b"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILKBwshgZ1hbcgSneYivtkRN6tavSVgIsTzOZtMwlBHr test-only\n".to_vec(),
+            "SHA256:PCqiGh3XcnNzfOuSb+PSOlWmVJvLNH39e42diqzdrHc");
+        let signed = include_str!("../tests/data/signed-notes.md");
+        let release = |tag: &str, title: Value, notes: &str| {
+            dict([("tag_name", s(tag)), ("name", title), ("body", s(notes))])
+        };
+        let pick = |title: Value, notes: &str, include_held| {
+            let releases = Value::List(vec![
+                release("v2.0.0", title, notes),
+                release("v1.5.0", Value::Null, ""),
+            ]);
+            let (chosen, status, manifest) =
+                offered(releases, "1.0.0", include_held, &key).unwrap();
+            let version = py_str(get(&chosen, "latest_version").unwrap());
+            (version, status, manifest.is_some())
+        };
+        let two = |status, manifest| ("2.0.0".to_owned(), status, manifest);
+        for title in ["v2.0.0 [hold]", "[HOLD] v2.0.0"] {
+            let skipped = pick(s(title), signed, false);
+            assert_eq!(skipped, ("1.5.0".to_owned(), "missing", false));
+            assert_eq!(pick(s(title), signed, true), two("verified", true));
+            // Asking for held releases does not make an unsigned one genuine.
+            assert_eq!(pick(s(title), "", true), two("missing", false));
+        }
+        for title in [s("v2.0.0"), s("Hold on to your keys"), Value::Null] {
+            assert_eq!(pick(title, signed, false), two("verified", true));
+        }
+        // Stable builds see only GitHub's latest release.
+        let only = Value::List(vec![release("v2.0.0", s("v2.0.0 [hold]"), signed)]);
+        let (chosen, status, manifest) = offered(only, "1.0.0", false, &key).unwrap();
+        assert_eq!(get(&chosen, "latest_version"), Some(&s("1.0.0")));
+        assert_eq!((status, manifest), ("missing", None));
+        // An empty answer is still an error, not "up to date".
+        assert!(offered(Value::List(vec![]), "1.0.0", false, &key).is_err());
+
+        let (dir, mut context) = scratch("hold");
+        assert!(!flag(&context, "KASSIBER_UPDATE_INCLUDE_HELD"));
+        context
+            .environ
+            .insert("KASSIBER_UPDATE_INCLUDE_HELD".into(), "1".into());
+        assert!(flag(&context, "KASSIBER_UPDATE_INCLUDE_HELD"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn changelog_ignores_markup_controls_and_oversize_content() {
+        let qualified = "- Upgrade ([#1](https://github.com/bitcoinaustria/kassiber/pull/1)) requires a backup ([#2](https://github.com/bitcoinaustria/kassiber/pull/2)).";
+        assert_eq!(changelog(qualified), Value::List(vec![]));
+        assert!(citation(
+            "#1](https://github.com/bitcoinaustria/kassiber/pull/1)"
+        ));
+        assert!(!citation(
+            "#1](https://github.com/bitcoinaustria/kassiber/pull/1) requires a backup"
+        ));
+        let bad = "- ![image](https://example.com)\n- <b>HTML</b>\n- https://example.com\n- a\u{202e}b\n- a\x1bb\n";
+        assert_eq!(
+            changelog(&format!(
+                "{bad}- {}\n### Verify the Linux binaries\n- Instructions",
+                "x".repeat(513)
+            )),
+            Value::List(vec![])
+        );
+        let Value::List(items) = changelog(&"- Change\n".repeat(100)) else {
+            panic!()
+        };
+        assert_eq!(items.len(), 48);
     }
 
     #[test]

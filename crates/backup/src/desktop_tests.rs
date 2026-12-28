@@ -958,6 +958,21 @@ fn restore_encrypted_checkpoint(filename: &str) {
         )
     };
     let mut sessions = Sessions::default();
+    // An older plaintext point left after enabling encryption must never
+    // replace the encrypted live project, even through a direct daemon call.
+    let old_plain = format!("1000000000010-{:032x}-plain-upgrade", 10);
+    let upgrades = target.data.join("upgrade-checkpoints");
+    fs::create_dir(&upgrades).unwrap();
+    fs::write(upgrades.join(format!("{old_plain}.kassiber")), b"plain").unwrap();
+    code(
+        sessions.handle(
+            &mut target,
+            "ui.backup.preview",
+            &dict([("checkpoint_id", s(old_plain))]),
+        ),
+        "unsafe_restore_target",
+    );
+    assert!(sessions.preview.is_none());
     code(
         preview(&mut sessions, &mut target, &id, "incorrect"),
         "invalid_backup",

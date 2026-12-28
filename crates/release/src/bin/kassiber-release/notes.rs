@@ -80,8 +80,35 @@ fn os_error(error: &std::io::Error, path: &Path) -> String {
     }
 }
 
+/// Keep the verification appendix identical in the draft and on the
+/// operator's machine. No text from GitHub is used to construct it.
+pub fn distribution_notes(body: &str, version: &str, channel: &str) -> Result<String, String> {
+    if !matches!(channel, "release" | "prerelease") {
+        return Err("Invalid distribution channel".into());
+    }
+    let version = version.strip_prefix('v').unwrap_or(version);
+    Ok(format!(
+        r#"{body}
+
+### Verify the Linux x86-64 binaries
+
+Download `kassiber-cli-linux-x64.tar.gz` and `kassiber-linux-x64.deb` into one directory.
+First [verify both downloads against the signed manifest](https://github.com/bitcoinaustria/kassiber/blob/v{version}/docs/reference/release-signing.md#user-verification).
+In a clean checkout of `v{version}` with Docker or Podman, run
+`scripts/reproduce.sh --channel {channel} --compare DIR` with that directory.
+This compares the standalone CLI, desktop app and bundled CLI byte for byte.
+[Requirements and scope](https://github.com/bitcoinaustria/kassiber/blob/v{version}/docs/reference/rust-packaging.md#reproducibility)
+"#
+    ))
+}
+
 pub fn release_notes(argv: &[String]) -> Result<ExitCode, Usage> {
-    let specs: [Spec; 3] = [required("version"), value("changelog"), required("output")];
+    let specs: [Spec; 4] = [
+        required("version"),
+        value("changelog"),
+        required("output"),
+        value("channel"),
+    ];
     let args = parse(argv, &specs)?;
     let changelog = py_path(Path::new(args.get("changelog").unwrap_or("CHANGELOG.md")));
     let notes = std::fs::read(&changelog)
@@ -91,7 +118,11 @@ pub fn release_notes(argv: &[String]) -> Result<ExitCode, Usage> {
         })
         // `read_text()` reads with universal newlines.
         .map(|text| text.replace("\r\n", "\n").replace('\r', "\n"))
-        .and_then(|text| extract_notes(&text, args.req("version")));
+        .and_then(|text| extract_notes(&text, args.req("version")))
+        .and_then(|body| match args.get("channel") {
+            Some(channel) => distribution_notes(&body, args.req("version"), channel),
+            None => Ok(body),
+        });
     match notes {
         Ok(notes) => {
             let output = py_path(Path::new(args.req("output")));

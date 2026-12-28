@@ -46,6 +46,10 @@ update = ["dep:kassiber-net", "dep:kassiber-setup", "dep:kassiber-store"]
 # Already locked by kassiber-paths; only the libc re-export is used.
 nix = { version = "0.30", features = ["fs"] }
 
+[dev-dependencies]
+# Existing network dependency, with owned loopback fixtures only in tests.
+kassiber-net = { path = "../net", features = ["test-support"] }
+
 [[bin]]
 name = "kassiber-release"
 path = "src/bin/kassiber-release/main.rs"

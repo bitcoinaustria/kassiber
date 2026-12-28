@@ -77,3 +77,177 @@ fn legacy_pair_fee_books_are_reviewed_and_invalidated_on_open() {
         "{required:?}"
     );
 }
+
+#[test]
+fn first_migration_after_an_update_protects_the_project_even_outside_desktop() {
+    const PASS: &str = "disposable project password";
+    let mut sandbox = Sandbox::encrypted_book(
+        PASS,
+        "INSERT OR REPLACE INTO settings(key,value) VALUES('app_version','1.0.0-alpha.8')",
+    );
+    sandbox.set("KASSIBER_RUST_TEST_VERSION", "1.0.0-alpha.9");
+    let folder = sandbox.root.join("upgrade-checkpoints");
+    assert_eq!(sandbox.run(&["--version"], None).code, 0);
+    assert!(!folder.exists());
+
+    assert_eq!(sandbox.machine(&["status"]).json()["kind"], "status");
+    assert!(!folder.exists());
+    sandbox.with_book(false, |conn| {
+        conn.execute_batch("DROP INDEX idx_chain_observer_instances_profile")
+            .unwrap()
+    });
+    std::fs::write(&folder, b"blocked").unwrap();
+    let failure = sandbox.machine(&["status"]).json();
+    assert_eq!(
+        failure["error"]["code"], "upgrade_restore_point_failed",
+        "{failure}"
+    );
+    std::fs::remove_file(&folder).unwrap();
+    for _ in 0..2 {
+        let reply = sandbox.machine(&["status"]).json();
+        assert_eq!(reply["kind"], "status", "{reply}");
+        let points = std::fs::read_dir(&folder)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| {
+                entry
+                    .path()
+                    .extension()
+                    .is_some_and(|ext| ext == "kassiber")
+            })
+            .count();
+        assert_eq!(points, 1);
+    }
+    assert_eq!(
+        sandbox.query_strings(
+            "SELECT name FROM sqlite_master WHERE name='idx_chain_observer_instances_profile'"
+        ),
+        ["idx_chain_observer_instances_profile"]
+    );
+
+    // The desktop must be able to review the same point without restoring it.
+    let rows = sandbox.daemon(&[serde_json::json!({
+        "request_id": "points", "kind": "ui.backup.checkpoints"
+    })]);
+    let inventory: serde_json::Value = serde_json::from_str(&rows[1]).unwrap();
+    assert_eq!(inventory["data"]["database_encrypted"], true, "{inventory}");
+    let point = &inventory["data"]["checkpoints"][0];
+    assert_eq!(point["upgrade"], true, "{inventory}");
+    let id = point["id"].as_str().unwrap();
+    let rows = sandbox.daemon(&[serde_json::json!({
+        "request_id": "preview", "kind": "ui.backup.preview",
+        "args": {"checkpoint_id": id, "database_passphrase_secret": PASS}
+    })]);
+    let preview: serde_json::Value = serde_json::from_str(&rows[1]).unwrap();
+    assert!(preview["data"]["token"].is_string(), "{preview}");
+
+    // Run the documented rescue command with the original project unreadable.
+    let damaged = sandbox.root.join("kassiber.sqlite3");
+    std::fs::write(&damaged, b"broken").unwrap();
+    let restored = Sandbox::empty();
+    let result = sandbox.raw(
+        &[
+            "--machine".into(),
+            "--data-root".into(),
+            sandbox.root.display().to_string(),
+            "backup".into(),
+            "import".into(),
+            folder.join(format!("{id}.kassiber")).display().to_string(),
+            "--backup-passphrase-fd".into(),
+            "0".into(),
+            "--install".into(),
+            "--target-data-root".into(),
+            restored.root.display().to_string(),
+        ],
+        Some(format!("{PASS}\n").as_bytes()),
+    );
+    assert_eq!(result.code, 0, "{}", result.text());
+    assert_eq!(std::fs::read(damaged).unwrap(), b"broken");
+    let copy = kassiber_store::encryption::open_container(
+        &restored.root.join("kassiber.sqlite3"),
+        Some(PASS),
+    )
+    .unwrap();
+    assert_eq!(
+        copy.query_row(
+            "SELECT value FROM settings WHERE key='app_version'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "1.0.0-alpha.8"
+    );
+}
+
+#[test]
+fn plain_migration_previews_without_password_and_rescues_only_to_an_empty_project() {
+    let sandbox = Sandbox::book("");
+    sandbox.sql_raw("DROP INDEX idx_chain_observer_instances_profile");
+    let rows = sandbox.daemon(&[
+        serde_json::json!({"request_id":"open","kind":"status"}),
+        serde_json::json!({
+            "request_id": "points", "kind": "ui.backup.checkpoints"
+        }),
+    ]);
+    let inventory: serde_json::Value = serde_json::from_str(&rows[1]).unwrap();
+    let point = &inventory["data"]["checkpoints"][0];
+    assert_eq!(point["encrypted"], false, "{inventory}");
+    let id = point["id"].as_str().unwrap();
+    let rows = sandbox.daemon(&[
+        serde_json::json!({"request_id":"open","kind":"status"}),
+        serde_json::json!({
+            "request_id": "preview", "kind": "ui.backup.preview", "args":{"checkpoint_id":id}
+        }),
+    ]);
+    let preview: serde_json::Value = serde_json::from_str(&rows[1]).unwrap();
+    assert!(preview["data"]["token"].is_string(), "{preview}");
+    let archive = sandbox
+        .root
+        .join("upgrade-checkpoints")
+        .join(format!("{id}.kassiber"));
+    let damaged = sandbox.root.join("kassiber.sqlite3");
+    std::fs::write(&damaged, b"broken").unwrap();
+    let rescue = |dest: &std::path::Path| {
+        sandbox.machine(&[
+            "backup",
+            "import",
+            archive.to_str().unwrap(),
+            "--install",
+            "--target-data-root",
+            dest.to_str().unwrap(),
+        ])
+    };
+    assert_ne!(rescue(&sandbox.root).code, 0);
+    let restored = Sandbox::empty();
+    let data = restored.root.join("recovered/data");
+    let config = data.parent().unwrap().join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    assert_ne!(rescue(&data).code, 0);
+    std::fs::remove_dir(&config).unwrap();
+    // A failed install must leave the target ready for another attempt.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode =
+            |bits| std::fs::set_permissions(&data, std::fs::Permissions::from_mode(bits)).unwrap();
+        for role in ["", ".admission", ".broker", ".desktop"] {
+            let lock = data.join(format!(".operator-owner.lock{role}"));
+            std::fs::write(&lock, b"").unwrap();
+            std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        mode(0o500);
+        let failure = rescue(&data).json();
+        mode(0o700);
+        assert_eq!(
+            failure["error"]["code"], "restore_install_failed",
+            "{failure}"
+        );
+        assert!(!config.exists());
+    }
+    let result = rescue(&data);
+    assert_eq!(result.code, 0, "{}", result.text());
+    assert_eq!(std::fs::read(damaged).unwrap(), b"broken");
+    let recovered =
+        kassiber_store::encryption::open_container(&data.join("kassiber.sqlite3"), None).unwrap();
+    assert_eq!(recovered.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name='idx_chain_observer_instances_profile'",[], |r|r.get::<_,i64>(0)).unwrap(),0);
+}
