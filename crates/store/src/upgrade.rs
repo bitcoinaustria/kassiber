@@ -3,7 +3,7 @@
 //! schema probes and private in-memory rehearsals never create archives.
 use crate::{durable, map_sqlite_error, Error, ErrorKind, Result};
 use rusqlite::Connection;
-use std::{fs, io::Write, path::Path, sync::OnceLock};
+use std::{fs, io::ErrorKind as Io, path::Path, sync::OnceLock};
 
 /// Upgrade restore points live here, in the data root.
 pub const FOLDER: &str = "upgrade-checkpoints";
@@ -30,29 +30,30 @@ pub(crate) fn prepare(
         return Ok(None);
     };
     let (id, complete) = capture(conn, data, pass)?;
-    let folder = data.join(FOLDER);
     // A retry keeps the marker of the first attempt.
-    if !pending(data) {
-        fs::File::create_new(folder.join(UNVERIFIED))
-            .and_then(|mut file| {
-                file.write_all(id.as_bytes())?;
-                file.sync_all()
-            })
-            .map_err(Error::io)?;
-        durable::sync_directory(&folder)?;
+    if !pending(data)? {
+        let marker = data.join(FOLDER).join(UNVERIFIED);
+        durable::atomic_write(&marker, id.as_bytes(), &mut |_| Ok(()))?;
     }
     Ok(Some(complete))
 }
 
-fn pending(data: &Path) -> bool {
-    fs::symlink_metadata(data.join(FOLDER).join(UNVERIFIED)).is_ok()
+/// Only a marker that is known to be absent lets a project skip the check.
+fn pending(data: &Path) -> Result<bool> {
+    match fs::symlink_metadata(data.join(FOLDER).join(UNVERIFIED)) {
+        Ok(_) => Ok(true),
+        Err(e) if [Io::NotFound, Io::NotADirectory].contains(&e.kind()) => Ok(false),
+        Err(e) => Err(Error::io(e)),
+    }
 }
 
 /// The first restore point of a migration that has not passed its checks yet.
-pub fn unverified(data: &Path) -> Option<String> {
-    pending(data)
-        .then(|| fs::read_to_string(data.join(FOLDER).join(UNVERIFIED)).ok())
-        .flatten()
+pub fn unverified(data: &Path) -> Result<Option<String>> {
+    if !pending(data)? {
+        return Ok(None);
+    }
+    let id = fs::read(data.join(FOLDER).join(UNVERIFIED)).map_err(Error::io)?;
+    Ok(String::from_utf8(id).ok())
 }
 
 /// Check a migrated project before it is used, also when an earlier open
@@ -63,7 +64,7 @@ pub(crate) fn finish(
     migrate: bool,
     complete: Option<Complete>,
 ) -> Result<()> {
-    if complete.is_none() && !pending(data) {
+    if complete.is_none() && !pending(data)? {
         return Ok(());
     }
     let result: String = conn

@@ -1102,7 +1102,7 @@
   {
     "id": "upgrade-reopen-verifies",
     "file": "crates/store/src/upgrade.rs",
-    "find": "    if complete.is_none() && !pending(data) {",
+    "find": "    if complete.is_none() && !pending(data)? {",
     "replace": "    if complete.is_none() {",
     "expect_failing": [
       "a_migrated_project_that_failed_its_check_stays_refused"
@@ -1168,5 +1168,15 @@
       "a_conversion_of_rows_in_a_current_layout_is_captured_once"
     ],
     "rule": "Converting rows in a current layout counts as pending work and gets a restore point."
+  },
+  {
+    "id": "upgrade-marker-lookup-fails-closed",
+    "file": "crates/store/src/upgrade.rs",
+    "find": "        Err(e) => Err(Error::io(e)),\n    }\n}\n",
+    "replace": "        Err(_) => Ok(false),\n    }\n}\n",
+    "expect_failing": [
+      "a_migrated_project_that_failed_its_check_stays_refused"
+    ],
+    "rule": "A marker that cannot be looked up never counts as absent."
   }
 ]

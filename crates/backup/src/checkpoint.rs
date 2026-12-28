@@ -420,8 +420,8 @@ fn capture(
     // While a migration keeps failing, its first copy and the newest one are
     // enough. Collect the attempts in between, so retries cannot fill the disk.
     let mut retries = vec![];
-    if let Some(first) = kassiber_store::upgrade::unverified(data).filter(|id| upgrade && valid(id))
-    {
+    let first = kassiber_store::upgrade::unverified(data).map_err(service::restore_error)?;
+    if let Some(first) = first.filter(|id| upgrade && valid(id)) {
         let (later, rest): (Vec<_>, _) = before.into_iter().partition(|(id, _)| *id > first);
         before = rest;
         for (id, _) in &later {

@@ -407,6 +407,17 @@ fn a_migrated_project_that_failed_its_check_stays_refused() {
                 );
             }
         }
+        // A marker that cannot be looked up is not a missing one.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode =
+                |bits| fs::set_permissions(&folder, fs::Permissions::from_mode(bits)).unwrap();
+            mode(0o000);
+            let result = Book::open_migrating(&data, options(), true);
+            mode(0o700);
+            assert!(result.is_err());
+        }
         encryption::open_container(&data.join(DATABASE), pass)
             .unwrap()
             .execute_batch("REINDEX")
