@@ -70,6 +70,11 @@ the gross incoming quantity. Inclusive totals must be normalized first.
 Keep provider references distinct from chain hashes. Namespace identities
 by source and leg, retaining multiplicity for records without a unique ID.
 
+Zerion’s buy and sell columns and Circle’s from and to columns already
+specify the direction. A negative quantity in either column needs review.
+For BnkToTheFuture rewards and deposits, the outgoing amount must be
+empty or numerically zero, including decimal forms such as `0.00000000`.
+
 ### Execution evidence
 
 A provider may report both a price per unit and a gross amount. For
