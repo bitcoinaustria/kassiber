@@ -48,7 +48,9 @@ impl Owner {
 pub struct Proxy {
     pub host: String,
     pub port: String,
-    pub redacted: bool,
+    /// The daemon's masked endpoint, including its scheme and IPv6 brackets.
+    /// Kept for matching a preserved route, never sent as a proxy override.
+    pub redacted_route: Option<Box<str>>,
 }
 
 /// A backend as the panels show it (`Backend` in SettingsModel.ts). `proxy`: None = not set by
@@ -70,6 +72,8 @@ pub struct Backend {
     pub token: Option<String>,
     pub username: Option<String>,
     pub password: Option<String>,
+    /// Replacement path only. Saved rows report presence, never the path.
+    pub cookiefile: Option<String>,
     pub commando_peer_id: Option<String>,
     pub lightning_cli: Option<String>,
     pub lightning_dir: Option<String>,
@@ -117,7 +121,9 @@ pub fn net_from_row(row: &Value) -> Net {
 
 /// `backendAuthLabel`.
 pub fn auth_label(row: &Value) -> &'static str {
-    if b(row, "has_auth_header") {
+    if s(row, "kind") == "bitcoinrpc" && b(row, "has_cookiefile") {
+        "cookiefile"
+    } else if b(row, "has_auth_header") {
         "bearer"
     } else if b(row, "has_token") {
         "apikey"
@@ -142,10 +148,11 @@ pub fn parse_proxy(value: &str) -> Option<Proxy> {
         return Some(Proxy {
             host: u.host,
             port: u.port,
-            redacted: u.user == "redacted",
+            redacted_route: (u.user == "redacted").then(|| t.into()),
         });
     }
-    let (host, port) = t.rsplit_once(':')?;
+    let redacted = t.starts_with("redacted@");
+    let (host, port) = t.trim_start_matches("redacted@").rsplit_once(':')?;
     if port.is_empty() || !port.chars().all(|c| c.is_ascii_digit()) {
         return None;
     }
@@ -155,8 +162,29 @@ pub fn parse_proxy(value: &str) -> Option<Proxy> {
             .trim_end_matches(']')
             .to_owned(),
         port: port.to_owned(),
-        redacted: false,
+        redacted_route: redacted.then(|| t.into()),
     })
+}
+
+impl Backend {
+    pub fn edit_name(&self) -> &str {
+        if self.kind.as_deref() == Some("bitcoinrpc") {
+            crate::core_rpc::base_name(&self.name)
+        } else {
+            &self.name
+        }
+    }
+
+    pub fn label(&self) -> String {
+        if self.kind.as_deref() == Some("bitcoinrpc") {
+            crate::core_rpc::label(
+                &self.name,
+                crate::onboarding::node::is_managed(&self.id, &self.url),
+            )
+        } else {
+            self.name.clone()
+        }
+    }
 }
 
 /// `backendRowToSettingsBackend`.
@@ -822,7 +850,7 @@ pub fn backend_payload(b: &Backend) -> Value {
         config.remove("certificate");
     }
     match b.auth.as_str() {
-        "none" => ["auth_header", "token", "username", "password"]
+        "none" | "cookiefile" => ["auth_header", "token", "username", "password"]
             .into_iter()
             .for_each(|k| add(&mut clear, k)),
         "bearer" => ["token", "username", "password"]
@@ -835,6 +863,13 @@ pub fn backend_payload(b: &Backend) -> Value {
             .into_iter()
             .for_each(|k| add(&mut clear, k)),
         _ => {}
+    }
+    if kind_l == "bitcoinrpc" {
+        if !matches!(b.auth.as_str(), "cookiefile" | "detected") {
+            add(&mut clear, "cookiefile");
+        } else if let Some(path) = b.cookiefile.as_deref().filter(|p| !p.is_empty()) {
+            config.insert("cookiefile".into(), json!(path));
+        }
     }
     if b.auth == "bearer"
         && let Some(h) = b.auth_header.as_deref().filter(|h| !h.is_empty())
@@ -855,7 +890,7 @@ pub fn backend_payload(b: &Backend) -> Value {
         }
     }
     match &b.proxy {
-        Some(Some(p)) if p.redacted => {}
+        Some(Some(p)) if p.redacted_route.is_some() => {}
         Some(Some(p)) if !p.host.is_empty() && !p.port.is_empty() => {
             payload.insert("tor_proxy".into(), json!(format!("{}:{}", p.host, p.port)));
         }
