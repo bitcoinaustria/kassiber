@@ -183,7 +183,7 @@ pub fn poll(a: &mut App, tx: &mut Tx) -> bool {
         return changed;
     }
     let id = id.clone();
-    let args = json!({"status_only":true,"backend":id,"expected_url":w.target.url,
+    let args = json!({"status_only":true,"status_backend":id,"expected_url":w.target.url,
         "expected_proxy":w.target.proxy,"expected_scope":w.target.scope});
     let ticket = a.send_ticket(KIND, args, TAG);
     a.shell.core_watches.get_mut(&id).unwrap().ticket = Some(ticket);
@@ -719,10 +719,13 @@ mod tests {
         assert!(poll(&mut a, &mut tx));
         let (kind, args) = a.sent.last().unwrap();
         assert_eq!(kind, KIND);
-        assert_eq!(args["backend"], "mine");
+        assert_eq!(args["status_backend"], "mine");
         assert_eq!(args["expected_url"], "http://127.0.0.1:8332");
         assert_eq!(args["status_only"], true);
-        assert!(args.get("config").is_none());
+        // A daemon predating status reads must find no full-probe target.
+        for key in ["backend", "url", "credential_ref", "config"] {
+            assert!(args.get(key).is_none());
+        }
     }
 
     #[test]
