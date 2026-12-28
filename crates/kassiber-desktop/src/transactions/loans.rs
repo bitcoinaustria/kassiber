@@ -80,6 +80,7 @@ impl Kind {
 #[derive(Hash)]
 pub(super) struct Mark {
     pub role: String,
+    pub interest: bool,
 }
 
 #[derive(Default)]
@@ -180,7 +181,13 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
     }
     for mark in r.data["marks"].as_array().into_iter().flatten() {
         if let (Some(id), Some(role)) = (mark["transaction_id"].as_str(), mark["role"].as_str()) {
-            loans.marks.insert(id.into(), Mark { role: role.into() });
+            loans.marks.insert(
+                id.into(),
+                Mark {
+                    role: role.into(),
+                    interest: mark["has_interest"] == true || role == "loan_interest_paid",
+                },
+            );
         }
     }
     loans.load_groups(&r.data["groups"]);
@@ -428,7 +435,7 @@ mod tests {
     fn snapshot(id: &str) -> Reply {
         Reply {
             kind: "ui.loans.list".into(),
-            data: json!({"marks":[{"transaction_id":id,"role":"collateral_lock"}],
+            data: json!({"marks":[{"transaction_id":id,"role":"collateral_lock"},{"transaction_id":"repayment","role":"loan_principal_repaid","has_interest":true}],
                 "groups":[{"transaction":id,"name":"Local name","remaining_msat":"1",
                 "status":"open","date":"2025-03-01","payments":2}]}),
             error: None,
@@ -457,6 +464,8 @@ mod tests {
         assert!(!visible(&a));
         a.deliver_as("txs.loans", &current, snapshot("current"));
         assert_eq!(a.txs.loans.marks["current"].role, "collateral_lock");
+        assert!(a.txs.loans.marks["repayment"].interest);
+        assert!(!a.txs.loans.marks["current"].interest);
         assert!(visible(&a));
         for mode in [Privacy::HideAmounts, Privacy::HideAll] {
             a.prefs.privacy = mode;

@@ -21,6 +21,7 @@ const TX: &str = "SELECT id FROM transactions WHERE profile_id = ?";
 pub const PARKED_TABLES: &[(&str, &str, &[&str])] = &[
     ("transaction_tags", "transaction_id IN ({TX})", &["transaction_id"]),
     ("loan_legs", "transaction_id IN ({TX})", &["transaction_id"]),
+    ("loan_repayments", "transaction_id IN ({TX})", &["transaction_id"]),
     (
         "transaction_pairs",
         "out_transaction_id IN ({TX}) OR in_transaction_id IN ({TX})",
@@ -277,6 +278,11 @@ pub fn park_profile(
 ) -> Result<Vec<(String, i64)>> {
     let mut kept = Vec::new();
     for (table, template, transaction_columns) in PARKED_TABLES {
+        if *table == kassiber_store::optional::LOAN_REPAYMENTS
+            && !kassiber_store::optional::present(conn, table).map_err(storage_error)?
+        {
+            continue;
+        }
         let where_ = predicate(template);
         let (columns, rows) = raw_rows(
             conn,

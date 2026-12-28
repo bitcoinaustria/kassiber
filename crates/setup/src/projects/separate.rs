@@ -50,6 +50,7 @@ const INDIRECT: &[(&str, &str, &str)] = &[
     ),
 ];
 const OPTIONS: &[(&str, &[&str])] = &[
+    (groups::LOAN_REPAYMENTS, &["loan_repayments"]),
     (groups::BITCOIN_ACCOUNTS, &["bitcoin_account_memberships"]),
     (groups::BITCOIN_SIGNERS, &["bitcoin_signer_events"]),
     (groups::PROVIDER_TRADE_HOLDS, &["provider_trade_holds"]),

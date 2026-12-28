@@ -653,7 +653,7 @@ entry, so a receipt in one and its spend in the other would not meet.
   stands. A price from a file fills a blank as well, and so does a kind
   that decides the tax, such as `income` or `gift`. A contradiction, or a loan mark or custody review that only the copy has,
   blocks the reports (`wallet_twice_conflict`) until the owner states both
-  alike or clears one.
+  alike or clears one. Repayments must also agree on the payment and interest amounts.
 - Excluding the copy that counts excludes the transaction.
 - The choice is made again at every run, so a copy counts again when its
   counterpart goes away. Archiving an entry changes nothing.

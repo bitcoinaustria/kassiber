@@ -176,11 +176,12 @@ fn catalog_validation_matches_python() {
         }
         let mut have = outcome(validate_arguments(tool, &args));
         // Rust-only choices added after the frozen Python vectors include
-        // extension authoring, wealth and confirmation reports and the network fee classification
+        // extension authoring, wealth and confirmation reports, loan interest and network fees
         // (docs/reference/custody-components.md#a-channel-close-to-your-own-wallet).
         let added = match tool.name.as_str() {
             "read_skill_reference" => Some("extension-authoring"),
             "ui.reports.export" => Some("wealth"),
+            "ui.loans.mark" => Some("interest-paid"),
             "ui.custody.review.plan" | "ui.custody.review.apply" => Some("network_fee"),
             _ => None,
         };

@@ -6,7 +6,10 @@ use super::{
     draft::{self, s},
 };
 use crate::app::App;
-use crate::i18n::t;
+use crate::custody::components::model::{
+    decimal_btc_to_msat, format_custody_msat, msat_to_btc_input,
+};
+use crate::i18n::{t, tr};
 use crate::theme::Tk;
 use crate::ui::button::{Size, Variant, button};
 use rune::{El, col, row, text};
@@ -38,6 +41,7 @@ pub fn pending(app: &App, o: &Open) -> Option<Loan> {
     let marked = marked(app, o);
     o.loan_pick.filter(|pick| match pick {
         Loan::Off => marked.is_some(),
+        Loan::Borrowed => true,
         pick => marked != Some(*pick),
     })
 }
@@ -79,6 +83,7 @@ pub fn label_text(code: &str, r: &Value) -> String {
         COLLATERAL if incoming => t("transactions:collateral.received"),
         COLLATERAL => t("transactions:classification.loanCollateral"),
         BORROWED if incoming => t("transactions:table.row.collateral.principalReceivedAccounting"),
+        BORROWED if s(r, "asset") == "BTC" => t("transactions:classify.loanPaymentLabel"),
         BORROWED => t("transactions:table.row.collateral.principalRepaidAccounting"),
         code => draft::label_text(code),
     }
@@ -95,6 +100,7 @@ pub fn choose(app: &mut App, code: &str) {
         return;
     };
     o.collateral = Default::default();
+    o.loan_interest = Default::default();
     match pick {
         // The label underneath stays as it was and shows again once the mark is gone.
         Some(pick) => {
@@ -136,7 +142,24 @@ fn confirm(app: &mut App, serial: u64, pick: Loan, role: Option<&'static str>) {
     {
         return;
     }
-    actions::loan_mark(app, role);
+    let interest = if role == Some("principal-repaid")
+        && o.record.as_ref().is_some_and(|r| s(r, "asset") == "BTC")
+    {
+        if app.prefs.hide_sensitive()
+            || app.locked
+            || o.generation != Some(app.book_generation)
+            || o.scope.as_ref() != Some(&app.expected_scope())
+        {
+            return;
+        }
+        let Some((principal, interest)) = split(o) else {
+            return;
+        };
+        Some((principal + interest, interest))
+    } else {
+        None
+    };
+    actions::loan_mark(app, role, interest);
 }
 
 /// The mark is gone: the label picked in its place moves in, and is saved unless other edits
@@ -194,6 +217,109 @@ fn refused(app: &App, o: &Open, pick: Loan, r: &Value) -> Option<&'static str> {
         .then_some("transactions:collateral.blockedBorrowed")
 }
 
+/// Accept a decimal in either display locale. Never round a sub-msat value.
+fn split(o: &Open) -> Option<(i128, i128)> {
+    let payment = s(o.record.as_ref()?, "paymentMsat").parse::<i64>().ok()? as i128;
+    let input = o.loan_interest.text.trim();
+    let interest = if input.is_empty() {
+        0
+    } else {
+        if input.len() > 32
+            || !input
+                .bytes()
+                .all(|c| c.is_ascii_digit() || matches!(c, b'.' | b','))
+        {
+            return None;
+        }
+        let number = input.replace(',', ".");
+        if number.split_once('.').is_some_and(|(_, f)| f.len() > 11) {
+            return None;
+        }
+        decimal_btc_to_msat(&number)?
+    };
+    (payment > 0 && interest <= payment).then_some((payment - interest, interest))
+}
+
+fn repayment(tk: &Tk, o: &Open) -> El {
+    let label = t("transactions:classify.loanInterest");
+    let input = rune_kit::TextInput::new(&o.loan_interest)
+        .label(label.clone())
+        .placeholder("0")
+        .height(tk.r(2.25))
+        .text_style(tk.tsm(400.))
+        .on_edit(|a: &mut App| &mut a.detail.open.as_mut().unwrap().loan_interest)
+        .build(&super::widgets::form_kit(tk))
+        .key("txd-loan-interest")
+        .w_full();
+    let preview = match split(o) {
+        Some((principal, _)) => hint(
+            tk,
+            tr(
+                "transactions:classify.loanPrincipal",
+                &[("amount", &format_custody_msat(principal, "BTC"))],
+            ),
+        ),
+        None => text(t("transactions:classify.loanInterestInvalid"))
+            .font(tk.txs(400.))
+            .color(tk.destructive)
+            .wrap()
+            .w_full(),
+    };
+    col()
+        .w_full()
+        .gap(tk.r(0.25))
+        .child(hint(tk, label))
+        .child(input)
+        .child(preview)
+}
+
+fn recorded_payment(tk: &Tk, o: &Open, mark: &Value) -> El {
+    let summary = if mark["interest_msat"].is_string() {
+        tr(
+            "transactions:classify.loanSplit",
+            &[
+                ("principal", &msat_to_btc_input(&mark["principal_msat"])),
+                ("interest", &msat_to_btc_input(&mark["interest_msat"])),
+            ],
+        )
+    } else {
+        t("transactions:classify.loanRepaidEffect")
+    };
+    let serial = o.serial;
+    row()
+        .w_full()
+        .gap(tk.r(0.5))
+        .center_y()
+        .child(hint(tk, summary).w(0.).grow(1.))
+        .child(
+            button(
+                tk,
+                "txd-loan-edit",
+                Variant::Outline,
+                Size::Sm,
+                None,
+                &t("transactions:classify.loanEdit"),
+                !o.busy.loan,
+            )
+            .on_press(move |app: &mut App| {
+                let Some(o) = app
+                    .detail
+                    .open
+                    .as_deref()
+                    .filter(|o| o.serial == serial && !o.busy.loan)
+                else {
+                    return;
+                };
+                let Some(mark) = o.id().and_then(|id| super::tabs::loan_of(app, id)) else {
+                    return;
+                };
+                let o = app.detail.open.as_mut().unwrap();
+                o.loan_interest = rune::TextEdit::new(msat_to_btc_input(&mark["interest_msat"]));
+                o.loan_pick = Some(Loan::Borrowed);
+            }),
+        )
+}
+
 /// What the dropdown's loan entries need below it: a confirmation, a reason, or the state.
 pub fn view(app: &App, tk: &Tk, o: &Open, r: &Value, footer: &mut Option<El>) -> Option<El> {
     let incoming = draft::f(r, "amountSat").unwrap_or(0.0) >= 0.0;
@@ -205,7 +331,15 @@ pub fn view(app: &App, tk: &Tk, o: &Open, r: &Value, footer: &mut Option<El>) ->
             .flatten();
         return review.or_else(|| {
             let mark = super::tabs::loan_of(app, o.id()?)?;
-            Some(hint(tk, super::linked::role_label(s(&mark, "role"))))
+            if bitcoin
+                && !incoming
+                && marked(app, o) == Some(Loan::Borrowed)
+                && !app.prefs.hide_sensitive()
+                && r["paymentMsat"].is_string()
+            {
+                return Some(recorded_payment(tk, o, &mark));
+            }
+            Some(hint(tk, super::linked::role_label(s(&mark, "role"))).key("txd-loan-role"))
         });
     };
     if let Some(reason) = refused(app, o, pick, r) {
@@ -216,6 +350,10 @@ pub fn view(app: &App, tk: &Tk, o: &Open, r: &Value, footer: &mut Option<El>) ->
             Some(reason) => Some(hint(tk, t(reason))),
             None => collateral::view(app, tk, o, r, footer),
         };
+    }
+    let outgoing = bitcoin && !incoming && pick == Loan::Borrowed;
+    if outgoing && (app.prefs.hide_sensitive() || !r["paymentMsat"].is_string()) {
+        return Some(hint(tk, t("transactions:classify.loanUnavailable")));
     }
     let (role, title, effect, action) = match (pick, incoming) {
         (Loan::Off, _) => (
@@ -242,46 +380,53 @@ pub fn view(app: &App, tk: &Tk, o: &Open, r: &Value, footer: &mut Option<El>) ->
         ),
         (Loan::Borrowed, false) => (
             Some("principal-repaid"),
-            super::linked::role_label("loan_principal_repaid"),
-            "transactions:classify.loanRepaidEffect",
+            t("transactions:classify.loanPayment"),
+            if outgoing {
+                "transactions:classify.loanInterestEffect"
+            } else {
+                "transactions:classify.loanRepaidEffect"
+            },
             "transactions:collateral.confirm",
         ),
     };
     let serial = o.serial;
     Some(
-        panel(tk, title).child(hint(tk, t(effect))).child(
-            row()
-                .gap(tk.r(0.5))
-                .flex_wrap()
-                .child(
-                    button(
-                        tk,
-                        "txd-loan-back",
-                        Variant::Ghost,
-                        Size::Sm,
-                        None,
-                        &t("transactions:collateral.cancel"),
-                        !o.busy.loan,
+        panel(tk, title)
+            .children(outgoing.then(|| repayment(tk, o)))
+            .child(hint(tk, t(effect)))
+            .child(
+                row()
+                    .gap(tk.r(0.5))
+                    .flex_wrap()
+                    .child(
+                        button(
+                            tk,
+                            "txd-loan-back",
+                            Variant::Ghost,
+                            Size::Sm,
+                            None,
+                            &t("transactions:collateral.cancel"),
+                            !o.busy.loan,
+                        )
+                        .on_press(cancel),
                     )
-                    .on_press(cancel),
-                )
-                .child(
-                    button(
-                        tk,
-                        "txd-loan-confirm",
-                        if pick == Loan::Off {
-                            Variant::Destructive
-                        } else {
-                            Variant::Default
-                        },
-                        Size::Sm,
-                        None,
-                        &t(action),
-                        !o.busy.loan && !o.saving,
-                    )
-                    .on_press(move |a: &mut App| confirm(a, serial, pick, role)),
-                ),
-        ),
+                    .child(
+                        button(
+                            tk,
+                            "txd-loan-confirm",
+                            if pick == Loan::Off {
+                                Variant::Destructive
+                            } else {
+                                Variant::Default
+                            },
+                            Size::Sm,
+                            None,
+                            &t(action),
+                            !o.busy.loan && !o.saving && (!outgoing || split(o).is_some()),
+                        )
+                        .on_press(move |a: &mut App| confirm(a, serial, pick, role)),
+                    ),
+            ),
     )
 }
 
@@ -296,7 +441,9 @@ mod tests {
         app.onboarding.identity = Some(Default::default());
         app.navigate("/transactions");
         let mut o = Open::new("one", Tab::Classify, vec![]);
-        o.record = Some(json!({"id":"one","asset":"BTC","amountSat":sats,"type":kind}));
+        o.record = Some(
+            json!({"id":"one","asset":"BTC","amountSat":sats,"paymentMsat":(sats.abs()*1000).to_string(),"type":kind}),
+        );
         o.loading = false;
         o.generation = Some(app.book_generation);
         o.scope = Some(app.expected_scope());
@@ -315,6 +462,38 @@ mod tests {
 
     fn open(app: &App) -> &Open {
         app.detail.open.as_deref().unwrap()
+    }
+
+    #[test]
+    fn repayments_accept_only_exact_interest_within_the_payment() {
+        let mut app = quiet_app();
+        show(&mut app, "Send", -1000, vec![]);
+        choose(&mut app, BORROWED);
+        let serial = open(&app).serial;
+        assert_eq!(split(open(&app)), Some((1_000_000, 0)));
+        for amount in [
+            "-1",
+            "1e-8",
+            ".",
+            "0.000000000001",
+            "0.00001000001",
+            "1,0.0",
+        ] {
+            app.detail.open.as_mut().unwrap().loan_interest.text = amount.into();
+            assert_eq!(split(open(&app)), None);
+            confirm(&mut app, serial, Loan::Borrowed, Some("principal-repaid"));
+        }
+        assert!(sent(&app, "ui.loans.mark").is_empty());
+        app.detail.open.as_mut().unwrap().loan_interest.text = "0,00000000001".into();
+        assert_eq!(split(open(&app)), Some((999_999, 1)));
+        app.detail.open.as_mut().unwrap().loan_interest.text = "0.00001".into();
+        assert_eq!(split(open(&app)), Some((0, 1_000_000)));
+        app.book_generation += 1;
+        confirm(&mut app, serial, Loan::Borrowed, Some("principal-repaid"));
+        assert!(sent(&app, "ui.loans.mark").is_empty());
+        cancel(&mut app);
+        choose(&mut app, BORROWED);
+        assert_eq!(split(open(&app)), Some((1_000_000, 0)));
     }
 
     #[test]

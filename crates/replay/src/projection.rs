@@ -513,6 +513,11 @@ const RESIDUALS: &[&str] = &[
     "external_loss",
 ];
 const LOAN_ROLES: &[&str] = &[
+    "collateral_lock",
+    "collateral_release",
+    "loan_principal_received",
+    "loan_principal_repaid",
+    "loan_interest_paid",
     "collateral",
     "release",
     "borrow",
@@ -1238,7 +1243,12 @@ const CHANNEL_RECORD: Schema = &[
     ("network", F::Enum(NETWORKS)),
 ];
 
-const LOAN_LEG: Schema = &[("transaction_id", F::Row), ("role", F::Enum(LOAN_ROLES))];
+const LOAN_LEG: Schema = &[
+    ("transaction_id", F::Row),
+    ("role", F::Enum(LOAN_ROLES)),
+    ("payment_msat", F::Amount),
+    ("interest_msat", F::Amount),
+];
 
 const MIGRATION_ISSUE: Schema = &[
     ("id", F::Row),
@@ -2167,6 +2177,33 @@ mod tests {
     fn project(schema: Schema, value: Value) -> String {
         let p = Pseudonymizer::new([9; 32]);
         Projection::new(&p).object(schema, &value).to_string()
+    }
+
+    #[test]
+    fn repayment_replays_the_exact_interest_without_identifying_the_loan() {
+        let p = Pseudonymizer::new([9; 32]);
+        let projection = Projection::new(&p);
+        for role in ["loan_interest_paid", "loan_principal_repaid"] {
+            let interest = if role == "loan_interest_paid" {
+                1001
+            } else {
+                7
+            };
+            let out = projection.object(
+                LOAN_LEG,
+                &json!({
+                    "transaction_id":"payment", "role":role, "payment_msat":1001,
+                    "interest_msat":interest, "loan_id":"private", "note":"private"
+                }),
+            );
+            assert_eq!(
+                out,
+                json!({
+                    "transaction_id": projection.id("payment"), "role":role,
+                    "payment_msat":1001, "interest_msat":interest
+                })
+            );
+        }
     }
 
     /// Every engine constant survives an actual projection of a row that

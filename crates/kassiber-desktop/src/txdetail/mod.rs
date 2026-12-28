@@ -164,6 +164,7 @@ pub struct Open {
     pub collateral: collateral::Review,
     /// The loan entry picked in the Label dropdown, until it is booked.
     pub loan_pick: Option<loan::Loan>,
+    pub loan_interest: TextEdit,
     /// The label that takes the mark's place with `Loan::Off`.
     pub loan_label: String,
     /// The label list shows every label, until it closes.
@@ -281,6 +282,7 @@ impl Open {
         Open {
             collateral: Default::default(),
             loan_pick: None,
+            loan_interest: TextEdit::default(),
             loan_label: String::new(),
             labels_all: false,
             generation: None,

@@ -5,6 +5,71 @@ use kassiber_pyjson::Value as Py;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
+fn repayments(snapshot: &Snapshot) -> Result<Value, super::Error> {
+    let mut splits = Map::new();
+    let invalid = || super::Error {
+        code: "validation".into(),
+        message: "Review the loan interest split before processing journals.".into(),
+    };
+    for leg in &snapshot.loan_legs {
+        let role = leg.get("role").and_then(Value::as_str);
+        if leg.get("interest_msat").is_none_or(Value::is_null) && role != Some("loan_interest_paid")
+        {
+            continue;
+        }
+        let id = leg
+            .get("transaction_id")
+            .and_then(Value::as_str)
+            .ok_or_else(invalid)?;
+        let payment = leg
+            .get("payment_msat")
+            .and_then(Value::as_i64)
+            .ok_or_else(invalid)?;
+        let interest = leg
+            .get("interest_msat")
+            .and_then(Value::as_i64)
+            .ok_or_else(invalid)?;
+        if interest <= 0
+            || payment < interest
+            || role
+                != Some(if payment == interest {
+                    "loan_interest_paid"
+                } else {
+                    "loan_principal_repaid"
+                })
+            || splits
+                .insert(id.into(), json!({"payment":payment,"interest":interest}))
+                .is_some()
+        {
+            return Err(invalid());
+        }
+    }
+    // A changed direction would bypass every outgoing decision. Recheck
+    // active observations here, before classifying a receipt or a fee.
+    if !splits.is_empty() {
+        for tx in &snapshot.transactions {
+            let Some(split) = tx
+                .get("id")
+                .and_then(Value::as_str)
+                .and_then(|id| splits.get(id))
+            else {
+                continue;
+            };
+            let row = Value::Object(tx.clone().into_map());
+            if row["direction"] != "outbound"
+                || row["asset"] != "BTC"
+                || interpretation::confirmation_has_unsplit_debit(&row)
+                || crate::components::review::boundary_amounts(&row).map_err(|_| invalid())?
+                    ["principal_msat"]
+                    != split["payment"]
+            {
+                return Err(invalid());
+            }
+        }
+    }
+    Ok(Value::Object(splits))
+}
+
 fn exact(value: &Py) -> Result<Value, String> {
     let converted = codec::to_json(value);
     if !codec::lossless(value)
@@ -593,6 +658,7 @@ fn state_input<'a>(
         blocked_anchor_ids: Cow::Owned(blocked_anchors),
         blocked_transaction_ids: Cow::Owned(blocked_ids),
         non_event_transaction_ids: Cow::Owned(non_events),
+        repayments: Cow::Owned(repayments(snapshot)?),
         payouts: Cow::Owned(payouts),
         reviewed: Cow::Owned(match reviewed {
             Value::Array(items) => items,
@@ -690,6 +756,7 @@ fn py_input(snapshot: &Snapshot, quantity: &Py, interpreter: &Py) -> Result<Valu
         blocked_ids(interpreter, projection)?,
     );
     input.insert("non_event_transaction_ids".into(), Value::Array(non_events));
+    input.insert("repayments".into(), repayments(snapshot)?);
     input.insert(
         "payouts".into(),
         exact(stored::get(quantity, "reviewed_direct_payouts"))?,

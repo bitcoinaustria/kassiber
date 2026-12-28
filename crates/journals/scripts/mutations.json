@@ -6182,7 +6182,7 @@
   {
     "id": "comparison-exact-non-event-principal",
     "file": "crates/journals/src/boundary/joins.rs",
-    "find": "        if moved != Some(int(&d[\"canonical_msat\"])? - int(&d[\"current_msat\"])?) {",
+    "find": "        if moved != Some(int(&d[\"current_msat\"])? - int(&d[\"canonical_msat\"])?) {",
     "replace": "        if moved.is_none() {",
     "expect_failing": [
       "only_the_exact_principal_of_non_events_explains_a_difference"

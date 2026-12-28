@@ -1002,9 +1002,15 @@ in the header's menu. The label list shows what fits the direction, in fixed gro
 all** lists the rest, and a label that is set always stays listed. Labels only
 help to filter. One that sounds like a tax treatment, such as a gift or an
 unlinked transfer, points to the tab that decides it.
-For outgoing BTC, choose **Loan collateral** or **Borrowed BTC paid back**.
+For outgoing BTC, choose **Loan collateral** or **Loan repayment or interest**.
 For incoming BTC, choose **Collateral returned** or **Borrowed BTC received**.
 These entries affect tax treatment. A linked transfer or swap cannot be a loan.
+
+For a BTC repayment, enter any interest included in the payment. Leave the
+field empty for principal only, or enter the entire payment before the network
+fee for interest only. Check the remaining principal before confirming.
+**Edit interest** opens the saved payment for correction. The country rules
+for spending BTC apply to interest. The split does not claim a deduction.
 
 For collateral, use the **Loan** field to select an existing loan or choose
 **+ New loan** for a separate pledge. A new pledge can have a name. Selecting

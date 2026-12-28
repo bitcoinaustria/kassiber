@@ -134,7 +134,8 @@ Every snapshot section (profile, wallets, transactions, anchors, rate rows,
 custody component headers, legs, allocations, economic terms and
 commitments, gap reviews, shared transaction answers, pair dismissals, evidence snapshots, migration
 issues, quarantine records, receipt sources, Lightning channel records, loan
-legs, the book-network binding, observations and references, the gap
+legs (including payment and interest amounts, excluding loan names, group
+identifiers and notes), the book-network binding, observations and references, the gap
 worklist) and every document held in one (`raw_json`, evidence payloads,
 `evidence_json`, wallet configuration, reference payloads) has its own
 field list. A field the list does not name is dropped. A named field is

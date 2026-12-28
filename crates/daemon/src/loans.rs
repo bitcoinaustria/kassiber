@@ -92,8 +92,14 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
             txid: required("txid", "transaction id")?,
             mark_as: required(
                 "as",
-                "mark target (collateral|returned|principal-received|principal-repaid)",
+                "mark target (collateral|returned|principal-received|principal-repaid|interest-paid)",
             )?,
+            expected_payment_msat: optional("expected_payment_msat")?,
+            interest_msat: match get(args, "interest_msat") {
+                None => None,
+                Some(Value::Str(v)) => Some(v.as_str().ok_or_else(|| AppError::new("validation", "Invalid interest amount"))?.to_owned()),
+                _ => return Err(AppError::new("validation", "interest_msat must be an integer string")),
+            },
             note: get(args, "note").cloned().unwrap_or(Value::Null),
             loan_id: optional("loan_id")?,
         },

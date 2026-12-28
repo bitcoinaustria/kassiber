@@ -1656,6 +1656,36 @@ fn a_fee_inside_the_amount_is_not_counted_twice() {
 }
 
 #[test]
+fn duplicate_wallets_must_agree_on_loan_interest() {
+    for second in ["0", "1000", "2000"] {
+        let book = home();
+        two_in_use(&book);
+        for (wallet, interest) in [("First", "1000"), ("Second", second)] {
+            run(
+                &book,
+                &[
+                    "loans",
+                    "mark",
+                    "--txid",
+                    &id(&book, wallet, 1),
+                    "--as",
+                    "principal-repaid",
+                    "--interest-msat",
+                    interest,
+                ],
+            );
+        }
+        run(&book, &["journals", "process"]);
+        let blockers = report(&book)["blockers"].clone();
+        assert_eq!(
+            names(&blockers).contains(&"wallet_twice_conflict"),
+            second != "1000",
+            "{second} {blockers}"
+        );
+    }
+}
+
+#[test]
 fn contradicting_facts_wait_for_the_owner() {
     let book = home();
     two_in_use(&book);

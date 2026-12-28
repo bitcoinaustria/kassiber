@@ -44,7 +44,7 @@ pub(super) fn differences(
     }
     let mut reasons = json!({});
     for leg in c.loan_legs {
-        if !leg["transaction_id"].is_null() {
+        if !leg["transaction_id"].is_null() && leg["role"] != "loan_interest_paid" {
             reasons[string(&leg["transaction_id"])] =
                 json!(format!("loan_{}_non_event", string(&leg["role"])));
         }
@@ -132,47 +132,79 @@ pub(crate) fn explained(
     if array(differences).is_empty() {
         return Ok(true);
     }
-    let mut ids: BTreeSet<String> = c
-        .loan_legs
-        .iter()
-        .map(|leg| &leg["transaction_id"])
-        .filter(|id| truth(id))
-        .map(string)
-        .collect();
-    ids.extend(
-        c.channel_roles
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter(|(_, role)| *role == "channel_open" || *role == "channel_close")
-            .map(|(id, _)| id.clone()),
-    );
-    let (observations, postings) = c.quantity_refs();
-    let wallets: HashMap<_, _> = observations
-        .iter()
-        .filter(|o| ids.contains(&string(o.at("transaction_id"))))
-        .map(|o| (string(o.at("quantity_hash")), string(o.at("wallet_id"))))
-        .collect();
-    let mut principal = BTreeMap::<_, BalanceSum>::new();
-    for posting in &postings {
-        // The fee goes back to the wallet that paid it: the tax rows keep it.
-        if let Some(wallet) = wallets.get(&string(posting.at("observation_hash"))) {
-            if *posting.at("location_kind") == "wallet" || *posting.at("location_kind") == "fee" {
-                principal
-                    .entry((wallet.clone(), string(posting.at("asset"))))
-                    .or_default()
-                    .add(posting.at("amount_msat"))?;
-            }
-        }
-    }
+    let principal = adjustments(c)?;
     for d in array(differences) {
         let key = (string(&d["wallet_id"]), string(&d["asset"]));
-        let moved = principal.get(&key).map(BalanceSum::value);
-        if moved != Some(int(&d["canonical_msat"])? - int(&d["current_msat"])?) {
+        let moved = principal.get(&key).map(Adjustment::total);
+        if moved != Some(int(&d["current_msat"])? - int(&d["canonical_msat"])?) {
             return Ok(false);
         }
     }
     Ok(true)
+}
+
+/// Signed amounts added to wallet custody to obtain expected tax holdings.
+/// A miner fee and any interest are spends. Only principal changes custody
+/// without changing ownership.
+#[derive(Default)]
+pub(crate) struct Adjustment {
+    pub collateral: BigInt,
+    pub borrowed: BigInt,
+    pub channels: BigInt,
+}
+impl Adjustment {
+    pub fn total(&self) -> BigInt {
+        &self.collateral + &self.borrowed + &self.channels
+    }
+}
+pub(crate) type Adjustments = BTreeMap<(String, String), Adjustment>;
+pub(crate) fn adjustments(c: &super::RenderOperands<'_>) -> Result<Adjustments, Refusal> {
+    let mut roles = HashMap::new();
+    for leg in c.loan_legs {
+        if let (Some(id), Some(role)) = (leg["transaction_id"].as_str(), leg["role"].as_str()) {
+            roles.insert(id, (role, int(&leg["interest_msat"])?));
+        }
+    }
+    for (id, role) in c.channel_roles.as_object().into_iter().flatten() {
+        if let Some(role @ ("channel_open" | "channel_close")) = role.as_str() {
+            roles.insert(id, (role, BigInt::default()));
+        }
+    }
+    let mut result = Adjustments::new();
+    if roles.is_empty() {
+        return Ok(result);
+    }
+    let (observations, postings) = c.quantity_refs();
+    let mut movements = HashMap::new();
+    for o in observations {
+        if let Some((role, interest)) = roles.get(string(o.at("transaction_id")).as_str()) {
+            movements.insert(
+                string(o.at("quantity_hash")),
+                (string(o.at("wallet_id")), *role, interest.clone()),
+            );
+        }
+    }
+    for posting in postings {
+        if !matches!(posting.at("location_kind").as_str(), Some("wallet" | "fee")) {
+            continue;
+        }
+        let Some((wallet, role, interest)) =
+            movements.get_mut(&string(posting.at("observation_hash")))
+        else {
+            continue;
+        };
+        let row = result
+            .entry((wallet.clone(), string(posting.at("asset"))))
+            .or_default();
+        let delta = -int(posting.at("amount_msat"))? - std::mem::take(interest);
+        match *role {
+            "collateral_lock" | "collateral_release" => row.collateral += delta,
+            "loan_principal_received" | "loan_principal_repaid" => row.borrowed += delta,
+            "channel_open" | "channel_close" => row.channels += delta,
+            _ => {}
+        }
+    }
+    Ok(result)
 }
 // Most wallet totals fit i128. Promote before overflow, retaining arbitrary
 // precision for historical quantities without allocating a BigInt per posting.
@@ -631,6 +663,10 @@ mod tests {
         assert!(check(&c, "cold", 4990));
         assert!(!check(&c, "cold", 4991));
         assert!(!check(&c, "hot", 4990));
+        c["loan_legs"] =
+            json!([{"transaction_id":"pledge","role":"loan_principal_repaid","interest_msat":123}]);
+        assert!(check(&c, "cold", 4867));
+        assert!(!check(&c, "cold", 4990));
         c["loan_legs"] = json!([]);
         assert!(!check(&c, "cold", 4990));
         // Channel funding is the same kind of movement; a payment is not.
@@ -678,7 +714,7 @@ mod tests {
             }
             let mut reasons = json!({});
             if with_reasons {
-                c["loan_legs"] = json!([{"transaction_id":"t1","role":"principal"},{"transaction_id":"t4","role":"collateral"},{"transaction_id":"t2","role":"interest"}]);
+                c["loan_legs"] = json!([{"transaction_id":"t1","role":"principal"},{"transaction_id":"t4","role":"collateral"},{"transaction_id":"t2","role":"interest"},{"transaction_id":"t3","role":"loan_interest_paid"}]);
                 reasons = json!({"t1":"loan_principal_non_event","t4":"loan_collateral_non_event","t2":"loan_interest_non_event"});
             }
             let expected = kassiber_custody::quantity::balances::compare_wallet_balances(

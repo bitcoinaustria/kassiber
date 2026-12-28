@@ -210,7 +210,7 @@ fn desktop_resolve_names_the_priced_quantity_only_on_request() {
     let id: String = conn
         .query_row("SELECT min(id) FROM transactions", [], |r| r.get(0))
         .unwrap();
-    let priced = |ask: bool| {
+    let priced = |ask: bool, key: &str| {
         let mut args = vec![("query", s(id.as_str()))];
         if ask {
             args.push(("include_priced_amount", Value::Bool(true)));
@@ -221,7 +221,7 @@ fn desktop_resolve_names_the_priced_quantity_only_on_request() {
         };
         let args = kassiber_envelope::dict(args);
         let reply = execute(conn, &scope, "ui.transactions.resolve", Some(&args)).unwrap();
-        get(get(&reply, "transaction").unwrap(), "pricedAmountSat").cloned()
+        get(get(&reply, "transaction").unwrap(), key).cloned()
     };
     for (amount, fee, included, sat) in [
         (1_010_000, 10_000, 1, 1_000),
@@ -234,8 +234,14 @@ fn desktop_resolve_names_the_priced_quantity_only_on_request() {
             kassiber_store::rusqlite::params![amount, fee, included, id],
         )
         .unwrap();
-        assert_eq!(priced(true), Some(Value::Int(sat.into())));
-        assert_eq!(priced(false), None);
+        assert_eq!(
+            priced(true, "pricedAmountSat"),
+            Some(Value::Int(sat.into()))
+        );
+        assert_eq!(priced(false, "pricedAmountSat"), None);
+        let payment = if included == 1 { amount - fee } else { amount };
+        assert_eq!(priced(true, "paymentMsat"), Some(s(payment.to_string())));
+        assert_eq!(priced(false, "paymentMsat"), None);
     }
 }
 

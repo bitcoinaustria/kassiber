@@ -151,6 +151,9 @@ fn python_catalog() -> Value {
             ).unwrap());
         }
         let flags: &[(&str, &str)] = match get(command, "kind") {
+            Some(Value::Str(kind)) if kind.is("loans.mark") => &[
+                ("interest_msat", "Interest included in a principal-repaid BTC payment, in whole msat excluding its network fee"),
+            ],
             Some(Value::Str(kind)) if kind.is("wallets.identify") => &[
                 ("workbook", kassiber_cli::spec::WORKBOOK_HELP),
                 ("workbook_offset", kassiber_cli::spec::WORKBOOK_OFFSET_HELP),
@@ -547,6 +550,9 @@ fn registry_catalog() -> Value {
             1,
         )
         .replace(&days, &range)
+        .replace("Mark a transaction as a loan non-event", "Mark loan collateral, principal or interest")
+        .replace("\"principal-repaid\"", "\"principal-repaid\", \"interest-paid\"")
+        .replace("outbound BTC principal repayment", "outbound BTC repayment, optionally including interest; 'interest-paid' = interest only")
         .replace("Maximum tool-loop iterations per turn (default: 16 for review, 8 otherwise).", kassiber_cli::spec::TOOL_LOOP_HELP)
         .replace(
             "Tax country for the book (CLI profile; currently supported: generic, at)",

@@ -51,6 +51,8 @@ fn mark(db: &Connection, id: &str, mark_as: &str, loan: Option<&str>) {
         db,
         &SCOPE,
         &kassiber_transactions::loans::Command::Mark {
+            expected_payment_msat: None,
+            interest_msat: None,
             txid: id.into(),
             mark_as: mark_as.into(),
             note: kassiber_pyjson::Value::Null,
@@ -699,6 +701,8 @@ fn shared_writes_cannot_replace_or_remove_a_required_top_up() {
     let before = review(&db, "extra");
     for cmd in [
         Command::Mark {
+            expected_payment_msat: None,
+            interest_msat: None,
             txid: "extra".into(),
             mark_as: "principal-repaid".into(),
             note: kassiber_pyjson::Value::Null,

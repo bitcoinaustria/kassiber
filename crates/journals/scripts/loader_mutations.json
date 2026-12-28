@@ -72,8 +72,8 @@
   {
     "id": "JL-loan-deletion",
     "file": "crates/journals/src/loader/direct.rs",
-    "find": "deleted_at IS NULL",
-    "replace": "deleted_at IS NOT NULL",
+    "find": "FROM loan_legs WHERE profile_id=? AND deleted_at IS NULL",
+    "replace": "FROM loan_legs WHERE profile_id=? AND deleted_at IS NOT NULL",
     "expect_failing": [
       "native_loader_matches_python_database_bytes"
     ],

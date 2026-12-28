@@ -241,6 +241,26 @@ fn parked_rows_bind_only_when_every_transaction_is_bound() {
 }
 
 #[test]
+fn interest_rebinds_only_with_its_original_loan_mark() {
+    let b = book();
+    kassiber_store::optional::ensure(b.conn(), kassiber_store::optional::LOAN_REPAYMENTS).unwrap();
+    b.conn()
+        .execute_batch(
+            "UPDATE loan_legs SET role='loan_principal_repaid';
+        INSERT INTO loan_repayments SELECT id,profile_id,transaction_id,500,11 FROM loan_legs",
+        )
+        .unwrap();
+    b.reset();
+    assert_eq!(b.count("SELECT count(*) FROM loan_repayments"), 0);
+    b.reimport("fp-loan", "ext-loan", "outbound", 500);
+    assert_eq!(book_reset::rebind_parked(b.conn(), &b.pid).unwrap(), 2);
+    assert_eq!(
+        b.count("SELECT interest_msat FROM loan_repayments WHERE leg_id='mark'"),
+        11
+    );
+}
+
+#[test]
 fn a_taken_place_keeps_the_decision_parked() {
     let b = book();
     b.reset();
