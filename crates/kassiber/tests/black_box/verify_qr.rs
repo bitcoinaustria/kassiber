@@ -546,6 +546,38 @@ fn ready(desk: &mut Live) {
 }
 
 #[test]
+fn a_background_proof_rejects_corrected_report_text_before_save() {
+    let mut book = demo_book("at", ROWS);
+    if !prover(&mut book) {
+        return;
+    }
+    let scope = report_scope(&book);
+    let mut desk = Live::start(&book);
+    let kind = "ui.reports.export_austrian_e1kv_pdf";
+    for (id, edit) in [
+        (
+            "reference",
+            "UPDATE transactions SET external_id='Corrected reference' WHERE external_id='a6'",
+        ),
+        ("rename", "UPDATE workspaces SET label='Corrected name'"),
+    ] {
+        desk.write(&json!({"request_id":id, "kind":"ui.reports.prepare_proof",
+            "args":{"expected_scope":scope,"export":kind,"options":{"proof":true,"year":2024}}}));
+        let reply = response(&mut desk);
+        assert_eq!(reply["request_id"], id, "{reply}");
+        assert_eq!(reply["data"], json!({"ready":true}), "{reply}");
+        book.with_book(false, |conn| assert_eq!(conn.execute(edit, []).unwrap(), 1));
+        desk.write(
+            &json!({"request_id":format!("save-{id}"),"kind":kind,"args":{
+            "expected_scope":scope,"proof":true,"year":2024,"proof_preview":id}}),
+        );
+        let answer = response(&mut desk);
+        assert_eq!(answer["error"]["code"], "proof_stale", "{edit} {answer}");
+        assert!(!book.path("exports/reports").exists());
+    }
+}
+
+#[test]
 fn a_background_proof_can_finish_before_publication() {
     let Some((book, mut desk, save)) = background() else {
         return;

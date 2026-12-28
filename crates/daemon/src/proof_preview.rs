@@ -12,6 +12,7 @@ use crate::Daemon;
 pub(crate) struct Preview {
     id: Value,
     scope: BookContext,
+    revision: String,
     kind: &'static str,
     options: Value,
     result: Receiver<Result<Box<dyn ProofExportJob>, AppError>>,
@@ -93,6 +94,10 @@ impl Daemon {
             ));
         }
         self.discard_preparation();
+        // The rendered file also includes text outside the calculation,
+        // such as a transaction's external reference. Check the same open
+        // connection at Save rather than rendering a second time.
+        let revision = self.book_mut()?.revision()?.ok_or_else(stale)?;
         let (send, result) = mpsc::channel();
         let expected = scope.clone();
         self.preparations.start(
@@ -114,6 +119,7 @@ impl Daemon {
         self.proof_preview = Some(Preview {
             id: id.clone(),
             scope,
+            revision,
             kind,
             options: options.clone(),
             result,
@@ -140,7 +146,20 @@ impl Daemon {
         let Value::Dict(options) = &preview.options else {
             return Err(invalid());
         };
+        let revision = match self
+            .book
+            .as_ref()
+            .ok_or_else(stale)
+            .and_then(|book| book.revision())
+        {
+            Ok(revision) => revision,
+            Err(error) => {
+                self.discard_preparation();
+                return Err(error);
+            }
+        };
         if scope != Some(&preview.scope)
+            || revision.as_ref() != Some(&preview.revision)
             || kind != preview.kind
             || fields.len() != options.len() + 1
             || !options.iter().all(|pair| fields.contains(pair))
@@ -159,14 +178,17 @@ impl Daemon {
         }
         // Save before completion waits on a worker. Cancellation also stops
         // the producing worker, so a lock cannot strand this receive.
-        self.proofs.start(
-            kind,
-            Box::new(move |stop| {
-                let job = preview.result.recv().map_err(|_| stale())??;
-                job.run(stop)
-            }),
-            self.output.clone(),
-            request,
-        )
+        self.proofs
+            .start(
+                kind,
+                Box::new(move |stop| {
+                    let job = preview.result.recv().map_err(|_| stale())??;
+                    job.run(stop)
+                }),
+                self.output.clone(),
+                request,
+            )
+            // The receiver was consumed. No later dismissal can find the producer.
+            .inspect_err(|_| self.preparations.cancel())
     }
 }

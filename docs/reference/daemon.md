@@ -1980,10 +1980,14 @@ E 1kv PDF exports qualify. The reply contains only `{"ready":true}` on
 success. The daemon keeps one result in memory without an open transaction.
 Save sends the normal export request with the same scope and options plus
 `proof_preview` set to the preparation request ID. It consumes the result
-once, waiting on a worker if necessary. A changed selection or calculation
-cannot publish the prepared file. A missing or used ID returns `proof_stale`.
+once, waiting on a worker if necessary. The daemon checks the open book's
+revision when Save claims the preview. Any intervening book write invalidates
+it, including changes to printed references outside the calculation. A stale
+preview, changed selection or missing or used ID returns `proof_stale`.
+Publication still rechecks readiness, the journals and the calculation.
 `ui.reports.proof.cancel` takes the preparation ID in `id` and discards only
-an unclaimed match. Neither preparation nor cancellation is an AI or MCP tool.
+an unclaimed match, even during an explicit sync. The sync continues.
+Neither preparation nor cancellation is an AI or MCP tool.
 
 Report export kinds write files under the active project's managed
 `exports/reports/` directory and return the written path plus metadata,

@@ -244,6 +244,11 @@ fn journals_desktop_cancellation_and_retirement_join_the_connection_owner() {
     daemon.until("open", "status");
     daemon.request(KIND, "process", None);
     read_until_phase(&mut daemon, "storing");
+    // Dismissal is local to the preview and leaves the explicit sync running.
+    let cancel = "ui.reports.proof.cancel";
+    daemon.request(cancel, "dismiss", Some(r#"{"id":"preview"}"#));
+    let dismissed = daemon.until("dismiss", cancel);
+    assert_eq!(path(&dismissed, &["data"]), Some(&Value::Dict(vec![])));
     daemon.request(
         "ui.freshness.run",
         "compete",
