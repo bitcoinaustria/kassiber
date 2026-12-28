@@ -243,7 +243,7 @@ pub fn report(
         .ok();
     let mut nonempty = false;
     let mut realized_totals = [0.0; 3];
-    sql::visit_rows(conn, CAPITAL_GAINS_SQL, [&id], |row| {
+    sql::visit_rows(conn, CAPITAL_GAINS_SQL, (&id, false), |row| {
         nonempty = true;
         if wallet
             .as_ref()

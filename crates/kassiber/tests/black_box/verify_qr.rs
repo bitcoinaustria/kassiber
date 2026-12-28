@@ -901,6 +901,40 @@ fn proof_pdf_preserves_eleven_places_for_income_and_disposals() {
 }
 
 #[test]
+fn proof_pdf_keeps_exact_fiat_through_disposal_rounding() {
+    let mut book = demo_book(
+        "generic",
+        "date,txid,direction,asset,amount,fee,fiat_rate,kind,description
+2025-06-01T10:00:00Z,a1,inbound,BTC,1,0,1,buy,Bought
+2025-06-02T10:00:00Z,a2,outbound,BTC,1,0,2.67499999999999999,sell,Sold
+",
+    );
+    if !prover(&mut book) {
+        return;
+    }
+    // The stored REAL rounds to 2.68. The ledger and printed row must
+    // agree on 2.67, including in the grouped and overall totals.
+    let path = book.path("disposal.pdf");
+    let made = book.machine(&[
+        "reports",
+        "export-pdf",
+        "--file",
+        path.to_str().unwrap(),
+        "--proof",
+    ]);
+    assert_eq!(made.code, 0, "{}", made.text());
+    let claims = open(&book, &[], &std::fs::read(path).unwrap());
+    let rows = &claims["checked"]["financial_rows"];
+    assert_eq!(
+        claims["checked"]["amounts"],
+        json!(["2.67", "1.00", "1.67"]),
+        "{claims}"
+    );
+    assert_eq!(rows["all_disposals"], 1, "{claims}");
+    assert_eq!(rows["disposals_by_wallet"], 1, "{claims}");
+}
+
+#[test]
 fn proof_pdf_keeps_the_exact_cached_quote_through_display_rounding() {
     let mut book = demo_book(
         "de",
