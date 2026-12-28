@@ -4,6 +4,7 @@
 use super::*;
 use kassiber_net::Gate;
 use serde_json::json;
+mod diagnostics;
 
 pub const KINDS: &[&str] = &[
     "ui.backends.bitcoinrpc.test",
@@ -185,7 +186,7 @@ impl Probes {
                 let consent = Consent::explicit_trigger(backend.request());
                 let deadline = Instant::now() + Duration::from_secs(10);
                 let client = CoreClient::new(backend, self.gate.clone(), &self.version);
-                core_probe(&client, &consent, deadline, 0)
+                core_probe(&client, &consent, deadline, 0, false)
             })();
             let Ok(mut probe) = result else {
                 continue;
@@ -351,6 +352,32 @@ impl Probes {
         }
     }
     fn core(&self, args: &Value, saved: Option<Value>) -> Result<Value> {
+        let status_only = args["status_only"] == true;
+        if status_only {
+            let name = required(args, "status_backend", "Saved Bitcoin Core backend")?;
+            if !saved
+                .as_ref()
+                .and_then(|v| optional(v, "name"))
+                .is_some_and(|s| s.eq_ignore_ascii_case(name))
+                || !args.as_object().is_some_and(|fields| {
+                    fields.keys().all(|key| {
+                        matches!(
+                            key.as_str(),
+                            "status_backend"
+                                | "status_only"
+                                | "expected_scope"
+                                | "expected_url"
+                                | "expected_proxy"
+                        )
+                    })
+                })
+            {
+                return Err(AppError::new(
+                    "validation",
+                    "Core status requires a saved backend without overrides",
+                ));
+            }
+        }
         let detected = optional(args, "credential_ref")
             .map(|reference| {
                 detection::search(args)?
@@ -361,7 +388,7 @@ impl Probes {
                             "validation",
                             "Detected Bitcoin Core credentials are no longer available",
                         )
-                        .with_hint("Run Detect my node again or enter RPC credentials manually.")
+                        .with_hint("Select Bitcoin Core again or enter RPC credentials manually.")
                     })
             })
             .transpose()?;
@@ -444,6 +471,22 @@ impl Probes {
             .transpose()?
             .unwrap_or(0);
         let backend = Backend::new(&config, false)?;
+        // Check the final route, including nested config and any overrides
+        // already resolved by the daemon. A saved name alone can be retargeted.
+        if status_only
+            && !kassiber_paths::bitcoin_core::status_route(
+                &backend.url,
+                config::value(&backend.config, &["tor_proxy", "proxy"]).unwrap_or(""),
+            )
+            .is_some_and(|(url, proxy)| {
+                args["expected_url"] == url && args["expected_proxy"] == proxy
+            })
+        {
+            return Err(AppError::new(
+                "validation",
+                "Bitcoin Core connection changed. Check its settings before monitoring again.",
+            ));
+        }
         let proof = Consent::explicit_trigger(backend.request());
         let deadline = Instant::now()
             .checked_add(
@@ -454,7 +497,12 @@ impl Probes {
             )
             .ok_or_else(|| kassiber_net::Error::InvalidTimeout.app_error())?;
         let client = CoreClient::new(backend, self.gate.clone(), &self.version);
-        match core_probe(&client, &proof, deadline, birthday) {
+        let deadline = if status_only {
+            deadline.min(Instant::now() + Duration::from_secs(4))
+        } else {
+            deadline
+        };
+        match core_probe(&client, &proof, deadline, birthday, status_only) {
             Ok(payload) => Ok(payload),
             Err(error) => Ok(
                 json!({"reachable":false,"status":"unresponsive","chain":null,"network":null,"blocks":null,"headers":null,"peers":null,"pruned":null,"pruneheight":null,"version":null,"ibd":null,"wallet_rpc":null,"block_filters":null,"warnings":["unresponsive"],"error":{"code":error.code,"message":error.message,"hint":error.hint,"retryable":error.retryable}}),
@@ -586,6 +634,7 @@ fn validate_args(kind: &str, args: &Value) -> Result<()> {
         "ui.backends.electrum.test" => &["url", "proxy", "certificate", "chain", "network"][..],
         "ui.backends.bitcoinrpc.test" => &[
             "backend",
+            "status_backend",
             "url",
             "credential_ref",
             "core_folder",
@@ -627,6 +676,19 @@ fn validate_args(kind: &str, args: &Value) -> Result<()> {
         }
     }
     if kind == "ui.backends.bitcoinrpc.test" {
+        if args["status_only"] != true
+            && (args.get("status_backend").is_some()
+                || args.get("expected_url").is_some()
+                || args.get("expected_proxy").is_some())
+        {
+            return Err(AppError::new(
+                "validation",
+                "Expected connection fields require status_only",
+            ));
+        }
+        if args.get("status_only").is_some_and(|v| !v.is_boolean()) {
+            return Err(AppError::new("validation", "status_only must be a boolean"));
+        }
         if let Some(value) = args
             .get("config")
             .filter(|v| !v.is_null() && !v.is_object())
@@ -656,9 +718,17 @@ pub(crate) fn core_probe(
     consent: &Consent,
     deadline: Instant,
     birthday: i64,
+    status_only: bool,
 ) -> Result<Value> {
     let call = |method: &str, params: Option<&Value>| {
-        let deadline = if ["listwallets", "getbestblockhash", "getblockfilter"].contains(&method) {
+        let deadline = if [
+            "listwallets",
+            "getbestblockhash",
+            "getblockfilter",
+            "getindexinfo",
+        ]
+        .contains(&method)
+        {
             deadline.min(Instant::now() + Duration::from_secs(5))
         } else {
             deadline
@@ -688,7 +758,7 @@ pub(crate) fn core_probe(
     }
     let pruned = chain["pruned"] == true;
     let mut earliest = None;
-    if pruned {
+    if pruned && !status_only {
         if let Some(height) = integer(&chain["pruneheight"]) {
             let header = call("getblockhash", Some(&json!([height])))
                 .and_then(|hash| call("getblockheader", Some(&json!([hash]))));
@@ -704,22 +774,24 @@ pub(crate) fn core_probe(
     } else {
         None
     };
-    let wallet_rpc = match call("listwallets", None) {
-        Ok(wallets) => {
-            json!({"available":true,"loaded_wallet_count":wallets.as_array().map(Vec::len)})
+    // Monitoring reads only public chain, network and index state. Checking
+    // wallet RPC and actual filter access belongs to an explicit full test.
+    let (wallet_rpc, block_filters) = if status_only {
+        (Value::Null, Value::Null)
+    } else {
+        let wallet_rpc = diagnostics::wallet_rpc(call("listwallets", None));
+        let filter = match chain["bestblockhash"].as_str() {
+            Some(hash) => Ok(json!(hash)),
+            None => call("getbestblockhash", None),
         }
-        Err(e) => {
-            json!({"available":false,"error":{"code":e.code,"message":e.message,"hint":"Kassiber needs Bitcoin Core wallet RPC support to create a watch-only descriptor wallet."}})
-        }
-    };
-    let filter = call("getbestblockhash", None)
         .and_then(|hash| call("getblockfilter", Some(&json!([hash]))));
-    let block_filters = match filter {
-        Ok(_) => json!({"available":true}),
-        Err(e) => {
-            json!({"available":false,"error":{"code":e.code,"message":e.message,"hint":null}})
-        }
+        (wallet_rpc, diagnostics::block_filters(filter))
     };
+    let indexes = diagnostics::indexes(
+        call("getindexinfo", None),
+        network["version"].as_u64(),
+        block_filters["available"] == true,
+    );
     let mut warnings = Vec::new();
     if chain["initialblockdownload"] == true {
         warnings.push("initial_block_download");
@@ -727,24 +799,33 @@ pub(crate) fn core_probe(
     if pruned {
         warnings.push("pruned");
     }
-    if wallet_rpc["available"] != true {
+    if wallet_rpc["available"] == false {
         warnings.push("wallet_rpc_unavailable");
     }
-    if block_filters["available"] != true {
+    if indexes["blockfilterindex"]["state"] == "disabled" {
         warnings.push("blockfilterindex_disabled");
     }
+    let tip_ready = core_tip_ready(&chain);
     let status = if network["connections"].as_i64().unwrap_or(0) == 0 {
         "connecting"
-    } else if chain["initialblockdownload"] == true
-        || chain["headers"].as_i64().unwrap_or(0) > chain["blocks"].as_i64().unwrap_or(0)
-    {
+    } else if !tip_ready {
         "synchronizing"
     } else {
         "synchronized"
     };
-    Ok(
-        json!({"reachable":true,"status":status,"chain":chain["chain"],"network":chain["chain"],"blocks":chain["blocks"],"headers":chain["headers"],"peers":network["connections"],"pruned":pruned,"pruneheight":chain["pruneheight"],"earliest_retained_at":earliest,"rescan_start_at":rescan_start,"birthday_covered":if pruned {Value::Null} else {json!(true)},"rescan_possible":if pruned {Value::Null} else {json!(true)},"version":network["version"],"ibd":chain["initialblockdownload"]==true,"wallet_rpc":wallet_rpc,"block_filters":block_filters,"warnings":warnings}),
-    )
+    Ok(json!({
+        "reachable": true, "status": status, "chain": chain["chain"], "network": chain["chain"],
+        "blocks": chain["blocks"].as_u64(), "headers": chain["headers"].as_u64(),
+        "peers": network["connections"].as_u64(), "version": network["version"].as_u64(),
+        "pruned": pruned, "pruneheight": chain["pruneheight"].as_u64(),
+        "earliest_retained_at": earliest, "rescan_start_at": rescan_start,
+        "birthday_covered": (!pruned).then_some(true), "rescan_possible": (!pruned).then_some(true),
+        "ibd": chain["initialblockdownload"].as_bool(), "tip_ready": tip_ready,
+        "verification_progress": chain["verificationprogress"].as_f64().filter(|v| (0.0..=1.0).contains(v)),
+        "best_block_time": chain["time"].as_i64().filter(|n| *n > 0).and_then(time::epoch),
+        "wallet_rpc": wallet_rpc, "block_filters": block_filters, "indexes": indexes,
+        "warnings": warnings,
+    }))
 }
 
 fn integer(value: &Value) -> Option<i64> {

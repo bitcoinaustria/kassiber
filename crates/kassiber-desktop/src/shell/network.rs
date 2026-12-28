@@ -1,6 +1,6 @@
 //! The network status button and "Outbound connections" dropdown (NetworkStatusIndicator.tsx).
-//! Mount reads are local (`ui.network.offline`, `ui.backends.settings.list`); probes run only
-//! when the user presses "Check connections", one backend at a time. In the demo book, which
+//! Mount reads are local (`ui.network.offline`, `ui.backends.settings.list`); general probes run only
+//! on “Check connections”. Selected Core nodes refresh through core_status. In the demo book, which
 //! has no backend, the dropdown lists `demo_samples` instead: view-only rows, never sent to the
 //! daemon, never probed.
 
@@ -228,17 +228,45 @@ fn next_probe(app: &mut App) {
 }
 
 pub fn on_probe(app: &mut App, r: &Reply) {
-    if let Some(p) = app
+    let running = app
         .shell
         .probes
-        .iter_mut()
-        .find(|(_, p)| *p == Probe::Running)
-    {
-        p.1 = match (&r.error, probe_failure(&r.data)) {
+        .iter()
+        .position(|(_, p)| *p == Probe::Running);
+    if let Some(i) = running {
+        let verdict = match (&r.error, probe_failure(&r.data)) {
+            _ if r.kind == "ui.backends.bitcoinrpc.test" => {
+                let name = &app.shell.probes[i].0;
+                let rows = backends(app);
+                let network = rows
+                    .iter()
+                    .find(|row| row["name"] == name.as_str())
+                    .and_then(|row| row["network"].as_str())
+                    .unwrap_or("");
+                match crate::core_rpc::test_error(r, network) {
+                    Some(key) => Probe::Failed(t(key)),
+                    None => Probe::Ok,
+                }
+            }
             (None, None) => Probe::Ok,
+            _ if matches!(
+                r.kind.as_str(),
+                "ui.backends.electrum.test" | "ui.backends.http.test"
+            ) =>
+            {
+                let log = r.data["logs"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                Probe::Failed(t(crate::core_rpc::connection_issue(&log)))
+            }
             (Some(e), _) => Probe::Failed(e.clone()),
             (None, Some(e)) => Probe::Failed(e.unwrap_or_else(|| t("chrome:network.checkFailed"))),
         };
+        app.shell.probes[i].1 = verdict;
     }
     next_probe(app);
 }

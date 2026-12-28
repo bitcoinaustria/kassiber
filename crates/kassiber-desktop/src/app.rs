@@ -72,6 +72,7 @@ pub struct Prefs {
     pub wallet_key_exposure: bool,
     /// The wallets with live updates switched on, on this computer ([`crate::wallets::live`]).
     pub live_updates: crate::wallets::live::Switches,
+    pub core_connections: crate::core_status::Selections,
     pub developer_tools: bool,
     pub ai_features: bool,
     pub alpha_visible: bool,
@@ -101,6 +102,7 @@ impl Default for Prefs {
             nav_collapsed: false,
             wallet_key_exposure: false,
             live_updates: Default::default(),
+            core_connections: Default::default(),
             developer_tools: false,
             ai_features: true,
             alpha_visible: true,
@@ -394,7 +396,7 @@ pub struct App {
     pub locked: bool,
     /// Request timings for the comparison write-up: (kind, elapsed).
     pub timings: VecDeque<(String, Duration)>,
-    pub shell: crate::shell::ShellUi,
+    pub shell: Box<crate::shell::ShellUi>,
     pub ov: crate::overview::OverviewUi,
     pub chart: crate::chart::ChartUi,
     pub txs: crate::transactions::TxUi,
@@ -1935,6 +1937,7 @@ impl App {
         sh.switching_profile = None;
         sh.books_error = None;
         sh.probes.clear();
+        sh.core_watches.clear();
         sh.probing = false;
         sh.search = rune::TextEdit::new("");
         sh.clear_search_cache();

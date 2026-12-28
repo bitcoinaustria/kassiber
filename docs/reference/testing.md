@@ -507,10 +507,7 @@ passed; add a CI label again then. Pushes to `main` run the full lane of
 `ci.yml` except the PR accounting job. `.github/workflows/integration.yml`
 runs the fast replay lane nightly on `main` (or on demand for any branch with
 `gh workflow run integration.yml --ref <branch> -f lane=fast`).
-On pull requests, `ci.yml`'s `Rust crates` and `Chain observers` jobs run on
-Blacksmith; `push` to `main`, trivial orchestration jobs (`ci-label`,
-`tooling`, `required`), `integration.yml`, packaging, platform credential,
-and release/signing workflows run on GitHub-hosted runners.
+Every workflow runs on GitHub-hosted runners.
 
 The required PR workflow (`.github/workflows/ci.yml`) runs independent jobs
 that each fetch only the locked test data they read (`--only` / `--exclude`):

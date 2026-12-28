@@ -48,22 +48,19 @@ pub enum BackendKind {
     Esplora,
     Electrum,
     BitcoinRpc,
-    LiquidEsplora,
 }
 
 impl BackendKind {
-    pub const ALL: [BackendKind; 4] = [
+    pub const ALL: [BackendKind; 3] = [
         BackendKind::Electrum,
         BackendKind::BitcoinRpc,
         BackendKind::Esplora,
-        BackendKind::LiquidEsplora,
     ];
     pub fn id(self) -> &'static str {
         match self {
             BackendKind::Esplora => "esplora",
             BackendKind::Electrum => "electrum",
             BackendKind::BitcoinRpc => "bitcoinrpc",
-            BackendKind::LiquidEsplora => "liquid-esplora",
         }
     }
     pub fn from_id(id: &str) -> Option<BackendKind> {
@@ -185,6 +182,7 @@ pub struct Form {
     pub plaintext_ack: bool,
     pub migrate_credentials: bool,
     pub update_checks: bool,
+    pub rpc: super::rpc::Login,
     pub core_ref: Option<(String, String)>,
     /// The data folder `core_ref` was found in, when the user picked one.
     pub core_folder: Option<String>,
@@ -245,6 +243,7 @@ impl Default for Form {
             // or contacted until the user finishes setup with it still on.
             update_checks: true,
             backend_mode: None,
+            rpc: Default::default(),
             core_ref: None,
             core_folder: None,
             include_liquid: false,
@@ -768,7 +767,11 @@ impl Form {
                 self.use_ssl,
             )
         } else {
-            self.backend_url.text.trim().to_owned()
+            if self.backend_kind == BackendKind::BitcoinRpc {
+                crate::core_rpc::endpoint(&self.backend_url.text)
+            } else {
+                self.backend_url.text.trim().to_owned()
+            }
         }
     }
 
@@ -781,7 +784,7 @@ impl Form {
                 self.use_ssl,
             )
         } else {
-            self.backend_url.text.clone()
+            self.custom_endpoint()
         }
     }
 
@@ -861,6 +864,7 @@ impl Form {
                 !self.backend_name.text.trim().is_empty()
                     && self.proxy_complete()
                     && self.ca_complete()
+                    && (!self.manual_core() || self.rpc.complete(self))
                     && endpoint_hint(self.backend_kind, &self.effective_backend_url()).is_none()
             }
         }
@@ -1076,13 +1080,12 @@ impl Form {
             }
         }
         if mode == BackendMode::Custom {
-            let liquid = self.backend_kind == BackendKind::LiquidEsplora;
             let mut b = json!({
                 "name": or(self.backend_name.text.trim(), "custom"),
                 "kind": self.backend_kind.id(),
                 "url": self.custom_endpoint(),
-                "chain": if liquid { "liquid" } else { "bitcoin" },
-                "network": if liquid { "liquidv1" } else { "main" },
+                "chain": "bitcoin",
+                "network": "main",
             });
             if self.backend_kind == BackendKind::Electrum
                 && self.use_ssl
@@ -1098,6 +1101,11 @@ impl Form {
                 if let Some(folder) = &self.core_folder {
                     b["core_folder"] = json!(folder);
                 }
+            } else if self.manual_core()
+                && self.rpc.complete(self)
+                && let (Value::Object(backend), Value::Object(login)) = (&mut b, self.rpc.config())
+            {
+                backend.extend(login);
             }
             args["backend"] = b;
         }
@@ -1140,6 +1148,9 @@ pub fn step_summary(step: usize, f: &Form) -> Option<String> {
             BackendMode::Default => Some(t("onboarding:stepper.summary.publicBackends")),
             BackendMode::Custom if super::node::selected(f) => {
                 Some(t("onboarding:stepper.summary.localNode"))
+            }
+            BackendMode::Custom if f.external_core() => {
+                Some(crate::core_rpc::label(&f.backend_name.text, false))
             }
             BackendMode::Custom => Some(match f.backend_name.text.trim() {
                 "" => t("onboarding:review.sync.customFallbackName"),

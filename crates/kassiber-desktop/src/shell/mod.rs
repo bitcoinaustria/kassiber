@@ -129,6 +129,7 @@ pub struct ShellUi {
     pub book: Option<String>,
     pub probes: Vec<(String, Probe)>,
     pub probing: bool,
+    pub core_watches: crate::core_status::Watches,
     /// The connections dropdown's line whose card is open.
     pub net_line: Option<String>,
     /// The window's size as last laid out (narrow-window rail, ⌘B, palette height).
@@ -172,6 +173,7 @@ impl Default for ShellUi {
             recent: vec![],
             book: None,
             probes: vec![],
+            core_watches: Default::default(),
             probing: false,
             net_line: None,
             window_w: 0.0,
@@ -255,6 +257,7 @@ impl ShellUi {
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
+        "shell.core_status" => crate::core_status::reply(app, r),
         "shell.resolve" => search::on_resolve(app, r),
         "shell.switch_profile" => books::on_switched(app, r),
         "shell.select_project" => books::on_project_selected(app, r),

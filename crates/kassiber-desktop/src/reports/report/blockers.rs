@@ -53,6 +53,7 @@ pub(crate) fn notice(
         let label = match &action {
             Action::Collateral(_) => t("reports:readiness.openTransaction"),
             Action::Route("/review") => t("reports:readiness.openReview"),
+            Action::Route("/connections") => t("reports:files.error.sources"),
             Action::Route(_) => t("reports:readiness.open"),
         };
         line = line.child(
