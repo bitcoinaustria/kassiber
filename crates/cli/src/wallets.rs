@@ -8,6 +8,49 @@ use kassiber_wallets::{config, descriptors, material, Operation};
 use serde_json::{json, Value as Json};
 use std::io::{Read, Write};
 
+/// The `INDEX=VALUE` answers of a Smart Import plan, one object per file.
+fn inbox_choices(namespace: &Namespace) -> Result<Value, AppError> {
+    let mut choices: Vec<(i64, Value)> = Vec::new();
+    for key in ["wallet", "label", "timezone", "overlap", "rows", "columns"] {
+        let Some(Value::List(answers)) = namespace.get(&format!("inbox_{key}")) else {
+            continue;
+        };
+        for answer in answers {
+            let text = kassiber_envelope::py_str(answer);
+            let (index, value) = text
+                .split_once('=')
+                .and_then(|(index, value)| Some((index.trim().parse::<i64>().ok()?, value)))
+                .filter(|(index, value)| *index > 0 && !value.trim().is_empty())
+                .ok_or_else(|| {
+                    AppError::new("validation", format!("--{key} needs INDEX=VALUE"))
+                        .with_hint("Use the file number of the plan, for example --wallet 2=new.")
+                })?;
+            let at = choices.iter().position(|(known, _)| *known == index);
+            let at = at.unwrap_or_else(|| {
+                choices.push((index, dict([("index", Value::from(index))])));
+                choices.len() - 1
+            });
+            if kassiber_envelope::get(&choices[at].1, key).is_some() {
+                return Err(AppError::new(
+                    "validation",
+                    format!("--{key} is given twice for file {index}"),
+                ));
+            }
+            let value = match key {
+                // The matching is in a file of its own.
+                "columns" => plan_json(&kassiber_wallets::file_import::ledger::read_map(
+                    value.trim(),
+                )?)?,
+                _ => s(value.trim()),
+            };
+            kassiber_envelope::set(&mut choices[at].1, key, value);
+        }
+    }
+    Ok(Value::List(
+        choices.into_iter().map(|(_, choice)| choice).collect(),
+    ))
+}
+
 pub fn execute(
     namespace: &Namespace,
     book: &mut dyn Book,
@@ -17,12 +60,19 @@ pub fn execute(
     stdin_is_tty: bool,
 ) -> Result<Value, AppError> {
     if let Some(command @ ("inbox-plan" | "inbox-apply")) = namespace.text("wallets_command") {
-        let args = dict(
+        let mut args = dict(
             ["paths", "token", "selected", "confirm"]
                 .into_iter()
                 .filter_map(|key| namespace.get(key).map(|value| (key, value.clone()))),
         );
-        return book.inbox_batch(&args, command == "inbox-apply");
+        kassiber_envelope::set(&mut args, "choices", inbox_choices(namespace)?);
+        let mut result = book.inbox_batch(&args, command == "inbox-apply")?;
+        // Only a running daemon remembers what it could take back. Use
+        // `imports rollback` for a single run.
+        if let Value::Dict(fields) = &mut result {
+            fields.retain(|(key, _)| *key != "undo".into());
+        }
+        return Ok(result);
     }
     if let Some(command @ ("attach-btcpay" | "attach-bullbitcoin-wallet" | "sync-btcpay")) =
         namespace.text("wallets_command")
@@ -160,6 +210,24 @@ pub fn execute(
             );
         }
         "import-ledger" => {
+            if let Some(mut plan) = table_plan(namespace)? {
+                if namespace.text("changed_rows") == Some("import") {
+                    return Err(AppError::new(
+                        "validation",
+                        "--plan never stores a row of the table twice",
+                    )
+                    .with_hint("Use --changed-rows skip to keep the book's version."));
+                }
+                plan.state_fee(amount_includes_fee(namespace));
+                let file = namespace.text("file").unwrap_or_default();
+                return book.import_table(
+                    &profile_id,
+                    &wallet,
+                    kassiber_wallets::file_import::ledger::map_path(file)?,
+                    plan,
+                    namespace.text("changed_rows") == Some("skip"),
+                );
+            }
             return book.import_ledger_file(
                 kassiber_wallets::file_import::Request {
                     profile_id,
@@ -173,7 +241,7 @@ pub fn execute(
                     amount_includes_fee: amount_includes_fee(namespace),
                 },
                 column_map,
-            )
+            );
         }
         "import-csv"
         | "import-json"
@@ -531,6 +599,9 @@ pub fn ledger_template(namespace: &Namespace) -> Result<Value, AppError> {
 }
 
 pub fn preview_ledger(namespace: &Namespace) -> Result<Value, AppError> {
+    if let Some(plan) = table_plan(namespace)? {
+        return match_table(namespace, &plan, "limit");
+    }
     let mapping = column_map(namespace)?;
     let limit = namespace
         .get("limit")

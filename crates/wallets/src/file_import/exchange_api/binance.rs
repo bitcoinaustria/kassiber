@@ -1256,3 +1256,16 @@ fn convert(row: &Py, mapper: &mut Mapper) -> Result<Option<Event>, AppError> {
         ..Event::one(external_id, Kind::Trade, inbound, coin.clone(), quantity)
     }))
 }
+
+pub(in crate::file_import) fn optional_remark(header: &[String]) -> bool {
+    header.iter().map(|h| h.trim().to_ascii_lowercase()).eq([
+        "user_id",
+        "utc_time",
+        "account",
+        "operation",
+        "coin",
+        "change",
+        "remark",
+    ]
+    .map(String::from))
+}

@@ -103,6 +103,35 @@ fn delimited_rows(text: &str) -> Result<Rows, AppError> {
     Ok(rows)
 }
 
+/// Use the same dialect and heading detection for a saved custom CSV.
+/// The original cells stay intact, including whitespace and record numbers.
+pub(in crate::file_import) fn original_rows(
+    text: &str,
+) -> Result<Vec<(usize, Vec<String>)>, AppError> {
+    let rows = delimited_rows(text)?;
+    let (at, _) = header(&rows, &Memory::default());
+    let mut table = Vec::new();
+    if at.is_none() {
+        table.push((0, Vec::new()));
+    }
+    table.extend(
+        rows.into_iter()
+            .enumerate()
+            .skip(at.unwrap_or(0))
+            .filter(|(_, row)| filled(row) > 0)
+            .map(|(i, row)| (i + 1, row)),
+    );
+    let width = table
+        .iter()
+        .map(|(_, row)| row.len())
+        .max()
+        .unwrap_or_default();
+    if let Some((_, header)) = table.first_mut() {
+        header.resize(width, String::new());
+    }
+    Ok(table)
+}
+
 fn delimited(text: &str) -> Result<Rows, AppError> {
     let mut rows = delimited_rows(text)?;
     for row in &mut rows {
@@ -174,6 +203,27 @@ fn header(rows: &Rows, memory: &Memory) -> (Option<usize>, usize) {
         Some((at, _, named)) => (Some(at), named),
         None => (last_words, 0),
     }
+}
+
+/// The heading of the table in a text and how many rows are below it, if it
+/// holds one: columns of about one width with figures or dates in them.
+pub(in crate::file_import) fn heading(text: &str) -> Option<(Vec<String>, usize)> {
+    let rows = delimited(text).ok()?;
+    let (at, _) = header(&rows, &Memory::default());
+    let below: Vec<_> = (rows.iter().skip(at.map_or(0, |at| at + 1)))
+        .filter(|row| filled(row) > 0)
+        .collect();
+    let width = match at {
+        Some(at) => filled(&rows[at]),
+        None => below.iter().map(|row| filled(row)).max()?,
+    };
+    let entry = |row: &&&Vec<String>| filled(row) >= 2 && row.iter().any(|cell| data(cell));
+    let entries = below.iter().filter(entry).count();
+    let rows_below = below.len();
+    (width >= 3 && entries > 0 && 2 * entries >= rows_below).then(|| {
+        let heading = at.map(|at| rows[at].clone()).unwrap_or_default();
+        (heading, rows_below)
+    })
 }
 
 pub(super) fn table(path: &str, plan: &Plan, memory: &Memory) -> Result<Table, AppError> {

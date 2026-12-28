@@ -4,6 +4,24 @@ use std::fs;
 #[path = "providers.rs"]
 mod providers;
 
+#[test]
+fn amount_lookup_finds_the_largest_supported_quantity() {
+    let movement =
+        |amount| same::Movement::new(0, "ETH".into(), "inbound".into(), [amount, 0], "deposit");
+    let mut lookup = same::Lookup::default();
+    lookup.add(0, &movement(1));
+    lookup.add(1, &movement(i64::MAX - 1));
+    lookup.add(2, &movement(i64::MAX));
+    assert_eq!(lookup.near(&movement(i64::MAX), "inbound"), [1, 2].into());
+}
+
+impl Candidate {
+    /// The rows an import would store.
+    fn stored(&self) -> usize {
+        self.reading.as_ref().map_or(0, |read| read.records.len())
+    }
+}
+
 struct Folder(PathBuf);
 impl Folder {
     fn new() -> Self {
@@ -33,7 +51,7 @@ const WORDS: &str =
     "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
 #[test]
-fn wasabi_history_needs_wallet_review_and_never_projects_payload() {
+fn wasabi_history_joins_the_plan_and_never_projects_payload() {
     let folder = Folder::new();
     let row = format!(
         r#"[{{"tx":"{}","datetime":1576568069,"amount":12345,"height":1,"label":"confidential"}}]"#,
@@ -49,7 +67,7 @@ fn wasabi_history_needs_wallet_review_and_never_projects_payload() {
     let files = &result["files"];
     for i in 0..3 {
         assert_eq!(files[i]["format"], "wasabi_bundle");
-        assert_eq!(files[i]["status"], "needs_input");
+        assert_eq!(files[i]["status"], "ready", "{result}");
         assert_eq!(files[i]["rows"], 1);
     }
     assert_eq!(files[3]["reason"], "private_material");
@@ -223,18 +241,38 @@ fn ties_and_partially_overlapping_exports_keep_all_choices_open() {
 
 #[test]
 fn signing_material_is_never_an_import_candidate() {
-    for secret in [
-        WORDS,
-        "xprv-test",
-        "{\"mnemonic\":\"private\"}",
-        "API_KEY=SENSITIVE",
-    ] {
+    let key = [&[0x04, 0x88, 0xad, 0xe4][..], &[0; 41], &[0], &[7; 32]].concat();
+    let extended = bitcoin::base58::encode_check(&key);
+    let wif = bitcoin::base58::encode_check(&[&[0x80][..], &[7; 32], &[1]].concat());
+    let nostr = format!("nsec1{}", "q".repeat(58));
+    let bip38 = format!("6P{}", "R".repeat(56));
+    for secret in [WORDS, &extended, &extended[..60], &wif, &nostr, &bip38] {
         let value = CT.replace("private-comment", secret);
-        assert_eq!(
-            detect::classify(value.as_bytes()).reason,
-            "private_material"
-        );
+        let item = detect::classify(value.as_bytes());
+        assert_eq!(item.reason, "private_material", "{secret}");
+        assert!(item.reading.is_none() && item.text.is_none() && item.table.is_none());
+        let sheet = kassiber_test_support::xlsx::workbook(&[("Notes", &[&["Comment"], &[secret]])]);
+        assert_eq!(detect::classify(&sheet).reason, "private_material");
     }
+    // A note that only talks about a secret holds none, and a column of
+    // ordinary words is no recovery phrase.
+    let many = CT.lines().nth(1).unwrap();
+    let many: Vec<_> = (0..14)
+        .map(|_| many.replace("private-comment", "trade"))
+        .collect();
+    for note in [
+        "password",
+        "Seed phrase backup",
+        "API_KEY=SENSITIVE",
+        "xprv-test",
+    ] {
+        let value = CT.replace("private-comment", note);
+        assert_eq!(detect::classify(value.as_bytes()).status, "ready", "{note}");
+    }
+    let value = format!("{}\n{}\n", CT.lines().next().unwrap(), many.join("\n"));
+    assert_eq!(detect::classify(value.as_bytes()).status, "ready");
+    let words = "trade\n".repeat(30);
+    assert_ne!(detect::classify(words.as_bytes()).status, "blocked");
     let folder = Folder::new();
     folder.put("public", PUBLIC);
     folder.put("secret", format!("{PUBLIC}\n{WORDS}"));
@@ -268,10 +306,13 @@ fn a_wallet_export_opens_its_review_once_and_never_with_private_keys() {
     // The same accounts in another layout are the same wallet.
     assert_eq!(files[1]["duplicate_of"], 1);
     assert!(files[1].get("digest").is_none());
-    for i in 2..5 {
+    for i in 2..4 {
         assert_eq!(files[i]["reason"], "private_material", "{i}");
         assert!(files[i].get("digest").is_none());
     }
+    // Public, but no wallet export the setup could read.
+    assert_eq!(files[4]["status"], "unsupported");
+    assert!(files[4].get("digest").is_none());
     for marker in ["xpub", "xprv", "abandon", "private-label"] {
         assert!(!result.to_string().contains(marker));
     }
@@ -310,9 +351,6 @@ fn an_empty_private_field_is_no_key_and_any_value_in_it_still_blocks() {
             assert_eq!(item.reason, "private_material", "{field}: {value}");
         }
     }
-    // A CSV cell holding quoted JSON keeps its password.
-    let cell = CT.replace("private-comment", r#""{""password"":""hunter2""}""#);
-    assert_eq!(detect::classify(cell.as_bytes()).reason, "private_material");
     let huge = json!({"descriptor":PUBLIC,"label":"x ".repeat(200_000)}).to_string();
     assert_eq!(detect::classify(huge.as_bytes()).status, "blocked");
 }
@@ -325,7 +363,6 @@ fn a_latin1_file_is_only_ever_a_screened_bank_statement() {
     assert_eq!((item.format, item.status), ("bank_csv", "needs_input"));
     for text in [
         statement.replace("Kauf", WORDS),
-        statement.replace("Kauf", "Passwort password: x"),
         statement.replace("Kauf", "\0"),
         STAMP.replace("private-account", "Börse"),
         format!("# für mich\n{PUBLIC}"),
@@ -356,7 +393,7 @@ fn an_export_for_another_test_network_never_hides_the_one_this_book_can_read() {
 }
 
 #[test]
-fn a_statement_is_handed_over_as_reviewed_and_an_export_for_the_plan_never_is() {
+fn every_readable_file_is_handed_over_only_as_reviewed() {
     let folder = Folder::new();
     let statement = "Booking Date;Amount;Currency;Description\n2024-01-01;-50.00;EUR;example\n";
     folder.put("bank.csv", statement);
@@ -367,7 +404,14 @@ fn a_statement_is_handed_over_as_reviewed_and_an_export_for_the_plan_never_is() 
     let source = reviewed_source(paths, 1, digest(0)).ok().unwrap();
     assert_eq!(source.format, "bank_csv");
     assert_eq!(&source.bytes[..], statement.as_bytes());
+    // The manual setup opens any other file of the preview the same way, and
+    // refuses it under another file's digest or once it changed.
     assert_eq!(result["files"][1]["status"], "ready");
+    let trades = reviewed_source(paths, 2, digest(1)).ok().unwrap();
+    assert!(!trades.is_statement());
+    assert_eq!(&trades.bytes[..], STAMP.as_bytes());
+    assert!(reviewed_source(paths, 2, digest(0)).is_err());
+    folder.put("trades.csv", STAMP.replace("600.00", "601.00"));
     assert!(reviewed_source(paths, 2, digest(1)).is_err());
 }
 
@@ -433,25 +477,73 @@ fn evidence_and_unfamiliar_sheets_are_only_routing_hints() {
 }
 
 #[test]
-fn mixed_assets_infer_crypto_history_and_unconfirmed_rows_are_never_ready() {
+fn a_bad_coin_cannot_turn_a_mixed_book_into_bitcoin_only() {
+    let extra = "Trade,0.12,ETH,180,EUR,,,2023-04-05,,\n";
+    let good = format!("{CT}{extra}");
+    assert_eq!(detect::classify(good.as_bytes()).stored(), 2);
+    let broken = format!("{good}Trade,0.123456789012,DOGE,20,EUR,,,2023-04-06,,\n");
+    let item = detect::classify(broken.as_bytes());
+    assert_eq!(item.status, "needs_input");
+    assert_eq!(item.stored(), 0);
+    assert_eq!(item.issue.unwrap().0, Some(3));
+    let readable = detect::classify_readable(broken.as_bytes());
+    assert_eq!(readable.stored(), 2);
+    assert!(readable.crypto);
+}
+
+#[test]
+fn mixed_assets_infer_crypto_history_and_unreadable_rows_are_named() {
     let mixed = CT.replace("BTC", "ETH");
     assert_eq!(detect::classify(mixed.as_bytes()).reason, "crypto_history");
+    // Another account name, delimiter, blank lines, blank extra cells or a
+    // title above the table change no value.
     for value in [
-        CT.lines().next().unwrap().to_string(),
+        STAMP.replace("private-account", ""),
+        STAMP.replace(',', ";"),
+        STAMP.replace("9001\n", "9001,,\n"),
+        format!("\n{}\n\n", STAMP.replace("9001\n", "9001\n,,,,,,,,,,,,,\n")),
+        format!("Account history\nPrepared for a customer\n{STAMP}"),
+        CT.replace("private-comment", "\"two\nlines, one cell\""),
+    ] {
+        let item = detect::classify(value.as_bytes());
+        assert_eq!((item.status, item.rows), ("ready", Some(1)), "{value}");
+        assert_eq!(item.stored(), 1);
+    }
+    let second = STAMP.lines().nth(1).unwrap();
+    let after = |row: &str| format!("{STAMP}{row}\n");
+    let empty = detect::classify(CT.lines().next().unwrap().as_bytes());
+    assert_eq!(
+        (empty.status, empty.reason, empty.rows),
+        ("skipped", "empty", Some(0))
+    );
+    for (value, issue) in [
+        (CT.replace("private-comment", "a,b"), (Some(1), "columns")),
+        (CT.replace("0.01", "invalid"), (Some(1), "amount")),
+        (after(&second.replace(",,,9001", "")), (Some(2), "columns")),
+        (
+            after(&second.replace("0.02,", "0.0x,").replacen('1', "2", 1)),
+            (Some(2), "amount"),
+        ),
+        (
+            after(
+                &second
+                    .replace("2024-01-02T", "2024-13-02T")
+                    .replacen('1', "2", 1),
+            ),
+            (Some(2), "date"),
+        ),
+    ] {
+        let item = detect::classify(value.as_bytes());
+        assert_eq!(item.status, "needs_input", "{value}");
+        assert_eq!(item.issue, Some(issue), "{value}");
+        assert!(item.reading.is_none());
+    }
+    for value in [
         CT.replace("Comment", "Type"),
-        CT.replace("private-comment", "a,b"),
         CT.replace("private-comment", "\"unfinished"),
         CT.replace("private-comment", "\"quoted\"trailing"),
-        CT.replace("0.01", "invalid"),
-        STAMP.replace("private-account", ""),
-        STAMP.replace(",,,9001", ""),
-        STAMP.replace(',', ";"),
     ] {
-        assert_ne!(
-            detect::classify(value.as_bytes()).status,
-            "ready",
-            "{value}"
-        );
+        assert_eq!(detect::classify(value.as_bytes()).status, "needs_input");
     }
     assert_eq!(
         detect::classify("a,".repeat(MAX_COLUMNS + 2).as_bytes()).reason,
@@ -469,7 +561,9 @@ fn out_of_range_bitcoin_cannot_be_selected_even_with_the_correct_digest() {
     assert_eq!(row["format"], "cointracking_csv");
     assert_eq!(row["status"], "needs_input");
     assert_eq!(row["reason"], "review_rows");
-    assert!(row.get("digest").is_none());
+    assert_eq!(row["detail"], json!({"row":1,"reason":"amount"}));
+    let scan = Scan::run(&paths, true);
+    assert!(scan.batch.unwrap().is_empty());
     assert_eq!(result["truncated"], false);
 }
 
@@ -515,32 +609,39 @@ fn paths_and_walk_are_bounded() {
 }
 
 #[test]
-fn provider_csv_hints_dont_authorize_imports_and_ambiguous_headers_stay_unresolved() {
-    for (format, csv) in [
+fn provider_samples_state_what_they_still_need() {
+    for (format, csv, status) in [
         (
             "bitfinex_csv",
             include_str!("../../../../docs/exchanges/samples/bitfinex/ledgers.csv"),
+            "needs_input",
         ),
         (
             "bitfinex_csv",
             include_str!("../../../../docs/exchanges/samples/bitfinex/movements.csv"),
+            "ready",
         ),
         (
             "bitfinex_csv",
             include_str!("../../../../docs/exchanges/samples/bitfinex/trades.csv"),
+            // Only the ledgers export proves which trades were spot trades.
+            "needs_input",
         ),
         (
             "binance_supplemental_csv",
             "id,amount,asset,divTime\n1,0.2,BTC,2025-01-01",
+            "needs_input",
         ),
-        ("bank_csv", "Buchungsdatum;Betrag (EUR)\n2024-01-01;25"),
+        (
+            "bank_csv",
+            "Buchungsdatum;Betrag (EUR)\n2024-01-01;25",
+            "needs_input",
+        ),
     ] {
         let candidate = detect::classify(csv.as_bytes());
-        assert_eq!(
-            (candidate.format, candidate.status),
-            (format, "needs_input")
-        );
-        assert!(candidate.parsed.is_empty());
+        let found = (candidate.format, candidate.status);
+        assert_eq!(found, (format, status), "{:?} {csv}", candidate.issue);
+        assert_eq!(candidate.reading.is_none(), status != "ready");
     }
     let ambiguous = CT.replace("Comment", "Comment,Booking Date,Amount");
     assert_eq!(detect::classify(ambiguous.as_bytes()).reason, "ambiguous");
@@ -616,5 +717,223 @@ fn known_venues_and_original_ids_can_rule_out_identical_economics() {
         assert_eq!(first["overlaps"][0]["reasons"], json!([reason]), "{data}");
         assert!(first.get("suggested_source").is_none());
         assert!(!data.to_string().contains("Kraken"));
+    }
+}
+
+#[test]
+fn kraken_spot_ledger_never_suggests_booking_trade_legs_separately() {
+    let ledger = "txid,refid,time,type,subtype,aclass,subclass,asset,wallet,amount,fee,balance,amountusd,feeusd,balanceusd,feecurrency\n\
+        a,order,2025-01-02 12:00:00,spend,,currency,fiat,USD,spot,-100,1,0,-100,1,0,USD\n\
+        b,order,2025-01-02 12:00:00,receive,,currency,crypto,BTC,spot,0.001,0,0.001,100,0,100,BTC\n";
+    for read in [detect::classify, detect::classify_readable] {
+        let candidate = read(ledger.as_bytes());
+        assert_eq!(candidate.status, "ready", "{}", candidate.reason);
+        assert_eq!(candidate.format, "kraken_csv");
+        assert_eq!(candidate.rows, Some(2));
+        assert_eq!(candidate.stored(), 1);
+        for bad in [
+            ledger.replace("b,order", "a,order"),
+            ledger.replace("feecurrency", "fee_asset"),
+            format!("{ledger}c,pay,2025-01-03 12:00:00,withdrawal,,currency,crypto,BTC,spot,0.001,0,0.002,100,0,200,BTC\n"),
+            ledger.replace("b,order", "b,other"),
+            ledger.replace(",1,0,USD", ",1,0,EUR"),
+            ledger.replace(",1,0,USD", ",1,0,"),
+            ledger.replace("-100,1,0", "100,1,0"),
+            ledger.replace("0.001,0,", "0.001000000001,0,"),
+        ] {
+            let item = read(bad.as_bytes());
+            assert_eq!(item.reason, "review_rows", "{bad}");
+            assert_eq!(item.stored(), 0);
+            assert!(!item.can_skip);
+        }
+    }
+}
+
+#[test]
+fn skipping_requires_another_independent_movement() {
+    let source = include_str!("../../../../docs/exchanges/samples/21bitcoin/tax-report.csv");
+    let mut rows = source.lines();
+    let header = rows.next().unwrap();
+    let good = rows.next().unwrap();
+    let fiat = rows.next().unwrap();
+    for bad in [good.replace("0.002", "broken"), format!("{good},shifted")] {
+        for rest in ["", fiat, &bad] {
+            let file = format!("{header}\n{bad}\n{rest}\n");
+            let candidate = detect::classify(file.as_bytes());
+            assert_eq!(candidate.reason, "review_rows");
+            assert!(!candidate.can_skip);
+            assert_eq!(candidate.can_repair, bad.contains("broken"));
+        }
+        let file = format!("{header}\n{bad}\n{bad}\n{fiat}\n{fiat}\n{good}\n");
+        assert!(detect::classify(file.as_bytes()).can_skip);
+        let partial = detect::classify_readable(file.as_bytes());
+        assert_eq!(partial.stored(), 1);
+        assert_eq!(partial.unreadable, 2);
+    }
+}
+
+#[test]
+fn a_decimal_repair_only_changes_unambiguous_amount_fields() {
+    let source = include_str!("../../../../docs/exchanges/samples/21bitcoin/tax-report.csv");
+    let csv = source.replace(',', ";").replace("0.002", "0,002");
+    let checked = detect::classify(csv.as_bytes());
+    assert_eq!(checked.status, "ready", "{:?}", checked.issue);
+    assert_eq!(checked.format, "21bitcoin_csv");
+    assert!(!checked.native);
+    let ambiguous = detect::classify(csv.replace("0,002", "1,234").as_bytes());
+    assert_ne!(ambiguous.status, "ready");
+    let mut records = vec![
+        [
+            "id",
+            "note",
+            "fee_id",
+            "amount_sats",
+            "buy_amount",
+            "sell_amount",
+            "fee",
+            "amount",
+            "date",
+        ]
+        .map(String::from)
+        .to_vec(),
+        [
+            "0,12",
+            "0,02",
+            "0,11",
+            "1,20",
+            "0,002",
+            "1,234",
+            "-1,01",
+            "1,234,000",
+            "1,1",
+        ]
+        .map(String::from)
+        .to_vec(),
+    ];
+    records.push(
+        [
+            "",
+            "",
+            "",
+            "",
+            "1.234,56",
+            "1.2,3",
+            "-3.456.789,91",
+            "1,234.56",
+            "",
+        ]
+        .map(String::from)
+        .to_vec(),
+    );
+    assert!(issues::decimal_columns(&mut records));
+    assert_eq!(
+        &records[2][4..8],
+        ["1234.56", "1.2,3", "-3456789.91", "1,234.56"]
+    );
+    assert_eq!(
+        records[1],
+        [
+            "0,12",
+            "0,02",
+            "0,11",
+            "1,20",
+            "0.002",
+            "1,234",
+            "-1.01",
+            "1,234,000",
+            "1,1"
+        ]
+    );
+}
+
+#[test]
+fn refusals_name_the_limit_without_disclosing_a_cell_or_path() {
+    let folder = Folder::new();
+    let wide = folder.put("private.csv", "private,".repeat(MAX_COLUMNS));
+    let cells = folder.put(
+        "cells.csv",
+        format!("{}\n", ",".repeat(MAX_COLUMNS - 1)).repeat(MAX_CELLS / MAX_COLUMNS + 1),
+    );
+    let large = folder.put("large.csv", []);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&large)
+        .unwrap()
+        .set_len(MAX_FILE + 1)
+        .unwrap();
+    let result = preview(&[wide, cells, large]);
+    assert!(!result.to_string().contains("private"));
+    for (row, (reason, maximum)) in result["files"].as_array().unwrap().iter().zip([
+        ("columns", MAX_COLUMNS),
+        ("cells", MAX_CELLS),
+        ("file_mib", 32),
+    ]) {
+        assert_eq!(row["status"], "blocked");
+        assert_eq!(row["reason"], "limit");
+        assert_eq!(row["detail"], json!({"reason": reason, "maximum": maximum}));
+    }
+    assert_eq!(result["files"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn csv_row_limit_is_checked_before_normalization() {
+    let rows = format!(
+        "Date,Type,Amount\n{}",
+        "2024-01-02,Deposit,1\n".repeat(CSV_ROWS + 1)
+    );
+    let result = detect::classify(rows.as_bytes());
+    assert_eq!(result.reason, "limit");
+    assert_eq!(result.limit, Some(("rows", CSV_ROWS)));
+}
+
+#[test]
+fn metadata_never_hides_a_shifted_row_or_an_unknown_financial_field() {
+    let source = "User_ID,UTC_Time,Account,Operation,Coin,Change,Remark\n100,2025-01-08 10:00:00,Spot,Deposit,ETH,0.5,sample-note\n";
+    let extra = |heading: &str| {
+        source
+            .replace("Coin,Change", &format!("Coin,{heading},Change"))
+            .replace("ETH,0.5", "ETH,cancelled,0.5")
+    };
+    let extended = extra("Export label");
+    assert_eq!(detect::classify(extended.as_bytes()).status, "ready");
+    for invalid in [
+        extra("Payment Status"),
+        extra("Extra fee"),
+        extra("Change"),
+        extended.replace("ETH,cancelled,", "ETH,"),
+        extended.replace("ETH,", "ETH,extra,"),
+    ] {
+        assert_ne!(
+            detect::classify(invalid.as_bytes()).status,
+            "ready",
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
+fn wide_tables_share_limits_and_keep_the_original_columns() {
+    for delimiter in [",", ";", "\t", "|"] {
+        let headings = (0..MAX_COLUMNS)
+            .map(|i| format!("long_export_column_{i}"))
+            .collect::<Vec<_>>()
+            .join(delimiter);
+        let values = (0..MAX_COLUMNS)
+            .map(|i| format!("v{i}"))
+            .collect::<Vec<_>>()
+            .join(delimiter);
+        let valid = format!("{headings}\r\n{values}\r\n");
+        assert_ne!(detect::classify(valid.as_bytes()).reason, "limit");
+        assert_eq!(
+            platform_csv::text_rows(&valid).unwrap()[0].len(),
+            MAX_COLUMNS
+        );
+        let original = table_match::original_rows(&valid).unwrap();
+        assert_eq!(original.last().unwrap().1[MAX_COLUMNS - 1], "v511");
+        let oversize = format!("{headings}{delimiter}one_more\n{values}{delimiter}extra");
+        assert_eq!(detect::classify(oversize.as_bytes()).reason, "limit");
+        assert!(platform_csv::text_rows(&oversize).is_err());
+        let error = table_match::original_rows(&oversize).unwrap_err();
+        assert!(error.message.contains("512 columns"));
     }
 }

@@ -150,6 +150,10 @@ impl Tally {
         }
     }
 
+    pub(crate) fn left_out(&self) -> &BTreeMap<&'static str, i64> {
+        &self.left_out
+    }
+
     /// Names a history the import did not read, in `next_step`.
     pub(crate) fn notice(&mut self, text: String) {
         self.notices.push(text);

@@ -114,6 +114,10 @@ fn canonical_cells(format: Format, row: &mut Json) {
             }
         }
     }
+    if format == Format::Ledger {
+        // The file row's mark is no statement of the row.
+        cells.remove(table_match::SOURCE_ROW);
+    }
     for (column, cell) in cells {
         let name = column.to_ascii_lowercase();
         if money(format, &name) {
@@ -177,17 +181,39 @@ fn swap(format: Format, id: &str) -> Option<(&str, &str)> {
     .then_some((base, role))
 }
 
+fn account_column(format: Format) -> Option<&'static str> {
+    match format {
+        Format::LedgerLive => Some("Account Name"),
+        Format::BinanceHistory => Some("User_ID"),
+        Format::Bitstamp => Some("Account"),
+        _ => None,
+    }
+}
+
+/// [`proof`] and [`account`] of one row, reading its evidence once.
+pub(super) fn receipt(format: Format, fields: &Fields) -> (Option<Proof>, String) {
+    let raw = string(fields, "raw_json");
+    let Ok(original) = serde_json::from_str::<Json>(&raw) else {
+        return (None, String::new());
+    };
+    let account = account_column(format)
+        .map(|name| named_account(format, name, &original))
+        .unwrap_or_default();
+    (proof_of(format, fields, &raw, original), account)
+}
+
 /// An explicit account column can disprove a match even when a provider
 /// generated no record ID. Never return the account value to the preview.
 pub(super) fn account(format: Format, fields: &Fields) -> String {
-    let name = match format {
-        Format::LedgerLive => "Account Name",
-        Format::BinanceHistory => "User_ID",
-        Format::Bitstamp => "Account",
-        _ => return String::new(),
+    let Some(name) = account_column(format) else {
+        return String::new();
     };
     let raw = serde_json::from_str::<Json>(&string(fields, "raw_json")).unwrap_or_default();
-    let row = raw.as_array().and_then(|a| a.first()).unwrap_or(&raw);
+    named_account(format, name, &raw)
+}
+
+fn named_account(format: Format, name: &str, raw: &Json) -> String {
+    let row = raw.as_array().and_then(|a| a.first()).unwrap_or(raw);
     if format == Format::LedgerLive {
         if let Some(key) = row
             .as_object()
@@ -270,6 +296,8 @@ pub(super) fn without_date(format: Format, raw: &str) -> Option<Proof> {
     if cells.len() == size {
         return None;
     }
+    // A note says nothing of the movement and can be edited in the tool.
+    cells.retain(|name, _| !river::column(name).starts_with("comment"));
     canonical_cells(format, &mut original);
     original.sort_all_objects();
     Some(Sha256::digest(original.to_string().as_bytes()).into())
@@ -277,7 +305,11 @@ pub(super) fn without_date(format: Format, raw: &str) -> Option<Proof> {
 
 pub(super) fn proof(format: Format, fields: &Fields) -> Option<Proof> {
     let raw = string(fields, "raw_json");
-    let mut original: Json = serde_json::from_str(&raw).ok()?;
+    let original: Json = serde_json::from_str(&raw).ok()?;
+    proof_of(format, fields, &raw, original)
+}
+
+fn proof_of(format: Format, fields: &Fields, raw: &str, mut original: Json) -> Option<Proof> {
     match &mut original {
         Json::Object(_) => canonical_cells(format, &mut original),
         Json::Array(rows) if format == Format::BinanceHistory => {
@@ -294,7 +326,7 @@ pub(super) fn proof(format: Format, fields: &Fields) -> Option<Proof> {
         tax_platform::trade_reference(format, &mut original);
         json!(["swap", role])
     } else if (format == Format::BinanceHistory && external.starts_with("binance:csv:"))
-        || synthetic_csv_identity(&external, &raw).is_some()
+        || synthetic_csv_identity(&external, raw).is_some()
     {
         json!(["synthetic"])
     } else {
@@ -352,7 +384,9 @@ fn same_receipt(format: Format, stored: &Fields, incoming: &Record) -> bool {
 /// of the same exchange or statement row must not invalidate journals
 /// just for writing the same values. Keep changes to quote provenance,
 /// settlement and newly learned evidence. Mapped ledger, reconciliation
-/// and document imports have separate refresh and attachment semantics.
+/// and document imports have separate refresh and attachment semantics. An
+/// import that keeps the book's rows, as Smart Import does, counts no repeat
+/// of any reader as an update.
 pub(super) fn unchanged(
     screen: Option<&changed::Screen<'_>>,
     stored: &Fields,
@@ -369,7 +403,8 @@ pub(super) fn unchanged(
             || f.migration()
             || exchange_api::file_exchange(f)
     });
-    if !(screen.sync || statement) || !incoming.binding_errors.is_empty() {
+    let keeps = screen.changed_rows == Some(ChangedRows::Skip);
+    if !(screen.sync || statement || keeps) || !incoming.binding_errors.is_empty() {
         return false;
     }
     changes.iter().all(|(field, proposed)| {

@@ -964,7 +964,6 @@ impl Columns {
     /// What the book remembers: [`Self::plan`] without the columns that were
     /// empty this time (a fee column that fills up later must be seen), with
     /// the order of dates this file proved.
-    #[cfg(test)]
     pub fn settled(&self, table: &read::Table) -> Plan {
         let mut plan = self.plan(table);
         plan.sheet = None;

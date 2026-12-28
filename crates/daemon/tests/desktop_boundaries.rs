@@ -122,6 +122,22 @@ fn only_a_switch_in_the_local_desktop_starts_live_updates() {
 }
 
 #[test]
+fn original_files_are_only_for_the_local_desktop() {
+    for kind in [
+        "ui.attachments.import_sources",
+        "ui.attachments.preview_original",
+        "ui.attachments.export_evidence",
+        "ui.attachments.restore_original",
+    ] {
+        assert!(desktop_allowlist().contains(kind));
+        assert!(supported().contains(kind));
+        assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
+        assert!(kassiber_ai::get_tool(kind).is_none());
+        assert!(kassiber_mcp::tools::entry_for(&kassiber_pyjson::PyStr::from(kind)).is_none());
+    }
+}
+
+#[test]
 fn public_wallet_imports_are_only_for_the_local_desktop() {
     let kind = "ui.wallets.read_public_export";
     assert!(desktop_allowlist().contains(kind));
@@ -292,6 +308,7 @@ fn smart_import_paths_stay_out_of_agent_tools() {
         ("ui.wallets.inbox_preview", "wallets_inbox_preview"),
         ("ui.wallets.inbox_plan", "wallets_inbox_plan"),
         ("ui.wallets.inbox_apply", "wallets_inbox_apply"),
+        ("ui.wallets.inbox_undo", "wallets_inbox_undo"),
         // It names counterparties as well.
         (
             "ui.source_funds.bank_lines.p2p_statement",

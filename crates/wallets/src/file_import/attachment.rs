@@ -694,7 +694,6 @@ pub fn with_checked_table<T>(
 /// [`with_checked_table`] for the column matcher, whose tables stay on this
 /// device: a column of row types is no recovery phrase
 /// (`keys::repeated_labels`). Everything else is screened as there.
-#[cfg(test)]
 pub(super) fn with_matched_table<T>(
     source: &str,
     action: impl FnOnce(&str) -> Result<T, AppError>,

@@ -600,7 +600,13 @@ pub(super) fn parse_table(
     let mut occurrences = BTreeMap::<String, usize>::new();
     let mut result = vec![];
     for (index, row) in rows.into_iter().enumerate() {
-        for mut row in record(row, index + 1, &mut parse)? {
+        let left_out = left_out(&row, provider);
+        let records = record(row, index + 1, &mut parse)?;
+        // A fee that its own `Other Fee` row books is not left out.
+        if records.is_empty() && !parse.other_fees.contains(&(index + 1)) {
+            parse.tally.leave(left_out, 1);
+        }
+        for mut row in records {
             // A swap leg carries its own identity (see `swap`).
             if row.data.get("swap_ref").is_none() {
                 let payload = dict([
@@ -622,7 +628,20 @@ pub(super) fn parse_table(
     }
     Ok((result, parse.tally))
 }
-fn sha256(text: &str) -> String {
+/// Why a row that books nothing is left out.
+fn left_out(row: &csv::Row, provider: &Platform) -> &'static str {
+    let c = Columns::new(row);
+    let fiat = [provider.incoming_asset, provider.outgoing_asset]
+        .into_iter()
+        .filter_map(|names| c.opt(names))
+        .all(|code| assets::class(&asset(&code)) == assets::Class::Fiat);
+    if fiat {
+        "fiat_only"
+    } else {
+        "unsupported_asset"
+    }
+}
+pub(super) fn sha256(text: &str) -> String {
     Sha256::digest(text.as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -1506,6 +1525,7 @@ pub(super) fn reconcile(
     };
     let mut firsts = std::collections::BTreeSet::new();
     let mut several = std::collections::BTreeSet::new();
+    let mut held_repeats = BTreeMap::new();
     for group in equals.values().filter(|group| group.len() > 1) {
         several.extend(group.iter().map(|row| string(row, "id")));
         let counts = |row: &&Fields| !is_new(row) && integer_or_zero(row.get("excluded")) == 0;
@@ -1526,6 +1546,20 @@ pub(super) fn reconcile(
                 .min_by_key(|row| integer_or_zero(row.get("position")));
             firsts.extend(first.map(|row| string(row, "id")));
         }
+        // Share the same choice of counted rows with the import review.
+        let peers: Vec<_> = group
+            .iter()
+            .map(|r| string(r, "id"))
+            .filter(|id| firsts.contains(id))
+            .collect();
+        if !peers.is_empty() {
+            for row in new {
+                let id = string(row, "id");
+                if !firsts.contains(&id) {
+                    held_repeats.insert(id, peers.clone());
+                }
+            }
+        }
     }
     let (
         mut matched,
@@ -1537,6 +1571,7 @@ pub(super) fn reconcile(
         mut reactivated,
         mut total,
     ) = (0, 0, 0, 0, 0, 0, 0, 0);
+
     for row in &rows {
         let id = string(row, "id");
         if !affected.contains(&id) {
@@ -1626,6 +1661,30 @@ pub(super) fn reconcile(
         .map_err(database_error)?;
         changed += 1;
     }
+    // Counting such a row later asks whether both are real, like every row an
+    // import holds.
+    for (_, records) in result
+        .iter_mut()
+        .filter(|(key, _)| *key == "inserted_records")
+    {
+        let Py::List(records) = records else { continue };
+        for row in records {
+            let Some(Py::Str(id)) = kassiber_envelope::get(row, "transaction_id") else {
+                continue;
+            };
+            let Some(peers) = id.as_str().and_then(|id| held_repeats.get(id)) else {
+                continue;
+            };
+            let peers = peers.iter().map(|id| s(id.as_str())).collect();
+            kassiber_envelope::set(row, "review", s(inbox::REPEATS));
+            kassiber_envelope::set(row, "may_repeat", Py::List(peers));
+        }
+    }
+    kassiber_transactions::metadata::remember_holds(
+        conn,
+        &request.profile_id,
+        held_repeats.into_iter().collect(),
+    )?;
     if changed > 0 && !invalidated {
         invalidate_journals(conn, &request.profile_id)?;
     }

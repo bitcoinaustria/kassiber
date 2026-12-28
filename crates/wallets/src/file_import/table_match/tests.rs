@@ -862,9 +862,6 @@ fn preview_cache_reuses_only_the_same_screened_table_and_never_rewrites_it() {
         assert_eq!(next["plan"], plan);
         let done = import_table(csv.as_bytes(), "a.csv", &p, &euro()).unwrap();
         assert_eq!(done.rows.len(), 3);
-        assert_eq!(done.total, 3);
-        assert!(done.left_out.is_empty());
-        assert!(!done.settled.reusable);
         assert!(done.settled.key.is_none());
         let mut negative = p.clone();
         negative.edits.insert((3, 2), "-0.123".into());

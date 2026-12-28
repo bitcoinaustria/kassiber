@@ -155,6 +155,11 @@ fn tables_match_python() {
     // capabilities, a read for the status and operator for the rest. So is
     // the Transfers screen's pair-options read.
     let rust_only_kinds = [
+        // Reading a saved source stays local. Saving or restoring a file is an operator action.
+        ("ui.attachments.import_sources", "ui.attachments.list"),
+        ("ui.attachments.preview_original", "ui.attachments.open"),
+        ("ui.attachments.export_evidence", "ui.attachments.copy"),
+        ("ui.attachments.restore_original", "ui.attachments.add"),
         ("ui.extensions.inspect", "ui.wallets.ledger_preview"),
         ("ui.extensions.run", "ui.wallets.ledger_preview"),
         ("ui.extensions.preview", "ui.wallets.ledger_preview"),
@@ -187,6 +192,7 @@ fn tables_match_python() {
         ),
         // The asset preview of a provider file before its wallet exists.
         ("ui.wallets.import_preview", "ui.wallets.ledger_preview"),
+        ("ui.wallets.table_match", "ui.wallets.ledger_preview"),
         ("ui.wallets.read_public_export", "wallets.reveal_descriptor"),
         ("ui.wallets.output_descriptor", "wallets.reveal_descriptor"),
         // A desktop-only read that can ask the wallet's own server.
@@ -223,6 +229,7 @@ fn tables_match_python() {
             "ui.wallets.ledger_preview",
         ),
         ("ui.wallets.inbox_apply", "ui.wallets.import_file"),
+        ("ui.wallets.inbox_undo", "ui.wallets.import_file"),
         ("ui.sources.coverage", "ui.wallets.list"),
         ("ui.sources.groups", "ui.wallets.list"),
         ("ui.report.blockers.snapshot", "ui.journals.snapshot"),

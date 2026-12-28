@@ -303,6 +303,10 @@ fn inbox_dialect(text: &str) -> Dialect {
     }
 }
 
+pub(super) fn inbox_delimiter(text: &str) -> char {
+    inbox_dialect(text).delimiter
+}
+
 /// Refuse truncated quoted fields during inbox inspection. The provider
 /// importers retain their existing non-strict csv.reader dialect.
 pub(super) fn visit_inbox(

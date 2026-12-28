@@ -103,6 +103,10 @@ path = "tests/routing_ports/main.rs"
 required-features = ["test-harness"]
 
 [[test]]
+name = "table_match"
+required-features = ["test-harness"]
+
+[[test]]
 name = "exchange_swaps"
 required-features = ["test-harness"]
 

@@ -21,11 +21,10 @@ mod rows;
 mod values;
 mod words;
 
-#[cfg(test)]
-use book::remember;
-pub(super) use book::{same_source_rows, source_key, SOURCE_ROW};
+pub(super) use book::{key as header_key, remember, same_source_rows, source_key, SOURCE_ROW};
 pub use book::{settings_key, Memory};
 pub use plan::Plan;
+pub(super) use read::{heading, original_rows};
 
 use columns::Columns;
 use std::sync::Arc;
@@ -115,7 +114,6 @@ struct Matched {
     remembered: bool,
 }
 
-#[cfg(test)]
 fn matched(path: &str, plan: &Plan, memory: &Memory) -> Result<Matched, AppError> {
     phrase::screen(path)?;
     let table = Arc::new(read::table(path, plan, memory)?);
@@ -188,7 +186,13 @@ impl Cache {
         let file = attachment::snapshot(path)?;
         let name = attachment::basename(path);
         if plan.repair.is_some() {
-            return Err(super::preview_stale("corrections"));
+            self.0 = None;
+            return attachment::checked_snapshot(&file, |path| {
+                phrase::screen(path)?;
+                let bytes = csv::read_bytes(path)?;
+                inbox::detect::repair_preview(&bytes, std::path::Path::new(name), plan)
+                    .map(|answer| py(&answer))
+            });
         }
         let hit = self.0.as_ref().filter(|c| {
             c.digest == file.sha256
@@ -310,7 +314,6 @@ fn on_disk<T>(
 
 /// What an import takes from a matched file: its ready rows, normalized.
 /// Rows that are open or fail stay out and are counted.
-#[cfg(test)]
 pub(super) struct Import {
     pub rows: Vec<csv::Row>,
     pub records: Vec<Record>,
@@ -321,7 +324,6 @@ pub(super) struct Import {
 }
 
 /// The matching an import used, without its rows.
-#[cfg(test)]
 #[derive(Clone)]
 pub(super) struct Settled {
     /// A complete reading of the same layout, with no new answers inferred.
@@ -329,9 +331,22 @@ pub(super) struct Settled {
     key: Option<String>,
     plan: Json,
 }
+impl Settled {
+    pub(super) fn repair(plan: &Plan) -> Self {
+        Self {
+            plan: plan.to_json(),
+            key: None,
+            reusable: false,
+        }
+    }
+    /// As the run records it (`import_batches.column_map_json`).
+    pub fn stored(&self) -> String {
+        config::stored_json(&json!({"table_match": self.plan}))
+    }
+}
+
 /// Reads a table's `bytes` under `plan`. Smart Import imports what it returns
 /// like every other export (`inbox::Reading`).
-#[cfg(test)]
 pub(super) fn import_table(
     bytes: &[u8],
     name: &str,

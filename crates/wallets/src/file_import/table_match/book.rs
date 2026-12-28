@@ -8,7 +8,6 @@ pub fn settings_key(profile_id: &str) -> String {
     format!("import.table_match.profile.{profile_id}")
 }
 /// Matchings remembered per book; the oldest goes first.
-#[cfg(test)]
 const REMEMBERED: usize = 64;
 
 /// What the book knows before a file is read: its currency and its
@@ -73,7 +72,6 @@ fn layouts(conn: &Connection, profile_id: &str) -> Result<Vec<(String, Json)>, A
 
 /// Keeps the matching of a finished import: column positions and row labels,
 /// never a row. The caller's write transaction holds it.
-#[cfg(test)]
 pub(in crate::file_import) fn remember(
     conn: &Connection,
     profile_id: &str,
