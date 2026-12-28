@@ -121,7 +121,9 @@ fn swap_references_and_leg_ids_follow_the_account_across_reordered_exports() {
         let file = format!("{header}\n{}\n{}\n", row(a), row(b));
         let rows = read(Source::BittyTax, &file).unwrap();
         assert_eq!(rows.len(), 6);
-        rows.chunks_exact(3)
+        rows.as_chunks::<3>()
+            .0
+            .iter()
             .map(|legs| {
                 let key = &legs[0].data["swap_ref"];
                 assert!(key.is_string());
