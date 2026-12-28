@@ -357,7 +357,9 @@ fn guard_configuration_failure() -> ! {
     std::process::exit(78)
 }
 
-fn no_egress() -> bool {
+/// The process switch, including for opt-in transfers on routes that
+/// historically exempt the release metadata check.
+pub fn no_egress() -> bool {
     let Some(raw) = std::env::var_os("KASSIBER_NO_EGRESS") else {
         return false;
     };

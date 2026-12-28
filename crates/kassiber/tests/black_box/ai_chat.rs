@@ -645,6 +645,10 @@ fn encrypted_chat_creates_one_local_point_before_two_writes_and_blocks_on_captur
         pass,
         &DESKTOP.replace("INSERT INTO settings", "INSERT OR REPLACE INTO settings"),
     );
+    sandbox.with_book(false, |conn| {
+        conn.execute_batch("DROP INDEX idx_chain_observer_instances_profile")
+            .unwrap()
+    });
     sandbox.set("KASSIBER_NO_EGRESS", "1");
     let provider = ScriptedProvider::new().unwrap();
     let note = |id: &str, text: &str| {
@@ -660,7 +664,14 @@ fn encrypted_chat_creates_one_local_point_before_two_writes_and_blocks_on_captur
         vec![
             responses(vec![note("denied", "Declined")], None),
             answer("Declined."),
-            responses(vec![note("one", "First"), note("two", "Second")], None),
+            responses(
+                vec![
+                    function_call("snapshot", "status", "{}"),
+                    note("one", "First"),
+                    note("two", "Second"),
+                ],
+                None,
+            ),
             answer("Done."),
             responses(vec![note("three", "Third")], Some("Working.")),
             Reply::json(401, r#"{"error":{"message":"provider failed"}}"#),
@@ -700,12 +711,12 @@ fn encrypted_chat_creates_one_local_point_before_two_writes_and_blocks_on_captur
             step(turn("full_access")),
         ],
     );
-    assert_eq!(
-        records["r4"][0]["data"]["checkpoints"],
-        json!([]),
-        "{:?}",
-        records["r4"]
-    );
+    // This fixture needs a migration. Unlock protects the
+    // project, but the denied turn must leave no AI restore point.
+    let initial = records["r4"][0]["data"]["checkpoints"].as_array().unwrap();
+    assert_eq!(initial.len(), 1);
+    assert_eq!(initial[0]["upgrade"], true);
+    let upgrade = initial[0]["id"].as_str().unwrap();
     assert!(
         records["r3"]
             .iter()
@@ -728,8 +739,10 @@ fn encrypted_chat_creates_one_local_point_before_two_writes_and_blocks_on_captur
         assert_eq!(action.as_object().unwrap().len(), 3);
     }
     assert_ne!(actions[0]["event"], actions[1]["event"]);
-    assert_eq!(points.len(), 1);
-    assert_eq!(points[0]["id"], id);
+    assert_eq!(points.len(), 2);
+    assert_eq!(points[0], initial[0]);
+    assert_eq!(points[1]["upgrade"], false);
+    assert_eq!(points[1]["id"], id);
     let failed = records["r7"].last().unwrap();
     assert_eq!(failed["kind"], "error");
     let recovery = &failed["data"]["provenance"];
@@ -743,6 +756,14 @@ fn encrypted_chat_creates_one_local_point_before_two_writes_and_blocks_on_captur
         serde_json::from_str::<Value>(&stored).unwrap()["restore_point"],
         third
     );
+    assert!(
+        provider
+            .bodies("responses")
+            .iter()
+            .map(|body| String::from_utf8_lossy(body))
+            .any(|body| body.contains("upgrade_restore_points")
+                && body.contains("database_migration"))
+    );
     for call in ["one", "two"] {
         assert!(records["r5"]
             .iter()
@@ -750,9 +771,12 @@ fn encrypted_chat_creates_one_local_point_before_two_writes_and_blocks_on_captur
                 && r["data"]["call_id"] == call
                 && r["data"]["ok"] == true));
     }
-    assert!(provider.bodies("responses").iter().all(|body| [id, third]
+    assert!(provider
+        .bodies("responses")
         .iter()
-        .all(|point| !String::from_utf8_lossy(body).contains(point))));
+        .all(|body| [upgrade, id, third]
+            .iter()
+            .all(|point| !String::from_utf8_lossy(body).contains(point))));
     let restored =
         import_backup(&blocked.join(format!("{id}.kassiber")), Some(pass), None).unwrap();
     let before = kassiber_store::encryption::open_backup_container(
