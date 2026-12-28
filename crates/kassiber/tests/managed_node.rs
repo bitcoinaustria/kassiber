@@ -252,7 +252,7 @@ fn onboarding_resolves_an_existing_core_cookie_locally() {
     let display = format!("{saved:?}");
     assert!(!display.contains(".cookie") && !display.contains("synthetic"));
 
-    // Use the same public settings row and book scope as the live status switch.
+    // Use the same public settings row and book scope as the desktop status request.
     let list = desk.ask("ui.backends.settings.list", "{}");
     let row = support::list(&list, &["data", "backends"])
         .iter()
@@ -260,7 +260,7 @@ fn onboarding_resolves_an_existing_core_cookie_locally() {
         .unwrap();
     let profiles = desk.ask("ui.profiles.snapshot", "{}");
     let mut watch = serde_json::json!({
-        "backend":"home", "status_only":true,
+        "status_backend":"home", "status_only":true,
         "expected_url":path(row,&["url"]).and_then(text).unwrap(),
         "expected_proxy":path(row,&["tor_proxy"]).and_then(text).unwrap_or(""),
         "expected_scope":{
