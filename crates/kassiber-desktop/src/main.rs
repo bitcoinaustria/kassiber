@@ -14,6 +14,8 @@ mod assistant;
 mod chart;
 #[cfg(test)]
 mod checks;
+mod core_rpc;
+mod core_status;
 mod custody;
 mod daemon;
 mod demo;
@@ -317,6 +319,7 @@ fn poll_app(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     changed |= provenance::poll(app, tx);
     changed |= onboarding::poll(app);
     changed |= onboarding::node::poll(app, tx);
+    changed |= core_status::poll(app, tx);
     changed |= demo::poll(app, tx);
     changed |= persist::poll(app, tx);
     changed |= native::poll(app, tx);

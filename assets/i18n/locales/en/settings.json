@@ -983,6 +983,10 @@
       "description": "Connect a Bitcoin, Liquid, or Lightning backend.",
       "selectorLabel": "Network"
     },
+    "useCore": "Use {{url}}",
+    "detectedLogin": "Detected credentials",
+    "cookieLocal": "Cookie files require a direct connection to Bitcoin Core on this computer. Otherwise use a username and password.",
+    "cookieKeep": "Leave blank to keep the saved path.",
     "authMode": {
       "none": "None",
       "apikey": "API key",
@@ -1011,7 +1015,7 @@
     "presetEndpointHint": "Servers run by third parties. The operator sees your IP address and the addresses you sync.",
     "presetPlaceholder": "Choose a provider",
     "endpointTypeLabel": "Protocol",
-    "endpointTypeHint": "What your server speaks: an Explorer API (Esplora) over HTTP, or Electrum / Fulcrum over TCP/SSL.",
+    "endpointTypeHint": "Choose your server’s protocol, such as Bitcoin Core RPC, Electrum or Esplora.",
     "displayNameLabel": "Display name",
     "displayNamePlaceholder": "My home node",
     "hostLabel": "Host",
@@ -1098,7 +1102,9 @@
     "httpTestFailed": "HTTP test failed.",
     "saveError": "Could not save backend.",
     "healthJustChecked": "just checked - ok",
-    "healthJustAdded": "just added - ok"
+    "healthJustAdded": "just added - ok",
+    "cookieStored": "Using saved path",
+    "basicStored": "Leave the fields blank to keep the saved credentials."
   },
   "analysisNetwork": {
     "effective": "Network: {{network}}"
@@ -1135,7 +1141,6 @@
   "bookNetwork": {
     "title": "Book network",
     "loadError": "The book's network could not be read.",
-    "environment": "Environment",
     "environments": {
       "main": "Mainnet",
       "test": "Testnet3",
@@ -1143,6 +1148,8 @@
       "signet": "Signet",
       "regtest": "Local regtest"
     },
+    "unset": "{{environment}} (not set)",
+    "confirmTitle": "Set this book to {{environment}} for good?",
     "help": "Bind this book to one environment. Bitcoin, Lightning and Liquid remain separate networks within it.",
     "immutable": "To use another environment, switch or create a book. Existing history keeps its identity.",
     "instance": "Local instance UUID",
@@ -1154,8 +1161,8 @@
       "description_other": "{{count}} connections have no source record proving their network. Assign them to {{environment}}; the missing evidence stays unknown."
     },
     "preview": "Review binding",
-    "confirmHelp": "This binding is permanent. Source records and past reports will not be rewritten.",
-    "bind": "Confirm book network",
+    "confirmHelp": "This can’t be changed later. Source records and past reports stay as they are.",
+    "bind": "Set network",
     "blockers": {
       "already_bound": "Book already bound.",
       "contradictory_evidence": "Contradictory network evidence.",
@@ -1384,7 +1391,7 @@
   },
   "nodeCard": {
     "title": "Ask this backend",
-    "explain": "Asks this backend now, once per press. Nothing is checked automatically.",
+    "explain": "Each question sends a single request to this server.",
     "ask": {
       "tip": "Latest block",
       "sync_status": "Sync progress",

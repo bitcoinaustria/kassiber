@@ -1,5 +1,5 @@
-//! Re-resolve opaque Core references on an explicit backend-create action.
-//! Local configuration reads only; detection/probes are separate refused kinds.
+//! Re-resolve opaque Core references when the user saves a connection.
+//! Only read local configuration here. Detection and probes are separate actions.
 use super::*;
 use sha2::{Digest, Sha256};
 use std::{
@@ -80,6 +80,11 @@ pub fn reference(candidate: &Value) -> String {
     format!("local-core:{}", &hex[..24])
 }
 pub(crate) fn loopback(url: &str) -> bool {
+    // Local RPC logins are supplied separately. Do not reinterpret userinfo
+    // or a backslash (a path delimiter in HTTP clients) as part of the host.
+    if url.contains(['\\', '@']) {
+        return false;
+    }
     let clean = url
         .trim_start_matches(|c: char| c.is_ascii_control() || c == ' ')
         .replace(['\n', '\r', '\t'], "");
@@ -90,13 +95,7 @@ pub(crate) fn loopback(url: &str) -> bool {
     if !["http", "https"].contains(&scheme.to_lowercase().as_str()) {
         return false;
     }
-    let hostport = rest
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or_default()
-        .rsplit('@')
-        .next()
-        .unwrap_or_default();
+    let hostport = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let host = if hostport.starts_with('[') {
         hostport
             .strip_prefix('[')
@@ -231,9 +230,46 @@ pub fn candidates(home: &Path, picked: Option<&str>) -> Result<Vec<Value>> {
     }
     Ok(found)
 }
+/// Desktop-only, unverified form suggestions. No cookie contents, RPC client,
+/// or saved book credentials. Only an explicit test resolves a basic login.
+pub(crate) fn suggestions(
+    context: &kassiber_paths::Context,
+    picked: Option<&str>,
+) -> Result<Value> {
+    let mut rows = vec![];
+    for candidate in candidates(&context.home, picked)? {
+        let url = text(&candidate, "url");
+        // A configured URL can itself carry a token. Only project bare local origins.
+        let Some((_, authority)) = url.split_once("://") else {
+            continue;
+        };
+        if authority
+            .trim_end_matches('/')
+            .contains(['/', '?', '#', '%'])
+            || authority.chars().any(char::is_whitespace)
+        {
+            continue;
+        }
+        let mut row = dict(
+            ["url", "network", "auth_source", "credential_source"]
+                .map(|key| (key, s(text(&candidate, key)))),
+        );
+        if let Some(path) = optional(&candidate, "cookiefile") {
+            if !context.is_bitcoin_core_cookie(Path::new(&py_str(path))) {
+                continue;
+            }
+            replace(&mut row, "cookiefile", path.clone());
+        } else {
+            replace(&mut row, "credential_ref", s(reference(&candidate)));
+        }
+        rows.push(row);
+    }
+    Ok(dict([("candidates", Value::List(rows))]))
+}
+
 fn candidates_in(home: &Path, dir: &Path) -> Result<Vec<Value>> {
     let conf = dir.join("bitcoin.conf");
-    let settings = if conf.exists() {
+    let settings = if conf.is_file() {
         match std::fs::read_to_string(&conf) {
             Ok(text) => parse(&text),
             Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
@@ -333,7 +369,7 @@ fn candidates_in(home: &Path, dir: &Path) -> Result<Vec<Value>> {
                 user,
             );
         }
-        if cookie.exists() {
+        if kassiber_paths::core_storage::local_path(&cookie) && cookie.is_file() {
             let cookie = cookie.to_string_lossy();
             add(
                 "cookiefile",
@@ -391,7 +427,7 @@ pub fn unavailable() -> AppError {
         "validation",
         "Detected Bitcoin Core credentials are no longer available",
     )
-    .with_hint("Run Detect my node again or enter RPC credentials manually.")
+    .with_hint("Select Bitcoin Core again or enter RPC credentials manually.")
 }
 
 // CPython Unicode 14 isdigit additions beyond decimal characters.

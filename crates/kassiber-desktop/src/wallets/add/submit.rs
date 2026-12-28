@@ -296,7 +296,9 @@ pub fn backend_option_label(b: &Value) -> String {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(name);
-    let mut s = if display == name {
+    let mut s = if let Some(label) = crate::core_rpc::option_label(b) {
+        label
+    } else if display == name {
         display.to_owned()
     } else {
         format!("{display} ({name})")
@@ -305,7 +307,7 @@ pub fn backend_option_label(b: &Value) -> String {
         s.push_str(&t("connections:add.field.backendOptionDefault"));
     }
     let k = kind_of(b);
-    if !k.is_empty() {
+    if !k.is_empty() && k != "bitcoinrpc" {
         s.push_str(&format!(" · {k}"));
     }
     s
@@ -432,19 +434,11 @@ pub fn apply_default_backend(app: &mut App) {
         return;
     }
     let opts = selected_options(app);
-    let preferred = st(app)
-        .preferred_core
-        .filter(|_| meta(selected(app).id).chain != Some("liquid"));
-    let default = if let Some(name) = preferred {
-        // Wait for the selected node. A missing node never picks a public server.
-        opts.iter()
-            .find(|b| name_of(b) == name && kind_of(b) == "bitcoinrpc")
-    } else {
-        // `max_by_key` keeps the last of equals; the list order decides instead.
-        opts.iter()
-            .rev()
-            .max_by_key(|b| (wallets_on(app, name_of(b)), b["is_default"] == true))
-    };
+    // `max_by_key` keeps the last of equals; the list order decides instead.
+    let default = opts
+        .iter()
+        .rev()
+        .max_by_key(|b| (wallets_on(app, name_of(b)), b["is_default"] == true));
     let Some(default) = default.map(|b| name_of(b).to_owned()) else {
         return;
     };
