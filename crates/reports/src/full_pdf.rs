@@ -67,7 +67,16 @@ pub fn model(
     args: &Value,
     sources: &dyn kassiber_setup::Sources,
 ) -> Result<Value> {
-    let context = full_csv::context(conn, workspace, profile, args, sources)?;
+    let context = full_csv::context(conn, workspace, profile, args, sources, false)?;
+    model_from_context(conn, workspace, profile, context)
+}
+
+fn model_from_context(
+    conn: &Connection,
+    workspace: &Value,
+    profile: &Value,
+    context: full_csv::Context,
+) -> Result<Value> {
     let summary = &context.summary;
     let wallet_id = context.wallet.as_ref().map(|w| w.id.as_str());
     let quarantines = rows(
@@ -326,14 +335,11 @@ pub(super) fn pdf_document(
     } else {
         Vec::new()
     };
-    let mut model = model(conn, workspace, profile, args, sources)?;
-    if truthy(value(args, "_proof")) {
+    let proof_pdf = truthy(value(args, "_proof"));
+    let context = full_csv::context(conn, workspace, profile, args, sources, proof_pdf)?;
+    let mut model = model_from_context(conn, workspace, profile, context)?;
+    if proof_pdf {
         replace(&mut model, "_proof", Value::Bool(true));
-        // The guest sums decimal amounts before display rounding. Keep the
-        // original model for the legacy CSV, spreadsheet and plain PDF paths.
-        let balances =
-            full_csv::aggregate_balances(artifact_csv::list(value(&model, "portfolio")), true)?;
-        replace(&mut model, "balances", Value::List(balances));
         // A recipient can redraw the chart from the printed rows alone.
         // Use the display precision for its coordinates as well as its labels.
         let mut history = value(&model, "history").clone();

@@ -10,7 +10,7 @@ pub(super) fn aggregate(portfolio: &[Value]) -> Result<Vec<Value>> {
     aggregate_balances(portfolio, false)
 }
 
-pub(super) fn aggregate_balances(portfolio: &[Value], exact: bool) -> Result<Vec<Value>> {
+fn aggregate_balances(portfolio: &[Value], exact: bool) -> Result<Vec<Value>> {
     let mut grouped: Vec<Value> = Vec::new();
     for row in portfolio {
         let index = grouped.iter().position(|r| {
@@ -311,6 +311,7 @@ pub(super) fn context(
     profile: &Value,
     args: &Value,
     sources: &dyn kassiber_setup::Sources,
+    proof_pdf: bool,
 ) -> Result<Context> {
     let id = text(profile, "id");
     let wallet = if truthy(value(args, "wallet")) {
@@ -321,21 +322,38 @@ pub(super) fn context(
     let wallet_id = wallet.as_ref().map(|w| w.id.as_str());
     let inventory = inventory(conn, &id, wallet_id)?;
     let summary = summary::report(conn, workspace, profile, args)?;
-    let mut portfolio = list(&holdings::report(conn, profile, true)?).to_vec();
+    // The guest sums decimal amounts before display rounding. Keep the
+    // decimal through wallet rows, account aggregation and chart history.
+    let amount: fn(&Decimal) -> Result<Value> = if proof_pdf {
+        |d| Ok(s(d.to_string()))
+    } else {
+        float
+    };
+    let mut portfolio = list(&holdings::report_amounts(
+        conn, profile, true, false, amount,
+    )?)
+    .to_vec();
     let mut capital = list(&capital_gains(conn, profile)?).to_vec();
     if let Some(wallet) = &wallet {
         portfolio.retain(|r| text(r, "wallet") == wallet.label);
         capital.retain(|r| text(r, "wallet") == wallet.label);
     }
-    let balances = aggregate(&portfolio)?;
+    let balances = if proof_pdf {
+        aggregate_balances(&portfolio, true)?
+    } else {
+        aggregate(&portfolio)?
+    };
     let generated_at = sources.now(conn)?;
-    let mut history = history::report(
+    let mut history = history::build(
         conn,
         profile,
         &dict([
             ("wallet", wallet_id.map(s).unwrap_or(Value::Null)),
             ("end", s(generated_at.as_str())),
         ]),
+        None,
+        None,
+        amount,
     )?;
     if let Value::Int(limit) = value(args, "history_limit") {
         if limit > &0.into() {

@@ -1,6 +1,7 @@
 //! Checks one file with a Kassiber Proof for the desktop: the proof, who
 //! approved its program and the figures in the report. No book, no paths and
 //! no user data in errors. The process ends after one file.
+use kassiber_reports::report_design::replay;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::process::ExitCode;
@@ -12,8 +13,11 @@ fn check(input: impl Read) -> Value {
         return json!({"invalid": true});
     };
     let companion = (!companion.is_empty()).then_some(&companion[..]);
-    match kassiber_reports::report_design::replay::verify(&original, companion) {
+    match replay::verify(&original, companion) {
         Ok(claims) => claims,
+        Err(reason) if reason == replay::UNREADABLE_LAYOUT => {
+            json!({"unfinished": true, "unreadable_layout": true})
+        }
         Err(reason) if kassiber_verify::helper::unfinished(&reason) => json!({"unfinished": true}),
         Err(_) => json!({"invalid": true}),
     }

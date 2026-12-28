@@ -272,7 +272,7 @@ pub fn report_at(
     args: &Value,
     pinned_now: Option<i64>,
 ) -> Result<Vec<Value>> {
-    build(conn, profile, args, pinned_now, None)
+    build(conn, profile, args, pinned_now, None, float)
 }
 
 use kassiber_tax_core::{ledger::figures::Display, model::Dec};
@@ -370,16 +370,18 @@ pub fn proof_display(
         &dict([("end", s(end))]),
         None,
         Some(&mut display),
+        float,
     )?;
     Ok(display)
 }
 
-fn build(
+pub(super) fn build(
     conn: &Connection,
     profile: &Value,
     args: &Value,
     pinned_now: Option<i64>,
     mut display: Option<&mut Display>,
+    amount: fn(&Decimal) -> Result<Value>,
 ) -> Result<Vec<Value>> {
     let now = || pinned_now.unwrap_or_else(time::now);
     let interval = interval(args);
@@ -542,7 +544,7 @@ fn build(
             } else {
                 // Preserve the established Bitcoin projection, including the
                 // signed zero for a negative balance with no local quote.
-                float(
+                amount(
                     &held
                         .quantity
                         .mul(rate.unwrap_or(&Decimal::zero()), &DECIMAL)
@@ -553,8 +555,8 @@ fn build(
                 ("period_start", s(stamp(bucket)?)),
                 ("period_end", s(stamp(bucket_end - 1_000_000)?)),
                 ("asset", asset),
-                ("quantity", float(&held.quantity)?),
-                ("cumulative_cost_basis", float(&basis)?),
+                ("quantity", amount(&held.quantity)?),
+                ("cumulative_cost_basis", amount(&basis)?),
                 ("market_value", market_value),
             ]));
         }
