@@ -169,6 +169,7 @@ fn tables_match_python() {
         ("ui.node.location", "ui.network.offline.set"),
         ("ui.node.login", "ui.network.offline.set"),
         ("ui.node.start", "ui.network.offline.set"),
+        ("ui.node.enable_txindex", "ui.network.offline.set"),
         ("ui.node.stop", "ui.network.offline.set"),
         (
             "ui.connections.exchange.status",

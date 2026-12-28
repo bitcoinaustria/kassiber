@@ -61,6 +61,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.node.location",
     "ui.node.login",
     "ui.node.start",
+    "ui.node.enable_txindex",
     "ui.node.stop",
     "ui.network.offline",
     "ui.network.offline.set",

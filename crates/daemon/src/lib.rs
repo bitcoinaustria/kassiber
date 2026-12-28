@@ -142,6 +142,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.node.location",
     "ui.node.login",
     "ui.node.start",
+    "ui.node.enable_txindex",
     "ui.node.stop",
     "ui.loans.review",
     "ui.loans.apply",

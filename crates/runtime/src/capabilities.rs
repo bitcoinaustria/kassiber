@@ -263,7 +263,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.profiles.create ui.profiles.rename
     ui.profiles.switch ui.rates.kraken_csv.import ui.rates.history.fetch ui.rates.rebuild
     ui.maintenance.configure ui.maintenance.run ui.freshness.configure
-    ui.network.offline.set ui.node.location ui.node.login ui.node.start ui.node.stop
+    ui.network.offline.set ui.node.location ui.node.login ui.node.start ui.node.enable_txindex ui.node.stop
     ui.freshness.run ui.freshness.cancel ui.freshness.pause
     ui.freshness.resume ui.workspace.freshness.run ui.workspace.create
     ui.workspace.rename ui.wallets.create ui.wallets.import_file ui.wallets.inbox_apply
