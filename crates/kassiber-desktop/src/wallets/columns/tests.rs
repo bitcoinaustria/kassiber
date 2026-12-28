@@ -316,6 +316,9 @@ fn drawn(privacy: Privacy) -> String {
     });
     let mut rt = spec.headless_runtime((1440., 900.), rune::Env::new(true, 1.));
     rt.state.prefs.privacy = privacy;
+    let s = stm(&mut rt.state);
+    s.answer.as_mut().unwrap().file.sheets = vec!["PrivateOne".into(), "PrivateTwo".into()];
+    s.menu = Some(Menu::Sheet);
     for _ in 0..3 {
         rt.frame(1. / 60.);
     }
@@ -328,6 +331,7 @@ fn drawn(privacy: Privacy) -> String {
 #[test]
 fn hidden_amounts_and_names_are_neither_drawn_nor_read_out() {
     let open = drawn(Privacy::Normal);
+    assert!(open.contains("PrivateOne") && open.contains("PrivateTwo"));
     let private = [
         "0,01000000",
         "0.01000000",
@@ -346,6 +350,7 @@ fn hidden_amounts_and_names_are_neither_drawn_nor_read_out() {
     // Hiding everything takes the file's rows and its name away.
     let all = drawn(Privacy::HideAll);
     assert!(!all.contains("otc-trades") && !all.contains("03.04.2025"));
+    assert!(!all.contains("PrivateOne") && !all.contains("PrivateTwo"));
 }
 
 #[cfg(feature = "tooling")]
