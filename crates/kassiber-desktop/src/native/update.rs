@@ -748,9 +748,6 @@ pub fn pill(app: &App, tk: &Tk, folded: bool) -> Option<El> {
     if let Some(transfer) = st.transfer.as_deref() {
         return Some(view::pill(tk, transfer, folded));
     }
-    if folded {
-        return None;
-    }
     let u = st.update.as_ref()?;
     let url = if consent(app) && u.update_available {
         u.release_url.clone()?
@@ -768,37 +765,42 @@ pub fn pill(app: &App, tk: &Tk, folded: bool) -> Option<El> {
     let label = tr("chrome:shell.version.updateLabel", &[("version", &latest)]);
     // It stays special (an action and its dismiss in one banner-wide pill), but in the
     // secondary button's soft fill and ink at the `Xs` height, the dismiss a shared icon button.
-    let h = tk.r(1.75);
-    let main = crate::ui::button::sized_surface(
-        tk,
-        row()
-            .key("sh-update-main")
-            .h_full()
-            .grow(1.0)
-            .min_w(0.0)
-            .px(tk.r(0.625))
-            .gap(tk.r(0.375))
-            .center_y(),
-        crate::ui::button::Variant::Ghost,
-        h,
-    )
-    .role("button")
-    .label(tooltip.clone())
-    .help(tooltip)
-    .focusable(true)
-    .on_press({
-        let u = u.clone();
-        move |a: &mut App| {
-            a.native.update.dialog = Some(Dialog::available(
-                &u,
-                &latest,
-                &url,
-                transfer::recommended(),
-            ));
-        }
-    })
-    .child(ic(&I::DOWNLOAD, tk.r(0.75), tk.fg).a11y_hidden())
-    .child(text(label).font(tk.txs(500.0)).color(tk.fg).truncate());
+    // On the icon rail only a round download button is left.
+    let h = tk.r(if folded { 2.0 } else { 1.75 });
+    let base = row().key("sh-update-main").center_y();
+    let (base, variant) = if folded {
+        (base.w(h).h(h).center(), crate::ui::button::Variant::Outline)
+    } else {
+        (
+            base.h_full()
+                .grow(1.0)
+                .min_w(0.0)
+                .px(tk.r(0.625))
+                .gap(tk.r(0.375)),
+            crate::ui::button::Variant::Ghost,
+        )
+    };
+    let main = crate::ui::button::sized_surface(tk, base, variant, h)
+        .role("button")
+        .label(tooltip.clone())
+        .help(tooltip)
+        .focusable(true)
+        .on_press({
+            let u = u.clone();
+            move |a: &mut App| {
+                a.native.update.dialog = Some(Dialog::available(
+                    &u,
+                    &latest,
+                    &url,
+                    transfer::recommended(),
+                ));
+            }
+        })
+        .child(ic(&I::DOWNLOAD, tk.r(if folded { 1.0 } else { 0.75 }), tk.fg).a11y_hidden());
+    if folded {
+        return Some(main);
+    }
+    let main = main.child(text(label).font(tk.txs(500.0)).color(tk.fg).truncate());
     Some(dismissible_pill(tk, main, h))
 }
 
@@ -881,6 +883,55 @@ mod tests {
         assert_eq!(rt.state.native.update.dialog, before);
         assert!(rt.state.native.update.transfer.is_none());
         assert!(rt.state.native.verify.installing.is_none());
+    }
+
+    #[test]
+    fn the_folded_sidebar_offers_the_update_and_the_notice_names_a_plain_copy() {
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let size = (900., 640.);
+        let spec = rune::AppSpec::new("update", size, App::new, |app, _| {
+            let tk = Tk::new(true, 1.0);
+            let mut layer = Vec::new();
+            dialog(app, &tk, &mut layer);
+            rune_kit::root(el().children(pill(app, &tk, true)), layer)
+        });
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        super::super::scene(&mut rt.state, "native-update-pill");
+        let settle = |rt: &mut rune::Runtime<App>| {
+            rt.frame(1. / 60.);
+            rt.settle_all();
+            rt.frame(1. / 60.);
+        };
+        settle(&mut rt);
+        rt.click("sh-update-main");
+        settle(&mut rt);
+        assert!(matches!(
+            rt.state.native.update.dialog,
+            Some(Dialog::Available { .. })
+        ));
+        // Unknown and encrypted books get the short line, plain ones the full disclosure.
+        let height = |rt: &rune::Runtime<App>| rt.presented("update-warning").unwrap().0[3];
+        let short = height(&rt);
+        for (encrypted, longer) in [(true, false), (false, true)] {
+            rt.state.reads.insert(
+                "status".into(),
+                crate::scene_reply(serde_json::json!({"database_encrypted": encrypted}), None),
+            );
+            settle(&mut rt);
+            assert_eq!(height(&rt) > short, longer);
+        }
+        // Notes that could not be read here still open on GitHub.
+        assert!(rt.find("update-notes").is_some() && rt.find("native-update-open").is_none());
+        let Some(Dialog::Available { changelog, .. }) = &mut rt.state.native.update.dialog else {
+            unreachable!()
+        };
+        *changelog = Vec::new().into();
+        settle(&mut rt);
+        assert!(rt.find("update-notes").is_none() && rt.find("native-update-open").is_some());
+        close_dialog(&mut rt.state);
+        rt.state.native.update.dismissed = true;
+        settle(&mut rt);
+        assert!(rt.find("sh-update-main").is_none());
     }
 
     #[test]

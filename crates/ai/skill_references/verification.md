@@ -28,8 +28,14 @@ repository). This skill cannot run it.
 Neither check establishes reproducibility or verifies the installed system.
 
 Only quote authenticated release text. Older releases may have verified
-packages without authenticated notes. Respect backup warnings. The user
-decides separately whether to download and whether to open the installer.
+packages without authenticated notes. Respect signed upgrade instructions.
+Before a database migration Kassiber saves a local restore point with all
+books, managed attachments, backend configuration and settings. It excludes
+exports, keychain entries, earlier points and external originals. The last
+three are in Settings → Data & storage. Encrypted
+copies use the password from capture time. Plaintext copies remain readable.
+Never request a password or restore on the user's behalf.
+The user decides separately whether to download and whether to open the installer.
 An AI check grants no authority to install, sign, publish or access an agent.
 
 ## Helper script

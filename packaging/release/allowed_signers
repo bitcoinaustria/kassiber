@@ -1,4 +1,6 @@
 # Kassiber release manifest signers for ssh-keygen -Y verify, one line per active key.
 # Compare each fingerprint with independent publications before trusting it:
 # SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M kassiber-release
+# SHA256:ZsFuh9NJvT4wFU8QI2rRi05MspaPE404dJvgqQEyxjg hasch
 release@kassiber namespaces="kassiber-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILAm3bbSbPI3QCjLFDrMPP1vGhqt3O3BieWJhTGToVBy kassiber-release
+release@kassiber namespaces="kassiber-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFXTsW18/6nACySL7+30eL/FpsdNUPbWXa7YpsO8lTgN hasch

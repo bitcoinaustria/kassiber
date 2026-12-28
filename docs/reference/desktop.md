@@ -735,8 +735,9 @@ opening the installer each take a separate click.
   24 hours while open, the app runs the bundled CLI's check (`kassiber --format
   json update`), which owns the single GitHub code path: prerelease and dev
   builds read one listing page, stable builds GitHub's latest-stable endpoint.
-  Failures stay silent. A newer release shows the sidebar pill **Update
-  available · vX**, which opens the update dialog.
+  Failures stay silent. A newer release shows the sidebar pill
+  **Update · vX**, or a download icon when the sidebar is folded. Either
+  opens the update dialog.
 - **Check for Updates.** The macOS menu item and the sidebar version line
   run a one-off `kassiber update --once` unless a download is active or
   awaiting a decision, in which case they reopen its progress window. The answer
@@ -756,14 +757,22 @@ opening the installer each take a separate click.
   a notes digest and edited notes have no in-app excerpt. The text stays
   in the language of the GitHub release. Long
   lists scroll under the title, with compatibility changes first under
-  **Important**. The buttons stay in view. A signed migration warning shows
-  a backup reminder or the full short instruction on the offer even beyond
+  **Important**. The buttons stay in view. A signed migration warning says
+  that Kassiber saves a copy first, and that the copy is unencrypted when the
+  open project is, or shows the full signed instruction even beyond
   the 48-entry excerpt. If the
   signed notes cannot be authenticated the offer shows a local caution.
   Linux waits for the package opener to succeed and allows another verified
   attempt if it fails.
   **Back to update** keeps your package selection. The GitHub link opens
   the full notes in your browser and is also available when there is no excerpt.
+- **Upgrade restore points.** Installing the app leaves books alone. Before a
+  pending database migration Kassiber saves the whole project locally.
+  If saving fails, the migration stops. **Settings → Data & storage** lists
+  the last three points, the total space used and controls to preview,
+  confirm or delete a copy. Unencrypted books produce unencrypted copies,
+  which can include credentials. Encrypting the project later leaves those
+  copies readable. See [recovery without opening the project](privacy-and-security.md#upgrade-restore-points).
 - **Download & verify.** The dialog shows the version and suggests a desktop
   package for this computer. When the package type is unclear, choose by
   system or installation scope. You can change the selection, read the
@@ -773,8 +782,9 @@ opening the installer each take a separate click.
   signed manifest and discards a mismatch.
 - **Progress.** The window shows bytes, speed and, when the size is known,
   percentage and estimated time remaining. **Hide** keeps the transfer in
-  the sidebar. **Cancel** discards it. After an error, review the package
-  and click again to retry.
+  the sidebar. **Cancel** discards it. After a connection or storage error,
+  **Try again** makes the same request again. Other errors lead back to the
+  offer.
 - **Download verified.** Review the verification details, choose **Later**,
   or explicitly open the installer. Kassiber checks the file and signer again,
   then gives the system a verified temporary copy under its signed filename.

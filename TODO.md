@@ -712,8 +712,13 @@ starts from `0d4fbc28`; the complete service slice remains open.
 - [ ] Encrypt managed evidence for encrypted projects. Keep file keys and
   references in SQLCipher, stream authenticated files through a shared store,
   and verify migration, crash recovery, backup, rotation and deletion. Preserve
-  independent attachment identities. Measure duplicate bytes before sharing
-  immutable encrypted files across restore points. Keep explicit exports portable.
+  independent attachment identities. Keep explicit exports portable.
+- [x] Share verified attachment copies across compatible restore points, show
+  total storage and retain recovery metadata before database migrations.
+- [ ] Let a plaintext restore-point import resume after its process was killed
+  (#1253 Codex P2). The installer's journal and staged files stay in the new
+  project, whose emptiness check then refuses the retry. Until then recover
+  into another empty project; the restore point itself is untouched.
 - [ ] Consider attachment content hashes in a future backup format/product
   change. The current Python-compatible manifest records only file counts;
   this Rust port deliberately retains that behavior.
@@ -3596,11 +3601,12 @@ on the CLI, daemon and desktop.
 - [ ] Complete production signing/distribution activation: live macOS credential
   validation and clean-Mac signed/notarized installation, Windows signing,
   and Linux repository/artifact signatures.
-- [ ] Publish the SSH release-key fingerprint
-  `SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M` on the Kassiber website
-  and through one independent Bitcoin Austria channel and compare them with this
-  repository (the owner approved embedding the key in builds on 2026-12-07, for
-  signed update notices and `verify-download`). Add two-person
+- [ ] Publish the SSH release-key fingerprints
+  `SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M` and
+  `SHA256:ZsFuh9NJvT4wFU8QI2rRi05MspaPE404dJvgqQEyxjg` (`hasch`)
+  on the Kassiber website and through one independent Bitcoin Austria channel and
+  compare them with this repository (the owner approved embedding the first key
+  in builds on 2026-12-07, for signed update notices and `verify-download`). Add two-person
   finalization once a second operator exists, and consider moving the key to
   an `ed25519-sk` hardware key; see [release signing](docs/reference/release-signing.md).
   Keep it separate from the CI-held Linux archive key. Update notices are

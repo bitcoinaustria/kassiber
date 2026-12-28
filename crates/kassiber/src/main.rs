@@ -92,6 +92,7 @@ fn main() -> ExitCode {
     // Book opens migrate legacy custody reviews through the custody layer,
     // which lives above the store that runs the compatibility pass.
     kassiber_transfers::legacy_migration::install();
+    kassiber_backup::checkpoint::install_upgrade_protection();
 
     let mut argv = Vec::new();
     for argument in std::env::args_os().skip(1) {

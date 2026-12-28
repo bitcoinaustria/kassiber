@@ -38,6 +38,7 @@ operator keeps their own key.
 | Signer | Fingerprint | Public key | Signs releases |
 | --- | --- | --- | --- |
 | `kassiber-release` | `SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M` | [`kassiber-release.pub`](../../packaging/release/kassiber-release.pub) | all since the first signed one |
+| `hasch` | `SHA256:ZsFuh9NJvT4wFU8QI2rRi05MspaPE404dJvgqQEyxjg` | [`hasch.pub`](../../packaging/release/hasch.pub) | after the first release that ships this key |
 
 All keys are Ed25519 (`ssh-ed25519`) or hardware-backed Ed25519
 (`sk-ssh-ed25519@openssh.com`), used with principal `release@kassiber` and
@@ -91,7 +92,7 @@ vault and workstation integrity.
 
 ## Approving the proof programs
 
-The release key also approves the programs of
+The `kassiber-release` key, and no other signer, also approves the programs of
 [Kassiber Proof](kassiber-proof.md#who-approved-it), before a release is built:
 the signature is built into every package. It has a namespace of its own,
 `kassiber-proof`, so it cannot stand in for a release manifest or the other way
@@ -261,19 +262,20 @@ notes change or a legacy manifest lacks the file, the update check omits
 the excerpt and still offers independently authenticated packages.
 
 Use a standalone `### Breaking changes` or `### Backup required` heading
-for a localized reminder (`upgrade_warning` is `backup`). For a specific
+for a localized explanation of automatic restore points before database migrations
+(`upgrade_warning` is `backup`). For a specific
 critical instruction use exactly one `### Upgrade warning` section with a
 single plain bullet of at most 96 UTF-8 bytes. Use letters, numbers,
-spaces and simple punctuation. Include any required backup in that line.
+spaces and simple punctuation. Reserve this for an actual prerequisite.
 For example, the following would apply only to an upgrade with that prerequisite.
 
 ```markdown
 ### Upgrade warning
 
-- Back up your books and install Alpha.8 before this update.
+- Install Alpha.8 before this update.
 ```
 
-This overrides the generic reminder. The complete signed instruction appears
+This overrides the generic explanation. The complete signed instruction appears
 on the offer in its original language (`upgrade_warning.notice`). It is never
 truncated. The checker scans the whole authenticated text before limiting
 the list. `unavailable` means that signed notes could not be verified and

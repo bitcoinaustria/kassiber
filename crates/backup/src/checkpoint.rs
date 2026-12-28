@@ -1,10 +1,37 @@
-//! Local restore points. The active database stays in SQLCipher, and managed
-//! evidence goes directly into the age stream. No plaintext tar is created.
+//! Local restore points preserve the project's encryption mode. AI writes
+//! always require SQLCipher. Manual exports remain self-contained.
 use crate::*;
+mod objects;
+mod recovery;
+pub use recovery::agent_summary;
+pub(super) use recovery::restore as restore_objects;
+
+pub(crate) fn plain_archive(path: &Path) -> bool {
+    path.extension().is_some_and(|x| x == "kassiber")
+        && path
+            .file_stem()
+            .and_then(|x| x.to_str())
+            .is_some_and(|id| valid(id) && plain(id))
+        // An export can carry any file name.
+        && !sealed(path)
+}
+
+fn sealed(path: &Path) -> bool {
+    const MAGIC: &[u8] = b"age-encryption.org/";
+    let mut head = vec![];
+    File::open(path)
+        .and_then(|file| file.take(MAGIC.len() as u64).read_to_end(&mut head))
+        .is_ok()
+        && head == MAGIC
+}
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+use std::io::Read;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const KEEP: usize = 5;
+const KEEP_UPGRADES: usize = 3;
+const UPGRADE: &str = "-upgrade";
 const SUFFIX: &str = ".kassiber";
 const STAGE: &str = ".capture";
 const PENDING: &str = "pending.age";
@@ -16,32 +43,44 @@ fn invalid() -> AppError {
     )
 }
 
-fn folder(data: &Path) -> Result<PathBuf> {
+fn folder(data: &Path, upgrade: bool) -> Result<PathBuf> {
     let path = kassiber_paths::canonicalize_allow_missing(data)
         .map_err(service::restore_error)?
-        .join("ai-checkpoints");
+        .join(if upgrade {
+            kassiber_store::upgrade::FOLDER
+        } else {
+            "ai-checkpoints"
+        });
     if path.is_symlink() || (path.try_exists().map_err(io_error)? && !path.is_dir()) {
         return Err(invalid());
     }
     Ok(path)
 }
 
+pub(crate) fn plain(id: &str) -> bool {
+    id.ends_with("-plain-upgrade")
+}
+
 fn valid(id: &str) -> bool {
-    id.split_once('-').is_some_and(|(stamp, nonce)| {
-        stamp.len() == 13
-            && stamp.bytes().all(|c| c.is_ascii_digit())
-            && nonce.len() == 32
-            && nonce
-                .bytes()
-                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
-    })
+    id.strip_suffix("-plain-upgrade")
+        .or_else(|| id.strip_suffix(UPGRADE))
+        .unwrap_or(id)
+        .split_once('-')
+        .is_some_and(|(stamp, nonce)| {
+            stamp.len() == 13
+                && stamp.bytes().all(|c| c.is_ascii_digit())
+                && nonce.len() == 32
+                && nonce
+                    .bytes()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        })
 }
 
 pub(crate) fn resolve(data: &Path, id: &str) -> Result<PathBuf> {
     if !valid(id) {
         return Err(invalid());
     }
-    let file = folder(data)?.join(format!("{id}{SUFFIX}"));
+    let file = folder(data, id.ends_with(UPGRADE))?.join(format!("{id}{SUFFIX}"));
     if !fs::symlink_metadata(&file).is_ok_and(|m| m.is_file()) {
         return Err(invalid());
     }
@@ -50,7 +89,11 @@ pub(crate) fn resolve(data: &Path, id: &str) -> Result<PathBuf> {
 
 fn binding(data: &Path, id: &str) -> Result<String> {
     let mut hash = Sha256::new();
-    hash.update(folder(data)?.as_os_str().as_encoded_bytes());
+    hash.update(
+        folder(data, id.ends_with(UPGRADE))?
+            .as_os_str()
+            .as_encoded_bytes(),
+    );
     hash.update(id.as_bytes());
     Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
@@ -62,8 +105,8 @@ pub(crate) fn verify(manifest: &Value, data: &Path, id: &str) -> Result<()> {
     Ok(())
 }
 
-fn entries(data: &Path) -> Result<Vec<(String, u64)>> {
-    let root = folder(data)?;
+fn entries(data: &Path, upgrade: bool) -> Result<Vec<(String, u64)>> {
+    let root = folder(data, upgrade)?;
     let mut out = vec![];
     if root.try_exists().map_err(io_error)? {
         for entry in fs::read_dir(root).map_err(io_error)? {
@@ -72,7 +115,7 @@ fn entries(data: &Path) -> Result<Vec<(String, u64)>> {
             if let Some(id) = name
                 .to_str()
                 .and_then(|n| n.strip_suffix(SUFFIX))
-                .filter(|n| valid(n))
+                .filter(|n| valid(n) && n.ends_with(UPGRADE) == upgrade)
             {
                 let meta = fs::symlink_metadata(entry.path()).map_err(io_error)?;
                 if meta.is_file() {
@@ -120,7 +163,7 @@ fn bytes(root: &Path, strict: bool) -> Result<u64> {
     Ok(size)
 }
 
-// A process crash releases the lock but can leave both encrypted files.
+// A process crash releases the lock but can leave staged files.
 // Only touch reserved names, never an arbitrary temporary file or subtree.
 fn capture_lock(root: &Path) -> Result<Option<File>> {
     let path = root.join(".capture.lock");
@@ -144,6 +187,7 @@ fn capture_lock(root: &Path) -> Result<Option<File>> {
         return Err(invalid());
     }
     if stage.try_exists().map_err(io_error)? {
+        objects::clean(&stage.join("files"))?;
         for name in [
             DATABASE,
             "kassiber.sqlite3-wal",
@@ -158,17 +202,46 @@ fn capture_lock(root: &Path) -> Result<Option<File>> {
         }
         fs::remove_dir(stage).map_err(io_error)?;
     }
+    // A crash between publishing the companion and its archive, or during
+    // deletion, can leave an orphan. Only reclaim our reserved point names.
+    for e in fs::read_dir(root).map_err(io_error)? {
+        let path = e.map_err(io_error)?.path();
+        if path.extension().is_some_and(|x| x == "files")
+            && path.file_stem().and_then(|x| x.to_str()).is_some_and(valid)
+            && !path
+                .with_extension("kassiber")
+                .try_exists()
+                .map_err(io_error)?
+        {
+            objects::clean(&path)?;
+        }
+    }
     Ok(Some(lock))
 }
 
 pub fn inventory(data: &Path) -> Result<Value> {
-    let root = folder(data)?;
-    if root.join(STAGE).try_exists().map_err(io_error)? {
-        // A live capture owns the lock and cleans up its own staging area.
-        drop(capture_lock(&root)?);
+    for upgrade in [false, true] {
+        let root = folder(data, upgrade)?;
+        if root.join(STAGE).try_exists().map_err(io_error)? {
+            // A live capture owns the lock and cleans up its own staging area.
+            drop(capture_lock(&root)?);
+        }
     }
     let targets = kassiber_store::restore::targets(data).map_err(service::restore_error)?;
-    let rows = entries(data)?;
+    let mut seen = HashSet::new();
+    let mut total = 0u64;
+    let mut usage = |upgrade| -> Result<_> {
+        let mut rows = entries(data, upgrade)?;
+        for (id, size) in &mut rows {
+            let dir = folder(data, upgrade)?.join(format!("{id}.files"));
+            let (logical, unique) = objects::usage(&dir, &mut seen)?;
+            total = total.saturating_add(*size).saturating_add(unique);
+            *size = size.saturating_add(logical);
+        }
+        Ok(rows)
+    };
+    let rows = usage(false)?;
+    let upgrades = usage(true)?;
     // Report only the presence of conventional rollback artifacts. Never
     // inspect a credential file or traverse a retained recovery tree.
     let has_entry = |dir: &Path, prefix: &str, suffix: &str, directory: bool| {
@@ -212,6 +285,16 @@ pub fn inventory(data: &Path) -> Result<Value> {
     let size = |path: &Path| bytes(path, false).map_or(Value::Null, Value::from);
     Ok(dict([
         ("limit", Value::from(KEEP)),
+        ("restore_bytes", Value::from(total)),
+        ("upgrade_limit", Value::from(KEEP_UPGRADES)),
+        (
+            "upgrade_bytes",
+            Value::from(upgrades.iter().map(|(_, size)| *size).sum::<u64>()),
+        ),
+        (
+            "upgrade_retention_pending",
+            Value::Bool(upgrades.len() > KEEP_UPGRADES),
+        ),
         ("retention_pending", Value::Bool(rows.len() > KEEP)),
         ("migration_copies", Value::Bool(plain_backup || credentials)),
         ("recovery_copies", Value::Bool(recovery)),
@@ -224,13 +307,17 @@ pub fn inventory(data: &Path) -> Result<Value> {
         (
             "checkpoints",
             Value::List(
-                rows.into_iter()
+                upgrades
+                    .into_iter()
+                    .chain(rows)
                     .map(|(id, size)| {
                         dict([
                             (
                                 "created_ms",
                                 Value::from(id[..13].parse::<i64>().expect("validated timestamp")),
                             ),
+                            ("upgrade", Value::Bool(id.ends_with(UPGRADE))),
+                            ("encrypted", Value::Bool(!plain(&id))),
                             ("id", s(id)),
                             ("size_bytes", Value::from(size)),
                         ])
@@ -241,7 +328,7 @@ pub fn inventory(data: &Path) -> Result<Value> {
     ]))
 }
 
-/// The chat worker keeps this shared lock until the turn exits.
+/// A chat turn or an upgrade keeps this shared lock until it exits.
 pub struct Pin {
     _file: File,
 }
@@ -272,13 +359,36 @@ fn removable(data: &Path, id: &str) -> Result<Option<(PathBuf, File)>> {
 pub fn remove(data: &Path, id: &str) -> Result<bool> {
     let (path, _lock) = removable(data, id)?.ok_or_else(invalid)?;
     fs::remove_file(&path).map_err(io_error)?;
-    Ok(sync_parent_directory(&path).is_ok())
+    Ok(objects::clean(&path.with_extension("files")).is_ok()
+        && sync_parent_directory(&path).is_ok())
 }
 
 /// Reserve writes across the SQLCipher hot copy and sidecar snapshot. Publish
 /// atomically before pruning, so a failed capture cannot evict a usable copy.
 pub fn create(conn: &Connection, data: &Path, pass: &str) -> Result<String> {
-    let root = folder(data)?;
+    let (id, complete) = capture(conn, data, Some(pass), false)?;
+    complete();
+    Ok(id)
+}
+
+/// Register only in the product, before opening the first project.
+pub fn install_upgrade_protection() {
+    kassiber_store::upgrade::install(|conn, data, pass| {
+        capture(conn, data, pass, true).map_err(|_| {
+            kassiber_store::Error::new(kassiber_store::ErrorKind::UpgradeRestorePointFailed,
+                "Could not save a local restore point. The project upgrade was stopped.")
+                .hint("Check free space and project permissions, close other copies of Kassiber and try again.")
+        })
+    });
+}
+
+fn capture(
+    conn: &Connection,
+    data: &Path,
+    pass: Option<&str>,
+    upgrade: bool,
+) -> Result<(String, kassiber_store::upgrade::Complete)> {
+    let root = folder(data, upgrade)?;
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -289,10 +399,11 @@ pub fn create(conn: &Connection, data: &Path, pass: &str) -> Result<String> {
         builder.create(&root).map_err(io_error)?;
         sync_parent_directory(&root)?;
     }
-    let _guard = kassiber_store::WriteLock::begin(conn, "ai_restore_point").map_err(sql_error)?;
+    let _guard = kassiber_store::WriteLock::begin(conn, "restore_point").map_err(sql_error)?;
     let targets = kassiber_store::restore::targets(data).map_err(service::restore_error)?;
     let database = &targets[0].1;
-    if pass.is_empty()
+    if (!upgrade && pass.is_none())
+        || pass.is_some_and(str::is_empty)
         || database.is_symlink()
         || targets[5].1.parent().is_some_and(Path::is_symlink)
         || conn
@@ -303,10 +414,22 @@ pub fn create(conn: &Connection, data: &Path, pass: &str) -> Result<String> {
     {
         return Err(invalid());
     }
-    let _capture = capture_lock(&root)?.ok_or_else(invalid)?;
+    let lock = capture_lock(&root)?.ok_or_else(invalid)?;
     bytes(&targets[4].1, true)?;
-    let before = entries(data)?;
-    let needed = before.len().saturating_sub(KEEP - 1);
+    let mut before = entries(data, upgrade)?;
+    // While a migration keeps failing, its first copy and the newest one are
+    // enough. Collect the attempts in between, so retries cannot fill the disk.
+    let mut retries = vec![];
+    let first = kassiber_store::upgrade::unverified(data).map_err(service::restore_error)?;
+    if let Some(first) = first.filter(|id| upgrade && valid(id)) {
+        let (later, rest): (Vec<_>, _) = before.into_iter().partition(|(id, _)| *id > first);
+        before = rest;
+        for (id, _) in &later {
+            retries.extend(removable(data, id)?);
+        }
+    }
+    let keep = if upgrade { KEEP_UPGRADES } else { KEEP };
+    let needed = before.len().saturating_sub(keep - 1);
     let mut prune = vec![];
     for (old, _) in before.iter().rev() {
         if prune.len() == needed {
@@ -325,7 +448,14 @@ pub fn create(conn: &Connection, data: &Path, pass: &str) -> Result<String> {
         .as_millis();
     let mut random = [0u8; 16];
     getrandom::fill(&mut random).map_err(io_error)?;
-    let id = format!("{now:013}-{:032x}", u128::from_be_bytes(random));
+    let suffix = if pass.is_none() {
+        "-plain-upgrade"
+    } else if upgrade {
+        UPGRADE
+    } else {
+        ""
+    };
+    let id = format!("{now:013}-{:032x}{suffix}", u128::from_be_bytes(random));
     if !valid(&id) {
         return Err(invalid());
     }
@@ -336,10 +466,58 @@ pub fn create(conn: &Connection, data: &Path, pass: &str) -> Result<String> {
         .tempdir_in(&root)
         .map_err(io_error)?;
     let copy = stage.path().join(DATABASE);
-    kassiber_store::encryption::backup_encrypted(database, &copy, pass)
-        .map_err(service::restore_error)?;
+    let files = stage.path().join("files");
+    builder.create(&files).map_err(io_error)?;
+    // SQLCipher returns cipher_page_size as text, SQLite returns an integer.
+    let page_size = conn
+        .query_row("PRAGMA page_size", [], |row| {
+            use kassiber_store::rusqlite::types::ValueRef;
+            Ok(match row.get_ref(0)? {
+                ValueRef::Integer(n) => u64::try_from(n).ok(),
+                ValueRef::Text(s) => std::str::from_utf8(s).ok().and_then(|s| s.parse().ok()),
+                _ => None,
+            })
+        })
+        .map_err(sql_error)?
+        .filter(|n| *n > 0)
+        .ok_or_else(invalid)?;
+    let pages: u32 = conn
+        .query_row("PRAGMA page_count", [], |row| row.get(0))
+        .map_err(sql_error)?;
+    let db_size = page_size.saturating_mul(u64::from(pages));
+    let mut base = db_size.saturating_mul(2);
+    for (_, path) in &targets[5..=6] {
+        if path.try_exists().map_err(io_error)? {
+            base = base.saturating_add(
+                objects::regular(path, archive::MAX_MEMBER)?
+                    .metadata()
+                    .map_err(io_error)?
+                    .len(),
+            );
+        }
+    }
+    let plan = objects::prepare(data, &files, &targets[4].1, pass, base)?;
+    match pass {
+        Some(p) => kassiber_store::encryption::backup_encrypted(database, &copy, p),
+        None => kassiber_store::encryption::backup_plaintext(database, &copy),
+    }
+    .map_err(service::restore_error)?;
     if copy.metadata().map_err(io_error)?.len() > archive::MAX_MEMBER {
         return Err(invalid());
+    }
+    if upgrade {
+        let saved = match pass {
+            Some(p) => kassiber_store::encryption::open_backup_container(&copy, p),
+            None => kassiber_store::encryption::open_container(&copy, None),
+        }
+        .map_err(service::restore_error)?;
+        let check: String = saved
+            .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+            .map_err(sql_error)?;
+        if check != "ok" {
+            return Err(invalid());
+        }
+        saved.close().map_err(|(_, e)| sql_error(e))?;
     }
 
     let mut pending = tempfile::Builder::new()
@@ -347,68 +525,103 @@ pub fn create(conn: &Connection, data: &Path, pass: &str) -> Result<String> {
         .rand_bytes(0)
         .tempfile_in(stage.path())
         .map_err(io_error)?;
-    let recipient = age::scrypt::Recipient::new(pass.to_owned().into());
-    #[cfg(test)]
-    let recipient = {
-        let mut r = recipient;
-        r.set_work_factor(10);
-        r
+    let companion = upgrade || plan.len() > 0;
+    let package = |writer: &mut dyn Write| -> Result<Value> {
+        let mut tar = tar::Builder::new(writer);
+        archive::append_file(&mut tar, &copy, DATABASE)?;
+        plan.append(&mut tar)?;
+        let has_env = archive::append_optional(&mut tar, &targets[5].1, targets[5].0)?;
+        let has_settings = archive::append_optional(&mut tar, &targets[6].1, targets[6].0)?;
+        let info = recovery::describe(conn, &id, plan.len(), has_env, has_settings)?;
+        let mut manifest = dict([
+            ("schema_version", Value::from(if companion { 2 } else { 1 })),
+            ("checkpoint", s(binding(data, &id)?)),
+            (
+                "entries",
+                dict([
+                    ("database", s(DATABASE)),
+                    ("attachments_files", Value::from(plan.len())),
+                    ("backends_env", Value::Bool(has_env)),
+                    ("settings_json", Value::Bool(has_settings)),
+                ]),
+            ),
+            (
+                "secret_refs",
+                dict([("ai_provider_refs", Value::List(collect_secret_refs(conn)?))]),
+            ),
+        ]);
+        if companion {
+            kassiber_envelope::set(&mut manifest, "recovery", info.clone());
+            if let Some(hash) = &plan.index_hash {
+                kassiber_envelope::set(&mut manifest, "objects_sha256", s(hash.as_str()));
+            }
+        }
+        archive::append_bytes(
+            &mut tar,
+            "manifest.json",
+            dumps(&manifest, &Options::default())
+                .map_err(io_error)?
+                .as_bytes(),
+        )?;
+        tar.finish().map_err(io_error)?;
+        Ok(info)
     };
-    let encryptor =
-        age::Encryptor::with_recipients(std::iter::once(&recipient as &dyn age::Recipient))
-            .map_err(io_error)?;
-    let writer = encryptor
-        .wrap_output(pending.as_file_mut())
-        .map_err(io_error)?;
-    let mut tar = tar::Builder::new(writer);
-    archive::append_file(&mut tar, &copy, DATABASE)?;
-    let count = archive::append_tree(&mut tar, &targets[4].1, "attachments")?;
-    let has_env = archive::append_optional(&mut tar, &targets[5].1, targets[5].0)?;
-    let has_settings = archive::append_optional(&mut tar, &targets[6].1, targets[6].0)?;
-    let manifest = dict([
-        ("schema_version", Value::from(1)),
-        ("checkpoint", s(binding(data, &id)?)),
-        (
-            "entries",
-            dict([
-                ("database", s(DATABASE)),
-                ("attachments_files", Value::from(count)),
-                ("backends_env", Value::Bool(has_env)),
-                ("settings_json", Value::Bool(has_settings)),
-            ]),
-        ),
-        (
-            "secret_refs",
-            dict([("ai_provider_refs", Value::List(collect_secret_refs(conn)?))]),
-        ),
-    ]);
-    archive::append_bytes(
-        &mut tar,
-        "manifest.json",
-        dumps(&manifest, &Options::default())
-            .map_err(io_error)?
-            .as_bytes(),
-    )?;
-    tar.into_inner()
-        .map_err(io_error)?
-        .finish()
-        .map_err(io_error)?;
-    // Finish overdue rotation before adding another copy. Never prune
-    // within the normal retention window until publication is durable.
+    let info = if let Some(password) = pass {
+        let recipient = age::scrypt::Recipient::new(password.to_owned().into());
+        #[cfg(test)]
+        let recipient = {
+            let mut r = recipient;
+            r.set_work_factor(10);
+            r
+        };
+        let enc =
+            age::Encryptor::with_recipients(std::iter::once(&recipient as &dyn age::Recipient))
+                .map_err(io_error)?;
+        let mut writer = enc.wrap_output(pending.as_file_mut()).map_err(io_error)?;
+        let info = package(&mut writer)?;
+        writer.finish().map_err(io_error)?;
+        info
+    } else {
+        package(pending.as_file_mut())?
+    };
+    if companion {
+        recovery::publish(&files, &output, pending.path(), info)?;
+    }
+    if upgrade {
+        publish(pending, &output)?;
+        let held = pin(data, &id)?;
+        retire(retries);
+        // Only retire older copies once the migrated project has passed its
+        // integrity checks. A failed migration keeps all of them.
+        return Ok((
+            id,
+            Box::new(move || {
+                let _held = (held, lock);
+                retire(prune);
+            }),
+        ));
+    }
+    // A failed cleanup can leave an extra point. Clear any excess first.
     let rotate = prune.pop();
     for (path, _lock) in prune {
         fs::remove_file(&path).map_err(io_error)?;
+        objects::clean(&path.with_extension("files"))?;
         sync_parent_directory(&path)?;
     }
     publish(pending, &output)?;
-    // The point is now durable. A failed unlink or directory sync can
-    // leave one extra archive, reported by inventory and retried above.
-    if let Some((path, _lock)) = rotate {
+    retire(rotate);
+    Ok((id, Box::new(|| {})))
+}
+
+/// Remove copies a newer durable point replaces. A failed unlink or directory
+/// sync leaves an extra archive, reported by inventory until a later capture.
+fn retire(points: impl IntoIterator<Item = (PathBuf, File)>) {
+    for (path, _lock) in points {
         if fs::remove_file(&path).is_ok() {
+            let _ = objects::clean(&path.with_extension("files"));
             let _ = sync_parent_directory(&path);
         }
     }
-    Ok(id)
 }
 
 /// Compare the whole container, including other books the restore would replace.
@@ -429,10 +642,36 @@ pub fn counts(conn: &Connection) -> Result<Value> {
 }
 
 #[test]
+fn interrupted_upgrade_retains_the_originals_and_the_pre_migration_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let pass = "temporary encrypted project";
+    let book = kassiber_store::Book::create(&data, Some(pass)).unwrap();
+    let root = folder(&data, true).unwrap();
+    fs::create_dir(&root).unwrap();
+    for n in 0..KEEP_UPGRADES {
+        fs::write(
+            root.join(format!("100000000000{n}-{n:032x}-upgrade.kassiber")),
+            b"older",
+        )
+        .unwrap();
+    }
+    let originals = entries(&data, true).unwrap();
+    let (id, complete) = capture(book.connection(), &data, Some(pass), true).unwrap();
+    assert!(remove(&data, &id).is_err());
+    // An error in the migration path drops the completion handler.
+    drop(complete);
+    let remaining = entries(&data, true).unwrap();
+    assert_eq!(remaining[0].0, id);
+    assert_eq!(remaining[1..], originals);
+    assert!(remove(&data, &id).unwrap());
+}
+
+#[test]
 fn inventory_reclaims_interrupted_captures_only_after_the_lock_is_released() {
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("data");
-    let root = folder(&data).unwrap();
+    let root = folder(&data, false).unwrap();
     fs::create_dir_all(&root).unwrap();
     let lock = capture_lock(&root).unwrap().unwrap();
     let stage = root.join(STAGE);
