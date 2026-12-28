@@ -37,7 +37,7 @@ Adopt the following stack:
   desktop/CLI permission. **Check for Updates…** and the sidebar version line
   check once when pressed (`kassiber update --once`), also without that
   permission. Since 2026-12-07 an update is announced only when the release
-  notes carry the manifest signed by the release key built into Kassiber. The complete disclosure lives in
+  notes carry the manifest signed by a release key built into Kassiber. The complete disclosure lives in
   [Privacy & security](../reference/privacy-and-security.md).
 
 The shell's Rust scope stays small: process supervision, stdin/stdout

@@ -7,9 +7,10 @@ Kassiber does not probe configured backends on launch or on a timer; a sync,
 connection test, refresh, or narrowly enabled background feature must be
 explicitly requested by the user.
 
-Installed desktop and interactive CLI builds make a minimal GitHub release
-check only after the app-wide permission is enabled; they do not download or
-install updates. Outbound traffic is limited to the requests listed below.
+Kassiber checks GitHub for releases on request or with the app-wide
+permission for automatic checks. Downloading a desktop package and
+opening it each require a separate click. Outbound traffic is limited to
+the requests listed below.
 
 Kassiber is pre-release (`0.1.x`) — treat this as a description of
 current behavior, not a long-term contract.
@@ -326,7 +327,8 @@ Changing the connection invalidates any pending test result.
 | Approving installation and start, **Start Bitcoin Core** or enabled start at sign-in | Bitcoin peers selected by Core, plus private RPC on `127.0.0.1:38329` | Onion peers only through local Tor by default. Explicit direct mode allows DNS seeds and direct peers. Inbound listening stays disabled. Local cookie-authenticated status requests run about every five seconds | Peers see timing, protocol version and block requests, plus your IP in direct mode. The ledger records the launch and Kassiber requests. Core's own peer traffic is outside the ledger. Stop and offline mode end all sessions. Quitting the app ends foreground sessions |
 | Clicking **Check connections** in the desktop connection indicator or an explicit connection-test action during setup | each configured backend selected by that action | that backend's configured HTTP(S), Electrum, RPC, Lightning, or BTCPay transport | IP, request timing, and the minimum health/status request for that backend; no check runs merely because the backend is configured or displayed |
 | Every 5 minutes while the window is visible, once this session has already reached the open book's servers itself: a wallet sync or book refresh, a connection test, or **Check connections**. The first round runs one interval after that first contact | only the backends that book's wallets sync from, as the daemon resolves them (defaults included); never rate providers, exchanges, or other listed services | the same probe as **Check connections**, bound to that book with `expected_scope`, so a round stops once another book is open | the same as the row above, repeated on that interval, which also tells those servers when Kassiber is running. Being online alone starts nothing: launch, opening a book, and display reads never count as contact, and opening another book starts over. There is no separate switch; the panel's **Online** switch (offline mode) stops it. It also pauses while the system reports no network, the window is hidden, or maintenance is running. Results stay in memory for the session and are dropped when offline mode turns on |
-| Desktop launch after 10 seconds and every 24 hours while open when the setup / **Settings → Privacy → Allow GitHub update checks** permission is enabled (setup shows it switched on; nothing is saved or contacted until setup finishes with it on); macOS **Check for Updates…** and clicking the sidebar version line always run a one-off `kassiber update --once`, with or without that permission (it decides only whether the result is kept) | stable builds: `https://api.github.com/repos/bitcoinaustria/kassiber/releases/latest`; prerelease builds: `https://api.github.com/repos/bitcoinaustria/kassiber/releases?per_page=20` (GitHub, one page) | unauthenticated HTTPS GET; redirects refused | IP, User-Agent, request timing, and that a Kassiber release check occurred; no project, wallet, book, build hash, hostname, device, or installation identifier is sent |
+| Desktop launch after 10 seconds and every 24 hours while open when the setup / **Settings → Privacy → Allow GitHub update checks** permission is enabled (setup shows it switched on; nothing is saved or contacted until setup finishes with it on); macOS **Check for Updates…** and clicking the sidebar version line run a one-off `kassiber update --once` with or without that permission, or reopen a transfer if one is active | stable builds: `https://api.github.com/repos/bitcoinaustria/kassiber/releases/latest`; prerelease builds: `https://api.github.com/repos/bitcoinaustria/kassiber/releases?per_page=20` (GitHub, one page) | unauthenticated HTTPS GET; redirects refused | IP, User-Agent with the running version, request timing, and that a Kassiber release check occurred; no project, wallet, book, build hash, hostname, device, or installation identifier is sent |
+| Desktop **Download & verify** only after a click on a signed newer release | One refresh at the same GitHub API endpoint as the check above, then `https://github.com/bitcoinaustria/kassiber/releases/download/v<version>/<package>` and at most one redirect per request to `https://release-assets.githubusercontent.com/github-production-release-asset/…` | Unauthenticated direct HTTPS GETs. The metadata refresh refuses redirects. The package can continue once with a byte range | IP, User-Agent with the running version on refresh, timing, requested version, platform and package type, continuation offset, no book or wallet data |
 | Explicit `kassiber update` while the same permission is enabled, or `kassiber update --once` (the desktop's **Check for Updates…** and version line) without it | matching stable/prerelease GitHub endpoint above | foreground unauthenticated HTTPS GET; redirects refused | same release-check metadata as above. No other CLI command contacts GitHub: the update banner shown by ordinary commands only reads the local cache an explicit check or the desktop wrote, and nothing refreshes it in the background |
 | Explicit `kassiber backends trust-certificate <name>`, or **Fetch certificate** / **Trust this server** in the desktop certificate dialog (backend settings, beside a sync error caused by an untrusted or changed certificate, or in the Add backend form after its connection test failed on the certificate) | only that saved backend's server, through its configured proxy; for a backend being added, only the form's endpoint through the form's proxy (and **Trust this server** then re-runs the form's connection test with the pin) | a TLS handshake that stops after the server's certificate and handshake signature are checked; no application data, no backend credentials, no HTTP request to the backend. The configured proxy is still negotiated as for any connection (SOCKS5, or HTTP `CONNECT` for HTTP backends, including the proxy's own credentials). **Trust this server** repeats the handshake once and pins the certificate only if it matches the fingerprint the user confirmed | IP, request timing, the TLS server name (SNI), and that a client looked at the server's certificate. Never on launch, display reads, status, opening Settings, a connection test, or a sync; offline mode and `KASSIBER_NO_EGRESS` refuse it before any connection. Trusting a new backend's certificate saves no backend. Not an AI or MCP tool. See [self-signed certificates](backends.md#self-signed-certificates) |
 | `wallets sync` against the built-in `mempool` backend | `https://mempool.bitcoin-austria.at/api` (Bitcoin Austria) | Esplora over HTTPS | IP, User-Agent, scripthashes, query timing, descriptor scan shape |
@@ -517,9 +519,7 @@ CLI's single code path — the desktop invokes its bundled CLI sidecar rather
 than carrying a second HTTP client. Consent is replaced atomically, so a reader
 sees either the old value or the new one and never a partial file; disabling
 takes effect immediately for every scheduled check. Disabling blocks automatic
-checks and plain `kassiber update`; no other
-command contacts GitHub, because nothing refreshes the cache in the
-background. A one-off check (`kassiber update --once`, which the desktop's
+checks and plain `kassiber update`. A one-off check (`kassiber update --once`, which the desktop's
 **Check for Updates…** and version line run) is its own explicit trigger: it
 needs no standing consent and does not grant any, but offline mode and
 `KASSIBER_DISABLE_UPDATE_CHECK` still stop it before any request.
@@ -537,62 +537,112 @@ additional process-level override that suppresses automatic and explicit checks
 even when persisted consent is enabled.
 
 A newer release counts only when its release notes carry its manifest with a
-signature from the release key built into every Kassiber build
-(`SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M`, see
+signature from one of the [release signers](release-signing.md#release-signers)
+built into every Kassiber build (see
 [signed release notes](release-signing.md#signed-release-notes)), and the
 manifest's signed version matches the tag. Someone who controls the GitHub
-repository or the connection but not the key cannot announce a fake update:
+repository or the connection but not a release key cannot announce a fake update:
 an unsigned or forged announcement is reported as unverified, never as an
 update. They can still hold back news of a real one, as anyone who blocks the
-request can. The notifier never treats the response as permission to download
-or execute anything; it opens the release page only when the user presses the
-button.
+request can. The maintainers use the same limit on purpose: a release with
+[`[hold]` in its title](release-signing.md#holding-a-release-back) is not offered,
+unless `KASSIBER_UPDATE_INCLUDE_HELD=1` is set for testing. The title is not signed,
+so it can hide a release but never make one trusted. A check reads release metadata only. Opening a notification or
+choosing a package never requests installer bytes.
 
-The desktop's **Verify download…** (the update dialog, Settings → Privacy, and
+**What’s new?** uses plain text from the same metadata response. Opening it
+makes no request. The update cache omits this text. The CLI authenticates
+the complete notes against the SHA-256 in the signed manifest before
+extracting the excerpt. If the digest is missing or the text differs,
+the app hides the excerpt and can still offer the verified package.
+An authenticated critical heading shows the signed short instruction or
+a local explanation of upgrade restore points. A
+signed notes entry with missing or altered prose triggers a local caution.
+The update check never invokes Git or fetches a tag, source JSON or notes
+asset. Those are for independent verification and release operators.
+Text from the notes cannot create links, load images, select a package or
+change the verification result. A separate link opens the official release
+page in the browser on request.
+
+**Download & verify** authorizes one metadata refresh and one transfer of the
+selected desktop package, even when automatic checks are off. The bundled CLI
+requires the same signed manifest and signature as the displayed offer, a
+newer version and a package for this platform. If the cache or the latest
+authenticated offer differs, the transfer stops before requesting the package.
+This detects withdrawals visible on GitHub at download time. A compromised
+server could still replay a signed release newer than the running build.
+Offline mode, `KASSIBER_DISABLE_UPDATE_CHECK` and `KASSIBER_NO_EGRESS` block
+both requests.
+The request uses the official release path and allows one separately authorized
+HTTPS redirect to GitHub's release asset host. A broken connection can continue
+once with a byte range during that same transfer (30 minutes and 1 GiB maximum).
+Cancel stops it, and so does turning offline mode on. A new download always requires another click.
+
+Kassiber stages the file in a private `Kassiber-update-*` folder under
+`~/Downloads` or the home folder if Downloads is absent. Only after the
+SHA-256 matches does it keep the package with its manifest and signature.
+macOS quarantine and Windows Internet zone markings preserve system checks.
+The result waits for a separate click. Opening an installer requires another
+local verification of the same version, package, digest and signer. The app
+never launches a portable AppImage. Packaged builds use the verifier at the
+fixed path inside the running package for all three steps. They ignore
+`KASSIBER_BIN` and `APPDIR` for these checks and refuse a missing or symlinked
+verifier. This assumes the installed app and its bundled files are trusted.
+
+For both guided and manually selected downloads, the installer handed to the OS
+is a fresh copy under its signed filename in a private `Kassiber-install-*`
+folder in the system temporary directory. Kassiber applies the same platform
+download markings, hashes the copy and checks it again before launch.
+A refusal or cancellation discards the copy. A successful handoff leaves the
+copy for OS temporary-file cleanup because the installer may open after
+Kassiber quits. This uses up to 1 GiB of additional space. The OS opens a
+path, so this cannot protect against a compromised user account or OS.
+
+The desktop's **Verify download** (the update dialog, Settings → Privacy, and
 on macOS the app menu) runs `kassiber verify-download` on a file the user picks
 or drops; it makes no request. For this platform's installer as the signed
 manifest names it (`.dmg` on macOS, `.msi`/`.exe` on Windows, `.deb`/`.rpm` on
-Linux), **Install…** asks first, checks the file once more and hands it to the
+Linux), **Install** asks first, checks the file once more and hands it to the
 system's default handler only if the second check found the same signed
 installer of a newer release. On macOS and Windows Kassiber then quits so the
 installer can replace it; on Linux it stays open, since the package manager
 replaces it while it runs. Any other verified file offers only its folder.
 **Check it yourself** shows the OpenSSH and SHA-256 commands for macOS,
-Windows and Linux, with the release key and the expected answers, so a user
+Windows and Linux, with the release keys and the expected answers, so a user
 can check a download without trusting the app.
 
 The release workflow generates a Sparrow-style versioned SHA-256 manifest, and
 `kassiber verify-download` authenticates its detached OpenSSH signature before
 checking an artifact hash. Without `--public-key`/`--fingerprint` it uses the
-built-in release key; without `--manifest` it tries the signed manifests next
-to the download, then the one the last update check kept. Releases published before the SSH release key
-(`SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M`) carry no signature and
+built-in release keys; without `--manifest` it tries the signed manifests next
+to the download, then the one the last update check kept. Releases published before SSH release
+signing carry no signature and
 remain unauthenticated. A key given with `--public-key` needs its full SHA256
-fingerprint obtained independently; the built-in key is pinned in the build. It hashes the key and pins the fingerprint, checks the SSHSIG
+fingerprint obtained independently; the built-in keys are pinned in the build. It hashes the key and pins the fingerprint, checks the SSHSIG
 signature in process with the rules of `ssh-keygen -Y verify` (no external
 program, shell or network lookup), and only then hashes the selected
 artifact. See [release signing](release-signing.md).
 
 Release finalization and external Linux channel publication use the same
-code-reviewed public key and fingerprint from the enabled signing policy. The
-release private key never enters CI; it stays in the owner's password-manager
+code-reviewed list of signers from the enabled signing policy; one signature
+from any of them is enough. Release
+private keys never enter CI. The owner's stays in their password-manager
 vault and signs only through its SSH agent with per-use approval. The owner
 accepted on 2026-09-30 that this key is not offline, so a compromised vault
 account or unlocked workstation could forge a release signature. A separate
 protected OpenPGP archive key signs mutable APT/DNF metadata and RPMs. It
 cannot produce a release-manifest signature, and the channel workflow refuses
-an archive key that reuses the release key material.
+an archive key that reuses the key material of any release signer.
 
-On Linux, the update checker treats `.deb`/`.rpm` installs as manual and shows
-the GitHub release link with no `apt`/`dnf` command. Package contents cannot
+On Linux, the desktop can hand a verified `.deb` or `.rpm` to the system
+installer. The CLI shows the GitHub release link. Package contents cannot
 prove repository provenance, so no package-manager command is offered until a
 live signed origin and archive-key fingerprint are pinned and verified in
 code.
 
-The desktop and CLI share one permission-gated update transport. It connects
-directly to the fixed GitHub API, ignores environment/OS proxies, and refuses
-redirects. Per-backend `tor_proxy` settings do not route the global update
-checker. Opening the release
+The desktop and CLI use direct HTTPS for release requests. Checks use the
+fixed GitHub API and refuse redirects. Both checks and downloads ignore
+environment and OS proxies and per-backend `tor_proxy` settings. Opening the release
 link is explicit and hands control to the default browser, including that
 browser's normal GitHub cookies and privacy context.
 
@@ -1214,9 +1264,11 @@ review and send only the required report and specific supporting evidence.
   artifacts. These are plaintext user outputs and are outside SQLCipher.
   The exception is `exports/diagnostics/*.kassiber-replay`: replay bundles
   the user exported from the desktop, always passphrase-encrypted.
-- `<state-root>/projects/<project>/data/ai-checkpoints/` normally holds up to five
-  [encrypted restore points](#automatic-ai-restore-points). File names reveal
-  the creation time. File sizes and count are visible without unlocking.
+- Under `<state-root>/projects/<project>/data/`, `ai-checkpoints/` normally
+  holds up to five [AI restore points](#automatic-ai-restore-points) and
+  `upgrade-checkpoints/` up to three [upgrade restore points](#upgrade-restore-points).
+  Names, sizes, capture times, encryption mode and limited recovery metadata
+  are visible without unlocking. Protect the entire project folder.
 - A file pasted into the chat has no path of its own, so the daemon writes it
   to an owner-only file in a private `kassiber-chat-uploads-*` directory under
   the OS temporary directory. It is deleted when the daemon drops its staging
@@ -1264,6 +1316,81 @@ personal financial data:
   name, and no remittance text or bank reference, in every tool result that
   can carry bank evidence. Accepting or rejecting a match is consent-gated.
 
+### Upgrade restore points
+
+Kassiber saves a local copy before a pending database migration, including
+when you start from the CLI or installed through a package manager.
+Creating a project, changing only the app version, checking for updates,
+downloading and opening an installer do not create copies. An encrypted
+project waits for a successful unlock. If capture fails, migration stops.
+Check free space, permissions and other open instances before retrying.
+
+The copy includes **all books**, managed attachments, backend configuration
+and settings. It excludes exports, keychain entries, earlier points and
+external originals. Encrypted projects use SQLCipher and age with the
+database password from capture time. **Unencrypted projects produce
+unencrypted copies.** Anyone with file access can read their books,
+attachments and saved credentials. Encrypting the live database later does
+not encrypt earlier copies. Remove them after verifying your replacement
+backup. Deletion does not erase external backups or guarantee secure erasure.
+
+**Settings → Data & storage** shows each copy and the total size. Preview
+the replacement, then confirm it explicitly. An unencrypted copy cannot
+replace an encrypted project in the desktop. Delete individual points here
+to free space. The three newest migration copies rotate separately from the
+five AI copies. Older copies are retired only after the migration passes
+its checks. While it keeps failing, Kassiber keeps them together with the
+copies from the first and the latest attempt, at most five. The extra copies
+go with the next migration that passes. Until the migrated project has passed
+its integrity check, every open repeats the check and refuses the project if
+it fails. Local copies can retain deleted data and cannot protect against
+device loss.
+
+Capture estimates the temporary database, archive, configuration and new
+attachment bytes, allows for framing and keeps a 64 MiB free-space reserve.
+A point contains a `.kassiber` archive and a matching `.files` folder.
+Identical attachments can share a verified private file through hard links
+within or between points with compatible encryption. They never link to the
+live tree. Without link support Kassiber saves a fresh copy. Each encrypted
+file has a random key in the password-encrypted index. Removing one point
+leaves other links intact. A shared file is freed with its last link.
+The total counts shared files once, so it can be smaller than the sum of
+the individual sizes. These are file lengths, excluding filesystem overhead.
+Portable manual exports remain self-contained.
+
+**Recovery when a project cannot open**
+
+1. Quit Kassiber and preserve the original project. In the data root's
+   `upgrade-checkpoints/` directory, keep the archive and its matching
+   `.files` directory together under their original names.
+2. Use `.files/recovery.json` to identify a candidate. This small, readable
+   record gives the capture time, reason, encryption mode, all-books scope,
+   attachment count, configuration flags, capture version, schema fingerprint,
+   format and archive SHA-256. The recorded project version can be absent or
+   reflect initialization. It cannot establish the last version used. Treat
+   the record as advisory. Do not send project files or passwords to an agent.
+3. Use a trusted Kassiber build that supports the point format. Replace the
+   example paths below with the actual archive and a new empty project.
+
+```sh
+kassiber backup import /path/to/point.kassiber --install --target-data-root /path/to/recovered/data
+```
+
+For encrypted copies, enter the database password from capture time at the
+archive prompt and again when unlocking the recovered database. A plaintext
+point requires the explicit empty destination ending in `data` and no
+password. With `--backup-passphrase-fd` the archive is always read as
+encrypted. Import checks the archive against the metadata, the inner manifest,
+the attachment index and each restored file. Plaintext checksums detect
+corruption. They cannot authenticate a copy supplied by someone else.
+Only use your own trusted local copies. Earlier standalone encrypted points
+still import without a companion folder.
+
+Inspect the recovered books before resuming work. Opening them in the newer
+app may repeat the migration. If necessary, inspect the recovered database
+with the previous compatible version. Keep the damaged original until you
+verify the recovery.
+
 ### Automatic AI restore points
 
 On an encrypted project the first approved mutating tool in a chat turn, or
@@ -1271,12 +1398,13 @@ each approved MCP write, takes a local project snapshot before the action.
 This includes automatic approvals. A failed capture stops the write. A
 failed or no-op tool can still leave a point. Reads, rejected proposals,
 ordinary CLI commands and manual desktop edits do not trigger this mechanism.
-Unencrypted projects get no automatic copy.
+Unencrypted projects get no automatic AI copy.
 
-The writer reserves the database, makes a SQLCipher hot copy and streams
-it with managed attachments, `config/backends.env` and `config/settings.json`
-through in-process age encryption. Both layers use the database passphrase
-from capture time. No plaintext tar is created during capture. The archive
+The writer reserves the database and makes a SQLCipher hot copy. The age
+archive contains that copy, configuration and the attachment references.
+Points with attachments use the same encrypted companion storage described
+above. Both layers use the database passphrase from capture time.
+No plaintext tar is created during capture. The archive
 excludes exports, earlier points, external originals, OS keychain values
 and files a chat has only staged. Automatic capture does no network I/O.
 An unsupported file, a member over 4 GiB or insufficient space can block

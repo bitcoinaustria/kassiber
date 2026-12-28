@@ -384,8 +384,8 @@
   {
     "id": "migrating-open-journal-transition",
     "file": "crates/store/src/lib.rs",
-    "find": "                stored_values::rehearse(&connection, encrypted, clock)?;\n            }\n            configure_pragmas(&connection, encrypted)?;",
-    "replace": "                stored_values::rehearse(&connection, encrypted, clock)?;\n            }\n            if encrypted && connection.query_row(\"PRAGMA journal_mode\", [], |r| r.get::<_, String>(0)).map_err(map_sqlite_error)? != \"delete\" {\n                return Err(Error::new(ErrorKind::DatabaseJournalModeUnavailable, \"journal mode\"));\n            }\n            configure_pragmas(&connection, encrypted)?;",
+    "find": "            configure_pragmas(&connection, encrypted)?;",
+    "replace": "            if encrypted && connection.query_row(\"PRAGMA journal_mode\", [], |r| r.get::<_, String>(0)).map_err(map_sqlite_error)? != \"delete\" {\n                return Err(Error::new(ErrorKind::DatabaseJournalModeUnavailable, \"journal mode\"));\n            }\n            configure_pragmas(&connection, encrypted)?;",
     "expect_failing": [
       "migrating_open_moves_an_encrypted_wal_book_to_delete"
     ],
@@ -563,8 +563,8 @@
   {
     "id": "unreleased-near-miss-rebuilt",
     "file": "crates/store/src/unreleased.rs",
-    "find": "    if !crate::schema_structure::same_tokens(&actual, &unreleased) {",
-    "replace": "    if false {",
+    "find": "        .filter(|actual| crate::schema_structure::same_tokens(actual, &unreleased))\n",
+    "replace": "",
     "expect_failing": [
       "unreleased::tests::a_near_miss_links_definition_is_not_rebuilt"
     ],
