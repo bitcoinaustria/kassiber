@@ -212,6 +212,35 @@ promotion on drift. GitHub has no atomic transaction across these resources.
 Use immutable releases when available. A failed post-publication check needs
 an operator to investigate what became public.
 
+## Holding a release back
+
+Put `[hold]` anywhere in the release's title on GitHub, for example
+`v1.0.0-alpha.10 [hold]`. The update check then passes over that release and
+offers the next highest of the 20 newest ones. Set it on the draft to publish
+without offering the release, or later when a release turns out to be bad. Remove
+it to offer the release. Nothing is built or signed again: the title is outside the signed notes.
+
+To test the real update first, start Kassiber with the tester variable. The
+release must still be signed.
+
+```bash
+KASSIBER_UPDATE_INCLUDE_HELD=1 kassiber update --once
+KASSIBER_UPDATE_INCLUDE_HELD=1 /Applications/Kassiber.app/Contents/MacOS/kassiber-ui
+```
+
+- Only builds that contain this check follow it. Older ones, up to
+  1.0.0-alpha.8, still offer the release.
+- A hold does not uninstall anything, and anyone can still download the release
+  from GitHub and verify it.
+- Stable builds see only the release GitHub labels **Latest**. When you hold back
+  a stable release, also give that label to the previous one. A stable build
+  then cannot see the held release, even with the tester variable. Test before
+  you move the label.
+- The workflows refuse to send a held release to Homebrew or the Linux
+  repositories. Turn off `publish_homebrew` when you finalize it, and run the
+  finalizer again with it on once the hold is gone. Holding a release that
+  already went to a package manager does not take it back from there.
+
 ## Signed release notes
 
 The build saves the Markdown used for the draft as
@@ -472,6 +501,9 @@ ssh-keygen -Y sign -n kassiber-key-transition -U -f ~/.ssh/kassiber-release.pub 
   single-maintainer verification as independent human review.
 - Release notes identify the manifest, signature, and fingerprint locations,
   and carry the signed manifest block (finalization adds it).
+- The owner said whether to offer this release to everyone now. An agent asks
+  before running the finalizer. If not, [hold it back](#holding-a-release-back):
+  put `[hold]` in the draft's title and turn off `publish_homebrew`.
 - Draft is published only after all checks pass.
 - Homebrew and Linux channel hashes came from the authenticated manifest.
 - The SSH release keys and the CI-held OpenPGP Linux archive key are distinct.

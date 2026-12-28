@@ -5,6 +5,7 @@
 - **Desktop updates** show verified release notes and suggest a package for your computer. Click **Download & verify** to follow its progress and check the file against the signed release. Opening the installer takes a separate click.
 - **Upgrade restore points** save all books locally before a database migration. Unencrypted books stay unencrypted. Review storage, preview a restore or delete older copies in **Settings → Data & storage**.
 - **Release verification** covers the signed Git tag, exact source revision, changelog, proof archive and all packages. Each release uses the same authorized key for the tag and manifest.
+- **Updates on hold:** Kassiber no longer offers a release that the maintainers have put on hold on GitHub.
 - **Release signers** include a second key, `hasch`, which can sign releases after the first one that ships it.
 
 ## 1.0.0-alpha.8

@@ -94,6 +94,18 @@ jobs:
           "$KASSIBER_RELEASE_TOOL" manifest policy \
             --policy packaging/release/signing-policy.json \
             --require-enabled
+      - name: Refuse a release on hold
+        if: inputs.publish_homebrew == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag_name }}
+        run: |
+          held="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json name \
+            --jq '(.name // "") | ascii_downcase | contains("[hold]")')"
+          if [ "$held" != false ]; then
+            echo "$TAG is on hold. Take [hold] out of its title before sending it to a package manager." >&2
+            exit 1
+          fi
       - name: Inspect and download existing release assets
         id: release
         env:
@@ -262,6 +274,18 @@ jobs:
           RELEASE_ID: ${{ steps.release.outputs.release_id }}
           PRERELEASE: ${{ steps.release.outputs.prerelease }}
         run: bash scripts/check-release-snapshot.sh "$TAG" "$RELEASE_ID" false "$PRERELEASE"
+      - name: Refuse a release on hold
+        if: inputs.publish_homebrew == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag_name }}
+        run: |
+          held="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json name \
+            --jq '(.name // "") | ascii_downcase | contains("[hold]")')"
+          if [ "$held" != false ]; then
+            echo "$TAG is on hold. Take [hold] out of its title before sending it to a package manager." >&2
+            exit 1
+          fi
       - name: Commit Homebrew tap update
         if: inputs.publish_homebrew == true
         working-directory: homebrew-tap

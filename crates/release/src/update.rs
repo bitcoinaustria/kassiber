@@ -29,6 +29,8 @@ const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_PREFERENCE_BYTES: usize = 1024;
 /// The cache holds the signed manifest too (bounded by the manifest limits).
 const MAX_CACHE_BYTES: usize = 2 * 1024 * 1024;
+/// In a release's title on GitHub: published, but not offered as an update.
+const HOLD: &str = "[hold]";
 const CASK_COMMAND: &str = "brew upgrade --cask bitcoinaustria/kassiber/kassiber";
 const FORMULA_COMMAND: &str = "brew upgrade bitcoinaustria/kassiber/kassiber-cli";
 
@@ -98,11 +100,15 @@ pub fn cache_path(context: &Context) -> Result<PathBuf> {
     state_file(context, "KASSIBER_UPDATE_CACHE_FILE", "update-check.json")
 }
 
-/// `KASSIBER_DISABLE_UPDATE_CHECK`: stops every check, one-off ones too.
-fn env_disabled(context: &Context) -> bool {
-    env(context, "KASSIBER_DISABLE_UPDATE_CHECK")
+fn flag(context: &Context, key: &str) -> bool {
+    env(context, key)
         .map(|v| v.to_string_lossy().trim().to_lowercase())
         .is_some_and(|v| ["1", "true", "yes"].contains(&strip(&v)))
+}
+
+/// `KASSIBER_DISABLE_UPDATE_CHECK`: stops every check, one-off ones too.
+fn env_disabled(context: &Context) -> bool {
+    flag(context, "KASSIBER_DISABLE_UPDATE_CHECK")
 }
 
 /// `update_checks_enabled(path)`: explicit consent, failing closed.
@@ -241,6 +247,37 @@ pub fn select_release(payload: &Value) -> Result<Value> {
         }
     }
     selected.map(|(candidate, _)| candidate).ok_or_else(invalid)
+}
+
+fn held(release: &Value) -> bool {
+    matches!(get(release, "name"), Some(Value::Str(title))
+        if title.as_str().is_some_and(|title| title.to_lowercase().contains(HOLD)))
+}
+
+/// The release to offer, passing over the ones on hold. The title is not
+/// signed, so it may only hide a release; the signature still decides whether
+/// one is believed. With nothing else listed, the running version is current.
+fn offered(
+    mut releases: Value,
+    current: &str,
+    include_held: bool,
+    keys: &TrustedKeys,
+) -> Result<(Value, &'static str, Option<SignedManifest>)> {
+    let mut hidden = false;
+    if let (false, Value::List(items)) = (include_held, &mut releases) {
+        let listed = items.len();
+        items.retain(|item| !held(item));
+        hidden = items.len() < listed;
+    }
+    if hidden && select_release(&releases).is_err() {
+        let running = dict([("tag_name", s(format!("v{current}")))]);
+        return Ok((
+            select_release(&Value::List(vec![running]))?,
+            "missing",
+            None,
+        ));
+    }
+    inspect_release(&releases, keys)
 }
 
 // Scan the complete authenticated text before the excerpt's display limit.
@@ -549,7 +586,13 @@ pub(crate) fn fetch(
     } else {
         payload
     };
-    inspect_release(&releases, &TrustedKeys::built_in())
+    offered(
+        releases,
+        &build.current(),
+        // For testing an update before everyone is offered it.
+        flag(context, "KASSIBER_UPDATE_INCLUDE_HELD"),
+        &TrustedKeys::built_in(),
+    )
 }
 
 fn inspect_release(
@@ -920,6 +963,52 @@ mod tests {
         let forged = check("1.0.0", &notes.replace("a14a3a81", "b14a3a81"));
         assert_eq!(get(&forged, "update_available"), Some(&Value::Bool(false)));
         assert!(get(&forged, "verified_changelog").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_release_on_hold_is_passed_over_unless_a_tester_asks_and_stays_signed() {
+        let key = TrustedKeys::given(b"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILKBwshgZ1hbcgSneYivtkRN6tavSVgIsTzOZtMwlBHr test-only\n".to_vec(),
+            "SHA256:PCqiGh3XcnNzfOuSb+PSOlWmVJvLNH39e42diqzdrHc");
+        let signed = include_str!("../tests/data/signed-notes.md");
+        let release = |tag: &str, title: Value, notes: &str| {
+            dict([("tag_name", s(tag)), ("name", title), ("body", s(notes))])
+        };
+        let pick = |title: Value, notes: &str, include_held| {
+            let releases = Value::List(vec![
+                release("v2.0.0", title, notes),
+                release("v1.5.0", Value::Null, ""),
+            ]);
+            let (chosen, status, manifest) =
+                offered(releases, "1.0.0", include_held, &key).unwrap();
+            let version = py_str(get(&chosen, "latest_version").unwrap());
+            (version, status, manifest.is_some())
+        };
+        let two = |status, manifest| ("2.0.0".to_owned(), status, manifest);
+        for title in ["v2.0.0 [hold]", "[HOLD] v2.0.0"] {
+            let skipped = pick(s(title), signed, false);
+            assert_eq!(skipped, ("1.5.0".to_owned(), "missing", false));
+            assert_eq!(pick(s(title), signed, true), two("verified", true));
+            // Asking for held releases does not make an unsigned one genuine.
+            assert_eq!(pick(s(title), "", true), two("missing", false));
+        }
+        for title in [s("v2.0.0"), s("Hold on to your keys"), Value::Null] {
+            assert_eq!(pick(title, signed, false), two("verified", true));
+        }
+        // Stable builds see only GitHub's latest release.
+        let only = Value::List(vec![release("v2.0.0", s("v2.0.0 [hold]"), signed)]);
+        let (chosen, status, manifest) = offered(only, "1.0.0", false, &key).unwrap();
+        assert_eq!(get(&chosen, "latest_version"), Some(&s("1.0.0")));
+        assert_eq!((status, manifest), ("missing", None));
+        // An empty answer is still an error, not "up to date".
+        assert!(offered(Value::List(vec![]), "1.0.0", false, &key).is_err());
+
+        let (dir, mut context) = scratch("hold");
+        assert!(!flag(&context, "KASSIBER_UPDATE_INCLUDE_HELD"));
+        context
+            .environ
+            .insert("KASSIBER_UPDATE_INCLUDE_HELD".into(), "1".into());
+        assert!(flag(&context, "KASSIBER_UPDATE_INCLUDE_HELD"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
