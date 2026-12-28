@@ -23,9 +23,11 @@ it, and `proof.matches(bytes)` compares it with a separate file.
 
 `proof.verify(mathematics)` checks the release, the program and the claims,
 then hands the mathematics to the caller. `helper::verify(&proof)` runs the
-program `kassiber-proof` for that. The answer is JSON: `claim`, `result` and
-`release`. A null release is a development proof. Never use a matching code
-as a fallback for a failed proof.
+program `kassiber-proof` for that. The JSON answer includes `version`, `claim`,
+`result` and `signed_by`. A null `signed_by` marks a development proof. Never
+use a matching code as a fallback for a failed proof. The native report
+checker also reproduces a full version 2 PDF and compares its financial rows
+with the digest in `result.figures`.
 
 ## Universal file comparison
 
@@ -64,15 +66,20 @@ to `compare_pdf`. Never replace it with a value from the PDF on failure.
 A separately saved PNG is KFILE1 and compares every byte of the final PDF
 like any other file.
 
-KPDF1 uses a KFILE1 single-file header and digest with a distinct prefix.
-The file input to the inner SHA-256 is the ASCII domain
-`Kassiber/pdf-check/1` followed by a zero byte, the unsigned 64-bit big-endian
-slot offset, all bytes before the slot and all bytes after it. The 4096-byte
-slot begins with `%KassiberPDF1 ` and the bare code. It must start in the
-last 6144 bytes. The entire slot must equal the canonical content stream
-generated in `src/pdf.rs`, including QR modules, placement and padding.
-Keep the QR encoder version and rendering stable for KPDF1 readers.
-A changed stream format needs a new version. The writer reserves that
-space in a final PDF update before calling `pdf::fill_slot`. The reader
+Both PDF formats use the KFILE1 single-file header and digest. The inner
+SHA-256 input is the ASCII domain in the table, a zero byte, the unsigned
+64-bit big-endian slot offset, all bytes before the slot and all bytes after
+it. Up to 2048 bytes may follow the slot in the PDF without the carried proof.
+
+| Code | Domain | Slot prefix | Bytes | Writer |
+| --- | --- | --- | ---: | --- |
+| KPDF1 | `Kassiber/pdf-check/1` | `%KassiberPDF1 ` | 4096 | `pdf::fill_slot` |
+| KPDF2 | `Kassiber/pdf-check/2` | `%KassiberPDF2 ` | 32768 | `pdf::fill_proof_slot` |
+
+The bare code follows the slot prefix. KPDF1 preserves the bitmap used for
+file comparisons and older proofs. KPDF2 draws the proof QR as a filled
+vector path with a four-module margin. The entire slot must equal the
+canonical stream in `src/pdf.rs`, including placement and padding. A changed
+stream format needs a new version. The reader
 does not parse or execute PDF content. A match says nothing about whether
 a viewer displays the QR or what a malicious author put into the document.

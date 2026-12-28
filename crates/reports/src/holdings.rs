@@ -17,7 +17,7 @@ fn exact(row: &Value, field: &str) -> Result<Option<Decimal>> {
 fn positive(rate: Option<Decimal>) -> Option<Decimal> {
     rate.filter(|r| *r > Decimal::zero())
 }
-fn rates(
+pub(super) fn rates(
     conn: &Connection,
     profile: &Value,
     assets: &[Value],

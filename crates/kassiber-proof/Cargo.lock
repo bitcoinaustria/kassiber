@@ -2106,9 +2106,11 @@ dependencies = [
  "jolt-verifier",
  "jolt-witness",
  "jolt-zk",
+ "kassiber-tax-core",
  "kassiber-verify",
  "postcard",
  "rand_core",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
@@ -2132,6 +2134,7 @@ dependencies = [
 name = "kassiber-proof-report"
 version = "0.1.0"
 dependencies = [
+ "jolt-inlines-sha2",
  "jolt-sdk",
  "kassiber-tax-core",
  "serde",
@@ -2153,6 +2156,7 @@ version = "0.2.0"
 dependencies = [
  "kassiber-pydecimal",
  "kassiber-tax-countries",
+ "postcard",
  "serde",
  "serde_json",
 ]

@@ -2157,22 +2157,7 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
             a.reports.report.hidden_by_preview = false;
         })
     });
-    let action = if app.reports.comparison.is_some() {
-        lc::inline_status(tk, t("chrome:notifications.feedback.comparingPdf"))
-    } else {
-        w::button(
-            tk,
-            "rep-compare-pdf",
-            Variant::Ghost,
-            Size::Xs,
-            Some(&I::FILE_CHECK),
-            &t("chrome:notifications.feedback.comparePdf"),
-            true,
-        )
-        .help(t("chrome:notifications.feedback.comparePdfHelp"))
-        .on_press(crate::reports::compare::pick)
-    };
-    let head = lc::card_head(tk, title.clone(), None, Some(action));
+    let head = lc::card_head(tk, title.clone(), None, None);
     let mut reports = card(tk, "rep-files")
         .role("region")
         .label(title)

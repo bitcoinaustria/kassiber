@@ -65,6 +65,16 @@ pub fn open_pdf(bytes: &[u8]) -> Result<(Vec<u8>, Proof)> {
     }
     let proof = Proof::parse(&carried)?;
     proof.matches(&base)?;
+    // A totals-only workbook proof must never be treated as a v2 full PDF.
+    if proof.version()? >= 2
+        && matches!(
+            proof.statement,
+            crate::proof::Statement::Report { year: None, .. }
+        )
+    {
+        let result = proof.result()?;
+        serde_json::from_value::<[u8; 32]>(result["figures"].clone()).map_err(|_| INVALID)?;
+    }
     let code = pdf::embedded_code(&base)?;
     pdf::compare_pdf(&code, &base)?;
     Ok((base, proof))

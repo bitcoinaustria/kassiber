@@ -1006,7 +1006,7 @@
           }
         }))
       }
-      // KPDF1 reserves 180 pt centred at (297.64, 423) from the bottom left of
+      // The proof QR reserves 180 pt centred at (297.64, 423) from the bottom left of
       // the sheet for this page.
       let top-edge = 22mm
       place(top + center,dy:319pt - top-edge,box(width:200pt,height:200pt,radius:8pt,stroke:0.65pt+hairline))
@@ -1018,7 +1018,12 @@
         text(size:10pt,fill:muted,c.verify)
       })))
       // Small, and fading out inside the margins, because this page gets printed.
-      place(top + center,dx:4.5pt,dy:602pt - top-edge,pdf.artifact(image("horizon.png",width:290pt,scaling:"pixelated")))
+      let horizon = if c.at("vector", default:false) {
+        image("horizon.svg",width:290pt)
+      } else {
+        image("horizon.png",width:290pt,scaling:"pixelated")
+      }
+      place(top + center,dx:4.5pt,dy:602pt - top-edge,pdf.artifact(horizon))
     }) } else { page(header:none,margin:(x:18mm,top:22mm,bottom:20mm),{
       image("kassiber.svg",width:108pt,alt:"Kassiber")
       v(14pt)

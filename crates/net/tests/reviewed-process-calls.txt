@@ -156,5 +156,8 @@ crates/extensions/src/worker.rs|isolated|let mut command = ChildCommand::new(&pr
 # Native confinement regression in a disposable copy of the IPC test harness.
 crates/ipc/src/sandbox.rs|native_worker_cannot_open_files_or_query_parent|let mut command = ChildCommand::new(std::env::current_exe().unwrap());
 crates/ipc/src/sandbox.rs|private_file_denied_and_worker_pipes_survive|let mut command = ChildCommand::new(std::env::current_exe().unwrap());
-# Kassiber Proof: the program beside this executable, over pipes, with an empty environment.
-crates/kassiber-verify/src/helper.rs|run|let mut command = Command::new(program);
+# The adjacent proof helper uses pipes and inherits only temp and Windows system paths.
+crates/kassiber-verify/src/helper.rs|start|let mut command = Command::new(program);
+# The dump-limit test isolates its own process. The checker test runs Cargo's helper binary.
+crates/kassiber-proof/src/main.rs|helper_disables_core_dumps|let status = std::process::Command::new(env::current_exe().unwrap())
+crates/kassiber-proof/tests/proofs.rs|an_exports_prepared_checker_requires_the_same_name_and_program|let mut child = Command::new(env!("CARGO_BIN_EXE_kassiber-proof"))

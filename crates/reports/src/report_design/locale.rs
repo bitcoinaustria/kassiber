@@ -123,7 +123,7 @@ impl Lang {
         }
         out
     }
-    fn separators(self) -> (char, char) {
+    pub(super) fn separators(self) -> (char, char) {
         match self {
             Lang::En => (',', '.'),
             Lang::De | Lang::DeDe => ('.', ','),

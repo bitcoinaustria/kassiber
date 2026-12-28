@@ -74,6 +74,34 @@ fn failure(response: &str) -> (String, String, String) {
 }
 
 #[test]
+fn private_advice_preserves_every_stored_ledger_field() {
+    let requests = stored_requests();
+    assert!(requests.len() >= MIN_REQUESTS);
+    for (name, stored) in requests {
+        let typed = serde_json::from_value(stored.clone()).unwrap();
+        let bytes = ledger::advice::encode(typed, None).unwrap();
+        let (again, display) = ledger::advice::decode(&bytes).unwrap();
+        assert!(display.is_none());
+        assert_eq!(serde_json::to_value(again).unwrap(), stored, "{name}");
+    }
+}
+
+#[test]
+fn private_advice_refuses_incomplete_or_different_requests() {
+    use ledger::advice::{decode, encode};
+    let mut typed: LedgerRequest = serde_json::from_value(stored_requests().remove(0).1).unwrap();
+    let mut bytes = encode(typed.clone(), None).unwrap();
+    assert!(decode(&bytes[..bytes.len() - 1]).is_err());
+    bytes.push(0);
+    assert!(decode(&bytes).is_err());
+    bytes.pop();
+    bytes[0] += 1;
+    assert!(decode(&bytes).is_err());
+    typed.operation = ledger::request::Operation::Prepare;
+    assert!(encode(typed, None).is_err());
+}
+
+#[test]
 fn every_stored_request_reads_and_writes_back_unchanged() {
     let requests = stored_requests();
     assert!(

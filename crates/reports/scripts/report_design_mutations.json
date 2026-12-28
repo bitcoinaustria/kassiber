@@ -209,7 +209,7 @@
   },
   {
     "id": "us-digital-asset-boxes-from-2025",
-    "file": "crates/reports/src/us_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/us.rs",
     "find": "2025..=LAST_FORM_YEAR => Some((\"I\", \"L\")),",
     "replace": "2025..=LAST_FORM_YEAR => Some((\"C\", \"F\")),",
     "expect_failing": ["boxes_follow_the_form_years", "every_country_file_has_the_shared_shape_and_listed_countries_compute"],
@@ -217,7 +217,7 @@
   },
   {
     "id": "us-forms-end-with-2026",
-    "file": "crates/reports/src/us_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/us.rs",
     "find": "pub const LAST_FORM_YEAR: i64 = 2026;",
     "replace": "pub const LAST_FORM_YEAR: i64 = 2027;",
     "expect_failing": ["boxes_follow_the_form_years", "every_country_file_has_the_shared_shape_and_listed_countries_compute"],
@@ -225,7 +225,7 @@
   },
   {
     "id": "us-terms-total-apart",
-    "file": "crates/reports/src/us_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/us.rs",
     "find": "Term::Short => &mut y.short,",
     "replace": "Term::Short => &mut y.long,",
     "expect_failing": ["years_total_by_term_and_kind", "every_country_file_has_the_shared_shape_and_listed_countries_compute"],
@@ -369,7 +369,7 @@
   },
   {
     "id": "ch-six-months",
-    "file": "crates/reports/src/ch_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/ch.rs",
     "find": "sold >= acquired.add_months(6)",
     "replace": "sold > acquired.add_months(6)",
     "expect_failing": ["six_months_clamp_to_the_month_end", "every_country_file_has_the_shared_shape_and_listed_countries_compute"],
@@ -377,7 +377,7 @@
   },
   {
     "id": "ch-volume-at-limit",
-    "file": "crates/reports/src/ch_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/ch.rs",
     "find": "Some(limit) if &volume <= limit",
     "replace": "Some(limit) if &volume < limit",
     "expect_failing": ["every_country_file_has_the_shared_shape_and_listed_countries_compute"],
@@ -385,7 +385,7 @@
   },
   {
     "id": "ch-gains-under-half",
-    "file": "crates/reports/src/ch_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/ch.rs",
     "find": "Some(half) if &gains < half",
     "replace": "Some(half) if &gains <= half",
     "expect_failing": ["ks36_needs_its_inputs_and_fails_on_any_unmet_criterion", "every_country_file_has_the_shared_shape_and_listed_countries_compute"],
@@ -393,7 +393,7 @@
   },
   {
     "id": "ch-lending-movable",
-    "file": "crates/reports/src/ch_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/ch.rs",
     "find": "\"staking\" | \"lending_interest\" | \"interest\" | \"airdrop\" => MOVABLE,",
     "replace": "\"staking\" | \"interest\" | \"airdrop\" => MOVABLE,",
     "expect_failing": ["six_months_clamp_to_the_month_end", "every_country_file_has_the_shared_shape_and_listed_countries_compute"],
@@ -401,7 +401,7 @@
   },
   {
     "id": "ch-lbtc-as-btc",
-    "file": "crates/reports/src/ch_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/ch.rs",
     "find": "if valuation.is_none() && asset == \"LBTC\" {",
     "replace": "if false {",
     "expect_failing": ["wealth_is_unknown_without_a_value_and_lbtc_borrows_bitcoins", "every_country_file_has_the_shared_shape_and_listed_countries_compute"],
@@ -409,7 +409,7 @@
   },
   {
     "id": "ch-market-flag",
-    "file": "crates/reports/src/ch_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/ch.rs",
     "find": "if valuation.source != ESTV {",
     "replace": "if false {",
     "expect_failing": ["wealth_is_unknown_without_a_value_and_lbtc_borrows_bitcoins", "every_country_file_has_the_shared_shape_and_listed_countries_compute"],
@@ -441,7 +441,7 @@
   },
   {
     "id": "ch-any-unmet-fails",
-    "file": "crates/reports/src/ch_tax.rs",
+    "file": "tax-engine/core/src/ledger/figures/ch.rs",
     "find": "let overall = if results.contains(&Criterion::NotMet) {",
     "replace": "let overall = if false {",
     "expect_failing": ["ks36_needs_its_inputs_and_fails_on_any_unmet_criterion", "every_country_file_has_the_shared_shape_and_listed_countries_compute"],

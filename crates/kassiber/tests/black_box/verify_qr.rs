@@ -377,8 +377,16 @@ fn a_proven_report_opens_again_and_a_changed_one_does_not() {
             std::fs::read(answer["verify_qr"]["file"].as_str().unwrap()).unwrap()
         };
         let claims = open(&book, &companion, &file);
-        assert_eq!(claims["version"], 1);
+        assert_eq!(claims["version"], 2);
         assert_eq!(claims["claim"]["kind"], "report");
+        let rows = &claims["checked"]["financial_rows"];
+        if companion.is_empty() {
+            assert_eq!(rows["transactions"], 3);
+            assert_eq!(rows["flows_by_asset"], 2);
+            assert_eq!(claims["result"]["figures"].as_array().unwrap().len(), 32);
+        } else {
+            assert!(rows.is_null() && claims["result"]["figures"].is_null());
+        }
         // Null only while nobody has signed the list this build carries.
         let key = "SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M";
         let signer = (!kassiber_verify::proof::SIGNATURE.is_empty()).then_some(key);
@@ -465,6 +473,13 @@ fn a_desktop_proof_leaves_the_daemon_free_and_ends_with_a_lock() {
         // Only the PDF is compared with the German form too.
         let forms = claims["checked"]["forms"].as_array().map_or(0, Vec::len);
         assert_eq!(forms, if companion.is_empty() { 3 } else { 0 }, "{claims}");
+        if companion.is_empty() {
+            let rows = &claims["checked"]["financial_rows"];
+            assert_eq!(rows["all_disposals"], 4);
+            assert_eq!(rows["transactions"], 7);
+            assert!(rows["p23_disposals"].as_u64().unwrap() >= 8);
+            assert!(!claims.to_string().contains("Savings"));
+        }
     }
     let before = names(&exports);
     export(&mut desk, "late", "ui.reports.export_pdf");
@@ -551,6 +566,12 @@ fn the_german_form_holds_short_sales_and_income() {
     let made = book.machine(&["reports", "export-pdf", "--file", file, "--proof"]);
     assert_eq!(made.code, 0, "{}", made.text());
     let claims = open(&book, &[], &std::fs::read(&path).unwrap());
+    let rows = &claims["checked"]["financial_rows"];
+    assert_eq!(rows["income"], 1);
+    assert_eq!(rows["income_sections"], 1);
+    assert_eq!(rows["all_disposals"], 2);
+    assert_eq!(rows["anlage_so"], 1);
+    assert!(rows["year_end_holdings"].is_u64());
     let form = claims["checked"]["forms"][0].clone();
     assert_eq!(form["year"], 2024, "{claims}");
     let field = |name: &str| {
@@ -570,6 +591,184 @@ fn the_german_form_holds_short_sales_and_income() {
 }
 
 const GERMAN: [&str; 3] = ["28,932.19", "15,531.82", "13,397.46"];
+
+#[test]
+fn us_form_8949_and_schedule_d_use_the_same_sales_and_receipts() {
+    let mut book = demo_book(
+        "us",
+        "date,txid,direction,asset,amount,fee,fiat_rate,kind,description
+2023-02-20T10:00:00Z,a1,inbound,BTC,0.30000000,0,18000.00,buy,Bought
+2024-02-22T10:00:00Z,a2,outbound,BTC,0.10000000,0,48000.00,sell,Long
+2025-03-01T10:00:00Z,a3,inbound,BTC,0.20000000,0,57000.00,buy,Bought
+2025-09-14T10:00:00Z,a4,outbound,BTC,0.30000000,0,54321.10,sell,Mixed
+2025-10-02T10:00:00Z,a5,inbound,BTC,0.00500000,0,55000.00,staking,Earned
+",
+    );
+    if !prover(&mut book) {
+        return;
+    }
+    let path = book.path("us.pdf");
+    let made = book.machine(&[
+        "reports",
+        "export-pdf",
+        "--file",
+        path.to_str().unwrap(),
+        "--proof",
+    ]);
+    assert_eq!(made.code, 0, "{}", made.text());
+    let claims = open(&book, &[], &std::fs::read(path).unwrap());
+    let rows = &claims["checked"]["financial_rows"];
+    assert_eq!(rows["form_8949"], 3, "{claims}");
+    assert_eq!(rows["schedule_d"], 2);
+    assert_eq!(rows["us_income"], 1);
+    let mut desk = Live::start(&book);
+    desk.write(
+        &json!({"request_id":"private","kind":"ui.reports.export_pdf",
+        "args":{"privacy_mode":true,"proof":true}}),
+    );
+    let exported: Value = serde_json::from_str(&desk.read()).unwrap();
+    let name = exported["data"]["filename"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{exported}"));
+    let file = std::fs::read(book.path("exports/reports").join(name)).unwrap();
+    let private = open(&book, &[], &file);
+    assert_eq!(private["checked"]["financial_rows"], *rows, "{private}");
+    assert!(!private.to_string().contains("Savings"));
+}
+
+#[test]
+fn schedule_british_boxes_matches_and_pools() {
+    let mut book = demo_book("gb", ROWS);
+    if !prover(&mut book) {
+        return;
+    }
+    let path = book.path("full.pdf");
+    let made = book.machine(&[
+        "reports",
+        "export-pdf",
+        "--file",
+        path.to_str().unwrap(),
+        "--proof",
+    ]);
+    assert_eq!(made.code, 0, "{}", made.text());
+    let bytes = std::fs::read(path).unwrap();
+    let claims = open(&book, &[], &bytes);
+    let rows = &claims["checked"]["financial_rows"];
+    assert_eq!(rows["all_disposals"], 4, "{claims}");
+    assert_eq!(rows["transactions"], 7);
+    assert_eq!(rows["holdings_by_wallet"], 1);
+    assert!(rows["balance_history"].as_u64().unwrap() >= 40);
+    assert_eq!(rows["gb_sa108"], 3, "{rows}");
+    assert_eq!(rows["gb_years"], 3);
+    assert_eq!(rows["gb_rate_split"], 1);
+    assert_eq!(rows["gb_computations"], 4);
+    assert!(rows["gb_matches"].as_u64().unwrap() >= 4);
+    assert!(rows["gb_pools"].as_u64().unwrap() >= 3);
+    if let Some(dir) = std::env::var_os("KASSIBER_FINANCIAL_SAMPLE") {
+        std::fs::write(Path::new(&dir).join("Kassiber-Demo.pdf"), bytes).unwrap();
+    }
+}
+
+fn verify_schedule(country: &str, tables: &[&str]) {
+    let mut book = demo_book(
+        country,
+        "date,txid,direction,asset,amount,fee,fiat_rate,kind,description
+2023-02-20T10:00:00Z,a1,inbound,BTC,0.30000000,0,18000.00,buy,Bought
+2024-02-22T10:00:00Z,a2,outbound,BTC,0.10000000,0,15000.00,sell,Loss
+2025-03-01T10:00:00Z,a3,inbound,BTC,0.20000000,0,57000.00,buy,Bought
+2025-09-14T10:00:00Z,a4,outbound,BTC,0.30000000,0,54321.10,sell,Mixed
+2025-10-02T10:00:00Z,a5,inbound,BTC,0.00500000,0,55000.00,staking,Earned
+",
+    );
+    if !prover(&mut book) {
+        return;
+    }
+    let path = book.path("full.pdf");
+    let made = book.machine(&[
+        "reports",
+        "export-pdf",
+        "--file",
+        path.to_str().unwrap(),
+        "--proof",
+    ]);
+    assert_eq!(made.code, 0, "{country} {}", made.text());
+    let bytes = std::fs::read(path).unwrap();
+    let claims = open(&book, &[], &bytes);
+    let rows = &claims["checked"]["financial_rows"];
+    for table in tables {
+        assert!(
+            rows[table].as_u64().is_some_and(|n| n > 0),
+            "{country} {table} {claims}"
+        );
+    }
+    if let Some(dir) = std::env::var_os("KASSIBER_FINANCIAL_SAMPLE") {
+        std::fs::write(Path::new(&dir).join(format!("{country}.pdf")), bytes).unwrap();
+    }
+    let mut desk = Live::start(&book);
+    desk.write(&json!({"request_id":"private","kind":"ui.reports.export_pdf","args":{"privacy_mode":true,"proof":true}}));
+    let exported: Value = serde_json::from_str(&desk.read()).unwrap();
+    let name = exported["data"]["filename"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{exported}"));
+    let file = std::fs::read(book.path("exports/reports").join(name)).unwrap();
+    let private = open(&book, &[], &file);
+    assert_eq!(private["checked"]["financial_rows"], *rows, "{private}");
+    assert!(!private.to_string().contains("Savings"));
+}
+
+#[test]
+fn schedule_spain() {
+    verify_schedule(
+        "es",
+        &[
+            "es_transmisiones",
+            "es_casilla_1804",
+            "es_casilla_1804_totals",
+            "es_perdidas_pendientes",
+            "es_integracion_ahorro",
+            "es_rendimientos",
+            "es_casillas_rendimientos",
+        ],
+    );
+}
+#[test]
+fn schedule_japan() {
+    verify_schedule(
+        "jp",
+        &[
+            "jp_keisansho",
+            "jp_income_receipts",
+            "jp_disposals",
+            "jp_return",
+        ],
+    );
+}
+#[test]
+fn schedule_ireland() {
+    verify_schedule(
+        "ie",
+        &[
+            "ie_cg1",
+            "ie_rate_lines",
+            "ie_payments",
+            "ie_disposals",
+            "ie_income",
+        ],
+    );
+}
+#[test]
+fn schedule_switzerland() {
+    verify_schedule(
+        "ch",
+        &[
+            "wertschriften",
+            "wertschriften_total",
+            "ks36",
+            "ch_income",
+            "ch_disposals",
+        ],
+    );
+}
 
 const ROWS: &str = "date,txid,direction,asset,amount,fee,fiat_rate,description
 2022-03-04T10:00:00Z,a1,inbound,BTC,0.50000000,0,36120.50,Bought

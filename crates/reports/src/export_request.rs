@@ -325,7 +325,7 @@ pub fn execute_with_page(
         return Err(validation("A proof needs its own export path"));
     }
     export::admitted(conn, || {
-        let mut target = resolve_target(conn, command, args, exports_root, sources)?;
+        let mut target = resolve_target(conn, command, args, exports_root, sources, false)?;
         target.comparison(verification != verify_qr::Verification::Omit);
         let mut result = export::export(conn, target.native, &target.args, &target.path, sources)?;
         target.decorate(&mut result);
@@ -416,6 +416,7 @@ fn resolve_target<'a>(
     raw: &Value,
     exports_root: &Path,
     sources: &dyn Sources,
+    defer_directory: bool,
 ) -> Result<Target<'a>> {
     // These are derived only after admission to the proof pipeline. In
     // particular an ordinary save must never advertise an absent receipt.
@@ -494,7 +495,14 @@ fn resolve_target<'a>(
     } else {
         stem
     };
-    let target = if desktop {
+    let target = if desktop && defer_directory {
+        managed_name(
+            &exports_root.join("reports"),
+            &stem,
+            suffix,
+            &now(conn, sources)?.0,
+        )
+    } else if desktop {
         managed(exports_root, &stem, suffix, &now(conn, sources)?.0)?
     } else {
         PathBuf::from(text(
@@ -529,6 +537,7 @@ mod proof {
     /// while the proof is made.
     pub struct Pending<'a> {
         target: Target<'a>,
+        prover: Option<kassiber_verify::helper::Prover>,
         profile: Value,
         prepared: artifact_csv::Prepared,
         labels: String,
@@ -575,13 +584,16 @@ mod proof {
         facts: Option<Value>,
     ) -> Result<Pending<'a>> {
         admitted_only(conn)?;
-        let mut target = resolve_target(conn, command, args, root, sources)?;
+        let mut target = resolve_target(conn, command, args, root, sources, true)?;
         target.comparison(true);
         replace(&mut target.args, "_proof", Value::Bool(true));
-        if let Some(facts) = facts {
-            replace(&mut target.args, "_proof_facts", facts);
-        }
         unused(&target.path)?;
+        let prover = if let Some(facts) = facts {
+            replace(&mut target.args, "_proof_facts", facts);
+            None
+        } else {
+            Some(kassiber_verify::helper::Prover::report().map_err(failed)?)
+        };
         let prepared = if target.native == "reports.export-xlsx" {
             artifact_xlsx::prepare(conn, target.native, &target.args, sources)?
         } else {
@@ -603,6 +615,7 @@ mod proof {
         };
         Ok(Pending {
             target,
+            prover,
             profile,
             prepared,
             labels,
@@ -618,10 +631,16 @@ mod proof {
 
         /// Compares the report with what the tax engine calculated, before a
         /// long proof of it starts.
-        pub fn shows(&self, calculated: &serde_json::Value) -> Result<()> {
+        fn shows(&self, calculated: &serde_json::Value, year: Option<u16>) -> Result<()> {
             let [file] = self.prepared.files.as_slice() else {
                 return Err(failed("Expected a single export file."));
             };
+            if year.is_none()
+                && file.bytes.starts_with(b"%PDF-")
+                && calculated.get("figures").is_none()
+            {
+                return Err(failed("The financial rows are missing."));
+            }
             report_design::replay::check_report(calculated, &self.code, &file.bytes)
                 .map(|_| ())
                 .map_err(failed)
@@ -631,40 +650,52 @@ mod proof {
             mut self,
             statement: Statement,
             private: &[u8],
+            calculated: Option<&serde_json::Value>,
             stop: &dyn Fn() -> bool,
         ) -> Result<Proved<'a>> {
             if statement.code() != self.code {
                 return Err(failed("The statement names another file."));
             }
-            let proof =
-                kassiber_verify::helper::prove(statement, private, stop).map_err(|message| {
-                    match message.as_str() {
-                        kassiber_verify::helper::STOPPED => AppError::new("proof_stopped", message),
-                        kassiber_verify::helper::TOO_LARGE => AppError::new(
-                            "proof_too_large",
-                            "This is too much for one Kassiber Proof, so nothing was exported",
-                        )
-                        .with_hint("Export the report without a proof."),
-                        _ => failed(message),
-                    }
-                })?;
+            if stop() {
+                return Err(AppError::new(
+                    "proof_stopped",
+                    kassiber_verify::helper::STOPPED,
+                ));
+            }
+            let facts = get(&self.target.args, "_proof_facts");
+            match (&statement, calculated, facts) {
+                (Statement::Report { year, .. }, Some(totals), None) => {
+                    self.shows(totals, *year)?
+                }
+                (Statement::Funds { .. }, None, Some(_)) => {}
+                _ => return Err(failed("The calculation does not match the report.")),
+            }
+            let proof = match self.prover.take() {
+                Some(prover) => prover.prove(statement, private, stop),
+                None => kassiber_verify::helper::prove(statement, private, stop),
+            }
+            .map_err(|message| match message.as_str() {
+                kassiber_verify::helper::STOPPED => AppError::new("proof_stopped", message),
+                kassiber_verify::helper::TOO_LARGE => AppError::new(
+                    "proof_too_large",
+                    "This is too much for one Kassiber Proof, so nothing was exported",
+                )
+                .with_hint("Export the report without a proof."),
+                _ => failed(message),
+            })?;
             let [file] = self.prepared.files.as_mut_slice() else {
                 return Err(failed("Expected a single export file."));
             };
-            report_design::replay::check_figures(&proof, &file.bytes).map_err(failed)?;
-            // The page was printed before the proof existed.
-            if let Some(facts) = get(&self.target.args, "_proof_facts") {
-                let result = proof.result().map_err(failed)?;
-                let same = |key: &str| match value(facts, key) {
-                    Value::Int(n) => result[key].as_u64() == u64::try_from(n.clone()).ok(),
-                    _ => false,
-                };
-                if !["sats", "transactions", "origins", "stated", "open"]
-                    .iter()
-                    .all(|key| same(key))
-                {
-                    return Err(failed("The proof page does not show what was proven."));
+            // The same immutable file was replayed before proving. Bind it again
+            // and require the complete result, including unrounded amounts.
+            proof.matches(&file.bytes).map_err(failed)?;
+            let result = proof.result().map_err(failed)?;
+            if let Some(totals) = calculated {
+                if totals != &result {
+                    return Err(failed("The proof differs from the book calculation."));
                 }
+            } else if !facts.is_some_and(|page| funds_match(page, &proof.statement, &result)) {
+                return Err(failed("The proof page does not show what was proven."));
             }
             let bytes = proof.to_bytes().map_err(failed)?;
             let image = if self.target.native.ends_with("-pdf") {
@@ -686,12 +717,60 @@ mod proof {
         }
     }
 
+    fn funds_match(page: &Value, statement: &Statement, result: &serde_json::Value) -> bool {
+        let Statement::Funds {
+            deposit, signed, ..
+        } = statement
+        else {
+            return false;
+        };
+        let Ok(mut id) = kassiber_verify::proof::hash(deposit) else {
+            return false;
+        };
+        id.reverse();
+        let before = signed.as_ref().and_then(|s| s.before.as_deref());
+        let on = signed.as_ref().map(|s| s.on.as_str());
+        let day = |date: Option<&str>| date.map_or(Value::Null, kassiber_envelope::s);
+        if text(page, "deposit") != kassiber_verify::proof::hex(&id)
+            || value(page, "before") != &day(before)
+            || value(page, "signed_on") != &day(on)
+        {
+            return false;
+        }
+        let number = |key: &str| match value(page, key) {
+            Value::Int(n) => u64::try_from(n.clone()).ok(),
+            _ => None,
+        };
+        for key in ["sats", "transactions", "origins", "stated", "open"] {
+            if !number(key).is_some_and(|n| result[key].as_u64() == Some(n)) {
+                return false;
+            }
+        }
+        // A signed cutoff replaces the oldest block year on the page.
+        if before.is_some() {
+            return result.get("since").is_some_and(serde_json::Value::is_null);
+        }
+        number("since")
+            .and_then(|t| u32::try_from(t).ok())
+            .and_then(|t| kassiber_rates::time::epoch(i64::from(t)))
+            .and_then(|time| time.get(..4)?.parse::<u64>().ok())
+            .is_some_and(|year| result["since"].as_u64() == Some(year))
+    }
+
     impl Proved<'_> {
         /// The caller first compares what was proven with the book again, in
         /// the same transaction. Any other write in the meantime is fine.
         pub fn publish(self, conn: &Connection, sources: &dyn Sources) -> Result<Value> {
             admitted_only(conn)?;
             let p = self.pending;
+            if p.target.desktop.is_some() {
+                let root = p
+                    .target
+                    .path
+                    .parent()
+                    .ok_or_else(|| validation("Missing export folder"))?;
+                std::fs::create_dir_all(root).map_err(|e| export::io_error(e, Some(root)))?;
+            }
             unused(&p.target.path)?;
             let mut result = export::publish_proved(
                 conn,
@@ -717,6 +796,58 @@ mod proof {
             }
             p.target.decorate(&mut result);
             Ok(result)
+        }
+    }
+
+    #[test]
+    fn funds_page_must_match_the_public_deposit_and_the_proven_dates() {
+        use kassiber_verify::proof::{Programs, Signed, PROGRAMS};
+        use serde_json::json;
+        let statement = |signed| Statement::Funds {
+            code: String::new(),
+            chain: Programs(PROGRAMS).chain("mainnet").unwrap(),
+            deposit: format!("01{}", "00".repeat(31)),
+            vout: 0,
+            signed,
+        };
+        let mut page = dict([
+            ("deposit", s(format!("{}01", "00".repeat(31)))),
+            ("sats", Value::Int(123.into())),
+            ("transactions", Value::Int(2.into())),
+            ("origins", Value::Int(1.into())),
+            ("stated", Value::Int(0.into())),
+            ("open", Value::Int(0.into())),
+            ("since", Value::Int(1_704_067_199.into())),
+            ("before", Value::Null),
+            ("signed_on", Value::Null),
+        ]);
+        let mut result = json!({"sats":123, "transactions":2, "origins":1,
+            "stated":0, "open":0, "since":2023});
+        assert!(funds_match(&page, &statement(None), &result));
+        replace(&mut page, "since", Value::Int(1_704_067_200.into()));
+        assert!(!funds_match(&page, &statement(None), &result));
+        let signed = statement(Some(Signed {
+            before: Some("2025-01-01".into()),
+            on: "2026-03-01".into(),
+        }));
+        replace(&mut page, "before", s("2025-01-01"));
+        replace(&mut page, "signed_on", s("2026-03-01"));
+        assert!(!funds_match(&page, &signed, &result));
+        result["since"] = json!(null);
+        assert!(funds_match(&page, &signed, &result));
+        for key in [
+            "deposit",
+            "before",
+            "signed_on",
+            "sats",
+            "transactions",
+            "origins",
+            "open",
+            "stated",
+        ] {
+            let mut changed = page.clone();
+            replace(&mut changed, key, Value::Null);
+            assert!(!funds_match(&changed, &signed, &result), "{key}");
         }
     }
 }

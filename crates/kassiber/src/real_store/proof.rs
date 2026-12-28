@@ -208,6 +208,9 @@ pub(super) fn funds(
     root: &Path,
     stop: &dyn Fn() -> bool,
 ) -> Result<Value, AppError> {
+    if stop() {
+        return Err(stopped());
+    }
     let read = || {
         let (profile, row) =
             kassiber_reports::source_funds_pdf::target(conn, args, &ReportSources)?;
@@ -248,13 +251,16 @@ pub(super) fn funds(
         vout: evidence.vout,
         signed,
     };
-    let proved = pending.prove(statement, &evidence.private, stop)?;
+    let proved = pending.prove(statement, &evidence.private, None, stop)?;
     if stop() {
         return Err(stopped());
     }
     kassiber_reports::export_request::admitted(conn, || {
         if read()?.1 != plan {
             return Err(stale());
+        }
+        if stop() {
+            return Err(stopped());
         }
         proved.publish(conn, &ReportSources)
     })
@@ -285,6 +291,29 @@ pub(super) fn report(
     root: &Path,
     stop: &dyn Fn() -> bool,
 ) -> Result<Value, AppError> {
+    prove_report(conn, command, args, root, stop, None)?.publish(conn, command, args, stop)
+}
+
+type Baseline = ([Value; 3], kassiber_journals::process::Calculation);
+
+struct Verified<'a> {
+    proved: kassiber_reports::export_request::Proved<'a>,
+    baseline: Baseline,
+    now: String,
+    year: Option<u16>,
+}
+
+fn prove_report<'a>(
+    conn: &Connection,
+    command: &'a str,
+    args: &Value,
+    root: &Path,
+    stop: &dyn Fn() -> bool,
+    expected_scope: Option<&kassiber_runtime::store::BookContext>,
+) -> Result<Verified<'a>, AppError> {
+    if stop() {
+        return Err(stopped());
+    }
     // Naming the active book is no filter. Another one is.
     let active = kassiber_setup::references::scope(conn, &Value::Dict(vec![]))?;
     let year = form_year(command, args)?;
@@ -300,52 +329,110 @@ pub(super) fn report(
         ));
     }
     let now = ReportSources.now(conn)?;
-    let read = |profile: Value| {
-        use kassiber_journals::report_blockers;
-        use kassiber_workspace::readiness;
-        let (context, active) = readiness::scope(conn, None)?;
-        let health = readiness::health(conn, &context, active.as_ref())?;
-        let rates =
-            report_blockers::rates_coverage(conn, &dict([("limit", Value::Int(10.into()))]))?;
-        let blockers = report_blockers::snapshot(conn, health, rates)?;
-        if !matches!(get(&blockers, "ready"), Some(Value::Bool(true))) {
-            return Err(AppError::new(
-                "proof_not_ready",
-                "Resolve the report blockers before exporting a Kassiber Proof",
-            ));
-        }
-        let key = ["id", "journal_input_version"]
-            .map(|k| get(&profile, k).cloned().unwrap_or(Value::Null));
-        let calculation =
-            kassiber_journals::process::proof_request(conn, profile, &now, year.map(i32::from))
-                .map_err(|_| {
-                    AppError::new(
-                        "proof_input_refused",
-                        "A Kassiber Proof needs at least one taxable entry and no quarantines",
-                    )
-                })?;
-        Ok((key, calculation))
-    };
     let (baseline, pending) = proof_snapshot(conn, |profile| {
-        let baseline = read(profile)?;
+        if expected_scope.is_some_and(|scope| {
+            get(&profile, "id") != Some(&kassiber_envelope::s(scope.profile_id.as_str()))
+                || get(&profile, "workspace_id")
+                    != Some(&kassiber_envelope::s(scope.workspace_id.as_str()))
+        }) {
+            return Err(stale());
+        }
+        let baseline = read_report(conn, profile, command, args, &now, year)?;
         let pending = prepare_proof(conn, command, args, root, &ReportSources, None)?;
         Ok((baseline, pending))
     })?;
-    pending.shows(&baseline.1.totals)?;
     let statement = Statement::Report {
         code: pending.code().into(),
         year,
     };
-    let proved = pending.prove(statement, &baseline.1.ledger, stop)?;
+    let proved = pending.prove(
+        statement,
+        &baseline.1.ledger,
+        Some(&baseline.1.totals),
+        stop,
+    )?;
     if stop() {
         return Err(stopped());
     }
-    proof_snapshot(conn, |profile| {
-        if read(profile)? != baseline {
-            return Err(stale());
-        }
-        proved.publish(conn, &ReportSources)
+    Ok(Verified {
+        proved,
+        baseline,
+        now,
+        year,
     })
+}
+
+fn read_report(
+    conn: &Connection,
+    profile: Value,
+    command: &str,
+    args: &Value,
+    now: &str,
+    year: Option<u16>,
+) -> Result<Baseline, AppError> {
+    use kassiber_journals::report_blockers;
+    use kassiber_workspace::readiness;
+    let (context, active) = readiness::scope(conn, None)?;
+    let health = readiness::health(conn, &context, active.as_ref())?;
+    let rates = report_blockers::rates_coverage(conn, &dict([("limit", Value::Int(10.into()))]))?;
+    let blockers = report_blockers::snapshot(conn, health, rates)?;
+    if !matches!(get(&blockers, "ready"), Some(Value::Bool(true))) {
+        return Err(AppError::new(
+            "proof_not_ready",
+            "Resolve the report blockers before exporting a Kassiber Proof",
+        ));
+    }
+    // Reprocessing unchanged inputs replaces the journals and the timestamp
+    // printed on the report, even when all financial figures stay the same.
+    let key = ["id", "journal_input_version", "last_processed_at"]
+        .map(|k| get(&profile, k).cloned().unwrap_or(Value::Null));
+    let display = matches!(command, "reports.export-pdf" | "ui.reports.export_pdf")
+        .then(|| {
+            kassiber_reports::proof_display(
+                conn,
+                &profile,
+                now,
+                get(args, "privacy_mode").is_some_and(truthy),
+            )
+        })
+        .transpose()?;
+    let calculation = kassiber_journals::process::proof_request(
+        conn,
+        profile,
+        now,
+        year.map(i32::from),
+        display.as_ref(),
+    )
+    .map_err(|_| {
+        AppError::new(
+            "proof_input_refused",
+            "A Kassiber Proof needs at least one taxable entry and no quarantines",
+        )
+    })?;
+    Ok((key, calculation))
+}
+
+impl Verified<'_> {
+    fn publish(
+        self,
+        conn: &Connection,
+        command: &str,
+        args: &Value,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Value, AppError> {
+        if stop() {
+            return Err(stopped());
+        }
+        proof_snapshot(conn, |profile| {
+            if read_report(conn, profile, command, args, &self.now, self.year)? != self.baseline {
+                return Err(stale());
+            }
+            if stop() {
+                return Err(stopped());
+            }
+            self.proved.publish(conn, &ReportSources)
+        })
+    }
 }
 
 #[cfg(test)]

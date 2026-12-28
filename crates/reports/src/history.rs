@@ -272,6 +272,115 @@ pub fn report_at(
     args: &Value,
     pinned_now: Option<i64>,
 ) -> Result<Vec<Value>> {
+    build(conn, profile, args, pinned_now, None)
+}
+
+use kassiber_tax_core::{ledger::figures::Display, model::Dec};
+
+/// Capture the very same quotes the report uses, without supplying any
+/// quantities, market values, basis figures or gains to the guest.
+pub fn proof_display(
+    conn: &Connection,
+    profile: &Value,
+    end: &str,
+    private: bool,
+) -> Result<Display> {
+    let id = text(profile, "id");
+    let mut accounts = BTreeMap::new();
+    for row in rows(conn, "SELECT w.label,COALESCE(a.code,'treasury') AS code FROM wallets w LEFT JOIN accounts a ON a.id=w.account_id WHERE w.profile_id=?", [&id])? {
+        if accounts.insert(text(&row,"label"), text(&row,"code")).is_some() {
+            return Err(AppError::new("proof_input_refused","A financial proof requires unique wallet labels"));
+        }
+    }
+    let platforms = crate::wealth::wallet_custody_map(conn, &id)?
+        .into_iter()
+        .filter_map(|(name, kind)| (kind == "platform").then_some(name))
+        .collect();
+    let assets = rows(
+        conn,
+        "SELECT DISTINCT asset FROM journal_wallet_holdings WHERE profile_id=?",
+        [&id],
+    )?;
+    let prices = crate::holdings::rates(conn, profile, &assets)?
+        .into_iter()
+        .map(|(asset, rate)| (asset, Dec(rate)))
+        .collect();
+    let mut observations = Vec::new();
+    sql::visit_rows(conn,"SELECT occurred_at,wallet_id,asset,direction,amount,fee,amount_includes_fee FROM transactions WHERE profile_id=? AND excluded=0 ORDER BY occurred_at,created_at,id",[&id], |row| {
+        use kassiber_tax_core::ledger::{figures::Observation,request::Direction};
+        let bad = || AppError::new("proof_input_refused","A transaction cannot be represented in the proof");
+        let units = |key| match value(row,key) {
+            Value::Int(n) => u64::try_from(n.clone()).map_err(|_|bad()),
+            _ => Err(bad()),
+        };
+        observations.push(Observation {
+            date: text(row,"occurred_at").get(..10).ok_or_else(bad)?.into(),
+            wallet_id: text(row,"wallet_id"),
+            asset: text(row,"asset"),
+            direction: match text(row,"direction").as_str() {
+                "inbound"=>Direction::Inbound, "outbound"=>Direction::Outbound, _=>return Err(bad()),
+            },
+            amount: units("amount")?,
+            fee: units("fee")?,
+            includes_fee: truthy(value(row,"amount_includes_fee")),
+        });
+        Ok(())
+    })?;
+    let country = text(profile, "tax_country");
+    let swiss = if country == "ch" {
+        use kassiber_tax_core::ledger::figures::ch::Private;
+        let inputs = crate::ch_tax::inputs(conn, &id)?;
+        if inputs.professional_trader {
+            return Err(AppError::new(
+                "professional_trading_unsupported",
+                "Swiss proofs require a private investor's book",
+            ));
+        }
+        let quotes = crate::ch_tax::valuations(conn, kassiber_tax_countries::ZURICH)?;
+        Some(Private {
+            net_income: inputs
+                .net_income
+                .into_iter()
+                .map(|(year, n)| (year, Dec(n)))
+                .collect(),
+            debt_financed_without_cover: inputs.debt_financed_without_cover,
+            derivatives_only_hedging: inputs.derivatives_only_hedging,
+            quotes: quotes
+                .into_iter()
+                .map(|((year, asset), v)| (year, asset, Dec(v.unit), v.source))
+                .collect(),
+        })
+    } else {
+        None
+    };
+    let mut display = Display {
+        country,
+        swiss,
+        currency: text(profile, "fiat_currency"),
+        private,
+        accounts,
+        platforms,
+        prices,
+        observations,
+        months: BTreeMap::new(),
+    };
+    build(
+        conn,
+        profile,
+        &dict([("end", s(end))]),
+        None,
+        Some(&mut display),
+    )?;
+    Ok(display)
+}
+
+fn build(
+    conn: &Connection,
+    profile: &Value,
+    args: &Value,
+    pinned_now: Option<i64>,
+    mut display: Option<&mut Display>,
+) -> Result<Vec<Value>> {
     let now = || pinned_now.unwrap_or_else(time::now);
     let interval = interval(args);
     let start = parse(value(args, "start"), "start")?;
@@ -369,6 +478,16 @@ pub fn report_at(
                 cached[cached_idx].rate.clone(),
             );
             cached_idx += 1;
+        }
+        if let Some(display) = display.as_deref_mut() {
+            let quotes = current_rates
+                .iter()
+                .chain(&cached_rates)
+                .map(|(asset, rate)| (asset.clone(), Dec(rate.clone())))
+                .collect();
+            display.months.insert(stamp(bucket)?[..7].into(), quotes);
+            bucket = bucket_end;
+            continue;
         }
         let emitted = if matches!(asset, Value::Null) {
             cumulative.keys().map(|s_| s(s_.as_str())).collect()

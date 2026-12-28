@@ -9,12 +9,39 @@ use crate::{
 use std::fmt::Write;
 
 pub const SLOT: usize = 4096;
-const MARK: &[u8] = b"%KassiberPDF1 ";
-const DOMAIN: &[u8] = b"Kassiber/pdf-check/1\0";
+pub const VECTOR_SLOT: usize = 32768;
 const INVALID: &str = "invalid embedded PDF comparison";
 
+#[derive(Clone, Copy)]
+struct Format {
+    prefix: &'static str,
+    mark: &'static str,
+    domain: &'static [u8],
+    size: usize,
+}
+const BITMAP: Format = Format {
+    prefix: "KPDF1.",
+    mark: "%KassiberPDF1 ",
+    domain: b"Kassiber/pdf-check/1\0",
+    size: SLOT,
+};
+const VECTOR: Format = Format {
+    prefix: "KPDF2.",
+    mark: "%KassiberPDF2 ",
+    domain: b"Kassiber/pdf-check/2\0",
+    size: VECTOR_SLOT,
+};
+
+pub fn is_pdf_code(code: &str) -> bool {
+    payload(code).is_ok_and(|s| s.starts_with(BITMAP.prefix) || s.starts_with(VECTOR.prefix))
+}
+
 fn parsed(code: &str) -> Result<ExportCheck> {
-    let encoded = payload(code)?.strip_prefix("KPDF1.").ok_or(INVALID)?;
+    let raw = payload(code)?;
+    let encoded = raw
+        .strip_prefix(BITMAP.prefix)
+        .or_else(|| raw.strip_prefix(VECTOR.prefix))
+        .ok_or(INVALID)?;
     let check = ExportCheck::parse(&format!("KFILE1.{encoded}"))?;
     if check.folder() {
         return Err(INVALID);
@@ -25,17 +52,28 @@ pub fn pdf_labels(code: &str) -> Result<String> {
     Ok(parsed(code)?.labels())
 }
 
-fn position(bytes: &[u8]) -> Result<usize> {
-    let start = bytes.len().saturating_sub(SLOT + 2048);
-    let at = bytes[start..]
-        .windows(MARK.len())
-        .rposition(|s| s == MARK)
-        .ok_or(INVALID)?
-        + start;
-    if !bytes.starts_with(b"%PDF-") || bytes.len() - at < SLOT {
+fn position(bytes: &[u8]) -> Result<(usize, Format)> {
+    if !bytes.starts_with(b"%PDF-") {
         return Err(INVALID);
     }
-    Ok(at)
+    for format in [BITMAP, VECTOR] {
+        let Some(end) = bytes.len().checked_sub(format.size) else {
+            continue;
+        };
+        let start = end.saturating_sub(2048);
+        if let Some(offset) = bytes[start..end + format.mark.len()]
+            .windows(format.mark.len())
+            .rposition(|s| s == format.mark.as_bytes())
+        {
+            return Ok((start + offset, format));
+        }
+    }
+    Err(INVALID)
+}
+
+/// Size to reserve when reproducing a PDF after its proof has been removed.
+pub fn slot_size(bytes: &[u8]) -> Result<usize> {
+    Ok(position(bytes)?.1.size)
 }
 
 /// Extract only. A code found in the document is not an independent reference.
@@ -44,24 +82,30 @@ pub fn embedded_code(bytes: &[u8]) -> Result<String> {
     if crate::carried::is_export_pdf(bytes) {
         return embedded_code(&crate::carried::open_pdf(bytes)?.0);
     }
-    let at = position(bytes)?;
-    let line = bytes[at + MARK.len()..at + SLOT]
+    let (at, format) = position(bytes)?;
+    let line = bytes[at + format.mark.len()..at + format.size]
         .split(|b| *b == b'\n')
         .next()
         .ok_or(INVALID)?;
     let code = std::str::from_utf8(line).map_err(|_| INVALID)?;
+    if !code.starts_with(format.prefix) {
+        return Err(INVALID);
+    }
     parsed(code)?;
     Ok(code.to_owned())
 }
 
-fn digest(mut check: ExportCheck, bytes: &[u8], at: usize) -> Result<String> {
-    let tail = bytes.get(at..).and_then(|b| b.get(SLOT..)).ok_or(INVALID)?;
-    check.update(DOMAIN);
+fn digest(mut check: ExportCheck, bytes: &[u8], at: usize, format: Format) -> Result<String> {
+    let tail = bytes
+        .get(at..)
+        .and_then(|b| b.get(format.size..))
+        .ok_or(INVALID)?;
+    check.update(format.domain);
     check.update(&(at as u64).to_be_bytes());
     check.update(&bytes[..at]);
     check.update(tail);
     check.end_file("")?;
-    Ok(check.finish()?.replacen("KFILE1.", "KPDF1.", 1))
+    Ok(check.finish()?.replacen("KFILE1.", format.prefix, 1))
 }
 
 // Fixed placements in points from the lower left of the portrait A4 page: the
@@ -94,7 +138,35 @@ fn stream(code: &str, place: &str) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Fill a reserved stream in the final PDF. Use a fresh single-file issuer.
+/// A single filled path prevents hairlines between neighbouring dark
+/// modules. Draw in module coordinates, down from the top left of the
+/// 180 pt square, with four white modules on each side.
+fn vector_stream(code: &str) -> Result<Vec<u8>> {
+    let modules = qr_modules(code)?;
+    let width = modules.len().isqrt();
+    let side = width + 8;
+    let scale = 180_000_000 / side;
+    let scale = format!("{}.{:06}", scale / 1_000_000, scale % 1_000_000);
+    let mut body = format!("%KassiberPDF2 {code}\n/Artifact BMC\nq {scale} 0 0 -{scale} 207.64 513 cm\n1 g 0 0 {side} {side} re f\n0 g\n");
+    for (y, row) in modules.chunks(width).enumerate() {
+        let mut x = 4;
+        for run in row.chunk_by(|a, b| a == b) {
+            if run[0] != 0 {
+                writeln!(body, "{x} {} {} 1 re", y + 4, run.len()).unwrap();
+            }
+            x += run.len();
+        }
+    }
+    body.push_str("f\nQ\nEMC\n");
+    if body.len() > VECTOR_SLOT {
+        return Err(INVALID);
+    }
+    let mut out = body.into_bytes();
+    out.resize(VECTOR_SLOT, b' ');
+    Ok(out)
+}
+
+/// Fill a KPDF1 stream. Its bytes stay fixed for existing readers.
 pub fn fill_slot(bytes: &mut [u8], at: usize, issuer: ExportCheck, proof: bool) -> Result<()> {
     if issuer.folder()
         || !bytes.starts_with(b"%PDF-")
@@ -102,8 +174,21 @@ pub fn fill_slot(bytes: &mut [u8], at: usize, issuer: ExportCheck, proof: bool) 
     {
         return Err(INVALID);
     }
-    let code = digest(issuer, bytes, at)?;
+    let code = digest(issuer, bytes, at, BITMAP)?;
     bytes[at..at + SLOT].copy_from_slice(&stream(&code, PLACES[usize::from(proof)])?);
+    Ok(())
+}
+
+/// New proof pages reserve a KPDF2 vector stream.
+pub fn fill_proof_slot(bytes: &mut [u8], at: usize, issuer: ExportCheck) -> Result<()> {
+    if issuer.folder()
+        || !bytes.starts_with(b"%PDF-")
+        || bytes.len().saturating_sub(at) > VECTOR_SLOT + 2048
+    {
+        return Err(INVALID);
+    }
+    let code = digest(issuer, bytes, at, VECTOR)?;
+    bytes[at..at + VECTOR_SLOT].copy_from_slice(&vector_stream(&code)?);
     Ok(())
 }
 pub fn compare_pdf(code: &str, bytes: &[u8]) -> Result<()> {
@@ -111,8 +196,16 @@ pub fn compare_pdf(code: &str, bytes: &[u8]) -> Result<()> {
     if crate::carried::is_export_pdf(bytes) {
         return compare_pdf(code, &crate::carried::open_pdf(bytes)?.0);
     }
-    let at = position(bytes)?;
-    let canonical = digest(parsed(code)?, bytes, at)?;
+    let (at, format) = position(bytes)?;
+    if !payload(code)?.starts_with(format.prefix) {
+        return Err(INVALID);
+    }
+    let canonical = digest(parsed(code)?, bytes, at, format)?;
+    if format.size == VECTOR_SLOT {
+        return (bytes[at..at + VECTOR_SLOT] == vector_stream(&canonical)?)
+            .then_some(())
+            .ok_or(INVALID);
+    }
     for place in PLACES {
         if bytes[at..at + SLOT] == stream(&canonical, place)? {
             return Ok(());
@@ -124,6 +217,31 @@ pub fn compare_pdf(code: &str, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn vector_proof_binds_every_run_the_margin_and_padding() {
+        let longest = format!("generic|{}|{}|abcdef0", "a".repeat(64), "1".repeat(48));
+        for labels in ["|||", "gb|full-report|1.0|abcdef0", &longest] {
+            let mut bytes = vec![b' '; VECTOR_SLOT + 80];
+            bytes[..5].copy_from_slice(b"%PDF-");
+            let issuer = ExportCheck::create(false, &[42; 16], labels).unwrap();
+            fill_proof_slot(&mut bytes, 60, issuer).unwrap();
+            let code = embedded_code(&bytes).unwrap();
+            assert!(code.starts_with("KPDF2."));
+            assert_eq!(pdf_labels(&code).unwrap(), labels);
+            assert_eq!(slot_size(&bytes).unwrap(), VECTOR_SLOT);
+            compare_pdf(&format!("{}{code}", crate::VERIFY_LINK), &bytes).unwrap();
+            assert!(compare_pdf(&code.replace("KPDF2.", "KPDF1."), &bytes).is_err());
+            let body = std::str::from_utf8(&bytes[60..60 + VECTOR_SLOT]).unwrap();
+            assert!(!body.contains("BI /W"));
+            let first = body.find("4 4 7 1 re\n").unwrap() + 60;
+            for i in [8, 60, first, first + 4, VECTOR_SLOT, VECTOR_SLOT + 70] {
+                bytes[i] ^= 1;
+                assert!(compare_pdf(&code, &bytes).is_err());
+                bytes[i] ^= 1;
+            }
+        }
+    }
+
     #[test]
     fn binds_content_code_pixels_padding_offsets_and_trailer() {
         let mut bytes = vec![b' '; SLOT + 80];

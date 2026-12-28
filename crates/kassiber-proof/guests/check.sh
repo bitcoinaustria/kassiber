@@ -2,10 +2,15 @@
 # Compares built proof programs with the pinned ones. The release key signs the
 # pinned list, so a program that differs must not ship. With --write as the
 # second argument it pins the given programs instead. That removes the old
-# signature, because it covers another list.
+# signature, because it covers another list. With --helper, compare the
+# built or downloaded helper's complete list to the same pinned file.
 set -euo pipefail
+pinned="$(dirname "$0")/../../kassiber-verify/data/programs-v2.txt"
+if [ "${1:-}" = --helper ]; then
+  "${2:?expected the helper binary}" programs | tr -d '\r' | cmp - "$pinned"
+  exit 0
+fi
 programs=${1:?expected the folder guests/build.sh wrote}
-pinned="$(dirname "$0")/../../kassiber-verify/data/programs-v1.txt"
 for name in report funds; do
   hash=$(sha256sum "$programs/$name.elf" | cut -d' ' -f1)
   if [ "${2:-}" = --write ]; then

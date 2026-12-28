@@ -39,6 +39,7 @@ mod gain_explanation;
 mod gains_desktop;
 pub mod gb_tax;
 mod history;
+pub use history::proof_display;
 mod holdings;
 pub use holdings::holding_rates;
 pub mod ie_tax;
@@ -140,14 +141,22 @@ fn decimal(v: &Value) -> Result<Decimal> {
         .parse()
         .map_err(|_| AppError::new("app_error", format!("Invalid decimal value: {raw}")))
 }
+fn schedule_error(e: kassiber_tax_core::error::EngineError) -> AppError {
+    use kassiber_tax_core::error::ErrorClass;
+    AppError::new(
+        if e.class == ErrorClass::ValueError {
+            "validation"
+        } else {
+            "internal_error"
+        },
+        e.message,
+    )
+}
 fn arithmetic(e: kassiber_pydecimal::DecimalError) -> AppError {
     AppError::new("internal_error", e.to_string())
 }
 fn add(a: &Decimal, b: &Decimal) -> Result<Decimal> {
     a.add(b, &DECIMAL).map_err(arithmetic)
-}
-fn sub(a: &Decimal, b: &Decimal) -> Result<Decimal> {
-    a.sub(b, &DECIMAL).map_err(arithmetic)
 }
 fn float(d: &Decimal) -> Result<Value> {
     Ok(Value::Float(d.to_string().parse().map_err(|_| {

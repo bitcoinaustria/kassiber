@@ -1207,6 +1207,13 @@ projections stay Python. Progress and remaining work for this slice:
   separate program, with programs the release key signs.
 - [x] Prove the figures of the tax form itself: Austria's E 1kv for one year,
   and Germany's Anlage SO in the full report.
+- [x] Check the [full PDF financial rows](docs/reference/kassiber-proof.md#financial-rows-in-a-full-pdf)
+  including individual disposals, income, holdings, monthly balances, observed
+  flows and fees and the German and US schedules.
+- [x] Compare the UK, Swiss, Irish, Spanish and Japanese schedules with
+  the same calculations in the proof guest.
+- [x] Offer offline verification from Welcome and the Reports toolbar, and
+  explain the offline check on the proof page.
 - [ ] Replace what the sender claims by evidence, in this order (owner,
   2026-12-25, after a second agent's vibe check):
   1. [x] [Coins held since before a day](docs/reference/kassiber-proof.md#coins-held-since-before-a-day),
@@ -1225,10 +1232,8 @@ projections stay Python. Progress and remaining work for this slice:
   the number.
 - [ ] Prove the forms of other countries, and an E 1kv workbook or CSV export.
 - [ ] Add a Stop button to a running proof. Locking or quitting stops it.
-- [ ] Offer proofs of a single tax year and chain the years, so a later report
-  builds on the closing lots of the one before (wanted by the owner, 2026-12-25).
-- [ ] Give the tax program binary input. Reading JSON is a quarter of its steps,
-  and a German book with fees reaches the limit at about 230 entries.
+- [x] Give the tax program [binary input](docs/reference/kassiber-proof.md#private-ledger-input)
+  and compare its full output with the local engine before saving.
 - [ ] Prove a source of funds with Esplora and Bitcoin Core backends too.
 - [ ] Keep copies of the other sources the proof programs are built from:
   a16z's arkworks fork, ZeroOS with its musl archive, `reth`, and the
@@ -1239,8 +1244,9 @@ projections stay Python. Progress and remaining work for this slice:
   Today the path then starts there, so it shows a later year than it could.
 - [ ] Lock at once while a proof waits for a server that does not answer. It can
   take until that request times out (27 seconds measured).
-- [ ] Refuse a proof with unused bytes in it (up to 1.9 MB can hide there), and
-  keep the private ledger out of a core dump of `kassiber-proof`.
+- [x] Reject trailing bytes in the compressed proof program in both versions.
+- [x] Disable core dumps in `kassiber-proof` on Linux and macOS before reading input.
+- [ ] Protect private proof data from Windows crash dumps.
 - [ ] Put the hash of the browser checker into the signed release, so anyone
   can compare what kassiber.app serves.
 - [ ] Commission an outside audit of the proof system and the two programs

@@ -1,7 +1,7 @@
 //! The preview uses decorative artwork. Only the final export issues a code
 //! after Typst has laid out the complete document, including page numbers.
 use super::*;
-use kassiber_verify::pdf::{fill_slot, SLOT};
+use kassiber_verify::pdf::{fill_proof_slot, fill_slot, SLOT, VECTOR_SLOT};
 use std::io::Write;
 
 /// The document kind of Austria's tax form.
@@ -88,6 +88,7 @@ pub(super) fn final_document(
         let below = if funds { "" } else { &doc.period };
         replace(&mut copy, "below", s(below));
         replace(&mut copy, "proof", Value::Bool(true));
+        replace(&mut copy, "vector", Value::Bool(true));
         let deposit = facts.and_then(|facts| get(facts, "deposit"));
         if let Some(deposit) = deposit {
             replace(&mut copy, "deposit", deposit.clone());
@@ -184,16 +185,22 @@ fn render_export(
     let labels = crate::verify_qr::page_labels(doc);
     let error = |e: &str| AppError::new("internal_error", format!("PDF comparison failed: {e}"));
     let check = crate::check_image::issuer(false, &labels).map_err(error)?;
-    let at =
-        reserve(&mut rendered.bytes, replay).ok_or_else(|| error("unexpected renderer format"))?;
-    fill_slot(&mut rendered.bytes, at, check, proof).map_err(error)?;
+    let size = if proof { VECTOR_SLOT } else { SLOT };
+    let at = reserve(&mut rendered.bytes, replay, size)
+        .ok_or_else(|| error("unexpected renderer format"))?;
+    if proof {
+        fill_proof_slot(&mut rendered.bytes, at, check)
+    } else {
+        fill_slot(&mut rendered.bytes, at, check, false)
+    }
+    .map_err(error)?;
     Ok((rendered.bytes, rendered.pages.len()))
 }
 
 // Only for the in-process Typst renderer's classic xref output. Append a PDF
 // incremental update, preserving existing objects, tags, links and trailer.
 // Refuse format drift before publication. No received PDF enters this code.
-pub(super) fn reserve(pdf: &mut Vec<u8>, replay: &[u8]) -> Option<usize> {
+pub(super) fn reserve(pdf: &mut Vec<u8>, replay: &[u8], slot: usize) -> Option<usize> {
     let line = |b: &u8| b == &b'\n';
     let mut end = pdf.rsplit(line);
     if end.next()? != b"%%EOF" {
@@ -240,9 +247,9 @@ pub(super) fn reserve(pdf: &mut Vec<u8>, replay: &[u8]) -> Option<usize> {
     let page_offset = pdf.len() + 1;
     pdf.extend(update.as_bytes());
     let stream_offset = pdf.len();
-    write!(pdf, "{size} 0 obj\n<</Length {SLOT}>>\nstream\n").ok()?;
+    write!(pdf, "{size} 0 obj\n<</Length {slot}>>\nstream\n").ok()?;
     let at = pdf.len();
-    pdf.resize(at + SLOT, b' ');
+    pdf.resize(at + slot, b' ');
     pdf.extend(b"\nendstream\nendobj\n");
     let current = pdf.len();
     write!(pdf, "xref\n{id} 1\n{page_offset:010} 00000 n\r\n{size} 1\n{stream_offset:010} 00000 n\r\ntrailer\n{trailer}\nstartxref\n{current}\n%%EOF").ok()?;
@@ -297,7 +304,9 @@ mod tests {
                 assert!(rendered.off_page.is_empty());
                 assert_eq!(rendered.pages.len(), count);
                 let (proof_page, _) = export_pdf(&doc, &args).unwrap();
-                compare_pdf(&embedded_code(&proof_page).unwrap(), &proof_page).unwrap();
+                let proof_code = embedded_code(&proof_page).unwrap();
+                assert!(proof_code.starts_with("KPDF2."));
+                compare_pdf(&proof_code, &proof_page).unwrap();
             }
             doc.privacy_mode = false;
             let preview = preview_document(&doc).unwrap();
@@ -310,6 +319,7 @@ mod tests {
             assert_eq!(sheets[0].0, count);
             assert!(sheets[0].1.contains("data:image/png"));
             assert!(!sheets[0].1.contains("KPDF1."));
+            assert!(!sheets[0].1.contains("KPDF2."));
             let code = embedded_code(&bytes).unwrap();
             assert!(pdf_labels(&code)
                 .unwrap()

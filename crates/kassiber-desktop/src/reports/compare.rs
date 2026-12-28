@@ -43,6 +43,7 @@ enum Claim {
         fees: Option<String>,
         /// Germany's form, one line for each year.
         forms: Vec<Form>,
+        rows_checked: bool,
         unit: Option<String>,
     },
     /// Austria's tax form of one year.
@@ -164,6 +165,10 @@ fn proven(answer: &serde_json::Value) -> Option<Proven> {
                 figures,
                 fees,
                 forms: forms(checked)?,
+                rows_checked: checked["pdf_render"] == true
+                    && checked["financial_rows"]["scope"] == 1
+                    && checked["financial_rows"]["realized"] == 1
+                    && checked["financial_rows"]["holdings"] == 1,
                 unit,
             }
         }
@@ -476,6 +481,11 @@ pub(super) fn scene(app: &mut App, claim: serde_json::Value, result: serde_json:
         answer["checked"]["forms"] = serde_json::json!([{"year": year,
             "fields": [["172", "420.00"], ["174", "5,639.57"], ["176", "0.00"]]}]);
     }
+    if answer["claim"]["kind"] == "report" && answer["claim"]["year"].is_null() {
+        answer["checked"]["pdf_render"] = true.into();
+        answer["checked"]["financial_rows"] =
+            serde_json::json!({"scope":1,"realized":1,"holdings":1});
+    }
     let outcome = outcome(&answer);
     notify(app, outcome);
 }
@@ -636,6 +646,7 @@ fn facts(proven: &Proven, hidden: bool) -> Vec<Fact> {
             figures,
             fees,
             forms,
+            rows_checked,
             unit,
         } => {
             let currency = unit.as_ref().map(|unit| format!(" {unit}"));
@@ -652,6 +663,9 @@ fn facts(proven: &Proven, hidden: bool) -> Vec<Fact> {
                     }));
             }
             facts.push(fact(true, "proofFigures", lines));
+            if *rows_checked {
+                facts.push(fact(true, "proofRows", vec![say("proofInputs")]));
+            }
             if let Some(fees) = fees.as_ref().filter(|_| !hidden) {
                 let amount = format!("{}{currency}", local(fees));
                 facts.push(fact(false, "proofFees", vec![amount]));
@@ -756,6 +770,26 @@ mod tests {
             "checked":{"file":true,"pdf_render":true,"decimal_places":2,
                 "source":{"unit_label":"EUR"},"amounts":["37.04","49.38","\u{2212}12.34"],
                 "calculated_fields":["realized_proceeds","realized_cost_basis","realized_gain"]}})
+    }
+
+    #[test]
+    fn only_a_replayed_full_pdf_reports_checked_rows() {
+        let mut report = answer("report");
+        let checked = |r: &serde_json::Value| {
+            matches!(
+                proven(r).unwrap().claim,
+                Claim::Report {
+                    rows_checked: true,
+                    ..
+                }
+            )
+        };
+        assert!(!checked(&report));
+        report["checked"]["financial_rows"] =
+            serde_json::json!({"scope":1,"realized":1,"holdings":1});
+        assert!(checked(&report));
+        report["checked"]["pdf_render"] = false.into();
+        assert!(!checked(&report));
     }
 
     #[test]
@@ -980,7 +1014,7 @@ mod tests {
                 year: None,
             },
             program: vec![1],
-            programs: String::new(),
+            programs: kassiber_verify::proof::PROGRAMS.into(),
             signature: vec![],
             output: vec![0],
             proof: vec![1],
@@ -993,7 +1027,7 @@ mod tests {
         assert!(matches!(companion(&png), Outcome::PickExport(_)));
         assert_eq!(companion(&image(&code(8), &bytes)), Outcome::InvalidProof);
         let mut newer = bytes.clone();
-        newer[15] = b'2';
+        newer[15] = b'3';
         assert_eq!(companion(&image(&code(7), &newer)), Outcome::NewerProof);
         png[50] ^= 1;
         assert_eq!(companion(&png), Outcome::InvalidProof);

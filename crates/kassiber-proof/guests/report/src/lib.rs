@@ -1,12 +1,14 @@
-//! Kassiber's own tax engine over a private ledger. Only the totals leave it.
+//! The tax engine over a private ledger. Full PDFs also commit to the
+//! recalculated financial rows at their printed precision.
 
 extern crate alloc;
 
 use jolt::UntrustedAdvice;
 use kassiber_tax_core::{
     ledger::{
+        advice,
+        figures::calculate,
         realized::{answer, realized},
-        request::LedgerRequest,
     },
     ledger_typed, sequential,
 };
@@ -29,7 +31,8 @@ use bytes::Bytes;
 )]
 fn report(ledger: UntrustedAdvice<Bytes>, binding: [u8; 32], year: u16) -> String {
     let _ = binding;
-    let input: LedgerRequest = serde_json::from_slice(&ledger.0).expect("ledger");
+    let (input, display) = advice::decode(&ledger.0).expect("invalid private ledger");
+    assert!(year == 0 || display.is_none());
     let result = sequential(|| ledger_typed(&input))
         .ok()
         .expect("calculation refused");
@@ -38,12 +41,20 @@ fn report(ledger: UntrustedAdvice<Bytes>, binding: [u8; 32], year: u16) -> Strin
     let year = (year != 0).then_some(i32::from(year));
     let years = answer(&input, years, year).expect("totals");
     assert!(years.as_array().is_some_and(|years| !years.is_empty()));
-    to_string(&json!({
+    let mut output = json!({
         "engine": result.engine_version,
         "policy": input.policy.country,
         "method": input.policy.method,
         "pool_scope": input.policy.pool_scope,
         "years": years,
-    }))
-    .expect("totals")
+    });
+    if let Some(display) = display {
+        let rows = calculate(&input, &result, &display)
+            .expect("financial rows")
+            .encode()
+            .expect("rows");
+        let digest = jolt_inlines_sha2::Sha256::digest(&rows);
+        output["figures"] = json!(digest);
+    }
+    to_string(&output).expect("totals")
 }

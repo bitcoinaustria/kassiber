@@ -49,6 +49,19 @@ builds the helper, and the packaging scripts take it with `--proof` (CLI) and
 it a package works and offers no proofs. Making a proof needs no compiler,
 download or toolchain on the user's machine.
 
+For the native helper, the build uses Git and tar to extract `jolt-program`
+and `jolt-kernels` at the revision locked for both packages. The
+[host patches](../../crates/kassiber-proof/host/prepare.sh) decode disjoint
+ELF sections directly and evaluate independent chunks of bytecode in
+parallel. The script checks that Cargo selected both local copies, builds
+offline after fetching the locked dependencies and removes the copies on
+exit. Cargo hashes path dependencies before compiler path remapping. The
+copies therefore use a fixed directory under the Cargo target directory.
+Use separate `CARGO_TARGET_DIR` paths for concurrent builds of the same
+target. The browser build uses only the ELF reader. Neither build edits
+Cargo's checkout, the guest programs or the proof format. A direct Cargo
+build uses the original Jolt code for independent comparisons.
+
 ## Files beside the executable
 
 Everything else the backend needs is compiled in with `include_str!` /
@@ -194,7 +207,8 @@ describes. The following build inputs are fixed:
   (`openssl-src` offers no override), and Cargo hashes the absolute path of
   the desktop's out-of-workspace `crates/extension-sdk` and `crates/qr-frames` into their
   crate metadata;
-- the commit inputs, which come from the host because the image has no Git:
+- the commit inputs, which come from the host so a linked checkout works
+  even when its Git directory is outside the container mount.
   `SOURCE_DATE_EPOCH` is the commit time (vendored OpenSSL embeds a `built on:`
   stamp otherwise), and `KASSIBER_COMMIT`, the desktop's commit stamp, is
   exactly seven characters (`git rev-parse --short` grows in a clone where

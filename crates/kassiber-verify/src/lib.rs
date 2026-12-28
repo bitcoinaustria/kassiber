@@ -25,7 +25,11 @@ pub const VERIFY_LINK: &str = "https://kassiber.app/verify/#";
 /// and the original offline payloads are supported.
 fn payload(text: &str) -> Result<&str> {
     let data = text.strip_prefix(VERIFY_LINK).unwrap_or(text);
-    if data.len() > 512 || !(data.starts_with("KFILE1.") || data.starts_with("KPDF1.")) {
+    if data.len() > 512
+        || !["KFILE1.", "KPDF1.", "KPDF2."]
+            .iter()
+            .any(|prefix| data.starts_with(prefix))
+    {
         return Err("unsupported Kassiber code");
     }
     Ok(data)

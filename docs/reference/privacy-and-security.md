@@ -18,7 +18,13 @@ current behavior, not a long-term contract.
 
 An ordinary export makes no proof. On request, a [Kassiber Proof](kassiber-proof.md)
 of a tax report discloses the country's rules, the method and, for each tax
-year, proceeds, cost basis, gain and what paid network fees realized. A proof
+year, proceeds, cost basis, gain and what paid network fees realized. A full
+version 2 PDF also exposes a digest of its displayed financial rows, after
+redaction. The helper receives the local quotes, account and custody mapping
+and observed transaction amounts privately over the same in-memory pipe.
+For Swiss reports this includes cached year-end valuations, annual net income
+and the financing and hedging declarations used in the KS 36 calculation.
+It makes no price requests. A proof
 of a source of funds discloses the deposit, its amount, how many transactions
 lead to it, how many of them the path begins with, how many links are the
 holder's own statement, how many inputs nothing explains, and the oldest year.
@@ -27,14 +33,30 @@ signed message and a day before which all coins were in those wallets, in place
 of that year.
 Neither holds another transaction ID, address, public key, signature or amount. Both show
 the rough size of the calculation, as a power of two. The report around a proof
-shows what it always shows. Treat the original QR image like the report: it
-carries the proof.
+shows what it always shows. A PDF carries the proof in the file. The QR
+on its page opens the checker. For a spreadsheet or CSV archive, the
+companion PNG carries the proof, so share it as carefully as the report.
 
-Making and checking a proof stays on the computer. The program
+Making and checking a proof stays on the computer. For a requested tax
+report proof, Kassiber starts a fresh CPU helper while rendering the file.
+At this point it sends only the built-in program name `report`. The helper
+receives the ledger only after the file matches the local calculation.
+A separate checker loads its own copy of the public program during proving.
+It receives only the program name and bytes, public input, output and proof.
+The checker rejects a program that differs from the one it prepared. An
+abandoned export stops both processes. No helper stays open between exports.
+The packaged helpers use the CPU.
+
 `kassiber-proof` receives the private data over a pipe, never in a file, an
-argument or an error text, and has no network code. It ends when Kassiber
-ends, when the app is locked and when the book is closed; an unfinished export
-leaves no file. A source of funds needs transactions and block headers the
+argument or an error text, and has no network code. On Linux and macOS the
+helper sets both core file size limits to zero before it reads input. On Linux
+it also disables process dumps to system collectors. If either required
+operation fails, the helper exits before reading the pipe. Windows crash dump
+settings are unchanged. These limits apply only to the helper process.
+The helper stops when Kassiber exits, the app locks or the book closes.
+This also applies while it verifies the proof it just made. The app checks
+again for cancellation after the final book read and before publication.
+An unfinished export leaves no file. A source of funds needs transactions and block headers the
 book does not hold; see the table under
 [external requests](#external-requests-complete-list). On Linux,
 `scripts/check-packaged-cli-no-egress.sh` blocks sockets and watches DNS calls
@@ -68,10 +90,10 @@ randomized checksum and its labels: tax country, report type, Kassiber
 version and commit. Anyone with the code can test candidate files.
 
 The Astro verifier in kassiber-marketing compares selected files in the tab.
-Camera access begins only on an explicit scan. No report, camera frame,
-proof or result is uploaded. A website operator controls the delivered
-code. For sensitive material use an independently reviewed offline copy
-and a bare QR generated with `--offline`.
+It reads PDFs and companion QR images directly, without requesting camera
+access. No report, image, proof or result is uploaded. A website operator
+controls the delivered code. For sensitive material use an independently
+reviewed offline copy and a bare QR generated with `--offline`.
 
 ## The big gotcha: not running your own node
 

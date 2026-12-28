@@ -87,13 +87,13 @@ the signature is built into every package. It has a namespace of its own,
 round.
 
 A new signature is needed only when the list
-`crates/kassiber-verify/data/programs-v1.txt` changes. First
+`crates/kassiber-verify/data/programs-v2.txt` changes. First
 [rebuild the programs](kassiber-proof.md#building) and compare them with the
 list. Then sign it on the signing workstation and commit the result:
 
 ```bash
 ssh-keygen -Y sign -n kassiber-proof -U -f ~/.ssh/kassiber-release.pub \
-  crates/kassiber-verify/data/programs-v1.txt
+  crates/kassiber-verify/data/programs-v2.txt
 crates/kassiber-proof/guests/check-signature.sh
 ```
 

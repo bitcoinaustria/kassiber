@@ -172,16 +172,25 @@ class ReleaseWorkflowPerformanceAndSafetyTest(unittest.TestCase):
 
         # proof-programs uploads the checked guest ELFs immediately without running
         # the 13-minute host proof test suite; proof-exports runs both test suites
-        # sequentially against the same KASSIBER_PROOF_PROGRAMS path so it only
-        # compiles crates/kassiber-proof once.
+        # against the same guests, first directly and then via the packaged helper.
         self.assertNotIn("cargo test", proof_programs)
         self.assertIn("name: kassiber-proof-programs", proof_programs)
         self.assertIn("needs: proof-programs", proof_exports)
         self.assertIn("name: Run, prove and change them", proof_exports)
         self.assertIn("name: Export, open again and change them", proof_exports)
-        self.assertEqual(
-            proof_exports.count('KASSIBER_PROOF_PROGRAMS="$PWD/build/proof-programs"'),
-            2,
+        self.assertIn(
+            'KASSIBER_PROOF_PROGRAMS="$PWD/build/proof-programs" cargo test', proof_exports
+        )
+        self.assertRegex(
+            proof_exports,
+            r'scripts/build-proof\.sh [^\n]*--programs build/proof-programs\s*\\?\s*'
+            r'--output "\$RUNNER_TEMP/proof-bin"',
+        )
+        self.assertIn(
+            'KASSIBER_PROOF_TEST="$RUNNER_TEMP/proof-bin/kassiber-proof"', proof_exports
+        )
+        self.assertIn(
+            'guests/check.sh --helper "$proof"', build_cli
         )
 
         # build-proof compiles kassiber-proof per OS once guest ELFs are ready.

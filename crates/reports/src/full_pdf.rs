@@ -326,7 +326,40 @@ pub(super) fn pdf_document(
     } else {
         Vec::new()
     };
-    let model = model(conn, workspace, profile, args, sources)?;
+    let mut model = model(conn, workspace, profile, args, sources)?;
+    if truthy(value(args, "_proof")) {
+        replace(&mut model, "_proof", Value::Bool(true));
+        // The guest sums decimal amounts before display rounding. Keep the
+        // original model for the legacy CSV, spreadsheet and plain PDF paths.
+        let balances =
+            full_csv::aggregate_balances(artifact_csv::list(value(&model, "portfolio")), true)?;
+        replace(&mut model, "balances", Value::List(balances));
+        // A recipient can redraw the chart from the printed rows alone.
+        // Use the display precision for its coordinates as well as its labels.
+        let mut history = value(&model, "history").clone();
+        if let Value::List(rows) = &mut history {
+            for row in rows {
+                for key in ["market_value", "cumulative_cost_basis", "quantity"] {
+                    if matches!(value(row, key), Value::Null) {
+                        continue;
+                    }
+                    let places = if key == "quantity" {
+                        if !kassiber_store::assets::is_bitcoin(&text(row, "asset")) {
+                            continue;
+                        }
+                        8
+                    } else {
+                        2
+                    };
+                    let number = report_design::from_float(value(row, key))
+                        .to_fixed_places(places, kassiber_pydecimal::Rounding::HalfEven)
+                        .map_err(arithmetic)?;
+                    replace(row, key, s(number));
+                }
+            }
+        }
+        replace(&mut model, "history", history);
+    }
     let mut design = report_design::full(&model);
     if privacy_mode(args) {
         design.apply_privacy_mode_for(&wealth::wallet_custody_map(conn, &text(profile, "id"))?);

@@ -40,8 +40,19 @@ development. Neither tool ships in Kassiber.
 [Akita](https://github.com/LayerZero-Labs/akita) (MIT or Apache-2.0) as the
 proof system, a16z's fork of [arkworks](https://github.com/a16z/arkworks-algebra)
 (MIT or Apache-2.0) for curve arithmetic, bincode and postcard (MIT or
-Apache-2.0) for bounded encodings and tempfile for the public tables. The
-standard library provides no zero-knowledge virtual machine. To check a
+Apache-2.0) for bounded encodings and tempfile for the public tables.
+The [native helper](crates/kassiber-proof/host/prepare.sh) applies two local
+patches to Jolt's pinned source. They read fully backed code sections directly
+and divide bytecode evaluation among Jolt's existing Rayon workers. Git and
+tar extract the sources at build time. Neither ships with the helper.
+The lockfile also lists its optional embedded-io 0.4 and 0.6 dependencies
+(MIT or Apache-2.0). On Linux and macOS the helper uses the already bundled
+`rustix` (MIT or Apache-2.0)
+for safe access to core dump controls unavailable in the standard library.
+The standard library provides no zero-knowledge virtual machine. Both proof
+programs use Jolt's existing SHA-256 implementation (`jolt-inlines-sha2`,
+MIT). Its VM instructions let the tax program hash the printed financial
+rows within the proof's step limit. To check a
 wallet's signature and derive its addresses, the source-of-funds program uses
 Jolt's own secp256k1 arithmetic (`jolt-inlines-secp256k1`, MIT or Apache-2.0),
 the only one the virtual machine runs fast, and RustCrypto's `ripemd` and
@@ -50,8 +61,8 @@ the standard library has. Its tests derive the same keys with `bitcoin`
 (CC0-1.0), which Kassiber already ships. The tax program
 links [ZeroOS](https://github.com/LayerZero-Labs/ZeroOS) (MIT or Apache-2.0)
 and [musl](https://musl.libc.org) (MIT) as its C library. The proof programs
-travel inside every proof. The browser build applies
-`crates/kassiber-proof/browser/akita-32-bit.patch` to Akita.
+travel inside every proof. The browser build uses the same ELF reader
+patch and applies `crates/kassiber-proof/browser/akita-32-bit.patch` to Akita.
 `crates/kassiber-verify` reads the file format with miniz_oxide (MIT, Zlib or
 Apache-2.0) for the compressed program and ssh-key (Apache-2.0 or MIT) for
 offline SSH signatures. quircs (MIT) reads QR codes and qr_code (MIT or
@@ -167,6 +178,7 @@ third-party package or runtime requirement is added.
 | `windows-native-keyring-store` | `1.0.0` | Windows user-scope credential backend for AI provider API keys and Python-compatible CLI remembered unlock | MIT OR Apache-2.0 |
 | `zbus-secret-service-keyring-store` | `1.0.0` | Explicit Linux Secret Service backend for AI provider API keys and Python-compatible CLI remembered unlock; runtime use is isolated behind `kassiber-secrets/native-keyring`, keeping D-Bus/Tokio out of core-only builds; avoids kernel-keyutils fallback | MIT OR Apache-2.0 |
 | `num-bigint` / `num-integer` / `num-traits` | `0.4` / `0.1` / `0.2` | Arbitrary-precision coefficients for the CPython-compatible decimal type (`crates/pydecimal`) the tax engine and the backend crates share, and Python's unbounded ints in `crates/pyjson` | MIT OR Apache-2.0 |
+| `postcard` | `1` with `alloc` | Encodes the private tax ledger for Jolt. Serde JSON repeats field names inside the VM, and the standard library lacks a compact typed codec. | MIT OR Apache-2.0 |
 | `serde` / `serde_json` | `1.0.228` / `1` | JSON request/response documents and storage manifests at the tax and custody Python boundary; wallet CLI config intake reuses the locked arbitrary-precision parser because the standard library has no JSON parser; persisted Python text uses `kassiber-pyjson`; custody enables arbitrary integers and correctly rounded float parsing; its CPython codec preserves raw object order; the existing `raw_value` feature retains unported local snapshot fragments during the typed migration, with no new package or lockfile dependency | MIT OR Apache-2.0 |
 | `fancy-regex` | `0.20` | Backtracking regexes (over `regex-automata`/`regex-syntax`) for redaction and partition public-watch-material projections, which need lookbehind and lookahead; local attachment filename sanitization reuses the same frozen CPython Unicode class; the provider broker's JavaScript-compatible error redaction needs its backreference | MIT |
 | `age` | `0.12` | In-process streaming passphrase encryption for partition and `.kassiber` backups, compatible with Python's pyrage format | MIT OR Apache-2.0 |

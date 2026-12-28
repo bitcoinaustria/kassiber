@@ -18,7 +18,7 @@ pub fn scan(width: &str, height: &str, pixels: &[u8]) -> Result<String> {
 
 /// What the sender wrote into a code. None of it is proven.
 pub fn labels(code: &str) -> Result<Value> {
-    let pdf = code.starts_with("KPDF1.");
+    let pdf = pdf::is_pdf_code(code);
     let (folder, labels) = if pdf {
         (false, pdf::pdf_labels(code)?)
     } else {
@@ -53,7 +53,7 @@ fn number<const N: usize>(input: &mut impl Read) -> Result<Option<[u8; N]>> {
 /// path, its size and its bytes, so a file of any size needs little memory.
 pub fn compare(code: &str, input: &mut impl Read) -> Result<()> {
     const CHANGED: &str = "the file does not match";
-    let whole = code.starts_with("KPDF1.");
+    let whole = pdf::is_pdf_code(code);
     let mut check = (!whole).then(|| ExportCheck::parse(code)).transpose()?;
     let mut document = Vec::new();
     let mut files = 0;
@@ -101,6 +101,28 @@ mod tests {
         out.extend((bytes.len() as u64).to_le_bytes());
         out.extend(bytes);
         out
+    }
+
+    #[test]
+    fn both_pdf_versions_accept_a_scan_and_the_original_document() {
+        for size in [pdf::SLOT, pdf::VECTOR_SLOT] {
+            let mut bytes = vec![b' '; size + 60];
+            bytes[..5].copy_from_slice(b"%PDF-");
+            let check = ExportCheck::create(false, &[4; 16], "gb|full-report|1.0|abcdef0").unwrap();
+            if size == pdf::SLOT {
+                pdf::fill_slot(&mut bytes, 50, check, true).unwrap();
+            } else {
+                pdf::fill_proof_slot(&mut bytes, 50, check).unwrap();
+            }
+            let code = pdf::embedded_code(&bytes).unwrap();
+            let url = format!("{}{code}", kassiber_verify::VERIFY_LINK);
+            for input in [&code, &url] {
+                assert_eq!(labels(input).unwrap()["pdf"], true);
+                compare(input, &mut &frame("", &bytes)[..]).unwrap();
+            }
+            bytes[40] ^= 1;
+            assert!(compare(&code, &mut &frame("", &bytes)[..]).is_err());
+        }
     }
 
     #[test]

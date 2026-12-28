@@ -7,6 +7,10 @@ fn number(row: &Value, key: &str) -> f64 {
     py_str(value(row, key)).parse().unwrap_or(0.0)
 }
 pub(super) fn aggregate(portfolio: &[Value]) -> Result<Vec<Value>> {
+    aggregate_balances(portfolio, false)
+}
+
+pub(super) fn aggregate_balances(portfolio: &[Value], exact: bool) -> Result<Vec<Value>> {
     let mut grouped: Vec<Value> = Vec::new();
     for row in portfolio {
         let index = grouped.iter().position(|r| {
@@ -24,7 +28,12 @@ pub(super) fn aggregate(portfolio: &[Value]) -> Result<Vec<Value>> {
             // value unknown (`null`), never understated.
             let known = |row: &Value| !matches!(get(row, key), Some(Value::Null));
             let sum = if known(&grouped[index]) && known(row) {
-                Value::Float(number(&grouped[index], key) + number(row, key))
+                if exact {
+                    let previous = decimal(value(&grouped[index], key))?;
+                    s(add(&previous, &decimal(value(row, key))?)?.to_string())
+                } else {
+                    Value::Float(number(&grouped[index], key) + number(row, key))
+                }
             } else {
                 Value::Null
             };
@@ -38,7 +47,7 @@ pub(super) fn aggregate(portfolio: &[Value]) -> Result<Vec<Value>> {
         )
     });
     for row in &mut grouped {
-        // Python round-trips the summed quantity float through Decimal(str()).
+        // Legacy exports round-trip the summed float through Decimal(str()).
         let msat = decimal(value(row, "quantity"))?
             .mul(&Decimal::from(100_000_000_000_i64), &DECIMAL)
             .map_err(arithmetic)?;

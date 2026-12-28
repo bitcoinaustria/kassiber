@@ -727,6 +727,7 @@ pub fn proof_request(
     profile: kassiber_pyjson::Value,
     as_of: &str,
     year: Option<i32>,
+    display: Option<&kassiber_tax_core::ledger::figures::Display>,
 ) -> Result<Calculation, Refusal> {
     let snapshot = loader::load_read_snapshot(conn, profile, as_of)
         .map_err(load_error)?
@@ -742,8 +743,8 @@ pub fn proof_request(
             ));
         }
         let request = request.ok_or_else(|| Refusal::new("AppError", "no ledger"))?;
-        let ledger = ledger_request::request_json(request).into_bytes();
-        let typed: LedgerRequest = serde_json::from_slice(&ledger)
+        use serde::Deserialize;
+        let typed = LedgerRequest::deserialize(request)
             .map_err(|_| Refusal::new("AppError", "invalid ledger"))?;
         let refused = || Refusal::new("AppError", "no totals");
         let years = realized(&typed, response).map_err(|_| refused())?;
@@ -751,13 +752,22 @@ pub fn proof_request(
         if years.as_array().is_none_or(Vec::is_empty) {
             return Err(Refusal::new("AppError", "nothing was realized"));
         }
-        Ok(Calculation {
-            ledger,
-            totals: json!({
-                "policy": typed.policy.country,
-                "method": typed.policy.method,
-                "years": years,
-            }),
-        })
+        let mut totals = json!({
+            "engine": response.engine_version,
+            "policy": typed.policy.country,
+            "method": typed.policy.method,
+            "pool_scope": typed.policy.pool_scope,
+            "years": years,
+        });
+        if let Some(display) = display {
+            use bitcoin_hashes::{sha256, Hash};
+            let mut rows = kassiber_tax_core::ledger::figures::calculate(&typed, response, display)
+                .map_err(|_| refused())?;
+            let bytes = rows.encode().map_err(|_| refused())?;
+            totals["figures"] = json!(sha256::Hash::hash(&bytes).to_byte_array());
+        }
+        let ledger =
+            kassiber_tax_core::ledger::advice::encode(typed, display).map_err(|_| refused())?;
+        Ok(Calculation { ledger, totals })
     })
 }
