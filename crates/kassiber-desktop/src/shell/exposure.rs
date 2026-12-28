@@ -88,7 +88,10 @@ fn page(app: &App, section: &'static str) -> &'static str {
 pub(super) fn open(app: &mut App, section: &'static str, b: &Backend) {
     app.shell.popup = None;
     let page = page(app, section);
-    if b.net_kind == Net::Fx {
+    if b.kind.as_deref() == Some("bitcoinrpc") {
+        crate::core_status::choose_saved(app, &b.id);
+        crate::settings::open_section(app, page);
+    } else if b.net_kind == Net::Fx {
         crate::settings::open_section(app, page);
     } else {
         crate::settings::open_server(app, page, b);

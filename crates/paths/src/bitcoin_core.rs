@@ -1,9 +1,45 @@
 //! Where Bitcoin Core keeps its data folder, and which cookie files belong to
-//! one. Local path rules only; nothing here opens a connection.
+//! one. Also handles the local comparison of saved Core routes. No network I/O.
 use super::{
     canonicalize, canonicalize_allow_missing, core_storage::local_path, Context, Platform,
 };
 use std::path::{Path, PathBuf};
+
+/// Compare Core routes as shown in the backend list, without ever including
+/// proxy credentials. Reject hidden URL components instead of allowing a
+/// different RPC path or query to inherit a selection.
+pub fn status_route(url: &str, proxy: &str) -> Option<(String, String)> {
+    fn location(raw: &str, proxy: bool) -> Option<String> {
+        if raw.contains(['\\', '?', '#']) || raw.chars().any(char::is_control) {
+            return None;
+        }
+        let (scheme, rest) = match raw.split_once("://") {
+            Some((scheme, rest)) => (format!("{}://", scheme.to_ascii_lowercase()), rest),
+            None if proxy => (String::new(), raw),
+            None => return None,
+        };
+        let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+        let (prefix, host) = match authority.rsplit_once('@') {
+            Some((_, host)) if proxy => ("redacted@", host),
+            Some(_) => return None,
+            None => ("", authority),
+        };
+        if host.is_empty() || host.contains('%') || (proxy && !matches!(path, "" | "/")) {
+            return None;
+        }
+        let path = if proxy { "" } else { path };
+        Some(format!(
+            "{scheme}{prefix}{}{path}",
+            host.to_ascii_lowercase()
+        ))
+    }
+    let proxy = if proxy.is_empty() {
+        String::new()
+    } else {
+        location(proxy, true)?
+    };
+    Some((location(url, false)?, proxy))
+}
 
 impl Context {
     /// Core's default data folders on this platform (`GetDefaultDataDir`), then

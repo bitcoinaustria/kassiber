@@ -1082,7 +1082,12 @@ pub fn readiness(
             let blocking = blockers.is_empty() || blockers.iter().any(|b| b.blocking);
             // A refresh can fail before the source records a persistent
             // blocker. Review only knows stored facts, so offer repair here.
-            let destination = if first.is_some_and(|b| b.id == "sync_failed") {
+            let destination = if first.is_some_and(|b| {
+                matches!(
+                    b.id.as_str(),
+                    "sync_failed" | "no_wallets" | "no_transactions"
+                )
+            }) {
                 "/connections"
             } else {
                 "/review"
@@ -1460,6 +1465,26 @@ mod tests {
             .detail,
             "3 quarantined items should be resolved before filing."
         );
+    }
+
+    #[test]
+    fn missing_sources_link_to_wallets() {
+        for id in ["no_wallets", "no_transactions"] {
+            let core = CoreReadiness::parse(
+                &json!({"ready":false,"blockers":[{"id":id,"severity":"blocking"}]}),
+            );
+            let got = readiness(
+                &generic(),
+                2.,
+                2025,
+                Some(&complete()),
+                false,
+                0,
+                &core,
+                &[],
+            );
+            assert_eq!(got.href, Some("/connections"));
+        }
     }
 
     #[test]

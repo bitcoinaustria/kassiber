@@ -482,8 +482,8 @@
   {
     "id": "core-reference-auth-replacement",
     "file": "crates/setup/src/backend_desktop.rs",
-    "find": "fields.retain(|(k, _)| !remove.iter().any(|r| *k == (*r).into()));",
-    "replace": "fields.retain(|_| true);",
+    "find": "!CORE_LOGIN.contains(&key.as_str())",
+    "replace": "!key.is_empty()",
     "expect_failing": [
       "core_reference_merge_replaces_endpoint_and_conflicting_auth"
     ],
