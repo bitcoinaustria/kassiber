@@ -1205,6 +1205,7 @@ pub fn read_for_ai(
                     "version",
                     "schema_version",
                     "database_encrypted",
+                    "upgrade_restore_points",
                     "current_workspace",
                     "current_profile",
                 ],

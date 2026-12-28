@@ -91,6 +91,12 @@ jobs:
           git merge-base --is-ancestor "$commit" origin/main
           mkdir incoming
           gh release download "$TAG" --dir incoming
+          if [ "$CANDIDATE" != true ]; then
+            object="$(git rev-parse "refs/tags/$TAG")"
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$object"
+            "$KASSIBER_RELEASE_TOOL" manifest source --version "$version" --commit "$commit" \
+              --tag-object "$object" --policy packaging/release/signing-policy.json --check-dir incoming
+          fi
           # Never rewrite a set whose manifest an operator has already signed.
           test -z "$(find incoming -name '*.sig' -print -quit)"
           if [ -n "$BUILD_RUN_ID" ]; then
@@ -227,6 +233,7 @@ jobs:
             test -z "$remote_tag"
           else
             test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$COMMIT"
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$(git rev-parse "refs/tags/$TAG")"
           fi
           asset_names="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
           test -z "$(printf '%s\n' "$asset_names" | sed -n '/\.sig$/p')"
