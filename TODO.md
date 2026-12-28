@@ -715,6 +715,10 @@ starts from `0d4fbc28`; the complete service slice remains open.
   independent attachment identities. Keep explicit exports portable.
 - [x] Share verified attachment copies across compatible restore points, show
   total storage and retain recovery metadata before database migrations.
+- [ ] Let a plaintext restore-point import resume after its process was killed
+  (#1253 Codex P2). The installer's journal and staged files stay in the new
+  project, whose emptiness check then refuses the retry. Until then recover
+  into another empty project; the restore point itself is untouched.
 - [ ] Consider attachment content hashes in a future backup format/product
   change. The current Python-compatible manifest records only file counts;
   this Rust port deliberately retains that behavior.
