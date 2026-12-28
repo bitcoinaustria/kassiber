@@ -15,6 +15,9 @@ pub(super) const PROVIDER: Provider = Provider::new(
 );
 
 fn decode(r: &Input<'_>) -> Checked<Event> {
+    if r.get("transaction hash").is_empty() {
+        return Err(STATUS);
+    }
     let ty = r.key("type");
     let kind = movements::transfer(&ty);
     let at = r.get("date (utc)");

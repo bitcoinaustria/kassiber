@@ -39,16 +39,16 @@ pub(super) fn check_net_amount(gross: &str, charge: &str, received: &str) -> Che
 
 pub(super) fn oriented<'a>(event: &'a Event, side: &str) -> Checked<(&'a Leg, &'a Leg)> {
     let (incoming, outgoing) = legs(event)?;
-    match side {
-        "buy" | "buy_limit" => Ok((incoming, outgoing)),
-        "sell" | "sell_limit" => Ok((outgoing, incoming)),
-        _ => Err(KIND),
-    }
+    Ok(if trades::purchase(side)? {
+        (incoming, outgoing)
+    } else {
+        (outgoing, incoming)
+    })
 }
 
 pub(super) fn total(event: &Event, quote: &Leg, side: &str, total: &str) -> Checked<()> {
     let fee = event.fee.as_ref().map_or("0", |l| l.qty.as_str());
-    let op = if side == "buy" { '+' } else { '-' };
+    let op = if trades::purchase(side)? { '+' } else { '-' };
     equal(
         &calc(&decimal(&quote.qty)?, op, &decimal(fee)?)?,
         &decimal(unsigned(total)?)?,

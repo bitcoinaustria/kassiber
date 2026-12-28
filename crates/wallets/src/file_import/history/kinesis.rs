@@ -24,9 +24,12 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
     let event = trades::trade(
         &r.key("transaction_type"),
         r.get("datetime"),
-        r.leg("amount", "amount_currency")?,
-        r.leg("total", "trade_price_currency")?,
-        r.fee("fee", "fee_currency")?,
+        leg(&trades::ungroup(r.get("amount"))?, r.get("amount_currency"))?,
+        leg(
+            &trades::ungroup(r.get("total"))?,
+            r.get("trade_price_currency"),
+        )?,
+        fee(&trades::ungroup(r.get("fee"))?, r.get("fee_currency"))?,
     )?;
     Ok(event.reference(r.get("transactions_id")))
 }
@@ -43,7 +46,7 @@ fn check(r: &Input<'_>, event: &Event) -> Checked<()> {
     }
     let price = "trade_price";
     if r.has(price) {
-        execution(base, quote, r.get(price))?;
+        execution(base, quote, &trades::ungroup(r.get(price))?)?;
     }
     Ok(())
 }

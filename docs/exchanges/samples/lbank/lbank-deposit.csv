@@ -1,2 +1,2 @@
 ID,Time,Token,Initial Quantity,Latest Quantity,Quantity,Type,Details,Remarks
-example,2024-01-03,BTC,0,1,1,Deposit,,
+example,2024-01-03 10:00:00 UTC0,BTC,0,1,1btc,Deposit,,

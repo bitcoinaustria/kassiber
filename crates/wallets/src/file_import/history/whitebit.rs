@@ -20,10 +20,16 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
     r.check("status", &["success"])?;
     let charge = cost(r.get("fee"), r.get("currency"))?;
     let kind = "deposit";
-    let at = r.get("updated at");
+    let raw = r.get("updated at");
+    let at = match raw.split_once("UTC") {
+        Some((day, clock)) if !clock.trim().is_empty() => {
+            format!("{}T{}Z", day.trim_end(), clock.trim_start())
+        }
+        _ => raw.to_owned(),
+    };
     movements::event(
         kind,
-        at,
+        &at,
         r.get("amount"),
         r.get("currency"),
         charge,

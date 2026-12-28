@@ -19,9 +19,12 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
     let amount = r.get("amount");
     let currency = r.get("currency");
     r.check("status", &["completed", "complete", "success"])?;
-    let credit = match r.key("transaction type").as_str() {
-        "deposit" => true,
-        "withdrawal" => false,
+    const SYSTEM: &str = "00000000-0000-0000-0000-000000000000";
+    let from = r.get("from account");
+    let to = r.get("to account");
+    let credit = match (r.key("transaction type").as_str(), from, to) {
+        ("deposit", SYSTEM, other) if !other.is_empty() && other != SYSTEM => true,
+        ("withdrawal", other, SYSTEM) if !other.is_empty() && other != SYSTEM => false,
         _ => return Err(KIND),
     };
     let event = legacy::movement(
