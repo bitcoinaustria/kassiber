@@ -199,7 +199,7 @@ const DEFERRED_ALLOWED: &[(&str, &str, &str)] = &[
     ),
     (
         "crates/workspace/src/balance_trace.rs",
-        "trace",
+        "walk",
         "read-only snapshot: one wallet's balance walk, its checkpoints and the input version, rolled back",
     ),
     (
