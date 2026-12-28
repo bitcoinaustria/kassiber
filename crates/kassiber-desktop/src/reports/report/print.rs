@@ -3000,7 +3000,7 @@ mod tests {
 
     fn book_with_pdf() -> (App, std::path::PathBuf, std::path::PathBuf) {
         let mut app = summary_app();
-        let root = crate::persist::file::temp_dir("print");
+        let root = tempfile::tempdir().unwrap().keep();
         let folder = root.join("exports/reports");
         std::fs::create_dir_all(&folder).unwrap();
         let file = folder.join("summary.pdf");

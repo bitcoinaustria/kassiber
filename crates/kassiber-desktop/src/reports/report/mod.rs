@@ -1299,7 +1299,7 @@ pub(crate) fn save_copy(app: &mut App, source: &Path, dest: &Path) -> Result<Str
         completed = dest.with_added_extension(source.extension().unwrap_or_default());
         // The native dialog did not ask about overwriting this different name.
         use crate::new_export::{SaveError, publish_new};
-        publish_new(
+        match publish_new(
             &completed,
             |file| {
                 let mut input = std::fs::File::open(&source)?;
@@ -1312,14 +1312,22 @@ pub(crate) fn save_copy(app: &mut App, source: &Path, dest: &Path) -> Result<Str
                 let _ = dir;
                 Ok(())
             },
-        )
-        .map_err(|e| match e {
-            SaveError::NotSaved(std::io::ErrorKind::AlreadyExists) => {
-                t("reports:files.error.exists")
+        ) {
+            Ok(()) => {}
+            Err(SaveError::DirectorySync) => {
+                // Publication succeeded. Carry the check code just as for a confirmed write.
+                app.toast(
+                    ToastTone::Warning,
+                    &t("reports:files.error.sync"),
+                    None,
+                    None,
+                );
             }
-            SaveError::NotSaved(kind) => err("save", std::io::Error::from(kind)),
-            SaveError::DirectorySync => t("reports:files.error.sync"),
-        })?;
+            Err(SaveError::NotSaved(std::io::ErrorKind::AlreadyExists)) => {
+                return Err(t("reports:files.error.exists"));
+            }
+            Err(SaveError::NotSaved(kind)) => return Err(err("save", std::io::Error::from(kind))),
+        }
         completed.as_path()
     } else if source.is_file() {
         let ext = dest
