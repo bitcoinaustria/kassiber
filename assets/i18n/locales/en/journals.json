@@ -23,6 +23,27 @@
     },
     "retry": "Retry"
   },
+  "prices": {
+    "title": "Price check",
+    "description": "Compare stored unit prices with quotes from another local source. An explicit fiat total can determine the booked value. Select a row to inspect its price. Times in UTC.",
+    "filter": "Manual and approximate prices only",
+    "page": "Page {{page}}",
+    "transaction": "Transaction",
+    "source": "Price source",
+    "recorded": "Stored rate",
+    "comparison": "Other quote",
+    "difference": "Difference",
+    "manual": "Manual",
+    "coarse": "Approximate",
+    "swap": "From {{pair}}",
+    "unknown": "Unknown source",
+    "noQuote": "No other quote",
+    "open": "Inspect transaction price for {{date}}",
+    "noneFlagged": "No manual or approximate prices in the current journals.",
+    "empty": "No processed transactions with a recorded unit price.",
+    "stale": "Process journals to check prices against the latest transactions.",
+    "failed": "Could not load journal prices."
+  },
   "ledger": {
     "tabs": {
       "state": "State",

@@ -15,6 +15,14 @@ Wasabi history with matching watch keys and a current coin list can explain
 an own-wallet remix offline. Ask the owner about residuals or receipts.
 Never infer payments or other participants from the round.
 
+For **Journals → Price check**, call `ui.journals.events.list` with
+`{"price_check":{"offset":0,"flagged":false},"limit":10}`. Increase the offset
+by the page size while `hasMore` is true. Set `flagged` for manual or approximate
+prices only. This compares each stored unit rate to a different local source
+when available. A transaction with only a fiat total has no rate to check.
+A positive total can determine the booked value even when it differs from
+quantity times the stored rate. A difference alone does not justify a correction.
+
 ## Processing order
 
 Standard sequence:

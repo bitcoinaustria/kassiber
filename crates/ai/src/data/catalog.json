@@ -1323,6 +1323,21 @@
       "type": "string",
       "description": "Optional transaction id or txid filter."
      },
+     "price_check": {
+      "type": "object",
+      "description": "Instead of events, list recorded unit prices for processed transactions and the latest eligible local quote from another source. Omit transaction. Maximum 100 rows. A difference is not a pricing error by itself.",
+      "additionalProperties": false,
+      "properties": {
+       "offset": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "flagged": {
+        "type": "boolean",
+        "description": "Only manual or approximate prices."
+       }
+      }
+     },
      "limit": {
       "type": "integer",
       "minimum": 1,
