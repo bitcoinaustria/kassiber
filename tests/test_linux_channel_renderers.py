@@ -123,10 +123,10 @@ class LinuxChannelWorkflowTest(unittest.TestCase):
         self.assertIn('--signature "release/$manifest_name.sig"', workflow)
         self.assertNotIn('$manifest_name.asc', workflow)
         self.assertIn('gpg --batch --export-ssh-key "${archive_key_fingerprint}!"', workflow)
-        self.assertIn("git merge-base --is-ancestor HEAD origin/main", workflow)
+        self.assertIn('git merge-base --is-ancestor "refs/tags/$TAG^{commit}" origin/main', workflow)
         self.assertIn("LINUX_ARCHIVE_GPG_FINGERPRINT", workflow)
 
-    def test_publication_jobs_execute_against_the_verified_release_commit(self):
+    def test_publication_jobs_use_trusted_tooling_and_the_verified_tag(self):
         workflow = (
             ROOT / ".github/workflows/publish-linux-channels.yml"
         ).read_text(encoding="utf-8")
@@ -138,21 +138,23 @@ class LinuxChannelWorkflowTest(unittest.TestCase):
         )[0]
         nix = workflow.split("\n  nix:\n", 1)[1]
 
-        self.assertIn('echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"', prepare)
-        self.assertIn(
-            "release_commit: ${{ steps.release-ref.outputs.commit }}", prepare
-        )
+        self.assertIn('tag_object: ${{ steps.release-ref.outputs.tag_object }}', prepare)
+        self.assertIn('manifest source --version "$version"', prepare)
+        self.assertIn('manifest check-notes', prepare)
+        self.assertIn('ref: ${{ github.sha }}', prepare)
+        self.assertNotIn('ref: ${{ inputs.tag_name }}', prepare)
+        self.assertEqual(workflow.count("OBJECT: ${{ needs.prepare.outputs.tag_object }}"), 3)
         for job in (repositories, nix):
             kassiber_checkout = job.split(
                 "uses: actions/checkout@", 1
             )[1].split("\n      - ", 1)[0]
             self.assertIn(
-                "ref: ${{ needs.prepare.outputs.release_commit }}",
+                "ref: ${{ github.sha }}",
                 kassiber_checkout,
             )
 
         self.assertLess(
-            repositories.index("ref: ${{ needs.prepare.outputs.release_commit }}"),
+            repositories.index("ref: ${{ github.sha }}"),
             repositories.index('"$KASSIBER_RELEASE_TOOL" manifest policy'),
         )
 
@@ -202,7 +204,13 @@ class LinuxChannelWorkflowTest(unittest.TestCase):
         )
         self.assertIn("if: steps.release.outputs.draft == 'true'", workflow)
         self.assertIn('case "$actual_draft" in true|false)', workflow)
-        self.assertIn('cmp release-assets.json current-assets.json', workflow)
+        snapshot = (ROOT / "scripts/check-release-snapshot.sh").read_text(encoding="utf-8")
+        self.assertIn('cmp release-assets.json current-assets.json', snapshot)
+        self.assertIn('manifest check-notes --release-dir release', snapshot)
+        self.assertIn('git/ref/tags/$tag', snapshot)
+        self.assertEqual(workflow.count("bash scripts/check-release-snapshot.sh"), 3)
+        self.assertLess(workflow.index("bash scripts/check-release-snapshot.sh"), workflow.index("-F draft=false"))
+        self.assertGreater(workflow.rindex("bash scripts/check-release-snapshot.sh"), workflow.index("-F draft=false"))
         self.assertNotIn('gh release upload', workflow)
 
     def test_release_publish_rejects_tags_outside_main_history(self):
