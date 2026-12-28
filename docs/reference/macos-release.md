@@ -89,7 +89,8 @@ Preview the changelog section locally with `target/release/kassiber-release rele
 1. Review the versioned commit on main. [Sign the annotated tag](release-signing.md#creating-a-signed-release)
    and save its raw object ID and target commit before pushing. Keep the notes,
    source JSON and tag file with the packages. The notarizer compares the source JSON and tag
-   with the approved Git objects and rechecks the remote tag before promotion.
+   file with the tag as it is on GitHub at that moment and rechecks that tag before promotion.
+   It does not receive your saved IDs. Only the finalizer checks those, before publication.
    Unpublished candidates still have no tag. The existing `prerelease-binaries` workflow
    builds with locked dependencies and leaves a **draft**, never a public
    unsigned release. Branch/test builds remain workflow artifacts.

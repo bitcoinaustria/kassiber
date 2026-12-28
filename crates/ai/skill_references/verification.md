@@ -20,8 +20,11 @@ Users can check a local installer with `kassiber verify-download FILE` and
 the signed manifest and signature beside it. From Alpha.9 the manifest also
 covers the notes, source JSON and archived SSH-signed Git tag. Compare both
 signing fingerprints against independently obtained release keys and require
-the same authorized key. This authenticates source attribution and approved
-bytes. It does not establish reproducibility or verify the installed system.
+the same authorized key. This authenticates the approved bytes, including the
+source files. Whether the signed tag names that commit is a separate check
+that this skill cannot run. The user runs it from a trusted checkout: "Verify the
+source independently" in the Kassiber repository, `docs/reference/release-signing.md`.
+Neither check establishes reproducibility or verifies the installed system.
 
 Only quote authenticated release text. Older releases may have verified
 packages without authenticated notes. Respect backup warnings. The user

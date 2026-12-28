@@ -3662,7 +3662,3 @@ demo** ([demo book](docs/reference/demo.md)).
   shipped with the app, no request), as Cake Wallet does.
 - [ ] Loopback release-server test for a successful `update` check that
   exercises the signed release-notes block end to end.
-- [ ] Linux Install reports "installer opened" once `xdg-open` starts, even
-  when no program handles the `.deb`/`.rpm` and `xdg-open` then fails. Wait
-  for its exit status off the UI thread and show `open_failed` when it is not
-  zero (Codex review on #996).

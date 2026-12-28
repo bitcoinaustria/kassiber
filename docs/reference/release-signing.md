@@ -390,6 +390,10 @@ A hardware-backed key prints `ED25519-SK` and needs OpenSSH 8.2 or newer.
 `allowed_signers` holds only active keys; for a release a retired signer signed,
 write the line from their `.pub`:
 `release@kassiber namespaces="kassiber-release" <key type> <key>`.
+`ssh-keygen` does not know when a key was retired. Compare the version in the
+manifest with the last version the table above gives for that signer, and refuse
+a later one. Never add a key that was revoked as compromised, and delete it from
+any `allowed_signers` copy you kept.
 
 On Windows, use the OpenSSH client (Windows Settings → Optional features, or a
 current Win32-OpenSSH release if `ssh -V` reports older than 8.1). Run the
@@ -434,9 +438,11 @@ release it signed, take its line out of `allowed_signers`, and keep its `.pub`
 and table row with that version. Newer builds then accept its signature up to
 that version and refuse it for later ones.
 
-If a key or its vault is compromised, delete the signer from the policy
-instead: whoever holds the key can sign a manifest for any version, so
-`last_version` does not contain it. Publish a revocation notice through all
+If a key or its vault is compromised, delete the signer from the policy and from
+`allowed_signers` in the same commit instead (the policy loader refuses files that
+disagree): whoever holds the key can sign a manifest for any version, so
+`last_version` does not contain it. If it was the only active signer, add its
+replacement in that commit too. Publish a revocation notice through all
 independent channels, stop finalization, name every release that could be
 affected, and publish a new release signed by another key. Installed builds
 keep trusting a removed key until they are updated; there is no remote

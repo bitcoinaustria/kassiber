@@ -109,7 +109,7 @@ printf '%s\n' "$oid" > "$d/remote-tag"
 for f in release/*; do
   jq -n --arg name "${f##*/}" --arg digest "sha256:$(shasum -a 256 "$f" | awk '{print $1}')" \
     '{name:$name,size:5,digest:$digest}'
-done | jq -sc 'sort_by(.name) | to_entries | map({id:.key+1,name:.value.name,size:.value.size,digest:.value.digest})' > release-assets.json
+done | jq -sc 'sort_by(.name) | to_entries | map({id:(.key+1),name:.value.name,size:.value.size,digest:.value.digest})' > release-assets.json
 jq -n --arg tag "$tag" --rawfile body body.md --slurpfile assets release-assets.json \
   '{id:71,tag_name:$tag,draft:true,prerelease:true,body:$body,assets:$assets[0]}' > "$d/remote.json"
 before_announce() { bash "$snapshot_script" "$tag" 71 true true before-announce; }
