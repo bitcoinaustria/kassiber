@@ -406,6 +406,7 @@ pub(crate) fn attach(
     let url = value(args, "url");
     let mut label = value(args, "label");
     let mut media = value(args, "media_type");
+    let mut content = None;
     let (kind, name, relative, source, size, sha) = if truthy(&file) {
         let file = string(&file).ok_or_else(|| {
             if surrogate(&file) {
@@ -427,10 +428,20 @@ pub(crate) fn attach(
             .and_then(string)
             .or_else(|| path.file_name().and_then(|s| s.to_str()))
             .unwrap_or_default();
-        let (destination, relative) =
-            crate::attachments::storage(root, scope.profile_id, &id, name)?;
-        copied.push(destination.clone());
-        let (size, sha) = crate::attachments::hash(&path, Some(&destination))?;
+        content = crate::attachments::capture(conn, &path)?;
+        let (relative, size, sha) = if let Some(bytes) = content.as_deref() {
+            (
+                None,
+                bytes.len() as i64,
+                kassiber_store::evidence::digest(bytes),
+            )
+        } else {
+            let (destination, relative) =
+                crate::attachments::storage(root, scope.profile_id, &id, name)?;
+            copied.push(destination.clone());
+            let (size, sha) = crate::attachments::hash(&path, Some(&destination))?;
+            (Some(relative), size, sha)
+        };
         if !truthy(&media) {
             media = s(crate::mime::guess(name));
         }
@@ -440,7 +451,7 @@ pub(crate) fn attach(
         (
             "file",
             Some(name.to_owned()),
-            Some(relative),
+            relative,
             None,
             Some(size),
             Some(sha),
@@ -457,6 +468,7 @@ pub(crate) fn attach(
         ("url", None, None, Some(source), None, None)
     };
     conn.execute("INSERT INTO attachments(id,workspace_id,profile_id,transaction_id,attachment_type,label,original_filename,stored_relpath,source_url,media_type,size_bytes,sha256,created_at) VALUES(?,?,?,NULL,?,?,?,?,?,?,?,?,?)",params![id,scope.workspace_id,scope.profile_id,kind,sql(&label)?,name,relative,source,sql(&media)?,size,sha,now]).map_err(error)?;
+    crate::attachments::keep(conn, scope.profile_id, &id, content.as_deref())?;
     conn.execute("INSERT INTO external_document_attachments(document_id,attachment_id,created_at) VALUES(?,?,?)",params![text(&document,"id"),id,now]).map_err(error)?;
     Ok(dict([
         ("document_id", value(&document, "id")),

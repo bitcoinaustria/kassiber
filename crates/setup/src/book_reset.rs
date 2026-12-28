@@ -277,7 +277,24 @@ pub fn park_profile(
     timestamp: &str,
 ) -> Result<Vec<(String, i64)>> {
     let mut kept = Vec::new();
-    for (table, template, transaction_columns) in PARKED_TABLES {
+    // Binary originals stay in SQLCipher, never in the JSON decision payload.
+    if evidence_group(conn, kassiber_store::optional::MANAGED_EVIDENCE)? {
+        conn.execute(
+            "INSERT INTO parked_attachment_contents(attachment_id,profile_id,content)
+            SELECT c.attachment_id,c.profile_id,c.content FROM attachment_contents c
+            JOIN attachments a ON a.id=c.attachment_id AND a.profile_id=c.profile_id
+            WHERE c.profile_id=? AND a.transaction_id IS NOT NULL",
+            [profile_id],
+        )
+        .map_err(sql_error)?;
+    }
+    let links = (
+        "import_evidence_links",
+        "transaction_id IN ({TX})",
+        &["transaction_id"][..],
+    );
+    let extra = evidence_group(conn, kassiber_store::optional::IMPORT_EVIDENCE)?.then_some(&links);
+    for (table, template, transaction_columns) in PARKED_TABLES.iter().chain(extra) {
         if *table == kassiber_store::optional::LOAN_REPAYMENTS
             && !kassiber_store::optional::present(conn, table).map_err(storage_error)?
         {
@@ -397,8 +414,36 @@ pub fn has_state(conn: &Connection, profile_id: &str) -> Result<bool> {
     .map_err(sql_error)
 }
 
+fn evidence_group(conn: &Connection, group: &str) -> Result<bool> {
+    kassiber_store::optional::present(conn, group).map_err(|e| AppError::new(e.code, e.message))
+}
+
 /// `discard_profile`: the wipe-everything reset.
 pub fn discard_profile(conn: &Connection, profile_id: &str) -> Result<Vec<(String, i64)>> {
+    for (group, tables) in [
+        (
+            kassiber_store::optional::MANAGED_EVIDENCE,
+            &["parked_attachment_contents"][..],
+        ),
+        (
+            kassiber_store::optional::IMPORT_EVIDENCE,
+            &[
+                "import_evidence_links",
+                "import_sources",
+                "import_originals",
+            ][..],
+        ),
+    ] {
+        if evidence_group(conn, group)? {
+            for table in tables {
+                conn.execute(
+                    &format!("DELETE FROM {table} WHERE profile_id=?"),
+                    [profile_id],
+                )
+                .map_err(sql_error)?;
+            }
+        }
+    }
     let counts = vec![
         (
             "book_reset_transactions".to_owned(),
@@ -757,6 +802,23 @@ pub fn rebind_parked(conn: &Connection, profile_id: &str) -> Result<i64> {
                     return Err(sql_error(error));
                 }
                 Ok(_) => {}
+            }
+            if table == "attachments"
+                && evidence_group(conn, kassiber_store::optional::MANAGED_EVIDENCE)?
+            {
+                let id = values.iter().find(|(k, _)| k == "id").map(|(_, v)| v);
+                conn.execute(
+                    "INSERT INTO attachment_contents(attachment_id,profile_id,content)
+                    SELECT attachment_id,profile_id,content FROM parked_attachment_contents
+                    WHERE profile_id=? AND attachment_id=?",
+                    rusqlite::params![profile_id, id],
+                )
+                .map_err(sql_error)?;
+                conn.execute(
+                    "DELETE FROM parked_attachment_contents WHERE profile_id=? AND attachment_id=?",
+                    rusqlite::params![profile_id, id],
+                )
+                .map_err(sql_error)?;
             }
             conn.execute_batch("RELEASE SAVEPOINT book_reset_rebind")
                 .map_err(sql_error)?;

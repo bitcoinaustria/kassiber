@@ -14,6 +14,16 @@ Policy history and saved comparison revisions stay with the original book.
 A reset that keeps decisions preserves them. A full data wipe deletes
 them, while the active settings survive.
 
+Remembered column matchings use the settings key
+`import.table_match.profile.<id>`, with no new table or column. Older builds
+ignore it. It moves with a separated book. A full data wipe and deleting the
+book remove it.
+
+The settings key `import.holds.profile.<id>` keeps, for each row an import held
+for review, the transactions it may repeat. It follows the same rules. An older
+build ignores it, so including a held row there does not set the other one
+aside.
+
 The one-time
 `wasabi-owned-legs-v1` audit marks processed books with active Wasabi
 history on descriptor or xpub wallets stale for a rebuild. The check uses
@@ -1054,6 +1064,21 @@ null; this adds no database or product format. See the
 [uncovered numeric paths](r4-journal-pipeline.md#r4-10-uncovered-numeric-paths).
 
 ## Opt-in schema groups
+
+Encrypted projects create `managed_evidence` when storing a managed file
+or migrating an existing one. `attachment_contents` follows the attachment
+identity. A keep-decisions reset moves those bytes to
+`parked_attachment_contents` until the corresponding decision rebinds.
+The `import_evidence` group stores `import_originals` by profile and digest,
+`import_sources` by run and digest, and `import_evidence_links` for transactions
+including previously existing payments. After a [re-import](imports.md#re-importing-a-newer-export),
+an earlier run's `import_sources` row can point to a more complete export.
+`import_batches` retains the name and digest of the actual input. The book
+removes the old bytes only after the last source releases them.
+A full wipe clears the profile's
+evidence. Project separation transfers these tables. Network partition
+refuses profiles with binary evidence. Older Rust builds that do not know
+these groups refuse to open the project database after first use.
 
 The first successful [Bitcoin account group](desktop.md#bitcoin-account-groups)
 save creates `bitcoin_account_memberships` and `idx_bitcoin_accounts_group`

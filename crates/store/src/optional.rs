@@ -49,9 +49,13 @@ pub const BITCOIN_SIGNERS: &str = "bitcoin_signers";
 /// Indexes for the signer table. A book whose table predates them gets them
 /// on its next signer write.
 const BITCOIN_SIGNER_LOOKUP: &str = "bitcoin_signer_lookup";
+pub const MANAGED_EVIDENCE: &str = "managed_evidence";
+pub const IMPORT_EVIDENCE: &str = "import_evidence";
 /// Every group and the object whose presence marks it started.
 const GROUPS: &[(&str, &str)] = &[
     (LOAN_REPAYMENTS, "loan_repayments"),
+    (MANAGED_EVIDENCE, "attachment_contents"),
+    (IMPORT_EVIDENCE, "import_originals"),
     (BITCOIN_ACCOUNTS, "bitcoin_account_memberships"),
     (BITCOIN_SIGNERS, "bitcoin_signer_events"),
     (BITCOIN_SIGNER_LOOKUP, "idx_bitcoin_signer_txid"),

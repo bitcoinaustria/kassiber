@@ -7,7 +7,7 @@
 //! digest of what the user saw, after once-only consent. A rollback that
 //! would also delete reviewed work or detach custody links is the
 //! desktop's decision. A restricted provider never gets the recorded
-//! filename.
+//! filename or individual cell corrections.
 
 use kassiber_envelope::{dict, get, s, AppError};
 use kassiber_pyjson::{dumps, Key, Options, Value};
@@ -117,17 +117,25 @@ pub fn wallet_input_request(book: &mut dyn Book, arguments: &Value) -> Result<Va
     Ok(payload)
 }
 
-fn without_filename(value: &Value) -> Value {
-    match value {
-        Value::Dict(pairs) => Value::Dict(
-            pairs
-                .iter()
-                .filter(|(key, _)| *key != Key::from("source_filename"))
-                .cloned()
-                .collect(),
-        ),
-        other => other.clone(),
+fn restricted_run(value: &Value) -> Value {
+    let mut run = value.clone();
+    if let Value::Dict(fields) = &mut run {
+        fields.retain(|(key, _)| *key != Key::from("source_filename"));
+        // Applied numeric edits are cell values, even inside a column plan.
+        if let Some((_, Value::Dict(map))) = fields
+            .iter_mut()
+            .find(|(k, _)| *k == Key::from("column_map"))
+        {
+            if let Some((_, Value::Dict(plan))) =
+                map.iter_mut().find(|(k, _)| *k == Key::from("table_match"))
+            {
+                plan.retain(|(key, _)| {
+                    *key != Key::from("corrections") && *key != Key::from("repair")
+                });
+            }
+        }
     }
+    run
 }
 
 /// `_imports_list_ai_payload(conn, runtime, arguments)`: recorded filenames
@@ -143,7 +151,7 @@ pub fn list_for_ai(
         return Ok(payload);
     }
     let batches = match get(&payload, "batches") {
-        Some(Value::List(batches)) => batches.iter().map(without_filename).collect(),
+        Some(Value::List(batches)) => batches.iter().map(restricted_run).collect(),
         _ => Vec::new(),
     };
     Ok(dict([("batches", Value::List(batches))]))
@@ -186,6 +194,11 @@ fn reviewed_scope(book: &mut dyn Book, batch: &str) -> Result<(Value, String), T
             "custody_legs_detached",
             "rollback_detaches_custody_legs",
             "Rolling back would detach custody links. Review them locally after re-importing.",
+        ),
+        (
+            "import_originals_removed",
+            "rollback_removes_import_originals",
+            "Rolling back would delete the last saved copy of an import file. Review it locally.",
         ),
     ] {
         if !get(&reviewed, field).is_some_and(kassiber_envelope::truthy) {
@@ -292,9 +305,9 @@ pub fn rollback_for_ai(
         review(book, &batch)?
     };
     if !full_access {
-        payload = without_filename(&payload);
+        payload = restricted_run(&payload);
         if let Some(inner @ Value::Dict(_)) = get(&payload, "batch") {
-            let inner = without_filename(inner);
+            let inner = restricted_run(inner);
             kassiber_envelope::set(&mut payload, "batch", inner);
         }
     }
@@ -345,7 +358,10 @@ mod tests {
                         ("rolled_back", Value::Bool(true)),
                     ]))
                 }
-                ImportRuns::List(_) => unreachable!(),
+                ImportRuns::List(_) => Ok(dict([(
+                    "batches",
+                    Value::List(vec![get(&self.plan, "batch").unwrap().clone()]),
+                )])),
                 ImportRuns::InputVersion => Ok(Value::from(7)),
             }
         }
@@ -372,6 +388,38 @@ mod tests {
             ("input_version", Value::from(7)),
             ("plan_digest", s("reviewed-scope")),
         ])
+    }
+
+    #[test]
+    fn restricted_runs_keep_column_roles_but_never_cell_edits() {
+        let mapping = dict([(
+            "table_match",
+            dict([
+                ("columns", Value::List(vec![dict([("field", s("amount"))])])),
+                ("repair", s("private-digest")),
+                (
+                    "corrections",
+                    dict([("cells", Value::List(vec![dict([("value", s("9123.45"))])]))]),
+                ),
+            ]),
+        )]);
+        let mut book = Runs {
+            plan: plan(Value::Dict(Vec::new())),
+            rolled_back: false,
+        };
+        let batch = dict([("id", s("run-1")), ("column_map", mapping)]);
+        kassiber_envelope::set(&mut book.plan, "batch", batch);
+        let args = dict([("batch", s("run-1"))]);
+        let full = rollback_for_ai(&mut book, &args, true, false).unwrap();
+        let restricted = rollback_for_ai(&mut book, &args, false, false).unwrap();
+        assert_eq!(get(&restricted, "plan_digest"), get(&full, "plan_digest"));
+        assert!(format!("{full:?}").contains("9123.45"));
+        for value in [restricted, list_for_ai(&mut book, &args, false).unwrap()] {
+            let text = format!("{value:?}");
+            assert!(text.contains("amount"));
+            assert!(!text.contains("9123.45"));
+            assert!(!text.contains("private-digest"));
+        }
     }
 
     #[test]
@@ -407,7 +455,11 @@ mod tests {
 
     #[test]
     fn detached_links_alone_block_chat_rollback_even_with_current_consent() {
-        for field in ["custody_legs_detached", "checkpoint_attachments_detached"] {
+        for field in [
+            "custody_legs_detached",
+            "checkpoint_attachments_detached",
+            "import_originals_removed",
+        ] {
             let mut book = Runs {
                 plan: plan(Value::Dict(Vec::new())),
                 rolled_back: false,

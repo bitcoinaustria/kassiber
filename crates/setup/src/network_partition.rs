@@ -141,6 +141,15 @@ fn partition_snapshot(conn: &Connection, profile: &str, args: &Value) -> Result<
             "Select connections from this book for the partition",
         ));
     }
+    // The partition writer only transfers scalar fields. Refuse a lossy split.
+    for (group,sql) in [
+        (kassiber_store::optional::MANAGED_EVIDENCE,"SELECT 1 FROM attachment_contents WHERE profile_id=?1 UNION ALL SELECT 1 FROM parked_attachment_contents WHERE profile_id=?1 LIMIT 1"),
+        (kassiber_store::optional::IMPORT_EVIDENCE,"SELECT 1 FROM import_originals WHERE profile_id=? LIMIT 1"),
+    ] {
+        if kassiber_store::optional::present(conn,group).map_err(|e|AppError::new(e.code,e.message))? && !rows(conn,sql,[profile])?.is_empty() {
+            return Err(AppError::new("validation","Encrypted evidence cannot be split between networks. Keep this book intact."));
+        }
+    }
     // Bank-statement evidence is not split by network: refused, never
     // dropped or guessed (docs/reference/bank-statements.md).
     let bank = kassiber_store::optional::bank_statements_present(conn)

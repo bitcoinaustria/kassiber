@@ -99,6 +99,19 @@ impl ImportEntry {
         Ok(())
     }
 
+    /// Remove a verified regular file from its pinned directory. Used only
+    /// after durably storing and comparing the managed attachment's bytes.
+    pub fn unlink_verified_file(self) -> io::Result<()> {
+        self.reader()?;
+        let (parent, name) = self.parents.last().ok_or_else(refused)?;
+        nix::unistd::unlinkat(
+            parent.as_ref(),
+            name.as_os_str(),
+            nix::unistd::UnlinkatFlags::NoRemoveDir,
+        )?;
+        parent.sync_all()
+    }
+
     pub fn metadata(&self) -> io::Result<Metadata> {
         self.entry.metadata()
     }

@@ -27,6 +27,16 @@ impl Files {
         let mut files = stmt.query([profile]).map_err(sql_error)?;
         while let Some(file) = files.next().map_err(sql_error)? {
             let id: String = file.get(0).map_err(|_| mismatch())?;
+            if file
+                .get::<_, Option<String>>(1)
+                .map_err(|_| mismatch())?
+                .is_none()
+                && kassiber_store::evidence::attachment(db, profile, &id)
+                    .map_err(|_| mismatch())?
+                    .is_some()
+            {
+                continue;
+            }
             let relative: String = file.get(1).map_err(|_| mismatch())?;
             let name = relative
                 .strip_prefix(&format!("{profile}/"))

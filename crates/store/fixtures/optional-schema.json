@@ -8,6 +8,46 @@
       "CREATE TABLE loan_repayments (leg_id TEXT PRIMARY KEY NOT NULL REFERENCES loan_legs(id) ON DELETE CASCADE, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, transaction_id TEXT NOT NULL REFERENCES transactions(id) ON DELETE CASCADE, payment_msat INTEGER NOT NULL CHECK(typeof(payment_msat)='integer' AND payment_msat>0), interest_msat INTEGER NOT NULL CHECK(typeof(interest_msat)='integer' AND interest_msat BETWEEN 1 AND payment_msat))"
     ]
   ],
+  "managed_evidence": [
+    [
+      "table",
+      "attachment_contents",
+      "attachment_contents",
+      "CREATE TABLE attachment_contents (attachment_id TEXT PRIMARY KEY NOT NULL REFERENCES attachments(id) ON DELETE CASCADE, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, content BLOB NOT NULL)"
+    ],
+    [
+      "table",
+      "parked_attachment_contents",
+      "parked_attachment_contents",
+      "CREATE TABLE parked_attachment_contents (attachment_id TEXT PRIMARY KEY NOT NULL, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, content BLOB NOT NULL)"
+    ]
+  ],
+  "import_evidence": [
+    [
+      "index",
+      "idx_import_evidence_transaction",
+      "import_evidence_links",
+      "CREATE INDEX idx_import_evidence_transaction ON import_evidence_links(transaction_id)"
+    ],
+    [
+      "table",
+      "import_evidence_links",
+      "import_evidence_links",
+      "CREATE TABLE import_evidence_links (profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, batch_id TEXT NOT NULL REFERENCES import_batches(id) ON DELETE CASCADE, transaction_id TEXT NOT NULL REFERENCES transactions(id) ON DELETE CASCADE, row_sha256 TEXT, PRIMARY KEY(batch_id, transaction_id))"
+    ],
+    [
+      "table",
+      "import_originals",
+      "import_originals",
+      "CREATE TABLE import_originals (profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, sha256 TEXT NOT NULL, content BLOB NOT NULL, PRIMARY KEY(profile_id, sha256))"
+    ],
+    [
+      "table",
+      "import_sources",
+      "import_sources",
+      "CREATE TABLE import_sources (profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, batch_id TEXT NOT NULL REFERENCES import_batches(id) ON DELETE CASCADE, sha256 TEXT NOT NULL, filename TEXT NOT NULL, PRIMARY KEY(batch_id, sha256), FOREIGN KEY(profile_id, sha256) REFERENCES import_originals(profile_id, sha256))"
+    ]
+  ],
   "bitcoin_accounts": [
     [
       "index",

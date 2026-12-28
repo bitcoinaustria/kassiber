@@ -172,7 +172,7 @@ omits the original quantity, fee and total debit. The receipt omits wallet
 labels, balances, addresses, notes, Lightning payment hashes and provider
 IDs. Generating it makes no external request.
 
-**Open** hands a saved file or a managed attachment to the system's default
+**Open** hands a saved file or a filesystem attachment to the system's default
 application on request. That application has its own permissions and network
 policy.
 
@@ -933,8 +933,7 @@ until that process stops. `kassiber status` reports the effective root.
 **Moving a book.** The explicit move in [Manage books](desktop.md) creates
 a fresh encrypted database under a new public catalog name. The selected
 book keeps its history, tax settings, wallet data and evidence. Only files
-referenced by that book are copied, with size and digest checks. Files
-remain outside SQLCipher in the attachments directory. Shared servers,
+referenced by that book are copied, with size and digest checks. Database-backed attachments and import originals move inside SQLCipher. Shared servers,
 credentials from backend configuration, AI settings and shared rates (including
 manually entered rates) stay behind. The book keeps its Swiss KS 36 inputs,
 wallet sync times and transaction prices. The copy drops wallet backend
@@ -1147,8 +1146,19 @@ review and send only the required report and specific supporting evidence.
   information. The database holds the relative path, size, SHA-256 digest
   and links. Reusing an attachment makes an independent copy so removal
   cannot break another transaction. URL attachments remain literal references
-  in the database and are never fetched. Managed file contents are plaintext
-  unless the user protects the project directory with OS or volume encryption.
+  in the database and are never fetched. Unencrypted projects keep files here.
+  Encrypted projects store managed files up to 256 MiB in SQLCipher. On
+  authenticated startup Kassiber checks each legacy copy's path, size and
+  SHA-256, commits the encrypted bytes, and verifies them against the file
+  again before removing it. An interrupted cleanup retries on the next open.
+  Missing, changed, unsafe or oversized files cannot migrate automatically.
+  To keep the database within the 4 GiB backup member limit, evidence writes
+  reserve 256 MiB for other records. A legacy copy that does not fit remains
+  in the attachments folder. New evidence that would exceed this budget
+  stops the write before it commits.
+  Check attachment verification for remaining unencrypted files. Protect
+  this folder, old backups, snapshots and exports with disk encryption.
+  Removing a file does not erase copies or guarantee physical erasure.
 - `<state-root>/projects/<project>/exports/` — generated reports and handoff
   artifacts. These are plaintext user outputs and are outside SQLCipher.
   The exception is `exports/diagnostics/*.kassiber-replay`: replay bundles
@@ -1192,9 +1202,8 @@ personal financial data:
 - Kassiber reads only files the user downloaded and never connects to a bank
   (no FinTS/HBCI, PSD2 or aggregator); importing, matching and reporting
   open no connection.
-- The statement file is a managed attachment in the attachments directory,
-  outside SQLCipher like every attachment; protect it as you would the
-  statements. Its original file name is never stored or echoed.
+- The statement file follows the managed attachment storage rules above.
+  Its original file name is never stored or echoed.
 - Counterparty IBANs are stored masked only; the own account is stored in
   full, like addresses. Outputs show bank free text with every IBAN in it
   masked; other account numbers inside free text are not recognized.

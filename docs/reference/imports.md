@@ -1258,8 +1258,9 @@ coverage will change under the writer lock. Replacing an attachment or
 changing a custody link invalidates the plan even if counts stay the same.
 On `rollback_plan_stale`, review the fresh preview before confirming again.
 The desktop requests a new preview automatically. The assistant requires
-consent and blocks deletion of reviewed work, detachment of custody links
-and loss of checkpoint evidence links.
+consent and blocks deletion of reviewed work, detachment of custody links,
+loss of checkpoint evidence links and deletion of the last saved copy of
+an import file.
 See [onboarding with the assistant](#onboarding-an-unsupported-exchange-with-the-assistant).
 
 What a rollback does and does not remove:
@@ -1267,7 +1268,11 @@ What a rollback does and does not remove:
 - **Only rows the run created.** An import that *enriched* an existing
   transaction (added pricing, a note, a label) touched a row that predates the
   run, so that row stays. An import that inserted nothing records a run with
-  no members, so rolling it back deletes only the run record.
+  no members. Rolling it back removes the run and its evidence links.
+- **Saved originals.** The preview and receipt count copies that lose their
+  last reference in `import_originals_removed`. Restoring a missing file or
+  changing which runs share it can invalidate the preview. Files on disk
+  stay untouched.
 - **Dependent deletions.** The preview and receipt report rows removed by
   `ON DELETE CASCADE` in `also_removed`, including tags, attachments,
   metadata history, pairs and custody memberships.
@@ -1625,8 +1630,9 @@ Each applied import is an ordinary import run. The assistant can list runs
 consent, apply it (`ui.imports.rollback`, bound to the rollback plan's digest
 and the input version). If a rollback would delete reviewed work
 (`rollback_removes_reviewed_work`), detach custody links
-(`rollback_detaches_custody_legs`) or detach checkpoint evidence
-(`rollback_detaches_checkpoint_attachments`), the assistant cannot apply it.
+(`rollback_detaches_custody_legs`), detach checkpoint evidence
+(`rollback_detaches_checkpoint_attachments`) or delete a last saved copy
+(`rollback_removes_import_originals`), the assistant cannot apply it.
 Review the plan in the connection's Import-runs panel.
 Resolving the resulting quarantine, filling
 pricing gaps, and spotting holes in the history are the assistant's existing
