@@ -34,20 +34,23 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
         "crypto_purchase"
         | "viban_purchase"
         | "recurring_buy_order"
-        | "trading.crypto_purchase.google_pay"
-            if to.is_none() =>
-        {
-            unsigned(qty)?;
-            if tax_platform::ticker(r.get("native currency")) != tax_platform::Ticker::Fiat {
+        | "trading.crypto_purchase.google_pay" => {
+            // Native Amount is a reporting valuation, even on a purchase.
+            // Only a cash debit and an explicit coin receipt establish cost.
+            if !qty.starts_with('-')
+                || !from.as_ref().is_some_and(|leg| {
+                    tax_platform::ticker(&leg.asset) == tax_platform::Ticker::Fiat
+                })
+                || !to.as_ref().is_some_and(|leg| {
+                    matches!(
+                        tax_platform::ticker(&leg.asset),
+                        tax_platform::Ticker::Bitcoin | tax_platform::Ticker::Crypto
+                    )
+                })
+            {
                 return Err(AMOUNT);
             }
-            Event::new(
-                "trade",
-                at,
-                from,
-                r.leg("native amount", "native currency")?,
-                None,
-            )?
+            Event::new("trade", at, to, from, None)?
         }
         "crypto_withdrawal" | "crypto_payment" if qty.starts_with('-') && to.is_none() => {
             Event::new(
