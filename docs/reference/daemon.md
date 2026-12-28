@@ -1543,7 +1543,7 @@ the active books/profile. The daemon persists the note, replaces the
 transaction tag set (creating missing tag rows), updates the exclusion flag, and
 invalidates processed journals so reports are rebuilt before use.
 
-The same grouped save accepts `review_status`, `taxable`, `at_regime`,
+The same grouped save accepts `keep_other`, `review_status`, `taxable`, `at_regime`,
 `at_category`, `kind`, `refund_of`, `source`, `reason`, and pricing fields `fiat_currency`,
 `fiat_rate`, `fiat_value`, `pricing_source_kind`, `pricing_quality` and
 `pricing_external_ref`. Omitted fields preserve authored state; explicit null

@@ -220,7 +220,17 @@ fn transfer(
             return Err(invalid());
         }
         let names = cols.join(",");
-        let select = format!("SELECT {names} FROM ({sql}) ORDER BY {}", keys.join(","));
+        // Duplicate review uses append order to find the last exclusion,
+        // even when timestamps tie. Keep the scope from the shared query.
+        // Copy the order only, never the source book's row numbers.
+        let select = if *table == "transaction_edit_events" {
+            format!(
+                "SELECT {names} FROM transaction_edit_events
+                 WHERE id IN (SELECT id FROM ({sql})) ORDER BY rowid"
+            )
+        } else {
+            format!("SELECT {names} FROM ({sql}) ORDER BY {}", keys.join(","))
+        };
         let mut read = db.prepare(&select).map_err(sql_error)?;
         let insert = format!(
             "INSERT INTO {table} ({names}) VALUES ({})",
@@ -1091,6 +1101,21 @@ mod tests {
         set_setting(db, "tax_country.ch.ks36:b", "sibling").unwrap();
         set_setting(db, "loan.name.61.31", "First").unwrap();
         set_setting(db, "loan.name.62.31", "Second").unwrap();
+        // A held row was included, excluded and included again in the same
+        // second. UUID order would make the middle decision look newest.
+        db.execute_batch(
+            "INSERT INTO transaction_edit_events
+                (id,workspace_id,profile_id,transaction_id,source,reason,changed_at) VALUES
+                ('1','w','a','ta','desktop','set aside','2026'),
+                ('f','w','a','ta','desktop','counts again','2026'),
+                ('2','w','a','ta','desktop','set aside','2026');
+             INSERT INTO transaction_edit_fields(id,event_id,field,before_value,after_value) VALUES
+                ('e1','1','excluded','false','true'),
+                ('ef','f','excluded','true','false'),
+                ('e2','2','excluded','false','true');
+             UPDATE transactions SET excluded=1 WHERE id='ta';",
+        )
+        .unwrap();
         db.execute("UPDATE wallets SET config_json=? WHERE id='wa'", [r#"{"backend":"old server","last_synced_at":"2026-01-02","addresses":["example"],"birthday":"2025-01-01","source_format":"address","asset_scope":"bitcoin"}"#]).unwrap();
         let old = plan(db, &ctx, &root);
         db.execute("UPDATE wallets SET config_json=json_set(config_json,'$.backend','other server') WHERE id='wa'", []).unwrap();
@@ -1131,6 +1156,17 @@ mod tests {
         assert_ne!(other.instance_id(), book.instance_id());
         assert!(other.encrypted());
         let copy = other.connection();
+        let latest: String = copy
+            .query_row(
+                "SELECT e.id FROM transaction_edit_events e
+                 JOIN transaction_edit_fields f ON f.event_id=e.id
+                 WHERE e.transaction_id='ta' AND f.field='excluded'
+                 ORDER BY e.rowid DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(latest, "2");
         // Older builds would book the held movement, so they stay out here too.
         let audits = "SELECT * FROM schema_migration_audits WHERE id='unclassified-movements-v1'";
         assert_eq!(rows(copy, audits, []).unwrap().len(), 1);

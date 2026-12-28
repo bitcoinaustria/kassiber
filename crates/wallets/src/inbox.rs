@@ -25,6 +25,8 @@ mod target;
 #[cfg(test)]
 #[path = "inbox/tests.rs"]
 mod tests;
+#[path = "inbox/trace.rs"]
+pub mod trace;
 
 const MAX_FILE: u64 = 8 * 1024 * 1024;
 const MAX_BATCH: u64 = 32 * 1024 * 1024;

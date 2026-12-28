@@ -9,6 +9,8 @@ use kassiber_store::WriteLock;
 use kassiber_wallets::{database_error, invalidate_journals};
 use sha2::{Digest, Sha256};
 
+pub mod undo;
+
 /// Python's `max(1,min(int(limit or 50),200))`, including string zero (1)
 /// versus numeric zero (50), Unicode decimal digits and arbitrary integers.
 pub fn list_limit(value: Option<&Value>) -> Result<i64, AppError> {

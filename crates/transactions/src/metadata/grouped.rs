@@ -12,6 +12,8 @@ pub struct GroupedUpdate {
     pub note: Option<Value>,
     pub tags: Option<Value>,
     pub excluded: Option<Value>,
+    /// Count a held row beside the one it may repeat: both are real.
+    pub keep_other: bool,
     pub pricing: Option<PricingUpdate>,
     pub review_status: Option<Value>,
     pub taxable: Option<Value>,
@@ -454,6 +456,13 @@ pub(super) fn update(conn: &Connection, scope: &Scope<'_>, input: &GroupedUpdate
         updates.insert("note".into(), note.clone());
     }
     let labels = clean_tags(input.tags.as_ref())?;
+    // Counting a row an import held, or leaving it out, answers its review.
+    if input.review_status.is_none()
+        && matches!(&input.excluded, Some(excluded) if !matches!(excluded, Value::Null))
+        && holds::waits(conn, &tx)?
+    {
+        updates.insert("review_status".into(), s("completed"));
+    }
     if let Some(excluded) = &input.excluded {
         let excluded = boolean(excluded, "excluded")?;
         if excluded == Value::Bool(true) {
