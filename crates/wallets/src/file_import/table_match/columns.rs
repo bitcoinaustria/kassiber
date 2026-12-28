@@ -125,7 +125,10 @@ fn score(
                 words.first().map(String::as_str),
                 Some("amount" | "quantity" | "menge" | "betrag")
             ));
-    if !fits(field, shape) && !declared && !amount {
+    // A malformed fee must reach row validation even if no sampled
+    // value is numeric. Blank fees are still handled as missing.
+    let fee = field == Field::Fee && named > 0 && shape.filled > 0;
+    if !fits(field, shape) && !declared && !amount && !fee {
         return (0, false);
     }
     let figure = field.coins() || field.money() || field == Field::Fee;
@@ -489,7 +492,9 @@ impl Columns {
             return;
         };
         let dates: Vec<_> = table.column(at).filter_map(values::when).collect();
-        self.midnight = dates.iter().all(|w| w.clock.as_deref() == Some("00:00:00"));
+        // A delimited file never synthesizes a clock for a bare day.
+        self.midnight =
+            table.sheet.is_some() && dates.iter().all(|w| w.clock.as_deref() == Some("00:00:00"));
         let open: Vec<_> = dates.into_iter().filter(values::When::open).collect();
         if open.is_empty() {
             return;
