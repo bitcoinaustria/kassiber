@@ -21,7 +21,7 @@ use crate::ui::{sensitive, surface};
 /// One period of the range picker: a `ui::chip`; a range with no transactions stays a named
 /// control but is not offered (`aria-disabled` + `opacity-40`).
 fn period_chip(tk: &Tk, key: String, label: String, active: bool, empty: bool) -> El {
-    let c = crate::ui::chip(tk, &key, &label, active);
+    let c = crate::ui::chip_of(tk, "txs-ranges", &key, &label, active);
     if empty {
         c.focusable(false)
             .opacity(0.4)
@@ -134,14 +134,21 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             _ => None,
         };
         let open = ui.popup == Some(Popup::Year);
-        let trigger = crate::ui::year_chip(tk, "txs-year-trigger", year, year.is_some(), open)
-            .menu_trigger(open, |a: &mut App| {
-                a.txs.popup = if a.txs.popup == Some(Popup::Year) {
-                    None
-                } else {
-                    Some(Popup::Year)
-                }
-            });
+        let trigger = crate::ui::year_chip(
+            tk,
+            "txs-ranges",
+            "txs-year-trigger",
+            year,
+            year.is_some(),
+            open,
+        )
+        .menu_trigger(open, |a: &mut App| {
+            a.txs.popup = if a.txs.popup == Some(Popup::Year) {
+                None
+            } else {
+                Some(Popup::Year)
+            }
+        });
         if ui.popup == Some(Popup::Year) {
             // PeriodYearMenu: `DropdownMenuContent align="start" max-h-72 min-w-44` of radio items.
             let entries = year_entries(ui);
@@ -681,10 +688,12 @@ fn chart(app: &App, cx: &mut Cx<App>, tk: &Tk, d: &super::Dash, layer: &mut Vec<
     let y_of = |v: f64| PLOT_BOTTOM - ((v - min) / (max - min)) as f32 * (PLOT_BOTTOM - PLOT_TOP);
     let tick_font = tk.px(10.0, 400.0);
     let tick_lh = tick_font.line_px();
+    // Another range has another scale: bars of both at once would show amounts that are not there.
     let mut plot = el()
         .key("txs-flow-plot")
         .w_full()
         .h(PLOT_H)
+        .instant_changes()
         .role("application");
     // CartesianGrid: horizontal lines at the ticks, `stroke-border/50`.
     for v in &ticks {

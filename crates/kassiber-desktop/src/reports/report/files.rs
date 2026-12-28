@@ -4,7 +4,7 @@ use rune::{Cx, El, col, el, row, text};
 
 use super::model::{Region, Report};
 use super::view::hexc;
-use super::widgets::{card, checkbox, select_menu, select_trigger, toggle};
+use super::widgets::{card, select_menu, select_trigger, toggle};
 use super::{AUDIT_PARTS, Fmt, Popup, Status, StatusTone};
 use crate::app::App;
 use crate::format;
@@ -247,7 +247,7 @@ fn check_row(
         .label(label.to_owned())
         .focusable(true)
         .on_press(toggle_)
-        .child(checkbox(tk, on))
+        .child(crate::ui::check_box(tk, on))
         .child(
             revealed(label, Cut::Middle)
                 .font(tk.txs(400.0))
@@ -1820,7 +1820,7 @@ pub(super) fn proof_options(app: &App, tk: &Tk, kind: &str) -> Option<El> {
         .on_press(move |a: &mut App| {
             a.reports.report.include_proof = !chosen;
         })
-        .child(checkbox(tk, chosen))
+        .child(crate::ui::check_box(tk, chosen))
         .child(text(label.clone()).font(tk.txs(400.)).color(tk.fg));
     let unsigned = chosen.then(|| crate::verify_qr::unsigned_note(tk));
     Some(

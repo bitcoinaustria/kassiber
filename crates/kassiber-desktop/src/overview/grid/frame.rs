@@ -225,8 +225,14 @@ pub fn spark(values: &[f64], w: f32, h: f32, ink: Color) -> El {
             ink.alpha(ink.a * 0.10),
         );
     }
+    // Another series is another drawing: it traces itself as its figure rolls. A resize is not.
+    let drawing = values.iter().fold(values.len() as u64, |h, v| {
+        (h.rotate_left(5) ^ v.to_bits()).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+    });
     canvas(shape.stroke_with(line, false, 1.75, LineCap::Round, ink))
+        .key(format!("spark-{drawing:x}"))
         .size(w, h)
+        .transition(crate::ui::motion::trace())
         .inert()
         .a11y_hidden()
 }

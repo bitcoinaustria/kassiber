@@ -380,7 +380,7 @@ fn line(app: &App, cx: &Cx<App>, tk: &Tk, entry: &Entry, on: bool) -> El {
         .hover(tk.row_hover)
         .cursor(rune::Cursor::Pointer)
         .on_press(move |a: &mut App| toggle(a, Some(index)))
-        .child(crate::wallets::detail::ui::checkbox_box(tk, on, true).a11y_hidden())
+        .child(crate::ui::check_box(tk, on).a11y_hidden())
         .child(super::super::artwork(app, cx, tk, src).a11y_hidden())
         .child(
             row()
