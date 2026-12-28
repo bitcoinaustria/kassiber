@@ -1,0 +1,2 @@
+Timestamp,Transaction Type,Status,Accounting Type,Buy Amount,Buy Currency,Sell Amount,Sell Currency,Fee Amount,Fee Currency,Tx Hash
+1704240000,receive,Confirmed,Income,1,ETH,,,,,example

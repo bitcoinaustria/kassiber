@@ -1,0 +1,2 @@
+timestamp,tx_type,received_amount,received_currency,sent_amount,sent_currency,fee,fee_currency,exchange,wallet_address
+2024-01-03,TRANSFER,1,ATOM,,,,,Wallet,

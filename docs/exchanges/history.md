@@ -132,7 +132,7 @@ offers no crypto column mapping for them.
   Exactly one endpoint must match in every row. ChangeTip omits the
   reporting username. The local convention `changetip_user=<handle>.csv`
   supplies it explicitly and the match is case-sensitive.
-- Revolut, Bitcoin Core, Electrum, legacy Trezor and Volt use
+- Revolut, Bitcoin Core, Electrum, legacy Trezor, Neon Wallet and Volt use
   the system zone for local wall clocks.
   Ambiguous or nonexistent local times need review. Explicit offsets take
   precedence. Other naive dates use the shared UTC table convention.
