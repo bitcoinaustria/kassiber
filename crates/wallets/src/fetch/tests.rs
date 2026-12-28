@@ -1045,7 +1045,7 @@ fn bdk_identities_follow_python_source_keys() {
 }
 
 /// Bitcoin's block at the height of the 2026 split, which every mainnet Core
-/// sync asks for first.
+/// sync asks for after checking the tip.
 const SPLIT_BLOCK: &str = "00000000000000000000d1e01392faa65ceeaed307f0a3159144b84146ff24ba";
 
 /// A node on the chain that split off in 2026 calls itself `main`. It is
@@ -1066,15 +1066,20 @@ fn core_sync_refuses_a_node_on_the_split_chain_before_touching_its_wallets() {
             [json!({"addresses":["bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"],"network":"main","backend":"fixture"}).to_string()],
         )
         .unwrap();
-        let server =
-            kassiber_net::test_support::FakeProvider::replies(vec![(200, reply.to_string())])
-                .unwrap();
+        let tip = json!({"result":{"chain":"main","blocks":100,"headers":100,
+            "initialblockdownload":false},"error":null,"id":null});
+        let server = kassiber_net::test_support::FakeProvider::replies(vec![
+            (200, tip.to_string()),
+            (200, reply.to_string()),
+            (401, String::new()),
+        ])
+        .unwrap();
         let config = json!({"name":"fixture","kind":"bitcoinrpc","url":server.base(),
             "username":"u","password":"p","wallet":"w"});
         let action = Fetch::new(&conn, "p", "a", &config, false, "fixture").unwrap();
         let grant = FetchConsent::explicit_trigger(&action);
         let gate = Gate::new(|| Offline::Online, Ledger::default());
-        // The provider answers one request, so an accepted node fails later.
+        // The provider only answers preflight, so an accepted node fails later.
         let error = action
             .run(
                 &gate,
@@ -1087,9 +1092,12 @@ fn core_sync_refuses_a_node_on_the_split_chain_before_touching_its_wallets() {
             .unwrap_err();
         assert_eq!(error.code == "backend_chain_split", refused, "{error}");
         let requests = server.requests();
-        assert!(requests[0].contains("getblockhash") && requests[0].contains("961632"));
+        assert!(requests[0].contains("getblockchaininfo"));
+        assert!(requests[1].contains("getblockhash") && requests[1].contains("961632"));
         if refused {
-            assert_eq!(requests.len(), 1);
+            assert_eq!(requests.len(), 2);
+        } else {
+            assert!(requests[2].contains("listwallets"));
         }
     }
 }
@@ -1119,10 +1127,10 @@ fn core_sync_refuses_a_node_on_another_testnet_before_publication() {
             )
         };
         let server = kassiber_net::test_support::FakeProvider::replies(vec![
+            reply(json!({"chain": node, "blocks": 1, "headers": 1, "initialblockdownload": false, "pruned": false})),
             reply(json!(["w"])),
             reply(json!({"iswatchonly": false, "ismine": false})),
             reply(json!({"descriptor": format!("addr({address})#00000000")})),
-            reply(json!({"chain": node, "blocks": 1, "headers": 1, "pruned": false})),
             // A matching node goes on to import the address.
             reply(json!([{"success": true}])),
         ])
@@ -1159,16 +1167,7 @@ fn core_sync_refuses_a_node_on_another_testnet_before_publication() {
                 "{wallet} on {node}: {} {methods:?}",
                 error.message
             );
-            assert_eq!(
-                methods,
-                [
-                    "listwallets",
-                    "getaddressinfo",
-                    "getdescriptorinfo",
-                    "getblockchaininfo"
-                ],
-                "{wallet} on {node}"
-            );
+            assert_eq!(methods, ["getblockchaininfo"], "{wallet} on {node}");
         } else {
             if let Err(error) = &result {
                 assert_ne!(error.code, "backend_network_mismatch");
@@ -1183,6 +1182,52 @@ fn core_sync_refuses_a_node_on_another_testnet_before_publication() {
             before,
             "{wallet} on {node}: nothing published"
         );
+    }
+}
+
+#[test]
+fn core_sync_waits_for_a_confirmed_tip_before_accessing_any_wallet() {
+    let conn = book();
+    conn.execute(
+        "UPDATE wallets SET config_json=? WHERE id='a'",
+        [
+            json!({"addresses":["bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"],
+            "network":"main","backend":"fixture"})
+            .to_string(),
+        ],
+    )
+    .unwrap();
+    for info in [
+        json!({"chain":"main","blocks":100,"headers":100,"initialblockdownload":true}),
+        json!({"chain":"main","blocks":99,"headers":100,"initialblockdownload":false}),
+        json!({"chain":"main","blocks":100,"headers":100}),
+        json!({"chain":"main","initialblockdownload":false}),
+    ] {
+        let server = kassiber_net::test_support::FakeProvider::replies(vec![(
+            200,
+            json!({"result":info,"error":null,"id":null}).to_string(),
+        )])
+        .unwrap();
+        let config = json!({"name":"fixture","kind":"bitcoinrpc","url":server.base(),
+            "username":"u","password":"p","wallet":"w"});
+        let action = Fetch::new(&conn, "p", "a", &config, false, "fixture").unwrap();
+        let gate = Gate::new(|| Offline::Online, Ledger::default());
+        let before = snapshot(&conn);
+        let error = action
+            .run(
+                &gate,
+                action.scope(),
+                Some(&FetchConsent::explicit_trigger(&action)),
+                Instant::now() + Duration::from_secs(3),
+                &Cancellation::default(),
+                100,
+            )
+            .unwrap_err();
+        assert_eq!(error.code, "bitcoinrpc_syncing", "{info}");
+        assert!(error.retryable);
+        assert_eq!(server.requests().len(), 1);
+        assert!(server.requests()[0].contains("getblockchaininfo"));
+        assert_eq!(snapshot(&conn), before);
     }
 }
 
@@ -1648,6 +1693,8 @@ fn core_rpc_sync_batches_tx_and_utxo_lookups_into_fewer_http_posts() {
 
     let batch_sizes = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, usize)>::new()));
     let batch_sizes_srv = batch_sizes.clone();
+    let ibd = Arc::new(AtomicBool::new(false));
+    let ibd_srv = ibd.clone();
     let tx1_c = tx1.clone();
     let tx2_c = tx2.clone();
     let tx3_c = tx3.clone();
@@ -1666,7 +1713,8 @@ fn core_rpc_sync_batches_tx_and_utxo_lookups_into_fewer_http_posts() {
                     json!({"descriptor": format!("{desc}#00000000")})
                 }
                 "getblockchaininfo" => {
-                    json!({"chain": "main", "blocks": 105, "headers": 105, "pruned": false})
+                    json!({"chain": "main", "blocks": 105, "headers": 105, "pruned": false,
+                        "initialblockdownload":ibd_srv.load(Ordering::Relaxed)})
                 }
                 "importdescriptors" => json!([{"success": true}]),
                 "getbestblockhash" => json!(blk2_c),
@@ -1754,21 +1802,41 @@ fn core_rpc_sync_batches_tx_and_utxo_lookups_into_fewer_http_posts() {
         "password": "p",
         "wallet": "w"
     });
-    let action = Fetch::new(&conn, "p", "a", &config, false, "fixture").unwrap();
+    let mut action = Fetch::new(&conn, "p", "a", &config, false, "fixture").unwrap();
     let grant = FetchConsent::explicit_trigger(&action);
     let gate = Gate::new(|| Offline::Online, Ledger::default());
+    let mut progress = Vec::new();
     let fetch = action
-        .run(
+        .run_with_progress(
             &gate,
             action.scope(),
             Some(&grant),
             Instant::now() + Duration::from_secs(10),
             &Cancellation::default(),
             100,
+            &mut |event| {
+                progress.push(event);
+                Ok(())
+            },
         )
         .unwrap();
 
     let calls = batch_sizes.lock().unwrap();
+    assert_eq!(
+        progress[0],
+        json!({"phase":"backend_fetch","observer":"bitcoin_core_rpc","status":"scanning"})
+    );
+    assert_eq!(progress[1]["status"], "history");
+    assert_eq!(progress[2]["phase"], "decode_enrich");
+    assert_eq!(progress[2]["processed"], 3);
+    assert_eq!(progress[2]["total"], 3);
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|(method, _)| method == "getblockchaininfo")
+            .count(),
+        1
+    );
     // All 3 `gettransaction` calls went in ONE batched HTTP POST (no singleton
     // cache-miss fallbacks), and both unique `getblockheader` calls went in ONE
     // batched HTTP POST.
@@ -1800,6 +1868,30 @@ fn core_rpc_sync_batches_tx_and_utxo_lookups_into_fewer_http_posts() {
         assert_eq!(raw["vout"].as_array().unwrap().len(), 1);
     }
     assert_eq!(fetch["adapter_meta"]["utxos"].as_array().unwrap().len(), 3);
+
+    // A previous history attestation does not imply the backend is still ready.
+    drop(calls);
+    batch_sizes.lock().unwrap().clear();
+    ibd.store(true, Ordering::Relaxed);
+    action.checkpoint = fetch["adapter_meta"]["freshness_checkpoint"].clone();
+    assert!(action.checkpoint["bitcoinrpc_history_attestation"].is_object());
+    let before = snapshot(&conn);
+    let error = action
+        .run(
+            &gate,
+            action.scope(),
+            Some(&FetchConsent::explicit_trigger(&action)),
+            Instant::now() + Duration::from_secs(3),
+            &Cancellation::default(),
+            100,
+        )
+        .unwrap_err();
+    assert_eq!(error.code, "bitcoinrpc_syncing");
+    assert_eq!(
+        *batch_sizes.lock().unwrap(),
+        [("getblockchaininfo".to_owned(), 1)]
+    );
+    assert_eq!(snapshot(&conn), before);
 }
 
 #[test]
@@ -1849,7 +1941,7 @@ fn core_rpc_optional_batch_propagates_http_auth_failures() {
                 let params = item["params"].as_array().cloned().unwrap_or_default();
                 let result = match method {
                     "getblockchaininfo" => {
-                        json!({"chain": "main", "blocks": 100, "headers": 100, "pruned": false})
+                        json!({"chain": "main", "blocks": 100, "headers": 100, "pruned": false, "initialblockdownload":false})
                     }
                     "getblockhash" => json!(SPLIT_BLOCK),
                     "getbestblockhash" => json!(blk),

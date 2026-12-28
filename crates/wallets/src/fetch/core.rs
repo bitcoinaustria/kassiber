@@ -370,11 +370,9 @@ impl<'a> Node<'a> {
         Ok(coverage)
     }
 
-    /// `bitcoinrpc_require_rescan_coverage`, and the node's chain: Core names
-    /// its chains as Kassiber stores networks, so a `test` backend that reaches a
-    /// testnet4 node (or the reverse) is refused before it watches anything.
-    /// It reads the same `getblockchaininfo` the coverage check always read.
-    fn require_coverage(&self, birthday: i64, network: &str) -> Result<()> {
+    /// Check every sync, including incremental reads of an attested wallet.
+    /// Reuse this snapshot if an import also needs pruning information.
+    fn ready_chain(&self, network: &str) -> Result<Value> {
         let info = self.blockchain_info()?;
         let chain = info["chain"].as_str().unwrap_or_default();
         if chain != network {
@@ -388,7 +386,26 @@ impl<'a> Node<'a> {
             .with_hint("Point the backend at a node on the wallet's network, or use a backend saved for that network.")
             .with_details(details(json!({"backend_chain": chain, "wallet_network": network}))));
         }
-        let coverage = self.coverage_of(&info, birthday)?;
+        let ready = if backend_value(self.backend, &["url"]).as_deref()
+            == Some(kassiber_setup::core_credentials::MANAGED_URL)
+        {
+            kassiber_setup::core_credentials::managed_tip_ready(&info)
+        } else {
+            kassiber_chain::core_tip_ready(&info)
+        };
+        if !ready {
+            return Err(AppError::new(
+                "bitcoinrpc_syncing",
+                "Bitcoin Core has not confirmed that it has caught up",
+            )
+            .with_hint("Check the node's sync progress in Settings → Bitcoin, then sync this wallet again once Core has caught up.")
+            .retryable(true));
+        }
+        Ok(info)
+    }
+
+    fn require_coverage(&self, birthday: i64, info: &Value) -> Result<()> {
+        let coverage = self.coverage_of(info, birthday)?;
         if coverage["pruned"] == true && birthday <= 0 {
             return Err(AppError::new(
                 "bitcoinrpc_birthday_required",
@@ -452,6 +469,12 @@ impl<'a> Node<'a> {
             .retryable(!pruned);
         }
         app(format!("{operation} failed: {text}"))
+    }
+
+    fn scan_progress(&self) -> Result<()> {
+        self.control.progress(json!({
+            "phase":"backend_fetch", "observer":"bitcoin_core_rpc", "status":"scanning"
+        }))
     }
 
     fn import_into(&self, method: &str, params: Value, wallet: &str) -> Result<Value> {
@@ -693,19 +716,7 @@ fn block_inputs(graph: &Value, txid: &str, raw: &Value) -> Option<Value> {
 
 /// `bitcoinrpc_sync_adapter`: the records and adapter metadata.
 pub(super) fn sync(node: &Node<'_>, input: &Input<'_>) -> Result<(Vec<Value>, Value)> {
-    if backend_value(node.backend, &["url"]).as_deref()
-        == Some(kassiber_setup::core_credentials::MANAGED_URL)
-        && !kassiber_setup::core_credentials::managed_tip_ready(&node.blockchain_info()?)
-    {
-        return Err(AppError::new(
-            "bitcoinrpc_syncing",
-            "Local Bitcoin Core is still validating blocks",
-        )
-        .with_hint(
-            "Wait for the node to catch up in Settings → Bitcoin, then sync this wallet again.",
-        )
-        .retryable(true));
-    }
+    let chain_info = node.ready_chain(input.network)?;
     // Before the node watches or reports anything: its chain name cannot tell
     // Bitcoin from the chain that split off in 2026.
     if split::applies(input.chain, input.network) {
@@ -755,7 +766,7 @@ pub(super) fn sync(node: &Node<'_>, input: &Input<'_>) -> Result<(Vec<Value>, Va
             &checkpoint,
             birthday,
             !attested,
-            input.network,
+            &chain_info,
         )?;
         targets = targets_for_ends(plan, &ends)?;
         range_ends = Some(ends);
@@ -768,7 +779,7 @@ pub(super) fn sync(node: &Node<'_>, input: &Input<'_>) -> Result<(Vec<Value>, Va
             &addresses,
             birthday,
             !attested,
-            input.network,
+            &chain_info,
         )?
     };
     let addresses: Vec<String> = targets
@@ -776,6 +787,9 @@ pub(super) fn sync(node: &Node<'_>, input: &Input<'_>) -> Result<(Vec<Value>, Va
         .filter_map(|t| t["address"].as_str().filter(|a| !a.is_empty()))
         .map(str::to_owned)
         .collect();
+    node.control.progress(json!({
+        "phase":"backend_fetch", "observer":"bitcoin_core_rpc", "status":"history"
+    }))?;
     let (records, mut meta, cache) =
         records(node, &wallet, imported, &checkpoint, &targets, input.named)?;
     let prevouts_unavailable = meta.remove(BLOCK_PREVOUTS_UNAVAILABLE);
@@ -972,7 +986,7 @@ fn import_ranges(
     checkpoint: &Value,
     birthday: i64,
     force: bool,
-    network: &str,
+    chain_info: &Value,
 ) -> Result<(usize, BTreeMap<String, i64>)> {
     let previous = int_mapping(&checkpoint["bitcoinrpc_descriptor_range_ends"]);
     let mut next = previous.clone();
@@ -1006,7 +1020,8 @@ fn import_ranges(
     if requests.is_empty() {
         return Ok((0, next));
     }
-    node.require_coverage(birthday, network)?;
+    node.require_coverage(birthday, chain_info)?;
+    node.scan_progress()?;
     let count = requests.len();
     let mut results = node.import_into("importdescriptors", json!([requests]), wallet)?;
     if let Some(retry) = widened_to_core_ranges(&requests, &results) {
@@ -1072,7 +1087,7 @@ fn import_addresses(
     addresses: &[&str],
     birthday: i64,
     force: bool,
-    network: &str,
+    chain_info: &Value,
 ) -> Result<usize> {
     let label = format!("kassiber:{wallet_id}");
     let mut missing = vec![];
@@ -1109,7 +1124,8 @@ fn import_addresses(
     if missing.is_empty() {
         return Ok(0);
     }
-    node.require_coverage(birthday, network)?;
+    node.require_coverage(birthday, chain_info)?;
+    node.scan_progress()?;
     match node.import_into("importdescriptors", json!([descriptors]), wallet) {
         Ok(results) => {
             if let Some(failure) = first_failure(&results) {
@@ -1967,6 +1983,7 @@ fn records(
             }
         }
     }
+    let total = summarized.len();
     for ((txid, list, summary), graph) in summarized.into_iter().zip(enriched_graphs) {
         if graph.is_none() {
             unavailable.insert(txid.to_lowercase());
@@ -1979,6 +1996,14 @@ fn records(
             graph.as_ref(),
             &tracked,
         )?);
+        let processed = records.len();
+        if processed.is_multiple_of(100) || processed == total {
+            node.control.progress(json!({
+                "phase":"decode_enrich", "observer":"bitcoin_core_rpc",
+                "transactions_seen":processed, "transactions_total":total,
+                "records":processed, "processed":processed, "total":total
+            }))?;
+        }
     }
     if !prevouts_unavailable.is_empty() || checkpoint[BLOCK_PREVOUTS_UNAVAILABLE].is_array() {
         meta.insert(

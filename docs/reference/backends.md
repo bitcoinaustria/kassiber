@@ -1351,6 +1351,18 @@ surviving process before restarting. No other Core process is stopped.
 
 Use this when you run your own node.
 
+Kassiber checks the chain before any wallet sync, including incremental
+refreshes. Core must report that initial block download has finished and
+validated height matches known headers. If readiness is unknown or Core
+is catching up, retry the wallet sync later. A ready chain says nothing
+about how far an individual wallet scan has progressed. A pruned node
+must still retain the history the wallet needs.
+
+Wallet RPC is required for watch-only scans. Basic block filters can speed
+up rescans. An unavailable filter read alone does not establish that filters
+are disabled. `txindex` and `txospenderindex` support historical lookups
+and graph analysis and are optional for ordinary wallet scans.
+
 - supports Bitcoin descriptor/xpub/address refresh from your own node
 - Kassiber creates or reuses a dedicated watch-only Core wallet per Kassiber wallet
 - Read-only RPC calls can reuse connections. Wallet creation and imports

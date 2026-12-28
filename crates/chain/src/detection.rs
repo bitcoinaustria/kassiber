@@ -64,9 +64,16 @@ pub(crate) fn validate_cookie(config: &Value) -> Result<()> {
     let Some(path) = config::value(config, &["cookiefile", "cookie_file"]) else {
         return Ok(());
     };
-    if !loopback(config::value(config, &["url"]).unwrap_or("")) {
+    let url = config::value(config, &["url"]).unwrap_or("");
+    if !loopback(url) || url.contains(['\\', '@']) {
         return Err(AppError::new("validation","Bitcoin Core cookie-file credentials can only be used with a loopback RPC URL")
             .with_hint("Use username/password auth for remote Core RPC, or point the cookie-file backend at localhost."));
+    }
+    if config::value(config, &["tor_proxy", "proxy"]).is_some() {
+        return Err(AppError::new(
+            "validation",
+            "Bitcoin Core cookie files require a direct connection",
+        ));
     }
     let path = expand(path)?;
     if managed_cookie(config, &path)? {
