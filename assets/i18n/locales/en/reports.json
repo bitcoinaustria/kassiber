@@ -583,6 +583,14 @@
       "inspect": "Report export file could not be inspected: {{error}}",
       "unsupported": "Only managed PDF, XLSX, CSV and ZIP files, Austrian CSV bundle folders, and audit package folders can be opened or saved.",
       "inspectDestination": "Could not inspect report export destination: {{error}}",
+      "exists": "This file already exists. Choose another name or confirm replacement in the save dialog.",
+      "refresh": "The final report needs up-to-date data. Check and update the affected sources.",
+      "custody": "Some transactions have unresolved balances. Review them before the final export.",
+      "scan": "The Silent Payments scan is incomplete. Finish it before the final export.",
+      "sources": "Open wallets and sources",
+      "review": "Review transactions",
+      "sync": "The copy was saved, but the drive could not confirm the write.",
+      "affected": "Affected sources · {{labels}}",
       "destinationNotEmpty": "Choose a new or empty folder for the report export.",
       "createDestination": "Could not create report export destination: {{error}}",
       "readSource": "Could not read managed report export: {{error}}",
@@ -592,7 +600,7 @@
       "createParent": "Could not create report export destination folder: {{error}}",
       "inspectParent": "Could not inspect report export destination folder: {{error}}",
       "insideManaged": "Choose a destination outside Kassiber's managed exports folder.",
-      "extension": "Report export destination must use .pdf, .xlsx, .csv, or .zip.",
+      "extension": "Use the selected report format’s extension or leave it out.",
       "save": "Could not save report export: {{error}}"
     }
   },

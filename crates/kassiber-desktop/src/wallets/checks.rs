@@ -20,6 +20,8 @@ use crate::ui::button::{Size, Variant, button};
 use crate::ui::ic;
 use crate::wallets::conn::Conn;
 
+mod activity;
+
 /// This feature's state (`app.wallets.checks`); a book switch starts it over.
 #[derive(Default)]
 pub struct State {
@@ -53,6 +55,7 @@ pub struct Card {
     pub generation: u64,
     /// The asset a manual balance of this connection is in (`checkpoint_asset`).
     pub asset: &'static str,
+    pub(super) activity: Option<activity::Activity>,
     pub add: Option<AddForm>,
     pub removing: bool,
     pub remove_error: Option<String>,
@@ -338,6 +341,9 @@ pub fn read_card(app: &mut App, wallet: &str) {
             ..Card::default()
         };
     }
+    if card.generation != app.book_generation {
+        card.activity = None;
+    }
     card.generation = app.book_generation;
     let history = card.history;
     let ticket = app.send_ticket(
@@ -357,6 +363,12 @@ pub fn poll(app: &mut App, c: &Conn) -> bool {
         read_card(app, &c.id);
     }
     app.wallets.checks.card.asset = checkpoint_asset(c);
+    if app.route.0.ends_with("?balance=running") {
+        // Wallet details may already have loaded the card. Consume the link once.
+        app.route.0 = app.route.path().to_owned();
+        activity::request(app, 0, false);
+        return true;
+    }
     read
 }
 
@@ -438,6 +450,7 @@ fn answers(app: &App, ticket: Option<&Ticket>) -> bool {
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
+        "wallets.checks.activity" => activity::receive(app, r),
         "wallets.checks.book" => {
             if !answers(app, app.wallets.checks.book_ticket.as_ref()) {
                 return;
@@ -803,6 +816,9 @@ pub fn section(app: &App, tk: &Tk, c: &Conn) -> El {
     };
     if let Some(e) = &card.remove_error {
         body = body.child(crate::ui::error_line(tk, e).pb(tk.r(0.75)));
+    }
+    if mine && card.generation == app.book_generation {
+        body = body.child(activity::view(app, tk));
     }
     dui::card(tk)
         .key("wd-checks")

@@ -29,6 +29,8 @@ use std::sync::OnceLock;
 
 const FIXTURE: &str = include_str!("../fixtures/optional-schema.json");
 
+/// Reviewed BTC repayments that include interest, keyed by mark revision.
+pub const LOAN_REPAYMENTS: &str = "loan_repayments";
 /// Imported bank statements (`bank_statements`).
 pub const BANK_STATEMENTS: &str = "bank_statements";
 /// Provider trades held for review (`provider_trade_holds`).
@@ -51,6 +53,7 @@ pub const MANAGED_EVIDENCE: &str = "managed_evidence";
 pub const IMPORT_EVIDENCE: &str = "import_evidence";
 /// Every group and the object whose presence marks it started.
 const GROUPS: &[(&str, &str)] = &[
+    (LOAN_REPAYMENTS, "loan_repayments"),
     (MANAGED_EVIDENCE, "attachment_contents"),
     (IMPORT_EVIDENCE, "import_originals"),
     (BITCOIN_ACCOUNTS, "bitcoin_account_memberships"),

@@ -41,7 +41,7 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
         };
         let amount = leg(raw, context)?;
         (
-            local_time(r.get("timestamp"))?,
+            r.local_time(r.get("timestamp"))?,
             if debit { "withdrawal" } else { "deposit" },
             if debit {
                 principal(amount, &fee)?

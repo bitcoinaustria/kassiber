@@ -37,6 +37,20 @@ Status values:
 | `no_transactions` | Nothing to compare. |
 | `refused` | Recomputation refused (the same refusal `journals process` would give, e.g. a custody blocker); `error` carries its code and message. |
 
+An `identical` report also includes an independent `inventory` result.
+For each wallet and asset it compares the balance from custody postings with
+the tax engine's holdings. Outstanding collateral and channel funding add to
+the expected inventory. Borrowed principal reduces it. Interest and miner fees
+remain spends. Internal transfers already move both wallets. Rows carry signed
+integer strings in units of 10⁻¹¹ of the asset. The difference is tax holdings
+minus expected inventory. Opposite wallet differences cannot cancel each other.
+
+The inventory status is `matched`, `reconciled` after adjustments, `different`
+for a residual difference, or `empty` when no balances remain. Quarantine
+(including pending confirmations), open custody issues and unresolved collateral
+returns take precedence and give `incomplete`. Its amounts are provisional.
+This diagnostic leaves reporting gates and the exported replay format unchanged.
+
 When rows differ the check recomputes a second time on a fresh copy and
 reports `deterministic: true|false`: whether two recomputations agree with
 each other. `false` points at nondeterminism in the code rather than stale or
@@ -134,7 +148,8 @@ Every snapshot section (profile, wallets, transactions, anchors, rate rows,
 custody component headers, legs, allocations, economic terms and
 commitments, gap reviews, shared transaction answers, pair dismissals, evidence snapshots, migration
 issues, quarantine records, receipt sources, Lightning channel records, loan
-legs, the book-network binding, observations and references, the gap
+legs (including payment and interest amounts, excluding loan names, group
+identifiers and notes), the book-network binding, observations and references, the gap
 worklist) and every document held in one (`raw_json`, evidence payloads,
 `evidence_json`, wallet configuration, reference payloads) has its own
 field list. A field the list does not name is dropped. A named field is

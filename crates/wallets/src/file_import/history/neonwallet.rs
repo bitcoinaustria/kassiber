@@ -11,7 +11,7 @@ pub(super) const PROVIDER: Provider = Provider::new(
 fn decode(r: &Input<'_>) -> Checked<Event> {
     let ty = r.key("type");
     let kind = movements::transfer(&ty);
-    let at = &movements::timestamp(r.get("time"), local_time)?;
+    let at = &movements::timestamp(r.get("time"), |stamp| r.local_time(stamp))?;
     movements::event(
         kind,
         at,

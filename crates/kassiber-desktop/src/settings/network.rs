@@ -214,15 +214,16 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, l: Layer) -> El {
     let page = col()
         .w_full()
         .gap(tk.r(1.5))
-        .child(layer_group(app, tk, &backends, l));
+        .child(layer_group(app, tk, layer, &backends, l));
     if l != Layer::Bitcoin {
         return page;
     }
-    let page = page.child(crate::onboarding::node::settings(
-        app,
-        tk,
-        backends.iter().any(|b| b.name == "kassiber-core"),
-    ));
+    let page = if crate::onboarding::node::attached(app) {
+        page
+    } else {
+        page.child(crate::onboarding::node::settings(app, tk, layer))
+    };
+    // Undecided, the book's network is one selector; what only matters rarely waits in Advanced.
     if is_bound(app) {
         page.child(super::controls::advanced(
             app,
@@ -231,7 +232,15 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, l: Layer) -> El {
             vec![book_network(app, tk, layer)],
         ))
     } else {
-        page.child(book_network(app, tk, layer))
+        let page = page.child(book_network(app, tk, layer));
+        match inventory(app) {
+            Some(inv) => {
+                let mut rare: Vec<El> = connection_networks(app, tk, inv).into_iter().collect();
+                rare.push(partition(app, tk, inv));
+                page.child(super::controls::advanced(app, tk, ADVANCED, rare))
+            }
+            None => page,
+        }
     }
 }
 
@@ -243,7 +252,7 @@ pub fn is_bound(app: &App) -> bool {
     binding(app).is_some_and(|b| b["state"].as_str() == Some("bound"))
 }
 
-fn layer_group(app: &App, tk: &Tk, backends: &[Backend], l: Layer) -> El {
+fn layer_group(app: &App, tk: &Tk, layer: &mut Vec<El>, backends: &[Backend], l: Layer) -> El {
     let id = l.id();
     let rows = model::for_layer(backends, l);
     let list = app.read("ui.backends.settings.list");
@@ -285,15 +294,22 @@ fn layer_group(app: &App, tk: &Tk, backends: &[Backend], l: Layer) -> El {
         Layer::Lightning => "lnd",
         Layer::Liquid => "liquid",
     };
-    let add = button(
-        tk,
-        format!("set-add-{id}"),
-        Variant::Outline,
-        Size::Sm,
-        None,
-        &t(&format!("settings:networkLayer.{id}.add")),
-        true,
-    )
+    // Spelled out while the list is empty; next to a backend a "+" says enough.
+    let add_label = t(&format!("settings:networkLayer.{id}.add"));
+    let add_key = format!("set-add-{id}");
+    let add = if rows.is_empty() {
+        button(
+            tk,
+            add_key,
+            Variant::Outline,
+            Size::Sm,
+            None,
+            &add_label,
+            true,
+        )
+    } else {
+        crate::ui::icon_button(tk, &add_key, &crate::icons::PLUS, &add_label)
+    }
     .on_press(move |a: &mut App| super::backend::open_add(a, Some(type_id)));
     let mut g = group()
         .anchor(anchor)
@@ -308,26 +324,37 @@ fn layer_group(app: &App, tk: &Tk, backends: &[Backend], l: Layer) -> El {
         ));
     } else {
         for b in rows {
-            g = g.row(backend_row(tk, b));
+            // The managed node is more than an endpoint: it leads, as its own card.
+            if b.id == "kassiber-core" && crate::onboarding::node::attached(app) {
+                let edit = b.clone();
+                g = g.lead(crate::onboarding::node::managed::attached_card(
+                    app,
+                    tk,
+                    layer,
+                    backend_name(tk, b),
+                    crate::onboarding::node::managed::Tail {
+                        glyph: &crate::icons::PENCIL,
+                        key: format!("set-edit-{}", b.id),
+                        label: tr("settings:networkLayer.editAria", &[("name", &b.label())]),
+                        press: std::rc::Rc::new(move |a| super::backend::open_edit(a, &edit)),
+                    },
+                ));
+            } else {
+                g = g.row(backend_row(app, tk, b));
+            }
         }
     }
     g.build(app, tk)
 }
 
-/// `BackendLayerRow`: name (with a Standard badge), what it is and who runs it, the endpoint,
-/// and one pencil that opens it. Setting the default and deleting live on the edit page.
-fn backend_row(tk: &Tk, b: &Backend) -> El {
-    let trust = model::backend_trust(b);
-    let mut parts: Vec<String> = vec![model::protocol_label(b).to_owned(), trust.label.clone()];
-    if b.silent_payments == Some(true) {
-        parts.push(t("settings:networkLayer.silentPayments"));
-    }
-    let mut name = row().w_full().min_w(0.0).gap(tk.r(0.5)).center_y().child(
-        text(b.name.clone())
-            .font(tk.tsm(500.0))
-            .color(tk.fg)
-            .truncate(),
-    );
+/// The backend's name, with the Standard badge on the default one.
+fn backend_name(tk: &Tk, b: &Backend) -> El {
+    let mut name = row()
+        .w_full()
+        .min_w(0.0)
+        .gap(tk.r(0.5))
+        .center_y()
+        .child(text(b.label()).font(tk.tsm(500.0)).color(tk.fg).truncate());
     if b.is_default {
         name = name.child(
             text(t("settings:networkLayer.default"))
@@ -339,11 +366,33 @@ fn backend_row(tk: &Tk, b: &Backend) -> El {
                 .border(1.0, tk.border),
         );
     }
+    name
+}
+
+fn backend_edit(tk: &Tk, b: &Backend) -> El {
+    let edit = b.clone();
+    crate::ui::icon_button(
+        tk,
+        &format!("set-edit-{}", b.id),
+        &crate::icons::PENCIL,
+        &tr("settings:networkLayer.editAria", &[("name", &b.label())]),
+    )
+    .on_press(move |a: &mut App| super::backend::open_edit(a, &edit))
+}
+
+/// `BackendLayerRow`: name (with a Standard badge), what it is and who runs it, the endpoint,
+/// and one pencil that opens it. Setting the default and deleting live on the edit page.
+fn backend_row(app: &App, tk: &Tk, b: &Backend) -> El {
+    let trust = model::backend_trust(b);
+    let mut parts: Vec<String> = vec![model::protocol_label(b).to_owned(), trust.label.clone()];
+    if b.silent_payments == Some(true) {
+        parts.push(t("settings:networkLayer.silentPayments"));
+    }
     let mut left = col()
         .grow(1.0)
         .min_w(0.0)
         .gap(tk.r(0.125))
-        .child(name)
+        .child(backend_name(tk, b))
         .child(
             text(parts.join(" · "))
                 .font(tk.tsm(400.0))
@@ -377,21 +426,15 @@ fn backend_row(tk: &Tk, b: &Backend) -> El {
                 .color(amber(tk)),
         );
     }
-    let edit = b.clone();
-    let pencil = crate::ui::icon_button(
-        tk,
-        &format!("set-edit-{}", b.id),
-        &crate::icons::PENCIL,
-        &tr("settings:networkLayer.editAria", &[("name", &b.name)]),
-    )
-    .on_press(move |a: &mut App| super::backend::open_edit(a, &edit));
+    if let Some(control) = crate::core_status::status(app, tk, &b.id) {
+        left = left.child(control.pt(tk.r(0.5)));
+    }
     row()
         .w_full()
         .py(tk.r(0.875))
         .gap(tk.r(1.0))
-        .center_y()
         .child(left)
-        .child(pencil)
+        .child(backend_edit(tk, b))
 }
 
 // ---- Book network ----
@@ -401,14 +444,7 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let b = binding(app);
     let bound = b.is_some_and(|b| b["state"].as_str() == Some("bound"));
     let inv = inventory(app);
-    let mut g = group()
-        .anchor("bookNetwork")
-        .title(t("settings:bookNetwork.title"));
-    if bound {
-        g = g.footer(t("settings:bookNetwork.immutable"));
-    } else if inv.is_some() {
-        g = g.footer(t("settings:bookNetwork.help"));
-    }
+    let mut g = group().anchor("bookNetwork");
     let binding_loading = app.settings.is_busy("settings.binding") && b.is_none();
     let inv_loading = app.settings.is_busy("settings.inventory") && inv.is_none();
     if binding_loading || inv_loading {
@@ -442,34 +478,44 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         g = g.row(srow(
             app,
             tk,
-            t("settings:bookNetwork.environment"),
-            None,
+            t("settings:bookNetwork.title"),
+            desc(tk, t("settings:bookNetwork.immutable")),
             vec![
                 text(t(&format!("settings:bookNetwork.environments.{env}")))
                     .font(tk.tsm(400.0))
                     .color(tk.fg),
             ],
         ));
-    } else if let Some(inv) = inv {
+    } else if inv.is_some() {
         let env = environment(app);
+        let env_name = t(&format!("settings:bookNetwork.environments.{env}"));
+        let unset = tr("settings:bookNetwork.unset", &[("environment", &env_name)]);
         let env_sel = select(
             app,
             tk,
             layer,
             "set-bn-env",
-            &t("settings:bookNetwork.environment"),
-            &env,
+            &t("settings:bookNetwork.title"),
+            // Until the user picks one, the network the connections point to is only assumed.
+            bn.env.as_deref().unwrap_or(""),
             ENVIRONMENTS
                 .iter()
                 .map(|e| opt(*e, t(&format!("settings:bookNetwork.environments.{e}"))))
                 .collect(),
             true,
-            None,
-            |a, v| a.settings.bn.env = Some(v.to_owned()),
+            Some(&unset),
+            choose_environment,
         );
-        // The environment row is placed once the rows under it are known: alone, it also
-        // carries Review binding instead of a row holding only that button.
-        let env_at = g.rows.len();
+        g = g.row(srow(
+            app,
+            tk,
+            t("settings:bookNetwork.title"),
+            None,
+            vec![env_sel],
+        ));
+    }
+    // Picking a network checks the book; only the confirmation below it binds, for good.
+    if let (Some(inv), Some(env)) = (inv.filter(|_| !bound), bn.env.as_deref()) {
         if env == "regtest" {
             let field = input(
                 tk,
@@ -519,7 +565,10 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 bn.declare_all,
                 &t("settings:bookNetwork.declareAll.label"),
                 true,
-                |a, v| a.settings.bn.declare_all = v,
+                |a, v| {
+                    a.settings.bn.declare_all = v;
+                    review(a);
+                },
             );
             g = g.row(srow(
                 app,
@@ -528,68 +577,6 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 d,
                 vec![sw],
             ));
-        }
-        // Each connection's recorded network, folded behind one expander row.
-        let wallets: Vec<&Value> = inv["wallets"].as_array().into_iter().flatten().collect();
-        if !wallets.is_empty() {
-            let open = super::is_open(app, "set-bn-wallets", false);
-            let label = tc("settings:bookNetwork.connectionsList", wallets.len(), &[]);
-            g = g.row(
-                row()
-                    .key("set-bn-wallets")
-                    .w_full()
-                    .py(tk.r(0.875))
-                    .gap(tk.r(0.5))
-                    .center_y()
-                    .hover(tk.muted.alpha(0.4))
-                    .role("button")
-                    .label(label.clone())
-                    .expanded(open)
-                    .focusable(true)
-                    .on_press(|a: &mut App| super::toggle_open(a, "set-bn-wallets", false))
-                    .child(
-                        crate::ui::ic(
-                            if open {
-                                &crate::icons::CHEVRON_DOWN
-                            } else {
-                                &crate::icons::CHEVRON_RIGHT
-                            },
-                            tk.r(1.0),
-                            tk.muted_fg,
-                        )
-                        .a11y_hidden(),
-                    )
-                    .child(
-                        text(label)
-                            .font(tk.tsm(500.0))
-                            .color(tk.fg)
-                            .grow(1.0)
-                            .min_w(0.0),
-                    ),
-            );
-            if open {
-                for w in wallets {
-                    let envs = w["environments"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    let envs = if envs.is_empty() {
-                        t("settings:bookNetwork.unknown")
-                    } else {
-                        envs
-                    };
-                    g = g.row(srow(
-                        app,
-                        tk,
-                        w["label"].as_str().unwrap_or("").to_owned(),
-                        desc(tk, envs),
-                        vec![],
-                    ));
-                }
-            }
         }
         let plan = current_plan(app);
         if let Some(p) = plan {
@@ -617,33 +604,27 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             }
         }
         let can_apply = plan.is_some_and(|p| p["can_apply"].as_bool() == Some(true));
-        if can_apply {
-            g = g.row(para(
-                tk,
-                t("settings:bookNetwork.confirmHelp"),
-                super::controls::amber_soft(tk),
-            ));
-        }
         let busy =
             app.settings.is_busy("settings.bn_plan") || app.settings.is_busy("settings.bn_bind");
         let mut actions = vec![
             button(
                 tk,
-                "set-bn-preview",
-                Variant::Outline,
+                "set-bn-cancel",
+                Variant::Ghost,
                 Size::Sm,
                 None,
-                &t("settings:bookNetwork.preview"),
+                &t("common:actions.cancel"),
                 !busy,
             )
             .press_if(!busy, |a| {
-                a.settings.bn.error = None;
-                let r = recipe(a);
-                send(a, "ui.networks.plan", r, "settings.bn_plan");
+                let bn = &mut a.settings.bn;
+                bn.env = None;
+                bn.plan = None;
+                bn.error = None;
+                bn.declare_all = false;
             }),
         ];
         if can_apply {
-            let bind_busy = app.settings.is_busy("settings.bn_bind");
             actions.push(
                 button(
                     tk,
@@ -652,9 +633,9 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     Size::Sm,
                     None,
                     &t("settings:bookNetwork.bind"),
-                    !bind_busy,
+                    !busy,
                 )
-                .press_if(!bind_busy, |a| {
+                .press_if(!busy, |a| {
                     a.settings.bn.error = None;
                     let plan_id =
                         current_plan(a).and_then(|p| p["plan_id"].as_str().map(str::to_owned));
@@ -665,24 +646,33 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     }
                 }),
             );
-        }
-        let env_label = t("settings:bookNetwork.environment");
-        if g.rows.len() == env_at {
-            let mut controls = vec![env_sel];
-            controls.extend(actions);
-            g.rows.push(srow(app, tk, env_label, None, controls));
-        } else {
-            g.rows
-                .insert(env_at, srow(app, tk, env_label, None, vec![env_sel]));
-            g = g.row(
-                row()
-                    .w_full()
-                    .py(tk.r(0.875))
-                    .gap(tk.r(0.5))
-                    .justify_end()
-                    .children(actions),
+        } else if plan.is_none() {
+            // A regtest instance still to name, a book that changed since, or a failed check.
+            let ready = !busy && (env != "regtest" || !bn.instance.text.trim().is_empty());
+            actions.push(
+                button(
+                    tk,
+                    "set-bn-preview",
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
+                    &t("settings:bookNetwork.preview"),
+                    ready,
+                )
+                .press_if(ready, review),
             );
         }
+        let env_name = t(&format!("settings:bookNetwork.environments.{env}"));
+        g = g.row(srow(
+            app,
+            tk,
+            tr(
+                "settings:bookNetwork.confirmTitle",
+                &[("environment", &env_name)],
+            ),
+            desc(tk, t("settings:bookNetwork.confirmHelp")),
+            actions,
+        ));
     }
     if let Some(e) = &bn.error {
         g = g.row(
@@ -692,11 +682,80 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .child(error_line(tk, e.clone())),
         );
     }
-    let mut c = col().w_full().gap(tk.r(0.75)).child(g.build(app, tk));
-    if let (Some(inv), false) = (inv, bound) {
-        c = c.child(partition(app, tk, inv));
+    g.build(app, tk)
+}
+
+/// Check the chosen network against the book's own records; nothing is contacted or changed.
+fn review(app: &mut App) {
+    app.settings.bn.error = None;
+    app.settings.bn.plan = None;
+    let r = recipe(app);
+    send(app, "ui.networks.plan", r, "settings.bn_plan");
+}
+
+fn choose_environment(app: &mut App, env: &str) {
+    app.settings.bn.env = Some(env.to_owned());
+    app.settings.bn.error = None;
+    app.settings.bn.plan = None;
+    // A regtest book also needs its instance; the row under the selector asks for it.
+    if env != "regtest" || !app.settings.bn.instance.text.trim().is_empty() {
+        review(app);
     }
-    c
+}
+
+/// The confirmation as it shows once the check passed (a scene: nothing is sent).
+pub fn preview_choice(app: &mut App, env: &str) {
+    app.settings.bn.env = Some(env.to_owned());
+    let Some(inv) = inventory(app).cloned() else {
+        return;
+    };
+    let mut plan = recipe(app);
+    plan["profile_id"] = inv["profile_id"].clone();
+    plan["inventory_digest"] = inv["inventory_digest"].clone();
+    plan["can_apply"] = json!(true);
+    app.settings.bn.plan = Some(plan);
+}
+
+/// Each connection's recorded network, folded behind one expander row.
+fn connection_networks(app: &App, tk: &Tk, inv: &Value) -> Option<El> {
+    let wallets = inv["wallets"].as_array().filter(|w| !w.is_empty())?;
+    let rows = wallets
+        .iter()
+        .map(|w| {
+            let envs = w["environments"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let envs = if envs.is_empty() {
+                t("settings:bookNetwork.unknown")
+            } else {
+                envs
+            };
+            srow(
+                app,
+                tk,
+                w["label"].as_str().unwrap_or("").to_owned(),
+                desc(tk, envs),
+                vec![],
+            )
+            .px(tk.r(1.0))
+        })
+        .collect();
+    Some(disclosure(
+        app,
+        tk,
+        "set-bn-wallets",
+        summary_title(
+            tk,
+            tc("settings:bookNetwork.connectionsList", wallets.len(), &[]),
+        ),
+        false,
+        rows,
+        None,
+    ))
 }
 
 fn partition_args(app: &App) -> Value {
@@ -999,4 +1058,40 @@ fn partition(app: &App, tk: &Tk, inv: &Value) -> El {
         rows,
         None,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picking_a_network_checks_the_book_and_never_binds_it() {
+        let mut a = crate::app::tests::quiet_app();
+        for (kind, data) in [
+            (
+                "ui.networks.binding",
+                json!({"state":"unbound","profile_id":"p"}),
+            ),
+            (
+                "ui.networks.inventory",
+                json!({"state":"unbound","profile_id":"p","inventory_digest":"d","wallets":[]}),
+            ),
+        ] {
+            a.reads.insert(kind.into(), crate::scene_reply(data, None));
+        }
+        let kinds = |a: &App| a.sent.iter().map(|s| s.0.clone()).collect::<Vec<_>>();
+        // A regtest book still has to name its instance.
+        choose_environment(&mut a, "regtest");
+        assert!(kinds(&a).iter().all(|k| k != "ui.networks.plan"));
+        choose_environment(&mut a, "signet");
+        let (kind, args) = a.sent.last().unwrap();
+        assert_eq!(kind, "ui.networks.plan");
+        assert_eq!(args["environment"], "signet");
+        assert!(kinds(&a).iter().all(|k| k != "ui.networks.bind"));
+        // Another choice drops the check of the first, so its confirmation cannot be pressed.
+        preview_choice(&mut a, "signet");
+        assert!(current_plan(&a).is_some());
+        choose_environment(&mut a, "main");
+        assert!(current_plan(&a).is_none());
+    }
 }

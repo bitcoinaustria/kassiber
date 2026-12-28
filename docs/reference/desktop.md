@@ -413,23 +413,61 @@ AI" under it. The progress and the actions stay visible while the form scrolls. 
 either. A change from Review returns there as soon
 as the required answers are complete. The controls lock while creating books.
 
-Sync recommends an existing node and waits for an explicit choice. Users can
-find local Core or choose Electrum / Fulcrum, Bitcoin Core RPC, Esplora or
-Liquid Esplora and enter the server address. Switching protocols clears the
-shared URL and any detected Core credential reference. **Back** from a
-connection form returns to the choices before a managed session starts.
-For manually entered Core RPC, Review explains the authentication step.
-**Add RPC credentials** on Overview opens a focused username and password
-form for the node just saved, even when the folder keeps another server as
-its default. **Show all connection settings** reveals
-the full editor without discarding input. Opening either view does not
-contact the server. **Connect & save** tests the credentials before saving.
-The reminder uses the cached credential flags and disappears once configured.
+Sync recommends an existing node and waits for an explicit choice. For your
+own Bitcoin server, choose Bitcoin Core RPC, Electrum / Fulcrum or Esplora.
+Configure a custom Liquid server separately in **Settings → Liquid**.
+**Back** returns to the choices before a managed session starts.
+Switching protocols clears the previous endpoint and Core login.
+
+For Bitcoin Core RPC, setup suggests the local mainnet address and cookie
+path. A bare loopback host and port such as `127.0.0.1:8332` get an HTTP
+prefix. Paste a local data directory or the full path to `.cookie`. The
+desktop adds the network subdirectory when needed. This only edits the
+candidate path. Reading the file requires a connection action.
+Use **Browse** next to the path to select Core’s data folder or the cookie
+file without contacting the node. Choosing Core checks the default folders
+in the background. Choosing a data folder checks that folder instead.
+One matching configuration fills the form. Choose among multiple matches.
+With no match, the defaults stay editable. You can also enter
+an RPC username and password. Remote nodes and proxies require this option.
+**Test and continue** checks the manual login, mainnet and wallet RPC.
+Offline mode and a locked previous project defer testing until after setup.
+Review shows the connection test snapshot, including limited block history,
+without credentials. Creating the books saves the chosen login. After a
+failed test you can retry or continue offline without saving that server.
+
+**Bitcoin Core · Internal** is the node Kassiber runs. **Bitcoin Core · External**
+is a separately managed node, even on the same computer. Custom names replace
+“Bitcoin Core” in these labels. The labels leave wallet assignments unchanged.
+
+After connecting Bitcoin Core, open **Connections** in the toolbar to see
+block verification directly under the node name. Its details show the block
+count, peers and indexes as available. Select the node to open **Settings →
+Bitcoin**, where its status appears next to the saved endpoint. For a node
+from an older installation, selecting it in **Connections** also enables
+status updates. Scanning a wallet has separate progress.
+While Core imports descriptors, Kassiber shows the scan stage until it has
+actual transaction counts. A [managed archive](backends.md#optional-transaction-index)
+can optionally add a transaction index for lookups outside your wallets.
+
+The same options are available under **Settings → Bitcoin** and when adding
+a Bitcoin Core source. **Connect & save** checks the connection before
+saving. A saved Core server's name, operator and wallet concurrency can
+be edited offline without retesting or changing its login. For older
+setups missing a login, **Add RPC credentials** on Overview
+opens the saved node’s login form. **Show all connection settings** reveals
+the full editor without discarding input. The reminder uses cached credential
+flags and disappears once configured. The desktop suggests unused server
+names from the local list. A conflict at setup completion returns to the
+server name field. Connection failures show a short diagnosis, with Electrum
+test details available on demand. A link to Privacy opens offline settings
+without enabling network access.
+
 For many wallets,
 a full-history Electrum, Fulcrum or Esplora server avoids repeated
 Core rescans. The other choices are [managed Bitcoin Core](backends.md#managed-bitcoin-core),
 the listed public servers and working offline. Finding local Core instances,
-testing Electrum and starting a node are separate actions. Managed Core
+testing a connection and starting a node are separate actions. Managed Core
 defaults to **Install Tor and Bitcoin Core**. The first Tor download is direct
 from the Tor Project. Core downloads over Tor and uses onion peers.
 If Tor stays at 5% for 30 seconds, setup shows a second connection attempt
@@ -447,13 +485,12 @@ at sign-in** enables future starts with installed Tor on Linux, macOS and Window
 Both default to off and sit behind **More options** until a start. The step
 opens without a card: **Disk space** (space-saving or full archive as a radio
 choice, then the folder) and **Privacy** (the Tor switch). Manage the running session and login item in **Settings →
-Bitcoin**. Setup and the first Overview
-show validation progress and a **Manage node** action. An empty book has
-**Import files** while waiting. After validation, **Add wallet** opens the
-watch-only source picker if there is no Bitcoin wallet, including after a
-file import. This button preselects managed Core for compatible Bitcoin
-wallets. It leaves the folder's default server unchanged.
-**Go to wallets** opens existing wallets. Starting a wallet
+Bitcoin**, where the managed node is one card showing its state. Its **⋯** menu
+holds sign-in start, stop and the backend editor. Once stopped, **Start** is on
+the card and the Tor, background and sign-in choices are under **More options**.
+Setup and **Connections** show validation progress. You can import files while
+waiting. After validation, add a wallet under **Wallets** and choose the managed
+node as its server. Setup leaves the folder's default server unchanged. Wallet
 sync remains a separate action.
 
 **Public servers** requires an explicit operator choice. Choosing **Offline**
@@ -745,9 +782,13 @@ phrases, API keys, passwords, bearer tokens, cookies, raw daemon arguments,
 raw AI prompts, imported rows, database files, and stack locals are excluded or
 redacted.
 
-The Journals screen's **Check reproducibility** runs `ui.journals.verify` and
+**Journals → … → Check journals and balances** runs `ui.journals.verify` and
 shows whether the stored journals are identical to a recomputation, stale, or
-which tables, wallets and years differ.
+which tables, wallets and years differ. When they agree, it also compares
+wallet balances and tax inventory across the whole book. Expand the list for
+more wallets. **Balance checks** opens the wallet details for supported assets.
+Quarantines, unresolved custody and collateral returns make the amounts
+provisional. Resolve those items and process journals before checking again.
 
 Logs → Export also offers **Replay bundle…**, the explicit export of a
 [replay bundle](replay-bundle.md): the dialog states what the file holds (exact
@@ -756,6 +797,9 @@ descriptors, keys, credentials or server addresses), needs a tick that the user
 understood it and a passphrase entered twice (at least 8 characters), and then
 calls `ui.diagnostics.replay_bundle.export`. The daemon writes the encrypted file
 under `exports/diagnostics/` and returns its path; the app never names a path.
+
+**Journals → Price check** compares stored transaction rates with quotes already
+in the local cache. Open a row to inspect the transaction's pricing evidence.
 
 ### Transactions and timeline
 
@@ -983,6 +1027,11 @@ transaction ID can still appear in any mode. Both euro options require a
 usable EUR price or value on that entry. The receipt reports the local
 confirmation without a network check. It cannot authorize a payment.
 
+When another transaction holds up cost basis, **Pricing** and **Tax** show
+a note with a link to the earlier transaction or **Review**. This leaves
+classification available. Strict reports still require the underlying issue
+to be resolved.
+
 In a narrow transaction panel, the tabs sit above the flow. **Details** starts
 with the graph. **Classify** puts the label above tags and notes.
 Kassiber derives the status in the header; a stored review status can be removed
@@ -990,12 +1039,58 @@ in the header's menu. The label list shows what fits the direction, in fixed gro
 all** lists the rest, and a label that is set always stays listed. Labels only
 help to filter. One that sounds like a tax treatment, such as a gift or an
 unlinked transfer, points to the tab that decides it.
-On the Transactions page the list also has **Loan collateral** and **Borrowed
-BTC**. These do change the tax treatment, so each asks for a confirmation below
-the list instead of waiting for Save. The direction decides whether it means
-posted or returned, received or paid back. Picking another label removes the
-loan mark after the same confirmation. A linked transfer or swap cannot be a
-loan.
+For outgoing BTC, choose **Loan collateral** or **Loan repayment or interest**.
+For incoming BTC, choose **Collateral returned** or **Borrowed BTC received**.
+These entries affect tax treatment. A linked transfer or swap cannot be a loan.
+
+For a BTC repayment, enter any interest included in the payment. Leave the
+field empty for principal only, or enter the entire payment before the network
+fee for interest only. Check the remaining principal before confirming.
+**Edit interest** opens the saved payment for correction. The country rules
+for spending BTC apply to interest. The split does not claim a deduction.
+
+For collateral, use the **Loan** field to select an existing loan or choose
+**+ New loan** for a separate pledge. A new pledge can have a name. Selecting
+an existing loan for an outgoing payment adds to its collateral. For a return,
+check the loan even when the amount matches or the local transaction graph
+suggests one. Longer lists offer search by name, date or amount.
+
+A saved payment shows the outstanding collateral below **Loan**. Expand
+**Loan history** to see payments in date order, open another payment, or edit
+the name. The signs show changes in pledged collateral. A fully returned
+pledge shows a confirmation when its history balances without a review flag.
+**Linked** opens related payments in **Classify**.
+
+Choose another **Loan** to move a payment, or change **Label** to remove the
+mark. Only confirmation changes the book. When a return depends on that
+payment, its loan field appears alongside the preview. Expand **Loan history**
+to include other payments. Each payment moves in full. All payments set to
+**New loan** go to one new loan. Unchanged payments stay with the original
+loan. A warning identifies the first unfunded return and the amount missing.
+Review the affected balances and confirm at the bottom of the panel.
+Cancelling discards the draft.
+
+In the standard **Transactions** view, expand **Loans** beside the timeline
+button to see BTC collateral across all periods in this book. The button
+appears once the book has collateral marks and hides in privacy mode.
+Each row counts the original pledge, top-ups and returns. **Returned** means
+the recorded collateral balances to zero. **Review** flags an unmatched or
+partial return or an inconsistent history. A dash means the balance is
+unknown. Select a row to open its payment history in **Classify**, even if
+the transaction falls outside the current filters.
+
+In the transaction list, each BTC collateral payment shows its loan name
+and whether it is the first pledge, a top-up or a return. The timeline
+connects payments on a separate row for each loan in the filtered window.
+Matching names never link payments. Select a marker to open **Classify**.
+When several payments share a period, the marker shows their count and
+opens the first visible payment in that period with the full loan history.
+Privacy mode hides loan names and timeline rows.
+
+Use **Transactions → Filters → Open collateral** to find postings on loans
+with outstanding or unresolved collateral. The selected period and other
+filters still apply. Choose **All** to include earlier years.
+
 **Pricing** selects the valuation source. The headline, unit prices and
 currency toggle use the transaction's asset. Bitcoin and L-BTC can show the
 current value at the book's Bitcoin rate. Other assets show their recorded
@@ -2863,6 +2958,11 @@ account, and the import summary and the sync notification say so
 ([imports](imports.md#import-runs-and-rolling-one-back)).
 
 ### Refresh all and reports
+
+For a report export blocked by freshness or custody checks, open the sources
+or review queue from the error. This starts no sync and leaves final export
+checks in force. When saving a report copy, a missing extension follows the
+generated format. A file at that inferred name is never replaced.
 
 The title bar refresh (its button and menu, Cmd/Ctrl+R and Cmd/Ctrl+Shift+R, and the
 command palette's Refresh and Full rescan) is an explicit user action: after the book refresh it also

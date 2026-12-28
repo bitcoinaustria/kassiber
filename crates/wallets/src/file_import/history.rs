@@ -4,7 +4,9 @@
 use super::{
     assets, csv, exchange, river, table_match, tax_platform, AppError, Format, Json, PriceNumber,
 };
+use kassiber_pytext::zone::Zone;
 use serde_json::json;
+use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod context;
@@ -227,13 +229,47 @@ const STATUS: &str = "unconfirmed transaction status";
 const FEE: &str = "invalid fee";
 const DATE: &str = "invalid date";
 
-struct Input<'a>(BTreeMap<String, &'a str>);
+const ZONE: &str = "choose_timezone";
+const OFFSET: &str = "_kassiber_local_offset";
+
+/// Resolve at most once per file, only for rows that actually use a wall clock.
+#[derive(Default)]
+pub(super) struct Clock {
+    choice: Option<String>,
+    zone: OnceCell<Option<Box<Zone>>>,
+}
+
+impl Clock {
+    pub(super) fn new(choice: Option<&str>) -> Self {
+        Self {
+            choice: choice.map(str::to_owned),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn name(&self) -> Option<String> {
+        self.zone.get()?.as_ref().map(|zone| zone.key.clone())
+    }
+
+    fn zone(&self) -> Checked<&Zone> {
+        self.zone
+            .get_or_init(|| super::bisq::history_zone(self.choice.as_deref()).map(Box::new))
+            .as_deref()
+            .ok_or(ZONE)
+    }
+}
+
+struct Input<'a> {
+    cells: BTreeMap<String, &'a str>,
+    clock: &'a Clock,
+    offset: Cell<Option<i64>>,
+}
 impl<'a> Input<'a> {
     fn get(&self, name: &str) -> &'a str {
-        self.0.get(name).copied().unwrap_or("")
+        self.cells.get(name).copied().unwrap_or("")
     }
     fn has(&self, name: &str) -> bool {
-        self.0.contains_key(name)
+        self.cells.contains_key(name)
     }
     fn key(&self, name: &str) -> String {
         river::column(self.get(name))
@@ -246,6 +282,11 @@ impl<'a> Input<'a> {
     }
     fn leg(&self, amount: &str, code: &str) -> Checked<Option<Leg>> {
         leg(self.get(amount), self.get(code))
+    }
+    // Explicit buy and sell columns give the direction themselves.
+    // Check their signs before leg() takes the magnitude.
+    fn unsigned_leg(&self, amount: &str, code: &str) -> Checked<Option<Leg>> {
+        leg(unsigned(self.get(amount))?, self.get(code))
     }
     fn fee(&self, amount: &str, code: &str) -> Checked<Option<Leg>> {
         fee(self.get(amount), self.get(code))
@@ -262,7 +303,7 @@ fn decimal(raw: &str) -> Checked<PriceNumber> {
     if raw.len() > 80 || raw.bytes().filter(u8::is_ascii_digit).count() > 28 {
         return Err(AMOUNT);
     }
-    if raw.starts_with("+-") {
+    if raw == "+" || raw.starts_with("+-") {
         return Err(AMOUNT);
     }
     let raw = raw.strip_prefix('+').unwrap_or(raw);
@@ -341,14 +382,20 @@ fn unsigned(raw: &str) -> Checked<&str> {
     }
     Ok(raw)
 }
-fn local_time(raw: &str) -> Checked<String> {
-    if raw.len() <= 10
-        || raw.ends_with(" UTC")
-        || raw.get(10..).is_some_and(|s| s.contains(['Z', '+', '-']))
-    {
-        return date(raw);
+impl Input<'_> {
+    fn local_time(&self, raw: &str) -> Checked<String> {
+        if raw.len() <= 10
+            || raw.ends_with(" UTC")
+            || raw.get(10..).is_some_and(|s| s.contains(['Z', '+', '-']))
+        {
+            return date(raw);
+        }
+        let raw = raw.replacen('T', " ", 1);
+        let raw = super::bisq::when(&raw).ok_or(DATE)?;
+        let (at, offset) = super::bisq::history_time(self.clock.zone()?, &raw).ok_or(ZONE)?;
+        self.offset.set(Some(offset));
+        Ok(at)
     }
-    super::bisq::system_timestamp(raw).ok_or(DATE)
 }
 fn date(raw: &str) -> Checked<String> {
     let raw = raw.strip_suffix(" UTC").unwrap_or(raw);
@@ -443,6 +490,7 @@ pub(super) fn parse(
     source: Source,
     rows: Vec<csv::Row>,
     target: Option<tax_platform::Target<'_>>,
+    clock: &Clock,
 ) -> Result<(Vec<csv::Row>, assets::Tally), AppError> {
     let owned: &[&str] = if rows
         .first()
@@ -456,8 +504,11 @@ pub(super) fn parse(
     let mut events = Vec::with_capacity(rows.len());
     let mut referenced = BTreeSet::new();
     for (i, row) in rows.iter().enumerate() {
-        let input = Input(
-            row.headers
+        let input = Input {
+            clock,
+            offset: Cell::new(None),
+            cells: row
+                .headers
                 .iter()
                 .map(|name| {
                     (
@@ -466,10 +517,10 @@ pub(super) fn parse(
                     )
                 })
                 .collect(),
-        );
+        };
         let event = source.decode(&input).map_err(|issue| {
             AppError::new(
-                "validation",
+                if issue == ZONE { ZONE } else { "validation" },
                 format!("{} row {}: {issue}", source.label(), i + 1),
             )
         })?;
@@ -482,7 +533,14 @@ pub(super) fn parse(
                 format!("{} row {}: repeated transaction id", source.label(), i + 1),
             ));
         }
-        events.push(event.row(source));
+        let mut row = event.row(source);
+        // Keep the offset of this particular instant for highlighting the
+        // original row even on another computer or after a zone change.
+        if let Some(offset) = input.offset.get() {
+            row.headers.push(OFFSET.to_owned());
+            row.data[OFFSET] = json!(offset);
+        }
+        events.push(row);
     }
     let Some(first) = events.first() else {
         return Ok(Default::default());
@@ -511,7 +569,12 @@ pub(super) fn identify(
         data["direction"],
         data["kind"]
     ]);
+    // The local offset is display metadata. It must not change existing row IDs.
+    let offset = evidence.as_object_mut().and_then(|row| row.remove(OFFSET));
     let mark = tax_platform::sha256(&json!([role, evidence]).to_string());
+    if let Some(offset) = offset {
+        evidence[OFFSET] = offset;
+    }
     evidence[table_match::SOURCE_ROW] = json!(&mark[..32]);
     data["raw_json"] = json!(evidence.to_string());
     data["fiat_rate"] = Json::Null;
@@ -529,6 +592,29 @@ pub(super) fn identify(
     Ok(())
 }
 
+/// Only an explicit account in the original statement distinguishes
+/// venues. The book's editable counterparty is not evidence of this.
+#[derive(Clone)]
+pub(super) struct SwapVenue(Source, String);
+
+impl SwapVenue {
+    pub(super) fn of(fields: &super::Fields) -> Option<Self> {
+        let id = super::string(fields, "external_id");
+        let (prefix, _) = id.split_once(':')?;
+        let source = by_name(prefix.trim_end_matches("-swap"))?;
+        if !matches!(super::string(fields, "kind").as_str(), "swap" | "fee") {
+            return None;
+        }
+        let raw: Json = serde_json::from_str(&super::string(fields, "raw_json")).ok()?;
+        let account = raw["Exchange"].as_str()?.trim();
+        (!account.is_empty() && account != source.label()).then(|| Self(source, account.to_owned()))
+    }
+
+    pub(super) fn distinct(a: Option<&Self>, b: Option<&Self>) -> bool {
+        a.zip(b).is_some_and(|(a, b)| a.0 == b.0 && a.1 != b.1)
+    }
+}
+
 /// Compare a screened history record with its normalized legs. This is also
 /// valid for old imports without an independent transaction reference.
 pub(super) fn same_event(
@@ -537,13 +623,24 @@ pub(super) fn same_event(
     cells: &[String],
     facts: &Json,
 ) -> bool {
-    let input = Input(
-        header
+    let clock = Clock::default();
+    if let Some(offset) = facts[OFFSET]
+        .as_i64()
+        .filter(|s| (-86400..86400).contains(s))
+    {
+        let _ = clock
+            .zone
+            .set(Some(Box::new(Zone::pinned("export", offset, &[], None))));
+    }
+    let input = Input {
+        clock: &clock,
+        offset: Cell::new(None),
+        cells: header
             .iter()
             .zip(cells)
             .map(|(h, c)| (river::column(h), c.trim()))
             .collect(),
-    );
+    };
     let Ok(event) = source.decode(&input) else {
         return false;
     };

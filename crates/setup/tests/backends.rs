@@ -206,6 +206,297 @@ fn backend_wallet_and_btcpay_provenance_references_block_deletion() {
     );
 }
 
+fn local_core(f: &Fixture) -> std::path::PathBuf {
+    let dir = f._root.path().join("custom core data");
+    for subdir in ["blocks", "chainstate"] {
+        std::fs::create_dir_all(dir.join(subdir)).unwrap();
+    }
+    let cookie = dir.join(".cookie");
+    std::fs::write(&cookie, "__cookie__:synthetic-cookie").unwrap();
+    dir
+}
+
+fn core_onboarding(overrides: serde_json::Value) -> Value {
+    let mut backend = serde_json::json!({"name":"local","kind":"bitcoinrpc","chain":"bitcoin","network":"main","url":"http://127.0.0.1:8332"});
+    backend
+        .as_object_mut()
+        .unwrap()
+        .extend(overrides.as_object().unwrap().clone());
+    kassiber_pytext::loads(&serde_json::json!({
+        "workspace_label":"Main","profile_label":"Book","backend_setup_mode":"custom","backend":backend
+    }).to_string()).unwrap()
+}
+
+#[test]
+fn onboarding_saves_manual_core_login_and_returns_only_presence_flags() {
+    use serde_json::json;
+    for cookie in [true, false] {
+        let f = Fixture::new();
+        let db = f.book.connection();
+        let args = if cookie {
+            json!({"cookiefile":local_core(&f).join(".cookie")})
+        } else {
+            json!({"username":"synthetic-user","password":"synthetic-password"})
+        };
+        let result = config(&f)
+            .onboard(db, &core_onboarding(args.clone()), &f.sources)
+            .unwrap();
+        assert_eq!(get(&result, "default_backend"), Some(&s("local")));
+        let backend = get(&result, "backend").unwrap();
+        assert_eq!(get(backend, "has_cookiefile"), Some(&Value::Bool(cookie)));
+        assert_eq!(get(backend, "has_username"), Some(&Value::Bool(!cookie)));
+        assert_eq!(get(backend, "has_password"), Some(&Value::Bool(!cookie)));
+        let text = canonical(&result);
+        assert!(!text.contains("custom core data") && !text.contains("synthetic-"));
+        let saved: String = db
+            .query_row(
+                "SELECT config_json FROM backends WHERE name='local'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&saved).unwrap(),
+            args
+        );
+    }
+}
+
+#[test]
+fn onboarding_name_conflict_suggests_a_free_name_without_overwriting() {
+    let f = Fixture::new();
+    let db = f.book.connection();
+    let args = core_onboarding(
+        serde_json::json!({"username":"synthetic-user","password":"synthetic-password"}),
+    );
+    let mut c = config(&f);
+    c.onboard(db, &args, &f.sources).unwrap();
+    let err = c.onboard(db, &args, &f.sources).unwrap_err();
+    assert_eq!(err.code, "conflict");
+    let details = err.details.unwrap();
+    assert_eq!(get(&details, "field"), Some(&s("backend_name")));
+    assert_eq!(get(&details, "suggestion"), Some(&s("local-2")));
+    assert_eq!(
+        db.query_row("SELECT COUNT(*) FROM workspaces", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn invalid_core_login_rolls_back_onboarding() {
+    use serde_json::json;
+    let f = Fixture::new();
+    let db = f.book.connection();
+    let cookie = local_core(&f).join(".cookie");
+    let mut c = config(&f);
+    for login in [
+        json!({"cookiefile":cookie, "url":"https://example.test"}),
+        json!({"cookiefile":cookie, "url":r"http://example.test\@127.0.0.1:8332"}),
+        json!({"cookiefile":cookie, "tor_proxy":"socks5://localhost:9050"}),
+        json!({"cookiefile":cookie, "kind":"electrum"}),
+        json!({"cookiefile":cookie, "username":"synthetic-user","password":"synthetic-password"}),
+        json!({"cookiefile":cookie, "credential_ref":"local-core:stale"}),
+        json!({"cookiefile":f._root.path().join("unrelated")}),
+        json!({"username":"synthetic-user"}),
+        json!({"password":"synthetic-password"}),
+    ] {
+        let err = c
+            .onboard(db, &core_onboarding(login), &f.sources)
+            .unwrap_err();
+        assert_eq!(err.code, "validation");
+        assert!(!err.message.contains("synthetic-") && !err.message.contains("custom core data"));
+    }
+    let vars = [
+        ("KASSIBER_BACKEND_LOCAL_KIND".into(), "bitcoinrpc".into()),
+        (
+            "KASSIBER_BACKEND_LOCAL_URL".into(),
+            "https://example.test".into(),
+        ),
+    ]
+    .into_iter()
+    .collect();
+    let mut overridden = Config::load_with_env(&f._root.path().join("absent.env"), &vars).unwrap();
+    let err = overridden
+        .onboard(
+            db,
+            &core_onboarding(json!({"cookiefile":cookie})),
+            &f.sources,
+        )
+        .unwrap_err();
+    assert_eq!(err.code, "conflict");
+    assert_eq!(
+        db.query_row("SELECT COUNT(*) FROM workspaces", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        db.query_row("SELECT COUNT(*) FROM backends", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn settings_rechecks_detected_login_before_replacing_saved_auth() {
+    use kassiber_setup::core_credentials::{candidates, reference};
+    use serde_json::json;
+    let f = Fixture::new();
+    let db = f.book.connection();
+    let mut c = config(&f);
+    let dir = local_core(&f);
+    std::fs::write(
+        dir.join("bitcoin.conf"),
+        "rpcuser=synthetic-user\nrpcpassword=synthetic-pass\n",
+    )
+    .unwrap();
+    let choices = candidates(f._root.path(), dir.to_str()).unwrap();
+    let select = |mode: &str| {
+        let candidate = choices
+            .iter()
+            .find(|row| {
+                get(row, "network") == Some(&s("main")) && get(row, "auth_source") == Some(&s(mode))
+            })
+            .unwrap();
+        json!({"name":"local","credential_ref":reference(candidate),"core_folder":dir})
+    };
+    let args = |value: &serde_json::Value| kassiber_pytext::loads(&value.to_string()).unwrap();
+    run(
+        &f,
+        &mut c,
+        "ui.backends.create",
+        args(&json!({
+            "name":"local","kind":"bitcoinrpc","chain":"bitcoin","network":"main","url":"http://127.0.0.1:8332",
+            "token":"synthetic-token","auth_header":"synthetic-header","tor_proxy":"socks5://localhost:9050"
+        })),
+    );
+    c.merge(db).unwrap();
+    let op = "ui.backends.update";
+    let mut selected = select("basic");
+    assert!(c.execute(db, op, &args(&selected), &f.sources).is_err());
+    selected["clear"] = json!(["tor_proxy"]);
+    for (field, wrong) in [
+        ("url", json!("http://127.0.0.1:9999")),
+        ("network", json!("regtest")),
+        ("credential_ref", json!("local-core:stale")),
+        ("config", json!({"rpc_password":"synthetic-override"})),
+    ] {
+        let mut bad = selected.clone();
+        bad[field] = wrong;
+        assert!(c.execute(db, op, &args(&bad), &f.sources).is_err());
+    }
+    assert_eq!(
+        db.query_row("SELECT token FROM backends WHERE name='local'", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .unwrap(),
+        "synthetic-token"
+    );
+    for (login, cookie) in [
+        (selected, false),
+        (select("cookiefile"), true),
+        (select("basic"), false),
+    ] {
+        let result = run(&f, &mut c, op, args(&login));
+        for field in ["has_token", "has_auth_header"] {
+            assert_eq!(get(&result, field), Some(&Value::Bool(false)));
+        }
+        assert_eq!(get(&result, "has_cookiefile"), Some(&Value::Bool(cookie)));
+        assert_eq!(get(&result, "has_username"), Some(&Value::Bool(!cookie)));
+        assert_eq!(get(&result, "has_password"), Some(&Value::Bool(!cookie)));
+        let text = canonical(&result);
+        assert!(!text.contains("custom core data") && !text.contains("synthetic-"));
+    }
+}
+
+#[test]
+fn desktop_core_cookie_switches_auth_without_disclosing_the_path() {
+    let f = Fixture::new();
+    let mut c = config(&f);
+    let cookie = local_core(&f).join(".cookie");
+    let login = dict([("username", s("user")), ("password", s("synthetic-login"))]);
+    run(
+        &f,
+        &mut c,
+        "ui.backends.create",
+        dict([
+            ("name", s("local")),
+            ("kind", s("bitcoinrpc")),
+            ("url", s("http://127.0.0.1:8332")),
+            ("config", login.clone()),
+        ]),
+    );
+    let result = run(
+        &f,
+        &mut c,
+        "ui.backends.update",
+        dict([
+            ("name", s("local")),
+            (
+                "config",
+                dict([("cookiefile", s(cookie.to_str().unwrap()))]),
+            ),
+            ("clear", Value::List(vec![s("username"), s("password")])),
+        ]),
+    );
+    assert_eq!(get(&result, "has_cookiefile"), Some(&Value::Bool(true)));
+    for field in ["has_username", "has_password"] {
+        assert_eq!(get(&result, field), Some(&Value::Bool(false)));
+    }
+    for view in [
+        result,
+        run(&f, &mut c, "ui.backends.settings.list", Value::Null),
+    ] {
+        let text = canonical(&view);
+        assert!(!text.contains("custom core data") && !text.contains("synthetic-"));
+    }
+    let result = run(
+        &f,
+        &mut c,
+        "ui.backends.update",
+        dict([
+            ("name", s("local")),
+            ("config", login),
+            ("clear", Value::List(vec![s("cookiefile")])),
+        ]),
+    );
+    assert_eq!(get(&result, "has_cookiefile"), Some(&Value::Bool(false)));
+    assert_eq!(get(&result, "has_password"), Some(&Value::Bool(true)));
+}
+
+#[test]
+fn wallet_options_distinguish_managed_core_without_disclosing_urls() {
+    let f = Fixture::new();
+    let mut c = config(&f);
+    for (name, port) in [("kassiber-core", 38329), ("bitcoin-core", 8332)] {
+        run(
+            &f,
+            &mut c,
+            "backends.create",
+            dict([
+                ("name", s(name)),
+                ("kind", s("bitcoinrpc")),
+                ("url", s(format!("http://127.0.0.1:{port}"))),
+            ]),
+        );
+    }
+    let options = run(&f, &mut c, "ui.backends.options", dict::<&str>([]));
+    let Some(Value::List(rows)) = get(&options, "backends") else {
+        panic!("missing backend options");
+    };
+    for name in ["kassiber-core", "bitcoin-core"] {
+        let row = rows
+            .iter()
+            .find(|r| get(r, "name") == Some(&s(name)))
+            .unwrap();
+        assert!(get(row, "url").is_none());
+        assert_eq!(get(row, "managed_core").is_some(), name == "kassiber-core");
+    }
+}
+
 #[test]
 fn backend_secrets_are_stored_exactly_and_allowlisted_output_never_discloses_them() {
     let f = Fixture::new();
@@ -456,5 +747,40 @@ fn onboarding_built_in_setup_takes_one_chosen_public_bitcoin_server() {
                 .is_err(),
             "a refused setup writes nothing"
         );
+    }
+}
+
+#[test]
+fn core_files_suggests_only_local_paths_and_opaque_logins_without_a_running_node() {
+    let f = Fixture::new();
+    let dir = f._root.path().join("core");
+    std::fs::create_dir_all(dir.join("blocks")).unwrap();
+    std::fs::create_dir(dir.join("chainstate")).unwrap();
+    std::fs::write(dir.join(".cookie"), "__cookie__:never-return-this").unwrap();
+    std::fs::write(dir.join("bitcoin.conf"), "[main]\nrpcport=19876\nrpcuser=private-login\nrpcpassword=private-password\n[signet]\nrpcuser=x\nrpcpassword=y\nrpcurl=http://localhost:1234/private-token\n[test]\nrpcconnect=remote.invalid\nrpcuser=x\nrpcpassword=y\n").unwrap();
+    let mut c = config(&f);
+    let args = dict([("core_folder", s(dir.to_str().unwrap()))]);
+    let response = run(&f, &mut c, "ui.backends.core_files", args);
+    let Value::List(rows) = get(&response, "candidates").unwrap() else {
+        panic!()
+    };
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        assert_eq!(get(row, "url"), Some(&s("http://127.0.0.1:19876")));
+        assert_eq!(get(row, "network"), Some(&s("main")));
+    }
+    assert!(rows
+        .iter()
+        .any(|r| get(r, "cookiefile") == Some(&s(dir.join(".cookie").to_str().unwrap()))));
+    assert!(rows.iter().any(|r| get(r, "credential_ref").is_some()));
+    let wire = canonical(&response);
+    for secret in [
+        "never-return-this",
+        "private-login",
+        "private-password",
+        "private-token",
+        "remote.invalid",
+    ] {
+        assert!(!wire.contains(secret));
     }
 }

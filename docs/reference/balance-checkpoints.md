@@ -232,23 +232,39 @@ ids are left out (`checkpoints::PRIVATE_FIELDS`). The assistant's projection
 applies its own checkpoint rule as well. The read is local; it contacts no
 source and writes nothing.
 
+In the desktop, open **Wallet → Details → Balance checks → Running balance**.
+No saved checkpoint is required. Each row opens its transaction and shows
+the posting time in UTC (or the transaction time for an unposted row), the
+change actually posted to this wallet and the book balance afterwards.
+**Issues only** shows rows where the balance went or stayed negative or
+where a nonzero amount was left out.
+A quarantined payment whose full quantity was posted is only flagged if the
+balance was negative. The view warns when journals need processing.
+
+`ui.wallets.checkpoints.activity` pages this same walk. It accepts a wallet,
+asset (BTC or LBTC), zero-based offset, limit (1–500) and `issues_only`. Each page reads a
+fresh local snapshot. Filtering and paging happen after calculating the running
+balances and leave the full closing balance and counts unchanged. The response
+uses exact decimal strings and leaves out transfer pairs, external identifiers
+and checkpoint comparisons. The desktop asks for eight rows at a time.
+
 ## Surfaces
 
 | Surface | Read | Write |
 | --- | --- | --- |
 | CLI | `wallets checkpoints list [--wallet W] [--history]`, `trace --wallet W [--asset] [--start] [--end] [--limit]` (read) | `wallets checkpoints add --wallet W --btc N --date D [--asset BTC\|LBTC] [--note T] [--attachment ID]`, `remove --id ID`, `import --file F`, `export [--wallet W] [--file F]`, `check --wallet W [--backend B]` (contacts the backend) |
-| Daemon | `ui.wallets.checkpoints.list {wallet?, history?}` (read) | `.add {wallet, btc, date, asset?, note?, attachment?, expected_input_version?}`, `.remove {id, expected_input_version?}`, `.import {csv, source?}`, `.export {wallet?}`, `.check {wallet, backend?, expected_input_version?}` (operator) |
+| Daemon | `ui.wallets.checkpoints.list {wallet?, history?}`, `.activity {wallet, asset?, offset?, limit?, issues_only?}` (read) | `.add {wallet, btc, date, asset?, note?, attachment?, expected_input_version?}`, `.remove {id, expected_input_version?}`, `.import {csv, source?}`, `.export {wallet?}`, `.check {wallet, backend?, expected_input_version?}` (operator) |
 | Desktop | a wallet page's Status card shows a differing (or waiting) latest check with its amounts, or one quiet row for a matching stored one; the **Balance checks** list on the Details tab; a mismatch mark in the wallets list; one Needs attention row naming the wallets whose reported balance differs (or waits for the next sync) | **Add balance** on the list and in the page's More menu (LBTC on a Liquid connection, BTC elsewhere); **View history** lists every checkpoint with **Remove** for stored ones |
 | Assistant and MCP | `ui_wallets_checkpoints_list` ([AI](ai.md#balance-checkpoints)), without import references or attachment ids; `ui_wallets_balance_trace` ([balance trace](#balance-trace)) | `ui_wallets_checkpoints_add`, `ui_wallets_checkpoints_remove`, `ui_wallets_checkpoints_check` (also egresses): consented, bound to `expected_input_version` from the read |
 | Report readiness | `ui.report.blockers` adds a `balance_checkpoint_mismatch` warning listing the differing checkpoints; `ready` and the blockers are unchanged. The desktop Reports page shows a "Reported balance differs" notice naming the wallets (masked as the privacy mode masks names), after the journal, quarantine and completeness notices | |
 
-`trace` has a CLI leaf and an assistant tool but no desktop kind. All six kinds and the seven leaves are Rust only (`spec::RUST_ONLY_NEW_COMMANDS`,
+All seven kinds and the seven leaves are Rust only (`spec::RUST_ONLY_NEW_COMMANDS`,
 `RUST_ONLY_KINDS`). The operator broker classifies each leaf by its own path
 (`checkpoints_command` extends the command path and the envelope kind). The
 daemon never receives a path: a client sends CSV text it read itself, and
 `export` returns the CSV text. The CLI `export --file` writes a new file and
 refuses an existing one.
-The desktop sends list, add and remove; import and export stay CLI and
+The desktop sends list, activity, add and remove. Import and export stay CLI and
 daemon only. The Needs attention row names the wallets, never an amount, and
 opens the connection (the wallets list when several differ); it clears when a
 later read shows the wallet matching. Like every notification it lives in

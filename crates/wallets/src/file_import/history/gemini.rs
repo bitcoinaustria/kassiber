@@ -21,7 +21,7 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
     let mut incoming = None;
     let mut outgoing = None;
     let mut charge = None;
-    for (column, &raw) in &r.0 {
+    for (column, &raw) in &r.cells {
         if raw.is_empty() {
             continue;
         }

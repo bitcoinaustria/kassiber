@@ -700,10 +700,19 @@ pub fn load_read_snapshot(
     snapshot.anchor_wallets = anchor_wallets;
     snapshot.revision_headers = revision_headers;
     snapshot.channel_records = channel_records;
+    let repayments =
+        kassiber_store::optional::present(conn, kassiber_store::optional::LOAN_REPAYMENTS)
+            .map_err(|e| app_refusal(kassiber_envelope::AppError::new(e.code, e.message)))?;
     snapshot.loan_legs = reader.rows(
         conn,
         "loan_legs[]",
-        "SELECT transaction_id,role FROM loan_legs WHERE profile_id=? AND deleted_at IS NULL",
+        if repayments {
+            "SELECT l.transaction_id,l.role,r.payment_msat,r.interest_msat FROM loan_legs l
+             LEFT JOIN loan_repayments r ON r.leg_id=l.id AND r.profile_id=l.profile_id AND r.transaction_id=l.transaction_id
+             WHERE l.profile_id=? AND l.deleted_at IS NULL"
+        } else {
+            "SELECT transaction_id,role FROM loan_legs WHERE profile_id=? AND deleted_at IS NULL"
+        },
         [&profile_id],
         false,
     )?;

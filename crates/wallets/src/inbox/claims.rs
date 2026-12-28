@@ -46,17 +46,36 @@ impl Claims {
     /// Every row the book counts. An excluded row holds no coins.
     pub(super) fn load(conn: &Connection, profile: &str) -> Result<Self, AppError> {
         let mut claims = Self::default();
+        claims.read_counted(conn, profile, None)?;
+        Ok(claims)
+    }
+
+    /// Only inserted rows belong to an import batch. A skipped row
+    /// already has a claim and must not consume a second occurrence.
+    pub(super) fn read_counted(
+        &mut self,
+        conn: &Connection,
+        profile: &str,
+        added: Option<(&str, usize)>,
+    ) -> Result<(), AppError> {
+        let (filter, key) = match added {
+            None => ("t.profile_id=?", profile),
+            Some((batch, _)) => (
+                "t.id IN (SELECT transaction_id FROM import_batch_transactions WHERE batch_id=?)",
+                batch,
+            ),
+        };
         for fields in query_fields(
             conn,
-            "SELECT t.id,t.wallet_id,t.occurred_at,t.direction,t.asset,t.amount,t.fee,t.amount_includes_fee,
+            &format!("SELECT t.id,t.wallet_id,t.occurred_at,t.direction,t.asset,t.amount,t.fee,t.amount_includes_fee,
                 t.kind,t.counterparty,t.external_id,t.pricing_external_ref,t.fiat_currency,
                 t.fiat_value_exact,t.raw_json,w.kind AS wallet_kind,
                 (SELECT b.source_format FROM import_batch_transactions bt
                    JOIN import_batches b ON b.id=bt.batch_id
                    WHERE bt.transaction_id=t.id LIMIT 1) AS source_format
              FROM transactions t JOIN wallets w ON w.id=t.wallet_id
-             WHERE t.profile_id=? AND COALESCE(t.excluded,0)=0 ORDER BY t.rowid",
-            [profile],
+             WHERE {filter} AND COALESCE(t.excluded,0)=0 ORDER BY t.rowid"),
+            [key],
         )? {
             let mut format = string(&fields, "source_format");
             if format.is_empty() {
@@ -64,11 +83,13 @@ impl Claims {
             }
             let wallet = string(&fields, "wallet_id");
             if let Some(terms) = Terms::of(&format, &fields) {
-                let row = Twin::read(string(&fields, "id"), &fields);
-                claims.add(&wallet, None, slot(&fields), terms, row);
+                // Trial IDs are private to the plan. Apply finds new rows by their fields.
+                let id = if added.is_none() { string(&fields, "id") } else { String::new() };
+                let row = Twin::read(id, &fields);
+                self.add(&wallet, added.map(|(_, file)| file), slot(&fields), terms, row);
             }
         }
-        Ok(claims)
+        Ok(())
     }
 
     fn add(&mut self, wallet: &str, file: Option<usize>, slot: Slot, terms: Terms, row: Twin) {
@@ -85,24 +106,6 @@ impl Claims {
             terms,
             row,
         });
-    }
-
-    /// Adds the rows a planned file brings into `wallet`.
-    pub(super) fn extend(
-        &mut self,
-        wallet: &str,
-        file: usize,
-        format: Format,
-        records: &[Normal],
-        repeats: &BTreeSet<usize>,
-    ) {
-        for row in records.iter().filter(|row| !repeats.contains(&row.at)) {
-            if let Some(terms) = Terms::read(format, row) {
-                let fields = &row.record.fields;
-                let twin = Twin::read(String::new(), fields);
-                self.add(wallet, Some(file), slot(fields), terms, twin);
-            }
-        }
     }
 
     /// The files of this plan that bring a chain transaction `text` names.
@@ -177,7 +180,11 @@ impl Claims {
             // The provider's own id names one leg even under another date.
             let named = terms
                 .identity(slot)
-                .and_then(|id| elsewhere(self.identities.get(&id)).into_iter().next())
+                .and_then(|id| {
+                    elsewhere(self.identities.get(&id))
+                        .into_iter()
+                        .find(|&leg| !self.legs[leg].terms.separate(terms))
+                })
                 .or_else(|| self.retold(destination, slot, terms));
             let same_time: Vec<usize> = elsewhere(self.slots.get(slot))
                 .into_iter()

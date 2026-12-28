@@ -289,6 +289,37 @@ fn held(a: &mut App) -> Vec<String> {
     held.iter().map(|(h, _)| h.transaction_id.clone()).collect()
 }
 
+#[test]
+fn decisions_in_other_views_retire_receipt_actions_only_after_confirmation() {
+    let mut a = holding();
+    a.route = Route("/transactions".into());
+    let record = |id: &str, status: &str, excluded| json!({"transaction_id":id, "review_status":status, "excluded":excluded});
+    a.send(SETTLE, json!({}), "txd.save");
+    reject(&mut a, SETTLE, "conflict");
+    a.send(SETTLE, json!({}), "txd.save");
+    answered(&mut a, SETTLE, record("t1", "review", true));
+    assert_eq!(held(&mut a), ["t1", "t2", "t3"]);
+    for (id, excluded) in [("t1", true), ("t1", true), ("t3", false)] {
+        a.send(SETTLE, json!({}), "txs.exclude");
+        answered(&mut a, SETTLE, record(id, "completed", excluded));
+    }
+    a.route = Route("/review".into());
+    assert_eq!(held(&mut a), ["t2"]);
+    let entry = st(&mut a).results["hash-1"].as_ref().unwrap();
+    assert_eq!((entry.held, entry.excluded), (2, 1));
+    a.send(SETTLE, json!({}), "txd.review_note");
+    answered(
+        &mut a,
+        SETTLE,
+        json!({"transaction_id":"t2","review_status":null,"excluded":true}),
+    );
+    assert!(held(&mut a).is_empty());
+    a.sent.clear();
+    batch::settle(&mut a, "t1", true);
+    batch::settle(&mut a, "t3", false);
+    assert!(sent(&a, SETTLE).is_empty());
+}
+
 /// Each held row is one question: its answer is saved, and the row goes.
 #[test]
 fn held_rows_are_answered_on_the_page() {
@@ -1127,6 +1158,9 @@ fn a_new_wallet_is_named_in_its_row() {
     answered(&mut a, UPDATE, json!({"id":"made"}));
     let labels: Vec<_> = st(&mut a).results.values().flatten().collect();
     assert!(labels.iter().all(|e| e.label == "Old trades"));
+    for key in ["hash-1", "hash-2"] {
+        assert_eq!(st(&mut a).choices[key].wallet.as_deref(), Some("made"));
+    }
     // After Undo and Import again it keeps the name.
     batch::undo(&mut a);
     deliver(&mut a, UNDO, json!({"removed":6}));
@@ -1810,6 +1844,19 @@ fn a_matched_table_is_imported_as_a_file_of_its_drop() {
         (&last[0]["wallet"], &last[0]["label"]),
         (&json!("new"), &json!("otc"))
     );
+}
+
+#[test]
+fn ambiguous_table_wallet_waits_for_a_choice_in_the_mapper() {
+    let mut a = on_columns();
+    let mut automatic = table("hash-4", None);
+    automatic.wallet = None;
+    import_table(&mut a, automatic);
+    let asks = json!({"index":4,"need":"wallet","detail":{"reason":"several"}});
+    deliver(&mut a, PLAN, plan(vec![], vec![asks]));
+    assert_eq!(columns::says(&a), (false, false));
+    assert_eq!(a.route.path(), columns::ROUTE);
+    assert!(!importing_table(&a) && sent(&a, APPLY).is_empty());
 }
 
 /// Rows the book has with other values: nothing is stored before the user's answer.

@@ -168,16 +168,17 @@ fn filtered(value: &Value, key: &str, wanted: &str, field_name: &str) -> Value {
 }
 
 /// `_transaction_loan_review_payload`.
-fn loan(book: &mut dyn Book, id: &str, direction: &str) -> Result<Value, AppError> {
+fn loan(book: &mut dyn Book, id: &str, direction: &str, bitcoin: bool) -> Result<Value, AppError> {
     let snapshot = crate::loans::execute(book, "ui.loans.list", Some(&dict::<&str>([])))?;
     let eligible: Vec<Value> = [
         ("collateral", "outbound"),
         ("returned", "inbound"),
         ("principal-received", "inbound"),
         ("principal-repaid", "outbound"),
+        ("interest-paid", "outbound"),
     ]
     .into_iter()
-    .filter(|(_, expected)| *expected == direction)
+    .filter(|(mark, expected)| *expected == direction && (bitcoin || *mark != "interest-paid"))
     .map(|(mark, _)| s(mark))
     .collect();
     Ok(dict([
@@ -383,7 +384,12 @@ pub fn execute(book: &mut dyn Book, args: Option<&Value>) -> Result<Value, AppEr
         Some(&dict::<&str>([])),
     ))?;
     let direction = book.transaction_direction(&id)?;
-    let loan = section(loan(book, &id, &direction))?;
+    let loan = section(loan(
+        book,
+        &id,
+        &direction,
+        get(&transaction, "asset") == Some(&s("BTC")),
+    ))?;
     let mut actions = vec![dict([
         ("code", s("edit_metadata")),
         ("label", s("Review note, tags, tax state, or pricing")),

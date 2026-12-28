@@ -30,8 +30,8 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
     let event = trades::trade(
         side,
         at,
-        r.leg("open qty", "base currency")?,
-        r.leg("amount", "quote currency")?,
+        r.unsigned_leg("open qty", "base currency")?,
+        r.unsigned_leg("amount", "quote currency")?,
         r.fee("fee", "fee currency")?,
     )?;
     Ok(event.reference(r.get("execution id")))

@@ -43,6 +43,13 @@ fn at_overridden(o: &Open, r: &Value) -> bool {
 }
 
 pub fn narrative(app: &App, o: &Open, r: &Value) -> String {
+    if !o.draft.excluded
+        && o.id()
+            .and_then(|id| super::tabs::loan_of(app, id))
+            .is_some_and(|mark| mark["interest_msat"].is_string())
+    {
+        return t("transactions:classify.loanInterestEffect");
+    }
     let counterparty = opt_s(r, "counter")
         .filter(|c| !c.trim().is_empty())
         .map(|c| super::graph::route::arrows(&c));

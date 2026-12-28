@@ -3736,7 +3736,7 @@
     "expect_failing": [
       "a_file_row_cannot_mark_itself_or_a_stored_row_reversed"
     ],
-    "rule": "A file import's own _kassiber_reversed_by is stripped; only the Kraken API sync sets it."
+    "rule": "Input cannot supply _kassiber_reversed_by. Only the native Kraken readers set it for verified reversals."
   },
   {
     "id": "coinos-token-checked-before-sync",

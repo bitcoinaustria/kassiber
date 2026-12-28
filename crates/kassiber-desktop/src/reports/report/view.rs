@@ -16,7 +16,7 @@ use crate::reports::ledger::common::{self as lc, Col, ColW, avail, column_widths
 use crate::theme::Tk;
 use crate::ui::button::{self as w, Size, Variant};
 use crate::ui::table::{EDGE, PX};
-use crate::ui::{ic, sensitive, surface};
+use crate::ui::{ic, motion, sensitive, surface};
 use crate::wallets::coverage;
 
 pub(super) fn hexc(s: &str) -> Color {
@@ -83,7 +83,7 @@ pub fn page(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let ui = &app.reports.report;
     let data = match ui.current() {
         None | Some(Load::Idle) | Some(Load::Loading) => {
-            return lc::screen_skeleton(tk, tk.r(12.0), false).key("rep-page");
+            return motion::late(lc::screen_skeleton(tk, tk.r(12.0), false).key("rep-loading"));
         }
         Some(Load::Failed(e)) => return unavailable(tk, e),
         Some(Load::Ready(d)) => d,
@@ -122,8 +122,7 @@ pub fn page(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     // coverage read does.
     let provisional = model::provisional(&report, comp.as_ref(), pending)
         || coverage_provisional(app.reports.report.coverage.as_ref().map(|(_, l, _)| l));
-    let mut page = lc::shell(tk)
-        .key("rep-page")
+    let mut page = motion::outlast(lc::shell(tk).key("rep-page"))
         .child(header(app, cx, tk, layer, &report, year));
     // Coverage and readiness can still change the height of the page.
     // Keep the returned payment confirmation above those moving rows.
@@ -147,7 +146,8 @@ pub fn page(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
     page = page.child(metrics(app, cx, tk, &report, hidden, provisional));
     if let Some(n) = coverage_notice(app, tk) {
-        page = page.child(n);
+        // Gone with its year: fading, it would stand over the tables that move up.
+        page = page.child(n.transition(rune::Transition::none()));
     }
     let figures = breakdown(app, cx, tk, layer, &report, year, hidden, width)
         .children(crate::reports::plan::section(app, tk, &report, year))
@@ -165,17 +165,26 @@ pub fn page(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     // Keep the export choices near the figures even in a single column.
     // Leave room for saved-file actions in the two-column layout.
     let export_width = tk.r(28.);
+    // Another year's tables are other tables: they change at once under the figures that roll.
+    let of_year = |part: &str, e: El| {
+        e.key(format!("rep-{part}-{year}"))
+            .transition(rune::Transition::none())
+            .mount_whole()
+    };
     if width >= tk.r(69.) {
-        page.child(
+        page.child(of_year(
+            "tables",
             row()
                 .w_full()
                 .gap(tk.card_gap())
                 .items_start()
                 .child(figures.grow(1.).w(0.))
                 .child(col().w(export_width).min_w(export_width).child(exports)),
-        )
+        ))
     } else {
-        page.child(figures).child(exports)
+        let whole = |e: El| col().w_full().min_w(0.).child(e);
+        page.child(of_year("tables", whole(figures)))
+            .child(of_year("exports", whole(exports)))
     }
 }
 

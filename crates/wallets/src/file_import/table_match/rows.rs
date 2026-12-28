@@ -734,13 +734,18 @@ impl Reader<'_> {
             return Ok(None);
         }
         let at = self.at(field).expect("a figure has a column");
+        let named = self.columns.row_currency(line);
+        let header = self
+            .columns
+            .header_unit(at)
+            .filter(|unit| values::fiat(unit));
+        let pair = values::pair(line.get(self.at(Field::Pair))).map(|(_, quote)| quote);
         let code = match (&number.unit, &self.columns.list[at].unit) {
             (Some(unit), Unit::Is(stated)) if unit != stated => return Err(Stop::Fail("currency")),
             (Some(unit), _) => unit.clone(),
             (_, Unit::Is(unit)) => unit.clone(),
-            (_, Unit::Row(fallback)) => self
-                .columns
-                .row_currency(line)
+            (_, Unit::Row(fallback)) => named
+                .clone()
                 .or(fallback.clone())
                 .ok_or(Stop::Fail("currency"))?,
             (_, Unit::Open(options, likely)) => {
@@ -757,6 +762,13 @@ impl Reader<'_> {
             }
             _ => return Err(Stop::Fail("currency")),
         };
+        if [named, header, pair]
+            .into_iter()
+            .flatten()
+            .any(|unit| unit != code)
+        {
+            return Err(Stop::Fail("currency"));
+        }
         if !values::fiat(&code) {
             // BTC against another coin.
             return Err(Stop::Skip("unsupported_asset"));
@@ -1076,6 +1088,12 @@ impl Reader<'_> {
         // What the import does next, so that no row can fail the whole file.
         let normalized = normalize(&record).map_err(|error| Stop::Fail(reason(&error)))?;
         row.amount = record.data["amount"].as_str().and_then(plain);
+        // The source cells retain the original cash figure. Show the
+        // actual booked value here, including any fee adjustment.
+        row.total = match normalized.fields.get("fiat_value_exact") {
+            Some(Sql::Text(value)) => Some(value.clone()),
+            _ => None,
+        };
         Ok(Some(Box::new((record, normalized))))
     }
 
@@ -1161,12 +1179,17 @@ impl Reader<'_> {
 /// A Bitcoin denomination can refine BTC, but an amount or fee cannot
 /// change its ticker between the column, the asset cell and the number.
 fn check_units(codes: [Option<&String>; 4], reason: &'static str) -> Result<(), Stop> {
-    let mut codes = codes.into_iter().flatten();
-    if let Some(first) = codes.next() {
-        if codes.any(|other| first != other && !(values::bitcoin(first) && values::bitcoin(other)))
-        {
+    let mut asset = None;
+    let mut denomination = false;
+    for code in codes.into_iter().flatten() {
+        if values::per_coin(code).is_some_and(|per| per != "1") {
+            denomination = true;
+        } else if asset.replace(code).is_some_and(|other| other != code) {
             return Err(Stop::Fail(reason));
         }
+    }
+    if denomination && asset.is_some_and(|code| !values::bitcoin(code)) {
+        return Err(Stop::Fail(reason));
     }
     Ok(())
 }
@@ -1209,7 +1232,16 @@ fn in_coins(text: String, unit: &str, coin: &str) -> Option<(String, String)> {
     if text.is_empty() {
         return Some((text, coin.to_owned()));
     }
-    let whole = arithmetic(&parse(&text)?, &parse(values::per_coin(unit)?)?, '/').ok()?;
+    // A denomination is a power of ten. Reject sub-msat digits in the
+    // original fixed-point cell before decimal division can round them away.
+    let per = values::per_coin(unit)?;
+    let precision = text
+        .split_once('.')
+        .map_or(0, |(_, f)| f.trim_end_matches('0').len());
+    if precision + (per.len() - 1) > 11 {
+        return None;
+    }
+    let whole = arithmetic(&parse(&text)?, &parse(per)?, '/').ok()?;
     let PriceNumber::Finite(quantity) = &whole else {
         return None;
     };

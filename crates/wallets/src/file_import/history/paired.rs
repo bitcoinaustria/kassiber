@@ -38,12 +38,10 @@ impl<'a> Pair<'a> {
         r: &Input<'a>,
         (at, buy, sell, charge, id): (&str, [&str; 2], [&str; 2], [&str; 2], &str),
     ) -> Checked<Self> {
-        unsigned(r.get(buy[0]))?;
-        unsigned(r.get(sell[0]))?;
         Ok(Self {
             at: r.get(at),
-            incoming: r.leg(buy[0], buy[1])?,
-            outgoing: r.leg(sell[0], sell[1])?,
+            incoming: r.unsigned_leg(buy[0], buy[1])?,
+            outgoing: r.unsigned_leg(sell[0], sell[1])?,
             charge: r.fee(charge[0], charge[1])?,
             id: r.get(id),
         })

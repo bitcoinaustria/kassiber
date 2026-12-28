@@ -161,6 +161,40 @@ impl Total {
 /// `trace`: arguments `wallet` (required), `asset` (BTC or LBTC), `start`,
 /// `end`, `limit`.
 pub fn trace(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
+    walk(conn, profile, args, None)
+}
+
+struct Page {
+    offset: usize,
+    issues_only: bool,
+}
+
+/// The desktop needs a page of transactions, without transfer pairs, source
+/// identifiers or checkpoint comparisons. Keep amounts exact across JSON.
+pub(super) fn activity(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
+    let offset = match get(args, "offset") {
+        None => Some(0),
+        Some(Value::Int(n)) => usize::try_from(n.clone()).ok(),
+        _ => None,
+    }
+    .ok_or_else(|| AppError::new("validation", "offset must be a non-negative integer"))?;
+    let issues_only = match get(args, "issues_only") {
+        None => false,
+        Some(Value::Bool(b)) => *b,
+        _ => return Err(AppError::new("validation", "issues_only must be a boolean")),
+    };
+    walk(
+        conn,
+        profile,
+        args,
+        Some(Page {
+            offset,
+            issues_only,
+        }),
+    )
+}
+
+fn walk(conn: &Connection, profile: &str, args: &Value, page: Option<Page>) -> Result<Value> {
     // One read snapshot: postings, rows, checkpoints and the input version.
     let _read = if conn.is_autocommit() {
         Some(conn.unchecked_transaction().map_err(db)?)
@@ -240,7 +274,7 @@ pub fn trace(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
     }
     // Every current pair review, by leg (effective component membership).
     let mut pairs: HashMap<String, Vec<(String, String)>> = HashMap::new();
-    {
+    if page.is_none() {
         let workspace: String = conn
             .query_row(
                 "SELECT workspace_id FROM profiles WHERE id=?",
@@ -370,6 +404,7 @@ pub fn trace(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
     let mut opening = None;
     let mut listed = Vec::new();
     let mut in_window = 0usize;
+    let mut issues = 0usize;
     let mut totals: BTreeMap<&'static str, Total> = BTreeMap::new();
     let mut undated = Total::default();
     let mut postings_without_row = 0i128;
@@ -399,7 +434,7 @@ pub fn trace(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
         }
         book += amount_book;
         full += amount_full;
-        if let (Some(at), Some(row)) = (at, row) {
+        if let (None, Some(at), Some(row)) = (&page, at, row) {
             left_out_running += row.left_out();
             left_out_by_time.push((*at, left_out_running));
         }
@@ -414,6 +449,37 @@ pub fn trace(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
             undated.add(row);
         }
         in_window += 1;
+        if let Some(page) = &page {
+            // Count over the entire walk. Filtering or skipping a row must
+            // never change the balance on a later page.
+            let issue = book < 0 || row.left_out() != 0;
+            issues += usize::from(issue);
+            let position = if page.issues_only { issues } else { in_window };
+            if (!page.issues_only || issue) && position > page.offset && listed.len() < limit {
+                listed.push(dict([
+                    ("transaction_id", s(row.id.as_str())),
+                    (
+                        "at",
+                        match at {
+                            Some(us) => s(checkpoints::iso(*us)?),
+                            None => Value::Null,
+                        },
+                    ),
+                    ("status", s(row.status.as_str())),
+                    ("counted_btc", btc(row.counted)),
+                    ("book_balance_btc", btc(book)),
+                    (
+                        "left_out_btc",
+                        if row.left_out() != 0 {
+                            btc(row.left_out())
+                        } else {
+                            Value::Null
+                        },
+                    ),
+                ]));
+            }
+            continue;
+        }
         let total = totals.entry(row.status.as_str()).or_default();
         total.add(row);
         if listed.len() < limit {
@@ -455,6 +521,18 @@ pub fn trace(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
                 ("book_balance_msat", int(book)),
             ]));
         }
+    }
+    if page.is_some() {
+        return Ok(dict([
+            ("wallet_id", s(wallet.id.as_str())),
+            ("asset", s(asset.as_str())),
+            ("journals", s(checkpoints::journal_status(conn, profile)?)),
+            ("rows", Value::List(listed)),
+            ("row_count", Value::Int(in_window.into())),
+            ("issue_count", Value::Int(issues.into())),
+            ("book_balance_btc", btc(book)),
+            ("postings_without_row_btc", btc(postings_without_row)),
+        ]));
     }
     let opening = opening.unwrap_or((book, full));
 
@@ -657,6 +735,78 @@ UPDATE profiles SET last_processed_at='2025-06-01T00:00:00Z',
 
     fn trace_of(conn: &Connection, args: &[(&str, Value)]) -> Result<Value> {
         trace(conn, "p", &dict(args.iter().cloned()))
+    }
+
+    #[test]
+    fn activity_pages_keep_the_whole_balance_and_filter_by_effect() {
+        let conn = book();
+        let page = |offset, issues| {
+            crate::balance_checks::execute(
+                &conn,
+                "p",
+                "activity",
+                &dict([
+                    ("wallet", s("ln")),
+                    ("offset", int(offset)),
+                    ("limit", int(1)),
+                    ("issues_only", Value::Bool(issues)),
+                ]),
+                false,
+            )
+            .unwrap()
+        };
+        let first = page(0, true);
+        assert_eq!(at(&first, &["issue_count"]), &int(1));
+        assert_eq!(at(&first, &["row_count"]), &int(4));
+        let first_row = |page: &Value| {
+            let Value::List(rows) = at(page, &["rows"]) else {
+                panic!()
+            };
+            assert_eq!(rows.len(), 1);
+            rows[0].clone()
+        };
+        let close = first_row(&first);
+        assert_eq!(at(&close, &["transaction_id"]), &s("close"));
+        assert_eq!(at(&close, &["left_out_btc"]), &s("-0.00063968"));
+        assert_eq!(at(&close, &["counted_btc"]), &s("0.00000000"));
+        assert_eq!(at(&close, &["book_balance_btc"]), &s("0.00100000"));
+        assert!(get(&close, "external_id").is_none());
+        assert_eq!(at(&page(1, true), &["rows"]), &Value::List(vec![]));
+        let pay = first_row(&page(2, false));
+        assert_eq!(at(&pay, &["book_balance_btc"]), &s("0.00098990"));
+        assert_eq!(at(&pay, &["counted_btc"]), &s("-0.00001010"));
+        // A price hold keeps its posting. A posting without a row also
+        // counts and makes the subsequent payment go negative by one msat.
+        conn.execute_batch(
+            "INSERT INTO journal_quantity_postings(posting_id,workspace_id,profile_id,transaction_id,occurred_at,asset,location_kind,location_id,amount_msat,state,created_at)
+               VALUES('delta','ws','p',NULL,'2025-03-10T00:00:00Z','BTC','wallet','ln',-98990001,'booked','2025');
+             INSERT INTO journal_quarantines(transaction_id,workspace_id,profile_id,reason,detail_json,created_at)
+               VALUES('in','ws','p','missing_spot_price','{}','2025');",
+        ).unwrap();
+        let second = page(1, true);
+        assert_eq!(at(&second, &["issue_count"]), &int(3));
+        assert_eq!(at(&first_row(&second), &["transaction_id"]), &s("pay"));
+        assert_eq!(
+            at(&first_row(&second), &["book_balance_btc"]),
+            &s("-0.00000000001")
+        );
+        assert_eq!(
+            at(&second, &["postings_without_row_btc"]),
+            &s("-0.00098990001")
+        );
+        for (key, value) in [
+            ("offset", int(-1)),
+            ("issues_only", int(1)),
+            ("profile", s("q")),
+        ] {
+            let args = dict([("wallet", s("ln")), (key, value)]);
+            assert_eq!(
+                crate::balance_checks::execute(&conn, "p", "activity", &args, false)
+                    .unwrap_err()
+                    .code,
+                "validation"
+            );
+        }
     }
 
     #[test]

@@ -23,6 +23,27 @@
     },
     "retry": "Retry"
   },
+  "prices": {
+    "title": "Price check",
+    "description": "Compare stored unit prices with quotes from another local source. An explicit fiat total can determine the booked value. Select a row to inspect its price. Times in UTC.",
+    "filter": "Manual and approximate prices only",
+    "page": "Page {{page}}",
+    "transaction": "Transaction",
+    "source": "Price source",
+    "recorded": "Stored rate",
+    "comparison": "Other quote",
+    "difference": "Difference",
+    "manual": "Manual",
+    "coarse": "Approximate",
+    "swap": "From {{pair}}",
+    "unknown": "Unknown source",
+    "noQuote": "No other quote",
+    "open": "Inspect transaction price for {{date}}",
+    "noneFlagged": "No manual or approximate prices in the current journals.",
+    "empty": "No processed transactions with a recorded unit price.",
+    "stale": "Process journals to check prices against the latest transactions.",
+    "failed": "Could not load journal prices."
+  },
   "ledger": {
     "tabs": {
       "state": "State",
@@ -31,7 +52,7 @@
     "actions": {
       "processJournals": "Process journals",
       "viewLedgerEntries": "View ledger entries",
-      "verifyJournals": "Check reproducibility"
+      "verifyJournals": "Check journals and balances"
     },
     "unavailable": {
       "title": "Ledger unavailable",
@@ -94,8 +115,29 @@
       "neutralSwap": "Neutral swap"
     },
     "verify": {
-      "title": "Check journal reproducibility",
-      "description": "Kassiber recomputes the journals from this book's current inputs in a private copy in memory and compares them with the stored journals. Nothing is written and nothing leaves this device.",
+      "title": "Check journals and balances",
+      "description": "Kassiber recalculates the journals locally and compares wallet balances with tax holdings. Your book stays unchanged.",
+      "inventory": {
+        "title": "Wallets and tax inventory",
+        "matched": "Wallet balances match the tax inventory.",
+        "reconciled": "The adjustments below explain the balance differences.",
+        "different": "Some balances still differ after adjustments. Check the wallet history.",
+        "incomplete": "Provisional amounts. Resolve open items in Review and process journals again.",
+        "empty": "No outstanding balances to compare.",
+        "wallet": "Wallet balance",
+        "collateral": "Collateral",
+        "borrowed": "Borrowed principal",
+        "channels": "Channel funding",
+        "expected": "Expected inventory",
+        "tax": "Tax inventory",
+        "difference": "Unexplained difference",
+        "pending": "Pending confirmations",
+        "quarantined": "In quarantine",
+        "custody": "Open custody issues",
+        "loans": "Check collateral returns",
+        "history": "Balance checks",
+        "more": "Show more wallets"
+      },
       "running": "Recomputing journals…",
       "status": {
         "identical": "The stored journals are exactly what the current inputs produce.",
@@ -157,6 +199,7 @@
       "journalProcessing": "Computed by journal processing"
     }
   },
+  "pendingBasis": "Cost basis stays provisional until the earlier transaction is resolved. You can classify this payment now.",
   "quarantine": {
     "unavailable": {
       "title": "Quarantine unavailable",
@@ -376,9 +419,9 @@
         "provide": "Open the transaction; connecting the missing wallet or reviewing the route resolves it."
       },
       "basisBarrier": {
-        "title": "An earlier transaction needs review first",
-        "why": "An earlier transaction ({{root}}) is unresolved, so cost basis from that point on can't be final.",
-        "provide": "Nothing to do here. This clears once the earlier transaction is resolved."
+        "title": "Cost basis pending",
+        "why": "Resolve the earlier transaction ({{root}}) to finalize the cost basis for this and later transactions.",
+        "provide": "You can still classify this transaction."
       },
       "pairDependency": {
         "title": "Part of a blocked transfer chain",

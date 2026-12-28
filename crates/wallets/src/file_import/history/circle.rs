@@ -30,8 +30,8 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
     let event = Event::new(
         kind,
         at,
-        r.leg("to amount", "to currency")?,
-        r.leg("from amount", "from currency")?,
+        r.unsigned_leg("to amount", "to currency")?,
+        r.unsigned_leg("from amount", "from currency")?,
         None,
     )?;
     Ok(event.reference(r.get("reference id")))

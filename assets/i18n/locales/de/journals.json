@@ -23,6 +23,27 @@
     },
     "retry": "Erneut versuchen"
   },
+  "prices": {
+    "title": "Kursprüfung",
+    "description": "Vergleiche gespeicherte Kurse mit einer anderen lokalen Quelle. Für den Buchungswert kann ein erfasster Gesamtbetrag maßgeblich sein. Wähle eine Zeile zur Prüfung. Zeiten in UTC.",
+    "filter": "Nur manuelle und geschätzte Kurse",
+    "page": "Seite {{page}}",
+    "transaction": "Transaktion",
+    "source": "Kursquelle",
+    "recorded": "Gespeichert",
+    "comparison": "Vergleichskurs",
+    "difference": "Abweichung",
+    "manual": "Manuell",
+    "coarse": "Geschätzt",
+    "swap": "Aus {{pair}}",
+    "unknown": "Unbekannte Quelle",
+    "noQuote": "Kein Vergleichskurs",
+    "open": "Kurs der Transaktion vom {{date}} prüfen",
+    "noneFlagged": "Keine manuellen oder geschätzten Kurse in den aktuellen Journalen.",
+    "empty": "Keine verarbeiteten Transaktionen mit erfasstem Kurs.",
+    "stale": "Verarbeite die Journale, um die Kurse der aktuellen Transaktionen zu prüfen.",
+    "failed": "Die Kurse der Journale konnten nicht geladen werden."
+  },
   "ledger": {
     "tabs": {
       "state": "Status",
@@ -31,7 +52,7 @@
     "actions": {
       "processJournals": "Journale verarbeiten",
       "viewLedgerEntries": "Hauptbucheinträge anzeigen",
-      "verifyJournals": "Reproduzierbarkeit prüfen"
+      "verifyJournals": "Journale und Bestände prüfen"
     },
     "unavailable": {
       "title": "Hauptbuch nicht verfügbar",
@@ -94,8 +115,29 @@
       "neutralSwap": "Steuerneutraler Tausch"
     },
     "verify": {
-      "title": "Reproduzierbarkeit der Journale prüfen",
-      "description": "Kassiber berechnet die Journale aus den aktuellen Daten dieses Buchs in einer privaten Kopie im Arbeitsspeicher neu und vergleicht sie mit den gespeicherten Journalen. Es wird nichts geschrieben und nichts verlässt dieses Gerät.",
+      "title": "Journale und Bestände prüfen",
+      "description": "Kassiber berechnet die Journale lokal neu und vergleicht die Wallet-Salden mit dem Steuerbestand. Dein Buch bleibt unverändert.",
+      "inventory": {
+        "title": "Wallets und Steuerbestand",
+        "matched": "Die Wallet-Salden stimmen mit dem Steuerbestand überein.",
+        "reconciled": "Die folgenden Anpassungen erklären die Bestandsunterschiede.",
+        "different": "Einige Salden weichen nach den Anpassungen noch ab. Prüfe den Wallet-Verlauf.",
+        "incomplete": "Vorläufige Beträge. Kläre offene Punkte in der Prüfung und verarbeite die Journale erneut.",
+        "empty": "Keine offenen Bestände zum Vergleichen.",
+        "wallet": "Wallet-Saldo",
+        "collateral": "Sicherheiten",
+        "borrowed": "Kreditbetrag",
+        "channels": "Kanalfinanzierung",
+        "expected": "Erwarteter Bestand",
+        "tax": "Steuerbestand",
+        "difference": "Ungeklärte Differenz",
+        "pending": "Ausstehende Bestätigungen",
+        "quarantined": "In Quarantäne",
+        "custody": "Offene Verwahrungsfragen",
+        "loans": "Rückgaben von Sicherheiten prüfen",
+        "history": "Saldo prüfen",
+        "more": "Weitere Wallets anzeigen"
+      },
       "running": "Journale werden neu berechnet…",
       "status": {
         "identical": "Die gespeicherten Journale entsprechen genau dem, was die aktuellen Daten ergeben.",
@@ -157,6 +199,7 @@
       "journalProcessing": "Berechnet durch Journalverarbeitung"
     }
   },
+  "pendingBasis": "Die Anschaffungskosten bleiben vorläufig, bis die frühere Transaktion geklärt ist. Du kannst diese Zahlung schon klassifizieren.",
   "quarantine": {
     "unavailable": {
       "title": "Quarantäne nicht verfügbar",
@@ -376,9 +419,9 @@
         "provide": "Öffne die Transaktion; die fehlende Wallet zu verbinden oder den Weg zu prüfen löst das."
       },
       "basisBarrier": {
-        "title": "Zuerst muss eine frühere Transaktion geprüft werden",
-        "why": "Eine frühere Transaktion ({{root}}) ist ungeklärt, daher sind die Anschaffungskosten ab dort nicht endgültig.",
-        "provide": "Hier ist nichts zu tun. Das löst sich, sobald die frühere Transaktion geklärt ist."
+        "title": "Anschaffungskosten vorläufig",
+        "why": "Kläre die frühere Transaktion ({{root}}), damit die Anschaffungskosten für diese und spätere Transaktionen feststehen.",
+        "provide": "Klassifizieren bleibt möglich."
       },
       "pairDependency": {
         "title": "Teil einer blockierten Übertragungskette",

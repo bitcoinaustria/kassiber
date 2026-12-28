@@ -236,7 +236,7 @@ pub(super) fn clear_review_note(app: &mut App) {
 
 // ---- Loans (§4.2, §4.5) ------------------------------------------------------------------------
 
-pub fn loan_mark(app: &mut App, role: Option<&'static str>) {
+pub fn loan_mark(app: &mut App, role: Option<&'static str>, split: Option<(i128, i128)>) {
     let Some(id) = rec_id(app) else { return };
     if let Some(o) = app.detail.open.as_mut() {
         o.busy.loan = true;
@@ -245,7 +245,19 @@ pub fn loan_mark(app: &mut App, role: Option<&'static str>) {
         Some(r) => send_for(
             app,
             "ui.loans.mark",
-            json!({ "txid": id, "as": r }),
+            {
+                let mut args = json!({ "txid": id, "as": r });
+                if let Some((payment, amount)) = split {
+                    args["expected_payment_msat"] = json!(payment.to_string());
+                    args["interest_msat"] = json!(amount.to_string());
+                    if let Some(mark) =
+                        super::tabs::loan_of(app, &id).filter(|m| m["note"].is_string())
+                    {
+                        args["note"] = mark["note"].clone();
+                    }
+                }
+                args
+            },
             "txd.loan_mark",
             Value::Null,
         ),
@@ -807,6 +819,9 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
         "txd.loan_mark" | "txd.loan_unmark" => {
             if let Some(o) = panel_mut(app, &to) {
                 o.busy.loan = false;
+                if err.is_none() && tag == "txd.loan_mark" {
+                    o.loan_pick = None;
+                }
             }
             let done = err.is_none();
             match err {
@@ -819,6 +834,9 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
                         e
                     }),
                 ),
+                None if r.data["corrected"] == true => {
+                    toast_ok(app, "transactions:correction.saved", None)
+                }
                 None if tag == "txd.loan_mark" => toast_ok(
                     app,
                     "transactions:notification.loanMarked.title",
@@ -1063,6 +1081,9 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
                     ("url", Some(url), _) => {
                         external_url(&url).and_then(|u| opened(super::open_external(&u)))
                     }
+                    ("encrypted", _, _) => Err(t(
+                        "transactions:notification.attachmentOpenFailed.encrypted",
+                    )),
                     ("file", _, Some(path)) => app
                         .data_root()
                         .ok_or_else(|| "Attachments folder could not be found.".to_owned())
@@ -1290,6 +1311,28 @@ mod tests {
         o.link_label = rune::TextEdit::new(label.to_owned());
         a.detail.open = Some(Box::new(o));
         a
+    }
+
+    #[test]
+    fn encrypted_attachment_open_explains_how_to_get_a_copy() {
+        let mut a = link_panel("", "");
+        super::super::on_reply(
+            &mut a,
+            "txd.att_open",
+            &Reply {
+                kind: "ui.attachments.open".into(),
+                data: json!({"target_type":"encrypted"}),
+                error: None,
+                error_detail: Value::Null,
+                elapsed: Default::default(),
+            },
+        );
+        assert_eq!(
+            a.toasts.last().unwrap().body,
+            Some(t(
+                "transactions:notification.attachmentOpenFailed.encrypted"
+            ))
+        );
     }
 
     #[test]

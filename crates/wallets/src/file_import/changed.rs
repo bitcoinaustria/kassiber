@@ -296,7 +296,7 @@ fn same_economics(
     format: &str,
     r: &Record,
 ) -> Result<Vec<Fields>, AppError> {
-    query_fields(
+    let mut candidates = query_fields(
         conn,
         "SELECT DISTINCT t.* FROM transactions t \
          JOIN import_batch_transactions bt ON bt.transaction_id=t.id \
@@ -315,7 +315,13 @@ fn same_economics(
             r.fields["fee"],
             string(&r.fields, "external_id"),
         ],
-    )
+    )?;
+    if let Some(venue) = history::SwapVenue::of(&r.fields) {
+        candidates.retain(|row| {
+            !history::SwapVenue::distinct(Some(&venue), history::SwapVenue::of(row).as_ref())
+        });
+    }
+    Ok(candidates)
 }
 
 /// The rows of this import that look like an unclaimed stored row, keyed by

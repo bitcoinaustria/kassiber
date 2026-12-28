@@ -26,7 +26,7 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
         legacy::with_unit(unsigned(r.get("fee"))?)?
     };
     let event = legacy::movement(
-        &local_time(r.get("time"))?,
+        &r.local_time(r.get("time"))?,
         credit,
         legacy::with_unit(amount)?,
         charge,

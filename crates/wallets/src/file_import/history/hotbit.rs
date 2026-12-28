@@ -16,6 +16,10 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
     if volume.asset != base || total.asset != quote {
         return Err(AMOUNT);
     }
+    // Hotbit explicitly marks maker credits with a plus sign.
+    if r.get("fee").starts_with('+') {
+        return Err(FEE);
+    }
     let fee = legacy::with_unit(unsigned(r.get("fee"))?)?;
     let event = trades::trade(
         &r.key("side"),

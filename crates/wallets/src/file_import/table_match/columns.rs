@@ -125,7 +125,12 @@ fn score(
                 words.first().map(String::as_str),
                 Some("amount" | "quantity" | "menge" | "betrag")
             ));
-    if !fits(field, shape) && !declared && !amount {
+    // Both sides of a trade must reach row validation even if all the
+    // sampled amounts on one side are malformed or denominated in fiat.
+    let side = matches!(field, Field::Received | Field::Sent);
+    let monetary = (side || field == Field::Fee || field.money()) && named > 0 && shape.filled > 0;
+    let date = field == Field::Date && named >= 90 && shape.dates + shape.epochs > 0;
+    if !fits(field, shape) && !declared && !amount && !monetary && !date {
         return (0, false);
     }
     let figure = field.coins() || field.money() || field == Field::Fee;
@@ -133,7 +138,7 @@ fn score(
         return (0, false);
     }
     match unit {
-        Some(unit) if field.coins() && values::fiat(unit) => return (0, false),
+        Some(unit) if field == Field::Amount && values::fiat(unit) => return (0, false),
         Some(unit)
             if field == Field::Amount
                 && words.len() == 1
@@ -489,7 +494,9 @@ impl Columns {
             return;
         };
         let dates: Vec<_> = table.column(at).filter_map(values::when).collect();
-        self.midnight = dates.iter().all(|w| w.clock.as_deref() == Some("00:00:00"));
+        // A delimited file never synthesizes a clock for a bare day.
+        self.midnight =
+            table.sheet.is_some() && dates.iter().all(|w| w.clock.as_deref() == Some("00:00:00"));
         let open: Vec<_> = dates.into_iter().filter(values::When::open).collect();
         if open.is_empty() {
             return;
@@ -778,14 +785,22 @@ impl Columns {
         self.at(Field::ReceivedAsset).is_some() || self.at(Field::SentAsset).is_some()
     }
 
-    /// `Preis 600` beside 0.01 BTC is what was paid, not a price. Only where
-    /// one reading gives a bitcoin price since 2018 and the other does not.
+    /// A bare "Preis" can denote the amount paid. Only consider that
+    /// interpretation for familiar denominations. Never turn a named total
+    /// into a rate or override an explicit per-unit heading.
     fn price_or_total(&mut self, table: &read::Table) {
-        let (at, field, other) = match (self.at(Field::Price), self.at(Field::Total)) {
-            (Some(at), None) => (at, Field::Price, Field::Total),
-            (None, Some(at)) => (at, Field::Total, Field::Price),
-            _ => return,
+        let (Some(at), None) = (self.at(Field::Price), self.at(Field::Total)) else {
+            return;
         };
+        let column = &self.list[at];
+        if !matches!(&column.unit, Unit::Is(code) if matches!(code.as_str(), "EUR" | "USD" | "GBP" | "CHF"))
+            || !column
+                .words
+                .iter()
+                .all(|w| matches!(w.as_str(), "preis" | "price") || values::ticker(w).is_some())
+        {
+            return;
+        }
         let (Some(amount), Some(date)) = (self.at(Field::Amount), self.at(Field::Date)) else {
             return;
         };
@@ -814,13 +829,8 @@ impl Columns {
             as_price += usize::from(price(money));
             as_total += usize::from(price(money / (coins.rough() * scale)));
         }
-        let (now, then) = if field == Field::Price {
-            (as_price, as_total)
-        } else {
-            (as_total, as_price)
-        };
-        if rows > 0 && now == 0 && then == rows {
-            self.list[at].field = other;
+        if rows > 0 && as_price == 0 && as_total == rows {
+            self.list[at].field = Field::Total;
             self.list[at].from = "values";
         }
     }

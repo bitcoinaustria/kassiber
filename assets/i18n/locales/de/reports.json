@@ -583,6 +583,14 @@
       "inspect": "Die Datei des Berichtsexports konnte nicht geprüft werden: {{error}}",
       "unsupported": "Nur verwaltete PDF-, XLSX-, CSV- und ZIP-Dateien, österreichische CSV-Bundle-Ordner und Prüfpaket-Ordner können geöffnet oder gespeichert werden.",
       "inspectDestination": "Das Ziel des Berichtsexports konnte nicht geprüft werden: {{error}}",
+      "exists": "Diese Datei gibt es schon. Wähle einen anderen Namen oder bestätige das Ersetzen im Speicherdialog.",
+      "refresh": "Für den endgültigen Bericht fehlen aktuelle Daten. Prüfe die betroffenen Quellen und aktualisiere sie.",
+      "custody": "Bei einigen Transaktionen ist der Bestand noch ungeklärt. Prüfe sie vor dem endgültigen Export.",
+      "scan": "Der Scan für Silent Payments ist unvollständig. Schließe ihn vor dem endgültigen Export ab.",
+      "sources": "Wallets & Quellen öffnen",
+      "review": "Transaktionen prüfen",
+      "sync": "Die Kopie wurde gespeichert. Der Datenträger konnte das Schreiben nicht bestätigen.",
+      "affected": "Betroffene Quellen · {{labels}}",
       "destinationNotEmpty": "Wähle einen neuen oder leeren Ordner für den Berichtsexport.",
       "createDestination": "Das Ziel des Berichtsexports konnte nicht angelegt werden: {{error}}",
       "readSource": "Der verwaltete Berichtsexport konnte nicht gelesen werden: {{error}}",
@@ -592,7 +600,7 @@
       "createParent": "Der Zielordner des Berichtsexports konnte nicht angelegt werden: {{error}}",
       "inspectParent": "Der Zielordner des Berichtsexports konnte nicht geprüft werden: {{error}}",
       "insideManaged": "Wähle ein Ziel außerhalb von Kassibers verwaltetem Exportordner.",
-      "extension": "Das Ziel des Berichtsexports muss auf .pdf, .xlsx, .csv oder .zip enden.",
+      "extension": "Verwende die Dateiendung des gewählten Berichtsformats oder lass sie weg.",
       "save": "Der Berichtsexport konnte nicht gespeichert werden: {{error}}"
     }
   },

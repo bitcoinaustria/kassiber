@@ -227,6 +227,17 @@ fn partition_snapshot(conn: &Connection, profile: &str, args: &Value) -> Result<
         .iter()
         .map(|&(table, sql)| rows(conn, sql, [profile]).map(|rows| (table, rows)))
         .collect::<Result<Tables>>()?;
+    let payments = kassiber_store::optional::LOAN_REPAYMENTS;
+    if kassiber_store::optional::present(conn, payments).map_err(storage_error)? {
+        let splits = rows(
+            conn,
+            "SELECT * FROM loan_repayments WHERE profile_id=? ORDER BY leg_id",
+            [profile],
+        )?;
+        if !splits.is_empty() {
+            tables.push((payments, splits));
+        }
+    }
     // An unset election is the legacy profile. Keep its partition digest,
     // and bind an explicit election into both the plan and the copied book.
     if let Some((_, profiles)) = tables.iter_mut().find(|(table, _)| *table == "profiles") {
@@ -648,6 +659,9 @@ pub fn export(
         .execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE")
         .map_err(sql_error)?;
     for (table, rs) in &kept {
+        if *table == kassiber_store::optional::LOAN_REPAYMENTS && !rs.is_empty() {
+            kassiber_store::optional::ensure(target_conn, table).map_err(storage_error)?;
+        }
         if let Some((group, _, _)) = WALLET_RECORDS.iter().find(|(_, t, _)| t == table) {
             kassiber_store::optional::ensure(target_conn, group).map_err(storage_error)?;
         }

@@ -300,8 +300,6 @@ pub struct PendingSave {
 
 #[derive(Default)]
 pub struct State {
-    // Only the Add wallet action on the managed node sets this preference.
-    preferred_core: Option<&'static str>,
     pub btcpay: btcpay::State,
     pub coinos: coinos::State,
     pub exchange: exchange::State,
@@ -583,7 +581,50 @@ pub fn submitting(app: &App) -> bool {
 /// Opens the dialog; `initial_source` opens straight on that source's setup step
 /// (`initialSourceId`, with the `xpub` → `descriptor` alias).
 pub fn open(app: &mut App, initial_source: Option<&str>) {
-    open_dialog(app, initial_source, None);
+    // A running submit keeps its dialog, as `close` does: its answers still need the job (an
+    // assistant request can open the dialog at any time).
+    if submitting(app) {
+        app.ov.add_open = true;
+        return;
+    }
+    crate::overview::open_add_connection(app);
+    coinos::clear(app);
+    let btcpay = std::mem::take(&mut app.wallets.add.btcpay);
+    let exchange = std::mem::take(&mut app.wallets.add.exchange);
+    let ledger = ledger_preview::restart(std::mem::take(&mut app.wallets.add.ledger));
+    let background_jobs = std::mem::take(&mut app.wallets.add.background_jobs);
+    let form_gen = app.wallets.add.form_gen + 1;
+    let preview_gen = app.wallets.add.preview_gen + 1;
+    let coverage_gen = app.wallets.add.coverage_gen + 1;
+    let deferred = app.wallets.add.deferred;
+    app.wallets.add = State {
+        btcpay,
+        exchange,
+        ledger,
+        background_jobs,
+        form_gen,
+        preview_gen,
+        coverage_gen,
+        focus_search: true,
+        opened: true,
+        deferred,
+        ..State::default()
+    };
+    let resolved = initial_source
+        .map(|s| if s == "xpub" { "descriptor" } else { s })
+        .map(|s| meta::recognised_by(s).unwrap_or(s));
+    let requested = resolved.and_then(source);
+    let src = requested.unwrap_or(&crate::overview::catalog::SOURCES[0]);
+    app.ov.add_category = Some(src.category);
+    app.ov.add_selected = Some(src.id);
+    reset_form(app, src);
+    app.wallets.add.step =
+        if requested.is_some() && !src.planned && meta(src.id).forward_to.is_none() {
+            Step::Setup
+        } else {
+            Step::Source
+        };
+    load_reads(app);
 }
 
 /// A file Smart Import opens in a setup: what its field shows, and how the daemon finds it.
@@ -673,58 +714,6 @@ pub(crate) fn open_addresses(app: &mut App, addresses: &str) {
     }
     open(app, Some("address-list"));
     stm(app).form.address_list = TextEdit::new(addresses);
-}
-
-pub(crate) fn open_for_core(app: &mut App, name: &'static str) {
-    open_dialog(app, None, Some(name));
-}
-
-fn open_dialog(app: &mut App, initial_source: Option<&str>, preferred_core: Option<&'static str>) {
-    // A running submit keeps its dialog, as `close` does: its answers still need the job (an
-    // assistant request can open the dialog at any time).
-    if submitting(app) {
-        app.ov.add_open = true;
-        return;
-    }
-    crate::overview::open_add_connection(app);
-    coinos::clear(app);
-    let btcpay = std::mem::take(&mut app.wallets.add.btcpay);
-    let exchange = std::mem::take(&mut app.wallets.add.exchange);
-    let ledger = ledger_preview::restart(std::mem::take(&mut app.wallets.add.ledger));
-    let background_jobs = std::mem::take(&mut app.wallets.add.background_jobs);
-    let form_gen = app.wallets.add.form_gen + 1;
-    let preview_gen = app.wallets.add.preview_gen + 1;
-    let coverage_gen = app.wallets.add.coverage_gen + 1;
-    let deferred = app.wallets.add.deferred;
-    app.wallets.add = State {
-        preferred_core,
-        btcpay,
-        exchange,
-        ledger,
-        background_jobs,
-        form_gen,
-        preview_gen,
-        coverage_gen,
-        focus_search: true,
-        opened: true,
-        deferred,
-        ..State::default()
-    };
-    let resolved = initial_source
-        .map(|s| if s == "xpub" { "descriptor" } else { s })
-        .map(|s| meta::recognised_by(s).unwrap_or(s));
-    let requested = resolved.and_then(source);
-    let src = requested.unwrap_or(&crate::overview::catalog::SOURCES[0]);
-    app.ov.add_category = Some(src.category);
-    app.ov.add_selected = Some(src.id);
-    reset_form(app, src);
-    app.wallets.add.step =
-        if requested.is_some() && !src.planned && meta(src.id).forward_to.is_none() {
-            Step::Setup
-        } else {
-            Step::Source
-        };
-    load_reads(app);
 }
 
 /// The dialog's local reads on open. Local only.
@@ -1956,30 +1945,6 @@ mod tests {
         setup_back(&mut app);
         assert_eq!(st(&app).step, Step::Source);
         assert_eq!(picker::choice(&app).map(|s| s.id), Some("bitpanda"));
-    }
-
-    #[test]
-    fn node_add_wallet_does_not_inherit_the_folders_public_default() {
-        let mut a = crate::app::tests::quiet_app();
-        let kind = "ui.backends.options";
-        a.reads.insert(kind.into(), Reply {
-            kind: kind.into(),
-            data: json!({"backends":[{"name":"public","chain":"bitcoin","kind":"electrum","is_default":true}]}),
-            error: None, error_detail: Value::Null, elapsed: std::time::Duration::ZERO,
-        });
-        open_for_core(&mut a, "kassiber-core");
-        select_source_for_setup(&mut a, "descriptor");
-        assert!(st(&a).form.backend.is_empty());
-        a.reads.get_mut(kind).unwrap().data["backends"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"name":"kassiber-core","chain":"bitcoin","kind":"bitcoinrpc"}));
-        submit::apply_default_backend(&mut a);
-        assert_eq!(st(&a).form.backend, "kassiber-core");
-        select_source_for_setup(&mut a, "descriptor");
-        assert_eq!(st(&a).form.backend, "kassiber-core");
-        open(&mut a, Some("descriptor"));
-        assert_eq!(st(&a).form.backend, "public");
     }
 
     #[test]

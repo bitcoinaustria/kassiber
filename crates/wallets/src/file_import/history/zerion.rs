@@ -41,8 +41,8 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
     let event = Event::new(
         kind,
         &at,
-        r.leg("buy amount", "buy currency")?,
-        r.leg("sell amount", "sell currency")?,
+        r.unsigned_leg("buy amount", "buy currency")?,
+        r.unsigned_leg("sell amount", "sell currency")?,
         r.fee("fee amount", "fee currency")?,
     )?;
     Ok(event.reference(r.get("tx hash")))

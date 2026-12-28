@@ -327,6 +327,9 @@ fn compose_impl(
         let mut non_events: Ids = snapshot
             .loan_legs
             .iter()
+            // Interest is an ordinary external spend. Only the reviewed
+            // principal is suppressed when its tax slice is composed.
+            .filter(|leg| leg.get("interest_msat").is_none_or(Value::is_null))
             .filter_map(|leg| leg.get("transaction_id"))
             .filter(|id| !id.is_null() && *id != "")
             .map(codec::text)

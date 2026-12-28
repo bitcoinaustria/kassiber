@@ -21,8 +21,8 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
     trades::trade(
         &r.key("order type"),
         r.get("date & time"),
-        r.leg("amount", "base asset")?,
-        r.leg("total", "counter asset")?,
+        r.unsigned_leg("amount", "base asset")?,
+        r.unsigned_leg("total", "counter asset")?,
         cost(r.get("fee"), r.get("counter asset"))?,
     )
     .map(|e| e.reference(r.get("trade id")))

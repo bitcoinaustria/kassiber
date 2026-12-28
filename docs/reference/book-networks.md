@@ -17,6 +17,11 @@ confirmed transactions, native observer evidence, or tax evidence.
 
 ## Review and bind
 
+In the desktop, an undecided book shows one selector under Settings → Bitcoin,
+with the assumed network marked as not set. Picking a network runs the local
+preview and asks for a confirmation before the permanent binding. Recorded
+connection networks and the history split are under **Advanced**.
+
 `networks inventory` reads wallet metadata, transactions, scoped acquired
 observations and native observer/policy/output inventories. `networks plan`
 previews a binding; `networks bind --plan-id …` recomputes the same recipe against
@@ -92,7 +97,7 @@ ownership authority remain local.
 
 ## Split mixed history without changing the original
 
-Settings → Bitcoin → Split history into a separate book, or `networks
+Settings → Bitcoin → Advanced → Split history into a separate book, or `networks
 split-plan` and `networks split`, produces a separate encrypted project backup.
 Choose the target environment and connections, review the computed partition,
 then choose the backup destination and encryption passphrase (CLI also accepts

@@ -125,26 +125,6 @@ fn transport_error(error: kassiber_net::Error) -> AppError {
     }
 }
 
-/// Standard padded base64 for the Basic credential header.
-fn base64(bytes: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for chunk in bytes.chunks(3) {
-        let n = chunk
-            .iter()
-            .enumerate()
-            .fold(0u32, |n, (i, b)| n | (u32::from(*b) << (16 - 8 * i)));
-        for i in 0..4 {
-            out.push(if i <= chunk.len() {
-                TABLE[(n >> (18 - 6 * i) & 63) as usize] as char
-            } else {
-                '='
-            });
-        }
-    }
-    out
-}
-
 fn dumps(value: &Value) -> Result<String> {
     canonical(value)
 }
@@ -249,45 +229,24 @@ impl<'a> Reader<'a> {
 
     /// `bitcoinrpc_auth_headers`, evaluated before the request is counted.
     fn core_auth(&self) -> Result<String> {
-        let token = if let Some(path) = backend_value(&self.backend, &["cookiefile", "cookie_file"])
-        {
-            let expanded = match (path.strip_prefix('~'), std::env::var("HOME")) {
-                (Some(rest), Ok(home)) if rest.is_empty() || rest.starts_with('/') => {
-                    format!("{home}{rest}")
-                }
-                _ => path.clone(),
-            };
-            let text = std::fs::read_to_string(&expanded).map_err(|error| {
-                AppError::new(
-                    "internal_error",
-                    match error.raw_os_error() {
-                        Some(2) => format!(
-                            "[Errno 2] No such file or directory: {}",
-                            kassiber_pytext::repr_str(&expanded)
-                        ),
-                        _ => "Cannot read the Bitcoin Core cookie file".into(),
-                    },
-                )
-            })?;
-            kassiber_pytext::strip(&text).to_owned()
-        } else {
-            let username = backend_value(&self.backend, &["username", "rpcuser", "rpc_user"]);
-            let password =
-                backend_value(&self.backend, &["password", "rpcpassword", "rpc_password"]);
-            match (username, password) {
-                (Some(username), Some(password)) => format!("{username}:{password}"),
-                _ => {
-                    return Err(AppError::new(
-                        "app_error",
-                        format!(
-                            "Bitcoin Core backend '{}' requires USERNAME/PASSWORD or COOKIEFILE configuration",
-                            py_text(field(&self.backend, "name"))
-                        ),
-                    ))
-                }
-            }
+        if let Some(path) = backend_value(&self.backend, &["cookiefile", "cookie_file"]) {
+            return kassiber_chain::bitcoin_core_cookie_auth(&path);
+        }
+        let username = backend_value(&self.backend, &["username", "rpcuser", "rpc_user"]);
+        let password = backend_value(&self.backend, &["password", "rpcpassword", "rpc_password"]);
+        let (Some(username), Some(password)) = (username, password) else {
+            return Err(AppError::new(
+                "app_error",
+                format!(
+                    "Bitcoin Core backend '{}' needs an RPC login. For a local node, select the .cookie file in the Bitcoin Core data folder. Otherwise enter the RPC username and password.",
+                    py_text(field(&self.backend, "name"))
+                ),
+            ));
         };
-        Ok(format!("Basic {}", base64(token.as_bytes())))
+        Ok(format!(
+            "Basic {}",
+            kassiber_chain::encode_base64(format!("{username}:{password}").as_bytes())
+        ))
     }
 
     fn esplora_auth(&self) -> Vec<(String, String)> {

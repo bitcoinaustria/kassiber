@@ -210,39 +210,6 @@ impl Counts {
     }
 }
 
-/// An earlier import of a table (`ui.imports.list`).
-#[derive(Clone, Debug, Default, Deserialize)]
-pub(super) struct Run {
-    pub wallet_id: Option<String>,
-    #[serde(default)]
-    pub source_format: String,
-    pub source_filename: Option<String>,
-    #[serde(default)]
-    pub column_map: Value,
-    #[serde(default)]
-    pub rolled_back: bool,
-}
-
-/// The wallet this table went into last time: the same file, else the same columns. A second
-/// wallet for it would count its coins twice.
-pub(super) fn known_wallet(runs: &[Run], file: &str, plan: &Value) -> Option<String> {
-    let used = |plan: &Value| -> Vec<(Option<u64>, String)> {
-        let columns = plan["columns"].as_array().into_iter().flatten();
-        let columns = columns.map(|c| {
-            let field = c["field"].as_str().unwrap_or("ignore");
-            (c["index"].as_u64(), field.to_owned())
-        });
-        // Also those nobody reads: another table can have the same first ones.
-        columns.collect()
-    };
-    let now = used(plan);
-    let ours = |r: &&Run| r.source_format == "generic_ledger" && !r.rolled_back;
-    let runs = || runs.iter().filter(ours);
-    let same = runs().find(|r| r.source_filename.as_deref() == Some(file));
-    let alike = || runs().find(|r| !now.is_empty() && used(&r.column_map["table_match"]) == now);
-    same.or_else(alike)?.wallet_id.clone()
-}
-
 /// A row in a column's menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Choice {

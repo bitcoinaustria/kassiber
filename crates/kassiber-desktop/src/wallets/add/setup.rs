@@ -158,29 +158,6 @@ fn textarea(
         .child(scroll)
 }
 
-/// shadcn `Checkbox` box.
-pub(super) fn checkbox_box(tk: &Tk, on: bool) -> El {
-    let b = row().size(tk.r(1.0), tk.r(1.0)).center().radius(tk.r(0.25));
-    if on {
-        b.fill(tk.primary)
-            .child(ic(&I::CHECK, tk.r(0.875), tk.primary_fg))
-    } else {
-        b.border(1.0, tk.input)
-            .border_layout()
-            .fill(if tk.dark {
-                tk.input.alpha(tk.input.a * 0.3)
-            } else {
-                Color::TRANSPARENT
-            })
-            .box_shadow(rune::Shadow {
-                y: 1.0,
-                blur: 2.0,
-                color: Color::BLACK.alpha(0.05),
-                ..rune::Shadow::default()
-            })
-    }
-}
-
 /// `<label className="flex items-center|start gap-2 text-sm"><Checkbox/>{text}</label>`.
 pub(super) fn checkbox(
     tk: &Tk,
@@ -200,7 +177,7 @@ pub(super) fn checkbox(
         .focusable(true)
         .on_press(toggle);
     r = if start { r.items_start() } else { r.center_y() };
-    r.child(checkbox_box(tk, on).mt(if start { tk.r(0.125) } else { 0.0 }))
+    r.child(crate::ui::check_box(tk, on).mt(if start { tk.r(0.125) } else { 0.0 }))
         .child(
             text(label.to_owned())
                 .font(tk.tsm(400.0))
@@ -2712,7 +2689,7 @@ fn bull_wallet_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
                     }
                     super::inputs_changed(a);
                 })
-                .child(checkbox_box(tk, on))
+                .child(crate::ui::check_box(tk, on))
                 .child(
                     col()
                         .grow(1.0)

@@ -119,7 +119,8 @@ to open the transaction review queue across all dates.
   is then, so it can also have come from a later file. Taking the answer back,
   or excluding the row again, counts the other one again. If it could repeat
   several, the row stays held (`held_row_unclear`) until you exclude the one it
-  stands for.
+  stands for. Moving the book preserves the order of these decisions, even
+  when several edits have the same timestamp.
 - **Count both** includes both entries (`keep_other`) when two purchases
   only look alike. **Keep existing only** confirms the new row stays out.
 - **Two different exchanges never tell one trade.** However alike two of their
@@ -144,8 +145,10 @@ imported cells under that mapping must identify a single wallet. When those
 checks pass, the table joins the import automatically, even in a folder.
 
 A single unfamiliar table opens the column preview directly. For a folder
-or several files, choose **Assign columns** beside the unresolved file. Check the proposed mapping, the destination wallet
-and the rows before pressing **Import**. Returning to the list leaves the file
+or several files, choose **Assign columns** beside the unresolved file. Check the proposed mapping and rows before pressing **Import**.
+Smart Import matches existing transactions to find the wallet. A filename
+or matching columns alone cannot identify it. If several wallets match,
+choose one in the wallet menu. You can also select a destination yourself. Returning to the list leaves the file
 there. Files Kassiber cannot read as tables stay out of the import.
 
 For a file containing just one coin with no ticker, click the amount column
@@ -234,7 +237,7 @@ rows. They are held, not stored as new ones.
 | --- | --- | --- |
 | `wallet` | Several wallets fit, or the one that holds the records cannot take the file. | An existing wallet or `new`, with an optional name. |
 | `overlap` | The export has another amount for a trade the wallet holds under the same id, or a table is read another way than before (`changed`, `changed_rows`, `reference`, `conflict`), or a partly matching row cannot be held (`partly_booked`): a row naming a CoinJoin the book has, or a row of a Bull Bitcoin or Wasabi wallet history. | `import` or `skip`. |
-| `timezone` | The Bisq files disagree with earlier trades, the local clock is unknown, or a time is ambiguous. A chain confirmation alone cannot establish the export clock. | An IANA zone. |
+| `timezone` | The Bisq files disagree with earlier trades, or a local time in Bisq or a [transaction history](../exchanges/history.md) has no known zone or no unique instant. Explicit offsets take precedence. | The exporting computer's IANA zone. |
 | `columns` | A table Kassiber does not know, two columns for one value, or numbers a spreadsheet rewrote with a decimal comma (`decimal_comma`). Also a matching under which no row is ready. | Match the columns, which opens with the file. |
 | `rows` | A row cannot be read. `detail` gives its number and what is wrong with it. | Correct the value where offered or fix the export. Only readers with independent rows and another readable movement offer `can_skip`. Choose `rows: "skip"` to import the readable rows. Until then the file stays out. |
 | `review` | A statement, public wallet export or label file needs its own review. A provider export can also need a companion file or a correction. | Open the specific review or follow the instructions beside the file. |

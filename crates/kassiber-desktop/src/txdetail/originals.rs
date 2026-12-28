@@ -23,7 +23,9 @@ const RESTORE: &str = "ui.attachments.restore_original";
 pub(super) struct State {
     list: Value,
     reading: Option<Ticket>,
+    preview: Option<Ticket>,
     pending: Option<Ticket>,
+    restore: Option<Ticket>,
     restoring: Option<String>,
     expanded: bool,
     reveal: bool,
@@ -41,7 +43,9 @@ impl State {
         self.page = Value::Null;
         self.failed = false;
         self.selected = None;
-        self.pending = None;
+        self.preview = None;
+        // The daemon may already be writing. Keep its ticket so completion
+        // refreshes the list, but forget the request to open the result.
         self.restoring = None;
         self.reveal = false;
         true
@@ -92,25 +96,45 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
         }
         return;
     }
-    let Some(o) = app.detail.open.as_deref().filter(|o| {
-        o.visible_in_book(app)
-            && o.originals
-                .pending
+    let Some(o) = app
+        .detail
+        .open
+        .iter()
+        .chain(app.detail.tabs.iter().filter_map(|tab| tab.parked.as_ref()))
+        .find(|o| {
+            o.visible_in_book(app)
+                && (match r.kind.as_str() {
+                    PREVIEW => &o.originals.preview,
+                    RESTORE => &o.originals.restore,
+                    _ => &o.originals.pending,
+                })
                 .as_ref()
                 .is_some_and(|ticket| ticket.answers(app))
-    }) else {
+        })
+    else {
         return;
     };
     let to = o.target(Value::Null);
-    let st = &mut app.detail.open.as_mut().unwrap().originals;
-    st.pending = None;
-    let restoring = st.restoring.take();
+    let active = super::is_active(app, &to);
+    let st = &mut super::panel_mut(app, &to).unwrap().originals;
     if r.kind == PREVIEW {
+        st.preview = None;
+        if !active {
+            st.close();
+            return;
+        }
         st.failed = r.error.is_some();
         st.page = r.data.clone();
         st.reveal = true;
         return;
     }
+    let restoring = if r.kind == RESTORE {
+        st.restore = None;
+        st.restoring.take().filter(|_| active && st.expanded)
+    } else {
+        st.pending = None;
+        None
+    };
     if r.error.is_some() {
         app.toast(
             ToastTone::Error,
@@ -147,7 +171,7 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
     }
 }
 
-fn request(app: &mut App, serial: u64, kind: &str, item: &Value, extras: Value) {
+pub(super) fn request(app: &mut App, serial: u64, kind: &str, item: &Value, extras: Value) {
     let Some(o) = app
         .detail
         .open
@@ -165,14 +189,23 @@ fn request(app: &mut App, serial: u64, kind: &str, item: &Value, extras: Value) 
     if let Some(extra) = extras.as_object() {
         args.as_object_mut().unwrap().extend(extra.clone());
     }
-    let ticket = app.send_ticket(kind, args, TAG);
-    let st = &mut app.detail.open.as_mut().unwrap().originals;
-    st.pending = Some(ticket);
-    st.restoring = if kind == RESTORE {
-        item["sha256"].as_str().map(str::to_owned)
+    // A slow preview must not hold back the save confirmation.
+    let ticket = if kind == PREVIEW {
+        app.send_independent(kind, args, TAG).1
     } else {
-        None
+        app.send_ticket(kind, args, TAG)
     };
+    let st = &mut app.detail.open.as_mut().unwrap().originals;
+    if kind == PREVIEW {
+        st.preview = Some(ticket);
+        return;
+    }
+    if kind == RESTORE {
+        st.restore = Some(ticket);
+        st.restoring = item["sha256"].as_str().map(str::to_owned);
+    } else {
+        st.pending = Some(ticket);
+    }
 }
 fn show(app: &mut App, serial: u64, i: usize, start: Option<usize>) {
     let Some(o) = app
@@ -378,7 +411,7 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open) -> Option<El> {
                         .color(tk.muted_fg)
                         .wrap(),
                 );
-            } else if st.pending.is_some() {
+            } else if st.preview.is_some() {
                 preview = preview.child(ui::loading(tk.r(1.), tk.muted_fg));
             } else {
                 preview =

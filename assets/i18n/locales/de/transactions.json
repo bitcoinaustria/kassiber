@@ -1,4 +1,19 @@
 {
+  "loans": {
+    "toggle": "Kredite ({{count}})",
+    "title": "Kreditsicherheiten",
+    "scope": "Alle Zeiträume",
+    "loan": "Kredit",
+    "amount": "Gebundene BTC",
+    "payments": "Zahlungen",
+    "status": "Status",
+    "unnamed": "Ohne Namen",
+    "open": "Offen",
+    "returned": "Zurückerhalten",
+    "review": "Prüfen",
+    "count_one": "{{count}} Zahlung",
+    "count_other": "{{count}} Zahlungen"
+  },
   "original": {
     "title": "Importdatei",
     "export": "Unverschlüsselte Kopie speichern",
@@ -222,17 +237,54 @@
     "syncFailed": "Die PDF wurde geschrieben. Kassiber konnte das Speichern im Ordner nicht bestätigen. Prüfe die Datei vor einem erneuten Versuch.",
     "writeFailed": "Die PDF konnte nicht gespeichert werden. Wähle einen neuen Dateinamen mit der Endung .pdf."
   },
+  "correction": {
+    "balances": "Gestellte Sicherheit · vorher → nachher",
+    "outstanding": "Noch gebunden · {{before}} → {{after}}",
+    "settled": "Vollständig zurückerhalten",
+    "empty": "Keine Zahlungen",
+    "short": "Für die Rückgabe vom {{date}} fehlen {{amount}}. Ändere die Zuordnung der Rückgabe oder der Sicherheit.",
+    "unmark": "Zahlungen ohne Kreditmarkierung werden wieder nach den üblichen Regeln bewertet.",
+    "save": "Änderungen bestätigen",
+    "cancel": "Abbrechen",
+    "loading": "Zuordnungen werden geprüft …",
+    "failed": "Die Vorschau ist nicht mehr verfügbar. Öffne die Zuordnung erneut.",
+    "saved": "Zuordnungen gespeichert"
+  },
   "collateral": {
-    "post": "Kreditsicherheit",
+    "loan": "Kredit",
+    "history": "Kreditverlauf",
+    "search": "Kredit nach Name, Datum oder Betrag suchen",
+    "noResults": "Kein Kredit gefunden.",
+    "name": "Kreditname (optional)",
+    "example": "z. B. Firefish März 2025",
+    "nameLimit": "Maximal 80 Zeichen in einer Zeile.",
+    "rename": "Name ändern",
+    "saveName": "Name speichern",
+    "remove": "Markierung entfernen",
+    "initial": "Erste Sicherheit",
+    "added": "Aufstockung",
+    "returned": "Rückgabe",
+    "here": "Diese Zahlung",
+    "fullyReturned": "Sicherheit vollständig zurückerhalten",
+    "before": "Sicherheit vorher",
+    "payment": "Diese Zahlung",
+    "after": "Sicherheit danach",
+    "remaining": "Offene Sicherheit",
+    "previous": "Bisheriger Kredit",
+    "confirmChange": "Zuordnung bestätigen",
+    "confirmReturn": "Rückgabe bestätigen",
+    "dependent": "Diese Sicherheit deckt eine Rückgabe. Du kannst beide Zahlungen gemeinsam neu zuordnen.",
+    "confirmTopup": "Aufstockung bestätigen",
+    "confirmNew": "Neue Sicherheit bestätigen",
+    "viewLoan": "Kreditverlauf anzeigen",
+    "finishTag": "Füge zuerst den Tag hinzu oder leere das Eingabefeld.",
     "retry": "Kreditsicherheit erneut prüfen",
-    "return": "Rückgabe der Sicherheit",
     "possible": "Mögliche Rückgabe",
     "posted": "Sicherheit gestellt",
     "received": "Sicherheit zurückerhalten",
-    "balance": "Noch offen · {{amount}}",
     "destination": "Ziel der Sendung",
     "via": "Mögliche Escrow-Adresse",
-    "held": "Prüfe die Verknüpfungen und die offene Differenz. Abschließende Berichte bleiben gesperrt.",
+    "held": "Prüfe die Zahlungen für diese Sicherheit. Abschließende Berichte bleiben bis zur Klärung gesperrt.",
     "check": "{{amount}} vom {{date}} prüfen",
     "none": "Keine passende Buchung gefunden. Prüfe die Sendung und die bisherigen Verknüpfungen.",
     "saveFirst": "Speichere zuerst deine anderen Änderungen.",
@@ -240,8 +292,8 @@
     "failedHint": "Versuche es noch einmal. Eine reine Netzwerkgebühr kann keine Sicherheit sein.",
     "blockedBorrowed": "Entferne zuerst die Markierung „Geliehene BTC“, indem du ein anderes Label wählst.",
     "blockedHidden": "Blende Beträge ein, um eine Kreditsicherheit zu buchen.",
-    "blockedExcluded": "Beziehe diese Transaktion wieder ein, um sie als Kreditsicherheit zu buchen.",
-    "blockedLinked": "Diese Transaktion ist als Transfer oder Swap verknüpft und kann kein Darlehen sein.",
+    "blockedExcluded": "Beziehe diese Transaktion wieder ein, um die Zuordnung zu bearbeiten.",
+    "blockedLinked": "Diese Transaktion ist als Transfer oder Swap verknüpft und kann kein Kredit sein.",
     "blockedKind": "Fehlgeschlagene Transaktionen und Channel-Eröffnungen können keine Kreditsicherheit sein.",
     "blockedReturn": "Markiere zuerst die Zahlung, mit der du die Sicherheit gestellt hast. Danach kannst du die Rückgabe buchen.",
     "postEffect": "Du bestätigst, dass die {{amount}} weiterhin dir gehören. Anschaffungskosten und Datum bleiben erhalten.",
@@ -251,9 +303,8 @@
     "confirm": "Buchung bestätigen",
     "path": "Der lokale Transaktionsverlauf führt zu dieser Sicherheit.",
     "exact": "Der Betrag entspricht genau einer offenen Sicherheit. Prüfe die Zuordnung.",
-    "new": "Neue Sicherheit",
-    "topup": "Aufstocken",
-    "review": "Prüfen"
+    "newLoan": "Neuer Kredit",
+    "review": "Kredit wählen"
   },
   "route": {
     "unavailable": {
@@ -666,6 +717,8 @@
     "title": "Transaktionen im Buch",
     "filters": "Filter:",
     "clearAll": "Alle zurücksetzen",
+    "openCollateral": "Offene Sicherheiten",
+    "clearCollateral": "Filter für offene Sicherheiten entfernen",
     "withFees": "Mit Gebühren",
     "expand": {
       "expand": "Erweitern",
@@ -745,7 +798,8 @@
       "excluded": "Ausgenommen",
       "taxable": "Steuerpflichtig",
       "notTaxable": "Nicht steuerpflichtig",
-      "loanNonEvent": "Darlehen (steuerneutral)",
+      "interestSpend": "Zinsen in BTC bezahlt",
+      "loanNonEvent": "Kredit (steuerneutral)",
       "openExplorerTitle": "{{txid}} auf {{explorer}} öffnen",
       "actionsAria": "Aktionen für {{txid}} öffnen",
       "viewDetails": "Details anzeigen",
@@ -758,12 +812,13 @@
         "collateralBadge": "Kreditsicherheit gestellt",
         "returnedBadge": "Kreditsicherheit zurück",
         "principalReceivedBadge": "Geliehene BTC erhalten",
+        "interestPaid": "Kreditzinsen bezahlt",
         "principalRepaidBadge": "Geliehene BTC zurückgezahlt",
         "collateralAccounting": "Kreditsicherheit gestellt",
         "returnedAccounting": "Kreditsicherheit zurückerhalten",
         "principalReceivedAccounting": "Geliehene BTC erhalten",
         "principalRepaidAccounting": "Geliehene BTC zurückgezahlt",
-        "unmark": "Darlehensmarkierung entfernen"
+        "unmark": "Kreditmarkierung entfernen"
       }
     },
     "virtual": {
@@ -806,24 +861,24 @@
       "body": "Diese Bewegung ist nicht mehr mit der Gegenseite verknüpft."
     },
     "loanMarked": {
-      "title": "Darlehensmarkierung gespeichert",
-      "body": "Verarbeite die Journale neu, damit diese Behandlung in Berichten gilt."
+      "title": "Kreditmarkierung gespeichert",
+      "body": "Die Änderung gilt für Berichte, sobald die Journale neu verarbeitet sind."
     },
     "loanUnmarked": {
-      "title": "Darlehensmarkierung entfernt",
-      "body": "Verarbeite die Journale neu, um die normale steuerliche Behandlung wiederherzustellen."
+      "title": "Kreditmarkierung entfernt",
+      "body": "Nach der nächsten Journalverarbeitung gilt wieder die normale steuerliche Behandlung."
     },
     "loanLinked": {
-      "title": "Darlehensteile verknüpft",
-      "body": "Diese markierten Darlehenstransaktionen teilen jetzt eine Darlehens-ID."
+      "title": "Kreditzahlungen verknüpft",
+      "body": "Diese markierten Kreditzahlungen teilen jetzt eine Kredit-ID."
     },
     "loanLinkFailed": {
-      "title": "Darlehensteile konnten nicht verknüpft werden",
-      "body": "Kassiber konnte diese Darlehensmarkierungen nicht verknüpfen."
+      "title": "Kreditzahlungen konnten nicht verknüpft werden",
+      "body": "Kassiber konnte diese Kreditmarkierungen nicht verknüpfen."
     },
     "loanMarkFailed": {
-      "title": "Darlehensmarkierung konnte nicht gespeichert werden",
-      "body": "Kassiber konnte die Darlehensmarkierung nicht speichern."
+      "title": "Kreditmarkierung konnte nicht gespeichert werden",
+      "body": "Kassiber konnte die Kreditmarkierung nicht speichern."
     },
     "transactionExcluded": {
       "title": "Transaktion ausgenommen",
@@ -850,6 +905,7 @@
       "title": "Anhang konnte nicht entfernt werden"
     },
     "attachmentOpenFailed": {
+      "encrypted": "Dieser Anhang ist verschlüsselt. Speichere eine Kopie mit einer Kassiber-Version, die Anhänge exportieren kann.",
       "title": "Anhang konnte nicht geöffnet werden"
     },
     "evidenceReuseFailed": {
@@ -1417,7 +1473,7 @@
     "overrideCategory": "Österreichische Kategorie überschreiben…"
   },
   "classify": {
-    "labelHint": "Das Label hilft beim Filtern. Die beiden Darlehenseinträge ändern auch die steuerliche Behandlung und fragen vorher nach. Alles andere zur Steuer änderst du unter „Steuer“.",
+    "labelHint": "Labels helfen beim Filtern. Bei Krediten bestätigst du auch die steuerliche Behandlung.",
     "showAllLabels": "Alle anzeigen",
     "labelOnlyTax": "Nur ein Label. Wie das steuerlich zählt, legst du unter „Steuer“ fest.",
     "labelOnlyLinked": "Nur ein Label. Steuerlich zählt das erst, wenn beide Seiten verknüpft sind.",
@@ -1433,6 +1489,15 @@
     "notePlaceholder": "Beleg, Rechnung, Gegenpartei oder Prüfkontext",
     "loanCollateralEffect": "Du bestätigst, dass diese Coins weiterhin dir gehören. Anschaffungskosten und Datum bleiben erhalten.",
     "loanReceivedEffect": "Du hast diese Coins geliehen. Sie werden nicht als Einnahme oder Kauf gebucht.",
+    "loanPaymentLabel": "Tilgung oder Kreditzinsen",
+    "loanPayment": "Kreditrate",
+    "loanInterest": "Enthaltene Zinsen (BTC, optional)",
+    "loanPrincipal": "Tilgung · {{amount}}",
+    "loanInterestEffect": "Die Tilgung ist steuerneutral. Zinsen zählen als BTC-Ausgabe. Die Netzwerkgebühr wird separat erfasst.",
+    "loanInterestInvalid": "Gib bis zu 11 Nachkommastellen ein. Die Zinsen dürfen die Zahlung ohne Netzwerkgebühr nicht übersteigen.",
+    "loanEdit": "Zinsen ändern",
+    "loanUnavailable": "Blende die Beträge ein und öffne die Zahlung erneut, um die Aufteilung zu prüfen.",
+    "loanSplit": "{{principal}} BTC Tilgung · {{interest}} BTC Zinsen",
     "loanRepaidEffect": "Du zahlst geliehene Coins zurück. Das wird nicht als Verkauf gebucht.",
     "loanOffEffect": "Die Transaktion wird wieder als normale Bewegung gebucht."
   },
@@ -1449,14 +1514,15 @@
     "noPairedMovement": "Keine verknüpfte Bewegung",
     "noPairedMovementBody": "Ist diese Transaktion eine Seite einer Übertragung, eines Swaps oder Pegs, erscheint die andere Seite hier. Du kannst auch unter Übertragungen selbst eine verknüpfen.",
     "openPairingReview": "Abgleich-Werkzeuge öffnen",
-    "loanLegs": "Darlehensteile",
-    "loanId": "Darlehen {{id}}",
-    "loanThisLeg": "Dieser Teil",
+    "loanLegs_one": "{{count}} Transaktion für diesen Kredit",
+    "loanLegs_other": "{{count}} Transaktionen für diesen Kredit",
+    "loanId": "Kredit {{id}}",
+    "loanThisLeg": "Diese Transaktion",
     "loanLinked": "Verknüpft",
-    "loanLinkCandidates": "Markierte Darlehensteile",
+    "loanLinkCandidates": "Andere Kredittransaktionen",
     "loanLink": "Verknüpfen",
     "loanLinking": "Wird verknüpft…",
-    "noLoanLinks": "Kein verknüpfter Darlehensteil.",
+    "noLoanLinks": "Keine weiteren Zahlungen zugeordnet.",
     "journalEntries": "Journaleinträge",
     "noJournalEntries": "Noch keine Journaleinträge für diese Zeile. Verarbeite die Journale nach Änderungen an Metadaten oder Bewertung."
   },

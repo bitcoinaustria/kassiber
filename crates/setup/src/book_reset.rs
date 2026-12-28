@@ -21,6 +21,7 @@ const TX: &str = "SELECT id FROM transactions WHERE profile_id = ?";
 pub const PARKED_TABLES: &[(&str, &str, &[&str])] = &[
     ("transaction_tags", "transaction_id IN ({TX})", &["transaction_id"]),
     ("loan_legs", "transaction_id IN ({TX})", &["transaction_id"]),
+    ("loan_repayments", "transaction_id IN ({TX})", &["transaction_id"]),
     (
         "transaction_pairs",
         "out_transaction_id IN ({TX}) OR in_transaction_id IN ({TX})",
@@ -276,17 +277,7 @@ pub fn park_profile(
     timestamp: &str,
 ) -> Result<Vec<(String, i64)>> {
     let mut kept = Vec::new();
-    // Binary originals stay in SQLCipher, never in the JSON decision payload.
-    if evidence_group(conn, kassiber_store::optional::MANAGED_EVIDENCE)? {
-        conn.execute(
-            "INSERT INTO parked_attachment_contents(attachment_id,profile_id,content)
-            SELECT c.attachment_id,c.profile_id,c.content FROM attachment_contents c
-            JOIN attachments a ON a.id=c.attachment_id AND a.profile_id=c.profile_id
-            WHERE c.profile_id=? AND a.transaction_id IS NOT NULL",
-            [profile_id],
-        )
-        .map_err(sql_error)?;
-    }
+    let managed = evidence_group(conn, kassiber_store::optional::MANAGED_EVIDENCE)?;
     let links = (
         "import_evidence_links",
         "transaction_id IN ({TX})",
@@ -294,6 +285,11 @@ pub fn park_profile(
     );
     let extra = evidence_group(conn, kassiber_store::optional::IMPORT_EVIDENCE)?.then_some(&links);
     for (table, template, transaction_columns) in PARKED_TABLES.iter().chain(extra) {
+        if *table == kassiber_store::optional::LOAN_REPAYMENTS
+            && !kassiber_store::optional::present(conn, table).map_err(storage_error)?
+        {
+            continue;
+        }
         let where_ = predicate(template);
         let (columns, rows) = raw_rows(
             conn,
@@ -323,6 +319,27 @@ pub fn park_profile(
                 Vec::new()
             };
             push(&mut ids, row);
+            if managed && *table == "attachments" {
+                // Keep binary evidence inside SQLCipher. Release each source
+                // in the same reset transaction so its pages are reusable
+                // before copying the next file, even without auto-vacuum.
+                let id = sql_text(column(&columns, row, "id"));
+                let moved = conn
+                    .execute(
+                        "INSERT INTO parked_attachment_contents(attachment_id,profile_id,content)
+                     SELECT attachment_id,profile_id,content FROM attachment_contents
+                     WHERE profile_id=? AND attachment_id=?",
+                        [profile_id, &id],
+                    )
+                    .map_err(sql_error)?;
+                if moved == 1 {
+                    conn.execute(
+                        "DELETE FROM attachment_contents WHERE profile_id=? AND attachment_id=?",
+                        [profile_id, &id],
+                    )
+                    .map_err(sql_error)?;
+                }
+            }
             let encoded = dict(
                 columns
                     .iter()

@@ -174,6 +174,54 @@ fn a_sign_against_the_type_fails_the_row() {
 }
 
 #[test]
+fn named_totals_are_not_unit_prices_in_high_nominal_currencies() {
+    let mut memory = euro();
+    memory.currency = Some("JPY".into());
+    let csv = "Date,Type,Amount BTC,Total JPY\n2023-01-01,Buy,0.01,60000\n";
+    let preview = ask(csv, json!({}), &memory);
+    for result in [&preview, &ask(csv, preview["plan"].clone(), &memory)] {
+        assert_eq!(field(result, 3), "total");
+        assert_eq!(booked(result, "status"), ["ready"], "{result}");
+        assert_eq!(booked(result, "total"), ["60000"]);
+    }
+    for (heading, book) in [("Unit Price EUR", euro()), ("Price JPY", memory)] {
+        let csv = format!("Date,Type,Amount BTC,{heading}\n2023-01-01,Buy,0.01,600\n");
+        let preview = ask(&csv, json!({}), &book);
+        assert_eq!(field(&preview, 3), "price");
+        assert_eq!(booked(&preview, "total"), ["6.00"]);
+    }
+}
+
+#[test]
+fn named_trade_sides_keep_malformed_cash_or_crypto_in_the_preview() {
+    for (kind, received, sent, valid) in [
+        ("Buy", "BTC", "EUR", "0.01,600"),
+        ("Sell", "EUR", "BTC", "600,0.01"),
+    ] {
+        for bad in ["600", "0.01", ""] {
+            let cells = if bad.is_empty() {
+                valid.to_owned()
+            } else {
+                valid.replace(bad, "bad")
+            };
+            let csv =
+                format!("Date,Type,Received {received},Sent {sent}\n2025-01-01,{kind},{cells}\n");
+            let preview = suggest(&csv);
+            for result in [&preview, &ask(&csv, preview["plan"].clone(), &euro())] {
+                assert_eq!(field(result, 2), "received", "{result}");
+                assert_eq!(field(result, 3), "sent", "{result}");
+                if bad.is_empty() {
+                    assert_eq!(booked(result, "status"), ["ready"], "{result}");
+                    assert_eq!(booked(result, "total"), ["600"]);
+                } else {
+                    assert_eq!(booked(result, "status"), ["error"], "{result}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn what_was_paid_is_no_price_per_coin() {
     let paid = suggest(
         "Datum,Typ,Menge,Preis EUR\n2025-01-02,Kauf,0.01,600.00\n2025-01-03,Verkauf,0.005,350.00\n",
@@ -222,7 +270,68 @@ fn price_and_total_must_agree_for_a_trade() {
 }
 
 #[test]
+fn malformed_money_and_disagreeing_currencies_survive_replay_as_errors() {
+    for (headers, cells) in [
+        ("Total EUR", "bad"),
+        ("Price EUR", "bad"),
+        ("Total EUR,Currency", "600,USD"),
+        ("Total,Currency", "600 €,USD"),
+    ] {
+        let csv = format!("Date,Type,Amount BTC,{headers}\n2025-01-01,Buy,0.01,{cells}\n");
+        let preview = suggest(&csv);
+        for result in [&preview, &ask(&csv, preview["plan"].clone(), &euro())] {
+            assert_eq!(booked(result, "status"), ["error"], "{result}");
+        }
+    }
+}
+
+#[test]
+fn invalid_epoch_bytes_only_affect_their_own_row() {
+    let result = suggest("Date,Type,Amount BTC\n2025-01-01,Deposit,0.01\n123456789€x,Deposit,0.03\n2025-01-03,Deposit,0.02\n");
+    assert_eq!(booked(&result, "status"), ["ready", "error", "ready"]);
+    assert_eq!(booked(&result, "reason")[1], "date");
+}
+
+#[test]
+fn denomination_conversion_cannot_round_a_fraction_of_a_msat() {
+    let csv = "Date,Type,Amount mBTC\n2025-01-01,Deposit,1000.000000000000000000000000000000000001\n2025-01-02,Deposit,0.0000000100000000000000000000000000\n";
+    assert_eq!(booked(&suggest(csv), "status"), ["error", "ready"]);
+}
+
+#[test]
+fn malformed_named_fees_remain_visible_on_replay() {
+    for name in ["Fee BTC", "Fee", "Gebühr BTC", "Commission"] {
+        let csv = format!("Date,Type,Amount BTC,{name}\n2025-01-01,Withdrawal,0.1,bad\n");
+        let preview = suggest(&csv);
+        for answer in [&preview, &ask(&csv, preview["plan"].clone(), &euro())] {
+            assert_eq!(field(answer, 3), "fee", "{answer}");
+            assert_eq!(booked(answer, "status"), ["error"]);
+            assert_eq!(booked(answer, "reason"), ["fee"]);
+        }
+    }
+}
+
+#[test]
+fn an_explicit_midnight_in_a_csv_is_an_instant_even_at_year_end() {
+    let csv = "Date,Type,Amount BTC\n2025-01-01 00:00:00,Deposit,0.01\n2025-07-01 00:00:00,Deposit,0.02\n";
+    let preview = answered(csv, "timezone", json!("Europe/Vienna"));
+    assert_eq!(
+        booked(&preview, "date"),
+        ["2024-12-31T23:00:00Z", "2025-06-30T22:00:00Z"]
+    );
+    assert_eq!(
+        booked(&suggest(&csv.replace(" 00:00:00", "")), "date"),
+        ["2025-01-01", "2025-07-01"]
+    );
+}
+
+#[test]
 fn a_fee_is_counted_once() {
+    assert!(
+        suggest("Date,Type,Amount BTC\n2025-01-02,Deposit,0.01\n")["booked"][0]
+            .get("total")
+            .is_none()
+    );
     // Nothing says whether 601.20 holds the fee.
     let open = suggest(FEE);
     assert_eq!(questions(&open), ["fee_included"]);
@@ -236,6 +345,16 @@ fn a_fee_is_counted_once() {
         values_of(FEE, &plan(false)),
         [json!("602.40"), json!("597.60")]
     );
+    for included in [true, false] {
+        let plan = plan(included);
+        let preview = ask(FEE, plan.clone(), &euro());
+        assert_eq!(
+            json!(booked(&preview, "total")),
+            json!(values_of(FEE, &plan))
+        );
+        assert_eq!(preview["rows"][0]["cells"][3], "601.20");
+        assert_eq!(preview["rows"][1]["cells"][3], "598.80");
+    }
     // The price settles it, whatever the header says.
     let inside =
         "Date,Side,Quantity BTC,Price EUR,Total,Fee\n2025-01-02,buy,0.01,60000,601.20,1.20\n";
@@ -300,6 +419,9 @@ fn explicit_crypto_units_survive_preview_and_plan_replay() {
 fn crypto_tickers_cannot_disagree_or_turn_other_fees_into_coins() {
     for (heading, cells) in [
         ("Amount ETH,Ticker", "0.12,SOL"),
+        ("Amount LBTC,Ticker", "0.12,BTC"),
+        ("Amount BTC,Ticker", "0.12,LBTC"),
+        ("Amount SATS,Ticker", "10,ETH"),
         ("Amount XAU", "0.12"),
         ("Amount,Asset Class,Symbol", "0.12,STOCK,BTC"),
         ("Amount,Pair", "0.12,ETH/BTC"),

@@ -174,6 +174,7 @@ fn tables_match_python() {
         ("ui.node.location", "ui.network.offline.set"),
         ("ui.node.login", "ui.network.offline.set"),
         ("ui.node.start", "ui.network.offline.set"),
+        ("ui.node.enable_txindex", "ui.network.offline.set"),
         ("ui.node.stop", "ui.network.offline.set"),
         (
             "ui.connections.exchange.status",
@@ -249,6 +250,7 @@ fn tables_match_python() {
         // Backend certificate trust (docs/reference/backends.md#self-signed-certificates):
         // fetching is an explicit connection test, trusting is admin.
         // Reading the Wasabi on this computer, like finding its Bitcoin Core.
+        ("ui.backends.core_files", "ui.backends.public_defaults"),
         ("ui.backends.wasabi.find", "ui.backends.detect_core"),
         ("ui.backends.wasabi.keys", "ui.wallets.update"),
         ("ui.wallets.keys", "ui.wallets.list"),
@@ -344,6 +346,10 @@ fn tables_match_python() {
         ("ui.wallets.verify_message", "wallets.reveal_descriptor"),
         ("ui.source_funds.signers", "wallets.reveal_descriptor"),
         ("ui.wallets.checkpoints.list", "ui.wallets.list"),
+        (
+            "ui.wallets.checkpoints.activity",
+            "ui.wallets.checkpoints.list",
+        ),
         ("ui.wallets.addresses", "ui.wallets.utxos"),
         ("ui.wallets.checkpoints.add", "ui.attachments.add"),
         ("ui.wallets.checkpoints.remove", "ui.attachments.remove"),

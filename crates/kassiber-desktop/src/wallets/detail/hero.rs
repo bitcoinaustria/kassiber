@@ -13,7 +13,7 @@ use crate::theme::Tk;
 use crate::ui::button::{Size, Variant, button_busy, icon_button};
 use crate::ui::oneline::{Cut, revealed};
 use crate::ui::popup::TriggerExt;
-use crate::ui::sensitive;
+use crate::ui::{motion, sensitive};
 use crate::wallets::conn::{Conn, kind_label};
 
 pub fn header(
@@ -73,8 +73,23 @@ pub fn header(
             .last_sync_at
             .as_deref()
             .and_then(|ts| crate::overview::l10n::relative(ts, crate::format::now_secs()));
-        let backend = detail.and_then(|w| s(&w["backend"], "name"));
-        let info = [backend, when.as_deref()]
+        let backend = detail.and_then(|w| {
+            let id = s(&w["backend"], "name")?;
+            let option = app
+                .wallets
+                .detail
+                .backends
+                .iter()
+                .find(|row| s(row, "name") == Some(id));
+            option.and_then(crate::core_rpc::option_label).or_else(|| {
+                if w["backend"]["kind"] == "bitcoinrpc" {
+                    Some(crate::core_rpc::base_name(id).to_owned())
+                } else {
+                    Some(id.to_owned())
+                }
+            })
+        });
+        let info = [backend.as_deref(), when.as_deref()]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
@@ -183,7 +198,7 @@ pub fn header(
         .center_y()
         .child(left)
         .children((compact && !narrow).then(|| {
-            balance(app, tk, c, BalanceLayout::Right)
+            balance(app, tk, c, BalanceLayout::Right, width / 2.)
                 .0
                 .key("wd-header-balance")
         }))
@@ -193,7 +208,7 @@ pub fn header(
         .w_full()
         .child(heading)
         .children((compact && narrow).then(|| {
-            balance(app, tk, c, BalanceLayout::Inline)
+            balance(app, tk, c, BalanceLayout::Inline, width)
                 .0
                 .key("wd-header-balance")
         }))
@@ -340,16 +355,18 @@ pub(in crate::wallets) enum BalanceLayout {
     Inline,
 }
 
-pub(super) fn balance(app: &App, tk: &Tk, c: &Conn, layout: BalanceLayout) -> (El, f32) {
-    amount(app, tk, c.balance, layout)
+pub(super) fn balance(app: &App, tk: &Tk, c: &Conn, layout: BalanceLayout, room: f32) -> (El, f32) {
+    amount(app, tk, c.balance, layout, room)
 }
 
-/// `held` bitcoin with its value; a press swaps which of the two is the large one.
+/// `held` bitcoin with its value; a press swaps which of the two is the large one. In `room`
+/// too narrow for it the large one wraps.
 pub(in crate::wallets) fn amount(
     app: &App,
     tk: &Tk,
     held: f64,
     layout: BalanceLayout,
+    room: f32,
 ) -> (El, f32) {
     let compact = !matches!(layout, BalanceLayout::Hero | BalanceLayout::Summary);
     let hide = app.prefs.hide_sensitive();
@@ -420,11 +437,13 @@ pub(in crate::wallets) fn amount(
                 }
             })
             // Where even the full width is too narrow, the amount wraps: never cut.
-            .child(
+            .child(if hide || amount_w <= room {
+                motion::figure(tk, "wd-balance", big, big_style, tk.fg, hide, room)
+            } else {
                 sensitive(big, big_style, tk.fg, hide)
                     .wrap_anywhere()
-                    .shrink(),
-            ),
+                    .shrink()
+            }),
     )
     .child(
         sensitive(small, small_style, tk.muted_fg, hide)
@@ -447,7 +466,7 @@ pub(super) fn activity_span(app: &App) -> Option<String> {
 
 pub fn hero(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
     let hide = app.prefs.hide_sensitive();
-    let (balance, amount_w) = balance(app, tk, c, BalanceLayout::Hero);
+    let (balance, amount_w) = balance(app, tk, c, BalanceLayout::Hero, width);
     let (uv, ud) = utxo_metric(app);
     let tx_count = c.transaction_count.unwrap_or_else(|| {
         app.wallets

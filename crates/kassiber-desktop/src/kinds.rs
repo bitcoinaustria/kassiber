@@ -61,6 +61,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.node.location",
     "ui.node.login",
     "ui.node.start",
+    "ui.node.enable_txindex",
     "ui.node.stop",
     "ui.network.offline",
     "ui.network.offline.set",
@@ -90,6 +91,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.backends.list",
     "ui.backends.options",
     "ui.backends.public_defaults",
+    "ui.backends.core_files",
     "ui.backends.settings.list",
     "ui.backends.create",
     "ui.backends.update",
@@ -257,6 +259,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.source_funds.signers",
     "ui.wallets.labels",
     "ui.wallets.checkpoints.list",
+    "ui.wallets.checkpoints.activity",
     "ui.wallets.checkpoints.add",
     "ui.wallets.checkpoints.remove",
     "ui.privacy_hygiene.snapshot",
@@ -537,6 +540,7 @@ pub fn is_read(kind: &str) -> bool {
             | "ui.workspace.overview.snapshot"
             | "ui.wallets.utxos"
             | "ui.wallets.groups.activity"
+            | "ui.wallets.checkpoints.activity"
             | "ui.wallets.groups.options"
             | "ui.wallets.addresses"
             | "ui.wallets.labels"

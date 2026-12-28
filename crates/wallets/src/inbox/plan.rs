@@ -740,7 +740,7 @@ impl Planner<'_> {
             companion: None,
             destination,
             how,
-            timezone: None,
+            timezone: file.clock.name(),
             decided,
             enrich: false,
             nothing,
@@ -969,16 +969,14 @@ impl Planner<'_> {
                 }
             }
         };
-        // What is stored for review holds no coins.
-        if let (Some(wallet), Some(reading), false) = (
-            &effect.wallet,
-            &step.file.reading,
-            step.file.format.evidence() || step.nothing,
-        ) {
-            let mut apart = step.file.repeats.clone();
-            apart.extend(step.file.held.keys());
-            let records = &reading.records;
-            (self.claims).extend(wallet, step.index, step.file.format, records, &apart);
+        if let Some(batch) = effect.batch.as_deref().filter(|_| {
+            !step.file.format.evidence()
+                && !step.nothing
+                && step.file.reading.is_some()
+                && effect.item["imported"].as_u64().unwrap_or_default() > 0
+        }) {
+            self.claims
+                .read_counted(self.conn, self.profile, Some((batch, step.index)))?;
         }
         if !step.file.keep {
             step.file.reading = None;
@@ -1113,6 +1111,14 @@ pub(super) fn draft(
         if let Some(decision) = own_review(row).filter(|_| !skipped(&index)) {
             if row["reason"] != "choose_timezone" {
                 planner.decisions.insert(index, decision);
+            } else if ready
+                .get(&index)
+                .is_some_and(|file| matches!(file.format, Format::History(_)))
+            {
+                ready.remove(&index);
+                planner
+                    .decisions
+                    .insert(index, Decision::new("timezone", "choose_timezone"));
             }
         }
     }

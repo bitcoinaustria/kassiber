@@ -131,6 +131,26 @@ fn constants_match_python() {
 }
 
 #[test]
+fn price_check_is_a_bounded_local_read_and_keeps_stale_figures_out() {
+    use kassiber_ai::{projections::stale_journal_figures_for_ai, validate::validate_arguments};
+    use kassiber_envelope::s;
+    let name = "ui.journals.events.list";
+    let tool = get_tool(name).unwrap();
+    assert_eq!(tool.kind_class, KindClass::ReadOnly);
+    assert!(!tool.egresses);
+    let args = kassiber_pytext::loads(r#"{"price_check":{"offset":10,"flagged":true},"limit":10}"#)
+        .unwrap();
+    validate_arguments(tool, &args).unwrap();
+    let bad = kassiber_pytext::loads(r#"{"price_check":{"fetch":true}}"#).unwrap();
+    assert!(validate_arguments(tool, &bad).is_err());
+    let stale =
+        kassiber_pytext::loads(r#"{"summary":{"needsJournals":true},"prices":[]}"#).unwrap();
+    let shown = stale_journal_figures_for_ai(name, stale);
+    assert_eq!(get(&shown, "status"), Some(&s("unavailable")));
+    assert!(get(&shown, "prices").is_none());
+}
+
+#[test]
 fn embedded_catalog_has_every_definition() {
     // Python's 176, ui.journals.verify, the three bank-line tools, the two
     // source coverage tools, ui.reports.wealth_preview, the three balance

@@ -6,6 +6,31 @@ sample at or before it, no older than the book's limit
 providers (Coinbase Exchange, CoinGecko, mempool) fetch Bitcoin only; the other
 coins come from Kraken's hourly history, or as approximate prices from DefiLlama.
 
+## Checking recorded prices
+
+**Journals → Price check** lists each processed transaction with a recorded
+unit rate in the book currency once, even when it produced several entries.
+The comparison uses the stored unit rate. A positive fiat total can determine
+the booked value even when it differs from quantity times rate. Transactions
+with only a total have no stored rate to check and stay out of this view.
+The filter narrows the list to manual and approximate prices. Select a row to
+open **Pricing** on that transaction. If the journals are stale, process them
+first so the transaction's price and its journal entries belong to the same
+revision. Quarantined transactions without entries stay outside this list.
+
+The comparison uses the latest positive quote for the asset and book currency
+from a different, non-manual source already in the local cache. The time limit
+above applies at confirmation time, or at the transaction time when there is
+no confirmation. The percentage is the recorded rate minus the other quote,
+divided by the other quote. A difference can reflect timing or a trade price.
+When no such quote is available the difference stays blank. Opening the list
+makes no requests to providers and changes no prices or journal entries.
+
+The desktop and Assistant can call `ui.journals.events.list` with `price_check` containing
+an optional nonnegative `offset` and boolean `flagged`. The top-level `limit`
+defaults to 10 and is capped at 100. This view returns `summary.needsJournals`,
+`hasMore` and `prices`. Rates and percentage differences are decimal strings.
+
 ## Loading missing prices
 
 After a desktop Smart Import adds or updates transactions, Kassiber

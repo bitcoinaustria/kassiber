@@ -20085,8 +20085,8 @@
   {
     "id": "projection-review-sweep-M24",
     "file": "crates/custody/src/finalized_projection/composition.rs",
-    "find": "if internal(*d) {\n            let target",
-    "replace": "if internal(*d) && false {\n            let target",
+    "find": "if internal(*d) {",
+    "replace": "if internal(*d) && false {",
     "expect_failing": [
       "projection_review_operator_sweep"
     ],

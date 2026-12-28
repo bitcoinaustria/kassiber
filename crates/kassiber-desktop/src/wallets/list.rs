@@ -1248,13 +1248,21 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, conns: &[Conn], total: f64, width: 
         &I::BITCOIN,
         title.clone(),
         &shown,
-        move |style| {
+        move |tk, style, room| {
             col()
                 .w_full()
                 .min_w(0.)
                 .child(
                     button
-                        .child(sensitive(balance_text, style, fg, hidden).single_line())
+                        .child(crate::ui::motion::figure(
+                            tk,
+                            "wallets-metric-balance",
+                            balance_text,
+                            style,
+                            fg,
+                            hidden,
+                            room,
+                        ))
                         .children(other),
                 )
                 .child(detail)

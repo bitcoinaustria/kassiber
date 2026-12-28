@@ -12,7 +12,7 @@ use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{field, form_kit};
 use crate::ui::button::{self, Size, Variant};
-use crate::ui::ic;
+use crate::ui::{ic, motion};
 
 pub(crate) mod sets;
 
@@ -1182,7 +1182,11 @@ pub fn toasts(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             .padding(tk.r(0.75))
             .gap(tk.r(0.5))
             .items_start()
-            .child(ic(glyph, tk.r(1.0), color))
+            .child(if glyph.name == I::CIRCLE_CHECK.name {
+                motion::check_circle(tk.r(1.0), color)
+            } else {
+                ic(glyph, tk.r(1.0), color)
+            })
             .child(texts);
         if !acted {
             r = r.role(live);
@@ -1221,7 +1225,7 @@ pub fn toasts(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             .mr(-tk.r(0.25))
             .on_press(move |s: &mut App| s.toasts.retain(|x| x.id != id)),
         );
-        stack = stack.child(glass(tk, r));
+        stack = stack.child(glass(tk, r).transition(motion::rise(tk)));
     }
     if let Some(proof) = super::proof::card(app, tk) {
         stack = stack.child(glass(tk, proof));

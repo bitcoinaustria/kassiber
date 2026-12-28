@@ -87,6 +87,14 @@ and asserts the resulting behavior, not merely that schema creation succeeds.
 | Esplora checkpoint hash order (`freshness_source_states.checkpoint_json.esplora_scripthash_order`) | Key absent | Key absent | Tested by the legacy Esplora discovery and acquisition checkpoint tests | On the next authorized sync, a missing or unrecognized marker forces fresh script statistics and histories. Legacy memberships cannot establish a retraction. Successful sync writes the current marker and forward-order keys. |
 | Wallet concurrency (`backends.config_json.parallel_wallets`) | Key absent | Key absent | No dedicated test | Existing backends use the per-host default. Only an explicit override stores the key. Earlier builds ignore it and preserve it when patching other backend settings. |
 
+The optional `loan_repayments` table is created atomically with the first BTC
+mark containing interest. Existing principal and collateral marks keep their
+original treatment. Each row belongs to a specific mark revision. Reset parks
+and rebinds it with the original transaction and mark. Book moves and network
+partitions carry the associated rows. Rust builds predating this optional group
+refuse the newer layout. The retired Python app ignores the split and is
+unsuitable for processing these books.
+
 Primary automated coverage:
 
 - `tests/test_historical_custody_compatibility.py`
@@ -338,8 +346,9 @@ booked as a disposal and a new acquisition rather than held.
   journals like any import; the user can re-include the row, and a later
   sync does not exclude it again. A row an authored custody component
   anchors keeps its stored evidence. `_kassiber_reversed_by` is reserved:
-  every file import strips it, and only the Kraken API sync sets it
-  ([Kraken API](imports.md#kraken-api)). An older build reads the stored
+  every reader strips incoming markers. Only the native [Kraken API](imports.md#kraken-api)
+  and [Spot Ledger](imports.md#kraken-spot-ledger-csv) readers set it after
+  verifying an exact reversal pair. An older build reads the stored
   `excluded` flag and tag as the user's own and the raw keys as inert data.
 
 ## Exchange movements without a txid

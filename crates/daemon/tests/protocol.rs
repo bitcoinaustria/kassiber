@@ -220,6 +220,53 @@ fn expected_scope_guards_the_book() {
 }
 
 #[test]
+fn loan_correction_requires_scope_and_confirmation() {
+    for (kind, args, code) in [
+        (
+            "review",
+            r#"{"transaction":"x","correction":{}}"#,
+            "validation",
+        ),
+        (
+            "apply",
+            r#"{"transaction":"x","correction":{},"expected_scope":{"workspace_id":"ws-1","profile_id":"other"}}"#,
+            "stale_context",
+        ),
+        (
+            "apply",
+            r#"{"transaction":"x","correction":{},"expected_scope":{"workspace_id":"ws-1","profile_id":"pf-1"}}"#,
+            "validation",
+        ),
+        (
+            "review",
+            r#"{"transaction":"x","correction":false,"expected_scope":{"workspace_id":"ws-1","profile_id":"pf-1"}}"#,
+            "validation",
+        ),
+    ] {
+        let line = format!(r#"{{"request_id":"c","kind":"ui.loans.{kind}","args":{args}}}"#);
+        let (_, lines, _) = run(FakeConfig::default(), &format!("{line}\n"));
+        assert!(
+            lines[1].contains(&format!(r#""code":"{code}""#)),
+            "{}",
+            lines[1]
+        );
+    }
+}
+
+#[test]
+fn named_loan_overview_requires_the_active_scope() {
+    let input = concat!(
+        r#"{"request_id":"m","kind":"ui.loans.list","args":{"overview":true}}"#,
+        "\n",
+        r#"{"request_id":"s","kind":"ui.loans.list","args":{"overview":true,"expected_scope":{"workspace_id":"ws-1","profile_id":"other"}}}"#,
+        "\n"
+    );
+    let (_, lines, _) = run(FakeConfig::default(), input);
+    assert!(lines[1].contains(r#""code":"validation""#));
+    assert!(lines[2].contains(r#""code":"stale_context""#));
+}
+
+#[test]
 fn guarded_undo_rejects_missing_scope_wrong_book_and_malformed_requests() {
     let scope = r#""expected_scope":{"workspace_id":"ws-1","profile_id":"pf-1"}"#;
     for (fields, code) in [

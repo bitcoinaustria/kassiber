@@ -72,6 +72,7 @@ pub struct Prefs {
     pub wallet_key_exposure: bool,
     /// The wallets with live updates switched on, on this computer ([`crate::wallets::live`]).
     pub live_updates: crate::wallets::live::Switches,
+    pub core_connections: crate::core_status::Selections,
     pub developer_tools: bool,
     pub ai_features: bool,
     pub alpha_visible: bool,
@@ -101,6 +102,7 @@ impl Default for Prefs {
             nav_collapsed: false,
             wallet_key_exposure: false,
             live_updates: Default::default(),
+            core_connections: Default::default(),
             developer_tools: false,
             ai_features: true,
             alpha_visible: true,
@@ -183,6 +185,25 @@ pub type ToastGlyph = (&'static rune::Icon, fn(&crate::theme::Tk) -> rune::Color
 
 /// How many toasts the stack shows at once ([`App::toast_opts`] drops the oldest).
 pub const MAX_TOASTS: usize = 4;
+/// The reads behind the main figures and charts. A page fills in at once; a later answer to one
+/// of these replaces what already stands there, and the figures move to it (`figures_moved`).
+const FIGURES: &[&str] = &[
+    "app.overview",
+    "txs.dash",
+    "wallets.node.result",
+    "custody.page.pairs",
+    "custody.page.suggest",
+    "reports.report.cg",
+    "reports.ledger.journals",
+    "reports.ledger.exit.preview",
+    "reports.books.be.snapshot",
+    "reports.diag.egress.snapshot",
+];
+
+/// Seconds in which figures roll for two book refreshes at most (a sync, then its journals). When
+/// more land, such as wallets syncing in turn, the new figures are simply there: digits that
+/// never rest are hard to read.
+const REFRESH_BURST: f64 = 10.0;
 
 /// What a toast shows beyond its tone, title, body and actions ([`App::toast_opts`]).
 #[derive(Clone, Copy, Default)]
@@ -357,6 +378,13 @@ pub struct App {
     journals: journals::Automatic,
     pub toasts: Vec<Toast>,
     pub next_toast: u64,
+    /// An answer replaced main figures already on screen: the next frame moves to them. Rune
+    /// lands what no press caused at once, which is right for a page filling in.
+    pub figures_moved: bool,
+    /// When (`clock`) the last two book refreshes landed ([`REFRESH_BURST`]).
+    refreshed: [f64; 2],
+    /// Which of [`FIGURES`] have answered for this book.
+    figures_seen: std::collections::BTreeSet<&'static str>,
     /// App clock (seconds) as of the last poll.
     pub clock: f64,
     /// The dawn light behind the lock, the unlock, setup and the start page (`crate::art`).
@@ -368,7 +396,7 @@ pub struct App {
     pub locked: bool,
     /// Request timings for the comparison write-up: (kind, elapsed).
     pub timings: VecDeque<(String, Duration)>,
-    pub shell: crate::shell::ShellUi,
+    pub shell: Box<crate::shell::ShellUi>,
     pub ov: crate::overview::OverviewUi,
     pub chart: crate::chart::ChartUi,
     pub txs: crate::transactions::TxUi,
@@ -683,6 +711,9 @@ impl App {
             journals: Default::default(),
             toasts: vec![],
             next_toast: 0,
+            figures_moved: false,
+            refreshed: [f64::NEG_INFINITY; 2],
+            figures_seen: Default::default(),
             clock: 0.0,
             dawn: Default::default(),
             star: Default::default(),
@@ -952,7 +983,13 @@ impl App {
     /// Releases the hold: every screen swaps at once, then the change summary.
     fn release_cycle(&mut self) {
         let before = self.cycle.before.take();
+        let moved = self.figures_moved;
         self.deliver_held();
+        let [second_last, last] = self.refreshed;
+        self.refreshed = [last, self.clock];
+        if self.clock - second_last < REFRESH_BURST {
+            self.figures_moved = moved;
+        }
         let cycle = std::mem::take(&mut self.cycle);
         // The list already re-read with the cycle; its count watcher must not load it again.
         if let Some(c) = self.book_view().transaction_count {
@@ -1507,6 +1544,9 @@ impl App {
             self.encrypted = reply.data["database_encrypted"] == true;
         }
         self.on_reply(tag, &reply, prepared);
+        if reply.error.is_none() && FIGURES.contains(&tag) {
+            self.figures_moved |= !self.figures_seen.insert(tag);
+        }
         let reply = Rc::new(reply);
         // Keep extension payloads, wallet material and private page drawings in their owning screen only.
         if reply.error.is_none()
@@ -1775,6 +1815,7 @@ impl App {
         self.shell.message_check = None;
         // A scene's sample-connections preview belongs to the book it was set on.
         self.demo.preview = false;
+        self.figures_seen.clear();
         self.shell.proof = Default::default();
         let ids: Vec<String> = self
             .pending
@@ -1896,6 +1937,7 @@ impl App {
         sh.switching_profile = None;
         sh.books_error = None;
         sh.probes.clear();
+        sh.core_watches.clear();
         sh.probing = false;
         sh.search = rune::TextEdit::new("");
         sh.clear_search_cache();
@@ -2869,6 +2911,57 @@ pub(crate) mod tests {
         // Book A's entries come back with book A.
         app.shell.book = Some("root|w1|p1".into());
         assert_eq!(app.shell.recent_here().count(), 1);
+    }
+
+    #[test]
+    fn figures_move_to_a_later_answer_but_not_to_the_first_of_a_book() {
+        let mut app = quiet_app();
+        in_app(&mut app);
+        let answered = |app: &mut App| {
+            let kind = "ui.overview.snapshot";
+            let id = inject(app, kind, "app.overview");
+            answer(app, &id, kind, json!({"status": {"transaction_count": 1}}));
+            app.pump();
+            std::mem::take(&mut app.figures_moved)
+        };
+        assert!(!answered(&mut app), "the page fills in");
+        assert!(answered(&mut app), "what stands there changes");
+        app.begin_book_session();
+        assert!(!answered(&mut app), "another book's page fills in");
+    }
+
+    #[test]
+    fn figures_rest_while_book_refreshes_land_close_together() {
+        let mut app = quiet_app();
+        in_app(&mut app);
+        let kind = "ui.overview.snapshot";
+        let mut refreshed = |at: f64| {
+            app.clock = at;
+            app.cycle = BookRefresh {
+                phase: Phase::Refetch,
+                mode: RefreshMode::ReadOnly,
+                holding: true,
+                ..Default::default()
+            };
+            let id = inject(&mut app, kind, "app.overview");
+            answer(
+                &mut app,
+                &id,
+                kind,
+                json!({"status": {"transaction_count": 1}}),
+            );
+            app.pump();
+            assert!(!app.figures_moved, "held until the whole refresh is there");
+            app.release_cycle();
+            std::mem::take(&mut app.figures_moved)
+        };
+        assert!(!refreshed(0.0), "the page fills in");
+        assert!(refreshed(20.0), "a sync");
+        assert!(refreshed(23.0), "its journals");
+        assert!(!refreshed(26.0), "one more right away");
+        assert!(!refreshed(29.0), "and another");
+        assert!(refreshed(59.0), "calm again");
+        assert!(refreshed(89.0), "a wallet's live updates");
     }
 
     #[test]
