@@ -868,6 +868,31 @@ fn every_csv_provider_has_a_recognized_example() {
                 _ => format!("{slug}_csv"),
             };
             assert_eq!(item.format, expected, "{slug}/{name}");
+            if matches!(
+                slug,
+                "electrum" | "trezor" | "revolut" | "volt" | "qtwallet" | "neonwallet"
+            ) {
+                let sample = std::str::from_utf8(&bytes).unwrap();
+                let local = match slug {
+                    "trezor" => sample.replace("10:00:00Z", "10:00:00"),
+                    "revolut" | "neonwallet" => sample.replace("2024-01-03", "2024-01-03 10:00:00"),
+                    _ => sample.replace("T10:00:00Z", " 10:00:00"),
+                };
+                let inspect_zone =
+                    |zone| inspect_in_zone(local.as_bytes(), false, &path, Some(zone));
+                assert_eq!(
+                    inspect_zone("Unknown/Zone").reason,
+                    "choose_timezone",
+                    "{slug}"
+                );
+                let resolved = inspect_zone("Europe/Vienna");
+                assert_eq!(resolved.status, "ready", "{slug}");
+                assert_eq!(
+                    resolved.reading.unwrap().rows[0].data["occurred_at"],
+                    "2024-01-03T09:00:00Z",
+                    "{slug}"
+                );
+            }
             // Bisq pairs are planned together. Bitfinex needs supporting
             // exports to distinguish spot trades from margin trades.
             let status = match (slug, name) {
