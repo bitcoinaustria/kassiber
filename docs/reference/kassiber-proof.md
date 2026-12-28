@@ -76,7 +76,8 @@ chronological order through the report month. Replacing a row, changing
 a heading or offsetting two amounts fails the check. A full version 2 PDF
 that cannot be read back never falls back to a totals-only result.
 
-For a version 2 PDF, Kassiber keeps cached prices as decimals when valuing
+For a version 2 PDF, income and disposal rows retain up to eleven decimal
+places for non-Bitcoin quantities. Kassiber uses decimal prices to value
 wallets and monthly balances. It sums decimal amounts before rounding the
 displayed totals to cents. At a half-cent boundary this can differ by one
 cent from an ordinary export that sums floating-point values. The checker

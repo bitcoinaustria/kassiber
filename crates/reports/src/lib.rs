@@ -602,6 +602,14 @@ fn validate_capital_identity(database: Option<&str>, nonempty: bool) -> Result<(
 }
 
 fn capital_gains(conn: &Connection, profile: &Value) -> Result<Value> {
+    capital_gains_with(conn, profile, float).map(Value::List)
+}
+
+fn capital_gains_with(
+    conn: &Connection,
+    profile: &Value,
+    amount: fn(&Decimal) -> Result<Value>,
+) -> Result<Vec<Value>> {
     let (database, mut result) = capital_gains_rows(conn, profile)?;
     for row in &mut result {
         let db = database
@@ -628,9 +636,9 @@ fn capital_gains(conn: &Connection, profile: &Value) -> Result<Value> {
         }
         replace(row, "explanation_reference", reference);
         replace(row, "quantity_msat", Value::Int(quantity.into()));
-        replace(row, "quantity", float(&btc(quantity)?)?);
+        replace(row, "quantity", amount(&btc(quantity)?)?);
     }
-    Ok(Value::List(result))
+    Ok(result)
 }
 
 /// A stored journal entry's calculation, decoded from whichever of its

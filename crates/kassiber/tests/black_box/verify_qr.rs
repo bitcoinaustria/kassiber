@@ -841,6 +841,34 @@ fn schedule_british_boxes_matches_and_pools() {
 }
 
 #[test]
+fn proof_pdf_preserves_eleven_places_for_income_and_disposals() {
+    let mut book = demo_book_with_scope(
+        "generic",
+        "crypto",
+        "date,txid,direction,asset,amount,fee,fiat_rate,kind,description
+2025-06-01T10:00:00Z,a1,inbound,ETH,1000000.00000000001,0,1,staking,Earned
+2025-06-02T10:00:00Z,a2,outbound,ETH,1000000.00000000001,0,2,sell,Sold
+",
+    );
+    if !prover(&mut book) {
+        return;
+    }
+    let path = book.path("capital.pdf");
+    let made = book.machine(&[
+        "reports",
+        "export-pdf",
+        "--file",
+        path.to_str().unwrap(),
+        "--proof",
+    ]);
+    assert_eq!(made.code, 0, "{}", made.text());
+    let claims = open(&book, &[], &std::fs::read(path).unwrap());
+    let rows = &claims["checked"]["financial_rows"];
+    assert_eq!(rows["income"], 1, "{claims}");
+    assert_eq!(rows["all_disposals"], 1, "{claims}");
+}
+
+#[test]
 fn proof_pdf_keeps_the_exact_cached_quote_through_display_rounding() {
     let mut book = demo_book(
         "de",
@@ -988,6 +1016,10 @@ fn german_book() -> Sandbox {
 }
 
 fn demo_book(country: &str, rows: &str) -> Sandbox {
+    demo_book_with_scope(country, "bitcoin", rows)
+}
+
+fn demo_book_with_scope(country: &str, scope: &str, rows: &str) -> Sandbox {
     let book = Sandbox::empty();
     let run = |argv: &[&str]| {
         let output = book.machine(argv);
@@ -1017,6 +1049,8 @@ fn demo_book(country: &str, rows: &str) -> Sandbox {
         "Savings",
         "--kind",
         "custom",
+        "--config",
+        &json!({"asset_scope":scope}).to_string(),
     ]);
     let file = book.path("tx.csv");
     std::fs::write(&file, rows).unwrap();

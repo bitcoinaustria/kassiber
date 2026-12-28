@@ -323,7 +323,7 @@ pub(super) fn context(
     let inventory = inventory(conn, &id, wallet_id)?;
     let summary = summary::report(conn, workspace, profile, args)?;
     // The guest sums decimal amounts before display rounding. Keep the
-    // decimal through wallet rows, account aggregation and chart history.
+    // decimal through holdings, capital quantities and chart history.
     let amount: fn(&Decimal) -> Result<Value> = if proof_pdf {
         |d| Ok(s(d.to_string()))
     } else {
@@ -333,7 +333,7 @@ pub(super) fn context(
         conn, profile, true, false, amount,
     )?)
     .to_vec();
-    let mut capital = list(&capital_gains(conn, profile)?).to_vec();
+    let mut capital = capital_gains_with(conn, profile, amount)?;
     if let Some(wallet) = &wallet {
         portfolio.retain(|r| text(r, "wallet") == wallet.label);
         capital.retain(|r| text(r, "wallet") == wallet.label);
@@ -379,6 +379,35 @@ pub(super) fn context(
 #[cfg(test)]
 mod aggregate_tests {
     use super::*;
+
+    #[test]
+    fn proof_capital_keeps_the_smallest_unit_and_plain_exports_keep_floats() {
+        let conn = crate::same_time_rate_book();
+        conn.execute_batch(
+            "INSERT INTO settings(key,value) VALUES('database_instance_id','0123456789abcdef0123456789abcdef');
+             UPDATE transactions SET asset='ETH',amount=100000000000000001 WHERE id='x';
+             INSERT INTO journal_entries(id,workspace_id,profile_id,transaction_id,wallet_id,
+                 occurred_at,entry_type,asset,quantity,proceeds,created_at)
+             SELECT id,workspace_id,profile_id,id,wallet_id,occurred_at,'income',asset,amount,
+                 1000000,created_at FROM transactions WHERE id='x';",
+        )
+        .unwrap();
+        let profile = rows(&conn, "SELECT * FROM profiles", []).unwrap().remove(0);
+        let quantity = |proof_pdf| {
+            let report = context(
+                &conn,
+                &dict([("id", s("ws"))]),
+                &profile,
+                &Value::Null,
+                &kassiber_setup::SystemSources,
+                proof_pdf,
+            )
+            .unwrap();
+            value(&report.capital[0], "quantity").clone()
+        };
+        assert_eq!(quantity(true), s("1000000.00000000001"));
+        assert_eq!(quantity(false), Value::Float(1_000_000.0));
+    }
 
     fn row(wallet: &str, asset: &str, quantity: f64, market: Value) -> Value {
         dict([
