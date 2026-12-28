@@ -188,6 +188,11 @@ impl HttpRequest {
     }
 
     /// Opt in to retrying a read-only RPC carried in a POST body.
+    /// Whether asking twice does nothing a single request does not.
+    pub fn repeatable(&self) -> bool {
+        self.safe_to_replay || self.method == "GET"
+    }
+
     pub fn retry_read_only_rpc(mut self) -> Self {
         self.safe_to_replay = true;
         self
@@ -207,8 +212,8 @@ impl HttpRequest {
             options,
             None,
             &|| Ok(()),
-            |connection, method, upgrade, limit, _| {
-                let (response, _) = receive(connection, method, upgrade, limit, false, false)?;
+            |connection, method, upgrade, limit| {
+                let (response, _) = receive(connection, method, upgrade, limit, false)?;
                 let location = response.header("location").map(str::to_owned);
                 Ok((response.status, location, response, None))
             },
@@ -252,9 +257,8 @@ impl HttpRequest {
             options,
             active_pool,
             check,
-            |connection, method, upgrade, limit, reused| {
-                let (response, reusable) =
-                    receive(connection, method, upgrade, limit, use_pool, reused)?;
+            |connection, method, upgrade, limit| {
+                let (response, reusable) = receive(connection, method, upgrade, limit, use_pool)?;
                 let location = response.header("location").map(str::to_owned);
                 Ok((response.status, location, response, reusable))
             },
@@ -279,7 +283,7 @@ impl HttpRequest {
             options,
             None,
             &|| Ok(()),
-            |connection, method, _, limit, _| {
+            |connection, method, _, limit| {
                 let mut stream = HttpStream::receive(connection, method, limit)?;
                 let location = stream.header("location").map(str::to_owned);
                 if matches!(stream.status, 301 | 302 | 303 | 307 | 308) && location.is_some() {
@@ -311,7 +315,6 @@ impl HttpRequest {
             &str,
             bool,
             usize,
-            bool,
         ) -> Result<(u16, Option<String>, T, Option<Connection>), Error>,
     ) -> Result<T, Error> {
         route.check()?;
@@ -408,7 +411,6 @@ impl HttpRequest {
                             MAX_RESPONSE_BYTES
                         },
                     ),
-                    reused,
                 ) {
                     Ok(done) => {
                         wire.fill(0);
@@ -889,7 +891,7 @@ impl HttpStream {
         limit: usize,
     ) -> Result<Self, Error> {
         let mut reader = BufReader::with_capacity(IO_BUFFER_BYTES, reader);
-        let (_, status, reason, headers) = read_head(&mut reader, false)?;
+        let (_, status, reason, headers) = read_head(&mut reader)?;
         check_content_encoding(&headers)?;
         if status == 101 {
             return Err(Error::HttpInvalid);
@@ -1275,10 +1277,9 @@ fn receive(
     upgrade: bool,
     limit: usize,
     keep_alive: bool,
-    reused: bool,
 ) -> Result<(HttpResponse, Option<Connection>), Error> {
     let mut reader = BufReader::with_capacity(IO_BUFFER_BYTES, connection);
-    let (minor, status, reason, headers) = read_head(&mut reader, reused)?;
+    let (minor, status, reason, headers) = read_head(&mut reader)?;
     let mut response = HttpResponse {
         status,
         reason,
@@ -1315,7 +1316,7 @@ fn receive(
     Ok((response, reusable))
 }
 
-fn read_head(reader: &mut impl BufRead, reused: bool) -> Result<(u8, u16, String, Headers), Error> {
+fn read_head(reader: &mut impl BufRead) -> Result<(u8, u16, String, Headers), Error> {
     let mut total = 0;
     for informational in 0..=MAX_INFORMATIONAL {
         let mut head = Vec::new();
@@ -1324,7 +1325,7 @@ fn read_head(reader: &mut impl BufRead, reused: bool) -> Result<(u8, u16, String
             let line = read_line_eof(
                 reader,
                 MAX_HEADER_BYTES.saturating_sub(total),
-                reused && informational == 0 && first_line,
+                informational == 0 && first_line,
             )?;
             first_line = false;
             total += line.len();
@@ -1556,13 +1557,10 @@ mod tests {
                 .header(name, value)
                 .is_err());
         }
-        assert!(read_head(
-            &mut Cursor::new(format!(
-                "HTTP/1.1 200 OK\r\nX: {}\r\n\r\n",
-                "x".repeat(MAX_HEADER_BYTES)
-            )),
-            false,
-        )
+        assert!(read_head(&mut Cursor::new(format!(
+            "HTTP/1.1 200 OK\r\nX: {}\r\n\r\n",
+            "x".repeat(MAX_HEADER_BYTES)
+        )),)
         .is_err());
     }
     #[test]
@@ -1955,7 +1953,7 @@ mod tests {
             )
         };
         assert_eq!(send("GET").unwrap().status, 200);
-        assert!(matches!(send("POST"), Err(Error::HttpInvalid)));
+        assert!(send("POST").is_err_and(|error| error.is_disconnect()));
         assert_eq!(send("GET").unwrap().status, 200);
         server.join().unwrap();
     }

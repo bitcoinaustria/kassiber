@@ -395,11 +395,6 @@ pub trait WriteObserver {
     ) -> Result<(), Refusal> {
         Ok(())
     }
-    /// Called inside the reserved writer if mandatory repair or pricing wrote rows.
-    /// A refusal rolls back those changes before any journal entries are stored.
-    fn inputs_changed(&mut self) -> Result<(), Refusal> {
-        Ok(())
-    }
     fn check(&mut self) -> Result<(), Refusal> {
         Ok(())
     }

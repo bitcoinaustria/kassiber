@@ -419,13 +419,17 @@ impl Daemon {
                     | "test.freshness.graph.pending"
             )
         {
-            if !self.freshness_requests.unattended() {
-                return Err(busy());
+            // A refresh has its own connection to the book, so pages stay
+            // readable beside it.
+            if crate::is_plain_read(kind) {
+                return Ok(());
             }
-            // Nobody waits for this sync. It has its own connection to the
-            // book, so reads go on beside it; for anything else it ends.
-            if !crate::is_plain_read(kind) {
+            // Nobody waits for a live update: for anything else it ends.
+            if self.freshness_requests.unattended() {
                 return self.end_unattended_sync();
+            }
+            if !crate::MAINTAINED_READS.contains(&kind) {
+                return Err(busy());
             }
         }
         Ok(())

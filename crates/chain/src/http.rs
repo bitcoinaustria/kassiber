@@ -571,6 +571,7 @@ impl HttpClient {
             check_access()?;
             let (request, guard) = build()?;
             let headers_for_error = exchange.is_none().then(|| request.headers().to_vec());
+            let repeatable = exchange.is_some() || request.repeatable();
             let request = if exchange.is_some() {
                 // The limiter URL is stable. Binance signs the query anew
                 // inside `build`, so withhold the URL actually sent.
@@ -597,10 +598,11 @@ impl HttpClient {
             drop(slot);
             let mut response = match response {
                 Ok(response) => response,
-                // Only exchange history reads are reissued here, including
-                // read-only POSTs. Sign again after releasing the nonce lock.
+                // A lost connection asks again, but never repeats a request
+                // that changes something, such as Core's `createwallet`. An
+                // exchange signs anew after releasing the nonce lock.
                 Err(SendFailure::Transport(error))
-                    if exchange.is_some() && error.is_disconnect() && attempt < 2 =>
+                    if repeatable && error.is_disconnect() && attempt < 2 =>
                 {
                     let delay = Duration::from_secs(1 << attempt);
                     if cumulative.saturating_add(delay) > max_wait
@@ -616,7 +618,7 @@ impl HttpClient {
                 Err(failure) => return Err(failure.into_error()),
             };
             let retry = matches!(response.status, 429 | 503)
-                || (provider && matches!(response.status, 502 | 504))
+                || (repeatable && matches!(response.status, 502 | 504))
                 // Bitfinex and Greenfield decode their own HTTP 500 errors.
                 || (response.status == 500 && exchange.is_some_and(|accepted| !accepted.contains(&500)));
             if !retry {
@@ -751,7 +753,7 @@ impl HttpClient {
     }
 }
 
-fn wait_retry(
+pub(crate) fn wait_retry(
     delay: Duration,
     deadline: Instant,
     check_access: &dyn Fn() -> Result<()>,

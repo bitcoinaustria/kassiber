@@ -95,11 +95,13 @@ fn automatic_journals_can_refresh_unchanged_inputs() {
 }
 
 #[test]
-fn automatic_journal_processing_rolls_back_cached_pricing() {
+fn automatic_journal_processing_applies_downloaded_prices() {
     let desk = journal_desk("automatic_journal_pricing", "auto-exact");
     desk.change(
         "INSERT INTO rates_cache(pair,timestamp,rate,source,fetched_at) VALUES
-        ('BTC-USD','2026-03-14T17:30:00Z',10000,'manual','2026-03-14T17:30:00Z');",
+        ('BTC-USD','2026-03-14T17:30:00Z',10000,'manual','2026-03-14T17:30:00Z');
+        INSERT INTO freshness_source_states(profile_id,source_key,source_type,source_label,status,
+        blocking_reports,updated_at) SELECT id,'journals:'||id,'journals','Journals','failed',1,'2020' FROM profiles;",
     );
     let mut daemon = Daemon::spawn(&desk, &[]);
     daemon.send(OPEN);
@@ -110,16 +112,19 @@ fn automatic_journal_processing_rolls_back_cached_pricing() {
         KIND,
         Some(r#"{"automatic":true,"auto_pair":false}"#),
     );
-    assert_eq!(
-        path(&auto, &["error", "code"]).and_then(text),
-        Some("journal_input_changes_required"),
-        "{auto:?}"
-    );
-    assert_eq!(before, desk.tables());
-    let manual = daemon.step("manual", KIND, Some(r#"{"auto_pair":false}"#));
-    assert!(path(&manual, &["data"]).is_some(), "{manual:?}");
+    assert!(path(&auto, &["data"]).is_some(), "{auto:?}");
     daemon.exit_cleanly();
     assert_ne!(before["transactions"], desk.tables()["transactions"]);
+    // The failure before it no longer holds back final reports.
+    let left: i64 = desk
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM freshness_source_states WHERE blocking_reports=1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(left, 0);
 }
 
 #[test]

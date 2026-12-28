@@ -382,7 +382,7 @@ pub fn test_live_freshness_quiesces_before_lifecycle_acknowledgement() {
         .cloned()
         .collect();
     assert_eq!(sync.len(), 1);
-    assert_eq!(str_at(&completed(&sync[0]), &["status"]), "cancelled");
+    assert_eq!(str_at(&completed(&sync[0]), &["status"]), "cancelled", "{:?}", sync[0]);
     unpublished(&live);
     assert_eq!(field(&daemon.until("barrier", None), "kind"), "status");
     daemon.finish();

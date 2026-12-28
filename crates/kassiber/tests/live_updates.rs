@@ -263,6 +263,53 @@ fn a_live_sync_gives_way_and_leaves_nothing_behind() {
     daemon.exit_cleanly();
 }
 
+/// Every page stays readable while the user's own sync runs, the ones that
+/// recalculate first included. A change still waits for it.
+#[test]
+fn pages_stay_readable_beside_the_users_sync() {
+    let silent = Arc::new(AtomicBool::new(true));
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let server = server(asked.clone(), silent.clone());
+    let desk = desk(server.url());
+    let mut daemon = Daemon::spawn(&desk, &[]);
+    let mut args = sync(None);
+    args["expected_scope"] = json!({"workspace_id": "w", "profile_id": "p"});
+    daemon.request(SYNC, "slow", Some(&args.to_string()));
+    let patience = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while asked.lock().unwrap().is_empty() {
+        assert!(std::time::Instant::now() < patience, "{:#?}", daemon.rows);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let mut events = Vec::new();
+    for page in [
+        "ui.overview.snapshot",
+        "ui.transactions.list",
+        "ui.wallets.list",
+        "ui.review.badges",
+        "ui.report.blockers",
+        "ui.reports.capital_gains",
+    ] {
+        let read = ask(&mut daemon, page, json!({}), &mut events);
+        assert!(read["error"].is_null(), "{page}: {read}");
+    }
+    let change = ask(&mut daemon, DEFAULT, json!({"name": "other"}), &mut events);
+    assert_eq!(
+        change["error"]["code"], "project_operation_in_progress",
+        "{change}"
+    );
+    assert!(events.iter().all(|e| e["kind"] != SYNC), "{events:?}");
+    silent.store(false, SeqCst);
+    let synced = loop {
+        let reply = parsed(&daemon.read());
+        if reply["request_id"] == "slow" && reply["kind"] == SYNC {
+            break reply;
+        }
+    };
+    assert_eq!(synced["data"]["results"][0]["status"], "synced", "{synced}");
+    daemon.close_stdin();
+    daemon.exit_cleanly();
+}
+
 /// The user's Cancel does not wait for a server that never answers.
 #[test]
 fn cancel_ends_a_sync_that_waits_for_an_answer() {
