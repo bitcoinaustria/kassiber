@@ -318,6 +318,8 @@ natively; generic `cancel` keeps Python's refusal.
   database-header proof over `kassiber-net`'s ledger.
 - [x] Port `update` and `verify-download` with Python's signature verification;
   fetch only after the explicit update action, through `kassiber-net`.
+- [x] Bind Alpha.9 packages, approved source and changelog to the signed
+  tag and manifest, with click-only desktop download and installer handoff.
 - [x] Verify release signatures in process with `ssh-key` instead of the
   `ssh-keygen` subprocess, with 106 frozen `ssh-keygen` verdicts.
 - [x] Mirror the round-5h/5i redaction scanner in `kassiber-envelope` and the
@@ -3647,6 +3649,11 @@ demo** ([demo book](docs/reference/demo.md)).
 
 ## Update checks follow-ups
 
+- [x] Suggest a desktop package, download and verify on request, show progress
+  in the sidebar and require a separate click to open the installer.
+- [x] Show changes before download only when the notes already returned by
+  the update check match the digest in the signed release manifest.
+
 - [ ] Show the last update-check result (the CLI cache) at desktop launch,
   without a request, so the sidebar pill appears before the first check. The
   cache's `latest_version` alone is not enough: store and read the signature
@@ -3655,7 +3662,3 @@ demo** ([demo book](docs/reference/demo.md)).
   shipped with the app, no request), as Cake Wallet does.
 - [ ] Loopback release-server test for a successful `update` check that
   exercises the signed release-notes block end to end.
-- [ ] Linux Install reports "installer opened" once `xdg-open` starts, even
-  when no program handles the `.deb`/`.rpm` and `xdg-open` then fails. Wait
-  for its exit status off the UI thread and show `open_failed` when it is not
-  zero (Codex review on #996).

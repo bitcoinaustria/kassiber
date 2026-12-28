@@ -14,6 +14,24 @@ kassiber wallets list
 
 Use `--machine` when another tool needs the output.
 
+## Desktop release verification
+
+Users can check a local installer with `kassiber verify-download FILE` and
+the signed manifest and signature beside it. From Alpha.9 the manifest also
+covers the notes, source JSON and archived SSH-signed Git tag. Compare both
+signing fingerprints against independently obtained release keys and require
+the same authorized key. The command checks only the selected installer. It does
+not check a local source JSON or tag file, or whether the signed tag names that
+commit. Before relying on those, the user runs "Verify the source independently"
+from a trusted checkout (`docs/reference/release-signing.md` in the Kassiber
+repository). This skill cannot run it.
+Neither check establishes reproducibility or verifies the installed system.
+
+Only quote authenticated release text. Older releases may have verified
+packages without authenticated notes. Respect backup warnings. The user
+decides separately whether to download and whether to open the installer.
+An AI check grants no authority to install, sign, publish or access an agent.
+
 ## Helper script
 
 This skill bundles a verification helper:

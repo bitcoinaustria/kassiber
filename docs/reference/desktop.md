@@ -248,7 +248,9 @@ At runtime the supervisor prefers `KASSIBER_BIN` when it is explicitly set,
 then the bundled sidecar from the app resources (one-dir candidate first), then,
 in `tooling` builds only, the checkout build above. A missing binary is a
 `daemon_binary_missing` error. The same `KASSIBER_BIN`
-override applies to installed-app CLI forwarding.
+override applies to installed-app CLI forwarding. In packaged builds the
+update check, downloader and local verifier always use the sidecar inside
+the running package. They fail if it is missing or resolves elsewhere.
 
 The title bar's network button opens **Connections**: a short list of the saved
 servers and the price source. Up to five are listed one by one. More show as one
@@ -720,9 +722,8 @@ After unlock, the switcher gets workspace and profile names from the open
 database. Preferences remember the launch target without caching those names.
 See [local metadata](privacy-and-security.md#local-storage) for what remains visible.
 
-The native desktop shell carries a release notifier modeled on Sparrow Wallet:
-it tells you about a signed release, and you download, check and install it
-yourself. Kassiber never downloads or installs an update on its own.
+The desktop can check for signed releases. Downloading the package and
+opening the installer each take a separate click.
 
 - **Consent.** Setup shows **Check for updates** switched on; nothing is
   saved or contacted until setup finishes with it still on, and the Review
@@ -737,27 +738,56 @@ yourself. Kassiber never downloads or installs an update on its own.
   Failures stay silent. A newer release shows the sidebar pill **Update
   available · vX**, which opens the update dialog.
 - **Check for Updates.** The macOS menu item and the sidebar version line
-  always check, each press a one-off `kassiber update --once`; the answer
+  run a one-off `kassiber update --once` unless a download is active or
+  awaiting a decision, in which case they reopen its progress window. The answer
   shows in a dialog, and consent decides only whether the result is kept for
   the sidebar pill.
   Offline mode stops it (the CLI gets the daemon's offline preference, so a
   demo session's offline mode counts), and `KASSIBER_DISABLE_UPDATE_CHECK`
   stops it before the CLI starts.
 - **Signed announcements.** The CLI reports an update only when the release
-  notes carry the release manifest signed by the release key built into
+  notes carry the release manifest signed by a release key built into
   Kassiber ([signed release notes](release-signing.md#signed-release-notes)).
   An unsigned or forged announcement shows as an unverified release, never as
   an update. The app also refuses any release URL outside the official
   repository.
-- **Update dialog.** The app icon, the version jump, "Signed by the Kassiber
-  team", the Download / Check / Install steps, **Check a download…** and
-  **Download** (the release page in the browser).
+- **What’s new?** Read an excerpt for the offered version in the update
+  dialog when the notes match the signed manifest. Older releases without
+  a notes digest and edited notes have no in-app excerpt. The text stays
+  in the language of the GitHub release. Long
+  lists scroll under the title, with compatibility changes first under
+  **Important**. The buttons stay in view. A signed migration warning shows
+  a backup reminder or the full short instruction on the offer even beyond
+  the 48-entry excerpt. If the
+  signed notes cannot be authenticated the offer shows a local caution.
+  Linux waits for the package opener to succeed and allows another verified
+  attempt if it fails.
+  **Back to update** keeps your package selection. The GitHub link opens
+  the full notes in your browser and is also available when there is no excerpt.
+- **Download & verify.** The dialog shows the version and suggests a desktop
+  package for this computer. When the package type is unclear, choose by
+  system or installation scope. You can change the selection, read the
+  release notes on GitHub, or check an existing file. Only **Download &
+  verify** refreshes the offer and starts a transfer. If the signed offer has
+  changed, check for updates again. The app checks the file against the
+  signed manifest and discards a mismatch.
+- **Progress.** The window shows bytes, speed and, when the size is known,
+  percentage and estimated time remaining. **Hide** keeps the transfer in
+  the sidebar. **Cancel** discards it. After an error, review the package
+  and click again to retry.
+- **Download verified.** Review the verification details, choose **Later**,
+  or explicitly open the installer. Kassiber checks the file and signer again,
+  then gives the system a verified temporary copy under its signed filename.
+  Windows and macOS close Kassiber after handoff. Linux keeps it open.
+  **Later** keeps the verified download in the sidebar. The × beside it
+  hides the reminder until the next launch and leaves the file on disk.
+  A portable AppImage offers **Show in folder** only.
 - **Verify download** (the update dialog, Settings → Privacy, the macOS app
   menu) runs `kassiber verify-download` on a picked or dropped file, with the
   built-in key and the signed manifest next to the file or from the last
-  check. For this platform's installer of a newer release, **Install…** asks
-  to close Kassiber, checks the file once more, hands it to the system and
-  quits. **Check it yourself** shows the OpenSSH and SHA-256 commands for
+  check. For this platform's installer of a newer release, **Install** asks
+  for confirmation and uses the same local recheck and handoff.
+  **Check it yourself** shows the OpenSSH and SHA-256 commands for
   macOS, Windows and Linux.
 
 See [Privacy & security](privacy-and-security.md#update-checks) for the

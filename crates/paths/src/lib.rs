@@ -2,6 +2,7 @@
 //! settings rewrite occurs here. Explicit bootstrap belongs to kassiber-store.
 pub mod bitcoin_core;
 pub mod core_storage;
+pub mod desktop_package;
 pub mod document;
 pub mod durable;
 mod error;

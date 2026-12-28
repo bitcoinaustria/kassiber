@@ -174,6 +174,11 @@ Related notes:
 - For swap-candidate matching (Lightning ↔ Liquid, BTC ↔ LBTC peg, Boltz submarine swaps), the auto-pair rules engine, and saved review-queue views, read [swap matching](../../crates/ai/skill_references/swap-matching.md).
 - For notes, tags, exclusions, BIP329 labels, and attachments, read [metadata](../../crates/ai/skill_references/metadata.md).
 - For balance sheet, portfolio, capital gains, balance history, PDF export, and rates, read [reports](../../crates/ai/skill_references/reports.md).
+- For release verification, use the [release runbook](../../docs/reference/release-signing.md).
+  Alpha.9 requires the same authorized signer on the annotated Git tag and
+  final manifest. Record both full Git IDs before building. Rehearse with
+  disposable keys only. Leave production approvals to the release operator.
+  Keep download and installer consent separate.
 - For quick state checks and smoke validation, read [verification](../../crates/ai/skill_references/verification.md) and use `scripts/verify-state.sh` when helpful.
 - For common failure modes and path confusion, read [troubleshooting](../../crates/ai/skill_references/troubleshooting.md).
 - For SQLCipher encryption (`kassiber secrets ...`), `tar | age` backups (`kassiber backup ...`), passphrase entry, and the `--*-stdin` / `--*-fd` secret-input channels, read [secrets and backup](../../crates/ai/skill_references/secrets-and-backup.md).

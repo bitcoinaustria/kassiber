@@ -14,6 +14,7 @@ const TAG: &str = "v1.2.3";
 const GH: &str = r#"#!/bin/bash
 set -euo pipefail
 shift # api
+if [[ $1 == */git/ref/tags/* ]]; then cat "$RUNNER_TEMP/remote-tag"; exit; fi
 patch='{}' method=GET filter=.
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -89,18 +90,42 @@ fn a_signed_draft_is_published_under_its_tag() {
     for (name, script) in [("gh", GH), ("release-tool", RELEASE_TOOL)] {
         kassiber_test_support::write_executable(&dir.join(name), script).unwrap();
     }
+    kassiber_test_support::write_executable(
+        &dir.join("git"),
+        "#!/bin/bash\nset -eu\ntest \"$*\" = 'rev-parse refs/tags/v1.2.3'\necho approved\n",
+    )
+    .unwrap();
+    fs::write(dir.join("remote-tag"), "approved\n").unwrap();
+    fs::create_dir(dir.join("scripts")).unwrap();
+    fs::write(
+        dir.join("scripts/check-release-snapshot.sh"),
+        include_str!("../../../scripts/check-release-snapshot.sh"),
+    )
+    .unwrap();
+    fs::create_dir(dir.join("release")).unwrap();
+    fs::write(dir.join("release/asset"), b"abc").unwrap();
+    // The workflow records a compact jq snapshot in this exact field order.
+    let snapshot = r#"[{"id":2,"name":"asset","size":3,"digest":"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}]"#;
+    let assets: serde_json::Value = serde_json::from_str(snapshot).unwrap();
+    fs::write(dir.join("release-assets.json"), format!("{snapshot}\n")).unwrap();
     let state = |tag: &str| {
         let release = serde_json::json!({
-            "tag_name": tag, "draft": true, "prerelease": true, "body": "notes\n"
+            "id":1, "assets":assets, "tag_name": tag, "draft": true, "prerelease": true, "body": "notes\n"
         });
         fs::write(dir.join("release.json"), release.to_string()).unwrap();
     };
 
     state(TAG);
-    let written = run_step(dir, "Attach the signed manifest to the release notes");
+    let written = run_step(dir, "Attach the signed manifest to the verified draft");
     assert!(written.status.success(), "{written:?}");
     assert_eq!(release(dir)["body"], "notes\nsigned\n");
     assert_eq!(release(dir)["tag_name"], TAG);
+    // Even if the tag name and release ID are unchanged, the ref cannot move.
+    fs::write(dir.join("remote-tag"), "replacement\n").unwrap();
+    let replaced = run_step(dir, "Publish the verified draft");
+    assert!(!replaced.status.success());
+    assert_eq!(release(dir)["draft"], true);
+    fs::write(dir.join("remote-tag"), "approved\n").unwrap();
     let published = run_step(dir, "Publish the verified draft");
     assert!(published.status.success(), "{published:?}");
     assert_eq!(release(dir)["draft"], false);

@@ -4,7 +4,8 @@ Kassiber is still in early development. Version tags stage draft release
 artifacts, while pull requests that touch packaging inputs run the same build
 matrix without publishing. New public releases must complete the
 [local signing / CI notarization runbook](macos-release.md) and SSH
-release-manifest signing; older unsigned downloads are not retroactively signed.
+[tag and manifest signing](release-signing.md#creating-a-signed-release).
+Older releases keep their original history and signatures.
 
 ## What Runs Automatically
 
@@ -18,7 +19,8 @@ release-manifest signing; older unsigned downloads are not retroactively signed.
   and stage the resulting artifacts in a GitHub draft. The draft includes the
   reviewed changelog section and instructions for an optional
   [Linux x86-64 rebuild check](rust-packaging.md#reproducibility)
-  for the standalone CLI, desktop UI and bundled CLI. Only
+  for the standalone CLI, desktop UI and bundled CLI. The same text ships
+  as `kassiber-<version>-notes.md` in the signed artifact set. Only
   `finalize-signed-release.yml` publishes after verification.
 
 The read-only job `proof-programs` also runs on a requested `ci-full` packaging
@@ -64,32 +66,27 @@ gh run download <run-id> \
   --dir /tmp/kassiber-prerelease-artifacts
 ```
 
-For a prerelease attached to an existing tag, first verify the tag points at
-the intended commit in protected `main` history. Repository rules must restrict
-creation, update, and deletion of `v*` tags to the release maintainers; release
-publication also checks the tag commit is an ancestor of `origin/main` before
-the publish job executes the tag's release policy or publishing helpers:
+Starting with Alpha.9, sign the annotated tag for the reviewed full commit
+and record its object ID. Protect `v*` creation, replacement and deletion.
+The read-only source job checks the SSH signature with the policy from main,
+requires main ancestry and pins the same commit and tree in all six checkouts.
+The draft includes the raw signed tag (`kassiber-<version>-tag.txt`) and
+canonical source identity (`kassiber-<version>-source.json`). A new annotation
+changes the tag object ID even when the target commit stays the same.
 
-```bash
-git fetch --tags origin
-git show --no-patch --oneline <tag-name>
-```
-
-Then either push a new `v*` tag, which stages a draft automatically, or manually
-run the workflow with draft staging enabled for an existing tag. Use the same
-tag for `--ref` and `tag_name` so older releases use their own build scripts
-and workflow, including tags that predate the Linux container.
+Pushing the tag stages a draft automatically. To stage a missing draft for
+an existing signed tag, use the protected workflow on main.
 
 ```bash
 gh workflow run prerelease-binaries.yml \
   --repo bitcoinaustria/kassiber \
-  --ref <tag-name> \
+  --ref main \
   -f publish_release=true \
   -f tag_name=<tag-name>
 ```
 
-The build always leaves a draft, regardless of `draft_release` or whether the
-release-signing policy is enabled. Follow the
+The build requires an enabled release policy and always leaves a draft,
+regardless of `draft_release`. Follow the
 [macOS release runbook](macos-release.md) to sign locally, notarize in CI, and
 verify the final artifacts **before** signing their manifest with the SSH
 release key. Only `finalize-signed-release.yml` on `main` can publish after
@@ -184,6 +181,10 @@ kassiber-macos-arm64.app.zip
 kassiber-macos-arm64.dmg
 kassiber-windows-x64.exe
 kassiber-windows-x64.msi
+kassiber-proof-programs.tar.gz
+kassiber-<version>-notes.md
+kassiber-<version>-source.json
+kassiber-<version>-tag.txt
 kassiber-<version>-manifest.txt
 ```
 
@@ -191,8 +192,8 @@ The versioned manifest uses Sparrow's `sha256sum` shape plus comment headers
 that bind its format revision and semantic version; standard `sha256sum
 --check` ignores those headers and remains compatible.
 Signed releases also carry `kassiber-<version>-manifest.txt.sig`, a detached
-OpenSSH signature from the Kassiber release key
-(`SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M`). The manifest signature
+OpenSSH signature from one of the
+[Kassiber release signers](release-signing.md#release-signers). The manifest signature
 authenticates every artifact hash without requiring a separate signature for
 every package. See [Release signing](release-signing.md).
 
@@ -430,8 +431,8 @@ version/commit display. The build record contains:
 
 ```json
 {
-  "commit": "${GITHUB_SHA}",
-  "ref": "${GITHUB_REF_NAME}",
+  "commit": "<full pinned checkout commit>",
+  "ref": "<release tag or build ref>",
   "run_id": "${GITHUB_RUN_ID}",
   "built_at": "<UTC timestamp>",
   "channel": "prerelease",
@@ -452,15 +453,16 @@ The release workflows run `kassiber-release` (`crates/release`), built by the
 `.github/actions/release-tool` composite action with
 `cargo build --locked --release -p kassiber-release --no-default-features`
 (no network stack or SQLCipher) and exported as `KASSIBER_RELEASE_TOOL`. Its
-subcommands replaced the former Python release scripts with byte-identical
-output:
-`manifest generate|sign|verify-artifacts|verify-release|policy`,
+subcommands include
+`manifest source|generate|sign|verify-artifacts|verify-release|policy|announce|check-notes`,
 `render-aur`, `render-nix`, `render-homebrew`, `release-notes`, `build-info`
 and `macos sign|notarize|verify|prepare`. `crates/release/tests/tool.rs`
-pins the output against the scripts' frozen results. Release signatures are
+checks legacy outputs against the scripts’ frozen results. Release signatures are
 verified in process, as `kassiber verify-download` does; only `manifest sign`
-still runs `ssh-keygen -Y sign` against the SSH agent. Workflows that check
-out an older release tag need that tag to contain the tool.
+runs `ssh-keygen -Y sign` against the SSH agent. The source command and
+operator signing step use local Git plumbing with lazy fetch disabled.
+Run the [offline rehearsal](release-signing.md#creating-a-signed-release)
+after changing the release path.
 
 Full-history checkouts used to verify `origin/main` ancestry in
 `prerelease-binaries.yml`, `notarize-macos.yml`, `finalize-signed-release.yml`,

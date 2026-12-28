@@ -402,7 +402,7 @@
   {
     "id": "sshsig-namespace",
     "file": "crates/release/src/verify.rs",
-    "find": "    if !sig.0.is_empty() || namespace != NAMESPACE.as_bytes() {",
+    "find": "    if !sig.0.is_empty() || namespace != domain.as_bytes() {",
     "replace": "    if !sig.0.is_empty() {",
     "expect_failing": [
       "sshsig_verdicts_match_python_and_ssh_keygen"
@@ -412,8 +412,8 @@
   {
     "id": "sshsig-outer-trailing",
     "file": "crates/release/src/verify.rs",
-    "find": "    if !sig.0.is_empty() || namespace != NAMESPACE.as_bytes() {",
-    "replace": "    if namespace != NAMESPACE.as_bytes() {",
+    "find": "    if !sig.0.is_empty() || namespace != domain.as_bytes() {",
+    "replace": "    if namespace != domain.as_bytes() {",
     "expect_failing": [
       "sshsig_verdicts_match_python_and_ssh_keygen"
     ],
