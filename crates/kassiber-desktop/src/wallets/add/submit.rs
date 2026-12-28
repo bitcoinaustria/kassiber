@@ -566,12 +566,13 @@ pub fn submit_label(app: &App) -> String {
     } else if k == SetupKind::Bip329 && s.bip329_preview.is_none() {
         "add.submit.previewLabels"
     } else if stage.is_some()
-        || s.core_detect_pending
         || s.core_test_pending
         || s.bip329_export_pending
         || matches!(s.coverage, Coverage::Checking)
     {
         "add.submit.saving"
+    } else if src.id == "bitcoin-core" {
+        return t("settings:backendModal.connectAndSave");
     } else if k == SetupKind::Btcpay {
         if super::btcpay::converting(app) {
             return crate::i18n::t("connections:add.btcpay.confirmBark");
@@ -716,28 +717,7 @@ pub fn validate(app: &mut App) -> Vec<(&'static str, String)> {
             }
             coverage_errors(&mut e);
         }
-        SetupKind::BackendSettings if src.id == "bitcoin-core" => {
-            if txt(&f.core_url).is_empty() {
-                e.push(("coreRpcUrl", t("connections:add.core.errorUrl")));
-            }
-            if f.core_auth == "cookiefile"
-                && txt(&f.core_cookiefile).is_empty()
-                && f.core_credential_ref.is_empty()
-            {
-                e.push((
-                    "coreRpcCookiefile",
-                    t("connections:add.core.errorCookiefile"),
-                ));
-            }
-            if f.core_auth == "basic" && f.core_credential_ref.is_empty() {
-                if txt(&f.core_user).is_empty() {
-                    e.push(("coreRpcUsername", t("connections:add.core.errorUsername")));
-                }
-                if txt(&f.core_pass).is_empty() {
-                    e.push(("coreRpcPassword", t("connections:add.core.errorPassword")));
-                }
-            }
-        }
+        SetupKind::BackendSettings if src.id == "bitcoin-core" => e.extend(core_errors(f)),
         SetupKind::SilentPayment => {
             if txt(&f.sp_descriptor).is_empty() {
                 e.push((
@@ -1071,6 +1051,9 @@ pub fn submit(app: &mut App) {
     let src = selected(app);
     let m = meta(src.id);
     let k = m.kind();
+    if src.id == "bitcoin-core" && (crate::shell::offline(app) || core_waiting(app)) {
+        return;
+    }
     if src.id == "descriptor" {
         if super::public::review(app).is_none() {
             super::public::preview(app);
@@ -1121,6 +1104,8 @@ pub fn submit(app: &mut App) {
     let label = txt(&f.label);
     match k {
         SetupKind::BackendSettings if src.id == "bitcoin-core" => {
+            stm(app).core_binding = None;
+            stm(app).core_detect_req = None;
             start(app, &label);
             let args = core_probe_args(app);
             send_job(app, Stage::CoreTest, "ui.backends.bitcoinrpc.test", args);
@@ -1722,8 +1707,14 @@ fn f_sync(b: bool) -> bool {
 /// `coreRpcConfig` / `coreRpcProbeArgs`.
 fn core_config_for(f: &super::Form) -> Value {
     let mut c = json!({"display_name": txt(&f.label)});
+    if !f.core_credential_ref.is_empty() {
+        return c;
+    }
     if f.core_auth == "cookiefile" {
-        c["cookiefile"] = json!(txt(&f.core_cookiefile));
+        c["cookiefile"] = json!(crate::core_rpc::cookie_path(
+            &f.core_cookiefile.text,
+            &f.core_network
+        ));
     } else {
         c["username"] = json!(txt(&f.core_user));
         c["password"] = json!(f.core_pass.text);
@@ -1739,12 +1730,12 @@ pub fn core_probe_args(app: &App) -> Value {
             json!({"credential_ref": f.core_credential_ref, "timeout": 10}),
         )
     } else {
-        json!({"url": txt(&f.core_url), "network": if f.core_network.is_empty() { "main" } else { f.core_network.as_str() }, "config": core_config_for(f), "timeout": 10})
+        json!({"url": crate::core_rpc::endpoint(&f.core_url.text), "network": if f.core_network.is_empty() { "main" } else { f.core_network.as_str() }, "config": core_config_for(f), "timeout": 10})
     }
 }
 
 /// `backendNameFromLabel`.
-fn backend_name_from_label(label: &str) -> String {
+pub(super) fn backend_name_from_label(label: &str) -> String {
     let mut out = String::new();
     let mut dash = false;
     for c in label.trim().to_lowercase().chars() {
@@ -1768,7 +1759,7 @@ fn core_backend_args_for(f: &super::Form) -> Value {
     let mut a = json!({
         "name": backend_name_from_label(&f.label.text),
         "kind": "bitcoinrpc",
-        "url": txt(&f.core_url),
+        "url": crate::core_rpc::endpoint(&f.core_url.text),
         "chain": "bitcoin",
         "network": if f.core_network.is_empty() { "main" } else { f.core_network.as_str() },
         "config": core_config_for(f),
@@ -2077,6 +2068,7 @@ pub fn on_progress(app: &mut App, tag: &str, request_id: &str, env: &Value) {
         .filter(|s| !s.is_empty())
     {
         slot.phase = Some(ph.to_owned());
+        slot.core_step = crate::shell::maint::core_step(p);
     }
     if let Some(done) = p.get("processed").and_then(Value::as_u64) {
         slot.processed = done;
@@ -2259,10 +2251,26 @@ fn on_job(app: &mut App, r: &Reply) {
             None => fail_job(app, job, t("connections:add.wasabi.connect.keyMissing")),
         };
     }
+    if job.stage == Stage::CoreTest
+        && let Some(key) = crate::core_rpc::test_error(r, &job.form.core_network)
+    {
+        return fail_job(app, job, t(key));
+    }
     if let Some(e) = &r.error {
         if job.stage == Stage::ExchangeSync && r.error_detail["code"] != "stale_context" {
             let wallet = job.exchange_wallet().map(str::to_owned);
             return first_sync_interrupted(app, job, wallet.as_deref(), &r.error_detail, Some(e));
+        }
+        if job.stage == Stage::CoreCreate {
+            let key = if r.error_detail["code"] == "conflict" {
+                "connections:add.core.nameTaken"
+            } else {
+                "connections:add.core.saveFailed"
+            };
+            return fail_job(app, job, t(key));
+        }
+        if job.stage == Stage::Coverage {
+            return fail_job(app, job, coverage_error(r));
         }
         // A submit the user closed has no dialog to answer in: it fails with its toast.
         if job.dismissed {
@@ -2354,24 +2362,8 @@ fn on_job(app: &mut App, r: &Reply) {
     }
     match stage {
         Stage::CoreTest => {
-            if d.get("reachable").and_then(Value::as_bool) != Some(true) {
-                return fail_job(
-                    app,
-                    job,
-                    d.pointer("/error/message")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| t("connections:add.core.testFailed")),
-                );
-            }
-            if d.pointer("/wallet_rpc/available").and_then(Value::as_bool) == Some(false) {
-                let msg = d
-                    .pointer("/wallet_rpc/error/hint")
-                    .or(d.pointer("/wallet_rpc/error/message"))
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| t("connections:add.core.walletRpcUnavailable"));
-                return fail_job(app, job, msg);
+            if !job.dismissed && job.label != st(app).form.label.text.trim() {
+                return;
             }
             job.done = Some((
                 t("connections:add.added.title"),
@@ -2381,17 +2373,21 @@ fn on_job(app: &mut App, r: &Reply) {
             let args = core_backend_args_for(&job.form);
             dispatch_job(app, job, Stage::CoreCreate, "ui.backends.create", args);
         }
-        Stage::CoreCreate => finish_job(app, job),
+        Stage::CoreCreate => {
+            let picked = crate::core_status::selection(app, &core_backend_args_for(&job.form));
+            crate::core_status::connected(app, picked);
+            crate::settings::refresh_backends(app);
+            finish_job(app, job)
+        }
         Stage::Coverage => {
             if d.get("reachable").and_then(Value::as_bool) != Some(true) {
-                return fail_job(
-                    app,
-                    job,
-                    d.pointer("/error/message")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| t("connections:add.core.coverageProbeFailed")),
-                );
+                return fail_job(app, job, coverage_error(r));
+            }
+            if d["wallet_rpc"]["available"] == false {
+                return fail_job(app, job, coverage_error(r));
+            }
+            if d["tip_ready"] == false {
+                return fail_job(app, job, crate::core_status::scan_wait(d));
             }
             if d.get("pruned").and_then(Value::as_bool) == Some(true)
                 && txt(&job.form.birthday).is_empty()
@@ -2874,34 +2870,108 @@ fn derive(app: &mut App, script_types: Option<Vec<String>>, epoch: u64) {
     stm(app).preview_req = Some((epoch, Some(req_id)));
 }
 
-/// "Detect" (`ui.backends.detect_core`): looks for a local node (loopback probes) — only on
-/// its press.
-pub fn detect_core(app: &mut App) {
-    detect_core_in(app, String::new());
+fn core_matches(result: &Value, f: &super::Form) -> bool {
+    result["chain"]
+        .as_str()
+        .or_else(|| result["network"].as_str())
+        .is_some_and(|network| crate::core_rpc::matches_network(network, &f.core_network))
 }
 
-/// Detect in the data folder the user picked, or in Core's default folders.
-pub fn detect_core_in(app: &mut App, folder: String) {
-    let epoch = {
-        let s = stm(app);
-        s.core_test = None;
-        s.core_detect_pending = true;
-        // A login found earlier must not resolve in the folder searched now.
-        s.form.core_credential_ref.clear();
-        s.form.core_folder = folder;
-        s.form_gen
-    };
-    let args = with_core_folder(form(app), json!({}));
-    let req_id = app.send_ticket_id("ui.backends.detect_core", args, "wallets.add.core_detect");
+fn core_errors(f: &super::Form) -> Vec<(&'static str, String)> {
+    let mut errors = Vec::new();
+    let url = f.core_url.text.trim();
+    if url.is_empty() {
+        errors.push(("coreRpcUrl", t("connections:add.core.errorUrl")));
+    } else if (f.core_auth == "cookiefile" || !f.core_credential_ref.is_empty())
+        && !crate::core_rpc::direct(url, false)
+    {
+        errors.push(("coreRpcUrl", t("connections:add.core.cookieLocal")));
+    }
+    if !f.core_credential_ref.is_empty() {
+        return errors;
+    }
+    if f.core_auth == "cookiefile" {
+        if !crate::core_rpc::valid_cookie_path(&crate::core_rpc::cookie_path(
+            &f.core_cookiefile.text,
+            &f.core_network,
+        )) {
+            errors.push((
+                "coreRpcCookiefile",
+                t("connections:add.core.errorCookiefile"),
+            ));
+        }
+    } else {
+        if txt(&f.core_user).is_empty() {
+            errors.push(("coreRpcUsername", t("connections:add.core.errorUsername")));
+        }
+        if txt(&f.core_pass).is_empty() {
+            errors.push(("coreRpcPassword", t("connections:add.core.errorPassword")));
+        }
+    }
+    errors
+}
+
+pub(super) fn core_waiting(app: &App) -> bool {
+    let s = st(app);
+    s.core_test_pending || s.core_detection.as_ref().is_some_and(|c| !c.is_empty())
+}
+
+pub(super) fn can_test_core(app: &App) -> bool {
+    !crate::shell::offline(app)
+        && !super::submitting(app)
+        && !core_waiting(app)
+        && core_errors(&st(app).form).is_empty()
+}
+
+/// A changed endpoint or login invalidates every pending answer about the old inputs,
+/// including a pre-save test. A create already sent still owns its completion.
+pub(super) fn core_changed(app: &mut App) {
+    let s = stm(app);
+    if s.job.as_ref().is_some_and(|j| j.stage == Stage::CoreTest) {
+        s.job = None;
+    }
+    s.form_gen += 1;
+    s.core_binding = None;
+    s.form.core_credential_ref.clear();
+    s.form.core_suggested = false;
+    s.core_detection = None;
+    s.core_detect_req = None;
+    s.core_test = None;
+    s.core_test_pending = false;
+    s.core_test_req = None;
+    s.setup_error = None;
+    s.errors.retain(|key, _| !key.starts_with("coreRpc"));
+}
+
+/// Look only at local files. A late reply cannot replace edits or a running test.
+pub(super) fn detect_core(app: &mut App) {
+    let f = form(app);
+    if super::submitting(app)
+        || f.core_auth != "cookiefile"
+        || !f.core_credential_ref.is_empty()
+        || f.core_url.text != crate::core_rpc::default_url(&f.core_network)
+        || f.core_cookiefile.text != f.core_cookie_default(&f.core_network)
+    {
+        return;
+    }
+    let epoch = st(app).form_gen;
+    let args = with_core_folder(f, json!({}));
+    let req_id = app.send_ticket_id(crate::core_rpc::FILES, args, "wallets.add.core_detect");
     stm(app).core_detect_req = Some((epoch, Some(req_id)));
 }
 
 /// "Test connection" (`ui.backends.bitcoinrpc.test`) — only on its press.
 pub fn test_core(app: &mut App) {
+    if !can_test_core(app) {
+        return;
+    }
     let epoch = {
         let s = stm(app);
         s.core_test = None;
         s.core_test_pending = true;
+        s.core_detect_req = None;
+        s.core_binding = None;
+        s.form_gen += 1;
         s.form_gen
     };
     let args = core_probe_args(app);
@@ -2938,43 +3008,41 @@ pub fn coverage_inputs_changed(app: &mut App) {
 
 /// `applyCoreCandidateToForm`.
 pub fn apply_core_candidate(app: &mut App, c: &Value) {
+    if !core_matches(c, &st(app).form) {
+        stm(app).core_test = Some(CoreTest::Failed {
+            message: t("connections:add.core.wrongNetwork"),
+            hint: None,
+        });
+        return;
+    }
+    let url = c["url"].as_str().unwrap_or_default();
+    let reference = c["credential_ref"].as_str().unwrap_or_default().trim();
+    let path = c["cookiefile"]
+        .as_str()
+        .filter(|p| crate::core_rpc::valid_cookie_path(p));
+    if !crate::core_rpc::direct(url, false) || (reference.is_empty() && path.is_none()) {
+        stm(app).core_test = Some(CoreTest::Failed {
+            message: t("connections:add.core.detectFailed"),
+            hint: None,
+        });
+        return;
+    }
+    core_changed(app);
     let f = &mut stm(app).form;
-    let auth = c.get("auth_source").and_then(Value::as_str);
-    if let Some(u) = c
-        .get("url")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
-        f.core_url = rune::TextEdit::new(u);
-    }
-    if let Some(n) = c
-        .get("network")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
-        f.core_network = n.to_owned();
-    }
-    f.core_auth = match auth {
-        Some("basic") => "basic",
-        Some("cookiefile") => "cookiefile",
-        _ => f.core_auth,
+    f.core_url = rune::TextEdit::new(url);
+    f.core_suggested = true;
+    f.core_auth = if c["auth_source"] == "basic" {
+        "basic"
+    } else {
+        "cookiefile"
     };
-    if let Some(p) = c
-        .get("cookiefile")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
-        f.core_cookiefile = rune::TextEdit::new(p);
+    f.core_user = rune::TextEdit::new("");
+    f.core_pass = rune::TextEdit::new("");
+    if let Some(path) = path {
+        f.core_cookiefile = rune::TextEdit::new(path);
+    } else {
+        f.core_credential_ref = reference.to_owned();
     }
-    if auth == Some("basic") {
-        f.core_user = rune::TextEdit::new("");
-        f.core_pass = rune::TextEdit::new("");
-    }
-    f.core_credential_ref = c
-        .get("credential_ref")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
 }
 
 /// "Download XLSX/CSV template" (`ui.transactions.ledger_template`, local), then a Save dialog.
@@ -3004,11 +3072,20 @@ pub fn export_bip329(app: &mut App) {
     );
 }
 
-fn probe_message(d: &Value, fallback: &str) -> String {
-    d.pointer("/error/message")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .unwrap_or_else(|| t(fallback))
+fn coverage_error(r: &Reply) -> String {
+    let code = if r.error.is_some() {
+        &r.error_detail["code"]
+    } else {
+        &r.data["error"]["code"]
+    };
+    t(match code.as_str() {
+        Some("bitcoinrpc_syncing") => "connections:add.core.waitForCore",
+        Some("bitcoinrpc_pruned_below_birthday") => "connections:add.core.historyMissing",
+        Some("bitcoinrpc_birthday_required") => "connections:add.core.birthdayRequiredForPruned",
+        _ => {
+            crate::core_rpc::test_error(r, "").unwrap_or("connections:add.core.coverageProbeFailed")
+        }
+    })
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
@@ -3092,33 +3169,30 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         super::wasabi_connect::FIND | super::wasabi_connect::READ => {
             super::wasabi_connect::on_reply(app, tag, r)
         }
+        "wallets.add.core_binding" => {
+            if st(app)
+                .core_binding
+                .as_ref()
+                .is_some_and(|ticket| ticket.answers(app))
+            {
+                let s = stm(app);
+                s.core_binding = None;
+                if r.error.is_none() {
+                    s.form.apply_core_binding(&r.data);
+                }
+                detect_core(app);
+            }
+        }
         "wallets.add.core_detect" => {
             if !req_matches(&st(app).core_detect_req, st(app).form_gen, app) {
                 return;
             }
-            stm(app).core_detect_pending = false;
             stm(app).core_detect_req = None;
-            match &r.error {
-                Some(e) => {
-                    let s = stm(app);
-                    s.core_detection = Some(vec![]);
-                    s.core_test = Some(CoreTest::Failed {
-                        message: e.clone(),
-                        hint: None,
-                    });
-                }
-                None => {
-                    let c: Vec<Value> = r
-                        .data
-                        .get("candidates")
-                        .and_then(Value::as_array)
-                        .cloned()
-                        .unwrap_or_default();
-                    if let Some(first) = c.first().cloned() {
-                        apply_core_candidate(app, &first);
-                    }
-                    stm(app).core_detection = Some(c);
-                }
+            let candidates = crate::core_rpc::file_candidates(r, &form(app).core_network);
+            if let [only] = candidates.as_slice() {
+                apply_core_candidate(app, only);
+            } else if !candidates.is_empty() {
+                stm(app).core_detection = Some(candidates);
             }
         }
         "wallets.add.core_test" => {
@@ -3128,22 +3202,12 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             let s = stm(app);
             s.core_test_pending = false;
             s.core_test_req = None;
-            s.core_test = Some(match &r.error {
-                Some(e) => CoreTest::Failed {
-                    message: e.clone(),
+            s.core_test = Some(match crate::core_rpc::test_error(r, &s.form.core_network) {
+                Some(key) => CoreTest::Failed {
+                    message: t(key),
                     hint: None,
                 },
-                None if r.data.get("reachable").and_then(Value::as_bool) == Some(true) => {
-                    CoreTest::Ok(r.data.clone())
-                }
-                None => CoreTest::Failed {
-                    message: probe_message(&r.data, "connections:add.core.testFailed"),
-                    hint: r
-                        .data
-                        .pointer("/error/hint")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
-                },
+                None => CoreTest::Ok(r.data.clone()),
             });
         }
         "wallets.add.coverage" => {
@@ -3155,7 +3219,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             stm(app).coverage_req = None;
             let birthday = !txt(&form(app).birthday).is_empty();
             stm(app).coverage = match &r.error {
-                Some(e) => {
+                Some(_) => {
                     let code = r
                         .error_detail
                         .get("code")
@@ -3170,12 +3234,12 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                         || code == "bitcoinrpc_birthday_required"
                     {
                         Coverage::Blocked {
-                            message: e.clone(),
+                            message: coverage_error(r),
                             details,
                         }
                     } else {
                         Coverage::Error {
-                            message: e.clone(),
+                            message: coverage_error(r),
                             details,
                         }
                     }
@@ -3183,9 +3247,11 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 None => {
                     let d = r.data.clone();
                     let pruned = d.get("pruned").and_then(Value::as_bool) == Some(true);
-                    if d.get("reachable").and_then(Value::as_bool) != Some(true) {
+                    if d.get("reachable").and_then(Value::as_bool) != Some(true)
+                        || d["wallet_rpc"]["available"] == false
+                    {
                         Coverage::Error {
-                            message: probe_message(&d, "connections:add.core.coverageProbeFailed"),
+                            message: coverage_error(r),
                             details: Value::Null,
                         }
                     } else if pruned && !birthday {
@@ -3724,11 +3790,268 @@ mod tests {
     }
 
     #[test]
+    fn core_book_binding_fills_an_untouched_form_only() {
+        for edit in [false, true] {
+            let mut app = crate::app::tests::quiet_app();
+            super::super::open(&mut app, Some("bitcoin-core"));
+            let tag = "wallets.add.core_binding";
+            let id = app
+                .pending
+                .iter()
+                .find(|(_, (t, _, _))| *t == tag)
+                .unwrap()
+                .0
+                .clone();
+            if edit {
+                stm(&mut app).form.set_core_network("testnet4");
+                core_changed(&mut app);
+            }
+            app.deliver_as(
+                tag,
+                &id,
+                Reply {
+                    kind: "ui.networks.binding".into(),
+                    ..reply(
+                        json!({"domains":[{"chain":"bitcoin","network":"signet"}]}),
+                        None,
+                    )
+                },
+            );
+            let expected = if edit { "testnet4" } else { "signet" };
+            assert_eq!(st(&app).form.core_network, expected);
+            assert_eq!(
+                st(&app).form.core_url.text,
+                crate::core_rpc::default_url(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn core_folder_and_network_are_local_edits_and_preserve_custom_values() {
+        let mut app = crate::app::tests::quiet_app();
+        app.reads.insert(
+            "ui.networks.binding".into(),
+            reply(
+                json!({"domains":[{"chain":"bitcoin","network":"signet"}]}),
+                None,
+            ),
+        );
+        super::super::open(&mut app, Some("bitcoin-core"));
+        let f = &st(&app).form;
+        assert_eq!(f.core_network, "signet");
+        assert_eq!(f.core_url.text, crate::core_rpc::default_url("signet"));
+        assert_eq!(
+            f.core_cookiefile.text,
+            crate::core_rpc::default_cookie("signet")
+        );
+        let root = std::path::Path::new("/drive/Bitcoin");
+        super::super::setup::set_core_folder(&mut app, root.display().to_string());
+        let f = &mut stm(&mut app).form;
+        f.set_core_network("regtest");
+        assert_eq!(f.core_url.text, crate::core_rpc::default_url("regtest"));
+        assert_eq!(
+            std::path::Path::new(&f.core_cookiefile.text),
+            root.join("regtest").join(".cookie")
+        );
+        f.core_url = rune::TextEdit::new("http://localhost:9000");
+        f.core_cookiefile = rune::TextEdit::new("/custom/.cookie");
+        f.set_core_network("main");
+        assert_eq!(f.core_url.text, "http://localhost:9000");
+        assert_eq!(f.core_cookiefile.text, "/custom/.cookie");
+        assert!(!app.sent.iter().any(|(kind, _)| matches!(
+            kind.as_str(),
+            "ui.backends.detect_core" | "ui.backends.bitcoinrpc.test"
+        )));
+    }
+
+    #[test]
+    fn a_cookie_found_for_the_book_is_editable_and_follows_network_switches() {
+        let mut app = crate::app::tests::quiet_app();
+        app.reads.insert(
+            "ui.networks.binding".into(),
+            reply(
+                json!({"domains":[{"chain":"bitcoin","network":"signet"}]}),
+                None,
+            ),
+        );
+        super::super::open(&mut app, Some("bitcoin-core"));
+        let path = std::env::temp_dir()
+            .join("example")
+            .join("signet")
+            .join(".cookie");
+        let url = "http://127.0.0.1:19872";
+        assert!(app.sent.iter().any(|(k, _)| k == crate::core_rpc::FILES));
+        on_reply(
+            &mut app,
+            "wallets.add.core_detect",
+            &reply(
+                json!({"candidates":[{"url":url,"network":"signet","auth_source":"cookiefile","cookiefile":path}]}),
+                None,
+            ),
+        );
+        assert_eq!(core_probe_args(&app)["url"], url);
+        assert_eq!(core_probe_args(&app)["config"]["cookiefile"], json!(path));
+        assert!(st(&app).core_test.is_none());
+        stm(&mut app).form.set_core_network("main");
+        assert_eq!(
+            st(&app).form.core_url.text,
+            crate::core_rpc::default_url("main")
+        );
+        assert_eq!(
+            st(&app).form.core_cookiefile.text,
+            crate::core_rpc::default_cookie("main")
+        );
+    }
+
+    #[test]
+    fn core_detection_waits_for_a_choice_and_only_uses_the_chosen_reference() {
+        let mut app = crate::app::tests::quiet_app();
+        super::super::open(&mut app, Some("bitcoin-core"));
+        let candidate = json!({"url":"http://127.0.0.1:8332","network":"main","auth_source":"basic","credential_ref":"local-core:1"});
+        let second = json!({"url":"http://127.0.0.1:9332","network":"main","auth_source":"basic","credential_ref":"local-core:3"});
+        let other = json!({"url":"http://127.0.0.1:38332","network":"signet","auth_source":"basic","credential_ref":"local-core:2"});
+        detect_core(&mut app);
+        on_reply(
+            &mut app,
+            "wallets.add.core_detect",
+            &reply(json!({"candidates":[other,candidate,second]}), None),
+        );
+        assert_eq!(st(&app).core_detection.as_ref().unwrap().len(), 2);
+        assert!(st(&app).form.core_credential_ref.is_empty());
+        assert!(!can_test_core(&app));
+        submit(&mut app);
+        assert!(st(&app).job.is_none());
+        apply_core_candidate(&mut app, &other);
+        assert_eq!(st(&app).form.core_network, "main");
+        assert!(st(&app).form.core_credential_ref.is_empty());
+        apply_core_candidate(&mut app, &candidate);
+        assert!(can_test_core(&app));
+        assert_eq!(
+            core_probe_args(&app),
+            json!({"credential_ref":"local-core:1","timeout":10})
+        );
+        submit(&mut app);
+        assert_eq!(sent(&app).0, Stage::CoreTest);
+        on_job(
+            &mut app,
+            &reply(
+                json!({"reachable":true,"network":"main","wallet_rpc":{"available":true}}),
+                None,
+            ),
+        );
+        let (stage, _, saved) = sent(&app);
+        assert_eq!(stage, Stage::CoreCreate);
+        assert_eq!(saved["credential_ref"], "local-core:1");
+        assert_eq!(
+            saved["config"],
+            json!({"display_name":txt(&st(&app).form.label)})
+        );
+        assert!(app.prefs.core_connections.is_empty());
+        on_job(&mut app, &reply(json!({}), None));
+        assert_eq!(app.prefs.core_connections.len(), 1);
+    }
+
+    #[test]
+    fn core_edits_drop_stale_replies_and_wrong_network_cannot_create() {
+        let mut app = crate::app::tests::quiet_app();
+        super::super::open(&mut app, Some("bitcoin-core"));
+        detect_core(&mut app);
+        core_changed(&mut app);
+        on_reply(
+            &mut app,
+            "wallets.add.core_detect",
+            &reply(
+                json!({"candidates":[{"url":"http://127.0.0.1:8332","network":"main","credential_ref":"stale"}]}),
+                None,
+            ),
+        );
+        assert!(st(&app).form.core_credential_ref.is_empty());
+        let success = reply(json!({"reachable":true,"network":"main"}), None);
+        test_core(&mut app);
+        assert!(st(&app).core_test_pending);
+        core_changed(&mut app);
+        on_reply(&mut app, "wallets.add.core_test", &success);
+        assert!(st(&app).core_test.is_none());
+        submit(&mut app);
+        assert_eq!(sent(&app).0, Stage::CoreTest);
+        core_changed(&mut app);
+        on_job(&mut app, &success);
+        assert!(st(&app).job.is_none());
+        let wrong = reply(json!({"reachable":true,"network":"signet"}), None);
+        test_core(&mut app);
+        on_reply(&mut app, "wallets.add.core_test", &wrong);
+        assert!(matches!(st(&app).core_test, Some(CoreTest::Failed { .. })));
+        submit(&mut app);
+        on_job(&mut app, &wrong);
+        assert!(st(&app).job.is_none());
+        assert!(
+            !app.sent
+                .iter()
+                .any(|(kind, _)| kind == "ui.backends.create")
+        );
+    }
+
+    #[test]
+    fn offline_core_setup_only_reads_local_files() {
+        let mut app = crate::app::tests::quiet_app();
+        super::super::open(&mut app, Some("bitcoin-core"));
+        app.reads.insert(
+            "ui.network.offline".into(),
+            crate::scene_reply(json!({"offline":true}), None),
+        );
+        app.sent.clear();
+        detect_core(&mut app);
+        test_core(&mut app);
+        submit(&mut app);
+        assert_eq!(app.sent, [(crate::core_rpc::FILES.into(), json!({}))]);
+    }
+    #[test]
+    fn local_shortcuts_match_between_probe_and_save() {
+        let mut app = crate::app::tests::quiet_app();
+        super::super::open(&mut app, Some("bitcoin-core"));
+        let f = &mut stm(&mut app).form;
+        f.core_url = rune::TextEdit::new("127.0.0.1:38332");
+        f.core_network = "signet".into();
+        f.core_cookiefile = rune::TextEdit::new("~/Bitcoin");
+        let save = core_backend_args_for(f);
+        let probe = core_probe_args(&app);
+        assert_eq!(save["url"], "http://127.0.0.1:38332");
+        assert_eq!(probe["url"], save["url"]);
+        assert_eq!(probe["config"], save["config"]);
+        assert!(
+            std::path::Path::new(save["config"]["cookiefile"].as_str().unwrap())
+                .ends_with("signet/.cookie")
+        );
+    }
+
+    #[test]
+    fn core_cookie_is_local_only_and_basic_does_not_send_a_cookie() {
+        let mut app = crate::app::tests::quiet_app();
+        super::super::open(&mut app, Some("bitcoin-core"));
+        stm(&mut app).form.core_url = rune::TextEdit::new("https://node.example");
+        assert!(!can_test_core(&app));
+        assert!(!validate(&mut app).is_empty());
+        let f = &mut stm(&mut app).form;
+        f.core_auth = "basic";
+        f.core_user = rune::TextEdit::new("user");
+        f.core_pass = rune::TextEdit::new("synthetic");
+        assert!(can_test_core(&app));
+        assert!(core_probe_args(&app)["config"].get("cookiefile").is_none());
+        assert_eq!(core_probe_args(&app)["config"]["username"], "user");
+    }
+
+    #[test]
     fn a_login_found_in_a_picked_folder_is_tested_and_saved_with_that_folder() {
         let mut app = crate::app::tests::quiet_app();
         let src = super::super::meta::source("bitcoin-core").unwrap();
         super::super::reset_form(&mut app, src);
-        detect_core_in(&mut app, "/drive/Bitcoin".into());
+        super::super::setup::set_core_folder(&mut app, "/drive/Bitcoin".into());
+        assert!(
+            app.sent
+                .iter()
+                .any(|(kind, args)| kind == crate::core_rpc::FILES
+                    && args["core_folder"] == "/drive/Bitcoin")
+        );
         apply_core_candidate(
             &mut app,
             &json!({"url": "http://127.0.0.1:8332", "network": "main",
@@ -3740,6 +4063,7 @@ mod tests {
             "/drive/Bitcoin"
         );
         // A search of the default folders forgets both the folder and its login.
+        super::super::setup::set_core_folder(&mut app, String::new());
         detect_core(&mut app);
         assert!(st(&app).form.core_credential_ref.is_empty());
         assert!(core_probe_args(&app).get("core_folder").is_none());
@@ -3827,6 +4151,7 @@ mod tests {
             .as_ref()
             .and_then(|(_, sent)| sent.as_ref().map(|(id, _)| id.clone()))
             .expect("preview id");
+        super::super::select_source_for_setup(&mut app, "bitcoin-core");
         detect_core(&mut app);
         let detect_req = st(&app)
             .core_detect_req
@@ -3852,7 +4177,7 @@ mod tests {
             "wallets.add.core_detect",
             &detect_req,
             Reply {
-                kind: "ui.backends.detect_core".into(),
+                kind: crate::core_rpc::FILES.into(),
                 data: json!({"candidates": [{"url": "http://127.0.0.1:8332"}]}),
                 error: None,
                 error_detail: Value::Null,

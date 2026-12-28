@@ -99,7 +99,6 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.backends.set_default",
     "ui.backends.bitcoinrpc.test",
     "ui.backends.btcpay.test",
-    "ui.backends.detect_core",
     "ui.backends.electrum.test",
     "ui.backends.certificate.fetch",
     "ui.backends.certificate.trust",
