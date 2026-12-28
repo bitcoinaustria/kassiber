@@ -210,7 +210,7 @@ fn desktop_resolve_names_the_priced_quantity_only_on_request() {
     let id: String = conn
         .query_row("SELECT min(id) FROM transactions", [], |r| r.get(0))
         .unwrap();
-    let priced = |ask: bool| {
+    let priced = |ask: bool, key: &str| {
         let mut args = vec![("query", s(id.as_str()))];
         if ask {
             args.push(("include_priced_amount", Value::Bool(true)));
@@ -221,7 +221,7 @@ fn desktop_resolve_names_the_priced_quantity_only_on_request() {
         };
         let args = kassiber_envelope::dict(args);
         let reply = execute(conn, &scope, "ui.transactions.resolve", Some(&args)).unwrap();
-        get(get(&reply, "transaction").unwrap(), "pricedAmountSat").cloned()
+        get(get(&reply, "transaction").unwrap(), key).cloned()
     };
     for (amount, fee, included, sat) in [
         (1_010_000, 10_000, 1, 1_000),
@@ -234,8 +234,14 @@ fn desktop_resolve_names_the_priced_quantity_only_on_request() {
             kassiber_store::rusqlite::params![amount, fee, included, id],
         )
         .unwrap();
-        assert_eq!(priced(true), Some(Value::Int(sat.into())));
-        assert_eq!(priced(false), None);
+        assert_eq!(
+            priced(true, "pricedAmountSat"),
+            Some(Value::Int(sat.into()))
+        );
+        assert_eq!(priced(false, "pricedAmountSat"), None);
+        let payment = if included == 1 { amount - fee } else { amount };
+        assert_eq!(priced(true, "paymentMsat"), Some(s(payment.to_string())));
+        assert_eq!(priced(false, "paymentMsat"), None);
     }
 }
 
@@ -710,6 +716,11 @@ fn timeline_aggregates_all_filtered_dates_and_loads_only_requested_rows() {
         WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<10000)
         INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,occurred_at,created_at)
         SELECT 'row-'||i,'w','p','ln','finger-'||i,'BTC','inbound',1000,'2026-03-01T09:00:00Z','2026' FROM seq;").unwrap();
+    conn.execute_batch(
+        "INSERT INTO loan_legs(id,workspace_id,profile_id,transaction_id,role,created_at)
+        VALUES ('test-return','w','p','row-999','collateral_release','2026')",
+    )
+    .unwrap();
     let mut args = dict([("timeline", dict([("scale", s("year"))]))]);
     let summary = timeline_read(conn, &args).unwrap();
     assert!(records(&summary, "txs").is_empty());
@@ -732,6 +743,15 @@ fn timeline_aggregates_all_filtered_dates_and_loads_only_requested_rows() {
         get(&records(&window, "cells")[1], "count"),
         Some(&Value::Int(10000.into()))
     );
+    assert!(get(&records(&window, "cells")[1], "collateral").is_none());
+    let mut marked = options.clone();
+    set(&mut marked, "collateral", Value::Bool(true));
+    set(&mut args, "timeline", marked);
+    let marked = timeline_read(conn, &args).unwrap();
+    assert_eq!(get(&marked, "txs"), get(&window, "txs"));
+    let cell = &records(&marked, "cells")[1];
+    assert_ne!(get(cell, "id"), Some(&s("row-999")));
+    assert_eq!(records(cell, "collateral"), &[s("row-999")]);
     set(&mut options, "slots", Value::List(vec![s("2026")]));
     set(&mut options, "wallet", s("Lightning"));
     set(&mut options, "offset", Value::Int(9995.into()));

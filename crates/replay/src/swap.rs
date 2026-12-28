@@ -26,6 +26,8 @@ const PROVIDERS: &[&str] = &[
     // BTCPay Bark wallet sync stamps this source (custody/src/graph.rs,
     // interpretation/bark.rs).
     "btcpay_bark_wallet",
+    // Wasabi history selects the offline wallet-leg checks.
+    "wasabi_gethistory",
 ];
 
 /// Swap flows the matcher's `kind` and `flow` read.

@@ -100,6 +100,8 @@ pub struct Group {
     pub actions: Vec<El>,
     pub footer: Option<El>,
     pub anchor: Option<&'static str>,
+    /// A card above the divided rows, under the heading.
+    pub lead: Option<El>,
     pub rows: Vec<El>,
 }
 
@@ -109,6 +111,7 @@ pub fn group() -> Group {
         actions: vec![],
         footer: None,
         anchor: None,
+        lead: None,
         rows: vec![],
     }
 }
@@ -132,6 +135,10 @@ impl Group {
     }
     pub fn anchor(mut self, a: &'static str) -> Self {
         self.anchor = Some(a);
+        self
+    }
+    pub fn lead(mut self, e: El) -> Self {
+        self.lead = Some(e);
         self
     }
     pub fn row(mut self, e: El) -> Self {
@@ -174,6 +181,7 @@ impl Group {
             }
             c = c.child(head);
         }
+        c = c.children(self.lead);
         let mut list = col().w_full();
         for r in self.rows {
             list = list.child(r.border_sides([1., 0., 0., 0.], tk.border).border_layout());
@@ -611,6 +619,38 @@ pub fn input<F>(
 where
     F: for<'a> Fn(&'a mut App) -> &'a mut TextEdit + 'static,
 {
+    input_with_change(
+        tk,
+        edit,
+        key,
+        label,
+        placeholder,
+        secure,
+        enabled,
+        height,
+        mono,
+        on_edit,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn input_with_change<F>(
+    tk: &Tk,
+    edit: &TextEdit,
+    key: &str,
+    label: &str,
+    placeholder: &str,
+    secure: bool,
+    enabled: bool,
+    height: f32,
+    mono: bool,
+    on_edit: F,
+    on_change: Option<fn(&mut App)>,
+) -> El
+where
+    F: for<'a> Fn(&'a mut App) -> &'a mut TextEdit + 'static,
+{
     let mut k = form_kit(tk);
     if mono {
         k.ty.ui = tk.txs(400.0).mono();
@@ -628,6 +668,9 @@ where
         .text_style(style)
         .disabled(!enabled)
         .on_edit(on_edit);
+    if let Some(on_change) = on_change {
+        i = i.on_change(move |a: &mut App, _: &mut rune::Tx| on_change(a));
+    }
     if secure {
         i = i.secure();
     }
@@ -649,7 +692,7 @@ pub fn labelled(tk: &Tk, label: &str, field: El) -> El {
         .child(field)
 }
 
-/// A shadcn checkbox (`size-4 rounded-[4px] border`), checked = primary fill with a check.
+/// The shared checkbox (`ui::checkbox`), always on offer; `toggle` runs on press.
 pub fn checkbox(
     tk: &Tk,
     key: &str,
@@ -657,29 +700,7 @@ pub fn checkbox(
     label: &str,
     toggle: impl Fn(&mut App) + 'static,
 ) -> El {
-    let b = row()
-        .key(key.to_owned())
-        .size(tk.r(1.0), tk.r(1.0))
-        .center()
-        .radius(tk.r(0.25))
-        .border(1.0, if on { tk.primary } else { tk.input })
-        .fill(if on {
-            tk.primary
-        } else if tk.dark {
-            tk.input.alpha(tk.input.a * 0.3)
-        } else {
-            Color::TRANSPARENT
-        })
-        .role("checkbox")
-        .checked(on)
-        .label(label.to_owned())
-        .focusable(true)
-        .on_press(toggle);
-    if on {
-        b.child(ic(&I::CHECK, tk.r(0.875), tk.primary_fg))
-    } else {
-        b
-    }
+    crate::ui::checkbox(tk, key, on, true, label.to_owned()).on_press(toggle)
 }
 
 /// `DialogContent` (glass): the faint backdrop, `kb-glass-dialog` surface, top-anchored at

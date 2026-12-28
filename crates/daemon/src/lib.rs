@@ -142,12 +142,14 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.node.location",
     "ui.node.login",
     "ui.node.start",
+    "ui.node.enable_txindex",
     "ui.node.stop",
     "ui.loans.review",
     "ui.loans.apply",
     "ui.transfers.pair_options",
     "ui.chain_analysis.follow.plan",
     "ui.chain_analysis.follow.start",
+    "ui.backends.core_files",
     "ui.backends.certificate.fetch",
     "ui.backends.certificate.trust",
     "ui.profiles.settings",
@@ -195,6 +197,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.signers",
     "ui.wallets.signers.rename",
     "ui.wallets.checkpoints.list",
+    "ui.wallets.checkpoints.activity",
     "ui.wallets.addresses",
     freshness::product::CHECKED_SYNC,
     "ui.wallets.checkpoints.add",
@@ -269,6 +272,7 @@ pub fn supported_kinds() -> Vec<&'static str> {
                 "ui.backends.list",
                 "ui.backends.options",
                 "ui.backends.public_defaults",
+                "ui.backends.core_files",
                 "ui.backends.settings.list",
                 "ui.backends.create",
                 "ui.backends.update",
@@ -1546,7 +1550,28 @@ impl Daemon {
             if let Some(locked) = self.open_lazily(&request_id)? {
                 return Ok((Some(locked), false));
             }
-            let payload = loans::execute(self.book_mut()?.as_mut(), &kind_text, args.as_ref())?;
+            let payload = if matches!(kind_text.as_str(), "ui.loans.review" | "ui.loans.apply")
+                && args.as_ref().and_then(|a| get(a, "correction")).is_some()
+            {
+                let scope = checked_scope.as_ref().ok_or_else(|| {
+                    AppError::new("validation", "Expected book scope is required")
+                })?;
+                loans::correction(
+                    self.book_mut()?.as_mut(),
+                    &kind_text,
+                    args.as_ref().unwrap(),
+                    scope,
+                )?
+            } else if kind_text == "ui.loans.list"
+                && args.as_ref().and_then(|a| get(a, "overview")) == Some(&Value::Bool(true))
+            {
+                let scope = checked_scope.as_ref().ok_or_else(|| {
+                    AppError::new("validation", "Expected book scope is required")
+                })?;
+                self.book_mut()?.loan_overview(scope)?
+            } else {
+                loans::execute(self.book_mut()?.as_mut(), &kind_text, args.as_ref())?
+            };
             return Ok((
                 Some(with_request_id(success(&kind_text, payload), &request_id)),
                 false,

@@ -9,6 +9,8 @@ use kassiber_pydecimal::{Context, Decimal};
 use kassiber_pyjson::{BigInt, Key, Value as Py};
 use kassiber_store::rusqlite::{params_from_iter, types::Value as Sql, Connection};
 
+mod prices;
+
 pub const KINDS: &[&str] = &[
     "ui.journals.snapshot",
     "ui.journals.events.list",
@@ -791,6 +793,10 @@ pub fn snapshot(conn: &Connection) -> Result<Py, AppError> {
 pub fn events(conn: &Connection, args: Option<&Py>) -> Result<Py, AppError> {
     const KIND: &str = "ui.journals.events.list";
     let args = args_object(args)?;
+    if let Some(check) = arg(&args, "price_check") {
+        unknown(KIND, &args, &["limit", "price_check"])?;
+        return prices::page(conn, check, limit(&args, 10, 100)?);
+    }
     unknown(KIND, &args, &["limit", "transaction"])?;
     let limit = limit(&args, 100, MAX_UI_LIST_LIMIT)?;
     let transaction = match arg(&args, "transaction") {
@@ -1370,6 +1376,83 @@ mod explanation_tests {
             .collect();
         result.sort();
         result
+    }
+
+    #[test]
+    fn price_check_uses_current_inputs_and_a_different_local_quote() {
+        let dir = std::env::temp_dir().join(format!("kassiber-prices-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let book = kassiber_store::Book::create(&dir.join("data"), None).unwrap();
+        let conn = book.connection();
+        conn.execute_batch(BOOK).unwrap();
+        conn.execute_batch(
+            "
+            UPDATE transactions SET pricing_source_kind='manual', pricing_provider='reviewed-receipt',
+                fiat_rate_exact='1440.00000000001', fiat_value_exact='140' WHERE id='tx-sale';
+            UPDATE transactions SET pricing_source_kind='manual_override', fiat_rate=NULL,
+                fiat_value_exact='140' WHERE id='tx-untaxed';
+            UPDATE transactions SET pricing_quality='coarse_fallback' WHERE id='tx-income';
+            INSERT INTO settings(key,value) VALUES ('tax.rate_age.profile.pf-explain','5');
+            INSERT INTO rates_cache(pair,timestamp,rate,rate_exact,source,fetched_at) VALUES
+              ('BTC-EUR','2025-06-01T12:05:00Z',3000,NULL,'reviewed-receipt','2025-06-02'),
+              ('BTC-EUR','2025-06-01T12:05:00Z',3000,NULL,'manual','2025-06-02'),
+              ('BTC-EUR','2025-06-01T12:05:00.001Z',3000,NULL,'future','2025-06-02'),
+              ('BTC-USD','2025-06-01T12:05:00Z',3000,NULL,'wrong','2025-06-02'),
+              ('BTC-EUR','2025-06-01T12:00:00Z',1199,'1200','other','2025-06-02');
+        ",
+        )
+        .unwrap();
+        let args = |offset| {
+            dict([
+                (
+                    "price_check",
+                    dict([
+                        ("flagged", Py::Bool(true)),
+                        ("offset", Py::Int(BigInt::from(offset))),
+                    ]),
+                ),
+                ("limit", Py::Int(1.into())),
+            ])
+        };
+        let read = |offset| events(conn, Some(&args(offset))).unwrap();
+        let changes = conn.total_changes();
+        let page = read(0);
+        assert_eq!(get(&page, "hasMore"), Some(&Py::Bool(true)));
+        let first = |page: Py| match get(&page, "prices").unwrap() {
+            Py::List(rows) => rows[0].clone(),
+            _ => panic!(),
+        };
+        // The total-only tx-untaxed sorts first but has no rate to check.
+        // The sale's recorded rate differs from its total divided by quantity.
+        let sale = first(page);
+        assert_eq!(get(&sale, "transactionId"), Some(&s("tx-sale")));
+        assert_eq!(get(&sale, "manual"), Some(&Py::Bool(true)));
+        assert_eq!(get(&sale, "provider"), Some(&s("reviewed-receipt")));
+        assert_eq!(get(&sale, "rate"), Some(&s("1440.00000000001")));
+        let quote = get(&sale, "comparison").unwrap();
+        assert_eq!(get(quote, "source"), Some(&s("other")));
+        assert_eq!(get(quote, "differencePercent"), Some(&s("20.00")));
+        let page = read(1);
+        assert_eq!(get(&page, "hasMore"), Some(&Py::Bool(false)));
+        assert_eq!(get(&first(page), "coarse"), Some(&Py::Bool(true)));
+        assert_eq!(conn.total_changes(), changes);
+        conn.execute_batch("UPDATE transactions SET pricing_source_kind=NULL, fiat_price_source='manual' WHERE id='tx-sale'").unwrap();
+        assert_eq!(get(&first(read(0)), "manual"), Some(&Py::Bool(true)));
+        conn.execute_batch(
+            "UPDATE settings SET value='4' WHERE key='tax.rate_age.profile.pf-explain'",
+        )
+        .unwrap();
+        assert_eq!(get(&first(read(0)), "comparison"), Some(&Py::Null));
+        conn.execute_batch("UPDATE profiles SET journal_input_version=journal_input_version+1")
+            .unwrap();
+        assert_eq!(
+            get(get(&read(0), "summary").unwrap(), "needsJournals"),
+            Some(&Py::Bool(true))
+        );
+        assert_eq!(get(&read(0), "prices"), Some(&Py::List(vec![])));
+        assert!(events(conn, Some(&args(-1))).is_err());
+        drop(book);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     // tests/test_review_regressions.py::test_journal_events_reference_only_explainable_gains,

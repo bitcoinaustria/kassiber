@@ -111,7 +111,7 @@ pub fn menu(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) {
         .map(|group| {
             group
                 .into_iter()
-                .map(|code| (code.to_owned(), loan::label_text(code)))
+                .map(|code| (code.to_owned(), loan::label_text(code, r)))
                 .collect()
         })
         .collect();

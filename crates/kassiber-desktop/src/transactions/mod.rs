@@ -6,6 +6,7 @@
 //! the URL-style params carried in `app.route` (`/transactions?period=…&tx=…`).
 
 mod export;
+mod loans;
 mod menu;
 pub mod model;
 mod style;
@@ -15,7 +16,7 @@ mod table;
 mod timeline;
 mod workbench;
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
 use std::time::Instant;
 
 use rune::{Cx, El, KeyEvent, Tx, col, row, text};
@@ -91,12 +92,7 @@ pub struct TxUi {
     pub dash_queue: VecDeque<Option<String>>,
     pub dash_failed: bool,
     pub candidates: Candidates,
-    /// transaction id → loan role.
-    pub loans: HashMap<String, String>,
-    pub loans_requested: bool,
-    /// `App::book_generation` of the loan read: a book refresh (a loan marked in the detail
-    /// panel) reads the loan roles again.
-    pub loans_generation: u64,
+    loans: loans::Loans,
     pub popup: Option<Popup>,
     pub expanded: bool,
     pub chart_count: bool,
@@ -150,9 +146,7 @@ impl Default for TxUi {
             dash_queue: VecDeque::new(),
             dash_failed: false,
             candidates: Candidates::default(),
-            loans: HashMap::new(),
-            loans_requested: false,
-            loans_generation: 0,
+            loans: Default::default(),
             popup: None,
             expanded: false,
             chart_count: false,
@@ -393,6 +387,7 @@ fn apply_route(app: &mut App) {
     f.status = get("status").and_then(|v| Status::ALL.into_iter().find(|s| s.param() == v));
     f.flow = get("flow").and_then(|v| Flow::parse(&v));
     f.payment = get("payment").filter(|v| PAYMENTS.contains(&v.as_str()));
+    f.open_collateral = get("collateral").as_deref() == Some("open");
     f.with_fees = get("fees").is_some_and(|v| matches!(v.as_str(), "with-fees" | "true" | "1"));
     f.sort = match (get("sort").as_deref(), get("order").as_deref()) {
         (Some(k @ ("date" | "amount")), Some(o @ ("asc" | "desc"))) => Some((
@@ -468,6 +463,9 @@ pub fn write_url(app: &mut App) {
     }
     if let Some(p) = &f.payment {
         q.push(("payment".into(), p.clone()));
+    }
+    if f.open_collateral {
+        q.push(("collateral".into(), "open".into()));
     }
     if f.with_fees {
         q.push(("fees".into(), "with-fees".into()));
@@ -551,6 +549,7 @@ pub fn on_leave(app: &mut App) {
     timeline::answer::leave(app);
     let ui = &mut app.txs;
     ui.timeline = Default::default();
+    ui.loans.open = false;
     ui.popup = None;
     ui.confirm_exclude = None;
     ui.expanded = false;
@@ -666,11 +665,7 @@ fn step(app: &mut App) -> bool {
         apply_route(app);
         changed = true;
     }
-    if !app.txs.loans_requested || app.txs.loans_generation != app.book_generation {
-        app.txs.loans_requested = true;
-        app.txs.loans_generation = app.book_generation;
-        app.send("ui.loans.list", Value::Null, "txs.loans");
-    }
+    changed |= loans::poll(app);
     // A book refresh that changed the transaction count reloads, highlighting the new rows.
     let count = app
         .snapshot()
@@ -767,7 +762,7 @@ pub fn load_more(app: &mut App) {
 pub fn refresh_all(app: &mut App) {
     app.txs.list_key.clear();
     app.txs.dash_key.clear();
-    app.txs.loans_requested = false;
+    app.txs.loans.invalidate();
     app.refresh_reads();
 }
 
@@ -779,21 +774,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         other if other.starts_with(timeline::tail::TAG) => timeline::tail::reply(app, other, r),
         other if other.starts_with(timeline::answer::TAG) => timeline::answer::reply(app, other, r),
         "txs.dash" => on_dash(app, r),
-        "txs.loans" if r.error.is_none() => {
-            app.txs.loans = r.data["marks"]
-                .as_array()
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|m| {
-                            Some((
-                                m["transaction_id"].as_str()?.to_owned(),
-                                m["role"].as_str().unwrap_or("collateral_lock").to_owned(),
-                            ))
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-        }
+        "txs.loans" => loans::reply(app, r),
         "txs.exclude" => {
             match crate::txdetail::exclusion::error_text(r) {
                 Some(e) => app.toast(
@@ -1044,6 +1025,7 @@ fn view_actions(app: &App, tk: &Tk) -> Option<El> {
         row()
             .center_y()
             .gap(tk.r(0.125))
+            .children(loans::toggle(app, tk))
             .child(timeline::toggle(app, tk))
             .child(if app.txs.export.busy {
                 export.disabled(true).focusable(false).opacity(0.4)
@@ -1081,6 +1063,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         return page
             .pt(tk.page_pad())
             .children(view_actions(app, tk).map(|actions| actions.w_full().justify_end()))
+            .children(loans::view(app, cx, tk))
             .child(
                 surface(tk)
                     .w_full()
@@ -1126,6 +1109,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     } else {
         page.child(workbench::period_nav(app, tk, layer))
     };
+    page = page.children(loans::view(app, cx, tk));
     if first_load && !timeline {
         let bar = |w: f32, h: f32| row().w(w).h(h).radius(tk.r(0.375)).fill(tk.muted);
         return page.child(
@@ -1193,6 +1177,28 @@ mod switch_tests {
             error_detail: Value::Null,
             elapsed: Default::default(),
         }
+    }
+
+    #[test]
+    fn open_collateral_round_trips_with_other_filters_and_resets() {
+        let mut a = crate::app::tests::quiet_app();
+        a.route = Route("/transactions?period=all&collateral=open&fees=true".into());
+        apply_route(&mut a);
+        assert!(a.route.0.contains("collateral=open"));
+        assert_eq!(a.txs.filters.active_count(), 2);
+        let args = list_args(
+            &a.txs.filters,
+            a.txs.resolved(),
+            a.txs.years(),
+            false,
+            &a.txs.candidates,
+        );
+        assert_eq!(args["openCollateral"], true);
+        assert_eq!(args["withFees"], true);
+        a.txs.filters.reset_table();
+        write_url(&mut a);
+        assert!(!a.route.0.contains("collateral"));
+        assert!(!a.txs.filters.any_chip());
     }
 
     #[test]
@@ -1493,7 +1499,7 @@ mod switch_tests {
             reply(json!({ "activeProfileId": "b" })),
         );
         app.txs.book = Some("a".into());
-        app.txs.loans_requested = true;
+        loans::poll(&mut app);
         let dash = dash_args(&app.txs).to_string();
         app.txs.dash_queue.push_back(Some(dash));
         app.txs.queue.push_back((Some("{}".into()), false));

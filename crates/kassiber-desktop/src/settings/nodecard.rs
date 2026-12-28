@@ -1,5 +1,5 @@
 //! The "Ask this backend" card on a saved Bitcoin backend's page: the tip, fee estimates, the
-//! mempool and (Bitcoin Core) sync progress, from `ui.backends.query`
+//! mempool and its current state, from `ui.backends.query`
 //! (docs/reference/backends.md#asking-a-backend). Each answer is one press of its button;
 //! opening the page asks nothing.
 
@@ -40,8 +40,7 @@ fn questions(b: &Backend) -> Option<&'static [&'static str]> {
         .to_ascii_lowercase()
         .as_str()
     {
-        "bitcoinrpc" => Some(&["tip", "sync_status", "fees", "mempool"]),
-        "esplora" | "mempool" | "electrum" => Some(&["tip", "fees", "mempool"]),
+        "bitcoinrpc" | "esplora" | "mempool" | "electrum" => Some(&["tip", "fees", "mempool"]),
         _ => None,
     }
 }
@@ -108,20 +107,6 @@ fn lines(question: &str, data: &Value) -> Vec<String> {
             ),
             a["hash"].as_str().unwrap_or_default().to_owned(),
         ],
-        "sync_status" => vec![tr(
-            "settings:nodeCard.syncLine",
-            &[
-                ("blocks", &num(&a["blocks"]).unwrap_or_else(dash)),
-                ("headers", &num(&a["known_blocks"]).unwrap_or_else(dash)),
-                (
-                    "progress",
-                    &a["verification_progress"]
-                        .as_f64()
-                        .map(|p| format!("{:.2}", p * 100.0))
-                        .unwrap_or_else(dash),
-                ),
-            ],
-        )],
         "fees" => {
             let mut out: Vec<String> = a["estimates"]
                 .as_array()

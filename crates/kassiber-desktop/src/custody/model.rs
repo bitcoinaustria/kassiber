@@ -400,6 +400,7 @@ pub fn can_undo_automatic(item: &Lineage) -> bool {
                 | "exchange_recorded_counterpart"
                 | "bark_txid_exact"
                 | "btcpay_txid_exact"
+                | "wasabi_key_confirmed_counterpart"
         )
 }
 
@@ -988,6 +989,7 @@ pub fn automatic_link_kind(evidence: Option<&str>) -> &'static str {
         "exchange_recorded_counterpart" => "exchangeRecorded",
         "bark_txid_exact" => "bark",
         "btcpay_txid_exact" => "btcpay",
+        "wasabi_key_confirmed_counterpart" => "wasabi",
         _ => "chain",
     }
 }
@@ -996,7 +998,7 @@ pub fn automatic_link_kind(evidence: Option<&str>) -> &'static str {
 pub fn fixed_link_kind(evidence: Option<&str>) -> &'static str {
     match automatic_link_kind(evidence) {
         "exchange" | "exchangeAmountTime" | "exchangeLightning" | "exchangeRecorded" | "bark"
-        | "btcpay" => "chain",
+        | "btcpay" | "wasabi" => "chain",
         k => k,
     }
 }
@@ -1025,6 +1027,7 @@ pub fn lineage_evidence_key(evidence: &str, custody_state: &str) -> &'static str
         "exchange_recorded_counterpart" => "custodyGaps:lineage.evidence.exchangeRecorded",
         "bark_txid_exact" => "custodyGaps:lineage.evidence.barkTxid",
         "btcpay_txid_exact" => "custodyGaps:lineage.evidence.btcpayTxid",
+        "wasabi_key_confirmed_counterpart" => "custodyGaps:lineage.evidence.wasabi",
         "reviewed_transfer_pair" | "manual" | "bulk_exact" | "bulk_selected" | "rule_auto" => {
             "custodyGaps:lineage.evidence.reviewedTransfer"
         }
@@ -1097,7 +1100,7 @@ mod tests {
     }
 
     #[test]
-    fn automatic_undo_covers_exchange_and_bark_only() {
+    fn automatic_undo_requires_a_dismissible_verified_pair() {
         let lineage = |reason: &str, state: &str| {
             Lineage::parse(&json!({
                 "out_transaction_id": "out-bark",
@@ -1117,6 +1120,15 @@ mod tests {
             "exchange_txid_exact",
             "internal_verified"
         )));
+        let wasabi = "wasabi_key_confirmed_counterpart";
+        assert!(can_undo_automatic(&lineage(wasabi, "internal_verified")));
+        assert!(!can_undo_automatic(&lineage(wasabi, "internal_reviewed")));
+        assert_eq!(automatic_link_kind(Some(wasabi)), "wasabi");
+        assert_eq!(fixed_link_kind(Some(wasabi)), "chain");
+        assert_eq!(
+            lineage_evidence_key(wasabi, "internal_verified"),
+            "custodyGaps:lineage.evidence.wasabi"
+        );
         assert!(can_undo_automatic(&lineage(
             "bark_txid_exact",
             "internal_verified"

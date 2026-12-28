@@ -1393,6 +1393,7 @@
         "exchangeRecorded": "Börse: Eintrag",
         "bark": "Bark-Txid",
         "btcpay": "BTCPay-Txid",
+        "wasabi": "Wasabi-Schlüssel",
         "chain": "Automatisch"
       },
       "fixed": {

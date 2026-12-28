@@ -2660,7 +2660,7 @@ See [tax countries](docs/reference/tax-countries.md) and
   `needs_decision` with `pair_transfer` first, and leads with
   `restore_pairing` (`dismissal_id`) when an active dismissal names exactly
   the held row's pair (see [custody resolution](docs/reference/custody-resolution.md#why-a-transaction-is-quarantined)).
-  Review asks "You unlinked this send" with Link it back
+  Review identifies the unlinked transfer and offers Link it back
   (`ui.transfers.dismissals.delete`) and Link it to a different receipt (Link
   manually on Transfers), and drops the sync it cannot answer with.
 

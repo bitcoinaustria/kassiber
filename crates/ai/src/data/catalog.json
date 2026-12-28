@@ -141,6 +141,10 @@
       "type": "string",
       "description": "Optional wallet network/chain/payment method filter."
      },
+     "openCollateral": {
+      "type": "boolean",
+      "description": "Only show collateral postings for outstanding or unresolved groups."
+     },
      "withFees": {
       "type": "boolean",
       "description": "Only return transactions with a non-zero fee."
@@ -1318,6 +1322,21 @@
      "transaction": {
       "type": "string",
       "description": "Optional transaction id or txid filter."
+     },
+     "price_check": {
+      "type": "object",
+      "description": "Instead of events, list recorded unit prices for processed transactions and the latest eligible local quote from another source. Omit transaction. Maximum 100 rows. A difference is not a pricing error by itself.",
+      "additionalProperties": false,
+      "properties": {
+       "offset": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "flagged": {
+        "type": "boolean",
+        "description": "Only manual or approximate prices."
+       }
+      }
      },
      "limit": {
       "type": "integer",
@@ -3975,7 +3994,7 @@
   {
    "name": "ui.loans.list",
    "wire_name": "ui_loans_list",
-   "description": "Read reviewed Bitcoin-backed-loan collateral/principal marks and heuristic open-lock hints. Open locks are reconcile signals, never proof of liquidation.",
+   "description": "Read reviewed loan marks including principal_msat and interest_msat for payments with interest. Open locks are reconcile signals, never proof of liquidation.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
@@ -3996,7 +4015,7 @@
   {
    "name": "ui.loans.mark",
    "wire_name": "ui_loans_mark",
-   "description": "Mark one transaction as collateral posted/returned or loan principal received/repaid after explicit consent. Direction guards apply and journals become stale.",
+   "description": "Mark collateral, borrowed principal or interest after explicit consent. For an outgoing BTC repayment use principal-repaid and the owner's exact interest_msat if it includes interest, or interest-paid for an interest-only payment. Interest follows ordinary spending rules. Never infer the split. Journals become stale.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
@@ -4014,8 +4033,13 @@
        "collateral",
        "returned",
        "principal-received",
-       "principal-repaid"
+       "principal-repaid",
+       "interest-paid"
       ]
+     },
+     "interest_msat": {
+      "type": "string",
+      "description": "Only for principal-repaid. Whole msat of interest excluding network fee. Omission marks the whole payment as principal."
      },
      "loan_id": {
       "type": "string"
@@ -9111,7 +9135,7 @@
   {
    "name": "ui.journals.verify",
    "wire_name": "ui_journals_verify",
-   "description": "Check whether the stored journals are exactly what the book's current inputs produce: recomputes them in a private in-memory copy (nothing is written, no network) and returns status identical, different, stale, not_processed, no_transactions or refused, with per-table counts, differences grouped by wallet and year, and the first differing rows (bounded by limit). stale means inputs changed since processing: say journals need processing, not that numbers are wrong. different with deterministic false points at a Kassiber bug, not the user's data.",
+   "description": "Check journal reproducibility and wallet balances against tax inventory in a private, local, read-only copy. Returns per-table counts and bounded differences grouped by wallet and year. For identical journals, check inventory.status separately. Incomplete inventory requires review. Stale or unprocessed journals need processing. Different results with deterministic false suggest a Kassiber bug.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,

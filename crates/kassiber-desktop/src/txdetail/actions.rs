@@ -236,7 +236,7 @@ pub(super) fn clear_review_note(app: &mut App) {
 
 // ---- Loans (§4.2, §4.5) ------------------------------------------------------------------------
 
-pub fn loan_mark(app: &mut App, role: Option<&'static str>) {
+pub fn loan_mark(app: &mut App, role: Option<&'static str>, split: Option<(i128, i128)>) {
     let Some(id) = rec_id(app) else { return };
     if let Some(o) = app.detail.open.as_mut() {
         o.busy.loan = true;
@@ -245,7 +245,19 @@ pub fn loan_mark(app: &mut App, role: Option<&'static str>) {
         Some(r) => send_for(
             app,
             "ui.loans.mark",
-            json!({ "txid": id, "as": r }),
+            {
+                let mut args = json!({ "txid": id, "as": r });
+                if let Some((payment, amount)) = split {
+                    args["expected_payment_msat"] = json!(payment.to_string());
+                    args["interest_msat"] = json!(amount.to_string());
+                    if let Some(mark) =
+                        super::tabs::loan_of(app, &id).filter(|m| m["note"].is_string())
+                    {
+                        args["note"] = mark["note"].clone();
+                    }
+                }
+                args
+            },
             "txd.loan_mark",
             Value::Null,
         ),
@@ -807,6 +819,9 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
         "txd.loan_mark" | "txd.loan_unmark" => {
             if let Some(o) = panel_mut(app, &to) {
                 o.busy.loan = false;
+                if err.is_none() && tag == "txd.loan_mark" {
+                    o.loan_pick = None;
+                }
             }
             let done = err.is_none();
             match err {
@@ -819,6 +834,9 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
                         e
                     }),
                 ),
+                None if r.data["corrected"] == true => {
+                    toast_ok(app, "transactions:correction.saved", None)
+                }
                 None if tag == "txd.loan_mark" => toast_ok(
                     app,
                     "transactions:notification.loanMarked.title",

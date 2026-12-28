@@ -1593,7 +1593,8 @@ out that earlier `sync_failed` or establish that the sources are current.
 
 `ui_journals_verify` is a read tool over the [reproducibility check](replay-bundle.md):
 it recomputes the journals in a private in-memory copy and returns statuses,
-counts per table, wallet and year, and each listed difference as its table,
+the inventory verdict and issue counts without individual balances, counts
+per table, wallet and year, and each listed difference as its table,
 change kind and changed column names (`journal_verify_for_ai`): no cell values,
 amounts, row keys, transaction ids, labels or refusal messages. Lists and the
 wallet and year count maps are capped at 50 entries (the largest counts, keys
@@ -2477,9 +2478,18 @@ daemon emits
 preview, then waits for:
 
 Loan review writes (`ui_loans_mark`, `ui_loans_link`, `ui_loans_unmark`) are
-also consent-gated and invalidate journals. Link returns to the corresponding
+also consent-gated and invalidate journals. For a mixed BTC repayment, pass
+the owner's exact `interest_msat` string with `as: "principal-repaid"`. The
+consent summary shows that amount. Use `as: "interest-paid"` for a standalone
+interest payment. Never infer the split. Link returns to the corresponding
 pledges before final reporting. Desktop collateral suggestions never create
-marks automatically or add graph addresses to the AI loan tools.
+marks automatically or add graph addresses or desktop loan names to the AI
+loan tools. Use `openCollateral: true` on `ui_transactions_list` to find
+postings with outstanding or unresolved balances. An existing collateral
+assignment cannot be moved with mark or link. Review corrections in the
+transaction's Classify tab, where the user can reassign multiple payments
+and dependent returns with one confirmation. This desktop preview and its
+loan names remain outside the AI loan tools. Removing a pledge cannot leave a return unfunded.
 For `loan_return_unresolved`, a direct call to `ui_report_blockers` includes
 the number of unresolved groups and the first affected transaction's internal
 ID so the assistant can look up the entry. Automatic context reads of the

@@ -14,6 +14,18 @@ Policy history and saved comparison revisions stay with the original book.
 A reset that keeps decisions preserves them. A full data wipe deletes
 them, while the active settings survive.
 
+The one-time
+`wasabi-owned-legs-v1` audit marks processed books with active Wasabi
+history on descriptor or xpub wallets stale for a rebuild. The check uses
+the existing coin inventory and adds no columns.
+
+If you may need to return to an earlier Rust build, back up the database
+before opening it with this version. Opening an affected database or
+processing a qualifying book can commit the Wasabi audit. Earlier builds
+that do not recognize it then refuse the entire database, including other
+books in it. Use a build that recognizes the audit to keep later edits.
+Restoring the pre-upgrade backup loses changes made after that backup.
+
 This matrix defines the database-upgrade stop state for the custody-lineage
 overhaul. “Tested” means an automated test opens the fixture with current code
 and asserts the resulting behavior, not merely that schema creation succeeds.
@@ -64,6 +76,14 @@ and asserts the resulting behavior, not merely that schema creation succeeds.
 | Exchange sync error classes (`wallets.config_json.exchange_sync.error`) | Not applicable | Not applicable | `crates/store/src/exchange_sync_errors.rs` (a seeded pre-class book, in WAL or DELETE mode, holds no provider text in its database, WAL or journal bytes once `open_migrating` returns, with the book still open; a reader holding a snapshot leaves the cleanup pending until a later open) | Builds before classes stored the envelope error (code, message, hint). The ordered pass, after the import-run columns, rewrites such a record to `{"class": …}` from its code, with `PRAGMA secure_delete` on for that write and restored after, then runs `PRAGMA wal_checkpoint(TRUNCATE)` (three tries with a 250 ms busy wait). The same write sets `settings.exchange_sync_errors_cleanup`; a completed truncate deletes it, and while it stays, each migrating open retries the truncate (`exchange_sync_errors::cleanup_pending`). The book stays usable meanwhile. No audit row or input-version bump. A book without such records or the marker is only read, so fresh books and frozen dumps are unchanged. |
 | Esplora checkpoint hash order (`freshness_source_states.checkpoint_json.esplora_scripthash_order`) | Key absent | Key absent | Tested by the legacy Esplora discovery and acquisition checkpoint tests | On the next authorized sync, a missing or unrecognized marker forces fresh script statistics and histories. Legacy memberships cannot establish a retraction. Successful sync writes the current marker and forward-order keys. |
 | Wallet concurrency (`backends.config_json.parallel_wallets`) | Key absent | Key absent | No dedicated test | Existing backends use the per-host default. Only an explicit override stores the key. Earlier builds ignore it and preserve it when patching other backend settings. |
+
+The optional `loan_repayments` table is created atomically with the first BTC
+mark containing interest. Existing principal and collateral marks keep their
+original treatment. Each row belongs to a specific mark revision. Reset parks
+and rebinds it with the original transaction and mark. Book moves and network
+partitions carry the associated rows. Rust builds predating this optional group
+refuse the newer layout. The retired Python app ignores the split and is
+unsuitable for processing these books.
 
 Primary automated coverage:
 

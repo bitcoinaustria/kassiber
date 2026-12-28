@@ -1196,11 +1196,28 @@ pub fn mark_bark_custody_parity_current(conn: &Connection, profile_id: &str) -> 
     mark_current(conn, profile_id, &BARK_CUSTODY_PARITY_LINKS)
 }
 
+pub(crate) const WASABI_LEGS_AUDIT: &str = "wasabi-owned-legs-v1";
+const WASABI_LEGS: OneTime = OneTime {
+    name: WASABI_LEGS_AUDIT,
+    requires: Some("wallet_utxos"),
+    row_sql: "EXISTS(SELECT 1 FROM wallets w JOIN transactions t ON t.wallet_id=w.id
+        WHERE w.profile_id=?1 AND w.kind IN ('descriptor','xpub') AND t.excluded=0
+        AND t.asset='BTC' AND instr(t.raw_json,'wasabi_gethistory')>0
+        AND json_valid(t.raw_json) AND json_extract(t.raw_json,'$.source')='wasabi_gethistory')",
+    explanation: "Recheck Wasabi history against current watch keys and owned coins.",
+    current_explanation: "Processed with Wasabi ownership checks.",
+};
+
+pub fn mark_wasabi_legs_current(conn: &Connection, profile_id: &str) -> Result<bool> {
+    mark_current(conn, profile_id, &WASABI_LEGS)
+}
+
 pub(crate) fn shared_transactions(
     conn: &mut Connection,
     observer: &mut impl FnMut(&str) -> Result<()>,
 ) -> Result<()> {
-    invalidate_once(conn, observer, &SHARED_TRANSACTIONS)
+    invalidate_once(conn, observer, &SHARED_TRANSACTIONS)?;
+    invalidate_once(conn, observer, &WASABI_LEGS)
 }
 
 /// One-time invalidation for previously processed books in which a wallet
@@ -2558,6 +2575,33 @@ mod tests {
         crate::schema::verify(&book.connection).unwrap();
         assert!(!mark_own_lightning_hash_current(&book.connection, "affected").unwrap());
         assert!(!mark_own_lightning_hash_current(&book.connection, "lonely").unwrap());
+    }
+
+    #[test]
+    fn keyed_wasabi_history_invalidates_once() {
+        let (_root, mut book) = book();
+        let conn = &mut book.connection;
+        conn.execute_batch("INSERT INTO workspaces VALUES('ws','synthetic','fixed');
+            INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,last_processed_at,created_at) VALUES('p','ws','Test','EUR','generic','fixed','fixed');
+            INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('w','ws','p','Main','wasabi','fixed');
+            INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,raw_json,created_at)
+            VALUES('t','ws','p','w','f','fixed','outbound','BTC',0,'{\"source\":\"wasabi_gethistory\"}','fixed')").unwrap();
+        let version = |c: &Connection| {
+            c.query_row("SELECT journal_input_version FROM profiles", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap()
+        };
+        let initial = version(conn);
+        shared_transactions(conn, &mut |_| Ok(())).unwrap();
+        assert_eq!(version(conn), initial);
+        conn.execute("UPDATE wallets SET kind='descriptor'", [])
+            .unwrap();
+        shared_transactions(conn, &mut |_| Ok(())).unwrap();
+        assert_eq!(version(conn), initial + 1);
+        assert!(!mark_wasabi_legs_current(conn, "p").unwrap());
+        shared_transactions(conn, &mut |_| Ok(())).unwrap();
+        assert_eq!(version(conn), initial + 1);
     }
 
     #[test]

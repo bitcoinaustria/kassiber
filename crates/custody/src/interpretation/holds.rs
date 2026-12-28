@@ -679,11 +679,13 @@ fn fanout_with_facts<R: Row>(
             continue;
         }
         let mut graph_bearing = false;
-        let has_bark = outs
+        // A recipient's graph cannot explain an unmatched file debit.
+        // Keep the entire batch together until every leg is covered.
+        let needs_complete_match = outs
             .iter()
             .chain(&ins)
-            .any(|row| graph::is_bark_onchain_row_ref(*row));
-        if !has_bark {
+            .any(|row| graph::is_bark_onchain_row_ref(*row) || super::wasabi::keyed(*row));
+        if !needs_complete_match {
             for row in outs.iter().chain(&ins) {
                 if stored::parse(row.at("raw_json"))?.is_some() {
                     graph_bearing = true;

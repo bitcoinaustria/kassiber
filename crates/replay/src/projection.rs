@@ -513,6 +513,11 @@ const RESIDUALS: &[&str] = &[
     "external_loss",
 ];
 const LOAN_ROLES: &[&str] = &[
+    "collateral_lock",
+    "collateral_release",
+    "loan_principal_received",
+    "loan_principal_repaid",
+    "loan_interest_paid",
     "collateral",
     "release",
     "borrow",
@@ -615,7 +620,7 @@ const SAMOURAI: Schema = &[
 
 /// The on-chain and Lightning payload fields the graph, confirmation,
 /// network and channel interpreters read from `raw_json`.
-static RAW_FIELDS: [(&str, F); 99] = [
+static RAW_FIELDS: [(&str, F); 102] = [
     ("txid", F::External),
     ("hash", F::External),
     ("tx_hash", F::External),
@@ -639,7 +644,10 @@ static RAW_FIELDS: [(&str, F); 99] = [
     // the wallet configuration's (custody/src/gates/network.rs).
     ("chain_instance_id", F::External),
     ("observer_owned_scripts", F::List(&EXTERNAL_LIST)),
-    ("tx", F::Obj(&RAW_FIELDS)),
+    ("tx", F::Or(&F::External, &RAW_FIELDS)),
+    ("height", F::Int),
+    ("amount_sats", F::Int),
+    ("islikelycoinjoin", F::Bool),
     // The ownership graph an observer stored beside the transaction, read
     // like `tx` (custody/src/confirmation.rs, graph.rs).
     ("ownership_graph", F::Obj(&RAW_FIELDS)),
@@ -1235,7 +1243,12 @@ const CHANNEL_RECORD: Schema = &[
     ("network", F::Enum(NETWORKS)),
 ];
 
-const LOAN_LEG: Schema = &[("transaction_id", F::Row), ("role", F::Enum(LOAN_ROLES))];
+const LOAN_LEG: Schema = &[
+    ("transaction_id", F::Row),
+    ("role", F::Enum(LOAN_ROLES)),
+    ("payment_msat", F::Amount),
+    ("interest_msat", F::Amount),
+];
 
 const MIGRATION_ISSUE: Schema = &[
     ("id", F::Row),
@@ -1363,6 +1376,13 @@ const OBSERVATION: Schema = &[
     ("raw_json", F::Doc(RAW)),
     ("wallet_kind", F::Enum(WALLET_KINDS)),
     ("wallet_config_json", F::Doc(CONFIG)),
+];
+
+const WASABI_LEG: Schema = &[
+    ("wallet", F::Row),
+    ("outpoint", F::External),
+    ("input", F::Bool),
+    ("msat", F::Int),
 ];
 
 const OWNED_MATCH: Schema = &[
@@ -1517,6 +1537,8 @@ pub const ENGINE_CONSTANTS: &[(&str, &[&str], &[&str], &str)] = &[
         "custody/src/gaps/normalize.rs"),
     ("transactions", &["raw_json", "_kassiber_provenance", "import_source"], &["lnd", "core-lightning"],
         "custody/src/interpretation/recorded.rs"),
+    ("transactions", &["raw_json", "source"], &["wasabi_gethistory"],
+        "custody/src/interpretation/wasabi.rs"),
     ("transactions", &["raw_json", "source"], &["bullbitcoin_wallet_csv"],
         "custody/src/gates/network.rs"),
     ("book_network.observations", &["raw_json", "source"], &["bullbitcoin_wallet_csv"],
@@ -1968,15 +1990,15 @@ impl<'a> Projection<'a> {
         let Value::Object(sections) = value else {
             return Value::Null;
         };
-        let item = |item: &Value| match item {
+        let item = |item: &Value, schema| match item {
             Value::Array(pair) if pair.len() == 2 => Value::Array(vec![
                 self.value(F::Row, &pair[0]),
                 self.value(F::Text, &pair[1]),
             ]),
-            other => self.object(OWNED_MATCH, other),
+            other => self.object(schema, other),
         };
-        let items = |value: &Value| match value {
-            Value::Array(values) => Value::Array(values.iter().map(item).collect()),
+        let items = |value: &Value, schema| match value {
+            Value::Array(values) => Value::Array(values.iter().map(|v| item(v, schema)).collect()),
             _ => Value::Array(Vec::new()),
         };
         let mut out = Map::new();
@@ -1984,10 +2006,15 @@ impl<'a> Projection<'a> {
             let Some(section_name) = OWNED_SECTIONS.iter().find(|s| **s == name) else {
                 continue;
             };
+            let schema = if name == "wasabi_legs" {
+                WASABI_LEG
+            } else {
+                OWNED_MATCH
+            };
             let projected = match section {
                 Value::Object(map) => Value::Object(
                     map.iter()
-                        .map(|(id, values)| (self.id(id), items(values)))
+                        .map(|(id, values)| (self.id(id), items(values, schema)))
                         .collect(),
                 ),
                 Value::Array(entries) => Value::Array(
@@ -2002,7 +2029,8 @@ impl<'a> Projection<'a> {
                                 ]),
                                 _ => Value::Null,
                             };
-                            let matches = items(entry.get("matches").unwrap_or(&Value::Null));
+                            let matches =
+                                items(entry.get("matches").unwrap_or(&Value::Null), schema);
                             let mut out = Map::new();
                             out.insert("key".into(), key);
                             out.insert("matches".into(), matches);
@@ -2019,6 +2047,7 @@ impl<'a> Projection<'a> {
 }
 
 const OWNED_SECTIONS: &[&str] = &[
+    "wasabi_legs",
     "by_script",
     "by_outpoint",
     "by_address",
@@ -2150,6 +2179,33 @@ mod tests {
         Projection::new(&p).object(schema, &value).to_string()
     }
 
+    #[test]
+    fn repayment_replays_the_exact_interest_without_identifying_the_loan() {
+        let p = Pseudonymizer::new([9; 32]);
+        let projection = Projection::new(&p);
+        for role in ["loan_interest_paid", "loan_principal_repaid"] {
+            let interest = if role == "loan_interest_paid" {
+                1001
+            } else {
+                7
+            };
+            let out = projection.object(
+                LOAN_LEG,
+                &json!({
+                    "transaction_id":"payment", "role":role, "payment_msat":1001,
+                    "interest_msat":interest, "loan_id":"private", "note":"private"
+                }),
+            );
+            assert_eq!(
+                out,
+                json!({
+                    "transaction_id": projection.id("payment"), "role":role,
+                    "payment_msat":1001, "interest_msat":interest
+                })
+            );
+        }
+    }
+
     /// Every engine constant survives an actual projection of a row that
     /// carries it, through documents held as text and nested objects.
     #[test]
@@ -2249,6 +2305,29 @@ mod tests {
         );
         assert_eq!(leg["wallet_id"], p.id("alice.private.example"));
         assert!(projection.generated().contains(&p.id("leg-1")));
+    }
+
+    #[test]
+    fn wasabi_legs_keep_pseudonymous_links_and_empty_vetoes() {
+        let p = Pseudonymizer::new([9; 32]);
+        let txid = "ab".repeat(32);
+        let veto = "cd".repeat(32);
+        let point = format!("{txid}:7");
+        let index = json!({"wasabi_legs":{
+            txid.clone():[{"wallet":"private","outpoint":point,"msat":12000,"input":false,"address":"secret"}],
+            veto.clone():[]
+        }});
+        let out = Projection::new(&p).owned_index(&index);
+        assert_eq!(
+            out["wasabi_legs"][p.id(&txid)],
+            json!([{
+                "wallet":p.id("private"),"outpoint":format!("{}:7", p.id(&txid)),"input":false,"msat":12000
+            }])
+        );
+        assert_eq!(out["wasabi_legs"][p.id(&veto)], json!([]));
+        for raw in ["private", "secret", &txid, &veto] {
+            assert!(!out.to_string().contains(raw));
+        }
     }
 
     #[test]

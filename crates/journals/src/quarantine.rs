@@ -984,7 +984,10 @@ fn restore_named(
     direction: &Py,
     dismissals: &HashMap<(String, String), Vec<String>>,
 ) -> Option<Restore> {
-    let counterpart = text_or_empty(field(detail, "authoritative_transaction_id"));
+    let counterpart = text_or_empty(
+        field(detail, "authoritative_transaction_id")
+            .or_else(|| field(detail, "counterpart_transaction_id")),
+    );
     if counterpart.is_empty() || counterpart == transaction_id {
         return None;
     }

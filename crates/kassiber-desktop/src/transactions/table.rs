@@ -105,6 +105,7 @@ fn loan_badge(tk: &Tk, role: &str) -> El {
     let (key, fam) = match role {
         "collateral_release" => ("returnedBadge", "emerald"),
         "loan_principal_received" => ("principalReceivedBadge", "sky"),
+        "loan_interest_paid" => ("interestPaid", "sky"),
         "loan_principal_repaid" => ("principalRepaidBadge", "sky"),
         _ => ("collateralBadge", "amber"),
     };
@@ -126,6 +127,7 @@ fn loan_accounting(role: &str) -> String {
         match role {
             "collateral_release" => "returnedAccounting",
             "loan_principal_received" => "principalReceivedAccounting",
+            "loan_interest_paid" => "interestPaid",
             "loan_principal_repaid" => "principalRepaidAccounting",
             _ => "collateralAccounting",
         }
@@ -162,7 +164,11 @@ fn row_el(app: &App, tk: &Tk, i: usize, c: Cols) -> El {
         tk.rem.to_bits(),
         ui.highlighted.contains(&r.id),
         matches!(&ui.popup, Some(Popup::RowMenu(id)) if *id == r.id),
-        ui.loans.get(&r.id),
+        (
+            ui.loans.version,
+            ui.loans.marks.get(&r.id),
+            super::loans::available(app),
+        ),
         (
             c.accounting,
             c.pricing,
@@ -252,7 +258,11 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
     let hide = app.prefs.hide_sensitive();
     let flow = r.display_flow(&ui.candidates);
     let fiat = app.prefs.currency == Currency::Fiat;
-    let loan = ui.loans.get(&r.id);
+    let loan = ui.loans.marks.get(&r.id);
+    let payment = ui
+        .loans
+        .payment(&r.id)
+        .filter(|_| super::loans::available(app));
     let cur = r.fiat_currency.clone();
     let xs = tk.txs(400.0);
     // Cell 1: the 2 rem flow tile (`mt-0.5 rounded-md border`), `gap-3`, then the title line and
@@ -280,7 +290,7 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
     let cls = r
         .classification(flow)
         .filter(|c| route.is_none() || !row_title.to_lowercase().starts_with(&c.to_lowercase()));
-    let line1 = if cls.is_none() && loan.is_none() {
+    let line1 = if cls.is_none() && (loan.is_none() || payment.is_some()) {
         title.truncate().min_w(0.0)
     } else {
         let mut l = row()
@@ -293,8 +303,8 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
         if let Some(cls) = cls {
             l = l.child(badge(tk, cls, false, false));
         }
-        if let Some(role) = loan {
-            l = l.child(loan_badge(tk, role));
+        if let Some(mark) = loan.filter(|_| payment.is_none()) {
+            l = l.child(loan_badge(tk, &mark.role));
         }
         l
     };
@@ -373,6 +383,39 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
         )
         .child(when);
     let mut text_col = col().grow(1.0).min_w(0.0).child(line1);
+    if let Some((group, kind)) = payment {
+        let name = group.label();
+        let fg = if kind == super::loans::Kind::Return {
+            tk.good.text
+        } else {
+            tk.warn.text
+        };
+        let font = tk.txs(500.);
+        text_col = text_col.child(
+            row()
+                .w_full()
+                .min_w(0.)
+                .center_y()
+                .gap(tk.r(0.25))
+                .mt(tk.r(0.125))
+                .child(ic(&I::COINS, tk.r(0.75), fg))
+                .child(
+                    text(name.clone())
+                        .font(font)
+                        .color(fg)
+                        .min_w(0.)
+                        .shrink()
+                        .truncate_middle()
+                        .help_when_truncated(name),
+                )
+                .child(
+                    text(format!("· {}", kind.label()))
+                        .font(font)
+                        .color(fg)
+                        .single_line(),
+                ),
+        );
+    }
     if let Some(rt) = &route {
         let style = tk.txs(400.0).lh(tk.r(1.0) + tk.r(0.125));
         text_col = text_col.child(
@@ -490,7 +533,9 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
         Status::Failed => &I::CIRCLE_X,
         Status::Review => &I::ROTATE_CCW,
     };
-    let sub = if loan.is_some() {
+    let sub = if loan.is_some_and(|mark| mark.interest) {
+        t("transactions:table.row.interestSpend")
+    } else if loan.is_some() {
         t("transactions:table.row.loanNonEvent")
     } else if r.excluded {
         t("transactions:table.row.excluded")
@@ -574,7 +619,7 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
                 tags = tags.child(badge(tk, format!("+{}", extra.len() - 2), true, false));
             }
             let acc = loan
-                .map(|l| loan_accounting(l))
+                .map(|l| loan_accounting(&l.role))
                 .unwrap_or_else(|| r.tax_short(flow));
             let mut ac = col().w_full().min_w(0.0);
             if !extra.is_empty() {
@@ -1003,6 +1048,18 @@ pub(super) fn chips(app: &App, tk: &Tk) -> Option<El> {
             },
         ));
     }
+    if f.open_collateral {
+        r = r.child(chip(
+            tk,
+            "txs-chip-collateral".into(),
+            t("transactions:table.openCollateral"),
+            t("transactions:table.clearCollateral"),
+            |a| {
+                a.txs.filters.open_collateral = false;
+                changed(a);
+            },
+        ));
+    }
     if f.with_fees {
         r = r.child(chip(
             tk,
@@ -1259,6 +1316,15 @@ pub(super) fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 max_h: None,
                 entries: fee_entries(f),
             },
+            check(
+                "txs-f-collateral",
+                t("transactions:table.openCollateral"),
+                f.open_collateral,
+                |a| {
+                    a.txs.filters.open_collateral = !a.txs.filters.open_collateral;
+                    changed(a);
+                },
+            ),
         ];
         if timeline {
             entries.insert(

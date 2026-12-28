@@ -85,6 +85,13 @@ with the stored ones. It writes nothing and contacts nothing.
   journals first. This is not a sign of wrong numbers.
 - `refused`: processing itself would refuse; follow its error.
 
+For identical journals, also read `inventory.status`. The assistant receives
+counts and the result only. A reconciled difference reflects loan or channel
+principal. Incomplete comparisons need review of pending confirmations,
+quarantine, custody or collateral. For unexplained differences, inspect
+the affected wallet’s running balance in **Journals → Check journals and balances**.
+This check alone cannot establish report readiness.
+
 For a reproducible bug report the user can export an encrypted replay bundle
 (`kassiber diagnostics replay-bundle export`, or Logs → Export → Replay
 bundle in the desktop). Only the user can export it; never ask for its

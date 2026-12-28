@@ -9,7 +9,7 @@ use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::{dot, ic};
+use crate::ui::{dot, ic, motion};
 
 /// Support rows: (i18n key of the label, icon, URL).
 pub const SUPPORT_LINKS: &[(&str, &Icon, &str)] = &[
@@ -89,6 +89,18 @@ fn is_active(path: &str, href: &str) -> bool {
     path == href || path.starts_with(&format!("{href}/"))
 }
 
+/// A page's row in place of its own fill: the light glides from the page shown to the one you
+/// go to.
+fn page_row(tk: &Tk, r: El, active: bool) -> El {
+    motion::lit(
+        r.fill(Color::TRANSPARENT),
+        "sh-nav-current",
+        active,
+        tk.row_active,
+        tk.r(0.375),
+    )
+}
+
 /// A main nav row (`h-8 gap-2 rounded-md p-2 text-sm font-medium`), or a 2 rem square folded.
 pub(crate) fn nav_button(
     tk: &Tk,
@@ -155,6 +167,7 @@ fn main_row(app: &App, tk: &Tk, item: &super::NavItem, folded: bool) -> El {
         false,
     )
     .on_press(move |s: &mut App| go(s, href));
+    r = page_row(tk, r, active);
     if item.href == "/review"
         && let Some(b) = &app.badges
     {
@@ -228,6 +241,7 @@ fn action_row(
         folded,
         locked,
     );
+    let r = page_row(tk, r, active);
     if locked {
         r.help(dev_locked_title(label))
     } else {
@@ -269,11 +283,13 @@ fn group_header(
         });
     if !folded {
         r = r.child(
-            ic(&I::CHEVRON_RIGHT, tk.r(0.875), tk.sidebar_muted_fg).icon_rotation(if open {
-                std::f32::consts::FRAC_PI_2
-            } else {
-                0.0
-            }),
+            ic(&I::CHEVRON_RIGHT, tk.r(0.875), tk.sidebar_muted_fg)
+                .icon_rotation(if open {
+                    std::f32::consts::FRAC_PI_2
+                } else {
+                    0.0
+                })
+                .motion(motion::GLIDE),
         );
     }
     r
@@ -288,6 +304,7 @@ fn sub_list(tk: &Tk, rows: Vec<El>) -> El {
         .gap(tk.r(0.25))
         .border_sides([0.0, 0.0, 0.0, 1.0], tk.sidebar_border)
         .border_layout()
+        .transition(motion::unfold())
         .children(rows)
 }
 
@@ -315,11 +332,6 @@ fn sub_row(
         .gap(tk.r(0.5))
         .center_y()
         .radius(tk.r(0.375))
-        .fill(if active {
-            tk.row_active
-        } else {
-            Color::TRANSPARENT
-        })
         .role("link")
         .label(label.to_owned())
         .child(ic(glyph, tk.r(0.875), ink))
@@ -337,7 +349,7 @@ fn sub_row(
             r = r.on_press(move |s: &mut App| go(s, h));
         }
     }
-    r
+    page_row(tk, r, active)
 }
 
 fn initials(name: &str) -> String {

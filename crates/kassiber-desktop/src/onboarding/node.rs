@@ -11,7 +11,9 @@ use crate::theme::Tk;
 use crate::ui::button::{Size, Variant, button};
 use rune::{El, Tx, col, row, text};
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
+
+pub(crate) mod managed;
 
 const URL: &str = "http://127.0.0.1:38329";
 const REF: &str = "kassiber-core-v1";
@@ -28,7 +30,7 @@ pub struct State {
     pub(super) keep_running: bool,
     pub(super) sign_in: bool,
     // "More options" was opened (setup only; nothing is saved).
-    pub(super) more: bool,
+    pub(crate) more: bool,
     // The user picked space-saving or archive; until then the drive's free space picks.
     chose_mode: bool,
     login_error: bool,
@@ -39,13 +41,17 @@ pub struct State {
     pub(super) unknown: bool,
     pub(super) warned: bool,
     folder_error: bool,
+    index_error: bool,
+    // The answer in flight is the one to enabling the transaction index.
+    enabling: bool,
     request: Option<Ticket>,
-    pub(super) next: f64,
+    pub(crate) next: f64,
     error: Option<String>,
     detect: Option<Ticket>,
+    picker: Option<Arc<()>>,
     // The data folder the running or last search read; none searches Core's default folders.
     core_folder: Option<String>,
-    candidates: Option<Vec<(String, String)>>,
+    candidates: Vec<Value>,
 }
 
 impl State {
@@ -91,9 +97,14 @@ impl State {
     }
 
     pub(super) fn clear_detection(&mut self) {
-        self.detect = None;
         self.core_folder = None;
-        self.candidates = None;
+        self.cancel_search();
+    }
+
+    pub(super) fn cancel_search(&mut self) {
+        self.detect = None;
+        self.picker = None;
+        self.candidates.clear();
         self.error = None;
     }
 }
@@ -109,12 +120,21 @@ pub(super) fn in_progress(ui: &super::Ui) -> bool {
                 && active(ui.node.status["stage"].as_str().unwrap_or(""))))
 }
 
+pub(crate) fn is_managed(id: &str, url: &str) -> bool {
+    id == NAME && url == URL
+}
+
 pub(crate) fn attached(app: &App) -> bool {
     app.read("ui.backends.settings.list")
         .and_then(|v| v["backends"].as_array())
         .is_some_and(|rows| {
-            rows.iter()
-                .any(|b| b["kind"] == "bitcoinrpc" && b["url"] == URL && b["name"] == NAME)
+            rows.iter().any(|b| {
+                b["kind"] == "bitcoinrpc"
+                    && is_managed(
+                        b["name"].as_str().unwrap_or_default(),
+                        b["url"].as_str().unwrap_or_default(),
+                    )
+            })
         })
 }
 
@@ -216,30 +236,33 @@ fn attach(app: &mut App) {
 }
 
 fn choose(app: &mut App, url: &str, reference: &str) {
+    let name = crate::core_rpc::available_name(app, "Bitcoin Core");
+    let folder = app.onboarding.node.core_folder.clone();
+    app.onboarding.node.clear_detection();
+    app.onboarding.reveal.remove("corePassword");
     let form = &mut app.onboarding.form;
+    form.rpc = Default::default();
     form.backend_mode = Some(BackendMode::Custom);
     form.backend_kind = BackendKind::BitcoinRpc;
-    set_text(
-        &mut form.backend_name,
-        if reference == REF {
-            NAME
-        } else {
-            "bitcoin-core"
-        },
-    );
+    if reference == REF {
+        set_text(&mut form.backend_name, NAME);
+    } else if form.backend_name.text.trim().is_empty()
+        || (!app.onboarding.named_server
+            && form.backend_name.text == t("connections:add.core.localName"))
+    {
+        set_text(&mut form.backend_name, &name);
+    }
     set_text(&mut form.backend_url, url);
     form.use_proxy = false;
     form.core_ref = Some((url.into(), reference.into()));
-    form.core_folder = (reference != REF)
-        .then(|| app.onboarding.node.core_folder.clone())
-        .flatten();
+    form.core_folder = (reference != REF).then_some(folder).flatten();
     super::reset_test(app);
 }
 
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let n = &app.onboarding.node;
-    let overview = app.route.path() == "/overview" && attached(app);
-    let visible = overview
+    let monitoring = crate::core_status::visible(app) && attached(app);
+    let visible = monitoring
         || (n.setup && super::shows(app))
         || (n.settings
             && app.shell.settings_open
@@ -249,7 +272,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         || n.request.is_some()
         || n.unknown
         || !(active(n.status["stage"].as_str().unwrap_or(""))
-            || (overview && n.status.is_null() && n.error.is_none()))
+            || (monitoring && n.status.is_null() && n.error.is_none()))
     {
         return false;
     }
@@ -274,22 +297,17 @@ pub fn reply(app: &mut App, tag: &str, r: &Reply) {
     {
         let node = &mut app.onboarding.node;
         node.detect = None;
-        node.candidates = Some(
-            r.data["candidates"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|v| v["chain"] == "main")
-                .filter_map(|v| {
-                    Some((
-                        v["url"].as_str()?.to_owned(),
-                        v["credential_ref"].as_str()?.to_owned(),
-                    ))
-                })
-                .collect(),
-        );
-        if r.error.is_some() {
-            node.error = Some(t("onboarding:node.detectFailed"));
+        if app.onboarding.step != 1
+            || !app.onboarding.form.manual_core()
+            || app.onboarding.submitting
+        {
+            return;
+        }
+        let candidates = crate::core_rpc::file_candidates(r, "main");
+        if let [only] = candidates.as_slice() {
+            apply_files(app, only);
+        } else {
+            node.candidates = candidates;
         }
         return;
     }
@@ -304,7 +322,14 @@ pub fn reply(app: &mut App, tag: &str, r: &Reply) {
     }
     let n = &mut app.onboarding.node;
     n.request = None;
+    n.enabling = false;
     if r.error.is_some() {
+        if r.kind == "ui.node.enable_txindex" {
+            n.index_error = true;
+            n.status["txindex_offer"] = Value::Null;
+            n.next = app.clock;
+            return;
+        }
         if r.kind == "ui.node.login" || r.error_detail["code"] == "node_login" {
             n.login_error = true;
             return;
@@ -343,6 +368,9 @@ pub fn reply(app: &mut App, tag: &str, r: &Reply) {
     }
     n.unknown = false;
     n.status = r.data.clone();
+    if r.kind == "ui.node.status" || n.status["txindex"] != "absent" {
+        n.index_error = false;
+    }
     if let Some(p) = r.data["pruned"].as_bool() {
         n.pruned = p;
     } else if !n.chose_mode
@@ -393,12 +421,7 @@ fn action(tk: &Tk, key: &str, label: &str, enabled: bool, press: fn(&mut App)) -
         key,
         if matches!(
             key,
-            "node-start"
-                | "node-check-drive"
-                | "node-credentials"
-                | "node-add-wallet"
-                | "node-import"
-                | "node-wallets"
+            "node-start" | "node-enable-index" | "node-check-drive" | "node-credentials"
         ) {
             Variant::Default
         } else {
@@ -420,84 +443,106 @@ fn note(tk: &Tk, label: &str) -> El {
 
 /// A quiet text action: a choice's secondary option, or a disclosure.
 fn link(tk: &Tk, key: &str, label: &str, enabled: bool, press: fn(&mut App)) -> El {
-    let b = button(tk, key, Variant::Link, Size::Sm, None, &t(label), enabled);
+    let b = button(
+        tk,
+        key,
+        Variant::Link,
+        Size::Sm,
+        Some(&I::CHEVRON_RIGHT),
+        &t(label),
+        enabled,
+    );
     if enabled { b.on_press(press) } else { b }
 }
 
-/// Look for a running Core in its default folders, or in the one the user picked.
-fn search(a: &mut App, folder: Option<String>) {
+pub(super) fn search(a: &mut App, folder: Option<String>) {
+    if a.onboarding.previous_locked
+        || !a.onboarding.form.manual_core()
+        || a.onboarding.test == super::Test::Testing
+    {
+        return;
+    }
+    if a.onboarding.form.custom_endpoint() != crate::core_rpc::default_url("main") {
+        // A selected folder may supply a path, but must not redirect a custom endpoint.
+        return;
+    }
     let args = match &folder {
         Some(folder) => json!({"core_folder": folder}),
         None => json!({}),
     };
-    let ticket = a.send_ticket("ui.backends.detect_core", args, TAG);
+    let ticket = a.send_ticket(crate::core_rpc::FILES, args, TAG);
     let node = &mut a.onboarding.node;
     node.clear_detection();
     node.core_folder = folder;
     node.detect = Some(ticket);
 }
 
-/// The scene of a finished search nothing answered.
-pub(super) fn no_node_found(app: &mut App) {
-    app.onboarding.node.candidates = Some(vec![]);
+fn apply_files(a: &mut App, candidate: &Value) {
+    let Some(url) = candidate["url"].as_str() else {
+        return;
+    };
+    if let Some(path) = candidate["cookiefile"].as_str() {
+        set_text(&mut a.onboarding.form.backend_url, url);
+        super::rpc::use_cookie(a, path.to_owned());
+    } else if let Some(reference) = candidate["credential_ref"].as_str() {
+        choose(a, url, reference);
+    }
 }
 
-fn pick_core_folder(_: &mut App, tx: &mut Tx) {
+pub(super) fn picker(a: &mut App) -> Arc<()> {
+    a.onboarding.node.cancel_search();
+    let token = Arc::new(());
+    a.onboarding.node.picker = Some(token.clone());
+    token
+}
+
+pub(super) fn current_picker(a: &App, token: &Arc<()>) -> bool {
+    let ui = &a.onboarding;
+    super::shows(a)
+        && ui.step == 1
+        && !ui.submitting
+        && ui.form.manual_core()
+        && ui
+            .node
+            .picker
+            .as_ref()
+            .is_some_and(|p| Arc::ptr_eq(p, token))
+}
+
+pub(super) fn pick_core_folder(a: &mut App, tx: &mut Tx) {
+    let token = picker(a);
     tx.open_folder(
         rune::FileDialogOptions {
-            title: t("onboarding:node.pickDataTitle"),
+            title: t("connections:add.core.pickDataTitle"),
+            add_to_recent: false,
             ..Default::default()
         },
-        |a: &mut App, result: rune::FileDialogResult, _: &mut Tx| {
-            // The answer may arrive after the user moved on or started a search.
-            let node = &a.onboarding.node;
-            if !super::shows(a) || a.onboarding.submitting || node.setup || node.detect.is_some() {
-                return;
-            }
-            if let Ok(Some(path)) = result
-                && let Some(path) = path.to_str()
+        move |a: &mut App, result: rune::FileDialogResult, _: &mut Tx| {
+            if current_picker(a, &token)
+                && let Ok(Some(path)) = result
+                && let Some(file) = crate::core_rpc::cookie_in(&path, "main").to_str()
             {
-                search(a, Some(path.to_owned()));
+                super::rpc::use_cookie(a, file.to_owned());
+                search(a, path.to_str().map(str::to_owned));
             }
         },
     );
 }
 
-pub fn detect(app: &App, tk: &Tk) -> El {
-    let n = &app.onboarding.node;
-    let mut list = col().w_full().gap(tk.r(0.5)).child(row().child(action(
-        tk,
-        "onb-detect-core",
-        if n.detect.is_some() {
-            "onboarding:node.finding"
-        } else {
-            "onboarding:node.find"
-        },
-        n.detect.is_none(),
-        |a| search(a, None),
-    )));
-    list = list.child(note(tk, &t("onboarding:connections.manual")));
-    if let Some(candidates) = &n.candidates {
-        if candidates.is_empty() {
-            list = list.child(note(tk, &t("onboarding:node.empty")));
-            list = list.child(
-                row().child(
-                    button(
-                        tk,
-                        "onb-core-folder",
-                        Variant::Outline,
-                        Size::Sm,
-                        None,
-                        &t("onboarding:node.pickData"),
-                        true,
-                    )
-                    .on_press(pick_core_folder),
-                ),
-            );
-        }
-        for (i, (url, reference)) in candidates.iter().enumerate() {
-            let (url, reference) = (url.clone(), reference.clone());
-            list = list.child(
+pub fn detect(app: &App, tk: &Tk) -> Option<El> {
+    if app.onboarding.form.detected_ref().is_some() {
+        return Some(f::note(tk, &I::KEY_ROUND, &t("onboarding:node.detected")));
+    }
+    let candidates = &app.onboarding.node.candidates;
+    if candidates.is_empty() {
+        return None;
+    }
+    let mut list = col().w_full().gap(tk.r(0.5));
+    for (i, candidate) in candidates.iter().enumerate() {
+        let c = candidate.clone();
+        let url = c["url"].as_str().unwrap_or_default();
+        list = list
+            .child(
                 row().child(
                     button(
                         tk,
@@ -505,21 +550,15 @@ pub fn detect(app: &App, tk: &Tk) -> El {
                         Variant::Outline,
                         Size::Sm,
                         None,
-                        &tr("onboarding:node.use", &[("url", &url)]),
+                        &tr("onboarding:node.use", &[("url", url)]),
                         true,
                     )
-                    .on_press(move |a: &mut App| choose(a, &url, &reference)),
+                    .on_press(move |a: &mut App| apply_files(a, &c)),
                 ),
-            );
-        }
+            )
+            .child(note(tk, &crate::core_rpc::file_label(candidate)));
     }
-    if let Some(error) = &n.error {
-        list = list.child(note(tk, error));
-    }
-    if app.onboarding.form.detected_ref().is_some() {
-        list = list.child(f::note(tk, &I::KEY_ROUND, &t("onboarding:node.detected")));
-    }
-    list
+    Some(list)
 }
 
 fn status_text(stage: &str, pct: u64) -> String {
@@ -576,9 +615,15 @@ pub(super) fn running(n: &State) -> bool {
         && n.status["stage"] != "stopping"
 }
 
-pub(super) fn status(n: &State) -> String {
+pub(crate) fn status(n: &State) -> String {
     if n.unknown {
         return t("onboarding:node.unknown");
+    }
+    if n.status.is_null() && n.error.is_none() {
+        return t("connections:add.core.checking");
+    }
+    if n.status["txindex"] == "restarting" {
+        return t("connections:add.core.restartTitle");
     }
     n.error.clone().unwrap_or_else(|| {
         let message = status_text(
@@ -625,7 +670,7 @@ fn pending_rpc(app: &App) -> Option<&Value> {
 }
 
 pub(crate) fn has_next_action(app: &App) -> bool {
-    attached(app) || pending_rpc(app).is_some()
+    pending_rpc(app).is_some()
 }
 
 pub(super) fn add_credentials(app: &mut App) {
@@ -640,9 +685,7 @@ pub fn overview(app: &App, tk: &Tk) -> Option<El> {
     if app.locked {
         return None;
     }
-    if pending_rpc(app).is_none() {
-        return attached(app).then(|| summary(app, tk));
-    }
+    pending_rpc(app)?;
     Some(
         banner(
             tk,
@@ -712,10 +755,9 @@ pub(super) fn summary(app: &App, tk: &Tk) -> El {
     let stage = n.status["stage"].as_str().unwrap_or("idle");
     let status = status(n);
     let needs_wallet = app.snapshot().is_some_and(|s| !has_bitcoin_wallet(s));
-    let empty = app
-        .snapshot()
-        .is_some_and(|s| crate::model::readiness(s, 0).connect_source);
-    let ready = running(n) && stage == "synced";
+
+    let restarting = n.status["txindex"] == "restarting";
+    let ready = running(n) && stage == "synced" && !restarting;
     let detail = t(if n.unknown {
         "onboarding:node.checkStatus"
     } else if stage == "drive" {
@@ -726,55 +768,24 @@ pub(super) fn summary(app: &App, tk: &Tk) -> El {
         "onboarding:node.addHint"
     } else if ready {
         "onboarding:node.scan"
-    } else if super::shows(app) {
-        "onboarding:node.finishImport"
     } else {
-        "onboarding:node.pending"
+        "onboarding:node.finishImport"
     });
-    let mut banner = banner(tk, status, detail, running(n));
-    if !super::shows(app) {
-        let enabled = !crate::wallets::add::submitting(app);
-        if ready && needs_wallet {
-            banner = banner.child(action(
-                tk,
-                "node-add-wallet",
-                "onboarding:node.addWallet",
-                enabled,
-                |a| crate::wallets::add::open_for_core(a, NAME),
-            ));
-        } else if ready {
-            banner = banner.child(action(
-                tk,
-                "node-wallets",
-                "onboarding:node.wallets",
-                enabled,
-                |a| a.navigate("/connections"),
-            ));
-        } else if empty {
-            banner = banner.child(action(
-                tk,
-                "node-import",
-                "onboarding:node.import",
-                enabled,
-                crate::wallets::add::open_files,
-            ));
-        }
-    }
-    banner.child(action(
+    let detail = match n.status["txindex"].as_str() {
+        Some("restarting") => t("connections:add.core.restarting"),
+        Some("building") => t("connections:add.core.indexing"),
+        _ => detail,
+    };
+    banner(tk, status, detail, running(n) && !restarting).child(action(
         tk,
         "node-open",
         "onboarding:node.controls",
         !app.onboarding.submitting,
         |a| {
-            if super::shows(a) {
-                if a.onboarding.step > 1 {
-                    super::jump(a, 1);
-                } else {
-                    a.onboarding.step = 1;
-                }
+            if a.onboarding.step > 1 {
+                super::jump(a, 1);
             } else {
-                crate::settings::open_index(a, crate::settings::BITCOIN);
-                a.onboarding.node.settings = true;
+                a.onboarding.step = 1;
             }
             refresh(a);
         },
@@ -806,7 +817,7 @@ pub(super) fn back_to_choices(a: &mut App) {
     ui.node.chose_mode = false;
     ui.node.clear_detection();
     ui.form.backend_mode = None;
-    super::reset_test(a);
+    super::rpc::reset_login(a);
 }
 
 pub(super) fn other_connections(tk: &Tk, enabled: bool) -> El {
@@ -899,7 +910,7 @@ fn storage_row(n: &State, tk: &Tk, editable: bool) -> El {
             "node-folder",
             Variant::Link,
             Size::Sm,
-            None,
+            Some(&I::FOLDER),
             &t("onboarding:node.pick"),
             enabled,
         );
@@ -952,14 +963,41 @@ fn login_ready(n: &State) -> bool {
         )
 }
 
+/// Whether starting at sign-in can be chosen, or was.
+fn login_offered(n: &State, running: bool) -> bool {
+    n.status["autostart"] == true
+        || (n.status["login_available"] == true
+            && (login_ready(n)
+                || (!running && !n.direct && !n.existing_tor && n.status["stage"] != "drive")))
+}
+
+fn toggle_keep(a: &mut App) {
+    let n = &mut a.onboarding.node;
+    if n.request.is_none() {
+        n.keep_running ^= true;
+    }
+}
+
+fn toggle_login(a: &mut App) {
+    let n = &mut a.onboarding.node;
+    if n.request.is_some() {
+        return;
+    }
+    n.login_error = false;
+    let saved = n.status["autostart"] == true;
+    if saved || login_ready(n) {
+        ask(a, "ui.node.login", json!({"enabled":!saved}));
+    } else {
+        n.sign_in ^= true;
+    }
+}
+
 fn options(n: &State, tk: &Tk, running: bool) -> El {
     let mut group = row()
         .key("node-lifetime")
         .w_full()
         .gap(tk.r(1.))
         .items_start();
-    let saved = n.status["autostart"] == true;
-    let installed = login_ready(n);
     if !running && n.status["stage"] != "drive" {
         group = group.child(col().min_w(0.).grow(1.).w(0.).child(f::check_row(
             tk,
@@ -967,19 +1005,10 @@ fn options(n: &State, tk: &Tk, running: bool) -> El {
             n.keep_running,
             &t("onboarding:node.keep"),
             f::check_desc(tk, &t("onboarding:node.keepHint")),
-            |a| {
-                let node = &mut a.onboarding.node;
-                if node.request.is_none() {
-                    node.keep_running ^= true;
-                }
-            },
+            toggle_keep,
         )));
     }
-    if saved
-        || (n.status["login_available"] == true
-            && (installed
-                || (!running && !n.direct && !n.existing_tor && n.status["stage"] != "drive")))
-    {
+    if login_offered(n, running) {
         group = group.child(
             col()
                 .key("node-login-choice")
@@ -989,22 +1018,10 @@ fn options(n: &State, tk: &Tk, running: bool) -> El {
                 .child(f::check_row(
                     tk,
                     "node-login",
-                    saved || n.sign_in,
+                    n.status["autostart"] == true || n.sign_in,
                     &t("onboarding:node.login"),
                     f::check_desc(tk, &t("onboarding:node.loginHint")),
-                    |a| {
-                        let n = &mut a.onboarding.node;
-                        if n.request.is_some() {
-                            return;
-                        }
-                        n.login_error = false;
-                        let saved = n.status["autostart"] == true;
-                        if saved || login_ready(n) {
-                            ask(a, "ui.node.login", json!({"enabled":!saved}));
-                        } else {
-                            n.sign_in ^= true;
-                        }
-                    },
+                    toggle_login,
                 )),
         );
     }
@@ -1019,13 +1036,123 @@ fn options(n: &State, tk: &Tk, running: bool) -> El {
     area
 }
 
+/// What the chosen route to the Bitcoin network means before a start.
+fn route_hint(n: &State) -> &'static str {
+    if n.direct {
+        "onboarding:node.directHint"
+    } else if n.existing_tor {
+        "onboarding:node.torHint"
+    } else if n.status["tor_installed"] == true {
+        "onboarding:node.torReady"
+    } else {
+        "onboarding:node.torSetup"
+    }
+}
+
+fn tor_source(n: &State, tk: &Tk, enabled: bool) -> El {
+    link(
+        tk,
+        "node-tor-source",
+        if n.existing_tor {
+            "onboarding:node.torAutomatic"
+        } else {
+            "onboarding:node.torExisting"
+        },
+        enabled,
+        |a| {
+            let node = &mut a.onboarding.node;
+            node.existing_tor ^= true;
+            node.sign_in = false;
+            node.warned = false;
+        },
+    )
+}
+
+fn tor_switch(n: &State, tk: &Tk, enabled: bool) -> El {
+    crate::settings::controls::switch(
+        tk,
+        "node-tor-only",
+        !n.direct,
+        &t("onboarding:node.torOnly"),
+        enabled,
+        |a: &mut App, on: bool| {
+            let n = &mut a.onboarding.node;
+            if n.request.is_none() {
+                n.direct = !on;
+                n.sign_in = false;
+                n.warned = false;
+            }
+        },
+    )
+}
+
+fn has_meter(stage: &str) -> bool {
+    matches!(
+        stage,
+        "syncing" | "downloading" | "tor_connecting" | "tor_bridge" | "tor_download"
+    )
+}
+
+fn meter(tk: &Tk, pct: u64) -> El {
+    row()
+        .w_full()
+        .key("node-meter")
+        .h(5.)
+        .radius(tk.r(0.25))
+        .fill(tk.border)
+        .child(
+            rune::el()
+                .h(5.)
+                .grow(pct as f32)
+                .radius(tk.r(0.25))
+                .fill(tk.good.text),
+        )
+        .child(rune::el().grow(100. - pct as f32))
+}
+
+fn offer(a: &App) -> Option<&str> {
+    let n = &a.onboarding.node;
+    if a.locked
+        || a.demo.active.is_some()
+        || a.demo.preview
+        || crate::shell::offline(a)
+        || a.read("ui.network.offline")?["offline"] != false
+        || n.unknown
+        || n.status["stage"] != "synced"
+        || n.status["txindex"] != "absent"
+        || n.status["background"] != false
+        || n.status["pruned"] != false
+        || !n.status["txindex_min_gb"].is_u64()
+    {
+        return None;
+    }
+    n.status["txindex_offer"].as_str().filter(|s| !s.is_empty())
+}
+
+fn enable_index(a: &mut App) {
+    if a.onboarding.node.request.is_some() {
+        return;
+    }
+    let Some(token) = offer(a) else {
+        return;
+    };
+    let args = json!({"confirm":true,"token":token});
+    a.onboarding.node.index_error = false;
+    a.onboarding.node.status["txindex_offer"] = Value::Null;
+    a.onboarding.node.enabling = true;
+    ask(a, "ui.node.enable_txindex", args);
+}
+
+/// The setup form: the wizard's step, and in Settings a folder without a node yet. A node that
+/// runs or was set up before is the card in [`managed`].
 pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
     let n = &app.onboarding.node;
     let stage = n.status["stage"].as_str().unwrap_or("idle");
     let running = active(stage);
-    let enabled = n.request.is_none();
+    let restarting = n.status["txindex"] == "restarting";
+    let enabled = n.request.is_none() && !restarting;
     let mut content = col().w_full().gap(tk.r(0.875));
-    if settings {
+    if settings && !has_backend {
         let head = row()
             .w_full()
             .center_y()
@@ -1035,7 +1162,7 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
                 tk,
                 "node-collapse",
                 "onboarding:node.hide",
-                enabled,
+                true,
                 |a| {
                     a.onboarding.node.settings = false;
                 },
@@ -1072,7 +1199,9 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
     let installed = n.status["installed"] == true;
     // In Settings the panel is a card under its own heading; in setup it is the step itself,
     // open like the others.
-    let mut card = if settings {
+    let mut card = if settings && has_backend {
+        col().w_full().gap(tk.r(0.5))
+    } else if settings {
         let title = match n.status["version"].as_str() {
             Some(version) => tr("onboarding:node.coreVersion", &[("version", version)]),
             None => t("onboarding:node.core"),
@@ -1134,33 +1263,23 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
     // Live state first: what Core is doing, then how far.
     let obsolete_error = (stage == "tor" && (n.direct || !n.existing_tor))
         || (!running && stage.starts_with("tor_") && (n.direct || n.existing_tor));
-    if stage != "idle" && !obsolete_error {
+    if restarting {
+        card = card
+            .child(
+                note(tk, &t("connections:add.core.restartTitle"))
+                    .key("node-status")
+                    .color(tk.fg),
+            )
+            .child(note(tk, &t("connections:add.core.restarting")));
+    } else if stage != "idle" && !obsolete_error {
         let pct = n.status["percent"].as_u64().unwrap_or_default();
         card = card.child(
             note(tk, &status_text(stage, pct))
                 .key("node-status")
                 .color(if running { tk.fg } else { tk.warn.text }),
         );
-        if matches!(
-            stage,
-            "syncing" | "synced" | "downloading" | "tor_connecting" | "tor_bridge" | "tor_download"
-        ) {
-            card = card.child(
-                row()
-                    .w_full()
-                    .key("node-meter")
-                    .h(5.)
-                    .radius(tk.r(0.25))
-                    .fill(tk.border)
-                    .child(
-                        rune::el()
-                            .h(5.)
-                            .grow(pct as f32)
-                            .radius(tk.r(0.25))
-                            .fill(tk.good.text),
-                    )
-                    .child(rune::el().grow(100. - pct as f32)),
-            );
+        if has_meter(stage) {
+            card = card.child(meter(tk, pct));
         }
     }
     if running {
@@ -1263,52 +1382,15 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
         // Privacy: Tor on by default; the source of Tor is a quiet link under it.
         let i = f::ink(tk);
         let mut desc = col().w_full().gap(tk.r(0.375)).child(
-            text(t(if n.direct {
-                "onboarding:node.directHint"
-            } else if n.existing_tor {
-                "onboarding:node.torHint"
-            } else if n.status["tor_installed"] == true {
-                "onboarding:node.torReady"
-            } else {
-                "onboarding:node.torSetup"
-            }))
-            .font(tk.txs(400.0).lh(tk.r(1.125)))
-            .color(i.ink3)
-            .wrap(),
+            text(t(route_hint(n)))
+                .font(tk.txs(400.0).lh(tk.r(1.125)))
+                .color(i.ink3)
+                .wrap(),
         );
         if !n.direct {
-            desc = desc.child(row().child(link(
-                tk,
-                "node-tor-source",
-                if n.existing_tor {
-                    "onboarding:node.torAutomatic"
-                } else {
-                    "onboarding:node.torExisting"
-                },
-                enabled,
-                |a| {
-                    let node = &mut a.onboarding.node;
-                    node.existing_tor ^= true;
-                    node.sign_in = false;
-                    node.warned = false;
-                },
-            )));
+            desc = desc.child(row().child(tor_source(n, tk, enabled)));
         }
-        let tor = crate::settings::controls::switch(
-            tk,
-            "node-tor-only",
-            !n.direct,
-            &t("onboarding:node.torOnly"),
-            enabled,
-            |a: &mut App, on: bool| {
-                let n = &mut a.onboarding.node;
-                if n.request.is_none() {
-                    n.direct = !on;
-                    n.sign_in = false;
-                    n.warned = false;
-                }
-            },
-        );
+        let tor = tor_switch(n, tk, enabled);
         let route = f::srow(
             tk,
             f::row_title(tk, &t("onboarding:node.torOnly")),
@@ -1326,7 +1408,11 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
             route,
         ));
     }
-    if running && !matches!(stage, "checking_tor" | "stopping") {
+    if running
+        && !restarting
+        && n.status["txindex"] != "building"
+        && !matches!(stage, "checking_tor" | "stopping")
+    {
         card = card.child(
             note(
                 tk,
@@ -1338,10 +1424,8 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
                     }
                 } else if stage == "synced" {
                     "onboarding:node.scan"
-                } else if !settings {
-                    "onboarding:node.finishImport"
                 } else {
-                    "onboarding:node.pending"
+                    "onboarding:node.finishImport"
                 }),
             )
             .key("node-forward"),
@@ -1378,7 +1462,7 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
             |a| a.onboarding.node.more = true,
         )));
     }
-    if settings {
+    if settings && !has_backend {
         card = card.child(f::note(tk, &I::SERVER, &t("onboarding:node.scope")).key("node-scope"));
     }
     if let Some(error) = &n.error {
@@ -1386,19 +1470,10 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
     }
     let mut actions = row().center_y().flex_wrap().gaps(tk.r(0.5), tk.r(0.5));
     if running {
-        if settings && !has_backend && matches!(stage, "syncing" | "synced") {
-            actions = actions.child(action(
-                tk,
-                "node-attach",
-                "onboarding:node.attach",
-                enabled,
-                attach,
-            ));
-        }
         actions = actions.child(action(
             tk,
             "node-stop",
-            if settings || n.status["background"] == true {
+            if n.status["background"] == true {
                 "onboarding:node.stop"
             } else {
                 "onboarding:node.stopChange"
@@ -1484,9 +1559,14 @@ pub(super) fn footer(ui: &super::Ui, tk: &Tk) -> Option<(El, String)> {
     ))
 }
 
-pub fn settings(app: &App, tk: &Tk, has_backend: bool) -> El {
+/// The node controls below the backends, for a book that has no managed node among them.
+pub fn settings(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     if app.onboarding.node.settings {
-        return panel(app, tk, true, has_backend);
+        return if managed::ready(&app.onboarding.node) {
+            managed::detached_card(app, tk, layer)
+        } else {
+            panel(app, tk, true, false)
+        };
     }
     row().child(action(
         tk,
@@ -1512,6 +1592,109 @@ mod tests {
     use super::*;
     use crate::app::tests::{answer, answer_error, inject_ticket, quiet_app};
     use crate::onboarding::{self, Flow};
+
+    #[test]
+    fn only_the_current_owned_archive_offer_can_request_a_restart() {
+        for field in [
+            "txindex_offer",
+            "background",
+            "pruned",
+            "stage",
+            "txindex",
+            "offline",
+            "valid",
+        ] {
+            let mut a = quiet_app();
+            crate::core_status::preview_index(&mut a, "absent");
+            match field {
+                "offline" => {
+                    a.reads.get_mut("ui.network.offline").unwrap().data["offline"] = json!(true)
+                }
+                "valid" => {}
+                _ => a.onboarding.node.status[field] = Value::Null,
+            }
+            enable_index(&mut a);
+            enable_index(&mut a);
+            assert_eq!(
+                a.pending
+                    .values()
+                    .filter(|(_, kind, _)| kind == "ui.node.enable_txindex")
+                    .count(),
+                usize::from(field == "valid")
+            );
+        }
+    }
+
+    #[test]
+    fn local_search_is_bound_to_the_folder_and_ignores_stale_results() {
+        let mut a = quiet_app();
+        onboarding::enter_welcome_with(&mut a, false);
+        a.onboarding.step = 1;
+        onboarding::choose_existing(&mut a);
+        onboarding::choose_protocol(&mut a, BackendKind::BitcoinRpc);
+        set_text(&mut a.onboarding.form.backend_name, "my-core");
+        let folder = std::env::temp_dir()
+            .join("Core data")
+            .to_string_lossy()
+            .to_string();
+        // Consume the automatic default-folder result before simulating folder picks.
+        crate::app::tests::drop_answers(&mut a);
+        let id = a
+            .pending
+            .iter()
+            .find(|(_, (_, kind, _))| kind == crate::core_rpc::FILES)
+            .unwrap()
+            .0
+            .clone();
+        answer(
+            &mut a,
+            &id,
+            crate::core_rpc::FILES,
+            json!({"candidates":[]}),
+        );
+        a.pump();
+        assert_eq!(
+            a.onboarding.form.backend_url.text,
+            crate::core_rpc::default_url("main")
+        );
+        let data = json!({"candidates":[{"network":"main","auth_source":"basic","url":"http://127.0.0.1:9888","credential_ref":"local-core:1"}]});
+        for stale in [true, false] {
+            search(&mut a, Some(folder.clone()));
+            assert_eq!(a.sent.last().unwrap().1, json!({"core_folder":folder}));
+            crate::app::tests::drop_answers(&mut a);
+            let id = a
+                .pending
+                .iter()
+                .find(|(_, (_, kind, _))| kind == crate::core_rpc::FILES)
+                .unwrap()
+                .0
+                .clone();
+            if stale {
+                onboarding::rpc::endpoint_changed(&mut a);
+            }
+            answer(&mut a, &id, crate::core_rpc::FILES, data.clone());
+            a.pump();
+            assert_eq!(a.onboarding.form.detected_ref().is_some(), !stale);
+        }
+        let args = a
+            .onboarding
+            .form
+            .complete_args(BackendMode::Custom, 0, "FIFO");
+        assert_eq!(args["backend"]["name"], "my-core");
+        assert_eq!(args["backend"]["core_folder"], folder);
+        assert_eq!(args["backend"]["credential_ref"], "local-core:1");
+        assert!(onboarding::rpc::needs_test(&a));
+        onboarding::submit(&mut a);
+        assert_eq!(
+            a.sent.last().unwrap(),
+            &(
+                "ui.backends.bitcoinrpc.test".into(),
+                json!({"credential_ref":"local-core:1","core_folder":folder})
+            )
+        );
+
+        assert!(args["backend"].get("cookiefile").is_none());
+    }
 
     #[test]
     fn background_and_sign_in_are_separate_explicit_choices() {

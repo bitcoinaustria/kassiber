@@ -177,11 +177,11 @@ const DAEMON_READ_KINDS: &str = "
     ui.attachments.list ui.attachments.open ui.wallets.list ui.wallets.keys ui.wallets.utxos ui.sources.coverage
     ui.sources.groups
     ui.wallets.groups.activity ui.wallets.groups.list ui.wallets.groups.options
-    ui.wallets.checkpoints.list
+    ui.wallets.checkpoints.list ui.wallets.checkpoints.activity
     ui.wallets.addresses
     ui.transactions.signatures ui.wallets.signers
     ui.privacy_hygiene.snapshot ui.wallets.identify ui.loans.list ui.loans.review
-    ui.backends.list ui.backends.options ui.backends.public_defaults
+    ui.backends.list ui.backends.options ui.backends.public_defaults ui.backends.core_files
     ui.backends.settings.list
     ui.reports.privacy_hygiene ui.reports.privacy_mirror ui.reports.key_exposure
     ui.reports.psbt_privacy ui.reports.private_origins ui.reports.explain_capital_gain
@@ -263,7 +263,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.profiles.create ui.profiles.rename
     ui.profiles.switch ui.rates.kraken_csv.import ui.rates.history.fetch ui.rates.rebuild
     ui.maintenance.configure ui.maintenance.run ui.freshness.configure
-    ui.network.offline.set ui.node.location ui.node.login ui.node.start ui.node.stop
+    ui.network.offline.set ui.node.location ui.node.login ui.node.start ui.node.enable_txindex ui.node.stop
     ui.freshness.run ui.freshness.cancel ui.freshness.pause
     ui.freshness.resume ui.workspace.freshness.run ui.workspace.create
     ui.workspace.rename ui.wallets.create ui.wallets.import_file ui.wallets.inbox_apply

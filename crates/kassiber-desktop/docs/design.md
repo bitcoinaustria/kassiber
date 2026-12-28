@@ -47,6 +47,29 @@ nothing here imports another system's colours or components.
 Numbers in columns are right-aligned with tabular figures. Arrows between names are `→`
 (`route::arrows` for daemon text).
 
+## Motion
+
+The moves live in `src/ui/motion.rs`. Use one of those before writing another.
+
+| Move | Where |
+| --- | --- |
+| `give` | anything pressable sinks a little while held |
+| `lit`, `ui::segmented` | the highlight glides to the option just picked (nav, ranges, segments) |
+| `glyph`, `check`, `ui::check_box` | an icon swaps for another; a check writes itself |
+| `figure` | a main figure's digits roll to the new value |
+| `trace`, `arrive` | a chart line draws itself for another range; its dots land as it passes |
+| `outlast`, `late` | figures asked again stand while a quick answer is on its way; the skeleton only shows for a slow one |
+| `rise`, `unfold`, `turned` | a toast, a section, a menu's chevron |
+
+- Motion answers a press or shows what changed. A page that opens or fills in is simply there.
+- An answer nobody pressed for lands at once, unless its read is in `FIGURES` (`src/app.rs`): then the
+  figures on screen move to it. Add a page's read there when its figures should roll. When more
+  than two book refreshes land within ten seconds, the rest land at once.
+- A hidden amount is gone in the same frame. Nothing private fades out.
+- Give the renderer a target and keep no per-frame state: an idle window draws no frames, and
+  Reduce Motion works by itself.
+- Keys are unique per window: derive a moving part's key from its owner's.
+
 ## Before calling a screen done
 
 Render it and look, at 1440x900, 2560x1440 and 1024x768, dark and light, English and German
