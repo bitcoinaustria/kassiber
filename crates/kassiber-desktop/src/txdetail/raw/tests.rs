@@ -261,7 +261,7 @@ fn import_original_expands_in_place_and_drops_private_rows_on_lock() {
         let id = a
             .pending
             .iter()
-            .find(|(_, (tag, _, _))| *tag == originals::TAG)
+            .find(|(_, (tag, k, _))| *tag == originals::TAG && k == kind)
             .unwrap()
             .0
             .clone();
@@ -315,6 +315,23 @@ fn import_original_expands_in_place_and_drops_private_rows_on_lock() {
     assert_eq!(rt.state.sent[1].0, "ui.attachments.preview_original");
     assert_eq!(rt.state.sent[1].1["transaction"], "row");
     assert_eq!(rt.state.sent[1].1["expected_scope"]["profile_id"], "p");
+    // Complete an export while the original is still loading. Its reply
+    // must not cancel the pending preview or consume the highlighted rows.
+    rt.update(|a, _| {
+        let serial = a.detail.open.as_ref().unwrap().serial;
+        originals::request(
+            a,
+            serial,
+            "ui.attachments.export_evidence",
+            &json!({"batch":"b","sha256":"sha"}),
+            json!({"path":"example.csv"}),
+        );
+        deliver(a, "ui.attachments.export_evidence", json!({}));
+        assert_eq!(
+            a.toasts.last().unwrap().title,
+            crate::i18n::t("transactions:original.saved")
+        );
+    });
     rt.update(|a,_|deliver(a,"ui.attachments.preview_original",json!({"header":["ID","Amount"],"start":1,"end":2,"total":2,"matched":1,"rows":[{"number":2,"cells":["other","2"],"hit":false},{"number":3,"cells":["match","1"],"hit":true}]})));
     for _ in 0..3 {
         rt.frame(1. / 60.);
@@ -355,7 +372,7 @@ fn import_original_expands_in_place_and_drops_private_rows_on_lock() {
     rt.click("txd-src-toggle");
     rt.frame(1. / 60.);
     assert!(rt.find("txd-src-list").is_none());
-    assert_eq!(rt.state.sent.len(), 3);
+    assert_eq!(rt.state.sent.len(), 4);
     rt.update(|a, _| {
         let to = a.detail.open.as_ref().unwrap().target(Value::Null);
         originals::read(a, &to);

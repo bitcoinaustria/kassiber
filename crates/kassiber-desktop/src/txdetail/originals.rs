@@ -23,6 +23,7 @@ const RESTORE: &str = "ui.attachments.restore_original";
 pub(super) struct State {
     list: Value,
     reading: Option<Ticket>,
+    preview: Option<Ticket>,
     pending: Option<Ticket>,
     restoring: Option<String>,
     expanded: bool,
@@ -41,8 +42,10 @@ impl State {
         self.page = Value::Null;
         self.failed = false;
         self.selected = None;
-        self.pending = None;
-        self.restoring = None;
+        self.preview = None;
+        if self.restoring.take().is_some() {
+            self.pending = None;
+        }
         self.reveal = false;
         true
     }
@@ -94,23 +97,27 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
     }
     let Some(o) = app.detail.open.as_deref().filter(|o| {
         o.visible_in_book(app)
-            && o.originals
-                .pending
-                .as_ref()
-                .is_some_and(|ticket| ticket.answers(app))
+            && (if r.kind == PREVIEW {
+                &o.originals.preview
+            } else {
+                &o.originals.pending
+            })
+            .as_ref()
+            .is_some_and(|ticket| ticket.answers(app))
     }) else {
         return;
     };
     let to = o.target(Value::Null);
     let st = &mut app.detail.open.as_mut().unwrap().originals;
-    st.pending = None;
-    let restoring = st.restoring.take();
     if r.kind == PREVIEW {
+        st.preview = None;
         st.failed = r.error.is_some();
         st.page = r.data.clone();
         st.reveal = true;
         return;
     }
+    st.pending = None;
+    let restoring = st.restoring.take();
     if r.error.is_some() {
         app.toast(
             ToastTone::Error,
@@ -147,7 +154,7 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
     }
 }
 
-fn request(app: &mut App, serial: u64, kind: &str, item: &Value, extras: Value) {
+pub(super) fn request(app: &mut App, serial: u64, kind: &str, item: &Value, extras: Value) {
     let Some(o) = app
         .detail
         .open
@@ -165,8 +172,17 @@ fn request(app: &mut App, serial: u64, kind: &str, item: &Value, extras: Value) 
     if let Some(extra) = extras.as_object() {
         args.as_object_mut().unwrap().extend(extra.clone());
     }
-    let ticket = app.send_ticket(kind, args, TAG);
+    // A slow preview must not hold back the save confirmation.
+    let ticket = if kind == PREVIEW {
+        app.send_independent(kind, args, TAG).1
+    } else {
+        app.send_ticket(kind, args, TAG)
+    };
     let st = &mut app.detail.open.as_mut().unwrap().originals;
+    if kind == PREVIEW {
+        st.preview = Some(ticket);
+        return;
+    }
     st.pending = Some(ticket);
     st.restoring = if kind == RESTORE {
         item["sha256"].as_str().map(str::to_owned)
@@ -378,7 +394,7 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open) -> Option<El> {
                         .color(tk.muted_fg)
                         .wrap(),
                 );
-            } else if st.pending.is_some() {
+            } else if st.preview.is_some() {
                 preview = preview.child(ui::loading(tk.r(1.), tk.muted_fg));
             } else {
                 preview =
