@@ -181,7 +181,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.wallets.addresses
     ui.transactions.signatures ui.wallets.signers
     ui.privacy_hygiene.snapshot ui.wallets.identify ui.loans.list ui.loans.review
-    ui.backends.list ui.backends.options ui.backends.public_defaults
+    ui.backends.list ui.backends.options ui.backends.public_defaults ui.backends.core_files
     ui.backends.settings.list
     ui.reports.privacy_hygiene ui.reports.privacy_mirror ui.reports.key_exposure
     ui.reports.psbt_privacy ui.reports.private_origins ui.reports.explain_capital_gain

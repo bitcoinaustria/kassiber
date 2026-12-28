@@ -1070,7 +1070,9 @@ other sensitive local-data changes, encrypted databases require
 
 `ui.backends.options` returns safe backend setup choices for desktop forms. It
 lists configured backend names, kinds, chain/network metadata, presence flags,
-and default state, but does not expose exact endpoint URLs or tokens.
+and default state, but does not expose exact endpoint URLs or tokens. The
+reserved Bitcoin Core name and supervisor endpoint together yield a
+`managed_core` flag so wallet pickers can identify the internal node.
 `ui.backends.create` / `ui.backends.update` can mark a backend with
 `silent_payments=true` and store either `silent_payment_scan_file` for a local
 scanner result or `silent_payment_scan_path` for an explicitly selected
@@ -1078,19 +1080,36 @@ server-assisted scanner API. The file/path values are backend config, not
 normal safe output fields. Desktop forms may send replacement values, but
 `ui.backends.list` / `ui.backends.options` expose only the safe capability bit
 and presence-style metadata, never the saved scanner path itself.
-`ui.backends.detect_core` probes common local Bitcoin Core RPC endpoints with
+`ui.backends.core_files` is a desktop-only local read for Core setup.
+It checks the default directories or the optional `core_folder` and returns
+unverified `candidates` with a loopback URL, network, authentication source,
+and an editable cookie path or opaque Basic login reference. It never opens
+the cookie file or connects to a server. Selecting Core uses this request.
+The desktop tests the chosen configuration only on explicit confirmation.
+
+The separate `ui.backends.detect_core` action probes common local Bitcoin Core RPC endpoints with
 default cookie-file locations plus local `bitcoin.conf` RPC settings and
 returns candidate URL/network/auth-source metadata without cookie contents.
 When `bitcoin.conf` contains `rpcuser`/`rpcpassword`, the daemon may use those
 credentials internally to prove reachability, but the response does not include
 the username or password. Basic-auth and cookie-file candidates include an opaque
-`credential_ref` for local probing or explicit backend creation. Creation
-re-resolves current local configuration, binds the candidate's endpoint/network,
-and removes conflicting authentication fields. References exclude passwords
-and are not a session credential cache. Renderer-supplied cookiefile
-probes and desktop-created Bitcoin Core cookiefile backends are constrained to
-default `~/.bitcoin/**/.cookie` paths and loopback RPC URLs. Basic auth can also
-be entered explicitly. `ui.backends.bitcoinrpc.test` probes
+`credential_ref` for local probing, creation, update or onboarding. An
+optional `core_folder` restricts discovery to a selected data folder. Saving
+re-resolves the current configuration, checks the endpoint and network and
+removes conflicting authentication fields. For a custom Bitcoin Core backend,
+`ui.onboarding.complete` also accepts `backend.cookiefile` or both
+`backend.username` and `backend.password`. The three login modes are mutually
+exclusive. Older clients may omit the login and complete it in Settings.
+A Bitcoin Core name conflict reports `details.field = backend_name` and may
+include an unused `details.suggestion`. The client must still submit the
+new name for validation.
+References exclude passwords
+and are not a session credential cache. Renderer-supplied `config.cookiefile`
+paths for tests and desktop-created Bitcoin Core backends require a direct
+loopback RPC URL without a proxy and a `.cookie` file in a [Core data folder](backends.md). Outside the
+platform defaults the file must sit beside `blocks` and `chainstate`. Settings
+receives only `has_cookiefile` for a saved path. Basic auth can also be
+entered explicitly. `ui.backends.bitcoinrpc.test` probes
 a saved or inline Core RPC backend with `getblockchaininfo`, `getnetworkinfo`,
 wallet RPC, `getblockfilter` and `getindexinfo`. It reports `tip_ready`,
 `verification_progress` (fraction), `best_block_time`, peer count, pruning,
