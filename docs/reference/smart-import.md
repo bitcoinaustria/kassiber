@@ -96,7 +96,10 @@ While the receipt is available, you can answer the first three directly in
 Review. **Review in Smart Import** opens the longer list without importing
 again. The receipt lists up to 50 questions per file.
 If the import held back more rows, a separate link opens the transaction
-review queue. When the receipt is gone, use **Tools** in Review
+review queue. Review hides this link when a fresh check confirms that
+no transactions in the book still have review status. The original receipt
+cannot identify individual decisions beyond its first 50 rows.
+When the receipt is gone, use **Tools** in Review
 to open the transaction review queue across all dates.
 
 ### Rows the book already has

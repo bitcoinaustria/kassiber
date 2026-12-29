@@ -2117,6 +2117,14 @@ fn drop_target(tk: &Tk, page: El, over: bool) -> El {
     )
 }
 
+pub(crate) fn review_overflow(app: &App) -> bool {
+    let st = &app.wallets.imports.inbox;
+    st.rows()
+        .iter()
+        .filter_map(|i| st.results.get(&i.key())?.as_ref())
+        .any(|e| e.held > e.held_rows.len())
+}
+
 /// Review can answer the first three questions on the Smart Import receipt.
 /// The full receipt and undo stay on the original page.
 pub(crate) fn review_card(app: &App, tk: &Tk) -> Option<El> {
@@ -2127,11 +2135,7 @@ pub(crate) fn review_card(app: &App, tk: &Tk) -> Option<El> {
     let rows = st.held();
     // The receipt lists at most 50 questions per file. Further rows may
     // already have been answered elsewhere, so link to the live queue.
-    let more = st
-        .rows()
-        .iter()
-        .filter_map(|i| st.results.get(&i.key())?.as_ref())
-        .any(|e| e.held > e.held_rows.len());
+    let more = review_overflow(app) && !app.review.rv.review_queue_empty(app);
     if rows.is_empty() && !more {
         return None;
     }

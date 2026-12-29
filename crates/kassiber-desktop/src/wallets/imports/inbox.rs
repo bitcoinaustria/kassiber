@@ -28,7 +28,7 @@ mod summary;
 mod tests;
 
 pub(super) use list::{dropping, view};
-pub(crate) use list::{dropping_on_list, review_card};
+pub(crate) use list::{dropping_on_list, review_card, review_overflow};
 pub(super) use scenes::*;
 
 const KIND: &str = "ui.wallets.inbox_preview";

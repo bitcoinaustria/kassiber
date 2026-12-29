@@ -315,6 +315,8 @@ pub struct Review {
     pub readiness: CoreReadiness,
     blockers_ticket: Option<Ticket>,
     blockers_generation: u64,
+    queue_ticket: Option<Ticket>,
+    queue_empty: bool,
     /// Stable across row reorders, fresh on remount. Rune exposes widget keys to assistive technology.
     pub row_keys: std::hash::RandomState,
     pub q: Quarantine,
@@ -342,6 +344,12 @@ pub struct Review {
 }
 
 impl Review {
+    pub(crate) fn review_queue_empty(&self, app: &App) -> bool {
+        self.queue_empty
+            && self.blockers_generation == app.book_generation
+            && app.review.scope == app.expected_scope().to_string()
+    }
+
     pub fn card(&self, key: &str) -> Option<&Card> {
         self.cards.get(key)
     }
@@ -453,6 +461,15 @@ pub fn mount(app: &mut App) {
 }
 
 fn load_blockers(app: &mut App) {
+    // Excluded imports can need review even with clean journals. Only a
+    // capped receipt needs an independent check of the transaction queue.
+    let queue = crate::wallets::imports::review_overflow(app).then(|| {
+        app.send_ticket(
+            "ui.transactions.list",
+            json!({"period":"all","status":"review","limit":1,"expected_scope":app.expected_scope()}),
+            "review.import_queue",
+        )
+    });
     let ticket = app.send_ticket(
         "ui.report.blockers.snapshot",
         json!({"expected_scope":app.expected_scope()}),
@@ -460,6 +477,8 @@ fn load_blockers(app: &mut App) {
     );
     let r = &mut app.review.rv;
     r.blockers_generation = app.book_generation;
+    r.queue_ticket = queue;
+    r.queue_empty = false;
     r.readiness = CoreReadiness::Checking;
     r.blockers_ticket = Some(ticket);
 }
@@ -738,6 +757,24 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
+        "review.import_queue" => {
+            if app
+                .review
+                .rv
+                .queue_ticket
+                .as_ref()
+                .is_some_and(|t| t.answers(app))
+                && app.review.rv.blockers_generation == app.book_generation
+                && app.review.scope == app.expected_scope().to_string()
+            {
+                let review = rv(app);
+                review.queue_ticket = None;
+                review.queue_empty = r.kind == "ui.transactions.list"
+                    && r.error.is_none()
+                    && r.data["total"].as_u64() == Some(0)
+                    && r.data["txs"].as_array().is_some_and(Vec::is_empty);
+            }
+        }
         "review.blockers" => {
             let scope = app.expected_scope().to_string();
             if app
