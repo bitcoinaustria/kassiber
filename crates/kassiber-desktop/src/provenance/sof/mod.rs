@@ -1629,7 +1629,7 @@ pub fn run_assembly(app: &mut App, notify: bool) {
     if send(
         app,
         "ui.source_funds.assemble",
-        json!({"target_transaction": target, "max_passes":16}),
+        json!({"target_transaction": target, "max_passes": 16, "attestation_wallets": true}),
         if notify {
             "provenance.sof.assemble"
         } else {
@@ -1638,6 +1638,20 @@ pub fn run_assembly(app: &mut App, notify: bool) {
     ) {
         app.provenance.sof.busy.insert("assemble");
         sent_from(app, "assemble");
+    }
+}
+
+/// Not a gap in history: the observer never recorded which inputs were its own, and Kassiber
+/// cannot read the wallet again by itself. The notification center keeps it until an assembly
+/// connects them.
+pub(crate) fn rescan_needed(app: &mut App, payments: usize, notify: bool) {
+    let title = t("sourceFunds:toast.rescanNeeded");
+    let body = tc("sourceFunds:toast.rescanNeededBody", payments, &[]);
+    let at = app.clock;
+    app.shell
+        .note(&title, Some(body.clone()), ToastTone::Warning, at);
+    if notify {
+        app.toast(ToastTone::Warning, &title, Some(body), Some("sof"));
     }
 }
 
@@ -1672,20 +1686,19 @@ fn on_assembled(app: &mut App, r: &Reply, notify: bool) {
         c.assembled = Some(d.clone());
     }
     if missing > 0 && reviewed == 0 {
-        // Not a gap in history: the observer never recorded which inputs were its own. The
-        // notification center keeps it until an assembly connects them.
-        let at = app.clock;
-        app.shell.note(
-            &t("sourceFunds:toast.rescanNeeded"),
-            Some(tc("sourceFunds:toast.rescanNeededBody", missing, &[])),
-            ToastTone::Warning,
-            at,
-        );
-        if notify {
+        let wallets = (d["chain_attestation_wallets"]
+            .as_object()
+            .into_iter()
+            .flatten())
+        .map(|(id, count)| (id.clone(), count.as_u64().unwrap_or(1) as usize))
+        .collect();
+        if !crate::wallets::upkeep::complete(app, wallets) {
+            rescan_needed(app, missing, notify);
+        } else if notify {
             app.toast(
-                ToastTone::Warning,
-                &t("sourceFunds:toast.rescanNeeded"),
-                Some(tc("sourceFunds:toast.rescanNeededBody", missing, &[])),
+                ToastTone::Info,
+                &t("sourceFunds:toast.completing"),
+                Some(t("sourceFunds:toast.completingBody")),
                 Some("sof"),
             );
         }

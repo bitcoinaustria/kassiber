@@ -92,6 +92,7 @@ pub fn execute(
     let scope =
         source_funds_suggest::scope(conn, &profile_id, &text(&result, "target_transaction_id"))?;
     let mut missing = std::collections::BTreeSet::new();
+    let mut wallets = BTreeMap::<String, usize>::new();
     for row in &inputs.report.active {
         let raw = source_funds_assembly::mapping(value(row, "raw_json"));
         let authoritative =
@@ -102,16 +103,24 @@ pub fn execute(
             && get(&raw, "observer_owned_scripts").is_none()
             && matches!(value(&raw,"vin"),Value::List(v) if !v.is_empty())
             && scope.contains(&text(row, "id"))
+            && missing.insert(text(row, "id"))
         {
-            missing.insert(text(row, "id"));
+            *wallets.entry(text(row, "wallet_id")).or_default() += 1;
         }
     }
-    Ok(dict([
+    let mut assembled = dict([
         ("target_transaction_id",value(&result,"target_transaction_id").clone()),
         ("passes",Value::Int(passes.into())),("inserted",Value::Int(inserted.into())),
         ("auto_reviewed",Value::Int(reviewed.into())),("awaiting_manual_review",value(&result,"skipped").clone()),
         ("methods",dict(methods.into_iter().map(|(k,v)|(k,Value::Int(v.into()))))),
         ("chain_attestation_missing",Value::List(missing.into_iter().map(s).collect())),
         ("policy",s("Assembly derives exact edges from unambiguous synced transaction inputs/outputs and source-qualified Lightning payment hashes, plus canonical transaction scope, reviewed-pair matches, and effective custody-component allocations. Unreviewed N:M pro-rata allocations, provider ids, weak hints, chain observations, privacy boundaries, and root-source evidence remain manual review items.")),
-    ]))
+    ]);
+    // Which wallets a full scan would have to read, and for how many of these. Only the app
+    // asks: the plain answer keeps its shape.
+    if truthy(value(raw, "attestation_wallets")) {
+        let wallets = wallets.into_iter().map(|(k, v)| (k, Value::Int(v.into())));
+        replace(&mut assembled, "chain_attestation_wallets", dict(wallets));
+    }
+    Ok(assembled)
 }

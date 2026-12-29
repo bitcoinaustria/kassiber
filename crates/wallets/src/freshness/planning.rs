@@ -453,10 +453,11 @@ impl Plan {
         })
     }
 
-    /// The plan syncs one wallet's on-chain history and nothing beside it.
+    /// The plan syncs one wallet's on-chain history and nothing beside it. A
+    /// full scan asks the same server for more of the same; the caller only
+    /// lets a wallet that is due have one.
     pub(super) fn only_onchain_wallet(&self) -> bool {
         self.request.wallets_sync
-            && !self.request.force_full
             && self.request.journals == Some(false)
             && matches!(self.captured.wallets.as_slice(), [wallets] if wallets.len() == 1)
             && matches!(self.captured.specs.as_slice(), [specs]

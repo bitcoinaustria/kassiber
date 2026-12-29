@@ -56,15 +56,17 @@ impl Daemon {
 }
 
 /// Refuses a sync nobody asked for once neither the wallet's switch nor its
-/// being due covers this wallet on this server any more.
+/// being due covers this wallet on this server any more. A `full` one only a
+/// wallet that is due gets.
 pub(crate) fn granted(
     book: &mut dyn Book,
     wallet: Option<&Value>,
     binding: &Value,
+    full: bool,
 ) -> Result<(), AppError> {
     let wallet = wallet.map(py_str).unwrap_or_default();
     let binding = py_str(binding);
-    if book.live_updates()?.covers(&wallet, &binding)
+    if !full && book.live_updates()?.covers(&wallet, &binding)
         || (book.wallets_due()?.iter()).any(|due| due.wallet == wallet && due.binding == binding)
     {
         return Ok(());
@@ -97,6 +99,7 @@ pub(crate) fn handle(daemon: &mut Daemon, args: Option<&Value>, id: &RequestId) 
             dict([
                 ("wallet", s(due.wallet.as_str())),
                 ("binding", s(due.binding.as_str())),
+                ("full", Value::Bool(due.full)),
             ])
         })
         .collect();

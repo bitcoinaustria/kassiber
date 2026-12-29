@@ -5,7 +5,7 @@
 //! sync a live update does: pages stay readable beside it, it ends for anything the user does,
 //! and it leaves nothing behind unless it succeeds. So nothing here has to block or tell.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use rune::Tx;
@@ -24,6 +24,11 @@ const LONGEST: f64 = 3600.0;
 pub struct State {
     /// Wallet id and binding, most overdue first.
     due: Vec<(String, String)>,
+    /// Those whose whole history has to be read again.
+    full: BTreeSet<String>,
+    /// How many payments of each wallet source of funds cannot follow until its history is read
+    /// again. The next list says for which of them Kassiber does that.
+    incomplete: BTreeMap<String, usize>,
     /// When and for which state of the book the list was asked for.
     looked: Option<(f64, u64)>,
     list: Option<Ticket>,
@@ -41,6 +46,8 @@ struct Turn {
     from: f64,
     /// Why the last one failed.
     why: String,
+    /// The quick sync cannot work any more: the next one reads the whole history.
+    full: bool,
 }
 
 fn active(a: &App) -> bool {
@@ -88,8 +95,9 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
         return false;
     };
     let id = id.clone();
+    let full = up.full.contains(&id) || up.turns.get(&id).is_some_and(|turn| turn.full);
     let args = json!({"wallet": id, "expected_wallet_id": id, "live_binding": binding,
-        "force_full": false, "process_journals": false, "expected_scope": a.expected_scope()});
+        "force_full": full, "process_journals": false, "expected_scope": a.expected_scope()});
     let (request, ticket) = a.send_ticket_id(SYNC, args, "wallets.upkeep.sync");
     a.wallets.upkeep.sync = Some((id, request, ticket));
     true
@@ -104,10 +112,20 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
                 Some((text("wallet")?, text("binding")?))
             };
             let due = r.data["due"].as_array().into_iter().flatten();
+            let full = (due.clone())
+                .filter(|row| row["full"] == true)
+                .filter_map(|row| row["wallet"].as_str().map(str::to_owned))
+                .collect();
             let due: Vec<_> = due.filter_map(row).collect();
             let up = &mut a.wallets.upkeep;
+            up.full = full;
             up.turns.retain(|id, _| due.iter().any(|(d, _)| d == id));
             (up.list, up.due) = (None, due);
+            let mut left = std::mem::take(&mut up.incomplete);
+            left.retain(|wallet, _| !up.full.contains(wallet));
+            if !left.is_empty() {
+                crate::provenance::sof::rescan_needed(a, left.values().sum(), false);
+            }
         }
         "wallets.upkeep.sync" if up.sync.as_ref().is_some_and(|(.., t)| t.answers(a)) => {
             let (id, ..) = a.wallets.upkeep.sync.take().expect("answered");
@@ -122,11 +140,18 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
                     turn.failures += 1;
                     turn.from = clock + LOOK;
                     turn.why.clear();
+                    turn.full = false;
                     a.refresh_reads();
                 }
                 // The user wanted something else first.
                 live::Outcome::Ended => {
                     up.turns.entry(id).or_default().from = clock + PAUSE;
+                }
+                live::Outcome::Failed(_)
+                    if rebuild(r) && !up.turns.get(&id).is_some_and(|turn| turn.full) =>
+                {
+                    let turn = up.turns.entry(id).or_default();
+                    (turn.full, turn.from) = (true, clock);
                 }
                 live::Outcome::Failed(why) => {
                     let turn = up.turns.entry(id).or_default();
@@ -141,6 +166,25 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
         }
         _ => {}
     }
+}
+
+/// The stored sync state cannot be read any more.
+fn rebuild(r: &Reply) -> bool {
+    [&r.error_detail, &r.data["results"][0]]
+        .iter()
+        .any(|answer| answer["code"] == "observer_state_rebuild_required")
+}
+
+/// Source of funds lacks what a full scan records. Whether Kassiber looks after it; the user
+/// hears of it only when it cannot.
+pub(crate) fn complete(a: &mut App, payments: BTreeMap<String, usize>) -> bool {
+    if !active(a) || payments.is_empty() {
+        return false;
+    }
+    let up = &mut a.wallets.upkeep;
+    up.looked = None;
+    up.incomplete = payments;
+    true
 }
 
 /// Whether Kassiber is still taking care of this failed source, so the user need not hear of it.
@@ -256,6 +300,65 @@ mod tests {
         a.clock += 901.0;
         step(&mut a);
         assert!(a.sent.len() > sent);
+    }
+
+    /// A sync state that cannot be read any more: the next attempt reads the whole history, at
+    /// once and without a word. The daemon may also say so itself.
+    #[test]
+    fn a_wallet_the_quick_sync_cannot_heal_is_read_in_full() {
+        let mut a = due();
+        step(&mut a);
+        assert_eq!(last(&a).1["force_full"], false);
+        let broken = json!({"results": [{"status": "error", "message": "Rebuild",
+            "code": "observer_state_rebuild_required"}]});
+        respond(&mut a, SYNC, broken.clone());
+        assert!(handles(&a, &failed()));
+        step(&mut a);
+        assert_eq!(
+            (last(&a).0, &last(&a).1["force_full"]),
+            (SYNC, &json!(true))
+        );
+        // Should even that not help, it is a failure like any other.
+        respond(&mut a, SYNC, broken);
+        assert_eq!(a.wallets.upkeep.turns["w"].failures, 1);
+
+        let mut a = live::test_wallet();
+        step(&mut a);
+        let row = json!({"wallet": "w", "binding": "b1", "full": true});
+        respond(&mut a, KIND, json!({"wallets": [], "due": [row]}));
+        step(&mut a);
+        assert_eq!(
+            (last(&a).0, &last(&a).1["force_full"]),
+            (SYNC, &json!(true))
+        );
+    }
+
+    /// Source of funds asks for a full scan: the user hears of it only when Kassiber cannot
+    /// make one.
+    #[test]
+    fn missing_input_records_are_kassibers_job_first() {
+        let missing = |wallet: &str| BTreeMap::from([(wallet.to_owned(), 3)]);
+        // A scan of another wallet does not help this one.
+        for (due, told) in [(Some("w"), 0), (Some("other"), 1), (None, 1)] {
+            let mut a = live::test_wallet();
+            step(&mut a);
+            respond(&mut a, KIND, json!({"wallets": [], "due": []}));
+            a.shell.book = Some("p".into());
+            let before = a.shell.recent.len();
+            assert!(complete(&mut a, missing("w")));
+            step(&mut a);
+            assert_eq!(last(&a).0, KIND, "asked at once");
+            let row = |id| json!({"wallet": id, "binding": "b1", "full": true});
+            let rows: Vec<_> = due.into_iter().map(row).collect();
+            respond(&mut a, KIND, json!({"wallets": [], "due": rows}));
+            assert_eq!(a.shell.recent.len() - before, told, "{due:?}");
+        }
+        let mut a = live::test_wallet();
+        a.prefs.keep_current = false;
+        assert!(
+            !complete(&mut a, missing("w")),
+            "with the switch off it stays the user's"
+        );
     }
 
     #[test]
