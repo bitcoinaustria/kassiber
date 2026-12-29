@@ -46,13 +46,10 @@ pub(super) fn oriented<'a>(event: &'a Event, side: &str) -> Checked<(&'a Leg, &'
     })
 }
 
-pub(super) fn total(event: &Event, quote: &Leg, side: &str, total: &str) -> Checked<()> {
+pub(super) fn net(event: &Event, quote: &Leg, side: &str) -> Checked<PriceNumber> {
     let fee = event.fee.as_ref().map_or("0", |l| l.qty.as_str());
     let op = if trades::purchase(side)? { '+' } else { '-' };
-    equal(
-        &calc(&decimal(&quote.qty)?, op, &decimal(fee)?)?,
-        &decimal(unsigned(total)?)?,
-    )
+    calc(&decimal(&quote.qty)?, op, &decimal(fee)?)
 }
 
 pub(super) fn legs(event: &Event) -> Checked<(&Leg, &Leg)> {

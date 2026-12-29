@@ -80,6 +80,48 @@ fn prime_rewards_and_refunds_are_not_ordinary_deposits() {
 }
 
 #[test]
+fn prime_withdrawals_distinguish_expenses_from_transfers() {
+    let row = sample("coinbaseprime-deposit.csv")
+        .replace("activity type,", "activity type,activity title,");
+    for (title, kind) in [
+        ("Invoice Payment", "spend"),
+        ("Fee Adjustment", "spend"),
+        ("Transfer", "withdrawal"),
+        ("Repayment", "withdrawal"),
+        ("", "withdrawal"),
+    ] {
+        let file = row.replace("Deposit,", &format!("Withdrawal,{title},"));
+        let rows = read(Source::CoinbasePrime, &file).unwrap();
+        assert_eq!(rows[0].data["kind"], kind, "{title}");
+        assert_eq!(rows[0].data["direction"], "outbound");
+    }
+}
+
+#[test]
+fn sfox_independent_rounding_preserves_the_execution_and_fee() {
+    // The published sFOX Orders Report rounds its XLM sale total independently.
+    let header = sample("sfox-buy.csv").lines().next().unwrap();
+    let parse = |total: &str| {
+        read(Source::Sfox, &format!("{header},UnitPrice\nexample,Tue Jan 24 2023 01:47:06 GMT+0000 (Coordinated Universal Time),Sell,xlmusd,150.56406,xlm,usd,14.11887974,0.02823776,{total},0.09377324\n"))
+    };
+    let exact = parse("14.09064198").unwrap();
+    assert_eq!(exact[0].data["fiat_value"], "14.09064198");
+    for total in ["14.09064197", "14.09064199", "14.090641981"] {
+        assert_eq!(parse(total).unwrap()[0].data, exact[0].data);
+    }
+    for total in ["14.09064196", "14.090641970", "14.09", "-14.09064197"] {
+        assert!(parse(total).is_err(), "{total}");
+    }
+    let buy = sample("sfox-buy.csv").replace("20001", "20001.00000001");
+    assert_eq!(
+        read(Source::Sfox, &buy).unwrap()[0].data["fiat_value"],
+        "20001"
+    );
+    let tiny = buy.replace("20000,1,20001.00000001", "0.00000002,0.00000001,0.00000004");
+    assert!(read(Source::Sfox, &tiny).is_err());
+}
+
+#[test]
 fn directed_spot_orders_reject_a_negative_quantity_on_either_side() {
     for (source, file, base, quote) in [
         (
@@ -316,6 +358,28 @@ fn swap_references_and_leg_ids_follow_the_account_across_reordered_exports() {
     assert!(forward[0]
         .iter()
         .all(|id| id.is_string() && !forward[1].contains(id)));
+}
+
+#[test]
+fn cointracker_references_belong_to_the_wallet_on_the_reported_side() {
+    let header = "Date,Type,Transaction ID,Received Quantity,Received Currency,Sent Quantity,Sent Currency,Fee Amount,Fee Currency,Received Wallet,Sent Wallet";
+    for row in [
+        "2024-01-03,RECEIVE,batch,1,BTC,,,,,private-A,",
+        "2024-01-03,SEND,batch,,,1,BTC,,,,private-A",
+        "2024-01-03,TRADE,batch,1,BTC,20000,EUR,,,private-A,private-A",
+    ] {
+        let parse = |rows: &str| read(Source::CoinTracker, &format!("{header}\n{rows}\n"));
+        let other = row.replace("private-A", "private-B");
+        let both = parse(&format!("{row}\n{other}")).unwrap();
+        assert_eq!(both.len(), 2);
+        assert_ne!(both[0].data["txid"], both[1].data["txid"]);
+        assert_eq!(both[0].data["counterparty"], "CoinTracker");
+        assert!(!both[0].data.to_string().contains("private-A"));
+        assert!(parse(&format!("{row}\n{row}")).is_err());
+        assert!(parse(&row.replace("private-A", "")).is_err());
+    }
+    let ambiguous = "2024-01-03,TRADE,ref,1,BTC,20000,EUR,,,A,B";
+    assert!(read(Source::CoinTracker, &format!("{header}\n{ambiguous}\n")).is_err());
 }
 
 #[test]
