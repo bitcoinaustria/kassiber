@@ -563,6 +563,7 @@
     "stayCurrentLabel": "Wallets aktuell halten",
     "stayCurrentOn": "Kassiber synchronisiert im Hintergrund, nur mit Servern, die du gewählt hast.",
     "stayCurrentOff": "Wallets werden nur synchronisiert, wenn du es verlangst.",
+    "stayCurrentLive": "Nur Wallets mit Live-Updates werden von selbst synchronisiert.",
     "onScreenHeading": "Bildschirm & Zwischenablage",
     "clipboardLabel": "Zwischenablage nach dem Kopieren leeren",
     "clipboardOn": "Kopierte Werte werden nach 30 Sekunden gelöscht.",

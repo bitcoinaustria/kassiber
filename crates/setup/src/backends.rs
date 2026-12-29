@@ -743,6 +743,11 @@ fn delete(conn: &Connection, args: &Value, config: &Config) -> Result<Value> {
             let chain = shapes.get(&name).map_or("bitcoin", |(c, _)| c.as_str());
             let replacement = fallback(&remaining, &shapes, chain)?;
             set_setting(conn, "default_backend", &replacement)?;
+            // Kassiber took one it came with. That is not the user's choice
+            // (`GraphRuntime::chosen_default`).
+            if BUILTINS.contains(&replacement.as_str()) {
+                set_setting(conn, "default_backend_fallback", &replacement)?;
+            }
             replace(&mut payload, "default_backend", s(replacement));
         }
     }
@@ -789,6 +794,11 @@ fn set_default(conn: &Connection, args: &Value, config: &mut Config) -> Result<V
         return Err(AppError::new("conflict",format!("Backend '{name}' only exists as an environment override and cannot be stored as the canonical default")).with_hint("Create or import that backend into SQLite first, then run `kassiber backends set-default` again."));
     }
     set_setting(conn, "default_backend", &name)?;
+    conn.execute(
+        "DELETE FROM settings WHERE key='default_backend_fallback'",
+        [],
+    )
+    .map_err(sql_error)?;
     // The seeded default looks the same whether or not the user picked it, so
     // picking it is recorded.
     if setting(conn, "bootstrap_default_backend")?.is_some_and(|b| b.to_lowercase() == name) {

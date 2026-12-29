@@ -407,7 +407,11 @@ impl UiPrefs {
                 .take(MAX_PROFILES)
                 .map(|(k, v)| (k.clone(), v.into()))
                 .collect(),
-            keep_current: ui["walletsStayCurrent"].as_bool() != Some(false),
+            // Anything but a yes or no is no permission.
+            keep_current: match &ui["walletsStayCurrent"] {
+                Value::Null => true,
+                saved => saved == true,
+            },
             load_prices: ui["pricesFromKraken"].as_bool(),
             live_updates: ui["walletLiveUpdates"]
                 .as_object()
@@ -889,6 +893,15 @@ mod tests {
         doc.insert("schemaVersion".into(), json!(SCHEMA_VERSION));
         p.write(&mut doc);
         UiPrefs::read(&Value::Object(doc))
+    }
+
+    #[test]
+    fn only_a_missing_or_a_clear_yes_lets_wallets_sync_by_themselves() {
+        let read = |ui: Value| UiPrefs::read(&json!({"schemaVersion": 1, "ui": ui})).keep_current;
+        assert!(read(json!({})) && read(json!({"walletsStayCurrent": true})));
+        for unclear in [json!(false), json!("false"), json!(0), json!({})] {
+            assert!(!read(json!({ "walletsStayCurrent": unclear })));
+        }
     }
 
     #[test]

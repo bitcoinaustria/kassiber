@@ -170,8 +170,11 @@ fn quarantines(
     // full report covers every year whatever the request names, and holdings
     // of today on the cover need every transaction.
     let summary = name == "-summary-pdf";
-    let scoped = (austrian || summary || name == "-capital-gains-csv")
-        && !truthy(value(args, "include_snapshot"));
+    let gains = name == "-capital-gains-csv";
+    // The Austrian workbook and CSV always list today's holdings.
+    let holdings = truthy(value(args, "include_snapshot"))
+        || (austrian && (name.ends_with("-xlsx") || name.ends_with("-csv")));
+    let scoped = (austrian || summary || gains) && !holdings;
     let year = match value(args, "year") {
         Value::Null if austrian => return Ok(()),
         Value::Null => None,
@@ -195,6 +198,11 @@ fn quarantines(
     let months_end = last
         .map(|last| history::next(history::floor(last, "month")?, "month"))
         .transpose()?;
+    // The gains file takes the year its writer reads from the stored time.
+    let cut = match &year {
+        Some(_) if gains => Some(crate::tax_years::Cut::of(conn, profile)?),
+        _ => None,
+    };
     let mut blocking = Vec::new();
     for row in candidates {
         let at = text(&row, "occurred_at");
@@ -204,10 +212,11 @@ fn quarantines(
             }
             continue;
         }
-        let blocks = match (&year, months_end) {
-            (_, Some(end)) => kassiber_rates::time::parse(&at).is_none_or(|at| at < end),
-            (Some(year), None) => year.position(&at)? <= 0,
-            (None, None) => true,
+        let blocks = match (&year, months_end, &cut) {
+            (_, Some(end), _) => kassiber_rates::time::parse(&at).is_none_or(|at| at < end),
+            (Some(year), None, Some(cut)) => cut.year(&at)?.is_none_or(|at| at <= year.year),
+            (Some(year), None, None) => year.position(&at)? <= 0,
+            (None, None, _) => true,
         };
         if blocks {
             blocking.push(row);
@@ -1587,7 +1596,13 @@ mod tests {
         ] {
             refused(kind, r#"{"year":2025}"#);
             refused(kind, r#"{"year":2026}"#);
+        }
+        for kind in ["austrian_e1kv_pdf", "capital_gains_csv"] {
             written(kind, r#"{"year":2024}"#);
+        }
+        // These list today's holdings as well, which miss it.
+        for kind in ["austrian_e1kv_xlsx", "austrian_e1kv_csv"] {
+            refused(kind, r#"{"year":2024}"#);
         }
         for kind in ["pdf", "xlsx", "csv", "capital_gains_csv"] {
             refused(kind, "{}");
@@ -1770,8 +1785,18 @@ mod tests {
             .unwrap()
         };
         edit("1", "no-tax", "Not mine");
-        edit("2", "out", "Set aside: transaction in counts instead");
-        assert_eq!(shown(2024), (Value::Null, None));
+        for aside in [
+            "Set aside: transaction in counts instead",
+            "Auto-resolved: another wallet of this book holds the same transaction.",
+            "Auto-resolved overlapping wallet sources: duplicate excluded.",
+        ] {
+            conn.execute_batch(
+                "DELETE FROM transaction_edit_fields WHERE id='f2'; DELETE FROM transaction_edit_events WHERE id='2'",
+            )
+            .unwrap();
+            edit("2", "out", aside);
+            assert_eq!(shown(2024), (Value::Null, None), "{aside}");
+        }
         for year in [2025, 2026] {
             assert_eq!(
                 shown(year),

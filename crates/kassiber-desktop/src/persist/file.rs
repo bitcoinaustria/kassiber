@@ -179,6 +179,14 @@ pub fn read(path: &Path) -> Option<Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
+/// Whether there is a file, whatever it holds.
+pub fn present(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).map_or_else(
+        |error| error.kind() != std::io::ErrorKind::NotFound,
+        |_| true,
+    )
+}
+
 /// Atomically replaces the file with `doc` (owner-only folder and file).
 pub fn write(path: &Path, doc: &Value) -> Result<(), String> {
     let parent = path
