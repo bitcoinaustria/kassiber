@@ -4359,7 +4359,7 @@ mod tests {
         super::super::open(&mut app, None);
         super::super::picker::open_device(&mut app, "ledger");
         assert_eq!(st(&app).form.label.text, "Ledger");
-        super::super::open(&mut app, Some("binance"));
+        super::super::open(&mut app, Some("binance-api"));
         assert_eq!(st(&app).form.label.text, "Binance");
     }
 

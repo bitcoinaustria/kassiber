@@ -273,8 +273,8 @@ pub(super) fn adding(app: &App) -> bool {
     st(app).adding
 }
 
-/// Add tests a key that was not tested yet, and goes on by itself when the exchange confirms
-/// that it can only read. Otherwise the user reads the answer first.
+/// Add tests a key that was not tested yet, and goes on by itself when the test passes. A key
+/// the exchange reports as able to do more than read does not pass.
 pub(super) fn test_first(a: &mut App) -> bool {
     if tested(st(a)) {
         return false;
@@ -340,7 +340,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     error: Some(ErrorInfo::from_reply(&r.error_detail, Some(m))),
                 },
             });
-            if adding && tested(st(app)) && r.data["read_only"] == true {
+            if adding && tested(st(app)) {
                 crate::wallets::add::submit_setup(app);
             }
         }
@@ -1527,15 +1527,15 @@ mod test_reply_tests {
             .clone()
     }
 
-    /// One press on Add tests the key and adds it. A key the exchange says nothing about is
-    /// shown first; a refused one adds nothing.
+    /// One press on Add tests the key and adds it; a refused key adds nothing.
     #[test]
     fn adding_tests_the_key_first() {
         const TEST: &str = "ui.connections.exchange.test";
         const CREATE: &str = "ui.connections.exchange.create";
         for (reply, added) in [
             (Ok(json!({"ok": true, "read_only": true})), 1),
-            (Ok(json!({"ok": true, "read_only": null})), 0),
+            (Ok(json!({"ok": true, "read_only": null})), 1),
+            (Ok(json!({"ok": false})), 0),
             (Err("auth_error"), 0),
         ] {
             let mut app = quiet_app();
@@ -1558,11 +1558,6 @@ mod test_reply_tests {
             app.pump();
             assert!(!adding(&app));
             assert_eq!(count(&app, CREATE), added);
-            if added == 0 && tested(st(&app)) {
-                // The user read that the exchange does not say more, and adds it.
-                crate::wallets::add::submit_setup(&mut app);
-                assert_eq!((count(&app, TEST), count(&app, CREATE)), (1, 1));
-            }
         }
     }
 
