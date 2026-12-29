@@ -670,9 +670,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) -> bool {
                         if again {
                             comparison::preview(app);
                         }
-                        if form(app).tab != Tab::Scenarios {
-                            sale::settings_read(app, moved);
-                        }
+                        sale::settings_read(app, moved);
                     }
                 }
                 _ => {

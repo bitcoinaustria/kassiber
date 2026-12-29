@@ -149,7 +149,19 @@ pub(super) fn settings_read(a: &mut App, moved: bool) {
         state.result = Value::Null;
         state.ticket = None;
     }
-    if state.ticket.is_none() && !state.waits && (state.result.is_null() || state.error.is_some()) {
+    // Behind the scenarios it is calculated again once it is shown.
+    if form(a).tab != Tab::Scenarios {
+        ask_again(a);
+    }
+}
+
+/// Calculates what is missing or failed.
+pub(super) fn ask_again(a: &mut App) {
+    if let Some(state) = &mut form(a).sale
+        && state.ticket.is_none()
+        && !state.waits
+        && (state.result.is_null() || state.error.is_some())
+    {
         state.error = None;
         request_selected(a);
     }
@@ -896,6 +908,24 @@ mod tests {
                 .count()
         };
         assert_eq!(asked(&a), 1, "only the changed book is calculated again");
+
+        // Behind the scenarios the old figures go as well, and come back new with the tab.
+        let state = form(&mut a).sale.as_mut().unwrap();
+        (state.result, state.ticket) = (json!({"sale":{}}), None);
+        form(&mut a).tab = Tab::Scenarios;
+        a.book_generation += 1;
+        assert!(follow(&mut a));
+        crate::app::tests::drop_answers(&mut a);
+        let mut open = a.pending.iter();
+        let settings_id = open.find(|(_, (tag, _, _))| *tag == "reports.books.form_settings");
+        let id = settings_id.unwrap().0.clone();
+        crate::app::tests::answer(&mut a, &id, "ui.profiles.settings", settings(3));
+        a.pump();
+        assert!(form(&mut a).sale.as_ref().unwrap().result.is_null());
+        let sent = asked(&a);
+        show_tab(&mut a, Tab::Sale);
+        assert_eq!(asked(&a), sent + 1);
+        form(&mut a).tab = Tab::default();
 
         // The book's default year may move with it: that is not the user's choice.
         a.reports.report.year = None;
