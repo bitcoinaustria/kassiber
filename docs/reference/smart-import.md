@@ -564,8 +564,9 @@ should add no transactions.
 - The preview's overlap comparison allows 200,000 records, 400,000
   comparisons and 8,192 file pairs. Beyond that it stops suggesting files.
 - When comparing an import with the book, each matching pass allows up to
-  400,000 candidate pairs. The same limit applies separately to conflicting
-  amounts at the same instant. Exceeding either limit leaves the whole file
+  400,000 candidate pairs, including those rejected by time or reference.
+  The same limit applies separately when checking for conflicting amounts
+  at the same instant. Exceeding either limit leaves the whole file
   for review (`need: rows`, `detail.reason: limit`, no individual row).
   Export a shorter period and try again.
 - If `truncated` is true, some of the selection was not read or compared. The
