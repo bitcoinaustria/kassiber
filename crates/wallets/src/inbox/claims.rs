@@ -69,7 +69,7 @@ impl Claims {
             conn,
             &format!("SELECT t.id,t.wallet_id,t.occurred_at,t.direction,t.asset,t.amount,t.fee,t.amount_includes_fee,
                 t.kind,t.counterparty,t.external_id,t.pricing_external_ref,t.fiat_currency,
-                t.fiat_value_exact,t.raw_json,w.kind AS wallet_kind,
+                t.fiat_value_exact,t.raw_json,w.kind AS wallet_kind,w.label AS wallet_label,
                 (SELECT b.source_format FROM import_batch_transactions bt
                    JOIN import_batches b ON b.id=bt.batch_id
                    WHERE bt.transaction_id=t.id LIMIT 1) AS source_format
@@ -84,8 +84,7 @@ impl Claims {
             let wallet = string(&fields, "wallet_id");
             if let Some(terms) = Terms::of(&format, &fields) {
                 // Trial IDs are private to the plan. Apply finds new rows by their fields.
-                let id = if added.is_none() { string(&fields, "id") } else { String::new() };
-                let row = Twin::read(id, &fields);
+                let row = Twin::read(&fields, added.is_some());
                 self.add(&wallet, added.map(|(_, file)| file), slot(&fields), terms, row);
             }
         }
@@ -166,7 +165,10 @@ impl Claims {
         for (row, slot, terms) in &incoming {
             let hit = elsewhere(self.slots.get(slot)).into_iter().find(|&leg| {
                 let known = &self.legs[leg].terms;
-                !spent.contains(&leg) && one(leg, terms) && known.matches(terms)
+                !spent.contains(&leg)
+                    && one(leg, terms)
+                    && known.matches(terms)
+                    && !terms.ambiguous_receipt(known, slot)
             });
             if let Some(leg) = hit {
                 spent.insert(leg);
@@ -194,6 +196,17 @@ impl Claims {
                 continue;
             };
             let same = |leg: &usize| self.legs[*leg].terms.same_quantity(terms);
+            if let Some(leg) =
+                named.filter(|leg| terms.ambiguous_receipt(&self.legs[*leg].terms, slot))
+            {
+                found.files.extend(self.legs[leg].file);
+                let reason = if same(&leg) { REPEATS } else { OTHER_AMOUNT };
+                found.partly.insert(
+                    row.at,
+                    Waiting::new(reason, vec![self.legs[leg].row.clone()]),
+                );
+                continue;
+            }
             let free: Vec<usize> = (same_time.into_iter())
                 .filter(|leg| !spent.contains(leg) && same(leg))
                 .collect();

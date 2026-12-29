@@ -162,6 +162,11 @@ numbered tabs, and an explanatory notes sheet. The CSV bundle mirrors that
 layout as separate files because the sections do not all share one table
 schema.
 
+The first page of every file says how many transactions the user excluded up
+to the end of the tax year, and nothing when there are none. An earlier one
+counts because its cost basis would carry forward. Rows an import or Kassiber
+set aside as duplicates are not counted: they leave no gap.
+
 In the section overview, 1.1 is the net result: gains less losses. The form
 fields stay separate, with losses as a positive amount in KZ 176.
 

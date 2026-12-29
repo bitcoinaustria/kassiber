@@ -382,7 +382,7 @@ pub(super) fn clock(raw: &str) -> Option<String> {
     if !raw.contains(':') || raw.len() > 40 {
         return None;
     }
-    let c = regex(&CLOCK, r"(?i)^(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,](\d+))?)?\s*(AM|PM)?\s*(Z|UTC|GMT|CET|CEST|MEZ|MESZ|Uhr|(?:UTC|GMT)?[+-]\d{2}:?\d{2})?$")
+    let c = regex(&CLOCK, r"(?i)^([0-9]{1,2}):([0-9]{2})(?::([0-9]{2})(?:[.,]([0-9]+))?)?\s*(AM|PM)?\s*(Z|UTC|GMT|CET|CEST|MEZ|MESZ|Uhr|(?:UTC|GMT)?[+-][0-9]{2}:?[0-9]{2})?$")
         .captures(raw.trim())?;
     let mut hour: u32 = c[1].parse().ok()?;
     if let Some(half) = c.get(5) {

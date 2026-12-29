@@ -45,11 +45,20 @@ pub(super) fn split(raw: &str) -> Vec<String> {
         .replace("tx-id", "txid")
         .replace("tx id", "txid")
         .replace("l-btc", "lbtc");
-    folded
+    let mut words = Vec::new();
+    for word in folded
         .split(|c: char| !c.is_alphanumeric() && c != '#')
         .filter(|w| !w.is_empty())
-        .map(str::to_owned)
-        .collect()
+    {
+        // Keep the entire denomination for amounts, fees and price denominators.
+        // The first pass has already normalized the word "Bitcoin" to "btc".
+        match (words.last_mut(), word) {
+            (Some(previous), "sats") if previous == "1m" => *previous = "1m sats".into(),
+            (Some(previous), "btc") if previous == "liquid" => *previous = "lbtc".into(),
+            _ => words.push(word.to_owned()),
+        }
+    }
+    words
 }
 
 /// Marks a word that counts bitcoin in an unknown way.
@@ -305,7 +314,17 @@ pub(super) fn unit(words: &[String]) -> Option<String> {
     if odd_unit(words) {
         return None;
     }
-    words.iter().rev().find_map(|w| values::ticker(w))
+    // A price can name both its quote and its denominator in either order.
+    let mut units = words.iter().rev().filter_map(|w| values::ticker(w));
+    let last = units.next()?;
+    if values::bitcoin(&last) {
+        if let Some(quote) = units.find(|code| values::fiat(code)) {
+            if header(words)(Field::Price) > 0 {
+                return Some(quote);
+            }
+        }
+    }
+    Some(last)
 }
 /// Whether a header says its totals leave the fee out or have it in them.
 pub(super) fn fee_in_total(words: &[String]) -> Option<bool> {

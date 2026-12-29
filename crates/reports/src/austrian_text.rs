@@ -277,6 +277,11 @@ pub fn render(report: &Value) -> Result<String> {
             lines.push(row(&text(q, "reason"), &number(value(q, "count"), 0)));
         }
     }
+    if let Value::Int(count) = value(quality, "excluded_by_user") {
+        lines.push(format!(
+            "Transactions excluded by the user up to the end of the tax year: {count}"
+        ));
+    }
     let mismatches = list(value(quality, "kennzahl_mismatches"));
     if mismatches.is_empty() {
         lines.push("Stored Kennzahlen match the current export mapping.".into());

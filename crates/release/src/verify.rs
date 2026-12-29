@@ -318,6 +318,25 @@ fn b64_pton(text: &[u8]) -> Option<Vec<u8>> {
     (bytes.all(c_space) && pending == 0).then_some(out)
 }
 
+/// New releases embed the complete signature as Markdown. Require one
+/// LF-delimited armor with only base64 lines, even though OpenSSH itself
+/// tolerates unrelated text after the footer when checking a local file.
+pub(crate) fn single_armor(bytes: &[u8]) -> bool {
+    let Some(body) = bytes
+        .strip_prefix(SIGNATURE_HEADER)
+        .and_then(|b| b.strip_prefix(b"\n"))
+        .and_then(|b| b.strip_suffix(b"\n-----END SSH SIGNATURE-----\n"))
+    else {
+        return false;
+    };
+    body.split(|b| *b == b'\n').all(|line| {
+        !line.is_empty()
+            && line
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(b))
+    })
+}
+
 /// OpenSSH's `sshsig_dearmor`: the header at offset zero ending in LF or
 /// CRLF, the body up to the first `\n-----END SSH SIGNATURE-----` (anything
 /// after it is ignored), at most one trailing NUL, then base64.
@@ -364,11 +383,13 @@ impl<'a> Fields<'a> {
 /// (`release@kassiber namespaces="kassiber-release" <pinned key>`): OpenSSH's
 /// SSHSIG parsing and checks, with ssh-key's signed-data encoding and
 /// Ed25519 verification. The pinned blob has already passed `key_fields`.
-fn sshsig_verifies(armored: &[u8], message: &[u8], key_type: &str, pinned: &[u8]) -> bool {
-    sshsig(armored, message, key_type, pinned).is_some()
-}
-
-fn sshsig(armored: &[u8], message: &[u8], key_type: &str, pinned: &[u8]) -> Option<()> {
+fn sshsig(
+    armored: &[u8],
+    message: &[u8],
+    key_type: &str,
+    pinned: &[u8],
+    domain: &str,
+) -> Option<()> {
     use ssh_key::{public::Ed25519PublicKey, Algorithm, HashAlg, Signature, SshSig};
     let blob = dearmor(armored)?;
     let mut sig = Fields(&blob);
@@ -380,7 +401,7 @@ fn sshsig(armored: &[u8], message: &[u8], key_type: &str, pinned: &[u8]) -> Opti
     // The reserved field is read and ignored; signed data always uses "".
     let _reserved = sig.string()?;
     let (hash, inner) = (sig.cstring()?, sig.string()?);
-    if !sig.0.is_empty() || namespace != NAMESPACE.as_bytes() {
+    if !sig.0.is_empty() || namespace != domain.as_bytes() {
         return None;
     }
     let hash = match hash {
@@ -411,7 +432,7 @@ fn sshsig(armored: &[u8], message: &[u8], key_type: &str, pinned: &[u8]) -> Opti
     if !inner.0.is_empty() || raw.len() != 64 {
         return None;
     }
-    let signed = SshSig::signed_data(NAMESPACE, hash, message).ok()?;
+    let signed = SshSig::signed_data(domain, hash, message).ok()?;
     // ssh_ed25519_sk_verify: the authenticator signed SHA-256(application),
     // flags and counter, then SHA-256 of the SSHSIG signed data.
     let payload = match (application, trailer) {
@@ -434,6 +455,16 @@ pub fn verify_signature(
     signature: &[u8],
     public_key: &[u8],
     expected: &str,
+) -> Result<String> {
+    verify_in_namespace(manifest, signature, public_key, expected, NAMESPACE)
+}
+
+pub(crate) fn verify_in_namespace(
+    message: &[u8],
+    signature: &[u8],
+    public_key: &[u8],
+    expected: &str,
+    namespace: &str,
 ) -> Result<String> {
     let expected = normalize_fingerprint(expected)?;
     let (key_type, blob) = parse_public_key(public_key)?;
@@ -459,7 +490,7 @@ pub fn verify_signature(
         .with_hint("Do not install or run the release artifact.")
         .with_details(dict([("expected_fingerprint", s(expected.as_str()))])));
     }
-    if sshsig_verifies(signature, manifest, &key_type, &blob) {
+    if sshsig(signature, message, &key_type, &blob, namespace).is_some() {
         return Ok(expected);
     }
     Err(signature_failed(&expected))

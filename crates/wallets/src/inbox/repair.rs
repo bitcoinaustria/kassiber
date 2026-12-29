@@ -21,6 +21,11 @@ pub(super) fn repaired(
     let stale = || crate::file_import::preview_stale("corrections");
     let digest = crate::file_import::sha256_hex(bytes);
     plan.check_digest(&digest)?;
+    let chosen = plan.timezone.as_deref();
+    if zone.zip(chosen).is_some_and(|(a, b)| a != b) {
+        return Err(stale());
+    }
+    let zone = zone.or(chosen);
     let original = inspect_in_zone(bytes, false, path, zone);
     if !original.can_repair {
         return Err(stale());

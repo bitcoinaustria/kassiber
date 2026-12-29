@@ -167,6 +167,32 @@ fn a_transfer_is_never_read_as_a_sale() {
 }
 
 #[test]
+fn malformed_currency_does_not_turn_other_crypto_into_bitcoin() {
+    let text =
+        "Date,Type,Amount,Currency\n2025-01-01,Deposit,0.01,ETH\n2025-01-02,Deposit,0.02,?\n";
+    let first = suggest(text);
+    for result in [&first, &ask(text, first["plan"].clone(), &euro())] {
+        assert_eq!(field(result, 3), "asset");
+        assert_eq!(booked(result, "asset")[0], "ETH");
+        assert_eq!(booked(result, "status"), ["ready", "error"]);
+        assert_eq!(booked(result, "reason")[1], "asset");
+    }
+}
+
+#[test]
+fn explicit_sign_plan_works_for_incoming_only_files() {
+    let text = "Date,Amount BTC\n2025-01-01,0.01\n";
+    assert_eq!(questions(&suggest(text)), ["no_type"]);
+    let mixed = format!("{text}2025-01-02,-0.01\n");
+    let previous = answered(&mixed, "no_type", json!("sign"));
+    for plan in [json!({"no_type":"sign"}), previous["plan"].clone()] {
+        let result = ask(text, plan, &euro());
+        assert_eq!(booked(&result, "type"), ["Deposit"]);
+        assert_eq!(booked(&result, "status"), ["ready"]);
+    }
+}
+
+#[test]
 fn a_sign_against_the_type_fails_the_row() {
     let found = suggest("Date,Type,Amount BTC\n2025-01-02,Deposit,0.01\n2025-01-03,Withdrawal,-0.004\n2025-01-04,Deposit,-0.002\n");
     assert_eq!(booked(&found, "status"), ["ready", "ready", "error"]);
@@ -283,6 +309,276 @@ fn malformed_money_and_disagreeing_currencies_survive_replay_as_errors() {
             assert_eq!(booked(result, "status"), ["error"], "{result}");
         }
     }
+}
+
+#[test]
+fn conflicting_denominations_fail_for_amounts_and_fees() {
+    for (columns, cells, reason) in [
+        ("Amount mBTC", "100 SATS", "asset"),
+        ("Amount SATS", "100 mBTC", "asset"),
+        ("Amount BTC,Fee mBTC", "0.01,100 SATS", "fee"),
+        ("Amount mBTC,Asset", "1,SATS", "asset"),
+    ] {
+        let csv = format!("Date,Type,{columns}\n2025-01-01,Deposit,{cells}\n");
+        let first = suggest(&csv);
+        for result in [&first, &ask(&csv, first["plan"].clone(), &euro())] {
+            assert_eq!(booked(result, "reason"), [reason], "{result}");
+            assert_eq!(booked(result, "status"), ["error"]);
+        }
+    }
+    let ok = suggest("Date,Type,Amount mBTC,Asset\n2025-01-01,Deposit,10 mBTC,BTC\n");
+    assert_eq!(booked(&ok, "amount"), ["0.01"]);
+}
+
+#[test]
+fn sided_trades_use_the_pair_and_check_all_declared_currencies() {
+    for (headers, cells, ready) in [
+        ("Received BTC,Sent EUR,Pair", "Buy,0.01,600,BTC/EUR", true),
+        ("Received EUR,Sent BTC,Pair", "Sell,600,0.01,BTC/EUR", true),
+        ("Received,Sent,Pair", "Buy,0.01,600,BTC/EUR", true),
+        ("Received,Sent,Pair", "Sell,600,0.01,BTC/EUR", true),
+        ("Received ETH,Sent EUR,Pair", "Buy,0.01,600,ETH/EUR", true),
+        (
+            "Received EUR,Sent BTC,Asset,Pair",
+            "Sell,600,0.01,BTC,BTC/EUR",
+            true,
+        ),
+        ("Received BTC,Sent EUR,Currency", "Buy,0.01,600,EUR", true),
+        ("Received BTC,Sent EUR,Currency", "Buy,0.01,600,USD", false),
+        ("Received EUR,Sent BTC,Currency", "Sell,600,0.01,bad", false),
+        ("Received BTC,Sent EUR,Pair", "Buy,0.01,600,ETH/EUR", false),
+        ("Received EUR,Sent BTC,Pair", "Sell,600,0.01,BTC/USD", false),
+        (
+            "Received BTC,Sent EUR,Pair,Currency",
+            "Buy,0.01,600,BTC/USD,EUR",
+            false,
+        ),
+        ("Amount BTC,Total EUR,Currency", "Buy,0.01,600,bad", false),
+    ] {
+        let csv = format!("Date,Type,{headers}\n2025-01-01,{cells}\n");
+        let first = suggest(&csv);
+        for result in [&first, &ask(&csv, first["plan"].clone(), &euro())] {
+            if ready {
+                assert_eq!(booked(result, "status"), ["ready"], "{csv} {result}");
+                assert_eq!(booked(result, "total"), ["600"]);
+                assert_eq!(booked(result, "amount"), ["0.01"]);
+            } else {
+                assert_eq!(booked(result, "status"), ["error"], "{csv} {result}");
+            }
+        }
+    }
+}
+
+#[test]
+fn price_denominator_and_currency_are_independent() {
+    for (header, value) in [
+        ("Price per mBTC (EUR)", "60"),
+        ("Price EUR per mBTC", "60"),
+        ("Price (EUR/mBTC)", "60"),
+        ("Price per mBTC,Currency", "60,EUR"),
+    ] {
+        let csv = format!("Date,Type,Amount mBTC,{header}\n2025-01-02,Buy,10,{value}\n");
+        let first = suggest(&csv);
+        for result in [&first, &ask(&csv, first["plan"].clone(), &euro())] {
+            assert_eq!(field(result, 3), "price", "{result}");
+            assert_eq!(booked(result, "total"), ["600.00"], "{result}");
+            assert_eq!(booked(result, "currency"), ["EUR"]);
+        }
+    }
+}
+
+#[test]
+fn sale_execution_price_applies_to_the_principal() {
+    for (amount, fee, included, total, status) in [
+        ("0.0101", "0.0001", true, "600", "ready"),
+        ("0.0101", "0.0001", true, "606", "error"),
+        ("0.01", "0.0001", false, "600", "ready"),
+        ("0.0101", "0.0001", false, "600", "error"),
+    ] {
+        let csv = format!("Date,Type,Amount BTC,Price EUR,Total EUR,Fee BTC\n2025-01-01,Sell,{amount},60000,{total},{fee}\n");
+        let first = answered(&csv, "amount_includes_fee", json!(included));
+        for result in [&first, &ask(&csv, first["plan"].clone(), &euro())] {
+            assert_eq!(booked(result, "status"), [status], "{result}");
+            if status == "ready" {
+                assert_eq!(booked(result, "total"), ["600"]);
+            }
+        }
+    }
+    let rate = "Date,Type,Amount BTC,Price EUR,Fee BTC\n2025-01-01,Sell,0.0101,60000,0.0001\n";
+    let result = answered(rate, "amount_includes_fee", json!(true));
+    assert_eq!(
+        dec(&booked(&result, "total")[0]).unwrap(),
+        dec("600").unwrap(),
+        "{result}"
+    );
+}
+
+#[test]
+fn liquid_bitcoin_headers_keep_their_asset_on_replay() {
+    for (name, asset) in [
+        ("Liquid Bitcoin", "LBTC"),
+        ("LIQUID BITCOIN", "LBTC"),
+        ("Bitcoin", "BTC"),
+    ] {
+        let csv = format!("Date,Type,Amount ({name})\n2025-01-01,Deposit,0.01\n");
+        let first = suggest(&csv);
+        for result in [&first, &ask(&csv, first["plan"].clone(), &euro())] {
+            assert_eq!(booked(result, "status"), ["ready"]);
+            assert_eq!(booked(result, "asset"), [asset]);
+            assert_eq!(result["plan"]["columns"][2]["unit"], asset);
+        }
+    }
+}
+
+#[test]
+fn identical_type_and_status_labels_have_independent_answers() {
+    for word in ["", "Custom"] {
+        let csv = format!("Date,Type,Amount BTC,Status\n2025-01-01,{word},0.01,{word}\n2025-01-02,Deposit,0.02,Completed\n");
+        let first = suggest(&csv);
+        assert_eq!(questions(&first), ["label", "label"], "{first}");
+        for (one, other) in [("kinds", "statuses"), ("statuses", "kinds")] {
+            let answers = json!({"kinds":{word:"Deposit"},"statuses":{word:"final"}});
+            let mut partial = answered(&csv, one, answers[one].clone());
+            assert_eq!(questions(&partial), ["label"], "{partial}");
+            assert_eq!(booked(&partial, "status"), ["open", "ready"]);
+            partial["plan"][other] = answers[other].clone();
+            let done = ask(&csv, partial["plan"].clone(), &euro());
+            for result in [&done, &ask(&csv, done["plan"].clone(), &euro())] {
+                assert_eq!(booked(result, "status"), ["ready", "ready"], "{result}");
+                assert_eq!(booked(result, "type"), ["Deposit", "Deposit"]);
+                assert_eq!(result["plan"]["statuses"][word], "final");
+                assert_eq!(result["plan"]["kinds"][word], "Deposit");
+            }
+        }
+    }
+}
+
+#[test]
+fn skipping_a_label_only_affects_the_answered_column() {
+    let csv = "Date,Type,Amount BTC,Status\n2025-01-01,Custom,0.01,Completed\n2025-01-02,Deposit,0.02,Custom\n";
+    let status = answered(csv, "statuses", json!({"Custom":"skip"}));
+    assert_eq!(booked(&status, "status"), ["open", "skipped"]);
+    let kind = answered(csv, "kinds", json!({"Custom":"skip"}));
+    assert_eq!(booked(&kind, "status"), ["skipped", "open"]);
+}
+
+#[test]
+fn empty_status_needs_an_answer_even_without_a_completed_row() {
+    let csv = "Date,Type,Amount BTC,Status\n2025-01-02,Deposit,0.01,\n";
+    let first = suggest(csv);
+    for result in [&first, &ask(csv, first["plan"].clone(), &euro())] {
+        assert_eq!(booked(result, "status"), ["open"], "{result}");
+        assert_eq!(result["questions"][0]["value"], "");
+    }
+    let yes = answered(csv, "kinds", json!({"": "final"}));
+    assert_eq!(booked(&yes, "status"), ["ready"]);
+    assert_eq!(yes["plan"]["statuses"][""], "final");
+    assert!(yes["plan"]["kinds"].is_null());
+}
+
+#[test]
+fn many_status_questions_keep_first_seen_order_and_late_counts() {
+    let mut csv = String::from("Date,Type,Amount BTC,Status\n");
+    for i in 0..50_000 {
+        csv.push_str(&format!("2025-01-02,Deposit,0.01,Unknown {i}\n"));
+    }
+    csv.push_str("2025-01-03,Deposit,0.02,Unknown 1\n");
+    let preview = suggest(&csv);
+    assert_eq!(preview["counts"]["open"], 50_001);
+    let asked = preview["questions"].as_array().unwrap();
+    assert_eq!(asked.len(), MAX_QUESTIONS);
+    for (i, q) in asked.iter().enumerate() {
+        assert_eq!(q["value"], format!("Unknown {i}"));
+        assert_eq!(q["count"], if i == 1 { 2 } else { 1 });
+    }
+}
+
+#[test]
+fn sided_totals_and_execution_prices_must_agree_on_replay() {
+    for (columns, cells, status) in [
+        ("Total EUR", "600.00", "ready"),
+        ("Total EUR", "900", "error"),
+        ("Total EUR", "0", "error"),
+        ("Total EUR", "bad", "error"),
+        ("Total USD", "600", "error"),
+        ("Price EUR", "-60000", "error"),
+    ] {
+        let csv =
+            format!("Date,Type,Received BTC,Sent EUR,{columns}\n2025-01-01,Buy,0.01,600,{cells}\n");
+        let first = suggest(&csv);
+        for result in [&first, &ask(&csv, first["plan"].clone(), &euro())] {
+            assert_eq!(booked(result, "status"), [status], "{csv} {result}");
+        }
+    }
+    let buy = "Date,Type,Received BTC,Sent EUR,Total EUR,Fee EUR\n2025-01-01,Buy,0.01,601,600,1\n";
+    for (included, status) in [(true, "ready"), (false, "error")] {
+        let result = answered(buy, "amount_includes_fee", json!(included));
+        assert_eq!(booked(&result, "status"), [status], "{result}");
+    }
+    for total in ["", "600"] {
+        let csv = format!(
+            "Date,Type,Amount BTC,Price EUR,Total EUR\n2025-01-01,Buy,0.01,-60000,{total}\n"
+        );
+        assert_eq!(booked(&suggest(&csv), "status"), ["error"]);
+    }
+}
+
+#[test]
+fn a_refund_note_is_not_a_void_status() {
+    for name in ["Note", "Description", "Counterparty", "Status"] {
+        let csv = format!("Date,Type,Amount BTC,{name}\n2025-01-01,Deposit,0.01,Refund\n");
+        let first = suggest(&csv);
+        for result in [&first, &ask(&csv, first["plan"].clone(), &euro())] {
+            let status = if name == "Status" { "skipped" } else { "ready" };
+            assert_eq!(booked(result, "status"), [status], "{csv} {result}");
+        }
+    }
+}
+
+#[test]
+fn sided_fees_need_a_unit_before_inclusion_can_settle_them() {
+    for (columns, cells, coin) in [
+        ("Received BTC,Sent EUR", "Buy,0.1,6000", "BTC"),
+        ("Received EUR,Sent ETH", "Sell,6000,2", "ETH"),
+        ("Received,Sent,Pair", "Buy,0.1,6000,BTC/EUR", "BTC"),
+    ] {
+        let csv = format!("Date,Type,{columns},Fee\n2025-01-01,{cells},0.01\n");
+        let open = answered(&csv, "amount_includes_fee", json!(false));
+        assert_eq!(questions(&open), ["unit"], "{open}");
+        assert_eq!(booked(&open, "status"), ["open"]);
+        let question = &open["questions"][0];
+        let choices = question["options"].as_array().unwrap();
+        for unit in ["EUR", coin] {
+            assert!(choices.contains(&json!(unit)));
+            let mut plan = open["plan"].clone();
+            plan["columns"][question["column"].as_u64().unwrap() as usize]["unit"] = json!(unit);
+            let ready = ask(&csv, plan, &euro());
+            assert_eq!(booked(&ready, "status"), ["ready"], "{ready}");
+            assert_eq!(booked(&ready, "fee_asset"), [unit]);
+        }
+    }
+    let csv = "Date,Type,Received BTC,Sent EUR,Fee EUR\n2025-01-01,Buy,0.1,6000,0.01\n";
+    let ready = answered(csv, "amount_includes_fee", json!(false));
+    assert_eq!(booked(&ready, "total"), ["6000.01"]);
+}
+
+#[test]
+fn summary_words_do_not_hide_epoch_dated_transactions() {
+    let csv = "Note,Timestamp,Type,Amount BTC\nBalance adjustment,1735689600,Deposit,0.01\nTotal return,1735776000000,Deposit,0.02\nBalance,,,0.03\n";
+    let found = suggest(csv);
+    assert_eq!(booked(&found, "status"), ["ready", "ready", "skipped"]);
+    assert_eq!(
+        booked(&found, "date")[..2],
+        ["2025-01-01T00:00:00Z", "2025-01-02T00:00:00Z"]
+    );
+}
+
+#[test]
+fn non_ascii_offsets_only_invalidate_their_own_row() {
+    let csv = "Date,Type,Amount BTC\n2025-01-01 10:00+01:00,Deposit,0.01\n2025-01-01 10:00+٠١:٠٠,Deposit,0.02\n2025-01-01 10:00-0100,Deposit,0.03\n";
+    let preview = suggest(csv);
+    assert_eq!(booked(&preview, "status"), ["ready", "error", "ready"]);
+    assert_eq!(booked(&preview, "reason")[1], "date");
 }
 
 #[test]
@@ -729,6 +1025,12 @@ fn a_unit_in_the_header_is_converted_exactly() {
         ),
         ("kSats", ["150", "2.5"], "kSats", ["0.0015", "0.000025"]),
         (
+            "Amount (1M sats)",
+            ["1.5", "0.5"],
+            "1M sats",
+            ["0.015", "0.005"],
+        ),
+        (
             "amount_msat",
             ["150000", "1"],
             "msat",
@@ -873,9 +1175,9 @@ fn a_row_that_is_not_final_is_never_booked_and_an_unknown_status_is_asked() {
         assert_eq!(booked(&open, "status"), ["ready", "open"], "{state:?}");
         assert_eq!(open["questions"][0]["value"], state);
         assert_eq!(open["questions"][0]["options"], json!(["final", "skip"]));
-        let final_ = answered(&text, "kinds", json!({state: "final"}));
+        let final_ = answered(&text, "statuses", json!({state: "final"}));
         assert_eq!(final_["counts"]["ready"], 2, "{state:?}");
-        let skipped = answered(&text, "kinds", json!({state: "skip"}));
+        let skipped = answered(&text, "statuses", json!({state: "skip"}));
         assert_eq!(skipped["counts"]["skipped"], 1, "{state:?}");
         // The plan sent back asks again.
         assert_eq!(
@@ -907,6 +1209,8 @@ fn a_plan_keeps_one_column_per_field_and_refuses_what_it_does_not_know() {
         json!({"columns": [{"index": 0, "field": "amount", "unit": "EUR"}]}),
         json!({"columns": [{"index": 0, "field": "total", "unit": "BTC"}]}),
         json!({"kinds": {"x": "Nonsense"}}),
+        json!({"statuses": {"x": "Deposit"}}),
+        json!({"statuses": {"X": "final", "x": "skip"}}),
         json!({"rows": 3}),
         json!([]),
     ] {
