@@ -1220,14 +1220,14 @@ pub fn exchange_error_passes(code: &str) -> bool {
 pub fn exchange_sync_due(conn: &Connection, wallet_id: &str) -> Result<bool, AppError> {
     let stored: Option<(Option<String>, bool)> = conn
         .query_row(
-            "SELECT config_json,coalesce(julianday(json_extract(config_json,'$.last_synced_at'))
+            "SELECT w.config_json,coalesce(julianday(json_extract(w.config_json,'$.last_synced_at'))
                <julianday('now','-1 day'),0)
-             FROM wallets WHERE id=?1 AND json_valid(config_json)
-             AND json_extract(config_json,'$.last_synced_at') IS NOT NULL
+             FROM wallets w WHERE w.id=?1 AND json_valid(w.config_json)
+             AND json_extract(w.config_json,'$.last_synced_at') IS NOT NULL
              AND NOT EXISTS(SELECT 1 FROM backends b
-               WHERE lower(b.name)=lower(json_extract(config_json,'$.backend'))
-               AND julianday(b.updated_at)>julianday(json_extract(config_json,'$.last_synced_at')))
-             AND NOT coalesce(json_extract(config_json,'$.deprecated'),0)",
+               WHERE lower(b.name)=lower(json_extract(w.config_json,'$.backend'))
+               AND julianday(b.updated_at)>julianday(json_extract(w.config_json,'$.last_synced_at')))
+             AND NOT coalesce(json_extract(w.config_json,'$.deprecated'),0)",
             [wallet_id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
