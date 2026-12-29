@@ -299,6 +299,7 @@ mod tests {
         assert!(a.toasts.is_empty());
         // Reports and the notification list read what the daemon recorded.
         assert!(waiting_for(&a, "status"));
+        a.pending.clear();
         step(&mut a);
         respond(&mut a, STATUS, status(false));
         a.clock += LOOK * 2.0;
