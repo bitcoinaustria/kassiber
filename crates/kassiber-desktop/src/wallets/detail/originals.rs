@@ -178,6 +178,7 @@ pub(super) fn title(app: &App, tk: &Tk, b: &Value, i: usize, name: String) -> El
         .role("button")
         .label(name)
         .expanded(open)
+        .focusable(true)
         .cursor(rune::Cursor::Pointer)
         .on_press(move |a: &mut App| {
             toggle(
@@ -438,6 +439,51 @@ mod tests {
         assert_eq!(prices(&a)[0]["price_evidence"], true);
         a.prefs.privacy = Privacy::HideAmounts;
         assert!(prices(&a).is_empty());
+    }
+
+    #[test]
+    fn tab_reaches_the_saved_file_and_space_toggles_its_preview() {
+        fn setup() -> App {
+            let mut a = book();
+            a.wallets.detail.originals.scope = a.expected_scope();
+            a.wallets.detail.originals.sources =
+                vec![json!({"batch":"batch","name":"orders.csv","sha256":"digest"})];
+            a
+        }
+        fn row_view(a: &App, _: &mut rune::Cx<App>) -> El {
+            title(
+                a,
+                &a.tk(),
+                &a.wallets.detail.imports[0],
+                0,
+                "orders.csv".into(),
+            )
+        }
+        let size = (410., 100.);
+        let mut rt = rune::App::new(rune::AppSpec::new("original", size, setup, row_view))
+            .headless_runtime(size, rune::Env::new(true, 1.));
+        rt.frame(1. / 60.);
+        let press = |rt: &mut rune::Runtime<App>, key| {
+            rt.key(rune::KeyEvent {
+                key,
+                mods: Default::default(),
+            });
+            rt.frame(1. / 60.);
+        };
+        press(&mut rt, rune::Key::Tab);
+        assert!(rt.state.sent.iter().all(|(kind, _)| kind != PAGE));
+        press(&mut rt, rune::Key::Text(" ".into()));
+        assert_eq!(rt.state.wallets.detail.originals.selected, Some(0));
+        press(&mut rt, rune::Key::Text(" ".into()));
+        assert_eq!(rt.state.wallets.detail.originals.selected, None);
+        assert_eq!(
+            rt.state
+                .sent
+                .iter()
+                .filter(|(kind, _)| kind == PAGE)
+                .count(),
+            1
+        );
     }
 
     #[test]
