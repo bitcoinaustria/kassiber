@@ -200,7 +200,7 @@ fn account_key(name: &str) -> Checked<String> {
 }
 
 const ZONE: &str = "choose_timezone";
-const OFFSET: &str = "_kassiber_local_offset";
+pub(super) const OFFSET: &str = "_kassiber_local_offset";
 
 /// Resolve at most once per file, only for rows that actually use a wall clock.
 #[derive(Default)]
@@ -497,7 +497,10 @@ pub(super) fn parse(
         // An id-less export can contain two identical purchases. A
         // repeated explicit reference instead needs disambiguation before
         // it can produce a second purchase, even when the totals disagree.
-        if !event.id.is_empty() && !referenced.insert((event.venue.clone(), event.id.clone())) {
+        if !event.id.is_empty()
+            && !(source == Source::Poloniex && event.kind == "trade")
+            && !referenced.insert((event.venue.clone(), event.id.clone()))
+        {
             return Err(AppError::new(
                 "validation",
                 format!("{} row {}: repeated transaction id", source.label(), i + 1),
@@ -547,6 +550,12 @@ pub(super) fn identify(
     }
     evidence[table_match::SOURCE_ROW] = json!(&mark[..32]);
     data["raw_json"] = json!(evidence.to_string());
+    // A reference used for cross-file matching must distinguish fills of
+    // one order. The original order number stays in the source evidence.
+    let order = source == Source::Poloniex && evidence["Type"] == "trade";
+    if order {
+        data["pricing_external_ref"] = json!(format!("fill:{mark}"));
+    }
     if source.has_wallet_key() {
         data["counterparty"] = json!(source.label());
         if data["pricing_provider"].is_string() {
@@ -556,7 +565,9 @@ pub(super) fn identify(
     data["fiat_rate"] = Json::Null;
     if data.get("swap_ref").is_none() {
         let id = data["txid"].as_str().unwrap_or_default();
-        let (stable, count) = if id.is_empty() {
+        // A Poloniex order can have many fills. Its number distinguishes
+        // orders within the mark, but does not identify a fill on its own.
+        let (stable, count) = if id.is_empty() || order {
             let count = counts.entry(mark.clone()).or_default();
             *count += 1;
             (mark, *count)

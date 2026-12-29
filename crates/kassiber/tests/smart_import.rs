@@ -4650,6 +4650,33 @@ fn coinmetro_deposits_with_distinct_hashes_survive_partial_replays() {
 }
 
 #[test]
+fn poloniex_orders_distinguish_equal_trades_and_allow_multiple_fills() {
+    let desk = fresh_book();
+    let first = include_str!("../../../docs/exchanges/samples/poloniex/poloniex-buy.csv");
+    let second = first.replace("example", "other");
+    let more = second.lines().nth(1).unwrap().replace("01-03", "01-04");
+    let both = format!("{}\n{more}\n", second.trim_end());
+    assert_eq!(one_by_one(&desk, &[first, &second])["imported"], 1);
+    let receipt = one_by_one(&desk, &[&both]);
+    assert_eq!(receipt["imported"], 1, "{receipt}");
+    assert_eq!(one_by_one(&desk, &[&both])["imported"], 0);
+    assert_eq!(counted(&desk).0, 3);
+}
+
+#[test]
+fn a_corrected_history_swap_requires_review_even_if_both_amounts_changed() {
+    let desk = fresh_book();
+    let first = "tradeCreatedAt,id,symbol,side,price,size,funds,fee,liquidity,feeCurrency\n2024-01-03 12:00:00,fill-1,ETH-USDC,sell,2000,1,2000,0,taker,USDC\n";
+    assert_eq!(one_by_one(&desk, &[first])["imported"], 2);
+    assert_eq!(one_by_one(&desk, &[first])["imported"], 0);
+    let corrected = first.replace(",1,2000,", ",2,4000,");
+    let path = folder(&desk, &[&corrected]);
+    let (plan, _) = folder_plan(&desk, &path);
+    assert_eq!(plan["review"], json!([1]), "{plan}");
+    assert_eq!(counted(&desk).0, 2);
+}
+
+#[test]
 fn simultaneous_kucoin_orders_have_independent_references() {
     for (pair, charge, legs) in [("ETH-USDC", "KCS", 3), ("BTC-EUR", "EUR", 1)] {
         let desk = fresh_book();
