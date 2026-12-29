@@ -55,6 +55,10 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
         .map(|event| event.reference(hash));
     }
     r.check("category", &["exchange"])?;
+    let order = r.get("order number");
+    if matches!(order, "" | "-") {
+        return Err("missing order number");
+    }
     let (base, quote) = r.get("market").split_once('/').ok_or(AMOUNT)?;
     trades::trade(
         &r.key("type"),
@@ -63,6 +67,7 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
         leg(unsigned(r.get("total"))?, quote)?,
         r.fee("fee total", "fee currency")?,
     )
+    .map(|event| event.reference(order))
 }
 
 fn check(r: &Input<'_>, event: &Event) -> Checked<()> {
