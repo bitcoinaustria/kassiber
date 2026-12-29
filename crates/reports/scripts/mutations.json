@@ -12849,5 +12849,15 @@
       "the_austrian_form_counts_what_the_user_left_out"
     ],
     "rule": "A row another one counts for is no gap in the figures."
+  },
+  {
+    "id": "summary-held-last-month",
+    "file": "crates/reports/src/export_request.rs",
+    "find": "history::next(history::floor(last, \"month\")?, \"month\")",
+    "replace": "history::next(last, \"hour\")",
+    "expect_failing": [
+      "final_reports_wait_for_quarantines_dated_up_to_their_end"
+    ],
+    "rule": "The summary shows its last month whole, so a held transaction anywhere in it blocks the final file."
   }
 ]

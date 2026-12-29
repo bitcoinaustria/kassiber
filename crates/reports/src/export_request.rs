@@ -187,6 +187,14 @@ fn quarantines(
         end if truthy(end) => history::parse(end, "end")?,
         _ => history::parse(&s(sources.now(conn)?), "now")?,
     };
+    // Its monthly balances run to the end of the last month they touch.
+    let last = match &year {
+        Some(year) if summary => kassiber_rates::time::parse(&year.end).map(|end| end - 1),
+        _ => end,
+    };
+    let months_end = last
+        .map(|last| history::next(history::floor(last, "month")?, "month"))
+        .transpose()?;
     let mut blocking = Vec::new();
     for row in candidates {
         let at = text(&row, "occurred_at");
@@ -196,9 +204,9 @@ fn quarantines(
             }
             continue;
         }
-        let blocks = match (&year, end) {
-            (Some(year), _) => year.position(&at)? <= 0,
-            (None, Some(end)) => kassiber_rates::time::parse(&at).is_none_or(|at| at <= end),
+        let blocks = match (&year, months_end) {
+            (_, Some(end)) => kassiber_rates::time::parse(&at).is_none_or(|at| at < end),
+            (Some(year), None) => year.position(&at)? <= 0,
             (None, None) => true,
         };
         if blocks {
@@ -1604,6 +1612,13 @@ mod tests {
         };
         dated("2027-02-01T00:00:00Z");
         written("summary_pdf", "{}");
+        // The summary's last month is shown whole, past the end it names and
+        // past the hour in which the Austrian year ends.
+        dated("2025-02-20T00:00:00Z");
+        refused("summary_pdf", r#"{"end":"2025-02-10T00:00:00Z"}"#);
+        dated("2025-12-31T23:30:00Z");
+        refused("summary_pdf", r#"{"year":2025}"#);
+        written("austrian_e1kv_pdf", r#"{"year":2025}"#);
         dated("2025-02-01T00:00:00Z");
         // What the owner holds today needs every transaction.
         refused("summary_pdf", r#"{"year":2024,"include_snapshot":true}"#);
