@@ -4320,6 +4320,7 @@ impl Book for RealBook {
                 version: crate::version::current(),
                 book_id: &book_id,
                 progress: None,
+                cancel: None,
             }),
         )?;
         Ok(Value::List(result))

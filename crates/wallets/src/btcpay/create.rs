@@ -36,6 +36,7 @@ impl Book<'_> {
             version: self.version,
             book_id: self.book_id.clone(),
             progress: None,
+            cancel: None,
         }
     }
 }
