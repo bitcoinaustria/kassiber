@@ -16,7 +16,7 @@ offline. The desktop imports eligible files on drop and offers Undo.
 The CLI requires confirmation. After a changed import the desktop loads
 [missing prices from Kraken](price-history.md) automatically when online.
 
-- [Smart Import file histories](../exchanges/history.md#implemented-coverage),
+- [Smart Import file histories](../exchanges/history.md#8-implemented-coverage),
   including BittyTax transaction records, Coinbase retail activity, Coinbase
   Pro fills, Crypto.com, Koinly, CoinTracker, Exodus and Trezor Suite
 - generic JSON / CSV transaction files
