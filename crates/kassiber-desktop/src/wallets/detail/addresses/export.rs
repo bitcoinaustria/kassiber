@@ -450,9 +450,17 @@ mod tests {
         let mut a = test_wallet();
         scene(&mut a);
         a.wallets.detail.addresses.input = TextEdit::new("7");
+        exposure::request(&mut a);
+        let keys = a.wallets.detail.addresses.exposure.as_mut().unwrap();
+        keys.filter = exposure::Filter::Reused;
+        let revision = keys.revision;
         open(&mut a);
         state(&mut a).to = TextEdit::new("33");
         super::follow(&mut a);
+        // What was known about its keys belongs to the wallet as it was.
+        let keys = a.wallets.detail.addresses.exposure.as_ref().unwrap();
+        assert!(keys.revision > revision && !keys.ready());
+        assert!(keys.filter == exposure::Filter::Reused);
         let d = &a.wallets.detail;
         assert!(d.tab == Tab::Addresses && d.addresses.due.is_some());
         assert_eq!(d.addresses.input.text, "7");

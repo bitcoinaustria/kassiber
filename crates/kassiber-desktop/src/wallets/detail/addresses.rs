@@ -47,6 +47,7 @@ pub(super) fn clear(a: &mut App) {
 pub(super) fn follow(a: &mut App) {
     if active(a) {
         a.wallets.detail.addresses.due = Some(Instant::now());
+        exposure::refresh(a);
     } else {
         clear(a);
     }

@@ -265,7 +265,7 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) -> bool {
         return true;
     }
     let changed = replied(a, r);
-    if sale::wait(a, r) {
+    if sale::wait(a, r, Tab::Scenarios) {
         form(a).comparison.error = None;
         return true;
     }
