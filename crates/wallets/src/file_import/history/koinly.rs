@@ -77,14 +77,5 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
     } else {
         (r.get("sending wallet"), r.get("receiving wallet"))
     };
-    if !from.is_empty() && !to.is_empty() && from != to {
-        return Err(ACCOUNT);
-    }
-    let wallet = match (&pair.incoming, &pair.outgoing) {
-        (Some(_), None) => to,
-        (None, Some(_)) => from,
-        _ if from.is_empty() => to,
-        _ => from,
-    };
-    pair.event(&label, &account_key(wallet)?)
+    pair.wallet_event(&label, from, to)
 }

@@ -144,6 +144,28 @@ fn swap_references_and_leg_ids_follow_the_account_across_reordered_exports() {
 }
 
 #[test]
+fn cointracker_references_belong_to_the_wallet_on_the_reported_side() {
+    let header = "Date,Type,Transaction ID,Received Quantity,Received Currency,Sent Quantity,Sent Currency,Fee Amount,Fee Currency,Received Wallet,Sent Wallet";
+    for row in [
+        "2024-01-03,RECEIVE,batch,1,BTC,,,,,private-A,",
+        "2024-01-03,SEND,batch,,,1,BTC,,,,private-A",
+        "2024-01-03,TRADE,batch,1,BTC,20000,EUR,,,private-A,private-A",
+    ] {
+        let parse = |rows: &str| read(Source::CoinTracker, &format!("{header}\n{rows}\n"));
+        let other = row.replace("private-A", "private-B");
+        let both = parse(&format!("{row}\n{other}")).unwrap();
+        assert_eq!(both.len(), 2);
+        assert_ne!(both[0].data["txid"], both[1].data["txid"]);
+        assert_eq!(both[0].data["counterparty"], "CoinTracker");
+        assert!(!both[0].data.to_string().contains("private-A"));
+        assert!(parse(&format!("{row}\n{row}")).is_err());
+        assert!(parse(&row.replace("private-A", "")).is_err());
+    }
+    let ambiguous = "2024-01-03,TRADE,ref,1,BTC,20000,EUR,,,A,B";
+    assert!(read(Source::CoinTracker, &format!("{header}\n{ambiguous}\n")).is_err());
+}
+
+#[test]
 fn reported_wallets_scope_history_without_exposing_their_names() {
     let standard = "Date,Type,Sending Wallet,Receiving Wallet,Sent Amount,Sent Currency,Received Amount,Received Currency,Fee Amount,Fee Currency\n2024-01-03,trade,private-A,private-A,2000,USDC,1,ETH,0.01,BNB\n";
     let bulk = "Date (UTC),Type,From Wallet ID,To Wallet ID,From Amount,From Currency,To Amount,To Currency,Fee Amount,Fee Currency,Deleted\n2024-01-03,trade,private-A,private-A,2000,USDC,1,ETH,0.01,BNB,false\n";

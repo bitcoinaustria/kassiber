@@ -371,6 +371,7 @@ fn stored(conn: &Connection, filter: &str, scope: &str) -> Result<Vec<Theirs>, A
             "SELECT t.id,t.wallet_id,t.external_id,
                     CASE WHEN (t.kind IN ('swap','fee') AND t.external_id GLOB 'history_*')
                         OR t.external_id GLOB 'history_coinomi:*' OR t.external_id GLOB 'history_koinly:*'
+                        OR t.external_id GLOB 'history_cointracker:*'
                         THEN t.raw_json END AS raw_json,
                     t.occurred_at,t.direction,t.asset,t.amount,t.fee,t.kind,
                     t.counterparty,t.amount_includes_fee,t.pricing_external_ref,w.kind AS wallet_kind
