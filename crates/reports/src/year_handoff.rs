@@ -157,7 +157,7 @@ pub(super) struct Period {
     /// country's zone (`tax_years::book_cut`).
     book: Option<kassiber_tax_countries::BookCalendar>,
     start: String,
-    end: String,
+    pub(super) end: String,
 }
 impl Period {
     #[cfg(test)]
