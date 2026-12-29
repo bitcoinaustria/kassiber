@@ -303,6 +303,46 @@ fn sync_skips_one_fee_inclusive_withdrawal_but_keeps_real_conflicts() {
         assert_eq!(held[0].0, "bitstamp:00000000000000000002");
         assert_eq!(balances(&conn), before);
     }
+    // Sharing a timestamp does not let the 0.005 BTC withdrawal replace
+    // the tool's separate 0.0045 BTC withdrawal.
+    answer(&conn, "bitstamp:00000000000000000002", false);
+    let expected = vec![("BTC".into(), before[0].1 - 500_000_000)];
+    assert_eq!(balances(&conn), expected);
+    assert!(waiting(&conn).is_empty());
+    sync_into(&conn, &fake);
+    assert_eq!(balances(&conn), expected);
+}
+
+#[test]
+fn too_many_same_instant_conflicts_leave_the_sync_untouched() {
+    let conn = kraken_book();
+    let time = 1_700_000_000;
+    let instant = at_utc(time);
+    let mut rows = String::new();
+    let ids: Vec<_> = (0..640).map(|i| format!("D{i}")).collect();
+    for id in &ids {
+        rows.push_str(&format!(
+            "Deposit,0.01,BTC,,,,,Kraken,,,{instant},tool-{id}\n"
+        ));
+    }
+    tool(&conn, &rows);
+    let before = balances(&conn);
+    assert_eq!(before, [("BTC".into(), 640_000_000_000)]);
+    let ledger = ids
+        .iter()
+        .map(|id| (id.as_str(), row("deposit", "XXBT", "0.02", "0", "", time)))
+        .collect();
+    let error = sync_kraken(&conn, &kraken(ledger, vec![])).unwrap_err();
+    assert_eq!(error.code, "import_comparison_limit", "{error:?}");
+    assert_eq!(balances(&conn), before);
+    assert!(stored(&conn, "kraken").is_empty());
+    assert_eq!(
+        count(
+            &conn,
+            "SELECT count(*) FROM wallets WHERE config_json LIKE '%source_file%'"
+        ),
+        1
+    );
 }
 
 #[test]
