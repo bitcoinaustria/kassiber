@@ -276,7 +276,8 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) -> bool {
     let wait = wait(a, r, Tab::Sale);
     if let Some(s) = &mut form(a).sale {
         if wait {
-            s.error = None;
+            // The figures on screen are older than the book: it loads until the new ones come.
+            (s.error, s.result) = (None, Value::Null);
         } else if !s.stale {
             s.moved = Moved::default();
         } else if r.error_detail["code"] != "journals_stale" && s.moved.again(false) {
@@ -1043,6 +1044,7 @@ mod tests {
             };
             let state = f.sale.as_mut().unwrap();
             (state.moved, state.error, state.generation) = (Moved::default(), None, 0);
+            state.result = json!({"sale":{}});
             if scenarios {
                 comparison::preview(&mut a);
             } else {
@@ -1057,7 +1059,10 @@ mod tests {
             respond(&mut a, asked, Err("journals_stale"));
             let f = form(&mut a);
             let waiting = if scenarios { Tab::Scenarios } else { Tab::Sale };
-            assert!(waits(f, waiting) && f.sale.as_ref().unwrap().error.is_none());
+            let state = f.sale.as_ref().unwrap();
+            assert!(state.error.is_none());
+            assert_eq!(loading(state), !scenarios, "no older sale stays up");
+            assert!(waits(f, waiting));
             assert_eq!(a.sent.len(), tag);
             // Wherever the user looks meanwhile.
             form(&mut a).tab = Tab::History;

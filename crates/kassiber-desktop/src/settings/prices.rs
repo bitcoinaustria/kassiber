@@ -414,6 +414,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 && online_book(app) == Some(book)
             {
                 match app.prefs.load_prices {
+                    // A download just failed: `poll` looks again after the pause.
+                    Some(true) if app.clock < app.settings.prices.from => {
+                        app.settings.prices.seen = None;
+                    }
                     Some(true) => start(app, Source::Kraken),
                     Some(false) => {}
                     None => ask(app, missing),
@@ -928,7 +932,14 @@ mod tests {
         crate::app::tests::refuse(&mut app, &id, "network_error");
         app.pump();
         assert!(!poll(&mut app, tx), "it pauses after a failure");
+        // Another import does not cut the pause short.
+        let book = online_book(&app);
+        after_import(&mut app, book);
+        let gap = json!({"pairs": [{"pair": "ETH-EUR", "transactions": 3, "available": true}]});
+        respond(&mut app, NEED, gap);
+        assert_eq!(fetches(&app), 1);
         app.clock += PAUSE;
-        assert!(poll(&mut app, tx));
+        look(&mut app);
+        assert_eq!(fetches(&app), 2);
     }
 }
