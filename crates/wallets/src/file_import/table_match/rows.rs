@@ -804,15 +804,22 @@ impl Reader<'_> {
     ) -> Result<String, Stop> {
         let at = self.at(Field::Price).ok_or(Stop::Fail("amount"))?;
         let words = &self.columns.list[at].words;
-        let mut factors = words
-            .iter()
-            .filter_map(|w| values::per_coin(&values::ticker(w)?));
-        let per = factors.next().unwrap_or("1");
-        if words::odd_unit(words)
-            || factors.any(|factor| factor != per)
-            || per != "1" && !values::bitcoin(leg.asset())
-        {
+        if words::odd_unit(words) {
             return Err(Stop::Fail("amount"));
+        }
+        let mut denominator = None;
+        for code in words
+            .iter()
+            .filter_map(|w| values::ticker(w))
+            .filter(|code| !values::fiat(code))
+        {
+            let per = values::per_coin(&code).unwrap_or("1");
+            if denominator.replace(per).is_some_and(|other| other != per)
+                || per == "1" && code != leg.asset()
+                || per != "1" && !values::bitcoin(leg.asset())
+            {
+                return Err(Stop::Fail("amount"));
+            }
         }
         let mut amount = coins(&leg.text, &leg.code).ok_or(Stop::Fail("amount"))?;
         if let Some((fee, code)) = included_fee {
@@ -825,7 +832,7 @@ impl Reader<'_> {
             );
             amount = msat_to_btc(parts.priced);
         }
-        multiply(&amount, per).ok_or(Stop::Fail("amount"))
+        multiply(&amount, denominator.unwrap_or("1")).ok_or(Stop::Fail("amount"))
     }
 
     /// What was paid or received, its currency and whether the price supplied it.

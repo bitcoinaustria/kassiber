@@ -37,7 +37,7 @@ pub(super) struct Column {
 
 pub(super) struct Columns {
     pub list: Vec<Column>,
-    /// Equally strong named candidates that still need a user choice.
+    /// Named candidates that still need a user choice.
     choices: BTreeMap<Field, Vec<usize>>,
     /// The headers as the file writes them.
     pub headers: Vec<String>,
@@ -115,10 +115,11 @@ fn score(
             (0, false)
         };
     }
-    // Keep an explicit ticker column even if some codes are missing, malformed
-    // or unfamiliar. Ignoring it would turn those rows into guessed BTC.
+    // Unknown type codes need a label decision even when they look like
+    // tickers or numbers. Missing or malformed tickers must not default to BTC.
     let declared = named > 0
-        && (field == Field::Pair
+        && (field == Field::Type && named > 70
+            || field == Field::Pair
             && matches!(words.join(" ").as_str(), "pair" | "market" | "markt")
             || matches!(
                 field,
@@ -293,6 +294,10 @@ impl Columns {
                     })
                     .collect();
                 list.sort_by_key(|(_, score, _)| std::cmp::Reverse(*score));
+                // A second fee is never a fallback trade total.
+                if matches!(list.first(), Some((Field::Fee, _, true))) {
+                    list.truncate(1);
+                }
                 list
             })
             .collect();
@@ -327,6 +332,17 @@ impl Columns {
             ("remembered", stored.map(|s| &s.columns)),
         ] {
             for (at, field, unit) in columns.into_iter().flatten() {
+                // A previously empty fee can replace or supplement an old one.
+                // Re-evaluate the choice whenever a new charge appears.
+                if origin == "remembered"
+                    && *field == Field::Fee
+                    && ranked.iter().enumerate().any(|(i, list)| {
+                        matches!(list.first(), Some((Field::Fee, _, true)))
+                            && !columns.into_iter().flatten().any(|(index, ..)| *index == i)
+                    })
+                {
+                    continue;
+                }
                 let free = *field == Field::Ignore || !taken.contains(field);
                 if *at < width && fields[*at].is_none() && free {
                     taken.insert(*field);
@@ -340,7 +356,7 @@ impl Columns {
         // quantities or tickers the user meant. Check even on a round trip
         // with both marked "ignore" in the pending plan.
         let mut choices = BTreeMap::new();
-        for field in [Field::Amount, Field::Asset] {
+        for field in [Field::Amount, Field::Asset, Field::Fee] {
             if taken.contains(&field)
                 || field == Field::Amount
                     && (taken.contains(&Field::Sent) || taken.contains(&Field::Received))
@@ -361,7 +377,9 @@ impl Columns {
             };
             let tied: Vec<_> = candidates
                 .into_iter()
-                .filter_map(|(i, s)| (s == best).then_some(i))
+                // A commission may already be included in the fee. Neither
+                // summing nor dropping it is safe, regardless of header score.
+                .filter_map(|(i, s)| (field == Field::Fee || s == best).then_some(i))
                 .collect();
             if tied.len() > 1 {
                 // Do not repurpose the unchosen amount as a price or total.
@@ -490,6 +508,8 @@ impl Columns {
             Some("amount_choice")
         } else if self.choices.contains_key(&Field::Asset) {
             Some("asset_choice")
+        } else if self.choices.contains_key(&Field::Fee) {
+            Some("fee_choice")
         } else if self.at(Field::Date).is_none() {
             Some("date")
         } else if [Field::Amount, Field::Received, Field::Sent]

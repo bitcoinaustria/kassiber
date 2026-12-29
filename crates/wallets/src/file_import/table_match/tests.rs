@@ -370,6 +370,43 @@ fn sided_trades_use_the_pair_and_check_all_declared_currencies() {
 }
 
 #[test]
+fn sided_trades_wait_for_unfamiliar_type_codes() {
+    for code in ["CUSTOM", "731"] {
+        let csv = format!("Date,Type,Received BTC,Sent EUR\n2025-01-01,{code},0.01,600\n");
+        let first = suggest(&csv);
+        for result in [&first, &ask(&csv, first["plan"].clone(), &euro())] {
+            assert_eq!(field(result, 1), "type", "{result}");
+            assert_eq!(questions(result), ["label"]);
+            assert_eq!(result["counts"]["ready"], 0);
+        }
+        let resolved = answered(&csv, "kinds", json!({code: "Buy"}));
+        assert_eq!(resolved["counts"]["ready"], 1, "{resolved}");
+    }
+}
+
+#[test]
+fn a_price_must_name_the_asset_being_traded() {
+    for (asset, denominator, status) in [
+        ("ETH", "BTC", "error"),
+        ("ETH", "mBTC", "error"),
+        ("BTC", "ETH", "error"),
+        ("BTC", "LBTC", "error"),
+        ("LBTC", "BTC", "error"),
+        ("ETH", "ETH", "ready"),
+        ("LBTC", "LBTC", "ready"),
+        ("BTC", "BTC", "ready"),
+    ] {
+        let csv = format!(
+            "Date,Type,Amount {asset},Price EUR per {denominator}\n2025-01-01,Buy,0.01,60000\n"
+        );
+        let first = suggest(&csv);
+        for result in [&first, &ask(&csv, first["plan"].clone(), &euro())] {
+            assert_eq!(booked(result, "status"), [status], "{csv} {result}");
+        }
+    }
+}
+
+#[test]
 fn price_denominator_and_currency_are_independent() {
     for (header, value) in [
         ("Price per mBTC (EUR)", "60"),
@@ -1339,6 +1376,49 @@ fn chunked_preview_keeps_late_errors_and_checks_units_beyond_the_sample() {
     assert_eq!(answer["counts"]["error"], 1);
     assert_eq!(answer["booked"][SAMPLE - 1]["row"], 4100);
     assert!(answer["columns"][2]["unit"].is_null());
+}
+
+#[test]
+fn multiple_charges_require_a_complete_fee_column() {
+    let plan = json!({"amount_includes_fee":false});
+    for second in ["Commission EUR", "Exchange Commission EUR"] {
+        let csv = format!(
+            "Date,Type,Amount BTC,Total EUR,Fee EUR,{second}\n2025-01-01,Buy,0.01,600,1,2\n"
+        );
+        let first = ask(&csv, plan.clone(), &euro());
+        for result in [&first, &ask(&csv, first["plan"].clone(), &euro())] {
+            assert_eq!(result["blocked"], "fee_choice", "{result}");
+            assert_eq!(result["counts"]["ready"], 0);
+            for index in [4, 5] {
+                assert_eq!(result["columns"][index]["candidate"], true);
+                assert_eq!(field(result, index), "ignore");
+            }
+        }
+        let pending = Plan::parse(&first["plan"]).unwrap();
+        assert!(import_table(csv.as_bytes(), "fees.csv", &pending, &euro()).is_err());
+        let mut chosen = first["plan"].clone();
+        chosen["columns"][5]["field"] = json!("fee");
+        let result = ask(&csv, chosen.clone(), &euro());
+        assert_eq!(booked(&result, "total"), ["602"], "{result}");
+        let mut memory = remembering(&csv, &chosen);
+        memory.currency = euro().currency;
+        let reused = ask(&csv, json!({}), &memory);
+        assert_eq!(booked(&reused, "status"), ["ready"], "{reused}");
+        assert_eq!(booked(&reused, "total"), ["602"]);
+        let empty = csv.replace(",1,2\n", ",1,\n");
+        let mut memory = remembering(&empty, &plan);
+        memory.currency = euro().currency;
+        let switched = ask(&csv.replace(",1,2\n", ",,2\n"), json!({}), &memory);
+        assert_eq!(booked(&switched, "total"), ["602"], "{switched}");
+        for filled in [csv.clone(), csv.replace(",1,2\n", ",1,bad\n")] {
+            let again = ask(&filled, json!({}), &memory);
+            assert_eq!(again["blocked"], "fee_choice", "{again}");
+            assert_eq!(
+                ask(&filled, again["plan"].clone(), &memory)["blocked"],
+                "fee_choice"
+            );
+        }
+    }
 }
 
 #[test]
