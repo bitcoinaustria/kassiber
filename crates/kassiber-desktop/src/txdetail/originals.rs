@@ -19,10 +19,15 @@ const PREVIEW: &str = "ui.attachments.preview_original";
 const SAVE: &str = "ui.attachments.export_evidence";
 const RESTORE: &str = "ui.attachments.restore_original";
 
-struct Restore {
+pub(super) struct Restore {
     ticket: Ticket,
+    panel: u64,
+    scope: Value,
     batch: String,
-    preview_hash: Option<String>,
+}
+
+fn restoring(app: &App, panel: u64) -> bool {
+    app.detail.restores.iter().any(|r| r.panel == panel)
 }
 
 #[derive(Default)]
@@ -31,7 +36,7 @@ pub(super) struct State {
     reading: Option<Ticket>,
     preview: Option<Ticket>,
     exports: Vec<Ticket>,
-    restore: Option<Restore>,
+    restore_preview: Option<String>,
     expanded: bool,
     reveal: bool,
     selected: Option<usize>,
@@ -49,11 +54,8 @@ impl State {
         self.failed = false;
         self.selected = None;
         self.preview = None;
-        // The daemon may already be writing. Keep its ticket so completion
-        // refreshes the list, but forget the request to open the result.
-        if let Some(restore) = &mut self.restore {
-            restore.preview_hash = None;
-        }
+        // Closing the preview does not cancel the daemon's write.
+        self.restore_preview = None;
         self.reveal = false;
         true
     }
@@ -125,6 +127,26 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
         }
         return;
     }
+    let restored_panel = if r.kind == RESTORE {
+        let Some(index) = app
+            .detail
+            .restores
+            .iter()
+            .position(|r| r.ticket.answers(app))
+        else {
+            return;
+        };
+        let restore = app.detail.restores.swap_remove(index);
+        if app.locked || restore.scope != app.expected_scope() {
+            return;
+        }
+        if r.error.is_none() {
+            refresh_siblings(app, restore.panel, &restore.batch);
+        }
+        Some(restore.panel)
+    } else {
+        None
+    };
     let Some((o, export)) = app
         .detail
         .open
@@ -134,7 +156,7 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
             let st = &o.originals;
             let ticket = match r.kind.as_str() {
                 PREVIEW => st.preview.as_ref()?,
-                RESTORE => &st.restore.as_ref()?.ticket,
+                RESTORE => return (restored_panel == Some(o.serial)).then_some((o, None)),
                 _ => {
                     let index = st.exports.iter().position(|ticket| ticket.answers(app))?;
                     return Some((o, Some(index)));
@@ -164,18 +186,12 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
         return;
     }
     let restoring = if r.kind == RESTORE {
-        let restore = st.restore.take().unwrap();
-        let preview = restore.preview_hash.filter(|_| st.expanded);
+        let preview = st.restore_preview.take().filter(|_| st.expanded);
         if !active {
             st.close();
-        }
-        if same_book && r.error.is_none() {
-            refresh_siblings(app, to.panel, &restore.batch);
-            if !active {
+            if same_book && r.error.is_none() {
                 read(app, &to);
             }
-        }
-        if !active {
             return;
         }
         preview
@@ -234,10 +250,11 @@ pub(super) fn request(app: &mut App, serial: u64, kind: &str, item: &Value, extr
         return;
     };
     // Two pickers can finish before the daemon answers the first one.
-    if kind == RESTORE && o.originals.restore.is_some() {
+    if kind == RESTORE && restoring(app, serial) {
         return;
     }
-    let mut args = json!({"transaction":o.id(),"expected_scope":app.expected_scope()});
+    let scope = app.expected_scope();
+    let mut args = json!({"transaction":o.id(),"expected_scope":scope});
     for k in ["attachment", "batch", "sha256"] {
         if item[k].is_string() {
             args[k] = item[k].clone();
@@ -258,10 +275,12 @@ pub(super) fn request(app: &mut App, serial: u64, kind: &str, item: &Value, extr
         return;
     }
     if kind == RESTORE {
-        st.restore = Some(Restore {
+        st.restore_preview = item["sha256"].as_str().map(str::to_owned);
+        app.detail.restores.push(Restore {
             ticket,
+            panel: serial,
+            scope,
             batch: item["batch"].as_str().unwrap_or_default().to_owned(),
-            preview_hash: item["sha256"].as_str().map(str::to_owned),
         });
     } else {
         st.exports.push(ticket);
@@ -300,7 +319,7 @@ pub(super) fn pick(app: &mut App, tx: &mut Tx, serial: u64, item: Value, restore
     else {
         return;
     };
-    if restore && o.originals.restore.is_some() {
+    if restore && restoring(app, serial) {
         return;
     }
     let id = o.id().map(str::to_owned);
@@ -455,7 +474,7 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open) -> Option<El> {
                     Size::Xs,
                     None,
                     &t("transactions:original.restore"),
-                    st.restore.is_none(),
+                    !restoring(app, serial),
                 )
                 .on_press(move |a: &mut App, tx: &mut Tx| pick(a, tx, serial, item.clone(), true)),
             );

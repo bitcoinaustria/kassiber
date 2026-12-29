@@ -418,6 +418,8 @@ impl Target {
 
 pub struct DetailUi {
     pub open: Option<Box<Open>>,
+    // The daemon can finish writing after the originating tab has closed.
+    restores: Vec<originals::Restore>,
     pub confirmation_codes: Vec<crate::verify_qr::Pending>,
     /// The copy button showing its check, and until when.
     pub copied: Option<(String, f64)>,
@@ -485,6 +487,7 @@ impl Default for DetailUi {
     fn default() -> Self {
         DetailUi {
             open: None,
+            restores: Vec::new(),
             confirmation_codes: Vec::new(),
             copied: None,
             tabs: vec![],

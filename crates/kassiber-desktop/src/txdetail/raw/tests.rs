@@ -299,6 +299,11 @@ fn original_exports_deliver_each_result_when_two_are_pending() {
 
 #[test]
 fn original_restore_refreshes_other_tabs_in_the_same_batch_without_opening_them() {
+    check_sibling_refresh(false);
+    check_sibling_refresh(true);
+}
+
+fn check_sibling_refresh(close_source: bool) {
     use crate::txdetail::{activate, originals};
     let list = "ui.attachments.import_sources";
     let restore = "ui.attachments.restore_original";
@@ -352,6 +357,9 @@ fn original_restore_refreshes_other_tabs_in_the_same_batch_without_opening_them(
         .0
         .clone();
     activate(&mut a, 1);
+    if close_source {
+        crate::txdetail::close_tab(&mut a, 0);
+    }
     a.sent.clear();
     drop_answers(&mut a);
     answer(&mut a, &request, restore, json!({"saved":true}));
@@ -366,7 +374,11 @@ fn original_restore_refreshes_other_tabs_in_the_same_batch_without_opening_them(
         })
         .collect();
     reads.sort();
-    assert_eq!(reads, ["loading", "row", "sibling"]);
+    if close_source {
+        assert_eq!(reads, ["loading", "sibling"]);
+    } else {
+        assert_eq!(reads, ["loading", "row", "sibling"]);
+    }
 }
 
 #[test]
