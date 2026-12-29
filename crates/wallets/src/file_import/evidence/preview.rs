@@ -5,32 +5,51 @@ use std::collections::BTreeSet;
 
 const PAGE: usize = 9;
 type Table = Vec<(usize, Vec<String>)>;
-fn table(bytes: &[u8], format: Format) -> Result<Table, AppError> {
+fn table(bytes: &[u8], format: Format, item: &Json) -> Result<Table, AppError> {
     if bytes.len() > 32 * 1024 * 1024 {
         return Err(unavailable());
     }
     let mut rows = Vec::new();
     if bytes.starts_with(b"PK\x03\x04") {
         let book = workbook::Workbook::spreadsheet_bytes(bytes.to_vec(), ".xlsx".into())?;
-        let (sheet, header) = match inbox::detect::provider_sheet(&book) {
-            Some((sheet, header, Some(reader))) if reader == format => (sheet, header),
-            _ if book.sheets.len() == 1 || format == Format::Ledger => {
-                let mut visible = book
-                    .sheets
-                    .iter()
-                    .filter(|s| !s.rows.is_empty() && s.state == workbook::SheetState::Visible);
-                let sheet = visible.next().ok_or_else(unavailable)?;
-                if visible.next().is_some() {
-                    return Err(unavailable());
-                }
-                (sheet, 1)
+        let mapped = format == Format::Ledger && item.get("sheet").is_some();
+        let (sheet, header) = if mapped {
+            let coordinate = |key: &str| {
+                item[key]
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or_else(unavailable)
+            };
+            let sheet = book.sheet(coordinate("sheet")?).ok_or_else(unavailable)?;
+            let header = coordinate("header_row")?;
+            if header > 0 && !sheet.rows.contains_key(&header) {
+                return Err(unavailable());
             }
-            _ => return Err(unavailable()),
+            (sheet, header)
+        } else {
+            match inbox::detect::provider_sheet(&book) {
+                Some((sheet, header, Some(reader))) if reader == format => (sheet, header),
+                _ if book.sheets.len() == 1 || format == Format::Ledger => {
+                    let mut visible = book
+                        .sheets
+                        .iter()
+                        .filter(|s| !s.rows.is_empty() && s.state == workbook::SheetState::Visible);
+                    let sheet = visible.next().ok_or_else(unavailable)?;
+                    if visible.next().is_some() {
+                        return Err(unavailable());
+                    }
+                    (sheet, 1)
+                }
+                _ => return Err(unavailable()),
+            }
         };
         if sheet.state != workbook::SheetState::Visible
             || sheet.kind != workbook::SheetKind::Worksheet
         {
             return Err(unavailable());
+        }
+        if header == 0 {
+            rows.push((0, Vec::new()));
         }
         let mut total = 0;
         for (&n, row) in sheet.rows.range(header..) {
@@ -50,6 +69,17 @@ fn table(bytes: &[u8], format: Format) -> Result<Table, AppError> {
                 })
                 .collect();
             rows.push((n, cells));
+        }
+        if mapped {
+            let width = rows
+                .iter()
+                .map(|(_, row)| row.len())
+                .max()
+                .unwrap_or_default();
+            if let Some((_, names)) = rows.first_mut() {
+                names.resize(width, String::new());
+            }
+            return Ok(rows);
         }
     } else {
         let (text, _) = workbook::decoded(bytes)?;
@@ -137,6 +167,21 @@ fn highlights(
             return hits;
         }
         return vec![];
+    }
+    if format == Format::Ledger {
+        if let Some(mark) = raw[table_match::SOURCE_ROW].as_str() {
+            let key = (rows[0].0 != 0)
+                .then(|| table_match::header_key(header))
+                .flatten();
+            let mut matching =
+                rows.iter().enumerate().skip(1).filter(|(_, (_, cells))| {
+                    table_match::source_row(key.as_deref(), cells) == mark
+                });
+            return match (matching.next(), matching.next()) {
+                (Some((i, _)), None) => vec![i],
+                _ => vec![],
+            };
+        }
     }
     let names: Vec<_> = header.iter().map(|s| river::column(s)).collect();
     let mut hits = vec![];
@@ -253,7 +298,7 @@ pub(in crate::file_import) fn wallet_page(
         let (_, body) = files.get(member).ok_or_else(unavailable)?;
         // A report with just its headings is valid. Keep navigation to
         // sibling reports even when this member has no previewable rows.
-        let mut page = match table(body, format) {
+        let mut page = match table(body, format, item) {
             Ok(rows) if rows.len() < 2 => json!({"empty":true}),
             Ok(rows) => page(&rows, &[], args)?,
             Err(_) => json!({"unavailable":true}),
@@ -262,7 +307,7 @@ pub(in crate::file_import) fn wallet_page(
         page["member"] = json!(member);
         return Ok(page);
     } else {
-        table(bytes, format).map_err(|_| unavailable())?
+        table(bytes, format, item).map_err(|_| unavailable())?
     };
     page(&table, &[], args)
 }
@@ -283,7 +328,7 @@ pub(in crate::file_import) fn show(
             if !name.to_ascii_lowercase().ends_with(".csv") {
                 continue;
             }
-            let sheet = table(&body, format).map_err(|_| unavailable())?;
+            let sheet = table(&body, format, item).map_err(|_| unavailable())?;
             if !highlights(&sheet, format, &name, facts, None).is_empty()
                 && selected.replace(sheet).is_some()
             {
@@ -292,7 +337,7 @@ pub(in crate::file_import) fn show(
         }
         selected.ok_or_else(unavailable)?
     } else {
-        table(bytes, format).map_err(|_| unavailable())?
+        table(bytes, format, item).map_err(|_| unavailable())?
     };
     if table.len() < 2 {
         return Err(unavailable());
@@ -343,6 +388,26 @@ mod tests {
         let next = wallet_page(&zip, &file, &json!({"member":1})).unwrap();
         assert_eq!(next["rows"][0]["cells"][2], "BTCUSD");
         assert!(wallet_page(&zip, &file, &json!({"member":2})).is_err());
+    }
+
+    #[test]
+    fn mapped_sheets_never_guess_a_missing_selection_or_drop_a_headerless_row() {
+        let book = kassiber_test_support::xlsx::workbook(&[
+            ("Other", &[&["Summary"], &["Total"]]),
+            ("Data", &[&["2025-01-03", "Deposit", "0.01"]]),
+        ]);
+        let mut item = json!({"format":"generic_ledger"});
+        assert!(wallet_page(&book, &item, &Json::Null).is_err());
+        for (sheet, header) in [(0, 0), (3, 0), (2, 4)] {
+            item["sheet"] = json!(sheet);
+            item["header_row"] = json!(header);
+            assert!(wallet_page(&book, &item, &Json::Null).is_err());
+        }
+        item["header_row"] = json!(0);
+        let page = wallet_page(&book, &item, &Json::Null).unwrap();
+        assert_eq!(page["header"], json!(["", "", ""]));
+        assert_eq!(page["rows"][0]["number"], 1);
+        assert_eq!(page["rows"][0]["cells"][1], "Deposit");
     }
 
     #[test]

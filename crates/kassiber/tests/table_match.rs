@@ -794,6 +794,63 @@ fn the_command_line_matches_and_books_the_same_rows() {
 }
 
 #[test]
+fn encrypted_workbook_previews_use_the_imported_sheet_and_physical_rows() {
+    let mut desk = book();
+    desk.encrypt("evidence-fixture");
+    desk.change(
+        "INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,asset,created_at)
+         VALUES('treasury','w','p','treasury','Treasury','asset','BTC','fixed')",
+    );
+    let path = desk.base_path().join("two.xlsx");
+    let header = &["Date", "Type", "Amount BTC"][..];
+    let bytes = kassiber_test_support::xlsx::workbook(&[
+        ("Other", &[header, &["2025-01-03", "Deposit", "0.25"]]),
+        (
+            "Chosen",
+            &[&["Export"], header, &[], &["2025-01-04", "Deposit", "0.01"]],
+        ),
+    ]);
+    std::fs::write(&path, bytes).unwrap();
+    let mut session = Session::new(&desk);
+    session.ask(
+        "daemon.unlock",
+        &json!({"auth_response":{"passphrase_secret":"evidence-fixture"}}),
+    );
+    let result = session.ask(
+        MATCH,
+        &json!({"source_file":path,"plan":{"sheet":2,"header_row":2}}),
+    );
+    assert_eq!(result["data"]["counts"]["ready"], 1, "{result}");
+    let choice = json!([{"index":1,"columns":result["data"]["plan"],"wallet":"otc"}]);
+    let done = session.drop(&[&path], choice);
+    assert_eq!(done["imported"], 1, "{done}");
+    let tx: String = desk
+        .connection()
+        .query_row("SELECT id FROM transactions", [], |row| row.get(0))
+        .unwrap();
+    for mut args in [json!({"wallet":"otc"}), json!({"transaction":tx})] {
+        args["expected_scope"] = json!({"workspace_id":"w","profile_id":"p"});
+        let refs = session.ask("ui.attachments.import_sources", &args);
+        let source = &refs["data"]["sources"][0];
+        assert_eq!(source["name"], "two.xlsx", "{refs}");
+        assert!(source.get("sheet").is_none());
+        args["batch"] = source["batch"].clone();
+        args["sha256"] = source["sha256"].clone();
+        let page = session.ask("ui.attachments.preview_original", &args);
+        let data = &page["data"];
+        assert_eq!(data["header"], json!(header), "{page}");
+        assert_eq!(data["total"], 1);
+        assert_eq!(data["rows"][0]["number"], 4);
+        assert_eq!(data["rows"][0]["cells"][2], "0.01");
+        assert_eq!(
+            data["rows"][0]["hit"],
+            args.get("transaction").is_some(),
+            "{page}"
+        );
+    }
+}
+
+#[test]
 fn fixed_and_per_row_altcoins_import_once_without_sync() {
     for (header, quantity, unit) in [
         ("Amount", "0.12000000001", true),
