@@ -2234,6 +2234,10 @@ Reads go on beside any refresh, on their own connection. A report read that
 would normally recalculate first answers from the stored figures while the
 user's refresh runs, because that refresh recalculates at its end.
 
+The desktop sends a change refused this way again, once a second for up to 20
+seconds, and shows it as still saving; the refusal comes before any effect. It
+does not repeat a sync, a read, or a request that carries a secret.
+
 A connection that is lost after it was established is opened again and only the
 lost request is repeated, at most twice and to the same server (the Electrum
 requests of a wallet's own scan, HTTP reads and read-only Core calls). A request that changes something,
