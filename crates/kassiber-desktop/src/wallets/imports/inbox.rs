@@ -335,7 +335,7 @@ impl State {
     pub(super) fn leave(&mut self) {
         let writes = self.applying.is_some() && self.statement.is_none();
         let old = std::mem::take(self);
-        if !writes && old.results.is_empty() && old.stopped.is_empty() {
+        if !writes && old.results.is_empty() && old.stopped.is_empty() && old.runs.is_empty() {
             self.applying = old.applying;
             return;
         }
