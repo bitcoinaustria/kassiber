@@ -34,38 +34,35 @@ pub(super) const PROVIDER: Provider = Provider {
 };
 
 fn decode(r: &Input<'_>) -> Checked<Event> {
-    let ty = r.key("type");
     let at = r.get("date");
-    let unit = r.get("currency");
-    let (event, id) = if r.has("fee deducted") {
-        if !r.key("status").starts_with("complete:") {
+    if r.has("fee deducted") {
+        let (status, hash) = r.get("status").split_once(':').ok_or(STATUS)?;
+        let hash = hash.trim();
+        if !status.eq_ignore_ascii_case("complete")
+            || matches!(hash, "" | "-")
+            || hash.contains(char::is_whitespace)
+        {
             return Err(STATUS);
         }
-        (
-            statements::movement(
-                "withdrawal",
-                at,
-                r.get("amount - fee"),
-                unit,
-                cost(r.get("fee deducted"), unit)?,
-            )?,
-            "",
+        let unit = r.get("currency");
+        return statements::movement(
+            "withdrawal",
+            at,
+            r.get("amount - fee"),
+            unit,
+            cost(r.get("fee deducted"), unit)?,
         )
-    } else {
-        r.check("category", &["exchange"])?;
-        let (base, quote) = r.get("market").split_once('/').ok_or(AMOUNT)?;
-        (
-            trades::trade(
-                &ty,
-                at,
-                leg(unsigned(r.get("amount"))?, base)?,
-                leg(unsigned(r.get("total"))?, quote)?,
-                r.fee("fee total", "fee currency")?,
-            )?,
-            "",
-        )
-    };
-    Ok(event.reference(r.get(id)))
+        .map(|event| event.reference(hash));
+    }
+    r.check("category", &["exchange"])?;
+    let (base, quote) = r.get("market").split_once('/').ok_or(AMOUNT)?;
+    trades::trade(
+        &r.key("type"),
+        at,
+        leg(unsigned(r.get("amount"))?, base)?,
+        leg(unsigned(r.get("total"))?, quote)?,
+        r.fee("fee total", "fee currency")?,
+    )
 }
 
 fn check(r: &Input<'_>, event: &Event) -> Checked<()> {

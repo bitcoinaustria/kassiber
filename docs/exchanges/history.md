@@ -97,6 +97,10 @@ their magnitudes. For Nexo receipts, a reported output amount must be
 nonnegative and match the input. A blank or a lone dash means the
 output amount was omitted.
 
+Poloniex withdrawals require a transaction hash after `COMPLETE:` in
+the status column. Different hashes distinguish withdrawals even when
+their dates, amounts and fees match across exports.
+
 BlockFi trade rows require a supported trade type. A contradictory type
 or an additional non-final status sends the file to review. Where an
 export states gross, net and fees in the same unit, SwissBorg, CoinCorner
