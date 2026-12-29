@@ -601,6 +601,14 @@ pub(super) fn identify(
     Ok(())
 }
 
+/// A separate fill can have the same timestamp, quantity and consideration.
+pub(super) fn execution(fields: &super::Fields) -> bool {
+    let kind = super::string(fields, "kind");
+    matches!(kind.as_str(), "swap" | "fee")
+        || (matches!(kind.as_str(), "buy" | "sell")
+            && super::string(fields, "external_id").starts_with("history_"))
+}
+
 /// Only an explicit account in the original statement distinguishes
 /// venues. The book's editable counterparty is not evidence of this.
 #[derive(Clone)]
@@ -612,6 +620,7 @@ impl HistoryVenue {
         let (prefix, _) = id.split_once(':')?;
         let source = by_name(prefix.trim_end_matches("-swap"))?;
         if !source.has_wallet_key()
+            && source != Source::BittyTax
             && !matches!(super::string(fields, "kind").as_str(), "swap" | "fee")
         {
             return None;

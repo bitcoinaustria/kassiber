@@ -317,10 +317,7 @@ fn same_economics(
         ],
     )?;
     // Distinct execution IDs disprove a repeat even for a venue with one default label.
-    if format == history::Source::KuCoin.name()
-        || (history::by_name(format).is_some()
-            && matches!(string(&r.fields, "kind").as_str(), "swap" | "fee"))
-    {
+    if history::by_name(format).is_some() && history::execution(&r.fields) {
         let reference = string(&r.fields, "pricing_external_ref");
         if !reference.is_empty() {
             candidates.retain(|row| {

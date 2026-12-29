@@ -165,7 +165,10 @@ impl Claims {
         for (row, slot, terms) in &incoming {
             let hit = elsewhere(self.slots.get(slot)).into_iter().find(|&leg| {
                 let known = &self.legs[leg].terms;
-                !spent.contains(&leg) && one(leg, terms) && known.matches(terms)
+                !spent.contains(&leg)
+                    && one(leg, terms)
+                    && known.matches(terms)
+                    && !terms.ambiguous_receipt(known, slot)
             });
             if let Some(leg) = hit {
                 spent.insert(leg);
@@ -193,6 +196,17 @@ impl Claims {
                 continue;
             };
             let same = |leg: &usize| self.legs[*leg].terms.same_quantity(terms);
+            if let Some(leg) =
+                named.filter(|leg| terms.ambiguous_receipt(&self.legs[*leg].terms, slot))
+            {
+                found.files.extend(self.legs[leg].file);
+                let reason = if same(&leg) { REPEATS } else { OTHER_AMOUNT };
+                found.partly.insert(
+                    row.at,
+                    Waiting::new(reason, vec![self.legs[leg].row.clone()]),
+                );
+                continue;
+            }
             let free: Vec<usize> = (same_time.into_iter())
                 .filter(|leg| !spent.contains(leg) && same(leg))
                 .collect();
