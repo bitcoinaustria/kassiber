@@ -52,8 +52,8 @@
   {
     "id": "electrum-asks-lost-request-again",
     "file": "crates/chain/src/electrum.rs",
-    "find": "if !(self.greeted && self.lost && outcome.is_err()) {",
-    "replace": "if self.greeted || !(self.lost && outcome.is_err()) {",
+    "find": "if !(self.reconnects && self.lost && outcome.is_err()) {",
+    "replace": "if self.reconnects || !(self.lost && outcome.is_err()) {",
     "expect_failing": [
       "electrum_asks_again_on_a_new_connection"
     ],

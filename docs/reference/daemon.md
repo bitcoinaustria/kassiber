@@ -2228,8 +2228,8 @@ would normally recalculate first answers from the stored figures while the
 user's refresh runs, because that refresh recalculates at its end.
 
 A connection that is lost after it was established is opened again and only the
-lost request is repeated, at most twice and to the same server (Electrum
-requests, HTTP reads and read-only Core calls). A request that changes something,
+lost request is repeated, at most twice and to the same server (the Electrum
+requests of a wallet's own scan, HTTP reads and read-only Core calls). A request that changes something,
 such as Core's `createwallet`, is never repeated. A server that cannot be reached
 at all, or stays silent, is reported at once.
 While [offline mode](privacy-and-security.md#offline-mode) is on, the

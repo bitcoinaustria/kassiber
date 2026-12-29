@@ -20,9 +20,8 @@ pub struct ElectrumClient {
     notices: Option<Vec<String>>,
     /// The start of a message whose rest has not arrived yet.
     partial: Vec<u8>,
-    /// Whether the greeting is done. Only then does a lost connection come
-    /// back by itself; a server that never answered is reported at once.
-    greeted: bool,
+    /// Whether a lost connection comes back by itself ([`Self::reconnecting`]).
+    reconnects: bool,
     /// The peer ended this connection. A mere timeout does not count: asking
     /// a silent server again only makes the user wait longer.
     lost: bool,
@@ -106,7 +105,7 @@ impl ElectrumClient {
             next_id: 0,
             notices: None,
             partial: Vec::new(),
-            greeted: false,
+            reconnects: false,
             lost: false,
             server_version: Value::Null,
         };
@@ -115,8 +114,14 @@ impl ElectrumClient {
             Some(&json!(["Kassiber", "1.6"])),
             deadline,
         )?;
-        client.greeted = true;
         Ok(client)
+    }
+    /// For a wallet's own scan, which would otherwise start over. Lookups of
+    /// optional details stay without: many of them in a row would each wait
+    /// for a server that keeps hanging up.
+    pub fn reconnecting(mut self, on: bool) -> Self {
+        self.reconnects = on;
+        self
     }
     pub fn call(
         &mut self,
@@ -183,13 +188,15 @@ impl ElectrumClient {
     }
     fn reconnect(&mut self, deadline: Instant, check: &dyn Fn() -> Result<()>) -> Result<()> {
         check()?;
+        let reconnects = self.reconnects;
         *self = Self::connect_checked(
             self.backend.clone(),
             &self.gate,
             self.consent.clone(),
             deadline,
             check,
-        )?;
+        )?
+        .reconnecting(reconnects);
         Ok(())
     }
 
@@ -203,7 +210,7 @@ impl ElectrumClient {
     ) -> Result<Option<Vec<Value>>> {
         let mut outcome = self.batch_chunk(requests, deadline);
         for pause in RECONNECT_PAUSES {
-            if !(self.greeted && self.lost && outcome.is_err()) {
+            if !(self.reconnects && self.lost && outcome.is_err()) {
                 break;
             }
             http::wait_retry(pause, deadline, check)?;
