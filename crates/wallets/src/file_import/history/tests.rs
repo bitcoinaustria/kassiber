@@ -289,6 +289,40 @@ fn blockchair_scopes_batch_references_only_to_the_reported_account() {
 }
 
 #[test]
+fn helium_batch_rewards_keep_private_payees_distinct() {
+    let header = "block,date,type,transaction_hash,hnt_amount,hnt_fee,usd_oracle_price,payer,payee";
+    let parse = |rows: &str| read(Source::Helium, &format!("{header}\n{rows}\n"));
+    let first = "1,2024-01-03,rewards_v1,batch,1,0,2,,private-A";
+    let second = first.replace("private-A", "private-B");
+    let both = parse(&format!("{first}\n{second}")).unwrap();
+    assert_ne!(both[0].data["txid"], both[1].data["txid"]);
+    for (row, single) in both.iter().zip([first, second.as_str()]) {
+        assert_eq!(row.data["txid"], parse(single).unwrap()[0].data["txid"]);
+        assert_eq!(row.data["counterparty"], "Helium");
+        assert!(!row.data.to_string().contains("private-"));
+    }
+    let facts: Json = serde_json::from_str(both[0].data["raw_json"].as_str().unwrap()).unwrap();
+    let cells = |s: &str| s.split(',').map(str::to_owned).collect::<Vec<_>>();
+    assert!(same_event(
+        Source::Helium,
+        &cells(header),
+        &cells(first),
+        &facts
+    ));
+    assert!(!same_event(
+        Source::Helium,
+        &cells(header),
+        &cells(&second),
+        &facts
+    ));
+    assert!(parse(&format!("{first}\n{first}")).is_err());
+    let blank = first.replace("private-A", "");
+    assert!(parse(&blank).is_ok());
+    assert!(parse(&format!("{blank}\n{first}")).is_err());
+    assert!(parse(&format!("{first}\n{blank}")).is_err());
+}
+
+#[test]
 fn staketax_batch_references_are_scoped_to_the_reporting_address() {
     let header = "timestamp,tx_type,received_amount,received_currency,sent_amount,sent_currency,fee,fee_currency,exchange,wallet_address,txid";
     let parse = |rows: &str| read(Source::StakeTax, &format!("{header}\n{rows}\n"));
