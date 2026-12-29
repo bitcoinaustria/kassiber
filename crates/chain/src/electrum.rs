@@ -4,6 +4,9 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 
+/// A server that restarts is back within a few seconds.
+const RECONNECT_PAUSES: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(2)];
+
 /// Bitcoin and Liquid use the same newline-delimited Electrum protocol. A batch
 /// is multiple request lines, not a JSON array. Responses may be out of order.
 pub struct ElectrumClient {
@@ -17,6 +20,11 @@ pub struct ElectrumClient {
     notices: Option<Vec<String>>,
     /// The start of a message whose rest has not arrived yet.
     partial: Vec<u8>,
+    /// Whether a lost connection comes back by itself ([`Self::reconnecting`]).
+    reconnects: bool,
+    /// The peer ended this connection. A mere timeout does not count: asking
+    /// a silent server again only makes the user wait longer.
+    lost: bool,
     pub server_version: Value,
 }
 impl ElectrumClient {
@@ -97,6 +105,8 @@ impl ElectrumClient {
             next_id: 0,
             notices: None,
             partial: Vec::new(),
+            reconnects: false,
+            lost: false,
             server_version: Value::Null,
         };
         client.server_version = client.call(
@@ -105,6 +115,13 @@ impl ElectrumClient {
             deadline,
         )?;
         Ok(client)
+    }
+    /// For a wallet's own scan, which would otherwise start over. Lookups of
+    /// optional details stay without: many of them in a row would each wait
+    /// for a server that keeps hanging up.
+    pub fn reconnecting(mut self, on: bool) -> Self {
+        self.reconnects = on;
+        self
     }
     pub fn call(
         &mut self,
@@ -151,18 +168,11 @@ impl ElectrumClient {
         results: &mut Vec<Value>,
     ) -> Result<()> {
         check()?;
-        match self.batch_chunk(requests, deadline)? {
+        match self.chunk_reconnecting(requests, deadline, check)? {
             Some(values) => results.extend(values),
             None if requests.len() > 1 => {
                 // A size refusal leaves unread replies on the socket.
-                check()?;
-                *self = Self::connect_checked(
-                    self.backend.clone(),
-                    &self.gate,
-                    self.consent.clone(),
-                    deadline,
-                    check,
-                )?;
+                self.reconnect(deadline, check)?;
                 let (left, right) = requests.split_at(requests.len() / 2);
                 self.batch_bounded(left, deadline, check, results)?;
                 self.batch_bounded(right, deadline, check, results)?;
@@ -176,6 +186,44 @@ impl ElectrumClient {
         }
         Ok(())
     }
+    fn reconnect(&mut self, deadline: Instant, check: &dyn Fn() -> Result<()>) -> Result<()> {
+        check()?;
+        let reconnects = self.reconnects;
+        *self = Self::connect_checked(
+            self.backend.clone(),
+            &self.gate,
+            self.consent.clone(),
+            deadline,
+            check,
+        )?
+        .reconnecting(reconnects);
+        Ok(())
+    }
+
+    /// Every call is a read, so a connection lost midway asks the same again
+    /// on a new one, twice at most. The scan before it stays.
+    fn chunk_reconnecting(
+        &mut self,
+        requests: &[(String, Value)],
+        deadline: Instant,
+        check: &dyn Fn() -> Result<()>,
+    ) -> Result<Option<Vec<Value>>> {
+        let mut outcome = self.batch_chunk(requests, deadline);
+        for pause in RECONNECT_PAUSES {
+            if !(self.reconnects && self.lost && outcome.is_err()) {
+                break;
+            }
+            http::wait_retry(pause, deadline, check)?;
+            outcome = match self.reconnect(deadline, check) {
+                Ok(()) => self.batch_chunk(requests, deadline),
+                // Still away: `self` keeps the lost socket for the next try.
+                Err(error) if error.code == "network_error" => Err(error),
+                Err(error) => return Err(error),
+            };
+        }
+        outcome
+    }
+
     /// A reply over the response budget must be retried in smaller batches.
     fn batch_chunk(
         &mut self,
@@ -214,10 +262,9 @@ impl ElectrumClient {
                 "Electrum request exceeds size limit",
             ));
         }
-        self.reader
-            .get_mut()
-            .write_all(&payload)
-            .map_err(io_error)?;
+        if let Err(error) = self.reader.get_mut().write_all(&payload) {
+            return Err(self.io_error(error));
+        }
         let mut results = vec![Value::Null; requests.len()];
         let mut consumed = 0;
         let mut line = Vec::with_capacity(4096);
@@ -226,17 +273,21 @@ impl ElectrumClient {
             line.clear();
             // Bounded even when the peer never sends a newline. Total bytes,
             // including notifications/duplicate IDs, share the request budget.
-            let count = self
+            let read = self
                 .reader
                 .by_ref()
                 .take((RESPONSE_LIMIT - consumed + 1) as u64)
-                .read_until(b'\n', &mut line)
-                .map_err(io_error)?;
+                .read_until(b'\n', &mut line);
+            let count = match read {
+                Ok(count) => count,
+                Err(error) => return Err(self.io_error(error)),
+            };
             consumed += count;
             if consumed > RESPONSE_LIMIT {
                 return Ok(None);
             }
             if count == 0 {
+                self.lost = true;
                 return Err(self.closed_error());
             }
             let mut message =
@@ -370,11 +421,20 @@ impl ElectrumClient {
             .ok_or_else(|| self.format_error())
     }
 
+    fn io_error(&mut self, error: std::io::Error) -> AppError {
+        let error = kassiber_net::Error::from(error);
+        self.lost = error.is_disconnect();
+        error.app_error()
+    }
     fn closed_error(&self) -> AppError {
-        app(format!(
-            "Electrum backend '{}' closed the connection",
-            self.backend.name
-        ))
+        AppError::new(
+            "network_error",
+            format!(
+                "Electrum backend '{}' closed the connection",
+                self.backend.name
+            ),
+        )
+        .retryable(true)
     }
     fn format_error(&self) -> AppError {
         app(format!("Backend '{}' did not respond with Electrum-format JSON",self.backend.name))

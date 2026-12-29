@@ -1335,7 +1335,13 @@ impl Daemon {
             if let Some(locked) = self.open_lazily(&request_id)? {
                 return Ok((Some(locked), false));
             }
-            let auto_sync = self.book_mut()?.maintain_for_read()?;
+            // The user's refresh recalculates at its end, and the book it is
+            // writing cannot be written here. Until then stored figures answer.
+            let auto_sync = if self.freshness_requests.running() {
+                None
+            } else {
+                self.book_mut()?.maintain_for_read()?
+            };
             if kind_text == "ui.report.blockers" {
                 // Python's handler ignores its arguments.
                 let payload = self.book_mut()?.report_blockers(auto_sync.as_ref())?;

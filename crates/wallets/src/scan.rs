@@ -493,7 +493,8 @@ impl CompatibilityDiscovery {
                     Some(proof.transport.clone()),
                     deadline,
                     &|| cancel.check(deadline),
-                )?;
+                )?
+                .reconnecting(true);
                 let mut sampled_tip = false;
                 let mut statuses: HashMap<String, Value> = self.checkpoint
                     ["electrum_scripthash_statuses"]

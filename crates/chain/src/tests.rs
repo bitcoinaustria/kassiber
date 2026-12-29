@@ -1,6 +1,6 @@
 use super::*;
 use kassiber_net::{
-    test_support::{FakeElectrum, FakeProvider},
+    test_support::{FakeElectrum, FakeProvider, FakeService, Reply},
     Gate, Ledger, Offline,
 };
 use serde_json::json;
@@ -149,6 +149,75 @@ fn electrum_splits_oversized_responses_on_a_fresh_session() {
     assert_eq!(sent[3]["method"], "server.version");
     assert_eq!(sent[4]["params"], json!(["first"]));
     assert_eq!(sent[5]["params"], json!(["second"]));
+}
+
+/// A lost connection asks only the lost request again; what the scan has
+/// already read stays read. A server that stays away is reported.
+#[test]
+fn electrum_asks_again_on_a_new_connection() {
+    let hello = r#"{"id":1,"result":["Fulcrum","1.4"]}
+"#;
+    let answer = |id: u64, text: &str| (1, format!("{{\"id\":{id},\"result\":\"{text}\"}}\n"));
+    let server = FakeElectrum::sessions(vec![
+        vec![(1, hello.into()), answer(2, "first")],
+        vec![(1, hello.into()), answer(2, "second")],
+    ])
+    .unwrap();
+    let config = backend(server.url(), true);
+    let proof = Consent::explicit_trigger(config.request());
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut client = ElectrumClient::connect(config, &gate(Offline::Online), Some(proof), deadline)
+        .unwrap()
+        .reconnecting(true);
+    let mut get =
+        |name: &str| client.call("blockchain.transaction.get", Some(&json!([name])), deadline);
+    assert_eq!(get("a").unwrap(), json!("first"));
+    assert_eq!(get("b").unwrap(), json!("second"));
+    let gone = get("c").unwrap_err();
+    assert_eq!(
+        (gone.code.as_str(), gone.retryable),
+        ("network_error", true)
+    );
+    let asked: Vec<Value> = server
+        .requests()
+        .iter()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|line| line["method"] == "blockchain.transaction.get")
+        .map(|line| line["params"][0].clone())
+        .collect();
+    assert_eq!(asked.iter().filter(|name| *name == "a").count(), 1);
+}
+
+/// The same over HTTP, though never for a request that changes something.
+#[test]
+fn a_backend_read_survives_a_lost_connection() {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let log = seen.clone();
+    let server = FakeService::start(move |request| {
+        let mut log = log.lock().unwrap();
+        log.push(request.target.clone());
+        let first = log
+            .iter()
+            .filter(|target| **target == request.target)
+            .count()
+            == 1;
+        let mut reply = Reply::json(200, "42");
+        reply.interrupted = first;
+        reply
+    })
+    .unwrap();
+    let config = backend(&server.origin(), false);
+    let proof = Consent::explicit_trigger(config.request());
+    let http = HttpClient::new(config, gate(Offline::Online), "test");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let height = http.get_text("blocks/tip/height", Some(&proof), deadline);
+    assert_eq!(height.unwrap(), "42");
+    let posted = http.post_json("graphql", b"{}", Some(&proof), deadline);
+    assert_eq!(posted.unwrap_err().code, "network_error");
+    assert_eq!(
+        *seen.lock().unwrap(),
+        ["/blocks/tip/height", "/blocks/tip/height", "/graphql"]
+    );
 }
 
 #[test]

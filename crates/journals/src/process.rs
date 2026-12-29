@@ -253,14 +253,10 @@ fn build_in_transaction<'a>(
     conn.execute_batch("SAVEPOINT journals_process")?;
     progress("repairing");
     writes.check()?;
-    let before_inputs = conn.total_changes();
     let repairs = prebuild.repair(conn, &mut profile)?;
     progress("pricing");
     writes.check()?;
     let auto_priced = prebuild.price(conn, &profile)?;
-    if conn.total_changes() != before_inputs {
-        writes.inputs_changed()?;
-    }
     progress("building");
     writes.check()?;
     let clock = build_clock()?;
@@ -328,6 +324,7 @@ fn build_in_transaction<'a>(
             payload["filed_report_impacts_resolved"] = json!(stored.filed_report_impacts_resolved);
         }
         let ordered_payload = ordered::payload(&payload)?;
+        settle_failure(conn, &profile)?;
         writes.check()?;
         let commit = kassiber_custody::timing::span("commit");
         conn.execute_batch("RELEASE journals_process; COMMIT")?;
@@ -343,6 +340,19 @@ fn build_in_transaction<'a>(
     });
     drop(snapshot);
     committed
+}
+
+/// An earlier recalculation that failed blocks final reports until one works.
+/// This one did, whoever asked for it.
+fn settle_failure(conn: &Connection, profile: &Value) -> Result<(), Refusal> {
+    conn.execute(
+        "UPDATE freshness_source_states SET blocking_reports=0, stale_reason=NULL,
+         status=CASE WHEN paused THEN 'paused' ELSE 'fresh' END,
+         state=CASE WHEN paused THEN 'paused' ELSE 'fresh' END
+         WHERE source_key='journals:'||?1 AND profile_id=?1 AND blocking_reports=1",
+        [profile["id"].as_str().unwrap_or("")],
+    )?;
+    Ok(())
 }
 
 /// The custody, fusion, engine and render steps of `journals process` over a
