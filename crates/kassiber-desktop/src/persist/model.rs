@@ -94,6 +94,8 @@ pub struct UiPrefs {
     pub live_updates: BTreeMap<String, String>,
     /// Rune only (`walletsStayCurrent`), on unless switched off.
     pub keep_current: bool,
+    /// Rune only (`pricesFromKraken`): the answer to the one question, absent before it.
+    pub load_prices: Option<bool>,
     /// Machine-local selections. Only hashes of the book/backend and route.
     pub core_connections: BTreeMap<String, String>,
     /// `assistantModelSelection`: (provider row name, model id).
@@ -184,6 +186,7 @@ impl Default for UiPrefs {
             wallet_key_exposure: false,
             live_updates: BTreeMap::new(),
             keep_current: true,
+            load_prices: None,
             core_connections: BTreeMap::new(),
             model_selection: None,
             model_selection_row: None,
@@ -405,6 +408,7 @@ impl UiPrefs {
                 .map(|(k, v)| (k.clone(), v.into()))
                 .collect(),
             keep_current: ui["walletsStayCurrent"].as_bool() != Some(false),
+            load_prices: ui["pricesFromKraken"].as_bool(),
             live_updates: ui["walletLiveUpdates"]
                 .as_object()
                 .into_iter()
@@ -575,6 +579,7 @@ impl UiPrefs {
         ui.insert("walletKeyExposure".into(), self.wallet_key_exposure.into());
         ui.insert("walletLiveUpdates".into(), json!(self.live_updates));
         ui.insert("walletsStayCurrent".into(), self.keep_current.into());
+        ui.insert("pricesFromKraken".into(), self.load_prices.into());
         ui.insert("coreConnections".into(), json!(self.core_connections));
         ui.insert(
             "assistantModelSelection".into(),
@@ -913,6 +918,7 @@ mod tests {
             wallet_key_exposure: true,
             live_updates: [("wallet-1".to_owned(), "a1".repeat(32))].into(),
             keep_current: false,
+            load_prices: Some(true),
             core_connections: [("aa".repeat(32), "bc".repeat(32))].into(),
             model_selection: Some(("ollama".into(), "qwen3.6:35b".into())),
             model_selection_row: Some(("local".into(), "http://localhost:11434/v1".into())),

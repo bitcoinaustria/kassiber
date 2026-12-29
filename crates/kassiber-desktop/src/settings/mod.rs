@@ -333,6 +333,7 @@ pub fn current(app: &App) -> usize {
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let mut changed = effects::poll(app, tx);
     changed |= step(app);
+    changed |= prices::poll(app, tx);
     if !app.shell.settings_open {
         return changed;
     }

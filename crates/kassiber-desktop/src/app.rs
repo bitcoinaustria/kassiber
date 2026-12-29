@@ -76,6 +76,8 @@ pub struct Prefs {
     pub live_updates: crate::wallets::live::Switches,
     /// Kassiber syncs wallets that are due by itself ([`crate::wallets::upkeep`]).
     pub keep_current: bool,
+    /// Kassiber may load missing prices from Kraken by itself. None: the user was not asked yet.
+    pub load_prices: Option<bool>,
     pub core_connections: crate::core_status::Selections,
     pub developer_tools: bool,
     pub ai_features: bool,
@@ -107,6 +109,7 @@ impl Default for Prefs {
             wallet_key_exposure: false,
             live_updates: Default::default(),
             keep_current: true,
+            load_prices: None,
             core_connections: Default::default(),
             developer_tools: false,
             ai_features: true,
