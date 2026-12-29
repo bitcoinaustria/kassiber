@@ -806,6 +806,7 @@ impl<B: FnMut(&Connection, &str) -> Result<Json>> Handler for Native<'_, B> {
             version: &self.version,
             book_id: &self.book_id,
             progress: None,
+            cancel: Some(self.cancel),
         };
         let backend = &mut self.backend;
         let rows = action.run(
@@ -990,6 +991,7 @@ impl<B: FnMut(&Connection, &str) -> Result<Json>> Handler for Native<'_, B> {
                 version: &this.version,
                 book_id: &this.book_id,
                 progress: None,
+                cancel: Some(this.cancel),
             };
             let mut results = wallet::apply_job(
                 conn,

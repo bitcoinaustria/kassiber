@@ -563,6 +563,7 @@ fn btcpay_provenance_routes_enrich_inside_the_savepoint() {
         version: "test",
         book_id: "book",
         progress: None,
+        cancel: None,
     };
     for btcpay in [None, Some(&ctx)] {
         let mut sources = Fixed {

@@ -496,8 +496,8 @@ fn a_changed_service_waits_for_the_users_first_sync() {
         conn.execute("DELETE FROM settings", []).unwrap();
         update(&conn, &id, config).unwrap();
         assert!(changed(&conn));
-        // The user's own sync ends it.
-        synced(&conn, "2999-01-01T00:00:00Z");
+        // The user's own sync ends it, however soon it follows.
+        synced(&conn, "2025-01-01T00:00:01Z");
         assert!(!changed(&conn));
     }
     synced(&conn, "2025-01-01T00:00:00Z");

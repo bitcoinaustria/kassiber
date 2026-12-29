@@ -601,10 +601,16 @@ fn a_store_and_a_node_that_are_due_are_read_again() {
     daemon.exit_cleanly();
 }
 
-/// A node that does not answer keeps nobody waiting: what the user does ends
-/// the read Kassiber started.
+/// A node or a store that does not answer keeps nobody waiting: what the user
+/// does ends the read Kassiber started, and nothing of it stays.
 #[test]
-fn a_silent_node_gives_way_to_the_user() {
+fn a_silent_service_gives_way_to_the_user() {
+    for wallet in ["node1", "store1"] {
+        gives_way(wallet);
+    }
+}
+
+fn gives_way(wallet: &str) {
     let (arrived, started) = std::sync::mpsc::channel();
     let silent = Arc::new(AtomicBool::new(true));
     let held = silent.clone();
@@ -624,15 +630,19 @@ fn a_silent_node_gives_way_to_the_user() {
     let desk = desk("tcp://127.0.0.1:9");
     desk.change(&format!(
         r#"INSERT INTO backends(name,kind,chain,network,url,token,config_json,created_at,updated_at) VALUES
+        ('shop','btcpay','bitcoin','signet','{url}','key','{{}}','2024','2024'),
         ('node','lnd','bitcoin','signet','{url}','00ff','{{}}','2024','2024');
         INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES
+        ('store1','w','p','Store','custom','{{"backend":"shop","sync_source":"btcpay","store_id":"s","payment_method_id":"BTC-CHAIN","chain":"bitcoin","network":"signet","last_synced_at":"2025-01-01T00:00:00Z"}}','2025'),
         ('node1','w','p','Node','lnd','{{"backend":"node","chain":"bitcoin","network":"signet","last_synced_at":"2025-01-01T00:00:00Z"}}','2025');"#
     ));
     let mut daemon = Daemon::spawn(&desk, &[]);
     let mut events = Vec::new();
     let list = ask(&mut daemon, LIVE, json!({}), &mut events);
-    let mut args = sync(Some(&list["data"]["due"][0]["binding"]));
-    (args["wallet"], args["expected_wallet_id"]) = (json!("node1"), json!("node1"));
+    let due = list["data"]["due"].as_array().unwrap();
+    let row = due.iter().find(|row| row["wallet"] == wallet).unwrap();
+    let mut args = sync(Some(&row["binding"]));
+    (args["wallet"], args["expected_wallet_id"]) = (json!(wallet), json!(wallet));
     args["expected_scope"] = json!({"workspace_id": "w", "profile_id": "p"});
     daemon.request(SYNC, "own", Some(&args.to_string()));
     let soon = std::time::Duration::from_secs(20);
@@ -647,7 +657,17 @@ fn a_silent_node_gives_way_to_the_user() {
     assert!(changed["error"].is_null(), "{changed}");
     assert!(begun.elapsed() < soon, "{:?}", begun.elapsed());
     let mut own = events.iter().filter(|event| event["request_id"] == "own");
-    assert_eq!(own.next_back().unwrap()["error"]["code"], "cancelled");
+    let ended = own.next_back().unwrap();
+    assert_eq!(ended["error"]["code"], "cancelled", "{ended}");
+    let kept: i64 = desk
+        .connection()
+        .query_row(
+            "SELECT count(*) FROM freshness_source_states WHERE blocking_reports OR status='failed'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(kept, 0);
     silent.store(false, SeqCst);
     daemon.close_stdin();
     daemon.exit_cleanly();
