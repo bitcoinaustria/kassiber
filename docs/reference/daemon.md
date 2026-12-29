@@ -1994,6 +1994,9 @@ Publication still rechecks readiness, the journals and the calculation.
 an unclaimed match, even during an explicit sync. The sync continues.
 Lock and shutdown discard the prepared report before waiting for sync
 cleanup. If that cleanup fails, the request still reports the error.
+When switching to a new or existing project, restoring a backup, enabling
+encryption or changing the passphrase, the daemon stops proof workers and
+discards any prepared report before closing the old book.
 Neither preparation nor cancellation is an AI or MCP tool.
 
 Report export kinds write files under the active project's managed
