@@ -30,7 +30,7 @@ pub(super) struct State {
     list: Value,
     reading: Option<Ticket>,
     preview: Option<Ticket>,
-    pending: Option<Ticket>,
+    exports: Vec<Ticket>,
     restore: Option<Restore>,
     expanded: bool,
     reveal: bool,
@@ -125,18 +125,22 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
         }
         return;
     }
-    let Some(o) = app
+    let Some((o, export)) = app
         .detail
         .open
         .iter()
         .chain(app.detail.tabs.iter().filter_map(|tab| tab.parked.as_ref()))
-        .find(|o| {
-            (match r.kind.as_str() {
-                PREVIEW => o.originals.preview.as_ref(),
-                RESTORE => o.originals.restore.as_ref().map(|restore| &restore.ticket),
-                _ => o.originals.pending.as_ref(),
-            })
-            .is_some_and(|ticket| ticket.answers(app))
+        .find_map(|o| {
+            let st = &o.originals;
+            let ticket = match r.kind.as_str() {
+                PREVIEW => st.preview.as_ref()?,
+                RESTORE => &st.restore.as_ref()?.ticket,
+                _ => {
+                    let index = st.exports.iter().position(|ticket| ticket.answers(app))?;
+                    return Some((o, Some(index)));
+                }
+            };
+            ticket.answers(app).then_some((o, None))
         })
     else {
         return;
@@ -176,7 +180,8 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
         }
         preview
     } else {
-        st.pending = None;
+        st.exports
+            .swap_remove(export.expect("matched export ticket"));
         if !visible {
             return;
         }
@@ -242,7 +247,7 @@ pub(super) fn request(app: &mut App, serial: u64, kind: &str, item: &Value, extr
         args.as_object_mut().unwrap().extend(extra.clone());
     }
     // A slow preview must not hold back the save confirmation.
-    let ticket = if kind == PREVIEW {
+    let ticket = if kind == PREVIEW || kind == SAVE {
         app.send_independent(kind, args, TAG).1
     } else {
         app.send_ticket(kind, args, TAG)
@@ -259,7 +264,7 @@ pub(super) fn request(app: &mut App, serial: u64, kind: &str, item: &Value, extr
             preview_hash: item["sha256"].as_str().map(str::to_owned),
         });
     } else {
-        st.pending = Some(ticket);
+        st.exports.push(ticket);
     }
 }
 fn show(app: &mut App, serial: u64, i: usize, start: Option<usize>) {

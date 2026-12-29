@@ -255,6 +255,49 @@ fn a_parked_tab_keeps_no_bytes_and_payment_hashes_offer_none() {
 }
 
 #[test]
+fn original_exports_deliver_each_result_when_two_are_pending() {
+    use crate::{app::tests::answer_error, txdetail::originals};
+    let mut a = app();
+    let serial = a.detail.open.as_ref().unwrap().serial;
+    let save = "ui.attachments.export_evidence";
+    let mut ids = Vec::new();
+    for path in ["first.csv", "second.csv"] {
+        originals::request(
+            &mut a,
+            serial,
+            save,
+            &json!({"batch":"b","sha256":"sha"}),
+            json!({"path":path}),
+        );
+        let id = a
+            .pending
+            .iter()
+            .find(|(id, (_, k, _))| k == save && !ids.contains(*id))
+            .unwrap()
+            .0
+            .clone();
+        ids.push(id);
+    }
+    drop_answers(&mut a);
+    answer_error(
+        &mut a,
+        &ids[0],
+        json!({"code":"io_error","message":"write failed"}),
+    );
+    a.pump();
+    assert_eq!(
+        a.toasts.last().unwrap().title,
+        crate::i18n::t("transactions:original.saveError")
+    );
+    answer(&mut a, &ids[1], save, json!({}));
+    a.pump();
+    assert_eq!(
+        a.toasts.last().unwrap().title,
+        crate::i18n::t("transactions:original.saved")
+    );
+}
+
+#[test]
 fn original_restore_refreshes_other_tabs_in_the_same_batch_without_opening_them() {
     use crate::txdetail::{activate, originals};
     let list = "ui.attachments.import_sources";
