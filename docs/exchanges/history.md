@@ -153,6 +153,10 @@ The daemon imports each file twice to check that replay adds no transactions.
 
 ### Provider-specific checks
 
+- Gemini credits for different numbered outputs of one transaction are
+  separate deposits. If one export omits the output number, a changed
+  amount under the same hash and asset needs review in that wallet.
+  Confirming the import keeps the amount already in the book.
 - CEX.IO deposits need a numeric balance and a confirmation or completion
   in the comment. HitBTC transfers need a transaction hash. Gravity funding
   must cross the system account in the stated direction. Bybit's QTY layout
