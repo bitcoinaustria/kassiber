@@ -1,4 +1,8 @@
 {
+  "turn": {
+    "waits": "Saves as soon as the refresh is done",
+    "busy": "The refresh is still running. Try again when it is done."
+  },
   "errorBoundary": {
     "overview": "Go to overview",
     "reload": "Reload",

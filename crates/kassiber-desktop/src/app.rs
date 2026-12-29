@@ -36,6 +36,7 @@ use crate::model::{Badges, Snapshot};
 mod journals;
 pub(crate) mod moved;
 mod snapshot_work;
+mod turn;
 use snapshot_work::Prepared;
 
 struct Delivery {
@@ -382,6 +383,8 @@ pub struct App {
     journals: journals::Automatic,
     /// Since when an open step holds Kassiber's own syncs back (`moved`).
     decides_since: Option<f64>,
+    /// Changes waiting for a running refresh (`turn`).
+    turns: Vec<turn::Turn>,
     pub toasts: Vec<Toast>,
     pub next_toast: u64,
     /// An answer replaced main figures already on screen: the next frame moves to them. Rune
@@ -495,7 +498,9 @@ struct Meta {
     exchange: Option<Box<ExchangeProgress>>,
     /// A read's arguments, kept to read again when the daemon answers `stale_context`.
     reread: Option<Value>,
-    /// `stale_context` re-reads so far.
+    /// A change's arguments, kept while a running refresh has the book (`turn`).
+    turn: Option<Value>,
+    /// How often it was sent again so far.
     rereads: u8,
 }
 
@@ -717,6 +722,7 @@ impl App {
             busy: Busy::default(),
             journals: Default::default(),
             decides_since: None,
+            turns: vec![],
             toasts: vec![],
             next_toast: 0,
             figures_moved: false,
@@ -1182,6 +1188,7 @@ impl App {
                     })
                 }),
                 reread,
+                turn: turn::kept(kind, args),
                 rereads: 0,
             },
         );
@@ -1403,6 +1410,14 @@ impl App {
                     self.release_parked(tag);
                     return;
                 }
+                if rec_kind == "error" && code == turn::BUSY {
+                    let current = meta.session == self.session && !self.locked;
+                    if current && self.wait_turn(&request_id, tag, &kind, &meta) {
+                        self.release_parked(tag);
+                        return;
+                    }
+                    envelope["error"]["message"] = json!(t("chrome:turn.busy"));
+                }
                 // Asked in this session (a challenge's lock below starts the next one).
                 let current = meta.session == self.session;
                 let challenged = rec_kind == "auth_required"
@@ -1494,8 +1509,26 @@ impl App {
         let Some(args) = meta.reread.clone().filter(|_| meta.rereads < MAX_REREADS) else {
             return false;
         };
+        let id = self.again(old, tag, kind, &args, meta);
+        match &mut self.root_switch {
+            Some(sw) => sw.deferred.push((id, kind.to_owned(), args)),
+            None => self.write(&id, kind, &args),
+        }
+        true
+    }
+
+    /// Registers an answered request once more under a new id, with its ticket and its place in
+    /// its tag's order. The caller sends it.
+    fn again(
+        &mut self,
+        old: &str,
+        tag: &'static str,
+        kind: &str,
+        args: &Value,
+        meta: &Meta,
+    ) -> String {
         let id = self.daemon.alloc_id();
-        self.register(&id, kind, tag, &args);
+        self.register(&id, kind, tag, args);
         if let Some(ticket) = self.tickets.remove(old) {
             self.tickets.insert(id.clone(), ticket);
         }
@@ -1504,11 +1537,7 @@ impl App {
             m.independent = meta.independent;
             m.rereads = meta.rereads + 1;
         }
-        match &mut self.root_switch {
-            Some(sw) => sw.deferred.push((id, kind.to_owned(), args)),
-            None => self.write(&id, kind, &args),
-        }
-        true
+        id
     }
 
     #[cfg(test)]

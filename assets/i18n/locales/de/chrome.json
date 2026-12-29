@@ -1,4 +1,8 @@
 {
+  "turn": {
+    "waits": "Wird gespeichert, sobald die Aktualisierung fertig ist",
+    "busy": "Die Aktualisierung läuft noch. Versuche es danach noch einmal."
+  },
   "errorBoundary": {
     "overview": "Zur Übersicht",
     "reload": "Neu laden",
