@@ -72,6 +72,11 @@ impl App {
         self.journals.owns_request
     }
 
+    /// An automatic recalculation ended for something the user did. Nobody has to hear of it.
+    pub(crate) fn journals_yielded(&self, error: &serde_json::Value) -> bool {
+        self.automatic_journals() && error["code"] == "cancelled"
+    }
+
     pub(crate) fn journals_updating(&self) -> bool {
         self.journals.check.is_some() || self.journals.running || self.busy.processing
     }
@@ -119,6 +124,11 @@ impl App {
     #[cfg(test)]
     pub(crate) fn journals_looked(&mut self) {
         self.journals.looked = Some(self.book_generation);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_automatic_journals(&mut self, automatic: bool) {
+        self.journals.owns_request = automatic;
     }
 
     /// Out-of-date figures Kassiber is taking care of: nothing to do, so nothing to warn about.
