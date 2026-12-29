@@ -29,7 +29,7 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
         ),
     )?;
     let raw = crate::time::table_date(pair.at);
-    if raw.ends_with(" UTC") || raw.get(10..).is_some_and(|s| s.contains(['Z', '+', '-'])) {
+    if explicit_zone(&raw) {
         return pair.event(&label, "");
     }
     let wall = date(&raw)?;

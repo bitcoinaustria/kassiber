@@ -22,11 +22,7 @@ pub(super) const PROVIDER: Provider = Provider {
 fn decode(r: &Input<'_>) -> Checked<Event> {
     let (base, quote) = r.get("market").split_once('/').ok_or(AMOUNT)?;
     let stamp = r.get("timestamp");
-    let at = if stamp.len() > 10
-        && stamp
-            .get(10..)
-            .is_some_and(|s| !s.contains(['Z', '+', '-']))
-    {
+    let at = if stamp.len() > 10 && !explicit_zone(stamp) {
         super::super::bisq::local_timestamp(stamp, "America/New_York").ok_or(DATE)?
     } else {
         date(stamp)?

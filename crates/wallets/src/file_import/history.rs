@@ -418,12 +418,13 @@ fn unsigned(raw: &str) -> Checked<&str> {
     }
     Ok(raw)
 }
+fn explicit_zone(raw: &str) -> bool {
+    raw.ends_with(" UTC") || raw.get(10..).is_some_and(|s| s.contains(['Z', '+', '-']))
+}
+
 impl Input<'_> {
     fn local_time(&self, raw: &str) -> Checked<String> {
-        if raw.len() <= 10
-            || raw.ends_with(" UTC")
-            || raw.get(10..).is_some_and(|s| s.contains(['Z', '+', '-']))
-        {
+        if raw.len() <= 10 || explicit_zone(raw) {
             return date(raw);
         }
         let raw = raw.replacen('T', " ", 1);
