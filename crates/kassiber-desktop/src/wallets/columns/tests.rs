@@ -317,7 +317,9 @@ fn drawn(privacy: Privacy) -> String {
     let mut rt = spec.headless_runtime((1440., 900.), rune::Env::new(true, 1.));
     rt.state.prefs.privacy = privacy;
     let s = stm(&mut rt.state);
-    s.answer.as_mut().unwrap().file.sheets = vec!["PrivateOne".into(), "PrivateTwo".into()];
+    let answer = s.answer.as_mut().unwrap();
+    answer.file.sheets = vec!["PrivateOne".into(), "PrivateTwo".into()];
+    answer.booked.iter_mut().find(|b| b.ready()).unwrap().kind = Some("Salary".into());
     s.menu = Some(Menu::Sheet);
     for _ in 0..3 {
         rt.frame(1. / 60.);
@@ -331,8 +333,10 @@ fn drawn(privacy: Privacy) -> String {
 #[test]
 fn hidden_amounts_and_names_are_neither_drawn_nor_read_out() {
     let open = drawn(Privacy::Normal);
+    let salary = questions::kind_label("Salary");
     assert!(open.contains("PrivateOne") && open.contains("PrivateTwo"));
     let private = [
+        salary.as_str(),
         "0,01000000",
         "0.01000000",
         "1.820,00",
