@@ -98,6 +98,18 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             )],
         )
     };
+    let current = {
+        let on = app.prefs.keep_current;
+        let label = t("settings:privacy.stayCurrentLabel");
+        let note = t(if on {
+            "settings:privacy.stayCurrentOn"
+        } else {
+            "settings:privacy.stayCurrentOff"
+        });
+        let set = crate::wallets::upkeep::set;
+        let sw = switch(tk, "set-stay-current", on, &label, true, set);
+        srow(app, tk, label.clone(), desc(tk, note), vec![sw])
+    };
     let mut offline_g = group()
         .title(t("settings:privacy.offlineHeading"))
         .row(srow_a(
@@ -115,6 +127,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             vec![off_sw],
             Some("offlineMode"),
         ))
+        .row(current)
         .row(lookup);
     if env_blocked && !is_off {
         offline_g = offline_g.footer(t("settings:privacy.offlineEnvironment"));

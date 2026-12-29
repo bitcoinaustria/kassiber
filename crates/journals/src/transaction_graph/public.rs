@@ -214,16 +214,6 @@ fn normalized(mut backend: Value) -> Value {
     backend
 }
 
-/// `_runtime_default_choice_is_explicit(runtime_config, name)`.
-fn default_choice_is_explicit(runtime: &GraphRuntime<'_>, name: &str) -> bool {
-    let name = lower(&strip(name));
-    let bootstrap = lower(&strip(runtime.bootstrap_default));
-    if !name.is_empty() && !bootstrap.is_empty() && name != bootstrap {
-        return true;
-    }
-    !runtime.builtin_default || runtime.env_default
-}
-
 /// `_implicit_builtin_runtime_graph_backend(runtime_config, name, backend)`.
 fn implicit_builtin(runtime: &GraphRuntime<'_>, name: &str, backend: &Value) -> bool {
     let name = lower(&strip(name));
@@ -231,28 +221,6 @@ fn implicit_builtin(runtime: &GraphRuntime<'_>, name: &str, backend: &Value) -> 
         && !runtime.dotenv.contains(&name)
         && !runtime.env_backends.contains(name.as_str())
         && *g(backend, "source") == s("built-in default")
-}
-
-/// `_explicitly_chosen_default_backend_name(conn, runtime_config)`, and the
-/// seeded default once the user picked it: in setup's public servers, or with
-/// `set_default`.
-fn explicit_default(conn: &Connection, runtime: &GraphRuntime<'_>) -> Result<Option<String>> {
-    let stored = string_or_none(&setting(conn, "default_backend")?);
-    let bootstrap = string_or_none(&setting(conn, "bootstrap_default_backend")?);
-    if let Some(stored) = stored {
-        if bootstrap.is_none_or(|b| lower(&stored) != lower(&b)) {
-            return Ok(Some(lower(&stored)));
-        }
-        let picked = string_or_none(&setting(conn, "default_backend_chosen")?);
-        if picked.is_some_and(|p| lower(&p) == lower(&stored))
-            || setting(conn, "backend_bootstrap_mode")? == s("public")
-        {
-            return Ok(Some(lower(&stored)));
-        }
-    }
-    Ok(string_or_none(&s(runtime.default_backend))
-        .filter(|name| default_choice_is_explicit(runtime, name))
-        .map(|name| lower(&name)))
 }
 
 /// `_is_user_provided_graph_backend(backend, runtime_config, chosen_names=...)`.
@@ -295,8 +263,7 @@ fn runtime_backends(runtime: &GraphRuntime<'_>, chain: &str, network: &str) -> V
             continue;
         }
         if lower(&strip(name)) == default_name {
-            if !implicit_builtin(runtime, name, backend)
-                || default_choice_is_explicit(runtime, name)
+            if !implicit_builtin(runtime, name, backend) || runtime.default_choice_is_explicit(name)
             {
                 candidates.push(candidate);
                 default_candidate = None;
@@ -435,7 +402,7 @@ fn backends(
         .map(|name| lower(&name));
     let mut chosen: Vec<String> = Vec::new();
     chosen.extend(wallet_backend.clone());
-    chosen.extend(explicit_default(conn, runtime)?);
+    chosen.extend(runtime.chosen_default(conn)?);
     let mut candidates: Vec<Value> = Vec::new();
     let mut seen: Vec<(String, String, String, String)> = Vec::new();
     let mut append = |candidate: Option<Value>| {
@@ -1097,7 +1064,7 @@ fn chosen_backend(
 ) -> Result<Option<Value>> {
     let runtime = &public.runtime;
     let default = lower(&strip(runtime.default_backend));
-    let chosen: Vec<String> = explicit_default(conn, runtime)?.into_iter().collect();
+    let chosen: Vec<String> = runtime.chosen_default(conn)?.into_iter().collect();
     let mut usable: Vec<(bool, Value)> = Vec::new();
     for name in runtime.backends.keys() {
         let Some(mapping) = resolve(conn, name)

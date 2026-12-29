@@ -45,6 +45,7 @@ pub mod sources;
 pub mod store_link;
 pub mod store_methods;
 pub(crate) mod tree;
+pub(crate) mod upkeep;
 
 use rune::{Cx, El, KeyEvent, Tx};
 
@@ -64,6 +65,7 @@ pub struct Ui {
     pub detail: detail::State,
     pub node: node::State,
     pub live: live::State,
+    pub upkeep: upkeep::State,
     pub add: add::State,
     pub assets: assets::State,
     /// The Coverage card on a wallet's page.
@@ -143,6 +145,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     tree::poll(app);
     let mut changed = add::poll(app, tx);
     changed |= live::poll(app, tx);
+    changed |= upkeep::poll(app, tx);
     if !owns(app.route.path()) {
         return changed;
     }
@@ -240,6 +243,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     checks::on_reply(app, tag, r);
     add::on_reply(app, tag, r);
     live::on_reply(app, tag, r);
+    upkeep::on_reply(app, tag, r);
     assets::on_reply(app, tag, r);
 }
 

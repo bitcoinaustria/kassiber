@@ -59,16 +59,28 @@ pub fn items(app: &App, s: Option<&Snapshot>) -> Vec<Item> {
         .and_then(|f| f["sources"].as_array());
     let count = |f: &dyn Fn(&serde_json::Value) -> bool| {
         fresh
-            .map(|x| x.iter().filter(|v| f(v)).count())
+            .map(|x| {
+                x.iter()
+                    .filter(|v| f(v) && !crate::wallets::upkeep::handles(app, v))
+                    .count()
+            })
             .unwrap_or(0)
     };
     let blocking = count(&|x| x["blocking_reports"] == true);
-    let failed = count(&|x| x["status"] == "failed" && x["blocking_reports"] != true);
+    let failed = count(&|x| x["status"] == "failed" && x["blocking_reports"] != true)
+        + crate::wallets::upkeep::unreported(app, fresh.map_or(&[], Vec::as_slice)).count();
     let stale = count(&|x| {
         x["state"] == "stale" && x["status"] != "failed" && x["blocking_reports"] != true
     });
     let errors = s
-        .map(|s| s.connections.iter().filter(|c| c.status == "error").count())
+        .map(|s| {
+            s.connections
+                .iter()
+                .filter(|c| {
+                    c.status == "error" && !crate::wallets::upkeep::handles_wallet(app, &c.id)
+                })
+                .count()
+        })
         .unwrap_or(0);
 
     if blocking > 0 {

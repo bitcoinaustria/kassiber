@@ -43,7 +43,7 @@ const KEYS: [&str; 6] = [
 ];
 /// What makes a server setting the same server over the same route. A new name
 /// or note keeps the switch on.
-const ROUTE: [&str; 7] = [
+pub(crate) const ROUTE: [&str; 7] = [
     "url",
     "chain",
     "network",

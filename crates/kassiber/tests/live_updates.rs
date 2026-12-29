@@ -310,6 +310,74 @@ fn pages_stay_readable_beside_the_users_sync() {
     daemon.exit_cleanly();
 }
 
+/// Kassiber syncs a wallet by itself instead of asking for it, but only over a
+/// server the user chose, only once it synced before, and only when it is due.
+#[test]
+fn a_due_wallet_is_named_only_with_a_server_the_user_chose() {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let server = server(asked.clone(), Default::default());
+    let desk = desk(server.url());
+    let mut daemon = Daemon::spawn(&desk, &[]);
+    let mut events = Vec::new();
+    let due = |daemon: &mut Daemon, events: &mut Vec<Value>| {
+        ask(daemon, LIVE, json!({}), events)["data"]["due"].clone()
+    };
+    let old = "UPDATE freshness_source_states SET last_success_at='2025-01-01T00:00:00Z'";
+    // It never synced: the first contact stays the user's own.
+    assert_eq!(due(&mut daemon, &mut events), json!([]));
+    ask(&mut daemon, SYNC, sync(None), &mut events);
+    assert_eq!(due(&mut daemon, &mut events), json!([]), "just synced");
+    desk.change(old);
+    let row = due(&mut daemon, &mut events)[0].clone();
+    assert_eq!(row["wallet"], "live");
+    assert!(!row.to_string().contains("tpub"));
+
+    // A default Kassiber seeded and nobody picked is no choice.
+    desk.change(
+        "INSERT INTO settings(key,value) VALUES('bootstrap_default_backend','fulcrum');
+        UPDATE settings SET value='fulcrum' WHERE key='default_backend';
+        UPDATE backends SET name='fulcrum' WHERE name='own';
+        UPDATE backends SET config_json='{}'",
+    );
+    assert_eq!(due(&mut daemon, &mut events), json!([]));
+    ask(
+        &mut daemon,
+        DEFAULT,
+        json!({"name": "fulcrum"}),
+        &mut events,
+    );
+    let row = due(&mut daemon, &mut events)[0].clone();
+
+    // Listing contacts nobody, and an outdated plan is refused.
+    asked.lock().unwrap().clear();
+    let stale = ask(&mut daemon, SYNC, sync(Some(&json!("0"))), &mut events);
+    assert_eq!(stale["error"]["code"], "stale_context", "{stale}");
+    assert!(asked.lock().unwrap().is_empty());
+    desk.change(
+        "UPDATE freshness_source_states SET blocking_reports=1, status='failed'
+         WHERE source_key='onchain_wallet:live'",
+    );
+    let synced = ask(&mut daemon, SYNC, sync(Some(&row["binding"])), &mut events);
+    assert_eq!(synced["data"]["results"][0]["status"], "synced", "{synced}");
+    assert_eq!(due(&mut daemon, &mut events), json!([]), "healed");
+    let blocked: i64 = (desk.connection())
+        .query_row(
+            "SELECT sum(blocking_reports) FROM freshness_source_states",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(blocked, 0);
+
+    for rest in ["paused=1", "rate_limited_until='2999-01-01T00:00:00Z'"] {
+        desk.change(&format!("{old}, {rest}"));
+        assert_eq!(due(&mut daemon, &mut events), json!([]), "{rest}");
+        desk.change("UPDATE freshness_source_states SET paused=0, rate_limited_until=NULL");
+    }
+    daemon.close_stdin();
+    daemon.exit_cleanly();
+}
+
 /// The user's Cancel does not wait for a server that never answers.
 #[test]
 fn cancel_ends_a_sync_that_waits_for_an_answer() {

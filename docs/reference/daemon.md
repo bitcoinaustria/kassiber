@@ -2348,6 +2348,16 @@ other request that is not a read the daemon compares its connections with the
 rows again and ends those whose binding is gone, for example because the
 default server changed. The desktop then names its wallets again.
 
+Every answer also lists the wallets that are `due`, as rows of `wallet` and
+`binding`: on-chain wallets that synced before, are not paused or cooling down,
+use a server the user chose, and whose last sync failed, is a day old, or is ten
+minutes old while a payment waits for its confirmation. This is a local read.
+With **Keep wallets up to date** on, the desktop syncs them one after the other
+by the same `ui.wallets.sync_checked` call and `live_binding` as below, once no
+other request is under way. A source it still takes care of is not reported as
+failed until three attempts in a row failed; then the wallet says why, also when
+its stored state is still fine. Switching the setting off cancels a running sync.
+
 A `ui.wallets.live_updates.changed` event carries `wallets` and `state`.
 `live` means a sync is due, because the server reports a change or the
 connection just opened. `connecting` means the connection is gone; after an

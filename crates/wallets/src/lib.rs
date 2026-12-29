@@ -66,6 +66,7 @@ pub mod signature_checks;
 mod source_overlap;
 pub mod sync;
 pub mod transaction_bytes;
+pub mod upkeep;
 pub mod utxos;
 pub use derive::{derive_wallet, Derive};
 mod preview;

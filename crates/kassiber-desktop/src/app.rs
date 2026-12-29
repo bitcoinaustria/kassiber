@@ -72,6 +72,8 @@ pub struct Prefs {
     pub wallet_key_exposure: bool,
     /// The wallets with live updates switched on, on this computer ([`crate::wallets::live`]).
     pub live_updates: crate::wallets::live::Switches,
+    /// Kassiber syncs wallets that are due by itself ([`crate::wallets::upkeep`]).
+    pub keep_current: bool,
     pub core_connections: crate::core_status::Selections,
     pub developer_tools: bool,
     pub ai_features: bool,
@@ -102,6 +104,7 @@ impl Default for Prefs {
             nav_collapsed: false,
             wallet_key_exposure: false,
             live_updates: Default::default(),
+            keep_current: true,
             core_connections: Default::default(),
             developer_tools: false,
             ai_features: true,
