@@ -294,7 +294,7 @@ pub fn body(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -> El
     } else {
         format::fiat_compact(stat.value, &cur)
     };
-    let value_color = if stat.issue.is_some() {
+    let value_color = if stat.issue.is_some() && !app.journals_in_hand() {
         tk.warn.solid
     } else {
         tk.fg
@@ -311,7 +311,15 @@ pub fn body(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -> El
             );
             mask(pct, app.prefs.hide_shares())
         });
-    let status_color = if warning_href.is_some() {
+    let in_hand = app.journals_in_hand();
+    let status_text = if in_hand {
+        t("overview:welcome.recalculating")
+    } else {
+        status_text
+    };
+    let status_color = if in_hand {
+        tk.muted_fg
+    } else if warning_href.is_some() {
         tk.warn.solid
     } else if stat.positive {
         tk.good.solid

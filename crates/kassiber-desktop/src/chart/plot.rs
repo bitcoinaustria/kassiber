@@ -588,7 +588,9 @@ pub fn plot(
                 );
             }
         }
-        overlays.push(super::tooltip::region_label(c, start_x));
+        if !c.app.journals_in_hand() {
+            overlays.push(super::tooltip::region_label(c, start_x));
+        }
     }
 
     // Last-value reference lines and tags. The dashed lines go under the series: in the web

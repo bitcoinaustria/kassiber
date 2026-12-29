@@ -1502,7 +1502,7 @@ fn empty(tk: &Tk, view: View) -> El {
 }
 
 /// What is wrong with the cost basis, if anything: the figures' readiness, in every header.
-fn basis_notices(tk: &Tk, s: &Snapshot, view: View, hide: bool) -> Vec<El> {
+fn basis_notices(app: &App, tk: &Tk, s: &Snapshot, view: View, hide: bool) -> Vec<El> {
     let small = tk.txs(400.0);
     let mut out: Vec<El> = Vec::new();
     if s.fiat.completeness.booked_basis_only {
@@ -1512,7 +1512,7 @@ fn basis_notices(tk: &Tk, s: &Snapshot, view: View, hide: bool) -> Vec<El> {
                 .color(tk.muted_fg),
         );
     }
-    let detail = model::completeness_issue(s);
+    let detail = model::completeness_issue(s).filter(|_| !app.journals_in_hand());
     let detail_text = crate::overview::completeness_text(s);
     if let Some(d) = &detail {
         let (copy, hint) = detail_text.clone().unwrap_or_default();
@@ -1621,7 +1621,7 @@ fn header(app: &App, tk: &Tk, s: &Snapshot, g: Option<&Geo>, has_data: bool) -> 
             Lens::Price => price_figures(sum, tk, s, g, &run),
             Lens::Balance => balance_figures(sum, tk, g, hide),
         };
-        sum = sum.children(basis_notices(tk, s, view, hide));
+        sum = sum.children(basis_notices(app, tk, s, view, hide));
         left = left.child(sum);
     }
     // Without any rate there is no price to look at.

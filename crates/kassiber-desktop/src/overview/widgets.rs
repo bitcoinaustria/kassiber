@@ -168,7 +168,10 @@ pub fn tax_year(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -
                 ),
         );
     }
-    if !basis_known {
+    if !basis_known && app.journals_in_hand() {
+        let line = t("overview:welcome.recalculating");
+        foot.push(text(line).font(tk.t2xs(400.0)).color(tk.muted_fg));
+    } else if !basis_known {
         foot.push(note(tk, t("overview:widgets.tax.basisIncomplete")));
     } else if comp.booked_basis_only {
         foot.push(

@@ -121,6 +121,11 @@ impl App {
         self.journals.looked = Some(self.book_generation);
     }
 
+    /// Out-of-date figures Kassiber is taking care of: nothing to do, so nothing to warn about.
+    pub(crate) fn journals_in_hand(&self) -> bool {
+        self.journals_stale() && !self.journals_need_user()
+    }
+
     /// The user wanted something else first. That is no failure: it starts again.
     pub(crate) fn journals_gave_way(&mut self) {
         self.journals.attempted = None;

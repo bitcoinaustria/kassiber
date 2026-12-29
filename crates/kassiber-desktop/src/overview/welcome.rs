@@ -57,6 +57,14 @@ pub fn view(app: &App, tk: &Tk, s: &Snapshot, width: f32) -> Option<El> {
                 .color(tk.muted_fg)
                 .wrap(),
         );
+    } else if r.reprocess && app.journals_in_hand() {
+        left = left
+            .child(crate::ui::loading(tk.r(0.875), tk.muted_fg))
+            .child(
+                text(t("overview:welcome.recalculating"))
+                    .font(tk.tsm(400.0))
+                    .color(tk.muted_fg),
+            );
     } else if attention {
         let busy = r.reprocess && app.busy.processing;
         let title = if busy {
