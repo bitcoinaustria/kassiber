@@ -16,6 +16,8 @@ pub(crate) struct State {
     result: Value,
     error: Option<String>,
     trial: bool,
+    /// The user opened the sale. Its figures may be gone since, the way back to it is not.
+    asked: bool,
     moved: Moved,
     /// Kassiber is bringing the figures up to date; the calculations of these tabs follow by
     /// themselves. Both can wait at once.
@@ -145,12 +147,13 @@ pub(crate) fn open_report(a: &mut App) {
         result: Value::Null,
         error: None,
         trial: false,
+        asked: false,
         moved: Moved::default(),
         waits: vec![],
     });
 }
 pub(super) fn from_sale(state: &State) -> bool {
-    !state.result.is_null() || state.error.is_some() || state.ticket.is_some()
+    state.asked || !state.result.is_null() || state.error.is_some()
 }
 
 pub(crate) fn close(a: &mut App) {
@@ -246,6 +249,7 @@ pub(super) fn request(a: &mut App, index: u64) {
     let ticket = a.send_ticket("ui.profiles.settings", args, TAG);
     if let Some(state) = &mut form(a).sale {
         state.requested = index;
+        state.asked = true;
         state.stale = false;
         state.ticket = Some(ticket);
         state.error = None;
@@ -878,6 +882,7 @@ mod tests {
             result: json!({"snapshot_sha256":"old","sale":{"index":1}}),
             error: Some("failed".into()),
             trial: false,
+            asked: false,
             moved: Moved::default(),
             waits: vec![],
         });
@@ -911,6 +916,7 @@ mod tests {
             result: json!({"sale":{"trial":{"gain":"20"}}}),
             error: None,
             trial: false,
+            asked: false,
             moved: Moved::default(),
             waits: vec![],
         });
@@ -965,7 +971,11 @@ mod tests {
         let id = settings_id.unwrap().0.clone();
         crate::app::tests::answer(&mut a, &id, "ui.profiles.settings", settings(3));
         a.pump();
-        assert!(form(&mut a).sale.as_ref().unwrap().result.is_null());
+        let state = form(&mut a).sale.as_ref().unwrap();
+        assert!(
+            state.result.is_null() && from_sale(state),
+            "the way back stays"
+        );
         let sent = asked(&a);
         show_tab(&mut a, Tab::Sale);
         assert_eq!(asked(&a), sent + 1);
@@ -999,6 +1009,7 @@ mod tests {
             result: Value::Null,
             error: None,
             trial: false,
+            asked: false,
             moved: Moved::default(),
             waits: vec![],
         });

@@ -252,7 +252,7 @@ proxies; the desktop never sends it.
 - While **Keep wallets up to date** is on, the desktop reads an exchange again by
   itself, also after an app start: only one that synced before with its saved
   key, once a day, or after a failure that passes (rate limit, offline,
-  network). After a changed key or address the next sync is the user's again.
+  network). After a changed key, address or account the next sync is the user's again.
   Turning the switch off ends a running read. `status` marks these with `due`. The request says `unattended`; the
   daemon refuses it for an exchange that is not due and keeps no record of a
   failure that passes. A refused key or an open question is recorded and shown

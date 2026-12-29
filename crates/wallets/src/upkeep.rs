@@ -168,14 +168,15 @@ fn service_backends(kind: &str, config: &Value) -> Option<Vec<String>> {
 }
 
 /// Wallets with another source than a chain server that are due: synced
-/// before with the access saved now, and a day ago or with a source that
+/// before from the same store or node with the access saved now, and a day ago or with a source that
 /// failed since.
 fn services(conn: &Connection, profile: &str) -> Result<Vec<(String, String, String)>, AppError> {
     let mut statement = conn
-        .prepare(
+        .prepare(&format!(
             "SELECT id,kind,config_json FROM (
              SELECT w.id,w.kind,w.config_json,
                json_extract(w.config_json,'$.last_synced_at') AS synced,
+               {} AS moved,
                (SELECT max(f.blocking_reports<>0 OR f.status='failed')
                 FROM freshness_source_states f WHERE f.profile_id=w.profile_id
                 AND f.source_key LIKE '%:'||w.id) AS failed,
@@ -184,13 +185,14 @@ fn services(conn: &Connection, profile: &str) -> Result<Vec<(String, String, Str
                 FROM freshness_source_states f WHERE f.profile_id=w.profile_id
                 AND f.source_key LIKE '%:'||w.id) AS waits
              FROM wallets w WHERE w.profile_id=?1 AND json_valid(w.config_json)) s
-             WHERE synced IS NOT NULL AND NOT coalesce(waits,0)
+             WHERE synced IS NOT NULL AND NOT moved AND NOT coalesce(waits,0)
              AND NOT EXISTS(SELECT 1 FROM backends b
                WHERE instr(lower(s.config_json),'\"'||lower(b.name)||'\"')>0
                AND julianday(b.updated_at)>julianday(synced))
              AND (coalesce(failed,0) OR julianday(synced)<julianday('now','-1 day'))
              ORDER BY synced,id",
-        )
+            crate::lifecycle::service_changed("json_extract(w.config_json,'$.last_synced_at')"),
+        ))
         .map_err(database_error)?;
     let rows = statement
         .query_map(params![profile], |row| {

@@ -54,6 +54,9 @@ impl<N: execution::Handler> execution::Handler for Combined<'_, N> {
                 .as_ref()
                 .is_some_and(|handler| handler.supports(kind))
     }
+    fn unattended(&self) -> bool {
+        self.native.unattended()
+    }
     fn prefetch(
         &mut self,
         conn: &Connection,
@@ -637,7 +640,12 @@ impl Plan {
             // recovering a job says that its wallet blocks reports.
             let only = (specs.iter().find(|spec| super::unattended(spec)))
                 .map(|spec| or_text(field(spec, "source_key")));
-            let recovered = Queue::new(conn, sources).recover(Some(&id), only.as_deref())?;
+            // A node has no job, so there is none of its own to recover.
+            let recovered = if handler.unattended() && specs.is_empty() {
+                Vec::new()
+            } else {
+                Queue::new(conn, sources).recover(Some(&id), only.as_deref())?
+            };
             execution::commit(conn)?;
             execution::begin(conn)?;
             let mut enqueued = Vec::new();

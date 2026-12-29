@@ -1000,6 +1000,12 @@ fn an_exchange_that_is_due_is_read_quietly_until_its_key_is_refused() {
     assert!(server.requests().is_empty());
     desk.change("UPDATE backends SET updated_at='2023-01-01T00:00:00Z' WHERE kind='kraken'");
     assert!(due(&mut daemon));
+    // The same for another account since then, until the user synced it.
+    desk.change(&format!(
+        "INSERT INTO settings(key,value) VALUES('wallet_service_changed.{wallet}','2999-01-01T00:00:00Z')"
+    ));
+    assert!(!due(&mut daemon));
+    desk.change("DELETE FROM settings WHERE key LIKE 'wallet_service_changed.%'");
     let failed = daemon.step("down", "ui.connections.exchange.sync", Some(&quiet));
     assert!(code(&failed).is_some());
     let kept = json!({"status":"ok","at":PREVIOUS_SYNC});

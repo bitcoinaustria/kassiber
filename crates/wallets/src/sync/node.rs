@@ -13,6 +13,7 @@ use kassiber_pyjson::{Key, Options, Value};
 use kassiber_store::rusqlite::{params, types::Value as Sql, Connection, OptionalExtension};
 use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const CLN_IMPORT_SOURCE: &str = "core-lightning";
@@ -22,6 +23,37 @@ const UNKNOWN_OCCURRED_AT: &str = kassiber_envelope::occurred_at::UNKNOWN;
 pub(crate) struct Context<'a> {
     pub gate: &'a Gate,
     pub book_id: &'a str,
+    pub cancel: &'a crate::scan::Cancellation,
+}
+
+impl Context<'_> {
+    /// Runs the reads of one sync and withdraws their permission as soon as the
+    /// sync is cancelled. That ends a request a slow node has not answered.
+    fn reading<T>(&self, consent: &Consent, reads: impl FnOnce() -> Result<T>) -> Result<T> {
+        /// Lets the watcher go, also when the reads panic.
+        struct Done<'a>(&'a AtomicBool, std::thread::Thread);
+        impl Drop for Done<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+                self.1.unpark();
+            }
+        }
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let watcher = scope.spawn(|| {
+                while !done.load(Ordering::Acquire) {
+                    if self.cancel.cancelled() {
+                        consent.revoke();
+                        return;
+                    }
+                    std::thread::park_timeout(Duration::from_millis(50));
+                }
+            });
+            let _done = Done(&done, watcher.thread().clone());
+            reads()
+        })
+        .map_err(|error| self.cancel.reason(error))
+    }
 }
 
 /// `_json_dumps`: compact, key-sorted JSON.
@@ -484,11 +516,13 @@ pub(crate) fn sync_core_lightning(
         },
     )?;
     let consent = Consent::explicit_trigger(client.request());
-    let snapshot = client.wallet_snapshot(
-        Some(&consent),
-        Instant::now() + Duration::from_secs(900),
-        || Ok(()),
-    );
+    let snapshot = ctx.reading(&consent, || {
+        client.wallet_snapshot(
+            Some(&consent),
+            Instant::now() + Duration::from_secs(900),
+            || Ok(()),
+        )
+    });
     consent.revoke();
     let snapshot = snapshot?;
     let completed_at = clock.now();
@@ -741,7 +775,7 @@ pub(crate) fn sync_lnd(
     )?;
     let consent = Consent::explicit_trigger(client.request());
     let deadline = Instant::now() + Duration::from_secs(900);
-    let result = (|| {
+    let result = ctx.reading(&consent, || {
         let history = client.wallet_history(Some(&consent), deadline)?;
         let network = Value::Str(history.network.clone());
         let imports = stamp_network(
@@ -820,7 +854,7 @@ pub(crate) fn sync_lnd(
                 )]),
             ),
         ]))
-    })();
+    });
     consent.revoke();
     result
 }

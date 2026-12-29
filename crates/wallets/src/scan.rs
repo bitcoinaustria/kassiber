@@ -151,8 +151,11 @@ impl Cancellation {
     pub fn cancel(&self) {
         self.0.store(true, Ordering::SeqCst);
     }
+    pub(crate) fn cancelled(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
     fn going(&self) -> Result<()> {
-        if self.0.load(Ordering::SeqCst) {
+        if self.cancelled() {
             return Err(AppError::new("cancelled", "Wallet discovery was cancelled"));
         }
         Ok(())

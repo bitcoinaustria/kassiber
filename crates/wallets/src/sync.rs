@@ -807,6 +807,7 @@ impl Sync {
         let node_ctx = node::Context {
             gate,
             book_id: &book_id,
+            cancel,
         };
         let mut results = Vec::new();
         for (index, ((wallet, grant), prepared)) in self

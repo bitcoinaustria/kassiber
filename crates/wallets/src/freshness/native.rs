@@ -781,6 +781,9 @@ impl<B: FnMut(&Connection, &str) -> Result<Json>> Handler for Native<'_, B> {
                 | "market_rate_coverage"
         )
     }
+    fn unattended(&self) -> bool {
+        self.proof.unattended
+    }
     /// Python reaches `sync_wallet` only for a user-triggered sync, never a
     /// report-read refresh. The sync service checks its own selection, and
     /// cancelling the request stops it between requests.
