@@ -2270,6 +2270,13 @@ impl Daemon {
         }
     }
 
+    /// Retire the old book's workers and any completed private report
+    /// before replacing the book or its database.
+    fn stop_previews_and_proofs(&mut self) {
+        self.stop_proofs();
+        self.previews.stop();
+    }
+
     /// `_close_current_project_for_switch(ctx)`: stop workers, close the
     /// book, release ownership and forget the passphrase. Staged backup
     /// sessions survive, as in Python.
@@ -2279,8 +2286,7 @@ impl Daemon {
         self.agent_access.end_lease(true)?;
         self.reap_freshness(true)?;
         self.finish_connections(FinishRead::Cancel)?;
-        self.previews.stop();
-        self.stop_proofs();
+        self.stop_previews_and_proofs();
         if let Some(mut book) = self.book.take() {
             if let Err(error) = book.close() {
                 self.book = Some(book);
@@ -2406,8 +2412,7 @@ impl Daemon {
     /// book, and release ownership.
     fn shutdown_resources(&mut self) {
         let _ = self.finish_connections(FinishRead::Cancel);
-        self.previews.stop();
-        self.stop_proofs();
+        self.stop_previews_and_proofs();
         self.end_live_updates();
         let _ = self.stop_watch_worker(false);
         self.analysis.clear();
