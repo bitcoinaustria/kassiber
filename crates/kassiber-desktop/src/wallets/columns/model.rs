@@ -184,8 +184,12 @@ impl Question {
         self.kind == "label" && self.options.iter().any(|o| o == FINAL)
     }
 
-    pub fn is_about(&self, word: &str) -> bool {
-        self.kind == "label" && self.value.as_deref() == Some(word)
+    pub fn label_map(&self) -> &'static str {
+        if self.asks_status() {
+            "statuses"
+        } else {
+            "kinds"
+        }
     }
 }
 
@@ -342,9 +346,10 @@ pub(super) fn answer(plan: &Value, columns: &[Column], q: &Question, option: &Va
     match q.kind.as_str() {
         "label" => {
             let label = q.value.clone().unwrap_or_default();
-            let mut kinds = plan["kinds"].as_object().cloned().unwrap_or_default();
-            kinds.insert(label, option.clone());
-            with(plan, "kinds", Value::Object(kinds))
+            let key = q.label_map();
+            let mut answers = plan[key].as_object().cloned().unwrap_or_default();
+            answers.insert(label, option.clone());
+            with(plan, key, Value::Object(answers))
         }
         "unit" | "currency" => {
             let Some(column) = columns.iter().find(|c| Some(c.index) == q.column) else {
@@ -371,7 +376,7 @@ pub(super) fn yes(option: &Value) -> bool {
 /// The answer `plan` holds for `q`, if it has one.
 pub(super) fn answered(plan: &Value, q: &Question) -> Option<Value> {
     let found = match q.kind.as_str() {
-        "label" => &plan["kinds"][q.value.as_ref()?],
+        "label" => &plan[q.label_map()][q.value.as_ref()?],
         "fee_included" => {
             let included = plan["amount_includes_fee"].as_bool()?;
             return q.options.iter().find(|o| yes(o) == included).cloned();
@@ -413,23 +418,6 @@ pub(super) fn folded(
         return Vec::new();
     }
     spare
-}
-
-/// Whether `word`, answered with `to` before, stands for a status and not for a kind of entry.
-pub(super) fn is_status(answer: &Answer, plan: &Value, word: &str, to: &Value) -> bool {
-    if to == FINAL {
-        return true;
-    }
-    let field = |i: usize| answer.columns.iter().find(|c| c.index == i);
-    let typed = |i: usize| field(i).is_some_and(|c| shown(plan, c).field == "type");
-    let same = |cell: &str| cell.trim().to_lowercase() == word.trim().to_lowercase();
-    let mut cells = answer.rows.iter().flat_map(|r| r.cells.iter().enumerate());
-    let found: Vec<usize> = cells
-        .by_ref()
-        .filter(|(_, cell)| same(cell))
-        .map(|(i, _)| i)
-        .collect();
-    to == "skip" && !found.is_empty() && !found.into_iter().any(typed)
 }
 
 /// The part of a booked row a field ends up in, for the highlight under the pointer.
