@@ -1439,8 +1439,10 @@ only when the stored service and account still match this book and provider.
 A successful retry restores the reference to `ok`. A provider list or
 detail read can also rediscover a missing key by checking existence alone.
 It never reads the value. A move into the book commits only after the OS
-confirms deletion of the original. If the commit then fails, Kassiber tries
-to restore the original key in the OS store. Backend
+confirms deletion of the original. If confirmation or the book commit fails,
+Kassiber checks whether the key survived and tries to restore the original
+in the OS store if needed. If that store remains unavailable, you may need
+to re-enter the key. Backend
 tokens, descriptors, xpubs, and blinding keys stay SQLCipher-protected. See
 [`../plan/10-secret-management.md`](../plan/10-secret-management.md).
 

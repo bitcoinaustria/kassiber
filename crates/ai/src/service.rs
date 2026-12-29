@@ -468,27 +468,36 @@ fn move_key(
             return Err(native_unavailable(false));
         }
         store::stage_inline_key(&tx, &provider_name, Some(moving))?;
-        let deleted =
-            host.secret_store("delete", &provider_name, &current, &service, &account, None)?;
-        if *field(&deleted, "state") != s("missing") {
-            return Err(AppError::new(
-                "secret_store_bridge_error",
-                "The credential store did not confirm key removal",
-            )
-            .retryable(true));
-        }
-        if let Err(error) = tx.commit() {
-            // The OS store cannot join the SQLite transaction. If the commit
-            // fails after removal, put the credential back where it was.
-            host.secret_store(
-                "set",
-                &provider_name,
-                &current,
-                &service,
-                &account,
-                original.as_deref(),
-            )?;
-            return Err(store::database_error(error));
+        let deleted = host
+            .secret_store("delete", &provider_name, &current, &service, &account, None)
+            .and_then(|reply| {
+                if *field(&reply, "state") == s("missing") {
+                    return Ok(());
+                }
+                Err(AppError::new(
+                    "secret_store_bridge_error",
+                    "The credential store did not confirm key removal",
+                )
+                .retryable(true))
+            });
+        // The OS can delete the key before verification or the bridge reply
+        // fails. Roll back the book and recover the original, even on a move
+        // that supplied a replacement. Leave a surviving key untouched.
+        if let Err(error) = deleted.and_then(|()| tx.commit().map_err(store::database_error)) {
+            let present = host
+                .secret_store("exists", &provider_name, &current, &service, &account, None)
+                .is_ok_and(|reply| *field(&reply, "state") == s("ok"));
+            if !present {
+                host.secret_store(
+                    "set",
+                    &provider_name,
+                    &current,
+                    &service,
+                    &account,
+                    original.as_deref(),
+                )?;
+            }
+            return Err(error);
         }
         return store::get(conn, &provider_name);
     }
@@ -1591,6 +1600,7 @@ mod tests {
         calls: Vec<String>,
         fail: bool,
         fail_delete: bool,
+        lose_delete_reply: bool,
         cache: Cache,
         broker: Option<(Gate, Locate)>,
     }
@@ -1689,6 +1699,9 @@ mod tests {
                 "exists" => dict([("state", s(if found.is_some() { "ok" } else { "missing" }))]),
                 _ => {
                     self.secrets.retain(|(a, _)| a != account);
+                    if self.lose_delete_reply {
+                        return Err(AppError::new("secret_store_bridge_error", "No reply"));
+                    }
                     dict([("state", s("missing"))])
                 }
             })
@@ -1894,6 +1907,24 @@ mod tests {
         assert_eq!(desk.secrets.len(), 1);
         assert!(book.conn.is_autocommit());
         desk.fail_delete = false;
+        // Deletion can succeed even when the OS verification or reply fails.
+        desk.lose_delete_reply = true;
+        let lost = call(
+            &book.conn,
+            &mut desk,
+            "ai.providers.move_api_key",
+            r#"{"name":"cloud","api_key":"replacement","store_id":"sqlcipher_inline","_desktop_secret_store_bridge":true}"#,
+        )
+        .unwrap_err();
+        assert_eq!(lost.code, "secret_store_bridge_error");
+        assert_eq!(desk.secrets, [("cloud".into(), "sk-native".into())]);
+        let row = store::get(&book.conn, "cloud").unwrap();
+        assert_eq!(*field(&row, "api_key"), Value::Null);
+        assert_eq!(
+            *field(field(&row, "secret_ref"), "store_id"),
+            s("macos_keychain")
+        );
+        desk.lose_delete_reply = false;
         desk.calls.clear();
         // Retrying moves it inline once deletion succeeds.
         let row = call(&book.conn, &mut desk, "ai.providers.move_api_key", r#"{"name": "cloud", "store_id": "sqlcipher_inline", "_desktop_secret_store_bridge": true}"#).unwrap();
@@ -1981,6 +2012,7 @@ mod tests {
             [
                 "get:cloud:macos_keychain:cloud",
                 "delete:cloud:macos_keychain:cloud",
+                "exists:cloud:macos_keychain:cloud",
                 "set:cloud:macos_keychain:cloud"
             ]
         );
