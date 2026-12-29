@@ -229,6 +229,30 @@ fn formatted_amounts_require_matching_units_and_unambiguous_grouping() {
 }
 
 #[test]
+fn gemini_output_indices_distinguish_deposits_and_preserve_duplicate_checks() {
+    let header = "Date,Time (UTC),Type,Symbol,Specification,Liquidity Indicator,Trade ID,Tx Hash,Deposit Tx Output,BTC Amount BTC\n";
+    let row = |output: &str| format!("2024-01-03,10:00:00,Credit,BTC,,,,hash,{output},1\n");
+    let pair = |i: &str, j: &str| read(Source::Gemini, &format!("{header}{}{}", row(i), row(j)));
+    assert_eq!(pair("0", "1").unwrap().len(), 2);
+    assert!(pair("1", "01").is_err());
+    assert!(pair("", "").is_err());
+    for invalid in ["-1", "1.5", "bad", "4294967296"] {
+        assert!(pair("0", invalid).is_err(), "{invalid}");
+    }
+    let bare = read(Source::Gemini, &format!("{header}{}", row(""))).unwrap();
+    assert_eq!(bare[0].data["pricing_external_ref"], "hash");
+}
+
+#[test]
+fn fatstx_rejects_negative_incoming_legs() {
+    for detail in [",,0,Receive", "USDC,-2,0,Trade Coin"] {
+        let csv = format!("burnDate,inSymbol,inAmount,outSymbol,outAmount,xactnFee,xactnType,xactnId\n2024-01-03,STX,1,{detail},example\n");
+        assert!(read(Source::FatStx, &csv).is_ok(), "{csv}");
+        assert!(read(Source::FatStx, &csv.replace("STX,1,", "STX,-1,")).is_err());
+    }
+}
+
+#[test]
 fn history_sign_checks_precede_magnitude_conversion() {
     let buy="Date,Transaction ID,Transaction Type,Currency,Amount,Fee,Net Amount,Asset Type,Asset Amount,Status\n2024-01-03 12:00:00 EST,example,Bitcoin Buy,USD,-$20000,$1,-$20001,BTC,-1,COMPLETE\n";
     assert!(read(Source::CashApp, buy).is_err());

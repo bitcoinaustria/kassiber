@@ -97,7 +97,8 @@ and Poloniex check the arithmetic before booking. OKX checks the balance
 change after fees. An incoming fee deducted by the provider reduces the
 quantity acquired, including BTC. The entire cash cost belongs to that
 net quantity. For Trezor Suite, Coinomi, Volt and FatStx the sender pays
-the network fee, so it leaves the wallet receipt unchanged. Deribit’s
+the network fee, so it leaves the wallet receipt unchanged. FatStx receipts
+and incoming trades require a nonnegative incoming quantity. Deribit’s
 change in balance already includes the fee. Check any nonzero cash flow
 against the movement before the fee and reject derivatives funding.
 
@@ -127,7 +128,7 @@ The daemon imports each file twice to check that replay adds no transactions.
 | Crypto.com, Revolut, Cash App, PayPal, Easy Crypto, Bittylicious, Circle, Uphold, Paxful | Explicit purchases and supported sales or movements. Crypto.com purchases require a cash debit and a crypto receipt. Native Amount is only a reporting value. No balance or tax value substitutes for a missing execution leg. |
 | Binance.US, KuCoin, FTX, Coinfloor, qTrade, Cryptsy, Liquid, Hotbit, Kinesis, sFOX, Poloniex | Selected fills with distinct currencies and explicit fee conventions. Binance.US spot buys require a positive base and negative quote amount. Sales reverse both signs. Spot only. No guessed split of concatenated symbols. |
 | Changelly | Completed exchanges with both currencies, the amount sent, the net amount received and fees in the received asset. |
-| Gemini, Blockchain.com and Blockchain.com Exchange | Gemini uses signed asset columns. Blockchain.com reports the received currency first even on sales. Its exchange has separate transfer records. |
+| Gemini, Blockchain.com and Blockchain.com Exchange | Gemini uses signed asset columns and distinguishes deposits by transaction hash and output index when both are present. Blockchain.com reports the received currency first even on sales. Its exchange has separate transfer records. |
 | Bybit, Bittrex, HitBTC, MEXC, OKX, LBank, WhiteBIT, BloFin, TradeOgre, TradeSatoshi, Cryptopia, Gate.io, Mercatox, Gravity, Coinmetro, CoinCorner, CEX.IO | Selected funding and movement layouts. Some have only a deposit or only a withdrawal layout. No order book or derivatives inference. |
 | BlockFi, Nexo, Celsius, SwissBorg, CoinList, Voyager, BnkToTheFuture | Selected rewards, interest and movement types. BlockFi and Nexo also have explicit two-sided trades. Loan or collateral events need review. |
 | Robinhood, Wirex, Volt, GateHub, ChangeTip | Crypto transfers only. Wirex has a positional direction column. GateHub handles XRP payments. A ChangeTip report requires the exact username as described below. |
@@ -185,8 +186,9 @@ offers no crypto column mapping for them.
   convention. The original row keeps its offset for later highlighting.
 - All history readers operate on the selected file. A swap and its fees
   belong to the account named in the export. Equal trades at the same
-  instant in different named accounts remain separate. KuCoin orders with
-  distinct IDs also remain separate at the same instant. Repeated explicit
+  instant in different named accounts remain separate. BittyTax's Wallet
+  also distinguishes deposits and withdrawals. Trades with distinct execution
+  IDs remain separate even for identical fills at one instant. Repeated explicit
   references within an account need review. Identical rows without references
   keep their occurrence counts. Changed quantities, unknown actions and
   ambiguous headers cannot cause a partial file to be committed on drop.

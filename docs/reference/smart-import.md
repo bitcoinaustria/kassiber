@@ -107,6 +107,11 @@ to open the transaction review queue across all dates.
   principal and fee separately. A total debit of 0.0201 BTC including a
   0.0001 BTC fee matches a withdrawal of 0.02 BTC plus that fee. A conflicting
   fee still needs review. The book keeps its own version.
+- **A shared transaction hash can pay several wallets.** When two receipts
+  have the same hash but the account is unclear, the second waits for review.
+  Choose **Count both** if the transaction paid each wallet separately.
+- A custom table's row match includes the column headings. Identical cells
+  under `Amount BTC` and `Amount ETH` describe separate assets.
 - **What you excluded stays excluded**, in that wallet and in any other.
 - **Rows that may be the same are held for review**: a near amount told by
   another source, another amount at the same moment, or a row a tax tool's
