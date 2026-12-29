@@ -11,6 +11,8 @@ pub(crate) struct State {
     generation: u64,
     year: i32,
     requested: u64,
+    /// The sale on screen. Only its place can change with the book.
+    row: Option<String>,
     stale: bool,
     ticket: Option<crate::app::Ticket>,
     result: Value,
@@ -103,6 +105,11 @@ pub(super) fn loading(state: &State) -> bool {
     state.result.is_null() && state.error.is_none()
 }
 
+/// Figures are on their way: asked for, or waited for.
+fn calculates(state: &State) -> bool {
+    state.ticket.is_some() || !state.result.is_object()
+}
+
 pub(super) fn label(key: &str) -> String {
     t(&format!("reports:sale.{key}"))
 }
@@ -142,6 +149,7 @@ pub(crate) fn open_report(a: &mut App) {
         generation: a.book_generation,
         year,
         requested: 0,
+        row: None,
         stale: false,
         ticket: None,
         result: Value::Null,
@@ -216,8 +224,8 @@ pub(super) fn ask_again(a: &mut App) {
 
 pub(super) fn request_selected(a: &mut App) {
     if let Some(state) = &form(a).sale {
-        let index = state.requested;
-        request(a, index);
+        let (index, row) = (state.requested, state.row.clone());
+        request(a, index, row);
     }
 }
 
@@ -235,7 +243,7 @@ fn retry(a: &mut App) {
     }
 }
 
-pub(super) fn request(a: &mut App, index: u64) {
+pub(super) fn request(a: &mut App, index: u64, row: Option<String>) {
     let f = &a.reports.books.form;
     let (Some(base), Some(s)) = (&f.base, &f.sale) else {
         return;
@@ -243,12 +251,15 @@ pub(super) fn request(a: &mut App, index: u64) {
     let mut args = sm::update_args(&base.profile_id, &Map::new(), false, &a.expected_scope());
     args["expected_input_version"] = base.input_version.clone();
     args["compare"] = json!({"sale_year":s.year,"index":index});
+    if let Some(row) = &row {
+        args["compare"]["row"] = json!(row);
+    }
     if s.result["snapshot_sha256"].is_string() {
         args["expected_snapshot"] = s.result["snapshot_sha256"].clone();
     }
     let ticket = a.send_ticket("ui.profiles.settings", args, TAG);
     if let Some(state) = &mut form(a).sale {
-        state.requested = index;
+        (state.requested, state.row) = (index, row);
         state.asked = true;
         state.stale = false;
         state.ticket = Some(ticket);
@@ -306,13 +317,16 @@ fn replied(a: &mut App, r: &Reply) {
         && r.data["input_version"] == base.input_version
         && r.data["planning_only"] == true
         && r.data["sale"]["year"] == s.year
-        && r.data["sale"]["index"] == s.requested
+        && let Some(index) = r.data["sale"]["index"].as_u64()
+        && (index == s.requested || s.row.is_some())
         && r.data["sale"]["count"]
             .as_u64()
-            .is_some_and(|n| s.requested < n || (s.requested == 0 && n == 0))
+            .is_some_and(|n| index < n || (index == 0 && n == 0))
         && r.data["snapshot_sha256"].is_string()
         && (s.result.is_null() || s.result["snapshot_sha256"] == r.data["snapshot_sha256"])
     {
+        s.requested = index;
+        s.row = r.data["sale"]["row"].as_str().map(str::to_owned);
         s.result = r.data.clone();
     } else {
         s.stale = true;
@@ -399,7 +413,7 @@ pub(super) fn build(
                 .on_press(retry),
             ),
         );
-    } else if state.ticket.is_some() {
+    } else if calculates(state) {
         body = body.child(
             row()
                 .w_full()
@@ -556,7 +570,7 @@ impl Sale<'_> {
                         &label("prev"),
                         i > 0,
                     )
-                    .on_press(move |a: &mut App| request(a, i.saturating_sub(1))),
+                    .on_press(move |a: &mut App| request(a, i.saturating_sub(1), None)),
                 )
                 .child(note(tk, &format!("{} / {count}", i + 1)))
                 .child(
@@ -569,7 +583,7 @@ impl Sale<'_> {
                         &label("next"),
                         i + 1 < count,
                     )
-                    .on_press(move |a: &mut App| request(a, i + 1)),
+                    .on_press(move |a: &mut App| request(a, i + 1, None)),
                 );
             head = if wide {
                 head.child(nav)
@@ -878,6 +892,7 @@ mod tests {
             generation: 0,
             year: 2024,
             requested: 2,
+            row: None,
             stale: false,
             ticket: None,
             result: json!({"snapshot_sha256":"old","sale":{"index":1}}),
@@ -912,6 +927,7 @@ mod tests {
             generation: a.book_generation,
             year: 2024,
             requested: 0,
+            row: None,
             stale: false,
             ticket: None,
             result: json!({"sale":{"trial":{"gain":"20"}}}),
@@ -1005,6 +1021,7 @@ mod tests {
             generation: 0,
             year: 2024,
             requested: 0,
+            row: None,
             stale: false,
             ticket: None,
             result: Value::Null,
@@ -1063,6 +1080,10 @@ mod tests {
             assert!(state.error.is_none());
             assert_eq!(loading(state), !scenarios, "no older sale stays up");
             assert!(waits(f, waiting));
+            if !scenarios {
+                let state = f.sale.as_ref().unwrap();
+                assert!(calculates(state), "it does not say that there is no sale");
+            }
             assert_eq!(a.sent.len(), tag);
             // Wherever the user looks meanwhile.
             form(&mut a).tab = Tab::History;

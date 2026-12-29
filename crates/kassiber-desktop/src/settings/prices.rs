@@ -41,9 +41,12 @@ pub struct Prices {
     seen: Option<u64>,
     from: f64,
     running: Option<(Source, Ticket)>,
+    /// The running download, when Kassiber started it: the switch ends it.
+    automatic: Option<String>,
 }
 
 const ASK: &str = "prices-ask";
+const CANCEL: &str = "settings.prices.cancel";
 /// Seconds after a failed download.
 const PAUSE: f64 = 900.0;
 
@@ -254,6 +257,10 @@ pub(super) fn allow(app: &mut App, on: bool) {
         (state.seen, state.from) = (None, 0.0);
     } else {
         state.after_import = None;
+        if let Some(id) = state.automatic.take() {
+            let args = json!({ "target_request_id": id });
+            app.send("ui.connections.exchange.cancel", args, CANCEL);
+        }
     }
 }
 
@@ -381,25 +388,28 @@ fn price_status(
     Some(panel)
 }
 
-fn start(app: &mut App, source: Source) {
+fn start(app: &mut App, source: Source, automatic: bool) {
     if app.settings.prices.running.is_some() {
         return;
     }
     app.settings.prices.after_import = None;
     app.settings.prices.error = None;
     let args = json!({"expected_scope": app.expected_scope(), "provider": source.name()});
-    let ticket = app.send_ticket("ui.rates.history.fetch", args, LOAD);
+    let (id, ticket) = app.send_ticket_id("ui.rates.history.fetch", args, LOAD);
     app.settings.prices.running = Some((source, ticket));
+    app.settings.prices.automatic = automatic.then_some(id);
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     let state = &app.settings.prices;
     let mut source = Source::Kraken;
+    let automatic = tag == LOAD && state.automatic.is_some();
     match (tag, &state.status, &state.running) {
         (STATUS, Some(ticket), _) if ticket.answers(app) => app.settings.prices.status = None,
         (LOAD, _, Some((asked, ticket))) if ticket.answers(app) => {
             source = *asked;
             app.settings.prices.running = None;
+            app.settings.prices.automatic = None;
         }
         _ => return,
     }
@@ -418,7 +428,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     Some(true) if app.clock < app.settings.prices.from => {
                         app.settings.prices.seen = None;
                     }
-                    Some(true) => start(app, Source::Kraken),
+                    Some(true) => start(app, Source::Kraken, true),
                     Some(false) => {}
                     None => ask(app, missing),
                 }
@@ -461,7 +471,11 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 // The same state of the book is worth another look then.
                 (state.seen, state.from) = (None, from);
             }
-            if !loaded.is_empty() {
+            if !loaded.is_empty() && automatic {
+                // Nobody waited for it: the figures change, and that is all.
+                crate::review::prices_loaded(app);
+                app.refresh_reads();
+            } else if !loaded.is_empty() {
                 let priced = r.data["journals"]["result"]["auto_priced"]
                     .as_u64()
                     .unwrap_or(0) as usize;
@@ -476,6 +490,8 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             }
             load(app);
         }
+        // Switched off meanwhile.
+        (LOAD, Some(_)) if r.error_detail["code"] == "cancelled" => {}
         (LOAD, Some(error)) => {
             let from = app.clock + PAUSE;
             let state = &mut app.settings.prices;
@@ -514,7 +530,7 @@ fn load_button(app: &App, tk: &Tk, key: String, source: Source, label: &str) -> 
                 a.prefs.load_prices.get_or_insert(true);
                 a.toasts.retain(|toast| toast.key != Some(ASK));
             }
-            start(a, source);
+            start(a, source, false);
         })
     }
 }
@@ -895,6 +911,19 @@ mod tests {
                 assert_eq!(fetches(&app), 0);
             }
             assert!(question(&app).is_none());
+        }
+    }
+
+    #[test]
+    fn switching_it_off_ends_only_the_download_kassiber_started() {
+        for automatic in [true, false] {
+            let mut app = book();
+            app.prefs.load_prices = Some(true);
+            start(&mut app, Source::Kraken, automatic);
+            allow(&mut app, false);
+            let kind = "ui.connections.exchange.cancel";
+            let ended = app.sent.iter().filter(|(k, _)| k == kind).count();
+            assert_eq!(ended, usize::from(automatic));
         }
     }
 

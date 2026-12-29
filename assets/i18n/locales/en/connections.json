@@ -1381,6 +1381,7 @@
       "chooseCookie": "Choose cookie file…",
       "cookieHint": "Kassiber reads the file when connecting. You don’t need to copy a password.",
       "wrongNetwork": "Bitcoin Core is on a different network. Check the network and RPC port.",
+      "nodeNetwork": "Your node runs on {{network}}. Save again to use it for this book.",
       "cookieLocal": "Cookie files require a direct connection to Bitcoin Core on this computer.",
       "editAuth": "Change credentials",
       "authCookiefile": "Cookie file",
@@ -2284,13 +2285,11 @@
       "pending": "Testing…",
       "explain": "The test checks access to {{provider}} with a few read requests. The key is saved only when you add the connection. Importing the full history can take several minutes.",
       "okReadOnly": "The key works, and {{provider}} confirms it can only read.",
-      "okUnknown": "The key works. {{provider}} does not say what else a key may do, so check that only the read permissions above are on.",
-      "changed": "The key changed since the last test. Test it again before adding the connection."
+      "okUnknown": "The key works. {{provider}} does not say what else a key may do, so check that only the read permissions above are on."
     },
     "issue": {
       "api_key": "Paste the API key.",
-      "api_secret": "Paste the secret that belongs to this key.",
-      "test_first": "Test the connection before adding it."
+      "api_secret": "Paste the secret that belongs to this key."
     },
     "syncAfter": "Import {{provider}} history right after adding the connection",
     "added": {
@@ -2342,7 +2341,8 @@
     },
     "sync": {
       "title": "{{provider}} API",
-      "body": "Use Sync now or the title-bar refresh to read your history from {{provider}}. This can take several minutes. Afterwards Kassiber does it once a day by itself; you can switch that off under Privacy. The assistant never syncs exchange accounts.",
+      "body": "Reads your history from {{provider}}. This can take several minutes.",
+      "daily": "Afterwards Kassiber does it once a day by itself.",
       "statusFailed": "Could not load the list of exchange connections. Try refreshing again.",
       "button": "Sync now",
       "running": "Syncing…",

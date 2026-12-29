@@ -1237,9 +1237,11 @@ pub fn exchange_sync_due(conn: &Connection, wallet_id: &str) -> Result<bool, App
     let Some((config, old)) = stored else {
         return Ok(false);
     };
-    let record = exchange_sync_record(config.as_deref());
-    let code = (record.as_ref())
-        .and_then(|record| kassiber_envelope::get(record, "error"))
+    // Without one only a file was read into this wallet since the key was saved.
+    let Some(record) = exchange_sync_record(config.as_deref()) else {
+        return Ok(false);
+    };
+    let code = kassiber_envelope::get(&record, "error")
         .and_then(|error| kassiber_envelope::get(error, "code"));
     Ok(match code {
         Some(code) => exchange_error_passes(&kassiber_envelope::py_str(code)),

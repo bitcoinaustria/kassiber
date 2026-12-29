@@ -3259,7 +3259,9 @@ fn bip329_fields(app: &App, tk: &Tk) -> Vec<El> {
     )]
 }
 
-fn core_network_label(network: &str) -> String {
+pub(super) const CORE_NETWORKS: [&str; 5] = ["main", "test", "testnet4", "signet", "regtest"];
+
+pub(super) fn core_network_label(network: &str) -> String {
     t(match network {
         "main" | "mainnet" => "connections:add.core.networkMain",
         "test" | "testnet" | "testnet3" => "connections:add.core.networkTest",
@@ -3434,7 +3436,7 @@ fn core_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
         },
     );
     let nn = t("connections:add.core.network");
-    let nets = ["main", "test", "testnet4", "signet", "regtest"]
+    let nets = CORE_NETWORKS
         .into_iter()
         .map(|name| (name.into(), core_network_label(name), true))
         .collect();

@@ -65,6 +65,8 @@ pub struct SyncConsent {
     grants: Vec<Option<FetchConsent>>,
     started: AtomicBool,
     revoked: AtomicBool,
+    /// The user did not start this sync.
+    pub unattended: bool,
 }
 
 impl SyncConsent {
@@ -84,6 +86,7 @@ impl SyncConsent {
                 .collect(),
             started: AtomicBool::new(false),
             revoked: AtomicBool::new(false),
+            unattended: false,
         }
     }
 
@@ -808,6 +811,7 @@ impl Sync {
             gate,
             book_id: &book_id,
             cancel,
+            unattended: proof.unattended,
         };
         let mut results = Vec::new();
         for (index, ((wallet, grant), prepared)) in self

@@ -68,6 +68,10 @@ pub(crate) struct Requests {
     graph_enabled: bool,
 }
 
+/// How long a change waits for a job of Kassiber's own to stop before it is
+/// refused. The app then sends it again.
+const PATIENCE: Duration = Duration::from_secs(1);
+
 pub(crate) fn busy() -> AppError {
     AppError::new(
         "project_operation_in_progress",
@@ -115,6 +119,22 @@ impl Requests {
 
     pub(crate) fn polling(&self) -> bool {
         self.running() || self.graph.is_some() || self.graph_enabled && !self.published.is_empty()
+    }
+
+    /// Tells the running job to stop, and whether it did within `patience`.
+    fn stops_within(&self, patience: Duration) -> bool {
+        let Some(active) = &self.active else {
+            return true;
+        };
+        active.stop();
+        let until = Instant::now() + patience;
+        while !active.worker.is_finished() {
+            if Instant::now() >= until {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        true
     }
 
     fn take(&mut self, stop: bool) -> Option<Active> {
@@ -434,6 +454,15 @@ impl Daemon {
             }
             // Nobody waits for what Kassiber started: for anything else it ends.
             if self.freshness_requests.unattended() {
+                // What starts a run of its own waits for the end of this one. Of
+                // anything else the app keeps the request and asks again, so pages
+                // and cancels are not held up until a long calculation can stop.
+                let runs = ["sync", "freshness", "journals.process"];
+                if !runs.iter().any(|run| kind.contains(run))
+                    && !self.freshness_requests.stops_within(PATIENCE)
+                {
+                    return Err(busy());
+                }
                 return self.end_unattended_sync();
             }
             if !crate::MAINTAINED_READS.contains(&kind) {

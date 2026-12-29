@@ -8,10 +8,10 @@
 //!   `label_field` and `footer` (`renderSyncAfterCreate(t("exchange.syncAfter", {provider}))`).
 //! - `submit(app, label)`: shows errors and returns the `ui.connections.exchange.create` args
 //!   (`credentialArgs(draft.credentials)` + `label`), or the dialog's error line
-//!   (`exchange.issue.test_first` / `exchange.issue.<issue>`).
+//!   (`exchange.issue.<issue>`). A key nobody tested yet is tested first (`test_first`).
 //!
-//! The panel's Test connection (`ui.connections.exchange.test`) contacts the exchange: egress,
-//! only from that button. Tags `"wallets.exchange.…"`.
+//! The test (`ui.connections.exchange.test`) contacts the exchange: egress, only from Test
+//! connection or Add. Tags `"wallets.exchange.…"`.
 //!
 //! Contract with the wallet detail (`wallets::detail`), for wallets whose kind is an exchange:
 //! `sync_poll` every frame while it is shown (starts the local `ui.connections.exchange.status`
@@ -82,6 +82,11 @@ pub struct State {
     pub link_error: Option<String>,
     /// Resetting the form drops both the ticket and the submitted credentials.
     test: Option<SetupRead<Credentials>>,
+    /// The running test belongs to a press on Add, which goes on when it passes: with this
+    /// name, and with this answer to reading the history at once.
+    adding: Option<(String, bool)>,
+    /// The press on Add ended with a refusal further down the form: show it.
+    reveal: bool,
     pub(super) syncs: Vec<SyncRequest>,
     /// The wallet of each status read in flight, oldest first.
     pub statuses: std::collections::VecDeque<String>,
@@ -149,6 +154,8 @@ fn tested(s: &State) -> bool {
 }
 
 fn stop_test(app: &mut App) {
+    // The offer was pressed for the key that was tested.
+    (stm(app).adding, stm(app).attach_wallet) = (None, None);
     if let Some(test) = stm(app).test.take() {
         cancel_setup(app, &test.id);
     }
@@ -189,9 +196,6 @@ pub fn submit(app: &mut App, label: &str) -> Result<Value, String> {
     let c = credentials(s);
     if let Some(i) = model::credential_issue(&c) {
         return Err(t(&format!("connections:exchange.issue.{i}")));
-    }
-    if !tested(s) {
-        return Err(t("connections:exchange.issue.test_first"));
     }
     let mut args = model::credential_args(&c);
     // Building the request never consumes the target: validation builds it once before the
@@ -268,6 +272,39 @@ pub fn attach_offer(app: &App, tk: &Tk, provider: &str) -> Option<El> {
     )
 }
 
+/// Whether adding waits for its own test of the key.
+pub(super) fn adding(app: &App) -> bool {
+    st(app).adding.is_some()
+}
+
+const REFUSAL: &str = "exchange-test-refusal";
+
+/// Brings the reason into view after a press on Add that added nothing.
+pub(super) fn reveal(app: &mut App, tx: &mut Tx) -> bool {
+    let shown = std::mem::take(&mut stm(app).reveal);
+    if shown {
+        tx.scroll_into_view(REFUSAL);
+    }
+    shown
+}
+
+/// Add tests a key that was not tested yet, and goes on by itself when the test passes. A key
+/// the exchange reports as able to do more than read does not pass.
+pub(super) fn test_first(a: &mut App) -> bool {
+    if tested(st(a)) {
+        return false;
+    }
+    run_test(a);
+    stm(a).adding = st(a).test.is_some().then(|| pressed(a));
+    true
+}
+
+/// What a press on Add goes on with.
+fn pressed(a: &App) -> (String, bool) {
+    let form = &a.wallets.add.form;
+    (form.label.text.clone(), form.sync_after)
+}
+
 fn run_test(a: &mut App) {
     let s = st(a);
     let c = credentials(s);
@@ -308,6 +345,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             let Some(SetupRead { inputs: sent, .. }) = s.test.take() else {
                 return;
             };
+            let adding = std::mem::take(&mut s.adding);
             s.outcome = Some(match &r.error {
                 None => Outcome {
                     credentials: sent,
@@ -323,6 +361,16 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     error: Some(ErrorInfo::from_reply(&r.error_detail, Some(m))),
                 },
             });
+            let Some(adding) = adding else { return };
+            if !tested(st(app)) {
+                stm(app).attach_wallet = None;
+                stm(app).reveal = true;
+            } else if adding == pressed(app) {
+                crate::wallets::add::submit_setup(app);
+            } else {
+                // Changed meanwhile: only another press says that this is meant.
+                stm(app).attach_wallet = None;
+            }
         }
         "wallets.exchange.status" => {
             let asked = stm(app).statuses.pop_front();
@@ -736,11 +784,6 @@ pub fn panel(
     let ok_tested = s.outcome.as_ref().is_some_and(|o| {
         o.result.is_some_and(|r| r.0) && model::same_credentials(&creds, Some(&o.credentials))
     });
-    let stale = s
-        .outcome
-        .as_ref()
-        .is_some_and(|o| o.result.is_some_and(|r| r.0))
-        && !ok_tested;
     let field_err = |f: &str| {
         (s.show_errors && issue == Some(f)).then(|| t(&format!("connections:exchange.issue.{f}")))
     };
@@ -960,30 +1003,18 @@ pub fn panel(
                 ),
         );
     }
-    if stale {
-        test = test.child(
-            xs(
-                tk,
-                t("connections:exchange.test.changed"),
-                form::amber_ink(tk),
-            )
-            .role("status"),
-        );
-    }
     if let Some(o) = &s.outcome
         && let Some(e) = o
             .error
             .as_ref()
             .filter(|_| model::same_credentials(&creds, Some(&o.credentials)))
     {
-        test = test.child(error_notice(tk, provider, e));
-    }
-    if s.show_errors && issue.is_none() && !ok_tested {
-        test = test.child(field_error(
-            tk,
-            t("connections:exchange.issue.test_first"),
-            false,
-        ));
+        test = test.child(
+            col()
+                .key(REFUSAL)
+                .w_full()
+                .child(error_notice(tk, provider, e)),
+        );
     }
     out.child(test)
         .children(setup_progress(
@@ -1049,6 +1080,10 @@ pub fn sync_card(app: &App, _cx: &mut Cx<App>, tk: &Tk, c: &Conn, disabled: bool
         sync_btn = sync_btn.on_press(run_sync);
     }
     let title = tr("connections:exchange.sync.title", &[("provider", provider)]);
+    let mut about = tr("connections:exchange.sync.body", &[("provider", provider)]);
+    if app.prefs.keep_current {
+        about = format!("{about} {}", t("connections:exchange.sync.daily"));
+    }
     let head = row()
         .w_full()
         .gap(tk.r(0.75))
@@ -1071,11 +1106,7 @@ pub fn sync_card(app: &App, _cx: &mut Cx<App>, tk: &Tk, c: &Conn, disabled: bool
                                 .role("heading"),
                         ),
                 )
-                .child(xs(
-                    tk,
-                    tr("connections:exchange.sync.body", &[("provider", provider)]),
-                    tk.muted_fg,
-                )),
+                .child(xs(tk, about, tk.muted_fg)),
         )
         .child(sync_btn);
     let mut card = crate::ui::surface(tk)
@@ -1527,6 +1558,75 @@ mod test_reply_tests {
             .unwrap()
             .0
             .clone()
+    }
+
+    /// One press on Add tests the key and adds it; a refused key adds nothing.
+    #[test]
+    fn adding_tests_the_key_first() {
+        const TEST: &str = "ui.connections.exchange.test";
+        const CREATE: &str = "ui.connections.exchange.create";
+        for (reply, added) in [
+            (Ok(json!({"ok": true, "read_only": true})), 1),
+            (Ok(json!({"ok": true, "read_only": null})), 1),
+            (Ok(json!({"ok": false})), 0),
+            (Err("auth_error"), 0),
+        ] {
+            let mut app = quiet_app();
+            crate::wallets::add::open(&mut app, Some(source_id("binance")));
+            crate::wallets::add::poll(&mut app, &mut Tx::default());
+            let s = stm(&mut app);
+            s.api_key.text = "synth etic\n".into();
+            s.api_secret.text = "synthetic".into();
+            let count = |app: &App, kind: &str| app.sent.iter().filter(|(k, _)| k == kind).count();
+            crate::wallets::add::submit_setup(&mut app);
+            assert!(adding(&app));
+            crate::wallets::add::submit_setup(&mut app);
+            assert_eq!((count(&app, TEST), count(&app, CREATE)), (1, 0));
+            let id = request(&app, "wallets.exchange.test", "synthetic");
+            drop_answers(&mut app);
+            match reply {
+                Ok(data) => answer(&mut app, &id, TEST, data),
+                Err(code) => answer_error(&mut app, &id, json!({"code": code, "message": "No"})),
+            }
+            app.pump();
+            assert!(!adding(&app));
+            // The reason is brought into view, once.
+            let tx = &mut Tx::default();
+            assert_eq!(
+                (reveal(&mut app, tx), reveal(&mut app, tx)),
+                (added == 0, false)
+            );
+            assert_eq!(count(&app, CREATE), added);
+        }
+    }
+
+    /// The test answers for what was pressed: a refused key leaves no wallet behind that the next
+    /// press would add to, and a changed form is not saved half-way.
+    #[test]
+    fn a_press_on_add_goes_on_only_with_what_was_pressed() {
+        const TEST: &str = "ui.connections.exchange.test";
+        for (ok, renamed) in [(false, false), (true, true), (true, false)] {
+            let mut app = quiet_app();
+            crate::wallets::add::open(&mut app, Some(source_id("binance")));
+            crate::wallets::add::poll(&mut app, &mut Tx::default());
+            let s = stm(&mut app);
+            s.api_key.text = "synthetic".into();
+            s.api_secret.text = "synthetic".into();
+            s.attach_wallet = Some("old".into());
+            crate::wallets::add::submit_setup(&mut app);
+            let id = request(&app, "wallets.exchange.test", "synthetic");
+            if renamed {
+                app.wallets.add.form.label = rune::TextEdit::new("Half a na");
+            }
+            drop_answers(&mut app);
+            answer(&mut app, &id, TEST, json!({"ok": ok, "read_only": true}));
+            app.pump();
+            let sent = |kind: &&(String, Value)| kind.0 == "ui.connections.exchange.create";
+            let created = app.sent.iter().find(sent).map(|(_, args)| &args["wallet"]);
+            let goes_on = ok && !renamed;
+            assert_eq!(created, goes_on.then_some(&json!("old")));
+            assert!(goes_on || st(&app).attach_wallet.is_none());
+        }
     }
 
     #[test]

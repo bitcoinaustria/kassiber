@@ -39,8 +39,9 @@ below, and the token check below is the one `ui.connections.coinos.test` runs.
 
 3. **Paste the key** (and secret; Bitpanda and Coinos have none). The fields are password
    inputs; the values stay in the form until it saves or closes.
-4. **Test connection** (`ui.connections.exchange.test`). This is the first
-   request to the exchange. A successful check confirms the sampled reads.
+4. **Test connection** (`ui.connections.exchange.test`), or **Create
+   connection**, which runs the same test first and goes on when it passes.
+   This is the first request to the exchange. A successful check confirms the sampled reads.
    Further pages or an individual transaction can still fail. The checks use
    Kraken's first `TradesHistory` and `Ledgers` pages,
    Coinbase's first accounts page, Binance's API restrictions, Bitpanda's
@@ -49,8 +50,8 @@ below, and the token check below is the one `ui.connections.coinos.test` runs.
    one-row user transactions page, Bitfinex's permissions, one BTC ledger
    entry and its wallets, Bitcoin.de's permission check and one
    statement page, and Coinos's local token check, one payment and the
-   refused `/me`. The test writes nothing. Changing either credential
-   requires another successful test before saving.
+   refused `/me`. The test writes nothing. After a changed
+   credential, saving tests again. White space inside a pasted key is dropped.
 5. **Create connection** (`ui.connections.exchange.create`). Saving the
    key and creating or attaching the wallet use one local transaction.
    A failed wallet step leaves no backend or changed bootstrap settings.

@@ -68,7 +68,8 @@ pub(super) fn read(model: Device, account: &Account, wait: &Wait) -> Result<Stri
         .map_err(|_| Problem::Busy)?;
     port.write_request_to_send(false)
         .and_then(|()| port.write_data_terminal_ready(!jade))
-        .map_err(|_| Problem::Busy)?;
+        // It opened, so nobody else has it. Opening it again could disturb another device.
+        .map_err(|_| Problem::Other)?;
     let (fingerprint, key) = if jade {
         read_jade(&mut port, account, wait)?
     } else {

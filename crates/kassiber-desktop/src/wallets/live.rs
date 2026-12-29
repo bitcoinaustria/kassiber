@@ -25,7 +25,7 @@ pub(super) const SYNC: &str = "ui.wallets.sync_checked";
 const PAUSE: f64 = 30.0;
 const LONGEST: f64 = 300.0;
 /// This many failures in a row are no hiccup any more.
-pub(super) const LASTING: u32 = 3;
+pub(in crate::wallets) const LASTING: u32 = 3;
 
 /// Wallet id → the consent its switch was turned on for (the daemon's `binding`: this wallet's
 /// keys on this server).
@@ -215,7 +215,12 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
             match outcome {
                 Outcome::Synced => a.refresh_reads(),
                 Outcome::Ended => {}
-                Outcome::Failed(why) => failed(a, &wallet, &why),
+                Outcome::Failed(why) => {
+                    failed(a, &wallet, &why);
+                    if partly_synced(r) {
+                        a.refresh_reads();
+                    }
+                }
             }
             let clock = a.clock;
             let turn = a.wallets.live.turns.entry(wallet).or_default();
@@ -239,9 +244,18 @@ pub(super) enum Outcome {
     Failed(String),
 }
 
+/// Whether at least one source of the wallet was read, whatever became of the others.
+pub(super) fn partly_synced(r: &Reply) -> bool {
+    let rows = r.data["results"].as_array().into_iter().flatten();
+    r.error.is_none() && { rows }.any(|row| row["status"] == "synced")
+}
+
 pub(super) fn outcome(r: &Reply) -> Outcome {
-    let result = &r.data["results"][0];
-    if r.error.is_none() && result.is_object() && result["status"] != "error" {
+    // A wallet can have several sources: each of them counts.
+    let rows = r.data["results"].as_array().map_or(&[][..], Vec::as_slice);
+    let failed = rows.iter().find(|row| row["status"] == "error");
+    let result = failed.or(rows.first()).unwrap_or(&Value::Null);
+    if r.error.is_none() && result.is_object() && failed.is_none() {
         return Outcome::Synced;
     }
     // Ended before its job began, the whole request says so; later, the wallet's row.

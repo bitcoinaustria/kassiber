@@ -105,7 +105,7 @@ pub(super) fn ready(a: &App) -> bool {
     if frames(a) {
         return true;
     }
-    match wallet_material::detect(&f.wallet_material.text).kind {
+    match wallet_material::detect(&wallet_material::tidy(&f.wallet_material.text)).kind {
         wallet_material::Kind::Empty | wallet_material::Kind::Unknown => false,
         wallet_material::Kind::BareXpub => !f.script_type.is_empty(),
         _ => true,
@@ -115,6 +115,10 @@ pub(super) fn ready(a: &App) -> bool {
 pub(super) fn preview(a: &mut App) {
     if !ready(a) {
         return;
+    }
+    let whole = wallet_material::tidy(&st(a).form.wallet_material.text);
+    if whole != st(a).form.wallet_material.text {
+        stm(a).form.wallet_material = TextEdit::new(whole);
     }
     let f = &st(a).form;
     request(

@@ -1336,8 +1336,15 @@ fn step(app: &mut App) -> bool {
 /// Keeps the link editor on the selected link (`reconcileLinkForm` on every change).
 fn reconcile_link(app: &mut App) {
     let latest = selected_link(app);
+    let read = context(app).is_some();
     let c = app.provenance.sof.case.as_mut().expect("case");
     let Some(latest) = latest else {
+        // While the links are read again, a changed form still belongs to the one it was made
+        // from.
+        let changed = |i: &Value| !model::form_matches_link(&c.link.form(), i);
+        if !read && c.inspected.as_ref().is_some_and(changed) {
+            return;
+        }
         c.inspected = None;
         return;
     };

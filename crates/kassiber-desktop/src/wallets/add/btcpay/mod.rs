@@ -216,6 +216,11 @@ fn saved_choice(app: &App) -> String {
     }
 }
 
+/// The typed server address, complete.
+fn server_url(s: &State) -> String {
+    crate::settings::model::with_scheme(&s.server_url.text)
+}
+
 /// `instanceIssue`.
 fn instance_issue(app: &App) -> Option<&'static str> {
     let s = st(app);
@@ -227,7 +232,7 @@ fn instance_issue(app: &App) -> Option<&'static str> {
         Mode::New => {
             if s.instance_label.text.trim().is_empty() {
                 Some("instance_name")
-            } else if !model::looks_like_server_url(&s.server_url.text) {
+            } else if !model::looks_like_server_url(&server_url(s)) {
                 Some("server_url")
             } else if s.api_key.text.trim().is_empty() {
                 Some("api_key")
@@ -249,8 +254,8 @@ fn instance(app: &App) -> Option<Instance> {
         },
         Mode::New => Instance::New {
             backend_label: s.instance_label.text.trim().to_owned(),
-            server_url: s.server_url.text.trim().to_owned(),
-            api_key: s.api_key.text.trim().to_owned(),
+            server_url: server_url(s),
+            api_key: super::libs::wallet_material::joined(&s.api_key.text),
         },
     })
 }
@@ -546,7 +551,7 @@ fn open_authorize(a: &mut App) {
             json!({"backend": saved_choice(a), "preset": s.preset, "store_scope": s.store_scope})
         }
         Mode::New => {
-            json!({"server_url": s.server_url.text.trim(), "preset": s.preset, "store_scope": s.store_scope})
+            json!({"server_url": server_url(s), "preset": s.preset, "store_scope": s.store_scope})
         }
     };
     if a.send(
@@ -1478,7 +1483,7 @@ fn key_step(app: &App, tk: &Tk) -> El {
     let s = st(app);
     let can_link = match mode(app) {
         Mode::Saved => !saved_choice(app).is_empty(),
-        Mode::New => model::looks_like_server_url(&s.server_url.text),
+        Mode::New => model::looks_like_server_url(&server_url(s)),
     };
     let title = row()
         .gap(tk.r(0.5))

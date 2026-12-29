@@ -235,6 +235,11 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     s.req = None;
     s.blocked = None;
     let end = s.look.take().map_or(clock + PATIENCE, |(_, end)| end);
+    if r.error_detail["code"] == "project_operation_in_progress" && clock < end {
+        // A refresh has the book.
+        s.look = Some((clock + LOOK, end));
+        return;
+    }
     if let Some(error) = &r.error {
         s.error = Some(match r.error_detail["code"].as_str() {
             Some("network_egress_disabled") => t(&key("errorOffline")),
@@ -245,7 +250,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
     if r.data["state"] != "ready" {
         s.blocked = Some(r.data.clone());
-        if passes(r.data["state"].as_str().unwrap_or("")) && clock < end {
+        let state = r.data["state"].as_str().unwrap_or("");
+        // Building a long history can take Wasabi longer than the time it gets. Asking for it
+        // again and again would only keep it busy, so that stays the user's press.
+        if passes(state) && !(tag == READ && state == "busy") && clock < end {
             s.look = Some((clock + LOOK, end));
         }
         return;

@@ -156,7 +156,8 @@ impl Daemon {
     }
 
     /// A closed setup can withdraw only its own still-running request, and the
-    /// app a sync it started by itself. The user's own sync goes on.
+    /// app a sync or a price download it started by itself. The user's own sync
+    /// goes on.
     /// No cancellation is retained for a future request reusing this id.
     pub(crate) fn cancel_setup_read(&mut self, args: Option<&Value>) -> Result<Value, AppError> {
         let empty = dict::<&str>([]);
@@ -176,7 +177,12 @@ impl Daemon {
             .filter(|job| matches!(&job.request, RequestId::Value(id) if Some(id) == target));
         let job = jobs.next();
         let running = match job {
-            Some(job) if (setup_read(&job.kind) || job.unattended) && jobs.next().is_none() => {
+            Some(job)
+                if (setup_read(&job.kind)
+                    || job.unattended
+                    || job.kind == crate::rates::HISTORY_FETCH)
+                    && jobs.next().is_none() =>
+            {
                 let id = job.id;
                 self.book_mut()?.interrupt_connection(
                     id,

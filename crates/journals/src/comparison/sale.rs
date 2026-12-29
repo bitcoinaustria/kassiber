@@ -13,6 +13,9 @@ use kassiber_tax_core::{
 pub(super) struct Selection {
     sale_year: i64,
     index: usize,
+    /// The sale shown before. It keeps its place when others came or went.
+    #[serde(default)]
+    row: Option<String>,
 }
 
 type Index<'a> = BTreeMap<&'a str, &'a Row>;
@@ -42,15 +45,20 @@ pub(super) fn explain(
             sales.push(row);
         }
     }
-    let mut result =
-        json!({"year":selection.sale_year,"count":sales.len(),"index":selection.index});
-    let Some(row) = sales.get(selection.index) else {
-        return if selection.index == 0 {
+    let index = match &selection.row {
+        Some(id) => (sales.iter().position(|row| row.id.as_str() == id))
+            .unwrap_or_else(|| selection.index.min(sales.len().saturating_sub(1))),
+        None => selection.index,
+    };
+    let mut result = json!({"year":selection.sale_year,"count":sales.len(),"index":index});
+    let Some(row) = sales.get(index) else {
+        return if index == 0 {
             Ok(result)
         } else {
             Err(invalid("Sale unavailable."))
         };
     };
+    result["row"] = json!(row.id.as_str());
     let index: Index = request.rows.iter().map(|r| (r.id.as_str(), r)).collect();
     result["date"] = json!(cut.date(row.ts.raw())?);
     result["clock"] = json!(activity::clock(

@@ -643,6 +643,11 @@ impl Plan {
                 let mut own = Vec::new();
                 for spec in specs {
                     let source = or_text(field(spec, "source_key"));
+                    if queue.alive(&id, &source)? {
+                        // The CLI or an agent reads it in another process.
+                        execution::rollback(conn)?;
+                        return Err(AppError::new("cancelled", "This wallet is already syncing"));
+                    }
                     own.extend(queue.recover(Some(&id), Some(&source))?);
                 }
                 own

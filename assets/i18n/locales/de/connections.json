@@ -1381,6 +1381,7 @@
       "chooseCookie": "Cookie-Datei wählen …",
       "cookieHint": "Kassiber liest die Datei beim Verbinden. Du musst kein Passwort kopieren.",
       "wrongNetwork": "Bitcoin Core verwendet ein anderes Netzwerk. Prüfe Netzwerk und RPC-Port.",
+      "nodeNetwork": "Dein Node läuft auf {{network}}. Speichere noch einmal, um es für dieses Buch zu verwenden.",
       "cookieLocal": "Die Cookie-Datei funktioniert nur bei einer direkten Verbindung zu Bitcoin Core auf diesem Computer.",
       "editAuth": "Zugangsdaten ändern",
       "authCookiefile": "Cookie-Datei",
@@ -2284,13 +2285,11 @@
       "pending": "Wird getestet…",
       "explain": "Der Test prüft den Zugang zu {{provider}} mit wenigen Leseanfragen. Erst beim Hinzufügen wird der Key gespeichert. Der vollständige Import kann mehrere Minuten dauern.",
       "okReadOnly": "Der Key funktioniert, und {{provider}} bestätigt, dass er nur lesen darf.",
-      "okUnknown": "Der Key funktioniert. {{provider}} gibt nicht an, was ein Key sonst noch darf; prüfe daher, dass nur die oben genannten Leserechte eingeschaltet sind.",
-      "changed": "Der Key hat sich seit dem letzten Test geändert. Teste ihn erneut, bevor du die Verbindung hinzufügst."
+      "okUnknown": "Der Key funktioniert. {{provider}} gibt nicht an, was ein Key sonst noch darf; prüfe daher, dass nur die oben genannten Leserechte eingeschaltet sind."
     },
     "issue": {
       "api_key": "Füge den API-Key ein.",
-      "api_secret": "Füge das Secret zu diesem Key ein.",
-      "test_first": "Teste die Verbindung, bevor du sie hinzufügst."
+      "api_secret": "Füge das Secret zu diesem Key ein."
     },
     "syncAfter": "{{provider}}-Verlauf gleich nach dem Hinzufügen importieren",
     "added": {
@@ -2342,7 +2341,8 @@
     },
     "sync": {
       "title": "{{provider}}-API",
-      "body": "Mit „Sync starten“ oder der Aktualisierung in der Titelleiste liest Kassiber den Verlauf bei {{provider}}. Das kann mehrere Minuten dauern. Danach macht Kassiber das einmal am Tag selbst; abschalten kannst du es unter „Privatsphäre“. Der Assistent löst keinen Sync aus.",
+      "body": "Liest deinen Verlauf bei {{provider}}. Das kann mehrere Minuten dauern.",
+      "daily": "Danach macht Kassiber das einmal am Tag selbst.",
       "statusFailed": "Die Liste der Börsenverbindungen konnte nicht geladen werden. Starte die Aktualisierung erneut.",
       "button": "Sync starten",
       "running": "Sync läuft…",

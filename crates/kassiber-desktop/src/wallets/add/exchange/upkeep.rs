@@ -132,7 +132,8 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
     );
     // The next list names it again, unless it needs the user now.
     up.looked = None;
-    if passes(r) || r.error_detail["code"] == "stale_context" {
+    let lasting = turn.0 == crate::wallets::live::LASTING && lasts(r);
+    if (passes(r) && !lasting) || r.error_detail["code"] == "stale_context" {
         return;
     }
     if crate::wallets::reimport::Refusal::of(&r.error_detail).is_some() {
@@ -145,6 +146,10 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
         );
         let body = super::error_text(&label, &info);
         a.shell.note(&title, Some(body), ToastTone::Error, clock);
+    }
+    if lasting {
+        // The daemon kept it to itself, so there is nothing new to read.
+        return;
     }
     refresh::card_follows(a, &id, r);
     // The daemon recorded it: reports and the notification list read it as well.
@@ -166,6 +171,20 @@ fn passes(r: &Reply) -> bool {
                 | "backend_unreachable"
                 | "timeout"
                 | "upstream_error"
+                | "project_operation_in_progress"
+        )
+    )
+}
+
+/// A failure of the exchange or the way to it, and nothing the user did.
+fn lasts(r: &Reply) -> bool {
+    !matches!(
+        r.error_detail["code"].as_str(),
+        Some(
+            "cancelled"
+                | "network_egress_disabled"
+                | "offline"
+                | "stale_context"
                 | "project_operation_in_progress"
         )
     )
@@ -268,7 +287,7 @@ mod tests {
     #[test]
     fn a_failure_that_passes_waits_longer_each_time_and_says_nothing() {
         let mut a = due();
-        for n in 1..=3 {
+        for n in 1..=2 {
             fail(&mut a, "network_error");
             step(&mut a);
             respond(&mut a, STATUS, status(true));
@@ -286,6 +305,25 @@ mod tests {
             assert_eq!(syncs(&a).len(), n + 1);
         }
         assert!(a.toasts.is_empty() && a.shell.recent.is_empty());
+    }
+
+    #[test]
+    fn an_exchange_that_stays_away_is_mentioned_once() {
+        let mut a = due();
+        for n in 1..=5 {
+            fail(&mut a, "network_error");
+            let told = usize::from(n >= crate::wallets::live::LASTING);
+            assert_eq!(a.shell.recent.len(), told, "after {n}");
+            for _ in 0..2 {
+                step(&mut a);
+                if waiting_for(&a, STATUS) {
+                    respond(&mut a, STATUS, status(true));
+                    step(&mut a);
+                }
+                a.clock = a.clock.max(st(&a).upkeep.turns["kraken"].1);
+            }
+        }
+        assert!(a.toasts.is_empty());
     }
     fn waiting_for(a: &App, kind: &str) -> bool {
         a.pending.values().any(|(_, k, _)| k == kind)

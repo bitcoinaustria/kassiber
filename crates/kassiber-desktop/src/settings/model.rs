@@ -960,6 +960,29 @@ pub fn is_native_locator(url: &str) -> bool {
     native_runtime(url).is_some()
 }
 
+/// A server address typed without its scheme gets `https://`. This computer and onion services
+/// get `http://`: the one needs no encryption, the other brings its own. Anything else that is
+/// no address stays as typed.
+pub fn with_scheme(raw: &str) -> String {
+    let raw = raw.trim();
+    let host = &raw[..raw.find(['/', '?', '#']).unwrap_or(raw.len())];
+    let port = |host: &str| {
+        host.rsplit_once(':')
+            .is_some_and(|(name, port)| !name.is_empty() && port.parse::<u16>().is_ok())
+    };
+    let address = host.contains('.') || host.starts_with('[') || host == "localhost" || port(host);
+    if !address || raw.contains("://") || raw.contains(char::is_whitespace) {
+        return raw.to_owned();
+    }
+    let plain = format!("http://{raw}");
+    let onion = Url::parse(&plain).is_some_and(|u| u.host.to_lowercase().ends_with(".onion"));
+    if onion || is_loopback_http(&plain) {
+        plain
+    } else {
+        format!("https://{raw}")
+    }
+}
+
 /// `isLoopbackAiHttpUrl`: localhost, 127/8 or an IPv6 loopback.
 pub fn is_loopback_http(raw: &str) -> bool {
     let raw = raw.trim();
@@ -1418,6 +1441,25 @@ pub fn uuid_v4() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_without_its_scheme_is_completed() {
+        for (typed, used) in [
+            (" btcpay.example.com ", "https://btcpay.example.com"),
+            ("192.168.1.5:3000/api", "https://192.168.1.5:3000/api"),
+            ("umbrel:3002", "https://umbrel:3002"),
+            ("localhost:11434/v1", "http://localhost:11434/v1"),
+            ("127.0.0.1", "http://127.0.0.1"),
+            ("abc.onion/api", "http://abc.onion/api"),
+            ("http://10.0.0.1", "http://10.0.0.1"),
+            ("codex-cli://default", "codex-cli://default"),
+            ("my server.com", "my server.com"),
+            ("server", "server"),
+            ("", ""),
+        ] {
+            assert_eq!(with_scheme(typed), used);
+        }
+    }
 
     #[test]
     fn payload_clears_what_the_auth_mode_drops() {

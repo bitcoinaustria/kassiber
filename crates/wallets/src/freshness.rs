@@ -668,6 +668,19 @@ impl<'a> Queue<'a> {
         self.upsert(&update)
     }
 
+    /// Whether a job of this source moved on lately, so that its worker is most
+    /// likely still there.
+    pub fn alive(&self, profile: &str, source: &str) -> Result<bool> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM freshness_jobs WHERE status='running' AND profile_id=? AND source_key=?
+                 AND julianday(updated_at)>julianday('now','-15 minutes'))",
+                params![profile, source],
+                |row| row.get(0),
+            )
+            .map_err(crate::database_error)
+    }
+
     /// Puts back the jobs a stopped daemon left running, or only those of one
     /// `source`.
     pub fn recover(&mut self, profile: Option<&str>, source: Option<&str>) -> Result<Vec<Value>> {

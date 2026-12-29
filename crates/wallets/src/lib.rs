@@ -43,8 +43,8 @@ pub mod spend_cost;
 pub use lifecycle::keys::key_material;
 pub use lifecycle::{
     account as resolve_account, counted, duplicate_wallets, edit_of, execute,
-    execute_with_creation_identity, join_new_wallets, price_sql, wallets_with_copies, Carry,
-    Counted, CreationIdentity, Operation, CARRY_REASON, COPY_REASON, EXCLUDED_BY, KIND,
+    execute_with_creation_identity, join_new_wallets, price_sql, synced_over, wallets_with_copies,
+    Carry, Counted, CreationIdentity, Operation, CARRY_REASON, COPY_REASON, EXCLUDED_BY, KIND,
     KIND_REASON, KIND_SQL, PRICE, QUOTE,
 };
 pub mod descriptors;

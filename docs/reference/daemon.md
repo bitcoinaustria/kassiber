@@ -997,7 +997,8 @@ Specific lots and portfolio values always require the original inputs.
 The desktop can also send `compare: {"sale_year":2024,"index":0}` with
 `expected_input_version` to explain one sale. The zero-based index
 selects a sale in projection order within the capital gains report's
-tax year. The count and index include only engine-classified sales whose
+tax year. Adding the `row` of an earlier answer keeps that sale when others
+came or went; the answer names its index. The count and index include only engine-classified sales whose
 taxability has not been turned off. Gifts and donations are excluded.
 The `sale` object gives the count and, when available, the
 active figures, alternative pool figures and per-sale gain difference.

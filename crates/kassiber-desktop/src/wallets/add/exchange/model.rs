@@ -187,9 +187,16 @@ pub struct Credentials {
 pub fn credential_args(c: &Credentials) -> Map<String, Value> {
     let mut m = Map::new();
     m.insert("exchange".into(), json!(c.exchange));
-    m.insert("api_key".into(), json!(c.api_key.trim()));
+    let whole = super::super::libs::wallet_material::joined;
+    m.insert("api_key".into(), json!(whole(&c.api_key)));
     if needs_secret(&c.exchange) {
-        m.insert("api_secret".into(), json!(c.api_secret.trim()));
+        // A PEM key keeps its lines.
+        let secret = if c.api_secret.contains("-----") {
+            c.api_secret.trim().to_owned()
+        } else {
+            whole(&c.api_secret)
+        };
+        m.insert("api_secret".into(), json!(secret));
     }
     m
 }

@@ -645,6 +645,11 @@ impl Config {
             })
             .collect())
     }
+    /// Whether the process environment changes a part of this server, such as
+    /// its address, which the book cannot tell from the access it synced with.
+    pub fn overridden(&self, name: &str) -> bool {
+        self.env_fields.contains_key(&folded(name))
+    }
     /// What the desktop graph's explicit public lookup reads of
     /// `runtime_config` to keep shipped defaults out of its backend choice.
     pub fn graph_runtime(&self) -> GraphRuntime<'_> {

@@ -174,6 +174,10 @@ pub(crate) fn sync_guarded(
         Ok(fetched) => fetched,
         // A bare Python exception escapes before the attempt is recorded.
         Err(error) if error.code == "internal_error" => return Err(error),
+        // Ended by the user: that says nothing about the store.
+        Err(error) if env.cancel.is_some_and(|cancel| cancel.cancelled()) => {
+            return Err(env.cancel.expect("checked").reason(error));
+        }
         Err(error) => {
             // Committed on its own, as the reference commits it before raising.
             let code = if error.code.is_empty() {

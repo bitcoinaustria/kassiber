@@ -461,6 +461,24 @@ fn conflicting_labels_clear_fields_accounts_and_failed_invalidation_roll_back() 
     assert!(conn.is_autocommit());
 }
 
+/// The CLI can read a wallet over another key than the saved one, which says nothing of that one.
+#[test]
+fn a_sync_over_another_access_leaves_the_saved_one_to_the_user() {
+    let conn = fixture();
+    let config = json!({"backend":"Mine","last_synced_at":"2025-01-01T00:00:00Z"});
+    let id = create(&conn, "Exchange", json!({}));
+    let sql = "UPDATE wallets SET config_json=?1 WHERE id=?2";
+    conn.execute(sql, params![config.to_string(), id]).unwrap();
+    for (access, waits) in [("mine", 0), ("other", 1)] {
+        synced_over(&conn, &id, access).unwrap();
+        let sql = format!(
+            "SELECT count(*) FROM wallets w WHERE {}",
+            service_changed("json_extract(w.config_json,'$.last_synced_at')")
+        );
+        assert_eq!(scalar(&conn, &sql), waits, "{access}");
+    }
+}
+
 /// A wallet that reads another store, node or account than at its last sync is the user's to
 /// sync first; any other edit, and dropping a store, is no new contact.
 #[test]

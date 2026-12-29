@@ -47,6 +47,27 @@ pub(super) struct Panel {
     show_all: bool,
 }
 
+impl Panel {
+    /// A started answer whose question is gone from the whole list ends.
+    fn drop_answered(&mut self) {
+        let read = |page: &Pages| !page.data.is_empty() && !page.failed && page.cursor().is_none();
+        if !read(&self.cases) || !read(&self.gaps) {
+            return;
+        }
+        if !self.shows_edit() {
+            self.edit = None;
+        }
+    }
+
+    /// Whether no answer is started, or its question is among those read.
+    fn shows_edit(&self) -> bool {
+        self.edit.as_ref().is_none_or(|e| {
+            let id = json!(e.id).to_string();
+            (self.cases.data.iter().chain(&self.gaps.data)).any(|v| v.to_string().contains(&id))
+        })
+    }
+}
+
 struct Edit {
     id: String,
     class: String,
@@ -118,8 +139,21 @@ pub(super) fn load(app: &mut App) {
     if p.generation == Some(app.book_generation) || app.provenance.sof.review_apply.is_some() {
         return;
     }
-    *panel_mut(app) = Panel {
-        generation: Some(app.book_generation),
+    let generation = Some(app.book_generation);
+    let p = panel_mut(app);
+    // A started answer stays. What was planned for it belongs to the book as it was.
+    let edit = (p.edit.take())
+        .filter(|e| !e.class.is_empty())
+        .map(|e| Edit {
+            planning: None,
+            preview: None,
+            ..e
+        });
+    *p = Panel {
+        generation,
+        edit,
+        expanded: p.expanded,
+        show_all: p.show_all,
         ..Panel::default()
     };
     read(app, false);
@@ -271,6 +305,16 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
     if !failed {
         page.data.push(r.data.clone());
     }
+    // The started answer's question can stand on a later page than the first.
+    let next = !failed && !p.shows_edit() && page_of(p, is_gap).cursor().is_some();
+    p.drop_answered();
+    if next {
+        read(app, is_gap);
+    }
+}
+
+fn page_of(p: &Panel, gaps: bool) -> &Pages {
+    if gaps { &p.gaps } else { &p.cases }
 }
 
 fn quantity(v: &Value) -> Option<i64> {
@@ -1067,6 +1111,45 @@ mod tests {
         let op = shared_operation(&group(&p, &a), "network_fee", "").unwrap();
         assert_eq!(op["txids"], json!([a["txid"], b["txid"]]));
         assert!(op.get("amount_msat").is_none());
+    }
+
+    /// The book was read again: the started answer waits for its question, also on a later page,
+    /// and ends only once that is gone.
+    #[test]
+    fn a_started_answer_stays_until_its_question_is_gone() {
+        let kind = "ui.review.cases";
+        for gone in [false, true] {
+            let mut app = quiet_app();
+            app.provenance.sof.scope = Some(Ok(("ws".into(), "p".into())));
+            app.provenance.sof.case = Some(Case::new(&Draft::default(), "tx"));
+            let mut edit = Edit::new("mine".into(), "external_payment".into());
+            edit.amount = TextEdit::new("42");
+            edit.preview = Some((json!({}), "old".into()));
+            panel_mut(&mut app).edit = Some(edit);
+            load(&mut app);
+            let answered = |app: &mut App, kind: &str, data: Value| {
+                crate::app::tests::drop_answers(app);
+                let asked = app.pending.iter().find(|(_, (_, k, _))| k == kind);
+                let id = asked.expect("a page is read").0.clone();
+                answer(app, &id, kind, data);
+                app.pump();
+            };
+            answered(&mut app, "ui.custody.gaps.list", json!({"gaps":[]}));
+            let page = |id: &str, next: Value| {
+                json!({"workspace_id":"ws","profile_id":"p","input_version":23,
+                    "cases":[{"shared_transaction":{"txid":id}}],"next_cursor":next})
+            };
+            answered(&mut app, kind, page("first", json!("more")));
+            assert!(panel(&app).unwrap().edit.is_some());
+            let id = if gone { "another" } else { "mine" };
+            answered(&mut app, kind, page(id, Value::Null));
+            let edit = panel(&app).unwrap().edit.as_ref();
+            assert_eq!(
+                edit.map(|e| e.amount.text.as_str()),
+                (!gone).then_some("42")
+            );
+            assert!(edit.is_none_or(|e| e.preview.is_none()), "planned again");
+        }
     }
 
     #[test]

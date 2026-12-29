@@ -319,7 +319,7 @@ impl RealBook {
                 ),
                 ("last_sync", self.last_sync(conn, &target.id)?),
             ];
-            if has_key && kassiber_wallets::coverage::exchange_sync_due(conn, &target.id)? {
+            if has_key && self.reads_by_itself(&target)? {
                 row.push(("due", Value::Bool(true)));
             }
             // Only a wallet that stores a scope names it (absent means
@@ -620,6 +620,14 @@ impl RealBook {
         })
     }
 
+    /// Whether Kassiber may read this exchange without being asked. A server the
+    /// environment changes gets the saved key only from the user's own sync.
+    fn reads_by_itself(&self, target: &desktop::Target) -> Result<bool, AppError> {
+        let changed =
+            (target.backend.as_deref()).is_some_and(|name| self.backends.overridden(name));
+        Ok(!changed && kassiber_wallets::coverage::exchange_sync_due(self.conn()?, &target.id)?)
+    }
+
     /// One exchange wallet's sync on the user's request. Only the signed
     /// history read leaves the book thread, never the publication.
     pub(super) fn exchange_sync_wallet(
@@ -631,7 +639,7 @@ impl RealBook {
         unattended: bool,
     ) -> Result<Step, AppError> {
         let target = desktop::sync_target(self.conn()?, profile, reference)?;
-        if unattended && !kassiber_wallets::coverage::exchange_sync_due(self.conn()?, &target.id)? {
+        if unattended && !self.reads_by_itself(&target)? {
             return Err(AppError::new(
                 "stale_context",
                 "The exchange changed since this sync was planned",
@@ -740,6 +748,7 @@ impl RealBook {
         let asked = caller.clone();
         let profile = profile.to_owned();
         let wallet = wallet.to_owned();
+        let access = backend.to_owned();
         Ok(Step::read(
             source,
             grant,
@@ -776,6 +785,9 @@ impl RealBook {
                     return result;
                 }
                 book.record_exchange_sync(&profile, &wallet, resolved, &result)?;
+                if result.is_ok() {
+                    kassiber_wallets::synced_over(book.conn()?, &wallet, &access)?;
+                }
                 lock.commit().map_err(|e| error(map_sqlite_error(e)))?;
                 if desktop {
                     book.exchange_outcome(&wallet, result)

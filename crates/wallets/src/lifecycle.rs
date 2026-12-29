@@ -505,6 +505,22 @@ pub(crate) fn service_changed(synced: &str) -> String {
     )
 }
 
+/// The wallet was just read over `backend`. When that is not its own saved
+/// access (the CLI can name another), the first contact with that one is still
+/// the user's own ([`service_changed`]).
+pub fn synced_over(conn: &Connection, wallet: &str, backend: &str) -> Result<(), AppError> {
+    conn.execute(
+        "INSERT INTO settings(key,value)
+         SELECT 'wallet_service_changed.'||w.id,json_extract(w.config_json,'$.last_synced_at') FROM wallets w
+         WHERE w.id=?1 AND json_extract(w.config_json,'$.last_synced_at') IS NOT NULL
+         AND lower(json_extract(w.config_json,'$.backend'))<>lower(?2)
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        params![wallet, backend],
+    )
+    .map_err(database_error)?;
+    Ok(())
+}
+
 fn refresh(conn: &Connection, w: &Wallet, new: &Value, key_change: bool) -> Result<(), AppError> {
     if w.config
         .get("last_synced_at")

@@ -23,6 +23,8 @@ pub(crate) struct Context<'a> {
     pub gate: &'a Gate,
     pub book_id: &'a str,
     pub cancel: &'a crate::scan::Cancellation,
+    /// The user did not start this sync.
+    pub unattended: bool,
 }
 
 /// `_json_dumps`: compact, key-sorted JSON.
@@ -297,6 +299,44 @@ fn to_import(record: &Value) -> Option<Value> {
     ]))
 }
 
+/// A node that left out more than at the last sync gave half an answer. Nobody
+/// would see that of a sync the user did not start, so the book keeps what it
+/// has. What a node never answers was shown to the user before.
+fn complete_as_before(
+    conn: &Connection,
+    wallet: &str,
+    backend: &str,
+    errors: &[(String, String)],
+) -> Result<()> {
+    if errors.is_empty() {
+        return Ok(());
+    }
+    let last: Option<String> = conn
+        .query_row(
+            "SELECT error_json FROM lightning_node_syncs WHERE wallet_id=? AND backend_name=?
+             AND status IN ('synced','partial') ORDER BY completed_at DESC LIMIT 1",
+            [wallet, backend],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(crate::database_error)?
+        .flatten();
+    let known: serde_json::Value = last
+        .and_then(|errors| serde_json::from_str(&errors).ok())
+        .unwrap_or_default();
+    match errors
+        .iter()
+        .find(|(method, _)| known.get(method).is_none())
+    {
+        Some((method, message)) => Err(AppError::new(
+            "lightning_incomplete",
+            format!("The node did not answer {method}: {message}"),
+        )
+        .retryable(true)),
+        None => Ok(()),
+    }
+}
+
 /// The receive side of a circular payment. Core Lightning's bookkeeper leaves
 /// a rebalance out of `bkpr-listincome` (`incomestmt.c`: "Skip events for
 /// rebalances"), so the paid invoice is its only record. Without this row the
@@ -494,6 +534,9 @@ pub(crate) fn sync_core_lightning(
     drop(watch);
     consent.revoke();
     let snapshot = snapshot.map_err(|error| ctx.cancel.reason(error))?;
+    if ctx.unattended {
+        complete_as_before(conn, &wallet_id, &name, &snapshot.errors)?;
+    }
     let completed_at = clock.now();
     let records = cln_wallet_records(&snapshot, &snapshot_time(&completed_at))?;
     let node_id = Value::Str(snapshot.node_id.clone());
@@ -836,6 +879,36 @@ mod tests {
 
     /// A paid invoice becomes a receipt here only when this node paid it and
     /// the bookkeeper's income does not already carry it.
+    /// Half an answer is worse than none when nobody sees that it was one.
+    #[test]
+    fn an_unattended_sync_takes_no_less_than_the_last_one_got() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE lightning_node_syncs(wallet_id,backend_name,status,completed_at,error_json)",
+        )
+        .unwrap();
+        let missing = |method: &str| vec![(method.to_owned(), "timed out".to_owned())];
+        let check = |errors: &[(String, String)]| complete_as_before(&conn, "w", "n", errors);
+        assert!(check(&[]).is_ok());
+        let error = check(&missing("bkpr-listincome")).unwrap_err();
+        assert!(
+            error.message.contains("bkpr-listincome"),
+            "{}",
+            error.message
+        );
+        conn.execute_batch(
+            r#"INSERT INTO lightning_node_syncs VALUES
+            ('w','n','synced','1','{}'),('w','n','partial','2','{"bkpr-listincome":"unknown"}'),
+            ('w','n','running',NULL,'{}'),('w','other','synced','3','{}')"#,
+        )
+        .unwrap();
+        assert!(
+            check(&missing("bkpr-listincome")).is_ok(),
+            "it never had it"
+        );
+        assert!(check(&missing("listpays")).is_err());
+    }
+
     #[test]
     fn a_circular_payment_books_its_receive_side_once() {
         let record = |kind: &str, hash: &str| {
