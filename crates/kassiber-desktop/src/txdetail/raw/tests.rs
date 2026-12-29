@@ -427,24 +427,9 @@ fn original_restore_survives_refresh_but_cannot_follow_a_book_switch() {
     }
 }
 
-#[test]
-fn import_original_expands_in_place_and_drops_private_rows_on_lock() {
-    use crate::txdetail::originals;
-    fn deliver(a: &mut App, kind: &str, data: Value) {
-        let id = a
-            .pending
-            .iter()
-            .find(|(_, (tag, k, _))| *tag == originals::TAG && k == kind)
-            .unwrap()
-            .0
-            .clone();
-        drop_answers(a);
-        answer(a, &id, kind, data);
-        a.pump();
-        assert!(!a.reads.contains_key(kind));
-    }
+fn original_panel() -> rune::Runtime<App> {
     let size = (390., 810.);
-    let mut rt = rune::App::new(rune::AppSpec::new(
+    rune::App::new(rune::AppSpec::new(
         "tx-original",
         size,
         app,
@@ -453,7 +438,87 @@ fn import_original_expands_in_place_and_drops_private_rows_on_lock() {
             crate::txdetail::tabs::details(a, &a.tk(), o, o.record.as_ref().unwrap(), 390.)
         },
     ))
-    .headless_runtime(size, rune::Env::new(true, 1.));
+    .headless_runtime(size, rune::Env::new(true, 1.))
+}
+
+fn deliver(a: &mut App, kind: &str, data: Value) {
+    let id = a
+        .pending
+        .iter()
+        .find(|(_, (tag, k, _))| *tag == crate::txdetail::originals::TAG && k == kind)
+        .unwrap()
+        .0
+        .clone();
+    drop_answers(a);
+    answer(a, &id, kind, data);
+    a.pump();
+    assert!(!a.reads.contains_key(kind));
+}
+
+#[test]
+fn original_list_can_retry_an_initial_failure_and_keeps_the_last_success() {
+    use crate::txdetail::originals;
+    let mut rt = original_panel();
+    let list = "ui.attachments.import_sources";
+    let read = |a: &mut App| {
+        let to = a.detail.open.as_ref().unwrap().target(Value::Null);
+        originals::read(a, &to);
+    };
+    let draw = |rt: &mut rune::Runtime<App>| {
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+    };
+    rt.update(|a, _| {
+        read(a);
+        let id = a
+            .pending
+            .iter()
+            .find(|(_, (_, k, _))| k == list)
+            .unwrap()
+            .0
+            .clone();
+        drop_answers(a);
+        crate::app::tests::refuse(a, &id, "io_error");
+        a.pump();
+    });
+    draw(&mut rt);
+    assert!(rt.find("txd-src-retry").is_some());
+    rt.click("txd-src-retry");
+    assert_eq!(rt.state.sent.len(), 2);
+    assert_eq!(rt.state.sent[1].1["transaction"], "row");
+    assert_eq!(
+        rt.state.sent[1].1["expected_scope"],
+        rt.state.expected_scope()
+    );
+    rt.update(|a, _| {
+        deliver(
+            a,
+            list,
+            json!({"sources":[{"name":"old.csv","batch":"b","saved":false}]}),
+        );
+        read(a);
+        deliver(a, list, Value::Null);
+    });
+    draw(&mut rt);
+    assert!(rt.find("txd-src-toggle").is_some());
+    assert!(rt.find("txd-src-retry").is_some());
+    rt.update(|a, _| a.prefs.privacy = Privacy::HideAmounts);
+    draw(&mut rt);
+    assert!(rt.find("txd-src-retry").is_none());
+    rt.update(|a, _| a.prefs.privacy = Privacy::Normal);
+    draw(&mut rt);
+    rt.click("txd-src-retry");
+    rt.update(|a, _| deliver(a, list, json!({"sources":[]})));
+    draw(&mut rt);
+    assert!(rt.find("txd-src-retry").is_none());
+    assert!(rt.find("txd-src-toggle").is_none());
+}
+
+#[test]
+fn import_original_expands_in_place_and_drops_private_rows_on_lock() {
+    use crate::txdetail::originals;
+    let mut rt = original_panel();
     for _ in 0..3 {
         rt.frame(1. / 60.);
     }

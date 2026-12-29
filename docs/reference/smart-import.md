@@ -25,6 +25,9 @@ The latest saved export opens immediately. A complete export can
 [replace earlier copies](imports.md#re-importing-a-newer-export).
 If separate files still apply, click a file name to switch. For a paired
 Bisq export, select the trades or transactions file.
+If the list of import files fails to load, choose **Retry** in Details.
+Any previously loaded files remain listed until the list refreshes.
+
 The preview opens near the matching record and highlights it. A Kraken trade
 can highlight both the outgoing and incoming rows. Row numbers count CSV
 records including the header. Quoted line breaks stay in one record.

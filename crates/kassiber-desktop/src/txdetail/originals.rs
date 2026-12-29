@@ -33,6 +33,7 @@ fn restoring(app: &App, panel: u64) -> bool {
 #[derive(Default)]
 pub(super) struct State {
     list: Value,
+    list_failed: bool,
     reading: Option<Ticket>,
     preview: Option<Ticket>,
     exports: Vec<Ticket>,
@@ -120,6 +121,10 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
             )
         {
             o.originals.reading = None;
+            o.originals.list_failed = r.error.is_some() || !r.data["sources"].is_array();
+            if o.originals.list_failed {
+                return;
+            }
             if o.originals.list != r.data {
                 o.originals.close();
             }
@@ -405,12 +410,54 @@ pub(super) fn toggle(app: &App, tk: &Tk, o: &Open) -> Option<El> {
 
 pub(super) fn view(app: &App, tk: &Tk, o: &Open) -> Option<El> {
     let st = &o.originals;
-    if !st.expanded || !o.visible_in_book(app) {
+    if !(st.expanded || st.list_failed) || !o.visible_in_book(app) {
         return None;
     }
-    let items = st.list["sources"].as_array()?;
     let serial = o.serial;
     let mut out = col().key("txd-src-list").w_full().min_w(0.).gap(tk.r(0.5));
+    if st.list_failed {
+        out = out.child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .center_y()
+                .gap(tk.r(0.5))
+                .child(
+                    text(t("transactions:original.listFailed"))
+                        .font(tk.txs(400.))
+                        .color(tk.muted_fg)
+                        .wrap()
+                        .shrink()
+                        .role("alert"),
+                )
+                .child(
+                    button(
+                        tk,
+                        "txd-src-retry",
+                        Variant::Outline,
+                        Size::Xs,
+                        None,
+                        &t("common:actions.retry"),
+                        st.reading.is_none(),
+                    )
+                    .on_press(move |a: &mut App| {
+                        if let Some(o) = a.detail.open.as_deref()
+                            && o.serial == serial
+                            && o.visible_in_book(a)
+                            && o.originals.list_failed
+                            && o.originals.reading.is_none()
+                        {
+                            let to = o.target(Value::Null);
+                            read(a, &to);
+                        }
+                    }),
+                ),
+        );
+        if !st.expanded {
+            return Some(out);
+        }
+    }
+    let items = st.list["sources"].as_array()?;
     for (i, item) in items.iter().enumerate() {
         let saved = item["saved"] == true;
         let name = item["name"].as_str().unwrap_or_default().to_owned();
