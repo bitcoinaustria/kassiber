@@ -1139,6 +1139,29 @@ fn a_later_version_keeps_the_stored_price_and_every_exclusion() {
 }
 
 #[test]
+fn a_chain_hash_alone_cannot_identify_a_receipt_across_wallets() {
+    for time in ["10:00:00", "11:00:00"] {
+        let desk = fresh_book();
+        let hash = "ab".repeat(32);
+        add_wallet(&desk, "sync", "Synced", "descriptor");
+        received(&desk, &hash, "sync", "2025-01-02T10:00:00Z", 10_000_000_000);
+        let csv = format!("Operation Date,Currency Ticker,Operation Type,Operation Amount,Operation Fees,Operation Hash,Account Name\n2025-01-02T{time}Z,BTC,IN,0.10,0,{hash},Second\n");
+        let path = folder(&desk, &[&csv]);
+        let receipt = import(&desk, json!([path]), json!([{"index":1,"wallet":"new"}]));
+        assert_eq!(receipt["items"][0]["held"], 1, "{receipt}");
+        assert_eq!(counted(&desk), (1, 10_000_000_000));
+        let held = waiting(&desk);
+        assert_eq!(held.len(), 1);
+        let answer = ask(
+            &desk,
+            "ui.transactions.metadata.update",
+            &json!({"transaction":held[0],"excluded":false,"keep_other":true}),
+        );
+        assert_eq!(counted(&desk), (2, 20_000_000_000), "{answer}");
+    }
+}
+
+#[test]
 fn shared_chain_hash_does_not_merge_different_ledger_accounts_across_wallets() {
     let desk = fresh_book();
     let a = format!("Operation Date,Currency Ticker,Operation Type,Operation Amount,Operation Fees,Operation Hash,Account Name\n2025-01-02T10:00:00Z,BTC,IN,0.10,0,{},Main Account\n","a".repeat(64));
@@ -4526,6 +4549,8 @@ fn history_wallets_keep_equal_swaps_and_batch_receipts_separate() {
         ("timestamp,tx_type,received_amount,received_currency,sent_amount,sent_currency,fee,fee_currency,exchange,wallet_address\n2024-01-03,TRANSFER,1,ATOM,,,,,Wallet,private-A\n", 1),
         ("timestamp,tx_type,received_amount,received_currency,sent_amount,sent_currency,fee,fee_currency,exchange,wallet_address,txid\n2024-01-03,TRANSFER,1,ATOM,,,,,Wallet,private-A,same-batch\n", 1),
         ("Date,Type,Transaction ID,Received Quantity,Received Currency,Sent Quantity,Sent Currency,Fee Amount,Fee Currency,Received Wallet,Sent Wallet\n2024-01-03,RECEIVE,same-batch,1,BTC,,,,,private-A,\n", 1),
+        ("Type,Buy Quantity,Buy Asset,Sell Quantity,Sell Asset,Fee Quantity,Fee Asset,Wallet,Timestamp\nDeposit,1,BTC,,,,,private-A,2024-01-03 12:00:00 +0000\n", 1),
+        ("Type,Buy Quantity,Buy Asset,Sell Quantity,Sell Asset,Fee Quantity,Fee Asset,Wallet,Timestamp\nTrade,1,BTC,20000,EUR,,,private-A,2024-01-03 12:00:00 +0000\n", 1),
         ("Date,Type,Sending Wallet,Receiving Wallet,Sent Amount,Sent Currency,Received Amount,Received Currency,Fee Amount,Fee Currency\n2024-01-03,trade,private-A,private-A,2000,USDC,1,ETH,0.01,BNB\n", 3),
         ("AccountName,Value,Symbol,Fees,InternalTransfer,TransactionID,Time(ISO8601-UTC)\nprivate-A,1,BTC,0,false,same-batch,2024-01-03T10:00:00Z\n", 1),
     ] {
@@ -4540,6 +4565,18 @@ fn history_wallets_keep_equal_swaps_and_batch_receipts_separate() {
         }
         assert_eq!(counted(&desk).0, legs * 2);
     }
+}
+
+#[test]
+fn simultaneous_coinbase_pro_fills_keep_distinct_trade_ids() {
+    let first = include_str!("../../../docs/exchanges/samples/coinbasepro/coinbasepro-buy.csv");
+    let second = first.replace("example", "second");
+    let desk = fresh_book();
+    let receipt = one_by_one(&desk, &[first, &second]);
+    assert_eq!(receipt["imported"], 1, "{receipt}");
+    assert!(waiting(&desk).is_empty());
+    assert_eq!(one_by_one(&desk, &[&second, first])["imported"], 0);
+    assert_eq!(counted(&desk).0, 2);
 }
 
 #[test]

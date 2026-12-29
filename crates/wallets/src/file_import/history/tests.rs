@@ -229,6 +229,15 @@ fn formatted_amounts_require_matching_units_and_unambiguous_grouping() {
 }
 
 #[test]
+fn fatstx_rejects_negative_incoming_legs() {
+    for detail in [",,0,Receive", "USDC,-2,0,Trade Coin"] {
+        let csv = format!("burnDate,inSymbol,inAmount,outSymbol,outAmount,xactnFee,xactnType,xactnId\n2024-01-03,STX,1,{detail},example\n");
+        assert!(read(Source::FatStx, &csv).is_ok(), "{csv}");
+        assert!(read(Source::FatStx, &csv.replace("STX,1,", "STX,-1,")).is_err());
+    }
+}
+
+#[test]
 fn history_sign_checks_precede_magnitude_conversion() {
     let buy="Date,Transaction ID,Transaction Type,Currency,Amount,Fee,Net Amount,Asset Type,Asset Amount,Status\n2024-01-03 12:00:00 EST,example,Bitcoin Buy,USD,-$20000,$1,-$20001,BTC,-1,COMPLETE\n";
     assert!(read(Source::CashApp, buy).is_err());

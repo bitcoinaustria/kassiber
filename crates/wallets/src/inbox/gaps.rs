@@ -373,7 +373,7 @@ fn stored(conn: &Connection, filter: &str, scope: &str) -> Result<Vec<Theirs>, A
                         OR t.external_id GLOB 'history_coinomi:*' OR t.external_id GLOB 'history_koinly:*'
                         OR t.external_id GLOB 'history_cointracker:*' OR t.external_id GLOB 'history_staketax:*'
                         OR t.external_id GLOB 'history_changetip:*' OR t.external_id GLOB 'history_subscan:*'
-                        OR t.external_id GLOB 'history_aptoscan:*'
+                        OR t.external_id GLOB 'history_aptoscan:*' OR t.external_id GLOB 'history_bittytax:*'
                         THEN t.raw_json END AS raw_json,
                     t.occurred_at,t.direction,t.asset,t.amount,t.fee,t.kind,
                     t.counterparty,t.amount_includes_fee,t.pricing_external_ref,w.kind AS wallet_kind
@@ -542,7 +542,11 @@ fn told_by_tables(
     // its own wallet the import finds it, in another one it is told already,
     // however its columns were read.
     let mut marks = BTreeMap::<String, Vec<(String, String)>>::new();
+    let mut movements_by_id = BTreeMap::new();
     if kind.is_none() {
+        for row in &theirs {
+            movements_by_id.insert(&row.id, &row.movement);
+        }
         let wallets: BTreeSet<&String> = theirs.iter().map(|row| &row.wallet).collect();
         for wallet in wallets {
             for (mark, ids) in table_match::same_source_rows(conn, wallet)? {
@@ -560,13 +564,18 @@ fn told_by_tables(
         if let Some((wallet, id)) = row {
             answered.insert(id.clone());
             if wallet != own {
-                let repeats = vec![id];
+                // A remapping of the same cells may still need review, but a
+                // different asset or direction must never displace this row.
+                let matches = movements_by_id.get(&id).is_some_and(|prior| {
+                    prior.asset == string(fields, "asset")
+                        && prior.direction == string(fields, "direction")
+                });
                 found.insert(
                     *at,
                     Told {
                         wallet,
-                        repeats,
-                        reason: REPEATS,
+                        repeats: if matches { vec![id] } else { Vec::new() },
+                        reason: if matches { REPEATS } else { OTHER_AMOUNT },
                         same_withdrawal: false,
                         swap: false,
                     },
@@ -579,8 +588,7 @@ fn told_by_tables(
             let named = kind.and_then(exchange).or_else(|| exchange(&account));
             if kind.is_none() {
                 let venue = HistoryVenue::of(fields);
-                let execution = matches!(string(fields, "kind").as_str(), "swap" | "fee")
-                    || string(fields, "external_id").starts_with("history_kucoin:");
+                let execution = super::super::history::execution(fields);
                 if venue.is_some() || (execution && !account.is_empty()) {
                     let reference = if execution {
                         string(fields, "pricing_external_ref")

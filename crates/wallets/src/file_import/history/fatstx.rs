@@ -28,7 +28,7 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
     let event = Event::new(
         action,
         r.get("burndate"),
-        r.leg("inamount", "insymbol")?,
+        leg(unsigned(r.get("inamount"))?, r.get("insymbol"))?,
         r.leg("outamount", "outsymbol")?,
         cost(r.get("xactnfee"), "STX")?,
     )?;

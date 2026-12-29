@@ -97,7 +97,8 @@ and Poloniex check the arithmetic before booking. OKX checks the balance
 change after fees. An incoming fee deducted by the provider reduces the
 quantity acquired, including BTC. The entire cash cost belongs to that
 net quantity. For Trezor Suite, Coinomi, Volt and FatStx the sender pays
-the network fee, so it leaves the wallet receipt unchanged. Deribit’s
+the network fee, so it leaves the wallet receipt unchanged. FatStx receipts
+and incoming trades require a nonnegative incoming quantity. Deribit’s
 change in balance already includes the fee. Check any nonzero cash flow
 against the movement before the fee and reject derivatives funding.
 
@@ -185,8 +186,9 @@ offers no crypto column mapping for them.
   convention. The original row keeps its offset for later highlighting.
 - All history readers operate on the selected file. A swap and its fees
   belong to the account named in the export. Equal trades at the same
-  instant in different named accounts remain separate. KuCoin orders with
-  distinct IDs also remain separate at the same instant. Repeated explicit
+  instant in different named accounts remain separate. BittyTax's Wallet
+  also distinguishes deposits and withdrawals. Trades with distinct execution
+  IDs remain separate even for identical fills at one instant. Repeated explicit
   references within an account need review. Identical rows without references
   keep their occurrence counts. Changed quantities, unknown actions and
   ambiguous headers cannot cause a partial file to be committed on drop.
