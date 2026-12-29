@@ -268,8 +268,11 @@ impl Open {
     }
 
     fn visible_in_book(&self, app: &App) -> bool {
+        !app.prefs.hide_sensitive() && self.in_current_book(app)
+    }
+
+    fn in_current_book(&self, app: &App) -> bool {
         !app.locked
-            && !app.prefs.hide_sensitive()
             && !self.loading
             && self.generation == Some(app.book_generation)
             && self.scope.as_ref().is_some_and(|s| {

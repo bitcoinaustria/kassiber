@@ -401,6 +401,61 @@ fn import_original_expands_in_place_and_drops_private_rows_on_lock() {
     assert!(rt.find("txd-src-save-0").is_some());
     assert!(rt.find("txd-src-find-0").is_none());
     rt.click("txd-src-toggle");
+    for privacy in [Privacy::HideAmounts, Privacy::HideAll] {
+        let item = json!({"name":"old.csv","batch":"b","sha256":"old","saved":false});
+        rt.update(|a, _| {
+            let to = a.detail.open.as_ref().unwrap().target(Value::Null);
+            originals::read(a, &to);
+            deliver(
+                a,
+                "ui.attachments.import_sources",
+                json!({"encrypted":true,"sources":[item]}),
+            );
+        });
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        rt.click("txd-src-toggle");
+        rt.frame(1. / 60.);
+        assert!(rt.find("txd-src-find-0").is_some());
+        rt.update(|a, _| {
+            let serial = a.detail.open.as_ref().unwrap().serial;
+            let before = a.sent.len();
+            for path in ["old.csv", "second.csv"] {
+                originals::request(
+                    a,
+                    serial,
+                    "ui.attachments.restore_original",
+                    &item,
+                    json!({"path":path}),
+                );
+            }
+            assert_eq!(a.sent.len(), before + 1);
+            a.prefs.privacy = privacy;
+            deliver(a, "ui.attachments.restore_original", json!({}));
+            assert_eq!(a.sent.len(), before + 2);
+            assert_eq!(a.sent.last().unwrap().0, "ui.attachments.import_sources");
+            deliver(
+                a,
+                "ui.attachments.import_sources",
+                json!({"encrypted":true,"sources":[
+                    {"name":"old.csv","batch":"b","sha256":"old","saved":true},
+                    {"name":"other.csv","batch":"b","sha256":"other","saved":true}
+                ]}),
+            );
+        });
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        assert!(rt.find("txd-src-toggle").is_none());
+        rt.update(|a, _| a.prefs.privacy = Privacy::Normal);
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        assert!(rt.find("txd-src-list").is_none());
+        rt.click("txd-src-toggle");
+        rt.frame(1. / 60.);
+        assert!(rt.find("txd-src-save-0").is_some());
+        assert!(rt.find("txd-src-find-0").is_none());
+        rt.click("txd-src-toggle");
+    }
     rt.update(|a, _| {
         let to = a.detail.open.as_ref().unwrap().target(Value::Null);
         originals::read(a, &to);
