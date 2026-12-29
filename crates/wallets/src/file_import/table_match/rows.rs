@@ -53,6 +53,14 @@ pub(super) struct Question {
     /// The ways the coins went in the rows it is about.
     ways: BTreeSet<Option<bool>>,
 }
+pub(super) fn kind_options() -> Vec<Json> {
+    TYPES
+        .iter()
+        .map(|(kind, _)| json!(kind))
+        .chain([json!("skip")])
+        .collect()
+}
+
 impl Question {
     fn new(kind: &'static str) -> Self {
         Self {
@@ -721,11 +729,7 @@ impl Reader<'_> {
                     id: format!("label:{key}"),
                     value: Some(label.to_owned()),
                     column: self.at(Field::Type),
-                    options: TYPES
-                        .iter()
-                        .map(|(kind, _)| json!(kind))
-                        .chain([json!("skip")])
-                        .collect(),
+                    options: kind_options(),
                     suggestion: likely,
                     ways: BTreeSet::from([way]),
                     ..Question::new("label")

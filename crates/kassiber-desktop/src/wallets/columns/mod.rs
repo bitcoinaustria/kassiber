@@ -233,6 +233,10 @@ fn questions(s: &State) -> Vec<&model::Question> {
 /// the user's own answers.
 fn settled(s: &State) -> Vec<(model::Question, Value)> {
     let open = questions(s);
+    let kinds = s
+        .answer
+        .as_ref()
+        .map_or(&[][..], |answer| answer.kind_options.as_slice());
     let waits = |q: &model::Question| open.iter().any(|o| o.id == q.id);
     let words = ["kinds", "statuses"].into_iter().flat_map(|key| {
         s.plan[key]
@@ -245,7 +249,7 @@ fn settled(s: &State) -> Vec<(model::Question, Value)> {
                 });
                 let q = own.cloned().unwrap_or_else(|| match key {
                     "statuses" => model::Question::status(word),
-                    _ => model::Question::word(word),
+                    _ => model::Question::word(word, kinds),
                 });
                 (q, to.clone())
             })

@@ -143,6 +143,19 @@ fn a_million_coins_are_never_booked_without_an_answer() {
 }
 
 #[test]
+fn settled_labels_keep_the_full_choice_of_ledger_types() {
+    let csv = "Date,Type,Amount BTC\n2025-01-02,Extra credit,0.01\n";
+    let open = suggest(csv);
+    let settled = answered(csv, "kinds", json!({"Extra credit":"Income"}));
+    assert_eq!(booked(&settled, "type"), ["Income"]);
+    assert_eq!(settled["kind_options"], open["questions"][0]["options"]);
+    assert!(settled["kind_options"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("Salary")));
+}
+
+#[test]
 fn a_transfer_is_never_read_as_a_sale() {
     let open = suggest(TRANSFER);
     assert_eq!(booked(&open, "status"), ["ready", "open"]);

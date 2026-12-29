@@ -61,6 +61,8 @@ pub(super) struct Answer {
     pub plan: Value,
     #[serde(default)]
     pub remembered: bool,
+    #[serde(default)]
+    pub kind_options: Vec<Value>,
     pub columns: Vec<Column>,
     #[serde(default)]
     pub rows: Vec<Raw>,
@@ -147,14 +149,12 @@ pub(super) struct Question {
 
 impl Question {
     /// The question a word in the type column would ask, for changing what it was taken for.
-    pub fn word(word: &str) -> Self {
+    pub fn word(word: &str, options: &[Value]) -> Self {
         Question {
             id: format!("word-{word}"),
             kind: "label".into(),
             value: Some(word.to_owned()),
-            options: ["Buy", "Sell", "Deposit", "Withdrawal", "skip"]
-                .map(Value::from)
-                .to_vec(),
+            options: options.to_vec(),
             ..Question::default()
         }
     }

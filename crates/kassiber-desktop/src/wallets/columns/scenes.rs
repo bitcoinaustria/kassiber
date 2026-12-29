@@ -157,6 +157,7 @@ pub(super) fn trades() -> Value {
         "plan": {"header_row": 1, "columns": settled,
             "kinds": {"Ankauf": "Buy", "Abverkauf": "Sell"}},
         "remembered": false,
+        "kind_options": ["Buy", "Sell", "Deposit", "Withdrawal", "Income", "Salary", "skip"],
         "columns": columns,
         "rows": rows.clone().map(|(i, (c, _))| json!({"row": i + 2, "cells": c}))
             .collect::<Vec<_>>(),
