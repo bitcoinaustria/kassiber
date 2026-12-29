@@ -547,12 +547,13 @@ fn a_store_and_a_node_that_are_due_are_read_again() {
     assert_eq!(names, ["node1", "store1"]);
     assert!(asked.lock().unwrap().is_empty(), "listing contacts nobody");
     // Another store since the last sync, over the same access: the user's to read first.
-    ask(
+    let changed = ask(
         &mut daemon,
         "ui.wallets.update",
-        json!({"wallet": "store1", "expected_wallet_id": "store1", "config": {"store_id": "s2"}}),
+        json!({"wallet": "store1", "expected_wallet_id": "store1", "store_id": "s2"}),
         &mut events,
     );
+    assert!(changed["error"].is_null(), "{changed}");
     let left: Vec<_> = (due(&mut daemon, &mut events).iter())
         .map(|row| row["wallet"].clone())
         .collect();
@@ -639,8 +640,8 @@ fn a_silent_node_gives_way_to_the_user() {
     );
     assert!(changed["error"].is_null(), "{changed}");
     assert!(begun.elapsed() < soon, "{:?}", begun.elapsed());
-    let own = events.iter().find(|event| event["request_id"] == "own");
-    assert_eq!(own.unwrap()["error"]["code"], "cancelled", "{events:?}");
+    let mut own = events.iter().filter(|event| event["request_id"] == "own");
+    assert_eq!(own.next_back().unwrap()["error"]["code"], "cancelled");
     daemon.close_stdin();
     daemon.exit_cleanly();
 }
