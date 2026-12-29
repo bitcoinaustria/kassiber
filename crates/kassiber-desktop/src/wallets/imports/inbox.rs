@@ -897,7 +897,16 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
     } else if let Some(plan) = &mut st.plan {
         plan.keep(st.preview.as_ref(), &preview);
     }
-    st.results.retain(|key, _| !again.contains(key));
+    // Replaying identical bytes skips previously imported transactions.
+    // Keep their outstanding decisions until answered or undone.
+    st.results.retain(|key, entry| {
+        !again.contains(key)
+            || entry.as_ref().is_some_and(|entry| entry.held > 0)
+                && preview
+                    .files
+                    .iter()
+                    .any(|item| item.digest.as_ref() == Some(key))
+    });
     st.preview = Some(preview);
     if let Some(table) = &table {
         st.tables.insert(table.digest.clone(), table.name.clone());

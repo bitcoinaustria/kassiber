@@ -42,7 +42,9 @@ fn money(format: Format, name: &str) -> bool {
             name,
             "sent amount" | "received amount" | "fee amount" | "bitcoin price amount"
         ),
-        Format::CoinTracking => matches!(name, "buy amount" | "sell amount" | "fee" | "fee amount"),
+        Format::CoinTracking | Format::History(_) => {
+            matches!(name, "buy amount" | "sell amount" | "fee" | "fee amount")
+        }
         Format::Blockpit => matches!(
             name,
             "outgoing amount" | "incoming amount" | "fee amount" | "fee amount (optional)"
@@ -464,9 +466,21 @@ pub(super) fn conflicting_export() -> AppError {
 pub(super) struct SwapReferences(BTreeMap<(String, String), BTreeSet<Proof>>);
 
 impl SwapReferences {
+    fn supported(format: Format) -> bool {
+        // Poloniex reports the parent order, not a unique execution.
+        format.migration()
+            || matches!(format, Format::History(source) if source != history::Source::Poloniex)
+    }
+
     fn receipt(format: Format, value: &str) -> Option<((String, String), Proof)> {
         let mut original: Json = serde_json::from_str(value).ok()?;
         let key = tax_platform::trade_reference(format, &mut original)?;
+        if matches!(format, Format::History(_)) {
+            // Every leg has a different display mark for the same execution.
+            let cells = original.as_object_mut()?;
+            cells.remove(table_match::SOURCE_ROW);
+            cells.remove(history::OFFSET);
+        }
         canonical_cells(format, &mut original);
         original.sort_all_objects();
         Some((key, Sha256::digest(original.to_string().as_bytes()).into()))
@@ -479,7 +493,7 @@ impl SwapReferences {
         format: Format,
     ) -> Result<Self, AppError> {
         let mut references = Self::default();
-        if format.migration() {
+        if Self::supported(format) {
             let mut query = conn.prepare_cached(
                 "SELECT DISTINCT t.raw_json FROM transactions t
                  WHERE t.profile_id=?1 AND (?2 IS NULL OR t.wallet_id=?2)
@@ -512,7 +526,7 @@ impl SwapReferences {
     }
 
     pub(super) fn conflicts(&mut self, format: Format, fields: &Fields) -> bool {
-        if !format.migration() || swap(format, &string(fields, "external_id")).is_none() {
+        if !Self::supported(format) || swap(format, &string(fields, "external_id")).is_none() {
             return false;
         }
         Self::receipt(format, &string(fields, "raw_json")).is_some_and(|(key, proof)| {
