@@ -471,6 +471,31 @@ fn load(app: &mut App, selection: Selection, options: Value, page: u64, zoom: Zo
         revoked,
     });
 }
+/// Whether only the book was read again since the preview opened, as after a sync in the
+/// background: then it is drawn again as the user left it. `now` is what would open.
+fn follow(app: &mut App, now: Selection) -> bool {
+    let Some(p) = (app.reports.print.as_ref()).filter(|p| matches!(p.export, Export::Idle)) else {
+        return false;
+    };
+    let before = Selection {
+        generation: now.generation,
+        ..p.selection.clone()
+    };
+    if before != now || now == p.selection || matches!(now.form, Form::Funds(_)) {
+        return false;
+    }
+    let (mut options, page, zoom) = (p.options.clone(), p.viewer.page, p.viewer.zoom);
+    if p.single_grant() {
+        // The names were allowed for the report as it was.
+        options["privacy_mode"] = json!(true);
+    }
+    let (embedded, settings_open, revoked) = (p.embedded, p.settings_open, p.revoked);
+    load(app, now, options, page, zoom);
+    if let Some(p) = app.reports.print.as_mut() {
+        (p.embedded, p.settings_open, p.revoked) = (embedded, settings_open, revoked);
+    }
+    true
+}
 fn show(app: &mut App, form: Form) {
     if !busy(app, form)
         && let Some(s) = selection(app, form)
@@ -561,6 +586,9 @@ fn sync_dialog(app: &mut App) -> bool {
         });
     if app.reports.print.as_ref().map(|p| &p.selection) == desired.as_ref() {
         return false;
+    }
+    if desired.clone().is_some_and(|now| follow(app, now)) {
+        return true;
     }
     close(app);
     if let Some(selected) = desired {
@@ -702,8 +730,11 @@ pub(crate) fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
     if sync_dialog(app) {
         return true;
     }
-    if app.reports.print.is_none() {
+    let Some(form) = app.reports.print.as_ref().map(|p| p.selection.form) else {
         return false;
+    };
+    if active(app).is_none() && selection(app, form).is_some_and(|now| follow(app, now)) {
+        return true;
     }
     if active(app).is_none_or(|p| match p.export {
         Export::Writing => !busy(app, p.selection.form),
@@ -3432,6 +3463,25 @@ mod tests {
         app.book_generation += 1;
         assert!(history(&app).is_none());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_book_read_again_keeps_the_open_preview_as_the_user_left_it() {
+        let mut app = summary_app();
+        open(&mut app, Fmt::SummaryPdf, false);
+        toggle_option(&mut app, "include_snapshot");
+        let options = app.reports.print.as_ref().unwrap().options.clone();
+        app.book_generation += 1;
+        assert!(active(&app).is_none());
+        assert!(poll(&mut app, &mut rune::Tx::default()));
+        let p = active(&app).expect("still open");
+        assert_eq!(p.options, options);
+        assert!(!p.viewer.ready(), "drawn from the book as it is now");
+        // Another choice in the form is another report.
+        app.book_generation += 1;
+        app.reports.report.year = Some(2025);
+        assert!(poll(&mut app, &mut rune::Tx::default()));
+        assert!(app.reports.print.is_none());
     }
 
     #[test]
