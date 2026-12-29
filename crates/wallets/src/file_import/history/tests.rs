@@ -271,6 +271,29 @@ fn qtrade_rejects_negative_quantities_even_when_the_price_matches() {
 }
 
 #[test]
+fn poloniex_requires_a_completed_withdrawal_reference() {
+    let header = "Date,Currency,Amount,Fee Deducted,Amount - Fee,Address,Status";
+    let row = |status: &str| format!("2024-01-03,BTC,1.01,0.01,1,,{status}");
+    let parse = |rows: &str| read(Source::Poloniex, &format!("{header}\n{rows}\n"));
+    let first = row("Complete:  AbC123 ");
+    assert_eq!(
+        parse(&first).unwrap()[0].data["pricing_external_ref"],
+        "AbC123"
+    );
+    assert!(parse(&format!("{first}\n{}", row("COMPLETE:AbC123"))).is_err());
+    for invalid in [
+        "PENDING: AbC123",
+        "INCOMPLETE: AbC123",
+        "COMPLETE",
+        "COMPLETE: ",
+        "COMPLETE: -",
+        "COMPLETE: no hash",
+    ] {
+        assert!(parse(&row(invalid)).is_err(), "{invalid}");
+    }
+}
+
+#[test]
 fn nexo_incoming_output_must_agree_with_the_receipt_direction() {
     let parse = |kind: &str, input: &str, output: &str| {
         let csv = format!("Transaction,Type,Input Currency,Input Amount,Output Currency,Output Amount,Fee,Fee Currency,Details,Date / Time (UTC)\nexample,{kind},ETH,{input},ETH,{output},,,approved,2024-01-03");

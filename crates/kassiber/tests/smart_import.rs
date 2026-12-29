@@ -4607,6 +4607,23 @@ fn simultaneous_coinbase_pro_fills_keep_distinct_trade_ids() {
 }
 
 #[test]
+fn poloniex_withdrawals_keep_distinct_completed_hashes_across_exports() {
+    let first = include_str!("../../../docs/exchanges/samples/poloniex/poloniex-withdrawal.csv");
+    let second = first.replace("example", "second");
+    let desk = fresh_book();
+    let receipt = one_by_one(&desk, &[first, &second]);
+    assert_eq!(receipt["imported"], 1, "{receipt}");
+    let both = format!("{}\n{}\n", second.trim_end(), first.lines().nth(1).unwrap());
+    for file in [both.as_str(), first, second.as_str()] {
+        let receipt = one_by_one(&desk, &[file]);
+        assert_eq!(receipt["imported"], 0, "{receipt}");
+        assert!(waiting(&desk).is_empty());
+    }
+    assert_eq!(counted(&desk), (2, 200_000_000_000));
+    assert_eq!(holding(&desk, "BTC"), -200_000_000_000);
+}
+
+#[test]
 fn coinmetro_deposits_with_distinct_hashes_survive_partial_replays() {
     let first = include_str!("../../../docs/exchanges/samples/coinmetro/coinmetro-deposit.csv");
     let second = first.replace("example", "second");
