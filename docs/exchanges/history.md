@@ -210,6 +210,9 @@ offers no crypto column mapping for them.
   nonempty `wallet_address`. A batch transaction can pay several distinct
   wallets under the same transaction ID. Kassiber uses a digest of the
   name, ID or address for matching and shows the provider as the counterparty.
+- Helium mining rewards use a digest of the reported payee to distinguish
+  recipients of the same transaction. An export can omit the payee, but
+  mixing named and unnamed recipients for one hash requires review.
 - When a Blockchair file includes `Affected address/xpub`, each row needs
   a value. Kassiber uses its digest to distinguish recipients of the same
   transaction. Exports with only a direction in `Type` still work without

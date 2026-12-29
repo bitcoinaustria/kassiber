@@ -4546,6 +4546,7 @@ fn history_filename_accounts_route_equal_tips_and_both_sides_of_one_transfer() {
 #[test]
 fn history_wallets_keep_equal_swaps_and_batch_receipts_separate() {
     for (first, legs) in [
+        ("block,date,type,transaction_hash,hnt_amount,hnt_fee,usd_oracle_price,payer,payee\n1,2024-01-03,rewards_v1,same-batch,1,0,2,,private-A\n", 1),
         ("Tx number,Effect,Ticker,Amount fiat (USD),Asset rate (USD),Date,Transaction hash,Affected address/xpub\n1,1,BTC,20000,20000,2024-01-03,same-batch,private-A\n", 1),
         ("timestamp,tx_type,received_amount,received_currency,sent_amount,sent_currency,fee,fee_currency,exchange,wallet_address\n2024-01-03,TRANSFER,1,ATOM,,,,,Wallet,private-A\n", 1),
         ("timestamp,tx_type,received_amount,received_currency,sent_amount,sent_currency,fee,fee_currency,exchange,wallet_address,txid\n2024-01-03,TRANSFER,1,ATOM,,,,,Wallet,private-A,same-batch\n", 1),
