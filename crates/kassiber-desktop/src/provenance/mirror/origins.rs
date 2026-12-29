@@ -1,7 +1,7 @@
 //! An explicit, ephemeral comparison. Keep this inventory apart from the Mirror
 //! payload, its reusable cache and every assistant handoff.
 use super::{ROUTE, st};
-use crate::app::{App, Reply, Ticket};
+use crate::app::{App, Reply, Ticket, moved::Moved};
 use crate::custody::model::msat_sats;
 use crate::i18n::{t, tr};
 use crate::settings::controls::checkbox;
@@ -61,6 +61,11 @@ pub(super) struct Session {
     collaborative: bool,
     outcome: Option<Pair>,
     failed: bool,
+    /// The coins picked before the book changed, to pick again in the new list.
+    carry: Vec<(String, Option<&'static str>, bool)>,
+    /// They were being compared.
+    recompare: bool,
+    moved: Moved,
 }
 
 fn available(app: &App) -> bool {
@@ -74,10 +79,38 @@ fn available(app: &App) -> bool {
 }
 
 pub(super) fn discard_if_stale(app: &mut App) {
-    if app.provenance.mirror.origins.as_ref().is_some_and(|s| {
-        !available(app) || app.book_generation != s.generation || app.expected_scope() != s.scope
-    }) {
+    let Some(s) = &app.provenance.mirror.origins else {
+        return;
+    };
+    if !available(app) || app.expected_scope() != s.scope {
         close(app);
+    } else if app.book_generation != s.generation {
+        reread(app);
+    }
+}
+
+/// Reads the coins of the changed book, with what the user picked and answered kept.
+fn reread(app: &mut App) {
+    let Some(old) = st(app).origins.take() else {
+        return;
+    };
+    inspect(app);
+    let Some(s) = &mut st(app).origins else {
+        return;
+    };
+    s.recompare = old.recompare || old.outcome.is_some() || old.comparing();
+    s.collaborative = old.collaborative;
+    s.moved = old.moved;
+    s.carry = old.carry;
+    if let Some(inv) = old.inventory {
+        let coin = |p: Pick| {
+            (
+                inv.holdings[p.index].outpoint.clone(),
+                p.verification,
+                p.exposed,
+            )
+        };
+        s.carry = old.picks.into_iter().map(coin).collect();
     }
 }
 
@@ -103,6 +136,24 @@ fn inspect(app: &mut App) {
 }
 
 impl Session {
+    fn comparing(&self) -> bool {
+        self.inventory.is_some() && self.ticket.is_some()
+    }
+
+    /// Picks the kept coins in the list just read; a coin that is gone cannot be picked.
+    fn pick_again(&mut self) {
+        let Some(inv) = &self.inventory else { return };
+        for (outpoint, verification, exposed) in std::mem::take(&mut self.carry) {
+            if let Some(index) = inv.holdings.iter().position(|c| c.outpoint == outpoint) {
+                self.picks.push(Pick {
+                    index,
+                    verification,
+                    exposed,
+                });
+            }
+        }
+    }
+
     fn toggle(&mut self, index: usize) {
         self.details = None;
         if let Some(i) = self.picks.iter().position(|p| p.index == index) {
@@ -213,9 +264,26 @@ pub(super) fn on_reply(app: &mut App, r: &Reply) {
     {
         return;
     }
+    let Some(s) = &mut st(app).origins else {
+        return;
+    };
+    let compared = s.comparing();
+    s.ticket = None;
+    let refused = r.kind != KIND || r.error.is_some() || s.accept(&r.data).is_none();
+    // The list the picks came from is gone. Read the new one.
+    if refused && compared && s.moved.again(false) {
+        s.recompare = true;
+        return reread(app);
+    }
+    if !refused && !compared {
+        s.pick_again();
+        if std::mem::take(&mut s.recompare) && s.picks.len() == 2 {
+            return compare(app);
+        }
+        return;
+    }
     if let Some(s) = &mut st(app).origins {
-        s.ticket = None;
-        if r.kind != KIND || r.error.is_some() || s.accept(&r.data).is_none() {
+        if refused {
             s.failed = true;
             s.inventory = None;
             s.picks.clear();

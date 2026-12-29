@@ -55,6 +55,7 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
     if !active(a) {
         return false;
     }
+    let decides = a.user_decides(tx);
     let up = &a.wallets.upkeep;
     if up.list.is_some() || up.sync.is_some() {
         return false;
@@ -73,7 +74,7 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
         return false;
     }
     // Its turn comes when nothing else is under way; every answer polls again.
-    if !a.pending.is_empty() || a.busy.syncing || a.busy.processing {
+    if !a.pending.is_empty() || a.busy.syncing || a.busy.processing || decides {
         return false;
     }
     if look <= a.clock {
@@ -234,6 +235,27 @@ mod tests {
     }
     fn failed() -> Value {
         json!({"source_key": "onchain_wallet:w", "status": "failed", "blocking_reports": true})
+    }
+
+    /// While the user confirms something that stands on the book as it is, Kassiber does not
+    /// change it by itself. A step left open does not keep the wallets old for ever.
+    #[test]
+    fn an_own_sync_waits_while_the_user_confirms_something() {
+        let mut a = due();
+        a.settings.backup.preview = Some(json!({"token": "t"}));
+        let sent = a.sent.len();
+        step(&mut a);
+        assert_eq!(a.sent.len(), sent);
+        a.settings.backup.preview = None;
+        step(&mut a);
+        assert_eq!(last(&a).0, SYNC);
+
+        let mut a = due();
+        a.settings.backup.preview = Some(json!({"token": "t"}));
+        step(&mut a);
+        a.clock += 901.0;
+        step(&mut a);
+        assert!(a.sent.len() > sent);
     }
 
     #[test]

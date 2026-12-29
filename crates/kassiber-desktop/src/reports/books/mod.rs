@@ -72,6 +72,13 @@ pub enum Dialog {
     CreateWorkspace,
 }
 
+impl Ui {
+    /// The move of a book, or a planned sale, stands on the book as it is.
+    pub(crate) fn confirming(&self) -> bool {
+        self.dialog == Some(Dialog::Separate) || self.form.sale.is_some()
+    }
+}
+
 /// This part's UI state (`app.reports.books`).
 #[derive(Default)]
 pub struct Ui {

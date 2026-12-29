@@ -496,7 +496,7 @@ fn step(app: &mut App) -> bool {
     if app.route.path() != "/reports" {
         return false;
     }
-    let mut changed = super::books::settings::sale::dismiss_stale(app);
+    let mut changed = super::books::settings::sale::follow(app);
     // A book switch drops the per-book state (a running export keeps its outcome).
     let book = app
         .read("ui.profiles.snapshot")

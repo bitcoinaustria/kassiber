@@ -273,23 +273,7 @@ impl Phase {
     }
 }
 
-/// The book moved under an open step: how often it was checked again by itself, and whether the
-/// result the user pressed on was replaced, which the step then says.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Moved {
-    pub checks: u8,
-    pub replaced: bool,
-}
-
-impl Moved {
-    /// Checks again by itself, a few times. The user still presses for the new result.
-    pub fn again(&mut self, pressed: bool) -> bool {
-        const CHECKS: u8 = 3;
-        self.replaced |= pressed;
-        self.checks += 1;
-        self.checks <= CHECKS
-    }
-}
+pub use crate::app::moved::Moved;
 
 /// The unpair step for picked pairs.
 pub struct Fix {

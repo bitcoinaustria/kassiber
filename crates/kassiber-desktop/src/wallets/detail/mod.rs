@@ -615,8 +615,8 @@ fn follow_generation(app: &mut App) -> bool {
     if d.wallet.is_empty() || (!d.resume_reads && d.generation == app.book_generation) {
         return false;
     }
-    addresses::clear(app);
     app.wallets.detail.generation = app.book_generation;
+    addresses::follow(app);
     let id = app.wallets.detail.wallet.clone();
     send_reads(app, &id);
     true

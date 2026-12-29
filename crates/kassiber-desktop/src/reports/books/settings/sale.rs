@@ -1,6 +1,7 @@
 //! Report-only explanation. The two sides come from one immutable replay.
 //! Neither the scope switch nor browsing another sale edits the profile.
 use super::*;
+use crate::app::moved::Moved;
 use crate::reports::report::effective_year;
 use crate::ui::{segment, segmented};
 
@@ -15,6 +16,41 @@ pub(crate) struct State {
     result: Value,
     error: Option<String>,
     trial: bool,
+    moved: Moved,
+    /// Kassiber is bringing the figures up to date; the calculation follows by itself.
+    waits: bool,
+}
+
+/// The figures are out of date: whether the open calculation can wait for Kassiber.
+pub(super) fn wait(a: &mut App, r: &Reply) -> bool {
+    let waits = r.error_detail["code"] == "journals_stale" && !a.journals_need_user();
+    let Some(state) = &mut form(a).sale else {
+        return false;
+    };
+    state.waits = waits && state.moved.again(false);
+    state.waits
+}
+
+pub(super) fn waits(f: &Form) -> bool {
+    f.sale.as_ref().is_some_and(|state| state.waits)
+}
+
+/// Ends the wait: calculates with the new figures, or says why there are none.
+fn settle(a: &mut App) -> bool {
+    let (failed, settled) = (a.journals_need_user(), a.journals_settled());
+    let f = form(a);
+    let compares = f.tab == Tab::Scenarios;
+    let Some(state) = f.sale.as_mut().filter(|s| s.waits && (failed || settled)) else {
+        return false;
+    };
+    state.waits = false;
+    match (failed, compares) {
+        (true, false) => state.error = Some(comparison::label("stale")),
+        (true, true) => comparison::fail(a, "stale"),
+        (false, false) => request_selected(a),
+        (false, true) => comparison::preview(a),
+    }
+    true
 }
 
 pub(super) fn loading(state: &State) -> bool {
@@ -65,6 +101,8 @@ pub(crate) fn open_report(a: &mut App) {
         result: Value::Null,
         error: None,
         trial: false,
+        moved: Moved::default(),
+        waits: false,
     });
 }
 pub(super) fn from_sale(state: &State) -> bool {
@@ -76,19 +114,45 @@ pub(crate) fn close(a: &mut App) {
         super::super::dialogs::close(a);
     }
 }
-pub(crate) fn dismiss_stale(a: &mut App) -> bool {
+/// Another year or book closes the calculation. The same book, changed or only read again,
+/// keeps it open: it is checked quietly, and only calculated again when it did change.
+pub(crate) fn follow(a: &mut App) -> bool {
     let f = &a.reports.books.form;
     let Some(state) = &f.sale else { return false };
+    let elsewhere =
+        |p: &Value| p["activeProfileId"] != f.profile_id || p["activeWorkspaceId"] != f.ws;
     if a.shell.settings_open
-        || a.book_generation != state.generation
-        || effective_year(a) != Some(state.year)
-        || a.read("ui.profiles.snapshot")
-            .is_none_or(|p| p["activeProfileId"] != f.profile_id || p["activeWorkspaceId"] != f.ws)
+        // The default year may move with the book. Only the user's choice asks for another one.
+        || a.reports.report.year.is_some_and(|year| year != state.year)
+        || a.read("ui.profiles.snapshot").is_some_and(elsewhere)
     {
         close(a);
         return true;
     }
-    false
+    if a.book_generation == state.generation {
+        return settle(a);
+    }
+    let generation = a.book_generation;
+    if let Some(state) = &mut form(a).sale {
+        state.generation = generation;
+    }
+    load_settings(a);
+    true
+}
+
+/// The settings are read: `moved` says that the book is another one than was calculated with.
+pub(super) fn settings_read(a: &mut App, moved: bool) {
+    let Some(state) = &mut form(a).sale else {
+        return;
+    };
+    if moved {
+        state.result = Value::Null;
+        state.ticket = None;
+    }
+    if state.ticket.is_none() && !state.waits && (state.result.is_null() || state.error.is_some()) {
+        state.error = None;
+        request_selected(a);
+    }
 }
 
 pub(super) fn request_selected(a: &mut App) {
@@ -148,9 +212,24 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) -> bool {
     {
         return true;
     }
+    replied(a, r);
+    let wait = wait(a, r);
+    if let Some(s) = &mut form(a).sale {
+        if wait {
+            s.error = None;
+        } else if !s.stale {
+            s.moved = Moved::default();
+        } else if r.error_detail["code"] != "journals_stale" && s.moved.again(false) {
+            retry(a);
+        }
+    }
+    true
+}
+
+fn replied(a: &mut App, r: &Reply) {
     let f = form(a);
     let (Some(s), Some(base)) = (&mut f.sale, &f.base) else {
-        return true;
+        return;
     };
     s.ticket = None;
     if r.error.is_some() {
@@ -178,7 +257,6 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) -> bool {
         s.stale = true;
         s.error = Some(label("stale"))
     }
-    true
 }
 
 pub(crate) fn select(a: &mut App, trial: bool) {
@@ -744,6 +822,8 @@ mod tests {
             result: json!({"snapshot_sha256":"old","sale":{"index":1}}),
             error: Some("failed".into()),
             trial: false,
+            moved: Moved::default(),
+            waits: false,
         });
         f.comparison.submitted = json!({"pool":"wallet"});
         retry(&mut a);
@@ -763,7 +843,7 @@ mod tests {
     }
 
     #[test]
-    fn switching_preview_is_local_and_book_refresh_drops_the_dialog() {
+    fn switching_preview_is_local_and_a_refresh_keeps_the_open_calculation() {
         let mut a = crate::app::tests::quiet_app();
         a.reports.report.year = Some(2024);
         form(&mut a).sale = Some(State {
@@ -775,14 +855,130 @@ mod tests {
             result: json!({"sale":{"trial":{"gain":"20"}}}),
             error: None,
             trial: false,
+            moved: Moved::default(),
+            waits: false,
         });
         select(&mut a, true);
         assert!(form(&mut a).sale.as_ref().unwrap().trial);
         select(&mut a, false);
         assert!(!form(&mut a).sale.as_ref().unwrap().trial);
         assert!(a.pending.is_empty());
-        a.book_generation += 1;
-        assert!(dismiss_stale(&mut a));
-        assert!(form(&mut a).sale.is_none());
+
+        // A refresh, for example after a sync of Kassiber's own, only looks whether the book
+        // is still the one that was calculated with.
+        let settings = |version: u64| json!({"profile_id":"p","label":"Book","journal_input_version":version,"tax_country":"at"});
+        form(&mut a).profile_id = "p".into();
+        form(&mut a).base = Settings::parse(&settings(1));
+        assert!(form(&mut a).base.is_some());
+        let read = |a: &mut App, version: u64| {
+            a.book_generation += 1;
+            assert!(follow(a) && !follow(a));
+            assert!(form(a).sale.as_ref().unwrap().result.is_object());
+            crate::app::tests::drop_answers(a);
+            let asked = a
+                .pending
+                .iter()
+                .find(|(_, (tag, _, _))| *tag == "reports.books.form_settings");
+            let id = asked.unwrap().0.clone();
+            crate::app::tests::answer(a, &id, "ui.profiles.settings", settings(version));
+            a.pump();
+        };
+        read(&mut a, 1);
+        let state = form(&mut a).sale.as_ref().unwrap();
+        assert!(state.result.is_object() && state.ticket.is_none());
+        read(&mut a, 2);
+        assert_eq!(form(&mut a).base.as_ref().unwrap().input_version, 2);
+        assert!(form(&mut a).sale.as_ref().unwrap().result.is_null());
+        let asked = |a: &App| {
+            a.sent
+                .iter()
+                .filter(|(_, args)| args["compare"].is_object())
+                .count()
+        };
+        assert_eq!(asked(&a), 1, "only the changed book is calculated again");
+
+        // The book's default year may move with it: that is not the user's choice.
+        a.reports.report.year = None;
+        assert!(!follow(&mut a) && form(&mut a).sale.is_some());
+
+        // Another year is another calculation.
+        a.reports.report.year = Some(2025);
+        assert!(follow(&mut a) && form(&mut a).sale.is_none());
+    }
+
+    /// A book that changes between two answers is read again without a press, a few times.
+    #[test]
+    fn a_calculation_the_book_moved_under_starts_over_by_itself() {
+        let mut a = crate::app::tests::quiet_app();
+        a.reports.report.year = Some(2024);
+        let f = form(&mut a);
+        f.profile_id = "p".into();
+        let settings =
+            json!({"profile_id":"p","label":"Book","journal_input_version":1,"tax_country":"at"});
+        f.base = Settings::parse(&settings);
+        f.sale = Some(State {
+            generation: 0,
+            year: 2024,
+            requested: 0,
+            stale: false,
+            ticket: None,
+            result: Value::Null,
+            error: None,
+            trial: false,
+            moved: Moved::default(),
+            waits: false,
+        });
+        request_selected(&mut a);
+        let respond = |a: &mut App, tag: &str, data: Result<&Value, &str>| {
+            crate::app::tests::drop_answers(a);
+            let asked = a.pending.iter().find(|(_, (t, _, _))| *t == tag);
+            let id = asked.expect(tag).0.clone();
+            match data {
+                Ok(data) => crate::app::tests::answer(a, &id, "ui.profiles.settings", data.clone()),
+                Err(code) => crate::app::tests::refuse(a, &id, code),
+            }
+            a.pump();
+        };
+        for _ in 0..3 {
+            respond(&mut a, TAG, Err("stale_input"));
+            assert!(form(&mut a).sale.as_ref().unwrap().error.is_none());
+            respond(&mut a, "reports.books.form_settings", Ok(&settings));
+        }
+        respond(&mut a, TAG, Err("stale_input"));
+        assert!(form(&mut a).sale.as_ref().unwrap().error.is_some());
+        assert!(form(&mut a).loading.is_none(), "it does not go on for ever");
+
+        // Out-of-date figures are Kassiber's job: the calculation waits for them.
+        for scenarios in [false, true] {
+            let f = form(&mut a);
+            f.tab = if scenarios {
+                Tab::Scenarios
+            } else {
+                Tab::default()
+            };
+            let state = f.sale.as_mut().unwrap();
+            (state.moved, state.error, state.generation) = (Moved::default(), None, 0);
+            if scenarios {
+                comparison::preview(&mut a);
+            } else {
+                request_selected(&mut a);
+            }
+            let tag = a.sent.len();
+            let asked = if scenarios {
+                "reports.books.comparison"
+            } else {
+                TAG
+            };
+            respond(&mut a, asked, Err("journals_stale"));
+            let f = form(&mut a);
+            assert!(waits(f) && f.sale.as_ref().unwrap().error.is_none());
+            assert_eq!(a.sent.len(), tag);
+            assert!(follow(&mut a) && !waits(form(&mut a)));
+            assert_eq!(
+                a.sent.len(),
+                tag + 1,
+                "asked again once they are up to date"
+            );
+        }
     }
 }

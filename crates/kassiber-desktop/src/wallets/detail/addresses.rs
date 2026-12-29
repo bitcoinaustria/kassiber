@@ -42,6 +42,16 @@ pub(super) fn clear(a: &mut App) {
     }
 }
 
+/// The book was read again under the open list: read the shown addresses again. The search, the
+/// place and an open export stay.
+pub(super) fn follow(a: &mut App) {
+    if active(a) {
+        a.wallets.detail.addresses.due = Some(Instant::now());
+    } else {
+        clear(a);
+    }
+}
+
 fn visible(a: &App) -> bool {
     let d = &a.wallets.detail;
     !a.locked
@@ -159,8 +169,13 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
     }
     let s = &mut a.wallets.detail.addresses;
     if s.export.is_some() {
-        return export::poll(a, tx);
+        let changed = export::poll(a, tx);
+        // Only a file for a changed wallet waits for the list behind it.
+        if !export::waits(a) {
+            return changed;
+        }
     }
+    let s = &mut a.wallets.detail.addresses;
     let Some(due) = s.due else { return false };
     if let Some(wait) = due.checked_duration_since(Instant::now()) {
         tx.wake_after(wait);

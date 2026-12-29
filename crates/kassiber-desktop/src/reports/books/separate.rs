@@ -1,6 +1,6 @@
 //! Moving a book is a local database operation. The daemon owns the plan and verifies the copy.
 use super::{Dialog, dialogs, kit};
-use crate::app::{App, Reply, Ticket, ToastOptions, ToastTone};
+use crate::app::{App, Reply, Ticket, ToastOptions, ToastTone, moved::Moved};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
@@ -30,6 +30,7 @@ pub(super) struct Form {
     encrypted: bool,
     /// The book whose saved chats keep it from moving.
     chats_of: Option<String>,
+    moved: Moved,
 }
 
 /// Chats can quote other books, so they never move along. The user can let them go instead.
@@ -61,11 +62,7 @@ pub(super) fn request(a: &mut App, id: &str) {
     if a.encrypted {
         crate::secrets::refresh_status(a);
     }
-    let ticket = a.send_ticket(
-        "ui.profiles.separate_plan",
-        json!({"expected_scope":scope}),
-        "reports.books.move_plan",
-    );
+    let ticket = plan(a, scope.clone());
     let b = &mut a.reports.books;
     b.popup = None;
     b.error = None;
@@ -76,6 +73,14 @@ pub(super) fn request(a: &mut App, id: &str) {
         encrypted: a.encrypted,
         ..Default::default()
     };
+}
+
+fn plan(a: &mut App, scope: Value) -> Ticket {
+    a.send_ticket(
+        "ui.profiles.separate_plan",
+        json!({"expected_scope":scope}),
+        "reports.books.move_plan",
+    )
 }
 
 pub(super) fn reply(a: &mut App, tag: &str, r: &Reply) {
@@ -89,6 +94,7 @@ pub(super) fn reply(a: &mut App, tag: &str, r: &Reply) {
     {
         return;
     }
+    let scope = a.expected_scope();
     let b = &mut a.reports.books;
     b.separate.ticket = None;
     b.submitting = false;
@@ -101,6 +107,20 @@ pub(super) fn reply(a: &mut App, tag: &str, r: &Reply) {
         return;
     }
     if r.error.is_some() {
+        let f = &mut b.separate;
+        if r.error_detail["code"] == "stale_context"
+            && f.scope == scope
+            && f.moved.again(tag == "reports.books.move")
+        {
+            // Look at the book again and keep what was typed. Moving it still needs a new yes.
+            (f.review, f.confirmed, f.touch) = (false, false, false);
+            f.auth = TextEdit::new("");
+            f.plan = Value::Null;
+            b.error = None;
+            let ticket = plan(a, scope);
+            a.reports.books.separate.ticket = Some(ticket);
+            return;
+        }
         let key = match r.error_detail["code"].as_str().unwrap_or_default() {
             "move_chats" => "chats",
             "move_files" => "files",
@@ -566,6 +586,7 @@ pub(super) fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         } else {
             fields(app, tk, f)
         });
+        body = body.children(f.moved.note(tk));
     } else {
         body = body.child(
             text(title.clone())
@@ -763,6 +784,46 @@ pub(crate) mod tests {
         let request = Arc::downgrade(&prompt);
         f.prompt = Some(prompt);
         (a, request)
+    }
+
+    /// The book changed before it could move: it is looked at again with the name and the new
+    /// passphrase kept, and moving it still needs a new yes.
+    #[test]
+    fn a_book_that_changed_is_planned_again_and_not_moved() {
+        let mut a = draft(false);
+        submit(&mut a);
+        a.reports.books.separate.confirmed = true;
+        submit(&mut a);
+        let count = |a: &App, kind: &str| a.sent.iter().filter(|(k, _)| k == kind).count();
+        let waiting = |a: &App, tag: &str| {
+            let mut found = a.pending.iter().filter(|(_, (t, _, _))| *t == tag);
+            found.next().expect(tag).0.clone()
+        };
+        assert_eq!(count(&a, "ui.profiles.separate"), 1);
+        let id = waiting(&a, "reports.books.move");
+        crate::app::tests::drop_answers(&mut a);
+        crate::app::tests::refuse(&mut a, &id, "stale_context");
+        a.pump();
+        let id = waiting(&a, "reports.books.move_plan");
+        let plan = json!({"label":"One","revision":"newer"});
+        crate::app::tests::drop_answers(&mut a);
+        answer(&mut a, &id, "ui.profiles.separate_plan", plan);
+        a.pump();
+        let b = &a.reports.books;
+        let f = &b.separate;
+        assert_eq!(
+            (f.name.text.as_str(), &f.plan["revision"]),
+            ("New", &json!("newer"))
+        );
+        assert_eq!(f.pass.text, f.repeat.text);
+        assert!(!f.review && !f.confirmed && !b.submitting && b.error.is_none());
+        submit(&mut a);
+        submit(&mut a);
+        assert_eq!(
+            count(&a, "ui.profiles.separate"),
+            1,
+            "only a new yes moves it"
+        );
     }
 
     #[test]

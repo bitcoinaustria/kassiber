@@ -13,6 +13,7 @@ pub(super) struct Editor {
     choices: Vec<Account>,
     selected: BTreeSet<String>,
     error: Option<&'static str>,
+    moved: crate::app::moved::Moved,
 }
 
 impl Editor {
@@ -125,7 +126,7 @@ impl Editor {
     }
 }
 
-fn reload(a: &mut App) {
+pub(super) fn reload(a: &mut App) {
     let state = &a.wallets.account_groups;
     let Some(e) = state.editor.as_ref() else {
         return;
@@ -177,6 +178,9 @@ pub(super) fn reply(a: &mut App, tag: &str, r: &Reply) {
             )
         {
             e.invalidate();
+            if e.moved.again(tag.ends_with("save")) {
+                reload(a);
+            }
             return;
         }
         e.error = Some(match r.error_detail["code"].as_str() {
@@ -449,6 +453,9 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
         }
         body = body.child(footer.child(rune::el().grow(1.)).child(submit));
     }
+    if e.loading.is_none() {
+        body = body.children(e.moved.note(tk));
+    }
     if let Some(error) = e.error {
         body = body.child(crate::ui::error_line(tk, key(error)));
         if error == "changed" || error == "unsupported" {
@@ -535,9 +542,12 @@ mod tests {
         assert!(!e.confirm);
         assert!(e.request().is_none());
         save(&mut a);
-        assert_eq!(a.sent.last().unwrap().0, "ui.wallets.groups.list");
-        reload(&mut a);
-        assert_eq!(a.sent.last().unwrap().0, "ui.wallets.groups.options");
+        // The current options are read without a press; saving them needs one.
+        let asked: Vec<_> = a.sent.iter().map(|(kind, _)| kind.as_str()).collect();
+        assert_eq!(
+            asked,
+            ["ui.wallets.groups.list", "ui.wallets.groups.options"]
+        );
         let (id, ticket) = inject_ticket(
             &mut a,
             "ui.wallets.groups.options",
@@ -606,10 +616,10 @@ mod tests {
         answer_error(&mut a, &id, json!({"code":"validation","message":"Failed"}));
         a.pump();
         let e = a.wallets.account_groups.editor.as_ref().unwrap();
-        assert!(!e.saving && e.loading.is_none());
+        assert!(!e.saving && e.loading.is_some());
         assert_eq!(e.name.text, "Draft");
-        assert_eq!(e.error, Some("changed"));
-        assert!(e.request().is_none());
+        assert!(e.error.is_none() && e.request().is_none());
+        assert_eq!(a.sent.last().unwrap().0, "ui.wallets.groups.options");
     }
 
     #[test]

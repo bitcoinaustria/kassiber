@@ -20,6 +20,9 @@ transport or adding a desktop-invoked kind.
   on book-bound mutations). Keep amounts as exact decimal strings or integer msat and revision
   timestamps lossless. Display the server's plan before explicit confirmation; recompute
   effects server-side rather than treating client state as authorization.
+- A book that changed under an open step is not the user's job: read or plan it again with
+  `app::moved::Moved`, keep what was typed and picked, say that the result is new, and let only a
+  new press apply it. A refresh alone never closes a dialog or leaves a tab.
 - Use configured backend options for connection setup, not command templates. BTCPay
   provenance mapped onto an existing settlement wallet must not create a second balance source.
 - Keep financial secrets and paths inside their native picker or credential flow. The

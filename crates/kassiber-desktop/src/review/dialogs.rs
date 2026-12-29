@@ -522,15 +522,11 @@ pub fn tax_delta(tk: &Tk, artifact: &Value, hidden: bool) -> Option<El> {
     Some(c)
 }
 
-/// The result the user pressed on is gone; the one below is new and waits for a press.
+/// Said only beside a finished new result.
 fn replaced(tk: &Tk, moved: state::Moved, phase: &Phase) -> Option<El> {
-    (moved.replaced && matches!(phase, Phase::Ready(..))).then(|| {
-        text(t("journals:quarantine.fix.updated"))
-            .font(tk.tsm(400.0))
-            .color(tk.fg)
-            .role("status")
-            .wrap()
-    })
+    matches!(phase, Phase::Ready(..))
+        .then(|| moved.note(tk))
+        .flatten()
 }
 
 /// The effect box both dialogs share (`kb-surface-inset p-3 text-sm`, a live status region).

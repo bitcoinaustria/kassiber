@@ -1,6 +1,7 @@
 //! Prepare one range from a single observer revision. Only a live dialog
 //! can publish these bytes to a new file selected by the user.
 use super::*;
+use crate::app::moved::Moved;
 use crate::new_export::{SaveError, write_new};
 use crate::ui::button::{Size, button};
 use std::rc::Rc;
@@ -16,6 +17,9 @@ pub(in crate::wallets::detail) struct State {
     error: Option<String>,
     prepared: Option<Rc<Prepared>>,
     choosing: bool,
+    /// Asked again as soon as the list shows the wallet as it is now.
+    again: bool,
+    moved: Moved,
 }
 
 struct Prepared {
@@ -114,13 +118,33 @@ pub(in crate::wallets::detail) fn reply(a: &mut App, r: &Reply) {
     };
     s.ticket = None;
     let Some(file) = prepared else {
-        s.error = Some(t("connections:explorer.changed"));
+        // The file and the list beside it always show the same state of the wallet.
+        s.again = r.error.is_none() && s.moved.again(false);
+        if s.again {
+            a.wallets.detail.addresses.due = Some(Instant::now());
+        } else {
+            s.error = Some(t("connections:explorer.changed"));
+        }
         return;
     };
+    s.moved = Moved::default();
     s.prepared = Some(Rc::new(file));
 }
 
+pub(super) fn waits(a: &App) -> bool {
+    let export = &a.wallets.detail.addresses.export;
+    export.as_ref().is_some_and(|s| s.again)
+}
+
 pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
+    let list = &a.wallets.detail.addresses;
+    let read = list.due.is_none() && list.pages.iter().all(|p| p.pending.is_none());
+    if let Some(s) = &mut a.wallets.detail.addresses.export
+        && read
+        && std::mem::take(&mut s.again)
+    {
+        request(a);
+    }
     let Some(s) = a.wallets.detail.addresses.export.as_mut() else {
         return false;
     };
@@ -204,7 +228,7 @@ pub(in crate::wallets::detail) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
         .w_full()
         .gap(tk.r(0.875))
         .child(ui::dialog_header(tk, &title, ""));
-    let busy = s.ticket.is_some() || s.prepared.is_some();
+    let busy = s.ticket.is_some() || s.prepared.is_some() || s.again;
     let mut buttons = vec![
         button(
             tk,
@@ -402,11 +426,40 @@ mod tests {
             answer(&mut a, &id, KIND, data);
             a.pump();
             let s = state(&mut a);
-            assert!(s.ticket.is_none());
-            assert_eq!(s.error.is_some(), changed);
-            assert_eq!(s.prepared.is_some(), !changed);
+            assert!(s.ticket.is_none() && s.error.is_none());
+            assert_eq!((s.again, s.prepared.is_some()), (changed, !changed));
+            // The list behind it is read first, then the file for the same range.
+            assert_eq!(a.wallets.detail.addresses.due.is_some(), changed);
+            if changed {
+                let count = |a: &App| a.sent.iter().filter(|(_, v)| v["export"] == true).count();
+                assert!(!poll(&mut a, &mut Tx::default()));
+                assert_eq!(count(&a), 1);
+                a.wallets.detail.addresses.due = None;
+                poll(&mut a, &mut Tx::default());
+                assert_eq!(count(&a), 2);
+                assert_eq!(a.sent.last().unwrap().1["index"], 1200);
+            }
             assert!(a.read(KIND).is_none());
         }
+    }
+
+    /// A refresh, for example after a sync of Kassiber's own, reads the open list again. It
+    /// neither leaves the tab nor drops the typed search or an open export.
+    #[test]
+    fn a_refresh_keeps_the_list_its_search_and_an_open_export() {
+        let mut a = test_wallet();
+        scene(&mut a);
+        a.wallets.detail.addresses.input = TextEdit::new("7");
+        open(&mut a);
+        state(&mut a).to = TextEdit::new("33");
+        super::follow(&mut a);
+        let d = &a.wallets.detail;
+        assert!(d.tab == Tab::Addresses && d.addresses.due.is_some());
+        assert_eq!(d.addresses.input.text, "7");
+        assert_eq!(d.addresses.export.as_ref().unwrap().to.text, "33");
+        a.prefs.privacy = crate::app::Privacy::HideAll;
+        super::follow(&mut a);
+        assert!(a.wallets.detail.addresses.export.is_none());
     }
 
     #[test]

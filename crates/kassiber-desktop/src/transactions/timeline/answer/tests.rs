@@ -471,7 +471,11 @@ fn failures_keep_the_question_and_a_changed_book_is_calculated_again() {
     let stale = json!({"code":"review_plan_stale","message":"stale"});
     respond(&mut rt, "ui.review.apply", Err(stale));
     assert_eq!(sent(&rt, "ui.review.cases"), before + 1);
-    assert!(rt.state.txs.answers.open.as_ref().unwrap().error.is_some());
+    respond(&mut rt, "ui.review.cases", Ok(cases()));
+    respond(&mut rt, "ui.review.plan", Ok(plan(json!([]))));
+    let q = rt.state.txs.answers.open.as_ref().unwrap();
+    assert!(q.error.is_none() && q.moved.replaced);
+    assert_eq!(sent(&rt, "ui.review.apply"), 1, "only the user confirms");
     assert!(rt.state.toasts.iter().all(|t| t.key != Some("tx-answer")));
 }
 
