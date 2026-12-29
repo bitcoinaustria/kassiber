@@ -116,8 +116,9 @@ pub fn execute(
         ("chain_attestation_missing",Value::List(missing.into_iter().map(s).collect())),
         ("policy",s("Assembly derives exact edges from unambiguous synced transaction inputs/outputs and source-qualified Lightning payment hashes, plus canonical transaction scope, reviewed-pair matches, and effective custody-component allocations. Unreviewed N:M pro-rata allocations, provider ids, weak hints, chain observations, privacy boundaries, and root-source evidence remain manual review items.")),
     ]);
-    // Which wallets a full scan would have to read, and for how many of these.
-    if !wallets.is_empty() {
+    // Which wallets a full scan would have to read, and for how many of these. Only the app
+    // asks: the plain answer keeps its shape.
+    if truthy(value(raw, "attestation_wallets")) {
         let wallets = wallets.into_iter().map(|(k, v)| (k, Value::Int(v.into())));
         replace(&mut assembled, "chain_attestation_wallets", dict(wallets));
     }

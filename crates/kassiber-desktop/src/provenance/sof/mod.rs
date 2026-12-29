@@ -1629,7 +1629,7 @@ pub fn run_assembly(app: &mut App, notify: bool) {
     if send(
         app,
         "ui.source_funds.assemble",
-        json!({"target_transaction": target, "max_passes":16}),
+        json!({"target_transaction": target, "max_passes": 16, "attestation_wallets": true}),
         if notify {
             "provenance.sof.assemble"
         } else {
