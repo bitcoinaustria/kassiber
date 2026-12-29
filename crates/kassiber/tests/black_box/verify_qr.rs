@@ -767,6 +767,23 @@ fn a_background_proof_rejected_during_sync_cannot_be_saved_afterwards() {
 }
 
 #[test]
+fn onboarding_another_book_retires_the_previous_proof() {
+    let Some((book, mut desk, _, _)) = held_background() else {
+        return;
+    };
+    let created = replace_book(
+        &mut desk,
+        "ui.onboarding.complete",
+        json!({"workspace_label":"Second","profile_label":"New book","backend_setup_mode":"skip"}),
+    );
+    assert_eq!(created["existing_installation"], true, "{created}");
+    desk.write(&json!({"request_id":"check","kind":"status"}));
+    let status = response(&mut desk);
+    assert_eq!(status["data"]["current_profile"], "New book", "{status}");
+    assert!(!book.path("exports/reports").exists());
+}
+
+#[test]
 fn selecting_an_existing_project_retires_the_old_books_proof() {
     let Some((book, mut desk, _, _)) = held_background() else {
         return;
