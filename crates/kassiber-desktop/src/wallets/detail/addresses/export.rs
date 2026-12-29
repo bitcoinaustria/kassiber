@@ -20,6 +20,8 @@ pub(in crate::wallets::detail) struct State {
     /// Asked again as soon as the list shows the wallet as it is now.
     again: bool,
     moved: Moved,
+    /// The place is being chosen for a file that is no longer written. One picker at a time.
+    outdated: bool,
 }
 
 struct Prepared {
@@ -131,9 +133,13 @@ pub(in crate::wallets::detail) fn reply(a: &mut App, r: &Reply) {
     s.prepared = Some(Rc::new(file));
 }
 
-pub(super) fn waits(a: &App) -> bool {
-    let export = &a.wallets.detail.addresses.export;
-    export.as_ref().is_some_and(|s| s.again)
+/// The wallet changed: a file made before is not written any more, and made again.
+pub(super) fn outdated(a: &mut App) {
+    if let Some(s) = &mut a.wallets.detail.addresses.export {
+        let asked = s.ticket.take().is_some() | s.prepared.take().is_some();
+        s.again |= asked;
+        s.outdated |= s.choosing;
+    }
 }
 
 pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
@@ -174,6 +180,12 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
             .as_ref()
             .filter(|v| requested.ptr_eq(&Rc::downgrade(v)))
         else {
+            if std::mem::take(&mut s.outdated) {
+                s.choosing = false;
+                if matches!(result, Ok(None)) {
+                    (s.again, s.ticket, s.prepared) = (false, None, None);
+                }
+            }
             return;
         };
         let error = match result {
@@ -457,6 +469,11 @@ mod tests {
         open(&mut a);
         state(&mut a).to = TextEdit::new("33");
         super::follow(&mut a);
+        // The list behind the open dialog is read as well.
+        let sent = a.sent.len();
+        assert!(super::super::poll(&mut a, &mut Tx::default()));
+        assert_eq!(a.sent.len(), sent + 2);
+        a.wallets.detail.addresses.due = Some(Instant::now());
         // What was known about its keys belongs to the wallet as it was.
         let keys = a.wallets.detail.addresses.exposure.as_ref().unwrap();
         assert!(keys.revision > revision && !keys.ready());
@@ -468,6 +485,27 @@ mod tests {
         a.prefs.privacy = crate::app::Privacy::HideAll;
         super::follow(&mut a);
         assert!(a.wallets.detail.addresses.export.is_none());
+    }
+
+    /// A file made before the wallet changed is not written, and is made again. A place being
+    /// chosen for it does not get a second picker beside it.
+    #[test]
+    fn a_file_of_the_wallet_as_it_was_is_made_again() {
+        for choosing in [false, true] {
+            let mut a = test_wallet();
+            scene(&mut a);
+            open(&mut a);
+            let s = state(&mut a);
+            s.prepared = Some(Rc::new(Prepared {
+                name: "old.csv".into(),
+                bytes: "old".into(),
+            }));
+            s.choosing = choosing;
+            super::follow(&mut a);
+            let s = state(&mut a);
+            assert!(s.prepared.is_none() && s.again);
+            assert_eq!((s.choosing, s.outdated), (choosing, choosing));
+        }
     }
 
     #[test]
