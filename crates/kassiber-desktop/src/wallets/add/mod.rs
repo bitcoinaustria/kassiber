@@ -1485,6 +1485,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         changed |= btcpay::poll(app, tx);
         changed |= scanner::poll(app);
         changed |= usb::poll(app, tx);
+        changed |= wasabi_connect::poll(app, tx);
         if let Some(key) = stm(app).focus_required.take() {
             tx.focus(key.to_owned(), true);
             changed = true;
@@ -1760,7 +1761,13 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-add-usb-wait", |a| {
         scene_pick(a, "descriptor");
         picker::open_device(a, "bitbox");
-        usb::scene_wait(a);
+        usb::scene_wait(a, None);
+    }),
+    #[cfg(feature = "tooling")]
+    ("wallets-add-usb-look", |a| {
+        scene_pick(a, "descriptor");
+        picker::open_device(a, "ledger");
+        usb::scene_wait(a, Some(usb::Problem::NotFound));
     }),
     ("wallets-add-key", |a| {
         crate::wallets::scene_route(a, "/connections");

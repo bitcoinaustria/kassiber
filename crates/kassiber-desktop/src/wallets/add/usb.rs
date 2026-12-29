@@ -263,9 +263,13 @@ pub(super) fn scene_found(a: &mut App) {
 }
 
 #[cfg(feature = "tooling")]
-pub(super) fn scene_wait(a: &mut App) {
+pub(super) fn scene_wait(a: &mut App, look: Option<Problem>) {
     if let Some(bound) = bound(a) {
-        let (job, send) = Job::waiting(bound.model, Some("WXYZ ABCD\nEFGH IJKL".into()));
+        let code = look.is_none().then(|| "WXYZ ABCD\nEFGH IJKL".into());
+        let (job, send) = Job::waiting(bound.model, code);
+        if let Some(problem) = look {
+            let _ = send.send(device::Event::Look(problem));
+        }
         // The preview's device never answers.
         std::mem::forget(send);
         stm(a).usb.read = Read::Device(job, bound);

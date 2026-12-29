@@ -141,6 +141,26 @@ fn cancel_back_and_a_device_error_keep_the_form() {
 }
 
 #[test]
+fn a_missing_device_is_named_while_the_read_goes_on() {
+    let mut a = form("ledger");
+    let send = waiting(&mut a);
+    let mut rt = runtime(a);
+    let line = |rt: &rune::Runtime<App>| match &st(&rt.state).usb.read {
+        Read::Device(job, _) => job.looking(),
+        _ => panic!("the read ended"),
+    };
+    for problem in [Problem::NotFound, Problem::Busy, Problem::App] {
+        send.send(Event::Look(problem)).unwrap();
+        rt.frame(1. / 60.);
+        assert_eq!(line(&rt), Some(problem.waiting(Device::Ledger)));
+        assert!(busy(&rt.state) && st(&rt.state).usb.error.is_none());
+    }
+    send.send(Event::Done(Ok(KEY.into()))).unwrap();
+    rt.frame(1. / 60.);
+    assert!(!busy(&rt.state) && st(&rt.state).preview_pending);
+}
+
+#[test]
 fn locking_privacy_mode_closing_and_another_book_end_a_read() {
     let ends: [fn(&mut App); 4] = [
         |a| a.locked = true,

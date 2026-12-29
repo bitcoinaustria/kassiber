@@ -180,6 +180,8 @@ impl<'a> Wait<'a> {
 }
 
 pub enum Event {
+    /// Not there, not open or held by another app: the read tries again.
+    Look(Problem),
     /// Compare this code with the device's screen.
     Pair(String),
     Done(Result<String, Problem>),
@@ -190,6 +192,7 @@ pub enum Event {
 pub struct Job {
     pub model: Device,
     pub code: Option<String>,
+    look: Option<Problem>,
     rx: mpsc::Receiver<Event>,
     live: Arc<AtomicBool>,
     start: Instant,
@@ -202,6 +205,9 @@ impl Drop for Job {
 }
 
 const LIMIT: Duration = Duration::from_secs(120);
+
+/// The pause before a read looks for its device again.
+const LOOK: Duration = Duration::from_secs(1);
 
 /// How long a new read waits for an earlier session of the same model.
 const HANDOVER: Duration = Duration::from_secs(5);
@@ -250,6 +256,7 @@ impl Job {
         Self {
             model,
             code: None,
+            look: None,
             rx,
             live,
             start: Instant::now(),
@@ -263,6 +270,7 @@ impl Job {
         let job = Self {
             model,
             code,
+            look: None,
             rx,
             live: Arc::new(AtomicBool::new(true)),
             start: Instant::now(),
@@ -277,6 +285,12 @@ impl Job {
         }
         match self.rx.try_recv() {
             Ok(Event::Done(result)) => (true, Some(result)),
+            Ok(Event::Look(problem)) => {
+                // The device gets its full time from the attempt that reaches it.
+                self.start = Instant::now();
+                tx.wake_after(Duration::from_millis(100));
+                (self.look.replace(problem) != Some(problem), None)
+            }
             Ok(Event::Pair(code)) => {
                 self.code = Some(code);
                 tx.wake_after(Duration::from_millis(100));
@@ -285,9 +299,19 @@ impl Job {
             Err(mpsc::TryRecvError::Disconnected) => (true, Some(Err(Problem::Other))),
             Err(mpsc::TryRecvError::Empty) => {
                 tx.wake_after(Duration::from_millis(100));
-                (false, None)
+                // An attempt this long has reached the device, which asks its user now.
+                let reached = self.look.is_some() && self.start.elapsed() > LOOK * 3;
+                if reached {
+                    self.look = None;
+                }
+                (reached, None)
             }
         }
+    }
+
+    /// What keeps the read from starting, while it looks again by itself.
+    pub fn looking(&self) -> Option<String> {
+        self.look.map(|problem| problem.waiting(self.model))
     }
 }
 
@@ -298,10 +322,59 @@ fn session(
     live: &AtomicBool,
 ) -> Result<String, Problem> {
     let _open = Session::begin(model, HANDOVER).ok_or(Problem::Pending)?;
+    look(
+        &Wait::new(live, LIMIT),
+        LOOK,
+        || attempt(model, account, send, live),
+        |problem| passes(model, problem) && send.send(Event::Look(problem)).is_ok(),
+    )
+}
+
+/// Repeats `attempt` while what stopped it can pass, until the time is over.
+fn look<T>(
+    wait: &Wait,
+    pause: Duration,
+    mut attempt: impl FnMut() -> Result<T, Problem>,
+    mut passes: impl FnMut(Problem) -> bool,
+) -> Result<T, Problem> {
+    loop {
+        // Stopped while waiting: leave the device alone.
+        wait.check()?;
+        let problem = match attempt() {
+            Err(problem) if passes(problem) => problem,
+            result => return result,
+        };
+        let next = Instant::now() + pause;
+        while Instant::now() < next {
+            if wait.check().is_err() {
+                return Err(problem);
+            }
+            std::thread::sleep(pause.min(Duration::from_millis(50)));
+        }
+    }
+}
+
+/// Whether the user can end this problem at the device, so that asking again is harmless. A
+/// serial port that is there belongs to another device: opening it again could disturb that.
+fn passes(model: Device, problem: Problem) -> bool {
+    match problem {
+        Problem::NotFound => {
+            !matches!(model, Device::Jade | Device::Specter) || serial::ports(model).is_empty()
+        }
+        Problem::Busy => true,
+        Problem::App => model == Device::Ledger,
+        _ => false,
+    }
+}
+
+fn attempt(
+    model: Device,
+    account: &Account,
+    send: &mpsc::Sender<Event>,
+    live: &AtomicBool,
+) -> Result<String, Problem> {
     let limit = LIMIT - Duration::from_secs(1);
     let wait = Wait::new(live, limit);
-    // Stopped while waiting: leave the device alone.
-    wait.check()?;
     match model {
         Device::Jade | Device::Specter => serial::read(model, account, &wait),
         Device::Trezor => trezor::read(account, &wait),
@@ -435,6 +508,40 @@ mod tests {
         }
         assert!(Account::new("p2wpkh", "liquidv1", "0").is_none());
         assert!(Account::new("p2wsh", "main", "0").is_none());
+    }
+
+    #[test]
+    fn a_read_looks_again_only_while_the_problem_can_pass() {
+        let tick = Duration::from_millis(1);
+        let live = AtomicBool::new(true);
+        let run = |answers: &[Result<u8, Problem>]| {
+            let mut answers = answers.iter();
+            look(
+                &Wait::new(&live, Duration::from_secs(60)),
+                tick,
+                || *answers.next().expect("no further attempt"),
+                |problem| passes(Device::Ledger, problem),
+            )
+        };
+        // Connected, then unlocked, then answered.
+        assert_eq!(
+            run(&[Err(Problem::NotFound), Err(Problem::App), Ok(1)]),
+            Ok(1)
+        );
+        // The user's no is an answer.
+        assert_eq!(
+            run(&[Err(Problem::Busy), Err(Problem::Refused)]),
+            Err(Problem::Refused)
+        );
+        for problem in [Problem::Locked, Problem::Multiple, Problem::Other] {
+            assert!(!passes(Device::Trezor, problem), "{problem:?}");
+        }
+        // At the end it names what is wrong, and a stopped read asks nothing more.
+        let wait = Wait::new(&live, Duration::from_millis(30));
+        let end = look(&wait, tick, || Err::<u8, _>(Problem::NotFound), |_| true);
+        assert!(matches!(end, Err(Problem::NotFound | Problem::Timeout)));
+        live.store(false, Ordering::Release);
+        assert_eq!(run(&[]), Err(Problem::Other));
     }
 
     #[test]

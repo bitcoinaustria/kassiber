@@ -4279,6 +4279,69 @@ mod tests {
         }
     }
 
+    /// After the press Kassiber looks again by itself, only while the panel is open and for a
+    /// limited time; then the user can press again.
+    #[test]
+    fn a_wasabi_that_is_not_ready_is_looked_for_again_after_the_press() {
+        use super::super::wasabi_connect as connect;
+        use crate::app::tests::{answer, drop_answers, quiet_app};
+        const HISTORY: &str = "ui.backends.wasabi.history";
+        let mut app = quiet_app();
+        app.locked = false;
+        app.prefs.privacy = crate::app::Privacy::Normal;
+        app.onboarding.identity = Some(Default::default());
+        super::super::open(&mut app, Some("wasabi"));
+        let mut tx = rune::Tx::default();
+        assert!(!connect::poll(&mut app, &mut tx));
+        connect::pick(&mut app, "Alltag");
+        let asked = |app: &App| app.sent.iter().filter(|(kind, _)| kind == HISTORY).count();
+        let state = |app: &mut App, state: &str| {
+            let id = (app.pending.iter())
+                .find(|(_, (tag, _, _))| *tag == connect::READ)
+                .expect("a read")
+                .0
+                .clone();
+            drop_answers(app);
+            answer(app, &id, HISTORY, json!({"state": state}));
+            app.pump();
+        };
+        state(&mut app, "not_loaded");
+        assert!(!connect::poll(&mut app, &mut tx), "not at once");
+        app.clock += 5.0;
+        let mut elsewhere = |app: &mut App, on: fn(&mut App), off: fn(&mut App)| {
+            on(app);
+            assert!(!connect::poll(app, &mut tx));
+            off(app);
+        };
+        elsewhere(&mut app, |a| a.locked = true, |a| a.locked = false);
+        elsewhere(
+            &mut app,
+            |a| a.ov.add_open = false,
+            |a| a.ov.add_open = true,
+        );
+        elsewhere(
+            &mut app,
+            |a| stm(a).form.wasabi_mode = "rpc",
+            |a| stm(a).form.wasabi_mode = "connect",
+        );
+        assert_eq!(asked(&app), 1);
+        assert!(connect::poll(&mut app, &mut tx));
+        assert_eq!(asked(&app), 2);
+        assert_eq!(app.sent.last().unwrap().1["wallet"], "Alltag");
+        assert!(!connect::poll(&mut app, &mut tx), "one look at a time");
+        // Too long: the button is back, and nothing is asked without it.
+        app.clock += 300.0;
+        state(&mut app, "busy");
+        app.clock += 5.0;
+        assert!(!connect::poll(&mut app, &mut tx));
+        // What only the user's choice can end is not repeated.
+        connect::pick(&mut app, "Alltag");
+        state(&mut app, "other_network");
+        app.clock += 5.0;
+        assert!(!connect::poll(&mut app, &mut tx));
+        assert_eq!(asked(&app), 3);
+    }
+
     /// The keys are asked for only after a yes, only after the history or when the wallet needs
     /// them first, and a failure never takes back the import.
     #[test]

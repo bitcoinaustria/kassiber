@@ -53,6 +53,18 @@ impl Problem {
     }
 }
 
+impl Problem {
+    /// What to do while Kassiber keeps looking for the device.
+    pub fn waiting(self, model: Device) -> String {
+        let key = match self {
+            Self::NotFound => "connections:usb.look.notFound",
+            Self::Busy => "connections:usb.look.busy",
+            other => return other.text(model),
+        };
+        tr(key, &[("device", model.label())])
+    }
+}
+
 /// What to do before connecting this model.
 pub fn prepare(model: Device) -> String {
     t(&format!("connections:usb.prepare.{}", model.source()))

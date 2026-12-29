@@ -2278,7 +2278,9 @@ and `network` in Wasabi's data folder (`~/.walletwasabi/client`, on Windows
 and asks for `getstatus` and `listwallets`. Pressing a wallet name asks for
 that wallet's `gethistory` and `listcoins`, and for no other wallet. Kassiber
 shows the number of transactions, the period and the CoinJoins before anything
-is imported.
+is imported. While Wasabi is off, loading or has the wallet closed, the panel
+says what to do and repeats the pressed request every five seconds for up to
+five minutes. Leaving the panel stops it. After that, **Try again** is back.
 
 - Only plain HTTP addresses on this computer are used, and only mainnet.
 - The login is used for the requests of that press. It is neither saved nor

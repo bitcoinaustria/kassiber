@@ -316,7 +316,7 @@ Changing the connection invalidates any pending test result.
 
 | Trigger | Destination | Transport | What the other side learns |
 | --- | --- | --- | --- |
-| **Find Wasabi**, then a wallet name, when adding a Wasabi connection | the loopback RPC address in Wasabi's own `Config.json` | plain HTTP JSON-RPC with Wasabi's login: `getstatus` and `listwallets`, then `gethistory` and `listcoins` of the chosen wallet, and `getwalletinfo` only after a separate yes to its public keys | nothing leaves this computer. The local Wasabi sees the requests. The login is not saved; the public keys are stored in the encrypted book like any watch-only key |
+| **Find Wasabi**, then a wallet name, when adding a Wasabi connection | the loopback RPC address in Wasabi's own `Config.json` | plain HTTP JSON-RPC with Wasabi's login: `getstatus` and `listwallets`, then `gethistory` and `listcoins` of the chosen wallet, and `getwalletinfo` only after a separate yes to its public keys | nothing leaves this computer. The local Wasabi sees the requests. While it is not ready, the pressed request repeats every five seconds for up to five minutes while the panel is open. The login is not saved; the public keys are stored in the encrypted book like any watch-only key |
 | Explicit legacy daemon action `ui.backends.detect_core` | loopback Core candidates from the selected or default data folders | authenticated Core RPC health probes | the local Core instance sees a status check. The desktop does not invoke this action |
 | **Test and continue**, **Test connection** or **Connect & save** for Bitcoin Core | the chosen Core RPC endpoint | authenticated RPC requests for chain, network, wallet RPC availability, filter and index status | the server learns the login and timing. Cookie authentication is restricted to direct loopback. The desktop saves the file path and keeps the file contents out of the form |
 | Connecting or selecting an external Core node as described above | the exact saved endpoint and proxy in the active book | authenticated chain, network and index status plus any required mainnet split check while Connections or Bitcoin settings is visible, about every 20 seconds, 60 seconds after errors | login, IP and timing. No wallet enumeration or filter reads. Closing both views pauses updates. Locking, changing books or endpoints, offline mode and `KASSIBER_NO_EGRESS` invalidate the current result |
@@ -1233,7 +1233,9 @@ review and send only the required report and specific supporting evidence.
   and backend tokens until `kassiber secrets migrate-credentials` lifts them
   into the encrypted project DB.
 - **Find Wasabi** and choosing a wallet there read `Config.json` and `network`
-  in Wasabi's data folder. The RPC login stays in memory for that request.
+  in Wasabi's data folder. While Wasabi is not ready, Kassiber repeats the
+  pressed request every five seconds for up to five minutes, only while that
+  panel is open. The RPC login stays in memory for each request.
   Wallet files are not opened.
 - Choosing Core during setup, adding a Core source, completing a missing
   local login or selecting a Core data folder automatically reads local
@@ -1769,7 +1771,10 @@ An inherited `OTEL_EXPORTER_OTLP_ENDPOINT` alone cannot start loopback requests.
   **Read from device** are separate local actions: the first lists USB
   devices and serial ports once and asks a single Ledger whether its Bitcoin app is open, the
   second requests the master fingerprint and one public account key from the
-  chosen device. Neither polls, signs or opens a network connection. The app
+  chosen device. After **Read from device**, Kassiber looks for that model about once a
+  second for up to two minutes while it is missing, in use by another app or, for a Ledger,
+  locked. **Stop reading**, or closing the form, ends it. It never opens a serial port again
+  that may belong to another device. Neither action signs or opens a network connection. The app
   contains no request to unlock a Jade, whose PIN server would need one. The
   review is sensitive and unavailable to AI and MCP. Saving uses the reviewed
   policy without reopening the file. Sync requires a separate opt-in.
