@@ -636,15 +636,18 @@ impl Plan {
                 specs
             };
             execution::begin(conn)?;
-            // A sync the user did not start leaves the other wallets alone:
-            // recovering a job says that its wallet blocks reports.
-            let only = (specs.iter().find(|spec| super::unattended(spec)))
-                .map(|spec| or_text(field(spec, "source_key")));
-            // A node has no job, so there is none of its own to recover.
-            let recovered = if handler.unattended() && specs.is_empty() {
-                Vec::new()
+            let mut queue = Queue::new(conn, sources);
+            let recovered = if handler.unattended() {
+                // A sync the user did not start recovers only its own sources:
+                // recovering a job says that its wallet blocks reports.
+                let mut own = Vec::new();
+                for spec in specs {
+                    let source = or_text(field(spec, "source_key"));
+                    own.extend(queue.recover(Some(&id), Some(&source))?);
+                }
+                own
             } else {
-                Queue::new(conn, sources).recover(Some(&id), only.as_deref())?
+                queue.recover(Some(&id), None)?
             };
             execution::commit(conn)?;
             execution::begin(conn)?;
