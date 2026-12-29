@@ -479,6 +479,31 @@ fn failures_keep_the_question_and_a_changed_book_is_calculated_again() {
     assert!(rt.state.toasts.iter().all(|t| t.key != Some("tx-answer")));
 }
 
+/// The list can say something else about the open payment once the book was read again: the card
+/// and the plan follow it.
+#[test]
+fn a_reread_with_other_facts_replaces_them_on_the_card_and_plans_again() {
+    let mut rt = asking();
+    press(&mut rt, "history-gap-next");
+    respond(&mut rt, "ui.review.cases", Ok(cases()));
+    respond(&mut rt, "ui.review.plan", Ok(plan(json!([]))));
+    let before = sent(&rt, "ui.review.cases");
+    let shown = |rt: &Runtime<App>| rt.state.txs.answers.open.as_ref().unwrap().row.fee_sat;
+    let fee = shown(&rt);
+    rt.update(|a, _| {
+        page(
+            a,
+            rows(&[("sent", json!({"feeSat": 4321, "eur": 5.0}))]),
+            false,
+        )
+    });
+    tick(&mut rt);
+    assert!(fee != 4321. && shown(&rt) == 4321., "{fee} {}", shown(&rt));
+    assert_eq!(sent(&rt, "ui.review.cases"), before + 1);
+    tick(&mut rt);
+    assert_eq!(sent(&rt, "ui.review.cases"), before + 1, "once");
+}
+
 /// Income that changes nothing is saved by the choice itself, but only in the book it was chosen
 /// in: made again for a changed one, it waits for a press.
 #[test]

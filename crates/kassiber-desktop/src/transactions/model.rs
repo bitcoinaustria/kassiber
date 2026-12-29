@@ -373,6 +373,18 @@ pub struct Row {
     pub matched: Option<Match>,
 }
 
+impl Row {
+    /// Whether both say the same about what a question about the payment shows.
+    pub(crate) fn same_facts(&self, other: &Self) -> bool {
+        self.amount_fiat == other.amount_fiat
+            && self.fiat_currency == other.fiat_currency
+            && self.amount_sat == other.amount_sat
+            && self.fee_sat == other.fee_sat
+            && self.missing == other.missing
+            && self.matched == other.matched
+    }
+}
+
 /// A likely own transfer (`match` on the list), the same on each of its payments.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Match {

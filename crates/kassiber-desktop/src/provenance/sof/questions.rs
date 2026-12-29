@@ -47,6 +47,23 @@ pub(super) struct Panel {
     show_all: bool,
 }
 
+impl Panel {
+    /// A started answer whose question is gone from the whole list ends.
+    fn drop_answered(&mut self) {
+        let read = |page: &Pages| !page.data.is_empty() && !page.failed && page.cursor().is_none();
+        if !read(&self.cases) || !read(&self.gaps) {
+            return;
+        }
+        let asked = |id: &str| {
+            let id = json!(id).to_string();
+            (self.cases.data.iter().chain(&self.gaps.data)).any(|v| v.to_string().contains(&id))
+        };
+        if self.edit.as_ref().is_some_and(|e| !asked(&e.id)) {
+            self.edit = None;
+        }
+    }
+}
+
 struct Edit {
     id: String,
     class: String,
@@ -118,8 +135,21 @@ pub(super) fn load(app: &mut App) {
     if p.generation == Some(app.book_generation) || app.provenance.sof.review_apply.is_some() {
         return;
     }
-    *panel_mut(app) = Panel {
-        generation: Some(app.book_generation),
+    let generation = Some(app.book_generation);
+    let p = panel_mut(app);
+    // A started answer stays. What was planned for it belongs to the book as it was.
+    let edit = (p.edit.take())
+        .filter(|e| !e.class.is_empty())
+        .map(|e| Edit {
+            planning: None,
+            preview: None,
+            ..e
+        });
+    *p = Panel {
+        generation,
+        edit,
+        expanded: p.expanded,
+        show_all: p.show_all,
         ..Panel::default()
     };
     read(app, false);
@@ -271,6 +301,7 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
     if !failed {
         page.data.push(r.data.clone());
     }
+    p.drop_answered();
 }
 
 fn quantity(v: &Value) -> Option<i64> {

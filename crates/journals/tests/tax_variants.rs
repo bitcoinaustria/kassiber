@@ -358,6 +358,15 @@ fn sale_explanations_include_unchanged_sales_and_follow_the_report_calendar() {
     assert_eq!(first["sale"]["active"], first["sale"]["trial"]);
     assert_eq!(first["sale"]["active"]["lots"][0]["date"], "2024-01-01");
     assert_eq!(second["sale"]["active"]["lots"][0]["date"], "2024-02-01");
+    // The sale shown before stays, wherever it stands now. One that is gone gives way.
+    let again = |index: usize, row: &serde_json::Value| {
+        let args = json!({"profile_id":"p","compare":{"sale_year":2024,"index":index,"row":row}});
+        let args = from_json(&args).unwrap();
+        to_json(&dispatch(&conn, "ui.profiles.settings", &args, &SystemSources).unwrap())["sale"]
+            .clone()
+    };
+    assert_eq!(again(0, &second["sale"]["row"]), second["sale"]);
+    assert_eq!(again(7, &json!("gone")), second["sale"]);
     let stale = from_json(
         &json!({"profile_id":"p","compare":{"sale_year":2024,"index":1},"expected_snapshot":"old"}),
     )

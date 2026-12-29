@@ -392,6 +392,29 @@ pub(in crate::transactions) fn poll(a: &mut App, tx: &mut Tx) -> bool {
                 }
             }
         }
+        // The card shows what the list shows now, and so does the plan for it.
+        if keep
+            && a.txs.answers.saving.is_none()
+            && let Some(r) = selected_row(&a.txs, a.txs.timeline.event_pos)
+            && let Some(q) = &a.txs.answers.open
+            && !q.row.same_facts(r)
+        {
+            let row = r.clone();
+            let again: Option<fn(Plan) -> Step> = match q.step {
+                Step::Match(_) if row.matched.is_some() => Some(Step::Match),
+                Step::Income(_) => Some(Step::Income),
+                _ => None,
+            };
+            if let Some(q) = &mut a.txs.answers.open {
+                q.row = row;
+                // Whatever was chosen was chosen for the old facts: only a press confirms.
+                q.moved.replaced |= again.is_some();
+            }
+            if let Some(step) = again {
+                calculate(a, step);
+            }
+            changed = true;
+        }
         // The match can be gone after a re-read. The payment still asks.
         if keep
             && matches!(&a.txs.answers.open, Some(q) if matches!(q.step, Step::Match(_)))
