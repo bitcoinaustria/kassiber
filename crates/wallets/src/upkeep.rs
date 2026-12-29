@@ -183,10 +183,10 @@ fn services(conn: &Connection, profile: &str) -> Result<Vec<(String, String, Str
                   julianday(f.rate_limited_until)>julianday('now'),0))
                 FROM freshness_source_states f WHERE f.profile_id=w.profile_id
                 AND f.source_key LIKE '%:'||w.id) AS waits
-             FROM wallets w WHERE w.profile_id=?1 AND json_valid(w.config_json))
+             FROM wallets w WHERE w.profile_id=?1 AND json_valid(w.config_json)) s
              WHERE synced IS NOT NULL AND NOT coalesce(waits,0)
              AND NOT EXISTS(SELECT 1 FROM backends b
-               WHERE instr(lower(config_json),'\"'||lower(b.name)||'\"')>0
+               WHERE instr(lower(s.config_json),'\"'||lower(b.name)||'\"')>0
                AND julianday(b.updated_at)>julianday(synced))
              AND (coalesce(failed,0) OR julianday(synced)<julianday('now','-1 day'))
              ORDER BY synced,id",
