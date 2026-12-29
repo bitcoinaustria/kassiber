@@ -62,6 +62,9 @@ there is just one. While decisions or failures need attention, look for it
 under **…**. Use the same menu to add files or a folder, or choose **Undo
 import** to reverse the whole drop. Once the import finishes, you can drop
 another export anywhere on the page.
+The next drop replaces the file totals and undo history. Up to 50 pending
+questions from earlier drops remain available in the same session. Review
+links to the transaction queue for any others.
 
 The command line shows the same plan first and waits for `--confirm`. If a
 file needs a decision, you can answer for just that file while the rest continue.

@@ -380,6 +380,11 @@ impl State {
         let entries = entries.filter_map(|i| self.results.get(&i.key())?.as_ref());
         entries
             .flat_map(|e| e.held_rows.iter().map(|row| (row, e.label.as_str())))
+            .chain(
+                self.earlier
+                    .iter()
+                    .map(|(row, label)| (row, label.as_str())),
+            )
             .collect()
     }
 
@@ -830,6 +835,7 @@ fn settled(app: &mut App, r: &Reply) {
 }
 
 fn record_answer(st: &mut State, row: &str, excluded: bool) {
+    st.earlier.retain(|(held, _)| held.transaction_id != row);
     for entry in st.results.values_mut().flatten() {
         let before = entry.held_rows.len();
         entry.held_rows.retain(|h| h.transaction_id != row);
@@ -842,7 +848,7 @@ fn record_answer(st: &mut State, row: &str, excluded: bool) {
 }
 
 fn reviewed_elsewhere(app: &mut App, r: &Reply) {
-    if r.error.is_some() || app.wallets.imports.inbox.results.is_empty() || moved(app) {
+    if r.error.is_some() || moved(app) {
         return;
     }
     let record = match r.kind.as_str() {

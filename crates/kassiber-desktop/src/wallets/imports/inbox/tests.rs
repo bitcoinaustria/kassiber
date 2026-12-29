@@ -290,6 +290,63 @@ fn held(a: &mut App) -> Vec<String> {
 }
 
 #[test]
+fn next_drop_keeps_pending_decisions_but_replaces_totals_and_undo() {
+    let mut a = holding();
+    batch::settle(&mut a, "t2", false);
+    drop_in(&mut a, &["/later.csv"]);
+    let files = json!([ready(1, "bitstamp_csv")]);
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    assert_eq!(held(&mut a), ["t1", "t2", "t3"]);
+    assert!(list::review_overflow(&a));
+    assert!(st(&mut a).runs.is_empty() && st(&mut a).results.is_empty());
+    answered(&mut a, SETTLE, json!({"updated":true}));
+    a.send(SETTLE, json!({}), "txd.save");
+    answered(
+        &mut a,
+        SETTLE,
+        json!({"transaction_id":"t1","review_status":"completed","excluded":false}),
+    );
+    assert_eq!(held(&mut a), ["t3"]);
+    deliver(&mut a, PLAN, one_item());
+    deliver(&mut a, APPLY, done(&[1], "u2"));
+    assert_eq!(st(&mut a).total().imported, 3);
+    assert_eq!(st(&mut a).runs.len(), 1);
+    crate::wallets::on_leave(&mut a, "/imports");
+    a.route = Route("/review".into());
+    assert!(list::review_card(&a, &a.tk()).is_some());
+    batch::settle(&mut a, "t3", true);
+    assert_eq!(sent(&a, SETTLE).last().unwrap()["keep_other"], true);
+    answered(&mut a, SETTLE, json!({"updated":true}));
+    assert!(held(&mut a).is_empty());
+    assert!(list::review_overflow(&a));
+}
+
+#[test]
+fn direct_table_keeps_earlier_review_actions_bounded_and_reachable() {
+    let mut a = two();
+    let mut result = done(&[1, 2], "u1");
+    for (i, entry) in result["items"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .enumerate()
+    {
+        entry["held"] = json!(30);
+        entry["held_rows"] = (0..30)
+            .map(|j| json!({"transaction_id": format!("{i}-{j}")}))
+            .collect();
+    }
+    deliver(&mut a, APPLY, result);
+    assert!(!list::review_overflow(&a));
+    assert!(import_table(&mut a, table("own", Some("/my/otc.csv"))));
+    assert!(list::review_overflow(&a));
+    crate::wallets::on_leave(&mut a, "/imports");
+    a.route = Route("/review".into());
+    assert_eq!(held(&mut a).len(), 50);
+    assert!(list::review_card(&a, &a.tk()).is_some());
+}
+
+#[test]
 fn decisions_in_other_views_retire_receipt_actions_only_after_confirmation() {
     let mut a = holding();
     a.route = Route("/transactions".into());

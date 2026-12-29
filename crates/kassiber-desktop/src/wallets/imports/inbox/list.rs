@@ -1416,7 +1416,7 @@ fn actions(app: &App, tk: &Tk, line: El, layer: &mut Vec<El>, transactions: Opti
             entries.push(MenuEntry::Item(
                 MenuItem::new(t("connections:inbox.clear"))
                     .icon(&I::X)
-                    .on_select(|a| a.wallets.imports.inbox = State::default()),
+                    .on_select(|a| a.wallets.imports.inbox.clear_files()),
             ));
         }
         kit_menu::mount(
@@ -1944,7 +1944,8 @@ pub(in crate::wallets::imports) fn view(
         .gap(tk.r(0.75))
         .children(problems(app, tk));
     let summary = st.summary();
-    if st.rows().is_empty() {
+    let overflow = review_overflow(app) && !app.review.rv.review_queue_empty(app);
+    if st.rows().is_empty() && st.earlier.is_empty() && !overflow {
         let empty = st.preview.as_ref().is_some_and(|p| p.files.is_empty());
         return body
             .children(empty.then(|| muted(tk, t("connections:inbox.empty")).role("status")))
@@ -1995,12 +1996,6 @@ pub(in crate::wallets::imports) fn view(
             .on_press(|a: &mut App| a.wallets.imports.inbox.reviewing ^= true),
         )
     });
-    let overflow = st
-        .results
-        .values()
-        .flatten()
-        .any(|e| e.held > e.held_rows.len());
-
     let review = reviewing.then(|| {
         col()
             .key("inbox-reviewing")
@@ -2119,10 +2114,12 @@ fn drop_target(tk: &Tk, page: El, over: bool) -> El {
 
 pub(crate) fn review_overflow(app: &App) -> bool {
     let st = &app.wallets.imports.inbox;
-    st.rows()
-        .iter()
-        .filter_map(|i| st.results.get(&i.key())?.as_ref())
-        .any(|e| e.held > e.held_rows.len())
+    st.earlier_overflow
+        || st
+            .results
+            .values()
+            .flatten()
+            .any(|e| e.held > e.held_rows.len())
 }
 
 /// Review can answer the first three questions on the Smart Import receipt.
