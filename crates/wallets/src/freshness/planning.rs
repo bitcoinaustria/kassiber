@@ -453,16 +453,23 @@ impl Plan {
         })
     }
 
-    /// The plan syncs one wallet's on-chain history and nothing beside it. A
-    /// full scan asks the same server for more of the same; the caller only
-    /// lets a wallet that is due have one.
-    pub(super) fn only_onchain_wallet(&self) -> bool {
+    /// The plan syncs one wallet from its own servers and nothing beside it. A
+    /// full scan asks them for more of the same; the caller only lets a wallet
+    /// that is due have one, or read a BTCPay store or a Lightning node.
+    pub(super) fn only_one_wallet(&self) -> bool {
+        const OWN: [&str; 3] = [
+            "onchain_wallet_history",
+            "btcpay_wallet_source",
+            "btcpay_provenance",
+        ];
+        let own = |specs: &[Value]| {
+            (specs.iter()).all(|spec| OWN.contains(&or_text(field(spec, "job_type")).as_str()))
+        };
         self.request.wallets_sync
             && self.request.journals == Some(false)
             && matches!(self.captured.wallets.as_slice(), [wallets] if wallets.len() == 1)
             && matches!(self.captured.specs.as_slice(), [specs]
-                if matches!(specs.as_slice(), [spec]
-                    if field(spec, "job_type") == &s("onchain_wallet_history")))
+                if own(specs) && (!specs.is_empty() || self.actions.iter().all(Sync::only_nodes)))
     }
 
     pub fn supports_wallets_sync(&self) -> bool {

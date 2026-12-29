@@ -49,13 +49,13 @@ impl Consent {
             unattended: false,
         }
     }
-    /// A sync that a live update asks for: one wallet from the one server its
-    /// switch was turned on for, and nothing beside it.
+    /// A sync the user did not start: one wallet that is due, or whose server
+    /// reported a change, from its own servers and nothing beside it.
     pub fn live_update(plan: &Plan) -> Result<Self> {
-        if !plan.only_onchain_wallet() {
+        if !plan.only_one_wallet() {
             return Err(AppError::new(
                 "validation",
-                "A live update syncs one wallet's on-chain history",
+                "A sync nobody started reads one wallet from its own servers",
             ));
         }
         Ok(Self {
@@ -790,7 +790,8 @@ impl<B: FnMut(&Connection, &str) -> Result<Json>> Handler for Native<'_, B> {
         action: &crate::sync::Sync,
         sources: &mut dyn wallet::Sources,
     ) -> Result<Option<Vec<Value>>> {
-        if self.proof.automatic() {
+        // A node has no other way to sync; everything else has its own job.
+        if self.proof.report_read || self.proof.unattended && !action.only_nodes() {
             return Ok(None);
         }
         self.proof.check()?;

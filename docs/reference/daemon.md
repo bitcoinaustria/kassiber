@@ -2361,6 +2361,8 @@ by the same `ui.wallets.sync_checked` call and `live_binding` as below, once no
 other request is under way. A source it still takes care of is not reported as
 failed until three attempts in a row failed; then the wallet says why, also when
 its stored state is still fine. Switching the setting off cancels a running sync.
+Wallets that read a BTCPay store or a Lightning node are due once a day, or after
+a failed BTCPay source; `binding` covers their servers as well.
 `full` says that only a full scan helps: the stored sync state cannot be read,
 or the book uses source of funds and the wallet's payments predate the record of
 its own inputs (then once, until a full scan of it succeeded). The desktop sends

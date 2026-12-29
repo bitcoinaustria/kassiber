@@ -477,3 +477,83 @@ fn a_wallet_that_needs_its_whole_history_again_is_scanned_in_full() {
     daemon.close_stdin();
     daemon.exit_cleanly();
 }
+
+/// A BTCPay store and a Lightning node are read again over the access the user
+/// saved, by the same rules: only once each synced before, and only when due.
+#[test]
+fn a_store_and_a_node_that_are_due_are_read_again() {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    let service = kassiber_net::test_support::HandledProvider::start(move |request| {
+        seen.lock().unwrap().push(request.target.clone());
+        let body = if request.target.contains("/v1/getinfo") {
+            json!({"identity_pubkey": format!("02{}", "ab".repeat(32)), "alias": "node",
+                "synced_to_chain": true, "block_height": 1,
+                "chains": [{"chain": "bitcoin", "network": "signet"}]})
+        } else if request.target.contains("/api/v1/") {
+            json!([])
+        } else {
+            json!({})
+        };
+        (200, body.to_string())
+    })
+    .unwrap();
+    let mut desk = desk("tcp://127.0.0.1:9");
+    desk.env.remove("KASSIBER_NO_EGRESS");
+    let url = service.base();
+    let old = "2025-01-01T00:00:00Z";
+    desk.change(&format!(
+        r#"INSERT INTO backends(name,kind,chain,network,url,token,config_json,created_at,updated_at) VALUES
+        ('shop','btcpay','bitcoin','signet','{url}','key','{{}}','2025','2025'),
+        ('node','lnd','bitcoin','signet','{url}','00ff','{{}}','2025','2025');
+        INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES
+        ('store1','w','p','Store','custom','{{"backend":"shop","sync_source":"btcpay","store_id":"s","payment_method_id":"BTC-CHAIN","chain":"bitcoin","network":"signet"}}','2025'),
+        ('node1','w','p','Node','lnd','{{"backend":"node","chain":"bitcoin","network":"signet"}}','2025');"#
+    ));
+    let mut daemon = Daemon::spawn(&desk, &[]);
+    let mut events = Vec::new();
+    let due = |daemon: &mut Daemon, events: &mut Vec<Value>| {
+        let due = ask(daemon, LIVE, json!({}), events)["data"]["due"].clone();
+        let mut due = due.as_array().unwrap().clone();
+        due.sort_by_key(|row| row["wallet"].to_string());
+        due
+    };
+    // Neither synced before: the first contact stays the user's own.
+    assert!(due(&mut daemon, &mut events).is_empty());
+    let synced = |when: &str| {
+        desk.change(&format!(
+            "UPDATE wallets SET config_json=json_set(config_json,'$.last_synced_at','{when}') WHERE id IN ('node1','store1')"
+        ));
+    };
+    synced("2999-01-01T00:00:00Z");
+    assert!(due(&mut daemon, &mut events).is_empty(), "just synced");
+    synced(old);
+    let rows = due(&mut daemon, &mut events);
+    let names: Vec<_> = rows
+        .iter()
+        .map(|row| row["wallet"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["node1", "store1"]);
+    assert!(asked.lock().unwrap().is_empty(), "listing contacts nobody");
+
+    for (row, path) in rows.iter().zip(["/v1/", "/api/v1/stores/s/"]) {
+        let mut args = sync(Some(&row["binding"]));
+        (args["wallet"], args["expected_wallet_id"]) =
+            (row["wallet"].clone(), row["wallet"].clone());
+        let mut stale = args.clone();
+        stale["live_binding"] = json!("0");
+        let refused = ask(&mut daemon, SYNC, stale, &mut events);
+        assert_eq!(refused["error"]["code"], "stale_context", "{refused}");
+        assert!(asked.lock().unwrap().is_empty());
+        let reply = ask(&mut daemon, SYNC, args, &mut events);
+        assert_eq!(reply["data"]["results"][0]["status"], "synced", "{reply}");
+        let contacted = std::mem::take(&mut *asked.lock().unwrap());
+        assert!(
+            !contacted.is_empty() && contacted.iter().all(|target| target.contains(path)),
+            "{contacted:?}"
+        );
+    }
+    assert!(due(&mut daemon, &mut events).is_empty(), "both are current");
+    daemon.close_stdin();
+    daemon.exit_cleanly();
+}

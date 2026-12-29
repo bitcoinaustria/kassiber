@@ -1347,8 +1347,8 @@
       "batchMixedCurrencies": "These payouts use different currencies. Mark the ones that should not price this transaction as not related first."
     },
     "freshness": {
-      "asOf": "BTCPay data as of {{when}}. BTCPay does not send updates to Kassiber; sync the connection to refresh it.",
-      "stale": "BTCPay data as of {{when}} may be out of date. BTCPay does not send updates to Kassiber; sync the connection to refresh it.",
+      "asOf": "BTCPay data as of {{when}}.",
+      "stale": "BTCPay data as of {{when}} may be out of date.",
       "failed": "The last BTCPay refresh failed. This data is from {{when}} and may be out of date.",
       "never": "This store has not been refreshed from BTCPay yet."
     }
