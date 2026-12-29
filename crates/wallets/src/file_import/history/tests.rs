@@ -229,6 +229,23 @@ fn formatted_amounts_require_matching_units_and_unambiguous_grouping() {
 }
 
 #[test]
+fn history_sign_checks_precede_magnitude_conversion() {
+    let buy="Date,Transaction ID,Transaction Type,Currency,Amount,Fee,Net Amount,Asset Type,Asset Amount,Status\n2024-01-03 12:00:00 EST,example,Bitcoin Buy,USD,-$20000,$1,-$20001,BTC,-1,COMPLETE\n";
+    assert!(read(Source::CashApp, buy).is_err());
+    let sale = buy
+        .replace("Buy", "Sell")
+        .replace("-$20000", "$20000")
+        .replace("-$20001", "$19999");
+    assert!(read(Source::CashApp, &sale).is_ok());
+    let revolut =
+        "Symbol,Type,Quantity,Price,Value,Fees,Date\nBTC,Buy,1,€20000,€20000,-€1,2024-01-03\n";
+    assert!(read(Source::Revolut, revolut).is_err());
+    let deposit="Local time,Time in UTC,Type,Currency,Gross amount,Fee,Net amount,Note\n2024-01-03,2024-01-03,Deposit,BTC,1,0.01,0.99,\n";
+    assert!(read(Source::SwissBorg, deposit).is_ok());
+    assert!(read(Source::SwissBorg, &deposit.replace("0.99", "-0.99")).is_err());
+}
+
+#[test]
 fn every_signature_has_a_working_example() {
     let mut missing = signatures().collect::<Vec<_>>();
     for sample in history_samples::SAMPLES {

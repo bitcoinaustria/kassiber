@@ -172,8 +172,12 @@ histories! {
 }
 
 impl Source {
+    pub(super) fn filename_account(self) -> bool {
+        matches!(self, Self::ChangeTip | Self::Subscan | Self::Aptoscan)
+    }
+
     fn has_wallet_key(self) -> bool {
-        matches!(self, Self::Koinly | Self::Coinomi | Self::CoinTracker)
+        self.filename_account() || matches!(self, Self::Koinly | Self::Coinomi | Self::CoinTracker)
     }
 
     pub(super) fn uses_filename(self) -> bool {
@@ -189,6 +193,15 @@ impl Source {
     fn decode(self, input: &Input<'_>) -> Checked<Event> {
         let provider = self.provider();
         let mut event = (provider.decode)(input)?;
+        if self.filename_account() {
+            // prepare verified that exactly this endpoint matches the reporting account.
+            let side = if event.kind == "deposit" {
+                "to"
+            } else {
+                "from"
+            };
+            event.venue = account_key(input.get(side))?;
+        }
         if let Some(check) = provider.check {
             check(input, &event)?;
         }

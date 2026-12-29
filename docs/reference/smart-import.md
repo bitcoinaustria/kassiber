@@ -156,6 +156,10 @@ For a file containing just one coin with no ticker, click the amount column
 and choose **Other coin…**. Enter the ticker and check the resulting asset and
 quantity. A ticker supplied this way applies only to this file. For mixed
 files keep the ticker column so Kassiber can check each row.
+When `Currency` identifies the crypto asset, an invalid ticker stops its row
+and leaves the valid tickers intact. A header such as `Amount (1M sats)`
+counts millions of satoshis. A saved choice to infer direction from signs
+also applies to exports containing only positive amounts.
 
 A provider reader that rejects decimal commas gets one retry for unambiguous
 numbers in known amount fields. For example, `0,002` can mean 0.002, while
@@ -164,8 +168,9 @@ The list counts data rows from one. The editor highlights the original CSV
 record, including the header in its numbering. When only one number can be
 edited, its value opens directly. Otherwise choose the pencil beside the
 value. Enter a number without thousands separators and press Enter.
-Kassiber checks the entire export again with its provider
-reader. A correction cannot change an ID or supply a missing companion.
+Kassiber keeps your selected time zone while you correct a number and
+checks the entire export again with its provider reader. A correction cannot
+change an ID or supply a missing companion.
 In a custom table the pencil edits numeric columns according to your mapping.
 The original file remains intact in both cases.
 

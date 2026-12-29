@@ -923,7 +923,9 @@ impl Reader<'_> {
             if !leg.crypto() {
                 return Err(Stop::Skip("unsupported_asset"));
             }
-            let way = self.columns.signed.then_some(!leg.negative);
+            let sign_plan =
+                self.at(Field::Type).is_none() && self.columns.given.no_type == Some(NoType::Sign);
+            let way = (self.columns.signed || sign_plan).then_some(!leg.negative);
             (leg, None, way)
         };
         if other.as_ref().is_some_and(|o| !values::fiat(&o.code)) {
