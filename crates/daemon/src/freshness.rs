@@ -665,6 +665,14 @@ mod tests {
     use super::*;
 
     fn active(replied: bool, hold: std::sync::mpsc::Receiver<()>) -> Active {
+        active_with_result(replied, hold, None)
+    }
+
+    fn active_with_result(
+        replied: bool,
+        hold: std::sync::mpsc::Receiver<()>,
+        after_reply_error: Option<AppError>,
+    ) -> Active {
         Active {
             id: "process".into(),
             cancel: Cancellation::default(),
@@ -675,12 +683,23 @@ mod tests {
                 let _ = hold.recv();
                 Finished {
                     response: None,
-                    after_reply_error: None,
+                    after_reply_error,
                     closing: None,
                     graph_grants: vec![],
                 }
             }),
             replied: Arc::new(AtomicBool::new(replied)),
+        }
+    }
+
+    impl Requests {
+        pub(crate) fn fail_after_reply(&mut self) {
+            let (_, hold) = std::sync::mpsc::channel();
+            self.active = Some(active_with_result(
+                true,
+                hold,
+                Some(AppError::new("project_in_use", "Test sync could not close")),
+            ));
         }
     }
 

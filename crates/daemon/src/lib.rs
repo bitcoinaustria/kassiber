@@ -1286,6 +1286,11 @@ impl Daemon {
                 false,
             ));
         }
+        // A sync worker can fail while closing after its reply. Discard
+        // private reports even if that error prevents lock or shutdown.
+        if matches!(kind_text.as_str(), "daemon.lock" | "daemon.shutdown") {
+            self.stop_proofs();
+        }
         self.freshness_before_request(&kind_text)?;
         if kind_text == live_updates::KIND {
             return live_updates::handle(self, args.as_ref(), &request_id);
@@ -1758,7 +1763,6 @@ impl Daemon {
                 // Running reads answer before the daemon's last record.
                 self.finish_connections(FinishRead::Cancel)?;
                 self.previews.stop();
-                self.stop_proofs();
                 Ok((
                     Some(with_request_id(
                         success("daemon.shutdown", dict::<&str>([])),
@@ -2291,6 +2295,8 @@ impl Daemon {
     /// `daemon.lock`: close the book, release ownership, forget the
     /// passphrase.
     fn lock(&mut self) -> Result<(), AppError> {
+        // Ownership loss also calls lock directly, outside request dispatch.
+        self.stop_proofs();
         self.end_live_updates();
         // Confirm broker revocation before claiming a locked desktop session;
         // still close the local book and wipe the passphrase even if broker
@@ -2299,7 +2305,6 @@ impl Daemon {
         self.finish_connections(FinishRead::Cancel)?;
         self.reap_freshness(true)?;
         self.previews.stop();
-        self.stop_proofs();
         self.stop_watch_worker(true)?;
         self.analysis.clear();
         if let Some(mut book) = self.book.take() {

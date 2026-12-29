@@ -1992,6 +1992,8 @@ preview, changed selection or missing or used ID returns `proof_stale`.
 Publication still rechecks readiness, the journals and the calculation.
 `ui.reports.proof.cancel` takes the preparation ID in `id` and discards only
 an unclaimed match, even during an explicit sync. The sync continues.
+Lock and shutdown discard the prepared report before waiting for sync
+cleanup. If that cleanup fails, the request still reports the error.
 Neither preparation nor cancellation is an AI or MCP tool.
 
 Report export kinds write files under the active project's managed
