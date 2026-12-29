@@ -40,8 +40,6 @@ pub struct Prices {
     /// The state of the book checked last, and not before when after a failure.
     seen: Option<u64>,
     from: f64,
-    /// Put aside without an answer: asked again after the next start.
-    asked: bool,
     running: Option<(Source, Ticket)>,
 }
 
@@ -215,7 +213,7 @@ pub(super) fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
 
 /// The one question, asked where a price is missing.
 fn ask(app: &mut App, payments: usize) {
-    if std::mem::replace(&mut app.settings.prices.asked, true) {
+    if std::mem::replace(&mut app.prices_asked, true) {
         return;
     }
     let action = |id, key: &str, look, on| {
@@ -454,7 +452,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             let errors: Vec<String> = errors.into_iter().flatten().collect();
             app.settings.prices.error = (!errors.is_empty()).then(|| errors.join(" "));
             if !complete {
-                app.settings.prices.from = app.clock + PAUSE;
+                let from = app.clock + PAUSE;
+                let state = &mut app.settings.prices;
+                // The same state of the book is worth another look then.
+                (state.seen, state.from) = (None, from);
             }
             if !loaded.is_empty() {
                 let priced = r.data["journals"]["result"]["auto_priced"]
@@ -474,7 +475,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         (LOAD, Some(error)) => {
             let from = app.clock + PAUSE;
             let state = &mut app.settings.prices;
-            (state.after_import, state.from) = (None, from);
+            (state.after_import, state.seen, state.from) = (None, None, from);
             state.error = Some(error.clone());
         }
         _ => {}
@@ -898,7 +899,8 @@ mod tests {
         let mut app = book();
         look(&mut app);
         app.toasts.clear();
-        app.book_generation += 1;
+        // A lock and an unlock start the settings over.
+        app.settings.prices = Prices::default();
         look(&mut app);
         assert!(question(&app).is_none() && fetches(&app) == 0);
         assert_eq!(app.prefs.load_prices, None);
@@ -925,7 +927,6 @@ mod tests {
         let id = app.pending.keys().next().unwrap().clone();
         crate::app::tests::refuse(&mut app, &id, "network_error");
         app.pump();
-        app.book_generation += 1;
         assert!(!poll(&mut app, tx), "it pauses after a failure");
         app.clock += PAUSE;
         assert!(poll(&mut app, tx));
