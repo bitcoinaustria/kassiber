@@ -15,6 +15,18 @@ pub(super) const PROVIDER: Provider = Provider::new(
     decode,
 );
 
+/// An unindexed credit may be any one of the outputs of the same transaction.
+/// Keep the whole file in review if its credits mix both forms for one hash.
+pub(super) fn mixed_outputs<'a>(input: &Input<'a>, seen: &mut BTreeMap<&'a str, bool>) -> bool {
+    let hash = input.get("tx hash");
+    if hash.is_empty() || input.key("type") != "credit" {
+        return false;
+    }
+    let indexed = !input.get("deposit tx output").is_empty();
+    seen.insert(hash, indexed)
+        .is_some_and(|prior| prior != indexed)
+}
+
 // Only an explicit unit in a dynamic column can identify a Gemini leg.
 // Concatenated market symbols alone are ambiguous.
 fn decode(r: &Input<'_>) -> Checked<Event> {
@@ -66,11 +78,18 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
     if at.len() == 10 {
         at += &format!(" {}", r.get("time (utc)"));
     }
-    Event::new(kind, &at, incoming, outgoing, charge).map(|e| {
-        e.reference(if kind == "trade" {
-            r.get("trade id")
-        } else {
-            r.get("tx hash")
-        })
-    })
+    let event = Event::new(kind, &at, incoming, outgoing, charge)?;
+    let hash = r.get("tx hash");
+    let output = r.get("deposit tx output");
+    if kind == "deposit" && !hash.is_empty() && !output.is_empty() {
+        let index = output
+            .parse::<u32>()
+            .map_err(|_| "invalid deposit output")?;
+        return Ok(event.reference(&format!("{hash}:{index}")));
+    }
+    Ok(event.reference(if kind == "trade" {
+        r.get("trade id")
+    } else {
+        hash
+    }))
 }

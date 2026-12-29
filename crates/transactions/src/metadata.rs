@@ -803,6 +803,13 @@ pub fn history_for_transaction_ids(
     history::for_transactions(conn, profile, version, ids)
 }
 
+/// When the transactions the user left out of the figures happened. Rows an
+/// import set aside carry no edit, and one that another row counts for is not
+/// missing.
+pub fn excluded_by_user(conn: &Connection, profile: &str) -> Result<Vec<String>> {
+    holds::excluded_by_user(conn, profile)
+}
+
 /// `transaction_history.stale_summary`: edits recorded after the processed
 /// journal input version, for a caller that already holds the version.
 pub fn stale_summary(

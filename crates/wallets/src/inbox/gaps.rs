@@ -2,7 +2,7 @@
 //! the taxpayer, so most of it can be in the book from the accounts' own
 //! exports. An account is taken whole or not at all: one shared movement, or
 //! a wallet of its name, keeps all its rows out. Nothing is merged by guess.
-use super::super::history::SwapVenue;
+use super::super::history::HistoryVenue;
 use super::super::{
     csv, database_error, fingerprint, integer_or_zero, lookup, query_fields, reviewed, string,
     table_match, text, Fields, Record,
@@ -340,7 +340,7 @@ struct Theirs {
     id: String,
     wallet: String,
     account: String,
-    venue: Option<SwapVenue>,
+    venue: Option<HistoryVenue>,
     exchange: Option<&'static str>,
     swap: bool,
     withdrawal: Option<RowAmounts>,
@@ -369,7 +369,12 @@ fn stored(conn: &Connection, filter: &str, scope: &str) -> Result<Vec<Theirs>, A
         conn,
         &format!(
             "SELECT t.id,t.wallet_id,t.external_id,
-                    CASE WHEN t.kind IN ('swap','fee') AND t.external_id GLOB 'history_*' THEN t.raw_json END AS raw_json,
+                    CASE WHEN (t.kind IN ('swap','fee') AND t.external_id GLOB 'history_*')
+                        OR t.external_id GLOB 'history_coinomi:*' OR t.external_id GLOB 'history_koinly:*'
+                        OR t.external_id GLOB 'history_cointracker:*' OR t.external_id GLOB 'history_staketax:*'
+                        OR t.external_id GLOB 'history_changetip:*' OR t.external_id GLOB 'history_subscan:*'
+                        OR t.external_id GLOB 'history_aptoscan:*' OR t.external_id GLOB 'history_bittytax:*'
+                        THEN t.raw_json END AS raw_json,
                     t.occurred_at,t.direction,t.asset,t.amount,t.fee,t.kind,
                     t.counterparty,t.amount_includes_fee,t.pricing_external_ref,w.kind AS wallet_kind
              FROM transactions t JOIN wallets w ON w.id=t.wallet_id
@@ -382,7 +387,7 @@ fn stored(conn: &Connection, filter: &str, scope: &str) -> Result<Vec<Theirs>, A
         if let Some(movement) = movement(fields)? {
             let account = string(fields, "counterparty");
             found.push(Theirs {
-                venue: SwapVenue::of(fields),
+                venue: HistoryVenue::of(fields),
                 id: string(fields, "id"),
                 wallet: string(fields, "wallet_id"),
                 exchange: exchange(&string(fields, "wallet_kind")).or_else(|| exchange(&account)),
@@ -419,6 +424,21 @@ pub(super) struct Heard {
     pub tools: BTreeSet<String>,
 }
 
+// Bound each comparison before sorting or cloning transaction IDs. A partial
+// set would change which rows count and which are held for review.
+const MAX_PAIRS: usize = 400_000;
+pub(super) const COMPARISON_LIMIT: &str = "import_comparison_limit";
+
+pub(super) fn comparison_limit() -> AppError {
+    AppError::new(
+        COMPARISON_LIMIT,
+        "Too many possible matches with existing transactions",
+    )
+    .with_hint("Nothing was imported. Try an export covering a shorter period.")
+}
+
+type Matches = BTreeMap<usize, (i64, Vec<usize>)>;
+
 /// Matches the closest rows first, so that a repeated amount meets its own
 /// row. Each stored row answers for one; what is left over could also be
 /// meant. Returns the stored rows of each incoming one, and how far apart.
@@ -426,7 +446,7 @@ fn pair_up(
     ours: &[(usize, Movement)],
     theirs: &[Theirs],
     mut alike: impl FnMut(usize, &Movement, usize) -> bool,
-) -> BTreeMap<usize, (i64, Vec<usize>)> {
+) -> Result<Matches, AppError> {
     let mut amounts = Lookup::default();
     for (index, row) in theirs.iter().enumerate() {
         amounts.add(index, &row.movement);
@@ -436,6 +456,9 @@ fn pair_up(
         for other in amounts.near(movement, &movement.direction) {
             let their = &theirs[other].movement;
             if movement.fits(their) && alike(*at, movement, other) {
+                if pairs.len() == MAX_PAIRS {
+                    return Err(comparison_limit());
+                }
                 pairs.push(((movement.at - their.at).abs(), index, other));
             }
         }
@@ -456,7 +479,7 @@ fn pair_up(
             }
         }
     }
-    found
+    Ok(found)
 }
 
 fn movements(records: &[(usize, &Fields)]) -> Result<Vec<(usize, Movement)>, AppError> {
@@ -519,7 +542,11 @@ fn told_by_tables(
     // its own wallet the import finds it, in another one it is told already,
     // however its columns were read.
     let mut marks = BTreeMap::<String, Vec<(String, String)>>::new();
+    let mut movements_by_id = BTreeMap::new();
     if kind.is_none() {
+        for row in &theirs {
+            movements_by_id.insert(&row.id, &row.movement);
+        }
         let wallets: BTreeSet<&String> = theirs.iter().map(|row| &row.wallet).collect();
         for wallet in wallets {
             for (mark, ids) in table_match::same_source_rows(conn, wallet)? {
@@ -537,13 +564,18 @@ fn told_by_tables(
         if let Some((wallet, id)) = row {
             answered.insert(id.clone());
             if wallet != own {
-                let repeats = vec![id];
+                // A remapping of the same cells may still need review, but a
+                // different asset or direction must never displace this row.
+                let matches = movements_by_id.get(&id).is_some_and(|prior| {
+                    prior.asset == string(fields, "asset")
+                        && prior.direction == string(fields, "direction")
+                });
                 found.insert(
                     *at,
                     Told {
                         wallet,
-                        repeats,
-                        reason: REPEATS,
+                        repeats: if matches { vec![id] } else { Vec::new() },
+                        reason: if matches { REPEATS } else { OTHER_AMOUNT },
                         same_withdrawal: false,
                         swap: false,
                     },
@@ -554,10 +586,11 @@ fn told_by_tables(
         if let Some(movement) = movement(fields)? {
             let account = string(fields, "counterparty");
             let named = kind.and_then(exchange).or_else(|| exchange(&account));
-            if kind.is_none() && matches!(string(fields, "kind").as_str(), "swap" | "fee") {
-                let reference = string(fields, "pricing_external_ref");
-                if !account.is_empty() {
-                    executions.insert(*at, (account, reference, SwapVenue::of(fields)));
+            if kind.is_none() {
+                let venue = HistoryVenue::of(fields);
+                let reference = super::super::history::Reference::of(fields);
+                if venue.is_some() || (reference.is_some() && !account.is_empty()) {
+                    executions.insert(*at, (account, reference, venue));
                 }
             }
             names.insert(*at, named);
@@ -587,11 +620,9 @@ fn told_by_tables(
     let pairs = pair_up(&ours, &theirs, |at, movement, other| {
         let their = &theirs[other];
         if let Some((account, id, venue)) = executions.get(&at) {
-            if SwapVenue::distinct(venue.as_ref(), their.venue.as_ref())
+            if HistoryVenue::distinct(venue.as_ref(), their.venue.as_ref())
                 || account.eq_ignore_ascii_case(&their.account)
-                    && !id.is_empty()
-                    && !their.reference.is_empty()
-                    && id != &their.reference
+                    && id.as_ref().is_some_and(|id| id.distinct(&their.reference))
             {
                 return false;
             }
@@ -602,7 +633,7 @@ fn told_by_tables(
             (true, false) => !passed_there(&their.movement, &their.wallet),
             (true, true) => passed_here(movement) == passed_there(&their.movement, &their.wallet),
         }
-    });
+    })?;
     for (at, (_, repeats)) in pairs {
         found.insert(at, told_by(&theirs, repeats));
     }
@@ -655,7 +686,7 @@ fn told_by_tools(
         *candidates.entry(at).or_default() += 1;
         uses[other] += 1;
         true
-    });
+    })?;
     let fields: BTreeMap<_, _> = records.iter().copied().collect();
     for (at, (apart, repeats)) in pairs {
         let index = repeats[0];
@@ -685,16 +716,19 @@ fn told_by_tools(
                 .push(index);
         }
     }
+    let mut remaining = MAX_PAIRS;
     for (at, m) in &ours {
         if found.contains_key(at) {
             continue;
         }
         if let Some(indices) = instants.get(&(m.at, &m.asset, &m.direction)) {
-            let conflicts: Vec<_> = indices
-                .iter()
-                .copied()
-                .filter(|&idx| !m.fits(&theirs[idx].movement) && !passed_on(m, idx))
-                .collect();
+            let mut conflicts = Vec::new();
+            for &idx in indices {
+                if !m.fits(&theirs[idx].movement) && !passed_on(m, idx) {
+                    remaining = remaining.checked_sub(1).ok_or_else(comparison_limit)?;
+                    conflicts.push(idx);
+                }
+            }
             if !conflicts.is_empty() {
                 let mut conflict = told_by(&theirs, conflicts);
                 conflict.reason = OTHER_AMOUNT;
@@ -731,7 +765,7 @@ pub(super) fn shifted(
     let names: Vec<String> = theirs.iter().map(|row| plain(&row.account)).collect();
     let pairs = pair_up(&movements(records)?, &theirs, |at, _, other| {
         same_name(&accounts[&at], &names[other])
-    });
+    })?;
     let moved = pairs.into_iter().filter(|(_, (apart, _))| *apart > 0);
     Ok(moved
         .map(|(at, (_, repeats))| (at, told_by(&theirs, repeats)))
@@ -877,7 +911,13 @@ pub(in crate::file_import) fn settle_sync(
             Some(_) => "cointracking",
             None => TABLE,
         });
-        records[*at].repeats = told.repeats;
+        // The tool tag replaces the reason on sync. Only real repeat links
+        // can authorize setting aside another row when this one is included.
+        records[*at].repeats = if told.reason == REPEATS {
+            told.repeats
+        } else {
+            Vec::new()
+        };
     }
     let kept = |at: &mut usize| {
         *at += 1;

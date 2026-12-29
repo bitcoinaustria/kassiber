@@ -101,7 +101,10 @@ Final exports of the full, summary, Austrian and capital-gains reports fail with
 last day is missing from the figures. An earlier year's blocks as well, because
 its cost basis carries forward; a later one does not. A payment without a
 confirmation blocks no period. The details hold the `count` and up to 20
-`transactions`. The CLI and `ui.reports.preview_layout` refuse alike. A draft is
+`transactions`. When some of them only wait on another one, `cause_count` says
+how many need an answer (counted as the Review badge does), and those come
+first; `transaction_export_quarantined` and `year_handoff_quarantined` carry it
+too. The CLI and `ui.reports.preview_layout` refuse alike. A draft is
 not refused and lists them among its open issues.
 For `ui.reports.export_exit_tax_pdf`, a managed filename includes `-draft`
 when the estimate has missing market prices or quarantined rows. This
@@ -1926,7 +1929,8 @@ rows ([rules](imports.md#matching-the-columns-of-any-table)). It writes nothing.
   1,000,000 characters, so a file over about 700 KB needs `source_file`.
 - **`plan`** (optional): `sheet`, `header_row` (1-based, 0 for none), `columns`
   (`[{index, field, unit?}]`, 0-based), `kinds` (row label to ledger Type or
-  `skip`), `date_order`, `decimal`, `timezone`, `no_type`,
+  `skip`), `statuses` (status text to `final` or `skip`), `date_order`,
+  `decimal`, `timezone`, `no_type`,
   `amount_includes_fee`. What is absent is suggested.
 - A numeric edit uses `corrections: {digest, cells: [{row, column, value}]}`.
   Give the original file digest, one-based record number, zero-based column
@@ -1944,7 +1948,9 @@ date or amount column is missing or ambiguous, `blocked`. For `amount_choice`
 or `asset_choice`, the competing columns carry `candidate: true`. Assign one
 the `amount` or `asset` field before planning. A question names its `column`
 where one is meant. The answer to `unit` and `currency` is that column's `unit`;
-`fee_included` takes the options `false` and `true`.
+`fee_included` takes the options `false` and `true`. For a `label` question
+whose options are `final` and `skip`, place the answer in `statuses`. Other
+label answers belong in `kinds`, even if both questions have the same value.
 
 To import it, send the plan as `columns` in the file's choice to
 `ui.wallets.inbox_plan` and `ui.wallets.inbox_apply`. The answer's `digest` is
@@ -2907,17 +2913,29 @@ size-limited plus redacted before they become `error.details.body`.
 
 The unlocked desktop can list `ui.backup.checkpoints` and remove one with
 `ui.backup.checkpoint_remove` using its `checkpoint_id` and `confirm: "DELETE"`.
-Removal fails while a chat holds the point and invalidates any pending
+Removal fails while a chat or upgrade holds the point and invalidates any pending
 preview as soon as the archive is deleted. If the directory sync then fails,
 the reply includes `removed: true` and `warning: checkpoint_directory_sync_failed`.
 These admin operations and restore
 are unavailable to the model and MCP. Inventory includes managed file,
 export and checkpoint sizes plus migration and recovery warnings.
+The inventory reports `database_encrypted` for the open project and
+groups upgrade points first. Their IDs end in `-upgrade`
+and their `upgrade` field is true. The fields `upgrade_bytes`,
+`upgrade_limit` and `upgrade_retention_pending` describe these copies.
+The `checkpoint_bytes` and `limit` fields remain specific to AI points.
+Each row reports `encrypted`. Per-point and category sizes include the
+full attachment payload. `restore_bytes` totals the two groups with shared
+attachment objects counted once. Both groups use the same confirmation
+and deletion paths.
 
-To preview an [automatic restore point](privacy-and-security.md#automatic-ai-restore-points),
-send `ui.backup.preview` with `checkpoint_id` and `database_passphrase_secret`
-from capture time. The daemon resolves the identifier in the local project
-and verifies the encrypted manifest against the directory and identifier.
+To preview an [upgrade](privacy-and-security.md#upgrade-restore-points)
+or [AI restore point](privacy-and-security.md#automatic-ai-restore-points),
+send `ui.backup.preview` with `checkpoint_id`. Encrypted points also require
+`database_passphrase_secret` from capture time. Only project-local
+`-plain-upgrade` points can skip this password and they require a plaintext
+target. The daemon checks the manifest against the directory and identifier
+and verifies the companion files before exposing the preview.
 The preview includes current and incoming counts of wallets, transactions,
 attachment records and journal quarantines across all books. Counts alone
 cannot show edited fields, ownership changes or tax effects. The normal

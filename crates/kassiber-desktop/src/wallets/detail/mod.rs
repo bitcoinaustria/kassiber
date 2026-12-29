@@ -1783,6 +1783,7 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("wallets-detail-long-details", long_details),
     ("wallets-detail-import-original", originals::scene),
+    ("wallets-detail-import-retry", originals::retry_scene),
     // The rollback confirmation of an import whose file name has no space or hyphen to break
     // at: the whole name stays inside the dialog. Nothing is planned or deleted.
     ("wallets-detail-long-rollback", |a| {

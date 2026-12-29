@@ -36,6 +36,7 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
     let event = match r.key("transaction type").as_str() {
         "bitcoin buy" | "bitcoin sell" => {
             let side = if r.key("transaction type") == "bitcoin buy" {
+                unsigned(r.get("asset amount"))?;
                 "buy"
             } else {
                 "sell"
@@ -49,7 +50,9 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
                 if side == "buy" { '+' } else { '-' },
             )
             .map_err(|_| FEE)?;
-            if river::truth(&river::arithmetic(&check, &decimal(net_amount)?, '-').map_err(|_| FEE)?) {
+            if river::truth(
+                &river::arithmetic(&check, &decimal(net_amount)?, '-').map_err(|_| FEE)?,
+            ) {
                 return Err(FEE);
             }
             trades::trade(

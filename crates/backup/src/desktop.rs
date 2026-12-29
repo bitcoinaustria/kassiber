@@ -368,27 +368,45 @@ impl Sessions {
                         .filter(|p| p.is_absolute())
                         .ok_or_else(|| AppError::new("missing_backup", "Choose a backup file"))?
                 };
+                let plain = checkpoint_id.is_some_and(checkpoint::plain);
+                if plain
+                    && !kassiber_paths::looks_like_plaintext(
+                        &kassiber_paths::resolve_database_path(host.data_root()),
+                    )
+                    .map_err(service::restore_error)?
+                {
+                    return Err(AppError::new("unsafe_restore_target",
+                        "Recover this unencrypted copy into a separate empty project using backup import."));
+                }
                 let prepare = || -> Result<Preview> {
-                    let outer = if checkpoint_id.is_some() {
-                        secret(args, "database_passphrase_secret")?
+                    let outer = if plain {
+                        None
+                    } else if checkpoint_id.is_some() {
+                        Some(secret(args, "database_passphrase_secret")?)
                     } else {
-                        secret(args, "backup_passphrase_secret")?
+                        Some(secret(args, "backup_passphrase_secret")?)
                     };
-                    let imported = import(archive, Some(outer), None)?;
+                    let imported = import(archive, outer, None)?;
                     if let Some(id) = checkpoint_id {
                         checkpoint::verify(&imported.manifest, host.data_root(), id)?;
                     }
                     let db = imported.staging().join(DATABASE);
-                    if kassiber_paths::looks_like_plaintext(&db).map_err(service::restore_error)? {
+                    if kassiber_paths::looks_like_plaintext(&db).map_err(service::restore_error)?
+                        != plain
+                    {
                         return Err(AppError::new(
                             "invalid_backup",
                             "Backup database is not encrypted",
                         ));
                     }
-                    let conn = kassiber_store::encryption::open_backup_container(
-                        &db,
-                        secret(args, "database_passphrase_secret")?,
-                    )
+                    let conn = if plain {
+                        kassiber_store::encryption::open_container(&db, None)
+                    } else {
+                        kassiber_store::encryption::open_backup_container(
+                            &db,
+                            secret(args, "database_passphrase_secret")?,
+                        )
+                    }
                     .map_err(service::restore_error)?;
                     let check: String = conn
                         .query_row("PRAGMA integrity_check", [], |r| r.get(0))
@@ -421,6 +439,8 @@ impl Sessions {
                 let preview = prepare().map_err(|e| {
                     if ["backup_passphrase_required", "missing_backup"].contains(&e.code.as_str()) {
                         e
+                    } else if plain {
+                        checkpoint_error()
                     } else {
                         invalid_backup()
                     }

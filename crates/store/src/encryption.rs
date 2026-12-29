@@ -301,6 +301,29 @@ pub fn backup_encrypted(source: &Path, destination: &Path, passphrase: &str) -> 
     source.close().map_err(|(_, e)| map_sqlite_error(e))?;
     Ok(())
 }
+/// Hot-copy a plaintext project, including committed pages still in its WAL.
+pub fn backup_plaintext(source: &Path, destination: &Path) -> Result<()> {
+    if !kassiber_paths::looks_like_plaintext(source)? {
+        return Err(Error::new(
+            ErrorKind::PassphraseRequired,
+            "Cannot copy an encrypted project as plaintext",
+        ));
+    }
+    let source = open(source, None)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(destination).map_err(Error::io)?;
+    let mut target = Connection::open(destination).map_err(map_sqlite_error)?;
+    crate::backup_connection(&source, &mut target)?;
+    target.close().map_err(|(_, e)| map_sqlite_error(e))?;
+    source.close().map_err(|(_, e)| map_sqlite_error(e))
+}
+
 fn integrity(conn: &Connection) -> Result<()> {
     let mut statement = conn
         .prepare("PRAGMA integrity_check")

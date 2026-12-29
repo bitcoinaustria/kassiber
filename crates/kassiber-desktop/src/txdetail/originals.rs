@@ -102,20 +102,23 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
         .iter()
         .chain(app.detail.tabs.iter().filter_map(|tab| tab.parked.as_ref()))
         .find(|o| {
-            o.visible_in_book(app)
-                && (match r.kind.as_str() {
-                    PREVIEW => &o.originals.preview,
-                    RESTORE => &o.originals.restore,
-                    _ => &o.originals.pending,
-                })
-                .as_ref()
-                .is_some_and(|ticket| ticket.answers(app))
+            (match r.kind.as_str() {
+                PREVIEW => &o.originals.preview,
+                RESTORE => &o.originals.restore,
+                _ => &o.originals.pending,
+            })
+            .as_ref()
+            .is_some_and(|ticket| ticket.answers(app))
         })
     else {
         return;
     };
     let to = o.target(Value::Null);
-    let active = super::is_active(app, &to);
+    // Always consume the matching ticket. A refresh can advance the book
+    // generation while an original is being written, even on a parked tab.
+    let visible = o.visible_in_book(app);
+    let active = super::is_active(app, &to) && visible;
+    let same_book = o.same_book_scope(app);
     let st = &mut super::panel_mut(app, &to).unwrap().originals;
     if r.kind == PREVIEW {
         st.preview = None;
@@ -130,9 +133,20 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
     }
     let restoring = if r.kind == RESTORE {
         st.restore = None;
-        st.restoring.take().filter(|_| active && st.expanded)
+        if !active {
+            st.restoring = None;
+            st.close();
+            if same_book && r.error.is_none() {
+                read(app, &to);
+            }
+            return;
+        }
+        st.restoring.take().filter(|_| st.expanded)
     } else {
         st.pending = None;
+        if !visible {
+            return;
+        }
         None
     };
     if r.error.is_some() {
@@ -180,6 +194,10 @@ pub(super) fn request(app: &mut App, serial: u64, kind: &str, item: &Value, extr
     else {
         return;
     };
+    // Two pickers can finish before the daemon answers the first one.
+    if kind == RESTORE && o.originals.restore.is_some() {
+        return;
+    }
     let mut args = json!({"transaction":o.id(),"expected_scope":app.expected_scope()});
     for k in ["attachment", "batch", "sha256"] {
         if item[k].is_string() {
@@ -240,6 +258,9 @@ pub(super) fn pick(app: &mut App, tx: &mut Tx, serial: u64, item: Value, restore
     else {
         return;
     };
+    if restore && o.originals.restore.is_some() {
+        return;
+    }
     let id = o.id().map(str::to_owned);
     let name = item["name"].as_str().unwrap_or("original.csv");
     let options = rune::FileDialogOptions {
@@ -392,7 +413,7 @@ pub(super) fn view(app: &App, tk: &Tk, o: &Open) -> Option<El> {
                     Size::Xs,
                     None,
                     &t("transactions:original.restore"),
-                    true,
+                    st.restore.is_none(),
                 )
                 .on_press(move |a: &mut App, tx: &mut Tx| pick(a, tx, serial, item.clone(), true)),
             );

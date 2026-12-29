@@ -167,7 +167,9 @@ pub fn unit_price(value: f64, cur: &str) -> String {
     }
     let digits = (3.0 - value.abs().log10().floor()) as usize;
     if digits > 16 {
-        return format!("{value:.3e} {cur}");
+        let scientific = format!("{:.3e}", value.abs());
+        let (int, fraction) = scientific.split_once('.').expect("three fractional digits");
+        return currency_parts(value < 0.0, int, fraction, cur, 0);
     }
     let (int, mut fraction) = split(value, digits);
     let minimum = loc(cur).decimals;
@@ -655,6 +657,8 @@ mod tests {
 
     #[test]
     fn small_unit_prices_remain_visible_without_changing_money_totals() {
+        assert_eq!(unit_price(1.23456e-14, "EUR"), "€\u{a0}1,235e-14");
+        assert_eq!(unit_price(-1.23456e-14, "USD"), "-$1.235e-14");
         assert_eq!(unit_price(0.0000123456, "USD"), "$0.00001235");
         assert_eq!(unit_price(0.90123, "EUR"), "€\u{a0}0,9012");
         assert_eq!(unit_price(0.9, "EUR"), fiat(0.9, "EUR"));

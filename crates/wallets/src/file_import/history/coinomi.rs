@@ -22,22 +22,24 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
     let charge = cost(r.get("fees"), r.get("symbol"))?;
     let kind = movements::signed(r.get("value"));
     let at = r.get("time(iso8601-utc)");
-    if kind == "withdrawal" {
-        return Event::new(
+    let event = if kind == "withdrawal" {
+        Event::new(
             kind,
             at,
             None,
             principal(leg(r.get("value"), r.get("symbol"))?, &charge)?,
             charge,
-        )
-        .map(|e| e.reference(r.get("transactionid")));
-    }
-    movements::event(
-        kind,
-        at,
-        r.get("value"),
-        r.get("symbol"),
-        charge,
-        r.get("transactionid"),
-    )
+        )?
+        .reference(r.get("transactionid"))
+    } else {
+        movements::event(
+            kind,
+            at,
+            r.get("value"),
+            r.get("symbol"),
+            charge,
+            r.get("transactionid"),
+        )?
+    };
+    Ok(event.venue(&account_key(r.get("accountname"))?))
 }
