@@ -54,6 +54,8 @@ fn normalize(name: &[u8]) -> Result<Vec<u8>> {
         (name.starts_with(b"/"), "absolute path"),
         (name.contains(&b'\\'), "backslash in path (Windows-style)"),
         (name.contains(&0), "NUL byte in path"),
+        #[cfg(windows)]
+        (name.contains(&b':'), "Windows drive or alternate stream"),
     ] {
         if refused {
             return Err(unsafe_member(name, reason));
@@ -173,7 +175,7 @@ pub fn extract(tarball: &Path, destination: &Path) -> Result<()> {
     Ok(())
 }
 
-fn tree(root: &Path, paths: &mut Vec<PathBuf>) -> Result<()> {
+pub(crate) fn tree(root: &Path, paths: &mut Vec<PathBuf>) -> Result<()> {
     if !root.is_dir() {
         return Ok(());
     }

@@ -35,6 +35,11 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
 
 fn check(r: &Input<'_>, _: &Event) -> Checked<()> {
     use validation::*;
-    check_net_amount(r.get("gross amount"), r.get("fee"), r.get("net amount"))?;
+    let gross = r.get("gross amount");
+    let received = r.get("net amount");
+    if gross.starts_with('-') != received.starts_with('-') {
+        return Err(AMOUNT);
+    }
+    check_net_amount(gross, r.get("fee"), received)?;
     Ok(())
 }

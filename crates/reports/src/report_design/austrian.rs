@@ -174,7 +174,7 @@ pub fn austrian(model: &Value) -> Document {
             ("end", &lang.date(&format!("{year}-12-31"))),
         ],
     );
-    let scope = vec![
+    let mut scope = vec![
         fact("book", t("scope.book"), Cell::Text(book.clone())),
         fact("tax_year", t("col.tax_year"), Cell::Text(year.clone())),
         fact("period", t("at.period"), Cell::Text(period.clone())),
@@ -222,6 +222,27 @@ pub fn austrian(model: &Value) -> Document {
             Cell::Count(input_version),
         ),
     ];
+    let left_out = value(value(report, "data_quality"), "excluded_by_user");
+    if let Value::Int(_) = left_out {
+        let used = scope.iter().position(|f| f.key == "transactions");
+        scope.insert(
+            used.map_or(scope.len(), |at| at + 1),
+            Fact {
+                display: Some(lang.tf(
+                    "at.excluded.until",
+                    &[
+                        ("count", &py_str(left_out)),
+                        ("end", &lang.date(&format!("{year}-12-31"))),
+                    ],
+                )),
+                ..fact(
+                    "excluded_by_user",
+                    t("at.excluded"),
+                    count(value(report, "data_quality"), "excluded_by_user"),
+                )
+            },
+        );
+    }
     let mut scope_blocks = vec![Block::Facts(scope)];
     if year_still_open(model) {
         scope_blocks.push(Block::Note {

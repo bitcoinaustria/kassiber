@@ -27,9 +27,12 @@ If separate files still apply, click a file name to switch. For a paired
 Bisq export, select the trades or transactions file.
 The preview opens near the matching record and highlights it. A Kraken trade
 can highlight both the outgoing and incoming rows. Row numbers count CSV
-records including the header. Quoted line breaks stay in one record. When
-several rows could fit, Kassiber leaves them unmarked. You can scroll across
-the columns and page through the surrounding records.
+records including the header. Quoted line breaks stay in one record.
+For an Excel export with a recognized provider table, the preview uses the
+same worksheet as the import and keeps its row numbers, even when another
+sheet contains notes. When several rows could fit, Kassiber leaves them
+unmarked. You can scroll across the columns and page through the surrounding
+records.
 
 Encrypted books retain accepted [import originals](imports.md#import-originals)
 automatically. Use the download icon to save an **unencrypted** copy. For an
@@ -104,6 +107,11 @@ to open the transaction review queue across all dates.
   principal and fee separately. A total debit of 0.0201 BTC including a
   0.0001 BTC fee matches a withdrawal of 0.02 BTC plus that fee. A conflicting
   fee still needs review. The book keeps its own version.
+- **A shared transaction hash can pay several wallets.** When two receipts
+  have the same hash but the account is unclear, the second waits for review.
+  Choose **Count both** if the transaction paid each wallet separately.
+- A custom table's row match includes the column headings. Identical cells
+  under `Amount BTC` and `Amount ETH` describe separate assets.
 - **What you excluded stays excluded**, in that wallet and in any other.
 - **Rows that may be the same are held for review**: a near amount told by
   another source, another amount at the same moment, or a row a tax tool's
@@ -155,6 +163,10 @@ For a file containing just one coin with no ticker, click the amount column
 and choose **Other coin…**. Enter the ticker and check the resulting asset and
 quantity. A ticker supplied this way applies only to this file. For mixed
 files keep the ticker column so Kassiber can check each row.
+When `Currency` identifies the crypto asset, an invalid ticker stops its row
+and leaves the valid tickers intact. A header such as `Amount (1M sats)`
+counts millions of satoshis. A saved choice to infer direction from signs
+also applies to exports containing only positive amounts.
 
 A provider reader that rejects decimal commas gets one retry for unambiguous
 numbers in known amount fields. For example, `0,002` can mean 0.002, while
@@ -163,8 +175,9 @@ The list counts data rows from one. The editor highlights the original CSV
 record, including the header in its numbering. When only one number can be
 edited, its value opens directly. Otherwise choose the pencil beside the
 value. Enter a number without thousands separators and press Enter.
-Kassiber checks the entire export again with its provider
-reader. A correction cannot change an ID or supply a missing companion.
+Kassiber keeps your selected time zone while you correct a number and
+checks the entire export again with its provider reader. A correction cannot
+change an ID or supply a missing companion.
 In a custom table the pencil edits numeric columns according to your mapping.
 The original file remains intact in both cases.
 
@@ -258,11 +271,12 @@ order you include stays included when you import the file again.
 After a confirmation `held_rows` lists up to 50 of them: `transaction_id`,
 `date`, `direction`, `amount`, `asset`, `reason` and `other`, the row it is like
 (`label`, `date`, `direction`, `amount`, `asset`) or null. The reasons are
-`repeats` (another source may have told it), `other_amount` (another amount at
-that moment), `order` (an order without its transaction),
+`repeats` (another source may have told it), `other_amount` (a different amount
+at that moment or under the same reference), `order` (an order without its transaction),
 `possible_duplicate` and `spent_elsewhere` (coinos), and
 `lightning_network_unproven`, `payjoin_amount_unverified` and `negative_amount`
-(Bull Bitcoin's wallet history).
+(Bull Bitcoin's wallet history). For `other_amount`, the comparison alone
+never sets the other row aside when you include the held row.
 
 `left_out` counts rows the reader knows and does not book:
 
@@ -466,7 +480,7 @@ Smart Import shares the [provider readers](imports.md) and their currency,
 fee and precision checks. It plans every export Kassiber recognizes and has a
 reader for:
 
-- [Additional transaction histories](../exchanges/history.md#implemented-coverage)
+- [Additional transaction histories](../exchanges/history.md#8-implemented-coverage)
   include Coinbase, Crypto.com, Revolut, Koinly, CoinTracker, Exodus, Trezor
   Suite and BittyTax transaction files. Drop the original CSV or workbook
   directly. Each reader handles specific layouts. A BittyTax transaction
@@ -546,6 +560,11 @@ should add no transactions.
   overlap check. This does not extend the walk for the next file.
 - The preview's overlap comparison allows 200,000 records, 400,000
   comparisons and 8,192 file pairs. Beyond that it stops suggesting files.
+- When comparing an import with the book, each matching pass allows up to
+  400,000 candidate pairs. The same limit applies separately to conflicting
+  amounts at the same instant. Exceeding either limit leaves the whole file
+  for review (`need: rows`, `detail.reason: limit`, no individual row).
+  Export a shorter period and try again.
 - If `truncated` is true, some of the selection was not read or compared. The
   files that were read can still be imported. A large folder always yields the
   same first files, in sorted order.

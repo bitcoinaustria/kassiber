@@ -80,6 +80,48 @@ fn prime_rewards_and_refunds_are_not_ordinary_deposits() {
 }
 
 #[test]
+fn prime_withdrawals_distinguish_expenses_from_transfers() {
+    let row = sample("coinbaseprime-deposit.csv")
+        .replace("activity type,", "activity type,activity title,");
+    for (title, kind) in [
+        ("Invoice Payment", "spend"),
+        ("Fee Adjustment", "spend"),
+        ("Transfer", "withdrawal"),
+        ("Repayment", "withdrawal"),
+        ("", "withdrawal"),
+    ] {
+        let file = row.replace("Deposit,", &format!("Withdrawal,{title},"));
+        let rows = read(Source::CoinbasePrime, &file).unwrap();
+        assert_eq!(rows[0].data["kind"], kind, "{title}");
+        assert_eq!(rows[0].data["direction"], "outbound");
+    }
+}
+
+#[test]
+fn sfox_independent_rounding_preserves_the_execution_and_fee() {
+    // The published sFOX Orders Report rounds its XLM sale total independently.
+    let header = sample("sfox-buy.csv").lines().next().unwrap();
+    let parse = |total: &str| {
+        read(Source::Sfox, &format!("{header},UnitPrice\nexample,Tue Jan 24 2023 01:47:06 GMT+0000 (Coordinated Universal Time),Sell,xlmusd,150.56406,xlm,usd,14.11887974,0.02823776,{total},0.09377324\n"))
+    };
+    let exact = parse("14.09064198").unwrap();
+    assert_eq!(exact[0].data["fiat_value"], "14.09064198");
+    for total in ["14.09064197", "14.09064199", "14.090641981"] {
+        assert_eq!(parse(total).unwrap()[0].data, exact[0].data);
+    }
+    for total in ["14.09064196", "14.090641970", "14.09", "-14.09064197"] {
+        assert!(parse(total).is_err(), "{total}");
+    }
+    let buy = sample("sfox-buy.csv").replace("20001", "20001.00000001");
+    assert_eq!(
+        read(Source::Sfox, &buy).unwrap()[0].data["fiat_value"],
+        "20001"
+    );
+    let tiny = buy.replace("20000,1,20001.00000001", "0.00000002,0.00000001,0.00000004");
+    assert!(read(Source::Sfox, &tiny).is_err());
+}
+
+#[test]
 fn directed_spot_orders_reject_a_negative_quantity_on_either_side() {
     for (source, file, base, quote) in [
         (
@@ -184,6 +226,49 @@ fn formatted_amounts_require_matching_units_and_unambiguous_grouping() {
     for bad in ["1eth", "2btc", "-1btc"] {
         assert!(read(Source::LBank, &lbank.replace("1btc", bad)).is_err());
     }
+}
+
+#[test]
+fn gemini_output_indices_distinguish_deposits_and_preserve_duplicate_checks() {
+    let header = "Date,Time (UTC),Type,Symbol,Specification,Liquidity Indicator,Trade ID,Tx Hash,Deposit Tx Output,BTC Amount BTC\n";
+    let row = |output: &str| format!("2024-01-03,10:00:00,Credit,BTC,,,,hash,{output},1\n");
+    let pair = |i: &str, j: &str| read(Source::Gemini, &format!("{header}{}{}", row(i), row(j)));
+    assert_eq!(pair("0", "1").unwrap().len(), 2);
+    assert!(pair("1", "01").is_err());
+    assert!(pair("", "").is_err());
+    assert!(pair("", "0").is_err());
+    assert!(pair("1", "").is_err());
+    for invalid in ["-1", "1.5", "bad", "4294967296"] {
+        assert!(pair("0", invalid).is_err(), "{invalid}");
+    }
+    let bare = read(Source::Gemini, &format!("{header}{}", row(""))).unwrap();
+    assert_eq!(bare[0].data["pricing_external_ref"], "hash");
+}
+
+#[test]
+fn fatstx_rejects_negative_incoming_legs() {
+    for detail in [",,0,Receive", "USDC,-2,0,Trade Coin"] {
+        let csv = format!("burnDate,inSymbol,inAmount,outSymbol,outAmount,xactnFee,xactnType,xactnId\n2024-01-03,STX,1,{detail},example\n");
+        assert!(read(Source::FatStx, &csv).is_ok(), "{csv}");
+        assert!(read(Source::FatStx, &csv.replace("STX,1,", "STX,-1,")).is_err());
+    }
+}
+
+#[test]
+fn history_sign_checks_precede_magnitude_conversion() {
+    let buy="Date,Transaction ID,Transaction Type,Currency,Amount,Fee,Net Amount,Asset Type,Asset Amount,Status\n2024-01-03 12:00:00 EST,example,Bitcoin Buy,USD,-$20000,$1,-$20001,BTC,-1,COMPLETE\n";
+    assert!(read(Source::CashApp, buy).is_err());
+    let sale = buy
+        .replace("Buy", "Sell")
+        .replace("-$20000", "$20000")
+        .replace("-$20001", "$19999");
+    assert!(read(Source::CashApp, &sale).is_ok());
+    let revolut =
+        "Symbol,Type,Quantity,Price,Value,Fees,Date\nBTC,Buy,1,€20000,€20000,-€1,2024-01-03\n";
+    assert!(read(Source::Revolut, revolut).is_err());
+    let deposit="Local time,Time in UTC,Type,Currency,Gross amount,Fee,Net amount,Note\n2024-01-03,2024-01-03,Deposit,BTC,1,0.01,0.99,\n";
+    assert!(read(Source::SwissBorg, deposit).is_ok());
+    assert!(read(Source::SwissBorg, &deposit.replace("0.99", "-0.99")).is_err());
 }
 
 #[test]
@@ -316,6 +401,70 @@ fn swap_references_and_leg_ids_follow_the_account_across_reordered_exports() {
     assert!(forward[0]
         .iter()
         .all(|id| id.is_string() && !forward[1].contains(id)));
+}
+
+#[test]
+fn staketax_batch_references_are_scoped_to_the_reporting_address() {
+    let header = "timestamp,tx_type,received_amount,received_currency,sent_amount,sent_currency,fee,fee_currency,exchange,wallet_address,txid";
+    let parse = |rows: &str| read(Source::StakeTax, &format!("{header}\n{rows}\n"));
+    let first = "2024-01-03,TRANSFER,1,ATOM,,,,,Wallet,private-A,batch";
+    let second = first.replace("private-A", "private-B");
+    let both = parse(&format!("{first}\n{second}")).unwrap();
+    assert_eq!(both.len(), 2);
+    assert_ne!(both[0].data["txid"], both[1].data["txid"]);
+    for row in &both {
+        assert_eq!(row.data["counterparty"], "StakeTax");
+        assert!(!row.data.to_string().contains("private-"));
+    }
+    assert!(parse(&format!("{first}\n{first}")).is_err());
+    assert!(parse(&first.replace("private-A", "")).is_err());
+}
+
+#[test]
+fn cointracker_references_belong_to_the_wallet_on_the_reported_side() {
+    let header = "Date,Type,Transaction ID,Received Quantity,Received Currency,Sent Quantity,Sent Currency,Fee Amount,Fee Currency,Received Wallet,Sent Wallet";
+    for row in [
+        "2024-01-03,RECEIVE,batch,1,BTC,,,,,private-A,",
+        "2024-01-03,SEND,batch,,,1,BTC,,,,private-A",
+        "2024-01-03,TRADE,batch,1,BTC,20000,EUR,,,private-A,private-A",
+    ] {
+        let parse = |rows: &str| read(Source::CoinTracker, &format!("{header}\n{rows}\n"));
+        let other = row.replace("private-A", "private-B");
+        let both = parse(&format!("{row}\n{other}")).unwrap();
+        assert_eq!(both.len(), 2);
+        assert_ne!(both[0].data["txid"], both[1].data["txid"]);
+        assert_eq!(both[0].data["counterparty"], "CoinTracker");
+        assert!(!both[0].data.to_string().contains("private-A"));
+        assert!(parse(&format!("{row}\n{row}")).is_err());
+        assert!(parse(&row.replace("private-A", "")).is_err());
+    }
+    let ambiguous = "2024-01-03,TRADE,ref,1,BTC,20000,EUR,,,A,B";
+    assert!(read(Source::CoinTracker, &format!("{header}\n{ambiguous}\n")).is_err());
+}
+
+#[test]
+fn reported_wallets_scope_history_without_exposing_their_names() {
+    let standard = "Date,Type,Sending Wallet,Receiving Wallet,Sent Amount,Sent Currency,Received Amount,Received Currency,Fee Amount,Fee Currency\n2024-01-03,trade,private-A,private-A,2000,USDC,1,ETH,0.01,BNB\n";
+    let bulk = "Date (UTC),Type,From Wallet ID,To Wallet ID,From Amount,From Currency,To Amount,To Currency,Fee Amount,Fee Currency,Deleted\n2024-01-03,trade,private-A,private-A,2000,USDC,1,ETH,0.01,BNB,false\n";
+    let coinomi = "AccountName,Value,Symbol,Fees,InternalTransfer,TransactionID,Time(ISO8601-UTC)\nprivate-A,-1.01,BTC,0.01,false,ref,2024-01-03T10:00:00Z\n";
+    for (source, csv) in [
+        (Source::Koinly, standard),
+        (Source::Koinly, bulk),
+        (Source::Coinomi, coinomi),
+    ] {
+        let first = read(source, csv).unwrap();
+        let second = read(source, &csv.replace("private-A", "private-B")).unwrap();
+        assert_eq!(first.len(), if source == Source::Koinly { 3 } else { 1 });
+        for (a, b) in first.iter().zip(&second) {
+            assert_ne!(a.data["txid"], b.data["txid"]);
+            assert!(!a.data.to_string().contains("private-A"));
+            assert_eq!(a.data["counterparty"], source.label());
+        }
+        assert!(read(source, &csv.replace("private-A", "")).is_err());
+        if source == Source::Koinly {
+            assert!(read(source, &csv.replacen("private-A", "private-B", 1)).is_err());
+        }
+    }
 }
 
 #[test]

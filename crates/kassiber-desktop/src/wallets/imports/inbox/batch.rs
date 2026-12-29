@@ -196,6 +196,8 @@ pub(super) struct Asked {
 pub(super) struct Run {
     pub undo: String,
     pub files: Vec<String>,
+    /// A later drop can replace the receipt before this run is undone.
+    pub created: BTreeMap<String, String>,
 }
 
 /// Whether a held row counts, on its way.
@@ -417,24 +419,23 @@ impl State {
     /// `files` are not in the book: they stay in the list and wait for the user.
     fn stop(&mut self, files: Vec<String>) {
         for key in files {
-            if let Some(Some(entry)) = self.results.remove(&key)
-                && entry.new_wallet
-                && entry.wallet_id.is_some()
-            {
-                // The wallet this import made is gone, and with it any choice of it. A matched
-                // table keeps its columns and makes the wallet once more.
-                self.choices.retain(|_, c| {
-                    c.columns.is_some() || c.label.is_some() || c.wallet != entry.wallet_id
-                });
-                for choice in self.choices.values_mut() {
-                    if choice.wallet == entry.wallet_id {
-                        choice.wallet = Some("new".into());
-                        choice.label = Some(entry.label.clone());
-                    }
-                }
-            }
+            self.results.remove(&key);
             self.stopped.insert(key);
         }
+    }
+
+    fn forget_wallets(&mut self, created: &BTreeMap<String, String>) {
+        self.choices.retain(|_, choice| {
+            let Some(label) = choice.wallet.as_ref().and_then(|id| created.get(id)) else {
+                return true;
+            };
+            if choice.columns.is_none() && choice.label.is_none() {
+                return false;
+            }
+            choice.wallet = Some("new".into());
+            choice.label = Some(label.clone());
+            true
+        });
     }
 
     /// The wallets `files` went to, whose pages list the import runs.
@@ -702,8 +703,12 @@ fn undone(app: &mut App, r: &Reply) {
         // The daemon forgot every id with its session.
         st.undoing = false;
         st.notice = Some(Notice::Lost);
+        st.forget_wallets(&run.created);
         let mut files = run.files;
-        files.extend(st.runs.drain(..).flat_map(|run| run.files));
+        while let Some(earlier) = st.runs.pop() {
+            st.forget_wallets(&earlier.created);
+            files.extend(earlier.files);
+        }
         st.stop(files);
         return look_again(app);
     }
@@ -725,6 +730,7 @@ fn undone(app: &mut App, r: &Reply) {
     for key in &run.files {
         st.undone.insert(key.clone());
     }
+    st.forget_wallets(&run.created);
     st.stop(run.files);
     st.behind = maint::journal_step_needs_attention(&r.data["journals"]);
     let more = !st.runs.is_empty();
@@ -894,6 +900,11 @@ fn renamed(app: &mut App, r: &Reply) {
             Some("inbox-rename"),
         );
     }
+    for run in &mut st.runs {
+        if let Some(label) = run.created.get_mut(&done.wallet) {
+            label.clone_from(&done.label);
+        }
+    }
     for (key, entry) in &mut st.results {
         let Some(entry) = entry else { continue };
         if entry.wallet_id.as_ref() == Some(&done.wallet) {
@@ -989,6 +1000,23 @@ fn planned(app: &mut App, r: &Reply) {
     let st = &mut app.wallets.imports.inbox;
     match (plan, st.before.take()) {
         (Some(plan), _) => {
+            // A local time may have stopped the first scan before the first bad number.
+            // Only the new plan for the same file can enable its correction action.
+            if let Some(preview) = &mut st.preview
+                && let Some(files) = r.data["files"].as_array()
+            {
+                for item in &mut preview.files {
+                    if item.reason == "choose_timezone" && plan.about.contains(&item.index) {
+                        item.can_repair =
+                            files.get(item.index.saturating_sub(1)).is_some_and(|file| {
+                                file["index"] == item.index
+                                    && file["format"] == item.format
+                                    && file["digest"].as_str() == item.digest.as_deref()
+                                    && file["can_repair"] == true
+                            });
+                    }
+                }
+            }
             st.plan = Some(plan);
             if let Some(index) = open_columns
                 && let Some(item) = st.item(index)
@@ -1072,6 +1100,7 @@ fn applied(app: &mut App, r: &Reply) {
     }
     let answers = r.data["items"].as_array().map_or(&[][..], Vec::as_slice);
     let mut files = Vec::new();
+    let mut created = BTreeMap::new();
     // All of an import or nothing: every file it was sent for is done.
     for index in st.selected() {
         let Some(key) = st.item(index).map(Item::key) else {
@@ -1084,6 +1113,11 @@ fn applied(app: &mut App, r: &Reply) {
         let mut entry = answer.and_then(|i| Entry::deserialize(i).ok()).or(known);
         if let Some(entry) = &mut entry {
             entry.new_wallet |= new;
+            if entry.new_wallet
+                && let Some(id) = &entry.wallet_id
+            {
+                created.insert(id.clone(), entry.label.clone());
+            }
             if matching.as_ref() == Some(&key)
                 && let Some(Some(before)) = st.results.get(&key)
             {
@@ -1098,6 +1132,7 @@ fn applied(app: &mut App, r: &Reply) {
         st.runs.push(Run {
             undo: undo.to_owned(),
             files,
+            created,
         });
     } else if let Some(run) = st.runs.last_mut() {
         // It brought nothing, so it goes with the one before it.

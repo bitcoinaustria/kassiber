@@ -20,7 +20,7 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
         unsigned(qty)?;
     }
     let base = leg(qty, asset)?;
-    let (charge, unit) = trades::cash(r.get("fees"))?;
+    let (charge, unit) = trades::cash(unsigned(r.get("fees"))?)?;
     match ty.as_str() {
         "buy" | "sell" => {
             let (value, code) = trades::cash(r.get("value"))?;

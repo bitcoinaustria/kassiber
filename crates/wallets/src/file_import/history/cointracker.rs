@@ -31,5 +31,5 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
             "transaction id",
         ),
     )?;
-    pair.event(&label, "")
+    pair.wallet_event(&label, r.get("sent wallet"), r.get("received wallet"))
 }

@@ -251,7 +251,7 @@ fiat code, each refusal naming the row.
 [BittyTax at 69dff8d](https://github.com/BittyTax/BittyTax/tree/69dff8dfe114c482d9eba2388838650f96268e7b/src/bittytax/conv/parsers)
 has 99 top-level parser modules excluding the package initializer. A module
 may cover multiple export versions, a wallet, a bank or a tax tool. The
-[history readers](../exchanges/history.md#implemented-coverage) add 87
+[history readers](../exchanges/history.md#8-implemented-coverage) add 87
 sources to the eight already represented by Binance, Bitfinex, Bitpanda,
 Bitstamp, Blockpit, CoinTracking, Kraken and Ledger Live. The count includes
 BittyTax’s common transaction format as one module. It measures sources

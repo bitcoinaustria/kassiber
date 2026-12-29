@@ -2,7 +2,7 @@
 //! `scripts/{release_manifest,render_aur,render_nix,render_homebrew,
 //! release_notes,write_build_info,macos_release,prepare_macos_release}.py`.
 //!
-//!     kassiber-release manifest generate|sign|verify-artifacts|verify-release|policy|announce|check-notes ...
+//!     kassiber-release manifest source|generate|sign|verify-artifacts|verify-release|policy|announce|check-notes ...
 //!     kassiber-release render-aur desktop|cli --version V --sha256 H --output DIR
 //!     kassiber-release render-nix --version V --sha256-desktop H --sha256-cli H --output DIR
 //!     kassiber-release render-homebrew cask|cli-formula ...
@@ -22,6 +22,7 @@ mod args;
 mod macos;
 mod notes;
 mod render;
+mod source;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -30,6 +31,7 @@ use args::{append, flag, parse, required, value, Spec, Usage};
 use kassiber_envelope::{s, AppError};
 use kassiber_pyjson::{Options, Value};
 use kassiber_release::publish;
+use kassiber_release::signers::{self, TrustedKeys};
 
 pub fn usage(message: impl Into<String>) -> Usage {
     Usage(message.into())
@@ -63,7 +65,19 @@ fn manifest(argv: &[String]) -> Result<ExitCode, Usage> {
     };
     let specs: Vec<Spec> = match command.as_str() {
         "generate" => vec![required("release-dir"), required("version"), append("exclude")],
+        "source" => vec![
+            required("version"),
+            required("commit"),
+            required("tag-object"),
+            required("policy"),
+            value("write-dir"),
+            value("check-dir"),
+            value("verify-dir"),
+        ],
         "sign" => vec![
+            required("commit"),
+            required("tag-object"),
+            required("channel"),
             required("manifest"),
             required("public-key"),
             value("policy"),
@@ -80,36 +94,55 @@ fn manifest(argv: &[String]) -> Result<ExitCode, Usage> {
             required("release-dir"),
             required("manifest"),
             required("signature"),
-            required("public-key"),
-            required("fingerprint"),
+            value("policy"),
+            value("public-key"),
+            value("fingerprint"),
             value("ssh-keygen"),
             flag("allow-subset"),
         ],
         "policy" => vec![required("policy"), flag("require-enabled")],
         "check-notes" => vec![
             required("notes"),
+            value("release-dir"),
             required("version"),
-            required("public-key"),
-            required("fingerprint"),
+            required("policy"),
         ],
         "announce" => vec![
             required("manifest"),
             required("signature"),
-            required("public-key"),
-            required("fingerprint"),
+            required("policy"),
             required("notes"),
             required("output"),
         ],
         other => {
             return Err(usage(format!(
-                "argument command: invalid choice: '{other}' (choose from 'generate', 'sign', 'verify-artifacts', 'verify-release', 'policy', 'announce', 'check-notes')"
+                "argument command: invalid choice: '{other}' (choose from 'source', 'generate', 'sign', 'verify-artifacts', 'verify-release', 'policy', 'announce', 'check-notes')"
             )))
         }
     };
     let args = parse(rest, &specs)?;
+    if command == "verify-release"
+        && !matches!(
+            (
+                args.get("policy"),
+                args.get("public-key"),
+                args.get("fingerprint")
+            ),
+            (Some(_), None, None) | (None, Some(_), Some(_))
+        )
+    {
+        return Err(usage(
+            "verify-release needs either --policy or both --public-key and --fingerprint",
+        ));
+    }
     let run = || -> Result<Vec<(&'static str, Value)>, AppError> {
         let root =
             || repo_root().map_err(|message| AppError::new("release_repository_missing", message));
+        // A published release is checked against the enabled policy's signers.
+        let trusted = || {
+            let policy = publish::user_path(args.req("policy"));
+            Ok::<_, AppError>(signers::load_policy(&policy, &root()?, true)?.trusted())
+        };
         match command.as_str() {
             "generate" => {
                 let directory = publish::user_path(args.req("release-dir"));
@@ -121,6 +154,34 @@ fn manifest(argv: &[String]) -> Result<ExitCode, Usage> {
                     ("entries", Value::Int(entries.into())),
                 ])
             }
+            "source" => {
+                let keys = trusted()?;
+                let source = source::read(
+                    args.req("version"),
+                    args.req("commit"),
+                    args.req("tag-object"),
+                    &keys,
+                    args.get("write-dir").is_some(),
+                )?;
+                match (
+                    args.get("write-dir"),
+                    args.get("check-dir"),
+                    args.get("verify-dir"),
+                ) {
+                    (Some(dir), None, None) => source.stage(Path::new(dir))?,
+                    (None, Some(dir), None) => source.compare(Path::new(dir))?,
+                    (None, None, Some(dir)) => source.verify(Path::new(dir), &keys)?,
+                    (None, None, None) => (),
+                    _ => {
+                        return Err(kassiber_release::provenance::invalid(
+                            "Choose one source directory operation",
+                        ))
+                    }
+                }
+                let mut fields = source.fields();
+                fields.push(("signer_fingerprint", s(source.signer)));
+                Ok(fields)
+            }
             "sign" => {
                 let root = root()?;
                 let policy = match args.get("policy") {
@@ -128,21 +189,37 @@ fn manifest(argv: &[String]) -> Result<ExitCode, Usage> {
                     None => root.join("packaging/release/signing-policy.json"),
                 };
                 let policy =
-                    publish::load_policy(&publish::user_path(&path_text(&policy)), &root, true)?;
-                let fingerprint = match &policy[1].1 {
-                    Value::Str(text) => text.as_str().unwrap_or_default().to_owned(),
-                    _ => String::new(),
-                };
+                    signers::load_policy(&publish::user_path(&path_text(&policy)), &root, true)?;
                 let manifest = publish::py_path(Path::new(args.req("manifest")));
+                let public_key = publish::user_path(args.req("public-key"));
+                let signer = policy.signer_for(
+                    &publish::public_key(&public_key)?,
+                    &publish::version_of(&manifest)?,
+                )?;
+                if signer.last_version.is_some() {
+                    return Err(kassiber_release::provenance::invalid(
+                        "A retired key cannot sign a new release",
+                    ));
+                }
+                let fingerprint = signer.fingerprint.clone();
+                let source = source::read(
+                    &publish::version_of(&manifest)?,
+                    args.req("commit"),
+                    args.req("tag-object"),
+                    &policy.trusted(),
+                    false,
+                )?;
+                let reviewed_notes = source::reviewed_notes(&source, args.req("channel"))?;
                 let signature = publish::sign(
                     &manifest,
-                    &publish::user_path(args.req("public-key")),
-                    &fingerprint,
+                    &public_key,
+                    &reviewed_notes,
                     args.get("output")
                         .map(|o| publish::py_path(Path::new(o)))
                         .as_deref(),
                     args.get("ssh-keygen"),
                     args.flag("overwrite"),
+                    &source,
                 )?;
                 Ok(vec![
                     ("manifest", s(path_text(&manifest))),
@@ -159,29 +236,34 @@ fn manifest(argv: &[String]) -> Result<ExitCode, Usage> {
                 &publish::user_path(args.req("release-dir")),
                 &publish::user_path(args.req("manifest")),
                 &publish::user_path(args.req("signature")),
-                &publish::user_path(args.req("public-key")),
-                args.req("fingerprint"),
+                &match args.get("public-key") {
+                    Some(key) => TrustedKeys::given(
+                        publish::public_key(&publish::user_path(key))?,
+                        args.req("fingerprint"),
+                    ),
+                    None => trusted()?,
+                },
                 !args.flag("allow-subset"),
             ),
             "check-notes" => publish::check_notes(
                 &publish::user_path(args.req("notes")),
                 args.req("version"),
-                &publish::user_path(args.req("public-key")),
-                args.req("fingerprint"),
+                &trusted()?,
+                args.get("release-dir").map(Path::new),
             ),
             "announce" => publish::announce(
                 &publish::user_path(args.req("manifest")),
                 &publish::user_path(args.req("signature")),
-                &publish::user_path(args.req("public-key")),
-                args.req("fingerprint"),
+                &trusted()?,
                 &publish::user_path(args.req("notes")),
                 &publish::user_path(args.req("output")),
             ),
-            _ => publish::load_policy(
+            _ => signers::load_policy(
                 &publish::user_path(args.req("policy")),
                 &root()?,
                 args.flag("require-enabled"),
-            ),
+            )
+            .map(|policy| policy.pairs()),
         }
     };
     Ok(match run() {

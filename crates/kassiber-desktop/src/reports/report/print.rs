@@ -621,6 +621,12 @@ pub(super) fn toggle_names(app: &mut App) {
     }
 }
 
+/// Whether the shown preview was refused for held transactions. The same
+/// refusal would meet the file.
+pub(super) fn refused(app: &App) -> bool {
+    embedded(app).is_some_and(|p| p.viewer.quarantine.is_some())
+}
+
 pub(super) fn inline_action(app: &App, tk: &Tk, enabled: bool) -> Option<El> {
     let p = embedded(app)?;
     if p.viewer.failed() {
@@ -3579,8 +3585,9 @@ mod tests {
         toggle_option(&mut app, "include_snapshot");
         let id = app.pending.keys().find(|id| **id != first);
         let id = id.unwrap().clone();
-        let detail = json!({"code": "report_quarantined", "details": {"count": 2, "transactions": [
-            {"transaction_ref": "t1", "reason": "missing_spot_price"}]}});
+        let detail = json!({"code": "report_quarantined", "details": {"count": 180, "cause_count": 1, "transactions": [
+            {"transaction_ref": "t1", "reason": "missing_spot_price"},
+            {"transaction_ref": "t2", "reason": "custody_basis_barrier"}]}});
         app.deliver_as(
             "reports.print.layout",
             &id,
@@ -3594,7 +3601,15 @@ mod tests {
         );
         let viewer = &active(&app).unwrap().viewer;
         assert!(viewer.failed());
-        assert_eq!(viewer.quarantine.as_ref().map(|q| q.count), Some(2));
+        let refused = viewer.quarantine.as_ref().unwrap();
+        assert_eq!(
+            (refused.title(), refused.body(), refused.named().len()),
+            (
+                "One price is missing".into(),
+                "179 more transactions wait on this.".into(),
+                1
+            )
+        );
         assert_eq!(
             viewer.draft,
             Some(super::super::Draft {
@@ -3603,6 +3618,18 @@ mod tests {
                 cover: Some(false),
             })
         );
+        // The dialog does not offer the refused file. Another failure says
+        // nothing about the export.
+        app.reports.print.as_mut().unwrap().embedded = true;
+        app.reports.report.dialog = Some(Fmt::SummaryPdf);
+        assert!(super::refused(&app));
+        let held = app.reports.print.as_mut().unwrap().viewer.quarantine.take();
+        assert!(!super::refused(&app));
+        let p = app.reports.print.as_mut().unwrap();
+        p.viewer.quarantine = held;
+        p.embedded = false;
+        app.reports.report.dialog = None;
+        let viewer = &active(&app).unwrap().viewer;
         // The draft keeps the choice made in the preview, not the form's.
         let draft = viewer.draft.unwrap();
         open_draft(&mut app, draft);

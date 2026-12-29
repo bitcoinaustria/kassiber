@@ -38,6 +38,7 @@ mod full_xlsx;
 mod gain_explanation;
 mod gains_desktop;
 pub mod gb_tax;
+mod held;
 mod history;
 mod holdings;
 pub use holdings::holding_rates;

@@ -255,6 +255,8 @@ pub static EN: &[(&str, &str)] = &[
     // Austria: the E 1kv report
     ("at.title", "Tax report {year} Austria"),
     ("at.period", "Period"),
+    ("at.excluded", "Excluded by the user"),
+    ("at.excluded.until", "{count} (up to {end})"),
     ("at.wallets_used", "Wallets used"),
     ("at.kpi.172", "KZ 172 · Foreign current income (EUR)"),
     ("at.kpi.174", "KZ 174 · Foreign realized gains (EUR)"),
@@ -1383,6 +1385,8 @@ pub static DE: &[(&str, &str)] = &[
     ("col.section", "Abschnitt"),
     ("at.title", "Steuerbericht {year} Österreich"),
     ("at.period", "Zeitraum"),
+    ("at.excluded", "Vom Nutzer ausgeschlossen"),
+    ("at.excluded.until", "{count} (bis {end})"),
     ("at.wallets_used", "Genutzte Wallets"),
     ("at.kpi.172", "KZ 172 · Ausländische laufende Einkünfte (EUR)"),
     ("at.kpi.174", "KZ 174 · Ausländische Überschüsse aus realisierten Wertsteigerungen (EUR)"),

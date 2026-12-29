@@ -46,6 +46,22 @@ impl<'a> Pair<'a> {
             id: r.get(id),
         })
     }
+
+    /// A shared transaction hash can pay multiple wallets. Match on the
+    /// wallet named on the side that moved, keeping its name out of normalized rows.
+    pub fn wallet_event(self, label: &str, from: &str, to: &str) -> Checked<Event> {
+        if !from.is_empty() && !to.is_empty() && from != to {
+            return Err(ACCOUNT);
+        }
+        let wallet = match (&self.incoming, &self.outgoing) {
+            (Some(_), None) => to,
+            (None, Some(_)) => from,
+            _ if from.is_empty() => to,
+            _ => from,
+        };
+        self.event(label, &account_key(wallet)?)
+    }
+
     pub fn event(self, label: &str, venue: &str) -> Checked<Event> {
         let Self {
             at,

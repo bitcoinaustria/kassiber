@@ -172,6 +172,18 @@ histories! {
 }
 
 impl Source {
+    pub(super) fn filename_account(self) -> bool {
+        matches!(self, Self::ChangeTip | Self::Subscan | Self::Aptoscan)
+    }
+
+    fn has_wallet_key(self) -> bool {
+        self.filename_account()
+            || matches!(
+                self,
+                Self::Koinly | Self::Coinomi | Self::CoinTracker | Self::StakeTax
+            )
+    }
+
     pub(super) fn uses_filename(self) -> bool {
         self.provider().prepare.is_some()
     }
@@ -185,6 +197,15 @@ impl Source {
     fn decode(self, input: &Input<'_>) -> Checked<Event> {
         let provider = self.provider();
         let mut event = (provider.decode)(input)?;
+        if self.filename_account() {
+            // prepare verified that exactly this endpoint matches the reporting account.
+            let side = if event.kind == "deposit" {
+                "to"
+            } else {
+                "from"
+            };
+            event.venue = account_key(input.get(side))?;
+        }
         if let Some(check) = provider.check {
             check(input, &event)?;
         }
@@ -228,6 +249,16 @@ const KIND: &str = "unsupported transaction type or direction";
 const STATUS: &str = "unconfirmed transaction status";
 const FEE: &str = "invalid fee";
 const DATE: &str = "invalid date";
+const ACCOUNT: &str = "missing or conflicting wallet for this transaction";
+
+// Keep private wallet labels out of the normalized rows. Only the
+// account digest participates in identity and source-row matching.
+fn account_key(name: &str) -> Checked<String> {
+    if name.is_empty() {
+        return Err(ACCOUNT);
+    }
+    Ok(tax_platform::sha256(name))
+}
 
 const ZONE: &str = "choose_timezone";
 const OFFSET: &str = "_kassiber_local_offset";
@@ -503,6 +534,7 @@ pub(super) fn parse(
     super::settlement::check(&rows, owned)?;
     let mut events = Vec::with_capacity(rows.len());
     let mut referenced = BTreeSet::new();
+    let mut gemini_outputs = BTreeMap::new();
     for (i, row) in rows.iter().enumerate() {
         let input = Input {
             clock,
@@ -527,7 +559,9 @@ pub(super) fn parse(
         // An id-less export can contain two identical purchases. A
         // repeated explicit reference instead needs disambiguation before
         // it can produce a second purchase, even when the totals disagree.
-        if !event.id.is_empty() && !referenced.insert((event.venue.clone(), event.id.clone())) {
+        if (source == Source::Gemini && gemini::mixed_outputs(&input, &mut gemini_outputs))
+            || (!event.id.is_empty() && !referenced.insert((event.venue.clone(), event.id.clone())))
+        {
             return Err(AppError::new(
                 "validation",
                 format!("{} row {}: repeated transaction id", source.label(), i + 1),
@@ -577,6 +611,12 @@ pub(super) fn identify(
     }
     evidence[table_match::SOURCE_ROW] = json!(&mark[..32]);
     data["raw_json"] = json!(evidence.to_string());
+    if source.has_wallet_key() {
+        data["counterparty"] = json!(source.label());
+        if data["pricing_provider"].is_string() {
+            data["pricing_provider"] = json!(source.label());
+        }
+    }
     data["fiat_rate"] = Json::Null;
     if data.get("swap_ref").is_none() {
         let id = data["txid"].as_str().unwrap_or_default();
@@ -592,17 +632,61 @@ pub(super) fn identify(
     Ok(())
 }
 
+/// An execution or an explicit transaction output can distinguish equal
+/// movements at one instant. A bare transaction hash cannot identify an output.
+pub(super) enum Reference {
+    Execution(String),
+    Output(String),
+}
+
+impl Reference {
+    pub(super) fn of(fields: &super::Fields) -> Option<Self> {
+        let id = super::string(fields, "pricing_external_ref");
+        if id.is_empty() {
+            return None;
+        }
+        match super::string(fields, "kind").as_str() {
+            "swap" | "fee" => Some(Self::Execution(id)),
+            "buy" | "sell" if super::string(fields, "external_id").starts_with("history_") => {
+                Some(Self::Execution(id))
+            }
+            "deposit"
+                if super::string(fields, "external_id").starts_with("history_gemini:")
+                    && Self::indexed(&id) =>
+            {
+                Some(Self::Output(id))
+            }
+            _ => None,
+        }
+    }
+
+    fn indexed(id: &str) -> bool {
+        id.rsplit_once(':')
+            .is_some_and(|(hash, index)| !hash.is_empty() && index.parse::<u32>().is_ok())
+    }
+
+    pub(super) fn distinct(&self, prior: &str) -> bool {
+        match self {
+            Self::Execution(id) => !prior.is_empty() && prior != id,
+            Self::Output(id) => Self::indexed(prior) && prior != id,
+        }
+    }
+}
+
 /// Only an explicit account in the original statement distinguishes
 /// venues. The book's editable counterparty is not evidence of this.
 #[derive(Clone)]
-pub(super) struct SwapVenue(Source, String);
+pub(super) struct HistoryVenue(Source, String);
 
-impl SwapVenue {
+impl HistoryVenue {
     pub(super) fn of(fields: &super::Fields) -> Option<Self> {
         let id = super::string(fields, "external_id");
         let (prefix, _) = id.split_once(':')?;
         let source = by_name(prefix.trim_end_matches("-swap"))?;
-        if !matches!(super::string(fields, "kind").as_str(), "swap" | "fee") {
+        if !source.has_wallet_key()
+            && source != Source::BittyTax
+            && !matches!(super::string(fields, "kind").as_str(), "swap" | "fee")
+        {
             return None;
         }
         let raw: Json = serde_json::from_str(&super::string(fields, "raw_json")).ok()?;

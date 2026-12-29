@@ -78,6 +78,7 @@ fn import(app: &mut App, files: &[usize]) {
     st.runs.push(batch::Run {
         undo: "scene".into(),
         files: keys,
+        created: Default::default(),
     });
 }
 

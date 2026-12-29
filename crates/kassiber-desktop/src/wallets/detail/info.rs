@@ -396,15 +396,44 @@ pub(crate) fn rollback_warnings(plan: &Value, tk: &Tk) -> Vec<El> {
     .collect()
 }
 
-/// `ImportRunsPanel`: nothing when the connection has no file imports.
+/// Hide the panel only when there are no imports and no failed lookup.
 fn imports(app: &App, tk: &Tk) -> Option<El> {
     let batches = &app.wallets.detail.imports;
     let prices = super::originals::prices(app);
     let n = batches.len() + prices.len();
-    if n == 0 {
+    let failed = super::originals::list_failed(app);
+    if n == 0 && !failed {
         return None;
     }
     let mut list = col().w_full().px(tk.r(1.0));
+    if failed {
+        list = list.child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .center_y()
+                .gap(tk.r(0.75))
+                .child(
+                    text(t("transactions:original.listFailed"))
+                        .font(tk.txs(400.))
+                        .color(tk.muted_fg)
+                        .wrap()
+                        .shrink(),
+                )
+                .child(
+                    button(
+                        tk,
+                        "wd-originals-retry",
+                        Variant::Outline,
+                        Size::Sm,
+                        None,
+                        &t("common:actions.retry"),
+                        true,
+                    )
+                    .on_press(super::originals::retry),
+                ),
+        );
+    }
     for (i, b) in batches.iter().chain(prices).enumerate() {
         let name = s(b, "source_filename")
             .or_else(|| s(b, "source_format"))

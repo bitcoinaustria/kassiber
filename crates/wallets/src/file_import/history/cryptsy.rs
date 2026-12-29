@@ -48,7 +48,10 @@ fn check(r: &Input<'_>, event: &Event) -> Checked<()> {
     }
     let side = r.key("ordertype");
     let (base, quote) = oriented(event, &side)?;
-    total(event, quote, &side, r.get("net"))?;
+    equal(
+        &net_total(event, quote, &side)?,
+        &decimal(unsigned(r.get("net"))?)?,
+    )?;
     let price = "price";
     if r.has(price) {
         execution(base, quote, r.get(price))?;

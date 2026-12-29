@@ -143,6 +143,9 @@ pub enum StatusTone {
 #[derive(Clone, Debug, Default)]
 pub struct Quarantine {
     pub count: usize,
+    /// How many of them need an answer; the others only wait on one of these.
+    pub causes: usize,
+    /// The causes come first.
     pub rows: Vec<Value>,
 }
 
@@ -188,13 +191,53 @@ impl Quarantine {
                     | "report_quarantined"
             )
         )
-        .then(|| Quarantine {
-            count: error["details"]["count"].as_u64().unwrap_or(0) as usize,
-            rows: error["details"]["transactions"]
+        .then(|| {
+            let details = &error["details"];
+            let rows = details["transactions"]
                 .as_array()
                 .cloned()
-                .unwrap_or_default(),
+                .unwrap_or_default();
+            let number = |key: &str| details[key].as_u64().map(|n| n as usize);
+            let count = number("count").unwrap_or(rows.len());
+            Quarantine {
+                count,
+                causes: number("cause_count").unwrap_or(count).min(count),
+                rows,
+            }
         })
+    }
+
+    /// The transactions that need an answer, as far as the refusal names them.
+    pub fn named(&self) -> &[Value] {
+        &self.rows[..self.causes.min(self.rows.len())]
+    }
+
+    pub fn title(&self) -> String {
+        let named = self.named();
+        let prices = named.len() == self.causes
+            && named
+                .iter()
+                .all(|row| row["reason"].as_str() == Some("missing_spot_price"));
+        crate::i18n::tc(
+            if prices && self.causes > 0 {
+                "transactions:dashboard.export.blocked.prices"
+            } else {
+                "transactions:dashboard.export.blocked.title"
+            },
+            self.causes,
+            &[],
+        )
+    }
+
+    pub fn body(&self) -> String {
+        match self.count - self.causes {
+            0 => t("transactions:dashboard.export.blocked.body"),
+            waiting => crate::i18n::tc(
+                "transactions:dashboard.export.blocked.waiting",
+                waiting,
+                &[],
+            ),
+        }
     }
 }
 
@@ -1680,6 +1723,7 @@ fn scene_blocked(a: &mut App) {
         recovery: None,
         quarantine: Some(Quarantine {
             count: 2,
+            causes: 2,
             rows: vec![
                 json!({"transaction_id": "5f0db9cd8a1b2c3d4e5f60718293a4b5c6d7e8f9", "wallet": "Spending", "occurred_at": "2025-03-02T10:00:00Z", "reason": "missing_spot_price"}),
                 json!({"transaction_id": "ef6b457e9a8b7c6d5e4f30211203f4e5d6c7b8a9", "wallet": "Treasury", "occurred_at": "2025-04-11T08:15:00Z", "reason": "ownership_transfer_source_missing"}),
@@ -1871,6 +1915,7 @@ pub const SCENES: &[super::Scene] = &[
             recovery: None,
             quarantine: Some(Quarantine {
                 count: 2,
+                causes: 2,
                 rows: vec![
                     json!({"transaction_id": "5f0db9cd8a1b2c3d4e5f60718293a4b5c6d7e8f9", "wallet": "Spending", "occurred_at": "2025-03-02T10:00:00Z", "reason": "missing_spot_price"}),
                     json!({"transaction_id": "ef6b457e9a8b7c6d5e4f30211203f4e5d6c7b8a9", "wallet": "Treasury", "occurred_at": "2025-04-11T08:15:00Z", "reason": "ownership_transfer_source_missing"}),

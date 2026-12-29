@@ -66,13 +66,14 @@ pub struct Form {
     pub suggested_backend: String,
     pub birthday: TextEdit,
     pub core_url: TextEdit,
+    pub core_suggested: bool,
     /// "cookiefile" | "basic".
     pub core_auth: &'static str,
     pub core_cookiefile: TextEdit,
     pub core_user: TextEdit,
     pub core_pass: TextEdit,
     pub core_credential_ref: String,
-    /// The data folder `core_credential_ref` was found in, when the user picked one.
+    /// The picked Core data folder for cookie defaults and local configuration.
     pub core_folder: String,
     pub core_network: String,
     /// "wallet_source" | "existing_wallet".
@@ -125,22 +126,6 @@ pub struct Form {
     pub sync_after: bool,
 }
 
-pub const CORE_DEFAULT_RPC_URLS: [(&str, &str); 5] = [
-    ("main", "http://127.0.0.1:8332"),
-    ("test", "http://127.0.0.1:18332"),
-    ("testnet4", "http://127.0.0.1:48332"),
-    ("signet", "http://127.0.0.1:38332"),
-    ("regtest", "http://127.0.0.1:18443"),
-];
-
-pub fn core_default_url(network: &str) -> &'static str {
-    CORE_DEFAULT_RPC_URLS
-        .iter()
-        .find(|(n, _)| *n == network)
-        .map(|(_, u)| *u)
-        .unwrap_or(CORE_DEFAULT_RPC_URLS[0].1)
-}
-
 /// This computer's IANA zone, the usual source of a Bisq export (the web's
 /// `Intl.DateTimeFormat().resolvedOptions().timeZone`): `TZ` when it names a zone, else the zone
 /// `/etc/localtime` links to; empty when neither says (the owner types it).
@@ -173,6 +158,43 @@ fn zone_name(z: &str) -> String {
 }
 
 impl Form {
+    fn apply_core_binding(&mut self, binding: &Value) {
+        if let Some(network) = binding["domains"]
+            .as_array()
+            .and_then(|domains| domains.iter().find(|d| d["chain"] == "bitcoin"))
+            .and_then(|d| d["network"].as_str())
+        {
+            self.set_core_network(network);
+        }
+    }
+
+    fn core_cookie_default(&self, network: &str) -> String {
+        if self.core_folder.is_empty() {
+            crate::core_rpc::default_cookie(network)
+        } else {
+            crate::core_rpc::cookie_in(std::path::Path::new(&self.core_folder), network)
+                .to_string_lossy()
+                .into_owned()
+        }
+    }
+
+    fn set_core_network(&mut self, network: &str) {
+        if self.core_suggested {
+            self.core_auth = "cookiefile";
+        }
+        if self.core_suggested
+            || self.core_url.text.trim() == crate::core_rpc::default_url(&self.core_network)
+        {
+            self.core_url = TextEdit::new(crate::core_rpc::default_url(network));
+        }
+        if self.core_suggested
+            || self.core_cookiefile.text.trim() == self.core_cookie_default(&self.core_network)
+        {
+            self.core_cookiefile = TextEdit::new(self.core_cookie_default(network));
+        }
+        self.core_network = network.to_owned();
+    }
+
     /// `formDefaultsFor(source)`.
     pub fn defaults(src: &Source) -> Form {
         let m = meta(src.id);
@@ -186,6 +208,7 @@ impl Form {
             src.title()
         };
         let te = |s: &str| TextEdit::new(s);
+        let network = m.network.unwrap_or("main");
         Form {
             label: te(&label),
             report_provider: te(""),
@@ -194,14 +217,19 @@ impl Form {
             no_backend_selected: false,
             suggested_backend: String::new(),
             birthday: te(""),
-            core_url: te(CORE_DEFAULT_RPC_URLS[0].1),
+            core_url: te(&crate::core_rpc::default_url(network)),
+            core_suggested: false,
             core_auth: "cookiefile",
-            core_cookiefile: te(""),
+            core_cookiefile: if src.id == "bitcoin-core" {
+                te(&crate::core_rpc::default_cookie(network))
+            } else {
+                te("")
+            },
             core_user: te(""),
             core_pass: te(""),
             core_credential_ref: String::new(),
             core_folder: String::new(),
-            core_network: m.network.unwrap_or("main").to_owned(),
+            core_network: network.to_owned(),
             btcpay_csv_mode: "wallet_source",
             bull_mode: "wallet_sources",
             bull_networks: vec!["bitcoin", "liquid", "lightning"],
@@ -341,8 +369,8 @@ pub struct State {
     /// Key material removed from the address list: (private, public).
     pub purged: Option<(usize, usize)>,
     pub wasabi_connect: wasabi_connect::State,
+    pub core_binding: Option<crate::app::Ticket>,
     pub core_detection: Option<Vec<Value>>,
-    pub core_detect_pending: bool,
     pub core_detect_req: Option<(u64, Option<submit::Sent>)>,
     pub core_test: Option<CoreTest>,
     pub core_test_pending: bool,
@@ -351,7 +379,7 @@ pub struct State {
     /// Bumped whenever the coverage inputs change, so a stale probe reply is dropped.
     pub coverage_gen: u64,
     pub coverage_req: Option<(u64, Option<submit::Sent>)>,
-    /// Bumped on open/reset so stale Core detect/test replies are dropped.
+    /// Bumped on open/reset and Core edits to drop stale picker and probe replies.
     pub form_gen: u64,
     /// Hide the form while the native file chooser owns input.
     file_dialog: Option<std::sync::Arc<()>>,
@@ -392,6 +420,7 @@ pub struct SyncProgress {
     pub wallet: String,
     pub job_id: Option<String>,
     pub phase: Option<String>,
+    pub core_step: Option<&'static str>,
     pub processed: u64,
     pub total: u64,
     pub percent: f64,
@@ -730,8 +759,24 @@ fn load_reads(app: &mut App) {
 /// The web's `useEffect([selected])`: a fresh form and cleared results for `src`.
 pub fn reset_form(app: &mut App, src: &'static Source) {
     submit::dismiss_asset_preview(app);
+    let mut form = Form::defaults(src);
+    let mut core_binding = None;
+    if src.id == "bitcoin-core" {
+        let base = submit::backend_name_from_label(&form.label.text);
+        let free = crate::core_rpc::available_name(app, &base);
+        if let Some(suffix) = free.strip_prefix(&format!("{base}-")) {
+            form.label = TextEdit::new(format!("{} {suffix}", form.label.text));
+        }
+        if let Some(binding) = app.read("ui.networks.binding") {
+            form.apply_core_binding(binding);
+        } else {
+            core_binding =
+                Some(app.send_ticket("ui.networks.binding", json!({}), "wallets.add.core_binding"));
+        }
+    }
     let s = stm(app);
-    s.form = Form::defaults(src);
+    s.core_binding = core_binding;
+    s.form = form;
     s.import = Default::default();
     s.form_for = src.id;
     s.errors.clear();
@@ -750,7 +795,6 @@ pub fn reset_form(app: &mut App, src: &'static Source) {
     s.preview_req = None;
     s.wasabi_connect = Default::default();
     s.core_detection = None;
-    s.core_detect_pending = false;
     s.core_detect_req = None;
     s.core_test = None;
     s.core_test_pending = false;
@@ -776,6 +820,9 @@ pub fn reset_form(app: &mut App, src: &'static Source) {
         coinos::clear(app);
     }
     submit::apply_default_backend(app);
+    if src.id == "bitcoin-core" && st(app).core_binding.is_none() {
+        submit::detect_core(app);
+    }
 }
 
 /// A source, format or target changed: the last result and an unanswered refusal belong to the
@@ -1230,6 +1277,8 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
             && can_continue(app, src)
             && m.kind() != SetupKind::Planned
             && (!btcpay_setup || btcpay::can_submit(app))
+            && (src.id != "bitcoin-core"
+                || (!crate::shell::offline(app) && !submit::core_waiting(app)))
             && !submit::missing_backend(app)
             && !wasabi_connect::waiting(app)
             && !(m.source_format == Some("generic_ledger") && ledger_preview::blocks_submit(app))
@@ -1819,6 +1868,10 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-add-wasabi-manual", |a| {
         scene_continue(a, "wasabi");
         stm(a).form.wasabi_mode = "rpc";
+    }),
+    ("wallets-add-core-progress", |a| {
+        scene_continue(a, "bitcoin-core");
+        stm(a).core_test = Some(CoreTest::Ok(crate::core_status::sample(false)));
     }),
     ("wallets-add-bitcoin-core", |a| {
         scene_continue(a, "bitcoin-core")
@@ -2508,6 +2561,7 @@ mod tests {
                 processed: 10,
                 total: 40,
                 percent: 25.0,
+                core_step: None,
             });
             check(&mut rt_sync, "sync-progress");
             let stop = el_rect(&rt_sync, "add-cancel-scan");

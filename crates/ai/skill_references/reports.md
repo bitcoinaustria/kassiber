@@ -297,7 +297,9 @@ kassiber reports export-austrian-e1kv-csv --year 2024 --dir e1kv-2024-csv
 The JSON envelope includes the review gate, the current ausländisch /
 self-custody Kennzahl assumption, FinanzOnline summary rows, row-level
 details, Steuerbericht-style sections 1.1-4.5, and quarantine/data-quality
-notes. `reports austrian-tax-summary` and `reports export-austrian` are aliases
+notes. `data_quality.excluded_by_user` counts the transactions the user
+excluded up to the end of the tax year (absent when there are none); the
+exported files name that number on their first page. `reports austrian-tax-summary` and `reports export-austrian` are aliases
 for the same annual Austrian handoff. The CSV output contains the row-level
 detail table. The PDF lists the assumptions. The XLSX workbook
 uses an accountant-facing `Übersicht` sheet, separate numbered section tabs

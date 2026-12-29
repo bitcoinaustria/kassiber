@@ -97,7 +97,8 @@ and Poloniex check the arithmetic before booking. OKX checks the balance
 change after fees. An incoming fee deducted by the provider reduces the
 quantity acquired, including BTC. The entire cash cost belongs to that
 net quantity. For Trezor Suite, Coinomi, Volt and FatStx the sender pays
-the network fee, so it leaves the wallet receipt unchanged. Deribit’s
+the network fee, so it leaves the wallet receipt unchanged. FatStx receipts
+and incoming trades require a nonnegative incoming quantity. Deribit’s
 change in balance already includes the fee. Check any nonzero cash flow
 against the movement before the fee and reject derivatives funding.
 
@@ -127,7 +128,7 @@ The daemon imports each file twice to check that replay adds no transactions.
 | Crypto.com, Revolut, Cash App, PayPal, Easy Crypto, Bittylicious, Circle, Uphold, Paxful | Explicit purchases and supported sales or movements. Crypto.com purchases require a cash debit and a crypto receipt. Native Amount is only a reporting value. No balance or tax value substitutes for a missing execution leg. |
 | Binance.US, KuCoin, FTX, Coinfloor, qTrade, Cryptsy, Liquid, Hotbit, Kinesis, sFOX, Poloniex | Selected fills with distinct currencies and explicit fee conventions. Binance.US spot buys require a positive base and negative quote amount. Sales reverse both signs. Spot only. No guessed split of concatenated symbols. |
 | Changelly | Completed exchanges with both currencies, the amount sent, the net amount received and fees in the received asset. |
-| Gemini, Blockchain.com and Blockchain.com Exchange | Gemini uses signed asset columns. Blockchain.com reports the received currency first even on sales. Its exchange has separate transfer records. |
+| Gemini, Blockchain.com and Blockchain.com Exchange | Gemini uses signed asset columns and distinguishes deposits by transaction hash and output index when both are present. Blockchain.com reports the received currency first even on sales. Its exchange has separate transfer records. |
 | Bybit, Bittrex, HitBTC, MEXC, OKX, LBank, WhiteBIT, BloFin, TradeOgre, TradeSatoshi, Cryptopia, Gate.io, Mercatox, Gravity, Coinmetro, CoinCorner, CEX.IO | Selected funding and movement layouts. Some have only a deposit or only a withdrawal layout. No order book or derivatives inference. |
 | BlockFi, Nexo, Celsius, SwissBorg, CoinList, Voyager, BnkToTheFuture | Selected rewards, interest and movement types. BlockFi and Nexo also have explicit two-sided trades. Loan or collateral events need review. |
 | Robinhood, Wirex, Volt, GateHub, ChangeTip | Crypto transfers only. Wirex has a positional direction column. GateHub handles XRP payments. A ChangeTip report requires the exact username as described below. |
@@ -141,7 +142,8 @@ The daemon imports each file twice to check that replay adds no transactions.
   in the comment. HitBTC transfers need a transaction hash. Gravity funding
   must cross the system account in the stated direction. Bybit's QTY layout
   uses Description and leaves derivatives-account transfers for review.
-- Coinbase Prime deposit titles identify staking rewards. Fee refunds and
+- Coinbase Prime deposit titles identify staking rewards. Withdrawals whose
+  titles identify a payment or adjustment count as spending. Fee refunds and
   Hotbit maker rebates need review. Cryptsy limit orders include fees in
   purchase costs and deduct them from sale proceeds.
 - Coinfloor, qTrade, Liquid, Kinesis and sFOX orders and Paxful purchases
@@ -150,8 +152,11 @@ The daemon imports each file twice to check that replay adds no transactions.
 - Kinesis and Paxful accept unambiguous thousands groups such as
   `20,000.00`. A lone `1,234` needs review. Paxful currency symbols and
   LBank quantity suffixes must match their currency columns.
-- sFOX uses the numeric GMT offset in OrderDate. WhiteBIT accepts UTC
-  between the date and time in Updated At.
+- sFOX uses the numeric GMT offset in OrderDate. Its independently rounded
+  order total may differ from the principal adjusted for fees by one unit
+  of the total's last decimal place, capped at 0.00000001 quote units and
+  0.1% of the calculated total. The principal and fees determine the booking.
+- WhiteBIT accepts UTC between the date and time in Updated At.
 
 ### Other recognized statements
 
@@ -169,7 +174,9 @@ offers no crypto column mapping for them.
 - Aptoscan and Subscan need a single exported address in the base name.
   Exactly one endpoint must match in every row. ChangeTip omits the
   reporting username. The local convention `changetip_user=<handle>.csv`
-  supplies it explicitly and the match is case-sensitive.
+  supplies it explicitly and the match is case-sensitive. Kassiber uses a
+  digest of the matching endpoint to distinguish accounts. Identical file
+  contents alone cannot identify the wallet for these reports.
 - Revolut, Bitcoin Core, Electrum, legacy Trezor, Neon Wallet and Volt use
   the system zone for local wall clocks. On Unix a copied `/etc/localtime` also works.
   If the zone is unavailable, Smart Import asks for the exporting computer's
@@ -179,7 +186,15 @@ offers no crypto column mapping for them.
   convention. The original row keeps its offset for later highlighting.
 - All history readers operate on the selected file. A swap and its fees
   belong to the account named in the export. Equal trades at the same
-  instant in different named accounts remain separate. Repeated explicit
+  instant in different named accounts remain separate. BittyTax's Wallet
+  also distinguishes deposits and withdrawals. Trades with distinct execution
+  IDs remain separate even for identical fills at one instant. Repeated explicit
   references within an account need review. Identical rows without references
   keep their occurrence counts. Changed quantities, unknown actions and
   ambiguous headers cannot cause a partial file to be committed on drop.
+- Koinly and CoinTracker require a single wallet for each transaction.
+  Receipts use the receiving wallet and withdrawals use the sending wallet.
+  Coinomi requires the account name. Native StakeTax rows require a
+  nonempty `wallet_address`. A batch transaction can pay several distinct
+  wallets under the same transaction ID. Kassiber uses a digest of the
+  name, ID or address for matching and shows the provider as the counterparty.
