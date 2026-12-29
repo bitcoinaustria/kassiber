@@ -4546,6 +4546,8 @@ fn history_filename_accounts_route_equal_tips_and_both_sides_of_one_transfer() {
 #[test]
 fn history_wallets_keep_equal_swaps_and_batch_receipts_separate() {
     for (first, legs) in [
+        ("Type,Buy Quantity,Buy Asset,Sell Quantity,Sell Asset,Fee Quantity,Fee Asset,Wallet,Timestamp\nDeposit,1,BTC,,,,,private-A,2024-01-03 12:00:00 +0000\n", 1),
+        ("Type,Buy Quantity,Buy Asset,Sell Quantity,Sell Asset,Fee Quantity,Fee Asset,Wallet,Timestamp\nTrade,1,BTC,20000,EUR,,,private-A,2024-01-03 12:00:00 +0000\n", 1),
         ("Date,Type,Sending Wallet,Receiving Wallet,Sent Amount,Sent Currency,Received Amount,Received Currency,Fee Amount,Fee Currency\n2024-01-03,trade,private-A,private-A,2000,USDC,1,ETH,0.01,BNB\n", 3),
         ("AccountName,Value,Symbol,Fees,InternalTransfer,TransactionID,Time(ISO8601-UTC)\nprivate-A,1,BTC,0,false,same-batch,2024-01-03T10:00:00Z\n", 1),
     ] {
@@ -4560,6 +4562,18 @@ fn history_wallets_keep_equal_swaps_and_batch_receipts_separate() {
         }
         assert_eq!(counted(&desk).0, legs * 2);
     }
+}
+
+#[test]
+fn simultaneous_coinbase_pro_fills_keep_distinct_trade_ids() {
+    let first = include_str!("../../../docs/exchanges/samples/coinbasepro/coinbasepro-buy.csv");
+    let second = first.replace("example", "second");
+    let desk = fresh_book();
+    let receipt = one_by_one(&desk, &[first, &second]);
+    assert_eq!(receipt["imported"], 1, "{receipt}");
+    assert!(waiting(&desk).is_empty());
+    assert_eq!(one_by_one(&desk, &[&second, first])["imported"], 0);
+    assert_eq!(counted(&desk).0, 2);
 }
 
 #[test]

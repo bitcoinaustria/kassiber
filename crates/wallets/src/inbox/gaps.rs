@@ -372,7 +372,7 @@ fn stored(conn: &Connection, filter: &str, scope: &str) -> Result<Vec<Theirs>, A
                     CASE WHEN (t.kind IN ('swap','fee') AND t.external_id GLOB 'history_*')
                         OR t.external_id GLOB 'history_coinomi:*' OR t.external_id GLOB 'history_koinly:*'
                         OR t.external_id GLOB 'history_changetip:*' OR t.external_id GLOB 'history_subscan:*'
-                        OR t.external_id GLOB 'history_aptoscan:*'
+                        OR t.external_id GLOB 'history_aptoscan:*' OR t.external_id GLOB 'history_bittytax:*'
                         THEN t.raw_json END AS raw_json,
                     t.occurred_at,t.direction,t.asset,t.amount,t.fee,t.kind,
                     t.counterparty,t.amount_includes_fee,t.pricing_external_ref,w.kind AS wallet_kind
@@ -587,8 +587,7 @@ fn told_by_tables(
             let named = kind.and_then(exchange).or_else(|| exchange(&account));
             if kind.is_none() {
                 let venue = HistoryVenue::of(fields);
-                let execution = matches!(string(fields, "kind").as_str(), "swap" | "fee")
-                    || string(fields, "external_id").starts_with("history_kucoin:");
+                let execution = super::super::history::execution(fields);
                 if venue.is_some() || (execution && !account.is_empty()) {
                     let reference = if execution {
                         string(fields, "pricing_external_ref")
