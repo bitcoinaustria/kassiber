@@ -186,6 +186,29 @@ fn swap_references_and_leg_ids_follow_the_account_across_reordered_exports() {
 }
 
 #[test]
+fn blockchair_scopes_batch_references_only_to_the_reported_account() {
+    let header = "Tx number,Effect,Ticker,Amount fiat (USD),Asset rate (USD),Date,Transaction hash,Affected address/xpub";
+    let parse = |rows: &str| read(Source::Blockchair, &format!("{header}\n{rows}\n"));
+    let first = "1,1,BTC,20000,20000,2024-01-03,batch,private-A";
+    let second = first.replace("private-A", "private-B");
+    let both = parse(&format!("{first}\n{second}")).unwrap();
+    assert_eq!(both.len(), 2);
+    assert_ne!(both[0].data["txid"], both[1].data["txid"]);
+    for (row, single) in both.iter().zip([first, second.as_str()]) {
+        assert_eq!(row.data["txid"], parse(single).unwrap()[0].data["txid"]);
+        assert_eq!(row.data["counterparty"], "Blockchair");
+        assert!(!row.data.to_string().contains("private-"));
+    }
+    let facts: Json = serde_json::from_str(both[0].data["raw_json"].as_str().unwrap()).unwrap();
+    let cells = |s: &str| s.split(',').map(str::to_owned).collect::<Vec<_>>();
+    let matches = |s| same_event(Source::Blockchair, &cells(header), &cells(s), &facts);
+    assert!(matches(first));
+    assert!(!matches(&second));
+    assert!(parse(&format!("{first}\n{first}")).is_err());
+    assert!(parse(&first.replace("private-A", " ")).is_err());
+}
+
+#[test]
 fn staketax_batch_references_are_scoped_to_the_reporting_address() {
     let header = "timestamp,tx_type,received_amount,received_currency,sent_amount,sent_currency,fee,fee_currency,exchange,wallet_address,txid";
     let parse = |rows: &str| read(Source::StakeTax, &format!("{header}\n{rows}\n"));

@@ -152,7 +152,11 @@ impl Source {
         self.filename_account()
             || matches!(
                 self,
-                Self::Koinly | Self::Coinomi | Self::CoinTracker | Self::StakeTax
+                Self::Koinly
+                    | Self::Coinomi
+                    | Self::CoinTracker
+                    | Self::StakeTax
+                    | Self::Blockchair
             )
     }
 
