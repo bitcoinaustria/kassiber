@@ -102,6 +102,27 @@ fn source_funds_passes_pin_persisted_envelopes_and_all_112_tables() {
 }
 
 #[test]
+fn an_assembly_names_the_wallets_to_scan_only_when_asked() {
+    let cases = cases();
+    let case = (cases.iter())
+        .find(|case| text(case, "name") == "assemble-attestation")
+        .unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let book = Book::create(&root.path().join("book"), None).unwrap();
+    let conn = book.connection();
+    conn.execute_batch(text(case, "sql")).unwrap();
+    let mut case = case.clone();
+    let mut args = value(&case, "args").clone();
+    set(&mut args, "attestation_wallets", Value::Bool(true));
+    set(&mut case, "args", args);
+    let asked = encode(value(&outcome(conn, &case), "ok"));
+    assert!(
+        asked.contains(r#""chain_attestation_wallets":{"w":1}"#),
+        "{asked}"
+    );
+}
+
+#[test]
 fn source_funds_passes_mutation_witnesses() {
     replay(true);
 }
