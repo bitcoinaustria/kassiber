@@ -954,6 +954,11 @@ A price of 60 EUR per mBTC values 10 mBTC at 600 EUR. If a sale includes
 a crypto fee in the amount sent, the execution price applies only to the
 quantity sold. Conflicting denominations in an amount or fee block the row.
 An empty status in a named status column needs confirmation before booking.
+A plan keeps type labels in `kinds` and settlement answers in `statuses`.
+For example, `{"kinds":{"":"Deposit"},"statuses":{"":"final"}}` answers
+both questions when the type and status are blank. Use `skip` in the
+corresponding map to leave out rows with that label.
+An amount headed `Liquid Bitcoin` is denominated in LBTC.
 A note such as `Refund` does not cancel a deposit.
 
 **Asked, never assumed.** Rows stay `open` and out of the import until the plan
@@ -999,7 +1004,10 @@ finer than 1 msat in a unit other than BTC or L-BTC stays out (`amount`).
 `Ausgeführt`). Anything else Kassiber knows (`Pending`, `In Bearbeitung`,
 `Refunded`, `Cancelled`) is skipped. An unknown status, a blank or a number is
 a `label` question with the options `final` and `skip`; its `column` is the
-status column and the answer goes to `kinds`. A column mapped to a date
+status column and the answer goes to `statuses`. Older `final` answers in
+`kinds` are read as status confirmations. A `skip` in `kinds` applies only
+to the type, so an unknown status may need confirmation once more.
+A column mapped to a date
 or time can be named `Completed` or `Confirmed` without becoming a flag.
 
 A price per coin settles `fee_included` for fees in money: 0.01 x 60,000 is
@@ -1869,7 +1877,9 @@ Two rules define what leaves the device:
   values at all — no amounts, dates, counterparties, txids, filename, or local
   path — and is marked `cell_values_withheld`. The import plan and result keep
   their counts, column plan, warnings and blockers but drop the date range,
-  amounts and filename the same way. Rejected-row messages quote offending
+  amounts and filename the same way. Import history and rollback previews
+  also omit numeric edits and the type and status maps keyed by cell text.
+  Rejected-row messages quote offending
   cells, so they are reduced to a count. A provider with full access (the
   default) and a loopback provider (the strict test: `kind = local` *and* a
   loopback host, the same rule as OCR above) see the values; the local path

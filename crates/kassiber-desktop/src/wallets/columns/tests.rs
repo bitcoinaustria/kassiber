@@ -574,30 +574,32 @@ fn a_status_is_no_kind_of_entry() {
     };
     assert!(q.asks_status() && !Question::word("Ankauf").asks_status());
     settle(&mut app, &q, &json!("final"));
-    assert_eq!(st(&app).plan["kinds"]["Teilweise"], "final");
-    let answer = Answer {
-        columns: vec![
-            Column {
-                index: 0,
-                field: "type".into(),
-                ..Column::default()
-            },
-            Column {
-                index: 1,
-                field: "ignore".into(),
-                ..Column::default()
-            },
-        ],
-        rows: vec![model::Raw {
-            row: 1,
-            cells: vec!["Umbuchung".into(), "Teilweise".into()],
-        }],
-        ..Answer::default()
-    };
-    let status = |word: &str, to: &str| model::is_status(&answer, &Value::Null, word, &json!(to));
-    assert!(status("Teilweise", "final") && status("teilweise", "skip"));
-    assert!(!status("Umbuchung", "skip") && !status("Umbuchung", "Deposit"));
-    assert!(!status("Elsewhere", "skip"));
+    assert_eq!(st(&app).plan["statuses"]["Teilweise"], "final");
+    for word in ["", "Teilweise"] {
+        let status = Question::status(word);
+        let kind = Question::word(word);
+        settle(&mut app, &kind, &json!("Deposit"));
+        settle(&mut app, &status, &json!("skip"));
+        let args = sent(&app, KIND);
+        let plan = &args.last().unwrap()["plan"];
+        assert_eq!(plan["kinds"][word], "Deposit");
+        assert_eq!(plan["statuses"][word], "skip");
+        assert_eq!(model::answered(plan, &kind), Some(json!("Deposit")));
+        assert_eq!(model::answered(plan, &status), Some(json!("skip")));
+        // A stored plan can be reopened without the original sample rows.
+        for remembered in [false, true] {
+            if remembered {
+                stm(&mut app).settled.clear();
+                stm(&mut app).answer.as_mut().unwrap().rows.clear();
+            }
+            let labels: Vec<_> = settled(st(&app))
+                .into_iter()
+                .filter(|(q, _)| q.value.as_deref() == Some(word))
+                .map(|(q, to)| (q.asks_status(), to))
+                .collect();
+            assert_eq!(labels, [(false, json!("Deposit")), (true, json!("skip"))]);
+        }
+    }
 }
 
 #[test]
