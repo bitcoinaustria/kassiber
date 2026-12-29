@@ -98,6 +98,10 @@ Smart Import expands up to three questions automatically when they all fit.
 While the receipt is available, you can answer the first three directly in
 Review. **Review in Smart Import** opens the longer list without importing
 again. The receipt lists up to 50 questions per file.
+If you drop a folder again with an updated export, unanswered questions
+from the previous import stay available. Smart Import keeps up to 50
+individual questions across replaced receipts. Undoing an import also
+removes its questions.
 If the import held back more rows, a separate link opens the transaction
 review queue. Review hides this link when a fresh check confirms that
 no transactions in the book still have review status. The original receipt

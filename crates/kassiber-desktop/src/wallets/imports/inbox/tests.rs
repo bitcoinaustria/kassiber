@@ -1253,6 +1253,31 @@ fn redropping_a_folder_preserves_outstanding_receipt_questions() {
 }
 
 #[test]
+fn replacing_an_export_keeps_its_questions_until_the_import_is_undone() {
+    let mut a = half();
+    let mut answer = done(&[1], "u1");
+    answer["items"][0]["held"] = json!(1);
+    answer["items"][0]["held_rows"] = json!([{"transaction_id":"t1"}]);
+    deliver(&mut a, APPLY, answer);
+    drop_in(&mut a, &["/exports"]);
+    let mut replacement = ready(1, "bitstamp_csv");
+    replacement["digest"] = json!("changed");
+    let files = json!([replacement, ready(2, "cointracking_csv")]);
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    let question = json!({"index":2,"need":"wallet","wallets":["w1"]});
+    let first = planned(1, "bitstamp_csv", "Bitstamp", Some("made"));
+    deliver(&mut a, PLAN, plan(vec![first], vec![question]));
+    deliver(&mut a, APPLY, done(&[1], "u2"));
+    assert_eq!(held(&mut a), ["t1"]);
+    assert_eq!(st(&mut a).total().imported, 3);
+    batch::undo(&mut a);
+    deliver(&mut a, UNDO, json!({"removed":3}));
+    assert_eq!(held(&mut a), ["t1"]);
+    deliver(&mut a, UNDO, json!({"removed":3}));
+    assert!(held(&mut a).is_empty());
+}
+
+#[test]
 fn undo_remembers_a_renamed_wallet_after_redrop_replaces_its_receipt() {
     let mut a = half();
     deliver(&mut a, APPLY, done(&[1], "u1"));

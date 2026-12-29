@@ -34,6 +34,13 @@ pub(super) use scenes::*;
 const KIND: &str = "ui.wallets.inbox_preview";
 const TAG: &str = "wallets.inbox.preview";
 
+struct Earlier {
+    row: batch::Held,
+    label: String,
+    // The receipt can disappear while its import can still be undone.
+    undo: Option<String>,
+}
+
 #[derive(Default)]
 pub(super) struct State {
     picker: Option<Arc<()>>,
@@ -52,8 +59,8 @@ pub(super) struct State {
     before: Option<BTreeMap<String, Choice>>,
     /// What each imported file brought. None: it went through a setup of its own.
     results: BTreeMap<String, Option<batch::Entry>>,
-    /// Outstanding decisions from replaced receipts, independent of file keys and undo.
-    earlier: Vec<(batch::Held, String)>,
+    /// Outstanding decisions from replaced receipts, independent of file keys.
+    earlier: Vec<Earlier>,
     earlier_overflow: bool,
     /// Files of an import that was refused or undone: they wait for the user.
     stopped: BTreeSet<String>,
@@ -315,28 +322,33 @@ impl State {
         self.rows().iter().any(|i| !self.done(i))
     }
 
-    /// Replace the file list without losing pending reviews or their replies.
-    fn clear_files(&mut self) {
-        let mut earlier = std::mem::take(&mut self.earlier);
-        let mut overflow = self.earlier_overflow;
+    fn keep_questions(&mut self, entry: batch::Entry, undo: Option<String>) {
         // Keep one receipt's worth of individual actions across drops. Further
         // transactions remain available in the book's live review queue.
-        for entry in self.results.values_mut().flatten() {
-            let take = entry
-                .held_rows
-                .len()
-                .min(50_usize.saturating_sub(earlier.len()));
-            overflow |= entry.held > take;
-            earlier.extend(
-                entry
-                    .held_rows
-                    .drain(..take)
-                    .map(|row| (row, entry.label.clone())),
-            );
+        let take = entry
+            .held_rows
+            .len()
+            .min(50_usize.saturating_sub(self.earlier.len()));
+        self.earlier_overflow |= entry.held > take;
+        self.earlier
+            .extend(entry.held_rows.into_iter().take(take).map(|row| Earlier {
+                row,
+                label: entry.label.clone(),
+                undo: undo.clone(),
+            }));
+    }
+
+    /// Replace the file list without losing pending reviews or their replies.
+    fn clear_files(&mut self) {
+        for earlier in &mut self.earlier {
+            earlier.undo = None;
+        }
+        for entry in std::mem::take(&mut self.results).into_values().flatten() {
+            self.keep_questions(entry, None);
         }
         *self = Self {
-            earlier,
-            earlier_overflow: overflow,
+            earlier: std::mem::take(&mut self.earlier),
+            earlier_overflow: self.earlier_overflow,
             answering: std::mem::take(&mut self.answering),
             ..Self::default()
         };
@@ -931,14 +943,31 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
     }
     // Replaying identical bytes skips previously imported transactions.
     // Keep their outstanding decisions until answered or undone.
-    st.results.retain(|key, entry| {
-        !again.contains(key)
-            || entry.as_ref().is_some_and(|entry| entry.held > 0)
-                && preview
-                    .files
-                    .iter()
-                    .any(|item| item.digest.as_ref() == Some(key))
-    });
+    let present: BTreeSet<_> = preview
+        .files
+        .iter()
+        .filter(|i| i.candidate())
+        .map(Item::key)
+        .collect();
+    for key in again {
+        let Some(Some(entry)) = st.results.remove(&key) else {
+            continue;
+        };
+        if entry.held == 0 {
+            continue;
+        }
+        if present.contains(&key) {
+            st.results.insert(key, Some(entry));
+        } else {
+            let undo = st
+                .runs
+                .iter()
+                .rev()
+                .find(|run| run.files.contains(&key))
+                .map(|run| run.undo.clone());
+            st.keep_questions(entry, undo);
+        }
+    }
     st.preview = Some(preview);
     if let Some(table) = &table {
         st.tables.insert(table.digest.clone(), table.name.clone());
