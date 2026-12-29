@@ -341,15 +341,23 @@ fn list_changed(rc: &State) -> bool {
     })
 }
 
+/// The shown result belongs to another list and no check of the new one follows by itself: the
+/// list is empty, its check failed, or a server's answers would be lost.
+fn outdated(rc: &State) -> bool {
+    let empty = rc.input.text.trim().is_empty() && rc.csv_text.is_none();
+    let verified = (rc.report.as_ref()).is_some_and(|r| r["summary"]["verified_on_chain"] == true);
+    let tried = (rc.typed.as_ref())
+        .is_some_and(|(input, since)| since.is_infinite() && *input == input_of(rc));
+    list_changed(rc) && (empty || verified || (tried && !rc.checking))
+}
+
 /// Checks a changed list again once typing stops, each list once. A result verified on chain
 /// stays until the user asks, since that took a server's answers.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     const REST: f64 = 0.6;
     let clock = app.clock;
     let rc = st(app);
-    let verified = |v: &Value| v["summary"]["verified_on_chain"] == true;
-    if !list_changed(rc) || rc.checking || rc.verifying || rc.report.as_ref().is_some_and(verified)
-    {
+    if !list_changed(rc) || rc.checking || rc.verifying || outdated(rc) {
         return false;
     }
     let now = input_of(rc);
@@ -1383,8 +1391,7 @@ fn results_column(
         .py(tk.r(0.75))
         .gap(tk.r(0.5))
         .border_sides([1.0, 0.0, 0.0, 0.0], tk.border);
-    // Any other changed list is checked again by itself.
-    if list_changed(rc) && sum["verified_on_chain"] == true {
+    if outdated(rc) {
         foot = foot.child(
             text(t("review:reconcile.listChanged"))
                 .font(tk.txs(500.0))
@@ -1587,7 +1594,7 @@ mod tests {
         assert!(!poll(&mut a, tx), "nothing changed");
         for typed in ["one t", "one tw", "one two"] {
             a.review.rc.input = TextEdit::new(typed);
-            assert!(!poll(&mut a, tx));
+            assert!(!poll(&mut a, tx) && !outdated(&a.review.rc));
             a.clock += 0.3;
         }
         assert_eq!(checks(&a), 0);
@@ -1597,14 +1604,17 @@ mod tests {
         // It failed: the same list is not checked over and over.
         a.review.rc.checking = false;
         a.clock += 10.0;
-        assert!(!poll(&mut a, tx));
+        assert!(!poll(&mut a, tx) && outdated(&a.review.rc), "it says so");
+        // Without a list there is nothing to check, and the old result is still shown.
+        a.review.rc.input = TextEdit::new("");
+        assert!(!poll(&mut a, tx) && outdated(&a.review.rc));
         // What a server answered stays until the user asks again.
         a.review.rc.report = Some(json!({"summary": {"verified_on_chain": true}}));
         a.review.rc.input = TextEdit::new("three");
         a.clock += 10.0;
         assert!(!poll(&mut a, tx));
         a.clock += 10.0;
-        assert!(!poll(&mut a, tx));
+        assert!(!poll(&mut a, tx) && outdated(&a.review.rc));
     }
 
     /// The daemon must get the address itself, whatever the page draws.
