@@ -255,6 +255,78 @@ fn a_parked_tab_keeps_no_bytes_and_payment_hashes_offer_none() {
 }
 
 #[test]
+fn original_restore_refreshes_other_tabs_in_the_same_batch_without_opening_them() {
+    use crate::txdetail::{activate, originals};
+    let list = "ui.attachments.import_sources";
+    let restore = "ui.attachments.restore_original";
+    let mut a = app();
+    a.detail.tabs.push(TabSlot {
+        parked: None,
+        pinned: true,
+    });
+    for (id, batch) in [("sibling", "b"), ("unrelated", "other"), ("loading", "b")] {
+        let mut tab = app().detail.open.take().unwrap();
+        tab.record.as_mut().unwrap()["id"] = json!(id);
+        let to = tab.target(Value::Null);
+        a.detail.tabs.push(TabSlot {
+            parked: Some(tab),
+            pinned: true,
+        });
+        originals::read(&mut a, &to);
+        if id != "loading" {
+            let request = a
+                .pending
+                .iter()
+                .find(|(_, (_, k, _))| k == list)
+                .unwrap()
+                .0
+                .clone();
+            drop_answers(&mut a);
+            answer(
+                &mut a,
+                &request,
+                list,
+                json!({"encrypted":true,"sources":[
+                    {"name":"old.csv","batch":batch,"sha256":"old","saved":false}
+                ]}),
+            );
+            a.pump();
+        }
+    }
+    let serial = a.detail.open.as_ref().unwrap().serial;
+    originals::request(
+        &mut a,
+        serial,
+        restore,
+        &json!({"batch":"b","sha256":"old"}),
+        json!({"path":"old.csv"}),
+    );
+    let request = a
+        .pending
+        .iter()
+        .find(|(_, (_, k, _))| k == restore)
+        .unwrap()
+        .0
+        .clone();
+    activate(&mut a, 1);
+    a.sent.clear();
+    drop_answers(&mut a);
+    answer(&mut a, &request, restore, json!({"saved":true}));
+    a.pump();
+    let mut reads: Vec<_> = a
+        .sent
+        .iter()
+        .map(|(kind, args)| {
+            assert_eq!(kind, list);
+            assert_eq!(args["expected_scope"], a.expected_scope());
+            args["transaction"].as_str().unwrap()
+        })
+        .collect();
+    reads.sort();
+    assert_eq!(reads, ["loading", "row", "sibling"]);
+}
+
+#[test]
 fn original_restore_survives_refresh_but_cannot_follow_a_book_switch() {
     use crate::txdetail::originals;
     let restore = "ui.attachments.restore_original";

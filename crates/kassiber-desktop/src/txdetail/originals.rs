@@ -19,14 +19,19 @@ const PREVIEW: &str = "ui.attachments.preview_original";
 const SAVE: &str = "ui.attachments.export_evidence";
 const RESTORE: &str = "ui.attachments.restore_original";
 
+struct Restore {
+    ticket: Ticket,
+    batch: String,
+    preview_hash: Option<String>,
+}
+
 #[derive(Default)]
 pub(super) struct State {
     list: Value,
     reading: Option<Ticket>,
     preview: Option<Ticket>,
     pending: Option<Ticket>,
-    restore: Option<Ticket>,
-    restoring: Option<String>,
+    restore: Option<Restore>,
     expanded: bool,
     reveal: bool,
     selected: Option<usize>,
@@ -46,7 +51,9 @@ impl State {
         self.preview = None;
         // The daemon may already be writing. Keep its ticket so completion
         // refreshes the list, but forget the request to open the result.
-        self.restoring = None;
+        if let Some(restore) = &mut self.restore {
+            restore.preview_hash = None;
+        }
         self.reveal = false;
         true
     }
@@ -59,9 +66,31 @@ impl State {
 }
 pub(super) fn read(app: &mut App, to: &Target) {
     let args = json!({"transaction":to.tx,"expected_scope":app.expected_scope()});
-    let ticket = app.send_ticket(LIST, args, TAG);
+    let ticket = app.send_independent(LIST, args, TAG).1;
     if let Some(o) = super::panel_mut(app, to) {
         o.originals.reading = Some(ticket);
+    }
+}
+
+// Restoring a batch changes the source list of every linked transaction.
+// Replace pending reads too, since they can still return the old list.
+fn refresh_siblings(app: &mut App, panel: u64, batch: &str) {
+    let targets: Vec<_> = app
+        .detail
+        .open
+        .iter()
+        .chain(app.detail.tabs.iter().filter_map(|tab| tab.parked.as_ref()))
+        .filter(|o| o.serial != panel && o.same_book_scope(app) && o.id().is_some())
+        .filter(|o| {
+            o.originals.reading.is_some()
+                || o.originals.list["sources"]
+                    .as_array()
+                    .is_some_and(|files| files.iter().any(|f| f["batch"] == batch))
+        })
+        .map(|o| o.target(Value::Null))
+        .collect();
+    for target in targets {
+        read(app, &target);
     }
 }
 
@@ -103,11 +132,10 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
         .chain(app.detail.tabs.iter().filter_map(|tab| tab.parked.as_ref()))
         .find(|o| {
             (match r.kind.as_str() {
-                PREVIEW => &o.originals.preview,
-                RESTORE => &o.originals.restore,
-                _ => &o.originals.pending,
+                PREVIEW => o.originals.preview.as_ref(),
+                RESTORE => o.originals.restore.as_ref().map(|restore| &restore.ticket),
+                _ => o.originals.pending.as_ref(),
             })
-            .as_ref()
             .is_some_and(|ticket| ticket.answers(app))
         })
     else {
@@ -132,16 +160,21 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
         return;
     }
     let restoring = if r.kind == RESTORE {
-        st.restore = None;
+        let restore = st.restore.take().unwrap();
+        let preview = restore.preview_hash.filter(|_| st.expanded);
         if !active {
-            st.restoring = None;
             st.close();
-            if same_book && r.error.is_none() {
+        }
+        if same_book && r.error.is_none() {
+            refresh_siblings(app, to.panel, &restore.batch);
+            if !active {
                 read(app, &to);
             }
+        }
+        if !active {
             return;
         }
-        st.restoring.take().filter(|_| st.expanded)
+        preview
     } else {
         st.pending = None;
         if !visible {
@@ -161,6 +194,7 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
             None,
         );
     } else if r.kind == RESTORE {
+        let st = &mut super::panel_mut(app, &to).unwrap().originals;
         // The user just located the original. Open its matching record
         // without asking them to find the file again in the list.
         let restored = restoring.and_then(|hash| {
@@ -219,8 +253,11 @@ pub(super) fn request(app: &mut App, serial: u64, kind: &str, item: &Value, extr
         return;
     }
     if kind == RESTORE {
-        st.restore = Some(ticket);
-        st.restoring = item["sha256"].as_str().map(str::to_owned);
+        st.restore = Some(Restore {
+            ticket,
+            batch: item["batch"].as_str().unwrap_or_default().to_owned(),
+            preview_hash: item["sha256"].as_str().map(str::to_owned),
+        });
     } else {
         st.pending = Some(ticket);
     }
