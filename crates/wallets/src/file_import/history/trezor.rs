@@ -21,31 +21,29 @@ fn prepare(name: &str, table: &mut [Vec<String>]) -> Checked<()> {
 
 fn decode(r: &Input<'_>) -> Checked<Event> {
     let context = r.get(context::CONTEXT);
-    let (at, kind, amount, charge, id) = {
-        let kind = match r.key("tx type").as_str() {
-            "in" => "deposit",
-            "out" => "withdrawal",
-            _ => return Err(KIND),
-        };
-        let total = river::abs(decimal(r.get("tx total"))?).map_err(|_| AMOUNT)?;
-        let raw = unsigned(r.get("value"))?;
-        let PriceNumber::Finite(delta) =
-            river::arithmetic(&total, &decimal(raw)?, '-').map_err(|_| FEE)?
-        else {
-            return Err(FEE);
-        };
-        if delta.is_negative() || kind == "deposit" && !delta.is_zero() {
-            return Err(FEE);
-        }
-        let fee = fee(&delta.to_fixed_string().map_err(|_| FEE)?, context)?;
-        let stamp = format!("{} {}", r.get("date"), r.get("time"));
-        (
-            r.local_time(&stamp)?,
-            kind,
-            leg(raw, context)?,
-            fee,
-            "tx id",
-        )
+    let inbound = match r.key("tx type").as_str() {
+        "in" => true,
+        "out" => false,
+        _ => return Err(KIND),
     };
-    legacy::movement(&at, kind == "deposit", amount, charge).map(|event| event.reference(r.get(id)))
+    let PriceNumber::Finite(signed) = decimal(r.get("tx total"))? else {
+        return Err(AMOUNT);
+    };
+    if signed.is_zero() || signed.is_positive() != inbound {
+        return Err(AMOUNT);
+    }
+    let total = PriceNumber::Finite(signed.copy_abs());
+    let raw = unsigned(r.get("value"))?;
+    let PriceNumber::Finite(delta) =
+        river::arithmetic(&total, &decimal(raw)?, '-').map_err(|_| FEE)?
+    else {
+        return Err(FEE);
+    };
+    if delta.is_negative() || inbound && !delta.is_zero() {
+        return Err(FEE);
+    }
+    let charge = fee(&delta.to_fixed_string().map_err(|_| FEE)?, context)?;
+    let stamp = format!("{} {}", r.get("date"), r.get("time"));
+    legacy::movement(&r.local_time(&stamp)?, inbound, leg(raw, context)?, charge)
+        .map(|event| event.reference(r.get("tx id")))
 }
