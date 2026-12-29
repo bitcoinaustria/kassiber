@@ -4432,6 +4432,7 @@ fn history_swaps_distinguish_venues_before_matching_equal_legs_and_fees() {
 #[test]
 fn history_wallets_keep_equal_swaps_and_batch_receipts_separate() {
     for (first, legs) in [
+        ("Date,Type,Transaction ID,Received Quantity,Received Currency,Sent Quantity,Sent Currency,Fee Amount,Fee Currency,Received Wallet,Sent Wallet\n2024-01-03,RECEIVE,same-batch,1,BTC,,,,,private-A,\n", 1),
         ("Date,Type,Sending Wallet,Receiving Wallet,Sent Amount,Sent Currency,Received Amount,Received Currency,Fee Amount,Fee Currency\n2024-01-03,trade,private-A,private-A,2000,USDC,1,ETH,0.01,BNB\n", 3),
         ("AccountName,Value,Symbol,Fees,InternalTransfer,TransactionID,Time(ISO8601-UTC)\nprivate-A,1,BTC,0,false,same-batch,2024-01-03T10:00:00Z\n", 1),
     ] {

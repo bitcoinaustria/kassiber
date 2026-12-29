@@ -183,7 +183,9 @@ offers no crypto column mapping for them.
   references within an account need review. Identical rows without references
   keep their occurrence counts. Changed quantities, unknown actions and
   ambiguous headers cannot cause a partial file to be committed on drop.
-- Koinly must identify one wallet for each transaction. Coinomi requires
-  the account name, including for receipts in a shared batch transaction.
+- Koinly and CoinTracker require a single wallet for each transaction.
+  Receipts use the receiving wallet and withdrawals use the sending wallet.
+  Coinomi requires the account name. A batch transaction can pay several
+  distinct wallets under the same transaction ID.
   Kassiber uses a digest of the name or wallet ID for matching and shows
   the provider as the counterparty.
