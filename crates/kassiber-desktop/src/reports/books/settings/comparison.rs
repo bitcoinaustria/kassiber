@@ -165,6 +165,9 @@ pub(crate) fn show_tab(a: &mut App, tab: Tab) {
     if !a.reports.books.submitting && form(a).preview.is_none() {
         a.reports.books.popup = None;
         form(a).tab = tab;
+        if tab == Tab::Sale {
+            sale::ask_again(a);
+        }
     }
 }
 
