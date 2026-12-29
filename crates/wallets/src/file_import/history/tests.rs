@@ -161,6 +161,23 @@ fn swap_references_and_leg_ids_follow_the_account_across_reordered_exports() {
 }
 
 #[test]
+fn staketax_batch_references_are_scoped_to_the_reporting_address() {
+    let header = "timestamp,tx_type,received_amount,received_currency,sent_amount,sent_currency,fee,fee_currency,exchange,wallet_address,txid";
+    let parse = |rows: &str| read(Source::StakeTax, &format!("{header}\n{rows}\n"));
+    let first = "2024-01-03,TRANSFER,1,ATOM,,,,,Wallet,private-A,batch";
+    let second = first.replace("private-A", "private-B");
+    let both = parse(&format!("{first}\n{second}")).unwrap();
+    assert_eq!(both.len(), 2);
+    assert_ne!(both[0].data["txid"], both[1].data["txid"]);
+    for row in &both {
+        assert_eq!(row.data["counterparty"], "StakeTax");
+        assert!(!row.data.to_string().contains("private-"));
+    }
+    assert!(parse(&format!("{first}\n{first}")).is_err());
+    assert!(parse(&first.replace("private-A", "")).is_err());
+}
+
+#[test]
 fn cointracker_references_belong_to_the_wallet_on_the_reported_side() {
     let header = "Date,Type,Transaction ID,Received Quantity,Received Currency,Sent Quantity,Sent Currency,Fee Amount,Fee Currency,Received Wallet,Sent Wallet";
     for row in [

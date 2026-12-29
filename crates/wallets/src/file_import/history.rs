@@ -149,7 +149,11 @@ impl Source {
     }
 
     fn has_wallet_key(self) -> bool {
-        self.filename_account() || matches!(self, Self::Koinly | Self::Coinomi | Self::CoinTracker)
+        self.filename_account()
+            || matches!(
+                self,
+                Self::Koinly | Self::Coinomi | Self::CoinTracker | Self::StakeTax
+            )
     }
 
     pub(super) fn uses_filename(self) -> bool {
