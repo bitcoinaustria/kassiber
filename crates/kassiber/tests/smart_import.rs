@@ -1139,6 +1139,29 @@ fn a_later_version_keeps_the_stored_price_and_every_exclusion() {
 }
 
 #[test]
+fn a_chain_hash_alone_cannot_identify_a_receipt_across_wallets() {
+    for time in ["10:00:00", "11:00:00"] {
+        let desk = fresh_book();
+        let hash = "ab".repeat(32);
+        add_wallet(&desk, "sync", "Synced", "descriptor");
+        received(&desk, &hash, "sync", "2025-01-02T10:00:00Z", 10_000_000_000);
+        let csv = format!("Operation Date,Currency Ticker,Operation Type,Operation Amount,Operation Fees,Operation Hash,Account Name\n2025-01-02T{time}Z,BTC,IN,0.10,0,{hash},Second\n");
+        let path = folder(&desk, &[&csv]);
+        let receipt = import(&desk, json!([path]), json!([{"index":1,"wallet":"new"}]));
+        assert_eq!(receipt["items"][0]["held"], 1, "{receipt}");
+        assert_eq!(counted(&desk), (1, 10_000_000_000));
+        let held = waiting(&desk);
+        assert_eq!(held.len(), 1);
+        let answer = ask(
+            &desk,
+            "ui.transactions.metadata.update",
+            &json!({"transaction":held[0],"excluded":false,"keep_other":true}),
+        );
+        assert_eq!(counted(&desk), (2, 20_000_000_000), "{answer}");
+    }
+}
+
+#[test]
 fn shared_chain_hash_does_not_merge_different_ledger_accounts_across_wallets() {
     let desk = fresh_book();
     let a = format!("Operation Date,Currency Ticker,Operation Type,Operation Amount,Operation Fees,Operation Hash,Account Name\n2025-01-02T10:00:00Z,BTC,IN,0.10,0,{},Main Account\n","a".repeat(64));

@@ -541,7 +541,11 @@ fn told_by_tables(
     // its own wallet the import finds it, in another one it is told already,
     // however its columns were read.
     let mut marks = BTreeMap::<String, Vec<(String, String)>>::new();
+    let mut movements_by_id = BTreeMap::new();
     if kind.is_none() {
+        for row in &theirs {
+            movements_by_id.insert(&row.id, &row.movement);
+        }
         let wallets: BTreeSet<&String> = theirs.iter().map(|row| &row.wallet).collect();
         for wallet in wallets {
             for (mark, ids) in table_match::same_source_rows(conn, wallet)? {
@@ -559,13 +563,18 @@ fn told_by_tables(
         if let Some((wallet, id)) = row {
             answered.insert(id.clone());
             if wallet != own {
-                let repeats = vec![id];
+                // A remapping of the same cells may still need review, but a
+                // different asset or direction must never displace this row.
+                let matches = movements_by_id.get(&id).is_some_and(|prior| {
+                    prior.asset == string(fields, "asset")
+                        && prior.direction == string(fields, "direction")
+                });
                 found.insert(
                     *at,
                     Told {
                         wallet,
-                        repeats,
-                        reason: REPEATS,
+                        repeats: if matches { vec![id] } else { Vec::new() },
+                        reason: if matches { REPEATS } else { OTHER_AMOUNT },
                         same_withdrawal: false,
                         swap: false,
                     },

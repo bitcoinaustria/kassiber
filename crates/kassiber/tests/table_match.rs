@@ -464,6 +464,73 @@ fn coins_that_were_sent_on_are_no_repeat() {
 }
 
 #[test]
+fn equal_cells_under_different_asset_headers_do_not_replace_each_other() {
+    let desk = book();
+    for asset in ["BTC", "ETH"] {
+        let text = format!("Date,Type,Amount {asset}\n2025-01-03,Deposit,0.12\n");
+        let path = file(&desk, &format!("{asset}.csv"), &text);
+        let done = drop(
+            &desk,
+            &[&path],
+            json!([{"index":1,"wallet":"new","label":asset,"columns":{}}]),
+        );
+        assert_eq!(done["imported"], 1, "{done}");
+        assert_eq!(done["items"][0]["held"], Value::Null, "{done}");
+    }
+    let assets: i64 = desk
+        .connection()
+        .query_row(
+            "SELECT count(DISTINCT asset) FROM transactions WHERE excluded=0",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(assets, 2);
+}
+
+#[test]
+fn reviewing_a_remapped_asset_cannot_exclude_the_original_asset() {
+    let desk = book();
+    let path = file(
+        &desk,
+        "coins.csv",
+        "Date,Type,Amount\n2025-01-03,Deposit,0.12\n",
+    );
+    let mut plan = ask(&desk, MATCH, &json!({"source_file":path}))["data"]["plan"].clone();
+    for asset in ["BTC", "ETH"] {
+        plan["columns"][2]["unit"] = json!(asset);
+        let done = drop(
+            &desk,
+            &[&path],
+            json!([{"index":1,"wallet":"new","label":asset,"columns":plan}]),
+        );
+        assert_eq!(done["imported"], 1, "{done}");
+    }
+    let id: String = desk
+        .connection()
+        .query_row(
+            "SELECT id FROM transactions WHERE asset='ETH' AND excluded=1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let result = ask(
+        &desk,
+        "ui.transactions.metadata.update",
+        &json!({"transaction":id,"excluded":false}),
+    );
+    let distinct: i64 = desk
+        .connection()
+        .query_row(
+            "SELECT count(DISTINCT asset) FROM transactions WHERE excluded=0",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(distinct, 2, "{result}");
+}
+
+#[test]
 fn matched_tickers_set_a_new_wallet_scope_and_respect_an_existing_one() {
     let desk = book();
     let table = file(
