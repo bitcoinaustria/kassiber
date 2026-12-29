@@ -16,7 +16,7 @@ offline. The desktop imports eligible files on drop and offers Undo.
 The CLI requires confirmation. After a changed import the desktop loads
 [missing prices from Kraken](price-history.md) automatically when online.
 
-- [Smart Import file histories](../exchanges/history.md#implemented-coverage),
+- [Smart Import file histories](../exchanges/history.md#8-implemented-coverage),
   including BittyTax transaction records, Coinbase retail activity, Coinbase
   Pro fills, Crypto.com, Koinly, CoinTracker, Exodus and Trezor Suite
 - generic JSON / CSV transaction files
@@ -232,8 +232,10 @@ under **Imports** opens the same table from the first record. The preview
 uses up to nine rows at a time, shortens long cells and never executes
 formulas. It requires a supported table of at most 32 MiB, 200,000 CSV
 rows or 50,000 workbook rows, 512 columns and two million CSV cells.
-A workbook needs one nonempty visible sheet. Larger archived files can
-still be saved from transaction details using the download action.
+The preview can identify a single visible provider table alongside a notes
+sheet. Custom workbooks need one nonempty visible sheet. If the file list
+cannot load, **Retry** in connection details requests it again. Larger
+archived files can still be saved from transaction details.
 
 Only regular, hashed files up to 256 MiB qualify. API traffic, inline input,
 JSON, wallet backups and files containing recognized signing material or
@@ -942,6 +944,22 @@ The figures go through the same normalizer as the template.
 An explicit total stays a total regardless of the implied exchange rate.
 Received and sent amounts can carry a fiat or crypto unit. An invalid amount
 on either side blocks the row, even in a one-row export.
+For a BTC/EUR purchase the received side is BTC and the sent side is EUR.
+A sale reverses those sides. The pair, currency and amounts must agree.
+A separate total must match the cash side or the principal before an
+explicitly included fee. A negative execution price blocks the row.
+If the fee has no unit, the matcher asks which side paid it. Answering
+whether the amount includes the fee does not settle its currency.
+A price of 60 EUR per mBTC values 10 mBTC at 600 EUR. If a sale includes
+a crypto fee in the amount sent, the execution price applies only to the
+quantity sold. Conflicting denominations in an amount or fee block the row.
+An empty status in a named status column needs confirmation before booking.
+A plan keeps type labels in `kinds` and settlement answers in `statuses`.
+For example, `{"kinds":{"":"Deposit"},"statuses":{"":"final"}}` answers
+both questions when the type and status are blank. Use `skip` in the
+corresponding map to leave out rows with that label.
+An amount headed `Liquid Bitcoin` is denominated in LBTC.
+A note such as `Refund` does not cancel a deposit.
 
 **Asked, never assumed.** Rows stay `open` and out of the import until the plan
 answers:
@@ -986,7 +1004,10 @@ finer than 1 msat in a unit other than BTC or L-BTC stays out (`amount`).
 `Ausgeführt`). Anything else Kassiber knows (`Pending`, `In Bearbeitung`,
 `Refunded`, `Cancelled`) is skipped. An unknown status, a blank or a number is
 a `label` question with the options `final` and `skip`; its `column` is the
-status column and the answer goes to `kinds`. A column mapped to a date
+status column and the answer goes to `statuses`. Older `final` answers in
+`kinds` are read as status confirmations. A `skip` in `kinds` applies only
+to the type, so an unknown status may need confirmation once more.
+A column mapped to a date
 or time can be named `Completed` or `Confirmed` without becoming a flag.
 
 A price per coin settles `fee_included` for fees in money: 0.01 x 60,000 is
@@ -1856,7 +1877,9 @@ Two rules define what leaves the device:
   values at all — no amounts, dates, counterparties, txids, filename, or local
   path — and is marked `cell_values_withheld`. The import plan and result keep
   their counts, column plan, warnings and blockers but drop the date range,
-  amounts and filename the same way. Rejected-row messages quote offending
+  amounts and filename the same way. Import history and rollback previews
+  also omit numeric edits and the type and status maps keyed by cell text.
+  Rejected-row messages quote offending
   cells, so they are reduced to a count. A provider with full access (the
   default) and a loopback provider (the strict test: `kind = local` *and* a
   loopback host, the same rule as OCR above) see the values; the local path

@@ -16,11 +16,12 @@ pub struct Plan {
     pub(super) header_row: Option<usize>,
     pub(super) columns: Vec<(usize, Field, Option<String>)>,
     /// Row labels by their normalized text: a ledger Type, or `None` to skip.
-    /// A status is answered here as well, by [`FINAL`] or `None`.
     pub(super) kinds: BTreeMap<String, (String, Option<&'static str>)>,
+    /// A status can have the same text as a type, including the empty string.
+    pub(super) statuses: BTreeMap<String, (String, bool)>,
     pub(super) date_order: Option<Order>,
     pub(super) decimal: Option<char>,
-    pub(super) timezone: Option<String>,
+    pub(in crate::file_import) timezone: Option<String>,
     pub(super) no_type: Option<NoType>,
     pub(super) amount_includes_fee: Option<bool>,
     // Numeric corrections apply to one exact export only, never its successors.
@@ -144,17 +145,34 @@ impl Plan {
                         plan.column(column)?;
                     }
                 }
-                "kinds" => {
+                "kinds" | "statuses" => {
                     for (label, kind) in value.as_object().ok_or_else(|| invalid(key))? {
-                        let kind =
-                            match kind.as_str().ok_or_else(|| invalid(key))? {
+                        let answer = kind.as_str().ok_or_else(|| invalid(key))?;
+                        let normalized = ledger::key(label);
+                        // Older plans put final in kinds. A skip in kinds alone
+                        // cannot establish that an unknown status was reviewed.
+                        if key == "statuses" || answer == FINAL {
+                            let keep = match answer {
+                                FINAL => true,
+                                "skip" => false,
+                                _ => return Err(invalid("statuses needs final or skip")),
+                            };
+                            if plan
+                                .statuses
+                                .insert(normalized, (label.clone(), keep))
+                                .is_some_and(|(_, prior)| prior != keep)
+                            {
+                                return Err(invalid("conflicting status answers"));
+                            }
+                        } else {
+                            let kind = match answer {
                                 "skip" => None,
-                                FINAL => Some(FINAL),
                                 kind => Some(ledger_type(kind).ok_or_else(|| {
                                     invalid("kinds needs a ledger Type or \"skip\"")
                                 })?),
                             };
-                        plan.kinds.insert(ledger::key(label), (label.clone(), kind));
+                            plan.kinds.insert(normalized, (label.clone(), kind));
+                        }
                     }
                 }
                 "date_order" => {
@@ -189,7 +207,7 @@ impl Plan {
         if plan.repair.is_some()
             && object
                 .keys()
-                .any(|k| !matches!(k.as_str(), "repair" | "corrections"))
+                .any(|k| !matches!(k.as_str(), "repair" | "corrections" | "timezone"))
         {
             return Err(invalid("provider repair cannot remap columns"));
         }
@@ -269,6 +287,9 @@ impl Plan {
                 .collect();
             out["corrections"] = json!({"digest":self.digest,"cells":cells});
         }
+        if let Some(zone) = &self.timezone {
+            out["timezone"] = json!(zone);
+        }
         if self.repair.is_some() {
             return out;
         }
@@ -297,14 +318,19 @@ impl Plan {
                     .collect(),
             );
         }
+        if !self.statuses.is_empty() {
+            out["statuses"] = Json::Object(
+                self.statuses
+                    .values()
+                    .map(|(label, keep)| (label.clone(), json!(if *keep { FINAL } else { "skip" })))
+                    .collect(),
+            );
+        }
         if let Some(order) = self.date_order {
             out["date_order"] = json!(order.as_str());
         }
         if let Some(decimal) = self.decimal {
             out["decimal"] = json!(decimal.to_string());
-        }
-        if let Some(zone) = &self.timezone {
-            out["timezone"] = json!(zone);
         }
         if let Some(no_type) = self.no_type {
             out["no_type"] = json!(match no_type {
@@ -331,6 +357,9 @@ impl Plan {
         };
         for (label, kind) in &earlier.kinds {
             plan.kinds.entry(label.clone()).or_insert(kind.clone());
+        }
+        for (label, status) in &earlier.statuses {
+            plan.statuses.entry(label.clone()).or_insert(status.clone());
         }
         plan.date_order = plan.date_order.or(earlier.date_order);
         plan.decimal = plan.decimal.or(earlier.decimal);

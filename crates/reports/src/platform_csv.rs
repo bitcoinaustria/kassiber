@@ -249,11 +249,11 @@ pub(super) fn table(
         if (wallets.is_empty() || wallets.iter().any(|w| w.id == text(&row,"wallet_id"))) && contains(range,&text(&row,"occurred_at"),true)? { blocking.push(row); }
     }
     if !blocking.is_empty() {
+        let mut details = vec![("wallet", s(scope(&wallets)))];
+        details.extend(held::details(conn, &id, blocking)?);
         return Err(AppError::new("transaction_export_quarantined", "This export is blocked by quarantined transactions.")
             .with_hint("Resolve or exclude every quarantined transaction in this scope, then process journals again. The target tool would otherwise receive a guessed event.")
-            .with_details(dict([("wallet",s(scope(&wallets))), ("count",Value::Int(blocking.len().into())), ("transactions",Value::List(blocking.iter().take(20).map(|r| dict([
-                ("transaction_ref",value(r,"transaction_id").clone()), ("transaction_id",value(r,"external_id").clone()), ("wallet",value(r,"wallet").clone()), ("occurred_at",value(r,"occurred_at").clone()), ("reason",value(r,"reason").clone())
-            ])).collect()))])));
+            .with_details(dict(details)));
     }
     let wallet = if wallets.len() == 1 {
         Some(wallets[0].id.as_str())

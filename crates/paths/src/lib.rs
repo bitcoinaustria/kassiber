@@ -1,7 +1,27 @@
 //! Read-only path resolution. No mkdir, legacy migration, catalog refresh, or
 //! settings rewrite occurs here. Explicit bootstrap belongs to kassiber-store.
+/// Bytes available to the current user on the volume holding an existing directory.
+pub fn available_bytes(path: &std::path::Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        let v = nix::sys::statvfs::statvfs(path).ok()?;
+        let n = u128::from(v.blocks_available()) * u128::from(v.fragment_size());
+        u64::try_from(n).ok()
+    }
+    #[cfg(windows)]
+    {
+        windows::available_local_bytes(path)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 pub mod bitcoin_core;
 pub mod core_storage;
+pub mod desktop_package;
 pub mod document;
 pub mod durable;
 mod error;

@@ -255,6 +255,52 @@ fn a_parked_tab_keeps_no_bytes_and_payment_hashes_offer_none() {
 }
 
 #[test]
+fn original_restore_survives_refresh_but_cannot_follow_a_book_switch() {
+    use crate::txdetail::originals;
+    let restore = "ui.attachments.restore_original";
+    for changed_book in [false, true] {
+        let mut a = app();
+        let serial = a.detail.open.as_ref().unwrap().serial;
+        let start = |a: &mut App| {
+            originals::request(
+                a,
+                serial,
+                restore,
+                &json!({"batch":"b","sha256":"old"}),
+                json!({"path":"old.csv"}),
+            )
+        };
+        start(&mut a);
+        let id = a
+            .pending
+            .iter()
+            .find(|(_, (_, kind, _))| kind == restore)
+            .unwrap()
+            .0
+            .clone();
+        let before = a.sent.len();
+        a.book_generation += 1;
+        if changed_book {
+            a.detail.open.as_mut().unwrap().scope =
+                Some(json!({"workspace_id":"other","profile_id":"p"}));
+        }
+        drop_answers(&mut a);
+        answer(&mut a, &id, restore, json!({}));
+        a.pump();
+        if changed_book {
+            assert_eq!(a.sent.len(), before);
+            continue;
+        }
+        assert_eq!(a.sent.len(), before + 1);
+        assert_eq!(a.sent.last().unwrap().0, "ui.attachments.import_sources");
+        a.detail.open.as_mut().unwrap().generation = Some(a.book_generation);
+        start(&mut a);
+        assert_eq!(a.sent.len(), before + 2);
+        assert_eq!(a.sent.last().unwrap().0, restore);
+    }
+}
+
+#[test]
 fn import_original_expands_in_place_and_drops_private_rows_on_lock() {
     use crate::txdetail::originals;
     fn deliver(a: &mut App, kind: &str, data: Value) {
@@ -401,6 +447,61 @@ fn import_original_expands_in_place_and_drops_private_rows_on_lock() {
     assert!(rt.find("txd-src-save-0").is_some());
     assert!(rt.find("txd-src-find-0").is_none());
     rt.click("txd-src-toggle");
+    for privacy in [Privacy::HideAmounts, Privacy::HideAll] {
+        let item = json!({"name":"old.csv","batch":"b","sha256":"old","saved":false});
+        rt.update(|a, _| {
+            let to = a.detail.open.as_ref().unwrap().target(Value::Null);
+            originals::read(a, &to);
+            deliver(
+                a,
+                "ui.attachments.import_sources",
+                json!({"encrypted":true,"sources":[item]}),
+            );
+        });
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        rt.click("txd-src-toggle");
+        rt.frame(1. / 60.);
+        assert!(rt.find("txd-src-find-0").is_some());
+        rt.update(|a, _| {
+            let serial = a.detail.open.as_ref().unwrap().serial;
+            let before = a.sent.len();
+            for path in ["old.csv", "second.csv"] {
+                originals::request(
+                    a,
+                    serial,
+                    "ui.attachments.restore_original",
+                    &item,
+                    json!({"path":path}),
+                );
+            }
+            assert_eq!(a.sent.len(), before + 1);
+            a.prefs.privacy = privacy;
+            deliver(a, "ui.attachments.restore_original", json!({}));
+            assert_eq!(a.sent.len(), before + 2);
+            assert_eq!(a.sent.last().unwrap().0, "ui.attachments.import_sources");
+            deliver(
+                a,
+                "ui.attachments.import_sources",
+                json!({"encrypted":true,"sources":[
+                    {"name":"old.csv","batch":"b","sha256":"old","saved":true},
+                    {"name":"other.csv","batch":"b","sha256":"other","saved":true}
+                ]}),
+            );
+        });
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        assert!(rt.find("txd-src-toggle").is_none());
+        rt.update(|a, _| a.prefs.privacy = Privacy::Normal);
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        assert!(rt.find("txd-src-list").is_none());
+        rt.click("txd-src-toggle");
+        rt.frame(1. / 60.);
+        assert!(rt.find("txd-src-save-0").is_some());
+        assert!(rt.find("txd-src-find-0").is_none());
+        rt.click("txd-src-toggle");
+    }
     rt.update(|a, _| {
         let to = a.detail.open.as_ref().unwrap().target(Value::Null);
         originals::read(a, &to);

@@ -60,6 +60,9 @@ impl Decision {
 
     /// The refusal where one file is imported by name and cannot be asked.
     pub(super) fn error(&self) -> AppError {
+        if self.need == "rows" && self.reason == "limit" {
+            return gaps::comparison_limit();
+        }
         if self.need == "overlap" {
             return AppError::new(
                 "import_changed_rows",
@@ -102,7 +105,11 @@ impl From<Decision> for Hold {
 }
 impl From<AppError> for Hold {
     fn from(error: AppError) -> Self {
-        Self::Fail(error)
+        if error.code == gaps::COMPARISON_LIMIT {
+            Self::Ask(Decision::new("rows", "limit"))
+        } else {
+            Self::Fail(error)
+        }
     }
 }
 
@@ -216,7 +223,16 @@ impl Planner<'_> {
             .take_reading(scope)
             .map_err(|error| Hold::Ask(Decision::refused(&error)))?;
         let records = &reading.records;
-        let found = target::evidence(self.conn, self.profile, file.format, digest, records)?;
+        let mut found = target::evidence(self.conn, self.profile, file.format, records)?;
+        // A filename can change the reporting account or the asset of identical bytes.
+        if !matches!(file.format, Format::History(source) if source.uses_filename()) {
+            found.wallets.extend(target::same_bytes(
+                self.conn,
+                self.profile,
+                file.format,
+                digest,
+            )?);
+        }
         Ok(Read { reading, found })
     }
 

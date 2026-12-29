@@ -234,18 +234,21 @@ fn questions(s: &State) -> Vec<&model::Question> {
 fn settled(s: &State) -> Vec<(model::Question, Value)> {
     let open = questions(s);
     let waits = |q: &model::Question| open.iter().any(|o| o.id == q.id);
-    let words = s.plan["kinds"].as_object().into_iter().flatten();
-    let words = words.map(|(word, to)| {
-        let own = s.settled.iter().find(|q| q.is_about(word));
-        let status = |a| model::is_status(a, &s.plan, word, to);
-        let q = own.cloned().unwrap_or_else(|| {
-            if s.answer.as_ref().is_some_and(status) {
-                model::Question::status(word)
-            } else {
-                model::Question::word(word)
-            }
-        });
-        (q, to.clone())
+    let words = ["kinds", "statuses"].into_iter().flat_map(|key| {
+        s.plan[key]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(move |(word, to)| {
+                let own = s.settled.iter().find(|q| {
+                    q.kind == "label" && q.label_map() == key && q.value.as_ref() == Some(word)
+                });
+                let q = own.cloned().unwrap_or_else(|| match key {
+                    "statuses" => model::Question::status(word),
+                    _ => model::Question::word(word),
+                });
+                (q, to.clone())
+            })
     });
     let others = s.settled.iter().filter(|q| q.kind != "label");
     let others = others.filter_map(|q| Some((q.clone(), model::answered(&s.plan, q)?)));

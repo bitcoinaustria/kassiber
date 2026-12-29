@@ -1,6 +1,6 @@
 //! Shared building blocks: the card surface, icon buttons, pills, chips and the privacy blur.
 
-use rune::{Color, El, Icon, Shadow, TextStyle, col, el, icon, row, text};
+use rune::{Color, El, Icon, LineCap, Shadow, Shape, TextStyle, canvas, col, el, icon, row, text};
 
 use crate::gpu::Privacy;
 use crate::theme::{Tk, Tone};
@@ -984,4 +984,39 @@ pub fn button_gallery(app: &crate::app::App) -> El {
             )
     };
     row().w_full().child(half(false)).child(half(true))
+}
+
+/// A progress ring, `d` across: the track, the arc from twelve o'clock (`None`: no arc, the
+/// proportion hidden).
+pub(crate) fn progress_ring(tk: &Tk, d: f32, progress: Option<f64>, ink: Color) -> El {
+    let w = (d * 0.11).clamp(2.0, 9.0);
+    let r = (d - w) / 2.0;
+    let c = d / 2.0;
+    let arc = |from: f32, to: f32| -> Vec<[f32; 2]> {
+        let n = ((to - from).abs() / std::f32::consts::TAU * 96.0)
+            .ceil()
+            .max(2.0) as usize;
+        (0..=n)
+            .map(|i| from + (to - from) * i as f32 / n as f32)
+            .map(|a| [c + r * a.cos(), c + r * a.sin()])
+            .collect()
+    };
+    let top = -std::f32::consts::FRAC_PI_2;
+    let mut shape = Shape::new().stroke_with(
+        arc(top, top + std::f32::consts::TAU),
+        true,
+        w,
+        LineCap::Round,
+        tk.fg.alpha(if tk.dark { 0.12 } else { 0.09 }),
+    );
+    if let Some(p) = progress.filter(|p| *p > 0.0) {
+        shape = shape.stroke_with(
+            arc(top, top + std::f32::consts::TAU * p.min(1.0) as f32),
+            false,
+            w,
+            LineCap::Round,
+            ink,
+        );
+    }
+    canvas(shape).size(d, d).inert().a11y_hidden()
 }

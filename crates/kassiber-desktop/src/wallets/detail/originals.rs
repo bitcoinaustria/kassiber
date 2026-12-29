@@ -23,6 +23,7 @@ pub(super) struct State {
     scope: Value,
     sources: Vec<Value>,
     prices: Vec<Value>,
+    list_failed: bool,
     ticket: Option<Ticket>,
     selected: Option<usize>,
     page: Value,
@@ -32,6 +33,7 @@ fn active(app: &App) -> bool {
     let d = &app.wallets.detail;
     d.encrypted
         && !app.locked
+        && !super::switching_book(app)
         && !app.prefs.hide_sensitive()
         && d.tab == Tab::Details
         && crate::wallets::route_id(app).as_deref() == Some(d.wallet.as_str())
@@ -71,7 +73,11 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
     let st = &mut app.wallets.detail.originals;
     st.ticket = None;
     if r.kind == LIST {
-        st.sources = r.data["sources"].as_array().cloned().unwrap_or_default();
+        let Some(sources) = r.data["sources"].as_array().filter(|_| r.error.is_none()) else {
+            st.list_failed = true;
+            return;
+        };
+        st.sources = sources.clone();
         // One later export can cover several runs. Show that file once.
         let mut seen = std::collections::BTreeSet::new();
         st.prices = st
@@ -86,6 +92,18 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
     } else {
         st.failed = r.error.is_some();
         st.page = r.data.clone();
+    }
+}
+
+pub(super) fn list_failed(app: &App) -> bool {
+    let st = &app.wallets.detail.originals;
+    st.list_failed && active(app) && st.scope == app.expected_scope()
+}
+
+pub(super) fn retry(app: &mut App) {
+    if list_failed(app) {
+        app.wallets.detail.originals = State::default();
+        poll(app);
     }
 }
 
@@ -213,7 +231,7 @@ pub(super) fn view(app: &App, tk: &Tk, b: &Value, i: usize) -> Option<El> {
     if st.failed {
         return Some(
             panel.child(
-                text(t("transactions:original.failed"))
+                text(t("transactions:original.previewUnavailable"))
                     .font(tk.txs(400.))
                     .color(tk.muted_fg),
             ),
@@ -263,7 +281,7 @@ pub(super) fn view(app: &App, tk: &Tk, b: &Value, i: usize) -> Option<El> {
         let key = if st.page["empty"] == true {
             "connections:inbox.emptyExport"
         } else {
-            "transactions:original.failed"
+            "transactions:original.previewUnavailable"
         };
         return Some(panel.child(text(t(key)).font(tk.txs(400.)).color(tk.muted_fg)));
     }
@@ -296,6 +314,18 @@ pub(super) fn scene(app: &mut App) {
             "rows":[{"number":2,"cells":["2026-01-02","deposit","ETH","2.00","0","2.00"]},
                     {"number":3,"cells":["2026-02-02","trade","ETH","-0.8","0.001","1.199"]},
                     {"number":4,"cells":["2026-02-02","trade","EUR","1500","2","1498"]}]}),
+        ..Default::default()
+    };
+}
+
+/// A price-only connection may have no direct imports to reveal a failed read.
+pub(super) fn retry_scene(app: &mut App) {
+    scene(app);
+    let d = &mut app.wallets.detail;
+    d.imports.clear();
+    d.originals = State {
+        scope: d.originals.scope.take(),
+        list_failed: true,
         ..Default::default()
     };
 }
@@ -336,6 +366,9 @@ mod tests {
             .clone()
     }
     fn deliver(a: &mut App, id: String, kind: &str, data: Value) {
+        deliver_result(a, id, kind, data, None);
+    }
+    fn deliver_result(a: &mut App, id: String, kind: &str, data: Value, error: Option<String>) {
         a.pending.remove(&id);
         a.deliver_as(
             TAG,
@@ -343,12 +376,49 @@ mod tests {
             Reply {
                 kind: kind.into(),
                 data,
-                error: None,
+                error,
                 error_detail: Value::Null,
                 elapsed: Default::default(),
             },
         );
     }
+    #[test]
+    fn failed_source_lists_wait_for_retry_even_without_direct_imports() {
+        for error in [None, Some("read failed".to_owned())] {
+            let mut a = book();
+            a.wallets.detail.imports.clear();
+            assert!(poll(&mut a));
+            let id = pending(&a, LIST);
+            let data = if error.is_some() {
+                json!({"sources":[]})
+            } else {
+                Value::Null
+            };
+            deliver_result(&mut a, id, LIST, data, error);
+            assert!(list_failed(&a));
+            assert!(!poll(&mut a));
+            let before = a.sent.len();
+            a.prefs.privacy = Privacy::HideAmounts;
+            assert!(!list_failed(&a));
+            retry(&mut a);
+            assert_eq!(a.sent.len(), before);
+            a.prefs.privacy = Privacy::Normal;
+            retry(&mut a);
+            retry(&mut a);
+            assert!(!list_failed(&a));
+            assert_eq!(a.sent.len(), before + 1);
+            let id = pending(&a, LIST);
+            deliver(
+                &mut a,
+                id,
+                LIST,
+                json!({"sources":[{"batch":"b","sha256":"one","prices":true}]}),
+            );
+            assert_eq!(prices(&a).len(), 1);
+            assert!(!poll(&mut a));
+        }
+    }
+
     #[test]
     fn linked_prices_need_no_direct_import_and_disappear_with_privacy() {
         let mut a = book();

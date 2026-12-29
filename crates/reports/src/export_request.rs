@@ -216,16 +216,7 @@ fn quarantines(
         "Final report export is blocked by quarantined transactions.",
     )
     .with_hint("Resolve or exclude them, then process journals again. A quarantined transaction is missing from the figures, and later cost basis builds on it.")
-    .with_details(dict([
-        ("count", Value::Int(blocking.len().into())),
-        ("transactions", Value::List(blocking.iter().take(20).map(|r| dict([
-            ("transaction_ref", value(r, "transaction_id").clone()),
-            ("transaction_id", value(r, "external_id").clone()),
-            ("wallet", value(r, "wallet").clone()),
-            ("occurred_at", value(r, "occurred_at").clone()),
-            ("reason", value(r, "reason").clone()),
-        ])).collect())),
-    ])))
+    .with_details(dict(held::details(conn, &text(profile, "id"), blocking)?)))
 }
 pub(super) fn wallet_args(kind: &str, args: &Value) -> Result<Value> {
     let wallets = value(args, "wallets");
@@ -1670,6 +1661,111 @@ mod tests {
         written("austrian_e1kv_xlsx", r#"{"year":2025}"#);
         undated("missing_price");
         refused("austrian_e1kv_xlsx", r#"{"year":2024}"#);
+    }
+
+    /// One missing price can hold back everything after it: the refusal says
+    /// so and names the cause first, wherever it falls in time.
+    #[test]
+    fn a_refusal_names_the_cause_before_the_rows_waiting_on_it() {
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
+        let conn = book.connection();
+        conn.execute_batch(include_str!("../tests/data/book.sql"))
+            .unwrap();
+        conn.execute_batch(
+            r#"UPDATE profiles SET tax_country='at' WHERE id='p';
+            UPDATE journal_quarantines SET reason='missing_spot_price';
+            UPDATE transactions SET occurred_at='2024-12-30T12:00:00Z' WHERE id='out';
+            INSERT INTO journal_quarantines(transaction_id,workspace_id,profile_id,reason,detail_json,created_at) VALUES
+             ('out','ws','p','transfer_pair_dependency_blocked','{"blocked_by_transaction_ids":["no-tax"]}','fixed'),
+             ('earn','ws','p','missing_spot_price','{}','fixed');"#,
+        )
+        .unwrap();
+        let refusal = |year: i64| {
+            let args = dict([("year", Value::Int(year.into()))]);
+            let error = execute(
+                conn,
+                "ui.reports.export_austrian_e1kv_pdf",
+                &args,
+                root.path(),
+                &Fixed,
+            )
+            .unwrap_err();
+            assert_eq!(error.code, "report_quarantined");
+            let details = error.details.unwrap();
+            let named: Vec<_> = artifact_csv::list(value(&details, "transactions"))
+                .iter()
+                .map(|row| text(row, "transaction_ref"))
+                .collect();
+            (
+                int(&details, "count"),
+                value(&details, "cause_count").clone(),
+                named.join(" "),
+            )
+        };
+        assert_eq!(
+            refusal(2025),
+            (3, Value::Int(2.into()), "earn no-tax out".into())
+        );
+        // The cause is dated after this year, so the row stands for itself.
+        assert_eq!(refusal(2024), (1, Value::Null, "out".into()));
+    }
+
+    /// The form says how many transactions the user left out, up to its last
+    /// day. Duplicates Kassiber set aside are no gap and stay unmentioned.
+    #[test]
+    fn the_austrian_form_counts_what_the_user_left_out() {
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
+        let conn = book.connection();
+        conn.execute_batch(include_str!("../tests/data/book.sql"))
+            .unwrap();
+        conn.execute_batch("UPDATE profiles SET tax_country='at' WHERE id='p'")
+            .unwrap();
+        let (workspace, profile) =
+            kassiber_setup::references::scope(conn, &dict::<&str>([])).unwrap();
+        let shown = |year: i64| {
+            let args = dict([("year", Value::Int(year.into()))]);
+            let model = austrian_pdf::model(conn, &workspace, &profile, &args, &Fixed).unwrap();
+            let count = value(
+                value(value(&model, "report"), "data_quality"),
+                "excluded_by_user",
+            )
+            .clone();
+            let line = report_design::austrian(&model).sections[0]
+                .blocks
+                .iter()
+                .find_map(|block| match block {
+                    report_design::Block::Facts(facts) => {
+                        facts.iter().find(|fact| fact.key == "excluded_by_user")
+                    }
+                    _ => None,
+                })
+                .map(|fact| format!("{}: {}", fact.label, fact.display.clone().unwrap()));
+            (count, line)
+        };
+        // The book's excluded row was left out without the user.
+        assert_eq!(shown(2026), (Value::Null, None));
+        let edit = |id: &str, transaction: &str, reason: &str| {
+            conn.execute_batch(&format!(
+                "UPDATE transactions SET excluded=1 WHERE id='{transaction}';
+                 INSERT INTO transaction_edit_events(id,workspace_id,profile_id,transaction_id,source,reason,changed_at) VALUES('{id}','ws','p','{transaction}','gui','{reason}','fixed');
+                 INSERT INTO transaction_edit_fields(id,event_id,field,before_value,after_value) VALUES('f{id}','{id}','excluded','false','true')"
+            ))
+            .unwrap()
+        };
+        edit("1", "no-tax", "Not mine");
+        edit("2", "out", "Set aside: transaction in counts instead");
+        assert_eq!(shown(2024), (Value::Null, None));
+        for year in [2025, 2026] {
+            assert_eq!(
+                shown(year),
+                (
+                    Value::Int(1.into()),
+                    Some(format!("Vom Nutzer ausgeschlossen: 1 (bis 31.12.{year})"))
+                )
+            );
+        }
     }
 
     #[test]

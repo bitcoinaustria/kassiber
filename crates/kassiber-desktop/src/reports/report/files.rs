@@ -195,7 +195,7 @@ fn export_actions(app: &App, tk: &Tk, fmt: Fmt, title: &str, enabled: bool) -> E
     if let Some(button) = super::print::inline_action(app, tk, enabled && !saved) {
         return actions.child(button);
     }
-    let enabled = enabled && !super::print::single_names(app);
+    let enabled = enabled && !super::print::single_names(app) && !super::print::refused(app);
     let label = if saved {
         "reports:print.done"
     } else if fmt.pdf_preview().is_some() {
@@ -1357,18 +1357,14 @@ pub(in crate::reports) fn quarantine_notice(
                         .grow(1.0)
                         .min_w(0.0)
                         .child(
-                            text(tc(
-                                "transactions:dashboard.export.blocked.title",
-                                q.count,
-                                &[],
-                            ))
-                            .font(tk.tsm(500.0))
-                            .color(tk.fg)
-                            .wrap()
-                            .w_full(),
+                            text(q.title())
+                                .font(tk.tsm(500.0))
+                                .color(tk.fg)
+                                .wrap()
+                                .w_full(),
                         )
                         .child(
-                            text(t("transactions:dashboard.export.blocked.body"))
+                            text(q.body())
                                 .font(tk.txs(400.0).lh(tk.r(1.25)))
                                 .color(tk.muted_fg)
                                 .wrap()
@@ -1386,7 +1382,7 @@ pub(in crate::reports) fn quarantine_notice(
                 })),
         );
     let mut list = col().w_full().gap(tk.r(0.25));
-    for tx in q.rows.iter().take(5) {
+    for tx in q.named().iter().take(5) {
         let id = tx["transaction_id"]
             .as_str()
             .filter(|s| !s.is_empty())
@@ -1434,11 +1430,11 @@ pub(in crate::reports) fn quarantine_notice(
         );
     }
     c = c.child(list);
-    if q.count > 5 {
+    if q.causes > 5 {
         c = c.child(
             text(tc(
                 "transactions:dashboard.export.blocked.more",
-                q.count - 5,
+                q.causes - 5,
                 &[],
             ))
             .font(tk.txs(400.0))

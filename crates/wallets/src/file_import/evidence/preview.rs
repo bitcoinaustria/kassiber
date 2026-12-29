@@ -12,16 +12,28 @@ fn table(bytes: &[u8], format: Format) -> Result<Table, AppError> {
     let mut rows = Vec::new();
     if bytes.starts_with(b"PK\x03\x04") {
         let book = workbook::Workbook::spreadsheet_bytes(bytes.to_vec(), ".xlsx".into())?;
-        let mut sheets = book
-            .sheets
-            .iter()
-            .filter(|s| !s.rows.is_empty() && s.state == workbook::SheetState::Visible);
-        let sheet = sheets.next().ok_or_else(unavailable)?;
-        if sheets.next().is_some() {
+        let (sheet, header) = match inbox::detect::provider_sheet(&book) {
+            Some((sheet, header, Some(reader))) if reader == format => (sheet, header),
+            _ if book.sheets.len() == 1 || format == Format::Ledger => {
+                let mut visible = book
+                    .sheets
+                    .iter()
+                    .filter(|s| !s.rows.is_empty() && s.state == workbook::SheetState::Visible);
+                let sheet = visible.next().ok_or_else(unavailable)?;
+                if visible.next().is_some() {
+                    return Err(unavailable());
+                }
+                (sheet, 1)
+            }
+            _ => return Err(unavailable()),
+        };
+        if sheet.state != workbook::SheetState::Visible
+            || sheet.kind != workbook::SheetKind::Worksheet
+        {
             return Err(unavailable());
         }
         let mut total = 0;
-        for (n, row) in &sheet.rows {
+        for (&n, row) in sheet.rows.range(header..) {
             let width = row.keys().next_back().copied().unwrap_or_default();
             total += width;
             if width > inbox::MAX_COLUMNS
@@ -37,7 +49,7 @@ fn table(bytes: &[u8], format: Format) -> Result<Table, AppError> {
                     })
                 })
                 .collect();
-            rows.push((*n, cells));
+            rows.push((n, cells));
         }
     } else {
         let (text, _) = workbook::decoded(bytes)?;

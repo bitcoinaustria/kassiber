@@ -42,7 +42,7 @@ pub struct Ui {
     /// link arrives before the first reads settle), with the app clock of the first.
     pub pending: Vec<Intent>,
     pub pending_since: Option<f64>,
-    pub update: update::State,
+    pub update: Box<update::State>,
     pub verify: verify::State,
 }
 
@@ -404,12 +404,49 @@ pub static SCENES: &[crate::app::Scene] = &[
     }),
     ("native-update-dialog", |a| {
         consent_scene(a);
-        a.native.update.update = Some(synthetic_update());
-        a.native.update.dialog = Some(update::Dialog::Available {
-            current: "0.22.78".into(),
-            latest: "0.99.0".into(),
-            url: "https://github.com/bitcoinaustria/kassiber/releases/tag/v0.99.0".into(),
-        });
+        let u = synthetic_update();
+        a.native.update.dialog = Some(update::Dialog::available(
+            &u,
+            u.latest_version.as_deref().unwrap(),
+            u.release_url.as_deref().unwrap(),
+            Some(verify::scene_installer()),
+        ));
+        a.native.update.update = Some(u);
+    }),
+    ("native-update-plain", |a| {
+        scene(a, "native-update-dialog");
+        a.reads.insert(
+            "status".into(),
+            crate::scene_reply(serde_json::json!({"database_encrypted": false}), None),
+        );
+    }),
+    ("native-update-changelog", |a| {
+        scene(a, "native-update-dialog");
+        update::scene(a, "changelog");
+    }),
+    ("native-update-choose", |a| {
+        scene(a, "native-update-dialog");
+        update::scene(a, "choose");
+    }),
+    ("native-update-progress", |a| {
+        scene(a, "native-update-dialog");
+        update::scene(a, "progress");
+    }),
+    ("native-update-background", |a| {
+        scene(a, "native-update-dialog");
+        update::scene(a, "background");
+    }),
+    ("native-update-ready", |a| {
+        scene(a, "native-update-dialog");
+        update::scene(a, "ready");
+    }),
+    ("native-update-mismatch", |a| {
+        scene(a, "native-update-dialog");
+        update::scene(a, "mismatch");
+    }),
+    ("native-update-interrupted", |a| {
+        scene(a, "native-update-dialog");
+        update::scene(a, "interrupted");
     }),
     ("native-update-unverified", |a| {
         consent_scene(a);
@@ -459,7 +496,7 @@ pub static SCENES: &[crate::app::Scene] = &[
             file: verify::scene_installer().replace('.', " (1)."),
             sha256: "b46be99a55a9c9d0c6d21acf2cf81ea20e819e4ca0fcafa57f75d8009abe1786".into(),
             version: "0.99.0".into(),
-            signer_fingerprint: verify::RELEASE_FINGERPRINT.into(),
+            signer_fingerprint: verify::signers()[0].fingerprint.clone(),
             built_in_key: true,
             manifest_source: "update_check".into(),
             newer_than_running: true,
@@ -540,9 +577,23 @@ fn synthetic_download() -> std::path::PathBuf {
 
 fn synthetic_update() -> update::AppUpdate {
     update::AppUpdate {
-        current_version: "0.22.78".into(),
-        latest_version: Some("0.99.0".into()),
-        release_url: Some("https://github.com/bitcoinaustria/kassiber/releases/tag/v0.99.0".into()),
+        offer_id: "a".repeat(64),
+        warning: Some(update::UpgradeWarning::Backup),
+        changelog: [
+            (update::Section::Added, "chrome:shell.changes.sampleWallet"),
+            (update::Section::Added, "chrome:shell.changes.sampleImport"),
+            (update::Section::Fixed, "chrome:shell.changes.samplePrice"),
+        ]
+        .map(|(section, key)| update::Change {
+            section,
+            text: crate::i18n::t(key),
+        })
+        .into(),
+        current_version: "1.0.0-alpha.8".into(),
+        latest_version: Some("1.0.0-alpha.9".into()),
+        release_url: Some(
+            "https://github.com/bitcoinaustria/kassiber/releases/tag/v1.0.0-alpha.9".into(),
+        ),
         update_available: true,
         prerelease: false,
         checked_at: 0,
