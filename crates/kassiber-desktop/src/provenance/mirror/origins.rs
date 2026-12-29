@@ -69,12 +69,16 @@ pub(super) struct Session {
 }
 
 fn available(app: &App) -> bool {
+    !app.provenance.mirror.loading && allowed(app)
+}
+
+/// An open comparison stays while the report above it is read again.
+fn allowed(app: &App) -> bool {
     app.route.path() == ROUTE
         && !app.locked
         && !app.busy.syncing
         && !app.switching()
         && !app.prefs.hide_sensitive()
-        && !app.provenance.mirror.loading
         && app.read("ui.profiles.snapshot").is_some()
 }
 
@@ -82,7 +86,7 @@ pub(super) fn discard_if_stale(app: &mut App) {
     let Some(s) = &app.provenance.mirror.origins else {
         return;
     };
-    if !available(app) || app.expected_scope() != s.scope {
+    if !allowed(app) || app.expected_scope() != s.scope {
         close(app);
     } else if app.book_generation != s.generation {
         reread(app);
@@ -94,7 +98,7 @@ fn reread(app: &mut App) {
     let Some(old) = st(app).origins.take() else {
         return;
     };
-    inspect(app);
+    ask(app);
     let Some(s) = &mut st(app).origins else {
         return;
     };
@@ -119,9 +123,12 @@ fn close(app: &mut App) {
 }
 
 fn inspect(app: &mut App) {
-    if !available(app) {
-        return;
+    if available(app) {
+        ask(app);
     }
+}
+
+fn ask(app: &mut App) {
     let scope = app.expected_scope();
     if !scope["workspace_id"].is_string() || !scope["profile_id"].is_string() {
         return;

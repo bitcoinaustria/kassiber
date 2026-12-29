@@ -262,8 +262,16 @@ fn a_refreshed_book_is_read_again_and_keeps_the_picked_coins() {
         s.toggle(0);
         s.picks[1].exposed = true;
     });
+    let scope = a.expected_scope().to_string();
+    st(&mut a).mounted_for = Some(scope.clone());
+    st(&mut a).book = Some(scope);
     a.book_generation += 1;
-    discard_if_stale(&mut a);
+    // As in the app: the page reads its report again at the same time.
+    let mut tx = rune::Tx::default();
+    for _ in 0..3 {
+        super::super::poll(&mut a, &mut tx);
+    }
+    assert!(a.provenance.mirror.loading);
     assert!(
         a.provenance
             .mirror
