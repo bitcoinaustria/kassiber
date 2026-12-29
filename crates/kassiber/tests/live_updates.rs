@@ -460,19 +460,24 @@ fn a_wallet_that_needs_its_whole_history_again_is_scanned_in_full() {
         VALUES('old','w','p','live',1,'[]','[]','bitcoin','signet','1','g','q','exact','2025','2025');"#,
     );
     assert_eq!(due(&mut daemon, &mut events), json!([]));
+    // What the app's assembly keeps when a case cannot follow this wallet's payments. A full
+    // scan from before that answers nothing.
+    let scanned = |id: &str, at: &str| {
+        desk.change(&format!(
+            "INSERT INTO freshness_jobs(id,profile_id,job_type,source_key,source_type,source_label,status,payload_json,created_at,updated_at)
+             VALUES('{id}','p','wallet_sync','onchain_wallet:live','onchain_wallet','Live','done','{{\"force_full\":true}}','{at}','{at}')",
+        ))
+    };
+    scanned("before", "2025-01-01T00:00:00Z");
     desk.change(
-        "INSERT INTO source_funds_links(id,workspace_id,profile_id,from_transaction_id,to_transaction_id,link_type,asset,created_at,updated_at)
-         VALUES('l','w','p','old','old','self_transfer','BTC','2025','2025')",
+        r#"INSERT INTO settings(key,value) VALUES('source_funds_unrecorded.p','{"live":"2025-02-01T00:00:00Z","gone":"2025-02-01T00:00:00Z"}')"#,
     );
     let row = due(&mut daemon, &mut events)[0].clone();
     assert_eq!(
         (&row["wallet"], &row["full"]),
         (&json!("live"), &json!(true))
     );
-    desk.change(
-        "INSERT INTO freshness_jobs(id,profile_id,job_type,source_key,source_type,source_label,status,payload_json,created_at,updated_at)
-         VALUES('j','p','wallet_sync','onchain_wallet:live','onchain_wallet','Live','done','{\"force_full\":true}','2025','2025')",
-    );
+    scanned("after", "2025-02-02T00:00:00Z");
     assert_eq!(due(&mut daemon, &mut events), json!([]));
     daemon.close_stdin();
     daemon.exit_cleanly();
@@ -582,6 +587,14 @@ fn a_store_and_a_node_that_are_due_are_read_again() {
         assert!(asked.lock().unwrap().is_empty());
         let reply = ask(&mut daemon, SYNC, args, &mut events);
         assert_eq!(reply["data"]["results"][0]["status"], "synced", "{reply}");
+        // Its own second source goes on after an interruption.
+        if row["wallet"] == "store1" {
+            let sql = "SELECT status FROM freshness_jobs WHERE id='own'";
+            let status: String = (desk.connection())
+                .query_row(sql, [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(status, "done");
+        }
         let contacted = std::mem::take(&mut *asked.lock().unwrap());
         assert!(
             !contacted.is_empty() && contacted.iter().all(|target| target.contains(path)),
@@ -589,6 +602,21 @@ fn a_store_and_a_node_that_are_due_are_read_again() {
         );
     }
     assert!(due(&mut daemon, &mut events).is_empty(), "both are current");
+    // The wallet's own history synced since, its store did not.
+    desk.change(&format!(
+        "UPDATE freshness_source_states SET last_success_at='{old}' WHERE source_key='btcpay_provenance:store1'"
+    ));
+    let rows = due(&mut daemon, &mut events);
+    assert_eq!(rows.len(), 1);
+    // Another process reads it right now: its job is left alone.
+    desk.change(
+        "UPDATE freshness_jobs SET status='running',updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id='own'",
+    );
+    let mut args = sync(Some(&rows[0]["binding"]));
+    (args["wallet"], args["expected_wallet_id"]) = (json!("store1"), json!("store1"));
+    let busy = ask(&mut daemon, SYNC, args, &mut events);
+    assert_eq!(busy["error"]["code"], "cancelled", "{busy}");
+    assert!(asked.lock().unwrap().is_empty());
     // The interrupted sync of another wallet is not theirs to touch.
     let connection = desk.connection();
     let cut = |sql: &str| connection.query_row(sql, [], |row| row.get::<_, String>(0));
@@ -596,10 +624,10 @@ fn a_store_and_a_node_that_are_due_are_read_again() {
         cut("SELECT status FROM freshness_jobs WHERE id='cut'").unwrap(),
         "running"
     );
-    // Its own second source goes on after an interruption.
+    // Nor is the one that is still running.
     assert_eq!(
         cut("SELECT status FROM freshness_jobs WHERE id='own'").unwrap(),
-        "done"
+        "running"
     );
     assert_eq!(
         cut("SELECT status||blocking_reports FROM freshness_source_states WHERE source_key='onchain_wallet:live'").unwrap(),

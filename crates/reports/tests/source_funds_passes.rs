@@ -120,6 +120,18 @@ fn an_assembly_names_the_wallets_to_scan_only_when_asked() {
         asked.contains(r#""chain_attestation_wallets":{"w":1}"#),
         "{asked}"
     );
+    // Kept for the scan that follows, with the time it was first seen.
+    let kept = || -> String {
+        let sql = "SELECT value FROM settings WHERE key LIKE 'source_funds_unrecorded.%'";
+        conn.query_row(sql, [], |row| row.get(0)).unwrap()
+    };
+    assert!(kept().starts_with(r#"{"w":""#), "{}", kept());
+    conn.execute_batch(
+        "UPDATE settings SET value='{\"w\":\"first\"}' WHERE key LIKE 'source_funds_unrecorded.%'",
+    )
+    .unwrap();
+    outcome(conn, &case);
+    assert_eq!(kept(), r#"{"w":"first"}"#);
 }
 
 #[test]

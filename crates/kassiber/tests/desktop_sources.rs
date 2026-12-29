@@ -1006,6 +1006,18 @@ fn an_exchange_that_is_due_is_read_quietly_until_its_key_is_refused() {
     ));
     assert!(!due(&mut daemon));
     desk.change("DELETE FROM settings WHERE key LIKE 'wallet_service_changed.%'");
+    // Only a file was read into the wallet since the key was saved.
+    let record = |sql: &str| {
+        desk.change(&format!(
+            "UPDATE wallets SET config_json={sql} WHERE id='{wallet}'"
+        ))
+    };
+    record("json_remove(config_json,'$.exchange_sync')");
+    assert!(!due(&mut daemon));
+    record(&format!(
+        "json_set(config_json,'$.exchange_sync',json('{}'))",
+        json!({"status":"ok","at":PREVIOUS_SYNC})
+    ));
     let failed = daemon.step("down", "ui.connections.exchange.sync", Some(&quiet));
     assert!(code(&failed).is_some());
     let kept = json!({"status":"ok","at":PREVIOUS_SYNC});

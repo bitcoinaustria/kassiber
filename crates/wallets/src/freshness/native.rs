@@ -798,7 +798,8 @@ impl<B: FnMut(&Connection, &str) -> Result<Json>> Handler for Native<'_, B> {
             return Ok(None);
         }
         self.proof.check()?;
-        let consent = crate::sync::SyncConsent::explicit_trigger(action);
+        let mut consent = crate::sync::SyncConsent::explicit_trigger(action);
+        consent.unattended = self.proof.unattended;
         // Greenfield reads open their own grants, bound to wallet and store.
         let btcpay = crate::sync::btcpay::Context {
             backends: self.backends,

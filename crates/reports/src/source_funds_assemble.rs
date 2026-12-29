@@ -1,4 +1,5 @@
 use super::*;
+use kassiber_store::rusqlite::OptionalExtension;
 use std::collections::BTreeMap;
 
 pub fn handles(command: &str) -> bool {
@@ -6,6 +7,42 @@ pub fn handles(command: &str) -> bool {
         command,
         "source-funds.assemble" | "ui.source_funds.assemble"
     )
+}
+
+/// Keeps which wallets a full scan has to read, and since when, for
+/// `kassiber_wallets::upkeep`.
+fn remember(
+    conn: &Connection,
+    profile: &str,
+    wallets: &BTreeMap<String, usize>,
+    sources: &dyn kassiber_setup::Sources,
+) -> Result<()> {
+    let key = kassiber_wallets::upkeep::unrecorded_key(profile);
+    let kept: BTreeMap<String, String> = conn
+        .query_row("SELECT value FROM settings WHERE key=?", [&key], |row| {
+            row.get::<_, String>(0)
+        })
+        .optional()
+        .map_err(sql_error)?
+        .and_then(|kept| serde_json::from_str(&kept).ok())
+        .unwrap_or_default();
+    if kept.keys().eq(wallets.keys()) {
+        return Ok(());
+    }
+    let now = sources.now(conn)?;
+    let list: BTreeMap<_, _> = (wallets.keys())
+        .map(|id| (id, kept.get(id).unwrap_or(&now)))
+        .collect();
+    let list = serde_json::to_string(&list)
+        .map_err(|_| AppError::new("internal_error", "Invalid wallet ids"))?;
+    source_funds_suggest::committed(conn, || {
+        conn.execute(
+            "INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=?2",
+            [&key, &list],
+        )
+        .map_err(sql_error)?;
+        Ok(())
+    })
 }
 
 pub fn execute(
@@ -119,6 +156,7 @@ pub fn execute(
     // Which wallets a full scan would have to read, and for how many of these. Only the app
     // asks: the plain answer keeps its shape.
     if truthy(value(raw, "attestation_wallets")) {
+        remember(conn, &profile_id, &wallets, sources)?;
         let wallets = wallets.into_iter().map(|(k, v)| (k, Value::Int(v.into())));
         replace(&mut assembled, "chain_attestation_wallets", dict(wallets));
     }

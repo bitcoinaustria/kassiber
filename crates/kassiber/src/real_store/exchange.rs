@@ -740,6 +740,7 @@ impl RealBook {
         let asked = caller.clone();
         let profile = profile.to_owned();
         let wallet = wallet.to_owned();
+        let access = backend.to_owned();
         Ok(Step::read(
             source,
             grant,
@@ -776,6 +777,9 @@ impl RealBook {
                     return result;
                 }
                 book.record_exchange_sync(&profile, &wallet, resolved, &result)?;
+                if result.is_ok() {
+                    kassiber_wallets::synced_over(book.conn()?, &wallet, &access)?;
+                }
                 lock.commit().map_err(|e| error(map_sqlite_error(e)))?;
                 if desktop {
                     book.exchange_outcome(&wallet, result)

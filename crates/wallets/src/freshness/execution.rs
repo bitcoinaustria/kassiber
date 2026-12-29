@@ -226,7 +226,7 @@ pub(super) fn commit(conn: &Connection) -> Result<()> {
     }
     Ok(())
 }
-fn rollback(conn: &Connection) -> Result<()> {
+pub(super) fn rollback(conn: &Connection) -> Result<()> {
     if !conn.is_autocommit() {
         conn.execute_batch("ROLLBACK")
             .map_err(crate::database_error)?;

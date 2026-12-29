@@ -25,19 +25,21 @@ pub struct Due {
 const REBUILD: &str = "(f.blocking_reports<>0 OR f.status='failed')
   AND f.last_error_code='observer_state_rebuild_required'";
 
-/// Payments synced before Kassiber recorded which inputs were its own, in a
-/// book that uses source of funds, which cannot follow them. A full scan
-/// records them. One is enough: what it does not answer, no other one will.
-const UNRECORDED: &str =
-    "EXISTS(SELECT 1 FROM source_funds_links l WHERE l.profile_id=w.profile_id)
+/// The wallets whose payments a source-of-funds report could not follow,
+/// because they were synced before Kassiber recorded which inputs were its own:
+/// `{wallet id: since when}`, kept by the app's own assembly
+/// (`source_funds_assemble`). A full scan records them. One is enough: what it
+/// does not answer, no other one will.
+pub fn unrecorded_key(profile: &str) -> String {
+    format!("source_funds_unrecorded.{profile}")
+}
+
+const UNRECORDED: &str = "EXISTS(SELECT 1 FROM settings c,json_each(c.value) n
+  WHERE c.key='source_funds_unrecorded.'||w.profile_id AND json_valid(c.value) AND n.key=w.id
   AND NOT EXISTS(SELECT 1 FROM freshness_jobs j WHERE j.profile_id=w.profile_id
     AND j.source_key=f.source_key AND j.status='done'
-    AND instr(j.payload_json,'\"force_full\"')>0)
-  AND w.id IN (SELECT t.wallet_id FROM transactions t
-    JOIN chain_observation_provenance o ON o.transaction_id=t.id
-    WHERE t.profile_id=?1 AND t.direction='outbound' AND t.excluded=0
-    AND instr(t.raw_json,'observer_owned_scripts')=0
-    AND CASE WHEN json_valid(t.raw_json) THEN json_array_length(t.raw_json,'$.vin')>0 END)";
+    AND instr(j.payload_json,'\"force_full\"')>0
+    AND julianday(j.updated_at)>=julianday(n.value)))";
 
 /// The active book's wallets that are due: their last sync failed or was cut
 /// off, it is a day old, a payment waits for its confirmation and a new block
@@ -121,10 +123,15 @@ pub fn due(conn: &Connection, config: &Config) -> Result<Vec<Due>, AppError> {
             });
         }
     }
-    for (wallet, kind, raw) in services(conn, &profile)? {
+    for (wallet, kind, raw, overdue, behind) in services(conn, &profile)? {
         let Ok(settings) = serde_json::from_str::<Value>(&raw) else {
             continue;
         };
+        // Its other source synced: the payments of its stores still did not.
+        let stores = settings["btcpay_provenance"].as_array();
+        if !overdue && !(behind && stores.is_some_and(|stores| !stores.is_empty())) {
+            continue;
+        }
         let Some(names) = service_backends(&kind, &settings) else {
             continue;
         };
@@ -168,18 +175,26 @@ fn service_backends(kind: &str, config: &Value) -> Option<Vec<String>> {
 }
 
 /// Wallets with another source than a chain server that are due: synced
-/// before from the same store or node with the access saved now, and a day ago or with a source that
-/// failed since.
-fn services(conn: &Connection, profile: &str) -> Result<Vec<(String, String, String)>, AppError> {
+/// before from the same store or node with the access saved now. `overdue`: a
+/// day ago, or with a source that failed since. `behind`: only its stores'
+/// payments were read longer ago than that.
+type Service = (String, String, String, bool, bool);
+
+fn services(conn: &Connection, profile: &str) -> Result<Vec<Service>, AppError> {
     let mut statement = conn
         .prepare(&format!(
-            "SELECT id,kind,config_json FROM (
+            "SELECT id,kind,config_json,
+               coalesce(failed,0) OR julianday(synced)<julianday('now','-1 day') AS overdue,
+               coalesce(behind,0) AS behind FROM (
              SELECT w.id,w.kind,w.config_json,
                json_extract(w.config_json,'$.last_synced_at') AS synced,
                {} AS moved,
                (SELECT max(f.blocking_reports<>0 OR f.status='failed')
                 FROM freshness_source_states f WHERE f.profile_id=w.profile_id
                 AND f.source_key LIKE '%:'||w.id) AS failed,
+               (SELECT julianday(f.last_success_at)<julianday('now','-1 day')
+                FROM freshness_source_states f WHERE f.profile_id=w.profile_id
+                AND f.source_key='btcpay_provenance:'||w.id) AS behind,
                (SELECT max(f.paused<>0 OR coalesce(
                   julianday(f.rate_limited_until)>julianday('now'),0))
                 FROM freshness_source_states f WHERE f.profile_id=w.profile_id
@@ -189,14 +204,20 @@ fn services(conn: &Connection, profile: &str) -> Result<Vec<(String, String, Str
              AND NOT EXISTS(SELECT 1 FROM backends b
                WHERE instr(lower(s.config_json),'\"'||lower(b.name)||'\"')>0
                AND julianday(b.updated_at)>julianday(synced))
-             AND (coalesce(failed,0) OR julianday(synced)<julianday('now','-1 day'))
+             AND (overdue OR behind)
              ORDER BY synced,id",
             crate::lifecycle::service_changed("json_extract(w.config_json,'$.last_synced_at')"),
         ))
         .map_err(database_error)?;
     let rows = statement
         .query_map(params![profile], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
         })
         .map_err(database_error)?;
     rows.collect::<Result<_, _>>().map_err(database_error)
