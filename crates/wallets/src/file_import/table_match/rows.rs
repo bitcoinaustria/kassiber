@@ -232,6 +232,7 @@ impl Leg {
 }
 
 struct Reader<'a> {
+    header: Option<&'a str>,
     columns: &'a Columns,
     memory: &'a Memory,
     zone: Option<&'a kassiber_pytext::zone::Zone>,
@@ -262,6 +263,7 @@ pub(super) fn book(
                 let zone = &zone;
                 scope.spawn(move || {
                     let mut reader = Reader {
+                        header: table.key.as_deref(),
                         columns,
                         memory,
                         zone: zone.as_ref(),
@@ -1164,7 +1166,7 @@ impl Reader<'_> {
                 out[name] = json!(cell);
             }
         }
-        out[SOURCE_ROW] = json!(book::source_row(line.cells));
+        out[SOURCE_ROW] = json!(book::source_row(self.header, line.cells));
         let input = csv::Row {
             headers: out.as_object().expect("a row").keys().cloned().collect(),
             data: out,

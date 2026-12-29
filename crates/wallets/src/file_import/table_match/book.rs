@@ -100,17 +100,17 @@ pub(in crate::file_import) fn remember(
 }
 
 /// The key a booked row's raw record names its file row under: a digest of
-/// the row's own cells. The same row read another way (sats for BTC, another
-/// date order) has another fingerprint, but still this mark, so it is met as
-/// a changed row and not added again (`changed::conflicts`).
+/// the normalized header and the row's cells. The same row read another way
+/// (sats for BTC, another date order) has another fingerprint but keeps this
+/// mark, so it is treated as a changed row (`changed::conflicts`).
 pub(in crate::file_import) const SOURCE_ROW: &str = "_kassiber_file_row";
 
-pub(super) fn source_row(cells: &[String]) -> String {
+pub(super) fn source_row(header: Option<&str>, cells: &[String]) -> String {
     let end = cells
         .iter()
         .rposition(|c| !c.is_empty())
         .map_or(0, |i| i + 1);
-    let mut digest = sha256_hex(json!(cells[..end]).to_string().as_bytes());
+    let mut digest = sha256_hex(json!([header, &cells[..end]]).to_string().as_bytes());
     // Short enough that no reader takes it for a transaction id.
     digest.truncate(32);
     digest

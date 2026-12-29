@@ -183,13 +183,12 @@ impl Terms {
         })
     }
 
-    /// The provider's own name for this leg. Two rows under it are one leg,
-    /// whatever else they say.
+    /// The provider's ID for this leg, or a shared chain transaction ID.
     pub(super) fn identity(&self, slot: &Slot) -> Option<Reference> {
         if self.reference.is_empty() {
             return None;
         }
-        // A transaction hash names the same movement in every source.
+        // A chain hash identifies the transaction across sources, not an individual output.
         let chain = exchange_api::chain_hash(&self.reference);
         if self.source.is_empty() && !chain {
             return None;
@@ -217,6 +216,16 @@ impl Terms {
                 _ => "",
             },
         })
+    }
+
+    /// Two wallets can each receive an equal output of the same transaction.
+    pub(super) fn ambiguous_receipt(&self, other: &Self, slot: &Slot) -> bool {
+        slot.2 == "inbound"
+            && exchange_api::chain_hash(&self.reference)
+            && self.reference.eq_ignore_ascii_case(&other.reference)
+            && (self.source != other.source
+                || self.account.is_empty()
+                || self.account != other.account)
     }
 
     /// Both describe the movement identically as far as both describe it.
