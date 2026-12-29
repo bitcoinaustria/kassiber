@@ -334,8 +334,11 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     }
     if s.seen_generation != generation {
         // A book refresh cycle (a sync, a journal run, a write): re-read, keeping the report up.
+        // The coins being compared are read again on their own (`origins::discard_if_stale`).
+        let origins = st(app).origins.take();
         st(app).seen_generation = generation;
         load(app);
+        st(app).origins = origins;
         return true;
     }
     if let Some(at) = s.retry_at {
