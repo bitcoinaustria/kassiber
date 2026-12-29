@@ -1919,7 +1919,8 @@ rows ([rules](imports.md#matching-the-columns-of-any-table)). It writes nothing.
   1,000,000 characters, so a file over about 700 KB needs `source_file`.
 - **`plan`** (optional): `sheet`, `header_row` (1-based, 0 for none), `columns`
   (`[{index, field, unit?}]`, 0-based), `kinds` (row label to ledger Type or
-  `skip`), `date_order`, `decimal`, `timezone`, `no_type`,
+  `skip`), `statuses` (status text to `final` or `skip`), `date_order`,
+  `decimal`, `timezone`, `no_type`,
   `amount_includes_fee`. What is absent is suggested.
 - A numeric edit uses `corrections: {digest, cells: [{row, column, value}]}`.
   Give the original file digest, one-based record number, zero-based column
@@ -1937,7 +1938,9 @@ date or amount column is missing or ambiguous, `blocked`. For `amount_choice`
 or `asset_choice`, the competing columns carry `candidate: true`. Assign one
 the `amount` or `asset` field before planning. A question names its `column`
 where one is meant. The answer to `unit` and `currency` is that column's `unit`;
-`fee_included` takes the options `false` and `true`.
+`fee_included` takes the options `false` and `true`. For a `label` question
+whose options are `final` and `skip`, place the answer in `statuses`. Other
+label answers belong in `kinds`, even if both questions have the same value.
 
 To import it, send the plan as `columns` in the file's choice to
 `ui.wallets.inbox_plan` and `ui.wallets.inbox_apply`. The answer's `digest` is
