@@ -629,12 +629,45 @@ pub(super) fn identify(
     Ok(())
 }
 
-/// A separate fill can have the same timestamp, quantity and consideration.
-pub(super) fn execution(fields: &super::Fields) -> bool {
-    let kind = super::string(fields, "kind");
-    matches!(kind.as_str(), "swap" | "fee")
-        || (matches!(kind.as_str(), "buy" | "sell")
-            && super::string(fields, "external_id").starts_with("history_"))
+/// An execution or an explicit transaction output can distinguish equal
+/// movements at one instant. A bare transaction hash cannot identify an output.
+pub(super) enum Reference {
+    Execution(String),
+    Output(String),
+}
+
+impl Reference {
+    pub(super) fn of(fields: &super::Fields) -> Option<Self> {
+        let id = super::string(fields, "pricing_external_ref");
+        if id.is_empty() {
+            return None;
+        }
+        match super::string(fields, "kind").as_str() {
+            "swap" | "fee" => Some(Self::Execution(id)),
+            "buy" | "sell" if super::string(fields, "external_id").starts_with("history_") => {
+                Some(Self::Execution(id))
+            }
+            "deposit"
+                if super::string(fields, "external_id").starts_with("history_gemini:")
+                    && Self::indexed(&id) =>
+            {
+                Some(Self::Output(id))
+            }
+            _ => None,
+        }
+    }
+
+    fn indexed(id: &str) -> bool {
+        id.rsplit_once(':')
+            .is_some_and(|(hash, index)| !hash.is_empty() && index.parse::<u32>().is_ok())
+    }
+
+    pub(super) fn distinct(&self, prior: &str) -> bool {
+        match self {
+            Self::Execution(id) => !prior.is_empty() && prior != id,
+            Self::Output(id) => Self::indexed(prior) && prior != id,
+        }
+    }
 }
 
 /// Only an explicit account in the original statement distinguishes

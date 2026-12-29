@@ -4568,6 +4568,21 @@ fn history_wallets_keep_equal_swaps_and_batch_receipts_separate() {
 }
 
 #[test]
+fn gemini_deposits_distinguish_outputs_across_exports() {
+    let first = "Date,Time (UTC),Type,Symbol,Specification,Liquidity Indicator,Trade ID,Tx Hash,Deposit Tx Output,BTC Amount BTC\n2024-01-03,10:00:00,Credit,BTC,,,,hash,0,1\n";
+    let second = first.replace("hash,0,", "hash,1,");
+    let desk = fresh_book();
+    let receipt = one_by_one(&desk, &[first, &second]);
+    assert_eq!(receipt["imported"], 1, "{receipt}");
+    assert!(waiting(&desk).is_empty());
+    assert_eq!(counted(&desk).0, 2);
+    for file in [second.as_str(), first] {
+        assert_eq!(one_by_one(&desk, &[file])["imported"], 0);
+    }
+    assert_eq!(counted(&desk).0, 2);
+}
+
+#[test]
 fn simultaneous_coinbase_pro_fills_keep_distinct_trade_ids() {
     let first = include_str!("../../../docs/exchanges/samples/coinbasepro/coinbasepro-buy.csv");
     let second = first.replace("example", "second");

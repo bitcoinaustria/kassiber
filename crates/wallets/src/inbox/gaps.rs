@@ -588,13 +588,8 @@ fn told_by_tables(
             let named = kind.and_then(exchange).or_else(|| exchange(&account));
             if kind.is_none() {
                 let venue = HistoryVenue::of(fields);
-                let execution = super::super::history::execution(fields);
-                if venue.is_some() || (execution && !account.is_empty()) {
-                    let reference = if execution {
-                        string(fields, "pricing_external_ref")
-                    } else {
-                        String::new()
-                    };
+                let reference = super::super::history::Reference::of(fields);
+                if venue.is_some() || (reference.is_some() && !account.is_empty()) {
                     executions.insert(*at, (account, reference, venue));
                 }
             }
@@ -627,9 +622,7 @@ fn told_by_tables(
         if let Some((account, id, venue)) = executions.get(&at) {
             if HistoryVenue::distinct(venue.as_ref(), their.venue.as_ref())
                 || account.eq_ignore_ascii_case(&their.account)
-                    && !id.is_empty()
-                    && !their.reference.is_empty()
-                    && id != &their.reference
+                    && id.as_ref().is_some_and(|id| id.distinct(&their.reference))
             {
                 return false;
             }

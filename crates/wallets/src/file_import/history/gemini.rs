@@ -66,11 +66,18 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
     if at.len() == 10 {
         at += &format!(" {}", r.get("time (utc)"));
     }
-    Event::new(kind, &at, incoming, outgoing, charge).map(|e| {
-        e.reference(if kind == "trade" {
-            r.get("trade id")
-        } else {
-            r.get("tx hash")
-        })
-    })
+    let event = Event::new(kind, &at, incoming, outgoing, charge)?;
+    let hash = r.get("tx hash");
+    let output = r.get("deposit tx output");
+    if kind == "deposit" && !hash.is_empty() && !output.is_empty() {
+        let index = output
+            .parse::<u32>()
+            .map_err(|_| "invalid deposit output")?;
+        return Ok(event.reference(&format!("{hash}:{index}")));
+    }
+    Ok(event.reference(if kind == "trade" {
+        r.get("trade id")
+    } else {
+        hash
+    }))
 }

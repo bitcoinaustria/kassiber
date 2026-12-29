@@ -317,13 +317,9 @@ fn same_economics(
         ],
     )?;
     // Distinct execution IDs disprove a repeat even for a venue with one default label.
-    if history::by_name(format).is_some() && history::execution(&r.fields) {
-        let reference = string(&r.fields, "pricing_external_ref");
-        if !reference.is_empty() {
-            candidates.retain(|row| {
-                let prior = string(row, "pricing_external_ref");
-                prior.is_empty() || prior == reference
-            });
+    if history::by_name(format).is_some() {
+        if let Some(reference) = history::Reference::of(&r.fields) {
+            candidates.retain(|row| !reference.distinct(&string(row, "pricing_external_ref")));
         }
     }
     if let Some(venue) = history::HistoryVenue::of(&r.fields) {
