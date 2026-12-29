@@ -98,6 +98,18 @@ pub(super) fn request(a: &mut App) {
     });
 }
 
+/// The wallet changed: what is known about its keys is read again, under the same filter.
+pub(super) fn refresh(a: &mut App) {
+    let Some(filter) = (a.wallets.detail.addresses.exposure.as_ref()).map(|state| state.filter)
+    else {
+        return;
+    };
+    request(a);
+    if let Some(state) = &mut a.wallets.detail.addresses.exposure {
+        state.filter = filter;
+    }
+}
+
 pub(in crate::wallets::detail) fn enable_for_visit(a: &mut App) {
     if !active(a) {
         return;

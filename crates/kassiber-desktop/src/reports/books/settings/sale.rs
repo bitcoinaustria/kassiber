@@ -17,34 +17,35 @@ pub(crate) struct State {
     error: Option<String>,
     trial: bool,
     moved: Moved,
-    /// Kassiber is bringing the figures up to date; the calculation follows by itself.
-    waits: bool,
+    /// Kassiber is bringing the figures up to date; the calculation of this tab follows by itself.
+    waits: Option<Tab>,
 }
 
-/// The figures are out of date: whether the open calculation can wait for Kassiber.
-pub(super) fn wait(a: &mut App, r: &Reply) -> bool {
+/// The figures are out of date: whether the calculation of `tab` can wait for Kassiber.
+pub(super) fn wait(a: &mut App, r: &Reply, tab: Tab) -> bool {
     let waits = r.error_detail["code"] == "journals_stale" && !a.journals_need_user();
     let Some(state) = &mut form(a).sale else {
         return false;
     };
-    state.waits = waits && state.moved.again(false);
-    state.waits
+    state.waits = (waits && state.moved.again(false)).then_some(tab);
+    state.waits.is_some()
 }
 
 pub(super) fn waits(f: &Form) -> bool {
-    f.sale.as_ref().is_some_and(|state| state.waits)
+    f.sale.as_ref().is_some_and(|state| state.waits.is_some())
 }
 
-/// Ends the wait: calculates with the new figures, or says why there are none.
+/// Ends the wait: calculates with the new figures, or says why there are none. The user may
+/// look at another tab by then.
 fn settle(a: &mut App) -> bool {
     let (failed, settled) = (a.journals_need_user(), a.journals_settled());
-    let f = form(a);
-    let compares = f.tab == Tab::Scenarios;
-    let Some(state) = f.sale.as_mut().filter(|s| s.waits && (failed || settled)) else {
+    let Some(state) = &mut form(a).sale else {
         return false;
     };
-    state.waits = false;
-    match (failed, compares) {
+    let Some(tab) = state.waits.take_if(|_| failed || settled) else {
+        return false;
+    };
+    match (failed, tab == Tab::Scenarios) {
         (true, false) => state.error = Some(comparison::label("stale")),
         (true, true) => comparison::fail(a, "stale"),
         (false, false) => request_selected(a),
@@ -102,7 +103,7 @@ pub(crate) fn open_report(a: &mut App) {
         error: None,
         trial: false,
         moved: Moved::default(),
-        waits: false,
+        waits: None,
     });
 }
 pub(super) fn from_sale(state: &State) -> bool {
@@ -159,7 +160,7 @@ pub(super) fn settings_read(a: &mut App, moved: bool) {
 pub(super) fn ask_again(a: &mut App) {
     if let Some(state) = &mut form(a).sale
         && state.ticket.is_none()
-        && !state.waits
+        && state.waits.is_none()
         && (state.result.is_null() || state.error.is_some())
     {
         state.error = None;
@@ -225,7 +226,7 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) -> bool {
         return true;
     }
     replied(a, r);
-    let wait = wait(a, r);
+    let wait = wait(a, r, Tab::Sale);
     if let Some(s) = &mut form(a).sale {
         if wait {
             s.error = None;
@@ -835,7 +836,7 @@ mod tests {
             error: Some("failed".into()),
             trial: false,
             moved: Moved::default(),
-            waits: false,
+            waits: None,
         });
         f.comparison.submitted = json!({"pool":"wallet"});
         retry(&mut a);
@@ -868,7 +869,7 @@ mod tests {
             error: None,
             trial: false,
             moved: Moved::default(),
-            waits: false,
+            waits: None,
         });
         select(&mut a, true);
         assert!(form(&mut a).sale.as_ref().unwrap().trial);
@@ -956,7 +957,7 @@ mod tests {
             error: None,
             trial: false,
             moved: Moved::default(),
-            waits: false,
+            waits: None,
         });
         request_selected(&mut a);
         let respond = |a: &mut App, tag: &str, data: Result<&Value, &str>| {
@@ -1003,7 +1004,11 @@ mod tests {
             let f = form(&mut a);
             assert!(waits(f) && f.sale.as_ref().unwrap().error.is_none());
             assert_eq!(a.sent.len(), tag);
+            // Wherever the user looks meanwhile.
+            form(&mut a).tab = Tab::History;
             assert!(follow(&mut a) && !waits(form(&mut a)));
+            let compares = a.sent.last().unwrap().1["compare"]["sale_year"].is_null();
+            assert_eq!(compares, scenarios);
             assert_eq!(
                 a.sent.len(),
                 tag + 1,
