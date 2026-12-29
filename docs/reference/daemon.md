@@ -1934,9 +1934,10 @@ rows ([rules](imports.md#matching-the-columns-of-any-table)). It writes nothing.
 
 The answer has `file`, `header_row`, `digest`, the effective `plan`,
 `remembered`, `columns`, `rows`, `booked`, `questions`, `counts` and, while a
-date or amount column is missing or ambiguous, `blocked`. For `amount_choice`
-or `asset_choice`, the competing columns carry `candidate: true`. Assign one
-the `amount` or `asset` field before planning. A question names its `column`
+required column is missing or ambiguous, `blocked`. For `amount_choice`,
+`asset_choice` or `fee_choice`, the competing columns carry `candidate: true`.
+Assign one the corresponding field before planning. The fee column must
+cover the complete charge. A question names its `column`
 where one is meant. The answer to `unit` and `currency` is that column's `unit`;
 `fee_included` takes the options `false` and `true`. For a `label` question
 whose options are `final` and `skip`, place the answer in `statuses`. Other
@@ -2523,6 +2524,8 @@ The desktop uses `ui.attachments.import_sources` to list references and
 A Bitfinex member without rows returns `empty: true`, and one that cannot
 be previewed returns `unavailable: true`. Both retain `member` and `members`
 so the other CSVs remain accessible.
+For a mapped workbook, both previews use the worksheet and header saved
+with that batch. The caller cannot select a different sheet.
 Wallet requests are read-only. Files marked `prices` belong to a profile-wide
 price import linked to a payment in the wallet. They confer no rollback rights.
 The wallet list covers up to 200 recent direct runs and 200 recent linked

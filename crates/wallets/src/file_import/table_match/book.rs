@@ -105,7 +105,7 @@ pub(in crate::file_import) fn remember(
 /// mark, so it is treated as a changed row (`changed::conflicts`).
 pub(in crate::file_import) const SOURCE_ROW: &str = "_kassiber_file_row";
 
-pub(super) fn source_row(header: Option<&str>, cells: &[String]) -> String {
+pub(in crate::file_import) fn source_row(header: Option<&str>, cells: &[String]) -> String {
     let end = cells
         .iter()
         .rposition(|c| !c.is_empty())
