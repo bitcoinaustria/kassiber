@@ -158,8 +158,9 @@ plaintext, and Demo desktop sessions pass `preserve_unlock_mode: true` and
 never alter on-disk unlock mode). Each of these
 is decided inside the project's broker transition, so a terminal unlock can
 neither be replaced nor ended, nor lose its mode. The desktop ends its
-session on lock, quit, book switch (`ui.profiles.switch`), project switch, or
-expiry; see [MCP](mcp.md#books-and-encrypted-databases).
+session on lock, quit, project switch or expiry. It also ends the session
+before switching books, including when `ui.onboarding.complete` creates
+and selects a book. See [MCP](mcp.md#books-and-encrypted-databases).
 
 When desktop agent access starts a new broker, that broker exits after
 the last client disconnects and a quiet interval passes. It checks every

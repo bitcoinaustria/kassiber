@@ -1997,6 +1997,10 @@ cleanup. If that cleanup fails, the request still reports the error.
 When switching to a new or existing project, restoring a backup, enabling
 encryption or changing the passphrase, the daemon stops proof workers and
 discards any prepared report before closing the old book.
+Completing onboarding also selects a new book. As with a profile switch,
+the daemon ends the previous book's desktop agent session and stops its
+previews and proofs before attempting the change. If setup fails, the
+user must start those again.
 Neither preparation nor cancellation is an AI or MCP tool.
 
 Report export kinds write files under the active project's managed

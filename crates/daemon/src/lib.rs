@@ -312,7 +312,7 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.extend(services::kinds().filter(|k| views::KINDS.contains(k)));
     kinds.extend(services::kinds().filter(|k| networks::KINDS.contains(k)));
     kinds.extend(services::kinds().filter(|k| *k == "ui.profiles.snapshot"));
-    kinds.push(workspace_reads::ONBOARDING_KIND);
+    kinds.push(workspaces::ONBOARDING_KIND);
     kinds.extend(services::kinds().filter(|k| {
         profiles::KINDS.contains(k)
             && [
@@ -1828,7 +1828,7 @@ impl Daemon {
                         | "ui.profiles.delete"
                         | "ui.workspace.create"
                         | "ui.workspace.delete"
-                        | "ui.onboarding.complete"
+                        | workspaces::ONBOARDING_KIND
                 ) {
                     // Desktop agent sessions are bound to one book: confirm
                     // revocation BEFORE changing book/workspace context so a
@@ -1836,7 +1836,7 @@ impl Daemon {
                     // book after a switch succeeds.
                     self.agent_access.end_lease(true)?;
                     self.finish_connections(FinishRead::Cancel)?;
-                    self.stop_proofs();
+                    self.stop_previews_and_proofs();
                     self.end_live_updates();
                 }
                 if kind_text == connections::CANCEL {
@@ -1859,7 +1859,10 @@ impl Daemon {
                     services::execute(self.book_mut()?.as_mut(), &kind_text, args.as_ref())?;
                 if matches!(
                     kind_text.as_str(),
-                    "ui.profiles.switch" | "ui.profiles.separate" | "ui.profiles.delete"
+                    "ui.profiles.switch"
+                        | "ui.profiles.separate"
+                        | "ui.profiles.delete"
+                        | workspaces::ONBOARDING_KIND
                 ) {
                     self.analysis.clear();
                     // Document grants are bound to the book they were staged in.
