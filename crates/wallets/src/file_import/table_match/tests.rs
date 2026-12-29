@@ -417,6 +417,48 @@ fn many_status_questions_keep_first_seen_order_and_late_counts() {
 }
 
 #[test]
+fn sided_totals_and_execution_prices_must_agree_on_replay() {
+    for (columns, cells, status) in [
+        ("Total EUR", "600.00", "ready"),
+        ("Total EUR", "900", "error"),
+        ("Total EUR", "0", "error"),
+        ("Total EUR", "bad", "error"),
+        ("Total USD", "600", "error"),
+        ("Price EUR", "-60000", "error"),
+    ] {
+        let csv =
+            format!("Date,Type,Received BTC,Sent EUR,{columns}\n2025-01-01,Buy,0.01,600,{cells}\n");
+        let first = suggest(&csv);
+        for result in [&first, &ask(&csv, first["plan"].clone(), &euro())] {
+            assert_eq!(booked(result, "status"), [status], "{csv} {result}");
+        }
+    }
+    let buy = "Date,Type,Received BTC,Sent EUR,Total EUR,Fee EUR\n2025-01-01,Buy,0.01,601,600,1\n";
+    for (included, status) in [(true, "ready"), (false, "error")] {
+        let result = answered(buy, "amount_includes_fee", json!(included));
+        assert_eq!(booked(&result, "status"), [status], "{result}");
+    }
+    for total in ["", "600"] {
+        let csv = format!(
+            "Date,Type,Amount BTC,Price EUR,Total EUR\n2025-01-01,Buy,0.01,-60000,{total}\n"
+        );
+        assert_eq!(booked(&suggest(&csv), "status"), ["error"]);
+    }
+}
+
+#[test]
+fn a_refund_note_is_not_a_void_status() {
+    for name in ["Note", "Description", "Counterparty", "Status"] {
+        let csv = format!("Date,Type,Amount BTC,{name}\n2025-01-01,Deposit,0.01,Refund\n");
+        let first = suggest(&csv);
+        for result in [&first, &ask(&csv, first["plan"].clone(), &euro())] {
+            let status = if name == "Status" { "skipped" } else { "ready" };
+            assert_eq!(booked(result, "status"), [status], "{csv} {result}");
+        }
+    }
+}
+
+#[test]
 fn sided_fees_need_a_unit_before_inclusion_can_settle_them() {
     for (columns, cells, coin) in [
         ("Received BTC,Sent EUR", "Buy,0.1,6000", "BTC"),
