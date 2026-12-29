@@ -21,7 +21,9 @@ mod rows;
 mod values;
 mod words;
 
-pub(super) use book::{key as header_key, remember, same_source_rows, source_key, SOURCE_ROW};
+pub(super) use book::{
+    key as header_key, remember, same_source_rows, source_key, source_row, SOURCE_ROW,
+};
 pub use book::{settings_key, Memory};
 pub use plan::Plan;
 pub(super) use read::{heading, original_rows};
@@ -330,18 +332,26 @@ pub(super) struct Settled {
     pub reusable: bool,
     key: Option<String>,
     plan: Json,
+    // Workbook coordinates belong to this batch, never the reusable layout.
+    worksheet: Option<(usize, usize)>,
 }
 impl Settled {
     pub(super) fn repair(plan: &Plan) -> Self {
         Self {
             plan: plan.to_json(),
+            worksheet: None,
             key: None,
             reusable: false,
         }
     }
     /// As the run records it (`import_batches.column_map_json`).
     pub fn stored(&self) -> String {
-        config::stored_json(&json!({"table_match": self.plan}))
+        let mut stored = json!({"table_match": self.plan});
+        if let Some((sheet, header)) = self.worksheet {
+            stored["table_match"]["sheet"] = json!(sheet);
+            stored["table_match"]["header_row"] = json!(header);
+        }
+        config::stored_json(&stored)
     }
 }
 
@@ -394,6 +404,13 @@ pub(super) fn import_table(
             && found.rows.iter().all(|row| row.record.is_some())
             && memory.plan(&found.table.key).as_ref() == Some(&plan),
         plan: plan.to_json(),
+        // A single sheet with a first-row header shares the CSV mapping
+        // used to route a later export of the same table.
+        worksheet: found
+            .table
+            .sheet
+            .filter(|_| found.table.sheets.len() > 1 || found.table.header_row != 1)
+            .map(|sheet| (sheet, found.table.header_row)),
         key: if local { None } else { found.table.key.clone() },
     };
     let total = found.rows.len();

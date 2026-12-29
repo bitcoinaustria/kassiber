@@ -317,7 +317,7 @@ pub(super) fn unit(words: &[String]) -> Option<String> {
     // A price can name both its quote and its denominator in either order.
     let mut units = words.iter().rev().filter_map(|w| values::ticker(w));
     let last = units.next()?;
-    if values::bitcoin(&last) {
+    if !values::fiat(&last) {
         if let Some(quote) = units.find(|code| values::fiat(code)) {
             if header(words)(Field::Price) > 0 {
                 return Some(quote);
