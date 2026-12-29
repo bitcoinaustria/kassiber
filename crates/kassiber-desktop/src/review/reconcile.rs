@@ -376,7 +376,11 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         return false;
     }
     rc.typed = rc.typed.take().map(|(input, _)| (input, f64::INFINITY));
+    // The user did not ask for it: their view of the results stays.
+    let view = (rc.filter.clone(), rc.query.clone(), rc.expanded.clone());
     on_check(app);
+    let rc = st(app);
+    (rc.filter, rc.query, rc.expanded) = view;
     true
 }
 
@@ -388,6 +392,9 @@ pub fn check_now(app: &mut App) {
 /// `onVerify`: asks the chosen backend about what local data cannot settle. Network egress, only
 /// from the owner's press; it re-runs exactly the checked list.
 fn on_verify(app: &mut App) {
+    if list_changed(&app.review.rc) {
+        return;
+    }
     let Some(mut args) = app.review.rc.checked_args.clone() else {
         return;
     };
@@ -595,7 +602,7 @@ fn verify_actions(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Option<El> {
         .as_ref()
         .map(|r| r["summary"].clone())
         .filter(Value::is_object)?;
-    let busy = rc.checking || rc.verifying;
+    let busy = rc.checking || rc.verifying || list_changed(rc);
     let vcount = verify_count(app);
     let backends = verify_backends(app);
     let backend = verify_backend(app);
@@ -1598,9 +1605,20 @@ mod tests {
             a.clock += 0.3;
         }
         assert_eq!(checks(&a), 0);
+        let before = a.sent.len();
+        on_verify(&mut a);
+        assert_eq!(
+            a.sent.len(),
+            before,
+            "no server is asked about the old list"
+        );
+        a.review.rc.query = TextEdit::new("bc1");
+        a.review.rc.filter = "owned".into();
         a.clock += 0.6;
         assert!(poll(&mut a, tx));
         assert_eq!(checks(&a), 1);
+        let rc = &a.review.rc;
+        assert_eq!((rc.query.text.as_str(), &*rc.filter), ("bc1", "owned"));
         // It failed: the same list is not checked over and over.
         a.review.rc.checking = false;
         a.clock += 10.0;

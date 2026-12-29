@@ -103,6 +103,8 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         let label = t("settings:privacy.stayCurrentLabel");
         let note = t(if on {
             "settings:privacy.stayCurrentOn"
+        } else if !app.prefs.live_updates.is_empty() {
+            "settings:privacy.stayCurrentLive"
         } else {
             "settings:privacy.stayCurrentOff"
         });

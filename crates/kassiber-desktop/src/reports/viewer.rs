@@ -18,7 +18,7 @@ pub(crate) enum Zoom {
 }
 
 pub(crate) struct Viewer {
-    page: u64,
+    pub(super) page: u64,
     ticket: Option<Ticket>,
     collateral: Option<String>,
     /// The transactions a final preview was refused for.
