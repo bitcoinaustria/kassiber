@@ -253,6 +253,11 @@ impl<'a> Input<'a> {
     fn leg(&self, amount: &str, code: &str) -> Checked<Option<Leg>> {
         leg(self.get(amount), self.get(code))
     }
+    // Explicit buy and sell columns give the direction themselves.
+    // Check their signs before leg() takes the magnitude.
+    fn unsigned_leg(&self, amount: &str, code: &str) -> Checked<Option<Leg>> {
+        leg(unsigned(self.get(amount))?, self.get(code))
+    }
     fn fee(&self, amount: &str, code: &str) -> Checked<Option<Leg>> {
         fee(self.get(amount), self.get(code))
     }

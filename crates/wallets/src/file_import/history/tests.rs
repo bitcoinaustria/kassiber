@@ -21,6 +21,22 @@ fn fatstx_rejects_negative_incoming_legs() {
 }
 
 #[test]
+fn qtrade_rejects_negative_quantities_even_when_the_price_matches() {
+    let header = "Creation Date,Type,Market Currency,Base Currency,Trade ID,Market Amount,Base Amount,Base Fee,Price";
+    for side in ["buy_limit", "sell_limit"] {
+        let parse = |market: &str, base: &str| {
+            read(
+                Source::QTrade,
+                &format!("{header}\n2024-01-03,{side},BTC,EUR,example,{market},{base},1,20000\n"),
+            )
+        };
+        assert!(parse("1", "20000").is_ok());
+        assert!(parse("-1", "20000").is_err());
+        assert!(parse("1", "-20000").is_err());
+    }
+}
+
+#[test]
 fn history_sign_checks_precede_magnitude_conversion() {
     let buy="Date,Transaction ID,Transaction Type,Currency,Amount,Fee,Net Amount,Asset Type,Asset Amount,Status\n2024-01-03 12:00:00 EST,example,Bitcoin Buy,USD,-$20000,$1,-$20001,BTC,-1,COMPLETE\n";
     assert!(read(Source::CashApp, buy).is_err());
