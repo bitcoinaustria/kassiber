@@ -914,6 +914,39 @@ fn a_linked_bisq_pair_asks_for_its_wallet_once() {
     );
 }
 
+#[test]
+fn a_history_repair_uses_the_zone_that_revealed_the_bad_amount() {
+    let mut a = start();
+    a.onboarding.identity = Some(Default::default());
+    drop_in(&mut a, &["/files/export-1.csv"]);
+    let mut file = ready(1, "history_revolut");
+    file["status"] = json!("needs_input");
+    file["reason"] = json!("choose_timezone");
+    deliver(&mut a, KIND, json!({"files":[file],"truncated":false}));
+    deliver(
+        &mut a,
+        PLAN,
+        plan(vec![], vec![json!({"index":1,"need":"timezone"})]),
+    );
+    assert!(!st(&mut a).item(1).unwrap().correctable());
+    batch::choose(&mut a, 1, |c| c.timezone = Some("Europe/Vienna".into()));
+    file["reason"] = json!("review_rows");
+    file["can_repair"] = json!(true);
+    let mut next = plan(
+        vec![],
+        vec![json!({"index":1,"need":"rows","detail":{"reason":"amount","row":1}})],
+    );
+    next["files"] = json!([file]);
+    deliver(&mut a, PLAN, next);
+    assert!(st(&mut a).item(1).unwrap().correctable());
+    open_file(&mut a, 1);
+    assert_eq!(
+        sent(&a, "ui.wallets.table_match")[0]["plan"],
+        json!({"repair":"hash-1","timezone":"Europe/Vienna"})
+    );
+    assert!(sent(&a, APPLY).is_empty());
+}
+
 /// Bisq's two exports ask for one time zone: one answer imports both.
 #[test]
 fn one_time_zone_answers_for_the_exports_that_go_together() {

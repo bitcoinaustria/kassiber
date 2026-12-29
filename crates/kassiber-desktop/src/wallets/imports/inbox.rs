@@ -773,10 +773,15 @@ fn open_file(app: &mut App, index: usize) {
     let path = own_path(st, item).filter(|_| format != "sparrow_wallet");
     let name = item.name.clone();
     let chosen = st.chosen(item);
-    let matched = chosen
+    let mut matched = chosen
         .columns
         .clone()
         .or_else(|| item.correctable().then(|| json!({"repair":item.digest})));
+    if let (Some(plan), Some(zone)) = (&mut matched, chosen.timezone)
+        && plan["repair"].is_string()
+    {
+        plan["timezone"] = json!(zone);
+    }
     if item.generic_table()
         || item.correctable()
         || matched.is_some()
