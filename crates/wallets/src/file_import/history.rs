@@ -183,6 +183,7 @@ impl Source {
                 Self::Koinly
                     | Self::Coinomi
                     | Self::CoinTracker
+                    | Self::Helium
                     | Self::StakeTax
                     | Self::Blockchair
             )
@@ -538,7 +539,7 @@ pub(super) fn parse(
     super::settlement::check(&rows, owned)?;
     let mut events = Vec::with_capacity(rows.len());
     let mut referenced = BTreeSet::new();
-    let mut gemini_outputs = BTreeMap::new();
+    let mut reference_scopes = BTreeMap::new();
     for (i, row) in rows.iter().enumerate() {
         let input = Input {
             clock,
@@ -563,7 +564,8 @@ pub(super) fn parse(
         // An id-less export can contain two identical purchases. A
         // repeated explicit reference instead needs disambiguation before
         // it can produce a second purchase, even when the totals disagree.
-        if (source == Source::Gemini && gemini::mixed_outputs(&input, &mut gemini_outputs))
+        if (source == Source::Helium && helium::mixed_payees(&input, &mut reference_scopes))
+            || (source == Source::Gemini && gemini::mixed_outputs(&input, &mut reference_scopes))
             || (!event.id.is_empty() && !referenced.insert((event.venue.clone(), event.id.clone())))
         {
             return Err(AppError::new(
