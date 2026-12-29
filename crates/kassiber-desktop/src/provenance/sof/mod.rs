@@ -1686,7 +1686,13 @@ fn on_assembled(app: &mut App, r: &Reply, notify: bool) {
         c.assembled = Some(d.clone());
     }
     if missing > 0 && reviewed == 0 {
-        if !crate::wallets::upkeep::complete(app, missing) {
+        let wallets = (d["chain_attestation_wallets"]
+            .as_object()
+            .into_iter()
+            .flatten())
+        .map(|(id, count)| (id.clone(), count.as_u64().unwrap_or(1) as usize))
+        .collect();
+        if !crate::wallets::upkeep::complete(app, wallets) {
             rescan_needed(app, missing, notify);
         } else if notify {
             app.toast(
