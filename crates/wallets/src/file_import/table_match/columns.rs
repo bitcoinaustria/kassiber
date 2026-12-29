@@ -970,10 +970,8 @@ impl Columns {
                 Unit::Sides
             } else if money.is_none() {
                 Unit::Coins
-            } else if rows.is_empty() || (fee_money && !fee_coins) {
+            } else if rows.is_empty() {
                 Unit::Money
-            } else if fee_coins && !fee_money {
-                Unit::Coins
             } else {
                 let currency = match money.map(|at| &self.list[at].unit) {
                     Some(Unit::Is(unit)) => Some(unit.clone()),
@@ -999,7 +997,18 @@ impl Columns {
                 if options.is_empty() || options.contains("BTC") {
                     options.extend(["BTC".into(), "SATS".into()]);
                 }
-                Unit::Open(currency.into_iter().chain(options).collect(), None)
+                // A fixed charge may be arbitrarily small relative to the trade.
+                // Ratios can suggest a unit, never settle it.
+                let likely = match (fee_money, fee_coins) {
+                    (true, false) => currency.clone(),
+                    (false, true) => amount.and_then(|at| match &self.list[at].unit {
+                        Unit::Is(code) => Some(code.clone()),
+                        _ => None,
+                    }),
+                    _ => None,
+                };
+                options.extend(likely.iter().filter(|code| !values::fiat(code)).cloned());
+                Unit::Open(currency.into_iter().chain(options).collect(), likely)
             };
         }
         // 0.01 BTC at 60 000 is 600: a total of 600 leaves a fee of 1.20
