@@ -23,6 +23,9 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
         ("", _) if r.has("affected address/xpub") => {}
         _ => return Err(KIND),
     }
-    let event = legacy::movement(r.get("date"), credit, r.leg("effect", "ticker")?, None)?;
+    let mut event = legacy::movement(r.get("date"), credit, r.leg("effect", "ticker")?, None)?;
+    if r.has("affected address/xpub") {
+        event.venue = account_key(r.get("affected address/xpub"))?;
+    }
     Ok(event.reference(r.get("transaction hash")))
 }

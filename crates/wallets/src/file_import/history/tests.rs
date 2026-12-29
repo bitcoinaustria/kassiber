@@ -255,6 +255,22 @@ fn fatstx_rejects_negative_incoming_legs() {
 }
 
 #[test]
+fn qtrade_rejects_negative_quantities_even_when_the_price_matches() {
+    let header = "Creation Date,Type,Market Currency,Base Currency,Trade ID,Market Amount,Base Amount,Base Fee,Price";
+    for side in ["buy_limit", "sell_limit"] {
+        let parse = |market: &str, base: &str| {
+            read(
+                Source::QTrade,
+                &format!("{header}\n2024-01-03,{side},BTC,EUR,example,{market},{base},1,20000\n"),
+            )
+        };
+        assert!(parse("1", "20000").is_ok());
+        assert!(parse("-1", "20000").is_err());
+        assert!(parse("1", "-20000").is_err());
+    }
+}
+
+#[test]
 fn history_sign_checks_precede_magnitude_conversion() {
     let buy="Date,Transaction ID,Transaction Type,Currency,Amount,Fee,Net Amount,Asset Type,Asset Amount,Status\n2024-01-03 12:00:00 EST,example,Bitcoin Buy,USD,-$20000,$1,-$20001,BTC,-1,COMPLETE\n";
     assert!(read(Source::CashApp, buy).is_err());
@@ -401,6 +417,29 @@ fn swap_references_and_leg_ids_follow_the_account_across_reordered_exports() {
     assert!(forward[0]
         .iter()
         .all(|id| id.is_string() && !forward[1].contains(id)));
+}
+
+#[test]
+fn blockchair_scopes_batch_references_only_to_the_reported_account() {
+    let header = "Tx number,Effect,Ticker,Amount fiat (USD),Asset rate (USD),Date,Transaction hash,Affected address/xpub";
+    let parse = |rows: &str| read(Source::Blockchair, &format!("{header}\n{rows}\n"));
+    let first = "1,1,BTC,20000,20000,2024-01-03,batch,private-A";
+    let second = first.replace("private-A", "private-B");
+    let both = parse(&format!("{first}\n{second}")).unwrap();
+    assert_eq!(both.len(), 2);
+    assert_ne!(both[0].data["txid"], both[1].data["txid"]);
+    for (row, single) in both.iter().zip([first, second.as_str()]) {
+        assert_eq!(row.data["txid"], parse(single).unwrap()[0].data["txid"]);
+        assert_eq!(row.data["counterparty"], "Blockchair");
+        assert!(!row.data.to_string().contains("private-"));
+    }
+    let facts: Json = serde_json::from_str(both[0].data["raw_json"].as_str().unwrap()).unwrap();
+    let cells = |s: &str| s.split(',').map(str::to_owned).collect::<Vec<_>>();
+    let matches = |s| same_event(Source::Blockchair, &cells(header), &cells(s), &facts);
+    assert!(matches(first));
+    assert!(!matches(&second));
+    assert!(parse(&format!("{first}\n{first}")).is_err());
+    assert!(parse(&first.replace("private-A", " ")).is_err());
 }
 
 #[test]
