@@ -186,6 +186,7 @@ pub(super) fn account_column(format: Format) -> Option<&'static str> {
         Format::LedgerLive => Some("Account Name"),
         Format::BinanceHistory => Some("User_ID"),
         Format::Bitstamp => Some("Account"),
+        Format::History(source) if source.filename_account() => Some("Exchange"),
         _ => None,
     }
 }

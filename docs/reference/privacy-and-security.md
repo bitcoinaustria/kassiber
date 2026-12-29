@@ -954,7 +954,9 @@ A few [static histories](../exchanges/history.md#file-context) use the
 selected base name locally for the reported currency or the direction of
 a transfer. Only the derived unit or direction enters the screened table.
 The stored history evidence contains normalized legs, fees, time, venue
-and transaction reference. A file selection grants no access to the
+and transaction reference. For ChangeTip, Aptoscan and Subscan the venue
+is a digest of the account matched against the file name. The original file
+and its base name remain sensitive. A file selection grants no access to the
 provider and establishes no ownership of addresses.
 
 Planning uses a temporary in-memory copy of the active book. The column

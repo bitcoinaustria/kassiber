@@ -115,6 +115,14 @@ histories! {
 }
 
 impl Source {
+    pub(super) fn filename_account(self) -> bool {
+        matches!(self, Self::ChangeTip | Self::Subscan | Self::Aptoscan)
+    }
+
+    fn has_wallet_key(self) -> bool {
+        self.filename_account() || matches!(self, Self::Koinly | Self::Coinomi)
+    }
+
     pub(super) fn uses_filename(self) -> bool {
         self.provider().prepare.is_some()
     }
@@ -128,6 +136,15 @@ impl Source {
     fn decode(self, input: &Input<'_>) -> Checked<Event> {
         let provider = self.provider();
         let mut event = (provider.decode)(input)?;
+        if self.filename_account() {
+            // prepare verified that exactly this endpoint matches the reporting account.
+            let side = if event.kind == "deposit" {
+                "to"
+            } else {
+                "from"
+            };
+            event.venue = account_key(input.get(side))?;
+        }
         if let Some(check) = provider.check {
             check(input, &event)?;
         }
@@ -525,7 +542,7 @@ pub(super) fn identify(
     }
     evidence[table_match::SOURCE_ROW] = json!(&mark[..32]);
     data["raw_json"] = json!(evidence.to_string());
-    if matches!(source, Source::Koinly | Source::Coinomi) {
+    if source.has_wallet_key() {
         data["counterparty"] = json!(source.label());
         if data["pricing_provider"].is_string() {
             data["pricing_provider"] = json!(source.label());
@@ -556,7 +573,7 @@ impl HistoryVenue {
         let id = super::string(fields, "external_id");
         let (prefix, _) = id.split_once(':')?;
         let source = by_name(prefix.trim_end_matches("-swap"))?;
-        if !matches!(source, Source::Koinly | Source::Coinomi)
+        if !source.has_wallet_key()
             && !matches!(super::string(fields, "kind").as_str(), "swap" | "fee")
         {
             return None;

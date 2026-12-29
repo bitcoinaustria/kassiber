@@ -168,8 +168,9 @@ The list counts data rows from one. The editor highlights the original CSV
 record, including the header in its numbering. When only one number can be
 edited, its value opens directly. Otherwise choose the pencil beside the
 value. Enter a number without thousands separators and press Enter.
-Kassiber checks the entire export again with its provider
-reader. A correction cannot change an ID or supply a missing companion.
+Kassiber keeps your selected time zone while you correct a number and
+checks the entire export again with its provider reader. A correction cannot
+change an ID or supply a missing companion.
 In a custom table the pencil edits numeric columns according to your mapping.
 The original file remains intact in both cases.
 
@@ -472,7 +473,7 @@ Smart Import shares the [provider readers](imports.md) and their currency,
 fee and precision checks. It plans every export Kassiber recognizes and has a
 reader for:
 
-- [Additional transaction histories](../exchanges/history.md#implemented-coverage)
+- [Additional transaction histories](../exchanges/history.md#8-implemented-coverage)
   include Coinbase, Revolut, Koinly, Trezor
   Suite and BittyTax transaction files. Drop the original CSV or workbook
   directly. Each reader handles specific layouts. A BittyTax transaction

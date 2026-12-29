@@ -4333,6 +4333,43 @@ fn history_files_book_exact_legs_in_csv_and_workbooks_and_repeat_cleanly() {
 }
 
 #[test]
+fn history_repair_keeps_the_chosen_clock_through_apply() {
+    let mut desk = fresh_book();
+    desk.env.insert("TZ".into(), "Nowhere/Known".into());
+    let path = desk.base_path().join("revolut.csv");
+    fs::write(&path,"Symbol,Type,Quantity,Price,Value,Fees,Date\nBTC,Buy,broken,€20000,€20000,€1,2024-01-03 12:00:00\n").unwrap();
+    let preview = ask(&desk, PREVIEW, &json!({"paths":[path]}));
+    let digest = &preview["data"]["files"][0]["digest"];
+    let (review, _) = chosen_plan(
+        &desk,
+        json!([path]),
+        json!([{"index":1,"timezone":"Europe/Vienna"}]),
+    );
+    assert_eq!(review["files"][0]["can_repair"], true, "{review}");
+    let mut plan = json!({"repair":digest,"timezone":"Europe/Vienna"});
+    let inspect = |plan: &Value| {
+        ask(
+            &desk,
+            "ui.wallets.table_match",
+            &json!({"source_file":path,"plan":plan}),
+        )
+    };
+    let open = inspect(&plan);
+    assert_eq!(open["data"]["repair_row"], 2, "{open}");
+    assert_eq!(open["data"]["plan"], plan);
+    plan["corrections"] = json!({"digest":digest,"cells":[{"row":2,"column":2,"value":"1"}]});
+    let fixed = inspect(&plan);
+    assert_eq!(fixed["data"]["counts"]["ready"], 1, "{fixed}");
+    let receipt = import(&desk, json!([path]), json!([{"index":1,"columns":plan}]));
+    assert_eq!(receipt["imported"], 1, "{receipt}");
+    let at: String = desk
+        .connection()
+        .query_row("SELECT occurred_at FROM transactions", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(at, "2024-01-03T11:00:00Z");
+}
+
+#[test]
 fn history_local_clocks_only_ask_when_needed_and_bind_the_chosen_zone() {
     let rows = "time,status,address,amount,fee,txid\n2024-01-03 12:00:00,OUT,example,-1 BTC,0.001 BTC,winter\n2024-07-03T12:00:00,OUT,example,-2 BTC,0.001 BTC,summer\n2024-07-04T12:00:00+03:00,OUT,example,-3 BTC,0.001 BTC,explicit\n";
     for xlsx in [false, true] {
@@ -4430,6 +4467,60 @@ fn history_swaps_distinguish_venues_before_matching_equal_legs_and_fees() {
 }
 
 #[test]
+fn history_filename_accounts_route_equal_tips_and_both_sides_of_one_transfer() {
+    let a = "a".repeat(48);
+    let b = "b".repeat(48);
+    let transfer=format!("Extrinsic ID,Date,Block,Hash,Symbol,From,To,Value,Result\nexample,2024-01-03,1,hash,DOT,{a},{b},1,true\n");
+    let tip="On,From,To,When,Amount in Satoshi,mBTC,Status,Message\nexample,sender,alice,2024-01-03,100000000,1000,Delivered,\n";
+    for (name, other, first, second, directions) in [
+        (
+            "changetip_user=alice.csv".into(),
+            "changetip_user=bob.csv".into(),
+            tip.to_owned(),
+            tip.replace("alice", "bob"),
+            1,
+        ),
+        (
+            format!("subscan-{a}.csv"),
+            format!("subscan-{b}.csv"),
+            transfer.clone(),
+            transfer,
+            2,
+        ),
+    ] {
+        let desk = fresh_book();
+        let paths = [desk.base_path().join(name), desk.base_path().join(other)];
+        for (path, csv) in paths.iter().zip([first, second]) {
+            fs::write(path, csv).unwrap();
+            let receipt = import(&desk, json!([path]), json!([]));
+            assert_eq!(receipt["imported"], 1, "{receipt}");
+        }
+        let counts: (i64, i64, String) = desk
+            .connection()
+            .query_row(
+                "SELECT count(DISTINCT wallet_id),count(DISTINCT direction),
+             group_concat(raw_json || counterparty) FROM transactions",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!((counts.0, counts.1), (2, directions));
+        for key in ["alice", "bob", &a, &b] {
+            assert!(!counts.2.contains(key));
+        }
+        assert!(waiting(&desk).is_empty());
+        for path in paths.iter().rev() {
+            assert_eq!(import(&desk, json!([path]), json!([]))["imported"], 0);
+        }
+        assert_eq!(counted(&desk).0, 2);
+        let together = fresh_book();
+        let receipt = import(&together, json!(paths), json!([]));
+        assert_eq!(receipt["imported"], 2, "{receipt}");
+        assert!(waiting(&together).is_empty());
+    }
+}
+
+#[test]
 fn history_wallets_keep_equal_swaps_and_batch_receipts_separate() {
     for (first, legs) in [
         ("Date,Type,Sending Wallet,Receiving Wallet,Sent Amount,Sent Currency,Received Amount,Received Currency,Fee Amount,Fee Currency\n2024-01-03,trade,private-A,private-A,2000,USDC,1,ETH,0.01,BNB\n", 3),
@@ -4444,6 +4535,20 @@ fn history_wallets_keep_equal_swaps_and_batch_receipts_separate() {
         for file in [second.as_str(), first] {
             assert_eq!(one_by_one(&desk, &[file])["imported"], 0);
         }
+        assert_eq!(counted(&desk).0, legs * 2);
+    }
+}
+
+#[test]
+fn simultaneous_kucoin_orders_have_independent_references() {
+    for (pair, charge, legs) in [("ETH-USDC", "KCS", 3), ("BTC-EUR", "EUR", 1)] {
+        let desk = fresh_book();
+        let first = format!("Filled Time,Order ID,Symbol,Side,Filled Amount,Filled Volume,Fee,Fee Currency,Tax\n2024-01-03 12:00:00,order-1,{pair},SELL,1,2000,0.01,{charge},0\n");
+        let second = first.replace("order-1", "order-2");
+        let receipt = one_by_one(&desk, &[&first, &second]);
+        assert_eq!(receipt["imported"], legs, "{receipt}");
+        assert!(waiting(&desk).is_empty());
+        assert_eq!(one_by_one(&desk, &[&first, &second])["imported"], 0);
         assert_eq!(counted(&desk).0, legs * 2);
     }
 }
