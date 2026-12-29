@@ -1641,6 +1641,20 @@ pub fn run_assembly(app: &mut App, notify: bool) {
     }
 }
 
+/// Not a gap in history: the observer never recorded which inputs were its own, and Kassiber
+/// cannot read the wallet again by itself. The notification center keeps it until an assembly
+/// connects them.
+pub(crate) fn rescan_needed(app: &mut App, payments: usize, notify: bool) {
+    let title = t("sourceFunds:toast.rescanNeeded");
+    let body = tc("sourceFunds:toast.rescanNeededBody", payments, &[]);
+    let at = app.clock;
+    app.shell
+        .note(&title, Some(body.clone()), ToastTone::Warning, at);
+    if notify {
+        app.toast(ToastTone::Warning, &title, Some(body), Some("sof"));
+    }
+}
+
 fn on_assembled(app: &mut App, r: &Reply, notify: bool) {
     let mine = from_this_case(app, "assemble");
     // The reviewed flow graph changed: every book read follows. The quiet assembly a case runs
@@ -1672,20 +1686,13 @@ fn on_assembled(app: &mut App, r: &Reply, notify: bool) {
         c.assembled = Some(d.clone());
     }
     if missing > 0 && reviewed == 0 {
-        // Not a gap in history: the observer never recorded which inputs were its own. The
-        // notification center keeps it until an assembly connects them.
-        let at = app.clock;
-        app.shell.note(
-            &t("sourceFunds:toast.rescanNeeded"),
-            Some(tc("sourceFunds:toast.rescanNeededBody", missing, &[])),
-            ToastTone::Warning,
-            at,
-        );
-        if notify {
+        if !crate::wallets::upkeep::complete(app, missing) {
+            rescan_needed(app, missing, notify);
+        } else if notify {
             app.toast(
-                ToastTone::Warning,
-                &t("sourceFunds:toast.rescanNeeded"),
-                Some(tc("sourceFunds:toast.rescanNeededBody", missing, &[])),
+                ToastTone::Info,
+                &t("sourceFunds:toast.completing"),
+                Some(t("sourceFunds:toast.completingBody")),
                 Some("sof"),
             );
         }

@@ -409,3 +409,71 @@ fn cancel_ends_a_sync_that_waits_for_an_answer() {
     daemon.close_stdin();
     daemon.exit_cleanly();
 }
+
+/// Where the quick sync cannot help, Kassiber reads the whole history again by
+/// itself: over the same chosen server, and only for a wallet it named.
+#[test]
+fn a_wallet_that_needs_its_whole_history_again_is_scanned_in_full() {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let server = server(asked.clone(), Default::default());
+    let desk = desk(server.url());
+    let mut daemon = Daemon::spawn(&desk, &[]);
+    let mut events = Vec::new();
+    let due = |daemon: &mut Daemon, events: &mut Vec<Value>| {
+        ask(daemon, LIVE, json!({}), events)["data"]["due"].clone()
+    };
+    let full = |row: &Value| {
+        let mut args = sync(Some(&row["binding"]));
+        args["force_full"] = json!(true);
+        args
+    };
+    ask(&mut daemon, SYNC, sync(None), &mut events);
+
+    // An unreadable sync state: every quick sync fails, a full one rebuilds it.
+    desk.change("UPDATE chain_observer_instances SET state_version=99");
+    let failed = ask(&mut daemon, SYNC, sync(None), &mut events);
+    let code = "observer_state_rebuild_required";
+    assert_eq!(failed["data"]["results"][0]["code"], code, "{failed}");
+    let row = due(&mut daemon, &mut events)[0].clone();
+    assert_eq!(row["full"], true);
+    let quick = ask(&mut daemon, SYNC, sync(Some(&row["binding"])), &mut events);
+    assert_eq!(quick["data"]["results"][0]["code"], code, "{quick}");
+    let healed = ask(&mut daemon, SYNC, full(&row), &mut events);
+    assert_eq!(healed["data"]["results"][0]["status"], "synced", "{healed}");
+    assert_eq!(due(&mut daemon, &mut events), json!([]));
+
+    // It is no longer due, so nobody asked for this one.
+    asked.lock().unwrap().clear();
+    let refused = ask(&mut daemon, SYNC, full(&row), &mut events);
+    assert_eq!(refused["error"]["code"], "stale_context", "{refused}");
+    assert!(asked.lock().unwrap().is_empty());
+
+    // Payments from before Kassiber recorded its own inputs matter to source of
+    // funds alone, and one full scan is all that can be done about them.
+    desk.change(
+        r#"DELETE FROM freshness_jobs;
+        INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,occurred_at,created_at,raw_json)
+        VALUES('old','w','p','live','old','BTC','outbound',1000,0,'2025-01-01T00:00:00Z','2025','{"vin":[{}]}');
+        INSERT INTO chain_observation_provenance(transaction_id,workspace_id,profile_id,wallet_id,authority_version,
+        observer_ids_json,observer_kinds_json,chain,network,application_revision,graph_hash,quantity_hash,
+        fee_attribution,observed_at,updated_at)
+        VALUES('old','w','p','live',1,'[]','[]','bitcoin','signet','1','g','q','exact','2025','2025');"#,
+    );
+    assert_eq!(due(&mut daemon, &mut events), json!([]));
+    desk.change(
+        "INSERT INTO source_funds_links(id,workspace_id,profile_id,from_transaction_id,to_transaction_id,link_type,asset,created_at,updated_at)
+         VALUES('l','w','p','old','old','self_transfer','BTC','2025','2025')",
+    );
+    let row = due(&mut daemon, &mut events)[0].clone();
+    assert_eq!(
+        (&row["wallet"], &row["full"]),
+        (&json!("live"), &json!(true))
+    );
+    desk.change(
+        "INSERT INTO freshness_jobs(id,profile_id,job_type,source_key,source_type,source_label,status,payload_json,created_at,updated_at)
+         VALUES('j','p','wallet_sync','onchain_wallet:live','onchain_wallet','Live','done','{\"force_full\":true}','2025','2025')",
+    );
+    assert_eq!(due(&mut daemon, &mut events), json!([]));
+    daemon.close_stdin();
+    daemon.exit_cleanly();
+}

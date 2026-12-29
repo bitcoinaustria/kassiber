@@ -535,7 +535,7 @@ impl Daemon {
         let live = get(args, "live_binding");
         if let Some(binding) = live {
             let wallet = get(args, "expected_wallet_id");
-            crate::live_updates::granted(book.as_mut(), wallet, binding)?;
+            crate::live_updates::granted(book.as_mut(), wallet, binding, request.force_full)?;
         }
         let consent = plan
             .as_ref()

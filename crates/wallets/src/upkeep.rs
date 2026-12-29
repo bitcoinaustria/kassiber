@@ -16,11 +16,31 @@ use sha2::{Digest, Sha256};
 pub struct Due {
     pub wallet: String,
     pub binding: String,
+    /// Only reading its whole history again helps.
+    pub full: bool,
 }
 
+/// The stored sync state cannot be read any more; only a full scan rebuilds it.
+const REBUILD: &str = "(f.blocking_reports<>0 OR f.status='failed')
+  AND f.last_error_code='observer_state_rebuild_required'";
+
+/// Payments synced before Kassiber recorded which inputs were its own, in a
+/// book that uses source of funds, which cannot follow them. A full scan
+/// records them. One is enough: what it does not answer, no other one will.
+const UNRECORDED: &str =
+    "EXISTS(SELECT 1 FROM source_funds_links l WHERE l.profile_id=w.profile_id)
+  AND NOT EXISTS(SELECT 1 FROM freshness_jobs j WHERE j.profile_id=w.profile_id
+    AND j.source_key=f.source_key AND j.status='done'
+    AND instr(j.payload_json,'\"force_full\"')>0)
+  AND w.id IN (SELECT t.wallet_id FROM transactions t
+    JOIN chain_observation_provenance o ON o.transaction_id=t.id
+    WHERE t.profile_id=?1 AND t.direction='outbound' AND t.excluded=0
+    AND instr(t.raw_json,'observer_owned_scripts')=0
+    AND CASE WHEN json_valid(t.raw_json) THEN json_array_length(t.raw_json,'$.vin')>0 END)";
+
 /// The active book's wallets that are due: their last sync failed or was cut
-/// off, it is a day old, or a payment waits for its confirmation and a new
-/// block is likely. Paused wallets and servers that asked for a pause wait.
+/// off, it is a day old, a payment waits for its confirmation and a new block
+/// is likely, or its history has to be read again in `full`. Paused wallets and servers that asked for a pause wait.
 pub fn due(conn: &Connection, config: &Config) -> Result<Vec<Due>, AppError> {
     let context = kassiber_setup::context::snapshot(conn)?;
     let profile = get(&context, "profile_id").map(py_str).unwrap_or_default();
@@ -31,19 +51,22 @@ pub fn due(conn: &Connection, config: &Config) -> Result<Vec<Due>, AppError> {
     merged.merge(conn)?;
     let default = merged.graph_runtime().chosen_default(conn)?;
     let mut statement = conn
-        .prepare(
-            "SELECT w.id,w.kind,w.config_json FROM wallets w JOIN freshness_source_states f
-             ON f.profile_id=w.profile_id AND f.source_key='onchain_wallet:' || w.id
-             WHERE w.profile_id=?1 AND f.paused=0 AND f.last_success_at IS NOT NULL
-             AND NOT coalesce(julianday(f.rate_limited_until)>julianday('now'),0)
-             AND (f.blocking_reports<>0 OR f.status='failed'
+        .prepare(&format!(
+            "SELECT id,kind,config_json,rebuild,unrecorded FROM (
+             SELECT w.id,w.kind,w.config_json,f.last_success_at,
+               coalesce({REBUILD},0) AS rebuild,coalesce({UNRECORDED},0) AS unrecorded,
+               (f.blocking_reports<>0 OR f.status='failed'
                OR julianday(f.last_success_at)<julianday('now','-1 day')
                OR julianday(f.last_success_at)<julianday('now','-10 minutes') AND EXISTS(
                  SELECT 1 FROM journal_quarantines q JOIN transactions t ON t.id=q.transaction_id
                  WHERE q.profile_id=?1 AND t.wallet_id=w.id
-                 AND q.reason IN ('pending_onchain_confirmation','conflicting_spend')))
-             ORDER BY f.last_success_at,w.id",
-        )
+                 AND q.reason IN ('pending_onchain_confirmation','conflicting_spend'))) AS old
+             FROM wallets w JOIN freshness_source_states f
+             ON f.profile_id=w.profile_id AND f.source_key='onchain_wallet:' || w.id
+             WHERE w.profile_id=?1 AND f.paused=0 AND f.last_success_at IS NOT NULL
+             AND NOT coalesce(julianday(f.rate_limited_until)>julianday('now'),0)
+             ) WHERE old OR unrecorded ORDER BY last_success_at,id",
+        ))
         .map_err(database_error)?;
     let rows = statement
         .query_map(params![profile], |row| {
@@ -51,12 +74,14 @@ pub fn due(conn: &Connection, config: &Config) -> Result<Vec<Due>, AppError> {
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
+                row.get::<_, bool>(3)?,
+                row.get::<_, bool>(4)?,
             ))
         })
         .map_err(database_error)?;
     let mut due = Vec::new();
     for row in rows {
-        let (wallet, kind, raw) = row.map_err(database_error)?;
+        let (wallet, kind, raw, rebuild, unrecorded) = row.map_err(database_error)?;
         let Ok(settings) = serde_json::from_str::<Value>(&raw) else {
             continue;
         };
@@ -89,6 +114,7 @@ pub fn due(conn: &Connection, config: &Config) -> Result<Vec<Due>, AppError> {
             ROUTE.map(|key| &backend[key]),
         ]);
         due.push(Due {
+            full: rebuild || unrecorded,
             wallet,
             binding: Sha256::digest(covered.to_string())
                 .iter()

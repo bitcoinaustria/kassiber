@@ -590,6 +590,8 @@
     "assemblyFailedBody": "Kassiber konnte die Blockchain-Nachweise dieser Transaktion nicht lesen. Versuche es mit „Zusammenstellung erneut ausführen“.",
     "assembledBody_one": "{{count}} Zahlungsquelle aus Blockchain-Nachweisen verknüpft. Halte fest, woher sie stammt.",
     "assembledBody_other": "{{count}} Zahlungsquellen aus Blockchain-Nachweisen verknüpft. Halte fest, woher sie stammen.",
+    "completing": "Verlauf wird ergänzt",
+    "completingBody": "Kassiber liest die Wallet neu ein. Fehlende Schritte werden danach von selbst verbunden.",
     "rescanNeeded": "Vollständiger Rescan nötig",
     "rescanNeededBody_one": "{{count}} Transaktion wurde synchronisiert, bevor Kassiber festgehalten hat, welche Inputs ihr gehören. Führe einen vollständigen Rescan der Wallet aus, um ihre Historie zu verknüpfen.",
     "rescanNeededBody_other": "{{count}} Transaktionen wurden synchronisiert, bevor Kassiber festgehalten hat, welche Inputs ihnen gehören. Führe einen vollständigen Rescan der Wallet aus, um ihre Historie zu verknüpfen."
