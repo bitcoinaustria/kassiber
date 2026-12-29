@@ -1893,16 +1893,22 @@ fn a_chosen_wallet_never_doubles_an_account_another_wallet_holds() {
 }
 
 #[test]
-fn a_store_export_goes_to_the_wallet_that_has_its_transactions() {
+fn a_shared_receipt_needs_confirmation_before_routing_wasabi_to_a_store() {
     let desk = fresh_book();
     let txid = "ab".repeat(32);
     let path = folder(&desk, &[BTCPAY]);
-    import(&desk, json!([path]), json!([]));
-    // Another program's history of the same wallet.
+    let receipt = import(&desk, json!([path]), json!([]));
+    let wallet = &receipt["items"][0]["wallet_id"];
+    // The same hash and amount could also describe a different output.
     fs::write(path.join("1"), wasabi(&txid)).unwrap();
-    let (plan, args) = folder_plan(&desk, &path);
+    let (plan, _) = folder_plan(&desk, &path);
+    assert_eq!(plan["review"], json!([1]), "{plan}");
+    assert_eq!(plan["decisions"][0]["detail"]["reason"], "partly_booked");
+    assert_eq!(plan["items"], json!([]));
+    let choice = json!([{"index":1,"wallet":wallet}]);
+    let (plan, args) = chosen_plan(&desk, json!([path]), choice);
     assert_eq!(plan["items"][0]["label"], "BTCPay", "{plan}");
-    assert_eq!(plan["items"][0]["destination"], "matched");
+    assert_eq!(plan["items"][0]["destination"], "chosen");
     assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 0);
     assert_eq!(counted(&desk), (1, 200_000_000));
 }

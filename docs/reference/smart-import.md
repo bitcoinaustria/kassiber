@@ -468,7 +468,10 @@ only one.
 
 A destination is `matched` by an active import of the same bytes, by complete
 matching records from the same reader, or by the provider's or the chain's own
-transaction IDs. A name or an amount alone never matches a wallet. If an exchange account's rows are in another wallet,
+transaction IDs. For an incoming on-chain payment the hash identifies the
+transaction. Matching its destination also requires the same account or
+receipt, even if the amounts agree. A name or an amount alone never matches
+a wallet. If an exchange account's rows are in another wallet,
 the import goes there, whichever wallet was named.
 
 ## Supported sources
