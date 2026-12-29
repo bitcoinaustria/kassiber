@@ -893,6 +893,53 @@ fn kraken_key(server: &FakeService) -> serde_json::Value {
     json!({"exchange":"kraken","api_key":"test-key","api_secret":"c3ludGhldGlj","url":server.origin()})
 }
 
+/// The key was saved for another address than the environment names now.
+#[test]
+fn an_address_from_the_environment_gets_no_saved_key_without_the_user() {
+    let server = FakeService::start(|_| Reply::json(500, "{}")).unwrap();
+    let mut desk = exchange_desk();
+    let mut daemon = support::Daemon::spawn(&desk, &[]);
+    let key = kraken_key(&server).to_string();
+    let created = daemon.step("save", "ui.connections.exchange.create", Some(&key));
+    let wallet = path(data(&created), &["wallet", "id"])
+        .and_then(text)
+        .unwrap()
+        .to_owned();
+    daemon.step("stop", "daemon.shutdown", None);
+    daemon.exit_cleanly();
+    seed_success(&desk, &wallet);
+    desk.change("UPDATE backends SET updated_at='2023-01-01T00:00:00Z' WHERE kind='kraken'");
+    let name: String = (desk.connection())
+        .query_row("SELECT name FROM backends WHERE kind='kraken'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let variable = format!(
+        "KASSIBER_BACKEND_{}_",
+        name.to_uppercase().replace('-', "_")
+    );
+    desk.env.remove("KASSIBER_NO_EGRESS");
+    for changed in [false, true] {
+        if changed {
+            desk.env.insert(format!("{variable}KIND"), "kraken".into());
+            desk.env.insert(format!("{variable}URL"), server.origin());
+        }
+        let mut daemon = support::Daemon::spawn(&desk, &[]);
+        let status = daemon.step("status", "ui.connections.exchange.status", None);
+        let row = &support::list(data(&status), &["connections"])[0];
+        assert_eq!(get(row, "due").is_some(), !changed);
+        if changed {
+            let quiet = json!({"wallet":wallet,"unattended":true}).to_string();
+            let refused = daemon.step("quiet", "ui.connections.exchange.sync", Some(&quiet));
+            let code = path(&refused, &["error", "code"]).and_then(text);
+            assert_eq!(code, Some("stale_context"));
+        }
+        daemon.step("stop", "daemon.shutdown", None);
+        daemon.exit_cleanly();
+    }
+    assert!(server.requests().is_empty());
+}
+
 /// The app can end a read it started by itself, which then leaves no trace. The user's own sync
 /// goes on.
 #[test]

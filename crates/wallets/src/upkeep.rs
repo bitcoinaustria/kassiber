@@ -135,6 +135,10 @@ pub fn due(conn: &Connection, config: &Config) -> Result<Vec<Due>, AppError> {
         let Some(names) = service_backends(&kind, &settings) else {
             continue;
         };
+        // Its saved access could go to an address it never synced with.
+        if names.iter().any(|name| config.overridden(name)) {
+            continue;
+        }
         // The user entered each of these with its own key or access.
         let Ok(mut servers) = (names.iter())
             .map(|name| sync::resolve_backend(conn, config, name))
