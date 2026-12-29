@@ -43,6 +43,10 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
         k => movements::transfer(k),
     };
     let output = r.get("output amount");
+    // A lone dash means the export omitted the second amount.
+    if kind != "withdrawal" && output != "-" {
+        unsigned(output)?;
+    }
     if !output.is_empty()
         && output != "-"
         && (r.get("input currency") != r.get("output currency")

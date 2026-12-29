@@ -88,7 +88,9 @@ For qTrade, a matching price cannot override a negative Market Amount or
 Base Amount. The order type already specifies the direction.
 Cash App allows signed cash flows but rejects negative fees. CoinCorner
 checks that the gross and net quantities have the same sign before comparing
-their magnitudes.
+their magnitudes. For Nexo receipts, a reported output amount must be
+nonnegative and match the input. A blank or a lone dash means the
+output amount was omitted.
 
 BlockFi trade rows require a supported trade type. A contradictory type
 or an additional non-final status sends the file to review. Where an
