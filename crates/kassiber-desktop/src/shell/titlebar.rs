@@ -150,11 +150,8 @@ pub(crate) fn freshness_state(app: &App) -> Freshness {
                 .any(|x| !crate::wallets::upkeep::handles(app, x))
                 || crate::wallets::upkeep::lasting(app).next().is_some()
         });
-    let stale = app
-        .badges
-        .as_ref()
-        .is_some_and(|b| b.journals_needs_processing)
-        || app.snapshot().is_some_and(|s| s.needs_journals());
+    let stale = app.journals_need_user()
+        || app.badges.is_none() && app.snapshot().is_some_and(|s| s.needs_journals());
     if app.busy.syncing {
         Freshness::Syncing
     } else if app.busy.processing || app.automatic_journals() {

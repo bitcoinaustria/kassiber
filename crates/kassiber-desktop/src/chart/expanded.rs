@@ -102,7 +102,7 @@ pub fn head(app: &App, tk: &Tk, s: &Snapshot, g: Option<&Geo>) -> El {
             .child(hero(tk, s, g, hide))
             .child(super::legend(app, tk, View::Expanded, g.lens)),
     );
-    let notices = super::basis_notices(tk, s, View::Expanded, hide);
+    let notices = super::basis_notices(app, tk, s, View::Expanded, hide);
     if !notices.is_empty() {
         head = head.child(
             row()

@@ -26,8 +26,10 @@ struct Active {
     id: String,
     cancel: Cancellation,
     consent: Option<Arc<Consent>>,
-    /// A live update asked for it, not the user.
+    /// Kassiber started it by itself, not the user.
     unattended: bool,
+    /// It only recalculates, so a report that would do that first need not.
+    recalculates: bool,
     worker: JoinHandle<Finished>,
     /// The worker has committed and is sending its response (a journal refresh replies
     /// before its deferred checkpoint and close). A client may answer that
@@ -424,7 +426,13 @@ impl Daemon {
             if crate::is_plain_read(kind) {
                 return Ok(());
             }
-            // Nobody waits for a live update: for anything else it ends.
+            // A report beside a recalculation shows the stored figures.
+            let recalculates =
+                (self.freshness_requests.active.as_ref()).is_some_and(|active| active.recalculates);
+            if recalculates && crate::MAINTAINED_READS.contains(&kind) {
+                return Ok(());
+            }
+            // Nobody waits for what Kassiber started: for anything else it ends.
             if self.freshness_requests.unattended() {
                 return self.end_unattended_sync();
             }
@@ -435,7 +443,7 @@ impl Daemon {
         Ok(())
     }
 
-    /// Ends the sync a live update asked for. It comes back later: one that
+    /// Ends what Kassiber started by itself. It comes back later: one that
     /// did not finish leaves no trace.
     pub(crate) fn end_unattended_sync(&mut self) -> Result<(), AppError> {
         if self.freshness_requests.unattended() {
@@ -653,7 +661,8 @@ impl Daemon {
             id: id.into(),
             cancel,
             consent,
-            unattended: live.is_some(),
+            unattended: live.is_some() || automatic,
+            recalculates: journals,
             worker,
             replied,
         });
@@ -674,6 +683,7 @@ mod tests {
             cancel: Cancellation::default(),
             consent: None,
             unattended: false,
+            recalculates: false,
             worker: std::thread::spawn(move || {
                 // The worker's tail: still running until released.
                 let _ = hold.recv();

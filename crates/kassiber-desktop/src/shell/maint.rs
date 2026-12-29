@@ -1305,6 +1305,10 @@ pub fn on_journals_reply(app: &mut App, r: &Reply) {
             );
             return;
         }
+        if app.journals_yielded(&r.error_detail) {
+            app.journals_gave_way();
+            return;
+        }
         let retry = if app.automatic_journals() {
             JournalRetry::Automatic
         } else {

@@ -307,6 +307,7 @@ fn poll_app(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     changed |= settings::poll(app, tx);
     changed |= star::poll(app, tx);
     changed |= wallets::poll(app, tx);
+    changed |= app.poll_journals(tx);
     changed |= review::poll(app, tx);
     changed |= reports::poll(app, tx);
     changed |= assistant::poll(app, tx);

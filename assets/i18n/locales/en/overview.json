@@ -125,6 +125,7 @@
     "heldIn_other": "in {{count}} wallets"
   },
   "welcome": {
+    "recalculating": "Recalculating…",
     "reprocessingJournals": "Reprocessing journals",
     "refresh": "Refresh",
     "refreshing": "Refreshing",

@@ -136,6 +136,36 @@ fn offered_notifications_carry_only_fixed_bodies() {
     }
 }
 
+/// A recalculation Kassiber started by itself is only worth a notification when it failed: not
+/// when it finished, nor when it stepped aside for the user's edit.
+#[test]
+fn an_automatic_recalculation_notifies_only_of_a_failure() {
+    let mut app = crate::app::App::new();
+    app.settings.prefs.desktop_notifications = true;
+    effects::window_focus(&mut app, false);
+    let mut deliver = |automatic: bool, code: Option<&str>| {
+        app.clock += 3600.0;
+        app.set_automatic_journals(automatic);
+        let before = app.settings.fx.os.delivered.len();
+        effects::on_reply(
+            &mut app,
+            "app.journals_process",
+            &crate::app::Reply {
+                kind: "ui.journals.process".into(),
+                data: serde_json::Value::Null,
+                error: code.map(str::to_owned),
+                error_detail: serde_json::json!({ "code": code }),
+                elapsed: std::time::Duration::ZERO,
+            },
+        );
+        app.settings.fx.os.delivered.len() - before
+    };
+    assert_eq!(deliver(true, None), 0);
+    assert_eq!(deliver(true, Some("cancelled")), 0);
+    assert_eq!(deliver(true, Some("internal_error")), 1);
+    assert_eq!(deliver(false, Some("cancelled")), 1);
+}
+
 /// No module but `native::notify` reaches the platform's notification services, and only
 /// `settings::effects` asks it to show something.
 #[test]

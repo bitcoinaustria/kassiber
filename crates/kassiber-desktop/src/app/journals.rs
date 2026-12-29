@@ -13,7 +13,14 @@ pub(super) struct Automatic {
     // A manual request can start during the previous automatic refresh.
     pub(super) owns_request: bool,
     attempted: Option<Inputs>,
+    /// The state of the book a recalculation was last looked at for, by itself.
+    looked: Option<u64>,
+    /// Not before this, after the user wanted something else.
+    from: f64,
 }
+
+/// Seconds after the user's change ended a recalculation.
+const AGAIN: f64 = 2.0;
 
 struct Check {
     ticket: Ticket,
@@ -42,6 +49,11 @@ fn allowed(status: &Value, scope: &Value) -> bool {
         })
 }
 
+/// A scripted run changes no book unless it opts in.
+fn own_accord() -> bool {
+    crate::txdetail::graph::auto::allowed_here()
+}
+
 impl App {
     pub(crate) fn retry_journals(&mut self) {
         use crate::shell::maint::JournalRetry;
@@ -60,8 +72,75 @@ impl App {
         self.journals.owns_request
     }
 
+    /// An automatic recalculation ended for something the user did. Nobody has to hear of it.
+    pub(crate) fn journals_yielded(&self, error: &serde_json::Value) -> bool {
+        self.automatic_journals() && error["code"] == "cancelled"
+    }
+
     pub(crate) fn journals_updating(&self) -> bool {
         self.journals.check.is_some() || self.journals.running || self.busy.processing
+    }
+
+    /// Every frame: figures that are out of date are recalculated by themselves, wherever the
+    /// user is, once per state of the book. It is local, pages stay readable beside it, and any
+    /// change the user makes goes first.
+    pub(crate) fn poll_journals(&mut self, tx: &mut rune::Tx) -> bool {
+        if !self.journals_stale()
+            || !own_accord()
+            || self.demo.active.is_some()
+            || self.journals.looked == Some(self.book_generation)
+        {
+            return false;
+        }
+        if self.clock < self.journals.from {
+            tx.wake_after(std::time::Duration::from_secs_f64(
+                self.journals.from - self.clock,
+            ));
+            return false;
+        }
+        if !self.pending.is_empty() || !self.check_report_journals() {
+            return false;
+        }
+        self.journals.looked = Some(self.book_generation);
+        true
+    }
+
+    fn journals_stale(&self) -> bool {
+        self.badges
+            .as_ref()
+            .is_some_and(|b| b.journals_needs_processing)
+    }
+
+    /// Out-of-date figures Kassiber cannot bring up to date by itself: the last look did not
+    /// help, or it may not start one.
+    pub(crate) fn journals_need_user(&self) -> bool {
+        self.journals_stale()
+            && !self.journals_updating()
+            && (!own_accord()
+                || self.demo.active.is_some()
+                || self.journals.looked == Some(self.book_generation))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn journals_looked(&mut self) {
+        self.journals.looked = Some(self.book_generation);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_automatic_journals(&mut self, automatic: bool) {
+        self.journals.owns_request = automatic;
+    }
+
+    /// Out-of-date figures Kassiber is taking care of: nothing to do, so nothing to warn about.
+    pub(crate) fn journals_in_hand(&self) -> bool {
+        self.journals_stale() && !self.journals_need_user()
+    }
+
+    /// The user wanted something else first. That is no failure: it starts again.
+    pub(crate) fn journals_gave_way(&mut self) {
+        self.journals.attempted = None;
+        self.journals.looked = None;
+        self.journals.from = self.clock + AGAIN;
     }
 
     fn journal_slot_free(&self) -> bool {
@@ -91,7 +170,8 @@ impl App {
             .as_ref()
             .is_some_and(|b| b.journals_needs_processing)
         {
-            if allow_rebuild {
+            // After the user's change, `poll_journals` waits a moment for the next one.
+            if allow_rebuild && self.clock >= self.journals.from {
                 self.check_report_journals();
             }
         } else if self.badges.is_some() {
@@ -252,6 +332,58 @@ mod tests {
         assert_eq!(a.cycle.phase, Phase::StartRev);
         a.release_cycle();
         assert!(!a.journals_updating());
+    }
+
+    fn stale_book() -> App {
+        let mut a = book();
+        a.badges = Some(crate::model::Badges {
+            journals_needs_processing: true,
+            ..Default::default()
+        });
+        a
+    }
+
+    #[test]
+    fn an_outdated_book_is_recalculated_without_a_page_asking() {
+        let mut a = stale_book();
+        let tx = &mut rune::Tx::default();
+        let read = a.send_ticket("ui.loans.list", json!({}), "loans.list");
+        assert!(!a.poll_journals(tx), "the page's own reads go first");
+        respond(&mut a, "ui.loans.list", json!({}));
+        drop(read);
+        assert!(!a.journals_need_user(), "nothing to tell yet");
+        assert!(a.poll_journals(tx));
+        respond(&mut a, "ui.workspace.health", health(4));
+        respond(&mut a, "ui.freshness.status", policy());
+        assert!(a.automatic_journals() && a.busy.processing);
+
+        // The user's own change ends it: no error, and it starts again.
+        let id = pending(&mut a, "ui.journals.process");
+        answer_error(&mut a, &id, json!({"code":"cancelled","message":"Stopped"}));
+        a.pump();
+        assert!(a.toasts.is_empty() && a.shell.journals_failed.is_none());
+        a.release_cycle();
+        a.pending.clear();
+        assert!(!a.journals_need_user() && !a.poll_journals(tx));
+        a.clock += AGAIN;
+        assert!(a.poll_journals(tx));
+        respond(&mut a, "ui.workspace.health", health(4));
+        assert_eq!(a.sent.last().unwrap().0, "ui.freshness.status");
+    }
+
+    #[test]
+    fn a_recalculation_that_may_not_run_is_told_once_and_not_repeated() {
+        let mut a = stale_book();
+        let tx = &mut rune::Tx::default();
+        assert!(a.poll_journals(tx));
+        respond(&mut a, "ui.workspace.health", health(4));
+        let mut off = policy();
+        off["policy"]["source_classes"]["journals"] = json!(false);
+        respond(&mut a, "ui.freshness.status", off);
+        assert!(a.journals_need_user());
+        let sent = a.sent.len();
+        assert!(!a.poll_journals(tx));
+        assert_eq!(a.sent.len(), sent);
     }
 
     #[test]
