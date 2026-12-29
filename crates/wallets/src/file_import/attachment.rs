@@ -43,8 +43,9 @@ const PLAN_TOOL: &str = "ui_wallets_import_attachment_plan";
 const UNKNOWN_OCCURRED_AT: &str = kassiber_envelope::occurred_at::UNKNOWN;
 const INSPECT_TOOL: &str = "ui_chat_files_inspect";
 /// Blockers that leave nothing to simulate.
-const NO_SIMULATION: [&str; 8] = [
+const NO_SIMULATION: [&str; 9] = [
     "attachment_not_tabular",
+    "asset_column_unmapped",
     "fee_convention_unconfirmed",
     "header_is_preamble",
     "columns_not_recognized",
@@ -234,6 +235,15 @@ fn analysis_blockers(
                 ("field", s("columns_row")),
                 ("tool", s(INSPECT_TOOL)),
             ]),
+        ));
+    } else if flag("asset_column_unmapped") {
+        blockers.push(blocker(
+            "asset_column_unmapped",
+            "An amount would default to BTC despite a possible unit column. Map the asset column and check again.",
+            vec![
+                ("action", s("map_asset_column")),
+                ("tool", s("ui_wallets_analyze_file")),
+            ],
         ));
     } else if !flag("confident") {
         match guess {
@@ -850,6 +860,12 @@ pub fn plan_or_apply(
     let shown = file.path.to_string_lossy().into_owned();
     reject_wallet_material(&shown)?;
     let analysis = analysis::analyze_table(&shown, mapping.as_ref(), 0, &table)?;
+    // A provider can supply a file-wide convention even when there is no
+    // send to which it applies. Don't stamp that choice on fee-free records.
+    // Normalize before both the simulation and the bound apply so the plan
+    // describes exactly what will be stored. Per-row statements still win.
+    let amount_includes_fee = amount_includes_fee
+        .filter(|_| get(&analysis, "fee_convention_needed") != Some(&Py::Bool(false)));
     let (mut blockers, mut warnings) = analysis_blockers(
         &analysis,
         transfers_only_confirmed,
@@ -885,6 +901,7 @@ pub fn plan_or_apply(
         .map_err(database_error)?;
     kassiber_store::begin_write_savepoint(conn, SAVEPOINT).map_err(database_error)?;
     let mut apply_now = false;
+    let mut wallet_total = Py::Null;
     let planned = (|| -> Result<(Py, String, Py, Option<WalletRef>), AppError> {
         // Checked again under the write reservation: another writer may have
         // changed the book since the check above.
@@ -1052,6 +1069,13 @@ pub fn plan_or_apply(
         }
         plan.extend(effects.iter().cloned());
         let ready = blockers.is_empty();
+        // The analyzer reports omissions while mapping. A blocked plan has
+        // its own remediation. Only a ready plan needs the review warning.
+        if ready {
+            if let Some(unused) = get(&analysis, "unused_column_numbers") {
+                plan.push(("unused_column_numbers", unused.clone()));
+            }
+        }
         plan.extend([
             ("wallet_after", wallet_after.clone()),
             ("warnings", Py::List(warnings.clone())),
@@ -1064,6 +1088,17 @@ pub fn plan_or_apply(
             if let Some(refusal) = apply_refusal(&plan, &plan_digest, expected, PLAN_TOOL) {
                 return Err(refusal);
             }
+            // Count the actual target before releasing the write reservation.
+            // Never estimate this from a preview, a page length or a chart.
+            let (id, _) = wallet.as_ref().expect("ready wallet");
+            wallet_total = Py::from(
+                conn.query_row(
+                    "SELECT COUNT(*) FROM transactions WHERE profile_id=? AND wallet_id=?",
+                    [profile_id, id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .map_err(database_error)?,
+            );
             apply_now = true;
         }
         Ok((plan, plan_digest, outcome, wallet))
@@ -1100,6 +1135,7 @@ pub fn plan_or_apply(
         .unwrap_or(Py::Null);
     let mut result = vec![
         ("applied", Py::Bool(true)),
+        ("wallet_transaction_count", wallet_total),
         ("plan_digest", s(plan_digest)),
         ("import_batch_id", batch.clone()),
         (

@@ -166,7 +166,19 @@ fn get<'a>(row: &'a csv::Row, names: &[&str]) -> &'a Json {
 /// its principal.
 const RATE_GIVEN: &str = "__rate_given";
 
-fn record(mut row: csv::Row, index: usize) -> Result<csv::Row, AppError> {
+fn record(row: csv::Row, index: usize) -> Result<csv::Row, AppError> {
+    let mut issue = "rejected";
+    parse_record(row, index, &mut issue)
+}
+
+/// Name the failed check at its source. Importers keep the full local
+/// diagnostic. A preview can identify a bad cell without quoting its value
+/// or attempting to extract a category from a user-controlled message.
+fn parse_record(
+    mut row: csv::Row,
+    index: usize,
+    issue: &mut &'static str,
+) -> Result<csv::Row, AppError> {
     let rate_given = row
         .data
         .as_object_mut()
@@ -174,9 +186,11 @@ fn record(mut row: csv::Row, index: usize) -> Result<csv::Row, AppError> {
         .is_some();
     let label = format!("Ledger row {index}");
     if let Some(direction) = cell(&row.data["__unreadable_direction"]) {
+        *issue = "unknown_direction";
         return Err(fail(format!("{label}: unknown direction '{direction}'"),"Kassiber could not tell whether this row is incoming or outgoing. Map the direction column's values with column_map.type_map, or map a Type column instead."));
     }
     let kind_text = cell(get(&row, &["Type", "Transaction Type", "Kind"])).ok_or_else(|| {
+        *issue = "missing_type";
         fail(
             format!("{label}: missing Type"),
             "Set a Type such as Buy, Sell, Deposit, Withdrawal, Income, Mining, or Gift sent.",
@@ -189,6 +203,7 @@ fn record(mut row: csv::Row, index: usize) -> Result<csv::Row, AppError> {
         .join(" ");
     let entry = &tables()["types"][&kind_key];
     if entry.is_null() {
+        *issue = "unknown_type";
         return Err(fail(
             format!("{label}: unknown Type '{kind_text}'"),
             &format!("Use one of: {}.", strings("display").join(", ")),
@@ -204,6 +219,7 @@ fn record(mut row: csv::Row, index: usize) -> Result<csv::Row, AppError> {
         &["Sent Asset", "Sent Cur.", "Sell Asset", "Sell Cur."],
     ))
     .map(|s| code(&s));
+    *issue = "invalid_amount";
     let received = number_in(
         get(&row, &["Received Amount", "Buy Amount"]),
         "Received Amount",
@@ -228,12 +244,14 @@ fn record(mut row: csv::Row, index: usize) -> Result<csv::Row, AppError> {
             _ => outgoing.as_deref(),
         }
     });
+    *issue = "invalid_fee";
     let fee = number_in(
         get(&row, &["Fee Amount", "Fee"]),
         "Fee Amount",
         index,
         fee_unit,
     )?;
+    *issue = "invalid_fiat_value";
     let explicit = number(
         get(
             &row,
@@ -250,12 +268,14 @@ fn record(mut row: csv::Row, index: usize) -> Result<csv::Row, AppError> {
     let inbound = incoming.as_deref().is_some_and(crypto) && received.is_some();
     let outbound = outgoing.as_deref().is_some_and(crypto) && sent.is_some();
     if inbound && outbound {
+        *issue = "two_bitcoin_legs";
         return Err(fail(
             format!("{label}: both sides are Bitcoin — crypto-to-crypto rows are not supported"),
             "Record one Bitcoin leg per row and price it with a fiat amount or a Fiat Value.",
         ));
     }
     if !inbound && !outbound {
+        *issue = "missing_bitcoin_leg";
         return Err(fail(format!("{label}: no Bitcoin leg found (expected BTC, LBTC, or SATS on the Received or Sent side)"),"Put the Bitcoin amount + asset on the Received side (inbound) or the Sent side (outbound)."));
     }
     let (direction, original, amount, cash_asset, cash) = if inbound {
@@ -281,22 +301,27 @@ fn record(mut row: csv::Row, index: usize) -> Result<csv::Row, AppError> {
         .as_deref()
         .filter(|s| !tax_platform::FIAT.contains(s))
     {
+        *issue = "unsupported_fiat_currency";
         return Err(fail(format!("{label}: unrecognized cash currency '{asset}'"),"Use a supported fiat code such as EUR, USD, or CHF on the cash side. For a separately valued Bitcoin leg, omit the opposing asset and amount and enter its reviewed Fiat Value in the book currency."));
     }
+    *issue = "invalid_amount";
     let amount = btc(amount, original)?;
     let asset = canonical(original);
     let type_direction = entry[0].as_str().unwrap();
     if type_direction != direction {
+        *issue = "type_direction_mismatch";
         return Err(fail(format!("{label}: Type '{kind_text}' is {type_direction} but the Bitcoin leg is {direction}"),"Inbound Types (Buy/Deposit/Income/…) need the Bitcoin amount on the Received side; outbound Types (Sell/Withdrawal/Spend/Gift sent/…) on the Sent side."));
     }
     let (mut network_fee, mut cash_fee) = (zero(), zero());
     if let Some(fee) = fee {
+        *issue = "invalid_fee";
         let fee = abs(fee)?;
         if positive(&fee)? {
             if fee_asset.as_deref().is_none_or(crypto) {
                 network_fee = btc(fee, fee_asset.as_deref().unwrap_or(original))?;
             } else {
                 let fee_asset = fee_asset.as_deref().unwrap();
+                *issue = "fee_currency_mismatch";
                 if cash.is_none() || cash_asset.is_none() {
                     return Err(fail(format!("{label}: a fiat fee ({fee_asset}) needs a matching cash leg"),"Put network fees in BTC (Fee Asset BTC or blank), or add the Sent/Received fiat amount this fee applies to."));
                 }
@@ -307,6 +332,7 @@ fn record(mut row: csv::Row, index: usize) -> Result<csv::Row, AppError> {
             }
         }
     }
+    *issue = "invalid_fiat_value";
     let priced = cash.is_some() && cash_asset.is_some();
     let value = if let Some(cash) = cash {
         let base = abs(cash)?;
@@ -327,6 +353,7 @@ fn record(mut row: csv::Row, index: usize) -> Result<csv::Row, AppError> {
     } else {
         None
     };
+    *issue = "invalid_date";
     let occurred = tax_platform::date(cell(get(&row, &["Date", "Timestamp", "Time"])), index)?;
     let txid = cell(get(&row, &["Tx-ID", "TxID", "Txid", "Transaction ID"]));
     let counterparty = cell(get(&row, &["Counterparty", "Exchange", "Platform"]));
@@ -658,7 +685,43 @@ fn type_value(value: Option<String>, direction: Option<&str>, cash: bool, plan: 
     }
     .into()
 }
-fn remap(row: csv::Row, plan: &Json) -> Result<csv::Row, AppError> {
+/// A custom map can leave a unit column behind. Before falling back to
+/// BTC, check unused columns for unit codes. Never infer a mapping from a
+/// value. A recognized note, fee asset or pricing currency isn't a hint
+/// about the amount. An omitted Asset column is relevant even if it
+/// contains an unsupported code.
+fn possible_units<'a>(headers: &'a [String], plan: &Json, explicit: bool) -> Vec<(&'a str, bool)> {
+    let Some(fields) = plan.as_object() else {
+        return vec![];
+    };
+    if !plan["amount_header_asset"].is_null() {
+        return vec![];
+    }
+    let inferred = explicit.then(|| infer(headers).0);
+    let detected = inferred.as_ref().unwrap_or(plan).as_object().unwrap();
+    headers
+        .iter()
+        .filter_map(|label| {
+            if label.is_empty() || fields.values().any(|v| v.as_str() == Some(label)) {
+                return None;
+            }
+            let role = detected
+                .iter()
+                .find_map(|(k, v)| (v.as_str() == Some(label)).then_some(k.as_str()));
+            match role {
+                Some("asset" | "sent_asset" | "received_asset") => Some((label.as_str(), true)),
+                None => Some((label.as_str(), false)),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+fn remap(
+    row: csv::Row,
+    plan: &Json,
+    possible_units: &[(&str, bool)],
+) -> Result<csv::Row, AppError> {
     let cell = |field: &str| plan[field].as_str().and_then(|col| cell(&row.data[col]));
     let raw = |field: &str| {
         plan[field]
@@ -667,15 +730,29 @@ fn remap(row: csv::Row, plan: &Json) -> Result<csv::Row, AppError> {
             .unwrap_or(&Json::Null)
     };
     let num = |field: &str| number(raw(field), "x", 0).ok().flatten();
-    let mut asset = cell("asset")
-        .or_else(|| plan["amount_header_asset"].as_str().map(str::to_owned))
-        .unwrap_or_else(|| "BTC".into());
-    let received_asset = cell("received_asset")
-        .or_else(|| plan["received_header_asset"].as_str().map(str::to_owned))
-        .unwrap_or_else(|| asset.clone());
-    let sent_asset = cell("sent_asset")
-        .or_else(|| plan["sent_header_asset"].as_str().map(str::to_owned))
-        .unwrap_or_else(|| asset.clone());
+    let unit = cell("asset").or_else(|| plan["amount_header_asset"].as_str().map(str::to_owned));
+    let received = cell("received_asset")
+        .or_else(|| plan["received_header_asset"].as_str().map(str::to_owned));
+    let sent = cell("sent_asset").or_else(|| plan["sent_header_asset"].as_str().map(str::to_owned));
+    if unit.is_none()
+        && !possible_units.is_empty()
+        && (cell("amount").is_some()
+            || received.is_none() && cell("received").is_some()
+            || sent.is_none() && cell("sent").is_some())
+        && possible_units.iter().any(|&(column, known)| {
+            row.data[column].as_str().is_some_and(|v| {
+                let v = v.trim();
+                !v.is_empty() && (known || v.len() <= 5 && crypto(&code(v)))
+            })
+        })
+    {
+        return Err(AppError::new("asset_column_unmapped",
+            "The column plan leaves a possible amount unit unused. Map the asset column before importing.")
+            .with_hint("Map asset for one amount column, or received_asset and sent_asset for separate amounts."));
+    }
+    let mut asset = unit.unwrap_or_else(|| "BTC".into());
+    let received_asset = received.unwrap_or_else(|| asset.clone());
+    let sent_asset = sent.unwrap_or_else(|| asset.clone());
     let kind = cell("type");
     let mut direction = None;
     let mut btc_cell = None;
@@ -1005,6 +1082,7 @@ fn source(
     mapping: Option<&ColumnMap>,
     table: &Table,
     skip: Option<&Layout<'_>>,
+    file_coordinates: bool,
 ) -> Result<Source, AppError> {
     let (header_index, end) = frame(rows, table)?;
     let header_row = header_index.map(|i| rows[i].as_slice()).unwrap_or_default();
@@ -1036,6 +1114,7 @@ fn source(
     if !native && !usable(&plan) {
         return Err(detail(AppError::new("ledger_unrecognized","Could not recognize the columns in this file.").with_hint("Download the import template (it already has the right columns), fill it in, and import that — or map the columns yourself with column_map."),[("headers", json!(headers))]));
     }
+    let units = possible_units(&headers, &plan, mapping.is_some());
     let mut result = vec![];
     for (at, row) in body(rows, header_index, end) {
         if skip.is_some_and(|layout| layout.non_entry(at).is_some()) {
@@ -1055,13 +1134,21 @@ fn source(
             rest: None,
             original: None,
         };
-        // Legacy imports number data records. A selected table refers to file coordinates.
-        let number = if table.is_default() && skip.is_none() {
+        // Imports historically number data records. The table analyzer always
+        // points into the original sheet, including headings and blank rows.
+        let number = if !file_coordinates && table.is_default() && skip.is_none() {
             result.len() + 1
         } else {
             at
         };
-        result.push((number, if native { row } else { remap(row, &plan)? }));
+        result.push((
+            number,
+            if native {
+                row
+            } else {
+                remap(row, &plan, &units)?
+            },
+        ));
     }
     Ok(Source {
         rows: result,
@@ -1089,7 +1176,7 @@ pub(super) fn load_table(
         workbook,
         sheet: sheet.index,
     });
-    let rows = source(&sheet.rows, mapping, table, layout.as_ref())?.rows;
+    let rows = source(&sheet.rows, mapping, table, layout.as_ref(), false)?.rows;
     let records = rows
         .into_iter()
         .map(|(at, row)| record(row, at))
@@ -1152,7 +1239,7 @@ fn preview_with(
         _ => None,
     };
     // The file as the importer reads it; the layout only adds to this.
-    let mut fields = preview_fields(&sheet.rows, mapping, limit, table, None)?;
+    let mut fields = preview_fields(&sheet.rows, mapping, limit, table, None, selected.is_some())?;
     let Some(workbook) = &workbook else {
         return Ok(dict(fields));
     };
@@ -1178,7 +1265,7 @@ fn preview_with(
     // Rows that are not entries stay out of the counts unless the caller
     // said they are entries.
     if !non_entries.is_empty() && table.non_entry_rows != Some(NonEntryRows::Import) {
-        fields = preview_fields(&sheet.rows, mapping, limit, table, Some(&layout))?;
+        fields = preview_fields(&sheet.rows, mapping, limit, table, Some(&layout), true)?;
     }
     if !table.is_default() {
         fields.push((
@@ -1218,10 +1305,11 @@ fn preview_fields(
     limit: usize,
     table: &Table,
     skip: Option<&Layout<'_>>,
+    with_issues: bool,
 ) -> Result<Vec<(&'static str, Py)>, AppError> {
-    let source = source(rows, mapping, table, skip);
+    let source = source(rows, mapping, table, skip, with_issues);
     if let Err(error) = &source {
-        if error.code == "ledger_unrecognized" {
+        if error.code == "ledger_unrecognized" || error.code == "asset_column_unmapped" {
             let (i, end) = frame(rows, table)?;
             let headers: Vec<_> = i
                 .map(|i| {
@@ -1242,7 +1330,7 @@ fn preview_fields(
                 .iter()
                 .max_by_key(|(w, n)| (**n, **w))
                 .is_some_and(|(w, _)| headers.iter().filter(|s| !s.is_empty()).count() < *w);
-            return Ok(vec![
+            let mut fields = vec![
                 ("confident", Py::Bool(false)),
                 ("detected", py(&detected)),
                 ("headers", py(&json!(headers))),
@@ -1254,7 +1342,11 @@ fn preview_fields(
                 ("problems", Py::List(vec![])),
                 ("preview", Py::List(vec![])),
                 ("truncated", Py::Bool(false)),
-            ]);
+            ];
+            if error.code == "asset_column_unmapped" {
+                fields.push(("asset_column_unmapped", Py::Bool(true)));
+            }
+            return Ok(fields);
         }
     }
     let Source {
@@ -1266,31 +1358,45 @@ fn preview_fields(
     } = source?;
     let count = records.len();
     let (mut normalized, mut problems) = (vec![], vec![]);
+    let mut issues = Vec::new();
+    let mut issue_count = 0;
+    let mut sends_with_fee = 0;
     for (at, row) in records {
-        match record(row, at) {
-            Ok(r) => normalized.push(r),
-            Err(e) if e.code != "internal_error" => problems.push(dict([
-                ("row", Py::from(at as i64)),
-                ("message", s(e.message)),
-            ])),
+        let mut code = "rejected";
+        let issue = match parse_record(row, at, &mut code) {
+            Ok(r) => {
+                // Decide this for every normalized record, even when the
+                // caller asked for zero sample cells. Keep original row numbers.
+                let positive_text = |key: &str| {
+                    r.data[key]
+                        .as_str()
+                        .and_then(|v| PriceNumber::parse(v).ok())
+                        .and_then(|v| abs(v).ok())
+                        .is_some_and(|v| positive(&v).unwrap_or(false))
+                };
+                let send = r.data["direction"] == "outbound"
+                    && positive_text("fee")
+                    && positive_text("amount");
+                sends_with_fee += usize::from(send);
+                normalized.push(r);
+                send.then_some("outbound_fee_convention")
+            }
+            Err(e) if e.code != "internal_error" => {
+                problems.push(dict([
+                    ("row", Py::from(at as i64)),
+                    ("message", s(e.message)),
+                ]));
+                Some(code)
+            }
             Err(e) => return Err(e),
+        };
+        if let Some(code) = issue.filter(|_| with_issues) {
+            issue_count += 1;
+            if issues.len() < 25 {
+                issues.push(dict([("row", Py::from(at as i64)), ("issue", s(code))]));
+            }
         }
     }
-    // Sends with a fee in their own asset, over every row: the file must say
-    // whether their amounts include it (`fee_convention`).
-    let sends_with_fee = normalized
-        .iter()
-        .filter(|row| {
-            let positive_text = |key: &str| {
-                row.data[key]
-                    .as_str()
-                    .and_then(|v| PriceNumber::parse(v).ok())
-                    .and_then(|v| abs(v).ok())
-                    .is_some_and(|v| positive(&v).unwrap_or(false))
-            };
-            row.data["direction"] == "outbound" && positive_text("fee") && positive_text("amount")
-        })
-        .count();
     let mut maximum = None;
     for row in &normalized {
         let value = abs(PriceNumber::parse(row.data["amount"].as_str().unwrap())?)?;
@@ -1326,7 +1432,7 @@ fn preview_fields(
             }),
         ));
     }
-    Ok(vec![
+    let mut result = vec![
         ("headers", py(&json!(headers))),
         ("header_is_preamble", Py::Bool(preamble)),
         (
@@ -1349,5 +1455,17 @@ fn preview_fields(
         ("truncated", Py::Bool(normalized.len() > limit)),
         ("confident", Py::Bool(true)),
         ("detected", py(&detected)),
-    ])
+    ];
+    if !issues.is_empty() {
+        // Count all rows before truncating diagnostics. Parsing alone cannot
+        // establish readiness, which also depends on the plan and destination.
+        result.push((
+            "rows_parsed_without_fee_question",
+            Py::from(normalized.len() - sends_with_fee),
+        ));
+        result.push(("rows_needing_fee_answer", Py::from(sends_with_fee)));
+        result.push(("issues_truncated", Py::Bool(issue_count > issues.len())));
+        result.push(("row_issues", Py::List(issues)));
+    }
+    Ok(result)
 }

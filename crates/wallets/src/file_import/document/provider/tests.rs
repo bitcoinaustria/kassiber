@@ -30,6 +30,24 @@ fn dump(v: &Py) -> String {
 }
 
 #[test]
+fn document_reader_skips_cloud_models_even_on_loopback() {
+    let provider = dict([("default_model", s("qwen3-vl:cloud"))]);
+    let cloud = dict([("id", s("qwen3-vl:cloud"))]);
+    let local = dict([("id", s("glm-ocr"))]);
+    assert!(choose_model(&provider, std::slice::from_ref(&cloud), None).is_err());
+    assert_eq!(
+        choose_model(&provider, &[cloud, local], None).unwrap().0,
+        "glm-ocr"
+    );
+    assert_eq!(
+        choose_model(&provider, &[], Some("qwen3-vl:8b-cloud"))
+            .unwrap_err()
+            .code,
+        "document_import_remote_ai_disabled"
+    );
+}
+
+#[test]
 fn python_document_provider_vectors() {
     let Py::List(cases) = kassiber_pytext::loads(include_str!(
         "../../../../tests/vectors/python_document_providers.json"

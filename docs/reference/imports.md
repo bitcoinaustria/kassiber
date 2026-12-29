@@ -323,6 +323,9 @@ every export that writes the whole debit, as most wallet exports do.
   the assistant's import plans, and the desktop's "Fees on sends" choice. A
   row's own value wins. Rows that took the file's statement keep it in their
   stored record (`_kassiber_amount_includes_fee`).
+  For a chat attachment with no positive-amount sends carrying a fee,
+  Kassiber ignores a file-wide convention supplied by the model. The
+  preview and the saved rows both omit that unnecessary statement.
 - A file wallet keeps the desktop's answer in its configuration
   (`source_amount_includes_fee`); every sync and import of a file of the
   wallet's own source format reads its sends that way. A file of another format
@@ -834,13 +837,23 @@ rather than importing a satoshi column 1e8 too high. Headers that do name the
 unit (`BTC Amount`, `Sats Amount`, `L-BTC Amount`) are believed and converted;
 otherwise map an asset column or pass `amount_header_asset`.
 
-**A file that opens with a preamble cannot be mapped.** Kassiber takes the first
+An amount that would fall back to BTC needs extra care. If an unused
+asset column contains a value, or an otherwise unrecognized column contains
+`BTC`, `XBT`, `LBTC`, `L-BTC`, `SAT` or `SATS`, the generic importer can
+stop with `asset_column_unmapped`. The analyzer reports `map_asset_column`.
+Map `asset` or map `received_asset` and `sent_asset` for separate amounts,
+then check the preview again. This check also applies to the CLI. It
+prevents a row stating 12 SATS from silently becoming 12 BTC when the unit
+column is left out. It cannot recognize every name or abbreviation. A
+recognized description column containing “BTC” alone does not set the unit.
+
+**Choose the header below a preamble.** Kassiber takes the first
 non-empty row as the header, so a bank-style export whose first line is the
 account holder or a date range has its columns misread. `analyze-file` detects
 this structurally (the row is narrower than the rows below it), reports
-`header_is_preamble: true` with `next_step.action = strip_preamble`, and withholds
-that row from an off-device model — its cells are a person's name and an account
-number, not column names. Delete the lines above the real header and re-run.
+`header_is_preamble: true` with `next_step.action = strip_preamble`. In chat
+the assistant can try `columns_row` and `sheet` on the original file. On the
+CLI, remove the lines above the real header in a copy and analyze it again.
 
 ### Mapping the columns yourself (`--column-map`)
 
@@ -885,10 +898,9 @@ money: an unknown field, a column the file does not have, one column claimed by
 two fields, or a `type_map` target that is not a real Type is rejected. A minimum
 usable plan is a date column plus one amount column.
 
-**A plan maps names, not values.** Every amount, date, and asset is still read
-from the file by the same normalizer, which is what keeps an import auditable —
-so a wrong plan produces a rejected row, not a wrong number. This is also why
-the AI-assisted path (below) is allowed to propose a plan at all.
+**Check the amounts even if all rows parse.** The same normalizer reads
+each value from the file. Two columns can both contain valid numbers.
+Mapping a balance as an amount can still produce the wrong transaction.
 
 ### Columns
 
@@ -989,6 +1001,8 @@ kassiber wallets preview-document --file statement.pdf --pages 9-16
 
 `preview-document` is read-only. It requires a local loopback AI provider
 (`http://localhost:11434/v1` by default) and an installed vision/OCR model.
+The reader skips models tagged `:cloud` or `-cloud` and refuses explicit
+requests for them before sending any document content.
 Recommended Ollama models are `glm-ocr`, `qwen3-vl:8b`,
 `qwen3-vl:4b`, `llama3.2-vision:11b`, and `minicpm-v:8b`.
 The desktop picker lists only configured local providers; remote providers are
@@ -1577,26 +1591,43 @@ Repeat `--file` to attach several files (up to eight); the nth
 `--file-context` describes the nth file, and the assistant names them
 `file-1`, `file-2`, ... when it calls a tool.
 
-In the desktop Assistant, use the composer's attach button (**+**), drop the
-files on the assistant or paste them, and describe them in your message. The assistant then calls the read-only
-`ui.wallets.analyze_file` tool, proposes a `column_map` (and a `type_map` when
-the labels are not English), previews it against the real normalizer, and asks
-about anything genuinely ambiguous.
+In the desktop Assistant, use **+**, drop the file on the assistant or
+paste it. With only tables attached you can press **Send** without typing.
+Kassiber checks the new tables locally and asks the selected model to explain
+the result. This turn can only run `ui.wallets.analyze_file`. It can test a
+`column_map` or a `type_map`. It cannot import rows. Check the original row
+numbers in `row_issues`, counting the header and blank rows. At most 25
+issues are listed per table. `issues_truncated` indicates more issues.
+The preview sample size is separate from the number of rows checked.
+When issues exist, `rows_parsed_without_fee_question` and
+`rows_needing_fee_answer` count all parsed rows in the table, even when
+the issue list is cut short. The plan still needs to check the destination
+and any existing entries. A bare table check withholds sample cells and
+filenames in every mode.
 
-**The assistant plans the import; you approve it.** Once the mapping is ready,
-`ui.wallets.import_attachment.plan` runs the same import path as the desktop
-(`core/attachment_import.py`) inside a savepoint and rolls it back. It reports
+**Request the import when ready.** `ui.wallets.import_attachment.plan` runs
+the Rust generic-ledger importer in a savepoint and rolls it back. It reports
 the target wallet, the rows to import and the rows already present, the date
 range, per-asset totals in msat, rows of the wallet already in that date range,
 transaction ids also present in other wallets, the wallet's
 [scan bounds](#wallet-completeness-and-scan-bounds) after the import, warnings
-and blockers, plus `apply_with`: the plan digest, the file's SHA-256 and the
-book's input version. `ui.wallets.import_attachment.apply` takes the same
-request and those three values, asks for your consent once (never for the whole
-chat), and runs the import again; it commits only if the file bytes, the input
-version and the recomputed plan digest all still match, so what lands is what
-the approval showed. The approval shows the plan as the daemon computes it at
-that moment, not figures from the model.
+and blockers. For an explicit map, check `unused_column_numbers` in the
+analysis and the ready plan. These are one-based column positions.
+
+In chat the daemon keeps the arguments, plan digest, file SHA-256 and book
+input version. The model receives `apply_with` containing a single-use
+`plan_ref`. It can pass only that reference to
+`ui.wallets.import_attachment.apply` in a later round of this answer.
+Direct calls still require the original request and all three binding
+values. The importer rechecks them before committing. The receipt includes
+the target wallet's actual `wallet_transaction_count`.
+
+Approval shows the plan Kassiber recomputed locally. Auto and Full access
+can approve a simple additive import automatically. Auto asks for review
+for an explicit map, selected sheet or row range, fee convention,
+transfers-only choice, treatment of non-entry rows or repricing of existing
+rows. Full access skips these prompts. Review the selected columns, units, omitted positions and totals
+against the file. A successful dry run cannot establish what a column means.
 
 The target is an existing wallet whose
 [completeness class](#wallet-completeness-and-scan-bounds) is `exchange-export`,
@@ -1607,7 +1638,7 @@ Silent Payments, node or API connections; `ui.wallets.request_input` returns a
 typed handoff that the desktop shows as a button opening its own setup dialog.
 
 A plan is blocked, and the apply refuses it, when the columns are not
-recognized, a row would be rejected, the first row is a preamble, the amount
+recognized, a row would be rejected, the selected header is a preamble, the amount
 unit is unstated and implausible as BTC (`amount_units_unconfirmed`; the unit
 is set in the desktop or CLI import), no Type or direction column exists and
 the user has not confirmed the file is transfers only
@@ -1615,6 +1646,8 @@ the user has not confirmed the file is transfers only
 whether their amounts include it (`fee_convention_unconfirmed`, answered with
 `amount_includes_fee`, which the plan, its digest and the approval show), the
 explicit column map leaves out the file's fee column (`fee_column_unmapped`),
+an amount could lose its unit (`asset_column_unmapped`), non-entry rows
+need a decision (`non_entry_rows_undecided`),
 or no row is new (an import with no new row leaves no run to roll back). An
 apply checks the book's input version again under the write reservation. Re-pricing rows the wallet already holds is
 reported as `updates_existing_rows_not_rolled_back`. Errors are
@@ -1633,33 +1666,25 @@ pricing gaps, and spotting holes in the history are the assistant's existing
 tools (`ui.journals.quarantine`, `ui.rates.coverage`, `ui.report.blockers`,
 `ui.custody.gaps.list`); this path only gets the records in.
 
-Two rules define what leaves the device:
+**What the provider sees** depends on [sharing](ai.md#sharing-in-desktop-chat)
+and [agent access](ai.md#agent-access). The normalizer reads dates, assets
+and amounts from the original file. Chat cannot supply asset hints. Review
+each proposed `type_map` as it can change the tax treatment of a row.
 
-- **The assistant maps names, never values.** It sees column headers and label
-  vocabulary and returns a plan; every amount, date, and asset is read from the
-  file by the same normalizer as a manual `--column-map` import. A wrong column
-  mapping produces a rejected row, not a wrong number, and asset hints are
-  refused outright from chat. The one judgement it does make is `type_map`: a
-  mapped Type is guaranteed to *exist*, not to be *right*, so review a proposed
-  `type_map` before importing.
-- **Header-only for restricted providers.** Proposing a plan needs the header
-  row, not the rows, so when the provider's
-  [agent access](ai.md#agent-access) is restricted the analysis carries no cell
-  values at all — no amounts, dates, counterparties, txids, filename, or local
-  path — and is marked `cell_values_withheld`. The import plan and result keep
-  their counts, column plan, warnings and blockers but drop the date range,
-  amounts and filename the same way. Rejected-row messages quote offending
-  cells, so they are reduced to a count. A provider with full access (the
-  default) and a loopback provider (the strict test: `kind = local` *and* a
-  loopback host, the same rule as OCR above) see the values; the local path
-  never crosses.
+- **Full sharing with full agent access** can send filenames, column names,
+  dates, amounts and example rows to the provider.
+- **Private** sends counts, row numbers, issue codes, omitted positions and
+  other limited summaries. For unfamiliar columns, a model-requested check
+  can ask to share just the proposed names. The preview excludes the file
+  name and samples. Declining keeps the names local. Private still sends
+  your messages and can ask separately about other details.
+- **Restricted agent access** limits the available data even when a client
+  requests Full. The analysis withholds cell values, file name and raw error
+  text. A restricted import plan withholds dates and amounts.
 
-  A "header" is only disclosed when the file actually has one. Kassiber reads the
-  first non-empty row, which for a bank-style preamble or a headerless export is
-  *data* — so the row is checked as a whole, and if any cell looks like an amount,
-  date, hash, IBAN or email the entire row is withheld (`headers_withheld`
-  reports how many). Its text cells go too: a counterparty name is
-  indistinguishable from a column name in isolation.
+An apparent title or a header containing a likely amount, date, hash, IBAN
+or email prevents the column-only preview. Even plain words may identify
+someone. Check the whole list before sharing it.
 
 The file reaches the daemon as an opaque staging grant minted by the native file
 picker, never as a path: the assistant cannot point a tool at another file, and
