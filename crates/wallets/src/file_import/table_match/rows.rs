@@ -694,10 +694,8 @@ impl Reader<'_> {
             });
         }
         let key = ledger::key(label);
-        match given.kinds.get(&key) {
-            // An answer about a status of the same name.
-            Some((_, Some(FINAL))) | None => (),
-            Some((_, kind)) => return kind.map(Some).ok_or(Stop::Skip("label")),
+        if let Some((_, kind)) = given.kinds.get(&key) {
+            return kind.map(Some).ok_or(Stop::Skip("label"));
         }
         let mut likely = None;
         let found = match (words::label(label), way) {
@@ -886,10 +884,10 @@ impl Reader<'_> {
             match words::state(status) {
                 State::Final => (),
                 State::Not => return Err(Stop::Skip("other")),
-                State::Unknown => match self.columns.given.kinds.get(&ledger::key(status)) {
-                    Some((_, Some(FINAL))) => (),
-                    Some((_, None)) => return Err(Stop::Skip("label")),
-                    _ => unknown = Some((at, status)),
+                State::Unknown => match self.columns.given.statuses.get(&ledger::key(status)) {
+                    Some((_, true)) => (),
+                    Some((_, false)) => return Err(Stop::Skip("label")),
+                    None => unknown = Some((at, status)),
                 },
             }
         }

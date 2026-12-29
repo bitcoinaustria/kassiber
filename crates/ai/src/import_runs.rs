@@ -121,7 +121,7 @@ fn restricted_run(value: &Value) -> Value {
     let mut run = value.clone();
     if let Value::Dict(fields) = &mut run {
         fields.retain(|(key, _)| *key != Key::from("source_filename"));
-        // Applied numeric edits are cell values, even inside a column plan.
+        // Edits and the original labels used as answer keys contain cell values.
         if let Some((_, Value::Dict(map))) = fields
             .iter_mut()
             .find(|(k, _)| *k == Key::from("column_map"))
@@ -130,7 +130,9 @@ fn restricted_run(value: &Value) -> Value {
                 map.iter_mut().find(|(k, _)| *k == Key::from("table_match"))
             {
                 plan.retain(|(key, _)| {
-                    *key != Key::from("corrections") && *key != Key::from("repair")
+                    !["corrections", "repair", "kinds", "statuses"]
+                        .iter()
+                        .any(|name| *key == Key::from(*name))
                 });
             }
         }
@@ -397,6 +399,8 @@ mod tests {
             dict([
                 ("columns", Value::List(vec![dict([("field", s("amount"))])])),
                 ("repair", s("private-digest")),
+                ("kinds", dict([("private-type", s("Deposit"))])),
+                ("statuses", dict([("private-status", s("final"))])),
                 (
                     "corrections",
                     dict([("cells", Value::List(vec![dict([("value", s("9123.45"))])]))]),
@@ -414,11 +418,14 @@ mod tests {
         let restricted = rollback_for_ai(&mut book, &args, false, false).unwrap();
         assert_eq!(get(&restricted, "plan_digest"), get(&full, "plan_digest"));
         assert!(format!("{full:?}").contains("9123.45"));
+        assert!(format!("{full:?}").contains("private-status"));
         for value in [restricted, list_for_ai(&mut book, &args, false).unwrap()] {
             let text = format!("{value:?}");
             assert!(text.contains("amount"));
             assert!(!text.contains("9123.45"));
             assert!(!text.contains("private-digest"));
+            assert!(!text.contains("private-type"));
+            assert!(!text.contains("private-status"));
         }
     }
 

@@ -414,6 +414,55 @@ fn sale_execution_price_applies_to_the_principal() {
 }
 
 #[test]
+fn liquid_bitcoin_headers_keep_their_asset_on_replay() {
+    for (name, asset) in [
+        ("Liquid Bitcoin", "LBTC"),
+        ("LIQUID BITCOIN", "LBTC"),
+        ("Bitcoin", "BTC"),
+    ] {
+        let csv = format!("Date,Type,Amount ({name})\n2025-01-01,Deposit,0.01\n");
+        let first = suggest(&csv);
+        for result in [&first, &ask(&csv, first["plan"].clone(), &euro())] {
+            assert_eq!(booked(result, "status"), ["ready"]);
+            assert_eq!(booked(result, "asset"), [asset]);
+            assert_eq!(result["plan"]["columns"][2]["unit"], asset);
+        }
+    }
+}
+
+#[test]
+fn identical_type_and_status_labels_have_independent_answers() {
+    for word in ["", "Custom"] {
+        let csv = format!("Date,Type,Amount BTC,Status\n2025-01-01,{word},0.01,{word}\n2025-01-02,Deposit,0.02,Completed\n");
+        let first = suggest(&csv);
+        assert_eq!(questions(&first), ["label", "label"], "{first}");
+        for (one, other) in [("kinds", "statuses"), ("statuses", "kinds")] {
+            let answers = json!({"kinds":{word:"Deposit"},"statuses":{word:"final"}});
+            let mut partial = answered(&csv, one, answers[one].clone());
+            assert_eq!(questions(&partial), ["label"], "{partial}");
+            assert_eq!(booked(&partial, "status"), ["open", "ready"]);
+            partial["plan"][other] = answers[other].clone();
+            let done = ask(&csv, partial["plan"].clone(), &euro());
+            for result in [&done, &ask(&csv, done["plan"].clone(), &euro())] {
+                assert_eq!(booked(result, "status"), ["ready", "ready"], "{result}");
+                assert_eq!(booked(result, "type"), ["Deposit", "Deposit"]);
+                assert_eq!(result["plan"]["statuses"][word], "final");
+                assert_eq!(result["plan"]["kinds"][word], "Deposit");
+            }
+        }
+    }
+}
+
+#[test]
+fn skipping_a_label_only_affects_the_answered_column() {
+    let csv = "Date,Type,Amount BTC,Status\n2025-01-01,Custom,0.01,Completed\n2025-01-02,Deposit,0.02,Custom\n";
+    let status = answered(csv, "statuses", json!({"Custom":"skip"}));
+    assert_eq!(booked(&status, "status"), ["open", "skipped"]);
+    let kind = answered(csv, "kinds", json!({"Custom":"skip"}));
+    assert_eq!(booked(&kind, "status"), ["skipped", "open"]);
+}
+
+#[test]
 fn empty_status_needs_an_answer_even_without_a_completed_row() {
     let csv = "Date,Type,Amount BTC,Status\n2025-01-02,Deposit,0.01,\n";
     let first = suggest(csv);
@@ -423,6 +472,8 @@ fn empty_status_needs_an_answer_even_without_a_completed_row() {
     }
     let yes = answered(csv, "kinds", json!({"": "final"}));
     assert_eq!(booked(&yes, "status"), ["ready"]);
+    assert_eq!(yes["plan"]["statuses"][""], "final");
+    assert!(yes["plan"]["kinds"].is_null());
 }
 
 #[test]
@@ -1124,9 +1175,9 @@ fn a_row_that_is_not_final_is_never_booked_and_an_unknown_status_is_asked() {
         assert_eq!(booked(&open, "status"), ["ready", "open"], "{state:?}");
         assert_eq!(open["questions"][0]["value"], state);
         assert_eq!(open["questions"][0]["options"], json!(["final", "skip"]));
-        let final_ = answered(&text, "kinds", json!({state: "final"}));
+        let final_ = answered(&text, "statuses", json!({state: "final"}));
         assert_eq!(final_["counts"]["ready"], 2, "{state:?}");
-        let skipped = answered(&text, "kinds", json!({state: "skip"}));
+        let skipped = answered(&text, "statuses", json!({state: "skip"}));
         assert_eq!(skipped["counts"]["skipped"], 1, "{state:?}");
         // The plan sent back asks again.
         assert_eq!(
@@ -1158,6 +1209,8 @@ fn a_plan_keeps_one_column_per_field_and_refuses_what_it_does_not_know() {
         json!({"columns": [{"index": 0, "field": "amount", "unit": "EUR"}]}),
         json!({"columns": [{"index": 0, "field": "total", "unit": "BTC"}]}),
         json!({"kinds": {"x": "Nonsense"}}),
+        json!({"statuses": {"x": "Deposit"}}),
+        json!({"statuses": {"X": "final", "x": "skip"}}),
         json!({"rows": 3}),
         json!([]),
     ] {
