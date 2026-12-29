@@ -231,8 +231,17 @@ fn holders(
     let Some(terms) = Terms::read(format, incoming) else {
         return Ok(BTreeSet::new());
     };
+    // The hash names the whole transaction, not an individual output.
+    // Leave unproven receipts to the cross-wallet review in Claims.
+    let receipt = string(fields, "direction") == "inbound"
+        && exchange_api::chain_hash(&string(fields, "external_id"));
     Ok(rows
         .iter()
+        .filter(|row| {
+            !receipt
+                || !incoming.account.is_empty() && incoming.account == repeat::account(format, row)
+                || incoming.proof.is_some() && incoming.proof == repeat::proof(format, row)
+        })
         .filter(|row| Terms::of(format.name(), row).is_some_and(|t| t.same_quantity(&terms)))
         .map(|row| string(row, "wallet_id"))
         .collect())
