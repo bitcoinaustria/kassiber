@@ -36,6 +36,7 @@ use crate::model::{Badges, Snapshot};
 mod journals;
 pub(crate) mod moved;
 mod snapshot_work;
+mod turn;
 use snapshot_work::Prepared;
 
 struct Delivery {
@@ -382,6 +383,9 @@ pub struct App {
     journals: journals::Automatic,
     /// Since when an open step holds Kassiber's own syncs back (`moved`).
     decides_since: Option<f64>,
+    /// Changes waiting for a running refresh (`turn`).
+    turns: VecDeque<turn::Turn>,
+    turn_sent: Option<String>,
     pub toasts: Vec<Toast>,
     pub next_toast: u64,
     /// An answer replaced main figures already on screen: the next frame moves to them. Rune
@@ -495,7 +499,9 @@ struct Meta {
     exchange: Option<Box<ExchangeProgress>>,
     /// A read's arguments, kept to read again when the daemon answers `stale_context`.
     reread: Option<Value>,
-    /// `stale_context` re-reads so far.
+    /// A change's arguments, kept while a running refresh has the book (`turn`).
+    turn: Option<Value>,
+    /// How often it was sent again so far.
     rereads: u8,
 }
 
@@ -717,6 +723,8 @@ impl App {
             busy: Busy::default(),
             journals: Default::default(),
             decides_since: None,
+            turns: VecDeque::new(),
+            turn_sent: None,
             toasts: vec![],
             next_toast: 0,
             figures_moved: false,
@@ -1026,13 +1034,7 @@ impl App {
             .and_then(|()| self.demo.check_request(self.session, kind, &args))
         {
             self.register(&id, kind, tag, &args);
-            self.local.push_back((
-                0,
-                Incoming::Record {
-                    request_id: id.clone(),
-                    envelope: e.envelope(&id),
-                },
-            ));
+            self.refuse_locally(&id, &e);
             return Some(id);
         }
         if self.locked && !kinds::ALLOWED_WHILE_LOCKED.contains(&kind) {
@@ -1050,6 +1052,9 @@ impl App {
             return Some(id);
         }
         self.register(&id, kind, tag, &args);
+        if self.queue_turn(&id, kind, &args) {
+            return Some(id);
+        }
         match &mut self.root_switch {
             // The daemon that answers is decided when the switch is: wait for it.
             Some(sw) => sw.deferred.push((id.clone(), kind.to_owned(), args)),
@@ -1118,6 +1123,17 @@ impl App {
         })
     }
 
+    /// Answers a registered request with a refusal the daemon never hears of.
+    fn refuse_locally(&mut self, id: &str, e: &DaemonError) {
+        self.local.push_back((
+            0,
+            Incoming::Record {
+                request_id: id.to_owned(),
+                envelope: e.envelope(id),
+            },
+        ));
+    }
+
     /// Hands a registered request to the daemon.
     fn write(&mut self, id: &str, kind: &str, args: &Value) {
         match self.daemon.request(id, kind, args) {
@@ -1182,6 +1198,7 @@ impl App {
                     })
                 }),
                 reread,
+                turn: turn::kept(kind, args),
                 rereads: 0,
             },
         );
@@ -1403,6 +1420,14 @@ impl App {
                     self.release_parked(tag);
                     return;
                 }
+                if rec_kind == "error" && code == turn::BUSY {
+                    let current = meta.session == self.session && !self.locked;
+                    if current && self.wait_turn(&request_id, tag, &kind, &meta) {
+                        self.release_parked(tag);
+                        return;
+                    }
+                    envelope["error"]["message"] = json!(t("chrome:turn.busy"));
+                }
                 // Asked in this session (a challenge's lock below starts the next one).
                 let current = meta.session == self.session;
                 let challenged = rec_kind == "auth_required"
@@ -1494,8 +1519,26 @@ impl App {
         let Some(args) = meta.reread.clone().filter(|_| meta.rereads < MAX_REREADS) else {
             return false;
         };
+        let id = self.again(old, tag, kind, &args, meta);
+        match &mut self.root_switch {
+            Some(sw) => sw.deferred.push((id, kind.to_owned(), args)),
+            None => self.write(&id, kind, &args),
+        }
+        true
+    }
+
+    /// Registers an answered request once more under a new id, with its ticket and its place in
+    /// its tag's order. The caller sends it.
+    fn again(
+        &mut self,
+        old: &str,
+        tag: &'static str,
+        kind: &str,
+        args: &Value,
+        meta: &Meta,
+    ) -> String {
         let id = self.daemon.alloc_id();
-        self.register(&id, kind, tag, &args);
+        self.register(&id, kind, tag, args);
         if let Some(ticket) = self.tickets.remove(old) {
             self.tickets.insert(id.clone(), ticket);
         }
@@ -1504,11 +1547,7 @@ impl App {
             m.independent = meta.independent;
             m.rereads = meta.rereads + 1;
         }
-        match &mut self.root_switch {
-            Some(sw) => sw.deferred.push((id, kind.to_owned(), args)),
-            None => self.write(&id, kind, &args),
-        }
-        true
+        id
     }
 
     #[cfg(test)]
