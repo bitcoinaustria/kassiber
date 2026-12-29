@@ -418,12 +418,13 @@ fn unsigned(raw: &str) -> Checked<&str> {
     }
     Ok(raw)
 }
+fn explicit_zone(raw: &str) -> bool {
+    raw.ends_with(" UTC") || raw.get(10..).is_some_and(|s| s.contains(['Z', '+', '-']))
+}
+
 impl Input<'_> {
     fn local_time(&self, raw: &str) -> Checked<String> {
-        if raw.len() <= 10
-            || raw.ends_with(" UTC")
-            || raw.get(10..).is_some_and(|s| s.contains(['Z', '+', '-']))
-        {
+        if raw.len() <= 10 || explicit_zone(raw) {
             return date(raw);
         }
         let raw = raw.replacen('T', " ", 1);
@@ -660,6 +661,26 @@ pub(super) struct Reference {
     output: Option<u32>,
 }
 
+fn gemini_output(id: &str) -> (&str, Option<u32>) {
+    id.rsplit_once(':')
+        .and_then(|(hash, index)| Some((hash, Some(index.parse::<u32>().ok()?))))
+        .unwrap_or((id, None))
+}
+
+/// Read the original Gemini credit even after a manual classification or valuation.
+pub(super) fn gemini_credit(fields: &super::Fields) -> Option<(String, String, bool)> {
+    let raw: Json = serde_json::from_str(&super::string(fields, "raw_json")).ok()?;
+    let (hash, output) = gemini_output(raw["Tx-ID"].as_str()?.trim());
+    if raw["Type"] != "deposit" || hash.is_empty() {
+        return None;
+    }
+    Some((
+        super::string(fields, "asset"),
+        hash.to_owned(),
+        output.is_some(),
+    ))
+}
+
 impl Reference {
     pub(super) fn of(fields: &super::Fields) -> Option<Self> {
         let external = super::string(fields, "external_id");
@@ -670,9 +691,7 @@ impl Reference {
         // A bare Gemini credit can be any output of the same transaction.
         // Only two explicit indices can distinguish credits under one hash.
         let (id, output) = if source == Source::Gemini && raw["Type"] == "deposit" {
-            id.rsplit_once(':')
-                .and_then(|(hash, index)| Some((hash, Some(index.parse::<u32>().ok()?))))
-                .unwrap_or((id, None))
+            gemini_output(id)
         } else {
             (id, None)
         };

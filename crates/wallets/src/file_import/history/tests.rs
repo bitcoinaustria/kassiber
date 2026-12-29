@@ -173,6 +173,19 @@ fn rebates_are_not_charges_and_limit_orders_check_the_correct_net() {
 }
 
 #[test]
+fn cryptsy_honors_explicit_times_before_using_new_york() {
+    for (suffix, expected) in [
+        (" UTC", "2024-01-03T10:00:00Z"),
+        ("+02:00", "2024-01-03T08:00:00Z"),
+        ("", "2024-01-03T15:00:00Z"),
+    ] {
+        let trade = format!("{}{suffix}\n", sample("cryptsy-buy.csv").trim_end());
+        let rows = read(Source::Cryptsy, &trade).unwrap();
+        assert_eq!(rows[0].data["occurred_at"], expected);
+    }
+}
+
+#[test]
 fn native_clocks_preserve_instants_and_reject_ambiguous_wall_times() {
     let order = sample("sfox-buy.csv");
     for (offset, expected) in [

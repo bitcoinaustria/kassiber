@@ -153,6 +153,10 @@ The daemon imports each file twice to check that replay adds no transactions.
 
 ### Provider-specific checks
 
+- Gemini credits for different numbered outputs of one transaction are
+  separate deposits. If one export omits the output number, a changed
+  amount under the same hash and asset needs review in that wallet.
+  Confirming the import keeps the amount already in the book.
 - CEX.IO deposits need a numeric balance and a confirmation or completion
   in the comment. HitBTC transfers need a transaction hash. Gravity funding
   must cross the system account in the stated direction. Bybit's QTY layout
@@ -195,7 +199,8 @@ offers no crypto column mapping for them.
 - Revolut, Bitcoin Core, Electrum, legacy Trezor, Neon Wallet and Volt use
   the system zone for local wall clocks. On Unix a copied `/etc/localtime` also works.
   If the zone is unavailable, Smart Import asks for the exporting computer's
-  IANA zone. Cryptsy uses America/New_York and Easy Crypto uses Pacific/Auckland.
+  IANA zone. Cryptsy uses America/New_York for local times and honors an
+  explicit UTC suffix. Easy Crypto uses Pacific/Auckland.
   Ambiguous or nonexistent local times need review. Explicit
   offsets take precedence. Other naive dates use the shared UTC table
   convention. The original row keeps its offset for later highlighting.
