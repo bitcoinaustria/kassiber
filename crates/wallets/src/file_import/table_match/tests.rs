@@ -573,8 +573,10 @@ fn a_refund_note_is_not_a_void_status() {
 }
 
 #[test]
-fn sided_fees_need_a_unit_before_inclusion_can_settle_them() {
+fn trade_fees_need_a_unit_before_inclusion_can_settle_them() {
     for (columns, cells, coin) in [
+        ("Amount BTC,Total EUR", "Buy,10,600000", "BTC"),
+        ("Amount ETH,Total EUR", "Sell,10,20000", "ETH"),
         ("Received BTC,Sent EUR", "Buy,0.1,6000", "BTC"),
         ("Received EUR,Sent ETH", "Sell,6000,2", "ETH"),
         ("Received,Sent,Pair", "Buy,0.1,6000,BTC/EUR", "BTC"),
@@ -690,7 +692,7 @@ fn a_fee_is_counted_once() {
     }
     // The price settles it, whatever the header says.
     let inside =
-        "Date,Side,Quantity BTC,Price EUR,Total,Fee\n2025-01-02,buy,0.01,60000,601.20,1.20\n";
+        "Date,Side,Quantity BTC,Price EUR,Total,Fee EUR\n2025-01-02,buy,0.01,60000,601.20,1.20\n";
     assert_eq!(questions(&suggest(inside)), Vec::<&str>::new());
     assert_eq!(values_of(inside, &json!({})), [json!("601.20")]);
     let outside = inside.replace("601.20", "600.00");
@@ -1300,7 +1302,8 @@ fn edited_totals_drive_trade_direction_and_fee_inclusion() {
     plan["no_type"] = json!("sign");
     let result = ask(NO_TYPE, plan, &euro());
     assert_eq!(booked(&result, "type"), ["Buy", "Sell"]);
-    let csv = "Date,Side,Quantity BTC,Price EUR,Total,Fee\n2025-01-02,buy,0.01,60000,601.20,1.20\n";
+    let csv =
+        "Date,Side,Quantity BTC,Price EUR,Total,Fee EUR\n2025-01-02,buy,0.01,60000,601.20,1.20\n";
     let plan = corrected(csv, 4, "600.00");
     assert_eq!(values_of(csv, &plan), [json!("601.20")]);
 }
