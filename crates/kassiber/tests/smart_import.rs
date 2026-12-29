@@ -4407,6 +4407,25 @@ fn history_swaps_distinguish_venues_before_matching_equal_legs_and_fees() {
 }
 
 #[test]
+fn history_wallets_keep_equal_swaps_and_batch_receipts_separate() {
+    for (first, legs) in [
+        ("Date,Type,Sending Wallet,Receiving Wallet,Sent Amount,Sent Currency,Received Amount,Received Currency,Fee Amount,Fee Currency\n2024-01-03,trade,private-A,private-A,2000,USDC,1,ETH,0.01,BNB\n", 3),
+        ("AccountName,Value,Symbol,Fees,InternalTransfer,TransactionID,Time(ISO8601-UTC)\nprivate-A,1,BTC,0,false,same-batch,2024-01-03T10:00:00Z\n", 1),
+    ] {
+        let desk = fresh_book();
+        let second = first.replace("private-A", "private-B");
+        let receipt = one_by_one(&desk, &[first, &second]);
+        assert_eq!(receipt["imported"], legs, "{receipt}");
+        assert_eq!(counted(&desk).0, legs * 2);
+        assert!(waiting(&desk).is_empty());
+        for file in [second.as_str(), first] {
+            assert_eq!(one_by_one(&desk, &[file])["imported"], 0);
+        }
+        assert_eq!(counted(&desk).0, legs * 2);
+    }
+}
+
+#[test]
 fn distinct_kucoin_executions_keep_both_swaps_and_third_asset_fees() {
     let desk = fresh_book();
     let first = "Filled Time,Order ID,Symbol,Side,Filled Amount,Filled Volume,Fee,Fee Currency,Tax\n2024-01-03 12:00:00,order-1,ETH-USDC,SELL,1,2000,0.01,KCS,0\n";

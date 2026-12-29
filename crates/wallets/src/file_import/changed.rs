@@ -316,9 +316,9 @@ fn same_economics(
             string(&r.fields, "external_id"),
         ],
     )?;
-    if let Some(venue) = history::SwapVenue::of(&r.fields) {
+    if let Some(venue) = history::HistoryVenue::of(&r.fields) {
         candidates.retain(|row| {
-            !history::SwapVenue::distinct(Some(&venue), history::SwapVenue::of(row).as_ref())
+            !history::HistoryVenue::distinct(Some(&venue), history::HistoryVenue::of(row).as_ref())
         });
     }
     Ok(candidates)
