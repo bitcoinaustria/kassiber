@@ -92,6 +92,10 @@ their magnitudes. For Nexo receipts, a reported output amount must be
 nonnegative and match the input. A blank or a lone dash means the
 output amount was omitted.
 
+Legacy Trezor exports use an unsigned `Value` and a signed `TX total`.
+For `IN` the total must be positive and equal to the value. For `OUT`
+the total must be negative and its magnitude includes the fee.
+
 Poloniex withdrawals require a transaction hash after `COMPLETE:` in
 the status column. Different hashes distinguish withdrawals even when
 their dates, amounts and fees match across exports.
