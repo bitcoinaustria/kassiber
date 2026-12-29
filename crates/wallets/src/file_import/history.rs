@@ -228,6 +228,16 @@ const KIND: &str = "unsupported transaction type or direction";
 const STATUS: &str = "unconfirmed transaction status";
 const FEE: &str = "invalid fee";
 const DATE: &str = "invalid date";
+const ACCOUNT: &str = "missing or conflicting wallet for this transaction";
+
+// Keep private wallet labels out of the normalized rows. Only the
+// account digest participates in identity and source-row matching.
+fn account_key(name: &str) -> Checked<String> {
+    if name.is_empty() {
+        return Err(ACCOUNT);
+    }
+    Ok(tax_platform::sha256(name))
+}
 
 const ZONE: &str = "choose_timezone";
 const OFFSET: &str = "_kassiber_local_offset";
@@ -577,6 +587,12 @@ pub(super) fn identify(
     }
     evidence[table_match::SOURCE_ROW] = json!(&mark[..32]);
     data["raw_json"] = json!(evidence.to_string());
+    if matches!(source, Source::Koinly | Source::Coinomi) {
+        data["counterparty"] = json!(source.label());
+        if data["pricing_provider"].is_string() {
+            data["pricing_provider"] = json!(source.label());
+        }
+    }
     data["fiat_rate"] = Json::Null;
     if data.get("swap_ref").is_none() {
         let id = data["txid"].as_str().unwrap_or_default();
@@ -595,14 +611,16 @@ pub(super) fn identify(
 /// Only an explicit account in the original statement distinguishes
 /// venues. The book's editable counterparty is not evidence of this.
 #[derive(Clone)]
-pub(super) struct SwapVenue(Source, String);
+pub(super) struct HistoryVenue(Source, String);
 
-impl SwapVenue {
+impl HistoryVenue {
     pub(super) fn of(fields: &super::Fields) -> Option<Self> {
         let id = super::string(fields, "external_id");
         let (prefix, _) = id.split_once(':')?;
         let source = by_name(prefix.trim_end_matches("-swap"))?;
-        if !matches!(super::string(fields, "kind").as_str(), "swap" | "fee") {
+        if !matches!(source, Source::Koinly | Source::Coinomi)
+            && !matches!(super::string(fields, "kind").as_str(), "swap" | "fee")
+        {
             return None;
         }
         let raw: Json = serde_json::from_str(&super::string(fields, "raw_json")).ok()?;

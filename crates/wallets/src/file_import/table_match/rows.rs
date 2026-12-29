@@ -745,6 +745,9 @@ impl Reader<'_> {
         let Some((number, text)) = self.figure(line, field, "amount", asks)? else {
             return Ok(None);
         };
+        if field == Field::Price && number.negative() {
+            return Err(Stop::Fail("amount"));
+        }
         // An empty value is often written as 0: no price, not a price of 0.
         if number.zero() {
             return Ok(None);
@@ -1092,6 +1095,25 @@ impl Reader<'_> {
             out["Fee Asset"] = json!(code);
         }
         if let Some((total, currency, from_price)) = cash {
+            if let (true, Some((original, ..))) = (from_side, &money) {
+                if line.number(self.at(Field::Total)).is_some_and(|n| n.zero()) {
+                    return Err(Stop::Fail("amount"));
+                }
+                if let Some((reported, code)) = self.money_cell(line, Field::Total, asks)? {
+                    if code != currency {
+                        return Err(Stop::Fail("currency"));
+                    }
+                    // A second total can repeat the cash leg or state the
+                    // principal before an explicitly included fiat fee.
+                    if asks.is_empty() {
+                        let value = |s: &str| dec(s).map_err(|_| Stop::Fail("amount"));
+                        let reported = value(&reported)?;
+                        if reported != value(&total)? && reported != value(original)? {
+                            return Err(Stop::Fail("amount"));
+                        }
+                    }
+                }
+            }
             if trade {
                 // Both figures must describe the same execution. Cash is
                 // gross here, even if the file stated a net settlement.

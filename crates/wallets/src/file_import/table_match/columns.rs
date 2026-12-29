@@ -426,7 +426,7 @@ impl Columns {
                 let c: &Column = &list[*at];
                 matches!(c.field, Field::Ignore | Field::Note | Field::Counterparty)
                     && c.shape.dates + c.shape.clocks + c.shape.txids == 0
-                    && (words::status_header(&c.words) || states(c))
+                    && (words::status_header(&c.words) || c.field == Field::Ignore && states(c))
             })
             .collect();
         let mut columns = Self {
