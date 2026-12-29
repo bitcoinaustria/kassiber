@@ -324,7 +324,10 @@ fn drawn(privacy: Privacy) -> String {
     for _ in 0..3 {
         rt.frame(1. / 60.);
     }
-    let shown = rt.elements().into_iter().filter_map(|e| e.text);
+    let shown = rt
+        .elements()
+        .into_iter()
+        .flat_map(|e| [e.text, e.label, e.accessible_name].into_iter().flatten());
     let mut all = rt.accessibility_json().to_string();
     all.extend(shown);
     all
