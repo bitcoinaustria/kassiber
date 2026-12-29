@@ -26,9 +26,9 @@ pub struct State {
     due: Vec<(String, String)>,
     /// Those whose whole history has to be read again.
     full: BTreeSet<String>,
-    /// Payments source of funds cannot follow until their wallet's history is read again. The
-    /// next list says whether Kassiber can do that.
-    incomplete: Option<usize>,
+    /// How many payments of each wallet source of funds cannot follow until its history is read
+    /// again. The next list says for which of them Kassiber does that.
+    incomplete: BTreeMap<String, usize>,
     /// When and for which state of the book the list was asked for.
     looked: Option<(f64, u64)>,
     list: Option<Ticket>,
@@ -121,9 +121,10 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
             up.full = full;
             up.turns.retain(|id, _| due.iter().any(|(d, _)| d == id));
             (up.list, up.due) = (None, due);
-            let alone = up.incomplete.take().filter(|_| up.full.is_empty());
-            if let Some(payments) = alone {
-                crate::provenance::sof::rescan_needed(a, payments, false);
+            let mut left = std::mem::take(&mut up.incomplete);
+            left.retain(|wallet, _| !up.full.contains(wallet));
+            if !left.is_empty() {
+                crate::provenance::sof::rescan_needed(a, left.values().sum(), false);
             }
         }
         "wallets.upkeep.sync" if up.sync.as_ref().is_some_and(|(.., t)| t.answers(a)) => {
@@ -176,13 +177,13 @@ fn rebuild(r: &Reply) -> bool {
 
 /// Source of funds lacks what a full scan records. Whether Kassiber looks after it; the user
 /// hears of it only when it cannot.
-pub(crate) fn complete(a: &mut App, payments: usize) -> bool {
-    if !active(a) {
+pub(crate) fn complete(a: &mut App, payments: BTreeMap<String, usize>) -> bool {
+    if !active(a) || payments.is_empty() {
         return false;
     }
     let up = &mut a.wallets.upkeep;
     up.looked = None;
-    up.incomplete = Some(payments);
+    up.incomplete = payments;
     true
 }
 
@@ -336,27 +337,26 @@ mod tests {
     /// make one.
     #[test]
     fn missing_input_records_are_kassibers_job_first() {
-        for (due, told) in [(true, 0), (false, 1)] {
+        let missing = |wallet: &str| BTreeMap::from([(wallet.to_owned(), 3)]);
+        // A scan of another wallet does not help this one.
+        for (due, told) in [(Some("w"), 0), (Some("other"), 1), (None, 1)] {
             let mut a = live::test_wallet();
             step(&mut a);
             respond(&mut a, KIND, json!({"wallets": [], "due": []}));
             a.shell.book = Some("p".into());
             let before = a.shell.recent.len();
-            assert!(complete(&mut a, 3));
+            assert!(complete(&mut a, missing("w")));
             step(&mut a);
             assert_eq!(last(&a).0, KIND, "asked at once");
-            let rows = if due {
-                json!([{"wallet": "w", "binding": "b1", "full": true}])
-            } else {
-                json!([])
-            };
+            let row = |id| json!({"wallet": id, "binding": "b1", "full": true});
+            let rows: Vec<_> = due.into_iter().map(row).collect();
             respond(&mut a, KIND, json!({"wallets": [], "due": rows}));
-            assert_eq!(a.shell.recent.len() - before, told);
+            assert_eq!(a.shell.recent.len() - before, told, "{due:?}");
         }
         let mut a = live::test_wallet();
         a.prefs.keep_current = false;
         assert!(
-            !complete(&mut a, 3),
+            !complete(&mut a, missing("w")),
             "with the switch off it stays the user's"
         );
     }
