@@ -11,6 +11,29 @@ lane to inspect events. A gap counts a documented missing-history reason.
 An idle period or a zero gap count cannot establish coverage or tax readiness.
 Paired movements count once across lanes. Use the bucket totals.
 
+For questions about observed transactions, use `ui.transactions.list`
+with `view=count` for the whole filtered count or `view=summary` for
+exact principal, fees and wallet delta by asset and direction. Add
+`group_by=wallet`, `year` or `month` only if needed. These include excluded
+rows and both legs of internal movements. They do not establish balances,
+ownership or tax treatment. A page or chart can omit rows.
+
+For a named wallet's deposits or withdrawals, use `ui.transactions.list`
+with `wallet` set to the label. For an edit, verify the wallet and dates
+with `view=observations`. Ask if more than one target fits.
+
+For a word in a specific field use `ui.transactions.search` with `query`
+and `query_field=description`, `note` or `counterparty`. Without it, a tag,
+wallet or other field can also match. Keep the same filters for
+`view=observations` (dates) and `view=summary` (whole totals).
+
+For a largest or smallest withdrawal, filter `ui.transactions.extremes`
+by asset and `direction=outbound`, set `which` and check the matching tie
+flag. Order is by principal before fees. Use `principal` in asset units.
+Treat `timeUnknown` as undated. Ask the user to choose if tied. Use the
+same scope and transaction ID for an edit. A `verified_fields` receipt
+confirms those fields were checked after saving.
+
 Wasabi history with matching watch keys and a current coin list can explain
 an own-wallet remix offline. Ask the owner about residuals or receipts.
 Never infer payments or other participants from the round.
@@ -96,6 +119,11 @@ marker and expires explanation references, but does not by itself count as an
 entry change in `ui.audit.changes_since_last_answer`.
 
 ## Quarantine
+
+Start with `ui.report.blockers` for readiness. Report current reason
+counts only when the journal snapshot is current. Equal counts of
+unpriced and quarantined transactions alone cannot establish a cause.
+If the book changed since processing, label stored counts as historical.
 
 Prefer the portable review workflow for an investigation spanning several cases:
 
@@ -254,6 +282,7 @@ kassiber journals quarantined
 kassiber journals quarantine show --transaction <transaction-id>
 kassiber journals quarantine resolve price-override --transaction <transaction-id> --fiat-rate <rate>
 kassiber journals quarantine resolve exclude --transaction <transaction-id>
+kassiber --machine journals quarantine groups --counts-only
 kassiber journals quarantine groups [--group-id root:<transaction-id>] [--cursor <cursor>]
 kassiber journals quarantine resolve exclude --group-id root:<transaction-id> --reprocess
 kassiber transactions verify --transaction <transaction-id-or-txid>

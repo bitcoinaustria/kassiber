@@ -3392,11 +3392,11 @@ on the CLI, daemon and desktop.
   the Assistant's plan-bound executors, the host's tool approval as consent;
   see [MCP](docs/reference/mcp.md)), but direct executor callers still fail
   open when the runtime state is empty, and fresh human review for
-  `review.apply` is enforced only by the CLI client. Network, destructive, and
-  idempotent metadata lives in `crates/mcp/src/tools.rs` (`MUTATING_TOOL_HINTS`,
-  `EGRESS_WITHOUT_FLAG`) instead of the catalog (`crates/ai/src/catalog.rs`), where four mutating tools
-  that egress still carry `egresses=False`; move it onto `ToolEntry`, pinned
-  to the egress table, and have chat and MCP share it.
+  `review.apply` is enforced only by the CLI client. Chat and MCP share network
+  classification on `ToolEntry`, including tools that authorize future network
+  access and conditional proof exports. Pin it to the egress table and move
+  the remaining destructive and idempotent hints from `MUTATING_TOOL_HINTS`
+  in `crates/mcp/src/tools.rs` to the shared catalog.
 - [ ] Give brokered operations a full agent lifecycle: caller-supplied
   operation ids (reusing the broker's dedupe), `operator operations list`,
   `--no-wait` plus `operator operation result`, precise failed-vs-unknown for

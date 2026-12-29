@@ -569,6 +569,11 @@ fn test_attachment_import_flow_matches_python() {
     t.mask(|text| {
         let text = number_hex(text, "plan_digest\":\"", 64);
         let text = number_hex(&text, "plan_digest\\\":\\\"", 64);
+        // The post-apply observation count is checked below. The frozen
+        // response predates it, both on the wire and in the nested output.
+        let text = text
+            .replace(r#""wallet_transaction_count":3,"#, "")
+            .replace(r#"\"wallet_transaction_count\":3,"#, "");
         // An imported row's fingerprint hashes its new wallet's id.
         number_hex(&text, "fingerprint=t:\"", 64)
     });
@@ -721,6 +726,7 @@ fn test_attachment_import_flow_matches_python() {
         assert_eq!(output(&changed)["reason"], "attachment_changed");
         assert_eq!(applied["ok"], true, "{applied}");
         assert_eq!(applied["envelope"]["data"]["rows"]["to_import"], 3);
+        assert_eq!(applied["envelope"]["data"]["wallet_transaction_count"], 3);
         assert_eq!(output(&again)["reason"], "import_plan_stale");
         // A restricted provider never sees the file's values.
         let shown = restricted["data"]["output"].as_str().unwrap();

@@ -17,6 +17,84 @@ const CODE_OFF: &str = "\x1b[39m";
 const MAX_CELL_CHARS: usize = 28;
 const DEFAULT_TERMINAL_WIDTH: usize = 100;
 const HR_CHARS: [char; 3] = ['-', '*', '_'];
+/// Render separately so locally visible figures never enter the REPL transcript.
+pub(super) fn local_results(cards: &Value) -> String {
+    let Value::List(cards) = cards else {
+        return String::new();
+    };
+    let mut lines = Vec::new();
+    let fields = |row: &Value, keys: &[&str]| {
+        keys.iter()
+            .filter_map(|k| get(row, k))
+            .filter(|v| **v != Value::Null)
+            .map(kassiber_envelope::py_str)
+            .collect::<Vec<_>>()
+            .join(" · ")
+    };
+    for card in cards {
+        let context = fields(card, &["wallet", "query", "since", "until"]);
+        lines.push(format!("Local principal amounts  {context}"));
+        for side in ["groups", "largest", "smallest"] {
+            let Some(Value::List(rows)) = get(card, side) else {
+                continue;
+            };
+            if rows.is_empty() {
+                lines.push(format!("  {side} · no matches"));
+            }
+            if get(card, &format!("{side}Tied")) == Some(&Value::Bool(true)) {
+                lines.push(format!("  Tie for {side}"));
+            }
+            for (index, row) in rows.iter().enumerate() {
+                let id = fields(
+                    row,
+                    &[
+                        "wallet",
+                        "walletId",
+                        "account",
+                        "month",
+                        "year",
+                        "occurredAt",
+                        "direction",
+                    ],
+                );
+                let mut line = if side == "groups" {
+                    format!("  {id} · {} entries", fields(row, &["count"]))
+                } else {
+                    format!("  {side} #{} · {id}", index + 1)
+                };
+                if let Some(n) = get(row, "excluded").filter(|n| kassiber_envelope::truthy(n)) {
+                    line.push_str(&format!(" ({} excluded)", kassiber_envelope::py_str(n)));
+                }
+                line.push_str(&format!(
+                    " · {} {}",
+                    fields(row, &["principal"]),
+                    fields(row, &["asset"])
+                ));
+                if let Some(sats) = get(row, "sats") {
+                    line.push_str(&format!(" · {} sats", kassiber_envelope::py_str(sats)));
+                }
+                if let (Some(fee @ Value::Str(_)), Some(change @ Value::Str(_))) =
+                    (get(row, "fee"), get(row, "walletDelta"))
+                {
+                    let asset = fields(row, &["asset"]);
+                    line.push_str(&format!(
+                        " · Fees {} {asset} · Net change {} {asset}",
+                        kassiber_envelope::py_str(fee),
+                        kassiber_envelope::py_str(change)
+                    ));
+                }
+                lines.push(line);
+            }
+        }
+        if get(card, "more_tied") == Some(&Value::Bool(true)) {
+            lines.push("  More tied entries exist.".into());
+        }
+    }
+    lines
+        .into_iter()
+        .map(|line| line.replace(char::is_control, " ") + "\n")
+        .collect()
+}
 
 fn count(text: &str) -> usize {
     text.chars().count()
@@ -662,6 +740,30 @@ pub fn render_envelope_table(envelope: &Value, width: usize) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_totals_keep_exact_fees_and_signed_wallet_change() {
+        let cards = kassiber_pytext::loads(r#"[{"groups":[{"asset":"BTC","count":1,"principal":"0.02","fee":"0.00000000001","walletDelta":"-0.02000000001"}]}]"#).unwrap();
+        let text = local_results(&cards);
+        for value in ["0.02 BTC", "0.00000000001 BTC", "-0.02000000001 BTC"] {
+            assert!(text.contains(value), "{text}");
+        }
+    }
+
+    #[test]
+    fn local_output_keeps_exact_units_and_neutralizes_terminal_controls() {
+        use kassiber_envelope::{dict, s};
+        let row = dict([
+            ("account", s("test\x1b[2J")),
+            ("principal", s("0.00000000001")),
+            ("asset", s("BTC")),
+            ("sats", s("0.001")),
+        ]);
+        let card = dict([("largest", Value::List(vec![row]))]);
+        let text = local_results(&Value::List(vec![card]));
+        assert!(text.contains("0.00000000001 BTC · 0.001 sats"));
+        assert!(!text.contains('\x1b'));
+    }
 
     fn render(text: &str) -> String {
         let mut stream = MarkdownStream::default();

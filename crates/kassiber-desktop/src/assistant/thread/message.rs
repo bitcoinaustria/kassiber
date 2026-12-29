@@ -584,6 +584,136 @@ fn facts(m: &Msg) -> Vec<(String, String, Option<String>)> {
     out
 }
 
+/// Local cards are never interpolated into Markdown or conversation content.
+fn local_result(tk: &Tk, result: &Value) -> El {
+    let mut card = crate::ui::surface(tk)
+        .w_full()
+        .mt(tk.r(0.75))
+        .padding(tk.card_pad())
+        .gap(tk.r(0.5))
+        .child(
+            text(t("assistant:facts.localPrincipal"))
+                .font(tk.tsm(500.0))
+                .color(tk.fg),
+        );
+    let context = ["wallet", "query", "since", "until"]
+        .iter()
+        .filter_map(|k| result[k].as_str())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let label = |value: String| {
+        text(value)
+            .font(tk.txs(400.0))
+            .color(tk.muted_fg)
+            .wrap_anywhere()
+    };
+    if !context.is_empty() {
+        card = card.child(label(context));
+    }
+    let mut count = 0;
+    for key in ["groups", "largest", "smallest"] {
+        let Some(rows) = result[key].as_array() else {
+            continue;
+        };
+        let tied = result[format!("{key}Tied")].as_bool() == Some(true);
+        for (index, item) in rows.iter().enumerate() {
+            count += 1;
+            let mut labels = Vec::new();
+            if key != "groups" {
+                let side = t(if key == "largest" {
+                    "assistant:facts.largest"
+                } else {
+                    "assistant:facts.smallest"
+                });
+                labels.push(if tied && index == 0 {
+                    format!("{side} · {}", t("assistant:facts.tied"))
+                } else {
+                    format!("{side} #{}", index + 1)
+                });
+            }
+            for k in [
+                "wallet",
+                "walletId",
+                "account",
+                "month",
+                "year",
+                "occurredAt",
+            ] {
+                if let Some(v) = item[k].as_str() {
+                    labels.push(if k == "occurredAt" {
+                        v.replace('T', " ").replace('Z', " UTC")
+                    } else {
+                        v.to_owned()
+                    })
+                } else if let Some(v) = item[k].as_u64() {
+                    labels.push(v.to_string())
+                }
+            }
+            if let Some(n) = item["excluded"].as_u64().filter(|n| *n > 0) {
+                labels.push(tr(
+                    "assistant:consent.totals.excluded",
+                    &[("n", &n.to_string())],
+                ))
+            }
+            if item["timeUnknown"] == true {
+                labels.push(t("journals:review.unknownDate"));
+            }
+            if let Some(direction) = item["direction"].as_str() {
+                match direction {
+                    "inbound" => labels.push(t("assistant:facts.inbound")),
+                    "outbound" => labels.push(t("assistant:facts.outbound")),
+                    _ => {}
+                }
+            }
+            if let Some(n) = item["count"].as_u64() {
+                labels.push(tc("assistant:facts.rows", n as usize, &[]));
+            }
+            let amount = format!(
+                "{} {}",
+                item["principal"].as_str().unwrap_or("—"),
+                item["asset"].as_str().unwrap_or("")
+            );
+            let mut figures = col().min_w(0.0).items_end().child(
+                text(amount)
+                    .font(tk.tsm(500.0).features("'tnum' 1"))
+                    .color(tk.fg)
+                    .wrap_anywhere(),
+            );
+            if let Some(sats) = item["sats"].as_str() {
+                figures = figures.child(label(format!("{sats} sats")));
+            }
+            card = card.child(
+                row()
+                    .w_full()
+                    .gap(tk.r(0.75))
+                    .center_y()
+                    .child(label(labels.join(" · ")).grow(1.0).w(0.0).min_w(0.0))
+                    .child(figures),
+            );
+            if let (Some(fee), Some(change), Some(asset)) = (
+                item["fee"].as_str(),
+                item["walletDelta"].as_str(),
+                item["asset"].as_str(),
+            ) {
+                card = card.child(label(tr(
+                    "assistant:consent.totals.feesAndChange",
+                    &[
+                        ("fee", &format!("{fee} {asset}")),
+                        ("change", &format!("{change} {asset}")),
+                    ],
+                )));
+            }
+        }
+    }
+    if count == 0 {
+        card = card.child(label(tc("assistant:facts.rows", 0, &[])));
+    }
+    if result["more_tied"].as_bool() == Some(true) {
+        card = card.child(label(t("assistant:facts.moreTied")));
+    }
+    card
+}
+
 /// `shortTime`: `Nov 14, 04:42 PM` / `14. Nov., 16:42` (UTC).
 fn short_time(ts: &str) -> String {
     let Some(d) = crate::format::Day::parse(ts) else {
@@ -662,6 +792,9 @@ fn provenance(m: &Msg) -> Option<String> {
         } else {
             "assistant:provenance.localProvider"
         }));
+        if r["report_summary_shared"].as_bool() == Some(true) {
+            parts.push(t("assistant:provenance.reportSummaryShared"));
+        }
         if let Some(c) = n(&r["advertised_tool_count"]) {
             parts.push(tc("assistant:provenance.advertisedTools", c, &[]));
         }
@@ -840,6 +973,23 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
                     .shrink(),
                 ),
         );
+    }
+    if let Some(results) = m
+        .provenance
+        .as_ref()
+        .and_then(|p| p["local_results"].as_array())
+    {
+        if app.prefs.hide_sensitive() {
+            c = c.child(
+                text(t("assistant:facts.hidden"))
+                    .font(tk.txs(400.0))
+                    .color(tk.muted_fg),
+            );
+        } else {
+            for result in results {
+                c = c.child(local_result(tk, result));
+            }
+        }
     }
     if let Some(answer) = answer {
         let (prose, packet) = split_checkpoint(answer);

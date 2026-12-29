@@ -1823,6 +1823,27 @@ fn http_errors_map_status_and_redact_the_body() {
 }
 
 #[test]
+fn offline_loopback_never_sends_cloud_generations_or_probes() {
+    let provider = ScriptedProvider::new().unwrap();
+    let mut config = ClientConfig::new(provider.base_url());
+    config.on_device = true;
+    let mut client = HttpClient::new(config, Gate::new(|| Offline::Offline, Ledger::default()));
+    let turn = Turn {
+        model: "gpt-oss:120b-cloud",
+        ..Default::default()
+    };
+    assert_eq!(
+        until_error(&mut client, &turn).1.code,
+        "network_egress_disabled"
+    );
+    let error = client
+        .probe("qwen3:cloud", std::time::Duration::from_secs(2))
+        .unwrap_err();
+    assert_eq!(error.code, "network_egress_disabled");
+    assert!(provider.requests().is_empty());
+}
+
+#[test]
 fn redirects_stay_on_origin_and_offline_keeps_only_local_loopback() {
     let provider = ScriptedProvider::new().unwrap();
     let mut redirect = Reply::raw(302, "text/plain", b"");

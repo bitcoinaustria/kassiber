@@ -205,6 +205,8 @@ pub struct Args {
     /// ones mark them as not new for a provider that resumes.
     pub attachments_sent: std::cell::Cell<bool>,
     conversation_id: String,
+    /// Pin the REPL recipient while it holds history and session grants.
+    expected_provider: Option<Value>,
 }
 
 impl Args {
@@ -247,6 +249,7 @@ impl Args {
             attachments: Vec::new(),
             attachments_sent: std::cell::Cell::new(false),
             conversation_id: random_hex(),
+            expected_provider: None,
         }
     }
 }
@@ -360,6 +363,9 @@ fn chat_args(args: &Args, messages: &[Value], session_id: Option<&str>) -> Resul
     ];
     if session_id.is_none() {
         payload.push(("conversation_id", s(&args.conversation_id)));
+    }
+    if let Some(expected) = &args.expected_provider {
+        payload.push(("expected_provider", expected.clone()));
     }
     if args.tool_loop_max_iterations != Value::Null {
         payload.push((
@@ -537,10 +543,14 @@ fn incognito_notice(
 
 /// `_resolve_default_model(client, args)`: the model and effort the user
 /// left to the provider; an explicit `--reasoning-effort` always wins.
-fn resolve_default_model(client: &mut DaemonClient, args: &mut Args) -> Result<(), AppError> {
+fn resolve_default_model(
+    client: &mut DaemonClient,
+    args: &mut Args,
+    repl: bool,
+) -> Result<(), AppError> {
     let needs_model = args.model.as_deref().is_none_or(str::is_empty);
     let needs_effort = args.reasoning_effort.is_none();
-    if !needs_model && !needs_effort {
+    if !repl && !needs_model && !needs_effort {
         return Ok(());
     }
     let rows = provider_rows(&request(
@@ -550,6 +560,16 @@ fn resolve_default_model(client: &mut DaemonClient, args: &mut Args) -> Result<(
         dict::<&str>([]),
     )?);
     let selected = selected_provider_row(&rows, args.provider.as_deref());
+    if repl {
+        let row = selected.as_ref().ok_or_else(|| {
+            AppError::new("validation", "AI chat requires a provider")
+                .with_hint("Set a default provider or pass --provider.")
+        })?;
+        args.expected_provider = Some(dict(
+            ["name", "kind", "base_url", "agent_access"]
+                .map(|key| (key, get(row, key).cloned().unwrap_or(Value::Null))),
+        ));
+    }
     if needs_effort {
         if let Some(Value::Str(effort)) = selected
             .as_ref()
@@ -738,6 +758,7 @@ fn interactive_consent(
     name: &str,
     summary: &str,
     preview: &Value,
+    once: bool,
 ) -> Result<String, AppError> {
     io.write(
         chrome,
@@ -754,7 +775,7 @@ fn interactive_consent(
     loop {
         io.write(
             chrome,
-            if kassiber_ai::consent::explicit_confirmation(name) {
+            if once {
                 "Confirm? [y] once, [n] deny, [c] cancel: "
             } else {
                 "Allow? [y] once, [s] session, [n] deny, [c] cancel: "
@@ -766,9 +787,7 @@ fn interactive_consent(
         }
         match kassiber_pytext::lower(kassiber_pytext::strip(&choice)).as_str() {
             "y" | "yes" => return Ok("allow_once".into()),
-            "s" | "session" if !kassiber_ai::consent::explicit_confirmation(name) => {
-                return Ok("allow_session".into())
-            }
+            "s" | "session" if !once => return Ok("allow_session".into()),
             "n" | "no" | "deny" => return Ok("deny".into()),
             "c" | "cancel" => return Ok("cancel".into()),
             _ => {}
@@ -786,11 +805,20 @@ fn policy_decision(args: &Args, tool: &str, stdin_is_tty: bool) -> Option<String
     {
         return Some("allow_session".into());
     }
+    interactive_only(args, stdin_is_tty)
+}
+
+fn interactive_only(args: &Args, stdin_is_tty: bool) -> Option<String> {
     // Machine and NDJSON outputs are scripted: never prompt into them.
     if args.machine || args.stream_json || args.non_interactive || !stdin_is_tty {
         return Some("deny".into());
     }
     None
+}
+
+fn requires_confirmation(name: &str, data: &Value) -> bool {
+    kassiber_ai::consent::explicit_confirmation(name)
+        || get(data, "requires_confirmation").is_some_and(truthy)
 }
 
 /// One turn's mutable view.
@@ -825,6 +853,7 @@ fn decide_and_send_consent(
     name: &str,
     data: &Value,
 ) -> Result<(), AppError> {
+    let mandatory = requires_confirmation(name, data);
     let mut decision = if name == review::TOOL_NAME {
         let interactive =
             io.stdin_is_tty && !args.machine && !args.stream_json && !args.non_interactive;
@@ -835,20 +864,21 @@ fn decide_and_send_consent(
             return Err(interrupted());
         }
         Some(decision)
+    } else if mandatory {
+        interactive_only(args, io.stdin_is_tty)
     } else {
         policy_decision(args, name, io.stdin_is_tty)
     };
     let egresses = get(data, "egresses").is_some_and(truthy);
     let remembered = kassiber_ai::consent::remembered(name, egresses);
-    if !kassiber_ai::consent::explicit_confirmation(name)
+    if !mandatory
         && decision.is_none()
         && turn
             .session_allowed
             .as_ref()
             .is_some_and(|allowed| allowed.contains(&remembered))
     {
-        // The daemon's allow_session spans one ai.chat request; the REPL
-        // carries the user's "session" answer across turns.
+        // The REPL also remembers session decisions for unsaved chats.
         decision = Some("allow_session".into());
     }
     let decision = match decision {
@@ -864,7 +894,14 @@ fn decide_and_send_consent(
                 .find(|value| truthy(value))
                 .cloned()
                 .unwrap_or_else(|| Value::Dict(Vec::new()));
-            let decision = interactive_consent(io, chrome, name, &summary, &preview)?;
+            let decision = interactive_consent(
+                io,
+                chrome,
+                name,
+                &summary,
+                &preview,
+                mandatory || kassiber_ai::consent::once_only(name),
+            )?;
             if decision == "allow_session" && !kassiber_ai::consent::once_only(name) {
                 if let Some(allowed) = turn.session_allowed.as_mut() {
                     for tool in [remembered, name.to_owned()] {
@@ -1076,6 +1113,9 @@ fn stream_turn(
         };
         match kind.as_str() {
             "ai.chat.status" => {
+                if get(&data, "phase") == Some(&s("fast_mode_unavailable")) {
+                    continue;
+                }
                 if let Some(label) = get(&data, "label").filter(|label| truthy(label)) {
                     if show.render {
                         io.write_dim(show.chrome, &format!("{}...\n", py_str(label)));
@@ -1158,28 +1198,8 @@ fn stream_turn(
                     };
                     io.write(show.chrome, &format!("\nTool: {name}{suffix}\n"));
                 }
-                if let Some(Value::Str(name)) = get(&data, "name") {
-                    let name = py_str(&Value::Str(name.clone()));
-                    if needs_consent
-                        && name != review::TOOL_NAME
-                        // Only the consent card describes what is being confirmed,
-                        // including the project-wide effect of the first group save.
-                        && !kassiber_ai::consent::explicit_confirmation(&name)
-                        && !turn.consented.contains(&call_id)
-                    {
-                        decide_and_send_consent(
-                            client,
-                            args,
-                            io,
-                            show.chrome,
-                            turn,
-                            &call_id,
-                            &name,
-                            &data,
-                        )?;
-                        turn.consented.push(call_id);
-                    }
-                }
+                // Progress only. The consent card carries the daemon's egress
+                // decision and scope, even for an already remembered tool.
             }
             "ai.chat.tool_consent_required" => {
                 let (Some(Value::Str(call_id)), Some(Value::Str(name))) =
@@ -1263,6 +1283,13 @@ fn stream_turn(
                 }
                 if show.render && (!turn.content.is_empty() || io.is_tty(show.out)) {
                     io.write(show.out, "\n");
+                }
+                if show.render {
+                    if let Some(cards) =
+                        get(&data, "provenance").and_then(|v| get(v, "local_results"))
+                    {
+                        io.write(show.out, &render::local_results(cards));
+                    }
                 }
                 return Ok(TurnResult {
                     content: turn.content.clone(),
@@ -1492,7 +1519,7 @@ fn session(
     one_shot: Option<String>,
     io: &mut Io<'_>,
 ) -> Result<Option<Value>, AppError> {
-    resolve_default_model(client, args)?;
+    resolve_default_model(client, args, one_shot.is_none())?;
     if let Some(notice) = incognito_notice(client, args)? {
         io.write(Target::Err, &format!("{notice}\n"));
     }
@@ -1568,15 +1595,19 @@ fn session(
                         let model = args.model.clone().unwrap_or_else(|| "None".into());
                         io.write(Target::Out, &format!("model: {model}\n"));
                     } else {
+                        if args.model.as_deref() != Some(&arg) {
+                            session_allowed.clear();
+                        }
                         io.write(Target::Out, &format!("Switched to model {arg}.\n"));
                         args.model = Some(arg);
                     }
                 }
-                "/provider" => provider_command(client, args, &arg, io)?,
+                "/provider" => provider_command(client, args, &arg, &mut session_allowed, io)?,
                 "/allow" => allow_command(&arg, &mut session_allowed, io),
                 "/allowed" => render_allowed(args, &session_allowed, io),
                 "/new" => {
                     messages.clear();
+                    session_allowed.clear();
                     chat_session_id = None;
                     args.conversation_id = random_hex();
                     io.write(Target::Out, "Started a new conversation.\n");
@@ -1692,6 +1723,7 @@ fn provider_command(
     client: &mut DaemonClient,
     args: &mut Args,
     arg: &str,
+    session_allowed: &mut Vec<String>,
     io: &mut Io<'_>,
 ) -> Result<(), AppError> {
     if arg.is_empty() {
@@ -1707,6 +1739,7 @@ fn provider_command(
         args.model.clone(),
         args.reasoning_effort.clone(),
         args.reasoning_effort_from_provider,
+        args.expected_provider.clone(),
     );
     args.provider = Some(arg.to_owned());
     args.model = None;
@@ -1714,18 +1747,22 @@ fn provider_command(
         args.reasoning_effort = None;
         args.reasoning_effort_from_provider = false;
     }
-    if let Err(error) = resolve_default_model(client, args) {
+    if let Err(error) = resolve_default_model(client, args, true) {
         (
             args.provider,
             args.model,
             args.reasoning_effort,
             args.reasoning_effort_from_provider,
+            args.expected_provider,
         ) = previous;
         io.write(Target::Out, &format!("Error: {}\n", error.message));
         if let Some(hint) = &error.hint {
             io.write(Target::Out, &format!("Hint: {hint}\n"));
         }
         return Ok(());
+    }
+    if args.expected_provider != previous.4 || args.model != previous.1 {
+        session_allowed.clear();
     }
     let model = args.model.clone().unwrap_or_default();
     io.write(
@@ -1756,7 +1793,7 @@ fn allow_command(arg: &str, allowed: &mut Vec<String>, io: &mut Io<'_>) {
     {
         io.write(
             Target::Out,
-            "Workbook ownership, private links and saving or dissolving account groups require confirmation each time.\n",
+            "These actions cannot be authorized by /allow. Approval and Auto require confirmation each time.\n",
         );
         matched.retain(|name| !kassiber_ai::consent::explicit_confirmation(name));
         if matched.is_empty() {
@@ -1864,6 +1901,23 @@ mod tests {
                 seen.lock().unwrap().push(request.clone());
                 let id = get(&request, "request_id").cloned().unwrap();
                 match get(&request, "kind").map(py_str).as_deref() {
+                    Some("ai.providers.list") => {
+                        let rows = ["one", "two"].map(|name| {
+                            dict([
+                                ("name", s(name)),
+                                ("is_default", Value::Bool(name == "one")),
+                                ("kind", s("local")),
+                                ("base_url", s(format!("http://localhost:9/{name}"))),
+                                ("agent_access", s("full")),
+                                ("default_model", s("m")),
+                            ])
+                        });
+                        send(dict([
+                            ("kind", s("ai.providers.list")),
+                            ("request_id", id),
+                            ("data", Value::List(rows.into())),
+                        ]));
+                    }
                     Some("ai.chat") if consent => {
                         send(dict([
                             ("kind", s("ai.chat.tool_call")),
@@ -1945,6 +1999,45 @@ mod tests {
 
     fn args() -> Args {
         Args::from_namespace(&Namespace::default())
+    }
+
+    #[test]
+    fn repl_grants_follow_the_conversation_and_recipient() {
+        for (command, allowed, recipient) in [
+            ("/model next", false, "one"),
+            ("/provider two", false, "two"),
+            ("/new", false, "one"),
+            ("/model m", true, "one"),
+            ("/provider one", true, "one"),
+            ("/provider missing", true, "one"),
+            ("/provider", true, "one"),
+        ] {
+            let mut daemon = fake_daemon(false, false, false);
+            let mut args = args();
+            let mut streams = streams(&format!(
+                "/allow ui.saved_views.create\n{command}\n/allowed\n/exit\n"
+            ));
+            session(
+                &mut daemon.client,
+                &mut args,
+                None,
+                &mut io(&mut streams, true, None),
+            )
+            .unwrap();
+            let output = String::from_utf8(streams.stdout).unwrap();
+            assert_eq!(
+                output.contains("ui.saved_views.create  (this session)"),
+                allowed,
+                "{output}"
+            );
+            let payload = chat_args(&args, &[], None).unwrap();
+            let pinned = get(&payload, "expected_provider").unwrap();
+            assert_eq!(get(pinned, "name"), Some(&s(recipient)));
+            assert_eq!(
+                get(pinned, "base_url"),
+                Some(&s(format!("http://localhost:9/{recipient}")))
+            );
+        }
     }
 
     struct Streams {
@@ -2115,6 +2208,65 @@ mod tests {
         let mut terminal = io(&mut quiet, true, Some(Arc::new(|| false)));
         assert_eq!(prompt(&mut terminal).unwrap().as_deref(), Some("next\n"));
         assert_eq!(prompt(&mut terminal).unwrap(), None, "end of input");
+    }
+
+    #[test]
+    fn a_local_maintenance_grant_cannot_authorize_sync_in_the_same_repl() {
+        let mut allowed = Vec::new();
+        let mut streams = streams("s\nn\n");
+        for (sync, decision) in [("never", "allow_session"), ("always", "deny")] {
+            let (records, lines) = std::sync::mpsc::channel();
+            let emit = |kind, data| {
+                let record = dict([("request_id", s("turn")), ("kind", s(kind)), ("data", data)]);
+                records.send(Some(compact(&record) + "\n")).unwrap();
+            };
+            let arguments = dict([("sync", s(sync))]);
+            let tool = kassiber_ai::get_tool("ui.maintenance.run").unwrap();
+            let mut call = dict([
+                ("call_id", s(sync)),
+                ("name", s(&tool.name)),
+                ("needs_consent", Value::Bool(true)),
+                ("arguments", arguments.clone()),
+            ]);
+            emit("ai.chat.tool_call", call.clone());
+            set(
+                &mut call,
+                "egresses",
+                Value::Bool(tool.egresses_with(&arguments)),
+            );
+            set(&mut call, "arguments_preview", arguments);
+            emit("ai.chat.tool_consent_required", call);
+            emit("ai.chat", Value::Null);
+
+            let (reader, writer) = std::io::pipe().unwrap();
+            let mut client =
+                DaemonClient::scripted(lines, Box::new(writer), Duration::from_secs(2), None);
+            let mut turn = TurnState {
+                request_id: "turn".into(),
+                content: String::new(),
+                tool_calls: Vec::new(),
+                control: Vec::new(),
+                consented: Vec::new(),
+                session_allowed: Some(&mut allowed),
+            };
+            stream_turn(
+                &mut client,
+                &args(),
+                &mut io(&mut streams, true, None),
+                &SHOW,
+                &mut turn,
+                None,
+            )
+            .unwrap();
+            drop(client);
+            let mut requests = std::io::BufReader::new(reader).lines();
+            let request = kassiber_pytext::loads(&requests.next().unwrap().unwrap()).unwrap();
+            assert_eq!(
+                get(get(&request, "args").unwrap(), "decision"),
+                Some(&s(decision))
+            );
+            assert!(requests.next().is_none());
+        }
     }
 
     #[test]

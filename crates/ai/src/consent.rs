@@ -1,8 +1,8 @@
 //! `AiToolConsentState` (`kassiber/daemon.py`): one chat's consent queue and
 //! permission mode. The chat worker waits on a call id; `ai.tool_call.consent`
-//! records the user's decision and `ai.chat.permission_mode` switches the
-//! mode from the request loop, releasing every waiting call the new mode
-//! approves. "Allow for this chat" is remembered per tool for the whole chat
+//! records the user's decision. The daemon cancels an active turn on a
+//! mode change so a new mode cannot approve an old request.
+//! "Allow for this chat" is remembered per tool for the whole chat
 //! session, except for the once-only tools, where it is downgraded to "allow
 //! once" and never remembered.
 
@@ -19,7 +19,7 @@ const POLL: Duration = Duration::from_millis(250);
 
 /// `AI_TOOL_ONCE_ONLY_CONSENT`: tools whose "allow for this chat" means
 /// "allow once".
-pub const ONCE_ONLY_CONSENT: [&str; 15] = [
+pub const ONCE_ONLY_CONSENT: [&str; 16] = [
     "ui.chat_files.wallets.apply",
     "ui.chat_files.reference.apply",
     "ui.chain_analysis.acquire.apply",
@@ -35,6 +35,8 @@ pub const ONCE_ONLY_CONSENT: [&str; 15] = [
     // re-flipping it.
     "ui.maintenance.configure",
     "ui.review.apply",
+    // A grant for notes must never extend to tax or exclusion fields.
+    "ui.transactions.metadata.update",
     "ui.transfers.components.apply",
     "ui.wallets.import_attachment.apply",
     "ui.wallets.import_document.apply",
@@ -50,8 +52,8 @@ pub fn book_set_read(tool: &str) -> bool {
     crate::provenance::CROSS_BOOK_TOOLS.contains(&tool)
 }
 
-/// Local wallet details a provider sees only with full agent access and the
-/// user's confirmation of each call. MCP also pins the book by its IDs.
+/// These local wallet details require full provider access. Approval and
+/// Auto also require a call-bound grant. MCP pins the book by its IDs.
 pub const PRIVATE_WALLET_READS: [&str; 3] = [
     "ui.wallets.addresses",
     "ui.transactions.signatures",
@@ -62,9 +64,13 @@ pub fn private_wallet_read(tool: &str) -> bool {
     PRIVATE_WALLET_READS.contains(&tool)
 }
 
-/// Sensitive disclosures, ownership and account group changes need an explicit answer.
+/// In Approval and Auto these calls cannot inherit a grant, including --yes.
 pub fn explicit_confirmation(tool: &str) -> bool {
-    book_set_read(tool)
+    tool == "ai.share_result"
+        || tool == "ai.confirm_ranked_edit"
+        || tool == "ai.confirm_import"
+        || tool == "ai.confirm_document_reader"
+        || book_set_read(tool)
         || private_wallet_read(tool)
         || matches!(
             tool,
@@ -78,9 +84,36 @@ pub fn explicit_confirmation(tool: &str) -> bool {
         )
 }
 
+/// Reversibility alone says nothing about accounting consequences. New
+/// tools and new metadata fields require review in Auto by default.
+pub(crate) fn automatic(tool: &str, args: &kassiber_pyjson::Value) -> bool {
+    use kassiber_pyjson::Value;
+    match tool {
+        "ui.transactions.metadata.update" => matches!(args, Value::Dict(fields)
+            if fields.iter().all(|(key, _)| matches!(key,kassiber_pyjson::Key::Str(k) if matches!(k.as_str(),Some("transaction"|"note"|"tags"|"reason"))))),
+        // Imports have already passed the plan, warning and interpretation checks.
+        "ui.journals.process"
+        | "ui.wallets.import_attachment.apply"
+        | "ui.saved_views.create"
+        | "ui.chain_analysis.cases.save" => true,
+        _ => false,
+    }
+}
+
+/// An explicit maintenance tool call may rebuild stale journals. In
+/// if_enabled mode the book rechecks its existing report refresh permission
+/// and source classes at execution. Never give the model a forced sync here.
+pub(crate) fn follows_refresh_policy(tool: &str, args: &kassiber_pyjson::Value) -> bool {
+    use kassiber_pyjson::{Key, Value};
+    tool == "ui.maintenance.run"
+        && matches!(args, Value::Dict(fields)
+        if fields.is_empty() || matches!(fields.as_slice(), [(Key::Str(k), Value::Str(v))]
+            if k.is("sync") && (v.is("never") || v.is("if_enabled"))))
+}
+
 /// `AI_PERMISSION_MODES`: who approves a consented call. `approval` asks
-/// every time; `auto` approves a reversible tool that stays on this machine;
-/// `full_access` approves ordinary calls except explicit confirmations. An absent mode is `approval`.
+/// every time; `auto` allows reversible local tools and policy-bound maintenance;
+/// `full_access` authorizes every available tool for this turn. An absent mode is `approval`.
 pub const PERMISSION_MODES: [&str; 3] = ["approval", "auto", "full_access"];
 
 /// `AI_SESSION_ALLOWS_MAX`: chat sessions whose "allow for this chat" the
@@ -175,10 +208,10 @@ impl ConsentState {
         reversible: bool,
         egresses: bool,
     ) -> Option<&'static str> {
-        if explicit_confirmation(tool) {
+        let state = self.lock();
+        if explicit_confirmation(tool) && state.permission_mode != "full_access" {
             return None;
         }
-        let state = self.lock();
         if let Some(decision) = mode_decision(&state.permission_mode, reversible, egresses) {
             return Some(decision);
         }
@@ -287,7 +320,7 @@ impl ConsentState {
                 }
                 break decision;
             }
-            if !explicit_confirmation(tool) {
+            if state.permission_mode == "full_access" || !explicit_confirmation(tool) {
                 if let Some(decision) = mode_decision(&state.permission_mode, reversible, egresses)
                 {
                     break decision.to_owned();
@@ -312,7 +345,7 @@ impl ConsentState {
 }
 
 #[test]
-fn private_confirmations_never_inherit_permission() {
+fn sensitive_tools_only_inherit_full_access() {
     for name in [
         "ui.profiles.snapshot",
         "ui.workspace.overview.snapshot",
@@ -331,7 +364,11 @@ fn private_confirmations_never_inherit_permission() {
         state.allows().insert(name.into());
         for mode in PERMISSION_MODES {
             state.set_permission_mode(mode);
-            assert!(state.preapproval(name, true, false).is_none());
+            let full = mode == "full_access";
+            assert_eq!(
+                state.preapproval(name, true, false),
+                full.then_some("mode_full_access")
+            );
             assert_eq!(
                 state.wait(
                     "call",
@@ -341,7 +378,11 @@ fn private_confirmations_never_inherit_permission() {
                     true,
                     false
                 ),
-                "consent_timeout"
+                if full {
+                    "mode_full_access"
+                } else {
+                    "consent_timeout"
+                }
             );
             state.expect("call");
             assert!(state.record("call", "allow_once"));
@@ -356,6 +397,38 @@ fn private_confirmations_never_inherit_permission() {
                 ),
                 "allow_once"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+    use kassiber_envelope::{dict, s};
+    #[test]
+    fn auto_checks_all_fields_and_fails_closed_for_new_effects() {
+        let tool = "ui.transactions.metadata.update";
+        let simple = dict([("transaction", s("id")), ("note", s("new"))]);
+        assert!(automatic(tool, &simple));
+        for key in [
+            "kind",
+            "taxable",
+            "excluded",
+            "fiat_rate",
+            "review_status",
+            "future_field",
+        ] {
+            let mut mixed = simple.clone();
+            kassiber_envelope::set(&mut mixed, key, s("new"));
+            assert!(!automatic(tool, &mixed));
+        }
+        for tool in [
+            "ui.custody.review.apply",
+            "ui.transfers.pair",
+            "ui.journals.quarantine.resolve",
+            "ui.loans.mark",
+        ] {
+            assert!(!automatic(tool, &simple));
         }
     }
 }

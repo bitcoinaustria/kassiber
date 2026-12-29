@@ -120,19 +120,15 @@
       "label": "Berechtigungsmodus",
       "approval": {
         "label": "Freigabe",
-        "description": "Vor jeder Änderung fragen."
+        "description": "Vor dem Teilen von Details, Änderungen am Buch und externen Abfragen nachfragen."
       },
       "auto": {
         "label": "Auto",
-        "description": "Änderungen, die sich rückgängig machen lassen und auf diesem Gerät bleiben, ohne Rückfrage freigeben. Vor Netzwerkzugriffen und Endgültigem fragen."
+        "description": "Notizen, Tags, einfache Importe und für Berichte aktivierte Aktualisierungen erlauben. Vor Details für Cloud-Modelle, Steuerentscheidungen und anderen Netzwerkzugriffen nachfragen."
       },
       "full_access": {
         "label": "Vollzugriff",
-        "description": "Gibt Änderungen und Netzwerkaktionen automatisch frei. Du bestätigst weiterhin jede Freigabe eines Adressbereichs oder von Signern, das Speichern und Auflösen von Kontogruppen, die Zuordnung von Wallets und private Links aus Tabellen."
-      },
-      "notApplied": {
-        "title": "Berechtigungsmodus für diese Antwort nicht geändert",
-        "body": "Die laufende Antwort behält ihren Modus. Der neue gilt ab deiner nächsten Nachricht."
+        "description": "Alle verfügbaren Werkzeuge ohne Rückfrage erlauben. Das Modell kann sensible Daten aus mehreren Büchern lesen, Änderungen vornehmen und das Netzwerk nutzen."
       }
     },
     "toolProfile": {
@@ -280,6 +276,14 @@
     "note": "Zwischenstand"
   },
   "facts": {
+    "localPrincipal": "Beträge ohne Gebühren · lokal angezeigt",
+    "largest": "Größter Betrag",
+    "smallest": "Kleinster Betrag",
+    "tied": "Gleicher Betrag an erster Stelle",
+    "inbound": "Eingang",
+    "outbound": "Ausgang",
+    "moreTied": "Weitere Transaktionen haben denselben Betrag.",
+    "hidden": "Lokale Beträge ausgeblendet",
     "asset": "Asset",
     "reportReadiness": "Berichtsbereitschaft",
     "ready": "Bereit",
@@ -328,7 +332,8 @@
     "deniedTools_other": "{{count}} abgelehnte Tools",
     "crossBookRead": "Bücher-Set-Daten geteilt",
     "egressReceipt": "{{records}} ausgehende Ereignisse / {{bytes}} Bytes",
-    "answeredAt": "beantwortet {{time}}"
+    "answeredAt": "beantwortet {{time}}",
+    "reportSummaryShared": "Berichtszusammenfassung an das Modell gesendet"
   },
   "tool": {
     "summaryLabel": "Zusammenfassung",
@@ -800,7 +805,11 @@
     },
     "announce": "Freigabe nötig: {{summary}}",
     "allow": "Erlauben",
-    "deny": "Ablehnen"
+    "deny": "Ablehnen",
+    "totals": {
+      "excluded": "{{n}} von Berichten ausgeschlossen",
+      "feesAndChange": "Gebühren {{fee}} · Nettoänderung {{change}}"
+    }
   },
   "evidence": {
     "label": "Fehlender Nachweis",

@@ -326,3 +326,39 @@ pub fn review_preview(
         Err(_) => dict([("status", s("unavailable")), ("code", s("tool_error"))]),
     }
 }
+
+/// Only a freshly recomputed, additive attachment plan qualifies for Auto.
+pub(crate) fn reversible_import(preview: &Value) -> bool {
+    let Some(plan) = get(preview, "plan") else {
+        return false;
+    };
+    get(preview, "status") == Some(&s("ready"))
+        && get(plan, "rows").and_then(|r| get(r, "would_update_existing")) == Some(&Value::from(0))
+        && matches!(get(plan,"warnings"),Some(Value::List(list)) if !list.contains(&s("updates_existing_rows_not_rolled_back")))
+}
+
+#[cfg(test)]
+mod import_risk_tests {
+    use super::*;
+    #[test]
+    fn only_a_ready_additive_plan_is_reversible() {
+        let mut preview = kassiber_pytext::loads(
+            r#"{"status":"ready","plan":{"rows":{"would_update_existing":0},"warnings":[]}}"#,
+        )
+        .unwrap();
+        assert!(reversible_import(&preview));
+        kassiber_envelope::set(&mut preview, "status", s("stale"));
+        assert!(!reversible_import(&preview));
+        for plan in [
+            r#"{"rows":{"would_update_existing":1},"warnings":[]}"#,
+            r#"{"rows":{"would_update_existing":0},"warnings":["updates_existing_rows_not_rolled_back"]}"#,
+            r#"{}"#,
+        ] {
+            let plan = kassiber_pytext::loads(plan).unwrap();
+            assert!(!reversible_import(&dict([
+                ("status", s("ready")),
+                ("plan", plan)
+            ])));
+        }
+    }
+}

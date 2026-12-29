@@ -950,7 +950,9 @@ pub fn run(
             (&dotted, &namespace, stdin_is_tty, &mut diagnostics),
             &mut prepare,
             |payload| {
-                if matches!(
+                if dotted == "transactions.list" && namespace.text("view").is_some() {
+                    emit(&mut sink, format, &kind, payload)
+                } else if matches!(
                     dotted.as_str(),
                     "metadata.bip329.list" | "transactions.list" | "journals.list"
                 ) {
@@ -1149,6 +1151,16 @@ fn book_command(
                     .iter()
                     .map(|(name, value)| (name.as_str(), value.clone())),
             );
+            if operation == "journals.quarantine.groups" && namespace.flag("counts_only") {
+                if namespace.text("group_id").is_some()
+                    || namespace.text("cursor").is_some()
+                    || matches!(namespace.get("limit"), Some(Value::Int(_)))
+                {
+                    return Err(AppError::new("validation","--counts-only covers the whole book. Omit --group-id, --cursor and --limit."));
+                }
+                let groups = book.journal_view(operation, Some(&args))?;
+                return emit(kassiber_ai::chat::quarantine_counts(&groups));
+            }
             return emit(book.journal_view(operation, Some(&args))?);
         }
         if operation == "journals.process" {

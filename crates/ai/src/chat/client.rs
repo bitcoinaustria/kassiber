@@ -29,10 +29,9 @@ pub struct ProviderSnapshot {
     /// A CLI proxy: `api_format` is the chat model's own, pinned, and
     /// efforts go out as the proxy's levels.
     pub cli_proxy: bool,
-    /// `_provider_is_on_device(provider)`: local kind and a loopback URL.
+    /// Local kind, loopback URL and a model without a cloud tag.
     pub on_device: bool,
-    /// `_provider_has_full_agent_access(provider)`: on this device, or an
-    /// off-device provider the user did not restrict (#678).
+    /// The provider's stored grant, independent of the inference route.
     pub full_access: bool,
 }
 

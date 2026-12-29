@@ -41,6 +41,27 @@ unchanged and the account and movement IDs still identify the same observations.
 
 ## Fast Paths
 
+For a narrow question, filter locally **before** any command output reaches
+the model. A private final answer cannot undo a raw tool result. Skip broad
+discovery when the book is already selected. Never print raw rows, full
+report payloads or unfiltered errors for a count or aggregate request.
+
+- Use `kassiber --machine transactions list --view count` for the filtered
+  observation count. For exact principal totals use `--view summary` with
+  the same filters. These cover every match before pagination. Use
+  `--kind withdrawal`, `--asset BTC`, `--wallet <label>`, `--start`, `--end`
+  or `--description <words>` as needed. Description excludes notes.
+  Add `--group-by wallet`, `month` or `year` only if requested. For dates
+  as well, run the same filter without a view and pipe to
+  `jq -e '.data | map(.occurred_at)'` locally, following pagination.
+- For a missing-price count use `transactions list --quick missing_price --view count`.
+  For quarantine counts, reasons or stale journals, start with
+  `kassiber --machine journals quarantine groups --counts-only`.
+  Narrow the projection further if needed. A stale snapshot cannot diagnose
+  current causes. A clear queue alone does not establish readiness.
+- For a table preview, distinguish rows that parse from rows ready for
+  import. A send with a fee needs the fee convention first.
+
 Use these without opening extra references when the request clearly matches:
 
 | User asks for... | First command |
@@ -82,7 +103,7 @@ If a fast-path command returns a structured error, inspect the envelope and take
 10. Use `--format csv --output <path>` for spreadsheet-style exports.
 11. Never perform your own arithmetic on Kassiber financial values. Do not sum, subtract, average, or convert amounts from raw JSON when Kassiber already has a command or output format for the answer.
 12. For current balances by account, bucket, asset, or wallet, use `kassiber --format plain reports balance-sheet` first. Do not detour through `reports summary`.
-13. For rollups like totals, fees, counts, realized gains, unrealized PnL, or "give me the summary", use `kassiber --machine reports summary` first. Quote Kassiber's returned fields directly.
+13. For processed accounting rollups like realized gains or unrealized PnL, use `kassiber --machine reports summary` first. For filtered observations use the transaction views above. Quote Kassiber's returned fields directly.
 14. If Kassiber returns both BTC and `*_msat` fields, quote those fields as-is. Never derive one from the other in your response.
 15. If the exact answer is not exposed by an existing Kassiber command, say that the CLI surface is missing it and stop there instead of approximating.
 16. For "largest transaction", "smallest transaction", biggest inbound/outbound, or similar raw transaction rankings, use `kassiber --machine transactions list --sort amount --order desc|asc --direction inbound|outbound --limit <n>` so SQLite ranks the full dataset before limiting. Amounts are unsigned and direction is a separate field, so "largest inbound" and "largest outbound" both use `--order desc`; "smallest" uses `--order asc`. Do not fetch the default recent page and sort it client-side. If a machine response includes `next_cursor`, keep following it only when the user asked for the full list; a correctly sorted first row is already the largest/smallest row for top-N questions.
@@ -124,7 +145,7 @@ If a fast-path command returns a structured error, inspect the envelope and take
 - An empty `transfers suggest` is not "nothing to pair": read its `exclusions` counts, and `kassiber --machine transfers dismissals list` for dismissed pairs and their expiry. `kassiber --machine transfers dismissals delete --id <id>` undoes a dismissal.
 - A txid shared by several rows (CoinJoin, batched deposit) fails with `ambiguous_reference` listing every candidate. Pass the full transaction id, or qualify it as `<txid>:<wallet>`, `<txid>:in|out`, or `<txid>:<wallet>:<in|out>`. Errors may carry `error.details.remediation` naming the fix and its target ids.
 - `--machine` implies JSON mode. Use it alone or with `--format json`; do not combine it with any other explicit `--format` value.
-- `wallets sync` uses either `--wallet <label-or-id>` or `--all`, never both; `transactions` needs the `list` subcommand and ranks raw rows with `--sort amount --order asc|desc`; `journals quarantined` has no `--limit` (use `journals quarantine groups` for whole-book counts by root cause and `--group-id root:<id> --cursor` to page one group); `journals quarantine resolve ... --reprocess` reports `dependents_cleared`; `transactions verify --transaction <id>` checks a row against its stored chain graph without network access; `rates range --start/--end` expect RFC3339 UTC strings and supports `--order asc|desc`.
+- `wallets sync` uses either `--wallet <label-or-id>` or `--all`, never both; `transactions` needs the `list` subcommand and ranks raw rows with `--sort amount --order asc|desc`; `journals quarantined` has no `--limit` (use `journals quarantine groups --counts-only` for counts by reason and `--group-id root:<id> --cursor` to page one group); `journals quarantine resolve ... --reprocess` reports `dependents_cleared`; `transactions verify --transaction <id>` checks a row against its stored chain graph without network access; `rates range --start/--end` expect RFC3339 UTC strings and supports `--order asc|desc`.
 - `backends get/list` and `wallets get/create/update` intentionally return allowlisted safe views. Look for presence and state flags instead of expecting raw credentials, raw descriptors, or arbitrary config keys back.
 - For new desktop wallet connections, default to mainnet unless the user says otherwise and use the setup modal flow. For CLI-only handoff, keep secrets out of chat with placeholders or fd/stdin forms.
 - Quarantined transactions are omitted from accurate downstream reporting until resolved or excluded.

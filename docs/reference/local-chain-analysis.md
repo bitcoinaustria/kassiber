@@ -533,7 +533,7 @@ require chat consent; acquisition and dataset import require once-only consent
 with server-recomputed effects. Acquisition artifacts and dataset import/
 preview provenance are available to providers with full agent access (see
 [agent access](ai.md#agent-access)), the default. A provider the user restricted
-does not get them; a provider on this device always has full access.
+does not get them, even on this device.
 Acquisition cannot inherit session-wide consent: every application needs a
 new once-only approval. Denial, cancellation, timeout, changed scope and stale
 plans make no node request. Opening the page, planning, inspecting PSBTs and

@@ -237,8 +237,8 @@
   {
     "id": "B-mutate-authorship",
     "file": "crates/ai/src/mutate.rs",
-    "find": "            let args = with(arguments, \"source\", s(\"ai_tool\"));",
-    "replace": "            let args = arguments.clone();",
+    "find": "            let mut args = with(arguments, \"source\", s(\"ai_tool\"));",
+    "replace": "            let mut args = arguments.clone();",
     "expect_failing": [
       "mutating_tools_run_only_when_advertised_this_turn"
     ],
@@ -467,8 +467,8 @@
   {
     "id": "R67-cut-off-note-reaches-the-next-turn",
     "file": "crates/ai/src/chat/turn.rs",
-    "find": "                insert_auto_tool_context_message(&mut messages, &note);\n",
-    "replace": "",
+    "find": "                insert_auto_tool_context_message(&mut messages, &note);\n            }\n        }\n        let table = chat_kinds",
+    "replace": "                drop(note);\n            }\n        }\n        let table = chat_kinds",
     "expect_failing": [
       "a_turn_cut_off_by_its_budget_is_kept_and_its_next_turn_knows_what_it_did"
     ],
@@ -480,9 +480,9 @@
     "find": "return book_decision;",
     "replace": "return book_decision.or(Some(\"allow_once\"));",
     "expect_failing": [
-      "book_scope_is_one_explicit_decision_even_in_full_access"
+      "book_scope_is_bound_to_the_turn_and_permission_mode"
     ],
-    "rule": "Only the user's decision in this answer can authorize reads of other books, even with full access."
+    "rule": "Auto and Approval require one explicit decision per answer before reads of other books."
   },
   {
     "id": "R67-receipt",
@@ -717,12 +717,22 @@
   {
     "id": "R66-offline-loopback",
     "file": "crates/ai/src/transport/mod.rs",
-    "find": "if self.config.on_device && is_loopback_http_url(&self.config.base_url) {",
-    "replace": "if self.config.on_device {",
+    "find": "            && is_loopback_http_url(&self.config.base_url)\n",
+    "replace": "",
     "expect_failing": [
       "redirects_stay_on_origin_and_offline_keeps_only_local_loopback"
     ],
     "rule": "Only a local provider on a loopback URL passes offline mode."
+  },
+  {
+    "id": "R66-offline-cloud-model",
+    "file": "crates/ai/src/transport/mod.rs",
+    "find": "            && !model.is_some_and(crate::providers::cloud_tagged)\n",
+    "replace": "",
+    "expect_failing": [
+      "offline_loopback_never_sends_cloud_generations_or_probes"
+    ],
+    "rule": "A cloud-tagged model cannot use loopback to receive chat or test prompts in offline mode."
   },
   {
     "id": "R66-key-origin",
@@ -1119,8 +1129,8 @@
   {
     "id": "S12-chat-summary-refusal",
     "file": "crates/ai/src/chat/turn.rs",
-    "find": "                        && summary_refusal.is_none()\n",
-    "replace": "\n",
+    "find": "                        && entry.requires_consent()\n                        && call.argument_error.is_none()\n                        && summary_refusal.is_none()\n                });",
+    "replace": "                        && entry.requires_consent()\n                        && call.argument_error.is_none()\n                });",
     "expect_failing": [
       "a_call_the_consent_card_cannot_describe_is_refused_before_any_card"
     ],
@@ -1149,12 +1159,22 @@
   {
     "id": "S12-full-access-flag",
     "file": "crates/ai/src/executor.rs",
-    "find": "    get(state, \"provider_full_access\") == Some(&Value::Bool(true))\n",
-    "replace": "    false\n",
+    "find": "get(state, \"provider_full_access\").or_else(|| get(state, \"provider_on_device\"))",
+    "replace": "get(state, \"provider_on_device\")",
     "expect_failing": [
       "custody_reads_need_full_agent_access"
     ],
     "rule": "A provider the user did not restrict has full agent access off the device (#678)."
+  },
+  {
+    "id": "S12-restricted-loopback",
+    "file": "crates/ai/src/executor.rs",
+    "find": "get(state, \"provider_full_access\").or_else(|| get(state, \"provider_on_device\"))",
+    "replace": "get(state, \"provider_on_device\").or_else(|| get(state, \"provider_full_access\"))",
+    "expect_failing": [
+      "a_restricted_local_provider_cannot_read_custody"
+    ],
+    "rule": "An explicit restriction takes precedence over a loopback route."
   },
   {
     "id": "S12-error-remediation",
@@ -1212,7 +1232,7 @@
     "find": "                if let Some(decision) = mode_decision(&state.permission_mode, reversible, egresses)\n                {\n                    break decision.to_owned();\n                }\n",
     "replace": "",
     "expect_failing": [
-      "switching_modes_releases_a_waiting_call"
+      "permission_modes_approve_without_asking_or_release_waiting_calls"
     ],
     "rule": "A waiting call sees a mode switch that approves it."
   },
@@ -1299,8 +1319,8 @@
   {
     "id": "S12-files-name-only-with-full-access",
     "file": "crates/ai/src/chat/files.rs",
-    "find": "        let described = if full_access && !filename.is_empty() {",
-    "replace": "        let described = if !filename.is_empty() {",
+    "find": "        } else if full_access && !filename.is_empty() {",
+    "replace": "        } else if !filename.is_empty() {",
     "expect_failing": [
       "a_restricted_provider_is_told_extensions_only"
     ],
@@ -1309,8 +1329,8 @@
   {
     "id": "S12-files-shown-only-with-full-access",
     "file": "crates/ai/src/chat/files.rs",
-    "find": "    if crate::executor::full_access(state) {",
-    "replace": "    if true {",
+    "find": "    if get(state, \"private_sharing\") != Some(&Value::Bool(true))\n        && crate::executor::full_access(state)\n    {",
+    "replace": "    if get(state, \"private_sharing\") != Some(&Value::Bool(true)) {",
     "expect_failing": [
       "only_a_full_access_provider_sees_an_image"
     ],

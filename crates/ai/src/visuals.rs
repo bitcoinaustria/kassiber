@@ -1931,99 +1931,32 @@ pub fn tool_result_for_model(result: &Value) -> Value {
     result
 }
 
-/// `_chat_visual_transactions_payload(conn, spec)`: the list read, and for a
-/// size order each direction read from the end that matches, merged.
+/// Read both directions in one ordered snapshot. Size rankings describe
+/// payments, excluding transfers and swaps whose display amount can be a fee.
 fn transactions_payload(book: &mut dyn Book, spec: &Value) -> Result<Value, ToolError> {
-    let filters = field(spec, "report_args").clone();
-    let limit = field(spec, "limit").clone();
+    let mut args = field(spec, "report_args").clone();
     let sort = text_of(field(spec, "sort"));
-    let with = |extra: Vec<(&str, Value)>| {
-        let mut args = filters.clone();
-        for (key, value) in extra {
-            kassiber_envelope::set(&mut args, key, value);
-        }
-        args
-    };
-    if sort == "recent" || sort == "oldest" {
-        let args = with(vec![
-            ("limit", limit),
-            ("sort", s("occurred-at")),
-            ("order", s(if sort == "recent" { "desc" } else { "asc" })),
-        ]);
-        return book.read("ui.transactions.list", &args, "gui");
+    let size = matches!(sort.as_str(), "largest" | "smallest");
+    if size {
+        kassiber_envelope::set(&mut args, "view", s("observations"));
+        kassiber_envelope::set(&mut args, "flow", s("payments"));
     }
-    // The amount sort is signed: receipts positive, payments negative. Per
-    // direction the size order is one end of it.
-    let largest = sort == "largest";
-    let order = |direction: &str| match (direction, largest) {
-        ("inbound", true) | ("outbound", false) => "desc",
-        _ => "asc",
-    };
-    let directions: Vec<String> = match get(&filters, "direction") {
-        Some(direction) if kassiber_envelope::truthy(direction) => vec![text_of(direction)],
-        _ => vec!["inbound".into(), "outbound".into()],
-    };
-    // A size ranking reads payments in and out, as the Transactions page's
-    // Incoming and Outgoing tiles count them: a transfer between the book's
-    // own wallets or a swap moves no value out of the book, and its row shows
-    // only the fee while the list sorts it by the whole amount moved.
-    let flow = |direction: &str| {
-        if direction == "inbound" {
-            "incoming"
+    kassiber_envelope::set(&mut args, "limit", field(spec, "limit").clone());
+    kassiber_envelope::set(
+        &mut args,
+        "sort",
+        s(if size { "amount" } else { "occurred-at" }),
+    );
+    kassiber_envelope::set(
+        &mut args,
+        "order",
+        s(if matches!(sort.as_str(), "smallest" | "oldest") {
+            "asc"
         } else {
-            "outgoing"
-        }
-    };
-    let mut candidates: Vec<(String, Value)> = Vec::new();
-    let mut total = 0i64;
-    for direction in &directions {
-        let page = book.read(
-            "ui.transactions.list",
-            &with(vec![
-                ("direction", s(direction.as_str())),
-                ("flow", s(flow(direction))),
-                ("limit", limit.clone()),
-                ("sort", s("amount")),
-                ("order", s(order(direction))),
-            ]),
-            "gui",
-        )?;
-        total += int(field(&page, "total")).unwrap_or(0);
-        if let Some(Value::List(txs)) = get(&page, "txs") {
-            for tx in txs {
-                // `{str(tx.get("id")): tx ...}`: a later copy replaces an
-                // earlier one in its place.
-                let id = kassiber_envelope::py_str(field(tx, "id"));
-                match candidates.iter_mut().find(|(known, _)| *known == id) {
-                    Some((_, slot)) => *slot = tx.clone(),
-                    None => candidates.push((id, tx.clone())),
-                }
-            }
-        }
-    }
-    let size = |tx: &Value| {
-        let amount = field(tx, "amountSat");
-        if kassiber_envelope::truthy(amount) {
-            number(amount).unwrap_or(0.0).abs()
-        } else {
-            0.0
-        }
-    };
-    let mut ordered: Vec<Value> = candidates.into_iter().map(|(_, tx)| tx).collect();
-    ordered.sort_by(|a, b| {
-        let (a, b) = if largest {
-            (size(b), size(a))
-        } else {
-            (size(a), size(b))
-        };
-        a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal)
-    });
-    let keep = int(&limit).unwrap_or(0).max(0) as usize;
-    ordered.truncate(keep);
-    Ok(dict([
-        ("txs", Value::List(ordered)),
-        ("total", Value::from(total)),
-    ]))
+            "desc"
+        }),
+    );
+    book.read("ui.transactions.list", &args, "gui")
 }
 
 /// `_chat_visual_payload(conn, runtime, raw_args)`: an assistant visual from

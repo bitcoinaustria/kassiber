@@ -74,6 +74,49 @@ fn with_undo(entry: &ToolEntry, call: &crate::executor::ParsedCall, mut result: 
     result
 }
 
+/// Grouped updates return a fresh read of the saved row. Compare before
+/// redaction, since comparing two redacted values would prove nothing.
+/// Only claim verification for fields that can be compared exactly here.
+fn verified_fields(arguments: &Value, saved: &Value) -> Value {
+    let mut verified = Vec::new();
+    if matches!(get(arguments, "transaction"), Some(Value::Str(_)))
+        && get(arguments, "transaction") == get(saved, "transaction_id")
+    {
+        for key in [
+            "note",
+            "tags",
+            "excluded",
+            "review_status",
+            "taxable",
+            "at_regime",
+            "at_category",
+            "kind",
+        ] {
+            let Some(requested) = get(arguments, key) else {
+                continue;
+            };
+            let stored = get(saved, if key == "kind" { "kind_override" } else { key });
+            let matches = match (key, requested, stored) {
+                ("note", Value::Null, Some(value)) => value == &s(""),
+                ("tags", Value::List(labels), Some(Value::List(tags))) => {
+                    labels.len() == tags.len()
+                        && labels
+                            .iter()
+                            .all(|label| tags.iter().any(|tag| get(tag, "label") == Some(label)))
+                        && tags.iter().all(|tag| {
+                            get(tag, "label").is_some_and(|label| labels.contains(label))
+                        })
+                }
+                _ => Some(requested) == stored,
+            };
+            if matches {
+                verified.push(s(key));
+            }
+        }
+    }
+    Value::List(verified)
+}
+
 /// `CustodyAiConsentAudit`: the consent facts a custody write is audited with.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CustodyAudit {
@@ -749,9 +792,22 @@ fn mutate(
             Ok(envelope(kind, payload))
         }),
         "ui.transactions.metadata.update" | "ui.transactions.history.revert" => {
-            let args = with(arguments, "source", s("ai_tool"));
+            let mut args = with(arguments, "source", s("ai_tool"));
+            if kind == crate::chat::rank::UPDATE {
+                if let Some(guard) = crate::chat::rank::guard(runtime.state, arguments)? {
+                    set(&mut args, "rank_guard", guard.clone());
+                }
+            }
+            let receipt = kind == crate::chat::rank::UPDATE
+                && (get(runtime.state, "private_sharing") == Some(&Value::Bool(true))
+                    || get(&args, "rank_guard").is_some());
             scoped(runtime, host, &mut |book, _| {
-                Ok(envelope(kind, book.mutate(kind, &args, "ai_tool")?))
+                let mut saved = book.mutate(kind, &args, "ai_tool")?;
+                if receipt {
+                    let fields = verified_fields(arguments, &saved);
+                    set(&mut saved, "verified_fields", fields);
+                }
+                Ok(envelope(kind, saved))
             })
         }
         "ui.loans.mark" | "ui.loans.link" | "ui.loans.unmark" | "ui.sources.attest_coverage" => {

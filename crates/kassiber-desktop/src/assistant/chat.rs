@@ -4,7 +4,7 @@
 //! `.tool_call`, `.tool_result`, `.tool_consent_required`) update the running assistant message
 //! through `stream::apply_record`; the terminal record ends it. Stop sends `ai.chat.cancel` for
 //! the running request and drops its late records. Approvals answer with `ai.tool_call.consent`;
-//! a permission-mode change while an answer runs goes out as `ai.chat.permission_mode`.
+//! changing permission stops the running answer and holds its queue.
 //!
 //! Book binding (docs/reference/ai.md): every turn names the book it was asked in
 //! (`expected_scope`); a conversation belongs to the book of its first turn, file or reopened
@@ -131,7 +131,6 @@ pub struct EvidenceTurn {
 #[derive(Default)]
 pub struct InFlight {
     pub consents: Vec<(String, String, String, String)>,
-    pub modes: Vec<(String, String)>,
 }
 
 /// The one of `ids` whose request is no longer pending: the reply being handled now.
@@ -176,6 +175,18 @@ pub(super) fn uploading(app: &App) -> bool {
         .files
         .iter()
         .any(|f| f.state == FileState::Uploading)
+}
+
+pub fn restricted(app: &App) -> bool {
+    app.assistant.providers.ready().is_some_and(|rows| {
+        rows.iter().any(|row| {
+            app.assistant
+                .selection
+                .as_ref()
+                .is_some_and(|(name, _)| name == &row.name)
+                && row.raw["agent_access"] == "restricted"
+        })
+    })
 }
 
 pub fn has_model(app: &App) -> bool {
@@ -858,6 +869,10 @@ pub fn run_turn(
         "persist": if no_persist { json!(false) } else { json!("auto") },
         "screen_context": screen,
     });
+    if let Some(row) = &app.assistant.selection_row {
+        args["expected_provider"] = json!({"name":row.name,"kind":row.kind,"base_url":row.base_url,
+                "agent_access": if restricted(app) {"restricted"} else {"full"}});
+    }
     if read_pin {
         args["read_pinned_entity"] = json!(true);
     }
@@ -1360,55 +1375,16 @@ fn on_consent_reply(app: &mut App, r: &Reply) {
     }
 }
 
-/// `choosePermissionMode`: a running answer switches too; otherwise the next turn names it.
+/// Changing mode cannot release a pending call or widen a queued question's grant.
 pub fn set_permission_mode(app: &mut App, mode: PermissionMode) {
     if mode == app.assistant.permission {
         return;
     }
+    hold_queue(app);
+    if app.assistant.streaming {
+        abort(app);
+    }
     app.assistant.permission = mode;
-    if !app.prefs.ai_features {
-        return;
-    }
-    let Some(target) = app.assistant.turn.as_ref().map(|t| t.request_id.clone()) else {
-        return;
-    };
-    let args = json!({"target_request_id": target, "permission_mode": mode.id()});
-    if let Some(id) = app.send("ai.chat.permission_mode", args, "assistant.permission") {
-        app.assistant.in_flight.modes.push((id, target));
-    }
-}
-
-fn on_mode_reply(app: &mut App, r: &Reply) {
-    let mut list = std::mem::take(&mut app.assistant.in_flight.modes);
-    let found = take_finished(app, &mut list);
-    app.assistant.in_flight.modes = list;
-    let Some(target) = found else { return };
-    if app
-        .assistant
-        .turn
-        .as_ref()
-        .is_none_or(|t| t.request_id != target)
-    {
-        return;
-    }
-    if r.error.is_some() {
-        app.toast(
-            ToastTone::Warning,
-            &t("assistant:composer.permission.notApplied.title"),
-            Some(t("assistant:composer.permission.notApplied.body")),
-            Some("assistant-permission-mode-not-applied"),
-        );
-        return;
-    }
-    let released: Vec<String> = r.data["released_call_ids"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|v| v.as_str().map(str::to_owned))
-        .collect();
-    app.assistant
-        .pending_consents
-        .retain(|c| !released.contains(&c.call_id));
 }
 
 // ---- Branch and edit ---------------------------------------------------------------------------
@@ -1686,7 +1662,6 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
         "assistant.chat" => on_chat_reply(app, r),
         "assistant.consent" => on_consent_reply(app, r),
-        "assistant.permission" => on_mode_reply(app, r),
         _ => {}
     }
 }

@@ -35,7 +35,7 @@
   {
    "name": "ui.transactions.list",
    "wire_name": "ui_transactions_list",
-   "description": "Read a bounded list of transactions or aggregate the filtered history by UTC period. Timeline buckets count observations and documented gaps, not balances or wallet coverage.",
+   "description": "Query local transactions. For a named account's deposits or withdrawals, set wallet to its label. Use view=observations with the requested dates to identify rows before editing. Use view=count for exact counts after imports or view=summary for exact totals. Both cover every matching observation before limit, including exclusions and individual transfer legs. A normal page groups pairs. Amount sorting ranks individual principals largest first by default. Timeline buckets count observations and documented gaps by UTC period. These figures do not establish balances, coverage or tax facts.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
@@ -46,6 +46,9 @@
       "maximum": 500,
       "description": "Maximum number of transactions or timeline records to return."
      },
+     "view": {"type":"string","enum":["count","summary","observations"],"description":"count returns only the filtered total. summary returns decimal principal, fee and walletDelta by asset and direction. observations returns individual rows with principal in exact asset units. Omit with timeline."},
+     "group_by": {"type":"string","enum":["wallet","year","month"],"description":"Omit for totals by asset and direction. Optionally add a wallet or UTC period grouping to summary."},
+     "kind": {"type":"string","description":"Exact observed kind, e.g. withdrawal or deposit."},
      "timeline": {
       "type": "object",
       "additionalProperties": false,
@@ -123,7 +126,8 @@
        "outgoing",
        "transfer",
        "swap",
-       "layer-transition"
+       "layer-transition",
+       "payments"
       ],
       "description": "Optional UI flow filter."
      },
@@ -189,11 +193,15 @@
   {
    "name": "ui.transactions.extremes",
    "wire_name": "ui_transactions_extremes",
-   "description": "Read exact largest and smallest transactions by amount for the active profile, with sorting applied before the limit.",
+   "description": "Rank individual observations before limit by exact unsigned principal, excluding fees. Filter by asset. For a single largest withdrawal use which=largest, limit=1, direction=outbound, kind=withdrawal. For payments excluding own transfers and swaps use flow=outgoing or incoming. Use principal (exact asset units), occurredAt and id. Check largestTied or smallestTied before any edit. Ask the user to choose if tied.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
     "properties": {
+     "which": {"type":"string","enum":["largest","smallest","both"],"description":"Request only the needed end. Default both."},
+     "kind": {"type":"string","description":"Exact observed kind such as withdrawal or deposit."},
+     "flow": {"type":"string","enum":["incoming","outgoing","transfer","swap","layer-transition","payments"]},
+     "until": {"type":"string","description":"Inclusive RFC3339 upper bound."},
      "limit": {
       "type": "integer",
       "minimum": 1,
@@ -231,7 +239,7 @@
   {
    "name": "ui.transactions.search",
    "wire_name": "ui_transactions_search",
-   "description": "Search transactions by id, txid, wallet, note, description, counterparty, kind, or tag with safe bounded filters.",
+   "description": "If the user specifies description, counterparty or note, use query_field with that field. An omitted query_field can also match unrelated fields, including wallet labels, ids, txids, kinds and tags. For a possible wallet name, check ui.transactions.list with wallet and the requested filters before concluding there are no matches. view=count covers all matches. view=summary gives exact asset totals by direction. view=observations gives individual dates and principals. Amount sorting ranks individual principals.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
@@ -243,6 +251,11 @@
       "type": "string",
       "description": "Search text to match against transaction metadata."
      },
+     "query_field": {"type":"string","enum":["description","note","counterparty"],"description":"Match all literal words only in this field, case insensitive. Query up to 160 bytes."},
+     "cursor": {"type":"string","description":"Exact nextCursor for the same query and filters."},
+     "view": {"type":"string","enum":["count","summary","observations"]},
+     "group_by": {"type":"string","enum":["wallet","year","month"],"description":"Omit for totals by asset and direction. Optionally add a wallet or UTC period grouping to summary."},
+     "kind": {"type":"string","description":"Exact observed kind."},
      "limit": {
       "type": "integer",
       "minimum": 1,
@@ -758,7 +771,7 @@
   {
    "name": "ui.profiles.snapshot",
    "wire_name": "ui_profiles_snapshot",
-   "description": "Ask to include other books in this answer. After approval, read the current workspace's profiles and active profile summary.",
+   "description": "Read the current workspace's profiles and active profile summary. Kassiber handles permission for other books according to the chat mode.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
@@ -3733,7 +3746,7 @@
   {
    "name": "ui.workspace.overview.snapshot",
    "wire_name": "ui_workspace_overview_snapshot",
-   "description": "Request the overview across books in this chat's workspace. Kassiber asks once per answer before reading other books. Preserves per-book boundaries and never sums mixed fiat currencies. Each fiat row and the rollup carry completeness.",
+   "description": "Request the overview across books in this chat's workspace. Approval and Auto ask once per answer. Full access already grants permission. Preserves per-book boundaries and never sums mixed fiat currencies. Each fiat row and the rollup carry completeness.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
@@ -10914,6 +10927,7 @@
    "ui.journals.quarantine.resolve",
    "ui.maintenance.configure",
    "ui.review.apply",
+   "ui.transactions.metadata.update",
    "ui.transfers.components.apply",
    "ui.wallets.import_attachment.apply",
    "ui.wallets.import_document.apply"

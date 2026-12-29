@@ -752,6 +752,25 @@ fn custody_reads_need_full_agent_access() {
 }
 
 #[test]
+fn a_restricted_local_provider_cannot_read_custody() {
+    let mut fake = book();
+    let mut state = dict([
+        ("provider_kind", s("local")),
+        ("provider_on_device", Value::Bool(true)),
+        ("provider_full_access", Value::Bool(false)),
+    ]);
+    let result = run(
+        &mut fake,
+        &mut state,
+        "ui.custody.gaps.list",
+        empty(),
+        false,
+    );
+    assert_eq!(reason(&result).as_deref(), Some("agent_access_restricted"));
+    assert!(fake.reads.is_empty());
+}
+
+#[test]
 fn on_device_only_tools_are_never_offered_to_other_providers() {
     let all = build_responses_tools(None, None, Some("full")).unwrap();
     let remote = strip_on_device_only(all.clone(), false);
@@ -1016,11 +1035,7 @@ fn cash_flow_visuals_read_the_dashboard_between_exact_bounds() {
 fn size_rankings_read_payments_not_own_wallet_transfers() {
     // A transfer between the book's own wallets shows only its fee but sorts
     // by the whole amount moved; "largest outgoing" must not rank those.
-    for (direction, flows) in [
-        (Some("outbound"), vec!["outgoing"]),
-        (Some("inbound"), vec!["incoming"]),
-        (None, vec!["incoming", "outgoing"]),
-    ] {
+    for direction in [Some("outbound"), Some("inbound"), None] {
         for sort in ["largest", "smallest"] {
             let mut fake = book();
             fake.payload = Some(dict([
@@ -1047,10 +1062,18 @@ fn size_rankings_read_payments_not_own_wallet_transfers() {
                 .filter(|(kind, _)| kind.starts_with("ui.transactions.list:"))
                 .map(|(_, args)| args.clone())
                 .collect();
-            assert_eq!(read.len(), flows.len(), "{sort} {direction:?}: {read:?}");
-            for (args, flow) in read.iter().zip(&flows) {
-                assert_eq!(get(args, "flow"), Some(&s(*flow)), "{sort}: {args:?}");
-            }
+            assert_eq!(read.len(), 1, "{sort} {direction:?}: {read:?}");
+            let args = &read[0];
+            assert_eq!(get(args, "view"), Some(&s("observations")));
+            assert_eq!(get(args, "flow"), Some(&s("payments")));
+            assert_eq!(
+                get(args, "direction").filter(|v| **v != Value::Null),
+                direction.map(s).as_ref()
+            );
+            assert_eq!(
+                get(args, "order"),
+                Some(&s(if sort == "largest" { "desc" } else { "asc" }))
+            );
         }
     }
 }

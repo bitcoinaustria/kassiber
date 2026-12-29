@@ -561,6 +561,10 @@ fn test_other_requests_are_answered_while_the_model_reads() {
         {
             break record;
         }
+        if record["kind"] == "ai.chat.tool_consent_required" {
+            assert_eq!(record["data"]["name"], "ai.share_result");
+            live.write(&json!({"request_id":"allow-output","kind":"ai.tool_call.consent","args":{"target_request_id":"chat","call_id":record["data"]["call_id"],"decision":"allow_once"}}));
+        }
         records.push(record);
     };
     live.write(&json!({"request_id": "stop", "kind": "daemon.shutdown"}));
@@ -572,7 +576,8 @@ fn test_other_requests_are_answered_while_the_model_reads() {
         .chain([&terminal])
         .filter(|r| r["kind"] == "ai.chat.tool_result")
         .collect();
-    assert_eq!(results.len(), 1, "{results:?}");
+    assert_eq!(results.len(), 2, "{results:?}");
+    assert_eq!(results[1]["data"]["shared"], true);
     assert_eq!(results[0]["data"]["ok"], true, "{}", results[0]);
     assert_eq!(results[0]["data"]["envelope"]["data"]["summary"]["rows"], 1);
 }

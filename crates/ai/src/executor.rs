@@ -826,6 +826,7 @@ fn read(
             )?,
         );
         payload = projections::partial_basis_for_ai(kind, payload);
+        crate::chat::rank::observe(state, kind, &call.arguments, &payload);
         if planned_auto_read && kind == "ui.report.blockers" {
             payload =
                 projections::readiness_summary(payload, crate::planner::AUTO_CONTEXT_LIST_LIMIT);
@@ -870,11 +871,11 @@ fn read(
 /// `LOAD_TOOLS_NAME`.
 pub const LOAD_TOOLS_NAME: &str = "load_tools";
 
-/// `_ai_full_access(runtime)`: this turn's access mode; absent (a direct or
-/// MCP caller) is restricted.
+/// A resolved provider grant takes precedence over the legacy device-only
+/// state. A loopback route cannot override an explicit restriction.
 pub fn full_access(state: &Value) -> bool {
-    get(state, "provider_full_access") == Some(&Value::Bool(true))
-        || get(state, "provider_on_device") == Some(&Value::Bool(true))
+    get(state, "provider_full_access").or_else(|| get(state, "provider_on_device"))
+        == Some(&Value::Bool(true))
 }
 
 /// `_load_tool_areas_for_ai(call, runtime)`: the requested areas' schemas
@@ -926,7 +927,11 @@ fn load_tool_areas(call: &ParsedCall, state: &mut Value) -> Value {
         Value::List(pending) => pending,
         _ => Vec::new(),
     };
-    pending.extend(added.iter().map(|tool| tool.to_responses_tool()));
+    pending.extend(
+        added
+            .iter()
+            .map(|tool| crate::chat::attachment::definition(tool)),
+    );
     kassiber_envelope::set(state, "pending_tool_definitions", Value::List(pending));
     dict([
         ("ok", Value::Bool(true)),
@@ -1113,6 +1118,22 @@ pub fn run_auto_reads_pinned(
         );
         emit(tool_result_record(&call.call_id, &result));
         pinned_ran |= pinned_first && index == 0;
+        // Only argument-free readiness and the daemon's opaque table
+        // handles may be prefetched in Private. Project before formatting.
+        if get(runtime.state, "private_sharing") == Some(&Value::Bool(true))
+            || (entry.name == "ui.report.blockers" && runtime.is("tool_profile", "scoped"))
+        {
+            if !matches!(
+                entry.name.as_str(),
+                "ui.wallets.analyze_file" | "ui.report.blockers"
+            ) {
+                continue;
+            }
+            let Some(summary) = crate::chat::private::automatic(&entry.name, &result) else {
+                continue;
+            };
+            result = summary;
+        }
         context.push(crate::planner::context_record(
             &entry.name,
             &read.arguments,
