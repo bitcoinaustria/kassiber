@@ -344,10 +344,13 @@ pub struct Review {
 }
 
 impl Review {
+    fn current_book(&self, app: &App) -> bool {
+        let scope = app.expected_scope().to_string();
+        self.blockers_generation == app.book_generation && app.review.scope == scope
+    }
+
     pub(crate) fn review_queue_empty(&self, app: &App) -> bool {
-        self.queue_empty
-            && self.blockers_generation == app.book_generation
-            && app.review.scope == app.expected_scope().to_string()
+        self.queue_empty && self.current_book(app)
     }
 
     pub fn card(&self, key: &str) -> Option<&Card> {
@@ -764,8 +767,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 .queue_ticket
                 .as_ref()
                 .is_some_and(|t| t.answers(app))
-                && app.review.rv.blockers_generation == app.book_generation
-                && app.review.scope == app.expected_scope().to_string()
+                && app.review.rv.current_book(app)
             {
                 let review = rv(app);
                 review.queue_ticket = None;
@@ -776,15 +778,13 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             }
         }
         "review.blockers" => {
-            let scope = app.expected_scope().to_string();
             if app
                 .review
                 .rv
                 .blockers_ticket
                 .as_ref()
                 .is_some_and(|ticket| ticket.answers(app))
-                && app.review.rv.blockers_generation == app.book_generation
-                && app.review.scope == scope
+                && app.review.rv.current_book(app)
             {
                 rv(app).blockers_ticket = None;
                 rv(app).readiness = if r.error.is_some() {
