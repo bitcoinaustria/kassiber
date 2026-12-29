@@ -316,6 +316,19 @@ fn same_economics(
             string(&r.fields, "external_id"),
         ],
     )?;
+    // Distinct execution IDs disprove a repeat even for a venue with one default label.
+    if format == history::Source::KuCoin.name()
+        || (history::by_name(format).is_some()
+            && matches!(string(&r.fields, "kind").as_str(), "swap" | "fee"))
+    {
+        let reference = string(&r.fields, "pricing_external_ref");
+        if !reference.is_empty() {
+            candidates.retain(|row| {
+                let prior = string(row, "pricing_external_ref");
+                prior.is_empty() || prior == reference
+            });
+        }
+    }
     if let Some(venue) = history::HistoryVenue::of(&r.fields) {
         candidates.retain(|row| {
             !history::HistoryVenue::distinct(Some(&venue), history::HistoryVenue::of(row).as_ref())

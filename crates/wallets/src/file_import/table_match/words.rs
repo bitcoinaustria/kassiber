@@ -45,11 +45,20 @@ pub(super) fn split(raw: &str) -> Vec<String> {
         .replace("tx-id", "txid")
         .replace("tx id", "txid")
         .replace("l-btc", "lbtc");
-    folded
+    let mut words = Vec::new();
+    for word in folded
         .split(|c: char| !c.is_alphanumeric() && c != '#')
         .filter(|w| !w.is_empty())
-        .map(str::to_owned)
-        .collect()
+    {
+        // Keep the entire denomination for amounts, fees and price denominators.
+        if word == "sats" && words.last().is_some_and(|s| s == "1m") {
+            words.pop();
+            words.push("1m sats".to_owned());
+        } else {
+            words.push(word.to_owned());
+        }
+    }
+    words
 }
 
 /// Marks a word that counts bitcoin in an unknown way.

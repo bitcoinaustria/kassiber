@@ -136,7 +136,9 @@ offers no crypto column mapping for them.
 - Aptoscan and Subscan need a single exported address in the base name.
   Exactly one endpoint must match in every row. ChangeTip omits the
   reporting username. The local convention `changetip_user=<handle>.csv`
-  supplies it explicitly and the match is case-sensitive.
+  supplies it explicitly and the match is case-sensitive. Kassiber uses a
+  digest of the matching endpoint to distinguish accounts. Identical file
+  contents alone cannot identify the wallet for these reports.
 - Revolut, Bitcoin Core, Electrum, legacy Trezor, Neon Wallet and Volt use
   the system zone for local wall clocks. On Unix a copied `/etc/localtime` also works.
   If the zone is unavailable, Smart Import asks for the exporting computer's
@@ -145,7 +147,8 @@ offers no crypto column mapping for them.
   convention. The original row keeps its offset for later highlighting.
 - All history readers operate on the selected file. A swap and its fees
   belong to the account named in the export. Equal trades at the same
-  instant in different named accounts remain separate. Repeated explicit
+  instant in different named accounts remain separate. KuCoin orders with
+  distinct IDs also remain separate at the same instant. Repeated explicit
   references within an account need review. Identical rows without references
   keep their occurrence counts. Changed quantities, unknown actions and
   ambiguous headers cannot cause a partial file to be committed on drop.
