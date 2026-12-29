@@ -272,9 +272,11 @@ impl Open {
     }
 
     fn in_current_book(&self, app: &App) -> bool {
+        !self.loading && self.generation == Some(app.book_generation) && self.same_book_scope(app)
+    }
+
+    fn same_book_scope(&self, app: &App) -> bool {
         !app.locked
-            && !self.loading
-            && self.generation == Some(app.book_generation)
             && self.scope.as_ref().is_some_and(|s| {
                 s == &app.expected_scope()
                     && s["profile_id"].is_string()

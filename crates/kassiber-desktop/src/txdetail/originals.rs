@@ -102,21 +102,23 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
         .iter()
         .chain(app.detail.tabs.iter().filter_map(|tab| tab.parked.as_ref()))
         .find(|o| {
-            o.in_current_book(app)
-                && (r.kind == RESTORE || !app.prefs.hide_sensitive())
-                && (match r.kind.as_str() {
-                    PREVIEW => &o.originals.preview,
-                    RESTORE => &o.originals.restore,
-                    _ => &o.originals.pending,
-                })
-                .as_ref()
-                .is_some_and(|ticket| ticket.answers(app))
+            (match r.kind.as_str() {
+                PREVIEW => &o.originals.preview,
+                RESTORE => &o.originals.restore,
+                _ => &o.originals.pending,
+            })
+            .as_ref()
+            .is_some_and(|ticket| ticket.answers(app))
         })
     else {
         return;
     };
     let to = o.target(Value::Null);
-    let active = super::is_active(app, &to) && !app.prefs.hide_sensitive();
+    // Always consume the matching ticket. A refresh can advance the book
+    // generation while an original is being written, even on a parked tab.
+    let visible = o.visible_in_book(app);
+    let active = super::is_active(app, &to) && visible;
+    let same_book = o.same_book_scope(app);
     let st = &mut super::panel_mut(app, &to).unwrap().originals;
     if r.kind == PREVIEW {
         st.preview = None;
@@ -132,8 +134,9 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
     let restoring = if r.kind == RESTORE {
         st.restore = None;
         if !active {
+            st.restoring = None;
             st.close();
-            if r.error.is_none() {
+            if same_book && r.error.is_none() {
                 read(app, &to);
             }
             return;
@@ -141,6 +144,9 @@ pub(super) fn reply(app: &mut App, r: &Reply) {
         st.restoring.take().filter(|_| st.expanded)
     } else {
         st.pending = None;
+        if !visible {
+            return;
+        }
         None
     };
     if r.error.is_some() {

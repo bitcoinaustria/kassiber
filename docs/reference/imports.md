@@ -232,8 +232,10 @@ under **Imports** opens the same table from the first record. The preview
 uses up to nine rows at a time, shortens long cells and never executes
 formulas. It requires a supported table of at most 32 MiB, 200,000 CSV
 rows or 50,000 workbook rows, 512 columns and two million CSV cells.
-A workbook needs one nonempty visible sheet. Larger archived files can
-still be saved from transaction details using the download action.
+The preview can identify a single visible provider table alongside a notes
+sheet. Custom workbooks need one nonempty visible sheet. If the file list
+cannot load, **Retry** in connection details requests it again. Larger
+archived files can still be saved from transaction details.
 
 Only regular, hashed files up to 256 MiB qualify. API traffic, inline input,
 JSON, wallet backups and files containing recognized signing material or
