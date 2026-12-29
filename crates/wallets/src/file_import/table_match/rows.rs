@@ -857,8 +857,11 @@ impl Reader<'_> {
         asks: &mut Vec<(&'static str, Question)>,
     ) -> Result<Option<Box<(csv::Row, Record)>>, Stop> {
         let first = line.cells.iter().find(|c| !c.is_empty());
-        let dated = values::when(line.get(self.at(Field::Date))).is_some();
-        if !dated && first.is_some_and(|c| words::sum_line(c)) {
+        let date_cell = line.get(self.at(Field::Date));
+        if values::when(date_cell).is_none()
+            && first.is_some_and(|c| words::sum_line(c))
+            && values::epoch(date_cell).is_none()
+        {
             return Err(Stop::Skip("other"));
         }
         if let Some(at) = self.columns.asset_class {
@@ -1193,21 +1196,27 @@ impl Reader<'_> {
             ],
             "fee",
         )?;
+        let mut ask_unit = |options, likely| {
+            asks.push((
+                "fee",
+                Question {
+                    value: Some(line_header(self.columns, at)),
+                    ..self.unit_question(line, at, &(options, likely))
+                },
+            ));
+            Ok(None)
+        };
         let code = match (&number.unit, &self.columns.list[at].unit) {
             (Some(unit), _) | (_, Unit::Is(unit)) => unit.clone(),
             (_, Unit::Row(_)) if named.is_some() => named.ok_or(Stop::Fail("fee"))?,
             (_, Unit::Row(Some(unit))) => unit.clone(),
             (_, Unit::Coins) => leg.unit.clone(),
-            (_, Unit::Open(options, likely)) => {
-                asks.push((
-                    "fee",
-                    Question {
-                        value: Some(line_header(self.columns, at)),
-                        ..self.unit_question(line, at, &(options.clone(), likely.clone()))
-                    },
-                ));
-                return Ok(None);
-            }
+            // A cash leg can be present without a Total or Price column.
+            (_, Unit::Sides) => match currency {
+                Some(cash) => return ask_unit(vec![cash.clone(), leg.unit.clone()], None),
+                None => leg.unit.clone(),
+            },
+            (_, Unit::Open(options, likely)) => return ask_unit(options.clone(), likely.clone()),
             (_, Unit::Row(None)) => return Err(Stop::Fail("fee")),
             // The trade's currency; a fee in money needs one.
             _ => match currency {
