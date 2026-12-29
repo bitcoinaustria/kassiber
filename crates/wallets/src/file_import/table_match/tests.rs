@@ -167,6 +167,32 @@ fn a_transfer_is_never_read_as_a_sale() {
 }
 
 #[test]
+fn malformed_currency_does_not_turn_other_crypto_into_bitcoin() {
+    let text =
+        "Date,Type,Amount,Currency\n2025-01-01,Deposit,0.01,ETH\n2025-01-02,Deposit,0.02,?\n";
+    let first = suggest(text);
+    for result in [&first, &ask(text, first["plan"].clone(), &euro())] {
+        assert_eq!(field(result, 3), "asset");
+        assert_eq!(booked(result, "asset")[0], "ETH");
+        assert_eq!(booked(result, "status"), ["ready", "error"]);
+        assert_eq!(booked(result, "reason")[1], "asset");
+    }
+}
+
+#[test]
+fn explicit_sign_plan_works_for_incoming_only_files() {
+    let text = "Date,Amount BTC\n2025-01-01,0.01\n";
+    assert_eq!(questions(&suggest(text)), ["no_type"]);
+    let mixed = format!("{text}2025-01-02,-0.01\n");
+    let previous = answered(&mixed, "no_type", json!("sign"));
+    for plan in [json!({"no_type":"sign"}), previous["plan"].clone()] {
+        let result = ask(text, plan, &euro());
+        assert_eq!(booked(&result, "type"), ["Deposit"]);
+        assert_eq!(booked(&result, "status"), ["ready"]);
+    }
+}
+
+#[test]
 fn a_sign_against_the_type_fails_the_row() {
     let found = suggest("Date,Type,Amount BTC\n2025-01-02,Deposit,0.01\n2025-01-03,Withdrawal,-0.004\n2025-01-04,Deposit,-0.002\n");
     assert_eq!(booked(&found, "status"), ["ready", "ready", "error"]);
@@ -947,6 +973,12 @@ fn a_unit_in_the_header_is_converted_exactly() {
             ["0.0015", "0.0000205"],
         ),
         ("kSats", ["150", "2.5"], "kSats", ["0.0015", "0.000025"]),
+        (
+            "Amount (1M sats)",
+            ["1.5", "0.5"],
+            "1M sats",
+            ["0.015", "0.005"],
+        ),
         (
             "amount_msat",
             ["150000", "1"],
