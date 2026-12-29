@@ -1138,14 +1138,20 @@ fn a_later_version_keeps_the_stored_price_and_every_exclusion() {
 
 #[test]
 fn a_chain_hash_alone_cannot_identify_a_receipt_across_wallets() {
-    for time in ["10:00:00", "11:00:00"] {
+    for (time, choices) in [
+        ("10:00:00", json!([])),
+        ("11:00:00", json!([])),
+        ("10:00:00", json!([{"index":1,"wallet":"new"}])),
+        ("11:00:00", json!([{"index":1,"wallet":"new"}])),
+    ] {
         let desk = fresh_book();
         let hash = "ab".repeat(32);
         add_wallet(&desk, "sync", "Synced", "descriptor");
         received(&desk, &hash, "sync", "2025-01-02T10:00:00Z", 10_000_000_000);
         let csv = format!("Operation Date,Currency Ticker,Operation Type,Operation Amount,Operation Fees,Operation Hash,Account Name\n2025-01-02T{time}Z,BTC,IN,0.10,0,{hash},Second\n");
         let path = folder(&desk, &[&csv]);
-        let receipt = import(&desk, json!([path]), json!([{"index":1,"wallet":"new"}]));
+        let receipt = import(&desk, json!([path]), choices);
+        assert_ne!(receipt["items"][0]["wallet_id"], "sync", "{receipt}");
         assert_eq!(receipt["items"][0]["held"], 1, "{receipt}");
         assert_eq!(counted(&desk), (1, 10_000_000_000));
         let held = waiting(&desk);
@@ -4194,6 +4200,23 @@ fn counting_both_equal_rows_survives_reimport_with_both_cost_bases() {
     assert_eq!(again["imported"], 0, "{again}");
     assert_eq!(sheet(&desk), [("BTC".into(), 0.02, 400.0)]);
     session.daemon.exit_cleanly();
+}
+
+#[test]
+fn a_held_purchase_cannot_replace_one_at_another_exchange() {
+    let desk = fresh_book();
+    let row = "Trade,0.01,BTC,200,EUR,,,Bitstamp,,,2023-02-01T10:00:00Z,";
+    let csv = cointracking(&[row, &row.replace("Bitstamp", "Kraken")]);
+    one_by_one(&desk, &[&csv]);
+    assert_eq!(counted(&desk), (1, 1_000_000_000));
+    let held: String = desk
+        .connection()
+        .query_row("SELECT id FROM transactions WHERE excluded=1", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    include(&desk, &[held], true);
+    assert_eq!(counted(&desk), (2, 2_000_000_000));
 }
 
 #[test]

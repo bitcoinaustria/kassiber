@@ -1440,7 +1440,7 @@ pub(super) fn reconcile(
         )
         .map_err(database_error)?;
     let authoritative = query(conn,"SELECT t.external_id,t.occurred_at,t.direction,t.asset,t.amount FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE t.profile_id=? AND w.kind IN ('descriptor','silent-payment','xpub')",&[Sql::Text(request.profile_id.clone())])?;
-    let rows = query(conn,"SELECT t.rowid AS position,t.id,t.external_id,t.occurred_at,t.direction,t.asset,t.amount,t.fee,t.excluded,t.kind,t.fiat_currency,t.fiat_value,t.fiat_value_exact FROM transactions t WHERE t.wallet_id=? ORDER BY t.occurred_at,t.created_at,t.id",&[Sql::Text(wallet.id.clone())])?;
+    let rows = query(conn,"SELECT t.rowid AS position,t.id,t.external_id,t.occurred_at,t.direction,t.asset,t.amount,t.fee,t.excluded,t.kind,t.fiat_currency,t.fiat_value,t.fiat_value_exact,t.counterparty FROM transactions t WHERE t.wallet_id=? ORDER BY t.occurred_at,t.created_at,t.id",&[Sql::Text(wallet.id.clone())])?;
     let edits = query(conn,"SELECT e.transaction_id,f.after_value FROM transaction_edit_events e JOIN transaction_edit_fields f ON f.event_id=e.id JOIN transactions t ON t.id=e.transaction_id WHERE t.wallet_id=? AND f.field='excluded' ORDER BY e.transaction_id,e.journal_input_version_after DESC,e.changed_at DESC,e.id DESC,f.id DESC",&[Sql::Text(wallet.id.clone())])?;
     let mut authored = BTreeMap::new();
     for edit in edits {
@@ -1546,17 +1546,27 @@ pub(super) fn reconcile(
                 .min_by_key(|row| integer_or_zero(row.get("position")));
             firsts.extend(first.map(|row| string(row, "id")));
         }
-        // Share the same choice of counted rows with the import review.
+        // An economic tie can warrant review without authorizing replacement
+        // of a purchase at another exchange.
+        use kassiber_transactions::same::{apart, exchange};
         let peers: Vec<_> = group
             .iter()
-            .map(|r| string(r, "id"))
-            .filter(|id| firsts.contains(id))
+            .filter(|r| firsts.contains(&string(r, "id")))
+            .map(|r| (string(r, "id"), exchange(&string(r, "counterparty"))))
             .collect();
         if !peers.is_empty() {
             for row in new {
                 let id = string(row, "id");
                 if !firsts.contains(&id) {
-                    held_repeats.insert(id, peers.clone());
+                    let venue = exchange(&string(row, "counterparty"));
+                    let compatible: Vec<_> = peers
+                        .iter()
+                        .filter(|(_, other)| !apart(venue, *other))
+                        .map(|(id, _)| id.clone())
+                        .collect();
+                    if !compatible.is_empty() {
+                        held_repeats.insert(id, compatible);
+                    }
                 }
             }
         }
