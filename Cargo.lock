@@ -3095,6 +3095,7 @@ dependencies = [
  "kassiber-tax-core",
  "kassiber-tax-countries",
  "kassiber-transactions",
+ "kassiber-transfers",
  "kassiber-verify",
  "kassiber-wallets",
  "kassiber-xlsx",

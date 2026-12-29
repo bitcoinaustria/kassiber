@@ -41,6 +41,8 @@ kassiber-setup = { path = "../setup" }
 kassiber-store = { path = "../store" }
 # Transaction references resolve through the one shared lookup.
 kassiber-transactions = { path = "../transactions" }
+# Which held transactions only wait on another one.
+kassiber-transfers = { path = "../transfers" }
 kassiber-wallets = { path = "../wallets" }
 kassiber-xlsx = { path = "../xlsx" }
 # File codes and the proof format. The proof system is a program of its own.

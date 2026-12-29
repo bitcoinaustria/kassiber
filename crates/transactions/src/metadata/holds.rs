@@ -85,6 +85,24 @@ fn again(id: &str) -> String {
     format!("{AGAIN}{id} was taken back")
 }
 
+/// See [`super::excluded_by_user`].
+pub(super) fn excluded_by_user(conn: &Connection, profile: &str) -> Result<Vec<String>> {
+    let left_out = rows(
+        conn,
+        "SELECT t.occurred_at FROM transactions t WHERE t.profile_id=?1 AND t.excluded=1
+           AND (SELECT f.after_value='true' AND substr(COALESCE(e.reason,''),1,length(?2))<>?2
+                FROM transaction_edit_events e JOIN transaction_edit_fields f ON f.event_id=e.id
+                WHERE e.transaction_id=t.id AND f.field='excluded'
+                ORDER BY e.rowid DESC LIMIT 1)
+         ORDER BY t.occurred_at",
+        [profile, ASIDE],
+    )?;
+    Ok(left_out
+        .iter()
+        .map(|row| text(row, "occurred_at").to_owned())
+        .collect())
+}
+
 /// Takes back what the user answered about held rows, before the import that
 /// brought `new` rows is undone: its held rows wait again and a row one of them
 /// set aside counts again. A row of the import that was itself set aside goes,

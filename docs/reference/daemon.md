@@ -101,7 +101,10 @@ Final exports of the full, summary, Austrian and capital-gains reports fail with
 last day is missing from the figures. An earlier year's blocks as well, because
 its cost basis carries forward; a later one does not. A payment without a
 confirmation blocks no period. The details hold the `count` and up to 20
-`transactions`. The CLI and `ui.reports.preview_layout` refuse alike. A draft is
+`transactions`. When some of them only wait on another one, `cause_count` says
+how many need an answer (counted as the Review badge does), and those come
+first; `transaction_export_quarantined` and `year_handoff_quarantined` carry it
+too. The CLI and `ui.reports.preview_layout` refuse alike. A draft is
 not refused and lists them among its open issues.
 For `ui.reports.export_exit_tax_pdf`, a managed filename includes `-draft`
 when the estimate has missing market prices or quarantined rows. This
