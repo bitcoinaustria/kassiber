@@ -150,7 +150,7 @@ fn merge(row: &mut Value, fields: Value) {
     }
 }
 pub(super) struct Period {
-    year: i64,
+    pub(super) year: i64,
     /// The book calendar's zone; `None` is UTC.
     zone: Option<&'static str>,
     /// The book's own tax year, when it is not the calendar year in the

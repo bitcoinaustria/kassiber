@@ -558,6 +558,7 @@
     "stayCurrentLabel": "Keep wallets up to date",
     "stayCurrentOn": "Kassiber syncs in the background, only with servers you chose.",
     "stayCurrentOff": "Wallets sync only when you ask.",
+    "stayCurrentLive": "Only wallets with live updates sync by themselves.",
     "onScreenHeading": "Screen & clipboard",
     "clipboardLabel": "Clear clipboard after copy",
     "clipboardOn": "Copied values are cleared after 30 seconds.",
