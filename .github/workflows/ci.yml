@@ -136,6 +136,11 @@ jobs:
       - name: Run tests
         run: cargo test --workspace --features kassiber-journals/test-harness --locked
 
+      - name: Rehearse release verification with disposable keys
+        run: |
+          cargo build --locked -p kassiber-release --no-default-features --bin kassiber-release
+          bash scripts/rehearse-release.sh
+
       # The network tape (crates/net/src/tape.rs) is test-observer code; a
       # product build of the binary must not contain it.
       - name: Product build carries no test network tape

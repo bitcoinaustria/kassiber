@@ -1,10 +1,11 @@
 # Linux Packaging Roadmap
 
 Kassiber does not currently publish an APT, RPM, AUR, Nix, Snap, Flatpak, or
-APK channel. The Linux release assets are direct-download x86_64 Debian and
-AppImage files plus a CLI archive and CLI-only Debian package. Do not document
-`apt upgrade`, `dnf upgrade`, or another repository upgrade command until the
-corresponding repository is live and its candidate can be verified.
+APK channel. The Linux release assets include direct-download x86_64 Debian,
+RPM and AppImage files plus a CLI archive and CLI-only Debian and RPM packages.
+Do not document `apt upgrade`, `dnf upgrade`, or another repository upgrade
+command until the corresponding repository is live and its candidate can be
+verified.
 
 This document records the packaging boundary and rollout order. `TODO.md`
 remains the execution backlog.
@@ -60,8 +61,11 @@ The release workflow enforces the first gate for tag and publishing runs.
 
 ## Package-manager upgrade guidance is deliberately absent
 
-The update checker treats Linux `.deb`/`.rpm` installs as manual: it shows the
-GitHub release link and never an `apt`/`dnf` command. Package contents cannot
+The CLI shows the GitHub release link. The desktop can suggest a package
+from the distribution or the running AppImage. A click downloads and verifies
+it, and a separate click opens a verified `.deb` or `.rpm` in the system
+installer. AppImage users replace the file themselves. Neither interface
+offers an `apt` or `dnf` command. Package contents cannot
 prove how a package was obtained — a directly downloaded GitHub `.deb` and the
 byte-identical artifact later indexed by a repository are the same bytes — and
 the local package database has only `/var/lib/dpkg/status`-level provenance.
@@ -148,7 +152,7 @@ credential-free copy before it pushes its project-owned repository.
 defaults every external publish switch to false, and puts every mutating job
 behind `linux-packaging-production`. The code-reviewed release-signing policy
 is enabled, so it authenticates the detached OpenSSH manifest signature
-(`kassiber-<version>-manifest.txt.sig`) against the pinned release key before
+(`kassiber-<version>-manifest.txt.sig`) against the pinned release keys before
 deriving any APT/DNF, AUR, or Nix input. Every run, including a dry run, fails
 closed without that signature. A tag whose checked-out policy is still disabled
 can only render a no-publication dry run from the unsigned manifest.
@@ -156,13 +160,13 @@ can only render a no-publication dry run from the unsigned manifest.
 The APT/DNF archive key remains a separate OpenPGP key because package managers
 require OpenPGP. Before signing, the workflow refuses an archive key if any
 primary key or subkey that GnuPG can export in SSH form is the same key
-material as the SSH release key.
+material as an SSH release key.
 
-Every job that checks out Kassiber pins its checkout to `tag_name`, so the
-signing policy that verified the release is the same policy that gates
-publication. The consequence is that republishing an older tag runs that tag's
-packaging scripts: a packaging fix landed on `main` reaches a channel only once
-a release tag contains it.
+The workflow uses the trusted main revision for packaging and signer policy.
+It checks the package's build identity against the release commit. From Alpha.9
+it verifies the archived tag, source JSON, signed notes and same signing
+fingerprint before executing the AppImage. Each publishing job rechecks the
+raw tag ID. An unsigned historical preview never executes that AppImage.
 
 COPR and OBS submission (and the source-RPM packaging they need) were
 deliberately removed from this foundation; they return in the change that

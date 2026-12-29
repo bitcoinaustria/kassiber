@@ -14,6 +14,7 @@ use kassiber_net::{Gate, Ledger, Offline};
 use kassiber_runtime::store::BookStore;
 use kassiber_runtime::BuildInfo;
 mod broker;
+mod download_update;
 mod real_store;
 mod verify_report;
 mod version;
@@ -56,6 +57,9 @@ fn main() -> ExitCode {
     // Worker entry points run before SQLite and book initialization.
     let mut args = std::env::args_os().skip(1);
     if let (Some(flag), None) = (args.next(), args.next()) {
+        if flag == "--download-update-worker" {
+            return download_update::serve();
+        }
         if flag == "--verify-report-worker" {
             return verify_report::serve();
         }
@@ -88,6 +92,7 @@ fn main() -> ExitCode {
     // Book opens migrate legacy custody reviews through the custody layer,
     // which lives above the store that runs the compatibility pass.
     kassiber_transfers::legacy_migration::install();
+    kassiber_backup::checkpoint::install_upgrade_protection();
 
     let mut argv = Vec::new();
     for argument in std::env::args_os().skip(1) {

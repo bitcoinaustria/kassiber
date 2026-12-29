@@ -20,6 +20,8 @@
     "restore": "Original auswählen",
     "saved": "Kopie gespeichert",
     "failed": "Vorschau nicht verfügbar. Du kannst das Original weiterhin speichern.",
+    "previewUnavailable": "Vorschau nicht verfügbar.",
+    "listFailed": "Importdateien konnten nicht geladen werden.",
     "mismatch": "Datei konnte nicht bestätigt werden. Wähle den unveränderten Originalexport aus.",
     "saveError": "Kopie konnte nicht gespeichert werden. Wähle einen neuen Dateinamen.",
     "unmatched": "Die ursprüngliche Zeile lässt sich nicht eindeutig zuordnen.",

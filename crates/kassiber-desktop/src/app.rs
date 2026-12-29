@@ -676,6 +676,7 @@ pub fn unlock_failure(r: &Reply) -> String {
         Some("local_auth_rate_limited") => "chrome:lock.retryLater",
         Some("project_in_use") => "chrome:lock.setInUse",
         Some("database_busy") => "chrome:lock.setBusy",
+        Some("upgrade_restore_point_failed") => "chrome:lock.upgradeFailed",
         Some("missing_database" | "project_not_found" | "not_initialized") => {
             "chrome:lock.setMissing"
         }

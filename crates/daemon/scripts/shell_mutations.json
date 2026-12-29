@@ -390,6 +390,26 @@
     "rule": "Draft releases are never offered."
   },
   {
+    "id": "release-skip-held",
+    "file": "crates/release/src/update.rs",
+    "find": "        items.retain(|item| !held(item));",
+    "replace": "        items.retain(|_| true);",
+    "expect_failing": [
+      "a_release_on_hold_is_passed_over_unless_a_tester_asks_and_stays_signed"
+    ],
+    "rule": "A release with [hold] in its title is not offered."
+  },
+  {
+    "id": "release-held-for-testers",
+    "file": "crates/release/src/update.rs",
+    "find": "    if let (false, Value::List(items)) = (include_held, &mut releases) {",
+    "replace": "    if let (_, Value::List(items)) = (include_held, &mut releases) {",
+    "expect_failing": [
+      "a_release_on_hold_is_passed_over_unless_a_tester_asks_and_stays_signed"
+    ],
+    "rule": "KASSIBER_UPDATE_INCLUDE_HELD offers a release on hold."
+  },
+  {
     "id": "sshsig-version-zero",
     "file": "crates/release/src/verify.rs",
     "find": "    if sig.take(6)? != b\"SSHSIG\" || sig.u32()? > 1 {",
@@ -402,7 +422,7 @@
   {
     "id": "sshsig-namespace",
     "file": "crates/release/src/verify.rs",
-    "find": "    if !sig.0.is_empty() || namespace != NAMESPACE.as_bytes() {",
+    "find": "    if !sig.0.is_empty() || namespace != domain.as_bytes() {",
     "replace": "    if !sig.0.is_empty() {",
     "expect_failing": [
       "sshsig_verdicts_match_python_and_ssh_keygen"
@@ -412,8 +432,8 @@
   {
     "id": "sshsig-outer-trailing",
     "file": "crates/release/src/verify.rs",
-    "find": "    if !sig.0.is_empty() || namespace != NAMESPACE.as_bytes() {",
-    "replace": "    if namespace != NAMESPACE.as_bytes() {",
+    "find": "    if !sig.0.is_empty() || namespace != domain.as_bytes() {",
+    "replace": "    if namespace != domain.as_bytes() {",
     "expect_failing": [
       "sshsig_verdicts_match_python_and_ssh_keygen"
     ],

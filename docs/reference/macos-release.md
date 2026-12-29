@@ -53,7 +53,7 @@ that trust root requires a reviewed code change in the release tool
    prevent-self-review while only one operator is available. This is explicit
    single-person authorization, not a four-eyes process. A second independent
    reviewer can be added later without changing the signing pipeline.
-   The separate [SSH release key](release-signing.md) is pinned in the enabled
+   The separate [SSH release keys](release-signing.md) are pinned in the enabled
    `packaging/release/signing-policy.json`. Without an enabled policy final
    publication intentionally fails.
 
@@ -77,15 +77,21 @@ Before tagging, write and review the new `## <VERSION>` section in
 Changes when necessary). Derive it from first-parent history since the previous
 release; include each merged PR once. Commit it with the version bump. The
 publish job reads the changelog from the tagged source and copies that section
-unchanged into the GitHub draft. For tags with `scripts/reproduce.sh` it
+unchanged into the GitHub draft. The release tool
 appends [Linux binary verification instructions](rust-packaging.md#reproducibility)
-with the tag and channel. Missing, duplicate or empty sections stop
+with the tag and channel. The workflow saves the draft text as
+`kassiber-<VERSION>-notes.md` and includes its hash in the manifest.
+Keep this file with the packages during notarization. Missing, duplicate or empty sections stop
 publication. Keep transient CI/notarization status out of this historical text.
 Preview the changelog section locally with `target/release/kassiber-release release-notes --version v<VERSION>
 --output /private/tmp/kassiber-release-notes.md`. No personal skill is required.
 
-1. Review/test the exact commit on `main`, set the package version, and create
-   its protected `v<VERSION>` tag. The existing `prerelease-binaries` workflow
+1. Review the versioned commit on main. [Sign the annotated tag](release-signing.md#creating-a-signed-release)
+   and save its raw object ID and target commit before pushing. Keep the notes,
+   source JSON and tag file with the packages. The notarizer compares the source JSON and tag
+   file with the tag as it is on GitHub at that moment and rechecks that tag before promotion.
+   It does not receive your saved IDs. Only the finalizer checks those, before publication.
+   Unpublished candidates still have no tag. The existing `prerelease-binaries` workflow
    builds with locked dependencies and leaves a **draft**, never a public
    unsigned release. Branch/test builds remain workflow artifacts.
 2. Record the successful build run ID and dispatch the protected workflow:
@@ -138,17 +144,13 @@ Preview the changelog section locally with `target/release/kassiber-release rele
 5. Only now sign the manifest with the SSH release key through the Bitwarden
    agent, following [release signing](release-signing.md#creating-a-signed-release):
 
-   ```bash
-   export SSH_AUTH_SOCK="$HOME/.bitwarden-ssh-agent.sock"
-   target/release/kassiber-release manifest sign \
-     --manifest kassiber-<VERSION>-manifest.txt \
-     --public-key ~/.ssh/kassiber-release.pub
-   ```
-
-   Approve the single signing request, then attach the resulting
-   `kassiber-<VERSION>-manifest.txt.sig`. Dispatch `finalize-signed-release`
-   on `main`. It checks the exact complete file set, the pinned SSH release-key
-   fingerprint, Developer ID signatures, tickets, Gatekeeper assessment and
+   Download the complete final draft and follow approval two with the saved
+   commit, tag object and channel. Use the same key as the tag. Attach the resulting
+   `kassiber-<VERSION>-manifest.txt.sig`. Ask the owner whether to offer
+   this release to everyone now, or to [hold it back](release-signing.md#holding-a-release-back).
+   Then dispatch `finalize-signed-release` on `main` with the saved `approved_commit` and `approved_tag_object`.
+   It checks the exact complete file set, the pinned SSH release-key
+   fingerprints, Developer ID signatures, tickets, Gatekeeper assessment and
    matching app contents across all three macOS distributions before
    publication. Homebrew gets the final hashes.
    The macOS formula keeps the app intact under `libexec`, disabling Homebrew's

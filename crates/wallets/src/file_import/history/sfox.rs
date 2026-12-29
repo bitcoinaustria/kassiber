@@ -54,6 +54,28 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
     Ok(event.reference(r.get("orderid")))
 }
 
+// sFOX rounds principal, fee and total independently. The total is a
+// cross-check only. Never change the execution to make the fields agree.
+fn check_total(expected: &PriceNumber, raw: &str) -> Checked<()> {
+    use validation::calc;
+    let total = decimal(unsigned(raw)?)?;
+    let gap = river::abs(calc(expected, '-', &total)?).map_err(|_| AMOUNT)?;
+    if !river::truth(&gap) {
+        return Ok(());
+    }
+    let PriceNumber::Finite(value) = &total else {
+        return Err(AMOUNT);
+    };
+    let unit = decimal(&format!("1e{}", value.exponent().min(-8)))?;
+    let relative = calc(expected, '*', &decimal("0.001")?)?;
+    for bound in [&unit, &relative] {
+        if river::positive(&calc(&gap, '-', bound)?).map_err(|_| AMOUNT)? {
+            return Err(AMOUNT);
+        }
+    }
+    Ok(())
+}
+
 fn check(r: &Input<'_>, event: &Event) -> Checked<()> {
     use validation::*;
     if event.kind != "trade" {
@@ -61,7 +83,7 @@ fn check(r: &Input<'_>, event: &Event) -> Checked<()> {
     }
     let side = r.key("action");
     let (base, quote) = oriented(event, &side)?;
-    total(event, quote, &side, r.get("total"))?;
+    check_total(&net_total(event, quote, &side)?, r.get("total"))?;
     if !r
         .get("assetpair")
         .eq_ignore_ascii_case(&format!("{}{}", base.asset, quote.asset))

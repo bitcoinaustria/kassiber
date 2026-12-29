@@ -37,10 +37,15 @@ pub(super) fn handle(
     let mut sessions = std::mem::take(&mut daemon.backup_sessions);
     let result = sessions.handle(daemon, kind, args);
     daemon.backup_sessions = sessions;
-    Ok((
-        Some(with_request_id(success(kind, result?), request)),
-        false,
-    ))
+    let mut result = result?;
+    if kind == "ui.backup.checkpoints" {
+        kassiber_envelope::set(
+            &mut result,
+            "database_encrypted",
+            Value::Bool(daemon.store.database_is_encrypted(&daemon.data_root)?),
+        );
+    }
+    Ok((Some(with_request_id(success(kind, result), request)), false))
 }
 
 impl Host for Daemon {

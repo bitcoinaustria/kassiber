@@ -2,8 +2,8 @@
 //! Only complete receipts from the same reader can reconcile repeated
 //! movements in one slot without individual review.
 use super::super::{
-    dec, exchange_api, history::SwapVenue, integer_or_zero, repeat, string, synthetic_csv_identity,
-    Decimal, Fields, Format,
+    dec, exchange_api, history::HistoryVenue, integer_or_zero, repeat, string,
+    synthetic_csv_identity, Decimal, Fields, Format,
 };
 use super::same::near;
 use super::Normal;
@@ -83,7 +83,7 @@ impl Reference {
 /// What one stored or incoming movement says, in every reader's own words
 /// reduced to the same terms.
 pub(super) struct Terms {
-    venue: Option<SwapVenue>,
+    venue: Option<HistoryVenue>,
     pub source: String,
     account: String,
     pub reference: String,
@@ -167,7 +167,7 @@ impl Terms {
             }
         };
         Some(Self {
-            venue: SwapVenue::of(fields),
+            venue: HistoryVenue::of(fields),
             source,
             account,
             reference,
@@ -185,13 +185,12 @@ impl Terms {
         })
     }
 
-    /// The provider's own name for this leg. Two rows under it are one leg,
-    /// whatever else they say.
+    /// The provider's ID for this leg, or a shared chain transaction ID.
     pub(super) fn identity(&self, slot: &Slot) -> Option<Reference> {
         if self.reference.is_empty() {
             return None;
         }
-        // A transaction hash names the same movement in every source.
+        // A chain hash identifies the transaction across sources, not an individual output.
         let chain = exchange_api::chain_hash(&self.reference);
         if self.source.is_empty() && !chain {
             return None;
@@ -221,6 +220,16 @@ impl Terms {
         })
     }
 
+    /// Two wallets can each receive an equal output of the same transaction.
+    pub(super) fn ambiguous_receipt(&self, other: &Self, slot: &Slot) -> bool {
+        slot.2 == "inbound"
+            && exchange_api::chain_hash(&self.reference)
+            && self.reference.eq_ignore_ascii_case(&other.reference)
+            && (self.source != other.source
+                || self.account.is_empty()
+                || self.account != other.account)
+    }
+
     /// Both describe the movement identically as far as both describe it.
     pub(super) fn matches(&self, other: &Terms) -> bool {
         let mut comparison = Comparison::default();
@@ -231,7 +240,7 @@ impl Terms {
     /// The same provider lists the two under different ids or accounts.
     pub(super) fn separate(&self, other: &Terms) -> bool {
         let differ = |a: &str, b: &str| !a.is_empty() && !b.is_empty() && a != b;
-        SwapVenue::distinct(self.venue.as_ref(), other.venue.as_ref())
+        HistoryVenue::distinct(self.venue.as_ref(), other.venue.as_ref())
             || self.source == other.source
                 && !self.source.is_empty()
                 && (differ(&self.reference, &other.reference)
@@ -288,7 +297,7 @@ impl Comparison {
         let mut conflict = false;
         for (different, reason) in [
             (
-                SwapVenue::distinct(a.venue.as_ref(), b.venue.as_ref())
+                HistoryVenue::distinct(a.venue.as_ref(), b.venue.as_ref())
                     || (!a.source.is_empty() && !b.source.is_empty() && a.source != b.source)
                     || (!a.account.is_empty() && !b.account.is_empty() && a.account != b.account),
                 "source",

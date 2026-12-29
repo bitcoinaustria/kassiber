@@ -5,6 +5,27 @@ use std::fs;
 mod providers;
 
 #[test]
+fn planned_twins_distinguish_ledger_accounts_in_one_wallet() {
+    use crate::file_import::tests::{fixture, import_into};
+    let row = format!("2025-01-02T10:00:00Z,BTC,IN,0.10,0,{}", "a".repeat(64));
+    let csv = format!("Operation Date,Currency Ticker,Operation Type,Operation Amount,Operation Fees,Operation Hash,Account Name\n{row},A\n{row},B\n");
+    let load = || {
+        let conn = fixture();
+        import_into(&conn, &csv, Format::LedgerLive, "Source").unwrap();
+        let id: String = conn.query_row(
+            r#"SELECT id FROM transactions WHERE json_extract(raw_json,'$."Account Name"')='B'"#,
+            [], |r| r.get(0)).unwrap();
+        (conn, id)
+    };
+    let (trial, id) = load();
+    let twin = same::Twin::of(&trial, &id).unwrap();
+    let (book, actual) = load();
+    let mut taken = Default::default();
+    assert_eq!(twin.find(&book, "p", &mut taken).unwrap(), Some(actual));
+    assert_eq!(twin.find(&book, "p", &mut taken).unwrap(), None);
+}
+
+#[test]
 fn amount_lookup_finds_the_largest_supported_quantity() {
     let movement =
         |amount| same::Movement::new(0, "ETH".into(), "inbound".into(), [amount, 0], "deposit");

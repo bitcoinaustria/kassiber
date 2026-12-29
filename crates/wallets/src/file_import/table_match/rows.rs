@@ -232,10 +232,11 @@ impl Leg {
 }
 
 struct Reader<'a> {
+    header: Option<&'a str>,
     columns: &'a Columns,
     memory: &'a Memory,
     zone: Option<&'a kassiber_pytext::zone::Zone>,
-    questions: Vec<Question>,
+    questions: Questions,
 }
 
 pub(super) fn book(
@@ -262,10 +263,11 @@ pub(super) fn book(
                 let zone = &zone;
                 scope.spawn(move || {
                     let mut reader = Reader {
+                        header: table.key.as_deref(),
                         columns,
                         memory,
                         zone: zone.as_ref(),
-                        questions: vec![],
+                        questions: Questions::default(),
                     };
                     let mut rows = Vec::new();
                     let mut summary = Summary::default();
@@ -293,7 +295,7 @@ pub(super) fn book(
                             rows.push(row);
                         }
                     }
-                    (rows, reader.questions, summary)
+                    (rows, reader.questions.ordered, summary)
                 })
             })
             .collect();
@@ -304,15 +306,16 @@ pub(super) fn book(
     })
     .map_err(|_| AppError::new("internal_error", "Could not read the table"))?;
     let mut rows = vec![];
-    let mut questions: Vec<Question> = vec![];
+    let mut questions = Questions::default();
     let mut summary = Summary::default();
     for (part, asked, counts) in parts {
         summary.merge(counts);
         rows.extend(part);
         for question in asked {
-            join(&mut questions, question);
+            questions.add(question);
         }
     }
+    let mut questions = questions.ordered;
     for question in &mut questions {
         // A label whose coins always went one way offers only that way.
         let ways: Vec<_> = question.ways.iter().flatten().collect();
@@ -342,13 +345,24 @@ pub(super) fn book(
     Ok((rows, questions, summary))
 }
 
-fn join(questions: &mut Vec<Question>, asked: Question) {
-    match questions.iter_mut().find(|q| q.id == asked.id) {
-        Some(known) => {
+/// Index the questions in both the worker and the final merge. Keep file
+/// order for equal priorities and count answers beyond the visible page.
+#[derive(Default)]
+struct Questions {
+    positions: HashMap<String, usize>,
+    ordered: Vec<Question>,
+}
+
+impl Questions {
+    fn add(&mut self, asked: Question) {
+        if let Some(&index) = self.positions.get(&asked.id) {
+            let known = &mut self.ordered[index];
             known.count += asked.count;
             known.ways.extend(asked.ways);
+        } else {
+            self.positions.insert(asked.id.clone(), self.ordered.len());
+            self.ordered.push(asked);
         }
-        None => questions.push(asked),
     }
 }
 
@@ -395,7 +409,7 @@ impl Reader<'_> {
             Ok(_) => {
                 for (reason, question) in asks {
                     row.reason = row.reason.or(Some(reason));
-                    join(&mut self.questions, question);
+                    self.questions.add(question);
                 }
             }
             Err(Stop::Skip(reason)) => {
@@ -491,7 +505,11 @@ impl Reader<'_> {
             Unit::Is(code) => Some(code),
             _ => None,
         };
-        if named.is_none() && number.unit.is_none() && self.at(Field::Asset).is_some() {
+        if named.is_none()
+            && number.unit.is_none()
+            && self.at(Field::Asset).is_some()
+            && !stated.is_some_and(|s| values::fiat(s))
+        {
             return Err(Stop::Fail("asset"));
         }
         let header = self.columns.header_unit(at);
@@ -678,10 +696,8 @@ impl Reader<'_> {
             });
         }
         let key = ledger::key(label);
-        match given.kinds.get(&key) {
-            // An answer about a status of the same name.
-            Some((_, Some(FINAL))) | None => (),
-            Some((_, kind)) => return kind.map(Some).ok_or(Stop::Skip("label")),
+        if let Some((_, kind)) = given.kinds.get(&key) {
+            return kind.map(Some).ok_or(Stop::Skip("label"));
         }
         let mut likely = None;
         let found = match (words::label(label), way) {
@@ -729,6 +745,9 @@ impl Reader<'_> {
         let Some((number, text)) = self.figure(line, field, "amount", asks)? else {
             return Ok(None);
         };
+        if field == Field::Price && number.negative() {
+            return Err(Stop::Fail("amount"));
+        }
         // An empty value is often written as 0: no price, not a price of 0.
         if number.zero() {
             return Ok(None);
@@ -780,15 +799,35 @@ impl Reader<'_> {
     }
 
     /// The quantity in the unit used by the printed price, e.g. mBTC.
-    fn priced_units(&self, leg: &Leg) -> Result<String, Stop> {
+    fn priced_units(
+        &self,
+        leg: &Leg,
+        included_fee: Option<&(String, String)>,
+    ) -> Result<String, Stop> {
         let at = self.at(Field::Price).ok_or(Stop::Fail("amount"))?;
-        let per = words::unit(&self.columns.list[at].words)
-            .as_deref()
-            .and_then(values::per_coin)
-            .unwrap_or("1");
-        coins(&leg.text, &leg.code)
-            .and_then(|amount| multiply(&amount, per))
-            .ok_or(Stop::Fail("amount"))
+        let words = &self.columns.list[at].words;
+        let mut factors = words
+            .iter()
+            .filter_map(|w| values::per_coin(&values::ticker(w)?));
+        let per = factors.next().unwrap_or("1");
+        if words::odd_unit(words)
+            || factors.any(|factor| factor != per)
+            || per != "1" && !values::bitcoin(leg.asset())
+        {
+            return Err(Stop::Fail("amount"));
+        }
+        let mut amount = coins(&leg.text, &leg.code).ok_or(Stop::Fail("amount"))?;
+        if let Some((fee, code)) = included_fee {
+            let charge = coins(fee, code).ok_or(Stop::Fail("fee"))?;
+            let parts = kassiber_pydecimal::RowAmounts::from_row(
+                "outbound",
+                btc_to_msat(&amount).map_err(|_| Stop::Fail("amount"))?,
+                btc_to_msat(&charge).map_err(|_| Stop::Fail("fee"))?,
+                true,
+            );
+            amount = msat_to_btc(parts.priced);
+        }
+        multiply(&amount, per).ok_or(Stop::Fail("amount"))
     }
 
     /// What was paid or received, its currency and whether the price supplied it.
@@ -809,7 +848,8 @@ impl Reader<'_> {
         let Some((price, code)) = self.money_cell(line, Field::Price, asks)? else {
             return Ok(None);
         };
-        let total = multiply(&price, &self.priced_units(leg)?).ok_or(Stop::Fail("amount"))?;
+        // The normalizer applies a supplied rate to the principal itself.
+        let total = multiply(&price, &self.priced_units(leg, None)?).ok_or(Stop::Fail("amount"))?;
         Ok(Some((total, code, true)))
     }
 
@@ -820,8 +860,11 @@ impl Reader<'_> {
         asks: &mut Vec<(&'static str, Question)>,
     ) -> Result<Option<Box<(csv::Row, Record)>>, Stop> {
         let first = line.cells.iter().find(|c| !c.is_empty());
-        let dated = values::when(line.get(self.at(Field::Date))).is_some();
-        if !dated && first.is_some_and(|c| words::sum_line(c)) {
+        let date_cell = line.get(self.at(Field::Date));
+        if values::when(date_cell).is_none()
+            && first.is_some_and(|c| words::sum_line(c))
+            && values::epoch(date_cell).is_none()
+        {
             return Err(Stop::Skip("other"));
         }
         if let Some(at) = self.columns.asset_class {
@@ -843,10 +886,10 @@ impl Reader<'_> {
             match words::state(status) {
                 State::Final => (),
                 State::Not => return Err(Stop::Skip("other")),
-                State::Unknown => match self.columns.given.kinds.get(&ledger::key(status)) {
-                    Some((_, Some(FINAL))) => (),
-                    Some((_, None)) => return Err(Stop::Skip("label")),
-                    _ => unknown = Some((at, status)),
+                State::Unknown => match self.columns.given.statuses.get(&ledger::key(status)) {
+                    Some((_, true)) => (),
+                    Some((_, false)) => return Err(Stop::Skip("label")),
+                    None => unknown = Some((at, status)),
                 },
             }
         }
@@ -880,11 +923,23 @@ impl Reader<'_> {
             if !leg.crypto() {
                 return Err(Stop::Skip("unsupported_asset"));
             }
-            let way = self.columns.signed.then_some(!leg.negative);
+            let sign_plan =
+                self.at(Field::Type).is_none() && self.columns.given.no_type == Some(NoType::Sign);
+            let way = (self.columns.signed || sign_plan).then_some(!leg.negative);
             (leg, None, way)
         };
         if other.as_ref().is_some_and(|o| !values::fiat(&o.code)) {
             return Err(Stop::Skip("unsupported_asset"));
+        }
+        if sided {
+            if let Some((base, quote)) = values::pair(line.get(self.at(Field::Pair))) {
+                if leg.asset() != base {
+                    return Err(Stop::Fail("asset"));
+                }
+                if other.as_ref().is_some_and(|cash| cash.code != quote) {
+                    return Err(Stop::Fail("currency"));
+                }
+            }
         }
         if let Some((at, status)) = unknown {
             row.status_text = Some(ledger::key(status));
@@ -917,7 +972,16 @@ impl Reader<'_> {
                 || self.at(Field::Received).is_some() && self.at(Field::Sent).is_some());
         let from_side = other.is_some();
         let money = match other {
-            Some(other) => Some((other.text, other.code, false)),
+            Some(other) => {
+                if self
+                    .columns
+                    .row_currency(line)
+                    .is_some_and(|code| code != other.code)
+                {
+                    return Err(Stop::Fail("currency"));
+                }
+                Some((other.text, other.code, false))
+            }
             None => self.money(line, &leg, asks)?,
         };
         // A valued transfer is no trade: money counts as the other side of
@@ -1033,6 +1097,25 @@ impl Reader<'_> {
             out["Fee Asset"] = json!(code);
         }
         if let Some((total, currency, from_price)) = cash {
+            if let (true, Some((original, ..))) = (from_side, &money) {
+                if line.number(self.at(Field::Total)).is_some_and(|n| n.zero()) {
+                    return Err(Stop::Fail("amount"));
+                }
+                if let Some((reported, code)) = self.money_cell(line, Field::Total, asks)? {
+                    if code != currency {
+                        return Err(Stop::Fail("currency"));
+                    }
+                    // A second total can repeat the cash leg or state the
+                    // principal before an explicitly included fiat fee.
+                    if asks.is_empty() {
+                        let value = |s: &str| dec(s).map_err(|_| Stop::Fail("amount"));
+                        let reported = value(&reported)?;
+                        if reported != value(&total)? && reported != value(original)? {
+                            return Err(Stop::Fail("amount"));
+                        }
+                    }
+                }
+            }
             if trade {
                 // Both figures must describe the same execution. Cash is
                 // gross here, even if the file stated a net settlement.
@@ -1042,8 +1125,13 @@ impl Reader<'_> {
                             return Err(Stop::Fail("currency"));
                         }
                         let n = |s: &str| parse(s).ok_or(Stop::Fail("amount"));
+                        let included = fee.as_ref().filter(|(_, code)| {
+                            !inbound
+                                && !values::fiat(code)
+                                && self.columns.given.amount_includes_fee == Some(true)
+                        });
                         if !settlement::agrees(
-                            &n(&self.priced_units(&leg)?)?,
+                            &n(&self.priced_units(&leg, included)?)?,
                             &n(&price)?,
                             &n(&total)?,
                             &currency,
@@ -1076,7 +1164,7 @@ impl Reader<'_> {
                 out[name] = json!(cell);
             }
         }
-        out[SOURCE_ROW] = json!(book::source_row(line.cells));
+        out[SOURCE_ROW] = json!(book::source_row(self.header, line.cells));
         let input = csv::Row {
             headers: out.as_object().expect("a row").keys().cloned().collect(),
             data: out,
@@ -1132,21 +1220,27 @@ impl Reader<'_> {
             ],
             "fee",
         )?;
+        let mut ask_unit = |options, likely| {
+            asks.push((
+                "fee",
+                Question {
+                    value: Some(line_header(self.columns, at)),
+                    ..self.unit_question(line, at, &(options, likely))
+                },
+            ));
+            Ok(None)
+        };
         let code = match (&number.unit, &self.columns.list[at].unit) {
             (Some(unit), _) | (_, Unit::Is(unit)) => unit.clone(),
             (_, Unit::Row(_)) if named.is_some() => named.ok_or(Stop::Fail("fee"))?,
             (_, Unit::Row(Some(unit))) => unit.clone(),
             (_, Unit::Coins) => leg.unit.clone(),
-            (_, Unit::Open(options, likely)) => {
-                asks.push((
-                    "fee",
-                    Question {
-                        value: Some(line_header(self.columns, at)),
-                        ..self.unit_question(line, at, &(options.clone(), likely.clone()))
-                    },
-                ));
-                return Ok(None);
-            }
+            // A cash leg can be present without a Total or Price column.
+            (_, Unit::Sides) => match currency {
+                Some(cash) => return ask_unit(vec![cash.clone(), leg.unit.clone()], None),
+                None => leg.unit.clone(),
+            },
+            (_, Unit::Open(options, likely)) => return ask_unit(options.clone(), likely.clone()),
             (_, Unit::Row(None)) => return Err(Stop::Fail("fee")),
             // The trade's currency; a fee in money needs one.
             _ => match currency {
@@ -1180,15 +1274,17 @@ impl Reader<'_> {
 /// change its ticker between the column, the asset cell and the number.
 fn check_units(codes: [Option<&String>; 4], reason: &'static str) -> Result<(), Stop> {
     let mut asset = None;
-    let mut denomination = false;
+    let mut denomination = None;
     for code in codes.into_iter().flatten() {
-        if values::per_coin(code).is_some_and(|per| per != "1") {
-            denomination = true;
+        if let Some(per) = values::per_coin(code).filter(|&per| per != "1") {
+            if denomination.replace(per).is_some_and(|other| other != per) {
+                return Err(Stop::Fail(reason));
+            }
         } else if asset.replace(code).is_some_and(|other| other != code) {
             return Err(Stop::Fail(reason));
         }
     }
-    if denomination && asset.is_some_and(|code| !values::bitcoin(code)) {
+    if denomination.is_some() && asset.is_some_and(|code| !values::bitcoin(code)) {
         return Err(Stop::Fail(reason));
     }
     Ok(())

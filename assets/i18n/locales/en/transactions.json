@@ -20,6 +20,8 @@
     "restore": "Locate original",
     "saved": "Copy saved",
     "failed": "Preview unavailable. You can still save the original file.",
+    "previewUnavailable": "Preview unavailable.",
+    "listFailed": "Could not load import files.",
     "mismatch": "Could not verify this file. Select the unchanged original export.",
     "saveError": "Could not save this copy. Choose a new file name.",
     "unmatched": "No unique source row could be identified.",
