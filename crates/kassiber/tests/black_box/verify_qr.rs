@@ -560,14 +560,18 @@ fn background_for(mut book: Sandbox) -> Option<(Sandbox, Live, Value)> {
     }
     let scope = report_scope(&book);
     let mut desk = Live::start(&book);
+    start_preparation(&mut desk, &scope);
+    let save = json!({"request_id":"save","kind":"ui.reports.export_pdf","args":{
+        "expected_scope":scope,"privacy_mode":true,"proof":true,"proof_preview":"prep"}});
+    Some((book, desk, save))
+}
+
+fn start_preparation(desk: &mut Live, scope: &Value) {
     desk.write(
         &json!({"request_id":"prep", "kind":"ui.reports.prepare_proof",
         "args":{"expected_scope":scope,"export":"ui.reports.export_pdf",
         "options":{"privacy_mode":true,"proof":true}}}),
     );
-    let save = json!({"request_id":"save","kind":"ui.reports.export_pdf","args":{
-        "expected_scope":scope,"privacy_mode":true,"proof":true,"proof_preview":"prep"}});
-    Some((book, desk, save))
 }
 
 fn assert_ready(reply: &Value) {
@@ -759,6 +763,83 @@ fn a_background_proof_rejected_during_sync_cannot_be_saved_afterwards() {
     desk.write(&save);
     let reply = response(&mut desk);
     assert_eq!(reply["error"]["code"], "proof_stale", "{reply}");
+    assert!(!book.path("exports/reports").exists());
+}
+
+#[test]
+fn selecting_an_existing_project_retires_the_old_books_proof() {
+    let Some((book, mut desk, _, _)) = held_background() else {
+        return;
+    };
+    // Adding an unselected project leaves the current book open.
+    desk.write(&json!({"request_id":"create","kind":"ui.projects.create",
+        "args":{"name":"Next","select":false}}));
+    let created = response(&mut desk);
+    assert_eq!(created["data"]["project"]["id"], "next", "{created}");
+
+    let selected = replace_book(
+        &mut desk,
+        "ui.projects.select",
+        json!({"project_id":"next"}),
+    );
+    assert_eq!(selected["project"]["id"], "next", "{selected}");
+    assert!(!book.path("exports/reports").exists());
+}
+
+// Book replacement joins the old worker before reporting success.
+fn replace_book(desk: &mut Live, kind: &str, args: Value) -> Value {
+    desk.write(&json!({"request_id":"replace","kind":kind,"args":args}));
+    let stopped = response(desk);
+    assert_eq!(stopped["request_id"], "prep", "{stopped}");
+    assert_eq!(stopped["error"]["code"], "proof_stopped", "{stopped}");
+    let reply = response(desk);
+    assert_eq!(reply["request_id"], "replace", "{reply}");
+    assert_eq!(reply["kind"], kind, "{reply}");
+    assert!(reply["error"].is_null(), "{reply}");
+    reply["data"].clone()
+}
+
+#[test]
+fn encryption_passphrase_rotation_and_restore_stop_the_old_proof_worker() {
+    let Some((book, mut desk, save, _)) = held_background() else {
+        return;
+    };
+    let auth = json!({"passphrase_secret":"synthetic book passphrase"});
+    replace_book(
+        &mut desk,
+        "ui.secrets.init",
+        json!({
+            "auth_response":auth,"migrate_credentials":false
+        }),
+    );
+    let scope = &save["args"]["expected_scope"];
+    let rotated = "synthetic replacement passphrase";
+    start_preparation(&mut desk, scope);
+    replace_book(
+        &mut desk,
+        "ui.secrets.change_passphrase",
+        json!({
+            "auth_response":auth,"new_passphrase_secret":rotated
+        }),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let mut args = json!({"path":dir.path().join("test.kassiber"),
+        "backup_passphrase_secret":"synthetic archive passphrase"});
+    desk.write(&json!({"request_id":"export","kind":"ui.backup.export","args":args}));
+    let exported = response(&mut desk);
+    assert!(exported["error"].is_null(), "{exported}");
+    args["database_passphrase_secret"] = json!(rotated);
+    desk.write(&json!({"request_id":"preview","kind":"ui.backup.preview","args":args}));
+    let preview = response(&mut desk);
+    let token = preview["data"]["token"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{preview}"));
+    start_preparation(&mut desk, scope);
+    replace_book(
+        &mut desk,
+        "ui.backup.apply",
+        json!({"token":token,"confirm":"RESTORE"}),
+    );
     assert!(!book.path("exports/reports").exists());
 }
 
