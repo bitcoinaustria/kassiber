@@ -67,7 +67,8 @@ pub fn items(app: &App, s: Option<&Snapshot>) -> Vec<Item> {
             .unwrap_or(0)
     };
     let blocking = count(&|x| x["blocking_reports"] == true);
-    let failed = count(&|x| x["status"] == "failed" && x["blocking_reports"] != true);
+    let failed = count(&|x| x["status"] == "failed" && x["blocking_reports"] != true)
+        + crate::wallets::upkeep::unreported(app, fresh.map_or(&[], Vec::as_slice)).count();
     let stale = count(&|x| {
         x["state"] == "stale" && x["status"] != "failed" && x["blocking_reports"] != true
     });

@@ -106,9 +106,8 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         } else {
             "settings:privacy.stayCurrentOff"
         });
-        let sw = switch(tk, "set-stay-current", on, &label, true, |a, on| {
-            a.prefs.keep_current = on;
-        });
+        let set = crate::wallets::upkeep::set;
+        let sw = switch(tk, "set-stay-current", on, &label, true, set);
         srow(app, tk, label.clone(), desc(tk, note), vec![sw])
     };
     let mut offline_g = group()

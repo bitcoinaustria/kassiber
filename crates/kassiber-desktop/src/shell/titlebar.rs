@@ -148,6 +148,7 @@ pub(crate) fn freshness_state(app: &App) -> Freshness {
             s.iter()
                 .filter(|x| x["status"] == "failed" || x["blocking_reports"] == true)
                 .any(|x| !crate::wallets::upkeep::handles(app, x))
+                || crate::wallets::upkeep::lasting(app).next().is_some()
         });
     let stale = app
         .badges

@@ -111,13 +111,18 @@ pub fn all(app: &App, tk: &Tk, c: &Conn, retired: bool) -> Notices {
     let detail = &app.wallets.detail;
     let failed = match &detail.sync_error {
         Some(msg) => Some((msg.clone(), detail.cert_problem)),
-        None => crate::wallets::live::failure(app, &c.id).map(|why| {
-            let named = [("wallet", c.label.as_str()), ("detail", why)];
-            (
-                tr("chrome:syncProgress.result.failedDetail", &named),
-                crate::settings::certtrust::problem_from_text(Some(why)),
-            )
-        }),
+        None => (crate::wallets::live::failure(app, &c.id))
+            .or_else(|| {
+                let mut lasting = crate::wallets::upkeep::lasting(app);
+                Some(lasting.find(|(id, _)| *id == c.id)?.1)
+            })
+            .map(|why| {
+                let named = [("wallet", c.label.as_str()), ("detail", why)];
+                (
+                    tr("chrome:syncProgress.result.failedDetail", &named),
+                    crate::settings::certtrust::problem_from_text(Some(why)),
+                )
+            }),
     };
     if let Some((msg, problem)) = failed {
         let (_, _, ink) = red(tk);

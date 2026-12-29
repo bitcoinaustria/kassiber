@@ -412,9 +412,16 @@ fn conditions(app: &App) -> Vec<Condition> {
                 .collect()
         })
         .unwrap_or_default();
-    if !failed.is_empty() {
+    let sources = app
+        .read("ui.freshness.status")
+        .and_then(|f| f["sources"].as_array());
+    let quiet: Vec<(Option<String>, &str)> =
+        crate::wallets::upkeep::unreported(app, sources.map_or(&[], Vec::as_slice))
+            .map(|(id, why)| (crate::wallets::conn::find(app, id).map(|c| c.label), why))
+            .collect();
+    if !failed.is_empty() || !quiet.is_empty() {
         let blocking = failed.iter().any(|x| x["blocking_reports"] == true);
-        let n = failed.len();
+        let n = failed.len() + quiet.len();
         // Each source's label and last error, grouped by cause (`sourceConditionsFromSnapshot`).
         let details: Vec<Detail> = failed
             .iter()
@@ -422,6 +429,10 @@ fn conditions(app: &App) -> Vec<Condition> {
                 label: x["source_label"].as_str(),
                 message: x["last_error_message"].as_str(),
             })
+            .chain(quiet.iter().map(|(label, why)| Detail {
+                label: label.as_deref(),
+                message: Some(why),
+            }))
             .collect();
         out.push(Condition {
             blocking,

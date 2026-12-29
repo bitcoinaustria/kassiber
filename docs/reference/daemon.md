@@ -2348,7 +2348,8 @@ minutes old while a payment waits for its confirmation. This is a local read.
 With **Keep wallets up to date** on, the desktop syncs them one after the other
 by the same `ui.wallets.sync_checked` call and `live_binding` as below, once no
 other request is under way. A source it still takes care of is not reported as
-failed until three attempts in a row failed.
+failed until three attempts in a row failed; then the wallet says why, also when
+its stored state is still fine. Switching the setting off cancels a running sync.
 
 A `ui.wallets.live_updates.changed` event carries `wallets` and `state`.
 `live` means a sync is due, because the server reports a change or the
