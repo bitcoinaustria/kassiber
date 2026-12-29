@@ -51,11 +51,11 @@ pub(super) fn split(raw: &str) -> Vec<String> {
         .filter(|w| !w.is_empty())
     {
         // Keep the entire denomination for amounts, fees and price denominators.
-        if word == "sats" && words.last().is_some_and(|s| s == "1m") {
-            words.pop();
-            words.push("1m sats".to_owned());
-        } else {
-            words.push(word.to_owned());
+        // The first pass has already normalized the word "Bitcoin" to "btc".
+        match (words.last_mut(), word) {
+            (Some(previous), "sats") if previous == "1m" => *previous = "1m sats".into(),
+            (Some(previous), "btc") if previous == "liquid" => *previous = "lbtc".into(),
+            _ => words.push(word.to_owned()),
         }
     }
     words

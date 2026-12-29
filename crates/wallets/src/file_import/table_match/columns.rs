@@ -1054,6 +1054,12 @@ impl Columns {
             .kinds
             .iter()
             .all(|(label, kind)| self.given.kinds.get(label).is_some_and(|k| k.1 == kind.1))
+            && stored.statuses.iter().all(|(label, status)| {
+                self.given
+                    .statuses
+                    .get(label)
+                    .is_some_and(|s| s.1 == status.1)
+            })
     }
 
     pub fn to_json(&self, table: &read::Table, summary: &rows::Summary, memory: &Memory) -> Json {
