@@ -942,11 +942,16 @@ For a BTC/EUR purchase the received side is BTC and the sent side is EUR.
 A sale reverses those sides. The pair, currency and amounts must agree.
 A separate total must match the cash side or the principal before an
 explicitly included fee. A negative execution price blocks the row.
+When several fee columns have values, choose the one containing the full fee.
+If the charges are separate, combine them in the source file first.
 If the fee has no unit, the matcher asks which side paid it. Answering
 whether the amount includes the fee does not settle its currency.
 A price of 60 EUR per mBTC values 10 mBTC at 600 EUR. If a sale includes
 a crypto fee in the amount sent, the execution price applies only to the
-quantity sold. Conflicting denominations in an amount or fee block the row.
+quantity sold. The priced asset must match the trade. Conflicting
+denominations in an amount or fee block the row.
+An unfamiliar code in the Type column needs a label decision even when
+the received and sent amounts suggest a purchase or sale.
 An empty status in a named status column needs confirmation before booking.
 A plan keeps type labels in `kinds` and settlement answers in `statuses`.
 For example, `{"kinds":{"":"Deposit"},"statuses":{"":"final"}}` answers
