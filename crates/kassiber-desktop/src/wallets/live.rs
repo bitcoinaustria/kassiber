@@ -215,7 +215,12 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
             match outcome {
                 Outcome::Synced => a.refresh_reads(),
                 Outcome::Ended => {}
-                Outcome::Failed(why) => failed(a, &wallet, &why),
+                Outcome::Failed(why) => {
+                    failed(a, &wallet, &why);
+                    if partly_synced(r) {
+                        a.refresh_reads();
+                    }
+                }
             }
             let clock = a.clock;
             let turn = a.wallets.live.turns.entry(wallet).or_default();
@@ -237,6 +242,12 @@ pub(super) enum Outcome {
     /// The user wanted something else.
     Ended,
     Failed(String),
+}
+
+/// Whether at least one source of the wallet was read, whatever became of the others.
+pub(super) fn partly_synced(r: &Reply) -> bool {
+    let rows = r.data["results"].as_array().into_iter().flatten();
+    r.error.is_none() && { rows }.any(|row| row["status"] == "synced")
 }
 
 pub(super) fn outcome(r: &Reply) -> Outcome {

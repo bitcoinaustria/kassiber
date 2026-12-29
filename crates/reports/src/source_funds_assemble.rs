@@ -10,7 +10,8 @@ pub fn handles(command: &str) -> bool {
 }
 
 /// Keeps which wallets a full scan has to read, and since when, for
-/// `kassiber_wallets::upkeep`.
+/// `kassiber_wallets::upkeep`. A wallet stays listed: another case without it
+/// must not make the same scan due once more.
 fn remember(
     conn: &Connection,
     profile: &str,
@@ -26,13 +27,14 @@ fn remember(
         .map_err(sql_error)?
         .and_then(|kept| serde_json::from_str(&kept).ok())
         .unwrap_or_default();
-    if kept.keys().eq(wallets.keys()) {
+    if wallets.keys().all(|id| kept.contains_key(id)) {
         return Ok(());
     }
     let now = sources.now(conn)?;
-    let list: BTreeMap<_, _> = (wallets.keys())
-        .map(|id| (id, kept.get(id).unwrap_or(&now)))
-        .collect();
+    let mut list = kept;
+    for id in wallets.keys() {
+        list.entry(id.clone()).or_insert_with(|| now.clone());
+    }
     let list = serde_json::to_string(&list)
         .map_err(|_| AppError::new("internal_error", "Invalid wallet ids"))?;
     source_funds_suggest::committed(conn, || {

@@ -127,11 +127,12 @@ fn an_assembly_names_the_wallets_to_scan_only_when_asked() {
     };
     assert!(kept().starts_with(r#"{"w":""#), "{}", kept());
     conn.execute_batch(
-        "UPDATE settings SET value='{\"w\":\"first\"}' WHERE key LIKE 'source_funds_unrecorded.%'",
+        "UPDATE settings SET value='{\"other\":\"before\",\"w\":\"first\"}' WHERE key LIKE 'source_funds_unrecorded.%'",
     )
     .unwrap();
     outcome(conn, &case);
-    assert_eq!(kept(), r#"{"w":"first"}"#);
+    let both = r#"{"other":"before","w":"first"}"#;
+    assert_eq!(kept(), both, "what another case asked for stays");
 }
 
 #[test]

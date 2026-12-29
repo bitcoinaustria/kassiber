@@ -175,6 +175,10 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
                     (turn.full, turn.from) = (true, clock);
                 }
                 live::Outcome::Failed(why) => {
+                    // Its other source may have brought something.
+                    if live::partly_synced(r) {
+                        up.unread.get_or_insert(clock);
+                    }
                     let turn = up.turns.entry(id).or_default();
                     let wait = PAUSE * f64::from(1u32 << turn.failures.min(8));
                     turn.failures += 1;
@@ -429,6 +433,7 @@ mod tests {
         let rows = json!([{"status": "synced"}, {"status": "error", "message": "Key refused"}]);
         respond(&mut a, SYNC, json!({ "results": rows }));
         assert_eq!(a.wallets.upkeep.turns["w"].why, "Key refused");
+        assert!(a.wallets.upkeep.unread.is_some(), "the pages still follow");
     }
 
     #[test]
