@@ -1,6 +1,7 @@
 //! Planning against the last processed book. A result is bound to the exact
 //! submitted form and input version, including during an outstanding reply.
 use super::*;
+use crate::app::moved::Moved;
 
 const TAG: &str = "reports.books.comparison";
 
@@ -27,9 +28,12 @@ pub(super) struct State {
     expanded: Option<(usize, usize)>,
     references: bool,
     advanced: bool,
+    pub(super) moved: Moved,
+    /// The settings are being read again for the rules asked last.
+    pub(super) reread: bool,
 }
 
-fn label(k: &str) -> String {
+pub(super) fn label(k: &str) -> String {
     t(&format!("onboarding:books.settings.comparison.{k}"))
 }
 fn title(k: &str) -> String {
@@ -40,6 +44,23 @@ fn title(k: &str) -> String {
     }
 }
 impl State {
+    /// The shown comparison may be of another state of the book. Whether there was one.
+    pub(super) fn outdated(&mut self) -> bool {
+        !std::mem::take(&mut self.result).is_null()
+    }
+
+    /// The book could not be read for it; Compare asks again.
+    pub(super) fn unread(&mut self, why: String) {
+        if std::mem::take(&mut self.reread) {
+            self.error = Some(why);
+        }
+    }
+
+    /// Whether the settings just read are to be compared again, by the rules asked last.
+    pub(super) fn again(&mut self, moved: bool) -> bool {
+        std::mem::take(&mut self.reread) || (moved && !self.submitted.is_null())
+    }
+
     pub(super) fn busy(&self) -> bool {
         self.pending.is_some()
     }
@@ -156,7 +177,14 @@ pub(crate) fn show_tab(a: &mut App, tab: Tab) {
     if !a.reports.books.submitting && form(a).preview.is_none() {
         a.reports.books.popup = None;
         form(a).tab = tab;
+        if tab == Tab::Sale {
+            sale::ask_again(a);
+        }
     }
+}
+
+pub(super) fn fail(a: &mut App, why: &str) {
+    form(a).comparison.error = Some(label(why));
 }
 
 pub(crate) fn preview(a: &mut App) {
@@ -248,12 +276,31 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) -> bool {
     {
         return true;
     }
+    let changed = replied(a, r);
+    if sale::wait(a, r, Tab::Scenarios) {
+        form(a).comparison.error = None;
+        return true;
+    }
+    let c = &mut form(a).comparison;
+    if !changed {
+        c.moved = Moved::default();
+    } else if c.moved.again(false) {
+        // Read the book as it is now, then compare by the same rules.
+        (c.reread, c.error) = (true, None);
+        load_settings(a);
+    }
+    true
+}
+
+/// Whether the book changed under the comparison.
+fn replied(a: &mut App, r: &Reply) -> bool {
     let f = form(a);
     f.comparison.pending = None;
     let paging = std::mem::take(&mut f.comparison.paging);
     if r.error.is_some() {
         f.comparison.result = Value::Null;
         f.comparison.error = Some(refused(r));
+        return r.error_detail["code"] == "stale_input";
     } else if let Some(base) = &mut f.base
         && r.data["profile_id"] == base.profile_id
         && r.data["input_version"] == base.input_version
@@ -284,8 +331,12 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) -> bool {
             base.variants
                 .push(json!({"rules":f.comparison.submitted,"revision":rev,"summary":{"realized_gain":r.data["variants"][0]["realized_gain"]}}));
         }
+    } else {
+        f.comparison.result = Value::Null;
+        f.comparison.error = Some(label("changed"));
+        return true;
     }
-    true
+    false
 }
 
 pub(crate) fn toggle_entries(a: &mut App, index: usize) {

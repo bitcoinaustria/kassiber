@@ -121,6 +121,13 @@ pub struct TxUi {
     pub generation: u64,
 }
 
+impl TxUi {
+    /// A payment's question is open on the timeline.
+    pub(crate) fn answering(&self) -> bool {
+        self.answers.showing()
+    }
+}
+
 impl Default for TxUi {
     fn default() -> Self {
         TxUi {

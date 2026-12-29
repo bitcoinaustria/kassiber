@@ -299,6 +299,8 @@ pub(super) fn poll(a: &mut App) -> bool {
         editor: state.editor.take(),
         ..Default::default()
     };
+    // The choices as they are now, with the user's name and picks kept.
+    editor::reload(a);
     true
 }
 

@@ -2,7 +2,7 @@
 //! books. This page lists the answer and sends back what the owner picked.
 //! File, payments and names stay in this state: no URL, no read cache.
 use super::*;
-use crate::{provenance::sof::kit, review, ui::date_picker as dates};
+use crate::{app::moved::Moved, provenance::sof::kit, review, ui::date_picker as dates};
 use rune::TextEdit;
 
 const STATEMENT: &str = "ui.source_funds.bank_lines.p2p_statement";
@@ -48,7 +48,31 @@ pub struct State {
     /// The operations the owner ticked, as the core sent them.
     picked: Vec<Value>,
     plan: Option<Plan>,
+    /// The operations to show again as soon as the changed book is read.
+    redo: Vec<Value>,
+    moved: Moved,
     booked: usize,
+}
+
+impl State {
+    pub(crate) fn confirming(&self) -> bool {
+        self.plan.is_some()
+    }
+
+    /// The book moved on under the approval: read it again, and show the same trades again as
+    /// long as it still lists them all.
+    fn repeat(&mut self, pressed: bool) {
+        let ops = self.plan.take().map(|plan| {
+            let ops = plan.trades.iter().map(Trade::operation);
+            ops.cloned().collect()
+        });
+        (self.error, self.stale) = (None, true);
+        if self.moved.again(pressed) {
+            self.redo = ops.unwrap_or_default();
+        } else {
+            self.error = Some(txt("changed"));
+        }
+    }
 }
 
 /// Trades waiting for the owner's approval, as they were listed.
@@ -152,6 +176,8 @@ pub fn poll(a: &mut App) -> bool {
         p.error = None;
         p.picked.clear();
         p.plan = None;
+        p.redo.clear();
+        p.moved = Moved::default();
         p.asked = question.clone();
     }
     if let Some((kind, args)) = question {
@@ -166,6 +192,7 @@ pub fn on_reply(a: &mut App, tag: &str, r: &Reply) {
         let p = &a.custody.payments;
         if visible(a) && p.reading.as_ref().is_some_and(|t| t.answers(a)) {
             read(&mut a.custody.payments, r);
+            redo(a);
         }
         return;
     }
@@ -177,9 +204,13 @@ pub fn on_reply(a: &mut App, tag: &str, r: &Reply) {
     let plan = p.plan.as_mut().expect("the plan that was answered");
     plan.pending = None;
     if let Some(error) = &r.error {
+        if review::stale(r) {
+            let pressed = plan.applying;
+            return p.repeat(pressed);
+        }
         p.error = Some(error.clone());
-        // The same approval can be sent again, unless the book moved on.
-        if !plan.applying || review::stale(r) {
+        // The same approval can be sent again.
+        if !plan.applying {
             p.plan = None;
             p.stale = true;
         } else {
@@ -192,12 +223,12 @@ pub fn on_reply(a: &mut App, tag: &str, r: &Reply) {
         if review::model::artifact_ok(&r.data) && arr(&r.data, "operations").iter().eq(ops) {
             plan.artifact = Some(r.data.clone());
         } else {
-            p.plan = None;
-            p.error = Some(txt("changed"));
+            p.repeat(false);
         }
         return;
     }
     p.booked = plan.trades.len();
+    p.moved = Moved::default();
     p.plan = None;
     p.picked.clear();
     p.stale = true;
@@ -218,10 +249,31 @@ fn read(p: &mut State, r: &Reply) {
     let still = |op: &Value| listed.iter().any(|t| !t.alone() && t.operation() == op);
     p.picked.retain(still);
     let version = &r.data["input_version"];
-    if p.plan.take_if(|plan| plan.version != *version).is_some() {
-        p.error = Some(txt("changed"));
+    if p.plan.as_ref().is_some_and(|plan| plan.version != *version) {
+        p.repeat(false);
+        // This is the changed book already.
+        p.stale = false;
     }
     p.data = Some(r.data.clone());
+}
+
+/// Shows the approval again in the book as it is now. A trade it no longer lists needs the user.
+fn redo(a: &mut App) {
+    let p = &mut a.custody.payments;
+    if p.redo.is_empty() || p.unread.is_some() {
+        return;
+    }
+    let ops = std::mem::take(&mut p.redo);
+    let Some(data) = &p.data else { return };
+    let listed = trades(data);
+    let again: Vec<_> = (ops.iter())
+        .filter_map(|op| listed.iter().find(|t| t.operation() == op).cloned())
+        .collect();
+    if again.len() == ops.len() {
+        prepare(a, again);
+    } else {
+        p.error = Some(txt("changed"));
+    }
 }
 
 /// Lets the core rebuild the trades and show what they change.
@@ -265,6 +317,7 @@ pub fn back(a: &mut App) -> bool {
     if p.picker.take().is_some() {
         return true;
     }
+    p.moved = Moved::default();
     p.plan.take_if(|plan| !plan.applying).is_some()
 }
 
@@ -650,6 +703,7 @@ fn approval(tk: &Tk, marks: AssetMarks<'_>, p: &State, plan: &Plan, width: f32) 
                 .w_full()
                 .children(plan.trades.iter().map(|t| entry(tk, marks, t, width, None))),
         )
+        .children(ready.then(|| p.moved.note(tk)).flatten())
         .children(tax.and_then(|artifact| review::tax_delta(tk, artifact, false)))
         .children(failure(tk, p))
         .child(line(tk).child(hint(tk, txt("effect"))).child(buttons))

@@ -214,26 +214,48 @@ fn a_booking_that_ends_after_leaving_refreshes_the_book_and_keeps_nothing() {
 }
 
 #[test]
-fn a_failed_booking_is_repeated_under_the_same_key_unless_the_book_moved_on() {
-    for (code, again) in [("daemon_timeout", true), ("review_plan_stale", false)] {
+fn a_failed_booking_is_repeated_under_the_same_key() {
+    let mut a = booking();
+    fail(&mut a, "ui.review.apply", "daemon_timeout");
+    assert!(a.custody.payments.error.is_some());
+    book(&mut a);
+    let sent = asked(&a, "ui.review.apply");
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent.first(), sent.last());
+    assert!(!a.custody.payments.stale);
+}
+
+/// The book moved on after the user approved: the same trades are shown again in the book as it
+/// is, and wait for a new yes. A trade that is gone needs the user.
+#[test]
+fn a_booking_the_book_moved_under_is_shown_again_and_waits_for_a_new_press() {
+    for gone in [false, true] {
         let mut a = booking();
-        fail(&mut a, "ui.review.apply", code);
-        assert!(a.custody.payments.error.is_some());
-        book(&mut a);
-        let sent = asked(&a, "ui.review.apply");
-        assert_eq!(sent.len(), if again { 2 } else { 1 }, "{code}");
-        assert_eq!(sent.first(), sent.last());
-        assert_eq!(a.custody.payments.stale, !again);
-        if !again {
-            poll(&mut a);
-            respond(&mut a, STATEMENT, super::super::scenes::statement());
-            assert!(a.custody.payments.error.is_some(), "the owner reads why");
+        let trades = a.custody.payments.plan.as_ref().unwrap().trades.len();
+        fail(&mut a, "ui.review.apply", "review_plan_stale");
+        poll(&mut a);
+        let mut newer = super::super::scenes::statement();
+        newer["input_version"] = json!(8);
+        if gone {
+            newer["rows"] = json!([]);
         }
+        respond(&mut a, STATEMENT, newer);
+        assert_eq!(a.custody.payments.error.is_some(), gone);
+        assert_eq!(a.custody.payments.plan.is_none(), gone);
+        if !gone {
+            let plan = artifact(&a);
+            assert_eq!(plan["base_input_version"], 8);
+            respond(&mut a, "ui.review.plan", plan);
+            let p = &a.custody.payments;
+            assert_eq!(p.plan.as_ref().unwrap().trades.len(), trades);
+            assert!(p.moved.replaced && !p.plan.as_ref().unwrap().applying);
+        }
+        assert_eq!(asked(&a, "ui.review.apply").len(), 1, "only the user books");
     }
 }
 
 #[test]
-fn an_approval_closes_when_the_book_changed_and_the_ticks_stay() {
+fn an_approval_is_made_again_when_the_book_changed_and_the_ticks_stay() {
     let mut a = listed();
     let trade = all(&a).remove(0);
     a.custody.payments.picked = vec![trade.operation().clone()];
@@ -253,7 +275,8 @@ fn an_approval_closes_when_the_book_changed_and_the_ticks_stay() {
     newer["input_version"] = json!(8);
     respond(&mut a, STATEMENT, newer);
     let p = &a.custody.payments;
-    assert!(p.plan.is_none() && p.error.is_some());
+    let plan = p.plan.as_ref().unwrap();
+    assert!(plan.artifact.is_none() && plan.version == 8 && p.error.is_none());
     assert_eq!(p.picked.len(), 1);
 }
 

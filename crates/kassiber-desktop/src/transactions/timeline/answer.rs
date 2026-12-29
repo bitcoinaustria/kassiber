@@ -13,7 +13,7 @@ use super::board::Board;
 use super::index::{Goal, Index, Slot};
 use super::paths::{self, Detour};
 use super::{ListState, TxUi, selected_row};
-use crate::app::{App, Reply, Ticket, ToastTone};
+use crate::app::{App, Reply, Ticket, ToastTone, moved::Moved};
 use crate::custody::model::AUTOMATIC_UNDO_DAYS;
 use crate::custody::unlink::common;
 use crate::i18n::{has, t, tr};
@@ -64,6 +64,9 @@ struct Question {
     error: Option<String>,
     /// App clock when it opened, for the short pulse along the strip.
     since: f64,
+    /// How the shown plan is made, to make it again for a changed book.
+    again: Option<fn(Plan) -> Step>,
+    moved: Moved,
 }
 
 /// A change the core calculates on a copy of the book `book` names.
@@ -341,6 +344,8 @@ fn arrive(a: &mut App) -> bool {
             step: if missing { Step::Missing } else { Step::Ask },
             error: None,
             since: clock,
+            again: None,
+            moved: Moved::default(),
         }));
         if matched {
             calculate(a, Step::Match);
@@ -469,6 +474,7 @@ fn calculate(a: &mut App, step: fn(Plan) -> Step) {
     let ticket = a.send_ticket("ui.review.cases", json!({"limit":1}), READ);
     if let Some(q) = &mut a.txs.answers.open {
         q.error = None;
+        q.again = Some(step);
         q.step = step(Plan {
             ticket: Some(ticket),
             book: None,
@@ -670,6 +676,9 @@ fn planned(a: &mut App, r: &Reply) {
             }
         }
     };
+    if is_stale(r) && recalculate(a, false) {
+        return;
+    }
     if r.error.is_some() {
         return fail(a, message(r));
     }
@@ -702,8 +711,9 @@ fn planned(a: &mut App, r: &Reply) {
         return fail(a, t("transactions:tax.acquisition.invalidPreview"));
     }
     // Income that changes nothing leaves nothing to decide: the choice itself
-    // was the confirmation.
-    let now = income && neutral(&artifact);
+    // was the confirmation. A plan made again for a changed book needs a new one.
+    let again = (a.txs.answers.open.as_ref()).is_some_and(|q| q.moved.checks > 0);
+    let now = income && !again && neutral(&artifact);
     if let Some(Question {
         step: Step::Match(plan) | Step::Income(plan) | Step::Bridge(plan) | Step::Found(plan),
         ..
@@ -737,13 +747,19 @@ fn saved(a: &mut App, r: &Reply) {
             }
         }
         // Keep the question open. A stale plan is calculated again.
-        let stale = is_stale(r);
+        let here = a
+            .txs
+            .answers
+            .open
+            .as_ref()
+            .is_some_and(|q| q.row.id == s.id);
+        if here && is_stale(r) && recalculate(a, true) {
+            return;
+        }
         match &mut a.txs.answers.open {
             Some(q) if q.row.id == s.id => {
                 let matched = matches!(q.step, Step::Match(_));
-                if stale && matched {
-                    calculate(a, Step::Match);
-                } else if !matched {
+                if !matched {
                     q.step = unmatched(q);
                 }
                 if let Some(q) = &mut a.txs.answers.open {
@@ -800,6 +816,22 @@ fn saved(a: &mut App, r: &Reply) {
         }
     };
     finish(a, s, undo, scope);
+}
+
+/// Makes the shown plan again for a book that changed. The user confirms the new one.
+fn recalculate(a: &mut App, pressed: bool) -> bool {
+    let Some(q) = &mut a.txs.answers.open else {
+        return false;
+    };
+    let planned = matches!(
+        q.step,
+        Step::Match(_) | Step::Income(_) | Step::Bridge(_) | Step::Found(_)
+    );
+    let Some(step) = q.again.filter(|_| planned && q.moved.again(pressed)) else {
+        return false;
+    };
+    calculate(a, step);
+    true
 }
 
 fn is_stale(r: &Reply) -> bool {
@@ -1156,6 +1188,11 @@ pub(super) fn card(a: &App, tk: &Tk, board: &Board<'_>, layer: &mut Vec<El>) {
         }
         _ => ask(a, tk, body.child(booked(a, tk, q)), q, incoming),
     };
+    let ready = match &q.step {
+        Step::Match(p) | Step::Income(p) | Step::Bridge(p) | Step::Found(p) => p.artifact.is_some(),
+        _ => false,
+    };
+    body = body.children(ready.then(|| q.moved.note(tk)).flatten());
     if let Some(e) = &q.error {
         body = body.child(
             text(e.clone())

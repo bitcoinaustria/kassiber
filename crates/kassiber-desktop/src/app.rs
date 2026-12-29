@@ -34,6 +34,7 @@ use crate::kinds;
 use crate::model::{Badges, Snapshot};
 
 mod journals;
+pub(crate) mod moved;
 mod snapshot_work;
 use snapshot_work::Prepared;
 
@@ -379,6 +380,8 @@ pub struct App {
     pub forward: Vec<Route>,
     pub busy: Busy,
     journals: journals::Automatic,
+    /// Since when an open step holds Kassiber's own syncs back (`moved`).
+    decides_since: Option<f64>,
     pub toasts: Vec<Toast>,
     pub next_toast: u64,
     /// An answer replaced main figures already on screen: the next frame moves to them. Rune
@@ -713,6 +716,7 @@ impl App {
             forward: vec![],
             busy: Busy::default(),
             journals: Default::default(),
+            decides_since: None,
             toasts: vec![],
             next_toast: 0,
             figures_moved: false,

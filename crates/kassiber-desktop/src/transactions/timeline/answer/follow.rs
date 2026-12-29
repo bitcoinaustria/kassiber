@@ -106,6 +106,22 @@ fn plan(a: &mut App, hops: Option<i64>, anew: bool) {
     }
 }
 
+/// Asks again what following the coins would take. The core answers it from the book.
+fn replan(a: &mut App) -> bool {
+    let Some(q) = &mut a.txs.answers.open else {
+        return false;
+    };
+    if !q.moved.again(false) {
+        return false;
+    }
+    let (hops, anew) = (q.trail.hops, q.trail.anew);
+    q.trail.ticket = None;
+    q.trail.job = None;
+    plan(a, hops, anew);
+    let q = a.txs.answers.open.as_ref();
+    q.is_some_and(|q| q.trail.ticket.is_some())
+}
+
 /// The only place that sends anything to the server.
 fn look(a: &mut App) {
     let Some(q) = &a.txs.answers.open else { return };
@@ -157,6 +173,11 @@ fn cancel(a: &mut App) {
 pub(super) fn reply(a: &mut App, r: &Reply) {
     let Some(q) = &a.txs.answers.open else { return };
     if !q.trail.ticket.as_ref().is_some_and(|t| t.answers(a)) {
+        return;
+    }
+    // Nothing was looked up: show what is known now, and let the user press again.
+    let code = |v: &Value| v["code"] == "chain_analysis_stale";
+    if (is_stale(r) || code(&r.error_detail) || code(&r.data["result"])) && replan(a) {
         return;
     }
     let clock = a.clock;
@@ -653,6 +674,8 @@ pub(in crate::transactions) fn scene(a: &mut App, status: &str) {
         step: Step::Follow,
         error: None,
         since: a.clock,
+        again: None,
+        moved: crate::app::moved::Moved::default(),
     }));
 }
 

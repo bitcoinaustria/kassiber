@@ -111,6 +111,11 @@ impl App {
             .is_some_and(|b| b.journals_needs_processing)
     }
 
+    /// The figures are up to date and nothing is about to change them.
+    pub(crate) fn journals_settled(&self) -> bool {
+        !self.journals_stale() && !self.journals_updating() && self.cycle.phase == Phase::Idle
+    }
+
     /// Out-of-date figures Kassiber cannot bring up to date by itself: the last look did not
     /// help, or it may not start one.
     pub(crate) fn journals_need_user(&self) -> bool {

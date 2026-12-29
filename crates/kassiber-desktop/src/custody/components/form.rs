@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::model::{self, Allocation, Commitment, Form, Leg, Origin};
 use super::{Popup, Sel};
-use crate::app::{App, Reply};
+use crate::app::{App, Reply, moved::Moved};
 use crate::custody::kit;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
@@ -148,6 +148,8 @@ pub struct FormUi {
     pub allocs: Vec<AllocUi>,
     pub result: Option<Value>,
     pub action_error: Option<String>,
+    /// How often the review was made again for a changed book.
+    pub moved: Moved,
     pub reviewed: Option<Reviewed>,
     pub in_flight: Option<InFlight>,
     /// The plan request in flight: its document, scope, args and whether it activates.
@@ -186,6 +188,7 @@ impl FormUi {
                 .collect(),
             result: None,
             action_error: None,
+            moved: Moved::default(),
             reviewed: None,
             in_flight: None,
             pending_plan: None,
@@ -356,6 +359,13 @@ fn reset(a: &mut App) {
 
 /// `submit`: the daemon's dry run of the form as a draft or an activation.
 pub fn submit(a: &mut App, activate: bool) {
+    if let Some(f) = form_mut(a) {
+        f.moved = Moved::default();
+    }
+    resubmit(a, activate);
+}
+
+fn resubmit(a: &mut App, activate: bool) {
     let scope = a.expected_scope().to_string();
     let Some(f) = form_mut(a) else { return };
     if f.pending() {
@@ -483,8 +493,15 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 return;
             };
             f.in_flight = None;
-            f.reviewed = None;
+            let again = f.reviewed.take().map(|reviewed| reviewed.activate);
             let reviewed_scope = f.apply_scope.take();
+            // Only what is still in the form as it was reviewed is worth showing again.
+            if super::changed(r)
+                && let Some(activate) = again
+                && f.moved.again(true)
+            {
+                return resubmit(app, activate);
+            }
             if r.error.is_some() {
                 f.action_error = Some(model::mutation_error(&r.error_detail));
                 return;
@@ -2446,6 +2463,9 @@ pub fn footer(app: &App, tk: &Tk, wide: bool) -> El {
                 ],
             ),
         ));
+    }
+    if f.reviewed.is_some() {
+        c = c.children(f.moved.note(tk));
     }
     if let Some(e) = &f.action_error {
         c = c.child(notice(tk, "cc-error", false, e.clone()));

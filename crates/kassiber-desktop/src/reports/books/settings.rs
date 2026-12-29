@@ -284,7 +284,8 @@ fn seed(app: &mut App, s: Settings) {
         .as_ref()
         .is_some_and(|old| old.input_version != s.input_version)
     {
-        f.comparison = comparison::State::default();
+        // The rules the user picked stay.
+        f.comparison.invalidate();
     }
     f.base = Some(s);
     f.load_error = None;
@@ -660,18 +661,22 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) -> bool {
                         .cache
                         .insert(s.profile_id.clone(), s.clone());
                     if mine {
+                        let f = form(app);
+                        let moved = (f.base.as_ref())
+                            .is_none_or(|old| old.input_version != s.input_version);
+                        let first = f.base.is_none() && f.sale.is_some();
+                        let again = f.comparison.again(moved) || (first && f.tab == Tab::Scenarios);
                         seed(app, s);
-                        if form(app).sale.is_some() {
-                            if form(app).tab == Tab::Scenarios {
-                                comparison::preview(app);
-                            } else {
-                                sale::request_selected(app);
-                            }
+                        if again {
+                            comparison::preview(app);
                         }
+                        sale::settings_read(app, moved);
                     }
                 }
                 _ => {
-                    if app.reports.books.form.base.is_none() {
+                    if app.reports.books.form.base.is_some() {
+                        sale::unread(app, error_text(r, "onboarding:books.settings.loadError"));
+                    } else {
                         form(app).load_error =
                             Some(error_text(r, "onboarding:books.settings.loadError"));
                     }

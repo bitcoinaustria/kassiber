@@ -1,6 +1,7 @@
 //! Prepare one range from a single observer revision. Only a live dialog
 //! can publish these bytes to a new file selected by the user.
 use super::*;
+use crate::app::moved::Moved;
 use crate::new_export::{SaveError, write_new};
 use crate::ui::button::{Size, button};
 use std::rc::Rc;
@@ -16,6 +17,11 @@ pub(in crate::wallets::detail) struct State {
     error: Option<String>,
     prepared: Option<Rc<Prepared>>,
     choosing: bool,
+    /// Asked again as soon as the list shows the wallet as it is now.
+    again: bool,
+    moved: Moved,
+    /// The place is being chosen for a file that is no longer written. One picker at a time.
+    outdated: bool,
 }
 
 struct Prepared {
@@ -114,13 +120,37 @@ pub(in crate::wallets::detail) fn reply(a: &mut App, r: &Reply) {
     };
     s.ticket = None;
     let Some(file) = prepared else {
-        s.error = Some(t("connections:explorer.changed"));
+        // The file and the list beside it always show the same state of the wallet.
+        s.again = r.error.is_none() && s.moved.again(false);
+        if s.again {
+            a.wallets.detail.addresses.due = Some(Instant::now());
+        } else {
+            s.error = Some(t("connections:explorer.changed"));
+        }
         return;
     };
+    s.moved = Moved::default();
     s.prepared = Some(Rc::new(file));
 }
 
+/// The wallet changed: a file made before is not written any more, and made again.
+pub(super) fn outdated(a: &mut App) {
+    if let Some(s) = &mut a.wallets.detail.addresses.export {
+        let asked = s.ticket.take().is_some() | s.prepared.take().is_some();
+        s.again |= asked;
+        s.outdated |= s.choosing;
+    }
+}
+
 pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
+    let list = &a.wallets.detail.addresses;
+    let read = list.due.is_none() && list.pages.iter().all(|p| p.pending.is_none());
+    if let Some(s) = &mut a.wallets.detail.addresses.export
+        && read
+        && std::mem::take(&mut s.again)
+    {
+        request(a);
+    }
     let Some(s) = a.wallets.detail.addresses.export.as_mut() else {
         return false;
     };
@@ -150,6 +180,12 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
             .as_ref()
             .filter(|v| requested.ptr_eq(&Rc::downgrade(v)))
         else {
+            if std::mem::take(&mut s.outdated) {
+                s.choosing = false;
+                if matches!(result, Ok(None)) {
+                    (s.again, s.ticket, s.prepared) = (false, None, None);
+                }
+            }
             return;
         };
         let error = match result {
@@ -204,7 +240,7 @@ pub(in crate::wallets::detail) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
         .w_full()
         .gap(tk.r(0.875))
         .child(ui::dialog_header(tk, &title, ""));
-    let busy = s.ticket.is_some() || s.prepared.is_some();
+    let busy = s.ticket.is_some() || s.prepared.is_some() || s.again;
     let mut buttons = vec![
         button(
             tk,
@@ -402,10 +438,73 @@ mod tests {
             answer(&mut a, &id, KIND, data);
             a.pump();
             let s = state(&mut a);
-            assert!(s.ticket.is_none());
-            assert_eq!(s.error.is_some(), changed);
-            assert_eq!(s.prepared.is_some(), !changed);
+            assert!(s.ticket.is_none() && s.error.is_none());
+            assert_eq!((s.again, s.prepared.is_some()), (changed, !changed));
+            // The list behind it is read first, then the file for the same range.
+            assert_eq!(a.wallets.detail.addresses.due.is_some(), changed);
+            if changed {
+                let count = |a: &App| a.sent.iter().filter(|(_, v)| v["export"] == true).count();
+                assert!(!poll(&mut a, &mut Tx::default()));
+                assert_eq!(count(&a), 1);
+                a.wallets.detail.addresses.due = None;
+                poll(&mut a, &mut Tx::default());
+                assert_eq!(count(&a), 2);
+                assert_eq!(a.sent.last().unwrap().1["index"], 1200);
+            }
             assert!(a.read(KIND).is_none());
+        }
+    }
+
+    /// A refresh, for example after a sync of Kassiber's own, reads the open list again. It
+    /// neither leaves the tab nor drops the typed search or an open export.
+    #[test]
+    fn a_refresh_keeps_the_list_its_search_and_an_open_export() {
+        let mut a = test_wallet();
+        scene(&mut a);
+        a.wallets.detail.addresses.input = TextEdit::new("7");
+        exposure::request(&mut a);
+        let keys = a.wallets.detail.addresses.exposure.as_mut().unwrap();
+        keys.filter = exposure::Filter::Reused;
+        let revision = keys.revision;
+        open(&mut a);
+        state(&mut a).to = TextEdit::new("33");
+        super::follow(&mut a);
+        // The list behind the open dialog is read as well.
+        let sent = a.sent.len();
+        assert!(super::super::poll(&mut a, &mut Tx::default()));
+        assert_eq!(a.sent.len(), sent + 2);
+        a.wallets.detail.addresses.due = Some(Instant::now());
+        // What was known about its keys belongs to the wallet as it was.
+        let keys = a.wallets.detail.addresses.exposure.as_ref().unwrap();
+        assert!(keys.revision > revision && !keys.ready());
+        assert!(keys.filter == exposure::Filter::Reused);
+        let d = &a.wallets.detail;
+        assert!(d.tab == Tab::Addresses && d.addresses.due.is_some());
+        assert_eq!(d.addresses.input.text, "7");
+        assert_eq!(d.addresses.export.as_ref().unwrap().to.text, "33");
+        a.prefs.privacy = crate::app::Privacy::HideAll;
+        super::follow(&mut a);
+        assert!(a.wallets.detail.addresses.export.is_none());
+    }
+
+    /// A file made before the wallet changed is not written, and is made again. A place being
+    /// chosen for it does not get a second picker beside it.
+    #[test]
+    fn a_file_of_the_wallet_as_it_was_is_made_again() {
+        for choosing in [false, true] {
+            let mut a = test_wallet();
+            scene(&mut a);
+            open(&mut a);
+            let s = state(&mut a);
+            s.prepared = Some(Rc::new(Prepared {
+                name: "old.csv".into(),
+                bytes: "old".into(),
+            }));
+            s.choosing = choosing;
+            super::follow(&mut a);
+            let s = state(&mut a);
+            assert!(s.prepared.is_none() && s.again);
+            assert_eq!((s.choosing, s.outdated), (choosing, choosing));
         }
     }
 

@@ -120,7 +120,14 @@ fn scoped_inspection_and_pair_do_not_touch_mirror_or_ai() {
     compare(&mut a);
     assert_eq!(a.sent.last().unwrap().1["review"]["collaborative"], true);
     deliver(&mut a, response());
-    assert!(a.provenance.mirror.origins.as_ref().unwrap().failed);
+    // An answer to something else: the coins are read again, and the picks stay for them.
+    let s = a.provenance.mirror.origins.as_ref().unwrap();
+    assert!(!s.failed && s.inventory.is_none() && s.outcome.is_none());
+    assert!(a.sent.last().unwrap().1.get("review").is_none());
+    deliver(&mut a, inventory());
+    let review = &a.sent.last().unwrap().1["review"];
+    assert_eq!(review["selected"], json!(["B:1", "A:0"]));
+    assert_eq!(review["collaborative"], true);
     assert_eq!(a.provenance.mirror.payload, Some(json!({"public":true})));
     assert!(a.sent.iter().all(|(kind, _)| kind == KIND));
 }
@@ -133,7 +140,6 @@ fn leaving_or_hiding_cannot_restore_an_old_inventory() {
         |a| a.prefs.privacy = Privacy::HideAll,
         |a| a.prefs.privacy = Privacy::HideAmounts,
         |a| book(a, "b"),
-        |a| a.book_generation += 1,
         |a| a.route = Route("/connections".into()),
     ] {
         let mut a = start();
@@ -219,7 +225,6 @@ fn a_completed_comparison_is_discarded_on_refresh_and_privacy_changes() {
         super::super::refresh as fn(&mut App),
         |a| a.prefs.privacy = Privacy::HideAmounts,
         |a| a.prefs.privacy = Privacy::HideAll,
-        |a| a.book_generation += 1,
         |a| a.route = Route("/connections".into()),
     ] {
         let mut a = start();
@@ -232,6 +237,58 @@ fn a_completed_comparison_is_discarded_on_refresh_and_privacy_changes() {
         assert!(a.provenance.mirror.origins.is_none());
         assert!(a.sent.iter().all(|(kind, _)| kind != KIND));
     }
+}
+
+/// A refreshed book, for example after a sync of Kassiber's own, never shows the old coins, and
+/// the comparison goes on with the same ones.
+#[test]
+fn a_refreshed_book_is_read_again_and_keeps_the_picked_coins() {
+    let mut a = start();
+    inspect(&mut a);
+    a.book_generation += 1;
+    deliver(&mut a, inventory());
+    assert!(
+        a.provenance
+            .mirror
+            .origins
+            .as_ref()
+            .unwrap()
+            .inventory
+            .is_none()
+    );
+    deliver(&mut a, inventory());
+    edit(&mut a, |s| {
+        s.toggle(1);
+        s.toggle(0);
+        s.picks[1].exposed = true;
+    });
+    let scope = a.expected_scope().to_string();
+    st(&mut a).mounted_for = Some(scope.clone());
+    st(&mut a).book = Some(scope);
+    a.book_generation += 1;
+    // As in the app: the page reads its report again at the same time.
+    let mut tx = rune::Tx::default();
+    for _ in 0..3 {
+        super::super::poll(&mut a, &mut tx);
+    }
+    assert!(a.provenance.mirror.loading);
+    assert!(
+        a.provenance
+            .mirror
+            .origins
+            .as_ref()
+            .unwrap()
+            .inventory
+            .is_none()
+    );
+    // One of the coins was spent meanwhile.
+    let mut newer = inventory();
+    newer["snapshot"] = json!("newer");
+    newer["holdings"].as_array_mut().unwrap().remove(1);
+    deliver(&mut a, newer);
+    let s = a.provenance.mirror.origins.as_ref().unwrap();
+    assert_eq!(s.picks.len(), 1);
+    assert!(s.picks[0].exposed && s.inventory.as_ref().unwrap().snapshot == "newer");
 }
 
 #[test]

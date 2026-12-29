@@ -18,7 +18,7 @@ use std::collections::HashSet;
 use rune::{Color, Cx, El, TextEdit, Tx, col, el, row, text};
 use serde_json::{Value, json};
 
-use crate::app::{App, Reply};
+use crate::app::{App, Reply, moved::Moved};
 use crate::custody::kit;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
@@ -105,6 +105,8 @@ pub struct State {
     plan_scope: String,
     /// The action's plan, awaiting the owner's explicit confirmation.
     pub confirm: Option<Confirm>,
+    /// How often that plan was made again for a changed book.
+    moved: Moved,
     /// The revision editor's component (`editingComponent`).
     pub editing: Option<Value>,
     pub creating: bool,
@@ -217,7 +219,14 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         }
         "custody.comps.act_apply" => {
             app.custody.comps.confirm = None;
-            let action = app.custody.comps.pending.take().map(|p| p.1);
+            let asked = app.custody.comps.pending.take();
+            let action = asked.as_ref().map(|p| p.1);
+            if changed(r)
+                && app.custody.comps.moved.again(true)
+                && let Some((id, action, args)) = asked
+            {
+                return plan(app, id, action, args);
+            }
             if r.error.is_some() {
                 app.custody.comps.action_error = Some(model::mutation_error(&r.error_detail));
                 return;
@@ -340,6 +349,11 @@ fn mutate(app: &mut App, c: &Value, action: Action) {
             json!({"action": "undo", "component_id": id, "reason": "desktop_custody_review_undo"})
         }
     };
+    app.custody.comps.moved = Moved::default();
+    plan(app, id, action, args);
+}
+
+fn plan(app: &mut App, id: String, action: Action, args: Value) {
     app.custody.comps.action_error = None;
     let mut send = args.clone();
     send["expected_scope"] = app.expected_scope();
@@ -354,6 +368,11 @@ fn mutate(app: &mut App, c: &Value, action: Action) {
     {
         app.custody.comps.pending = Some((id, action, args));
     }
+}
+
+/// The book moved on since the plan the user confirmed.
+fn changed(r: &Reply) -> bool {
+    crate::custody::unlink::common::is_stale(r.error_detail["code"].as_str())
 }
 
 /// The plan's input version, when the plan answers the action that was asked for this component.
@@ -1235,6 +1254,7 @@ fn confirm_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 "review:swap.components.confirmAction.description.{key}"
             ))),
         ))
+        .children((!c.applying).then(|| st(app).moved.note(tk)).flatten())
         .child(facts)
         .child(body)
         .child(footer);
@@ -1610,6 +1630,40 @@ mod tests {
         // A second press while it applies sends nothing more.
         confirm_action(&mut app);
         assert_eq!(sent(&app, "ui.transfers.components.apply"), 1);
+    }
+
+    /// The book moved on after the owner confirmed: the action is planned again and shown, and
+    /// only a new press applies it.
+    #[test]
+    fn a_plan_the_book_moved_under_is_made_again_and_waits_for_a_new_press() {
+        let mut app = quiet_app();
+        mutate(&mut app, &json!({"id": "comp-1"}), Action::Supersede);
+        let planned = reply(supersede_plan("comp-1"));
+        on_reply(&mut app, "custody.comps.act_plan", &planned);
+        let mut stale = reply(Value::Null);
+        stale.error = Some("The review changed".into());
+        stale.error_detail = json!({"code": "custody_review_plan_stale"});
+        for round in 1..=4 {
+            confirm_action(&mut app);
+            assert_eq!(sent(&app, "ui.transfers.components.apply"), round);
+            on_reply(&mut app, "custody.comps.act_apply", &stale);
+            assert!(app.custody.comps.confirm.is_none());
+            if round == 4 {
+                break;
+            }
+            on_reply(&mut app, "custody.comps.act_plan", &planned);
+            let s = &app.custody.comps;
+            assert!(s.moved.replaced && s.action_error.is_none());
+            assert!(!s.confirm.as_ref().unwrap().applying);
+        }
+        let error = app.custody.comps.action_error.as_deref();
+        let changed = t("review:swap.components.form.previewChanged");
+        assert_eq!(
+            error,
+            Some(&*changed),
+            "said in words, after three attempts"
+        );
+        assert_eq!(sent(&app, "ui.transfers.components.plan"), 4);
     }
 
     #[test]

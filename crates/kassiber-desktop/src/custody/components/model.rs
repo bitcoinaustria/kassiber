@@ -1495,7 +1495,9 @@ pub fn mutation_error(error_detail: &Value) -> String {
         return t("review:swap.components.backendError.unexpected");
     }
     let code = error_detail["code"].as_str().unwrap_or("");
-    let base = if BACKEND_ERRORS.contains(&code) {
+    let base = if crate::custody::unlink::common::is_stale(Some(code)) {
+        t("review:swap.components.form.previewChanged")
+    } else if BACKEND_ERRORS.contains(&code) {
         t(&format!("review:swap.components.backendError.{code}"))
     } else {
         let c = if code.is_empty() {
