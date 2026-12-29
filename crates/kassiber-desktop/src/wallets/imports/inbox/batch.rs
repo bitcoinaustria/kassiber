@@ -1000,6 +1000,23 @@ fn planned(app: &mut App, r: &Reply) {
     let st = &mut app.wallets.imports.inbox;
     match (plan, st.before.take()) {
         (Some(plan), _) => {
+            // A local time may have stopped the first scan before the first bad number.
+            // Only the new plan for the same file can enable its correction action.
+            if let Some(preview) = &mut st.preview
+                && let Some(files) = r.data["files"].as_array()
+            {
+                for item in &mut preview.files {
+                    if item.reason == "choose_timezone" && plan.about.contains(&item.index) {
+                        item.can_repair =
+                            files.get(item.index.saturating_sub(1)).is_some_and(|file| {
+                                file["index"] == item.index
+                                    && file["format"] == item.format
+                                    && file["digest"].as_str() == item.digest.as_deref()
+                                    && file["can_repair"] == true
+                            });
+                    }
+                }
+            }
             st.plan = Some(plan);
             if let Some(index) = open_columns
                 && let Some(item) = st.item(index)
