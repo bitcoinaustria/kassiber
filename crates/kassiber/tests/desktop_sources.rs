@@ -1002,7 +1002,7 @@ fn an_exchange_that_is_due_is_read_quietly_until_its_key_is_refused() {
     assert!(due(&mut daemon));
     // The same for another account since then, until the user synced it.
     desk.change(&format!(
-        "INSERT INTO settings(key,value) VALUES('wallet_service_changed.{wallet}','2999-01-01T00:00:00Z')"
+        "INSERT INTO settings(key,value) VALUES('wallet_service_changed.{wallet}','{PREVIOUS_SYNC}')"
     ));
     assert!(!due(&mut daemon));
     desk.change("DELETE FROM settings WHERE key LIKE 'wallet_service_changed.%'");

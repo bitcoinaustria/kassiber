@@ -496,11 +496,12 @@ fn gains_a_service(kind: &str, old: &Value, new: &Value) -> bool {
 }
 
 /// SQL: the wallet `w` reads another store, node or account than at its last
-/// sync, `synced`. The first contact with that one is the user's own.
+/// sync, `synced`: that one is still the last from before the change. The
+/// first contact with the new one is the user's own.
 pub(crate) fn service_changed(synced: &str) -> String {
     format!(
         "EXISTS(SELECT 1 FROM settings c WHERE c.key='wallet_service_changed.'||w.id
-         AND julianday(c.value)>=julianday({synced}))"
+         AND c.value={synced})"
     )
 }
 
@@ -513,7 +514,7 @@ fn refresh(conn: &Connection, w: &Wallet, new: &Value, key_change: bool) -> Resu
         conn.execute(
             "INSERT INTO settings(key,value) VALUES('wallet_service_changed.'||?1,?2)
              ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            params![w.id, now(conn)?],
+            params![w.id, w.config["last_synced_at"].as_str()],
         )
         .map_err(database_error)?;
     }
