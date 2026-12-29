@@ -205,3 +205,39 @@ impl Daemon {
             .inspect_err(|_| self.preparations.cancel())
     }
 }
+
+#[test]
+fn locking_drops_the_private_result_even_if_sync_cleanup_fails() {
+    use kassiber_runtime::store::BookStore;
+    use std::sync::Arc;
+
+    let store = Arc::new(kassiber_runtime::fake::FakeStore::new(Default::default()));
+    let config = crate::DaemonConfig {
+        build: kassiber_runtime::BuildInfo {
+            version: "synthetic",
+            channel: None,
+            commit: None,
+        },
+        bootstrap: store.bootstrap(&Default::default()).unwrap(),
+    };
+    let mut daemon = Daemon::new(store, config, crate::Output::new(Box::new(std::io::sink())));
+    let mut input = crate::Input::new(crate::spawn_reader(Box::new(std::io::empty())));
+    for kind in ["daemon.lock", "daemon.shutdown"] {
+        let (send, result) = mpsc::channel();
+        daemon.proof_preview = Some(Preview {
+            id: s("prep"),
+            scope: BookContext::default(),
+            revision: "original".into(),
+            kind: "ui.reports.export_pdf",
+            options: dict([("proof", Value::Bool(true))]),
+            result,
+        });
+        daemon.freshness_requests.fail_after_reply();
+        let request = dict([("kind", s(kind))]);
+        assert!(matches!(daemon.handle(&request, &mut input),
+        Err(crate::Failure::App(error)) if error.code == "project_in_use"));
+        // Reopening changes the revision, so a stale Save alone would also
+        // pass with a private result still in the daemon's queue.
+        assert!(send.send(Err(stale())).is_err(), "{kind}");
+    }
+}
