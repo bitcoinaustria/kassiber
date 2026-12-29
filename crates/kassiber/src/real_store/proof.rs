@@ -406,6 +406,25 @@ fn prove_report<'a>(
         )?;
         Ok((baseline, pending))
     })?;
+    // Let the black-box harness hold a rendered report until it submits
+    // Save, cancellation or lock. No transaction is open at this point.
+    #[cfg(feature = "test-harness")]
+    if let Some(release) = std::env::var_os("KASSIBER_RUST_TEST_PROOF_WAIT_RELEASE") {
+        use std::time::{Duration, Instant};
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !Path::new(&release).exists() {
+            if stop() {
+                return Err(stopped());
+            }
+            if Instant::now() >= deadline {
+                return Err(AppError::new(
+                    "internal_error",
+                    "Test proof barrier timed out",
+                ));
+            }
+            std::thread::park_timeout(Duration::from_millis(5));
+        }
+    }
     let statement = Statement::Report {
         code: pending.code().into(),
         year,
