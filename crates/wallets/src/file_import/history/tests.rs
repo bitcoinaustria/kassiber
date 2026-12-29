@@ -319,6 +319,31 @@ fn swap_references_and_leg_ids_follow_the_account_across_reordered_exports() {
 }
 
 #[test]
+fn reported_wallets_scope_history_without_exposing_their_names() {
+    let standard = "Date,Type,Sending Wallet,Receiving Wallet,Sent Amount,Sent Currency,Received Amount,Received Currency,Fee Amount,Fee Currency\n2024-01-03,trade,private-A,private-A,2000,USDC,1,ETH,0.01,BNB\n";
+    let bulk = "Date (UTC),Type,From Wallet ID,To Wallet ID,From Amount,From Currency,To Amount,To Currency,Fee Amount,Fee Currency,Deleted\n2024-01-03,trade,private-A,private-A,2000,USDC,1,ETH,0.01,BNB,false\n";
+    let coinomi = "AccountName,Value,Symbol,Fees,InternalTransfer,TransactionID,Time(ISO8601-UTC)\nprivate-A,-1.01,BTC,0.01,false,ref,2024-01-03T10:00:00Z\n";
+    for (source, csv) in [
+        (Source::Koinly, standard),
+        (Source::Koinly, bulk),
+        (Source::Coinomi, coinomi),
+    ] {
+        let first = read(source, csv).unwrap();
+        let second = read(source, &csv.replace("private-A", "private-B")).unwrap();
+        assert_eq!(first.len(), if source == Source::Koinly { 3 } else { 1 });
+        for (a, b) in first.iter().zip(&second) {
+            assert_ne!(a.data["txid"], b.data["txid"]);
+            assert!(!a.data.to_string().contains("private-A"));
+            assert_eq!(a.data["counterparty"], source.label());
+        }
+        assert!(read(source, &csv.replace("private-A", "")).is_err());
+        if source == Source::Koinly {
+            assert!(read(source, &csv.replacen("private-A", "private-B", 1)).is_err());
+        }
+    }
+}
+
+#[test]
 fn exact_amounts_and_conflicting_rows() {
     let parse = |row: &str| {
         read(Source::BittyTax,&format!("Type,Buy Quantity,Buy Asset,Sell Quantity,Sell Asset,Fee Quantity,Fee Asset,Wallet,Timestamp\n{row},Wallet,2024-01-03T10:00:00Z\n"))

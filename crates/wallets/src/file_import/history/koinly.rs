@@ -37,8 +37,8 @@ pub(super) const PROVIDER: Provider = Provider {
 
 fn decode(r: &Input<'_>) -> Checked<Event> {
     let mut label = r.key("type");
+    let bulk = r.has("date (utc)");
     let pair = paired::Pair::read(r, {
-        let bulk = r.has("date (utc)");
         if r.has("date") == bulk {
             return Err(DATE);
         }
@@ -72,5 +72,19 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
             )
         }
     })?;
-    pair.event(&label, "")
+    let (from, to) = if bulk {
+        (r.get("from wallet id"), r.get("to wallet id"))
+    } else {
+        (r.get("sending wallet"), r.get("receiving wallet"))
+    };
+    if !from.is_empty() && !to.is_empty() && from != to {
+        return Err(ACCOUNT);
+    }
+    let wallet = match (&pair.incoming, &pair.outgoing) {
+        (Some(_), None) => to,
+        (None, Some(_)) => from,
+        _ if from.is_empty() => to,
+        _ => from,
+    };
+    pair.event(&label, &account_key(wallet)?)
 }
