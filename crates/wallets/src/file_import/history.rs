@@ -624,56 +624,57 @@ pub(super) fn identify(
     data["fiat_rate"] = Json::Null;
     if data.get("swap_ref").is_none() {
         let id = data["txid"].as_str().unwrap_or_default();
-        let stable = if id.is_empty() {
-            mark
+        let (stable, count) = if id.is_empty() {
+            let count = counts.entry(mark.clone()).or_default();
+            *count += 1;
+            (mark, *count)
         } else {
-            tax_platform::sha256(&json!([role, evidence["Exchange"], id]).to_string())
+            // parse rejects repeated account references. Keep the existing
+            // :1 spelling independently of a partial export's row order.
+            let stable = tax_platform::sha256(&json!([role, evidence["Exchange"], id]).to_string());
+            (stable, 1)
         };
-        let count = counts.entry(stable.clone()).or_default();
-        *count += 1;
         data["txid"] = json!(format!("{}:{stable}:{count}", source.name()));
     }
     Ok(())
 }
 
-/// An execution or an explicit transaction output can distinguish equal
-/// movements at one instant. A bare transaction hash cannot identify an output.
-pub(super) enum Reference {
-    Execution(String),
-    Output(String),
+/// Only compare references in the same provider's namespace. A later
+/// valuation can replace pricing_external_ref without changing the export.
+pub(super) struct Reference {
+    source: Source,
+    id: String,
+    output: Option<u32>,
 }
 
 impl Reference {
     pub(super) fn of(fields: &super::Fields) -> Option<Self> {
-        let id = super::string(fields, "pricing_external_ref");
-        if id.is_empty() {
-            return None;
-        }
-        match super::string(fields, "kind").as_str() {
-            "swap" | "fee" => Some(Self::Execution(id)),
-            "buy" | "sell" if super::string(fields, "external_id").starts_with("history_") => {
-                Some(Self::Execution(id))
-            }
-            "deposit"
-                if super::string(fields, "external_id").starts_with("history_gemini:")
-                    && Self::indexed(&id) =>
-            {
-                Some(Self::Output(id))
-            }
-            _ => None,
-        }
+        let external = super::string(fields, "external_id");
+        let (prefix, _) = external.split_once(':')?;
+        let source = by_name(prefix.trim_end_matches("-swap"))?;
+        let raw: Json = serde_json::from_str(&super::string(fields, "raw_json")).ok()?;
+        let id = raw["Tx-ID"].as_str()?.trim();
+        // A bare Gemini credit can be any output of the same transaction.
+        // Only two explicit indices can distinguish credits under one hash.
+        let (id, output) = if source == Source::Gemini && raw["Type"] == "deposit" {
+            id.rsplit_once(':')
+                .and_then(|(hash, index)| Some((hash, Some(index.parse::<u32>().ok()?))))
+                .unwrap_or((id, None))
+        } else {
+            (id, None)
+        };
+        (!id.is_empty()).then(|| Self {
+            source,
+            id: id.to_owned(),
+            output,
+        })
     }
 
-    fn indexed(id: &str) -> bool {
-        id.rsplit_once(':')
-            .is_some_and(|(hash, index)| !hash.is_empty() && index.parse::<u32>().is_ok())
-    }
-
-    pub(super) fn distinct(&self, prior: &str) -> bool {
-        match self {
-            Self::Execution(id) => !prior.is_empty() && prior != id,
-            Self::Output(id) => Self::indexed(prior) && prior != id,
-        }
+    pub(super) fn distinct(a: Option<&Self>, b: Option<&Self>) -> bool {
+        a.zip(b).is_some_and(|(a, b)| {
+            a.source == b.source
+                && (a.id != b.id || a.output.zip(b.output).is_some_and(|(x, y)| x != y))
+        })
     }
 }
 

@@ -43,7 +43,7 @@ fn decode(r: &Input<'_>) -> Checked<Event> {
             };
             let net_amount = trades::money(r.get("net amount"), unit)?;
             let amount = trades::money(r.get("amount"), unit)?;
-            let fee = trades::money(r.get("fee"), unit)?;
+            let fee = trades::money(unsigned(r.get("fee")).map_err(|_| FEE)?, unit)?;
             let check = river::arithmetic(
                 &decimal(amount)?,
                 &decimal(fee)?,

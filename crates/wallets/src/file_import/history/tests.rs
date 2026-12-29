@@ -288,6 +288,39 @@ fn history_sign_checks_precede_magnitude_conversion() {
 }
 
 #[test]
+fn cashapp_fees_and_coincorner_receipt_totals_preserve_their_signs() {
+    let buy="Date,Transaction ID,Transaction Type,Currency,Amount,Fee,Net Amount,Asset Type,Asset Amount,Status\n2024-01-03 12:00:00 EST,example,Bitcoin Buy,USD,-$20000,$1,-$20001,BTC,1,COMPLETE\n";
+    let sell = buy
+        .replace("Buy", "Sell")
+        .replace("-$20000", "$20000")
+        .replace("-$20001", "$19999")
+        .replace("BTC,1", "BTC,-1");
+    for row in [buy, &sell] {
+        assert!(read(Source::CashApp, row).is_ok());
+        for fee in ["-$1", "$-1", "-1"] {
+            assert!(read(Source::CashApp, &row.replace("$1,", &format!("{fee},"))).is_err());
+        }
+    }
+    let receipt="Date & Time,Type,Tx ID,Gross,Gross Currency,Fee,Fee Currency,Net,Net Currency,Balance Currency\n2024-01-03,Receive,example,1,BTC,0.01,BTC,0.99,BTC,BTC";
+    assert!(read(Source::CoinCorner, receipt).is_ok());
+    assert!(read(Source::CoinCorner, &receipt.replace("0.99", "-0.99")).is_err());
+}
+
+#[test]
+fn explicit_ids_are_unique_per_account_and_stable_in_partial_exports() {
+    let header =
+        "Filled Time,Order ID,Symbol,Side,Filled Amount,Filled Volume,Fee,Fee Currency,Tax";
+    let first = "2024-01-03 12:00:00,A,BTC-EUR,SELL,1,2000,0.01,EUR,0";
+    let second = "2024-01-03 12:01:00,B,BTC-EUR,SELL,2,4000,0.02,EUR,0";
+    let parse = |rows: &str| read(Source::KuCoin, &format!("{header}\n{rows}\n"));
+    let both = parse(&format!("{first}\n{second}")).unwrap();
+    assert_eq!(both[1].data["txid"], parse(second).unwrap()[0].data["txid"]);
+    assert_ne!(both[0].data["txid"], both[1].data["txid"]);
+    let repeated = second.replace(",B,", ",A,");
+    assert!(parse(&format!("{first}\n{repeated}")).is_err());
+}
+
+#[test]
 fn every_signature_has_a_working_example() {
     let mut missing = signatures().collect::<Vec<_>>();
     for sample in history_samples::SAMPLES {
