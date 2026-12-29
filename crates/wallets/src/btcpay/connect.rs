@@ -35,7 +35,10 @@ pub struct Instance {
 }
 
 /// Revokes the action's grant when the action ends, however it ends.
-pub struct Grant(pub Consent, Option<crate::scan::Watch>);
+pub struct Grant(
+    pub Consent,
+    #[expect(dead_code, reason = "watches until the grant ends")] Option<crate::scan::Watch>,
+);
 
 impl Drop for Grant {
     fn drop(&mut self) {
