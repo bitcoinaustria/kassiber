@@ -882,6 +882,8 @@ Received and sent amounts can carry a fiat or crypto unit. An invalid amount
 on either side blocks the row, even in a one-row export.
 For a BTC/EUR purchase the received side is BTC and the sent side is EUR.
 A sale reverses those sides. The pair, currency and amounts must agree.
+If the fee has no unit, the matcher asks which side paid it. Answering
+whether the amount includes the fee does not settle its currency.
 A price of 60 EUR per mBTC values 10 mBTC at 600 EUR. If a sale includes
 a crypto fee in the amount sent, the execution price applies only to the
 quantity sold. Conflicting denominations in an amount or fee block the row.

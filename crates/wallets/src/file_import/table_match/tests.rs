@@ -417,6 +417,52 @@ fn many_status_questions_keep_first_seen_order_and_late_counts() {
 }
 
 #[test]
+fn sided_fees_need_a_unit_before_inclusion_can_settle_them() {
+    for (columns, cells, coin) in [
+        ("Received BTC,Sent EUR", "Buy,0.1,6000", "BTC"),
+        ("Received EUR,Sent ETH", "Sell,6000,2", "ETH"),
+        ("Received,Sent,Pair", "Buy,0.1,6000,BTC/EUR", "BTC"),
+    ] {
+        let csv = format!("Date,Type,{columns},Fee\n2025-01-01,{cells},0.01\n");
+        let open = answered(&csv, "amount_includes_fee", json!(false));
+        assert_eq!(questions(&open), ["unit"], "{open}");
+        assert_eq!(booked(&open, "status"), ["open"]);
+        let question = &open["questions"][0];
+        let choices = question["options"].as_array().unwrap();
+        for unit in ["EUR", coin] {
+            assert!(choices.contains(&json!(unit)));
+            let mut plan = open["plan"].clone();
+            plan["columns"][question["column"].as_u64().unwrap() as usize]["unit"] = json!(unit);
+            let ready = ask(&csv, plan, &euro());
+            assert_eq!(booked(&ready, "status"), ["ready"], "{ready}");
+            assert_eq!(booked(&ready, "fee_asset"), [unit]);
+        }
+    }
+    let csv = "Date,Type,Received BTC,Sent EUR,Fee EUR\n2025-01-01,Buy,0.1,6000,0.01\n";
+    let ready = answered(csv, "amount_includes_fee", json!(false));
+    assert_eq!(booked(&ready, "total"), ["6000.01"]);
+}
+
+#[test]
+fn summary_words_do_not_hide_epoch_dated_transactions() {
+    let csv = "Note,Timestamp,Type,Amount BTC\nBalance adjustment,1735689600,Deposit,0.01\nTotal return,1735776000000,Deposit,0.02\nBalance,,,0.03\n";
+    let found = suggest(csv);
+    assert_eq!(booked(&found, "status"), ["ready", "ready", "skipped"]);
+    assert_eq!(
+        booked(&found, "date")[..2],
+        ["2025-01-01T00:00:00Z", "2025-01-02T00:00:00Z"]
+    );
+}
+
+#[test]
+fn non_ascii_offsets_only_invalidate_their_own_row() {
+    let csv = "Date,Type,Amount BTC\n2025-01-01 10:00+01:00,Deposit,0.01\n2025-01-01 10:00+٠١:٠٠,Deposit,0.02\n2025-01-01 10:00-0100,Deposit,0.03\n";
+    let preview = suggest(csv);
+    assert_eq!(booked(&preview, "status"), ["ready", "error", "ready"]);
+    assert_eq!(booked(&preview, "reason")[1], "date");
+}
+
+#[test]
 fn invalid_epoch_bytes_only_affect_their_own_row() {
     let result = suggest("Date,Type,Amount BTC\n2025-01-01,Deposit,0.01\n123456789€x,Deposit,0.03\n2025-01-03,Deposit,0.02\n");
     assert_eq!(booked(&result, "status"), ["ready", "error", "ready"]);

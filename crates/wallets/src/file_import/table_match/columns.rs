@@ -15,6 +15,8 @@ pub(super) enum Unit {
     Coins,
     /// The same currency as the row's total: likewise.
     Money,
+    /// Received and sent columns can describe a transfer or a trade.
+    Sides,
     /// Asked: the choices, and the likely one.
     Open(Vec<String>, Option<String>),
     #[default]
@@ -932,6 +934,8 @@ impl Columns {
                 Unit::Is(unit)
             } else if symbols {
                 Unit::Row(None)
+            } else if amount.is_none() {
+                Unit::Sides
             } else if money.is_none() {
                 Unit::Coins
             } else if rows.is_empty() || (fee_money && !fee_coins) {
