@@ -97,6 +97,56 @@ fn py_str_value(value: &Value) -> Value {
 /// `_broker_event_error(event)`.
 fn broker_event_error(event: &Value) -> AppError {
     let code = field(event, "code");
+    // These are protocol categories, never diagnostics supplied by Claude.
+    // Preserve the distinction between signing in and lacking access.
+    for (wire, app_code, message, hint) in [
+        (
+            "claude_auth",
+            "ai_auth_failed",
+            "Claude Code could not authenticate.",
+            "Check Claude Code’s login and run Check models again.",
+        ),
+        (
+            "claude_access",
+            "ai_access_denied",
+            "Claude denied access to this request.",
+            "Check the account and plan or switch models.",
+        ),
+        (
+            "claude_rate_limit",
+            "ai_rate_limited",
+            "Claude reached a usage limit.",
+            "Wait for the limit to reset or switch models.",
+        ),
+        (
+            "claude_model",
+            "ai_model_unavailable",
+            "Claude could not find this model or endpoint.",
+            "Choose another model or check the endpoint.",
+        ),
+        (
+            "claude_context",
+            "ai_context_limit",
+            "The request exceeds Claude’s context limit.",
+            "Shorten the message or start a new chat.",
+        ),
+        (
+            "claude_unavailable",
+            "ai_unavailable",
+            "Claude is temporarily unavailable.",
+            "Try again later or switch models.",
+        ),
+        (
+            "claude_failed",
+            "ai_provider_failed",
+            "Claude did not complete the response.",
+            "Check the provider and try again.",
+        ),
+    ] {
+        if code.is(wire) {
+            return AppError::new(app_code, message).with_hint(hint);
+        }
+    }
     if code.is("authentication_required") {
         let hint = field(event, "hint");
         return AppError::new(
@@ -1066,6 +1116,25 @@ impl Drop for Watchdog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_failures_are_distinct_and_ignore_untrusted_diagnostics() {
+        for (wire, code) in [
+            ("claude_auth", "ai_auth_failed"),
+            ("claude_access", "ai_access_denied"),
+            ("claude_model", "ai_model_unavailable"),
+            ("claude_rate_limit", "ai_rate_limited"),
+            ("claude_unavailable", "ai_unavailable"),
+            ("claude_failed", "ai_provider_failed"),
+        ] {
+            let error = broker_event_error(&dict([
+                ("code", s(wire)),
+                ("message", s("private diagnostic")),
+            ]));
+            assert_eq!(error.code, code);
+            assert!(!format!("{error:?}").contains("private diagnostic"));
+        }
+    }
 
     #[test]
     fn only_inline_image_data_reaches_the_broker() {

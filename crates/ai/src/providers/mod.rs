@@ -783,6 +783,23 @@ fn unavailable_secret(
         .retryable(true)
 }
 
+/// A restored book's foreign ref is displayed as unavailable with local
+/// identifiers. Only retry or move an exact match against the original row.
+pub(crate) fn matches_native_ref(
+    conn: &Connection,
+    name: &str,
+    store: &str,
+    state: &str,
+) -> Result<bool, AppError> {
+    let (service, account) = secret_ref_namespace(conn, name)?;
+    exists(
+        conn,
+        "SELECT 1 FROM ai_provider_secret_refs WHERE provider_name = ?
+         AND store_id = ? AND service = ? AND account = ? AND state = ?",
+        &[name, store, &service, &account, state],
+    )
+}
+
 /// `get_ai_provider_api_key_for_use(provider, conn=..., secret_resolver=...)`.
 pub fn api_key_for_use(
     provider: &Value,
@@ -814,13 +831,14 @@ pub fn api_key_for_use(
             format!("AI provider '{name}' secret is not available")
         }
     };
-    if state != "ok" {
-        if let Some(conn) = conn {
-            if has_name && state == "unavailable" {
-                mark_secret_ref_state(conn, &name, &state)?;
-                commit(conn)?;
-            }
+    // An explicit use can retry after an approval timeout or a restored key.
+    let retry = match (conn, state.as_str(), resolver.is_some()) {
+        (Some(conn), "unavailable" | "missing", true) => {
+            matches_native_ref(conn, &name, &store, &state)?
         }
+        _ => false,
+    };
+    if state != "ok" && !retry {
         let reference = secret_ref_for_error(provider);
         return Err(AppError::new("secret_ref_unavailable", message(false))
             .with_hint("Open Settings -> AI providers and re-enter or repair the provider API key.")
@@ -855,6 +873,10 @@ pub fn api_key_for_use(
             }
             Ok(secret) => {
                 if let Some(secret) = secret.and_then(|secret| str_or_none(&s(secret))) {
+                    if let Some(conn) = conn.filter(|_| retry) {
+                        mark_secret_ref_state(conn, &name, "ok")?;
+                        commit(conn)?;
+                    }
                     return Ok(Some(secret));
                 }
                 "missing"
@@ -1625,7 +1647,11 @@ pub fn update(conn: &Connection, name: &str, updates: Update) -> Result<Value, A
         } else if present(&updates.api_key) {
             upsert_secret_ref(conn, &name, SECRET_STORE_INLINE, "ok", None, None)?;
         }
-        if base_changed || clear.contains("api_key") || present(&updates.api_key) {
+        if base_changed
+            || merged_kind != row_kind
+            || clear.contains("api_key")
+            || present(&updates.api_key)
+        {
             // What the last check found belongs to the old endpoint or key.
             checks::clear(conn, &name)?;
         }
@@ -1706,16 +1732,24 @@ pub fn set_api_key(
     let name = normalize_name_text(name)?;
     require_row(conn, &name)?;
     let key = api_key.and_then(|key| str_or_none(&s(key)));
-    let state = if key.is_some() { "ok" } else { "missing" };
-    atomically(conn, || {
-        conn.execute(
-            "UPDATE ai_providers SET api_key = ?, updated_at = ? WHERE name = ?",
-            params![key, now_iso(), name],
-        )
-        .map_err(database_error)?;
-        upsert_secret_ref(conn, &name, SECRET_STORE_INLINE, state, None, None).map(drop)
-    })?;
+    atomically(conn, || stage_inline_key(conn, &name, key.as_deref()))?;
     get(conn, &name)
+}
+
+/// Within the caller's write transaction. A storage move must still be
+/// able to roll back both changes if the OS refuses deletion.
+pub(crate) fn stage_inline_key(
+    conn: &Connection,
+    name: &str,
+    key: Option<&str>,
+) -> Result<(), AppError> {
+    let state = if key.is_some() { "ok" } else { "missing" };
+    conn.execute(
+        "UPDATE ai_providers SET api_key = ?, updated_at = ? WHERE name = ?",
+        params![key, now_iso(), name],
+    )
+    .map_err(database_error)?;
+    upsert_secret_ref(conn, name, SECRET_STORE_INLINE, state, None, None).map(drop)
 }
 
 /// `set_db_ai_provider_native_secret_ref(conn, name, ...)`.

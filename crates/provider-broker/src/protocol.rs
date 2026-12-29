@@ -59,12 +59,22 @@ impl fmt::Display for ProviderId {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BrokerFailure {
     message: String,
+    category: Option<ErrorCode>,
 }
 
 impl BrokerFailure {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            category: None,
+        }
+    }
+
+    // A fixed category can cross the broker boundary without provider text.
+    pub(crate) fn classified(code: ErrorCode, message: &'static str) -> Self {
+        Self {
+            message: message.into(),
+            category: Some(code),
         }
     }
 
@@ -484,6 +494,13 @@ pub enum ErrorCode {
     MissingExecutable,
     AuthenticationRequired,
     ProviderError,
+    ClaudeAuth,
+    ClaudeAccess,
+    ClaudeRateLimit,
+    ClaudeModel,
+    ClaudeUnavailable,
+    ClaudeContext,
+    ClaudeFailed,
 }
 
 /// `BrokerEvent`: one JSONL line on stdout. Fields keep the TypeScript
@@ -828,7 +845,7 @@ pub fn error_code(message: &str) -> ErrorCode {
 /// message, or a fixed message and hint when the provider wants a login.
 pub fn error_event(failure: &BrokerFailure) -> Event {
     let message = safe_error_message(failure.message());
-    let code = error_code(&message);
+    let code = failure.category.unwrap_or_else(|| error_code(&message));
     let authentication = code == ErrorCode::AuthenticationRequired;
     Event::Error {
         code,

@@ -116,14 +116,17 @@ origin: moving the provider to another host drops it.
 **Discovery only on request.** The model list is read only when you start
 it: **Test & discover** or **Refresh models** in Settings
 (`ai.test_connection`, `ai.list_models` with `refresh`), or
-`kassiber ai models` and `kassiber ai providers test` in the CLI. Adding,
-editing, listing or showing the provider, opening Settings, launch and idle
-contact nothing. Testing a saved CLI proxy at its own address, a refresh,
-and `kassiber ai models` keep the list as the provider's saved model check
-(`ai_provider_checks`, kind `models`), bound to the current base URL and
-cleared by a new key or address, as for every provider. Testing values that
-are not saved yet returns the list without storing it. The wizard then
-refreshes once after saving, as part of the same setup.
+`kassiber ai models` and `kassiber ai providers test` in the CLI. The desktop
+also refreshes once when you save a new proxy or change its address, kind to
+CLI proxy, or key. If that check fails, the form shows the error and Save
+retries the check on the existing row. Viewing providers, opening Settings,
+launch and idle contact nothing.
+
+A check of the saved proxy at its saved address keeps the model list in
+`ai_provider_checks`. A test with a typed key returns its own list with
+`models_saved: false`, even at that same address. Changing the address,
+provider kind or key clears the previous check. Editing the display name,
+notes, default model or permissions preserves it.
 
 **Each model's format.** Kassiber annotates every listed model with the
 format it is spoken in:

@@ -264,6 +264,19 @@ fn is_private(host: &str) -> bool {
         .any(|s| host.ends_with(s))
 }
 
+/// Only disclose the configured host, without credentials or URL parameters.
+fn claude_destination(gateway: Option<&str>) -> Where {
+    match gateway {
+        None => Where::Vendor("Anthropic".into()),
+        Some(url) => url_host(url)
+            .filter(|host| {
+                host.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".-:".contains(&b))
+            })
+            .map_or(Where::Remote, Where::Vendor),
+    }
+}
+
 /// The vendor an off-device host belongs to.
 fn vendor(host: &str) -> Option<&'static str> {
     const KNOWN: [(&str, &str); 12] = [
@@ -289,7 +302,10 @@ fn vendor(host: &str) -> Option<&'static str> {
 /// `Where` a provider sends prompts.
 pub fn where_prompts_go(p: &Provider) -> Where {
     match native_runtime(&p.base_url) {
-        Some("claude") => return Where::Vendor("Anthropic".into()),
+        Some("claude") => {
+            let gateway = std::env::var("ANTHROPIC_BASE_URL");
+            return claude_destination(gateway.as_deref().ok());
+        }
         Some("codex") => return Where::Vendor("OpenAI".into()),
         Some("copilot") => return Where::Vendor("GitHub".into()),
         Some("opencode") => return Where::OpenCode,
@@ -801,9 +817,12 @@ mod tests {
             Where::Vendor("api.example.com".into())
         );
         assert_eq!(
-            where_prompts_go(&provider("claude", "claude-cli://default", "remote")),
-            Where::Vendor("Anthropic".into())
+            claude_destination(Some(
+                "https://user:pass@gateway.example.com:8443/path?q=secret"
+            )),
+            Where::Vendor("gateway.example.com".into())
         );
+        assert_eq!(claude_destination(None), Where::Vendor("Anthropic".into()));
         assert_eq!(
             where_prompts_go(&provider("oc", "opencode-cli://default", "remote")),
             Where::OpenCode

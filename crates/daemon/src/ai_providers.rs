@@ -11,9 +11,7 @@ use kassiber_envelope::{success, AppError};
 use kassiber_pyjson::Value;
 use kassiber_runtime::store::AiSurface;
 
-use crate::control::{
-    secret_store_request, BridgeError, SecretStoreRequest, SECRET_STORE_BRIDGE_TIMEOUT,
-};
+use crate::control::{secret_store_request, secret_store_timeout, BridgeError, SecretStoreRequest};
 use crate::input::Input;
 use crate::output::{with_request_id, Output, RequestId};
 use crate::{Daemon, Failure, Handled};
@@ -46,12 +44,7 @@ impl kassiber_ai::service::Host for Host<'_> {
             account,
             secret,
         };
-        match secret_store_request(
-            &self.output,
-            self.input,
-            &request,
-            SECRET_STORE_BRIDGE_TIMEOUT,
-        ) {
+        match secret_store_request(&self.output, self.input, &request, secret_store_timeout(op)) {
             Ok(data) => Ok(data),
             Err(BridgeError::App(error)) => Err(error),
             Err(BridgeError::Closed(_)) => {

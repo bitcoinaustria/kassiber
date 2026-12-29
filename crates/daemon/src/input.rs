@@ -240,6 +240,13 @@ impl Input {
     pub fn defer(&mut self, chunk: Chunk) {
         self.deferred.push_back(chunk);
     }
+
+    pub fn deferred_lines(&self) -> impl Iterator<Item = &str> {
+        self.deferred.iter().filter_map(|chunk| match chunk {
+            Chunk::Text(line) => Some(line.as_str()),
+            _ => None,
+        })
+    }
 }
 
 #[cfg(test)]

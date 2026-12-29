@@ -62,6 +62,13 @@ pub fn notices(v: &Value) -> Vec<String> {
 
 /// `aiChatStatusLabel`.
 pub fn status_label(data: &Value) -> String {
+    if data["phase"] == "reading_credential" {
+        return crate::i18n::t(if cfg!(target_os = "macos") {
+            "assistant:message.readingKeychain"
+        } else {
+            "assistant:message.readingKey"
+        });
+    }
     if let Some(l) = data["label"]
         .as_str()
         .map(str::trim)

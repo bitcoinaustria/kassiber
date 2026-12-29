@@ -5,7 +5,8 @@
 //! `secret-store-<n>` request id; the supervisor answers on stdin with
 //! `supervisor.ai_secret_store.response` and the same id. Lines that arrive
 //! meanwhile are set aside, in order, for the request loop. The wait ends
-//! after 15 seconds or at end of input.
+//! at the caller's deadline (normally 15 s, 60 s for interactive
+//! credential reads and writes) or at end of input.
 //!
 //! Two differences from Python, both where Python hangs or spins: while
 //! waiting, only newly read lines are examined (Python re-reads lines it
@@ -27,6 +28,24 @@ pub const SECRET_STORE_CONTROL_REQUEST_KIND: &str = "supervisor.ai_secret_store.
 pub const SECRET_STORE_CONTROL_RESPONSE_KIND: &str = "supervisor.ai_secret_store.response";
 /// `_SECRET_STORE_BRIDGE_TIMEOUT_SECONDS`.
 pub const SECRET_STORE_BRIDGE_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Leave time for system approval in Settings as well as chat.
+pub fn secret_store_timeout(op: &str) -> Duration {
+    match op {
+        "get" | "set" | "delete" => Duration::from_secs(60),
+        _ => SECRET_STORE_BRIDGE_TIMEOUT,
+    }
+}
+
+#[test]
+fn credential_prompts_get_a_longer_deadline_than_metadata_checks() {
+    for op in ["get", "set", "delete"] {
+        assert_eq!(secret_store_timeout(op), Duration::from_secs(60));
+    }
+    for op in ["exists", "availability"] {
+        assert_eq!(secret_store_timeout(op), Duration::from_secs(15));
+    }
+}
 
 /// A secret-store operation the daemon asks the desktop to perform.
 #[derive(Debug)]

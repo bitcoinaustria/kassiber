@@ -926,6 +926,45 @@ fn chat_duplicate_ids_fail_closed_and_finish_reasons_map() {
 }
 
 #[test]
+fn final_chat_message_is_read_once_and_empty_answers_are_retryable() {
+    let provider = ScriptedProvider::new().unwrap();
+    let message = r#"{"choices":[{"message":{"role":"assistant","content":"ready"},"finish_reason":"stop"}]}"#.to_string();
+    let refusal =
+        r#"{"choices":[{"message":{"refusal":"declined"},"finish_reason":"stop"}]}"#.to_string();
+    provider.queue(
+        "POST",
+        "chat/completions",
+        vec![
+            chat_stream(std::slice::from_ref(&message), true),
+            chat_stream(&[chunk(r#"{"content":"ready"}"#, None), message], true),
+            chat_stream(&[refusal], true),
+            chat_stream(&[chunk(r#"{"content":"  "}"#, Some("stop"))], true),
+        ],
+    );
+    for expected in ["ready", "ready", "declined"] {
+        let chunks = stream(&mut chat_client(&provider), &Turn::default());
+        assert_eq!(content(&chunks, "content"), expected);
+    }
+    let (_, error) = until_error(&mut chat_client(&provider), &Turn::default());
+    assert_eq!(reason(&error), s("no_answer"));
+    assert!(error.retryable);
+
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            responses_stream(&[r#"{"type":"message","content":[]}"#.into()], None),
+            responses_stream(&[r#"{"type":"reasoning","summary":[]}"#.into()], Some(" ")),
+        ],
+    );
+    for _ in 0..2 {
+        let (_, error) = until_error(&mut client_for(&provider), &Turn::default());
+        assert_eq!(reason(&error), s("no_answer"));
+        assert!(error.retryable);
+    }
+}
+
+#[test]
 fn chat_streams_that_end_early_or_empty_fail() {
     let provider = ScriptedProvider::new().unwrap();
     provider.queue(
@@ -947,6 +986,7 @@ fn chat_streams_that_end_early_or_empty_fail() {
             true,
         ),
         chat_stream(&[chunk("{}", None)], true),
+        chat_stream(&[chunk("{}", Some("stop"))], true),
     ] {
         let provider = ScriptedProvider::new().unwrap();
         provider.queue("POST", "chat/completions", vec![reply]);
@@ -963,7 +1003,6 @@ fn chat_streams_that_end_early_or_empty_fail() {
             false,
         ),
         chat_stream(&[chunk(r#"{"content": "ok"}"#, None)], true),
-        chat_stream(&[chunk("{}", Some("stop"))], true),
     ] {
         let provider = ScriptedProvider::new().unwrap();
         provider.queue("POST", "chat/completions", vec![reply]);

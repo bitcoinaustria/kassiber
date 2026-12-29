@@ -143,8 +143,8 @@ contacted. The provider store keeps the same rule: an update that moves
 `base_url` to another origin without a new key drops the stored key, and one
 that changes only the path keeps it. The saved model and format are
 only fallbacks for arguments the caller left out, and a detection is written
-only onto a row that still points at the tested URL, checked in the same
-database update.
+only for the saved kind and credentials. The database update checks that the
+row still points at the tested URL.
 
 ### Reasoning effort over HTTP
 
@@ -253,11 +253,12 @@ end of the connection never marks an answer complete: a Chat Completions
 stream that ends with neither `[DONE]` nor a finish reason, or a Responses
 stream that ends without `response.completed` or `response.incomplete`, fails
 the turn (`ai_unavailable`, reason `stream_incomplete`, retryable), so no
-partial text is shown or stored as a finished answer. Nor does a terminator
-alone make an answer: a Chat Completions stream with no choice that carried
-content, a tool call or a finish reason before `[DONE]`, or a
-`response.completed` with no output and nothing streamed, fails with
-`ai_request_invalid`, reason `no_answer`. The connection test reads that as no
+partial text is shown or stored as a finished answer. A normal completion needs nonblank text, a refusal or a tool call.
+An empty stop or reasoning alone fails with retryable `ai_request_invalid`,
+reason `no_answer`. Explicit length and content-filter cutoffs keep their own
+finish reasons. If a Chat Completions proxy returns only a final
+`message`, Kassiber reads its text or refusal once. Tool calls still require
+the streamed call protocol. The connection test reads that as no
 answer in this format, so it detects nothing from an endpoint that never
 replied. A stream that drops before finishing counts as an unserved format
 only if none of its events had that format's shape; once the endpoint has
@@ -825,6 +826,21 @@ executable's `--output-format stream-json` event stream with strict MCP config,
 the OpenCode 1 or OpenCode 2 HTTP API against a temporary loopback server, and the
 Agent Client Protocol for GitHub Copilot. Only the provider's own CLI has to
 be installed.
+
+Claude's sign-in check and chat both exclude user, project and local settings.
+A regular `claude auth status` can therefore show a login that Kassiber cannot
+use, for example when it depends on an `apiKeyHelper` in a settings file.
+Use `claude --setting-sources "" auth status --json` to check a direct login.
+
+If Claude Code supplies the answer only in its successful final result,
+Kassiber displays that text once. A result flagged as an error never
+supplies fallback text. An empty result without a tool call reports a
+failure.
+For failed turns, Kassiber uses Claude's structured error category and
+terminal status to distinguish sign-in, access, usage limits, model,
+context size and availability errors. It discards the raw failure text.
+An explicit Claude retry notice with HTTP 401 or 403 ends the turn before
+a timeout can mask the login or access issue. Other CLI retries continue.
 
 OpenCode discovery and chat support the 1.x CLI (tested with 1.18.10) and stable
 2.x (tested with 2.2.0). Version 2 uses its current model/provider HTTP endpoints
@@ -1399,8 +1415,8 @@ daemon kind to rotate/re-enter a key and `ai.providers.move_api_key` to move a
 stored key between `sqlcipher_inline` and the selected native store. The daemon
 rejects `api_key` on `ai.providers.create` and `ai.providers.update`.
 `ai.test_connection` accepts a key typed into the form for that one test and
-never stores it; without one it reuses the saved provider's key, but only for
-the saved provider's own base URL.
+never stores it. A typed key also leaves the saved format and model list
+alone. Without one the test can reuse the saved key on the same origin.
 
 Provider envelopes expose only `has_api_key` plus
 `secret_ref.{store_id,state}`. `sqlcipher_inline` keeps the key in the
@@ -1417,7 +1433,14 @@ platform's store (a book restored from another machine) is re-entered where a
 new key would go. Backup export records only ref metadata for
 non-inline AI keys and refuses inconsistent rows where a non-inline ref still
 has an inline `api_key`; backup import surfaces a non-fatal
-`secret_ref_unavailable` warning so Settings can prompt for re-entry. Backend
+`secret_ref_unavailable` warning so Settings can prompt for re-entry. If a
+desktop credential read failed, the next explicit use can retry the read
+only when the stored service and account still match this book and provider.
+A successful retry restores the reference to `ok`. A provider list or
+detail read can also rediscover a missing key by checking existence alone.
+It never reads the value. A move into the book commits only after the OS
+confirms deletion of the original. If the commit then fails, Kassiber tries
+to restore the original key in the OS store. Backend
 tokens, descriptors, xpubs, and blinding keys stay SQLCipher-protected. See
 [`../plan/10-secret-management.md`](../plan/10-secret-management.md).
 
@@ -1453,8 +1476,9 @@ marked local may be tested; without it the saved provider's kind applies. For
 built-in CLI locators, model discovery and authentication readiness come from
 the broker's native runtime probes. For HTTP providers the test also sends the
 fixed request described under [Connection test](#connection-test), which spends
-a few tokens, detects the API format and whether tools are accepted, and stores
-only that detection, only on the saved provider whose endpoint it tested.
+a few tokens and detects the API format and whether tools are accepted.
+For saved settings it keeps the detected format, or the model list for a
+[CLI proxy](ai-cli-proxy.md).
 
 Remote, TEE, and CLI providers require explicit
 acknowledgement before chat. The CLI uses
@@ -1471,7 +1495,11 @@ request. While a chat is streaming, unrelated daemon calls can complete
 independently.
 
 Before the first token arrives, `ai.chat` may emit `ai.chat.status` records
-with phases such as `preparing`, `connecting`, and `waiting_for_model`. These
+with phases such as `reading_credential`, `preparing`, `connecting`, and
+`waiting_for_model`. The desktop shows when it is waiting for the OS
+credential store. Chat and Settings allow up to 60 seconds for an interactive key operation. If you press
+**Stop** while the system dialog is open, it may stay open, but the
+cancelled turn will not send the question when the key arrives. These
 records are UI progress hints only; model-authored thinking is shown only when
 the provider emits inline `<think>` content or structured reasoning-summary
 deltas.

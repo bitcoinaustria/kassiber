@@ -608,6 +608,7 @@ impl TurnHost for WorkerHost {
 /// The keychain bridge for the provider's key, as the provider kinds use it.
 struct KeyHost<'a> {
     output: Output,
+    request_id: &'a RequestId,
     input: &'a mut Input,
     closed: bool,
     cache: Arc<kassiber_ai::discovery::Cache>,
@@ -631,12 +632,27 @@ impl kassiber_ai::service::Host for KeyHost<'_> {
             account,
             secret,
         };
-        match crate::control::secret_store_request(
-            &self.output,
-            self.input,
-            &request,
-            crate::control::SECRET_STORE_BRIDGE_TIMEOUT,
-        ) {
+        if op == "get" {
+            // The desktop's stdout reader can block on a system approval dialog.
+            // Flush progress before handing it the keychain request.
+            let status = success(
+                "ai.chat.status",
+                dict([
+                    ("phase", s("reading_credential")),
+                    ("label", s("Reading provider key")),
+                ]),
+            );
+            if self
+                .output
+                .write(&with_request_id(status, self.request_id))
+                .is_err()
+            {
+                self.closed = true;
+                return Err(AppError::new("internal_error", "daemon output closed"));
+            }
+        }
+        let timeout = crate::control::secret_store_timeout(op);
+        match crate::control::secret_store_request(&self.output, self.input, &request, timeout) {
             Ok(data) => Ok(data),
             Err(crate::control::BridgeError::App(error)) => Err(error),
             Err(crate::control::BridgeError::Closed(_)) => {
@@ -911,6 +927,7 @@ fn start_chat(
     ]);
     let mut keys = KeyHost {
         output: daemon.output.clone(),
+        request_id,
         input,
         closed: false,
         cache: Arc::clone(&daemon.ai_discovery),
@@ -968,6 +985,20 @@ fn start_chat(
         .chats
         .registry
         .register(key.as_deref(), session_id.as_deref());
+    // Stop may have arrived while the OS was waiting for permission. Leave
+    // the request in order for its acknowledgement, but don't race the worker.
+    if let Some(target) = key.as_deref() {
+        if input.deferred_lines().any(|line| {
+            let Ok(record) = kassiber_pytext::loads(line) else {
+                return false;
+            };
+            get(&record, "kind") == Some(&s("ai.chat.cancel"))
+                && get(&record, "args").and_then(|a| get(a, "target_request_id"))
+                    == Some(&s(target))
+        }) {
+            daemon.chats.registry.cancel(target);
+        }
+    }
     chat.consent.set_permission_mode(validated.permission_mode);
     let turn = Turn {
         key,

@@ -190,6 +190,8 @@
     "scrollToLatestShort": "Scroll to latest"
   },
   "message": {
+    "readingKey": "Reading provider key…",
+    "readingKeychain": "Waiting for Keychain…",
     "imageReference": "Image reference",
     "openImage": "Open image: {{name}}",
     "imageOpenFailed": "The image could not be opened.",

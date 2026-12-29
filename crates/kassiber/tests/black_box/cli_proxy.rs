@@ -105,10 +105,115 @@ fn paths(proxy: &ScriptedProvider) -> Vec<(String, String)> {
         .collect()
 }
 
+#[test]
+fn stopping_while_the_keychain_is_open_never_sends_the_question() {
+    let sandbox = book();
+    let proxy = ScriptedProvider::new().unwrap();
+    proxy.queue("GET", "models", vec![models()]);
+    let mut live = Live::start(&sandbox);
+    let read = |live: &mut Live| serde_json::from_str::<Value>(&live.read()).unwrap();
+    live.write(
+        &json!({"request_id":"create","kind":"ai.providers.create","args":{
+            "name":"proxy","kind":"cli_proxy","base_url":proxy.base_url(),"acknowledged":true
+        }}),
+    );
+    assert_eq!(read(&mut live)["kind"], "ai.providers.create");
+    let reply = |live: &mut Live, op: &str| {
+        let req = read(live);
+        assert_eq!(req["kind"], "supervisor.ai_secret_store.request");
+        assert_eq!(req["data"]["op"], op);
+        live.write(
+            &json!({"request_id":req["request_id"],"kind":"supervisor.ai_secret_store.response",
+            "data":{"state":"ok","provider_name":"proxy","secret":KEY}}),
+        );
+    };
+    live.write(&json!({"request_id":"key","kind":"ai.providers.set_api_key","args":{
+        "name":"proxy","api_key":KEY,"store_id":"macos_keychain","_desktop_secret_store_bridge":true
+    }}));
+    reply(&mut live, "set");
+    assert_eq!(read(&mut live)["kind"], "ai.providers.set_api_key");
+    live.write(
+        &json!({"request_id":"models","kind":"ai.list_models","args":{
+            "provider":"proxy","_desktop_secret_store_bridge":true
+        }}),
+    );
+    reply(&mut live, "get");
+    assert_eq!(read(&mut live)["kind"], "ai.list_models");
+    let mut question = chat(
+        "claude-sonnet-5-5",
+        json!({"_desktop_secret_store_bridge":true}),
+    );
+    question["request_id"] = json!("question");
+    live.write(&question);
+    let progress = read(&mut live);
+    assert_eq!(progress["request_id"], "question");
+    assert_eq!(progress["kind"], "ai.chat.status");
+    assert_eq!(progress["data"]["phase"], "reading_credential");
+    live.write(&json!({"request_id":"stop","kind":"ai.chat.cancel","args":{"target_request_id":"question"}}));
+    reply(&mut live, "get");
+    let mut stopped = false;
+    let mut finished = false;
+    while !stopped || !finished {
+        let record = read(&mut live);
+        match record["kind"].as_str().unwrap() {
+            "ai.chat.cancel" => stopped = true,
+            "ai.chat" => {
+                assert_eq!(record["data"]["finish_reason"], "cancelled");
+                finished = true;
+            }
+            "ai.chat.status" => (),
+            other => panic!("unexpected record {other}"),
+        }
+    }
+    live.finish();
+    assert_eq!(proxy.requests().len(), 1);
+    assert_eq!(proxy.requests()[0].method, "GET");
+}
+
 fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
     list.iter()
         .map(|(m, p)| ((*m).to_owned(), (*p).to_owned()))
         .collect()
+}
+
+#[test]
+fn saved_proxy_models_survive_form_edits_and_tests_with_a_draft_key() {
+    let sandbox = book();
+    let proxy = ScriptedProvider::new().unwrap();
+    let base = proxy.base_url();
+    let draft = Reply::json(
+        200,
+        r#"{"data":[{"id":"claude-draft","owned_by":"anthropic"}]}"#,
+    );
+    proxy.queue("GET", "models", vec![models(), draft]);
+    let cached = json!({"kind":"ai.list_models","args":{"provider":"proxy","cached_only":true}});
+    let records = session(
+        &sandbox,
+        vec![
+            json!({"kind":"ai.providers.create","args":{"name":"proxy","kind":"cli_proxy","base_url":base,"acknowledged":true}}),
+            json!({"kind":"ai.providers.set_api_key","args":{"name":"proxy","api_key":KEY}}),
+            json!({"kind":"ai.list_models","args":{"provider":"proxy","refresh":true}}),
+            json!({"kind":"ai.providers.update","args":{"name":"proxy","display_name":"Renamed","base_url":base,"kind":"cli_proxy","agent_access":"full","api_format":"auto","notes":null,"default_model":null}}),
+            cached.clone(),
+            json!({"kind":"ai.test_connection","args":{"provider":"proxy","base_url":base,"api_key":"draft","model":"unlisted"}}),
+            cached.clone(),
+            json!({"kind":"ai.providers.update","args":{"name":"proxy","kind":"remote","acknowledged":true}}),
+            cached,
+        ],
+    );
+    let data = |i: usize| {
+        let row = records[i].last().unwrap();
+        assert_ne!(row["kind"], "error", "{row}");
+        &row["data"]
+    };
+    assert_eq!(data(3)["display_name"], "Renamed");
+    assert_eq!(data(2)["models"][0]["id"], "claude-sonnet-5-5");
+    assert_eq!(data(4)["models"], data(2)["models"]);
+    assert_eq!(data(5)["models_saved"], false);
+    assert_eq!(data(5)["models"][0]["id"], "claude-draft");
+    assert_eq!(data(6)["models"], data(2)["models"]);
+    assert_eq!(data(7)["kind"], "remote");
+    assert_eq!(data(8)["models"], json!([]));
 }
 
 #[test]

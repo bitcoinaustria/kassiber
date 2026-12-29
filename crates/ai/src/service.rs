@@ -223,7 +223,8 @@ fn bridge_ref(
     let store_id = text("store_id", "sqlcipher_inline");
     let state = text("state", "missing");
     if store_id == "sqlcipher_inline"
-        || state != "ok"
+        || !matches!(state.as_str(), "ok" | "missing")
+        || !store::matches_native_ref(conn, &name, &store_id, &state)?
         || text("service", "") != service
         || text("account", &name) != account
     {
@@ -426,16 +427,19 @@ fn move_key(
         "sqlcipher_inline".into()
     };
     let target = store_id_arg(target)?;
-    let mut moving = key
-        .and_then(|key| str_or_none(&s(key)))
-        .or_else(|| str_or_none(field(&provider, "api_key")));
-    if target != "sqlcipher_inline" && !bridge_enabled(args) {
+    if (target != "sqlcipher_inline" || current != "sqlcipher_inline") && !bridge_enabled(args) {
         return Err(native_unavailable(false));
     }
-    if moving.is_none() && current != "sqlcipher_inline" {
-        moving = resolve_key(conn, host, &provider, args)?;
-    }
-    let Some(moving) = moving else {
+    let replacement = key.and_then(|key| str_or_none(&s(key)));
+    // Keep the original value for recovery even if this move also replaces it.
+    let original = if current == "sqlcipher_inline" {
+        str_or_none(field(&provider, "api_key"))
+    } else if target == "sqlcipher_inline" || replacement.is_none() {
+        resolve_key(conn, host, &provider, args)?
+    } else {
+        None
+    };
+    let Some(moving) = replacement.as_deref().or(original.as_deref()) else {
         let reference = bridge_ref(conn, &provider).map(|(name, store_id, service, account)| {
             dict([
                 ("provider_name", s(name)),
@@ -455,11 +459,38 @@ fn move_key(
     };
     let (service, account) = store::secret_ref_namespace(conn, &provider_name)?;
     if target == "sqlcipher_inline" {
-        let updated = store::set_api_key(conn, &provider_name, Some(&moving))?;
-        if current != "sqlcipher_inline" && bridge_enabled(args) {
-            host.secret_store("delete", &provider_name, &current, &service, &account, None)?;
+        if current == "sqlcipher_inline" {
+            return store::set_api_key(conn, &provider_name, Some(moving));
         }
-        return Ok(updated);
+        let tx = kassiber_store::write_transaction(conn).map_err(store::database_error)?;
+        // Resolving a missing or unavailable key restores its state to ok.
+        if !store::matches_native_ref(&tx, &provider_name, &current, "ok")? {
+            return Err(native_unavailable(false));
+        }
+        store::stage_inline_key(&tx, &provider_name, Some(moving))?;
+        let deleted =
+            host.secret_store("delete", &provider_name, &current, &service, &account, None)?;
+        if *field(&deleted, "state") != s("missing") {
+            return Err(AppError::new(
+                "secret_store_bridge_error",
+                "The credential store did not confirm key removal",
+            )
+            .retryable(true));
+        }
+        if let Err(error) = tx.commit() {
+            // The OS store cannot join the SQLite transaction. If the commit
+            // fails after removal, put the credential back where it was.
+            host.secret_store(
+                "set",
+                &provider_name,
+                &current,
+                &service,
+                &account,
+                original.as_deref(),
+            )?;
+            return Err(store::database_error(error));
+        }
+        return store::get(conn, &provider_name);
     }
     host.secret_store(
         "set",
@@ -467,7 +498,7 @@ fn move_key(
         &target,
         &service,
         &account,
-        Some(&moving),
+        Some(moving),
     )?;
     store::set_native_secret_ref(conn, &provider_name, &target, &service, &account, "ok")
 }
@@ -500,7 +531,7 @@ fn delete_native_secret(
 }
 
 /// `_refresh_ai_provider_native_secret_states(ctx, args)`: ask the
-/// desktop whether native secrets still exist; a missing one is marked.
+/// desktop for existence only, including keys restored since the last check.
 fn refresh_native_states(
     conn: &Connection,
     host: &mut dyn Host,
@@ -511,13 +542,6 @@ fn refresh_native_states(
     }
     for provider in store::list(conn)? {
         let reference = field(&provider, "secret_ref");
-        let store_id = field(reference, "store_id");
-        if !truthy(store_id)
-            || *store_id == s("sqlcipher_inline")
-            || *field(reference, "state") != s("ok")
-        {
-            continue;
-        }
         let Ok((name, store_id, service, account)) = bridge_ref(conn, &provider) else {
             continue;
         };
@@ -525,8 +549,9 @@ fn refresh_native_states(
         else {
             continue;
         };
-        if *field(&data, "state") == s("missing") {
-            store::mark_secret_ref_state(conn, &name, "missing")?;
+        let state = field(&data, "state");
+        if state != field(reference, "state") && (*state == s("missing") || *state == s("ok")) {
+            store::mark_secret_ref_state(conn, &name, &kassiber_envelope::py_str(state))?;
         }
     }
     Ok(())
@@ -651,6 +676,7 @@ pub fn daemon(
             let (api_format, detected) = format_args(&args, kind)?;
             let omit = bool_or_none(&args, "omit_store_field", kind)?;
             let access = agent_access_arg(&args, kind)?;
+            let previous = store::get(conn, &name)?;
             let updated = store::update(
                 conn,
                 &name,
@@ -672,28 +698,14 @@ pub fn daemon(
                     acknowledge_clear: Some(truthy(field(&args, "acknowledge_clear"))),
                 },
             )?;
-            // The enable switch, default effort, wire format, store choice
-            // and agent access do not change which models a provider lists,
-            // so they keep earlier check results.
-            let preference_only = crate::pyval::entries(&args).all(|(key, _)| {
-                [
-                    "name",
-                    "enabled",
-                    "default_reasoning_effort",
-                    "api_format",
-                    "detected_api_format",
-                    "omit_store_field",
-                    "agent_access",
-                    "clear",
-                ]
-                .contains(&key.as_str())
-            }) && clear
-                .iter()
-                .all(|field| field == "default_reasoning_effort" || field == "detected_api_format");
-            if !preference_only {
+            // The desktop sends the whole form even for a rename. Match
+            // the stored check invalidation in providers::update.
+            if clear.iter().any(|key| key == "api_key")
+                || ["base_url", "kind"]
+                    .iter()
+                    .any(|key| field(&previous, key) != field(&updated, key))
+            {
                 cache(host);
-                // Its saved check goes the same way as this session's.
-                clear_checks(conn, &updated)?;
             }
             redacted(conn, &updated)
         }
@@ -735,6 +747,9 @@ pub fn daemon(
             };
             let updated = move_key(conn, host, &args, &name, &target, key.as_deref())?;
             cache(host);
+            if key.is_some_and(|k| !k.trim().is_empty()) {
+                clear_checks(conn, &updated)?;
+            }
             redacted(conn, &updated)
         }
         "ai.providers.delete" => {
@@ -1078,7 +1093,8 @@ fn test_connection(
         value @ Value::Str(_) => str_or_none(value).unwrap_or_default(),
         _ => return Err(validation("ai.test_connection api_key must be a string")),
     };
-    if key.is_empty() {
+    let supplied_key = !key.is_empty();
+    if !supplied_key {
         if let Some(stored) = saved(field(args, "provider")) {
             // Stored keys stay bound to their origin.
             let same_origin = store::base_url_origin(&s(&canonical))
@@ -1156,6 +1172,10 @@ fn test_connection(
             "CLI agent providers do not take omit_store_field",
         ));
     }
+    // A test of draft credentials or provider type cannot update saved discovery.
+    let tested_row = named
+        .as_ref()
+        .filter(|row| !supplied_key && *field(row, "kind") == s(&kind));
     if kind == cli_proxy::KIND {
         if cli {
             return Err(
@@ -1175,14 +1195,7 @@ fn test_connection(
                 "CLI proxy providers do not take omit_store_field",
             ));
         }
-        return cli_proxy_test(
-            conn,
-            host,
-            &canonical,
-            key,
-            named.as_ref(),
-            model.as_deref(),
-        );
+        return cli_proxy_test(conn, host, &canonical, key, tested_row, model.as_deref());
     }
     if cli {
         let models = broker_client(host, &canonical, Duration::from_secs(10))?.list_models()?;
@@ -1202,7 +1215,8 @@ fn test_connection(
     let mut client = HttpClient::new(config, host.gate());
     let result = run_connection_test(&mut client, model.as_deref())?;
     let mut saved_detection = false;
-    if let (Some(detected), Some(row)) = (string(field(&result, "detected_api_format")), &named) {
+    if let (Some(detected), Some(row)) = (string(field(&result, "detected_api_format")), tested_row)
+    {
         if store::normalize_base_url(field(row, "base_url"))? == canonical {
             saved_detection = store::record_detected_api_format(
                 conn,
@@ -1576,6 +1590,7 @@ mod tests {
         secrets: Vec<(String, String)>,
         calls: Vec<String>,
         fail: bool,
+        fail_delete: bool,
         cache: Cache,
         broker: Option<(Gate, Locate)>,
     }
@@ -1654,7 +1669,7 @@ mod tests {
             secret: Option<&str>,
         ) -> Result<Value, AppError> {
             self.calls.push(format!("{op}:{name}:{store_id}:{account}"));
-            if self.fail {
+            if self.fail || (self.fail_delete && op == "delete") {
                 return Err(AppError::new(
                     "secret_ref_unavailable",
                     "desktop secret store did not answer",
@@ -1860,14 +1875,34 @@ mod tests {
                 "exists:cloud:macos_keychain:cloud"
             ]
         );
-        // Moving it inline reads it back, stores it, then deletes the native copy.
+        // A denied deletion leaves the original ref and no inline copy.
+        desk.fail_delete = true;
+        let denied = call(
+            &book.conn,
+            &mut desk,
+            "ai.providers.move_api_key",
+            r#"{"name":"cloud","store_id":"sqlcipher_inline","_desktop_secret_store_bridge":true}"#,
+        )
+        .unwrap_err();
+        assert_eq!(denied.code, "secret_ref_unavailable");
+        let unchanged = store::get(&book.conn, "cloud").unwrap();
+        assert_eq!(*field(&unchanged, "api_key"), Value::Null);
+        assert_eq!(
+            *field(field(&unchanged, "secret_ref"), "store_id"),
+            s("macos_keychain")
+        );
+        assert_eq!(desk.secrets.len(), 1);
+        assert!(book.conn.is_autocommit());
+        desk.fail_delete = false;
+        desk.calls.clear();
+        // Retrying moves it inline once deletion succeeds.
         let row = call(&book.conn, &mut desk, "ai.providers.move_api_key", r#"{"name": "cloud", "store_id": "sqlcipher_inline", "_desktop_secret_store_bridge": true}"#).unwrap();
         assert_eq!(
             *field(&row, "secret_ref"),
             dict([("store_id", s("sqlcipher_inline")), ("state", s("ok"))])
         );
         assert_eq!(
-            &desk.calls[2..],
+            desk.calls,
             [
                 "get:cloud:macos_keychain:cloud",
                 "delete:cloud:macos_keychain:cloud"
@@ -1886,6 +1921,18 @@ mod tests {
         .unwrap();
         assert_eq!(text(field(&row, "secret_ref"), "state").unwrap(), "missing");
         assert_eq!(*field(&row, "has_api_key"), Value::Bool(false));
+        desk.secrets.push(("cloud".into(), "restored".into()));
+        desk.calls.clear();
+        let row = call(
+            &book.conn,
+            &mut desk,
+            "ai.providers.get",
+            r#"{"name":"cloud","_desktop_secret_store_bridge":true}"#,
+        )
+        .unwrap();
+        assert_eq!(desk.calls, ["exists:cloud:linux_secret_service:cloud"]);
+        assert_eq!(*field(&row, "has_api_key"), Value::Bool(true));
+        assert_eq!(*field(field(&row, "secret_ref"), "state"), s("ok"));
         // Deleting a provider deletes its native secret, best effort.
         desk.fail = true;
         call(
@@ -1904,7 +1951,49 @@ mod tests {
     }
 
     #[test]
-    fn a_keychain_failure_marks_the_ref_unavailable() {
+    fn a_failed_commit_after_key_removal_restores_the_original_credential() {
+        let book = book();
+        let mut desk = Desk::default();
+        call(
+            &book.conn,
+            &mut desk,
+            "ai.providers.create",
+            r#"{"name":"cloud","base_url":"https://c.test/v1"}"#,
+        )
+        .unwrap();
+        call(&book.conn, &mut desk, "ai.providers.set_api_key", r#"{"name":"cloud","api_key":"original","store_id":"macos_keychain","_desktop_secret_store_bridge":true}"#).unwrap();
+        // Fail at COMMIT, after the staged update and the successful OS deletion.
+        book.conn.execute_batch("PRAGMA foreign_keys = ON;
+            CREATE TABLE parents (id INTEGER PRIMARY KEY);
+            CREATE TABLE children (parent INTEGER REFERENCES parents(id) DEFERRABLE INITIALLY DEFERRED);
+            CREATE TRIGGER reject_inline AFTER UPDATE OF api_key ON ai_providers
+            BEGIN INSERT INTO children VALUES (1); END;").unwrap();
+        let result = call(
+            &book.conn,
+            &mut desk,
+            "ai.providers.move_api_key",
+            r#"{"name":"cloud","api_key":"replacement","store_id":"sqlcipher_inline","_desktop_secret_store_bridge":true}"#,
+        );
+        assert!(result.is_err());
+        assert_eq!(desk.secrets, [("cloud".into(), "original".into())]);
+        assert_eq!(
+            &desk.calls[1..],
+            [
+                "get:cloud:macos_keychain:cloud",
+                "delete:cloud:macos_keychain:cloud",
+                "set:cloud:macos_keychain:cloud"
+            ]
+        );
+        let row = store::get(&book.conn, "cloud").unwrap();
+        assert_eq!(*field(&row, "api_key"), Value::Null);
+        assert_eq!(
+            *field(field(&row, "secret_ref"), "store_id"),
+            s("macos_keychain")
+        );
+    }
+
+    #[test]
+    fn a_keychain_failure_marks_the_ref_unavailable_but_a_new_turn_can_retry() {
         let book = book();
         let mut desk = Desk::default();
         call(
@@ -1932,6 +2021,38 @@ mod tests {
             .unwrap(),
             "unavailable"
         );
+        desk.fail = false;
+        desk.calls.clear();
+        let retry = r#"{"provider":"cloud","_desktop_secret_store_bridge":true}"#;
+        call(&book.conn, &mut desk, CHAT_PROVIDER, retry).unwrap();
+        assert_eq!(desk.calls, ["get:cloud:macos_keychain:cloud"]);
+        let row = store::get(&book.conn, "cloud").unwrap();
+        assert_eq!(*field(field(&row, "secret_ref"), "state"), s("ok"));
+        assert_eq!(*field(&row, "api_key"), Value::Null);
+
+        // A chat can also recover directly, without opening Settings first.
+        store::mark_secret_ref_state(&book.conn, "cloud", "missing").unwrap();
+        desk.calls.clear();
+        call(&book.conn, &mut desk, CHAT_PROVIDER, retry).unwrap();
+        assert_eq!(desk.calls, ["get:cloud:macos_keychain:cloud"]);
+        let restored = store::get(&book.conn, "cloud").unwrap();
+        assert_eq!(*field(field(&restored, "secret_ref"), "state"), s("ok"));
+
+        // A restored foreign reference also looks unavailable on display.
+        // Retrying must never rewrite it to point at a local credential.
+        desk.calls.clear();
+        book.conn.execute(
+            "UPDATE ai_provider_secret_refs SET service = 'foreign', state = 'unavailable' WHERE provider_name = 'cloud'",
+            [],
+        ).unwrap();
+        for _ in 0..2 {
+            let err = call(&book.conn, &mut desk, CHAT_PROVIDER, retry).unwrap_err();
+            assert_eq!(err.code, "secret_ref_unavailable");
+        }
+        book.conn.execute("UPDATE ai_provider_secret_refs SET state = 'missing' WHERE provider_name = 'cloud'", []).unwrap();
+        refresh_native_states(&book.conn, &mut desk, &args).unwrap();
+        assert!(call(&book.conn, &mut desk, CHAT_PROVIDER, retry).is_err());
+        assert!(desk.calls.is_empty());
     }
 
     #[test]

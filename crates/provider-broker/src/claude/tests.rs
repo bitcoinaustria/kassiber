@@ -452,6 +452,9 @@ mod fake {
             .iter()
             .flat_map(|call| call.argv.clone())
             .collect();
+        assert!(status_calls
+            .windows(5)
+            .any(|s| s == ["--setting-sources", "", "auth", "status", "--json"]));
         assert!(!status_calls.join(" ").contains("--settings"));
         assert!(!status_calls.join(" ").contains("fastMode"));
 
@@ -483,7 +486,7 @@ mod fake {
         let fixture = Fixture::new("claude");
         fixture.write_lines(
             "stream.jsonl",
-            &[json!({"type": "result", "subtype": "success", "session_id": "claude-session"})],
+            &[json!({"type": "result", "subtype": "success", "result": "Hello", "session_id": "claude-session"})],
         );
         let mut stateless = claude("default", json!({"stateless_session": true}));
         stateless.tools = vec![status_tool()];
@@ -703,6 +706,90 @@ mod fake {
     }
 
     // Status.
+
+    #[test]
+    fn terminal_text_is_delivered_once_with_or_without_partial_messages() {
+        let fixture = Fixture::new("claude");
+        for streamed in [false, true] {
+            let mut lines = vec![];
+            if streamed {
+                lines.push(json!({"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hello"}}}));
+            }
+            lines.push(
+                json!({"type":"result","subtype":"success","is_error":false,"result":"Hello"}),
+            );
+            fixture.write_lines("stream.jsonl", &lines);
+            let reply = turn(&fixture, &claude("opus", json!({})));
+            assert_eq!(reply.error, None);
+            assert_eq!(
+                reply
+                    .events
+                    .iter()
+                    .filter_map(|e| e["content"].as_str())
+                    .collect::<Vec<_>>(),
+                ["Hello"]
+            );
+            assert!(reply.done().is_some());
+        }
+    }
+
+    #[test]
+    fn explicit_auth_retries_stop_before_the_generic_timeout() {
+        let fixture = Fixture::new("claude");
+        for (status, reason) in [(401, "authenticate"), (403, "denied access"), (503, "")] {
+            fixture.write_lines("stream.jsonl", &[
+                json!({"type":"system","subtype":"api_retry","error_status":status,"error":"private detail"}),
+                json!({"type":"result","subtype":"success","result":"eventual reply"}),
+            ]);
+            let reply = turn(&fixture, &claude("opus", json!({})));
+            if reason.is_empty() {
+                assert!(reply.done().is_some());
+            } else {
+                assert!(reply.error.as_ref().unwrap().contains(reason));
+                assert!(reply.done().is_none());
+            }
+            assert!(!format!("{:?} {:?}", reply.events, reply.error).contains("private detail"));
+        }
+    }
+
+    #[test]
+    fn classifies_the_assistant_error_without_exporting_its_text() {
+        let fixture = Fixture::new("claude");
+        for (error, status, reason) in [
+            (
+                "authentication_failed",
+                Value::Null,
+                "could not authenticate",
+            ),
+            ("authentication_failed", json!(403), "denied access"),
+            ("rate_limit", Value::Null, "usage limit"),
+            ("unknown", json!(503), "temporarily unavailable"),
+            ("unknown", json!(404), "model or endpoint"),
+        ] {
+            fixture.write_lines("stream.jsonl", &[
+                json!({"type":"assistant","error":error,"message":{"content":[{"text":"private detail"}]}}),
+                json!({"type":"result","subtype":"success","is_error":true,"api_error_status":status,"result":"private detail"}),
+            ]);
+            let reply = turn(&fixture, &claude("opus", json!({})));
+            assert!(reply.error.as_ref().unwrap().contains(reason));
+            assert!(!format!("{:?} {:?}", reply.events, reply.error).contains("private detail"));
+        }
+    }
+
+    #[test]
+    fn terminal_errors_and_empty_answers_cannot_silently_succeed() {
+        let fixture = Fixture::new("claude");
+        for result in [
+            json!({"type":"result","subtype":"success","is_error":true,"result":"private diagnostic"}),
+            json!({"type":"result","subtype":"success","is_error":false,"result":"   "}),
+        ] {
+            fixture.write_lines("stream.jsonl", &[result]);
+            let reply = turn(&fixture, &claude("opus", json!({})));
+            assert!(reply.error.is_some());
+            assert_eq!(reply.done(), None);
+            assert!(!format!("{:?} {:?}", reply.events, reply.error).contains("private diagnostic"));
+        }
+    }
 
     #[test]
     fn withholds_fast_mode_and_trims_the_version_of_an_older_cli() {
