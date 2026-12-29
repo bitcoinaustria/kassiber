@@ -1933,7 +1933,7 @@ rows ([rules](imports.md#matching-the-columns-of-any-table)). It writes nothing.
 - **`limit`** (optional): sample rows, 50 by default, at most 200.
 
 The answer has `file`, `header_row`, `digest`, the effective `plan`,
-`remembered`, `columns`, `rows`, `booked`, `questions`, `counts` and, while a
+`remembered`, `kind_options`, `columns`, `rows`, `booked`, `questions`, `counts` and, while a
 required column is missing or ambiguous, `blocked`. For `amount_choice`,
 `asset_choice` or `fee_choice`, the competing columns carry `candidate: true`.
 Assign one the corresponding field before planning. The fee column must
@@ -1942,6 +1942,9 @@ where one is meant. The answer to `unit` and `currency` is that column's `unit`;
 `fee_included` takes the options `false` and `true`. For a `label` question
 whose options are `final` and `skip`, place the answer in `statuses`. Other
 label answers belong in `kinds`, even if both questions have the same value.
+`kind_options` lists the ledger types and `skip` for editing remembered type
+labels. Open questions can narrow these choices by direction. The core
+checks each row again after an edit.
 
 To import it, send the plan as `columns` in the file's choice to
 `ui.wallets.inbox_plan` and `ui.wallets.inbox_apply`. The answer's `digest` is

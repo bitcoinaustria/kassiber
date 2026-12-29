@@ -35,7 +35,7 @@ impl State {
             .map(|e| e.counts.updated)
             .sum();
         let excluded: usize = entries.clone().map(|e| e.excluded).sum();
-        let held = entries.map(|e| e.held).sum();
+        let held = entries.map(|e| e.held).sum::<usize>();
         let mut failed = 0;
         let mut known = total.skipped;
         let questions = self.questions();
@@ -88,7 +88,7 @@ impl State {
         }
         let title = if !parts.is_empty() {
             parts.remove(0)
-        } else if questions + held > 0 {
+        } else if questions + held > 0 || !self.earlier.is_empty() {
             t("connections:inbox.needInput")
         } else if failed > 0 || self.failed {
             t("connections:inbox.stopped")
@@ -101,7 +101,7 @@ impl State {
             title,
             detail: parts.join(" · "),
             questions,
-            held,
+            held: held + self.earlier.len(),
             failed,
         }
     }

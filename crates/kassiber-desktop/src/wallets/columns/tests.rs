@@ -564,6 +564,29 @@ fn a_column_offers_and_sends_every_unit_of_bitcoin() {
     assert_eq!(model::coin("EUR"), None);
 }
 
+#[test]
+fn remembered_type_can_be_changed_to_another_core_option() {
+    let mut app = page();
+    let mut answer = scenes::trades();
+    answer["kind_options"] = json!(["Deposit", "Income", "Salary", "Mining", "Staking", "skip"]);
+    answer["remembered"] = json!(true);
+    answer["questions"] = json!([]);
+    answer["plan"]["kinds"] = json!({"Bonus":"Income"});
+    let s = stm(&mut app);
+    s.plan = answer["plan"].clone();
+    s.answer = Some(Answer::deserialize(&answer).unwrap());
+    let (q, _) = settled(s)
+        .into_iter()
+        .find(|(q, _)| q.value.as_deref() == Some("Bonus"))
+        .unwrap();
+    assert_eq!(&q.options, answer["kind_options"].as_array().unwrap());
+    settle(&mut app, &q, &json!("Salary"));
+    assert_eq!(
+        sent(&app, KIND).last().unwrap()["plan"]["kinds"]["Bonus"],
+        "Salary"
+    );
+}
+
 /// A status is asked and answered as one, also when a remembered plan holds the answer.
 #[test]
 fn a_status_is_no_kind_of_entry() {
@@ -572,12 +595,12 @@ fn a_status_is_no_kind_of_entry() {
         id: "status:teilweise".into(),
         ..Question::status("Teilweise")
     };
-    assert!(q.asks_status() && !Question::word("Ankauf").asks_status());
+    assert!(q.asks_status() && !Question::word("Ankauf", &[]).asks_status());
     settle(&mut app, &q, &json!("final"));
     assert_eq!(st(&app).plan["statuses"]["Teilweise"], "final");
     for word in ["", "Teilweise"] {
         let status = Question::status(word);
-        let kind = Question::word(word);
+        let kind = Question::word(word, &[]);
         settle(&mut app, &kind, &json!("Deposit"));
         settle(&mut app, &status, &json!("skip"));
         let args = sent(&app, KIND);

@@ -52,6 +52,9 @@ pub(super) struct State {
     before: Option<BTreeMap<String, Choice>>,
     /// What each imported file brought. None: it went through a setup of its own.
     results: BTreeMap<String, Option<batch::Entry>>,
+    /// Outstanding decisions from replaced receipts, independent of file keys and undo.
+    earlier: Vec<(batch::Held, String)>,
+    earlier_overflow: bool,
     /// Files of an import that was refused or undone: they wait for the user.
     stopped: BTreeSet<String>,
     /// Those of them an Undo took out of the book.
@@ -312,6 +315,33 @@ impl State {
         self.rows().iter().any(|i| !self.done(i))
     }
 
+    /// Replace the file list without losing pending reviews or their replies.
+    fn clear_files(&mut self) {
+        let mut earlier = std::mem::take(&mut self.earlier);
+        let mut overflow = self.earlier_overflow;
+        // Keep one receipt's worth of individual actions across drops. Further
+        // transactions remain available in the book's live review queue.
+        for entry in self.results.values_mut().flatten() {
+            let take = entry
+                .held_rows
+                .len()
+                .min(50_usize.saturating_sub(earlier.len()));
+            overflow |= entry.held > take;
+            earlier.extend(
+                entry
+                    .held_rows
+                    .drain(..take)
+                    .map(|row| (row, entry.label.clone())),
+            );
+        }
+        *self = Self {
+            earlier,
+            earlier_overflow: overflow,
+            answering: std::mem::take(&mut self.answering),
+            ..Self::default()
+        };
+    }
+
     /// Whether the daemon went away before it answered this request, for the first time in a row.
     /// An import ends its session, so what is asked right behind it is asked once more.
     fn cut_off(&mut self, r: &Reply) -> bool {
@@ -337,6 +367,9 @@ impl State {
         let old = std::mem::take(self);
         if !writes && old.results.is_empty() && old.stopped.is_empty() && old.runs.is_empty() {
             self.applying = old.applying;
+            self.earlier = old.earlier;
+            self.earlier_overflow = old.earlier_overflow;
+            self.answering = old.answering;
             return;
         }
         *self = State {
@@ -345,6 +378,8 @@ impl State {
             plan: old.plan,
             choices: old.choices,
             results: old.results,
+            earlier: old.earlier,
+            earlier_overflow: old.earlier_overflow,
             stopped: old.stopped,
             undone: old.undone,
             reviewing: old.reviewing,
@@ -429,26 +464,24 @@ pub(crate) fn import_table(app: &mut App, table: Table) -> bool {
     if paths.is_empty() {
         return false;
     }
+    if !st.has(&table.digest)
+        && !st.open()
+        && let Some(path) = &table.path
+    {
+        // The daemon read it as a table, also where the preview would not.
+        st.clear_files();
+        st.paths.push(path.clone());
+        st.preview = Some(Preview {
+            files: vec![Item::table(&table)],
+            truncated: false,
+        });
+    }
     st.matching = Some(table.digest.clone());
     if st.has(&table.digest) {
         take(app, table);
-        return true;
+    } else {
+        read(app, paths, false, Vec::new(), Some(table));
     }
-    if let Some(path) = table.path.clone().filter(|_| !st.open()) {
-        // The daemon read it as a table, also where the preview would not.
-        *st = State {
-            matching: st.matching.take(),
-            paths: vec![path],
-            preview: Some(Preview {
-                files: vec![Item::table(&table)],
-                truncated: false,
-            }),
-            ..State::default()
-        };
-        take(app, table);
-        return true;
-    }
-    read(app, paths, false, Vec::new(), Some(table));
     true
 }
 
@@ -890,10 +923,9 @@ pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
         return;
     };
     if fresh {
-        *st = State {
-            go: st.go.take(),
-            ..State::default()
-        };
+        let go = st.go.take();
+        st.clear_files();
+        st.go = go;
     } else if let Some(plan) = &mut st.plan {
         plan.keep(st.preview.as_ref(), &preview);
     }

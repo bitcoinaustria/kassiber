@@ -253,6 +253,7 @@ fn preview(
         "digest": digest,
         "plan": columns.plan(table).to_json(),
         "remembered": remembered,
+        "kind_options": rows::kind_options(),
         "columns": columns.to_json(table, summary, memory),
         "rows": shown
             .iter()

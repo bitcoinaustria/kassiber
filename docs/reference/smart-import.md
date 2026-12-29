@@ -62,6 +62,9 @@ there is just one. While decisions or failures need attention, look for it
 under **…**. Use the same menu to add files or a folder, or choose **Undo
 import** to reverse the whole drop. Once the import finishes, you can drop
 another export anywhere on the page.
+The next drop replaces the file totals and undo history. Up to 50 pending
+questions from earlier drops remain available in the same session. Review
+links to the transaction queue for any others.
 
 The command line shows the same plan first and waits for `--confirm`. If a
 file needs a decision, you can answer for just that file while the rest continue.
@@ -161,6 +164,9 @@ Smart Import matches existing transactions to find the wallet. A filename
 or matching columns alone cannot identify it. If several wallets match,
 choose one in the wallet menu. You can also select a destination yourself. Returning to the list leaves the file
 there. Files Kassiber cannot read as tables stay out of the import.
+You can change a remembered type such as Income to Salary, Mining or
+Staking by reopening the answered questions. Check the updated preview
+before importing.
 
 For a file containing just one coin with no ticker, click the amount column
 and choose **Other coin…**. Enter the ticker and check the resulting asset and
