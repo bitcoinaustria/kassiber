@@ -386,6 +386,9 @@ pub struct App {
     journals: journals::Automatic,
     /// Since when an open step holds Kassiber's own syncs back (`moved`).
     decides_since: Option<f64>,
+    /// The question about prices was shown since the start. A lock starts the settings over, but
+    /// not this.
+    pub(crate) prices_asked: bool,
     /// Changes waiting for a running refresh (`turn`).
     turns: VecDeque<turn::Turn>,
     turn_sent: Option<String>,
@@ -726,6 +729,7 @@ impl App {
             busy: Busy::default(),
             journals: Default::default(),
             decides_since: None,
+            prices_asked: false,
             turns: VecDeque::new(),
             turn_sent: None,
             toasts: vec![],

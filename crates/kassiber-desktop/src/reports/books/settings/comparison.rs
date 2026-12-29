@@ -28,9 +28,9 @@ pub(super) struct State {
     expanded: Option<(usize, usize)>,
     references: bool,
     advanced: bool,
-    moved: Moved,
+    pub(super) moved: Moved,
     /// The settings are being read again for the rules asked last.
-    reread: bool,
+    pub(super) reread: bool,
 }
 
 pub(super) fn label(k: &str) -> String {
@@ -44,6 +44,18 @@ fn title(k: &str) -> String {
     }
 }
 impl State {
+    /// The shown comparison may be of another state of the book. Whether there was one.
+    pub(super) fn outdated(&mut self) -> bool {
+        !std::mem::take(&mut self.result).is_null()
+    }
+
+    /// The book could not be read for it; Compare asks again.
+    pub(super) fn unread(&mut self, why: String) {
+        if std::mem::take(&mut self.reread) {
+            self.error = Some(why);
+        }
+    }
+
     /// Whether the settings just read are to be compared again, by the rules asked last.
     pub(super) fn again(&mut self, moved: bool) -> bool {
         std::mem::take(&mut self.reread) || (moved && !self.submitted.is_null())
