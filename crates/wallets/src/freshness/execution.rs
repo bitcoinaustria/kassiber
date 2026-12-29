@@ -175,6 +175,10 @@ impl From<rusqlite::Error> for Failure {
 
 pub trait Handler {
     fn supports(&self, job_type: &str) -> bool;
+    /// The user did not start this run.
+    fn unattended(&self) -> bool {
+        false
+    }
     fn prefetch(
         &mut self,
         _conn: &Connection,

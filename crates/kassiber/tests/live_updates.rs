@@ -546,6 +546,26 @@ fn a_store_and_a_node_that_are_due_are_read_again() {
         .collect();
     assert_eq!(names, ["node1", "store1"]);
     assert!(asked.lock().unwrap().is_empty(), "listing contacts nobody");
+    // Another store since the last sync, over the same access: the user's to read first.
+    ask(
+        &mut daemon,
+        "ui.wallets.update",
+        json!({"wallet": "store1", "expected_wallet_id": "store1", "config": {"store_id": "s2"}}),
+        &mut events,
+    );
+    let left: Vec<_> = (due(&mut daemon, &mut events).iter())
+        .map(|row| row["wallet"].clone())
+        .collect();
+    desk.change(
+        r#"DELETE FROM settings WHERE key LIKE 'wallet_service_changed.%';
+        UPDATE wallets SET config_json=json_set(config_json,'$.store_id','s') WHERE id='store1';
+        INSERT INTO freshness_source_states(profile_id,source_key,source_type,source_label,status,state,updated_at)
+        VALUES('p','onchain_wallet:live','onchain_wallet','Live','fresh','fresh','2025');
+        INSERT INTO freshness_jobs(id,profile_id,job_type,source_key,source_type,source_label,status,created_at,updated_at)
+        VALUES('cut','p','onchain_wallet_history','onchain_wallet:live','onchain_wallet','Live','running','2025','2025');"#,
+    );
+    assert_eq!(left, ["node1"]);
+    let rows = due(&mut daemon, &mut events);
 
     for (row, path) in rows.iter().zip(["/v1/", "/api/v1/stores/s/"]) {
         let mut args = sync(Some(&row["binding"]));
@@ -565,6 +585,62 @@ fn a_store_and_a_node_that_are_due_are_read_again() {
         );
     }
     assert!(due(&mut daemon, &mut events).is_empty(), "both are current");
+    // The interrupted sync of another wallet is not theirs to touch.
+    let connection = desk.connection();
+    let cut = |sql: &str| connection.query_row(sql, [], |row| row.get::<_, String>(0));
+    assert_eq!(
+        cut("SELECT status FROM freshness_jobs WHERE id='cut'").unwrap(),
+        "running"
+    );
+    assert_eq!(
+        cut("SELECT status||blocking_reports FROM freshness_source_states WHERE source_key='onchain_wallet:live'").unwrap(),
+        "fresh0"
+    );
+    daemon.close_stdin();
+    daemon.exit_cleanly();
+}
+
+/// A node that does not answer keeps nobody waiting: what the user does ends
+/// the read Kassiber started.
+#[test]
+fn a_silent_node_gives_way_to_the_user() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (arrived, started) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut open = Vec::new();
+        while let Ok((connection, _)) = listener.accept() {
+            open.push(connection);
+            let _ = arrived.send(());
+        }
+    });
+    let desk = desk("tcp://127.0.0.1:9");
+    desk.change(&format!(
+        r#"INSERT INTO backends(name,kind,chain,network,url,token,config_json,created_at,updated_at) VALUES
+        ('node','lnd','bitcoin','signet','{url}','00ff','{{}}','2024','2024');
+        INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES
+        ('node1','w','p','Node','lnd','{{"backend":"node","chain":"bitcoin","network":"signet","last_synced_at":"2025-01-01T00:00:00Z"}}','2025');"#
+    ));
+    let mut daemon = Daemon::spawn(&desk, &[]);
+    let mut events = Vec::new();
+    let list = ask(&mut daemon, LIVE, json!({}), &mut events);
+    let mut args = sync(Some(&list["data"]["due"][0]["binding"]));
+    (args["wallet"], args["expected_wallet_id"]) = (json!("node1"), json!("node1"));
+    args["expected_scope"] = json!({"workspace_id": "w", "profile_id": "p"});
+    daemon.request(SYNC, "own", Some(&args.to_string()));
+    let soon = std::time::Duration::from_secs(20);
+    started.recv_timeout(soon).unwrap();
+    let begun = std::time::Instant::now();
+    let changed = ask(
+        &mut daemon,
+        "ui.wallets.update",
+        json!({"wallet": "live", "expected_wallet_id": "live", "label": "Renamed"}),
+        &mut events,
+    );
+    assert!(changed["error"].is_null(), "{changed}");
+    assert!(begun.elapsed() < soon, "{:?}", begun.elapsed());
+    let own = events.iter().find(|event| event["request_id"] == "own");
+    assert_eq!(own.unwrap()["error"]["code"], "cancelled", "{events:?}");
     daemon.close_stdin();
     daemon.exit_cleanly();
 }
