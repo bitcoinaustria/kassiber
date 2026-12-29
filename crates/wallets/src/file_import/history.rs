@@ -556,24 +556,45 @@ pub(super) fn identify(
     data["fiat_rate"] = Json::Null;
     if data.get("swap_ref").is_none() {
         let id = data["txid"].as_str().unwrap_or_default();
-        let stable = if id.is_empty() {
-            mark
+        let (stable, count) = if id.is_empty() {
+            let count = counts.entry(mark.clone()).or_default();
+            *count += 1;
+            (mark, *count)
         } else {
-            tax_platform::sha256(&json!([role, evidence["Exchange"], id]).to_string())
+            // parse rejects repeated account references. Keep the existing
+            // :1 spelling independently of a partial export's row order.
+            let stable = tax_platform::sha256(&json!([role, evidence["Exchange"], id]).to_string());
+            (stable, 1)
         };
-        let count = counts.entry(stable.clone()).or_default();
-        *count += 1;
         data["txid"] = json!(format!("{}:{stable}:{count}", source.name()));
     }
     Ok(())
 }
 
-/// A separate fill can have the same timestamp, quantity and consideration.
-pub(super) fn execution(fields: &super::Fields) -> bool {
-    let kind = super::string(fields, "kind");
-    matches!(kind.as_str(), "swap" | "fee")
-        || (matches!(kind.as_str(), "buy" | "sell")
-            && super::string(fields, "external_id").starts_with("history_"))
+/// Only compare references in the same provider's namespace. A later
+/// valuation can replace pricing_external_ref without changing the export.
+pub(super) struct Reference {
+    source: Source,
+    id: String,
+}
+
+impl Reference {
+    pub(super) fn of(fields: &super::Fields) -> Option<Self> {
+        let external = super::string(fields, "external_id");
+        let (prefix, _) = external.split_once(':')?;
+        let source = by_name(prefix.trim_end_matches("-swap"))?;
+        let raw: Json = serde_json::from_str(&super::string(fields, "raw_json")).ok()?;
+        let id = raw["Tx-ID"].as_str()?.trim();
+        (!id.is_empty()).then(|| Self {
+            source,
+            id: id.to_owned(),
+        })
+    }
+
+    pub(super) fn distinct(a: Option<&Self>, b: Option<&Self>) -> bool {
+        a.zip(b)
+            .is_some_and(|(a, b)| a.source == b.source && a.id != b.id)
+    }
 }
 
 /// Only an explicit account in the original statement distinguishes

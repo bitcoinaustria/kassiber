@@ -2,7 +2,7 @@
 //! the taxpayer, so most of it can be in the book from the accounts' own
 //! exports. An account is taken whole or not at all: one shared movement, or
 //! a wallet of its name, keeps all its rows out. Nothing is merged by guess.
-use super::super::history::HistoryVenue;
+use super::super::history::{HistoryVenue, Reference};
 use super::super::{
     csv, database_error, fingerprint, integer_or_zero, lookup, query_fields, reviewed, string,
     table_match, text, Fields, Record,
@@ -341,6 +341,7 @@ struct Theirs {
     wallet: String,
     account: String,
     venue: Option<HistoryVenue>,
+    history_id: Option<Reference>,
     exchange: Option<&'static str>,
     swap: bool,
     withdrawal: Option<RowAmounts>,
@@ -369,11 +370,7 @@ fn stored(conn: &Connection, filter: &str, scope: &str) -> Result<Vec<Theirs>, A
         conn,
         &format!(
             "SELECT t.id,t.wallet_id,t.external_id,
-                    CASE WHEN (t.kind IN ('swap','fee') AND t.external_id GLOB 'history_*')
-                        OR t.external_id GLOB 'history_coinomi:*' OR t.external_id GLOB 'history_koinly:*'
-                        OR t.external_id GLOB 'history_changetip:*' OR t.external_id GLOB 'history_subscan:*'
-                        OR t.external_id GLOB 'history_aptoscan:*' OR t.external_id GLOB 'history_bittytax:*'
-                        THEN t.raw_json END AS raw_json,
+                    CASE WHEN t.external_id GLOB 'history_*' THEN t.raw_json END AS raw_json,
                     t.occurred_at,t.direction,t.asset,t.amount,t.fee,t.kind,
                     t.counterparty,t.amount_includes_fee,t.pricing_external_ref,w.kind AS wallet_kind
              FROM transactions t JOIN wallets w ON w.id=t.wallet_id
@@ -387,6 +384,7 @@ fn stored(conn: &Connection, filter: &str, scope: &str) -> Result<Vec<Theirs>, A
             let account = string(fields, "counterparty");
             found.push(Theirs {
                 venue: HistoryVenue::of(fields),
+                history_id: Reference::of(fields),
                 id: string(fields, "id"),
                 wallet: string(fields, "wallet_id"),
                 exchange: exchange(&string(fields, "wallet_kind")).or_else(|| exchange(&account)),
@@ -451,13 +449,12 @@ fn pair_up(
         amounts.add(index, &row.movement);
     }
     let mut pairs = Vec::new();
+    let mut remaining = MAX_PAIRS;
     for (index, (at, movement)) in ours.iter().enumerate() {
         for other in amounts.near(movement, &movement.direction) {
+            remaining = remaining.checked_sub(1).ok_or_else(comparison_limit)?;
             let their = &theirs[other].movement;
             if movement.fits(their) && alike(*at, movement, other) {
-                if pairs.len() == MAX_PAIRS {
-                    return Err(comparison_limit());
-                }
                 pairs.push(((movement.at - their.at).abs(), index, other));
             }
         }
@@ -479,6 +476,34 @@ fn pair_up(
         }
     }
     Ok(found)
+}
+
+#[test]
+fn rejected_pairs_spend_the_comparison_budget() {
+    let movement = || Movement::new(0, "BTC".into(), "inbound".into(), [1_000_000, 0], "buy");
+    let ours = (0..640).map(|i| (i, movement())).collect::<Vec<_>>();
+    let theirs = (0..640)
+        .map(|_| Theirs {
+            id: String::new(),
+            wallet: String::new(),
+            account: String::new(),
+            venue: None,
+            history_id: None,
+            exchange: None,
+            swap: false,
+            withdrawal: None,
+            reference: String::new(),
+            movement: movement(),
+        })
+        .collect::<Vec<_>>();
+    let mut examined = 0;
+    let error = pair_up(&ours, &theirs, |_, _, _| {
+        examined += 1;
+        false
+    })
+    .unwrap_err();
+    assert_eq!(error.code, COMPARISON_LIMIT);
+    assert_eq!(examined, MAX_PAIRS);
 }
 
 fn movements(records: &[(usize, &Fields)]) -> Result<Vec<(usize, Movement)>, AppError> {
@@ -536,7 +561,7 @@ fn told_by_tables(
     }
     let mut ours = Vec::new();
     let mut names = BTreeMap::new();
-    let mut executions = BTreeMap::new();
+    let mut histories = BTreeMap::new();
     // The very row of a table that was imported before answers for itself: in
     // its own wallet the import finds it, in another one it is told already,
     // however its columns were read.
@@ -587,14 +612,9 @@ fn told_by_tables(
             let named = kind.and_then(exchange).or_else(|| exchange(&account));
             if kind.is_none() {
                 let venue = HistoryVenue::of(fields);
-                let execution = super::super::history::execution(fields);
-                if venue.is_some() || (execution && !account.is_empty()) {
-                    let reference = if execution {
-                        string(fields, "pricing_external_ref")
-                    } else {
-                        String::new()
-                    };
-                    executions.insert(*at, (account, reference, venue));
+                let reference = Reference::of(fields);
+                if venue.is_some() || reference.is_some() {
+                    histories.insert(*at, (reference, venue));
                 }
             }
             names.insert(*at, named);
@@ -623,12 +643,9 @@ fn told_by_tables(
     };
     let pairs = pair_up(&ours, &theirs, |at, movement, other| {
         let their = &theirs[other];
-        if let Some((account, id, venue)) = executions.get(&at) {
+        if let Some((id, venue)) = histories.get(&at) {
             if HistoryVenue::distinct(venue.as_ref(), their.venue.as_ref())
-                || account.eq_ignore_ascii_case(&their.account)
-                    && !id.is_empty()
-                    && !their.reference.is_empty()
-                    && id != &their.reference
+                || Reference::distinct(id.as_ref(), their.history_id.as_ref())
             {
                 return false;
             }
@@ -730,8 +747,8 @@ fn told_by_tools(
         if let Some(indices) = instants.get(&(m.at, &m.asset, &m.direction)) {
             let mut conflicts = Vec::new();
             for &idx in indices {
+                remaining = remaining.checked_sub(1).ok_or_else(comparison_limit)?;
                 if !m.fits(&theirs[idx].movement) && !passed_on(m, idx) {
-                    remaining = remaining.checked_sub(1).ok_or_else(comparison_limit)?;
                     conflicts.push(idx);
                 }
             }
