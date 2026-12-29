@@ -1891,6 +1891,7 @@ impl App {
         // Touch ID work that waited on those answers (a passphrase change's, an enrollment's
         // verification) or on the books just left ends with them.
         crate::secrets::book_reset(self);
+        self.onboarding.node.forget_request(self.clock);
         self.cycle = BookRefresh::default();
         self.last_change = None;
         let old_reads = if retire_async {

@@ -21,6 +21,8 @@ pub(super) struct Turn {
     kind: String,
     args: Value,
     due: f64,
+    /// The user was told what it waits for.
+    said: bool,
 }
 
 /// What the daemon takes during a refresh, or what ends the refresh
@@ -37,12 +39,26 @@ const AT_ONCE: [&str; 9] = [
     "ui.node.stop",
 ];
 
+/// Looking for Wasabi and reading it: the open panel asks again itself, for as long as it is open.
+const OWN_RETRY: [&str; 2] = ["ui.backends.wasabi.find", "ui.backends.wasabi.history"];
+
+/// A server is asked for a form or a dialog. Once that is gone, nobody wants the connection.
+fn contacts(kind: &str) -> bool {
+    [".test", ".discover", ".fetch"]
+        .iter()
+        .any(|end| kind.ends_with(end))
+}
+
 /// The arguments to send again. A second refresh is not a change, and a passphrase or a key is
 /// kept no longer than one request needs it.
 pub(super) fn kept(kind: &str, args: &Value) -> Option<Value> {
     let refresh = ["sync", "freshness"].iter().any(|word| kind.contains(word));
-    let control =
-        AT_ONCE.contains(&kind) || kind.starts_with("daemon.") || kind.ends_with("cancel");
+    let control = AT_ONCE.contains(&kind)
+        || OWN_RETRY.contains(&kind)
+        || ["daemon.", "ui.agent_access."]
+            .iter()
+            .any(|area| kind.starts_with(area))
+        || ["cancel", ".status"].iter().any(|end| kind.ends_with(end));
     let waits = !refresh && !control && !kinds::is_read(kind) && !kinds::is_streaming(kind);
     (waits && !secret(args)).then(|| args.clone())
 }
@@ -86,8 +102,9 @@ impl App {
             return false;
         }
         let id = self.again(old, tag, kind, &args, meta);
+        let said = meta.rereads >= SAID;
         if meta.rereads == SAID {
-            self.toast(ToastTone::Info, &t("chrome:turn.waits"), None, Some("turn"));
+            self.say_waits();
         }
         // It was the first in line and stays it.
         let due = self.clock + PAUSE;
@@ -97,8 +114,29 @@ impl App {
             kind,
             args,
             due,
+            said,
         });
         true
+    }
+
+    fn say_waits(&mut self) {
+        self.toast(ToastTone::Info, &t("chrome:turn.waits"), None, Some("turn"));
+    }
+
+    /// A refresh the user started is under way, and its answer will come. One Kassiber started
+    /// gives way by itself.
+    fn refreshing(&self) -> bool {
+        self.busy.syncing
+            || (self.pending.values()).any(|(tag, kind, _)| {
+                kind == "ui.wallets.sync"
+                    && !["wallets.upkeep.sync", "wallets.live.sync"].contains(tag)
+            })
+    }
+
+    /// Its form or dialog was closed, so the server it would ask is not asked.
+    fn unwanted(&self, turn: &Turn) -> bool {
+        contacts(&turn.kind)
+            && (self.tickets.get(&turn.id)).is_some_and(|owner| owner.strong_count() == 0)
     }
 
     /// A change made while another one waits goes behind it.
@@ -113,6 +151,7 @@ impl App {
                 kind: kind.to_owned(),
                 args: args.clone(),
                 due: self.clock,
+                said: false,
             });
         }
         queued
@@ -131,9 +170,30 @@ impl App {
         if self.root_switch.is_some() || self.turn_out() {
             return false;
         }
-        let Some(turn) = self.turns.pop_front() else {
+        // An export also waits for the exchanges, which a refresh reads last.
+        let exchanges = self.wallets.add.exchange.refresh.active();
+        let next = (self.turns.iter()).position(|turn| !exchanges || !kinds::is_export(&turn.kind));
+        let Some(mut turn) = next.and_then(|at| self.turns.remove(at)) else {
             return false;
         };
+        if self.unwanted(&turn) {
+            let gone = crate::daemon::DaemonError::new("cancelled", "Closed before it was sent.");
+            self.refuse_locally(&turn.id, &gone);
+            return true;
+        }
+        if self.refreshing() {
+            // Its end sends the change. Asking before then is refused every time.
+            let say = turn.due + PAUSE;
+            let now = !turn.said && self.clock >= say;
+            if now {
+                turn.said = true;
+                self.say_waits();
+            } else if !turn.said {
+                tx.wake_at(say);
+            }
+            self.turns.push_front(turn);
+            return now;
+        }
         if turn.due > self.clock {
             tx.wake_at(turn.due);
             self.turns.push_front(turn);
@@ -261,6 +321,8 @@ mod tests {
         for kind in AT_ONCE.iter().chain(&[
             "ui.connections.exchange.cancel",
             "ui.freshness.cancel",
+            "ui.agent_access.lock",
+            "ui.rates.history.status",
             "daemon.lock",
         ]) {
             a.send(kind, json!({}), "t");
@@ -285,6 +347,69 @@ mod tests {
         a.poll_turns(&mut Tx::default());
         a.pump();
         assert!(a.pending.is_empty() && a.turns.is_empty());
+    }
+
+    #[test]
+    fn a_change_waits_for_the_end_of_a_long_refresh_without_asking_meanwhile() {
+        let mut a = quiet_app();
+        let _ticket = save(&mut a);
+        drop_answers(&mut a);
+        let id = waiting(&a);
+        refuse(&mut a, &id, BUSY);
+        a.pump();
+        a.busy.syncing = true;
+        let id = waiting(&a);
+        for _ in 0..90 {
+            step(&mut a);
+            assert_eq!(waiting(&a), id, "still the same request, not refused again");
+        }
+        assert_eq!(a.toasts.iter().filter(|t| t.key == Some("turn")).count(), 1);
+        a.busy.syncing = false;
+        step(&mut a);
+        assert_eq!(a.turn_sent.as_ref(), Some(&id));
+    }
+
+    #[test]
+    fn a_connection_nobody_waits_for_any_more_is_not_opened() {
+        for closed in [false, true] {
+            let mut a = quiet_app();
+            let kind = "ui.backends.electrum.test";
+            let mut ticket = Some(a.send_ticket(kind, json!({"url": "u"}), "t"));
+            drop_answers(&mut a);
+            let id = waiting(&a);
+            refuse(&mut a, &id, BUSY);
+            a.pump();
+            if closed {
+                ticket = None;
+            }
+            step(&mut a);
+            assert_eq!(a.turn_sent.is_none(), closed);
+            drop(ticket);
+        }
+        for kind in OWN_RETRY {
+            assert!(kept(kind, &json!({})).is_none(), "{kind}");
+        }
+    }
+
+    #[test]
+    fn an_export_waits_for_the_exchanges_and_holds_up_nothing_else() {
+        let mut a = quiet_app();
+        let export = "ui.transactions.export_csv";
+        let _first = a.send_ticket(export, json!({}), "t");
+        drop_answers(&mut a);
+        let id = waiting(&a);
+        refuse(&mut a, &id, BUSY);
+        a.pump();
+        crate::wallets::add::exchange::refresh::sync_after_refresh(&mut a);
+        let edit = a.send(KIND, json!({"transaction": "t"}), "tx.edit");
+        step(&mut a);
+        assert_eq!(a.turn_sent, edit);
+        a.pending.remove(&edit.unwrap());
+        step(&mut a);
+        assert_eq!(a.turns.len(), 1, "the export still waits");
+        a.wallets.add.exchange.refresh = Default::default();
+        step(&mut a);
+        assert!(a.turns.is_empty());
     }
 
     #[test]

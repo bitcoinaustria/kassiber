@@ -261,6 +261,18 @@ fn choose(app: &mut App, url: &str, reference: &str) {
     super::reset_test(app);
 }
 
+impl State {
+    /// The lock or another book dropped the answer: the next look asks again.
+    pub(crate) fn forget_request(&mut self, clock: f64) {
+        self.detect = None;
+        if self.request.take().is_some() {
+            self.enabling = false;
+            self.silent.get_or_insert(clock);
+            self.next = 0.0;
+        }
+    }
+}
+
 /// Seconds without a status before the screen says so. It keeps asking either way.
 const SILENCE: f64 = 20.0;
 
