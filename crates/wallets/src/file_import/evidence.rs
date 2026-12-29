@@ -342,6 +342,35 @@ fn verified_bytes(conn: &Connection, profile: &str, hash: &str) -> Result<Vec<u8
     Ok(bytes)
 }
 
+// Only enrich an already authorized source for a preview. Neither the file
+// list nor the caller supplies the coordinates of a matched worksheet.
+fn preview_item(
+    conn: &Connection,
+    profile: &str,
+    item: &Json,
+    bytes: &[u8],
+) -> Result<Json, AppError> {
+    let mut item = item.clone();
+    if item["format"] == Format::Ledger.name() && bytes.starts_with(b"PK\x03\x04") {
+        let batch = item["batch"].as_str().ok_or_else(unavailable)?;
+        let mapping: Option<String> = conn
+            .query_row(
+                "SELECT column_map_json FROM import_batches WHERE profile_id=? AND id=?",
+                [profile, batch],
+                |r| r.get(0),
+            )
+            .map_err(database_error)?;
+        if let Some(mapping) = mapping {
+            let stored: Json = serde_json::from_str(&mapping).map_err(|_| unavailable())?;
+            if let Some(sheet) = stored["table_match"].get("sheet") {
+                item["sheet"] = sheet.clone();
+                item["header_row"] = stored["table_match"]["header_row"].clone();
+            }
+        }
+    }
+    Ok(item)
+}
+
 /// Private native desktop only. Re-resolve the wallet, transaction or document
 /// in the active profile for every page, export and recovery.
 pub fn execute(
@@ -379,7 +408,8 @@ pub fn execute(
             .find(|f| f["batch"] == batch && f["sha256"] == hash)
             .ok_or_else(unavailable)?;
         let bytes = verified_bytes(conn, profile, hash)?;
-        return preview::wallet_page(&bytes, item, args);
+        let item = preview_item(conn, profile, item, &bytes)?;
+        return preview::wallet_page(&bytes, &item, args);
     }
     if kind == "ui.attachments.export_evidence" && args["attachment"].is_string() {
         let id = arg("attachment")?;
@@ -446,7 +476,8 @@ pub fn execute(
         "ui.attachments.export_evidence" => export(arg("path")?, &bytes),
         "ui.attachments.preview_original" => {
             let row_hash:Option<String>=conn.query_row("SELECT row_sha256 FROM import_evidence_links WHERE profile_id=? AND batch_id=? AND transaction_id=?",[profile,batch,tx],|r|r.get(0)).optional().map_err(database_error)?.flatten();
-            preview::show(&bytes, item, &facts, args, row_hash.as_deref())
+            let item = preview_item(conn, profile, item, &bytes)?;
+            preview::show(&bytes, &item, &facts, args, row_hash.as_deref())
         }
         _ => Err(unavailable()),
     }
