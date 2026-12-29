@@ -1875,17 +1875,18 @@ impl RealBook {
         Some((|| {
             let conn = self.conn()?;
             match operation {
+                // A recalculation may finish between two of their queries: all of them
+                // read the book as it was at the first one.
                 "ui.overview.snapshot" => {
-                    return overview::overview(conn, &Default::default(), &SetupSources)
+                    return kassiber_setup::networks::read_snapshot(conn, || {
+                        overview::overview(conn, &Default::default(), &SetupSources)
+                    })
                 }
                 "ui.workspace.overview.snapshot" => {
                     let args = (*args != Value::Null).then_some(args);
-                    return overview::workspace_overview(
-                        conn,
-                        args,
-                        &Default::default(),
-                        &SetupSources,
-                    );
+                    return kassiber_setup::networks::read_snapshot(conn, || {
+                        overview::workspace_overview(conn, args, &Default::default(), &SetupSources)
+                    });
                 }
                 _ => {}
             }
