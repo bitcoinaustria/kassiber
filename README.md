@@ -38,6 +38,20 @@ Do not use Kassiber as the sole basis for filings or financial decisions.
   type `/extension` followed by your idea in the Assistant.
 - An optional AI assistant using local or explicitly authorized remote providers.
 
+### Kassiber Proof (experimental, unaudited)
+
+When an exchange asks where one deposit came from, you shouldn’t have to hand
+over years of Bitcoin history.
+
+Kassiber uses [zero-knowledge proofs](docs/reference/kassiber-proof.md) to make
+financial claims independently verifiable while revealing as little as possible.
+
+Proofs use the [Jolt](https://github.com/a16z/jolt) zkVM with lattice-based
+commitments from [Akita](https://github.com/LayerZero-Labs/akita). You can
+generate proofs locally and verify them offline, with no trusted setup.
+
+**The goal is to make minimal disclosure the default for Bitcoin.**
+
 ## Install
 
 Download desktop or CLI packages from
