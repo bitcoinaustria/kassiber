@@ -690,6 +690,44 @@ fn the_same_table_twice_counts_once_and_two_tables_never_drop_a_purchase() {
 }
 
 #[test]
+fn cli_and_daemon_retain_separate_status_and_type_answers() {
+    let desk = book();
+    let path = file(
+        &desk,
+        "labels.csv",
+        "Date,Type,Amount BTC,Status\n2025-01-01,,0.01,\n2025-01-02,Deposit,0.02,Completed\n",
+    );
+    let answers = json!({"kinds":{"":"Deposit"},"statuses":{"":"final"}});
+    let output = desk
+        .command(&[
+            "wallets",
+            "analyze-file",
+            "--file",
+            path.to_str().unwrap(),
+            "--plan",
+            &answers.to_string(),
+        ])
+        .output()
+        .unwrap();
+    let cli: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let matched = ask(&desk, MATCH, &json!({"source_file":path,"plan":answers}));
+    let plan = &matched["data"]["plan"];
+    assert_eq!(cli["data"]["plan"], *plan);
+    assert_eq!(matched["data"]["counts"]["ready"], 2, "{matched}");
+    let done = drop(
+        &desk,
+        &[&path],
+        json!([{"index":1,"columns":plan,"wallet":"otc"}]),
+    );
+    assert_eq!(done["imported"], 2, "{done}");
+    let again = ask(&desk, MATCH, &json!({"source_file":path}));
+    assert_eq!(again["data"]["remembered"], true, "{again}");
+    assert_eq!(again["data"]["plan"]["statuses"], answers["statuses"]);
+    assert_eq!(again["data"]["plan"]["kinds"], answers["kinds"]);
+    assert_eq!(again["data"]["counts"]["ready"], 2);
+}
+
+#[test]
 fn the_command_line_matches_and_books_the_same_rows() {
     let desk = book();
     let path = desk.base_path().join("otc.csv");
