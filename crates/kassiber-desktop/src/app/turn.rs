@@ -1,7 +1,8 @@
 //! A change the user makes while a refresh runs waits for its turn.
 //!
 //! The daemon refuses it before it does anything, so sending it again is safe. The caller's
-//! request stays in flight meanwhile: its button keeps showing that it saves.
+//! request stays in flight meanwhile: its button keeps showing that it saves. Later changes queue
+//! behind it, so the newest one still wins.
 use super::{App, Meta, ToastTone};
 use crate::{i18n::t, kinds};
 use rune::Tx;
@@ -60,38 +61,75 @@ impl App {
         let Some(args) = meta.turn.clone().filter(|_| meta.rereads < ATTEMPTS) else {
             return false;
         };
+        // A later change already went out: this one must not follow and undo it.
+        let later = |other: &Meta| other.turn.is_some() && other.seq > meta.seq;
+        let queued = |id: &String| self.turns.iter().any(|turn| turn.id == *id);
+        if (self.meta.iter())
+            .any(|(id, m)| later(m) && self.pending.contains_key(id) && !queued(id))
+        {
+            return false;
+        }
         let id = self.again(old, tag, kind, &args, meta);
         if meta.rereads == SAID {
             self.toast(ToastTone::Info, &t("chrome:turn.waits"), None, Some("turn"));
         }
-        self.turns.push(Turn {
+        // It was the first in line and stays it.
+        let due = self.clock + PAUSE;
+        let kind = kind.to_owned();
+        self.turns.push_front(Turn {
             id,
-            kind: kind.to_owned(),
+            kind,
             args,
-            due: self.clock + PAUSE,
+            due,
         });
         true
+    }
+
+    /// A change made while another one waits goes behind it.
+    pub(super) fn queue_turn(&mut self, id: &str, kind: &str, args: &Value) -> bool {
+        let pending = &self.pending;
+        self.turns.retain(|turn| pending.contains_key(&turn.id));
+        let waits = !self.turns.is_empty() || self.turn_out();
+        let queued = waits && kept(kind, args).is_some();
+        if queued {
+            self.turns.push_back(Turn {
+                id: id.to_owned(),
+                kind: kind.to_owned(),
+                args: args.clone(),
+                due: self.clock,
+            });
+        }
+        queued
+    }
+
+    /// The last one sent has no answer yet.
+    fn turn_out(&self) -> bool {
+        (self.turn_sent.as_ref()).is_some_and(|id| self.pending.contains_key(id))
     }
 
     /// Every frame: sends what has waited its pause. A lock or another book dropped its request.
     pub(crate) fn poll_turns(&mut self, tx: &mut Tx) -> bool {
         let pending = &self.pending;
         self.turns.retain(|turn| pending.contains_key(&turn.id));
-        if self.root_switch.is_some() {
+        // One at a time: the next may only go once this one was taken.
+        if self.root_switch.is_some() || self.turn_out() {
             return false;
         }
-        let clock = self.clock;
-        let due: Vec<_> = self
-            .turns
-            .extract_if(.., |turn| turn.due <= clock)
-            .collect();
-        for turn in &due {
-            self.write(&turn.id, &turn.kind, &turn.args);
+        let Some(turn) = self.turns.pop_front() else {
+            return false;
+        };
+        if turn.due > self.clock {
+            tx.wake_at(turn.due);
+            self.turns.push_front(turn);
+            return false;
         }
-        if let Some(next) = self.turns.iter().map(|turn| turn.due).reduce(f64::min) {
-            tx.wake_at(next);
+        // What was allowed when the user pressed may be switched off by now.
+        match kinds::check(&turn.kind, self.prefs.ai_features) {
+            Ok(()) => self.write(&turn.id, &turn.kind, &turn.args),
+            Err(e) => self.refuse_locally(&turn.id, &e),
         }
-        !due.is_empty()
+        self.turn_sent = Some(turn.id);
+        true
     }
 }
 
@@ -150,6 +188,65 @@ mod tests {
             a.pump();
             step(&mut a);
         }
+        assert!(a.pending.is_empty() && a.turns.is_empty());
+    }
+
+    /// Two saves of the same transaction: the newer one waits behind the older, so it wins.
+    #[test]
+    fn a_later_change_waits_behind_the_first_and_goes_only_after_its_answer() {
+        let mut a = quiet_app();
+        let _first = save(&mut a);
+        drop_answers(&mut a);
+        let id = waiting(&a);
+        refuse(&mut a, &id, BUSY);
+        a.pump();
+        let first = waiting(&a);
+        let second = a.send(
+            KIND,
+            json!({"transaction": "t", "note": "newer"}),
+            "tx.other",
+        );
+        let second = second.unwrap();
+        assert_eq!(a.turns.len(), 2);
+        step(&mut a);
+        assert_eq!(a.turn_sent.as_ref(), Some(&first));
+        step(&mut a);
+        assert_eq!(a.turns.len(), 1, "the newer one waits for the answer");
+        answer(&mut a, &first, KIND, json!({"ok": true}));
+        a.pump();
+        step(&mut a);
+        assert_eq!(a.turn_sent.as_ref(), Some(&second));
+        assert!(a.turns.is_empty());
+    }
+
+    /// A newer change that went out already is not undone by an older one sent again.
+    #[test]
+    fn an_older_change_is_not_sent_again_after_a_newer_one() {
+        let mut a = quiet_app();
+        let _first = save(&mut a);
+        let first = waiting(&a);
+        let _second = save(&mut a);
+        drop_answers(&mut a);
+        refuse(&mut a, &first, BUSY);
+        a.pump();
+        assert!(a.turns.is_empty());
+        assert!(!a.pending.contains_key(&first), "its caller hears why");
+    }
+
+    #[test]
+    fn what_is_switched_off_meanwhile_is_not_sent() {
+        let mut a = quiet_app();
+        a.prefs.ai_features = true;
+        let _ticket = a.send_ticket("ai.test_connection", json!({"base_url": "u"}), "t");
+        drop_answers(&mut a);
+        let id = waiting(&a);
+        refuse(&mut a, &id, BUSY);
+        a.pump();
+        assert_eq!(a.turns.len(), 1);
+        a.prefs.ai_features = false;
+        a.clock += PAUSE;
+        a.poll_turns(&mut Tx::default());
+        a.pump();
         assert!(a.pending.is_empty() && a.turns.is_empty());
     }
 

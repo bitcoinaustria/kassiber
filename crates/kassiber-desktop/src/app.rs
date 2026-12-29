@@ -384,7 +384,8 @@ pub struct App {
     /// Since when an open step holds Kassiber's own syncs back (`moved`).
     decides_since: Option<f64>,
     /// Changes waiting for a running refresh (`turn`).
-    turns: Vec<turn::Turn>,
+    turns: VecDeque<turn::Turn>,
+    turn_sent: Option<String>,
     pub toasts: Vec<Toast>,
     pub next_toast: u64,
     /// An answer replaced main figures already on screen: the next frame moves to them. Rune
@@ -722,7 +723,8 @@ impl App {
             busy: Busy::default(),
             journals: Default::default(),
             decides_since: None,
-            turns: vec![],
+            turns: VecDeque::new(),
+            turn_sent: None,
             toasts: vec![],
             next_toast: 0,
             figures_moved: false,
@@ -1032,13 +1034,7 @@ impl App {
             .and_then(|()| self.demo.check_request(self.session, kind, &args))
         {
             self.register(&id, kind, tag, &args);
-            self.local.push_back((
-                0,
-                Incoming::Record {
-                    request_id: id.clone(),
-                    envelope: e.envelope(&id),
-                },
-            ));
+            self.refuse_locally(&id, &e);
             return Some(id);
         }
         if self.locked && !kinds::ALLOWED_WHILE_LOCKED.contains(&kind) {
@@ -1056,6 +1052,9 @@ impl App {
             return Some(id);
         }
         self.register(&id, kind, tag, &args);
+        if self.queue_turn(&id, kind, &args) {
+            return Some(id);
+        }
         match &mut self.root_switch {
             // The daemon that answers is decided when the switch is: wait for it.
             Some(sw) => sw.deferred.push((id.clone(), kind.to_owned(), args)),
@@ -1122,6 +1121,17 @@ impl App {
                 .then_some(progress.latest)
                 .flatten()
         })
+    }
+
+    /// Answers a registered request with a refusal the daemon never hears of.
+    fn refuse_locally(&mut self, id: &str, e: &DaemonError) {
+        self.local.push_back((
+            0,
+            Incoming::Record {
+                request_id: id.to_owned(),
+                envelope: e.envelope(id),
+            },
+        ));
     }
 
     /// Hands a registered request to the daemon.
