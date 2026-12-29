@@ -1104,6 +1104,7 @@ fn an_undo_goes_on_only_in_view_and_never_twice() {
         batch::Run {
             undo: "u0".into(),
             files: vec![],
+            created: Default::default(),
         },
     );
     batch::undo(&mut a);
@@ -1138,6 +1139,30 @@ fn an_import_without_an_undo_id_cannot_be_undone() {
     assert!(st(&mut a).runs.is_empty());
     batch::undo(&mut a);
     assert!(sent(&a, UNDO).is_empty());
+}
+
+#[test]
+fn undo_remembers_a_renamed_wallet_after_redrop_replaces_its_receipt() {
+    let mut a = half();
+    deliver(&mut a, APPLY, done(&[1], "u1"));
+    batch::rename(&mut a, 1, "Old trades");
+    answered(&mut a, "ui.wallets.update", json!({"id":"made"}));
+    drop_in(&mut a, &["/exports"]);
+    let files = json!([ready(1, "bitstamp_csv"), ready(2, "cointracking_csv")]);
+    deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+    let mut same = planned(1, "bitstamp_csv", "Old trades", Some("made"));
+    same["imported"] = json!(0);
+    same["updated"] = json!(0);
+    let question = json!({"index":2,"need":"wallet","wallets":["w1"]});
+    deliver(&mut a, PLAN, plan(vec![same.clone()], vec![question]));
+    deliver(&mut a, APPLY, json!({"items":[same],"undo":null}));
+    assert!(!st(&mut a).results["hash-1"].as_ref().unwrap().new_wallet);
+    batch::undo(&mut a);
+    deliver(&mut a, UNDO, json!({"removed":3}));
+    assert_eq!(
+        sent(&a, PLAN).last().unwrap()["choices"][0],
+        json!({"index":1,"wallet":"new","label":"Old trades"})
+    );
 }
 
 #[test]
