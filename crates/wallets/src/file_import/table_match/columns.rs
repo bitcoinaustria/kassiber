@@ -110,6 +110,9 @@ fn score(
                 field,
                 Field::SentAsset | Field::ReceivedAsset | Field::FeeAsset
             )
+            // A plain Currency column can also hold the crypto ticker.
+            || field == Field::Currency
+                && (named >= 90 || !fits(Field::Asset, shape))
             || field == Field::Asset
                 && matches!(
                     words.join(" ").as_str(),
@@ -148,9 +151,8 @@ fn score(
             named = named.max(65)
         }
         Some(unit) if field.money() && values::bitcoin(unit) => {
-            // `Price BTC` is the price of a bitcoin, not one in bitcoin.
-            // A price for another unit is no price per coin.
-            if field == Field::Total || named == 0 || values::per_coin(unit) != Some("1") {
+            // A price may name the denominator here and the currency elsewhere.
+            if field == Field::Total || named == 0 {
                 return (0, false);
             }
         }
@@ -421,7 +423,6 @@ impl Columns {
             .filter(|at| {
                 let c: &Column = &list[*at];
                 matches!(c.field, Field::Ignore | Field::Note | Field::Counterparty)
-                    && c.shape.filled > 0
                     && c.shape.dates + c.shape.clocks + c.shape.txids == 0
                     && (words::status_header(&c.words) || states(c))
             })
@@ -586,22 +587,62 @@ impl Columns {
         }
     }
 
-    /// The code the row names for a coin column: its own asset column, the
-    /// shared one, or the pair's base.
+    /// An explicit side names its own asset. For a pair, the cash side
+    /// carries the quote and the crypto side carries the base.
     pub fn row_asset(&self, line: &read::Line<'_>, field: Field) -> Option<String> {
         let own = match field {
             Field::Received => self.at(Field::ReceivedAsset),
             Field::Sent => self.at(Field::SentAsset),
             _ => None,
         };
-        let cell = match line.get(own) {
-            "" => line.get(self.at(Field::Asset)),
-            cell => cell,
-        };
-        if !cell.is_empty() {
-            return Some(values::ticker(cell).unwrap_or_else(|| cell.to_uppercase()));
+        let code = |cell: &str| values::ticker(cell).unwrap_or_else(|| cell.to_uppercase());
+        let side = line.get(own);
+        if !side.is_empty() {
+            return Some(code(side));
         }
-        values::pair(line.get(self.at(Field::Pair))).map(|(base, _)| base)
+        let pair = values::pair(line.get(self.at(Field::Pair)));
+        let shared = line.get(self.at(Field::Asset));
+        if shared.is_empty() && pair.is_none() {
+            return None;
+        }
+        if matches!(field, Field::Sent | Field::Received) {
+            let at = self.at(field)?;
+            let stated = line
+                .number(Some(at))
+                .and_then(|n| n.unit)
+                .or_else(|| self.header_unit(at))
+                .or_else(|| match &self.list[at].unit {
+                    Unit::Is(unit) => Some(unit.clone()),
+                    _ => None,
+                });
+            let cash = match stated {
+                Some(unit) => values::fiat(&unit),
+                None if pair.is_some() => {
+                    let label = line.get(self.at(Field::Type));
+                    let kind = self
+                        .given
+                        .kinds
+                        .get(&ledger::key(label))
+                        .and_then(|(_, k)| *k)
+                        .or_else(|| match words::label(label) {
+                            words::Label::Is(kind) => Some(kind),
+                            _ => None,
+                        });
+                    matches!(
+                        (field, kind),
+                        (Field::Sent, Some("Buy")) | (Field::Received, Some("Sell"))
+                    )
+                }
+                None => false,
+            };
+            if cash {
+                return pair.map(|(_, quote)| quote);
+            }
+        }
+        if !shared.is_empty() {
+            return Some(code(shared));
+        }
+        pair.map(|(base, _)| base)
     }
     /// The currency the row names: its currency column, or the pair's quote.
     pub fn row_currency(&self, line: &read::Line<'_>) -> Option<String> {
@@ -794,10 +835,10 @@ impl Columns {
         };
         let column = &self.list[at];
         if !matches!(&column.unit, Unit::Is(code) if matches!(code.as_str(), "EUR" | "USD" | "GBP" | "CHF"))
-            || !column
-                .words
-                .iter()
-                .all(|w| matches!(w.as_str(), "preis" | "price") || values::ticker(w).is_some())
+            || !column.words.iter().all(|w| {
+                matches!(w.as_str(), "preis" | "price")
+                    || values::ticker(w).is_some_and(|code| values::fiat(&code))
+            })
         {
             return;
         }

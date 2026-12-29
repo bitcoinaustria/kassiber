@@ -880,6 +880,12 @@ their names and values. Rows with ambiguous dates, units or amounts stay open.
 An explicit total stays a total regardless of the implied exchange rate.
 Received and sent amounts can carry a fiat or crypto unit. An invalid amount
 on either side blocks the row, even in a one-row export.
+For a BTC/EUR purchase the received side is BTC and the sent side is EUR.
+A sale reverses those sides. The pair, currency and amounts must agree.
+A price of 60 EUR per mBTC values 10 mBTC at 600 EUR. If a sale includes
+a crypto fee in the amount sent, the execution price applies only to the
+quantity sold. Conflicting denominations in an amount or fee block the row.
+An empty status in a named status column needs confirmation before booking.
 Pass the edited plan as `--plan @match.json` to check your answers. This
 preview does not open a book or contact any provider.
 
