@@ -1,4 +1,4 @@
-use kassiber_envelope::{get, s};
+use kassiber_envelope::{dict, get, s, set};
 use kassiber_pyjson::{Key, Value};
 use kassiber_store::Book;
 use kassiber_transactions::{desktop, Scope};
@@ -49,6 +49,52 @@ fn vectors(group: &str) {
             Err(error) => error.envelope(None),
         };
         let mut expected = get(&case, "expected").unwrap().clone();
+        if group == "extremes" {
+            // The archive ranks signed *display* amounts. Keep checking both
+            // ends of that column with its original rows and filters. Check
+            // the new observation ranking against the CLI separately below.
+            let filters = get(&expected, "filters").unwrap();
+            let scope = Scope {
+                workspace_id: "w",
+                profile_id: "p",
+            };
+            for (key, order) in [("largest", "desc"), ("smallest", "asc")] {
+                let mut args = get(&case, "args").unwrap().clone();
+                set(&mut args, "sort", s("amount"));
+                set(&mut args, "order", s(order));
+                set(&mut args, "limit", get(filters, "limit").unwrap().clone());
+                let signed = execute(conn, &scope, "ui.transactions.list", Some(&args)).unwrap();
+                assert_eq!(get(&signed, "txs"), get(&expected, key));
+            }
+            if get(filters, "wallet") == Some(&s("Cold")) {
+                // This fixture contains both Cold and cold. The legacy list
+                // shows both. The observation APIs require a unique wallet.
+                let error = get(&actual, "error").unwrap();
+                assert_eq!(get(error, "code"), Some(&s("validation")));
+                assert_eq!(
+                    get(error, "message"),
+                    Some(&s("Wallet label 'Cold' is ambiguous"))
+                );
+            } else {
+                for key in [
+                    "limit",
+                    "direction",
+                    "asset",
+                    "wallet",
+                    "since",
+                    "sort",
+                    "scope",
+                ] {
+                    assert_eq!(
+                        get(get(&actual, "filters").unwrap(), key),
+                        get(filters, key)
+                    );
+                }
+            }
+            conn.execute_batch("ROLLBACK TO vector; RELEASE vector")
+                .unwrap();
+            continue;
+        }
         if let Value::Dict(pairs) = &mut expected {
             if let Some((_, value)) = pairs.iter_mut().find(|(key, _)| *key == Key::from("year")) {
                 if *value == s("$utc_year") {
@@ -119,6 +165,76 @@ fn palette_terms_match_across_fields_before_count_and_limit() {
 }
 
 #[test]
+fn field_search_applies_before_ranking_totals_and_pagination() {
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    conn.execute_batch(include_str!("data/desktop.sql"))
+        .unwrap();
+    conn.execute_batch(
+        "UPDATE transactions SET description='MÖBEL Invoice 2%' WHERE id IN ('c','g','foreign');
+         UPDATE transactions SET note='MÖBEL Invoice 2%' WHERE id='a';
+         UPDATE transactions SET counterparty='MÖBEL Invoice 2%' WHERE id='b';",
+    )
+    .unwrap();
+    let scope = Scope {
+        workspace_id: "w",
+        profile_id: "p",
+    };
+    let search = |args: &Value| execute(conn, &scope, "ui.transactions.search", Some(args));
+    let mut args = dict([
+        ("query", s("invoice möbel 2%")),
+        ("query_field", s("description")),
+        ("limit", Value::from(1)),
+        ("view", s("observations")),
+        ("sort", s("amount")),
+    ]);
+    let page = search(&args).unwrap();
+    assert_eq!(get(&page, "total"), Some(&Value::from(2)));
+    assert_eq!(get(&page, "firstTied"), Some(&Value::Bool(true)));
+    assert_eq!(
+        get(get(&page, "filters").unwrap(), "queryField"),
+        Some(&s("description"))
+    );
+    let cursor = get(&page, "nextCursor").unwrap().clone();
+    assert_ne!(cursor, Value::Null);
+    let mut next = args.clone();
+    set(&mut next, "cursor", cursor);
+    assert!(search(&next).is_ok());
+    set(&mut next, "query_field", s("note"));
+    assert!(search(&next).is_err());
+    set(&mut args, "view", s("summary"));
+    let totals = search(&args).unwrap();
+    assert_eq!(
+        get(&records(&totals, "groups")[0], "principal"),
+        Some(&s("0.00000200002"))
+    );
+    set(&mut args, "view", s("count"));
+    set(&mut args, "query", s("3%"));
+    assert_eq!(get(&search(&args).unwrap(), "total"), Some(&Value::from(0)));
+    set(&mut args, "view", s("observations"));
+    set(&mut args, "query", s("Invoice"));
+    for (field, id) in [("note", "a"), ("counterparty", "b")] {
+        set(&mut args, "query_field", s(field));
+        let result = search(&args).unwrap();
+        assert_eq!(get(&result, "total"), Some(&Value::from(1)));
+        assert_eq!(get(&records(&result, "txs")[0], "id"), Some(&s(id)));
+        // A rank guard replays the same query through the list projection.
+        let replay = execute(conn, &scope, "ui.transactions.list", Some(&args)).unwrap();
+        assert_eq!(get(&replay, "txs"), get(&result, "txs"));
+    }
+    for query in ["", " ", &"x".repeat(161)] {
+        set(&mut args, "query", s(query));
+        assert!(search(&args).is_err());
+    }
+    set(&mut args, "query", s("Invoice"));
+    set(&mut args, "query_field", s("id"));
+    assert!(search(&args).is_err());
+    let missing = dict([("query_field", s("note"))]);
+    assert!(execute(conn, &scope, "ui.transactions.list", Some(&missing)).is_err());
+}
+
+#[test]
 fn palette_matches_unicode_in_notes_and_tags_like_the_snapshot() {
     let tmp = tempfile::tempdir().unwrap();
     let book = Book::create(tmp.path(), None).unwrap();
@@ -180,6 +296,195 @@ fn desktop_pages_preserve_all_orders_nulls_totals_and_bound_cursors() {
 #[test]
 fn desktop_extremes_apply_filters_before_both_amount_limits() {
     vectors("extremes");
+}
+
+#[test]
+fn principal_rank_matches_cli_before_limit_including_ties_and_fee_only_rows() {
+    use kassiber_transactions::listing;
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    conn.execute_batch(include_str!("data/desktop.sql"))
+        .unwrap();
+    let scope = Scope {
+        workspace_id: "w",
+        profile_id: "p",
+    };
+    for (amount, tied) in [(9007199254740996_i64, false), (9007199254740995, true)] {
+        conn.execute(
+            "UPDATE transactions SET amount=?, fee=1000, amount_includes_fee=1 WHERE id='c'",
+            [amount + 1000],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE transactions SET amount=9007199254740995 WHERE id='g'",
+            [],
+        )
+        .unwrap();
+        for direction in [None, Some("outbound"), Some("inbound")] {
+            for limit in [1_i64, 3, 7] {
+                let mut args = dict([("limit", Value::from(limit))]);
+                if let Some(dir) = direction {
+                    set(&mut args, "direction", s(dir));
+                }
+                let result =
+                    execute(conn, &scope, "ui.transactions.extremes", Some(&args)).unwrap();
+                for (key, order) in [("largest", "desc"), ("smallest", "asc")] {
+                    let cli = listing::list(
+                        conn,
+                        &scope,
+                        &listing::Options {
+                            limit: Some(limit),
+                            direction: direction.map(String::from),
+                            sort: Some("amount".into()),
+                            order: Some(order.into()),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                    let txs = records(&result, key);
+                    assert_eq!(txs.len(), records(&cli, "records").len());
+                    for (row, reference) in txs.iter().zip(records(&cli, "records")) {
+                        assert_eq!(get(row, "id"), get(reference, "id"));
+                        assert_eq!(get(row, "principalMsat"), get(reference, "amount_msat"));
+                    }
+                }
+                if direction == Some("outbound") {
+                    assert_eq!(get(&result, "largestTied"), Some(&Value::Bool(tied)));
+                    assert_eq!(
+                        get(&records(&result, "smallest")[0], "principal"),
+                        Some(&s("0"))
+                    );
+                    assert_eq!(
+                        get(&records(&result, "largest")[0], "principal"),
+                        Some(&s(if tied {
+                            "90071.99254740995"
+                        } else {
+                            "90071.99254740996"
+                        }))
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn observation_views_distinguish_no_book_from_an_empty_book() {
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    let scope = Scope {
+        workspace_id: "w",
+        profile_id: "",
+    };
+    for kind in ["ui.transactions.list", "ui.transactions.search"] {
+        let page = execute(conn, &scope, kind, None).unwrap();
+        assert_eq!(get(&page, "txs"), Some(&Value::List(vec![])));
+        for view in ["count", "summary", "observations"] {
+            let args = dict([("view", s(view))]);
+            let err = execute(conn, &scope, kind, Some(&args)).unwrap_err();
+            assert_eq!(err.code, "validation");
+        }
+    }
+    conn.execute_batch(
+        "INSERT INTO workspaces(id,label,created_at) VALUES('w','Main','2025');
+         INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,created_at)
+         VALUES('p','w','Empty','EUR','at','2025');",
+    )
+    .unwrap();
+    let scope = Scope {
+        workspace_id: "w",
+        profile_id: "p",
+    };
+    let args = dict([("view", s("count"))]);
+    let count = execute(conn, &scope, "ui.transactions.list", Some(&args)).unwrap();
+    assert_eq!(get(&count, "total"), Some(&Value::from(0)));
+}
+
+#[test]
+fn observation_views_count_all_filtered_legs_and_never_sum_different_assets() {
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    conn.execute_batch(include_str!("data/desktop.sql"))
+        .unwrap();
+    let scope = Scope {
+        workspace_id: "w",
+        profile_id: "p",
+    };
+    let mut args = dict([
+        ("limit", Value::from(1)),
+        ("view", s("count")),
+        ("direction", s("outbound")),
+    ]);
+    let read = |args: &Value| execute(conn, &scope, "ui.transactions.list", Some(args)).unwrap();
+    let count = read(&args);
+    assert_eq!(get(&count, "total"), Some(&Value::from(3)));
+    assert_eq!(get(&count, "txs"), None);
+    set(&mut args, "view", s("summary"));
+    let summary = read(&args);
+    let groups = records(&summary, "groups");
+    assert_eq!(groups.len(), 2);
+    assert_eq!(get(&groups[0], "principal"), Some(&s("0.00000200002")));
+    assert_eq!(get(&groups[0], "walletDelta"), Some(&s("-0.00000200006")));
+    let cli = kassiber_transactions::listing::list(
+        conn,
+        &scope,
+        &kassiber_transactions::listing::Options {
+            view: Some("summary".into()),
+            limit: Some(1),
+            direction: Some("outbound".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(get(&cli, "groups"), get(&summary, "groups"));
+    assert_eq!(get(&cli, "total"), get(&count, "total"));
+    assert!(get(&cli, "records").is_none());
+    set(&mut args, "group_by", s("wallet"));
+    assert_eq!(records(&read(&args), "groups").len(), 3);
+    conn.execute(
+        "UPDATE profiles SET last_processed_at='2025',
+         last_processed_tx_count=(SELECT count(*) FROM transactions WHERE profile_id='p' AND excluded=0),
+         journal_input_version=2,last_processed_input_version=2 WHERE id='p'",
+        [],
+    ).unwrap();
+    conn.execute(
+        "UPDATE profiles SET journal_semantics_version=? WHERE id='p'",
+        [kassiber_store::semantics::JOURNAL_CALCULATION_SEMANTICS_VERSION],
+    )
+    .unwrap();
+    set(&mut args, "flow", s("payments"));
+    assert_eq!(get(&read(&args), "total"), Some(&Value::from(2)));
+    set(&mut args, "kind", s("withdrawal"));
+    assert_eq!(get(&read(&args), "total"), Some(&Value::from(1)));
+    set(&mut args, "group_by", s("year"));
+    assert_eq!(
+        get(&records(&read(&args), "groups")[0], "year"),
+        Some(&s("2025"))
+    );
+    // The following date edit invalidates journal classifications.
+    set(&mut args, "flow", Value::Null);
+    conn.execute(
+        "UPDATE transactions SET occurred_at='1970-01-01T00:00:00Z' WHERE direction='outbound'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        get(&records(&read(&args), "groups")[0], "year"),
+        Some(&s("?"))
+    );
+    let ranked = execute(
+        conn,
+        &scope,
+        "ui.transactions.extremes",
+        Some(&dict([("direction", s("outbound"))])),
+    )
+    .unwrap();
+    let first = &records(&ranked, "largest")[0];
+    assert_eq!(get(first, "timeUnknown"), Some(&Value::Bool(true)));
+    assert_eq!(get(first, "occurredAt"), Some(&s("1970-01-01T00:00:00Z")));
 }
 #[test]
 fn desktop_pairs_preserve_group_totals_queue_scope_and_pending_cursor_pairs() {
@@ -371,6 +676,30 @@ fn reviewed_move(conn: &kassiber_store::rusqlite::Connection) {
         [kassiber_store::semantics::JOURNAL_CALCULATION_SEMANTICS_VERSION],
     )
     .unwrap();
+}
+
+#[test]
+fn stale_journals_cannot_turn_a_reviewed_move_into_the_largest_payment() {
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    reviewed_move(conn);
+    let scope = Scope {
+        workspace_id: "w",
+        profile_id: "p",
+    };
+    let rank = |args: &Value| execute(conn, &scope, "ui.transactions.extremes", Some(args));
+    let raw = dict([("which", s("largest")), ("limit", Value::from(1))]);
+    let mut payments = raw.clone();
+    set(&mut payments, "flow", s("payments"));
+    assert!(records(&rank(&payments).unwrap(), "largest").is_empty());
+    conn.execute(
+        "UPDATE profiles SET journal_input_version=journal_input_version+1 WHERE id='p'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(rank(&payments).unwrap_err().code, "journals_stale");
+    assert_eq!(records(&rank(&raw).unwrap(), "largest").len(), 1);
 }
 
 #[test]
@@ -677,6 +1006,21 @@ fn timeline_windows_and_positions_use_full_utc_instants_even_across_years() {
         assert_eq!(buckets.len(), 1);
         assert_eq!(get(&buckets[0], "slot"), Some(&s(slot)));
         assert_eq!(get(&buckets[0], "count"), Some(&Value::Int(5.into())));
+        if scale != "day" {
+            let summary = timeline_read(
+                conn,
+                &dict([
+                    ("view", s("summary")),
+                    ("group_by", s(scale)),
+                    ("since", s("2027-01-01")),
+                ]),
+            )
+            .unwrap();
+            let groups = records(&summary, "groups");
+            assert_eq!(groups.len(), 1);
+            assert_eq!(get(&groups[0], scale), Some(&s(slot)));
+            assert_eq!(get(&groups[0], "count"), Some(&Value::from(5)));
+        }
         set(
             &mut opts,
             "snapshot",
@@ -1642,4 +1986,79 @@ fn a_core_lightning_row_is_titled_by_its_invoice_and_never_by_a_key() {
         channel.as_str(),
     ];
     assert_eq!(titles, expected.map(|title| Some(s(title))));
+}
+
+#[test]
+fn ranked_edit_rechecks_ties_revision_and_target_inside_the_write_lock() {
+    use kassiber_transactions::metadata::{self, Command, GroupedUpdate};
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    conn.execute_batch(include_str!("data/desktop.sql"))
+        .unwrap();
+    let scope = Scope {
+        workspace_id: "w",
+        profile_id: "p",
+    };
+    let criteria = dict([
+        ("direction", s("outbound")),
+        ("asset", s("BTC")),
+        ("limit", Value::from(1)),
+    ]);
+    let pick = || {
+        let rank = execute(conn, &scope, "ui.transactions.extremes", Some(&criteria)).unwrap();
+        let mut selection = records(&rank, "largest")[0].clone();
+        let mut query = criteria.clone();
+        set(&mut query, "order", s("desc"));
+        set(&mut selection, "query", query);
+        set(
+            &mut selection,
+            "inputVersion",
+            get(&rank, "inputVersion").unwrap().clone(),
+        );
+        selection
+    };
+    let save = |selection: Value, id: &str| {
+        metadata::execute(
+            conn,
+            &scope,
+            &Command::RankedUpdate {
+                update: Box::new(GroupedUpdate {
+                    source: "ai_tool".into(),
+                    transaction: id.into(),
+                    note: Some(s("Equipment 42")),
+                    ..Default::default()
+                }),
+                selection,
+            },
+        )
+    };
+    assert_eq!(save(pick(), "c").unwrap_err().code, "stale_plan");
+    conn.execute("UPDATE transactions SET amount=2117324000 WHERE id='c'", [])
+        .unwrap();
+    let selected = pick();
+    assert_eq!(save(selected.clone(), "g").unwrap_err().code, "stale_plan");
+    conn.execute("UPDATE transactions SET amount=2117324001 WHERE id='g'", [])
+        .unwrap();
+    assert_eq!(save(selected.clone(), "c").unwrap_err().code, "stale_plan");
+    conn.execute("UPDATE transactions SET amount=210001000 WHERE id='g'", [])
+        .unwrap();
+    conn.execute(
+        "UPDATE profiles SET journal_input_version=journal_input_version+1 WHERE id='p'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(save(selected, "c").unwrap_err().code, "stale_plan");
+    let edits = || {
+        conn.query_row("SELECT COUNT(*) FROM transaction_edit_events", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    assert_eq!(edits(), 0);
+    let result = save(pick(), "c").unwrap();
+    assert_eq!(get(&result, "transaction_id"), Some(&s("c")));
+    assert_eq!(get(&result, "note"), Some(&s("Equipment 42")));
+    assert_eq!(edits(), 1);
+    assert!(conn.is_autocommit());
 }

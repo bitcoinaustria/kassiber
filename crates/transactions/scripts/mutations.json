@@ -1331,13 +1331,13 @@
   },
   {
     "id": "desktop-extremes-order",
-    "file": "crates/transactions/src/desktop.rs",
-    "find": "set(&mut base, \"order\", s(\"asc\"));",
-    "replace": "set(&mut base, \"order\", s(\"desc\"));",
+    "file": "crates/transactions/src/desktop/observations.rs",
+    "find": "(\"smallest\", \"asc\")",
+    "replace": "(\"smallest\", \"desc\")",
     "expect_failing": [
-      "desktop_extremes_apply_filters_before_both_amount_limits"
+      "principal_rank_matches_cli_before_limit_including_ties_and_fee_only_rows"
     ],
-    "rule": "Extremes produce both ascending and descending amount selections."
+    "rule": "Extremes produce both ascending and descending selections of the same principal as the CLI."
   },
   {
     "id": "desktop-period-30days",

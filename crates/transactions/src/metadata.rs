@@ -28,6 +28,11 @@ pub use time::{predicate as timestamp_predicate, timestamp as timestamp_bound};
 
 pub enum Command {
     Update(Box<GroupedUpdate>),
+    /// Recheck a ranked selection under the same lock as its edit.
+    RankedUpdate {
+        update: Box<GroupedUpdate>,
+        selection: Value,
+    },
     Bip329(Bip329),
     Tags,
     CreateTag {
@@ -446,6 +451,13 @@ fn record(conn: &Connection, tx: &Value) -> Result<Value> {
 pub fn execute(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Result<Value> {
     match command {
         Command::Update(update) => grouped::update(conn, scope, update),
+        Command::RankedUpdate { update, selection } => {
+            let lock = kassiber_store::WriteLock::begin(conn, "ranked_update").map_err(error)?;
+            crate::desktop::check_rank(&lock, scope, selection, &update.transaction)?;
+            let result = grouped::update(&lock, scope, update)?;
+            lock.commit().map_err(error)?;
+            Ok(result)
+        }
         Command::Tags => Ok(Value::List(rows(
             conn,
             "SELECT id,code,label,created_at FROM tags WHERE profile_id=? ORDER BY code ASC",
