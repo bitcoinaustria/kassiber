@@ -1062,6 +1062,7 @@ mod tests {
 
         // Both can wait at once, and both go on.
         form(&mut a).tab = Tab::Sale;
+        a.pending.clear();
         for (scenarios, asked) in [(false, TAG), (true, "reports.books.comparison")] {
             if scenarios {
                 form(&mut a).comparison.invalidate();
