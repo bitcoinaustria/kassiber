@@ -468,7 +468,7 @@ Smart Import shares the [provider readers](imports.md) and their currency,
 fee and precision checks. It plans every export Kassiber recognizes and has a
 reader for:
 
-- [Additional transaction histories](../exchanges/history.md#implemented-coverage)
+- [Additional transaction histories](../exchanges/history.md#8-implemented-coverage)
   include Coinbase, Crypto.com, Revolut, Koinly, CoinTracker, Exodus, Trezor
   Suite and BittyTax transaction files. Drop the original CSV or workbook
   directly. Each reader handles specific layouts. A BittyTax transaction

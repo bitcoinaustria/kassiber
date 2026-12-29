@@ -141,7 +141,8 @@ The daemon imports each file twice to check that replay adds no transactions.
   in the comment. HitBTC transfers need a transaction hash. Gravity funding
   must cross the system account in the stated direction. Bybit's QTY layout
   uses Description and leaves derivatives-account transfers for review.
-- Coinbase Prime deposit titles identify staking rewards. Fee refunds and
+- Coinbase Prime deposit titles identify staking rewards. Withdrawals whose
+  titles identify a payment or adjustment count as spending. Fee refunds and
   Hotbit maker rebates need review. Cryptsy limit orders include fees in
   purchase costs and deduct them from sale proceeds.
 - Coinfloor, qTrade, Liquid, Kinesis and sFOX orders and Paxful purchases
@@ -150,8 +151,11 @@ The daemon imports each file twice to check that replay adds no transactions.
 - Kinesis and Paxful accept unambiguous thousands groups such as
   `20,000.00`. A lone `1,234` needs review. Paxful currency symbols and
   LBank quantity suffixes must match their currency columns.
-- sFOX uses the numeric GMT offset in OrderDate. WhiteBIT accepts UTC
-  between the date and time in Updated At.
+- sFOX uses the numeric GMT offset in OrderDate. Its independently rounded
+  order total may differ from the principal adjusted for fees by one unit
+  of the total's last decimal place, capped at 0.00000001 quote units and
+  0.1% of the calculated total. The principal and fees determine the booking.
+- WhiteBIT accepts UTC between the date and time in Updated At.
 
 ### Other recognized statements
 
