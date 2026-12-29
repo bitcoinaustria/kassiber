@@ -972,7 +972,10 @@ mod tests {
         crate::app::tests::answer(&mut a, &id, "ui.profiles.settings", settings(3));
         a.pump();
         let state = form(&mut a).sale.as_ref().unwrap();
-        assert!(state.result.is_null() && from_sale(state), "the way back stays");
+        assert!(
+            state.result.is_null() && from_sale(state),
+            "the way back stays"
+        );
         let sent = asked(&a);
         show_tab(&mut a, Tab::Sale);
         assert_eq!(asked(&a), sent + 1);
