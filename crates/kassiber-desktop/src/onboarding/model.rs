@@ -475,6 +475,8 @@ pub fn endpoint_hint(kind: BackendKind, raw: &str) -> Option<&'static str> {
     if kind == BackendKind::Electrum {
         return (!has_socket_endpoint(trimmed)).then_some("onboarding:connections.socketHint");
     }
+    let complete = crate::settings::model::with_scheme(trimmed);
+    let trimmed = complete.as_str();
     let valid = trimmed
         .split_once("://")
         .is_some_and(|(_, rest)| !rest.starts_with(['/', '\\']))
@@ -504,7 +506,8 @@ pub fn ai_url_hint(raw: &str) -> Option<&'static str> {
     if has_inline_credential(trimmed) {
         return Some("onboarding:connections.noCredentials");
     }
-    (!(has_http_url(trimmed) || is_native_locator(trimmed)))
+    let complete = crate::settings::model::with_scheme(trimmed);
+    (!(has_http_url(&complete) || is_native_locator(trimmed)))
         .then_some("Use an http:// or https:// URL, or a supported native CLI locator.")
 }
 
@@ -770,7 +773,7 @@ impl Form {
             if self.backend_kind == BackendKind::BitcoinRpc {
                 crate::core_rpc::endpoint(&self.backend_url.text)
             } else {
-                self.backend_url.text.trim().to_owned()
+                crate::settings::model::with_scheme(&self.backend_url.text)
             }
         }
     }
@@ -940,7 +943,7 @@ impl Form {
                 Some(AiChoice {
                     name: display.to_lowercase(),
                     display_name: display,
-                    base_url: f.base_url.text.trim().to_owned(),
+                    base_url: crate::settings::model::with_scheme(&f.base_url.text),
                     acknowledged: kind != "local" && f.remote_ack,
                     kind,
                     api_key: Some(f.api_key.text.trim().to_owned()).filter(|k| !k.is_empty()),
@@ -1372,10 +1375,7 @@ mod tests {
             endpoint_hint(BackendKind::Esplora, "ssl://x:1"),
             Some("onboarding:connections.httpHint")
         );
-        assert_eq!(
-            endpoint_hint(BackendKind::Esplora, "mempool.example"),
-            Some("onboarding:connections.httpHint")
-        );
+        assert_eq!(endpoint_hint(BackendKind::Esplora, "mempool.example"), None);
         assert_eq!(electrum_url(" h ", "1", false), "tcp://h:1");
         assert_eq!(electrum_url("", "1", true), "");
     }

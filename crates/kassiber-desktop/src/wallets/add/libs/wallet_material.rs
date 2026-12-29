@@ -109,6 +109,43 @@ pub fn private_fields(value: &str) -> bool {
     })
 }
 
+/// Without any white space or invisible character copying can add inside a key.
+pub fn joined(value: &str) -> String {
+    let stray = |c: char| {
+        c.is_whitespace() || matches!(c, '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}')
+    };
+    value.chars().filter(|c| !stray(*c)).collect()
+}
+
+/// One key or descriptor that copying broke up, in one piece. Its checksum still decides
+/// whether it is right. Records, files, labels and several keys stay as they are.
+pub fn tidy(value: &str) -> String {
+    let starts = |text: &str| {
+        let text = text.trim_start().to_lowercase();
+        text.starts_with('[') && !text.contains(['"', '{'])
+            || DESCRIPTOR_PREFIXES.iter().any(|p| text.starts_with(p))
+            || matches!(text.get(1..4), Some("pub"))
+                && text.starts_with(['x', 't', 'y', 'z', 'u', 'v'])
+    };
+    let whole = joined(value);
+    let ends = match whole.split_once('#') {
+        Some((_, sum)) => sum.len() == 8 && sum.bytes().all(|b| b.is_ascii_alphanumeric()),
+        None if whole.contains('(') => whole.ends_with(')'),
+        None => (whole
+            .rsplit(']')
+            .next()
+            .unwrap_or_default()
+            .split('/')
+            .next())
+        .is_some_and(|key| key.len() == 111 && key.bytes().all(|b| b.is_ascii_alphanumeric())),
+    };
+    if starts(&whole) && ends && value.lines().filter(|line| starts(line)).count() == 1 {
+        whole
+    } else {
+        value.to_owned()
+    }
+}
+
 /// `detectWalletMaterial`.
 pub fn detect(value: &str) -> Detection {
     // Labels and hints are shown inline in the setup form, so they are translated here.
@@ -193,6 +230,30 @@ pub fn detect(value: &str) -> Detection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_broken_up_by_copying_becomes_whole_and_nothing_else_changes() {
+        let key = format!("xpub{}", "A".repeat(107));
+        let (a, b) = key.split_at(40);
+        let descriptor = format!("wpkh([aabbccdd/84h/0h/0h]{key}/<0;1>/*)#abcdefgh");
+        let (c, d) = descriptor.split_at(70);
+        for (broken, whole) in [
+            (format!("{a}\n  {b}\u{200b}"), &key),
+            (format!("{c}\r\n{d} "), &descriptor),
+        ] {
+            assert_eq!(&tidy(&broken), whole);
+        }
+        for kept in [
+            format!("{descriptor}\n{descriptor}"),
+            format!("{key}\n{key}"),
+            format!("{descriptor} savings"),
+            format!("Savings: {key}"),
+            "{ \"descriptor\": 1 }".into(),
+            "BSMS 1.0\nwsh(x)".into(),
+        ] {
+            assert_eq!(tidy(&kept), kept);
+        }
+    }
     use serde_json::json;
 
     #[test]

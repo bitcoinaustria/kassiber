@@ -133,8 +133,9 @@ pub(super) fn open_device(a: &mut App, id: &'static str) {
     let src = super::source("descriptor").unwrap();
     a.ov.add_selected = Some(src.id);
     super::reset_form(a, src);
+    let label = super::free_label(a, &brand.title());
     let s = super::stm(a);
-    s.form.label = rune::TextEdit::new(brand.title());
+    s.form.label = rune::TextEdit::new(label);
     s.import.brand = Some(id);
     s.step = super::Step::Setup;
 }

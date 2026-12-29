@@ -542,6 +542,9 @@ pub fn submit_label(app: &App) -> String {
     let s = st(app);
     let f = &s.form;
     let stage = s.job.as_ref().map(|j| j.stage.clone());
+    if k == SetupKind::ExchangeApi && super::exchange::adding(app) {
+        return t("connections:exchange.test.pending");
+    }
     let key = if k == SetupKind::BackendSettings && src.id != "bitcoin-core" {
         "add.submit.openBackendSettings"
     } else if matches!(stage, Some(Stage::Sync | Stage::ExchangeSync))
@@ -1093,6 +1096,9 @@ pub fn submit(app: &mut App) {
         {
             stm(app).import.advanced = true;
         }
+        return;
+    }
+    if k == SetupKind::ExchangeApi && super::exchange::test_first(app) {
         return;
     }
     let f = form(app);
@@ -2228,6 +2234,20 @@ fn wasabi_keys_done(app: &mut App, mut job: Job, imported: bool, r: &Reply) {
     finish_job(app, job);
 }
 
+/// The network a reachable node runs on, when it is not the chosen one and the book has none
+/// yet. The address stays: the node answered there.
+fn node_network(r: &Reply, form: &super::Form) -> Option<&'static str> {
+    let node = (r.data["chain"].as_str()).or_else(|| r.data["network"].as_str())?;
+    (form.core_unbound
+        && r.data["reachable"] == true
+        && !crate::core_rpc::matches_network(node, &form.core_network))
+    .then(|| {
+        super::setup::CORE_NETWORKS
+            .into_iter()
+            .find(|name| crate::core_rpc::matches_network(node, name))
+    })?
+}
+
 fn on_job(app: &mut App, r: &Reply) {
     let Some(mut job) = take_matching_job(app) else {
         return;
@@ -2256,6 +2276,15 @@ fn on_job(app: &mut App, r: &Reply) {
             }
             None => fail_job(app, job, t("connections:add.wasabi.connect.keyMissing")),
         };
+    }
+    // Saving gives the book this network, so the user sees it before that.
+    if job.stage == Stage::CoreTest
+        && let Some(network) = node_network(r, &job.form)
+    {
+        stm(app).form.core_network = network.into();
+        let shown = super::setup::core_network_label(network);
+        let note = tr("connections:add.core.nodeNetwork", &[("network", &shown)]);
+        return fail_job(app, job, note);
     }
     if job.stage == Stage::CoreTest
         && let Some(key) = crate::core_rpc::test_error(r, &job.form.core_network)
@@ -3204,6 +3233,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         "wallets.add.core_test" => {
             if !req_matches(&st(app).core_test_req, st(app).form_gen, app) {
                 return;
+            }
+            if let Some(network) = node_network(r, form(app)) {
+                stm(app).form.core_network = network.into();
             }
             let s = stm(app);
             s.core_test_pending = false;
@@ -4277,6 +4309,58 @@ mod tests {
             assert_eq!(args["wasabi_read"], "fixture-read");
             assert!(args.get("source_bundle").is_none());
         }
+    }
+
+    /// A book without a network takes the node's, after the user saw it. One that has a network
+    /// refuses another, and the address the node answered at stays.
+    #[test]
+    fn a_new_book_takes_the_network_of_its_node() {
+        let node = |chain: &str| reply(json!({"reachable": true, "chain": chain}), None);
+        let mut form =
+            crate::wallets::add::Form::defaults(super::super::source("bitcoin-core").unwrap());
+        assert_eq!(node_network(&node("signet"), &form), None, "not asked yet");
+        form.apply_core_binding(&json!({"state": "unbound", "domains": []}));
+        for (chain, network) in [("signet", Some("signet")), ("main", None), ("other", None)] {
+            assert_eq!(node_network(&node(chain), &form), network, "{chain}");
+        }
+        let silent = reply(json!({"reachable": false, "chain": "signet"}), None);
+        assert_eq!(node_network(&silent, &form), None);
+        let bound = json!({"state": "bound", "domains": [{"chain": "bitcoin", "network": "main"}]});
+        form.apply_core_binding(&bound);
+        assert_eq!(node_network(&node("signet"), &form), None);
+
+        let mut app = crate::app::tests::quiet_app();
+        super::super::open(&mut app, Some("bitcoin-core"));
+        stm(&mut app).form.core_unbound = true;
+        let url = st(&app).form.core_url.text.clone();
+        start(&mut app, "Core");
+        stm(&mut app).job.as_mut().unwrap().stage = Stage::CoreTest;
+        on_job(&mut app, &node("signet"));
+        let s = st(&app);
+        assert_eq!(
+            (s.form.core_network.as_str(), &s.form.core_url.text),
+            ("signet", &url)
+        );
+        assert!(s.job.is_none() && s.setup_error.as_ref().unwrap().contains("Signet"));
+    }
+
+    /// A device's name is counted on; an exchange keeps its own, which may be the wallet the key
+    /// belongs to.
+    #[test]
+    fn a_taken_name_is_counted_on() {
+        let mut app = crate::app::tests::quiet_app();
+        app.locked = false;
+        app.prefs.privacy = crate::app::Privacy::Normal;
+        let labels = json!({"wallets": [{"label": "coldcard"}, {"label": "COLDCARD 2"}, {"label": "Binance"}]});
+        (app.reads).insert("ui.wallets.list".into(), crate::scene_reply(labels, None));
+        super::super::open(&mut app, None);
+        super::super::picker::open_device(&mut app, "coldcard");
+        assert_eq!(st(&app).form.label.text, "Coldcard 3");
+        super::super::open(&mut app, None);
+        super::super::picker::open_device(&mut app, "ledger");
+        assert_eq!(st(&app).form.label.text, "Ledger");
+        super::super::open(&mut app, Some("binance"));
+        assert_eq!(st(&app).form.label.text, "Binance");
     }
 
     /// After the press Kassiber looks again by itself, only while the panel is open and for a

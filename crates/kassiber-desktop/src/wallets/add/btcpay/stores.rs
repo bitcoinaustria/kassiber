@@ -65,7 +65,7 @@ pub fn summary(app: &App, tk: &Tk, logo: El, label: El, refresh: El) -> El {
     let domain = if mode(app) == Mode::Saved {
         crate::wallets::groups::server_host(app, &plan.backend)
     } else {
-        crate::settings::model::Url::parse(&s.server_url.text).map(|u| u.host_port())
+        crate::settings::model::Url::parse(&super::server_url(s)).map(|u| u.host_port())
     };
     let secondary = domain
         .as_ref()

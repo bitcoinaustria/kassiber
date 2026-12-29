@@ -76,6 +76,8 @@ pub struct Form {
     /// The picked Core data folder for cookie defaults and local configuration.
     pub core_folder: String,
     pub core_network: String,
+    /// The book has no network yet: it takes the node's.
+    pub core_unbound: bool,
     /// "wallet_source" | "existing_wallet".
     pub btcpay_csv_mode: &'static str,
     /// "wallet_sources" | "existing_wallets".
@@ -166,6 +168,7 @@ impl Form {
         {
             self.set_core_network(network);
         }
+        self.core_unbound = binding["state"] == "unbound";
     }
 
     fn core_cookie_default(&self, network: &str) -> String {
@@ -230,6 +233,7 @@ impl Form {
             core_credential_ref: String::new(),
             core_folder: String::new(),
             core_network: network.to_owned(),
+            core_unbound: false,
             btcpay_csv_mode: "wallet_source",
             bull_mode: "wallet_sources",
             bull_networks: vec!["bitcoin", "liquid", "lightning"],
@@ -756,11 +760,34 @@ fn load_reads(app: &mut App) {
     app.send("ui.wallets.list", Value::Null, "wallets.add.wallets");
 }
 
+/// `base`, or "`base` 2" and so on when the book has a wallet of that name.
+fn free_label(app: &App, base: &str) -> String {
+    let taken: std::collections::HashSet<String> = app
+        .read("ui.wallets.list")
+        .and_then(|list| list["wallets"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|wallet| wallet["label"].as_str())
+        .map(str::to_lowercase)
+        .collect();
+    let numbered = (2..).map(|n| format!("{base} {n}"));
+    (std::iter::once(base.to_owned()).chain(numbered))
+        .find(|label| !taken.contains(&label.to_lowercase()))
+        .expect("one name is free")
+}
+
 /// The web's `useEffect([selected])`: a fresh form and cleared results for `src`.
 pub fn reset_form(app: &mut App, src: &'static Source) {
     submit::dismiss_asset_preview(app);
     let mut form = Form::defaults(src);
     let mut core_binding = None;
+    // An exchange keeps its name: the wallet that has it may be the one its key belongs to.
+    if matches!(
+        meta(src.id).kind(),
+        SetupKind::Descriptor | SetupKind::AddressList | SetupKind::SilentPayment
+    ) {
+        form.label = TextEdit::new(free_label(app, &form.label.text));
+    }
     if src.id == "bitcoin-core" {
         let base = submit::backend_name_from_label(&form.label.text);
         let free = crate::core_rpc::available_name(app, &base);
@@ -1274,6 +1301,7 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     } else if setup_step {
         let m = meta(src.id);
         let enabled = !busy
+            && !exchange::adding(app)
             && can_continue(app, src)
             && m.kind() != SetupKind::Planned
             && (!btcpay_setup || btcpay::can_submit(app))

@@ -757,6 +757,14 @@ pub fn listed_models(f: &AiForm) -> Vec<String> {
 }
 
 /// `handleTest` (egress: only from Test connection).
+/// Shows the address with the scheme it is used with.
+fn complete_address(f: &mut AiForm) {
+    let url = super::model::with_scheme(&f.base_url.text);
+    if url != f.base_url.text.trim() {
+        f.base_url = TextEdit::new(url);
+    }
+}
+
 pub fn handle_test(app: &mut App, slot: Slot) {
     // Onboarding has no book to ask yet: its choice is tested from the assistant later.
     if slot == Slot::Onboarding {
@@ -764,6 +772,7 @@ pub fn handle_test(app: &mut App, slot: Slot) {
     }
     let f = form_mut(app, slot);
     f.error = None;
+    complete_address(f);
     if guard_key(f) || sync_endpoint(f) {
         return;
     }
@@ -838,6 +847,7 @@ pub fn submit(app: &mut App, slot: Slot) {
     let adopt = adopted(app, slot);
     let f = form_mut(app, slot);
     f.error = None;
+    complete_address(f);
     if guard_key(f) {
         f.error = Some(t("settings:aiProvider.errorKeyForAnotherAddress"));
         return;
