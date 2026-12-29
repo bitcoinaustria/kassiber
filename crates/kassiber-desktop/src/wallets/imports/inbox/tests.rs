@@ -2211,6 +2211,8 @@ fn review_answers_the_actual_receipt_without_reimporting() {
 }
 
 fn price_book(a: &mut App, profile: &str, offline: bool, blocked: bool) {
+    // The user said yes to prices from Kraken before.
+    a.prefs.load_prices = Some(true);
     for (kind, data) in [
         (
             "ui.profiles.snapshot",

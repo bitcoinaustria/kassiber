@@ -33,14 +33,19 @@ defaults to 10 and is capped at 100. This view returns `summary.needsJournals`,
 
 ## Loading missing prices
 
-After a desktop Smart Import adds or updates transactions, Kassiber
-automatically checks the open book for missing prices. It does the same
-when you count a held import row. For pairs Kraken can cover, it loads
-public history and recalculates the journals. No Kraken account is needed.
-Opening a page, previewing a file, importing only duplicates and leaving
-a row out do not start a download. Offline imports stay local. Going back
-online does not replay them. You can load the remaining prices in Review
-or Settings. DefiLlama always requires a separate action.
+The desktop loads missing prices by itself, once you have allowed it. When a
+price is missing that Kraken has, it asks a single time and says what Kraken
+learns. Until then nobody is contacted. Loading prices from Kraken by hand counts
+as a yes. A no stays a no: Review and Settings keep offering the download. Closing
+the question without an answer brings it back after the next start. Settings →
+Market data → **Load missing prices by itself** changes the answer.
+
+With a yes, Kassiber looks after an import, a sync or an edit, once the figures
+are up to date and no other request is under way. That look reads the book alone.
+For pairs Kraken can cover it then loads public history and recalculates the
+journals. No Kraken account is needed. It asks Kraken for a gap once per start,
+and pauses 15 minutes after a failure. Offline mode stops it; the gaps are filled
+when you are online again. DefiLlama always requires a separate action.
 
 Settings → Market data shows **Missing prices** when the open book has
 transactions without a price and without a cached one to take. A missing-price

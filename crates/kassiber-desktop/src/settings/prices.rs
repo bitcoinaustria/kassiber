@@ -1,17 +1,20 @@
-//! Smart Import fills missing prices from Kraken after a changed import.
-//! Approximate DefiLlama prices require a separate request. Opening Review or
-//! Settings only checks local prices (docs/reference/price-history.md).
+//! Kassiber fills missing prices from Kraken by itself after an import, a sync or an edit, once
+//! the user has allowed it: it asks a single time, when a price is missing. Approximate DefiLlama
+//! prices require a separate request. Opening Review or Settings only checks local prices
+//! (docs/reference/price-history.md).
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use rune::{El, col, row, text};
 use serde_json::{Value, json};
 
-use super::controls::{desc, group, srow_a};
+use super::controls::{desc, group, srow_a, switch};
 use super::{is_open, toggle_open};
-use crate::app::{App, Reply, Ticket, ToastTone};
+use crate::app::{App, Reply, Ticket, ToastOptions, ToastTone};
 use crate::i18n::{t, tc, tr};
 use crate::theme::Tk;
+use crate::toastopen::{ActionLook, ToastAction};
 use crate::ui::button::{Size, Variant, button, button_busy};
 use crate::ui::error_line;
 
@@ -32,11 +35,17 @@ pub struct Prices {
     /// The claims on the newest status and on the running download, with the source it asks. A
     /// new book drops both, and with them the answers of the old one.
     status: Option<Ticket>,
-    /// A one-shot check after committing an import.
-    /// A display refresh alone never arms this.
+    /// The book whose missing prices the running check may load.
     after_import: Option<String>,
+    /// The state of the book checked last, and not before when after a failure.
+    seen: Option<u64>,
+    from: f64,
     running: Option<(Source, Ticket)>,
 }
+
+const ASK: &str = "prices-ask";
+/// Seconds after a failed download.
+const PAUSE: f64 = 900.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Left {
@@ -167,6 +176,94 @@ pub(crate) fn after_import(app: &mut App, book: Option<String>) {
         load(app);
         app.settings.prices.after_import = book;
     }
+}
+
+/// Every frame: once per state of the book, looks whether prices are missing that Kraken has.
+pub(super) fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
+    let state = &app.settings.prices;
+    if app.prefs.load_prices == Some(false)
+        || state.seen == Some(app.book_generation)
+        || state.running.is_some()
+        || state.after_import.is_some()
+        || !crate::txdetail::graph::auto::allowed_here()
+        || !app.pending.is_empty()
+        || !app.journals_settled()
+    {
+        return false;
+    }
+    if app.clock < state.from {
+        tx.wake_at(state.from);
+        return false;
+    }
+    let Some(book) = online_book(app) else {
+        return false;
+    };
+    if app.user_decides(tx) {
+        return false;
+    }
+    app.settings.prices.seen = Some(app.book_generation);
+    // A transaction without a price is held.
+    if (app.badges.as_ref()).is_none_or(|badges| badges.quarantine.unwrap_or(0.0) <= 0.0) {
+        return false;
+    }
+    load(app);
+    app.settings.prices.after_import = Some(book);
+    true
+}
+
+/// The one question, asked where a price is missing.
+fn ask(app: &mut App, payments: usize) {
+    if std::mem::replace(&mut app.prices_asked, true) {
+        return;
+    }
+    let action = |id, key: &str, look, on| {
+        let label = t(&format!("settings:marketData.{key}"));
+        ToastAction {
+            id,
+            name: label.clone(),
+            label,
+            look,
+            run: Rc::new(move |a: &mut App| {
+                a.toasts.retain(|toast| toast.key != Some(ASK));
+                allow(a, on);
+            }),
+        }
+    };
+    app.toast_opts(
+        ToastTone::Info,
+        &tc("settings:marketData.historyLabel", payments, &[]),
+        Some(t("settings:marketData.askBody")),
+        Some(ASK),
+        vec![
+            action("prices-yes", "askYes", ActionLook::Primary(None), true),
+            action("prices-no", "askNo", ActionLook::Link, false),
+        ],
+        ToastOptions {
+            sticky: true,
+            plain_body: true,
+            ..Default::default()
+        },
+    );
+}
+
+/// The answer, also the switch in Settings.
+pub(super) fn allow(app: &mut App, on: bool) {
+    app.prefs.load_prices = Some(on);
+    let state = &mut app.settings.prices;
+    if on {
+        (state.seen, state.from) = (None, 0.0);
+    } else {
+        state.after_import = None;
+    }
+}
+
+/// The switch; shown whether or not a price is missing now.
+pub(super) fn control(app: &App, tk: &Tk) -> El {
+    let label = t("settings:marketData.askLabel");
+    let on = app.prefs.load_prices == Some(true);
+    let sw = switch(tk, "set-prices-auto", on, &label, true, allow);
+    let note = desc(tk, t("settings:marketData.askHint"));
+    srow_a(app, tk, label.clone(), note, vec![sw], Some("pricesAuto"))
 }
 
 /// Keep the drop target clear while online. An offline import stays local.
@@ -310,12 +407,21 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         (STATUS, None) => {
             let state = &mut app.settings.prices;
             state.update(pairs(&r.data));
+            let missing = total(&state.split().0);
             if state.running.is_none()
                 && let Some(book) = state.after_import.take()
-                && !state.split().0.is_empty()
+                && missing > 0
                 && online_book(app) == Some(book)
             {
-                start(app, Source::Kraken);
+                match app.prefs.load_prices {
+                    // A download just failed: `poll` looks again after the pause.
+                    Some(true) if app.clock < app.settings.prices.from => {
+                        app.settings.prices.seen = None;
+                    }
+                    Some(true) => start(app, Source::Kraken),
+                    Some(false) => {}
+                    None => ask(app, missing),
+                }
             }
         }
         (STATUS, Some(error)) => {
@@ -349,6 +455,12 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             ];
             let errors: Vec<String> = errors.into_iter().flatten().collect();
             app.settings.prices.error = (!errors.is_empty()).then(|| errors.join(" "));
+            if !complete {
+                let from = app.clock + PAUSE;
+                let state = &mut app.settings.prices;
+                // The same state of the book is worth another look then.
+                (state.seen, state.from) = (None, from);
+            }
             if !loaded.is_empty() {
                 let priced = r.data["journals"]["result"]["auto_priced"]
                     .as_u64()
@@ -365,8 +477,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             load(app);
         }
         (LOAD, Some(error)) => {
-            app.settings.prices.after_import = None;
-            app.settings.prices.error = Some(error.clone());
+            let from = app.clock + PAUSE;
+            let state = &mut app.settings.prices;
+            (state.after_import, state.seen, state.from) = (None, None, from);
+            state.error = Some(error.clone());
         }
         _ => {}
     }
@@ -394,7 +508,14 @@ fn load_button(app: &App, tk: &Tk, key: String, source: Source, label: &str) -> 
     if busy {
         b
     } else {
-        b.on_press(move |a: &mut App| start(a, source))
+        b.on_press(move |a: &mut App| {
+            // Whoever loads prices from Kraken has chosen it. A "no" stays one.
+            if source == Source::Kraken {
+                a.prefs.load_prices.get_or_insert(true);
+                a.toasts.retain(|toast| toast.key != Some(ASK));
+            }
+            start(a, source);
+        })
     }
 }
 
@@ -691,5 +812,134 @@ mod tests {
         app.settings.prices.update(status(4, 3, 2));
         app.settings.prices.update(status(5, 9, 3));
         assert_eq!(names(&app), ["ETH", "SOL BEST", ""]);
+    }
+
+    const NEED: &str = "ui.rates.history.status";
+    const FETCH: &str = "ui.rates.history.fetch";
+
+    /// An open book with one held transaction, online.
+    fn book() -> App {
+        let mut app = quiet_app();
+        for (kind, data) in [
+            (
+                "ui.profiles.snapshot",
+                json!({"activeWorkspaceId":"w", "activeProfileId":"p"}),
+            ),
+            (
+                "ui.network.offline",
+                json!({"offline":false, "environment_blocked":false}),
+            ),
+        ] {
+            app.reads
+                .insert(kind.into(), crate::scene_reply(data, None));
+        }
+        app.badges = serde_json::from_value(json!({"quarantine": 1})).ok();
+        app
+    }
+    fn look(app: &mut App) {
+        let tx = &mut rune::Tx::default();
+        assert!(poll(app, tx), "looks once");
+        assert!(!poll(app, tx));
+        respond(
+            app,
+            NEED,
+            json!({"pairs": [{"pair": "ETH-EUR", "transactions": 2, "available": true}]}),
+        );
+    }
+    fn respond(app: &mut App, kind: &str, data: Value) {
+        crate::app::tests::drop_answers(app);
+        let id = (app.pending.iter())
+            .find(|(_, (_, k, _))| k == kind)
+            .map(|(id, _)| id.clone())
+            .expect(kind);
+        answer(app, &id, kind, data);
+        app.pump();
+    }
+    fn fetches(app: &App) -> usize {
+        app.sent.iter().filter(|(kind, _)| kind == FETCH).count()
+    }
+    fn question(app: &App) -> Option<&crate::app::Toast> {
+        app.toasts.iter().find(|toast| toast.key == Some(ASK))
+    }
+
+    /// Nothing reaches Kraken before the user said yes. Then it needs no more words.
+    #[test]
+    fn kraken_is_asked_only_after_the_one_question() {
+        for yes in [true, false] {
+            let mut app = book();
+            look(&mut app);
+            assert_eq!(fetches(&app), 0, "no request before the answer");
+            let toast = question(&app).expect("the question");
+            assert!(toast.body.as_ref().unwrap().contains("IP"));
+            let answer = toast.actions[usize::from(!yes)].run.clone();
+            answer(&mut app);
+            assert!(question(&app).is_none());
+            assert_eq!(app.prefs.load_prices, Some(yes));
+
+            let tx = &mut rune::Tx::default();
+            if yes {
+                look(&mut app);
+                assert_eq!(fetches(&app), 1);
+                let done = json!({"pairs": [{"pair": "ETH-EUR", "status": "no_prices"}]});
+                respond(&mut app, FETCH, done);
+                respond(&mut app, NEED, json!({"pairs": []}));
+                // A later sync brings another gap: it is filled without a question.
+                app.book_generation += 1;
+                crate::app::tests::drop_answers(&mut app);
+                app.pending.clear();
+                look(&mut app);
+                assert_eq!(fetches(&app), 2);
+            } else {
+                app.book_generation += 1;
+                assert!(!poll(&mut app, tx), "a no is not asked again");
+                assert_eq!(fetches(&app), 0);
+            }
+            assert!(question(&app).is_none());
+        }
+    }
+
+    #[test]
+    fn a_question_put_aside_waits_for_the_next_start() {
+        let mut app = book();
+        look(&mut app);
+        app.toasts.clear();
+        // A lock and an unlock start the settings over.
+        app.settings.prices = Prices::default();
+        look(&mut app);
+        assert!(question(&app).is_none() && fetches(&app) == 0);
+        assert_eq!(app.prefs.load_prices, None);
+    }
+
+    #[test]
+    fn nothing_is_looked_up_offline_without_a_gap_or_right_after_a_failure() {
+        let tx = &mut rune::Tx::default();
+        let mut app = book();
+        app.badges = serde_json::from_value(json!({"quarantine": 0})).ok();
+        assert!(!poll(&mut app, tx));
+        let mut app = book();
+        app.prefs.load_prices = Some(true);
+        app.reads.insert(
+            "ui.network.offline".into(),
+            crate::scene_reply(json!({"offline":true, "environment_blocked":false}), None),
+        );
+        assert!(!poll(&mut app, tx) && app.pending.is_empty());
+
+        let mut app = book();
+        app.prefs.load_prices = Some(true);
+        look(&mut app);
+        crate::app::tests::drop_answers(&mut app);
+        let id = app.pending.keys().next().unwrap().clone();
+        crate::app::tests::refuse(&mut app, &id, "network_error");
+        app.pump();
+        assert!(!poll(&mut app, tx), "it pauses after a failure");
+        // Another import does not cut the pause short.
+        let book = online_book(&app);
+        after_import(&mut app, book);
+        let gap = json!({"pairs": [{"pair": "ETH-EUR", "transactions": 3, "available": true}]});
+        respond(&mut app, NEED, gap);
+        assert_eq!(fetches(&app), 1);
+        app.clock += PAUSE;
+        look(&mut app);
+        assert_eq!(fetches(&app), 2);
     }
 }

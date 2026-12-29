@@ -347,6 +347,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     });
     let mut live_group = group()
         .title(t("settings:marketData.liveHeading"))
+        .row(super::prices::control(app, tk))
         .row(srow_a(
             app,
             tk,
