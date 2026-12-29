@@ -4599,6 +4599,36 @@ fn history_wallets_keep_equal_swaps_and_batch_receipts_separate() {
 }
 
 #[test]
+fn gemini_changed_credit_with_a_missing_output_requires_review() {
+    let indexed = "Date,Time (UTC),Type,Symbol,Specification,Liquidity Indicator,Trade ID,Tx Hash,Deposit Tx Output,BTC Amount BTC\n2024-01-03,10:00:00,Credit,BTC,,,,hash,0,1\n";
+    let bare = indexed.replace("hash,0,1", "hash,,2");
+    let later = bare.replace("10:00:00", "12:00:00");
+    for (first, next) in [
+        (indexed, &bare[..]),
+        (&bare[..], indexed),
+        (indexed, &later[..]),
+    ] {
+        let desk = fresh_book();
+        assert_eq!(one_by_one(&desk, &[first])["imported"], 1);
+        if next == later {
+            desk.change("UPDATE transactions SET kind='income', pricing_external_ref='manual'");
+        }
+        let before = holding(&desk, "BTC");
+        let path = folder(&desk, &[next]);
+        let (plan, _) = folder_plan(&desk, &path);
+        assert_eq!(plan["review"], json!([1]), "{plan}");
+        assert_eq!(plan["decisions"][0]["need"], "overlap");
+        let receipt = import(
+            &desk,
+            json!([path]),
+            json!([{"index":1,"overlap":"import"}]),
+        );
+        assert_eq!(receipt["imported"], 0, "{receipt}");
+        assert_eq!(holding(&desk, "BTC"), before);
+    }
+}
+
+#[test]
 fn gemini_deposits_distinguish_outputs_across_exports() {
     let first = "Date,Time (UTC),Type,Symbol,Specification,Liquidity Indicator,Trade ID,Tx Hash,Deposit Tx Output,BTC Amount BTC\n2024-01-03,10:00:00,Credit,BTC,,,,hash,0,1\n";
     let second = first.replace("hash,0,", "hash,1,");
