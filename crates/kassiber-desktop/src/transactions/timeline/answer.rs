@@ -711,8 +711,9 @@ fn planned(a: &mut App, r: &Reply) {
         return fail(a, t("transactions:tax.acquisition.invalidPreview"));
     }
     // Income that changes nothing leaves nothing to decide: the choice itself
-    // was the confirmation.
-    let now = income && neutral(&artifact);
+    // was the confirmation. A plan made again for a changed book needs a new one.
+    let again = (a.txs.answers.open.as_ref()).is_some_and(|q| q.moved.checks > 0);
+    let now = income && !again && neutral(&artifact);
     if let Some(Question {
         step: Step::Match(plan) | Step::Income(plan) | Step::Bridge(plan) | Step::Found(plan),
         ..

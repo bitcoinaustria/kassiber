@@ -479,6 +479,25 @@ fn failures_keep_the_question_and_a_changed_book_is_calculated_again() {
     assert!(rt.state.toasts.iter().all(|t| t.key != Some("tx-answer")));
 }
 
+/// Income that changes nothing is saved by the choice itself, but only in the book it was chosen
+/// in: made again for a changed one, it waits for a press.
+#[test]
+fn income_planned_again_for_a_changed_book_waits_for_a_press() {
+    let mut rt = asking();
+    press(&mut rt, "history-question-next");
+    press(&mut rt, "history-answer-income-in");
+    respond(&mut rt, "ui.review.cases", Ok(cases()));
+    respond(&mut rt, "ui.review.plan", Ok(plan(json!([]))));
+    assert_eq!(sent(&rt, "ui.review.apply"), 1);
+    let stale = json!({"code":"review_plan_stale","message":"stale"});
+    respond(&mut rt, "ui.review.apply", Err(stale));
+    respond(&mut rt, "ui.review.cases", Ok(cases()));
+    respond(&mut rt, "ui.review.plan", Ok(plan(json!([]))));
+    assert_eq!(sent(&rt, "ui.review.apply"), 1, "only the user confirms");
+    press(&mut rt, "history-answer-apply");
+    assert_eq!(sent(&rt, "ui.review.apply"), 2);
+}
+
 #[test]
 fn income_shows_its_effect_unless_there_is_none() {
     for (years, confirms) in [
