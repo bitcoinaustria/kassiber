@@ -561,8 +561,8 @@ fn a_store_and_a_node_that_are_due_are_read_again() {
         r#"DELETE FROM settings WHERE key LIKE 'wallet_service_changed.%';
         UPDATE wallets SET config_json=json_set(config_json,'$.store_id','s','$.btcpay_provenance',
           json('[{"backend":"shop","store_id":"s","payment_method_id":"BTC-CHAIN"}]')) WHERE id='store1';
-        INSERT INTO freshness_jobs(id,profile_id,job_type,source_key,source_type,source_label,status,created_at,updated_at)
-        VALUES('own','p','btcpay_provenance','btcpay_provenance:store1','btcpay_provenance','Store','running','2025','2025');
+        INSERT INTO freshness_jobs(id,profile_id,job_type,source_key,source_type,source_label,status,payload_json,created_at,updated_at)
+        VALUES('own','p','btcpay_provenance','btcpay_provenance:store1','btcpay_provenance','Store','running','{"wallet_id":"store1","wallet_label":"Store"}','2025','2025');
         INSERT INTO freshness_source_states(profile_id,source_key,source_type,source_label,status,state,updated_at)
         VALUES('p','onchain_wallet:live','onchain_wallet','Live','fresh','fresh','2025');
         INSERT INTO freshness_jobs(id,profile_id,job_type,source_key,source_type,source_label,status,created_at,updated_at)
