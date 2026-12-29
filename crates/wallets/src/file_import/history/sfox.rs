@@ -83,7 +83,7 @@ fn check(r: &Input<'_>, event: &Event) -> Checked<()> {
     }
     let side = r.key("action");
     let (base, quote) = oriented(event, &side)?;
-    check_total(&net(event, quote, &side)?, r.get("total"))?;
+    check_total(&net_total(event, quote, &side)?, r.get("total"))?;
     if !r
         .get("assetpair")
         .eq_ignore_ascii_case(&format!("{}{}", base.asset, quote.asset))
