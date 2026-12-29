@@ -53,8 +53,11 @@ fn loaded() -> &'static Loaded {
         );
         // No usable file (first launch, or one that is corrupt): write a good one at once.
         let fresh = m.doc.get("schemaVersion").is_none();
+        let mut prefs = UiPrefs::read(&m.doc);
+        // What the damaged file said is unknown: it may have been a no.
+        prefs.keep_current &= !(fresh && path.as_deref().is_some_and(file::present));
         Loaded {
-            prefs: UiPrefs::read(&m.doc),
+            prefs,
             window: Frame::read(&m.doc["window"]),
             path,
             rewrite: m.rewrite || fresh,
