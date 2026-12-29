@@ -15,7 +15,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc, Mutex,
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 type Result<T> = std::result::Result<T, AppError>;
 
@@ -147,7 +147,36 @@ pub(crate) fn fetch_group<T: Sync, R: Send>(
 ) -> Result<Vec<R>> {
     fetch_pool(items, items.len(), control, fetch)
 }
+/// See [`Cancellation::watch`]. Dropping it ends the watch.
+pub(crate) struct Watch {
+    done: Arc<AtomicBool>,
+    thread: std::thread::Thread,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.done.store(true, Ordering::Release);
+        self.thread.unpark();
+    }
+}
+
 impl Cancellation {
+    /// Withdraws `consent` as soon as this is cancelled. That ends a request a
+    /// slow server has not answered, so nobody waits for its time limit.
+    pub(crate) fn watch(&self, consent: &kassiber_net::Consent) -> Watch {
+        let done = Arc::new(AtomicBool::new(false));
+        let (cancel, consent, ended) = (self.clone(), consent.clone(), done.clone());
+        let watcher = std::thread::spawn(move || {
+            while !ended.load(Ordering::Acquire) {
+                if cancel.cancelled() {
+                    return consent.revoke();
+                }
+                std::thread::park_timeout(Duration::from_millis(50));
+            }
+        });
+        let thread = watcher.thread().clone();
+        Watch { done, thread }
+    }
     pub fn cancel(&self) {
         self.0.store(true, Ordering::SeqCst);
     }

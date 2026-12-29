@@ -30,6 +30,8 @@ pub struct Context<'a> {
     pub book_id: &'a str,
     /// `emit_sync_progress` for page reads; `None` outside freshness jobs.
     pub progress: Option<kassiber_chain::btcpay::fetch::Progress<'a>>,
+    /// Ends a waiting request once the sync is cancelled.
+    pub cancel: Option<&'a crate::scan::Cancellation>,
 }
 
 impl Context<'_> {
@@ -41,6 +43,7 @@ impl Context<'_> {
             version: self.version,
             book_id: self.book_id.to_owned(),
             progress: self.progress,
+            cancel: self.cancel,
         }
     }
 }

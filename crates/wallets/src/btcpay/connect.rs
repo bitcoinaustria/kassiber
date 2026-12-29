@@ -22,6 +22,8 @@ pub struct Env<'a> {
     pub book_id: String,
     /// `emit_sync_progress` for page reads (freshness jobs only).
     pub progress: Option<kassiber_chain::btcpay::fetch::Progress<'a>>,
+    /// Ends a waiting request of a sync that is cancelled.
+    pub cancel: Option<&'a crate::scan::Cancellation>,
 }
 
 /// A resolved instance: the credential-bearing configuration stays here;
@@ -33,7 +35,7 @@ pub struct Instance {
 }
 
 /// Revokes the action's grant when the action ends, however it ends.
-pub struct Grant(pub Consent);
+pub struct Grant(pub Consent, Option<crate::scan::Watch>);
 
 impl Drop for Grant {
     fn drop(&mut self) {
@@ -62,8 +64,9 @@ impl Env<'_> {
             binding,
             missing_token_hint,
         )?;
-        let grant = Grant(Consent::explicit_trigger(client.request()));
-        Ok((client, grant))
+        let consent = Consent::explicit_trigger(client.request());
+        let watch = self.cancel.map(|cancel| cancel.watch(&consent));
+        Ok((client, Grant(consent, watch)))
     }
 }
 
