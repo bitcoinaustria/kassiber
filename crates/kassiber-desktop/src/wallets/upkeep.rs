@@ -20,6 +20,8 @@ const LOOK: f64 = 600.0;
 /// Seconds after a failed attempt. It doubles, up to the longest.
 const PAUSE: f64 = 60.0;
 const LONGEST: f64 = 3600.0;
+/// Seconds until the pages follow, while more wallets are synced.
+const UNREAD: f64 = 30.0;
 
 #[derive(Default)]
 pub struct State {
@@ -36,6 +38,9 @@ pub struct State {
     /// The running sync: its wallet, its request and its ticket.
     sync: Option<(String, String, Ticket)>,
     turns: BTreeMap<String, Turn>,
+    /// Since when a synced wallet waits for the pages to read the book again. When several are
+    /// due, the pages do not reload after each of them.
+    unread: Option<f64>,
 }
 
 /// What came of a wallet's attempts so far.
@@ -60,7 +65,21 @@ pub(super) fn active(a: &App) -> bool {
         && live::online(a)
 }
 
+/// Whether the pages should read what the finished syncs brought.
+fn shows(a: &App) -> bool {
+    let up = &a.wallets.upkeep;
+    let next = |(id, _): &(String, String)| up.turns.get(id).is_none_or(|t| t.from <= a.clock);
+    let more = active(a) && (up.sync.is_some() || up.due.iter().any(next));
+    up.unread
+        .is_some_and(|since| !more || a.clock >= since + UNREAD)
+}
+
 pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
+    if shows(a) {
+        a.wallets.upkeep.unread = None;
+        a.refresh_reads();
+        return true;
+    }
     if !active(a) {
         return false;
     }
@@ -143,7 +162,7 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
                     turn.from = clock + LOOK;
                     turn.why.clear();
                     turn.full = false;
-                    a.refresh_reads();
+                    up.unread.get_or_insert(clock);
                 }
                 // The user wanted something else first.
                 live::Outcome::Ended => {
@@ -379,6 +398,39 @@ mod tests {
         }
     }
 
+    /// Each reload reads the whole book, so many wallets share one.
+    #[test]
+    fn the_pages_reload_once_for_several_wallets() {
+        let mut a = live::test_wallet();
+        step(&mut a);
+        let rows: Vec<_> = (0..4)
+            .map(|n| json!({"wallet": format!("w{n}"), "binding": "b"}))
+            .collect();
+        respond(&mut a, KIND, json!({"wallets": [], "due": rows}));
+        let reloads = |a: &App| {
+            let reads = a.sent.iter().filter(|(kind, _)| kind == "status");
+            reads.count()
+        };
+        let before = reloads(&a);
+        for n in 0..4 {
+            step(&mut a);
+            assert_eq!(last(&a).0, SYNC, "{n}");
+            assert_eq!(reloads(&a), before, "{n}");
+            respond(&mut a, SYNC, json!({"results": [{"status": "synced"}]}));
+        }
+        step(&mut a);
+        assert_eq!(reloads(&a), before + 1);
+    }
+
+    #[test]
+    fn a_store_that_failed_beside_a_synced_wallet_is_a_failure() {
+        let mut a = due();
+        step(&mut a);
+        let rows = json!([{"status": "synced"}, {"status": "error", "message": "Key refused"}]);
+        respond(&mut a, SYNC, json!({ "results": rows }));
+        assert_eq!(a.wallets.upkeep.turns["w"].why, "Key refused");
+    }
+
     #[test]
     fn a_due_wallet_syncs_once_nothing_else_is_under_way() {
         let mut a = due();
@@ -394,6 +446,7 @@ mod tests {
         assert!(!a.busy.syncing, "nothing on the page waits for it");
         respond(&mut a, SYNC, json!({"results": [{"status": "synced"}]}));
         assert!(!handles(&a, &failed()));
+        step(&mut a);
         let last = a.sent.last().expect("reads").0.clone();
         assert_ne!(last, SYNC, "the page reads the book again");
     }
@@ -430,6 +483,7 @@ mod tests {
         let mut a = due();
         step(&mut a);
         respond(&mut a, SYNC, json!({"results": [{"status": "synced"}]}));
+        step(&mut a);
         let start = a.clock;
         for still_due in [true, false] {
             a.pending.clear();

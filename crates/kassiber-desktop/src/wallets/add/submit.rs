@@ -2281,7 +2281,10 @@ fn on_job(app: &mut App, r: &Reply) {
     if job.stage == Stage::CoreTest
         && let Some(network) = node_network(r, &job.form)
     {
-        stm(app).form.core_network = network.into();
+        // A dismissed test says nothing about the form that is open now.
+        if !job.dismissed {
+            stm(app).form.core_network = network.into();
+        }
         let shown = super::setup::core_network_label(network);
         let note = tr("connections:add.core.nodeNetwork", &[("network", &shown)]);
         return fail_job(app, job, note);

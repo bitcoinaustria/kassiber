@@ -475,7 +475,12 @@ pub fn endpoint_hint(kind: BackendKind, raw: &str) -> Option<&'static str> {
     if kind == BackendKind::Electrum {
         return (!has_socket_endpoint(trimmed)).then_some("onboarding:connections.socketHint");
     }
-    let complete = crate::settings::model::with_scheme(trimmed);
+    // Core gets the address as it is.
+    let complete = if kind == BackendKind::BitcoinRpc {
+        trimmed.to_owned()
+    } else {
+        crate::settings::model::with_scheme(trimmed)
+    };
     let trimmed = complete.as_str();
     let valid = trimmed
         .split_once("://")

@@ -2341,7 +2341,8 @@
     },
     "sync": {
       "title": "{{provider}} API",
-      "body": "Use Sync now or the title-bar refresh to read your history from {{provider}}. This can take several minutes. Afterwards Kassiber does it once a day by itself; you can switch that off under Privacy. The assistant never syncs exchange accounts.",
+      "body": "Reads your history from {{provider}}. This can take several minutes.",
+      "daily": "Afterwards Kassiber does it once a day by itself.",
       "statusFailed": "Could not load the list of exchange connections. Try refreshing again.",
       "button": "Sync now",
       "running": "Syncing…",

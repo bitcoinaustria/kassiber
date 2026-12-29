@@ -2341,7 +2341,8 @@
     },
     "sync": {
       "title": "{{provider}}-API",
-      "body": "Mit „Sync starten“ oder der Aktualisierung in der Titelleiste liest Kassiber den Verlauf bei {{provider}}. Das kann mehrere Minuten dauern. Danach macht Kassiber das einmal am Tag selbst; abschalten kannst du es unter „Privatsphäre“. Der Assistent löst keinen Sync aus.",
+      "body": "Liest deinen Verlauf bei {{provider}}. Das kann mehrere Minuten dauern.",
+      "daily": "Danach macht Kassiber das einmal am Tag selbst.",
       "statusFailed": "Die Liste der Börsenverbindungen konnte nicht geladen werden. Starte die Aktualisierung erneut.",
       "button": "Sync starten",
       "running": "Sync läuft…",

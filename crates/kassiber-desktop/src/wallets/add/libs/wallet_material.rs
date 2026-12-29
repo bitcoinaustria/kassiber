@@ -117,6 +117,23 @@ pub fn joined(value: &str) -> String {
     value.chars().filter(|c| !stray(*c)).collect()
 }
 
+/// Whether a break stands between two digits.
+fn splits_a_number(value: &str) -> bool {
+    let mut before = None;
+    let mut broken = false;
+    for c in value.trim().chars() {
+        if joined(c.encode_utf8(&mut [0; 4])).is_empty() {
+            broken = true;
+            continue;
+        }
+        if broken && before.is_some_and(|b: char| b.is_ascii_digit()) && c.is_ascii_digit() {
+            return true;
+        }
+        (before, broken) = (Some(c), false);
+    }
+    false
+}
+
 /// One key or descriptor that copying broke up, in one piece. Its checksum still decides
 /// whether it is right. Records, files, labels and several keys stay as they are.
 pub fn tidy(value: &str) -> String {
@@ -128,6 +145,8 @@ pub fn tidy(value: &str) -> String {
                 && text.starts_with(['x', 't', 'y', 'z', 'u', 'v'])
     };
     let whole = joined(value);
+    // Without a checksum nothing would notice that two numbers became one.
+    let numbers = !whole.contains('#') && whole.contains(['/', '(']) && splits_a_number(value);
     let ends = match whole.split_once('#') {
         Some((_, sum)) => sum.len() == 8 && sum.bytes().all(|b| b.is_ascii_alphanumeric()),
         None if whole.contains('(') => whole.ends_with(')'),
@@ -139,7 +158,8 @@ pub fn tidy(value: &str) -> String {
             .next())
         .is_some_and(|key| key.len() == 111 && key.bytes().all(|b| b.is_ascii_alphanumeric())),
     };
-    if starts(&whole) && ends && value.lines().filter(|line| starts(line)).count() == 1 {
+    if starts(&whole) && ends && !numbers && value.lines().filter(|line| starts(line)).count() == 1
+    {
         whole
     } else {
         value.to_owned()
@@ -250,6 +270,9 @@ mod tests {
             format!("Savings: {key}"),
             "{ \"descriptor\": 1 }".into(),
             "BSMS 1.0\nwsh(x)".into(),
+            // Without a checksum nobody can tell whether this was /1/2 or /12.
+            format!("wpkh({key}/1\n2/0/*)"),
+            format!("[aabbccdd/8\n4h]{key}"),
         ] {
             assert_eq!(tidy(&kept), kept);
         }
